@@ -13,7 +13,7 @@
 //!   world itself is not written. A start that finds this was preceded by one that ended meanwhile: it is not tried
 //!   again by itself, so no ask can keep a world from starting.
 //! - `turning`: the entry may be in the log. The world itself says ([`replica::tree::marked`]).
-//! - `turned`: it is, for good.
+//! - `turned`: it is, for good, and the newest checkpoint on the disk holds the world so.
 //! - `refused`: it was not done, and why; the world is as it was.
 //!
 //! [`KEPT`] holds the world as it stood before: all that a start reads, its log and checkpoints with it, so the build
@@ -230,6 +230,18 @@ fn synced(dir: &Path) -> Result<u64, String> {
     Ok(bytes)
 }
 
+/// Refused where an earlier step's copy lies in `state`: whoever left it has not looked at it yet, and it is not another
+/// step's to write over or to take away.
+pub fn no_copy(state: &Path) -> Result<(), String> {
+    match state.join(KEPT).exists() {
+        false => Ok(()),
+        true => Err(format!(
+            "tiles.copy-there: {KEPT} holds a copy from an earlier step; look at it, then take it away (deploy tiles \
+             <world> --remove-copy) and ask again"
+        )),
+    }
+}
+
 /// Copies the world in `state`, which nobody serves, into its [`KEPT`]: all that a start reads. Whole and on the disk, or
 /// not at all; `at` is now, seconds since 1970. Refused with nothing copied where there is no room, and where a copy is
 /// there already: whoever left it has not looked at it yet. `half` is called when its last file is written and it has no
@@ -240,12 +252,7 @@ pub fn keep(
     half: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Kept, String> {
     let (to, making) = (state.join(KEPT), state.join(MAKING));
-    if to.exists() {
-        return Err(format!(
-            "tiles.copy-there: {KEPT} holds a copy from an earlier step; look at it, then take it away (deploy tiles \
-             <world> --remove-copy) and ask again"
-        ));
-    }
+    no_copy(state)?;
     let _ = std::fs::remove_dir_all(&making);
     let r = (|| {
         std::fs::create_dir(&making).map_err(io(&making))?;
@@ -470,11 +477,8 @@ impl Deploy<'_> {
                     .into(),
             );
         }
-        if into == Form::Blocks && state.join(KEPT).exists() {
-            return Err(format!(
-                "tiles.copy-there: {KEPT} holds a copy from an earlier step; look at it, then take it away \
-                 (--remove-copy) and ask again"
-            ));
+        if into == Form::Blocks {
+            no_copy(&state)?;
         }
         if unit.asleep() {
             return Err("tiles.asleep: the world sleeps; wake it first, then ask again".into());
@@ -542,9 +546,6 @@ impl Deploy<'_> {
             watch_unit(&socket, &self.canary, probe, false, &mut || unit.exited())
         });
         let step = ended(&state, watched.is_ok());
-        let done = Step::read(&state).is_ok_and(|s| {
-            s.is_some_and(|s| s.into == into && matches!(s.state, State::Turning | State::Turned))
-        });
         match (watched, step) {
             (Ok(()), Ok(Some(s))) if s.state == State::Turned => Ok(format!(
                 "Turned. The world was away for {:.1} s, and healthy for {} s since. {}",
@@ -552,30 +553,81 @@ impl Deploy<'_> {
                 self.canary.window.as_secs(),
                 s.said
             )),
+            (Ok(()), Ok(Some(s))) if s.state == State::Turning => Err(format!(
+                "tiles.not-on-disk: the world serves, and {} s on no checkpoint of it turned is on the disk: look at the \
+                 disk and the world's checkpoints; no build from before can be gone back to until `deploy tiles` says \
+                 turned",
+                SAID_WITHIN.as_secs()
+            )),
             (Ok(()), Ok(Some(s))) => Err(format!("not turned: {}", s.said)),
             (Ok(()), Ok(None)) => Err("tiles.unsaid: the world's folder holds no step".into()),
             (Ok(()), Err(why)) => Err(why),
-            (Err(fault), _) if done && into == Form::Blocks => Err(format!(
+            (Err(fault), _) => Err(self.gave_up(&state, ask, &fault, unit, probe)),
+        }
+    }
+
+    /// The world did not serve, or not well, after `ask`, by `fault`: what is done about it, and how it stands. Where it
+    /// may be turned it is left to its start; else it starts once more without the ask.
+    fn gave_up(
+        &self,
+        state: &Path,
+        ask: Step,
+        fault: &str,
+        unit: &mut dyn Unit,
+        probe: &mut Probe,
+    ) -> String {
+        let into = ask.into;
+        let may_be = || {
+            Step::read(state).is_ok_and(|s| {
+                s.is_some_and(|s| {
+                    s.into == into && matches!(s.state, State::Turning | State::Turned)
+                })
+            })
+        };
+        let said = |fault: &str| match into {
+            Form::Blocks => format!(
                 "{fault}. The world may be turned, so no build from before can be gone back to as it is: \
                  --into-one-piece turns it back and loses nothing; if this build cannot serve it at all, mend it \
                  forward, or go back to the copy in {KEPT} (the runbook says how, and what is lost)"
-            )),
-            (Err(fault), _) if done => Err(format!(
+            ),
+            Form::OnePiece => format!(
                 "{fault}. The world may be in one piece by now: `deploy tiles` says so once it has started"
-            )),
-            (Err(fault), _) => {
-                // Not turned, whatever kept it from serving: it starts once more without the ask.
+            ),
+        };
+        if may_be() {
+            return said(fault);
+        }
+        // Its start is ended first: one that is only slow could write the entry after the refusal, and a rollback asks the
+        // step. One that cannot be ended keeps the step as it stands: no start tries it again by itself.
+        if let Err(e) = unit.stop() {
+            return format!(
+                "{fault}; and its start could not be ended ({e}): `deploy tiles` says how the world stands"
+            );
+        }
+        // It may have come that far as it ended.
+        let late = may_be();
+        let again = (|| {
+            if !late {
                 ask.now(State::Refused, format!("{fault}; the world is as it was"))
-                    .write(&state)?;
-                unit.restart()?;
-                watch_unit(&socket, &self.canary, probe, true, &mut || unit.exited())
-                    .map_err(|e| format!("{fault}; not turned; and without the ask: {e}"))?;
-                // The start that was given up may have written it as it ended.
-                Err(match in_blocks(&state)? == (into == Form::Blocks) {
-                    true => format!("{fault}; yet the world is turned, and serves"),
-                    false => format!("{fault}; not turned: the world serves again as it was"),
-                })
+                    .write(state)?;
             }
+            unit.restart()?;
+            let socket = served_socket(self.root, &self.world);
+            watch_unit(&socket, &self.canary, probe, true, &mut || unit.exited())
+        })();
+        match (again, late) {
+            (Err(e), true) => said(&format!("{fault}; and started again: {e}")),
+            (Err(e), false) => format!("{fault}; not turned; and without the ask: {e}"),
+            // Its start has read the log by now, and says what is so.
+            (Ok(()), _) => match ended(state, true) {
+                Ok(Some(s)) if s.into == into && s.state == State::Turned => {
+                    format!("{fault}; yet the world is turned, and serves")
+                }
+                Ok(Some(s)) if s.state == State::Refused => {
+                    format!("{fault}; not turned: the world serves again as it was")
+                }
+                _ => said(fault),
+            },
         }
     }
 
@@ -679,5 +731,94 @@ mod tests {
             assert!(turned(&d));
         }
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A start that is given up is ended before the refusal is written, so that it cannot write the entry after it; what it
+    /// wrote as it ended stands, and one that cannot be ended keeps its step.
+    #[test]
+    fn a_start_given_up_is_ended_before_the_refusal_is_written() {
+        use directoryd::directory::store::Memory;
+        use replica::ids::{Id, Scope};
+
+        /// What a stop finds and does; a restart says what it finds, and fails, so nothing is watched here.
+        struct Stand {
+            state: std::path::PathBuf,
+            ends: Result<Option<State>, String>,
+            saw: Vec<(&'static str, State)>,
+        }
+        impl Stand {
+            fn see(&mut self, what: &'static str) -> Step {
+                let step = Step::read(&self.state).unwrap().unwrap();
+                self.saw.push((what, step.state));
+                step
+            }
+        }
+        impl Unit for Stand {
+            fn restart(&mut self) -> Result<(), String> {
+                self.see("restart");
+                Err("stand-in: restarted".into())
+            }
+            fn stop(&mut self) -> Result<(), String> {
+                let step = self.see("stop");
+                if let Some(as_it_ends) = self.ends.clone()? {
+                    step.now(as_it_ends, "as it ended").write(&self.state)?;
+                }
+                Ok(())
+            }
+        }
+        let root = dir("given-up");
+        let world = crate::World {
+            lineage: [7; 16],
+            zone: Id::new(Scope([8; 16]), 1).unwrap(),
+        };
+        let state = state_path(&root, &world);
+        std::fs::create_dir_all(&state).unwrap();
+        let store = Memory::default();
+        let second = Duration::from_secs(1);
+        let deploy = Deploy {
+            store: &store,
+            root: &root,
+            world,
+            canary: crate::deploy::Canary {
+                window: second,
+                start_within: second,
+                answer_within: second,
+                every: second,
+            },
+            window: 0,
+            leave_asleep: false,
+        };
+        use State::{Begun, Refused, Turned, Turning};
+        for into in [Form::Blocks, Form::OnePiece] {
+            let given_up = |left: State, ends: Result<Option<State>, String>| {
+                let ask = Step::asked(into, "a world", "ab12");
+                ask.clone().now(left, "").write(&state).unwrap();
+                let mut unit = Stand {
+                    state: state.clone(),
+                    ends,
+                    saw: Vec::new(),
+                };
+                let said = deploy.gave_up(&state, ask, "slow", &mut unit, &mut Probe::Ask(0));
+                println!("{}: {left:?}: {said}", into.name());
+                (unit.saw, Step::read(&state).unwrap().unwrap().state, said)
+            };
+            let (saw, is, said) = given_up(Begun, Ok(None));
+            assert_eq!(saw, [("stop", Begun), ("restart", Refused)]);
+            assert!(is == Refused && said.contains("not turned"), "{said}");
+            for late in [Turning, Turned] {
+                let (saw, is, said) = given_up(Begun, Ok(Some(late)));
+                assert_eq!(saw, [("stop", Begun), ("restart", late)]);
+                assert!(is == late && said.contains(". The world may be"), "{said}");
+            }
+            let (saw, is, said) = given_up(Begun, Err("it hangs".into()));
+            assert_eq!(saw, [("stop", Begun)]);
+            assert!(is == Begun && said.contains("it hangs"), "{said}");
+            for done in [Turning, Turned] {
+                let (saw, is, said) = given_up(done, Ok(None));
+                assert!(saw.is_empty() && is == done, "{said}");
+                assert!(said.contains(". The world may be"), "{said}");
+            }
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

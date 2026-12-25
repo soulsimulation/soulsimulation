@@ -5,7 +5,9 @@
 //! start has the world as its log leaves it: [`Found::settle`] tries the new form on a copy in memory, reads it back and
 //! compares every node. Only then does the clock write the one entry, in its first tick (`answers::TilesTurn`), and take a
 //! checkpoint in the new form at once; [`watch`] says when that is on the disk. Whatever goes wrong before the entry
-//! leaves the world as it was, serving, with the reason in the step and in `health.json` (`tiles`).
+//! leaves the world as it was, serving, with the reason in the step and in `health.json` (`tiles`). A start that finds the
+//! entry written and not said takes that checkpoint too, and only then says it: a build from before starts from the newest
+//! one, and cannot from one in blocks.
 // At a start, off the clock: how long the copy and the comparison took is wall time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
 
@@ -113,6 +115,13 @@ pub fn begin(dir: &Path, name: &str) -> Found {
         found.step = Some(step);
         return found;
     }
+    // Before anything is begun, so that no start cut off here takes an earlier step's copy for one of this step's.
+    if step.into == Form::Blocks
+        && let Err(why) = tiles::no_copy(dir)
+    {
+        found.step = Some(found.refuse(step, &why));
+        return found;
+    }
     let step = step.now(State::Begun, "begun; nothing of the world is written yet");
     if let Err(e) = step.write(dir) {
         eprintln!("worldd: tiles: {e}; the world starts as it was");
@@ -179,7 +188,11 @@ impl Found {
     /// brought up to what the world itself says, whatever a start before left it at.
     pub fn settle(self, header: &Header, tree: &Tree) -> Option<(TilesTurn, Watch)> {
         let made = header.tiles_in_blocks();
-        let is = made || tree.node(tree.root()).is_some_and(|n| marked(n.fields()));
+        let root = tree.node(tree.root());
+        let is = made || root.as_ref().is_some_and(|n| marked(n.fields()));
+        // In one piece, by the entry that turned it back.
+        let back = !is
+            && root.is_some_and(|n| n.fields().contains_key(&replica::tree::F_IN_BLOCKS));
         let turned = |into| Step::asked(into, "", &this_build().unwrap_or_default());
         let own = "the world says so itself";
         let Some(step) = self.step.clone() else {
@@ -187,7 +200,10 @@ impl Found {
             if is && !made {
                 self.now(turned(Form::Blocks), State::Turned, own);
             }
-            return None;
+            return match back {
+                true => self.confirm(turned(Form::OnePiece)),
+                false => None,
+            };
         };
         if made {
             let said = "nothing to do: the world was made with its tiles in blocks";
@@ -208,14 +224,12 @@ impl Found {
             // As it was asked.
             if step.state == State::Turned {
                 tell(&step);
-            } else {
-                if self.copy.is_some() {
-                    let _ = tiles::let_go(&self.dir);
-                }
-                let said = "it is done, and the start before ended before it said so";
-                self.now(step, State::Turned, said);
+                return None;
             }
-            return None;
+            if self.copy.is_some() {
+                let _ = tiles::let_go(&self.dir);
+            }
+            return self.confirm(step);
         }
         if !self.ours {
             match step.state {
@@ -226,6 +240,7 @@ impl Found {
                 }
                 // The world is from another day than its folder's word: brought back from a store, or from the copy.
                 State::Turned if is => self.now(turned(Form::Blocks), State::Turned, own),
+                State::Turned if back => return self.confirm(turned(Form::OnePiece)),
                 State::Turned => {
                     let said =
                         "the world is one from before it was turned: its tiles are in one piece";
@@ -260,17 +275,44 @@ impl Found {
             step,
             hears,
             copy: self.copy,
-            nodes,
-            tried: t0.elapsed(),
+            tried: Some((nodes, t0.elapsed())),
         };
         Some((
             TilesTurn {
                 blocks,
+                written: false,
                 told,
                 point,
             },
             watch,
         ))
+    }
+
+    /// The world's log says it is as `step` asks, and no start has said so: it is said once a checkpoint of this start's
+    /// is on the disk, which holds the world so. Until then the step is `turning`, by which no rollback is allowed.
+    fn confirm(self, step: Step) -> Option<(TilesTurn, Watch)> {
+        let blocks = step.into == Form::Blocks;
+        let said = "the world's log says it is done; a checkpoint of it so is on its way to the disk";
+        let step = step.now(State::Turning, said);
+        if let Err(e) = step.write(&self.dir) {
+            eprintln!("worldd: tiles: {e}");
+        }
+        say(&step);
+        let (told, hears) = channel();
+        let watch = Watch {
+            dir: self.dir,
+            step,
+            hears,
+            copy: None,
+            tried: None,
+        };
+        let turn = TilesTurn {
+            blocks,
+            written: true,
+            told,
+            point,
+        };
+        Some((turn, watch))
     }
 }
 
@@ -362,8 +404,8 @@ pub struct Watch {
     step: Step,
     hears: Receiver<Turned>,
     copy: Option<(Kept, Duration)>,
-    nodes: usize,
-    tried: Duration,
+    /// How many things this start compared, and how long it took; none where a start before it did ([`Found::confirm`]).
+    tried: Option<(usize, Duration)>,
 }
 
 /// Says on a thread of its own what the clock tells of the step: refused, or on the disk in the new form.
@@ -374,7 +416,6 @@ pub fn watch(w: Watch) {
             step,
             hears,
             copy,
-            nodes,
             tried,
         } = w;
         let mut at = None;
@@ -393,6 +434,18 @@ pub fn watch(w: Watch) {
                 }
                 Turned::OnDisk => {
                     let _ = point("on-disk");
+                    let Some((nodes, tried)) = tried else {
+                        let said = "it is done: the start that did it ended before it said so, and a checkpoint of the \
+                                    world so is on the disk";
+                        let of = Found {
+                            dir,
+                            step: None,
+                            ours: false,
+                            copy: None,
+                        };
+                        of.now(step, State::Turned, said);
+                        return;
+                    };
                     let record =
                         at.map_or_else(String::new, |r| format!(" from record {r} of its log on"));
                     let copied = copy.map_or(Duration::ZERO, |(_, took)| took);
@@ -460,6 +513,9 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
             .into());
+        }
+        if into == Form::Blocks {
+            tiles::no_copy(&dir)?;
         }
         let meta = std::fs::read_to_string(dir.join("world.json"));
         let meta = parse(&meta.map_err(|e| format!("world.json: {e}"))?)?;

@@ -1734,6 +1734,9 @@ impl Config {
 pub struct TilesTurn {
     /// Into blocks, else into one piece.
     pub blocks: bool,
+    /// Its entry is in the log already, by a start that ended before a checkpoint was known to hold it: only the
+    /// checkpoint is taken.
+    pub written: bool,
     /// Told what comes of it: [`Turned::Written`] and then [`Turned::OnDisk`], or [`Turned::Refused`].
     pub told: Sender<Turned>,
     /// A test's end of the process at a named point; nothing in a release.
@@ -9891,6 +9894,10 @@ impl Clock {
     /// that its tiles are in blocks from here on ([`replica::tree::F_IN_BLOCKS`]), or in one piece again.
     fn put_blocks(&mut self, now: Micros) {
         let Some(turn) = self.turn.take() else { return };
+        if turn.written {
+            self.turned = Some((turn, 0, None));
+            return;
+        }
         let world = self.replica.tree();
         let Some(world) = world.node(world.root()).map(|n| n.id()) else {
             return;
