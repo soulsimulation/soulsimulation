@@ -22,6 +22,10 @@ export type VolumeOptions = {
   reach: number;
   /** Metres: how blunt the peak at a lamp is. Under a cell's width, a lamp's pool would depend on where the cells fall. */
   soft: number;
+  /** The part of a lamp's light that goes all of `reach`, and lies on everything as a faint, even glow. 1: all of it. */
+  faint?: number;
+  /** The pool around each lamp (#10198): how strong, how far it reaches and how blunt its peak is (metres). 0: none. */
+  near?: number; nearReach?: number; nearSoft?: number;
   /** A cell never holds more than this strength: crowded lamps add up, but level off. */
   limit: number;
   /** 0 (dark) to 1 at a cell's centre, for light that must stay on one side of a wall. */
@@ -42,6 +46,18 @@ export function volumeGrid(box: VolumeBox, cell: number): VolumeGrid {
 }
 
 const LUT = 2048;
+/** How a lamp's light falls off: by the square of the distance, brought to nothing at `reach`. */
+type Fall = { reach: number; fall: Float32Array; pull: Float32Array };
+function fallOff(strength: number, reach: number, soft: number): Fall {
+  const fall = new Float32Array(LUT + 1), pull = new Float32Array(LUT + 1), r2 = reach ** 2, s2 = Math.max(1e-4, soft ** 2);
+  for (let i = 0; i <= LUT; i++) {
+    const d2 = r2 * i / LUT, window = 1 - i / LUT;
+    fall[i] = strength * window * window / (d2 + s2);
+    // the direction shortens near the lamp, where a cell sees it on every side
+    pull[i] = fall[i] / Math.sqrt(d2 + s2 / 4);
+  }
+  return { reach, fall, pull };
+}
 /** Fills the grid a slice at a time, so a page can spread it over frames: `step(ms)` until it returns true, then `cells`. */
 export class VolumeFill {
   readonly grid: VolumeGrid;
@@ -53,30 +69,25 @@ export class VolumeFill {
   private readonly box: VolumeBox;
   private readonly lamps: readonly VolumeLamp[];
   private readonly options: VolumeOptions;
-  private readonly fall = new Float32Array(LUT + 1);
-  private readonly pull = new Float32Array(LUT + 1);
+  private readonly falls: Fall[] = [];
   private lamp = 0;
   private slice = 0;
   constructor(box: VolumeBox, lamps: readonly VolumeLamp[], options: VolumeOptions, toHalf: ToHalf | null = null) {
     this.box = box; this.lamps = lamps; this.options = options; this.grid = volumeGrid(box, options.cell);
     this.cells = new Float32Array(this.grid.nx * this.grid.ny * this.grid.nz * 4);
     this.toHalf = toHalf; this.half = toHalf && new Uint16Array(this.cells.length);
-    const r2 = options.reach ** 2, s2 = Math.max(1e-4, options.soft ** 2);
-    for (let i = 0; i <= LUT; i++) {
-      const d2 = r2 * i / LUT, window = 1 - i / LUT;
-      this.fall[i] = window * window / (d2 + s2);
-      // the direction shortens near the lamp, where a cell sees it on every side
-      this.pull[i] = this.fall[i] / Math.sqrt(d2 + s2 / 4);
-    }
+    const { reach, soft, faint = 1, near = 0, nearReach = 0, nearSoft = soft } = options;
+    if (faint > 0) this.falls.push(fallOff(faint, reach, soft));
+    if (near > 0 && nearReach > 0) this.falls.push(fallOff(near, nearReach, nearSoft));
   }
   step(ms = Infinity): boolean {
     const until = ms === Infinity ? Infinity : performance.now() + ms;
-    while (this.lamp < this.lamps.length) { this.add(this.lamps[this.lamp++]); if (performance.now() >= until) return false; }
+    while (this.lamp < this.lamps.length) { for (const f of this.falls) this.add(this.lamps[this.lamp], f); this.lamp++; if (performance.now() >= until) return false; }
     while (this.slice < this.grid.nz) { this.finish(this.slice++); if (performance.now() >= until) return this.slice >= this.grid.nz; }
     return true;
   }
-  private add({ x, y, z, weight }: VolumeLamp) {
-    const { cells, fall, pull, box } = this, { nx, ny, nz, dx, dy, dz } = this.grid, { reach } = this.options, r2 = reach * reach, scale = LUT / r2;
+  private add({ x, y, z, weight }: VolumeLamp, { reach, fall, pull }: Fall) {
+    const { cells, box } = this, { nx, ny, nz, dx, dy, dz } = this.grid, r2 = reach * reach, scale = LUT / r2;
     const low = (at: number, min: number, d: number) => Math.max(0, Math.ceil((at - reach - min) / d - 0.5)), high = (at: number, min: number, d: number, n: number) => Math.min(n - 1, Math.floor((at + reach - min) / d - 0.5));
     for (let k = low(z, box[2], dz), k1 = high(z, box[2], dz, nz); k <= k1; k++) {
       const pz = z - (box[2] + (k + 0.5) * dz);

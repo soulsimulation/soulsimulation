@@ -77,10 +77,10 @@ void test('full: every light lands in exactly one of the volume and the painted 
   look.set(false); assert.equal(sharedNightLights(), null); living.update(40_016, 0); assert.deepEqual(painted(), ALL); look.dispose();
 });
 
-void test('a light stays painted until the volume really shows it, however many frames the filling takes', () => {
+void test('a light the volume will show is no longer painted while it fills, however many frames that takes: it comes up once, in its own colour', () => {
   const { living, scene, painted } = world(); living.update(1000, 0);
   const { look, frame } = looking(scene, 'full'); let frames = 0;
-  do { frame(false); living.update(1016 + 16 * ++frames, 0); assert.equal(painted().includes('5,5'), !volumeLamps.all.length); } while (!volumeLamps.all.length && frames < 5000);
+  do { frame(false); living.update(1016 + 16 * ++frames, 0); assert.ok(!painted().includes('5,5')); } while (!volumeLamps.all.length && frames < 5000);
   assert.ok(volumeLamps.all.length); look.dispose();
 });
 
