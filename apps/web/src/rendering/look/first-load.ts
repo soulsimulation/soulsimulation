@@ -5,7 +5,7 @@
 import type * as THREE from 'three';
 import type { LookRecord, LookValues } from './record.ts';
 import type { LookNext, LookNextOptions } from './runtime.ts';
-import { holdOwn, letOwn, LOOK_ON, lookNextWanted, manyIn, ownModels } from './first-names.ts';
+import { holdOwn, letOwn, LOOK_ON, lookNextWanted, manyIn, ownMayWait, ownModels } from './first-names.ts';
 export { lookNextWanted } from './first-names.ts';
 
 /** One live view's look, there or not. `look` is null while nobody wants it, until its code is here, and if that fails. */
@@ -18,7 +18,7 @@ export class LookSwitch {
   constructor(options: LookNextOptions, load: () => Promise<{ LookNext: typeof LookNext }> = () => import('./runtime.ts')) {
     this.options = options; this.load = load;
     const wanted = options.available && lookNextWanted(options.search, LOOK_ON.has(options.worldId));
-    manyIn(options.worldId, wanted && !new URLSearchParams(options.search).has('shot'));
+    manyIn(options.worldId, wanted && ownMayWait(options.tier, options.search));
     if (wanted) void this.fetch();
   }
   /** Asked for once. Whatever goes wrong, the page goes on without the look and says so once. */
