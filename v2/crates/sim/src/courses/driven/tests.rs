@@ -682,23 +682,6 @@ fn a_bend_is_no_wider_than_there_is_room() {
     }
 }
 
-/// A way round somebody has the tightest bends, however slight they are; the same way of a steer has wide ones.
-#[test]
-fn a_way_round_somebody_is_as_tight_as_it_can() {
-    let (from, to) = (at(0, -18, 0), [4 * M, 16 * M]);
-    let ground = yard(30, &[]);
-    let of = |mut s: Seek| match (0..10_000).find_map(|_| s.go(16)) {
-        Some(Found::Way(way)) => in_bend(&car(), &way),
-        _ => panic!("a way to {to:?}"),
-    };
-    let steered = Seek::new(ground.clone(), car(), from, to);
-    let round = Seek::new(ground, car(), from, to).tight();
-    let [steered, round] = [steered, round].map(of);
-    println!("driven: {steered} um/s in a bend of a steer, {round} um/s in a way round");
-    assert!((7_000_000..=8_000_000).contains(&steered), "{steered} um/s");
-    assert!((2_500_000..=2_800_000).contains(&round), "{round} um/s");
-}
-
 /// What lies up to 120 degrees off its front is onward, what lies behind it is not.
 #[test]
 fn what_is_onward_of_it() {

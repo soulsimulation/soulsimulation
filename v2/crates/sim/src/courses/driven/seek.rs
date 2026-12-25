@@ -94,8 +94,6 @@ pub struct Seek {
     pub make: Make,
     from: Pose,
     to: Xz,
-    /// No bend is wider than the thing's turning circle ([`Seek::tight`]).
-    tight: bool,
     pub(super) blocks: Blocks,
     /// How far from its origin the thing asks for ground at most, its riders' steps off it among it, µm.
     far: i64,
@@ -133,7 +131,6 @@ impl Seek {
             make,
             from,
             to,
-            tight: false,
             blocks,
             easy: BTreeMap::new(),
             stage,
@@ -149,15 +146,6 @@ impl Seek {
             cut: false,
             nearest: None,
             came: None,
-        }
-    }
-
-    /// The same with every bend as tight as the thing can go: a way round whoever is in its way. In wider ones two that go
-    /// round each other can meet again.
-    pub fn tight(self) -> Seek {
-        Seek {
-            tight: true,
-            ..self
         }
     }
 
@@ -513,7 +501,7 @@ impl Seek {
             ends.map(|(a, b)| turn(a.yaw, b.yaw).abs()).sum()
         };
         let by = turns(&line);
-        if self.tight || by == 0 || by > 90_000 {
+        if by == 0 || by > 90_000 {
             return line;
         }
         // On a circle of radius r it comes r · (1 - cos a) to the side in a bend of the angle a.
