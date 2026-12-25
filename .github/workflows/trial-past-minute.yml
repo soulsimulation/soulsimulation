@@ -18,7 +18,7 @@ jobs:
           cargo clippy -p replica -p archive --all-targets --locked -q -- -D warnings 2>&1 | tail -120 || rc=1
           cargo clippy -p replica --target wasm32-unknown-unknown --locked -q -- -D warnings 2>&1 | tail -60 || rc=1
           exit $rc
-      - if: always()
+      - if: ${{ !cancelled() }}
         working-directory: v2
         run: cargo test -p replica --locked --no-fail-fast 2>&1 | grep -vE '^test .* ok$|^\s*(Compiling|Downloaded|Downloading)|^$|running 0' | tail -150
   archive:
@@ -31,7 +31,7 @@ jobs:
         run: |
           c="$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)"; rustup toolchain install "$c" --profile minimal --no-self-update
           cargo test -p archive --locked --no-fail-fast 2>&1 | grep -vE '^test .* ok$|^\s*(Compiling|Downloaded|Downloading)|^$|running 0' | tail -120
-      - if: always()
+      - if: ${{ !cancelled() }}
         working-directory: v2
         run: cargo test -p worldd --locked --test edit_served -- closed_public 2>&1 | grep -vE '^\s*(Compiling|Downloaded|Downloading)|^$' | tail -30
   reader:
