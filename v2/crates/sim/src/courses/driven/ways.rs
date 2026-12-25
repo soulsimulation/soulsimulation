@@ -975,6 +975,9 @@ impl ByRoad {
     }
 }
 
+#[cfg(test)]
+thread_local! { pub static LOG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
 /// The search for a driven thing's way, in slices ([`Search::go`]): by the roads of its ground where they help, else over
 /// the ground alone.
 pub struct Search {
@@ -1012,6 +1015,17 @@ impl Search {
             return None;
         }
         let step = self.road.as_mut()?.step(&mut self.seek, slice);
+        #[cfg(test)]
+        if let Some(by) = self.road.as_ref().filter(|_| !matches!(step, Step::On)) {
+            let (does, over) = match &by.does {
+                Does::Goes(o, ..) => ("goes", o.spent()),
+                Does::Leaves(o) => ("leaves", o.spent()),
+                Does::Joins(..) => ("joins", 0),
+                Does::Drives(_) => ("drives", 0),
+            };
+            let what = if matches!(step, Step::Not) { "NOT" } else { "WAY" };
+            LOG.with_borrow_mut(|l| l.push(format!("{what} in {does} over {over} before {} main {}", by.spent, self.seek.spent())));
+        }
         if !matches!(step, Step::On) {
             self.road = None;
             self.over = true;
@@ -1041,6 +1055,8 @@ impl Search {
         }
         let ground = self.seek.ground.clone();
         self.seek = Seek::new(ground, make, self.from, end).within(BESIDE);
+        #[cfg(test)]
+        LOG.with_borrow_mut(|l| l.push(format!("beside, {} s, straight {}", takes / 1_000_000, straight / 1_000_000)));
         self.way = Some((way, takes));
         None
     }
@@ -1050,6 +1066,8 @@ impl Search {
         let Some((way, takes)) = self.way.take() else {
             return found;
         };
+        #[cfg(test)]
+        LOG.with_borrow_mut(|l| l.push(format!("beside spent {}, {:?}", self.seek.spent(), if let Found::Way(w) = &found { self.seek.takes(w).map(|t| t / 1_000_000) } else { None })));
         match found {
             Found::Way(over) if self.seek.takes(&over).is_some_and(|t| OFF * t < takes) => {
                 Found::Way(over)
