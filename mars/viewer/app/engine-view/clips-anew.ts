@@ -24,9 +24,10 @@ function lentOf(mixer: THREE.AnimationMixer, m: Inner, reference: Reference): Le
  *  take it up again at once (its value read into three places): here the reference is written to those places and the two clips
  *  are set to their start. Any other clip is stopped as before. Where the two do not run in front, it is done the long way. */
 export function clipsAnew(mixer: THREE.AnimationMixer, idle: THREE.AnimationAction, walk: THREE.AnimationAction, reference: Reference): void {
-  const m = mixer as unknown as Inner, running = m._nActiveActions >= 2 && m._actions[0] === idle && m._actions[1] === walk;
+  const m = mixer as unknown as Inner, running = !(globalThis as any).__old && m._nActiveActions >= 2 && m._actions[0] === idle && m._actions[1] === walk;
   if (running) for (let i = m._nActiveActions - 1; i >= 2; i--) m._actions[i].stop();
   const l = running ? lentOf(mixer, m, reference) : null;
+  const C = ((globalThis as any).__anew ??= { short: 0, long: 0 }); if (l) C.short++; else C.long++;
   if (!l) mixer.stopAllAction();
   for (const s of reference) { s.o.position.copy(s.p); s.o.quaternion.copy(s.q); s.o.scale.copy(s.s); }
   if (!l) { idle.play(); walk.play(); return; }
