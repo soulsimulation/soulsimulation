@@ -5,8 +5,9 @@ import * as THREE from 'three';
 import { luma } from '../sky/air.ts';
 
 /** How far a colour may lie from the land's: its hue (each colour over its own brightness, the length of the difference), whole
- *  up to the first number and not at all from the second; and its brightness, in doublings. */
-export const HUE = [0.16, 0.34] as const, LIGHT = [0.7, 1.2] as const;
+ *  up to the first number and not at all from the second; and its brightness, in doublings. Tight: a mound has the land's colour
+ *  to 0.02, light and dark sand differ by 0.06; oak lies at 0.10, a plank at 0.11, leather at 0.2, clay and brick past 0.6. */
+export const HUE = [0.07, 0.1] as const, LIGHT = [0.7, 1.2] as const;
 const step = (from: number, to: number, v: number) => THREE.MathUtils.smoothstep(v, from, to);
 /** Is this colour the land's? 0 to 1; the shader (`EARTH_IS`) works out the same. */
 export function likeLand(c: THREE.Color, land: THREE.Color): number {
@@ -39,7 +40,7 @@ export function landColour(mesh: THREE.Mesh, into: THREE.Color): THREE.Color {
   let r = 0, g = 0, b = 0; const count = corners(mesh, (c) => { r += c.r; g += c.g; b += c.b; }); return into.setRGB(r / count, g / count, b / count);
 }
 /** Matt, solid and plain: neither a picture nor metal nor anything that shines by itself. */
-const plain = (m: THREE.MeshStandardMaterial) => m.isMeshStandardMaterial === true && !m.transparent && m.roughness >= 0.8 && m.metalness < 0.1 && !m.map && !m.normalMap && !m.name.startsWith('look ');
+const plain = (m: THREE.MeshStandardMaterial) => m.isMeshStandardMaterial === true && !m.transparent && m.roughness >= 0.9 && m.metalness < 0.1 && !m.map && !m.normalMap && !m.name.startsWith('look ');
 /** The colours of these stretches of land, each once; what is left of `into` repeats the first. */
 export function landColours(meshes: readonly THREE.Mesh[], into: readonly THREE.Color[]): THREE.Color[] {
   const found: THREE.Color[] = [];
@@ -52,6 +53,6 @@ export function ofEarth(mesh: THREE.Mesh, lands: readonly THREE.Color[]): boolea
   const m = mesh.material as THREE.MeshStandardMaterial; if (Array.isArray(m) || !plain(m)) return false;
   let had = known.get(mesh.geometry); if (!had) known.set(mesh.geometry, had = new Map());
   const key = `${m.vertexColors}${m.color.getHex()}/${lands.map((l) => l.getHex())}`; let is = had.get(key);
-  if (is === undefined) { let like = 0; const count = corners(mesh, (c) => { if (lands.some((land) => likeLand(c, land) > 0.5)) like++; }); had.set(key, is = like >= count * 0.1); }
+  if (is === undefined) { let like = 0; const count = corners(mesh, (c) => { if (lands.some((land) => likeLand(c, land) > 0.5)) like++; }); had.set(key, is = like >= count * 0.25); }
   return is;
 }

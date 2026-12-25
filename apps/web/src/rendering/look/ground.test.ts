@@ -63,14 +63,14 @@ void test('ground is what the record names; glass, bodies that walk and its own 
   assert.deepEqual(found.ground, [plain]); assert.deepEqual(found.standing.map((t) => [t.object.name, t.plant]), [['wall', false], ['fern', true]]);
 });
 
-void test('a mound in the colour of the land is told as earth, by no name; a slab, a pipe, a brick and glass are not', () => {
-  const land = new THREE.Color('#a8703a'), grey = new THREE.Color('#5c6066'), painted = (...colours: string[]) => { const g = new THREE.SphereGeometry(1, 24, 16), n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) new THREE.Color(colours[Math.floor(i / n * colours.length)]).toArray(c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
+void test('a mound in the colour of the land is told as earth, by no name; a slab, wood, clay, brick, skin and glass are not', () => {
+  const land = new THREE.Color('#a57747'), grey = new THREE.Color('#5c6066'), painted = (...colours: string[]) => { const g = new THREE.SphereGeometry(1, 24, 16), n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) new THREE.Color(colours[Math.floor(i / n * colours.length)]).toArray(c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
   const kind = (over: object = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, ...over }), made = (g: THREE.BufferGeometry, m = kind()) => new THREE.Mesh(g, m);
-  assert.ok(ofEarth(made(painted('#a8703a', '#26282a', '#26282a')), [grey, land]), 'with a dark slab on top it is a mound all the same'); assert.ok(ofEarth(made(painted('#b57b42')), [grey, land]), 'a little lighter');
-  for (const colour of ['#26282a', '#8b8f92', '#7a2f22', '#4f6b3a', '#f1e4cf']) assert.equal(ofEarth(made(painted(colour)), [grey, land]), false, colour);
-  for (const over of [{ roughness: 0.3 }, { metalness: 0.5 }, { transparent: true }, { map: new THREE.Texture() }, { name: 'look ground strewn' }]) assert.equal(ofEarth(made(painted('#a8703a'), kind(over)), [grey, land]), false, JSON.stringify(over).slice(0, 40));
-  assert.equal(likeLand(land, land), 1); assert.equal(landColour(made(painted('#a8703a')), new THREE.Color()).getHexString(), 'a8703a');
-  const into = Array.from({ length: 4 }, () => new THREE.Color()); landColours([made(painted('#5c6066')), made(painted('#a8703a')), made(painted('#a8713a'))], into); assert.deepEqual(into.map((c) => c.getHexString()), ['5c6066', 'a8703a', '5c6066', '5c6066']);
+  assert.ok(ofEarth(made(painted('#a57747', '#26282a', '#26282a')), [grey, land]), 'with a dark slab on top it is a mound all the same'); assert.ok(ofEarth(made(painted('#aa7a4b', '#9d7048', '#bf8d58', '#b58450')), [grey, land]), 'light and dark sand');
+  for (const colour of ['#26282a', '#8b8f92', '#4f6b3a', '#f1e4cf', /* oak, a plank, leather, skin */ '#a0703c', '#b08a5a', '#7d5230', '#c68642', /* clay, brick, a brown roof */ '#a65e3a', '#8a3f2c', '#7a4a30']) assert.equal(ofEarth(made(painted(colour)), [grey, land]), false, colour);
+  for (const over of [{ roughness: 0.85 }, { metalness: 0.5 }, { transparent: true }, { map: new THREE.Texture() }, { name: 'look ground strewn' }]) assert.equal(ofEarth(made(painted('#a57747'), kind(over)), [grey, land]), false, JSON.stringify(over).slice(0, 40));
+  assert.equal(likeLand(land, land), 1); assert.equal(landColour(made(painted('#a57747')), new THREE.Color()).getHexString(), 'a57747');
+  const into = Array.from({ length: 4 }, () => new THREE.Color()); landColours([made(painted('#5c6066')), made(painted('#a57747')), made(painted('#a67847'))], into); assert.deepEqual(into.map((c) => c.getHexString()), ['5c6066', 'a57747', '5c6066', '5c6066']);
   // the shader asks the same, and only where a thing of earth wears the ground: all other ground keeps its text
   assert.ok(GROUND_MAIN.includes(`#ifdef GROUND_EARTH\n${EARTH_IS}`)); assert.equal(GROUND_MAIN.split('#ifdef GROUND_EARTH').length, GROUND_MAIN.split('#endif').length - (GROUND_MAIN.split('#ifdef GROUND_TAIL').length - 1));
 });
