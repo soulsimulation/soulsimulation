@@ -955,7 +955,9 @@ pub struct Bundler {
     stale: bool,
     /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry.
     grounds: Option<Named>,
-    /// The start of the window left out last, as too large ([`Bundler::fitting`]).
+    /// What the open window came to when it was last weighed, and the bytes of the records fed since.
+    weight: usize,
+    /// The window left out last: while it is open nothing of it is gathered.
     left_out: Option<i64>,
     /// The windows left out that [`Archiver::left_out`] has not given yet.
     unsaid: Vec<i64>,
@@ -976,6 +978,7 @@ impl Bundler {
             public: None,
             stale: false,
             grounds: None,
+            weight: 0,
             left_out: None,
             unsaid: Vec::new(),
         }
@@ -1008,6 +1011,7 @@ impl Bundler {
             public: None,
             stale: false,
             grounds: None,
+            weight: 0,
             left_out: None,
             unsaid: Vec::new(),
         })
@@ -1069,17 +1073,42 @@ impl Bundler {
         }
     }
 
-    /// `made`, unless it is larger than a stored bundle may be: none could read it, and a world ended at each start on one
-    /// that was stored. That window is left out of the history, and not made again while it is open, for a window only
-    /// grows. Those around it stand alone, each with the whole public state at its start.
+    /// `made`, unless it is larger than a stored bundle may be: none could read it, and a world ended at each start on
+    /// one that was stored. That window is left out of the history: what it gathered is let go, and it gathers nothing
+    /// more. Those around it stand alone, each with the whole public state at its start. A window only grows, so the
+    /// same ones are left out each time the history is made again.
     fn fitting(&mut self, made: Option<Bundle>) -> Option<Bundle> {
         let made = made?;
-        if made.bytes().len() <= BUNDLE_MOST {
+        self.weight = made.bytes().len();
+        if self.weight <= BUNDLE_MOST {
             return Some(made);
         }
-        self.left_out = Some(made.start);
-        self.unsaid.push(made.start);
+        let start = made.start;
+        self.left_out = Some(start);
+        self.unsaid.push(start);
+        let key = Key {
+            node: self.root,
+            level: Level::Sampled,
+            audience: Audience::Everyone,
+        };
+        let nothing = View::new(key, self.header.as_ref()?, &self.redactions);
+        let based = self.based.as_mut().and_then(|b| b.open.as_mut());
+        if let Some(open) = based.filter(|o| o.start == start) {
+            (open.view, open.rows) = (nothing, Vec::new());
+        } else if let Some(open) = self.open.as_mut().filter(|o| o.0 == start) {
+            open.2 = nothing;
+        }
         None
+    }
+    /// Counts `fed` more bytes of records. Once the open window may be too large it is made, to see
+    /// ([`Bundler::fitting`]): so it never gathers much more than a bundle may hold, also at a start, which feeds it
+    /// whole.
+    fn weigh(&mut self, fed: usize) -> R<()> {
+        self.weight += fed;
+        if self.weight > BUNDLE_MOST {
+            self.open_bundle()?;
+        }
+        Ok(())
     }
 
     fn projected(&self, header: &Header, state: &State) -> R<Value> {
@@ -1089,9 +1118,7 @@ impl Bundler {
     }
     /// The window as a bundle, read in place: the open one is published every few seconds (M20, #5554).
     fn close_based(&self, header: &Header, open: &BasedWindow) -> R<Option<Bundle>> {
-        if self.left_out == Some(open.start)
-            || open.rows.is_empty() && open.view.output().records.is_empty()
-        {
+        if open.rows.is_empty() && open.view.output().records.is_empty() {
             return Ok(None);
         }
         let terminal = open
@@ -1205,7 +1232,10 @@ impl Bundler {
                         probe.as_mut().expect("candidate view")
                     };
                     let prior = view.output().records.len();
-                    view.step(&self.before, e, &self.after, &self.redactions)?;
+                    let gathers = self.left_out != Some(start);
+                    if gathers {
+                        view.step(&self.before, e, &self.after, &self.redactions)?;
+                    }
                     let kept = view.output().records.len() != prior;
                     let thinned = matches!(&e.body,replica::effects::Body::Changes(cs) if !cs.is_empty() && cs.iter().all(|c|matches!(&c.change,replica::effects::Change::Motion(_))))
                         && !kept;
@@ -1257,8 +1287,10 @@ impl Bundler {
                             let observed_digest = public.digest();
                             if let Some(open) = mode.open.take() {
                                 let made = self.close_based(header, &open)?;
+                                drop(open);
                                 done.extend(self.fitting(made));
                             }
+                            self.weight = 0;
                             mode.open = Some(BasedWindow {
                                 start,
                                 snapshot: public_snapshot(
@@ -1279,15 +1311,17 @@ impl Bundler {
                         let next = public.digest();
                         let open = mode.open.as_mut().expect("observation window");
                         let prior = std::mem::replace(&mut open.observed_digest, next.clone());
-                        open.rows.push(Value::Array(vec![
-                            Value::Uint(record),
-                            Value::Uint(offset as u64 + 1),
-                            Value::Uint(e.envelope.sequence),
-                            int(e.envelope.at),
-                            Value::Bytes(prior),
-                            Value::Bytes(next),
-                            delta,
-                        ]));
+                        if gathers {
+                            open.rows.push(Value::Array(vec![
+                                Value::Uint(record),
+                                Value::Uint(offset as u64 + 1),
+                                Value::Uint(e.envelope.sequence),
+                                int(e.envelope.at),
+                                Value::Bytes(prior),
+                                Value::Bytes(next),
+                                delta,
+                            ]));
+                        }
                     } else {
                         self.public.as_mut().expect("projected").commit(rows);
                     }
@@ -1298,6 +1332,9 @@ impl Bundler {
             Ok(done)
         })();
         self.based = Some(mode);
+        if result.is_ok() {
+            self.weigh(bytes.len())?;
+        }
         result
     }
 
@@ -1306,7 +1343,7 @@ impl Bundler {
             return Ok(None);
         };
         let out = view.output();
-        if out.records.is_empty() || self.left_out == Some(start) {
+        if out.records.is_empty() {
             return Ok(None);
         }
         let made = Bundle::new(h.hash().to_bytes(), start, WINDOW, snapshot, out.to_value())?;
@@ -1339,15 +1376,19 @@ impl Bundler {
                     let view = View::new(key, header, &self.redactions);
                     let snap = public_snapshot(&self.before, &self.redactions);
                     self.open = Some((start, snap, view));
+                    self.weight = 0;
                 }
                 self.after.apply_entry(header, e)?;
-                if let Some((_, _, v)) = &mut self.open {
+                if let Some((start, _, v)) = &mut self.open
+                    && self.left_out != Some(*start)
+                {
                     v.step(&self.before, e, &self.after, &self.redactions)?;
                 }
                 self.before.apply_entry(header, e)?;
             }
             self.next(whole.envelope.sequence + 1);
         }
+        self.weigh(bytes.len())?;
         Ok(done)
     }
 
@@ -1364,9 +1405,6 @@ impl Bundler {
         let (Some((start, snapshot, view)), Some(h)) = (&self.open, &self.header) else {
             return Ok(None);
         };
-        if self.left_out == Some(*start) {
-            return Ok(None);
-        }
         let out = view.output();
         if out.records.is_empty() {
             return Ok(None);
@@ -1608,15 +1646,19 @@ impl<S: Store> Shelf<S> {
     /// #8939: each stale bundle whose window ended by `reached`, the latest time the run has fed, and that the run did
     /// not write again is a window the remake no longer has: its row leaves its day's index, which is written again,
     /// then its object leaves the store, a while later where it is the mark that the run went by (#10378). Nothing goes
-    /// before the run has fed a part. A store that cannot delete keeps the object, which no index then names.
-    fn drop_stale(&mut self, reached: Option<i64>) -> R<()> {
+    /// before the run has fed a part. A store that cannot delete keeps the object, which no index then names. The
+    /// window `left_out` as too large need not have ended: a world that stopped in it, and stands still, would go on
+    /// naming the one an older build stored, which no reader has.
+    fn drop_stale(&mut self, reached: Option<i64>, left_out: Option<i64>) -> R<()> {
         let Some(reached) = reached else {
             return Ok(());
         };
         let gone: Vec<(String, i64)> = self
             .stale
             .iter()
-            .filter(|(_, found)| found.start.saturating_add(WINDOW) <= reached)
+            .filter(|(_, found)| {
+                found.start.saturating_add(WINDOW) <= reached || left_out == Some(found.start)
+            })
             .map(|(k, found)| (k.clone(), found.start))
             .collect();
         let mut days: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
@@ -2122,7 +2164,8 @@ impl<S: Store> Archiver<S> {
         // after it (the log's tail, past the last closed object, which a restart feeds again) have not been fed yet:
         // their windows stay, listed, until the feed passes them (`publish_open`, `flush`).
         self.reached = self.reached.max(reached);
-        self.shelf.drop_stale(self.reached)
+        self.shelf
+            .drop_stale(self.reached, self.bundler.left_out)
     }
     /// A start whose log is cut (#6761): the log feeds parts from `from`, the cut's note, and the public history (the
     /// bundles and the event index) is first brought there from this epoch's closed objects, parts `..from`, one
@@ -2191,7 +2234,8 @@ impl<S: Store> Archiver<S> {
         }
         self.blank_unwritten()?;
         self.shelf.flush()?;
-        self.shelf.drop_stale(self.reached)
+        self.shelf
+            .drop_stale(self.reached, self.bundler.left_out)
     }
     /// The files of large grounds that came to hand with the minute that starts at `from`, before it is put.
     fn take_files(&mut self, from: i64) -> R<()> {
@@ -2314,8 +2358,8 @@ impl<S: Store> Archiver<S> {
         self.blank_unwritten()?;
         self.shelf.flush()?;
         // The window open until now is closed and written: a stale one there is stale too.
-        self.shelf
-            .drop_stale(self.reached.map(|r| r.saturating_add(WINDOW)))
+        let ended = self.reached.map(|r| r.saturating_add(WINDOW));
+        self.shelf.drop_stale(ended, self.bundler.left_out)
     }
 
     pub fn writes(&self) -> Writes {

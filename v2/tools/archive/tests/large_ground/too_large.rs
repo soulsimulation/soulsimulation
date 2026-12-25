@@ -224,6 +224,15 @@ fn a_minute_too_large_is_left_out_and_the_history_goes_on() {
         let rows: Vec<_> = minutes(&store).into_iter().map(|(s, r)| (s, r.1)).collect();
         assert_eq!(again, rows);
 
+        // Fed whole, as a start feeds it, it is left out as soon as it is too large, not when it is published.
+        let store = Memory::default();
+        let mut a = told.opened(&store);
+        for n in 0..told.large {
+            a.push(n as u64, told.parts[n].clone()).expect("archives");
+        }
+        assert_eq!(a.left_out(), [large]);
+        drop(a);
+
         // A world that stopped in that minute, its newest: started twice there, and then it goes on.
         let store = Memory::default();
         told.started(&store, told.large - 4);
@@ -232,9 +241,8 @@ fn a_minute_too_large_is_left_out_and_the_history_goes_on() {
         before.retain(|start, _| *start < large);
         for _ in 0..2 {
             assert_eq!(told.started(&store, told.large), [large]);
-            if told.fork.is_none() {
-                assert_eq!(hashes(minutes(&store)), hashes(before.clone()));
-            }
+            assert_eq!(hashes(minutes(&store)), hashes(before.clone()));
+            assert!(store.get(&key).expect("get").is_none(), "it is removed");
         }
         assert_eq!(told.started(&store, all), [large]);
         assert_eq!(hashes(minutes(&store)), hashes(without()));
