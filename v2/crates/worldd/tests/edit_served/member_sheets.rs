@@ -731,6 +731,7 @@ fn stage() -> [(&'static str, String); 3] {
     };
     let block = format!(
         r#"{{"format":"souls-entry/1","kind":"mars:stage_block","owner":"thing","motion":{{"how":"fixed"}},
+          "points":{{"rest":{{"role":"joint","connector":"stage_top","mates":"table_feet","at_mm":[0,2010,-1500]}}}},
           "geometry":{{"under":"open","bounds_mm":[2400,2010,6000],
             "solids_mm":[[0,0,1200,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910]],
             "floors":[{{"top_mm":2010,"size_mm":[2400,6000]}}]}},{}}}"#,
@@ -755,7 +756,9 @@ fn stage() -> [(&'static str, String); 3] {
     };
     let table = format!(
         r#"{{"format":"souls-entry/1","kind":"mars:long_table","owner":"thing","state":{{{},{}}},
-          "points":{{"grip_back":{{"role":"grip","at_mm":[-900,700,0]}},
+          "links":{{"joint":{{"n":1,"from":"mars:stage_block","most":1,"most_per":4,"audience":{{"rule":"everyone"}}}}}},
+          "points":{{"feet":{{"role":"joint","connector":"table_feet","mates":"stage_top","at_mm":[0,0,0]}},
+            "grip_back":{{"role":"grip","at_mm":[-900,700,0]}},
             "grip_front":{{"role":"grip","at_mm":[900,700,0]}}{grips}}},
           "crew":{{"carry_mm":[[-1250,0,0],[1250,0,0]]}},"motion":{{"how":"two_souls"}},
           "geometry":{{"bounds_mm":[1800,750,700]}},{}}}"#,
@@ -764,8 +767,12 @@ fn stage() -> [(&'static str, String); 3] {
         looks([1_800, 750, 700])
     );
     let slot = |name: &str, kind: &str, [x, y, z]: [i64; 3]| {
+        let joins = match name {
+            "table" => r#","joins":[{"to":"block","own":"feet","its":"rest"}]"#,
+            _ => "",
+        };
         format!(
-            r#""{name}":{{"admits":"thing","kinds":["mars:{kind}"],"most":1,"at_mm":[{x},{y},{z}]}}"#
+            r#""{name}":{{"admits":"thing","kinds":["mars:{kind}"],"most":1,"at_mm":[{x},{y},{z}]{joins}}}"#
         )
     };
     let plan = format!(
@@ -791,7 +798,14 @@ fn i9142_a_long_table_goes_up_to_a_stage_whoever_comes_first() {
     for (n, first) in ["usual", "tall"].into_iter().enumerate() {
         let bodies = [first, first, "usual", "usual", "usual"];
         let tag = format!("stage-table-{n}");
-        let one = open_plan(("stage_plan", &stage()), 3, &tag, (5, 1), Some(bodies), false);
+        let one = open_plan(
+            ("stage_plan", &stage()),
+            3,
+            &tag,
+            (5, 1),
+            Some(bodies),
+            false,
+        );
         one.lay(1, Duration::from_secs(600));
         println!("told:\n{}", one.told().join("\n"));
     }

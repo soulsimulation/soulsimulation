@@ -241,7 +241,7 @@ impl Deck {
     }
 
     /// Where body `b` last was, mm from the row's middle.
-    fn mm(&self, b: Id) -> [i64; 3] {
+    pub(super) fn mm(&self, b: Id) -> [i64; 3] {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
         let ground = t.handle(self.w.ground).unwrap();

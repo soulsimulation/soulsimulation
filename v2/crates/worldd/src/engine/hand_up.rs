@@ -1351,7 +1351,10 @@ mod tests {
         let of = [2, 2, 1, 1, 1];
         let got = orders(&of);
         let two = |o: &Vec<usize>| (of[o[0]], of[o[1]]);
-        assert_eq!(got.iter().map(two).collect::<Vec<_>>(), [(2, 1), (1, 2), (1, 1)]);
+        assert_eq!(
+            got.iter().map(two).collect::<Vec<_>>(),
+            [(2, 1), (1, 2), (1, 1)]
+        );
         assert_eq!(got[0], [0, 2, 3, 4, 1], "the large one last");
         let of = [1, 2, 3];
         assert_eq!(orders(&of).len(), 5, "all but the one they stand in");

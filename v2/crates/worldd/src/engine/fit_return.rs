@@ -112,8 +112,7 @@ impl Engine {
             && matches!(h.at.1.parts(), [_, 0, _, 0])
             && holds_on(live, carry.activity).is_some_and(|v| {
                 v.load == carry.board
-                    && (v.phase == grips::RELEASED
-                        || v.phase == grips::CARRY && v.holds.len() == 1)
+                    && (v.phase == grips::RELEASED || v.phase == grips::CARRY && v.holds.len() == 1)
             })
         {
             let blocked = || {

@@ -294,18 +294,14 @@ mod tests {
     #[test]
     fn i9142_a_rail_in_nobodys_hands_stops_for_a_body_under_it() {
         let boxes = [[-500, 0], [500, 0]];
-        let high = (
-            Vec3::new(0, 3_000_000, 0),
-            replica::pose::Quat::IDENTITY,
-        );
+        let high = (Vec3::new(0, 3_000_000, 0), replica::pose::Quat::IDENTITY);
         for alone in [false, true] {
             let stops = |e: &Engine, tree: &Tree, c: &mut Controller, carry: &Carry| {
                 let holds = holds_on(tree, carry.activity).unwrap();
                 assert_eq!(holds.phase, grips::RELEASED);
                 assert_eq!(holds.holds.len(), if alone { 1 } else { 2 });
-                let clear = |c: &Controller| {
-                    e.release_descent_clear(tree, carry, Some(c), 6_050_000, 0)
-                };
+                let clear =
+                    |c: &Controller| e.release_descent_clear(tree, carry, Some(c), 6_050_000, 0);
                 clear(c).unwrap();
                 let who = c.ids().find(|b| holds.of(*b).is_none()).unwrap();
                 let (mut body, build) = (*c.body(who).unwrap(), c.build(who).unwrap());

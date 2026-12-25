@@ -363,7 +363,11 @@ fn each_carrier_needs_the_room_of_its_own_body() {
         (stopped_by(&ask, &fixed), walk_clear(&ask, &fixed))
     };
     assert_eq!(stopped([280, 280]), (None, true));
-    assert_eq!(stopped([280, 390]), (None, true), "the wide one is away from it");
+    assert_eq!(
+        stopped([280, 390]),
+        (None, true),
+        "the wide one is away from it"
+    );
     let (by, clear) = stopped([420, 280]);
     assert_eq!((by, clear), (Some(Stop::Carrier(0, post)), false));
 }
