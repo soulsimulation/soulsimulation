@@ -67,13 +67,13 @@
   // Which things hold the pictures that no draw of this view used: by thing, with its distance and why it is not drawn.
   W.unseen = () => { const e = window.__soulsEntity, r = e?.renderer, by = new Map(), done = new Set(); if (!r) return null;
     const s = GLs.get(r.getContext()), eye = e.camera.position, all = { n: 0, MB: 0, found: 0 }; for (const o of s.tex.values()) if (o.bytes && !o.surface && !o.seen) { all.n++; all.MB += o.bytes / 1e6; }
-    const things = new Map(); for (const [id, d] of e.layer?.drawn ?? []) if (d?.obj) things.set(d.obj, id);
-    const visit = (o, own, shown) => { const id = things.get(o); if (id) own = { id, obj: o }; shown &&= o.visible;
-      for (const m of o.material ? [o.material].flat() : []) for (const [slot, t] of Object.entries(m)) { if (!t?.isTexture) continue; const c = s.tex.get(r.properties.get(t).__webglTexture); if (!c || c.surface || c.seen) continue;
+    const level = new Map(), things = new Map(); for (const [id, d] of e.layer?.drawn ?? []) if (d?.obj) things.set(d.obj, id);
+    const visit = (o, own, shown) => { const id = things.get(o); if (id) own = { id, obj: o }; shown &&= o.visible; const lod = o.name === 'lod0' || o.name === 'lod1' ? o.name : own?.lod; if (own && lod !== own.lod) own = { ...own, lod, on: o.visible };
+      for (const m of o.material ? [o.material].flat() : []) for (const [slot, t] of Object.entries(m)) { if (!t?.isTexture) continue; const c = s.tex.get(r.properties.get(t).__webglTexture); if (!c || c.surface) continue; { const l = level.get(c) ?? level.set(c, { MB: c.bytes / 1e6, lod: own?.lod ?? 'none', on: false }).get(c); l.on ||= own?.lod ? own.on : true; } if (c.seen) continue;
         const first = !done.has(c); done.add(c); if (first) { all.found += c.bytes / 1e6; } const k = own ? own.id : 'no thing: ' + (o.name || o.parent?.name || o.type), x = by.get(k) ?? by.set(k, { MB: 0, n: 0, slots: {}, shown: false }).get(k); x.shown ||= shown; if (!first) continue;
         x.MB += c.bytes / 1e6; x.n++; x.slots[slot + ' ' + c.w] = (x.slots[slot + ' ' + c.w] ?? 0) + 1; if (own && !x.far) { x.far = +own.obj.getWorldPosition(eye.clone()).distanceTo(eye).toFixed(1); x.name = own.obj.name || own.obj.userData?.ref || own.obj.userData?.kind || ''; } }
       for (const c of o.children) visit(c, own, shown); };
-    visit(e.scene, null, true); return { all, things: [...by].map(([id, x]) => ({ id, ...x, MB: +x.MB.toFixed(1) })).sort((a, b) => b.MB - a.MB).slice(0, 150) }; };
+    visit(e.scene, null, true); const levels = {}; for (const l of level.values()) { const k = `${l.lod} ${l.on ? 'on' : 'switched off'}`, x = (levels[k] ??= { n: 0, MB: 0 }); x.n++; x.MB += l.MB; } return { all, levels, things: [...by].map(([id, x]) => ({ id, ...x, MB: +x.MB.toFixed(1) })).sort((a, b) => b.MB - a.MB).slice(0, 150) }; };
   W.report = () => { const out = []; for (const [gl, s] of GLs) {
     const tex = [...s.tex.values()].filter((o) => o.bytes), pics = tex.filter((o) => !o.surface), buf = [...s.buf.values()].filter((o) => o.bytes), r = { canvas: `${gl.canvas?.width}x${gl.canvas?.height}`, pictures: {}, surfaces: {}, shapes: {}, bySize: {}, formats: {} };
     if (!tex.length && !buf.length) continue;
