@@ -4018,7 +4018,8 @@ impl Engine {
                 .is_some_and(|s| s.build == key.0)
             {
                 let step = self.step_clears.remove(&key.1);
-                let at = (b.runner.controller.body(key.1)).map(|m| (m.pose.frame.node, m.pose.position));
+                let at =
+                    (b.runner.controller.body(key.1)).map(|m| (m.pose.frame.node, m.pose.position));
                 let rest = (step.zip(at))
                     .filter(|(step, (on, _))| taken.off.contains(key) && *on == step.ground)
                     .and_then(|(step, (_, at))| step.short_of_it(at));
@@ -4754,7 +4755,9 @@ impl Engine {
                         stood_on.get_or_insert(one);
                     }
                     Some((who, false)) => {
-                        blocked.get_or_insert_with(|| part_blocked(tree, &self.closed, who, part, "lifted"));
+                        blocked.get_or_insert_with(|| {
+                            part_blocked(tree, &self.closed, who, part, "lifted")
+                        });
                     }
                 }
             }
@@ -4803,8 +4806,9 @@ impl Engine {
                     who.extend(more);
                     who.truncate(carry + hand_up::MOST_ABOVE);
                     let ends = (carry, [front, back]);
-                    let above =
-                        |n, g: &hand_up::Goes| self.hand_up((tree, b), (plan, n), g, ends, (&who, members));
+                    let above = |n, g: &hand_up::Goes| {
+                        self.hand_up((tree, b), (plan, n), g, ends, (&who, members))
+                    };
                     // The outer ones of a row go first, while there is a way into them: past the others there is none.
                     let outer = self.outer_of(tree, plan, &ready, slot).into_iter();
                     let mut outer = outer.filter(|n| {
@@ -5319,13 +5323,7 @@ fn invalid_station() -> Refusal {
 
 /// `who` stands where `part` would be lifted from, or taken over from those who raise it (`what`): named as it may be
 /// shown ([`super::shown_as`], never a body in a closed container), and only when everyone may see it.
-fn part_blocked(
-    tree: &Tree,
-    closed: &BTreeSet<String>,
-    who: Id,
-    part: Id,
-    what: &str,
-) -> Refusal {
+fn part_blocked(tree: &Tree, closed: &BTreeSet<String>, who: Id, part: Id, what: &str) -> Refusal {
     let who = shown_as(tree, Some(closed), who);
     let seen = tree
         .handle(who)

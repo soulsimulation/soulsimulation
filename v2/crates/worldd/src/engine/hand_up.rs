@@ -26,7 +26,9 @@ const STAND_STEP: i64 = 100_000;
 const STAND_FINE: i64 = 50_000;
 /// How far to either side of a straight way into its place a part is tried, µm: the farther ones for a place near where
 /// a floor is come onto, beside which nobody may stand.
-const ASIDES: [i64; 7] = [0, 300_000, 600_000, 900_000, 1_200_000, 1_350_000, 1_500_000];
+const ASIDES: [i64; 7] = [
+    0, 300_000, 600_000, 900_000, 1_200_000, 1_350_000, 1_500_000,
+];
 /// The room to every side the crew has where it raises a part, if there is such a place, µm: it comes there turning, and
 /// its walk ends a little off.
 const ROOM: i64 = 2 * skills::route::AT_SPOT;
@@ -223,7 +225,9 @@ impl Way {
 
 /// The square of how near the two smallest of `sizes` stand to each other at the least, µm².
 fn room_least(sizes: &[Size]) -> i128 {
-    let pairs = sizes.iter().flat_map(|a| sizes.iter().map(|b| a.apart_mm(*b)));
+    let pairs = sizes
+        .iter()
+        .flat_map(|a| sizes.iter().map(|b| a.apart_mm(*b)));
     i128::from(pairs.min().unwrap_or(0) * 1000).pow(2)
 }
 
@@ -660,7 +664,9 @@ impl Engine {
             };
             let places: Vec<Vec3> = places.iter().flatten().filter_map(there).collect();
             let gap = |at: Vec3| places.iter().map(|p| off(*p, at)).min();
-            let in_way = others.iter().filter_map(|(who, at)| Some((gap(*at)?, *who)));
+            let in_way = others
+                .iter()
+                .filter_map(|(who, at)| Some((gap(*at)?, *who)));
             return Err(in_way.min().map(|(_, who)| who));
         };
         let above = who.get(crew..).unwrap_or(&[]);
@@ -678,25 +684,24 @@ impl Engine {
         who: &[Id],
         near: &[Vec3],
     ) -> Option<Stations> {
-            let axis = goes.load.lies_along(goes.at.1).ok()??;
-            let under = ends.map(|along| {
-                let [x, z] = Load::stand_at([0, 0], axis, [along, 0]);
-                Vec3::new(x, 0, z)
-            });
-            let (hands, above) = who.split_at_checked(crew)?;
-            let (grips, theirs) = self.taken_at(goes)?;
-            let mut stands =
-                [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, near, step));
-            let mut known: BTreeMap<(i64, i64), Option<Stations>> = BTreeMap::new();
-            let (_, got) = self.ways_in((tree, b), goes, (hands, under), |way| {
-                let over = || {
-                    let mut all = stands.iter_mut();
-                    all.find_map(|s| s.over(way, (&grips, &theirs), crew, above))
-                };
-                let from = (way.from.x, way.from.z);
-                known.entry(from).or_insert_with(over).clone()
-            })?;
-            Some(got)
+        let axis = goes.load.lies_along(goes.at.1).ok()??;
+        let under = ends.map(|along| {
+            let [x, z] = Load::stand_at([0, 0], axis, [along, 0]);
+            Vec3::new(x, 0, z)
+        });
+        let (hands, above) = who.split_at_checked(crew)?;
+        let (grips, theirs) = self.taken_at(goes)?;
+        let mut stands = [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, near, step));
+        let mut known: BTreeMap<(i64, i64), Option<Stations>> = BTreeMap::new();
+        let (_, got) = self.ways_in((tree, b), goes, (hands, under), |way| {
+            let over = || {
+                let mut all = stands.iter_mut();
+                all.find_map(|s| s.over(way, (&grips, &theirs), crew, above))
+            };
+            let from = (way.from.x, way.from.z);
+            known.entry(from).or_insert_with(over).clone()
+        })?;
+        Some(got)
     }
 
     /// `places` for those of `above` who go there, each its own ([`one_behind_another`]). None, and they stay as they are,
