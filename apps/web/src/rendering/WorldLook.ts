@@ -81,6 +81,9 @@ const SUN_SHADOW_BLOCK = `#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX 
 		directionalLightShadow = directionalLightShadows[ i ];
 		${SUN_SHADOW_LINE}
 		#endif`;
+/** Before each line that asks a sun map. A sun that gives nothing (night) has no shadow to ask for: 32 reads a point that would
+ *  only be multiplied by zero. The light's own number decides, in the one program there is by day and by night. */
+const SUN_GIVES = 'if ( directLight.color != vec3( 0.0 ) ) ';
 /** Lane PERF-BAKED-SHADOWS: with exactly two shadow-casting directional lights, the second is the sun's cached map of
  *  still things (Daylight.baked: no light of its own). The sun (light 0) is shadowed by the darker of its per-frame map
  *  (what moves) and the cached one, through the same PCF; light 1 takes no shadow lookup. Every other light count keeps
@@ -91,14 +94,14 @@ export function bakedSunShadowChunk(chunk: string): string {
   const both = SUN_SHADOW_LINE.replace(/\? (getShadow\( directionalShadowMap\[ i \][^;]*\)) : 1\.0;$/, `? min( $1, ${cached} ) : 1.0;`);
   return chunk.replace(SUN_SHADOW_BLOCK, `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 2 && UNROLLED_LOOP_INDEX == 0 /* EDEN_BAKED_SUN */
 		#ifdef LOOK_SUN_SHADE /* rendering/look/sun-shade.ts */
-		directLight.color *= ( directLight.visible && receiveShadow ) ? LOOK_SUN_SHADE : 1.0;
+		${SUN_GIVES}directLight.color *= ( directLight.visible && receiveShadow ) ? LOOK_SUN_SHADE : 1.0;
 		#else
 		directionalLightShadow = directionalLightShadows[ i ];
-		${both}
+		${SUN_GIVES}${both}
 		#endif
 		#elif defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS ) && NUM_DIR_LIGHT_SHADOWS != 2
 		directionalLightShadow = directionalLightShadows[ i ];
-		${SUN_SHADOW_LINE}
+		${SUN_GIVES}${SUN_SHADOW_LINE}
 		#endif`);
 }
 /** True once the lights chunk combines the two sun maps (Daylight creates the cached map only then). */
