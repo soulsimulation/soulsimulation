@@ -45,6 +45,7 @@ import {isGrowingDef, plantGroup, plantLookOf, posePlants, type PlantGroup, type
 import {itemDiffAhead} from './item-diff-clock.ts';
 import {beginOpeningMotion,stepOpeningMotion,type OpeningMotion} from './opening-motion.ts';
 import { EntityInstancer, instanceable } from './EntityInstancer.ts';
+import { flatsOn, landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
 import { terrainColorFor, terrainColorDeferred, groundRealismFor, horizonBaseFor } from './gen-mesh/ground-palette.ts';
 import { mottleSector } from './gen-mesh/terrain-mottle.ts';
 import { viewPast } from './atmosphere/sky-depth.ts';
@@ -1711,7 +1712,7 @@ export class WorldEntityLayer {
     this.materials.clear();
     for (const o of this.waterGroup.children) (o as THREE.Mesh).geometry.dispose(); this.watersShown = null;
     this.waterGroup.clear(); this.terrainGroup.clear(); this.thingsGroup.clear();
-    if (this.horizon) { this.horizon.geometry.dispose(); (this.horizon.material as THREE.Material).dispose(); this.horizon = null; }
+    if (this.horizon) { this.horizon.traverse((o) => { (o as THREE.Mesh).geometry.dispose(); ((o as THREE.Mesh).material as THREE.Material).dispose(); }); this.horizon = null; }
     this.active = false; this.model = null;
   }
 
@@ -1954,11 +1955,13 @@ export class WorldEntityLayer {
   }
   /** A ring of low hills beyond the extent so the edge of the world is a horizon, not a cliff. */
   private buildHorizon() {
-    if (this.horizon) { this.group.remove(this.horizon); this.horizon.geometry.dispose(); }
+    if (this.horizon) { this.group.remove(this.horizon); this.horizon.traverse((o) => { (o as THREE.Mesh).geometry.dispose(); if (o !== this.horizon) ((o as THREE.Mesh).material as THREE.Material).dispose(); }); }
     // GOD-ENV: round the world's bounds (a rectangle once extended): each spoke starts at the bounds' edge in its direction
     const m = this.model!; const [bx0, bz0, bx1, bz1] = m.ground().extent, cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2, hx = (bx1 - bx0) / 2, hz = (bz1 - bz0) / 2, half = Math.max(hx, hz);
     const edge = (a: number) => Math.min(Math.abs(Math.cos(a)) > 1e-6 ? hx / Math.abs(Math.cos(a)) : Infinity, Math.abs(Math.sin(a)) > 1e-6 ? hz / Math.abs(Math.sin(a)) : Infinity);
-    const segs = 96, rings = 6;
+    // on a phone the hills are the world's end, a coarse ring gone in the haze; else land goes on behind them (#10677), and the ground's
+    // own height stands at every third spoke, between them its line
+    const goesOn = landGoesOn(), given = goesOn ? 3 : 1, segs = 96 * given, rings = goesOn ? 14 : 6;
     const pos: number[] = [], col: number[] = [], idx: number[] = [];
     const c = new THREE.Color();
     const seed = hashSeed(m.seed);
@@ -1967,18 +1970,24 @@ export class WorldEntityLayer {
     // t4-phone: the inner ring's heights from the ground recipe at each point (no bake of every tile along the world's edge:
     // ~0.1 s of 4x CPU before a phone's poster); the same heights as the tiles' within their 1 m interpolation
     const edgeHeight = (x: number, z: number) => fixedTerrain(m.terrain) ? m.terrain.sample(x, z) : heightAt(groundForTile(m.terrain.ground, Math.floor(x / TILE_M), Math.floor(z / TILE_M)), x, z);
+    const edges = Array.from({ length: segs / given + 1 }, (_, s) => { const a = (s * given / segs) * Math.PI * 2, d = edge(a) - 1; return edgeHeight(cx + Math.cos(a) * d, cz + Math.sin(a) * d); });
+    const lumps = (a: number, f: number) => Math.sin(a * 31 + f * 9 + seed) * 0.5 + Math.sin(a * 47 - f * 14 + seed * 0.7) * 0.3 + Math.sin(a * 83 + f * 23 + seed * 1.3) * 0.2;
     for (let r = 0; r <= rings; r++) for (let s = 0; s <= segs; s++) {
       const a = (s / segs) * Math.PI * 2, d = edge(a), inner = d + half * 0.02, outer = d + half * 2.2, radius = inner + (outer - inner) * (r / rings);
       const f = r / rings, bump = Math.sin(a * 7 + seed) * 0.5 + Math.sin(a * 13 + seed * 1.7) * 0.3 + Math.sin(a * 29 + seed * 0.3) * 0.2;
-      const h = r === 0 ? edgeHeight(cx + Math.cos(a) * (d - 1), cz + Math.sin(a) * (d - 1)) : m.constants.base + Math.max(0, bump) * half * 0.25 * Math.sin(Math.PI * f) + f * 8;
+      const k = Math.floor(s / given), t = s / given - k, lump = goesOn ? lumps(a, f) : 0;
+      const h = r === 0 ? edges[k] * (1 - t) + (edges[k + 1] ?? edges[k]) * t : m.constants.base + Math.max(0, bump) * half * 0.25 * Math.sin(Math.PI * f) * (1 + 0.16 * lump) + f * 8;
       pos.push(cx + Math.cos(a) * radius, h, cz + Math.sin(a) * radius);
-      c.set(near).lerp(haze, f * 0.9); col.push(c.r, c.g, c.b);
+      c.set(near).lerp(haze, f * (goesOn ? 0.12 : 0.9)).multiplyScalar(1 + 0.07 * lump * Math.min(1, f * 4)); col.push(c.r, c.g, c.b);
     }
     for (let r = 0; r < rings; r++) for (let s = 0; s < segs; s++) { const a = r * (segs + 1) + s, b = a + 1, cc = a + segs + 1, d = cc + 1; idx.push(a, b, cc, b, d, cc); }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
     this.horizon = new THREE.Mesh(g, this.material('horizon', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, fog: true })));
+    if (goesOn) flatsOn(this.horizon.material as THREE.MeshStandardMaterial, [cx, cz, hx, hz], near.g > near.r);
     this.horizon.name = 'entity-horizon'; this.horizon.userData.cameraTransparent = true;
+    // #10677: past the hills the land goes on as far as an eye up in the air sees it
+    if (goesOn) this.horizon.add(plainBeyond(this.horizon.material as THREE.MeshStandardMaterial, cx, cz, m.constants.base + 8, c.set(near).lerp(haze, 0.12), (a) => (edge(a) + half * 2.2) * 0.98));
     this.group.add(this.horizon);
   }
 

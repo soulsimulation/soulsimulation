@@ -29,7 +29,7 @@ export const PRESETS = {
     environment: { ground: '#b79a6f', bounce: 0.4, skyHue: 0.25 },
     sky: { kind: 'mars-held' },
     air: { tint: '#ffe2c4', hazeMost: 0.4 },
-    ground: { of: ['entity-terrain *', 'far land: ground'], ripples: 0.35, crust: 1, lumps: 0.5, grains: 1, sparkle: 0.3, stones: 0.35 },
+    ground: { of: ['entity-terrain *', 'far land: ground', 'far land: ground beyond'], ripples: 0.35, crust: 1, lumps: 0.5, grains: 1, sparkle: 0.3, stones: 0.35 },
   } satisfies LookValues,
   /** Grass, trees and water under a blue sky. */
   'green-earth': {
