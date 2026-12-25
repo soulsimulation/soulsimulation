@@ -63,8 +63,8 @@ async function visit(name, { look, phone, late = 0, dpr = '1' }) {
 }
 /** The finished page asked directly, as the walk asks it. */
 async function ask(look, files) {
-  const { createRequire } = await import('node:module'), { chromium } = createRequire(join(process.env.WALK_SHIM, 'package.json'))('@playwright/test');
   process.env.WALK_CHECKOUT = resolve('.'); process.env.WALK_SEEN = join(out, 'ask.seen'); process.env.WALK_LOOK = look;
+  const { createRequire } = await import('node:module'), { chromium } = createRequire(join(process.env.WALK_SHIM, 'package.json'))('@playwright/test');
   const b = await chromium.launch({ channel: 'chromium', headless: true });
   try {
     const p = await (await b.newContext({ viewport: { width: 1280, height: 800 } })).newPage(); await p.addInitScript(keepNodes); await p.goto(world.page, { waitUntil: 'domcontentloaded' });
