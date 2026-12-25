@@ -7,6 +7,8 @@ use super::*;
 
 #[path = "counts.rs"]
 mod counts;
+#[path = "trial_fuzz.rs"]
+mod trial_fuzz;
 #[path = "refilled.rs"]
 mod refilled;
 
