@@ -6300,6 +6300,12 @@ fn placement_selection_rechecks_prerequisites_and_preserves_the_first_refusal() 
         });
         assert!(said(reached).starts_with("2 "), "{why}");
     }
+    // One passed over since its part was out of reach keeps its reason before one with no part.
+    let over = Engine::select_candidate(&ready, |n, yields| match n {
+        1 => Err(refusal("part.out-of-reach", "place 1 is passed over".to_owned()).into()),
+        _ => none(n, yields),
+    });
+    assert_eq!(said(over), "place 1 is passed over");
     // Too few to go on from place 1: said while the others wait for hands too, not over what else keeps one waiting.
     let short = |others: &'static str| {
         said(Engine::select_candidate(&ready, |n, yields| {
@@ -6407,7 +6413,7 @@ fn step_crew(load: &Load, raise: Option<&Raise>) -> u64 {
 /// The name of a refusal for want of free members.
 const CREW_MISSING: &str = "member.crew-missing";
 /// Nobody of a build reaches a part into its place, nor takes it over on the way (#9142).
-const NOBODY_REACHES: &str = "part.out-of-reach";
+const NOBODY_REACHES: &str = "member.nobody-reaches";
 /// A place waits until another is filled.
 const WAITS_FOR: &str = "member.support-missing";
 
