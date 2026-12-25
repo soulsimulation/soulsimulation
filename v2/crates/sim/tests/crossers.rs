@@ -444,8 +444,8 @@ fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
     );
 }
 
-/// #10258: two ask to cross one wide doorway in the same tick, from its two sides, as far from its end or not: one is
-/// carried. The other stands, is let in later, and arrives.
+/// #10258: two ask to cross one wide open doorway in the same tick, from its two sides, as far from its end or not,
+/// whether it is taken in turns then or not: one is carried. The other stands, is let in later, and arrives.
 #[test]
 fn i10258_of_two_who_ask_for_one_doorway_in_one_tick_one_is_carried() {
     let d = doorway();
@@ -454,21 +454,29 @@ fn i10258_of_two_who_ask_for_one_doorway_in_one_tick_one_is_carried() {
         [(30_000, 115_000), (30_000, -200_000)],
         [(30_000, 200_000), (30_000, -115_000)],
     ] {
-        let (mut t, mut c) = two_walk_in(&d, from);
-        let mut staged = sim::host::Staged::default();
-        for who in [id(1), id(2)] {
-            let run = c.runs.iter().find(|r| r.body == who).expect("a run");
-            staged.crossings.push((who, run.driver, d.link, SPEED));
+        for in_turns in [false, true] {
+            let (mut t, mut c) = two_walk_in(&d, from);
+            let mut ask = |who: &[Id], t: &mut Town| {
+                let mut staged = sim::host::Staged::default();
+                for &who in who {
+                    let run = c.runs.iter().find(|r| r.body == who).expect("a run");
+                    staged.crossings.push((who, run.driver, d.link, SPEED));
+                }
+                let (now, none) = (c.now, BTreeSet::new());
+                let refused = sim::host::carry_past(&staged, &mut c.controller, t, now, &none);
+                assert!(refused.is_empty(), "{refused:?}");
+                [id(1), id(2)].map(|w| c.controller.carrying(w) == Some(d.link))
+            };
+            // Its door is shut: the first who asks has it opened, and stands.
+            assert_eq!(ask(&[id(1)], &mut t), [false, false]);
+            if in_turns {
+                let turns = t.turns.as_mut().expect("the town's turns");
+                turns.wide_in_turns.insert(d.link);
+            }
+            assert_eq!(sim::host::Links::in_turns(&t, d.link), in_turns);
+            let on = ask(&[id(1), id(2)], &mut t);
+            assert_eq!(on, [true, false], "{from:?}, in turns: {in_turns}");
         }
-        let now = c.now;
-        let refused =
-            sim::host::carry_past(&staged, &mut c.controller, &mut t, now, &BTreeSet::new());
-        assert!(refused.is_empty(), "{refused:?}");
-        let on = [id(1), id(2)].map(|w| c.controller.carrying(w) == Some(d.link));
-        assert!(
-            on[0] != on[1],
-            "{from:?}: one of them alone is carried, {on:?}"
-        );
         // By their own walks from the same places: the other is let in later, and both arrive.
         let (mut t, mut c) = two_walk_in(&d, from);
         let (mut least, mut let_in) = (i64::MAX, [None::<i64>; 2]);
