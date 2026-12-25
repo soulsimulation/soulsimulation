@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, pastShown, settleMisses, settleUploads, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayMissing, dayOfTick, eventfulDays, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, pastShown, settleMisses, settleUploads, siteProbes, verdict, walkBackMiss } from './controls.mjs';
 import { keepNodes, namesOf, uploadOf } from '../../world-launcher/deploy/ship/walk.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
@@ -171,7 +171,7 @@ test('a real day\'s index missing still fails', async () => {
   // 20789 had public events: it wrote bundles, so its index is real and missing
   const busy = async (base, day) => base === BASE && day === 20789;
   assert.deepEqual(await settleMisses(held(20790, 20789, 20788), r, { nowDay: 20790, eventful: busy }),
-    [`404 GET ${ix(20789)} (a day with public events: its index is missing)`]);
+    [`404 GET ${ix(20789)} (a day with public events, or its event list could not be read: its index is missing)`]);
   assert.equal(walkBackMiss(20789, r.get(BASE), { eventful: true }), false);
   // the walk found no index at all: it ran past the world's first day
   assert.deepEqual(await settleMisses(held(2, 1, 0), reads({ 2: 404, 1: 404, 0: 404 }), { eventful: noEvents }), held(2, 1, 0).map((h) => h.line));
@@ -189,9 +189,35 @@ test('#10682: a day that has had no event yet has no counts; a day with events h
   assert.deepEqual(await settleMisses(miss(5), new Map(), { nowDay: 5, eventful: noEvents }), []);
   const asked = [], busy = async (base, day) => { asked.push([base, day]); return day === 4; };
   assert.deepEqual(await settleMisses([...miss(5), ...miss(4)], new Map(), { nowDay: 5, eventful: busy }),
-    miss(4).map((h) => `${h.line} (a day with public events: its counts are missing)`));
+    miss(4).map((h) => `${h.line} (a day with public events, or its event list could not be read: its counts are missing)`));
   assert.deepEqual(asked[0], [BASE, 5], 'asked of the world\'s own history');
   assert.deepEqual(await settleMisses(miss(6), new Map(), { nowDay: 5, eventful: noEvents }), miss(6).map((h) => h.line), 'a day after the world\'s own today');
+});
+
+test('#10682: only a 404 of the event list says that a day had no event', async () => {
+  const path = `${BASE}history/everyone/counts/day/00000005`, miss = [{ path, line: `404 GET ${path}` }], asked = [];
+  const quiet = async (...answers) => {
+    const eventful = eventfulDays('https://x.test', async (url) => { asked.push(url); const a = answers.length > 1 ? answers.shift() : answers[0]; if (!a) throw Error('no answer'); return { status: a }; });
+    return [await settleMisses(miss, new Map(), { nowDay: 5, eventful }), await settleMisses(miss, new Map(), { nowDay: 5, eventful })].map((x) => x.length === 0);
+  };
+  assert.deepEqual(await quiet(404), [true, true]);
+  assert.deepEqual(await quiet(200), [false, false]);
+  assert.deepEqual(await quiet(500), [false, false], 'a list that could not be read');
+  assert.deepEqual(await quiet(0), [false, false], 'no answer at all');
+  assert.deepEqual(await quiet(404, 200), [true, false], 'the list came while the walk ran');
+  assert.deepEqual(await quiet(500, 404), [false, true], 'a failed read is not remembered');
+  assert.equal(asked[0], `https://x.test${BASE}history/everyone/events/00000005`);
+});
+
+test('#10682: the browser\'s line about a day\'s file is held for a 404 alone; a load that broke off stays an error', () => {
+  const at = (path) => `https://x.test${path}`, counts = `${BASE}history/everyone/counts/day/00000005`, gone = 'Failed to load resource: the server responded with a status of 404 ()';
+  assert.equal(dayMissing(gone, at(counts), 'x.test'), counts);
+  assert.equal(dayMissing(gone, at(ix(5)), 'x.test'), ix(5));
+  assert.equal(dayMissing('Failed to load resource: net::ERR_CONNECTION_RESET', at(counts), 'x.test'), null);
+  assert.equal(dayMissing('Failed to load resource: the server responded with a status of 500 ()', at(counts), 'x.test'), null);
+  assert.equal(dayMissing(gone, at(counts), 'other.test'), null, 'another site');
+  assert.equal(dayMissing(gone, at(`${BASE}history/everyone/counts/year/0000`), 'x.test'), null, 'a year\'s counts');
+  assert.equal(dayMissing(gone, '', 'x.test'), null);
 });
 
 test('a tick is 50 ms of world time', () => {
