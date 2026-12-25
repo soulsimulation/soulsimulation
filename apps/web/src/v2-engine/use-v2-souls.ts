@@ -33,6 +33,7 @@ import { arrivalMark } from '../arrival-marks.ts';
 import { forgetAllText } from '../gen-mesh/kits/slide.ts';
 import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
 import { pausesWhenHidden, watchHidden } from './hidden-pause.ts';
+import { looks } from './look-clock.ts';
 
 // The inline config as the page arrived with it: the app takes (deletes) window.__simConfig at its first config read
 // (inline-config.ts), before this hook's effect reads v2Replica, v2History and v2Bodies, so it is kept at load.
@@ -110,6 +111,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const made = bridge = new V2Bridge(frame, hour);
       if (followsConnection(location.search)) { made.view.follow = new PlayDelay(PLAY_DELAY); made.view.back = new FurtherBack(); } // #8093, #9657
       made.onTakes = () => handOver(made, st, setNativeBodyEntities); // #8088: before start, a reader started early has parts in hand
+      made.onPart = () => look.part(); // what a part changed is looked at when it has come (look-clock.ts)
       bridge.loadOf = (body, at) => loadOf(parts.recorded, body, at); // #10147: `parts` hears each part before the bridge (below)
       // K4: a thing on a course (a balloon) and its riders move where its course has them: the reader's worker posts the
       // places with each part (course-samples.ts), so the page never loads the replica itself
@@ -163,7 +165,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     })();
     const get = (path: string) => fetch(apiPath(path)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (oldViews()) void get('/v1/kernel').then((v) => { if (v && !st.kernel) st.kernel = v; });
-    const t = setInterval(() => {
+    const look = looks(() => {
       if (bridge) {
         const v = bridge.view;
         bridge.goOn(); // #9657: a still world's next chunk, before the playhead comes to it
@@ -195,8 +197,8 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       // string). The anchor, the replica's tick and the moving frames are read through the ref each frame and need none.
       const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];
       if (now.some((x, i) => x !== shown[i])) { shown = now; force((n) => n + 1); }
-    }, 200);
-    return () => { stopped = true; clearInterval(t); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
+    });
+    return () => { stopped = true; look.stop(); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
   return s.current;
 }

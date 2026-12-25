@@ -469,6 +469,21 @@ test('#5566: a chunk made before its samples came is made again before it plays,
   } finally { performance.now = now; }
 });
 
+test('each part is told of once, when all of it has been taken in: the page looks at it then; never after a stop', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), told: (number | null)[] = [];
+  let worker: { onmessage?: (e: { data: unknown }) => void } = {};
+  b.onPart = () => told.push(b.view.newestTo);
+  b.start('/s/w/', () => (worker = { postMessage() {}, terminate() {} }) as never);
+  const post = (m: unknown) => worker.onmessage!({ data: m }), at = (n: number) => T0 + n * 500_000;
+  post({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
+  assert.deepEqual(told, []);
+  post(part(0, [])); post(part(1, []));
+  post({ t: 'pointer', p: { newest: 1, newestTo: at(2), period: 500_000, anchorWorld: at(2), anchorWallMs: 0, quietUntil: at(2) + 350_000 } });
+  assert.deepEqual(told, [at(1), at(2)], 'a pointer brings no change of the world');
+  b.stop(); b.receive(part(2, []) as never);
+  assert.equal(told.length, 2);
+});
+
 test('#8088: each time the takes are replaced they are handed on once, inside the receive that did it; never after a stop', () => {
   const now = performance.now;
   let clock = 0;
