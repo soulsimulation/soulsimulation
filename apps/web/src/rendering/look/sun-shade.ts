@@ -10,7 +10,10 @@
  *  no wider than a hand into a spot.
  *  What moves is not asked for where still things already take all the light. The page's own square, with what moves and
  *  what stands outside that space, ends a few metres from whoever looks: its shadows fade out towards its rim, so that none
- *  comes or goes in one step. */
+ *  comes or goes in one step.
+ *  The place a surface asks for lies a little off it, along the normal its points were made with. A thin thing drawn from both
+ *  sides, a wall of one skin or a leaf, then asks from behind itself wherever the sun is on its other side, and lies in its
+ *  own shade: such a one asks from the side the sun is on. */
 import * as THREE from 'three';
 import { insertShaderText } from './material-hooks.ts';
 import type { LookPatch } from './registry.ts';
@@ -76,6 +79,12 @@ float lookSunShade() {
 }
 #endif`;
 
+/** After three has worked out the two places (shadowmap_vertex): a map's third row says which way is deeper, away from the sun. */
+const SUNNY_SIDE = /* glsl */`#if defined( USE_SHADOWMAP ) && defined( DOUBLE_SIDED ) && NUM_DIR_LIGHT_SHADOWS == 2
+	#define SUNNY_SIDE( i ) if ( dot( shadowWorldNormal, vec3( directionalShadowMatrix[ i ][ 0 ][ 2 ], directionalShadowMatrix[ i ][ 1 ][ 2 ], directionalShadowMatrix[ i ][ 2 ][ 2 ] ) ) > 0.0 ) vDirectionalShadowCoord[ i ] -= 2.0 * ( directionalShadowMatrix[ i ] * vec4( shadowWorldNormal * directionalLightShadows[ i ].shadowNormalBias, 0.0 ) );
+	SUNNY_SIDE( 0 ) SUNNY_SIDE( 1 )
+#endif`;
+
 const LIT = new Set(['MeshStandardMaterial', 'MeshPhysicalMaterial', 'MeshLambertMaterial', 'MeshPhongMaterial', 'MeshToonMaterial']);
 /** The page's lights chunk asks LOOK_SUN_SHADE where this text is (../WorldLook.ts, bakedSunShadowChunk). */
 export const sunShadePatch: LookPatch = {
@@ -83,5 +92,6 @@ export const sunShadePatch: LookPatch = {
   applies: (material, _object, { light, subjects }, tier) => tier === 'full' && light.wholeShadows && !!subjects.box && LIT.has(material.type),
   uniforms: sunShadeUniforms,
   variant: ({ light }) => light.placedReads ? 'placed' : 'scattered',
-  patch: (shader, { record }) => insertShaderText(shader, 'fragmentShader', '#include <shadowmap_pars_fragment>', glsl(record.light.placedReads)),
+  patch: (shader, { record }) => insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', SUNNY_SIDE)
+    && insertShaderText(shader, 'fragmentShader', '#include <shadowmap_pars_fragment>', glsl(record.light.placedReads)),
 };
