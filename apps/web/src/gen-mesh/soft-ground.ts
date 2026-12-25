@@ -9,6 +9,11 @@ import * as THREE from 'three';
  *  where the ground only runs out, without a streak (green). */
 export const EDGE_M = 256;
 const BLOCK_M = 32;
+/** How high it lies over the ground. Its joined squares may be 5 mm off (soup.ts `far`): it is still over the ground and under
+ *  every ordinary painted ground (2 cm). Which of two soft ones is on top their `softOrder` says, not their height. */
+export const SOFT_LIFT = 0.014;
+/** A wide soft edge lies under a narrower one, and of two alike the larger under the smaller. */
+export const softOrder = (fade: number, m2: number) => -1 - fade / 1000 - Math.min(m2, 9e6) / 1e11;
 export type SoftGround = { color: string; fade: number; streaks: number; streak: string; along: [number, number] };
 type V2 = [number, number];
 const FACES: Record<string, V2> = { e: [1, 0], w: [-1, 0], s: [0, 1], n: [0, -1] };
@@ -49,10 +54,12 @@ const COLOUR = /* glsl */`
 {
   float away = vColor.r * ${EDGE_M}.0, along = dot(vSoftAt.xz, uSoft.zw), px = fwidth(away);
   float patches = softNoise(vSoftAt.xz / 47.0) * 0.65 + softNoise(vSoftAt.xz / 16.0 + 9.0) * 0.35;
+  // the water drew them neither at one distance all along nor equally strong everywhere
+  float drawn = away + (softNoise(vSoftAt.xz / 120.0 + 3.0) - 0.5) * 34.0 + (softNoise(vSoftAt.xz / 37.0 + 17.0) - 0.5) * 11.0, much = smoothstep(0.22, 0.68, softNoise(vSoftAt.xz / 170.0 + 41.0));
   // long thin streaks that start and stop; what is finer than a pixel is its own middle
-  float wide = mix(softNoise(vec2(along / 52.0, away / 5.0)), 0.5, smoothstep(2.0, 6.0, px)), thin = mix(softNoise(vec2(along / 21.0 + 5.0, away / 1.7)), 0.5, smoothstep(0.6, 2.0, px));
-  float line = wide * 0.62 + thin * 0.38 + (patches - 0.5) * 0.5, damp = softNoise(vec2(along / 74.0 + 31.0, away / 9.0));
-  float strong = uSoft.y * (1.0 - smoothstep(110.0, 210.0, away));   // the water that drew them did not come from farther
+  float wide = mix(softNoise(vec2(along / 52.0, drawn / 5.0)), 0.5, smoothstep(2.0, 6.0, px)), thin = mix(softNoise(vec2(along / 21.0 + 5.0, drawn / 1.7)), 0.5, smoothstep(0.6, 2.0, px));
+  float line = wide * 0.62 + thin * 0.38 + (patches - 0.5) * 0.5, damp = softNoise(vec2(along / 74.0 + 31.0, drawn / 9.0));
+  float strong = uSoft.y * (0.3 + 0.7 * much) * (1.0 - smoothstep(110.0, 210.0, away));   // the water that drew them did not come from farther
   vec3 c = uGround * (0.9 + 0.2 * patches) * (1.0 - 0.2 * strong * smoothstep(0.58, 0.8, damp));
   diffuseColor.rgb = mix(c, uStreak, strong * smoothstep(0.54, 0.72, line));
   diffuseColor.a = smoothstep(0.1, 0.9, away / uSoft.x + (patches - 0.5) * 0.9 + (wide - 0.5) * 0.3) * smoothstep(0.0, 0.15, away / uSoft.x)
