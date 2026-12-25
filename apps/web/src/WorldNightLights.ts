@@ -3,13 +3,13 @@ import {installGroundOcclusion,WorldMapTexture} from './WorldGroundOcclusion.ts'
 /** A roof takes no light from the lamps under it: how much of a pool a surface keeps, by how far it lies above the pool's
  *  base (`rise`, metres) and how far it faces up (`up`: 1 a floor, 0 a wall, -1 a ceiling). Walls, ceilings and everything
  *  below ROOF_FROM keep all of it. The ground never loses any: poolBase lifts a pool's base where the ground about it climbs. */
-const ROOF_FROM=2.25,ROOF_FULL=2.75;
+const ROOF_FROM=2,ROOF_FULL=2.5;
 export const UNDER_ROOF_GLSL=`float edenUnderRoof(float rise,float up){
  return 1.0-smoothstep(${ROOF_FROM.toFixed(2)},${ROOF_FULL.toFixed(2)},rise)*smoothstep(0.35,0.75,up);
 }`;
 /** A pool's base: the ground under its lamp, but no more than CLIMB below the highest ground its light reaches (a path up a
  *  hill), nor HANGS below the lamp itself (a floor under a high lamp). On ground that climbs less it is the ground. */
-const CLIMB=2,HANGS=3,RING=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)] as const);
+const CLIMB=1.75,HANGS=3,RING=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)] as const);
 export function poolBase(ground:(x:number,z:number)=>number|null,x:number,z:number,base:number,reach:number,lampY=base):number{
  let high=-Infinity;
  for(const r of [reach*.75,reach*1.5])for(const [c,s] of RING)high=Math.max(high,ground(x+c*r,z+s*r)??-Infinity);

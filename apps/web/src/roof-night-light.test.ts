@@ -12,7 +12,7 @@ const fn = new Function('smoothstep', ...args.split(',').map((a) => a.trim().spl
 const kept = (rise: number, up: number) => fn((a, b, x) => THREE.MathUtils.smoothstep(x, a, b), rise, up);
 
 test('a roof over a lamp keeps none of its light; floors, tables, walls and ceilings keep all of it', () => {
-  assert.equal(kept(3.7, 1), 0, 'flat roof'); assert.equal(kept(3, Math.cos(Math.PI / 6)), 0, 'pitched roof');
+  assert.equal(kept(3.7, 1), 0, 'flat roof'); assert.ok(kept(2.4, 1) < 0.11, 'low eave'); assert.equal(kept(3, Math.cos(Math.PI / 6)), 0, 'pitched roof');
   assert.equal(kept(0, 1), 1, 'floor'); assert.equal(kept(0.8, 1), 1, 'table'); assert.equal(kept(3, 0), 1, 'wall'); assert.equal(kept(3, -1), 1, 'ceiling');
   let most = 0; for (let y = 0; y < 4; y += 0.01) most = Math.max(most, kept(y, 1) - kept(y + 0.01, 1));
   assert.ok(most < 0.035, `no line across a stair or a slope: ${most} in a centimetre`);
@@ -43,5 +43,5 @@ test('the world\'s lamps and strings of bulbs are painted from those heights', (
   assert.equal(pools(lamp, {}, () => 0)[0].base, 0);
   assert.ok(pools(lamp, {}, (x) => x)[0].base > 2, 'a lamp at the foot of a slope');
   const flat = pools(strand, { y: 2.3 }, () => 0, 'festoon'); assert.equal(flat.length, 8); assert.ok(flat.every((p) => p.base === 0));
-  assert.ok(pools(strand, { y: 5.4 }, () => 0, 'festoon').every((p) => 3 - p.base < 2.25), 'bulbs over a balcony 3 m up light its floor');
+  assert.ok(pools(strand, { y: 5.4 }, () => 0, 'festoon').every((p) => 3 - p.base < 2), 'bulbs over a balcony 3 m up light its floor');
 });
