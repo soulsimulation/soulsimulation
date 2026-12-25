@@ -24,7 +24,7 @@ const arm = (p, name) => p.evaluate(async (name) => {
   while (now() < 30_000) { await new Promise((r) => setTimeout(r, 50)); const s = C.state(); if (!s.preparing && s.batches > 0 && s.generation > before) break; }
   const took = Math.round(now()); if (!C.state().batches) throw Error('nothing merged anew'); await P.waitFrames(8); const s = C.state();
   const kinds = {}; C.group.traverse((o) => { if (o.isMesh) for (const [k, a] of Object.entries(o.geometry.attributes)) { const key = `${k} ${a.array.constructor.name}`; kinds[key] = (kinds[key] ?? 0) + 1; } });
-  return { arm: name, took, packing: +C.ms.toFixed(1), longest: +C.longest.toFixed(1), corners: C.corners, pieces: C.pieces, limitsMB: s.mergedBytes / 1e6, cardMB: s.cardBytes / 1e6, batches: s.batches, meshes: s.batchedMeshes, skipped: s.budgetSkippedMeshes, fallback: s.fallbackLastRender, programs: S.renderer.info.programs.length, kinds };
+  return { arm: name, took, packing: +C.ms.toFixed(1), longest: +C.longest.toFixed(1), corners: C.corners, fine: C.fine, pieces: C.pieces, limitsMB: s.mergedBytes / 1e6, cardMB: s.cardBytes / 1e6, batches: s.batches, meshes: s.batchedMeshes, skipped: s.budgetSkippedMeshes, fallback: s.fallbackLastRender, programs: S.renderer.info.programs.length, kinds };
 }, name);
 /** A dark wall of a merged thing, from 1.2 m away: found from the other views by rays. */
 const darkWall = (p, views) => p.evaluate((views) => {
@@ -53,7 +53,7 @@ try {
       const { ctx, p, errors, settled } = await open(browser, world.page, hour, more), h = (r.hours[hour] = { settled, errors, arms: [] }), tag = hour.replace(':', ''); say(hour, settled);
       h.clock = await p.evaluate(async () => { const P = window.__lookProof; P.scene(); P.gap = 8; await P.waitFrames(5); return P.align(600_000, 60); });
       const all = { ...views }, wall = await darkWall(p, Object.values(views)).catch((e) => ({ failed: String(e).slice(0, 200) })); h.wall = wall; if (wall?.eye) all.wall = { eye: wall.eye, at: wall.at }; say('dark wall', JSON.stringify(wall));
-      for (const [i, name] of ['full', 'byte', 'half', 'full'].entries()) {
+      for (const [i, name] of ['full', 'fine', 'half', 'full'].entries()) {
         const a = await arm(p, name); h.arms.push(a); a.draws = {};
         for (const [v, pin] of Object.entries(all)) { await p.evaluate((pin) => window.__lookProof.aim({ ...pin, fov: 45 }), pin); await p.evaluate(() => window.__lookProof.waitFrames(8)); const s = await p.evaluate(() => window.__lookProof.shot()); png(join(out, `${tag}-${v}-${i}-${name}.png`), s); a.draws[v] = await p.evaluate(() => window.__soulsEntity.renderer.info.render.calls); }
         Object.assign(a, await p.evaluate(() => ({ buffersMB: window.__buffers.bytes / 1e6, buffers: window.__buffers.n }))); say(JSON.stringify(a)); save();
@@ -71,7 +71,7 @@ try {
     const turn = async (n) => p.evaluate((n) => window.__lookProof.time(n), n), row = (t) => Object.fromEntries(['cpu', 'interval', 'gpu'].map((k) => [k, { median: mid(t[k]), p90: mid(t[k], 0.9), n: t[k].length }]));
     r.pack = []; for (const [v, pin] of Object.entries(views)) {
       await p.evaluate((pin) => window.__lookProof.aim({ ...pin, fov: 45 }), pin); await p.evaluate(() => window.__lookProof.waitFrames(8)); const first = await turn(40), n = Math.max(40, Math.round((+secs * 1000) / mid(first.interval))), turns = (r.views[v] = []);
-      for (const name of ['full', 'byte', 'byte', 'full', 'full', 'byte', 'byte', 'full']) { const a = await arm(p, name); r.pack.push(a); const load = loadavg()[0], t = await turn(n); turns.push({ arm: name, load: [load, loadavg()[0]], ...row(t), disjoint: t.disjoint }); say(v, name, JSON.stringify(turns.at(-1))); save(); }
+      for (const name of ['full', 'fine', 'fine', 'full', 'full', 'fine', 'fine', 'full']) { const a = await arm(p, name); r.pack.push(a); const load = loadavg()[0], t = await turn(n); turns.push({ arm: name, load: [load, loadavg()[0]], ...row(t), disjoint: t.disjoint }); say(v, name, JSON.stringify(turns.at(-1))); save(); }
     }
   }
 } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); process.exitCode = 1; } finally { await Promise.race([browser?.close().catch(() => {}), sleep(10_000)]); await Promise.race([world?.stop?.().catch(() => {}), sleep(20_000)]); process.exit(); }
