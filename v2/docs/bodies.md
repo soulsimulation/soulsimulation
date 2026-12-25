@@ -132,7 +132,7 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    both are standard), even while it is still walking there (once it has arrived, only where it stands on that node),
    or it stands at rest that near it, not carried. Where nobody can stand on the point itself (by a wall or a counter,
    #10036), whoever ends beside that body is done the same way: within 1.5 m of the point, on ground from which its
-   walk reaches that body's place. A body walking past,
+   walk reaches where that body stands. A body walking past,
    or holding or standing on a place a ring out, has not taken it, and a walk that ends more than 0.4 m short of a
    point nobody has taken ends `walk.stopped-short`. Such an end carries field 7 (how far short, mm) and field 11,
    the body that has taken the point (for a walk held off by a body at rest nearer it with nobody on the point, the

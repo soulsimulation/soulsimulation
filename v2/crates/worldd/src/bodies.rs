@@ -2674,12 +2674,6 @@ impl Bodies {
     /// both are standard. A body only walking past, or holding or standing on a place farther off (a ring out), has not
     /// taken it. The nearest such body; the smaller id of two as near.
     fn taken_by(&self, body: Id, node: Id, p: Vec3) -> Option<Id> {
-        self.taken_at(body, node, p).map(|(by, _)| by)
-    }
-
-    /// [`Self::taken_by`], and the place that body has by the point, µm in `node`'s frame: its granted place or where it
-    /// stands, the nearer.
-    fn taken_at(&self, body: Id, node: Id, p: Vec3) -> Option<(Id, Vec3)> {
         let size = |b: Id| {
             self.runner
                 .controller
@@ -2734,27 +2728,32 @@ impl Bodies {
             .chain(still)
             .filter_map(|(b, q)| {
                 let d = gap(q);
-                (d < room(size(b))).then_some((d, b, q))
+                (d < room(size(b))).then_some((d, b))
             })
-            .min_by_key(|(d, b, _)| (*d, *b))
-            .map(|(_, b, q)| (b, q))
+            .min()
+            .map(|(_, b)| b)
     }
 
-    /// Whether `body` stands beside the one that has taken point `p` of node `node` (µm, [`Self::taken_at`]): within
-    /// [`HELD_BESIDE_MM`] of the point, on ground from which its walk may reach that one's place (`View::stand_reached`).
-    /// Asked of that place and not of the point: by a counter or a wall nobody can stand on the point itself, and
-    /// whoever was sent there stands a little off it.
+    /// Whether `body` stands beside the one that has taken point `p` of node `node` (µm, [`Self::taken_by`]: at rest there,
+    /// or granted a place there): within [`HELD_BESIDE_MM`] of the point, on ground from which its walk may reach where
+    /// that one stands (`View::stand_reached`). Asked of where that one stands and not of the point: by a counter or a
+    /// wall nobody can stand on the point itself, and whoever was sent there stands a little off it.
     fn beside_taken(&mut self, body: Id, node: Id, p: Vec3) -> bool {
-        self.gap_to(body, node, p)
-            .is_some_and(|mm| mm <= HELD_BESIDE_MM)
+        if let Some(holder) = self.taken_by(body, node, p)
             && self
-                .taken_at(body, node, p)
-                .zip(self.pose(body))
-                .is_some_and(|((_, place), from)| {
-                    self.town
-                        .view_for(body)
-                        .is_ok_and(|v| v.stand_reached(node, place, from).is_some())
-                })
+                .gap_to(body, node, p)
+                .is_some_and(|mm| mm <= HELD_BESIDE_MM)
+            && let Some(from) = self.pose(body)
+            && let Some((on, there)) = self.pose(holder)
+        {
+            on == node
+                && self
+                    .town
+                    .view_for(body)
+                    .is_ok_and(|v| v.stand_reached(on, there, from).is_some())
+        } else {
+            false
+        }
     }
 
     /// The other body standing nearest point `p` of node `node` (µm), within [`HELD_OFF_NEAR`] of it on the plan: the
