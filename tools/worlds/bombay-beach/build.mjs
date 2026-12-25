@@ -99,8 +99,8 @@ const land = [
     { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
     // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
     wide(100)),
-  ...paint('salt-flats', L.FLATS, 'flat', 60, 0.15, { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }, 's', undefined, { mosaic: 0.9, close: 0.8, tracks: 0.6 }),
-  ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.4, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's', undefined, { lines: 0.75, every: 17, mosaic: 0.7, close: 1, tracks: 0.8, streak: TONE.shell }),
+  ...paint('salt-flats', L.FLATS, 'flat', 60, 0.35, { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }, 's', undefined, { mosaic: 0.9, close: 0.8, tracks: 0.6 }),
+  ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.9, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's', undefined, { lines: 0.75, every: 17, mosaic: 0.7, close: 1, tracks: 0.8, streak: TONE.shell }),
   // wet mud, then a film of water: the land goes on under the sea
   ...paint('wrack', L.WRACK, 'beach', 4, 0, undefined, '', undefined, { fine: true, lines: 1, every: 3, mosaic: 0.5, close: 1, mud: TONE.weed, streak: TONE.shell }),
   ...paint('wet-rim', L.WET_RIM, 'wet', 3, 0, undefined, '', undefined, { close: 0.7, wet: 1 }),
