@@ -300,6 +300,62 @@ fn i9142_three_hear_once_how_many_a_sheet_takes() {
     assert!(said.len() <= 3, "said {} times in a minute", said.len());
 }
 
+/// Stools stand all over the floor from which the sheet would be taken over, so nobody has a place there, and the creator
+/// clears them away again. Nothing on the ground has moved meanwhile. The build finds its places then and lays the sheet.
+#[test]
+fn i9142_a_joined_build_goes_on_once_the_floor_above_is_cleared() {
+    let mut one = floor("upper-sheet-cleared", 5, 1);
+    let (w, socket, author) = (&one.row.w, &one.row.socket, one.row.author);
+    let (copy, rules) = served_copy(w);
+    let t = copy.tree();
+    let floors = one.row.slots[..FIRST - 1].iter().zip(1..);
+    let floors = floors.filter(|(s, _)| slot_kind(&s.1) == "mars:plywood_sheet");
+    let floors: Vec<Id> = floors
+        .map(|(_, k)| in_slot(t, one.row.row, k).unwrap())
+        .flat_map(|sheet| t.children(t.handle(sheet).unwrap()).unwrap().to_vec())
+        .map(|h| t.node(h).unwrap())
+        .filter(|n| n.kind().as_str().starts_with(replica::kinds::ways::FLOOR))
+        .map(|n| n.id())
+        .collect();
+    assert_eq!(floors.len(), 4);
+    let spots = [-650, 0, 650].into_iter();
+    let spots = spots.flat_map(|x| [-300, 300].map(|z| v3(x * 1_000, 19_000, z * 1_000)));
+    let ops: Vec<Op> = (floors.iter())
+        .flat_map(|on| spots.clone().map(move |p| (*on, p)))
+        .zip(1..)
+        .map(|((on, p), k)| {
+            let mut op = on_ground(w, &rules, "eden:stool", (0, 0));
+            let Op::Place {
+                name, parent, at, ..
+            } = &mut op
+            else {
+                unreachable!()
+            };
+            (*name, *parent, at.position) = (k, Ref::Node(on), p);
+            at.support = Support::Surface {
+                surface: on,
+                height: 19_000,
+            };
+            op
+        })
+        .collect();
+    // Numbers no other edit of the run has.
+    let stools = super::member_bay::edit_from(w, socket, author, 1_000_000, &ops, true);
+    let nobody = |one: &Floor| (one.told().last()).is_some_and(|t| t.contains("no place on the floors"));
+    pass(w, Duration::from_secs(60));
+    println!("with the stools there:\n{}", one.told().join("\n"));
+    assert!(nobody(&one), "{:?}", one.told());
+    let ops: Vec<Op> = (stools.values())
+        .map(|id| Op::Remove {
+            node: Ref::Node(*id),
+        })
+        .collect();
+    super::member_bay::edit_from(w, socket, author, 1_000_100, &ops, true);
+    one.from = world_tick(w);
+    one.lay(1, Duration::from_secs(300));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
 /// Six lay the upper floor, one sheet after another.
 #[test]
 fn i9142_a_joined_build_lays_its_upper_floor() {
