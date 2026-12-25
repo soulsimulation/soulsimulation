@@ -30,8 +30,8 @@
 //!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
 //!   a mouth or walls a walker in. With neither, it steps back from a body at rest not waiting that is nearer than the
 //!   two keep apart at rest (the world's distance for their sizes, `Host::apart`, #7359). A walker without leave inside [`KEEP`] of the near end steps back out of it,
-//!   or aside where straight back leads nowhere (the ground ends there, or a body stands there), until whoever is carried
-//!   toward it has landed; one in the queue of a step between two floors keeps out of the mouth it landed from too, and
+//!   or, at a step, aside where straight back leads nowhere (the ground ends there, or a body stands there), until whoever
+//!   is carried toward it has landed; one in the queue of a step between two floors keeps out of the mouth it landed from too, and
 //!   first of all out of the way of a walker let in close by (`Route::out_of_way`, #10258), for on a short piece the two
 //!   mouths lie together. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
@@ -1173,12 +1173,13 @@ impl Skill for Route {
                     host.step_position(walking(step), self.tick)
                         .map(|q| mouth([q.x, q.z]).0 - off)
                 };
-                // Straight back is no way out where the ground ends behind it (a short piece of a deck, a landing) or
-                // a body stands there: then square to it, along the edge, to the side that leads farther out.
+                // At a step, straight back is no way out where the ground ends behind it (a short piece of a deck) or a
+                // body stands there: then square to it, along the edge, to the side that leads farther out. In front of
+                // a stair that only put it among those who come out (#10258).
                 let back = kept(want);
                 let most = half * self.tick / 1_000_000;
                 let step = match gains(back) {
-                    Some(g) if g < most / 4 => {
+                    Some(g) if at_step && g < most / 4 => {
                         [[-want[1], want[0]], [want[1], -want[0]]]
                             .into_iter()
                             .map(kept)

@@ -88,10 +88,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    toward it (#6263). **Two links to one place (#10258).** The ends of two links can lie nearer each other than two
    bodies' room (the steps on the two sides of a short piece of deck). An ordinary crossing waits while somebody being
    carried over another link lands within 315 mm of where it would land. Whoever stands in the mouth a body is carried
-   toward keeps out of it until that one has landed: straight back, or, where that leads nowhere (the ground ends, or a
-   body stands there), aside along the edge. Whoever waits at a step keeps out of the mouth it landed from as well,
-   steps out of the way of a walker let in close by, and makes room for one that has to come out of a mouth; at a stair
-   or a doorway a queue stands as before, for there the same rules walled in whoever came out. A step
+   toward keeps out of it until that one has landed: straight back. Whoever waits at a step also goes aside along the edge
+   where straight back leads nowhere (the ground ends, or a body stands there), keeps out of the mouth it landed from
+   as well, steps out of the way of a walker let in close by, and makes room for one that has to come out of a mouth;
+   at a stair or a doorway a queue stands as before, for there the same rules walled in whoever came out. A step
    between two floors is walked over without turns until it has stood still for 2 s while somebody waited: from then
    until nobody waits for it its walkers go by its turns too (it shows fields 42 and 43), and a turn not used within 2 s
    passes on to the next; so does a direction in which nobody could land for 2 s, when the other can. Neither starts
