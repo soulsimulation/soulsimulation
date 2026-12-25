@@ -66,11 +66,14 @@
 //! - **Each side by itself.** An operator of the site may edit a world beside its creator ([`replica::operator`]). An
 //!   undo or a redo that names no edit is of the newest one of the asker's own side: the creator's (with a creator's
 //!   before a hand-over, and a helper's), or that operator's. One of another side is turned only by its name. Newer
-//!   edits of another side stand and keep what they wrote, for a redo too, and where all of such an edit stays by them it is
-//!   not turned, as one that is named is not. A new edit clears the redo of its own side alone.
+//!   edits of another side stand and keep what they wrote ([`Why::Edited`]), for a redo too, and where all of such an edit
+//!   stays, some of it by them or by a thing of theirs, it is not turned: it is that side's next still
+//!   ([`Reversed::stands`]), until theirs is gone or an older one is named. What only a Soul or the world changed holds it
+//!   no more than without them. A new edit clears the redo of its own side alone.
 //! - **Bound.** The history keeps at most [`KEPT_MOST`] bytes of inverse effects (64 MiB, an eighth of today's 512 MB
-//!   journal cap), measured as their encoded size; the oldest batches leave first, whichever side's they are, and can no
-//!   longer be undone.
+//!   journal cap), measured as their encoded size. What another side than the one that edits or undoes has undone leaves
+//!   first, the furthest from being redone before its next; then the oldest batches, whichever side's they are, which can
+//!   no longer be undone.
 
 mod left;
 #[cfg(test)]
@@ -1100,6 +1103,9 @@ pub struct Reversed {
     pub unshown: BTreeSet<Id>,
     /// Who made the batch, and when.
     pub made: Made,
+    /// It was asked for without its name, and all of it stays, some by a newer edit of another side: it was not turned and
+    /// is the next one of its side still.
+    pub stands: bool,
 }
 
 /// Who made an edit (none: no creator did), and when.
@@ -1510,7 +1516,7 @@ impl History {
         batch.unshown = unshown(batch.told_of(), before, live.tree(), closes);
         self.since.watch(batch.told_of());
         self.done.push_back(Arc::new(batch));
-        self.trim();
+        self.trim(own);
     }
 
     /// The world wrote `part`: who changed the things that the batches kept name is told with what an undo leaves
@@ -1549,19 +1555,38 @@ impl History {
         })
     }
 
+    /// The edits that stand and are newer than the `i`th done, or with `redo` those of another side that were made since
+    /// the `i`th undone was.
+    fn later(&self, redo: bool, i: usize) -> Vec<&Arc<Batch>> {
+        let of = self.one(redo, i).expect("one it names");
+        match redo {
+            false => self.done.range(i + 1..).collect(),
+            true => {
+                let others = |b: &&Arc<Batch>| b.side != of.side && b.made > of.made;
+                self.done.iter().filter(others).collect()
+            }
+        }
+    }
+
+    /// Whether one of those ([`History::later`]) is why `s` stays: it wrote that itself, or what is in the way is a thing
+    /// of its own that nobody but an edit has put there.
+    fn edited(&self, redo: bool, i: usize, s: &Stays) -> bool {
+        let by = match s.why {
+            Why::Edited => return true,
+            Why::Holds(by) | Why::With(by) | Why::Taken(Some(by)) => by,
+            _ => return false,
+        };
+        let names = |b: &&Arc<Batch>| b.told_of().any(|id| id == by);
+        self.since.by(by, Fact::Place).is_none() && self.later(redo, i).iter().any(names)
+    }
+
     /// The facts of the things of the `i`th edit done that newer ones which stand wrote: an undo leaves them, for they are
     /// those edits' by now, also where one wrote again what this one had. None for the newest. With `redo`, of the things
     /// of the `i`th one undone, and only those that another side wrote since it was made: that side's edits cleared no redo.
     fn newer(&self, redo: bool, i: usize) -> Newer {
         let mut newer = Newer::new();
         let of = self.one(redo, i).expect("one it names");
-        let since: Vec<&Arc<Batch>> = match redo {
-            false => self.done.range(i + 1..).collect(),
-            true => {
-                let others = |b: &&Arc<Batch>| b.side != of.side && b.made > of.made;
-                self.done.iter().filter(others).collect()
-            }
-        };
+        let since = self.later(redo, i);
         if since.is_empty() {
             return newer;
         }
@@ -1636,13 +1661,14 @@ impl History {
     }
 
     /// What the creator is told of the edits kept, newest first, at most `most` of them, and how many older ones are
-    /// kept: every undone edit a redo would bring back, the next one first, then those an undo would take back. With
+    /// kept: every undone edit a redo would bring back, of each side its next one first, then those an undo would take
+    /// back. With
     /// `before`, those before the edit of that `first` (which may be 0, the world's first effect: #8936).
     pub fn told(&self, before: Option<u64>, most: usize) -> (Vec<kept::Edit>, u64) {
         let all = self.undone.iter().rev().chain(self.done.iter().rev());
         let skip = match before {
             None => 0,
-            // One no longer kept has none before it that is: the oldest leave first.
+            // After one no longer kept nothing is told: asked from the newest again, the list is whole.
             Some(f) => all
                 .clone()
                 .position(|b| b.first == f)
@@ -1724,20 +1750,18 @@ impl History {
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
         let b = self.one(redo, i).expect("one it names");
-        let all = if redo {
-            self.undone.len()
-        } else {
-            self.done.len()
-        };
         let newer = self.newer(redo, i);
-        // One that another side's edits came after is asked as one that is named.
-        let named_one = named_one || i + 1 < all || !newer.is_empty();
         let of = (&**b, &newer);
-        let (r, next) = self.reverse(of, live, world, actor, at, found, rule, named(redo))?;
-        // One that is named and of which all stays is not turned: it can be named again, once what holds it is gone.
+        let (mut r, next) = self.reverse(of, live, world, actor, at, found, rule, named(redo))?;
+        // One that is named and of which all stays is not turned: it can be named again, once what holds it is gone. Nor
+        // is the next one while a newer edit of another side holds it; what a Soul changed would hold it for good, and
+        // shut the older ones.
         let held = |s: &Stays| !matches!(s.why, Why::Gone | Why::Never);
-        if named_one && r.part.effects.is_empty() && r.stays.iter().any(held) {
-            return Ok(r);
+        if r.part.effects.is_empty() {
+            r.stands = !named_one && r.stays.iter().any(|s| self.edited(redo, i, s));
+            if r.stands || (named_one && r.stays.iter().any(held)) {
+                return Ok(r);
+            }
         }
         self.since.watch(next.told_of());
         let was = match redo {
@@ -1747,12 +1771,13 @@ impl History {
         if let Some(b) = was {
             self.since.forget(b.told_of());
         }
+        let of = next.side;
         let next = Arc::new(next);
         match redo {
             true => self.done.push_back(next),
             false => self.undone.push(next),
         }
-        self.trim();
+        self.trim(of);
         self.beside.extend(stands_for(&r.beside));
         let since = &self.since;
         self.beside.retain(|(id, _), _| since.names(*id));
@@ -1770,11 +1795,9 @@ impl History {
         at: Micros,
         rule: Rule<'_>,
     ) -> Result<Rewound, Refused> {
-        let Some(i) = self
-            .done
-            .iter()
-            .rposition(|b| b.step.as_ref() == Some(step))
-        else {
+        let own = side(actor);
+        let is = |b: &Arc<Batch>| b.side == own && b.step.as_ref() == Some(step);
+        let Some(i) = self.done.iter().rposition(is) else {
             return Err(Refused {
                 op: None,
                 name: "undo.step-unknown",
@@ -1782,7 +1805,7 @@ impl History {
             });
         };
         let mut parts = Vec::new();
-        let own = self.done.range(i + 1..).filter(|b| b.side == side(actor));
+        let own = self.done.range(i + 1..).filter(|b| b.side == own);
         let own: Vec<u64> = own.map(|b| b.first).collect();
         for first in own.into_iter().rev() {
             let Some(i) = self.done.iter().rposition(|b| b.first == first) else {
@@ -1904,6 +1927,7 @@ impl History {
                     by: b.told.by,
                     at: b.told.at,
                 },
+                stands: false,
             },
             next,
         ))
@@ -2027,12 +2051,18 @@ impl History {
         b
     }
 
-    /// Drops the oldest batches while more than the limit is kept.
-    fn trim(&mut self) {
+    /// Drops batches while more than the limit is kept, `own` the side whose edit was made or turned: those another side
+    /// has undone first, which it may never do again and which nothing else would clear, then the oldest done.
+    fn trim(&mut self, own: Side) {
         self.kept = self.done.iter().chain(&self.undone).map(|b| b.kept).sum();
-        while self.kept > self.limit
-            && let Some(b) = self.done.pop_front()
-        {
+        while self.kept > self.limit {
+            // The first undone is the furthest from its side's next redo.
+            let others = self.undone.iter().position(|b| b.side != own);
+            let b = match others {
+                Some(i) => Some(self.undone.remove(i)),
+                None => self.done.pop_front(),
+            };
+            let Some(b) = b else { break };
             self.kept -= b.kept;
             self.since.forget(b.told_of());
         }

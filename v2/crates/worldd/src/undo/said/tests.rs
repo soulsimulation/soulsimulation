@@ -31,6 +31,7 @@ fn left(live: &Replica, hidden: Hidden<'_>, stays: Vec<Stays>) -> Said {
         stopped: Vec::new(),
         unshown: BTreeSet::new(),
         made: Made::default(),
+        stands: false,
     };
     said(live.tree(), &parse(ENTRIES).unwrap(), hidden, &r, false).expect("it left something")
 }
@@ -176,6 +177,7 @@ fn i10401_what_is_gone_is_told_of_as_it_was() {
         stopped: Vec::new(),
         unshown: BTreeSet::new(),
         made: Made::default(),
+        stands: false,
     };
     let open = |_: &Tree, _: Id| false;
     let says = |r: &Reversed| said(live.tree(), &parse(ENTRIES).unwrap(), &open, r, false).unwrap();
@@ -271,6 +273,7 @@ fn i10415_what_stands_beside_its_place_is_named_unless_it_is_not_for_everyone() 
         beside: [a, b].map(|id| (id, Aside { from, at, by })).into(),
         unshown: BTreeSet::new(),
         made: Made::default(),
+        stands: false,
     };
     let entries = parse(ENTRIES).unwrap();
     let says = |hidden: Hidden<'_>| said(live.tree(), &entries, hidden, &r, false).unwrap();
@@ -321,6 +324,7 @@ fn i10415_where_it_stands_and_what_stays_are_said() {
             beside: [(a, Aside { from, at, by })].into(),
             unshown: BTreeSet::new(),
             made: Made::default(),
+            stands: false,
         };
         let all = said(tree, &entries, &open, &r, false).unwrap();
         println!("{}", all.words);
@@ -386,6 +390,28 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
     assert_eq!(all.left, [name(CHANGED), name(NO_UNDO)]);
     let whys: Vec<_> = all.stays.iter().map(|s| s.why.as_str()).collect();
     assert_eq!(whys, ["no-undo", "changed"]);
+    // What another side's newer edit holds is still the asker's next one: the words say how to go past it.
+    let held = vec![stays(a, Fact::Field(31), Why::Edited)];
+    let mut held = Reversed {
+        part: crate::undo::part_on(&live, Vec::new()).expect("a part").into(),
+        reverses: 0,
+        weather_stays: false,
+        stays: held,
+        beside: Default::default(),
+        stopped: Vec::new(),
+        unshown: BTreeSet::new(),
+        made: Made::default(),
+        stands: true,
+    };
+    let boot = parse(ENTRIES).unwrap();
+    for (redo, next) in [(false, STILL_STANDS), (true, STILL_UNDONE)] {
+        let told = said(live.tree(), &boot, &open, &held, redo).expect("it stays");
+        assert!(told.words.ends_with(&format!("{a_is}'s wind up{next}")), "{}", told.words);
+        assert_eq!(told.stays[0].why, name("changed"));
+    }
+    held.stands = false;
+    let told = said(live.tree(), &boot, &open, &held, false).expect("it stays");
+    assert!(told.words.ends_with("next: change by hand what should be otherwise"));
     // One that is not for everyone is counted with its kind of reason.
     let never = vec![stays(a, Fact::Field(199), Why::Never)];
     let none = left(&live, &|_, _| true, never);
@@ -402,6 +428,7 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
         stopped: vec![b],
         unshown: BTreeSet::new(),
         made: Made::default(),
+        stands: false,
     };
     let entries = parse(ENTRIES).unwrap();
     let all = said(live.tree(), &entries, &open, &r, false).expect("it says so");

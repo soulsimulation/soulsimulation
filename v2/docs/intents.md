@@ -439,7 +439,9 @@ where it stepped off.
     An undo or a redo with no name is of the newest edit of the asker's own side: the creator's, or that operator's of
     the site. One of the other side is turned by its name alone, and the receipt says then whose edit it was and how long
     ago it was made (rule 8: `souls:operators-edit`, to an operator `souls:creators-edit`). What the other side wrote
-    since stays, for a redo too, and a new edit clears the redo of its own side alone.
+    since stays, for a redo too, and a new edit clears the redo of its own side alone. Where all of the asker's newest
+    edit stays, some of it by the other side's, it is not turned and is the next one still: the answer says so, and that
+    an older one is turned by its name.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body

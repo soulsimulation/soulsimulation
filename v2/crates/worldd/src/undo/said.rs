@@ -43,6 +43,10 @@ pub const AT_REST: &str = "souls:at-rest";
 pub const OPERATORS_EDIT: &str = "souls:operators-edit";
 pub const CREATORS_EDIT: &str = "souls:creators-edit";
 
+/// How to go on where the next one was not turned, for a newer edit of another side holds it ([`Reversed::stands`]).
+const STILL_STANDS: &str = "; next: that edit still stands and is the newest of your own: name an older one to go past it";
+const STILL_UNDONE: &str = "; next: that edit is still undone and is the next of your own: name another to go past it";
+
 /// How many of the facts left the words name; the rest are counted.
 const NAMED_MOST: usize = 3;
 
@@ -230,6 +234,8 @@ pub fn said(
     let first_is_gone =
         |s: &&Stays| matches!(s.why, Why::GoneOn(first) if tree.handle(first).is_none());
     let next = match (went.is_empty(), changed.iter().chain(&never).any(by_hand)) {
+        _ if r.stands && redo => STILL_UNDONE,
+        _ if r.stands => STILL_STANDS,
         (false, _) if went.iter().all(first_is_gone) => "; next: put it behind another at a stop",
         (false, _) => "; next: put it behind the other at a stop",
         (true, true) => "; next: change by hand what should be otherwise",
@@ -330,6 +336,7 @@ fn fact(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> Stayed {
             let by = by.and_then(|a| seen(tree, a));
             ("changed", by.filter(|body| !hidden(tree, *body)))
         }
+        Why::Edited => ("changed", None),
         Why::Holds(what) => ("holds", Some(what).filter(|what| !hidden(tree, *what))),
         Why::InUse => ("in-use", None),
         Why::Gone => ("gone", None),
@@ -385,7 +392,7 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
             _ => "by someone".to_owned(),
         },
         Why::Changed(Some(_)) => "by the world".to_owned(),
-        Why::Changed(None) | Why::Never => return what,
+        Why::Changed(None) | Why::Edited | Why::Never => return what,
         Why::Holds(other) if hidden(tree, other) => {
             "somebody put something in it or on it".to_owned()
         }

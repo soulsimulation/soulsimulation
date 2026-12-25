@@ -1878,7 +1878,10 @@ fn an_undo_or_redo_past_the_other_sides_edits_leaves_what_they_wrote() {
     let was = (standing(&w), w.live.version());
     let r = w.undo(&mut ok()).expect("nothing to turn");
     assert_eq!(facts(&r), [(cr, Fact::Field(FIELD))]);
+    assert!(r.stands && r.stays[0].why == Why::Edited, "{:?}", r.stays);
     assert_eq!((standing(&w), w.live.version()), was, "it stands as before");
+    let named = w.undo_of(was.0[1]).expect("nothing to turn");
+    assert!(!named.stands, "asked for by its name");
     w.as_operator(|w| w.undo(&mut ok())).expect("its own");
     w.undo(&mut ok()).expect("and now the creator's");
     assert_eq!(now(&w), is(1));
@@ -1887,6 +1890,7 @@ fn an_undo_or_redo_past_the_other_sides_edits_leaves_what_they_wrote() {
     w.as_operator(|w| w.set(cr, 1, None));
     let r = w.redo().expect("nothing to turn");
     assert_eq!(facts(&r), [(cr, Fact::Field(FIELD))]);
+    assert!(r.stands);
     assert_eq!(now(&w), is(1), "the operator's");
     for _ in 0..2 {
         w.as_operator(|w| w.undo(&mut ok())).expect("its own");
@@ -1914,7 +1918,8 @@ fn a_rewind_leaves_the_other_sides_edits() {
     let mut w = W::new(KEPT_MOST);
     let (_, cr, key, _) = w.furnish(Some("frame"));
     let walls = w.set(cr, 2, Some("walls"));
-    w.as_operator(|w| w.set(key, 9, None));
+    // A step of the same names, of the operator's: not the one to go back to.
+    w.as_operator(|w| w.set(key, 9, Some("frame")));
     let roof = w.set(cr, 3, Some("roof"));
     let step = Step {
         build: "house".to_owned(),
@@ -1930,6 +1935,130 @@ fn a_rewind_leaves_the_other_sides_edits() {
     assert_eq!(turned, [first(&roof.part), first(&walls.part)]);
     assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(1)));
     assert_eq!(field(&w, key, FIELD), Some(Value::Uint(9)));
+}
+
+/// What a Soul or the world changed holds an edit for good, so it is stepped past whatever the other side did since: an
+/// undo, a redo and a rewind each reach the older ones, as they do where nobody else edits.
+#[test]
+fn what_a_soul_changed_shuts_no_older_edit_while_the_other_side_edits() {
+    let world = || {
+        let mut w = W::new(KEPT_MOST);
+        let (room, cr, key, _) = w.furnish(Some("frame"));
+        w.set(key, 4, Some("walls"));
+        w.set(cr, 2, Some("roof"));
+        (w, room, cr, key)
+    };
+    let elsewhere = |w: &mut W, room: Id, x: i64| {
+        let crate_ = kind(&w.header, "souls:crate");
+        let ops = vec![place(7, &crate_, Ref::Node(room), spot(x, None))];
+        w.as_operator(|w| w.edit(ops, None));
+    };
+    let is = |n: u64| Some(Value::Uint(n));
+    let (mut w, room, cr, key) = world();
+    elsewhere(&mut w, room, 4);
+    w.sets(cr, FIELD, Value::Uint(7));
+    let r = w.undo(&mut ok()).expect("stepped past");
+    assert_eq!((facts(&r), r.stands), (vec![(cr, Fact::Field(FIELD))], false));
+    w.undo(&mut ok()).expect("the older one");
+    assert_eq!([cr, key].map(|id| field(&w, id, FIELD)), [is(7), is(0)]);
+    // The same for a redo, whose next is the older one.
+    elsewhere(&mut w, room, 6);
+    w.sets(key, FIELD, Value::Uint(8));
+    let r = w.redo().expect("stepped past");
+    assert_eq!((facts(&r), r.stands), (vec![(key, Fact::Field(FIELD))], false));
+    w.redo().expect("the newer one");
+    assert_eq!(w.redo().unwrap_err().name, "undo.nothing-to-redo");
+    // And for a rewind.
+    let (mut w, room, cr, key) = world();
+    elsewhere(&mut w, room, 4);
+    w.sets(cr, FIELD, Value::Uint(7));
+    let step = Step {
+        build: "house".to_owned(),
+        name: "frame".to_owned(),
+    };
+    let actor = w.creator();
+    let r = w
+        .history
+        .rewind(&mut w.live, &w.world, actor, &step, 50_000, &mut ok())
+        .expect("rewound");
+    assert_eq!((r.parts.len(), r.stopped), (2, None));
+    assert_eq!([cr, key].map(|id| field(&w, id, FIELD)), [is(7), is(0)]);
+    assert_eq!(standing(&w).len(), 2, "its first step and the operator's");
+}
+
+/// A thing of the other side's that is in the way holds an edit as what that side wrote does; one that a Soul or the
+/// world put there does not.
+#[test]
+fn a_thing_of_the_other_sides_holds_an_edit_until_it_is_gone() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, ..) = w.furnish(None);
+    let [crate_, key] = ["souls:crate", "souls:key"].map(|k| kind(&w.header, k));
+    let one = |w: &mut W| {
+        let ops = vec![place(7, &crate_, Ref::Node(room), spot(4, None))];
+        w.edit(ops, None).names[&7]
+    };
+    let there = |w: &W, id: Id| w.live.tree().handle(id).is_some();
+    let holds = one(&mut w);
+    let inside = w.as_operator(|w| {
+        let ops = vec![place(8, &key, Ref::Node(holds), spot(0, Some(1)))];
+        w.edit(ops, None).names[&8]
+    });
+    let was = (standing(&w), w.live.version());
+    let r = w.undo(&mut ok()).expect("nothing to turn");
+    assert_eq!((r.stands, r.stays[0].why), (true, Why::Holds(inside)));
+    assert_eq!((standing(&w), w.live.version()), was, "it stands as before");
+    w.as_operator(|w| w.undo(&mut ok())).expect("its own");
+    let r = w.undo(&mut ok()).expect("and now the creator's");
+    assert!(!r.stands && !there(&w, holds), "{:?}", r.stays);
+    // One that the world put in it, while an edit of the other side's is the newest of all.
+    let holds = one(&mut w);
+    w.as_operator(|w| w.set(room, 5, None));
+    let inside = w.puts(holds, "souls:key", spot(0, Some(1)));
+    let older = standing(&w)[2];
+    let r = w.undo(&mut ok()).expect("stepped past");
+    assert_eq!((r.stands, r.stays[0].why), (false, Why::Holds(inside)));
+    assert!(there(&w, holds));
+    assert_eq!(standing(&w)[1], older, "the next one");
+}
+
+/// What one side undid and may never do again gives way before the other side's edits, the furthest from being redone
+/// first; the asker's own undone ones do not.
+#[test]
+fn what_one_side_undid_takes_no_room_from_the_others_edits() {
+    let run = |limit: usize| {
+        let mut w = W::new(limit);
+        let (room, cr, key, _) = w.furnish(None);
+        let crate_ = kind(&w.header, "souls:crate");
+        let one = |n: u64| place(n, &crate_, Ref::Node(room), spot(n as i64, None));
+        w.as_operator(|w| {
+            w.set(key, 9, None);
+            w.edit((4..44).map(one).collect(), None);
+            w.undo(&mut ok()).expect("the large one");
+            w.undo(&mut ok()).expect("the small one");
+        });
+        for n in 2..=4 {
+            w.set(cr, n, None);
+        }
+        (w, cr, key)
+    };
+    let (w, ..) = run(KEPT_MOST);
+    assert_eq!((w.history.undone.len(), standing(&w).len()), (2, 4));
+    let limit = w.history.kept - 1;
+    let (mut w, cr, key) = run(limit);
+    assert!(w.history.kept <= limit);
+    assert_eq!(standing(&w).len(), 4, "all of the creator's");
+    w.as_operator(W::redo).expect("its next one is still there");
+    assert_eq!(field(&w, key, FIELD), Some(Value::Uint(9)));
+    let none = w.as_operator(W::redo).unwrap_err();
+    assert_eq!(none.name, "undo.nothing-to-redo");
+    for _ in 0..3 {
+        w.undo(&mut ok()).expect("undone");
+    }
+    assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(1)));
+    for _ in 0..3 {
+        w.redo().expect("its own are not cleared for room");
+    }
+    assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(4)));
 }
 
 /// The names of the edits that can be undone, the newest first.
