@@ -2818,15 +2818,21 @@ fn feed_out(
             sim::ground::scene::xform_to(tree, tree.handle(part)?, tree.handle(ground)?).ok()?;
         let axis = load.lies_along(x.rot).ok()??;
         let m = x.rot.rotate(load.middle).ok()?;
-        Some(([x.pos.x + m.x, x.pos.z + m.z], axis))
+        Some(([x.pos.x + m.x, x.pos.z + m.z], axis, x.pos.y))
     })();
-    let Some((middle, axis)) = pose else {
+    let Some((middle, axis, lies)) = pose else {
         return Ok(None);
     };
     let stands_in = || tree.node(tree.handle(part)?)?.parent();
     let Some(bay) = lies_in.or_else(stands_in) else {
         return Ok(None);
     };
+    // #9142: one that lies on a floor is slid out as if it lay in the middle of it, wherever it does.
+    let off_floor = lies_in.and_then(|plan| {
+        let at = Vec3::new(middle[0], lies, middle[1]);
+        let m = steps::lies_above::middle_of_floor(tree, (plan, ground), at)?;
+        Some([m[0] - middle[0], m[1] - middle[1]])
+    });
     let [lo, hi] = load.places();
     let at = |along: i64, y: i64| {
         let p = Load::stand_at(middle, axis, [along, 0]);
@@ -2880,8 +2886,17 @@ fn feed_out(
             walkable(body, a, b) && walks_beside(&material, a, b, class_radius(c, body))
         };
         let radius = |b: Id| class_radius(c, b);
-        let feed = crate::assembly::Feed::out(&held, &clear, &bears, &walk, &radius);
+        // How far the floor's middle is from the part's, the way its crew faces.
+        let off_middle = off_floor.map_or(0, |[x, z]| {
+            let faces = t.from.1.rotate(Vec3::new(1 << 20, 0, 0));
+            faces.map_or(0, |u| {
+                let along = i128::from(x) * i128::from(u.x) + i128::from(z) * i128::from(u.z);
+                i64::try_from(along >> 20).unwrap_or(0)
+            })
+        });
         for side in [1, -1] {
+            let mut feed = crate::assembly::Feed::out(&held, &clear, &bears, &walk, &radius);
+            feed.place = (feed.place + side * off_middle).max(-feed.half_length);
             let Some(p) = crate::assembly::fed_from_side(tree, t.from, t.to.0.y, &feed, side)
             else {
                 why.get_or_insert(
@@ -11310,6 +11325,7 @@ impl Engine {
             self.stop_refused(tr, now);
             self.came_back(tr, c, now);
             self.blocked_returns(tr, c, slots, town, now);
+            self.fetches_end(tr, c, now);
         }
         self.expire_return_probes();
         if !self.fed_holds.is_empty() {
