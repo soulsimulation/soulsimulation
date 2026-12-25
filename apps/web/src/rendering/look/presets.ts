@@ -21,7 +21,7 @@ export const DEFAULT_LOOK: LookValues = {
   // hills pale with distance
   air: { haze: 1600, hazeFrom: 40, hazeMost: 0.3 },
   // a crown towards a low sun is lit at its edge and does not mirror it
-  plants: { crownRough: tiered(1, 0) },
+  plants: { crownRough: tiered(0.89, 0) },
   // clouds with light and body in the page's own sky, #10809
   sky: { clouds: tiered(true, false) },
 };

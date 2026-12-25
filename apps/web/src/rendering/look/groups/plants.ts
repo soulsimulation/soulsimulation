@@ -18,15 +18,16 @@ export const plants = {
   dust: 1, dustColour: '#a85f38', dustHigh: 0.45,
   /** A coarser level is drawn once its flat faces stray less than this many CSS pixels from the curve. */
   strayPx: 2.8,
-  /** The least roughness of the crowns of trees, bushes and pot plants, 0: what each has. Such a crown is one smooth body, and
-   *  towards a low sun its edge mirrored the sun, white like varnish; leaves do not. Computers only. */
+  /** The least roughness of placed trees, bushes and pot plants, 0: what each has. Such a crown is one smooth body, and
+   *  towards a low sun its edge mirrored the sun, white like varnish; leaves do not. Computers only. Keep it under 0.9: from there
+   *  'environment-rough' takes part, and a crown dressed again would need another program than the one asked for ahead. */
   crownRough: 0,
 };
-/** The materials of crowns: plants built from shapes (gen-mesh/kit.mesh.ts) and scattered ones (gen-mesh/ecology.mesh.ts). */
-const CROWNS = new Set(['kit plant foliage', 'scatter plants crown']);
+/** Their material (gen-mesh/kit.mesh.ts). Scattered trees are at 0.9 by themselves. */
+const CROWN = 'kit plant foliage';
 registerLookPatch({
   id: 'crown-rough', order: 6,
-  applies: (material, _object, { plants: k }, tier) => tier === 'full' && k.crownRough > 0 && CROWNS.has(material.name) && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true,
+  applies: (material, _object, { plants: k }, tier) => tier === 'full' && k.crownRough > 0 && material.name === CROWN && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true,
   // a number the card is told, no shader text: no program more, and none longer
   enter: (material, _object, { record: { plants: k } }) => { const m = material as THREE.MeshStandardMaterial, was = m.roughness; m.roughness = Math.max(was, k.crownRough); return () => { m.roughness = was; }; },
 });
