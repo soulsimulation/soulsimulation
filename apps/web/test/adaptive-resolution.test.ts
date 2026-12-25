@@ -156,9 +156,24 @@ test('a machine that is truly slow still steps down once the 8 s after the card 
   a.opened(t); go(7.5); assert.deepEqual(a.log, []); go(60); assert.ok(a.pixelRatio <= 1.22, JSON.stringify(a.log));
 });
 
-test('a step on trial when the card goes is taken back', () => {
+test('steps down taken behind the card are taken back when it goes, one on trial and one that stood', () => {
+  for (const steps of [1, 3]) {
+    const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now();
+    while (a.log.length < steps) a.frame(t += 60 * a.pixelRatio ** 2, true);
+    assert.ok(a.pixelRatio < 2); a.opened(t); for (const end = t + 60_000; t < end;) a.frame(t += 33.3, true);
+    assert.equal(a.pixelRatio, 2, `${steps}: ${JSON.stringify(a.log)}`);
+  }
+});
+
+test('steps that did not help behind the card forbid none afterwards', () => {
   const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now();
-  while (!a.log.length) a.frame(t += 60, true);
-  assert.equal(a.pixelRatio, 1.7); a.opened(t); for (const end = t + 3000; t < end;) a.frame(t += 33.3, true);
-  assert.equal(a.pixelRatio, 2);
+  while (a.log.length < 3) a.frame(t += 60, true);   // two sizes tried, then back: none for 2 minutes
+  assert.equal(a.pixelRatio, 2); a.opened(t); for (const end = t + 20_000; t < end;) a.frame(t += 15 * a.pixelRatio ** 2, true);
+  assert.ok(a.pixelRatio < 2, JSON.stringify(a.log));
+});
+
+test('with the look a software renderer still begins at the floor when the card goes', () => {
+  const a = worldResolution(fakeRenderer() as never, 2, true, false, true)!; let t = performance.now();
+  a.opened(t); for (const end = t + 20_000; t < end;) a.frame(t += 400, true);
+  assert.equal(a.pixelRatio, MIN_PIXEL_RATIO); assert.deepEqual(a.log, []);
 });

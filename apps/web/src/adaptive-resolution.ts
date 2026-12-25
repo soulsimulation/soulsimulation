@@ -52,6 +52,7 @@ export function worldResolution(renderer: THREE.WebGLRenderer, deviceRatio: numb
 export class AdaptiveResolution {
   private readonly max: number;
   private ratio: number;
+  private readonly first: number;                               // the ratio it began with
   private last = 0;
   private window: number[] = [];
   private windowStart = 0;
@@ -73,7 +74,7 @@ export class AdaptiveResolution {
     this.renderer = renderer;
     this.max = Math.min(deviceRatio, 2);
     const pinned = MODE && Number.isFinite(Number(MODE)) ? Math.max(0.5, Math.min(2, Number(MODE))) : null;
-    this.ratio = pinned ?? start ?? this.max;
+    this.first = this.ratio = pinned ?? start ?? this.max;
     if (pinned) renderer.setPixelRatio(pinned);
   }
   get pixelRatio() { return this.ratio; }
@@ -94,8 +95,8 @@ export class AdaptiveResolution {
     const iv = this.window; this.window = []; this.windowStart = now;
     if (iv.length < 3 || now - this.started < 8000) { this.slowRuns = 0; return; }
     const s = [...iv].sort((a, b) => a - b), median = s[s.length >> 1];
-    if (look && now - this.openedAt < 8000) {   // a step still on trial is taken back: behind the card is no measure for what is seen
-      const d = this.lastDown; this.lastDown = null; this.slowRuns = 0; if (d) this.set(d.from, now, median);
+    if (look && now - this.openedAt < 8000) {   // what was found out behind the card is no measure for what is seen: begin again
+      this.lastDown = this.raised = null; this.slowRuns = this.noDownUntil = 0; if (this.ratio < this.first) this.set(this.first, now, median);
       return;
     }
     // a stall (one long frame among quicker ones) says nothing of the renderer; a frame that is slow like the rest does
