@@ -254,11 +254,20 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const past = new THREE.Group(); past.name = 'far land: beyond'; const over = new Buf(), OVER_M = R * 0.4;   // what goes on past the view's end; strips and roads there, in the order they lie
   const ink: Det = [groundP.det[0], groundP.det[1], groundP.det[2], groundP.da];   // the plain's own
   const stats = { tris: 0, draws: 0, shrubs: 0, poles: 0 };
+  const SEG = 300, K = 40, q = 1.06, qK = Math.pow(q, K), WIDER = 1.22;   // the ring's spokes and rows, below
+  const edge = (a: number) => Math.min(Math.abs(Math.cos(a)) > 1e-6 ? hx / Math.abs(Math.cos(a)) : Infinity, Math.abs(Math.sin(a)) > 1e-6 ? hz / Math.abs(Math.sin(a)) : Infinity);
+  /** The far ground's colour as it is drawn just past the ring: from the ring's last row, with the ways' colours blurred by its long steps,
+   *  over to the land's own at the next. What is laid there has to end in it, or its edge stands out. */
+  const besideRing = (x: number, z: number): RGB => {
+    const t = (Math.hypot(x - cx, z - cz) / R - 1) / (WIDER - 1); if (t >= 1) return landAt(x, z, 0);
+    const u = ((Math.atan2(z - cz, x - cx) / (Math.PI * 2) + 1) % 1) * (SEG / 2), k = Math.floor(u), last = (s: number) => { const a = (s / (SEG / 2)) * Math.PI * 2, step = (Math.max(50, R - edge(a)) * (q - 1) * qK) / (qK - 1); return colourAt(cx + Math.cos(a) * R, cz + Math.sin(a) * R, step * 0.6, sea, strips, 1); };
+    const by = u - k, near = 1 - Math.max(0, t), b = Math.min(by, near), a = near - b, one = last(k), other = last(k + 1), land = landAt(x, z, 0);   // as the two triangles between the four points have it
+    return [0, 1, 2].map((i) => one[i] * a + other[i] * b + land[i] * (1 - near)) as RGB;
+  };
   // ---- the ground ring: spokes from the extent edge outward, geometric radial spacing (8 m at the edge, ~85 m out); past R in
   // ever longer steps to beyond the horizon, each place there the mean of a few round it
   {
-    const SEG = 300, K = 40, q = 1.06, qK = Math.pow(q, K), WIDER = 1.22, ROWS = K + Math.ceil(Math.log(LAND_TO_M / R) / Math.log(WIDER)) + 1, FIRST = 24, FAR_ROWS = ROWS - FIRST * 3 / 4;   // the ring's nearest rows are seen from outside only: one in four
-    const edge = (a: number) => Math.min(Math.abs(Math.cos(a)) > 1e-6 ? hx / Math.abs(Math.cos(a)) : Infinity, Math.abs(Math.sin(a)) > 1e-6 ? hz / Math.abs(Math.sin(a)) : Infinity);
+    const ROWS = K + Math.ceil(Math.log(LAND_TO_M / R) / Math.log(WIDER)) + 1, FIRST = 24, FAR_ROWS = ROWS - FIRST * 3 / 4;   // the ring's nearest rows are seen from outside only: one in four
     const b = new Buf(), far = new Buf();
     for (let s = 0; s <= SEG; s++) {
       const a = (s / SEG) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a), d0 = edge(a), span = Math.max(50, R - d0);
@@ -328,7 +337,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       // as the land they cross, and gone after a few kilometres
       for (const run of s.ends) {
         const [x0, z0] = run[0], gone = (x: number, z: number, to: number) => sstep(0, to, Math.hypot(x - x0, z - z0)), plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3);
-        const col = (x: number, z: number, o: number) => mix(landAt(x, z, 0), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
+        const col = (x: number, z: number, o: number) => mix(besideRing(x, z), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
         if (!s.p.bed) { ribbon(over, straightBeyond(run), bands.map((q) => ({ ...q, col: (x, z, o) => mix(q.col(x, z, o), landAt(x, z, 0), gone(x, z, 2400)), det: ink })), 0.05, 0, 0, rect, Infinity); continue; }
         ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col, det: ink }, { o0: 0, o1: hw, col, det: ink }], 0.05, 0, 0, rect, Infinity, (x, z) => 0.5 - 0.3 * gone(x, z, 3500));
       }

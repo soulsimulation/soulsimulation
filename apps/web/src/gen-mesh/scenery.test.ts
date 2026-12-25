@@ -98,6 +98,17 @@ test('panorama/1: every range drawn, layered far to near, within budget; sea bea
   for (const name of ['position', 'color'] as const) { const arr = mesh.geometry.attributes[name].array as Float32Array; assert.ok(!arr.some(Number.isNaN), `${name} has NaN`); }
 });
 
+test('a stream bed that goes on ends in the ground it lies on, no pale ribbon round it where that is still dark from the strip (#10677)', () => {
+  const plain = { ...(MARS_FAR_LAND as object), strips: [{ pts: [[-2600, 700], [0, 700], [2600, 700]], w: 120, m: 'scrub', bed: true }], roads: [], areas: [], sea: null }, { obj } = build(world(1200, plain), 'far-land/1');
+  const part = (name: string) => (obj.getObjectByName(name) as THREE.Mesh).geometry, land = part('far land: ground beyond'), ways = part('far land: ways beyond'), bright = (g: THREE.BufferGeometry, i: number) => { const c = g.attributes.color; return 0.2126 * c.getX(i) + 0.7152 * c.getY(i) + 0.0722 * c.getZ(i); };
+  const p = land.attributes.position, idx = land.index!, V = (i: number) => new THREE.Vector3(p.getX(i), 0, p.getZ(i)), under = (x: number, z: number) => {
+    const at = new THREE.Vector3(x, 0, z), w = new THREE.Vector3(); for (let k = 0; k < idx.count; k += 3) { const [a, b, c] = [0, 1, 2].map((j) => idx.getX(k + j)); if (Math.hypot(p.getX(a) - x, p.getZ(a) - z) < 900 && THREE.Triangle.getBarycoord(at, V(a), V(b), V(c), w) && Math.min(w.x, w.y, w.z) > -1e-6) return bright(land, a) * w.x + bright(land, b) * w.y + bright(land, c) * w.z; }
+    return NaN;
+  };
+  let most = -1, n = 0; const q = ways.attributes.position;
+  for (let i = 0; i < q.count; i++) { const x = q.getX(i), z = q.getZ(i); if (Math.abs(x) < 2610 || Math.hypot(x, z) > 2800) continue; const d = bright(ways, i) - under(x, z); assert.ok(!Number.isNaN(d)); n++; most = Math.max(most, d); }
+  assert.ok(n > 4, `${n} points`); assert.ok(most < 0.012, `${most} brighter than the ground there`);
+});
 test('the sea of a world, past the end of its drawing too, whatever the world\'s size (#10191, #10677)', () => {
   const pts = [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], land = { ...(MARS_FAR_LAND as object), sea: { pts, level: -1.2 } };
   assert.equal(openSea(world(3000, { ...land, sea: null })), null);
