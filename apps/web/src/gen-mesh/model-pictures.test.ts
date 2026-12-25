@@ -135,3 +135,9 @@ test('one of two that share a picture is removed, the other stays; the removed o
   twin.dispose(); await frames(t, [a], [tex]); assert.ok(a.draw(tex)); await frames(t, [a], [tex, twin]); assert.ok(a.draw(twin));
   tex.dispose(); twin.dispose(); await frames(t, [a], [tex, twin]); assert.deepEqual(shown(a, [tex, twin]), [true, true]);
 });
+
+test('two wear one picture; after a lost context the one that was drawn first is not drawn again: the other still gets it', async (t) => {
+  const { tex } = picture(t), a = card(), twin = tex.clone(); await frames(t, [a], [tex, twin]);
+  a.lose(); a.draw(tex); a.draw(twin); await settle();   // three tells only of the first one that its room is empty
+  await frames(t, [a], [twin]); assert.ok(a.draw(twin));
+});
