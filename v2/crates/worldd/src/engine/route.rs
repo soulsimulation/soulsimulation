@@ -347,6 +347,34 @@ impl Engine {
         Some((versions.clone(), carries.clone(), standing))
     }
 
+    /// #9142: a walk of `crew`'s front to `off` ended off that point. Where that is the next pose of its way, what keeps a
+    /// body from standing there (a ladder ends near it) need not keep the crew from the pose after: from where it stands it
+    /// goes on to that one, if the walk there is clear. Else, and at the last pose, it waits as anyone off its place.
+    pub(super) fn past_off(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        errand: Errand,
+        at: (Vec3, Vec3),
+        off: Vec3,
+    ) {
+        let walks = self.routes.get(&crew).filter(|r| r.errand == errand);
+        let Some(State::Walking(poses, next, _)) = walks.map(|r| &r.state) else {
+            return;
+        };
+        let Some((&to, &on)) = poses.get(*next).zip(poses.get(*next + 1)) else {
+            return;
+        };
+        if [off.x, off.z] == to.0
+            && self.way_clear(tree, c, crew, errand, at, on) == Some(true)
+            && let Some(State::Walking(_, next, done)) =
+                self.routes.get_mut(&crew).map(|r| &mut r.state)
+        {
+            (*next, *done) = (*next + 1, [false; 3]);
+        }
+    }
+
     /// What `crew`, standing with its part for `errand` and its ends at `at`, does before anything else is asked of it.
     pub(super) fn on_route(
         &mut self,
@@ -862,6 +890,40 @@ mod tests {
                 Next::Free => assert!(!goes_on, "searched anew"),
                 _ => panic!("neither on nor anew"),
             }
+        }
+    }
+
+    /// #9142: a walk to a pose near a ladder's end ends 400 mm beside it, farther than one is off its place. Known to have
+    /// ended there, the crew goes on to the next pose. While the walk still goes, where a post bars the next one, and at
+    /// the last pose, it is sent where it was: it waits there as before.
+    #[test]
+    fn i9142_a_way_goes_on_from_where_its_walk_ended_off_a_pose() {
+        let pose = |z: i64| -> Ends { ([1_500_000, z], [-1_500_000, z]) };
+        for (first, more, off, goes_on) in [
+            (3_500_000, true, true, true),
+            (3_500_000, true, false, false),
+            (M, true, true, false),
+            (3_500_000, false, true, false),
+        ] {
+            let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
+            let _ = sent(&mut e, &tree, &c, crew, errand);
+            let asked = e.routes_asked();
+            let mut poses = vec![asked[0].ask.from, pose(first)];
+            poses.extend(more.then(|| pose(5 * M)));
+            e.route_back(&tree, &asked[0], Ok(poses));
+            let at = (
+                Vec3::new(1_500_000, 0, first - 400_000),
+                Vec3::new(-1_500_000, 0, first - 400_000),
+            );
+            if off {
+                let to = Vec3::new(1_500_000, 0, first);
+                e.past_off(&tree, &c, crew, errand, at, to);
+            }
+            let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, at, 0) else {
+                panic!("{first}, {more}, {off}: not sent on");
+            };
+            let to = if goes_on { pose(5 * M) } else { pose(first) };
+            assert_eq!([p.x, p.z], to.0, "{first}, {more}, {off}");
         }
     }
 

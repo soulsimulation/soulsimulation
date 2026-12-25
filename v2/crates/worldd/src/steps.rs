@@ -8708,6 +8708,7 @@ impl Engine {
             .get(&crew)
             .filter(|l| l.walk == m.intent && l.front == m.body)
             .and_then(|l| l.goal);
+        let ended_off = led_goal.filter(|g| b.retrying_place(crew, m.body, *g));
         let mut given_up = None;
         // A failed station walk records the person on that walk. None inside Some means that
         // no outside body may be named. Neither case can fall back to a nearer bystander.
@@ -9057,7 +9058,12 @@ impl Engine {
             goal: (plan, slot),
             lifted: carry.track.first().map_or(0, |s| s.0),
         };
-        match self.on_route(tree, &b.runner.controller, crew, errand, (front, back), now) {
+        let (c, at) = (&b.runner.controller, (front, back));
+        // #9142: from where its walk ended off a pose of its way, it goes on to the next.
+        if let Some(pose) = ended_off {
+            self.past_off(tree, c, crew, errand, at, pose);
+        }
+        match self.on_route(tree, c, crew, errand, at, now) {
             Next::Free => {}
             Next::Wait => return Ok(None),
             Next::Go(point, face) => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),
