@@ -639,3 +639,7 @@ export class WorldBroadcast {
 
 /** Same one-second camera response on 30/60/120Hz displays. */
 export const followWeight = (seconds: number) => 1 - Math.exp(-6 * Math.max(0, Math.min(.1, seconds)));
+
+// Trial (#10665): how long each frame spends looking for views
+{ const P = WorldBroadcast.prototype as unknown as Record<string, (...a: unknown[]) => unknown>, G = globalThis as unknown as { __look?: [string, number, number][] };
+  for (const k of ['withFound', 'look']) { const f = P[k]; if (f) P[k] = function (this: unknown, ...a: unknown[]) { const t = performance.now(); try { return f.apply(this, a); } finally { const d = performance.now() - t; if (d > .2) (G.__look ??= []).push([k, Math.round(t), +d.toFixed(1)]); } }; } }
