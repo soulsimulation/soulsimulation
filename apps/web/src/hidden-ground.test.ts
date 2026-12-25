@@ -49,6 +49,7 @@ test('only what is certain is left out: not where the heights differ, nor under 
   const glass = paint(box(-40, -40, 40, 40), 5); glass.material = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.5 }); assert.equal(drawn(glass), all);
   assert.equal(drawn(paint(box(-3, -3, 3, 3), 5)), all, 'one that may be drawn away for being small');
   assert.equal(drawn(paint(box(-41, -41, 41, 41), 5)), all - 40 * 40 * 2, 'its cut squares cover none');
+  const soft = new Soup(); drapeArea(soft, box(-40, -40, 40, 40), 2, hill, 0.014, () => [1, 1, 1]); const edge = soupMesh(soft, 'soft ground', { shadow: false })!; edge.renderOrder = -1.06; assert.equal(drawn(edge), all, 'one with a soft edge (soft-ground.ts): the land shows through it');
   const far = paint(box(-40, -40, 40, 40), 5); far.name = 'x'; far.userData.laid = undefined; assert.equal(drawn(far), all, 'not known to be painted on the land');
 });
 
