@@ -604,7 +604,7 @@ async function run(stream: URL) {
     } catch (error) { nextPlayer.free(); throw error; }
     const previous = player;
     // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
-    if (active !== p.generation) shownTo = -1;
+    if (active !== p.generation) { shownTo = -1; if (unshown) unshown.to = -1; }
     player = nextPlayer; version = nextVersion; active = p.generation; cold = true; retake = stuck = anewNext = false; joinedTo = -1;
     for (const file of fetching.keys()) if (!file.startsWith(path(p, ''))) fetching.delete(file); // an older generation's
     previous?.free();
@@ -614,12 +614,14 @@ async function run(stream: URL) {
     if (open) await Promise.race([ground.named(open.id, open.far!), new Promise((go) => setTimeout(go, GROUND_FIRST_MS))]);
     resolveWords(nodes);
     if (known.size || p.newest === null) return showAll(nodes);
-    unshown = nodes;
+    unshown = { nodes, to: -1 };
     (setTimeout(showBase, SINCE_MS) as unknown as { unref?: () => void }).unref?.();
   };
-  /** A page's first baseline while it waits for the parts since (SINCE_MS). */
-  let unshown: NodeRec[] | null = null;
-  const showBase = () => { if (unshown) showAll(unshown); };
+  /** A page's first picture while it waits for the parts since its baseline (SINCE_MS): the baseline, or (null) the page's copy
+   *  as far as it is played; `to`: the last part in it. */
+  let unshown: { nodes: NodeRec[] | null; to: number } | null = null;
+  const showBase = () => { if (!unshown) return; const { nodes, to } = unshown; showAll(nodes ?? whole()); shownTo = Math.max(shownTo, to); };
+  const whole = (): NodeRec[] => { const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec); resolveWords(nodes); return nodes; };
   // The whole public copy as one snapshot: what a baseline or a catch-up shows.
   const showAll = (nodes: NodeRec[]) => {
     unshown = null;
@@ -656,10 +658,10 @@ async function run(stream: URL) {
     if (!any && recent) { showBase(); return true; }
     if (!any || Number(player.next()) <= shownTo) { if (failed) throw failed.e; return false; }
     apply(Number(player.next()) - 1, () => player.verify());
-    const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec);
-    resolveWords(nodes);
-    showAll(nodes);
-    shownTo = Number(player.next()) - 1;
+    const to = Number(player.next()) - 1;
+    if (unshown && !failed && to + 1 === p.newest) { unshown = { nodes: null, to }; return true; } // the newest may be as old: playOne sees
+    showAll(whole());
+    shownTo = to;
     if (failed) throw failed.e;
     return true;
   };
@@ -687,7 +689,10 @@ async function run(stream: URL) {
     const bytes = asked ?? await partFile(p, n, '');
     if (!bytes) return false;
     await checkHead(p);
-    showBase(); // the picture this part changes
+    // The picture this part changes comes before it. Where the page has none yet and nothing has happened since this part
+    // either, its first one is the world after it: what it took away hours ago is not shown, nor asked for.
+    const past = !!unshown && endOf(bytes) < worldTo(p) - BEHIND_US - CUT_US;
+    if (!past) showBase();
     // #3822: the state's digest is worked out once a batch, at the newest part, not at each one before it.
     const played = JSON.parse(apply(n, () => (n < (p.newest ?? n) ? player.playDeferred(bytes) : player.play(bytes))));
     const changed = query(new Map<number, unknown>([[1, 5], [2, version]])) as [IdValue, number][];
@@ -732,6 +737,7 @@ async function run(stream: URL) {
     resolveWords(nodes);
     let carryChanges:PartRec['carryChanges']=[],carryError:string|undefined;
     try{carryChanges=carryChangesInPart(bytes);}catch(error){carryError=String(error);}
+    if (past && unshown) showAll(whole());
     observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds, carryChanges, ...(carryError?{carryError}:{}) });
     shownTo = n;
     return true;

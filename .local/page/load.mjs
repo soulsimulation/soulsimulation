@@ -81,15 +81,12 @@ async function openOnce(b, name, { phone, hold = 0 }, files) {
   await cdp.send('Page.stopScreencast').catch(() => {});
   const rel = (t) => t == null ? null : t - t0, first = got.told.find((m) => m[1] === 'snapshot'), going = got.seen.find((x) => x[1] !== 'covered' && x[0] - t0 > 300), mark = (n) => rel(got.marks.find((m) => m[1] === n)?.[0]);
   // the view is empty where the loading screen no longer covers it and no picture was handed over, or the layer holds nothing yet
-  const empty = got.seen.filter((x) => x[1] !== 'covered' && !(x[2] && !x[3] && x[4] > 0 && x[5] > 0)).map((x) => [rel(x[0]), ...x.slice(1)]);
+  const from = got.seen.find((x) => x[1] === 'covered')?.[0] ?? 0, empty = got.seen.filter((x) => x[0] >= from && x[1] !== 'covered' && !(x[2] && !x[3] && x[4] > 0 && x[5] > 0)).map((x) => [rel(x[0]), ...x.slice(1)]);
   const r = { name, phone: !!phone, hold, firstPictureAt: rel(first?.[0]), inFirst: first?.[2] ?? null, pictures: got.told.filter((m) => m[1] === 'snapshot').map((m) => [rel(m[0]), m[2], m[3]]), entityBuilt: mark('entity-built'), cardDone: mark('card-done'), screenGoesAt: rel(going?.[0]), thingsThen: going?.[4] ?? null, empty, asked404: files.filter((h) => gone.some((g) => h.startsWith(g))).length, frames: frames.length, seen: got.seen.map((x) => [rel(x[0]), ...x.slice(1)]).slice(0, 60), error };
   facts.opens.push(r); save(); say(JSON.stringify({ ...r, seen: undefined }));
   // the pictures: seconds before and after the loading screen begins to go
   const at = going?.[0] ?? t0, dir = join(out, name); mkdirSync(dir, { recursive: true }); frames.forEach(([t, d], n) => writeFileSync(join(dir, `${String(n).padStart(4, '0')}-${t - t0}.jpg`), Buffer.from(d, 'base64')));
-  const picks = [-4, -2, -0.1, 0.4, 0.8, 1.3, 2.1, 4].map((s) => { const i = frames.findLastIndex(([t]) => t <= at + s * 1000); return i < 0 ? null : [s, frames[i]]; }).filter(Boolean);
-  const sheet = await c.browser().newPage({ viewport: { width: phone ? 1240 : 1320, height: phone ? 760 : 520 } });
-  await sheet.setContent(`<body style="margin:8px;font:14px sans-serif;background:#ddd"><b>${name}: ${hold ? 'the parts since the baseline come late' : 'a slow line'}; first picture handed over at ${(r.firstPictureAt / 1000).toFixed(1)} s, loading screen goes at ${(r.screenGoesAt / 1000).toFixed(1)} s</b><div style="display:grid;grid-template-columns:repeat(${phone ? 8 : 4},1fr);gap:6px;margin-top:6px">${picks.map(([s, [t, d]]) => `<div><img style="width:100%" src="data:image/jpeg;base64,${d}"><div>${((t - t0) / 1000).toFixed(1)} s (shown at ${s > 0 ? '+' : ''}${s} s)</div></div>`).join('')}</div>`);
-  await sheet.screenshot({ path: join(out, `${name}.png`), fullPage: true }); await sheet.close(); await c.close(); return r;
+  await c.close(); return r;
 }
 try {
   mkdirSync(join(work, 'world'), { recursive: true }); mkdirSync(home, { recursive: true });
@@ -115,7 +112,7 @@ try {
   // a quiet world: soon after a base the first kind is retired with its thing and its file taken away; then nothing happens
   const was = k.id; let q = base(files); for (const end = Date.now() + 200_000; Date.now() < end && q.id === was && q.parts > 200;) { await sleep(400); q = base(files); }
   go = false; await churn;
-  await must('batch', JSON.stringify([{ op: 'remove', node: A.thing }, { op: 'remove', node: A.kind }])); say('files taken from the folder', takeAway(A.hash)); await sleep(20_000);
+  await must('batch', JSON.stringify([{ op: 'remove', node: A.thing }, { op: 'remove', node: A.kind }])); say('files taken from the folder', takeAway(A.hash)); await sleep(40_000);
   facts.quiet = base(files); say('quiet', JSON.stringify(facts.quiet)); if (!facts.quiet.names[0]) throw new Error('the base has not the retired kind');
   for (const [name, o] of [['phone', { phone: true }], ['computer', {}], ['phone-late', { phone: true, hold: 25_000 }], ['computer-late', { hold: 25_000 }], ['phone-2', { phone: true }], ['computer-2', {}]]) await openOnce(b, name, o, files);
   facts.verdict = facts.opens.map((o) => [o.name, !o.error && o.empty.length === 0]); say('verdict', JSON.stringify(facts.verdict));
