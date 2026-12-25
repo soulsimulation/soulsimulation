@@ -99,12 +99,13 @@ pub fn rows_at(
         let Some(Value::Uint(tick)) = p.rest.get(&answers::TICK) else {
             continue;
         };
-        let place = |walkers: &BTreeMap<Id, Vec3>, (parent, own, turn): &(Id, Vec3, Quat), at: Vec3| {
-            let held = walkers.get(parent).copied();
-            let at = turn.rotate(at).and_then(|at| own.plus(at)).unwrap();
-            held.or_else(|| in_world(tree, *parent, at))
-                .unwrap_or_else(|| panic!("tick {tick}: a thing on a node not known"))
-        };
+        let place =
+            |walkers: &BTreeMap<Id, Vec3>, (parent, own, turn): &(Id, Vec3, Quat), at: Vec3| {
+                let held = walkers.get(parent).copied();
+                let at = turn.rotate(at).and_then(|at| own.plus(at)).unwrap();
+                held.or_else(|| in_world(tree, *parent, at))
+                    .unwrap_or_else(|| panic!("tick {tick}: a thing on a node not known"))
+            };
         if let Some(Row {
             at,
             seat: Some(thing),

@@ -497,7 +497,10 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
         let (kind, fields) = (n.kind().as_str(), n.fields());
         let name = import_eden::entry_name(kind, fields).to_owned();
         let named = [(name, json::parse(&text).unwrap())];
-        (thing, import_eden::body_slots_of(thing, kind, fields, &named))
+        (
+            thing,
+            import_eden::body_slots_of(thing, kind, fields, &named),
+        )
     });
     let places = |thing: Id, slot: u64| {
         let (_, slots) = entries.iter().find(|(id, _)| *id == thing).unwrap();
