@@ -4664,7 +4664,7 @@ impl Engine {
             if let Some(n) = self.inner_first(tree, plan, &ready, slot) {
                 *yields = true;
                 let first = format!("place {slot} waits for {:?}", [n]);
-                return Err(refusal("member.support-missing", first).into());
+                return Err(refusal(WAITS_FOR, first).into());
             }
             // #9142: where one crew had no way there with its part, one other like it is tried, the nearest to the place:
             // it may lie on the side the place is still open to. For a place that others wait for, each is tried once.
@@ -4841,7 +4841,7 @@ impl Engine {
                     if let Some(n) = outer.next() {
                         *yields = true;
                         let first = format!("place {slot} waits for {:?}", [n]);
-                        return Err(refusal("member.support-missing", first).into());
+                        return Err(refusal(WAITS_FOR, first).into());
                     }
                     above(slot, g).map_err(|in_way| match in_way {
                         Some(who) => part_blocked(tree, &self.closed, who, part, "taken over"),
@@ -5040,7 +5040,8 @@ impl Engine {
 
     /// A rejected candidate does not hide a later supported placement. Keep the first refusal if none work, but one that
     /// `consider` says yields only while no later place has a reason other than its hands (#9983): more who join would
-    /// not help that one. One that nobody reaches (#9142) gives way to any other: that is what those here can see to.
+    /// not help that one. #9142: one that nobody reaches, or that waits for another place, gives way to any other: that is
+    /// what those here can see to.
     fn select_candidate(
         ready: &BTreeMap<u64, Vec<u64>>,
         mut consider: impl FnMut(u64, &mut bool) -> Result<Work, crate::assembly::Stated>,
@@ -5054,7 +5055,11 @@ impl Engine {
                     Err(r) => {
                         let first = match &waiting {
                             None => true,
-                            Some((said, _)) if said.refusal.name == NOBODY_REACHES => true,
+                            Some((said, _))
+                                if [NOBODY_REACHES, WAITS_FOR].contains(&said.refusal.name) =>
+                            {
+                                true
+                            }
                             Some((_, gives)) => *gives && !yields && r.refusal.name != CREW_MISSING,
                         };
                         // #10180: of two places that wait for more members, the one that needs fewer begins first.
@@ -5188,14 +5193,16 @@ fn placement_selection_rechecks_prerequisites_and_preserves_the_first_refusal() 
         "{}",
         short.refusal.detail
     );
-    // A place nobody reaches gives way to one that waits for hands (#9142).
-    let reached = Engine::select_candidate(&ready, |n, _| {
-        Err(match n {
-            1 => refusal(NOBODY_REACHES, n.to_string()).into(),
-            _ => too_few(n.to_string(), 1, (0, 0)),
-        })
-    });
-    assert_eq!(said(reached), "2");
+    // A place nobody reaches, or that waits for another, gives way to one that waits for hands (#9142).
+    for why in [NOBODY_REACHES, WAITS_FOR] {
+        let reached = Engine::select_candidate(&ready, |n, _| {
+            Err(match n {
+                1 => refusal(why, n.to_string()).into(),
+                _ => too_few(n.to_string(), 1, (0, 0)),
+            })
+        });
+        assert_eq!(said(reached), "2");
+    }
     // Too few to go on from place 1: said while the others wait for hands too, not over what else keeps one waiting.
     let short = |others: &'static str| {
         said(Engine::select_candidate(&ready, |n, yields| {
@@ -5304,6 +5311,8 @@ fn step_crew(load: &Load, raise: Option<&Raise>) -> u64 {
 const CREW_MISSING: &str = "member.crew-missing";
 /// Nobody of a build reaches a part into its place, nor takes it over on the way (#9142).
 const NOBODY_REACHES: &str = "part.out-of-reach";
+/// A place waits until another is filled.
+const WAITS_FOR: &str = "member.support-missing";
 
 /// `part` takes `takes` at once. Of the `members`, `held` hold up what the work has to brace first (#10180).
 fn crew_short(part: Id, takes: u64, (members, held): (usize, usize)) -> crate::assembly::Stated {
