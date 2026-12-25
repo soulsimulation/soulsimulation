@@ -36,7 +36,7 @@ export const MIN_PIXEL_RATIO = 0.5;
 const GOAL = 1000 / 60, SLOW = GOAL * 1.3, GOOD = GOAL * 1.15, HOLDS_30 = 1000 / 30 * 1.1;
 /** The pace while the look is on: a frame over LATE ms is late, and the share of late ones tells a slow window and a good one. */
 // No display's own step may lie on the limit: 40.0 ms is three pictures of a 75 Hz one, 41.7 five of a 120 Hz one. Those are
-// late only if there are so many that the mean says it: 35 ms is what one frame of 50 ms in ten makes of 33.3.
+// late only if there are so many that the mean of the frames in time says it.
 const LATE = 43, LATE_SLOW = 0.1, LATE_GOOD = 0.05, MEAN_30 = 35;
 const STEP = 0.85, STEP_MOST = 0.6, NO_DOWN = 120_000;
 const UP = Math.SQRT2, HOLD = 60_000, HOLD_MOST = 480_000;
@@ -117,7 +117,9 @@ export class AdaptiveResolution {
     // a stall (one long frame among quicker ones) says nothing of the renderer; a frame that is slow like the rest does
     if (s[s.length - 1] > Math.max(250, median * 4)) { this.slowRuns = 0; return; }
     const late = iv.filter((ms) => ms > LATE).length / iv.length, pace = thirty ? iv.reduce((a, b) => a + b, 0) / iv.length : median;
-    const slow = thirty ? late > LATE_SLOW || pace > MEAN_30 : median > SLOW, good = thirty ? late <= LATE_GOOD && pace <= MEAN_30 : median < GOOD;
+    // a late frame counts in the share, not in the mean as well: a hitch a second would leave a quick page soft for good
+    const inTime = iv.filter((ms) => ms <= LATE), usual = inTime.length ? inTime.reduce((a, b) => a + b, 0) / inTime.length : Infinity;
+    const slow = thirty ? late > LATE_SLOW || usual > MEAN_30 : median > SLOW, good = thirty ? late <= LATE_GOOD && usual <= MEAN_30 : median < GOOD;
     this.late = late;
     // a step down that did not help: the frame is CPU-bound, fewer pixels only blur it; undo and leave it for 2 min
     if (this.lastDown) {

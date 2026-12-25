@@ -134,6 +134,12 @@ test('look on, slow for another reason than its size: the steps are undone', () 
   const b = one(); look(b, [1200, () => 50]); assert.equal(b.log.filter((e) => e.ratio === 1).length, 4, JSON.stringify(b.log)); assert.equal(b.pixelRatio, 1);
   const c = one(), cost = filled(c, 90), [, slower] = look(c, [30, () => 50], [30, cost]); assert.ok(slower.ratio < 0.65 && cost() < 40, JSON.stringify(c.log));
 });
+test('look on, one long frame a second leaves the full size alone', () => {
+  const a = one(); let t = 0, next = 1000;
+  const cost = () => { const ms = t < next ? vsync(60, filled(a, 28)()) : (next += 1000, 120); t += ms; return ms; };
+  const [end] = look(a, [300, cost]);
+  assert.equal(end.ratio, 1, JSON.stringify(a.log)); assert.deepEqual(a.log, []);
+});
 test('look on, the full size is back within 20 s when frames are quick again', () => {
   const a = one(), [slow, back] = look(a, [60, screen(filled(a, 90))], [20, () => 16.7]);
   assert.ok(slow.ratio < 0.6); assert.equal(back.ratio, 1, JSON.stringify(a.log));
