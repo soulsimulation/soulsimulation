@@ -15,7 +15,7 @@ use replica::sky;
 use replica::tree::{F_BORROWS, Tree};
 use replica::who_may::{F_ACCESS, F_OWNER};
 use replica::world_model::{Audience, named, plain, show};
-use sim::edit::undo::{Aside, Fact, Reversed, Stays, Why};
+use sim::edit::undo::{Aside, Fact, Made, Reversed, Stays, Why};
 use sim::ground::scene::F_TILES;
 use sim::slots::hands::kind_words;
 use std::collections::BTreeSet;
@@ -39,6 +39,10 @@ pub const NO_UNDO: &str = "souls:no-undo";
 /// And what was in motion when it was taken away, and is back at rest.
 pub const AT_REST: &str = "souls:at-rest";
 
+/// And that the edit was an operator's of the site, or for an operator the creator's ([`whose`]).
+pub const OPERATORS_EDIT: &str = "souls:operators-edit";
+pub const CREATORS_EDIT: &str = "souls:creators-edit";
+
 /// How many of the facts left the words name; the rest are counted.
 const NAMED_MOST: usize = 3;
 
@@ -60,6 +64,32 @@ impl Said {
 
 fn name(n: &str) -> Name {
     Name::new(n).expect("a constant name")
+}
+
+/// Whose edit `asker` turned, and how long before `now` it was made, when it was not one of the asker's own side: an
+/// operator of the site edits beside the world's creator, and neither is left to take the other's for its own.
+pub fn whose(
+    made: &Made,
+    asker: Actor,
+    now: replica::time::Micros,
+) -> Option<(&'static str, String)> {
+    let by = made.by?;
+    let (n, who) = match (replica::operator::is(by), replica::operator::acts(asker)) {
+        (true, _) if asker != Actor::Creator(by) => (OPERATORS_EDIT, "an operator of this site"),
+        (false, true) => (CREATORS_EDIT, "this world's creator"),
+        _ => return None,
+    };
+    let minutes = now.saturating_sub(made.at).max(0) / 60_000_000;
+    let ago = match (minutes, minutes / 60, minutes / 1_440) {
+        (0, ..) => "less than a minute".to_owned(),
+        (1, ..) => "1 minute".to_owned(),
+        (n, 0, _) => format!("{n} minutes"),
+        (_, 1, _) => "1 hour".to_owned(),
+        (_, n, 0) => format!("{n} hours"),
+        (_, _, 1) => "1 day".to_owned(),
+        (_, _, n) => format!("{n} days"),
+    };
+    Some((n, format!("{who} made that edit, {ago} before")))
 }
 
 /// What is `said` already, and beside it `more`, a name and its words.

@@ -1098,6 +1098,15 @@ pub struct Reversed {
     pub stopped: Vec<Id>,
     /// Those of the batch's things that not everybody may be told of, as they were when it was made.
     pub unshown: BTreeSet<Id>,
+    /// Who made the batch, and when.
+    pub made: Made,
+}
+
+/// Who made an edit (none: no creator did), and when.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Made {
+    pub by: Option<Id>,
+    pub at: Micros,
 }
 
 /// What an undo or a redo would write ([`History::preview`]).
@@ -1887,6 +1896,10 @@ impl History {
                 beside,
                 stopped,
                 unshown: b.unshown.clone(),
+                made: Made {
+                    by: b.told.by,
+                    at: b.told.at,
+                },
             },
             next,
         ))

@@ -432,6 +432,10 @@ where it stepped off.
     is refused `edit.terrain-under-soul`, as an edit is. One that is not there to turn, for it was turned already, is
     refused `undo.not-kept`. So one sent a second time after a late answer, or after an edit from the creator's other
     window, never reaches an edit that was not meant. A world before it refuses `9` unread, as above.
+    An undo or a redo with no name is of the newest edit of the asker's own side: the creator's, or that operator's of
+    the site. One of the other side is turned by its name alone, and the receipt says then whose edit it was and how long
+    ago it was made (rule 8: `souls:operators-edit`, to an operator `souls:creators-edit`). What the other side wrote
+    since stays, for a redo too, and a new edit clears the redo of its own side alone.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
