@@ -1,0 +1,383 @@
+diff --git a/v2/crates/worldd/src/assembly.rs b/v2/crates/worldd/src/assembly.rs
+index f0b2ccbb71..6751fa4f3a 100644
+--- a/v2/crates/worldd/src/assembly.rs
++++ b/v2/crates/worldd/src/assembly.rs
+@@ -5610,6 +5610,7 @@ impl Assembly {
+                         unswept.take().unwrap_or_default()
+                     }
+                     Err(why) => {
++                        crate::engine::steps::look("fed", format!("{why:?} from {from:?} end {end:?} most {} carriers {:?} apart {:?}", feed.most, carriers.iter().map(|c| (show(c.body), c.feet, c.grip, c.reach)).collect::<Vec<_>>(), feed.apart.iter().map(|c| (show(c.body), c.feet, c.reach)).collect::<Vec<_>>()));
+                         // #8717: the feed's walk beside the part, and the part's own way, were judged against the
+                         // ground and what rests on it, never a body: what of that at rest stops it, by name.
+                         // Read once, however many places are asked for.
+diff --git a/v2/crates/worldd/src/bodies.rs b/v2/crates/worldd/src/bodies.rs
+index 7588a07537..e4018df235 100644
+--- a/v2/crates/worldd/src/bodies.rs
++++ b/v2/crates/worldd/src/bodies.rs
+@@ -4766,6 +4766,24 @@ impl Bodies {
+         (out, walked)
+     }
+ 
++    /// TRIAL: what its walk is now.
++    pub(crate) fn walk_said(&self, body: Id) -> String {
++        let r = &self.runner;
++        let at = |p: Vec3| (p.x / 1000, p.z / 1000);
++        format!(
++            "granted {:?} over {} asks {:?} live {:?} waiting {} moves {:?} off {:?} running {} ended {:?}",
++            r.granted.get(&body).map(|p| at(*p)),
++            r.overflow.contains(&body),
++            r.asks.get(&body).map(|(t, _)| at(t.point())),
++            self.live.contains_key(&body),
++            self.waiting.iter().any(|w| w.body == body),
++            self.place_moves.iter().filter(|(k, _)| k.1 == body).map(|(_, m)| at(m.1)).collect::<Vec<_>>(),
++            self.places_off.iter().filter(|(k, _)| k.1 == body).map(|(_, p)| at(*p)).collect::<Vec<_>>(),
++            r.running(body),
++            r.ended.iter().next_back().map(|(id, (_, p))| (replica::world_model::show(*id), format!("{p:?}").chars().take(200).collect::<String>())),
++        )
++    }
++
+     /// Whether two bodies, each with the place it walks to, are in each other's way (#8145): the straight way of each
+     /// comes nearer the other than both have room. Where only one is in the way, its own walk clears it.
+     fn ways_meet(&self, (a, to_a): (Id, Vec3), (b, to_b): (Id, Vec3)) -> bool {
+diff --git a/v2/crates/worldd/src/engine.rs b/v2/crates/worldd/src/engine.rs
+index e6afc0db85..ad5fcae02a 100644
+--- a/v2/crates/worldd/src/engine.rs
++++ b/v2/crates/worldd/src/engine.rs
+@@ -831,6 +831,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
+             .chain(carry.sides.iter().map(|s| s.0));
+         if !carry_room::avoids(&self.loads, key, self.live, controller, path, crew) {
+             // Another crew's load, no body of its own to name.
++            steps::look("step", format!("{} another crew's load", show(key)));
+             lift_held(&mut e.lift_holds, key, None, at);
+             carry.hold_lift(at);
+             return false;
+@@ -882,6 +883,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
+             };
+         }
+         let apart = carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some();
++        steps::look("led", format!("{} front {:?} back {:?} dm, goal {:?}", show(key), (f.x / 100_000, f.z / 100_000), (k.x / 100_000, k.z / 100_000), e.led.get(&key).and_then(|l| l.goal).map(|g| (g.x / 1000, g.z / 1000))));
+         // A temporary body obstruction holds the entire step, without staging a sample or
+         // breaking the grip. The load stands through a break-off, but the bodies still need room.
+         let sample = (!apart).then(|| {
+@@ -899,6 +901,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
+             (&e.loads, &e.grips),
+             places_at,
+         ) {
++            steps::look("step", format!("{} meets {by:?}, at {:?} {:?}, bodies {:?}", show(key), (f.x / 1000, f.z / 1000), (k.x / 1000, k.z / 1000), controller.bodies().map(|m| (show(m.id), show(m.pose.frame.node), m.pose.position.x / 1000, m.pose.position.y / 1000, m.pose.position.z / 1000)).collect::<Vec<_>>()));
+             lift_held(&mut e.lift_holds, key, by, at);
+             carry.hold_lift(at);
+             return false;
+@@ -919,6 +922,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
+                 true
+             }
+             Some(held) => {
++                steps::look("held", held.said.clone());
++                steps::look("step", format!("{} held by the fixed, at {:?} {:?}", show(key), (f.x / 1000, f.z / 1000), (k.x / 1000, k.z / 1000)));
+                 e.joint_held.insert(key, held);
+                 false
+             }
+diff --git a/v2/crates/worldd/src/engine/hand_up.rs b/v2/crates/worldd/src/engine/hand_up.rs
+index 2370b10894..07cce3b46b 100644
+--- a/v2/crates/worldd/src/engine/hand_up.rs
++++ b/v2/crates/worldd/src/engine/hand_up.rs
+@@ -36,6 +36,22 @@ const ROOM: i64 = 2 * skills::route::AT_SPOT;
+ /// The most who go up to take one part over.
+ pub(super) const MOST_ABOVE: usize = 4;
+ 
++/// TRIAL: time and count of each part of the search.
++pub(crate) static SPENT: [[std::sync::atomic::AtomicU64; 2]; 10] =
++    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; 10];
++pub(crate) fn timed<T>(k: usize, f: impl FnOnce() -> T) -> T {
++    let began = std::time::Instant::now();
++    let got = f();
++    SPENT[k][0].fetch_add(began.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++    SPENT[k][1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    got
++}
++pub(crate) fn spent() -> String {
++    let names = ["stand", "rests", "floors over", "places open", "best", "third", "clear", "fixed", "tries", "serves"];
++    let take = |k: usize| SPENT[k].each_ref().map(|a| a.swap(0, std::sync::atomic::Ordering::Relaxed));
++    names.iter().enumerate().map(|(k, n)| { let [t, c] = take(k); format!("{n} {:.2} ms/{c}", t as f64 / 1e6) }).collect::<Vec<_>>().join(", ")
++}
++
+ /// A part and the place it goes into.
+ pub(super) struct Goes<'a> {
+     plan: Id,
+@@ -459,7 +475,7 @@ fn held_from(
+     let passing = Passing::new(way, grips, far);
+     let one = |i: usize| passing.one(i, at[i]);
+     // Those who hold it longest, and of those the nearest to its grips.
+-    let (mut held, mut set) = match crew.min(sizes.len()) {
++    let (mut held, mut set) = timed(4, || Some(match crew.min(sizes.len()) {
+         0 => return None,
+         1 => {
+             let ones = ones.into_iter().map(one);
+@@ -483,7 +499,7 @@ fn held_from(
+             })?;
+             (held, vec![one(a.place), one(b.place)])
+         }
+-    };
++    }))?;
+     while set.len() < crew || held < way.rests.len() {
+         let n = set.len();
+         if held == 0 || n >= sizes.len().min(MOST_ABOVE) {
+@@ -720,14 +736,14 @@ impl Engine {
+         let axis = load.lies_along(goes.at.1).ok()??;
+         let middle = goes.at.0.plus(goes.at.1.rotate(load.middle).ok()?).ok()?;
+         let node = load.lying(goes.at).ok()?;
+-        let fixed = bay_fixed(
++        let fixed = timed(7, || bay_fixed(
+             tree,
+             &self.loads,
+             goes.ground,
+             goes.plan,
+             goes.plan,
+             goes.level,
+-        )?;
++        ))?;
+         let beside = |d: Vec3, y: i64| (Vec3::new(node.0.x + d.x, y, node.0.z + d.z), node.1);
+         // Whether each of them can stand at a point: the places tried lie on one grid, so the same are asked for again.
+         let known: RefCell<BTreeMap<(Id, i64, i64), bool>> = RefCell::default();
+@@ -740,7 +756,7 @@ impl Engine {
+                         .borrow_mut()
+                         .entry((*who, p.x, p.z))
+                         .or_insert_with(|| {
+-                            let spot = body.and_then(|m| b.town.walk_spot(m, goes.ground, p));
++                            let spot = timed(0, || body.and_then(|m| b.town.walk_spot(m, goes.ground, p)));
+                             spot.is_some_and(|q| {
+                                 off(p, q) <= i128::from(skills::route::AT_SPOT).pow(2)
+                             })
+@@ -776,10 +792,11 @@ impl Engine {
+                 .filter_map(|t| from.plus(step(t)).ok())
+                 .find(|d| stands(*d, room))
+         };
+-        let ways: Vec<Vec3> = tries(axis, load.half_length + 2 * GRIP_REACH)
++        let ways: Vec<Vec3> = timed(8, || tries(axis, load.half_length + 2 * GRIP_REACH)
+             .into_iter()
+-            .filter(|d| near(*d) && Engine::no_floor_over(goes, axis, middle, *d))
+-            .collect();
++            .filter(|d| near(*d))
++            .collect());
++        let ways: Vec<Vec3> = timed(2, || ways.into_iter().filter(|d| Engine::no_floor_over(goes, axis, middle, *d)).collect());
+         let mut served: Vec<Option<Option<T>>> = vec![None; ways.len()];
+         for (in_steps, room) in [(false, ROOM), (false, 0), (true, ROOM), (true, 0)] {
+             for (&from, served) in ways.iter().zip(&mut served) {
+@@ -797,15 +814,13 @@ impl Engine {
+                         let at = beside(Way::point(from, k, n), node.0.y);
+                         node_bears(&fixed, load, goes.level, at).unwrap_or(false)
+                     };
+-                    serves(&Way {
+-                        from,
+-                        rests: (0..=n).map(rests).collect(),
+-                    })
++                    let way = Way { from, rests: timed(1, || (0..=n).map(rests).collect()) };
++                    timed(9, || serves(&way))
+                 });
+                 let Some(got) = got else { continue };
+                 let (low, high) = (goes.level + load.carried, beside(raised, node.0.y));
+                 let clear = |a, b| node_way(&fixed, load, goes.level, a, b).is_ok();
+-                if clear(beside(raised, low), high) && clear(high, node) {
++                if timed(6, || clear(beside(raised, low), high) && clear(high, node)) {
+                     return Some((raised, got.clone()));
+                 }
+             }
+@@ -867,7 +882,15 @@ impl Engine {
+                 sizes: who.iter().map(|m| body_class(c, *m)).collect(),
+                 others: near.to_vec(),
+             };
+-            let make = || self.taken_over((tree, b), goes, ways, who, near);
++            let make = || {
++                let _ = spent();
++                let began = std::time::Instant::now();
++                let got = self.taken_over((tree, b), goes, ways, who, near);
++                let took = began.elapsed();
++                super::steps::look("plan", format!("slot {slot} alone {alone} {} at {:?} in {:?}: {got:?}", goes.kind, goes.at.0, took));
++                super::steps::look("spent", format!("slot {slot}: {:.2} ms: {}", took.as_nanos() as f64 / 1e6, spent()));
++                got
++            };
+             self.hand_up_plans.of((plan, slot, alone), asked, make)
+         };
+         let Some(places) = plan(&near, false) else {
+@@ -908,7 +931,7 @@ impl Engine {
+         let stands = [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, near, step));
+         // The finer places are the others too.
+         let [_, fine] = &stands;
+-        let open = fine.open_to(*above.first()?);
++        let open = timed(3, || above.first().map(|a| fine.open_to(*a)))?;
+         let reached = |from: Vec3| {
+             let there = |g: &Vec3| Vec3::new(g.x + from.x, 0, g.z + from.z);
+             let mut grips = grips.iter().map(there);
+@@ -1014,10 +1037,16 @@ impl Engine {
+             let gap = |g: &Vec3| feet.iter().map(|f| off(*f, there(g))).min();
+             (grips.iter().filter_map(gap)).any(|gap| gap <= i128::from(far).pow(2))
+         };
+-        let (d, ()) = self.ways_in((tree, b), &goes, (&hands, under), near, |way| {
++        let _ = spent();
++        let began = std::time::Instant::now();
++        let found = self.ways_in((tree, b), &goes, (&hands, under), near, |way| {
+             let held = way.held((&grips, &theirs), hands.len(), &feet, far);
+             (held == way.rests.len()).then_some(())
+-        })?;
++        });
++        let took = began.elapsed();
++        super::steps::look("beside", format!("slot {slot}: {found:?}"));
++        super::steps::look("spent", format!("beside, slot {slot}: {:.2} ms: {}", took.as_nanos() as f64 / 1e6, spent()));
++        let (d, ()) = found?;
+         Some((Vec3::new(at.x + d.x, at.y, at.z + d.z), turn))
+     }
+ }
+diff --git a/v2/crates/worldd/src/engine/route.rs b/v2/crates/worldd/src/engine/route.rs
+index c7ef3a9bce..bc77110c2c 100644
+--- a/v2/crates/worldd/src/engine/route.rs
++++ b/v2/crates/worldd/src/engine/route.rs
+@@ -498,6 +498,17 @@ impl Engine {
+         }
+     }
+ 
++    /// TRIAL: what its way is now.
++    pub(super) fn route_said(&self, crew: Id) -> String {
++        match self.routes.get(&crew).map(|r| (&r.state, r.tries, r.found)) {
++            None => "none".into(),
++            Some((State::Asked(n), t, f)) => format!("asked {n} ({t}, {f})"),
++            Some((State::Free, t, f)) => format!("free ({t}, {f})"),
++            Some((State::Blocked(why, ..), t, f)) => format!("blocked {} ({t}, {f})", why.refusal.detail),
++            Some((State::Walking(p, k, d), t, f)) => format!("walking {k} {d:?} of {:?} ({t}, {f})", p.iter().map(|e| (e.0[0] / 1000, e.0[1] / 1000)).collect::<Vec<_>>()),
++        }
++    }
++
+     /// `crew`'s way is walked no further: what it does next is worked out afresh from where it stands.
+     pub(super) fn route_over(&mut self, crew: Id) {
+         if let Some(r) = self.routes.get_mut(&crew) {
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index 8956e22015..8000ae871a 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -2736,6 +2736,27 @@ impl Engine {
+                 c.body(m.body)
+                     .is_none_or(|b| Some(sim::index::place_of(b).0) != site)
+             };
++            for m in members.iter().filter(|m| up(m)) {
++                let Some(q) = c.body(m.body) else { continue };
++                let near: Vec<_> = c
++                    .bodies()
++                    .filter(|o| o.id != m.body && o.pose.frame.node != site.unwrap_or(o.id))
++                    .map(|o| (show(o.id), show(o.pose.frame.node), o.pose.position.x / 10_000, o.pose.position.z / 10_000))
++                    .collect();
++                look(
++                    &format!("up {}", show(m.body)),
++                    format!(
++                        "on {} at {:?} cm, corners {:?}, others {near:?}, {}",
++                        show(q.pose.frame.node),
++                        (q.pose.position.x / 10_000, q.pose.position.z / 10_000),
++                        b.town.corners_left(m.body).map(|(n, v)| (show(n), v.iter().map(|p| (p[0] / 1000, p[1] / 1000)).collect::<Vec<_>>())),
++                        b.walk_said(m.body)
++                    ),
++                );
++            }
++            for (key, l) in &self.led {
++                look("corners", format!("{} {:?}", show(*key), b.town.corners_left(l.front).map(|(n, v)| (show(n), v.iter().map(|p| (p[0] / 1000, p[1] / 1000)).collect::<Vec<_>>()))));
++            }
+             free.sort_by_key(|m| up(m));
+             if let Some(p) = self.hand_ups.get(&activity)
+                 && !p.first(&mut free)
+@@ -3095,6 +3116,7 @@ impl Engine {
+                             {
+                                 planned.down = was.down;
+                             }
++                            look("plan", format!("part {} place {} at {:?}", show(job.0), job.1, places.iter().zip(&free).map(|((n, p, _), m)| (show(m.body), show(*n), p.x / 1000, p.y / 1000, p.z / 1000)).collect::<Vec<_>>()));
+                             self.hand_ups.insert(activity, planned);
+                         }
+                         _ => {
+@@ -3186,6 +3208,7 @@ impl Engine {
+                 });
+                 if !over.is_empty() {
+                     let steps = self.stand_back(&tree, b, (activity, plan), &over, now);
++                    look("down", format!("{:?} asked {:?}", steps.iter().map(|(b, s)| (show(*b), s.to.0)).collect::<Vec<_>>(), over.iter().map(|m| show(m.body)).collect::<Vec<_>>()));
+                     self.step_clears.extend(steps);
+                     if let Some(planned) = self.hand_ups.get_mut(&activity) {
+                         planned.down.extend(over.iter().map(|m| m.body));
+@@ -10731,12 +10754,17 @@ impl Engine {
+                     let lies = k.node_at(front, back)?.1.then(k.load.turn);
+                     let lies = lies.map_err(|_| invalid_station())?;
+                     let to = self.raises_beside(tree, b, crew, (plan, slot), (stock, k, lies));
++                    look("raise", format!("{} to {to:?}; now {front:?} {back:?}; load turn {:?}", show(crew), k.load.turn));
+                     self.beside.insert(crew, to);
+                     to
+                 }
+             },
+             None => None,
+         };
++        if self.activities.everyone(crew).is_some_and(|all| all.len() > hands.len()) {
++            look("beside", format!("{} carry {} led {} front {:?} back {:?} given up {:?} beside {:?} wait {:?} route {}", show(crew), carry.is_some(), self.beside.get(&crew).is_some_and(|x| x.is_none()), (front.x / 1000, front.z / 1000), (back.x / 1000, back.z / 1000), given_up.as_ref().map(|g| g.1.detail.clone()), beside.map(|b| (b.0.x / 1000, b.0.y / 1000, b.0.z / 1000, b.1)), self.build_waits.get(&crew).map(|w| match w { BuildWait::Held(_, p, r) => format!("held at {:?}: {}", (p.x / 1000, p.z / 1000), r.detail), BuildWait::Off { at, .. } => format!("off at {:?}", (at.x / 1000, at.z / 1000)), _ => "other".into() }), self.route_said(crew)));
++            look("walk", b.walk_said(hands[0].body));
++        }
+         let c = &mut b.runner.controller;
+         let standing = hands
+             .iter()
+@@ -10946,6 +10974,7 @@ impl Engine {
+         } else if let Some((at, q)) = beside {
+             let (at, face) = guide(carry, at, q)?;
+             if apart(front, at) <= skills::route::AT_SPOT {
++                look("turned", format!("{} held {turn:?} seated {q:?} as seated {:?}", show(crew), crate::assembly::turned_as_seated(turn, q)));
+                 // Led there once: from here on the put says where it goes, as for any part.
+                 if !crate::assembly::turned_as_seated(turn, q)? {
+                     let axis = face
+@@ -10968,6 +10997,7 @@ impl Engine {
+                 held: actual.0,
+                 crew: standing,
+             };
++            look("put", format!("{} asks from {:?}", show(crew), (actual.0.x / 1000, actual.0.y / 1000, actual.0.z / 1000)));
+             let asm = self.asm.as_mut().ok_or_else(stale)?;
+             asm.approaches.remove(&crew);
+             // #8717: a put let begin and turned back each time is not asked for ever.
+@@ -10984,6 +11014,7 @@ impl Engine {
+                 } else {
+                     let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
+                     let r = act(self, c, Verb::Put, put);
++                    look("put said", format!("{r:?}"));
+                     let asm = self.asm.as_mut().ok_or_else(stale)?;
+                     match r {
+                         Ok(()) => {
+@@ -11133,6 +11164,7 @@ impl Engine {
+         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
+             return Err(r);
+         }
++        look("way", format!("{} front to {:?}", show(crew), (point.x / 1000, point.z / 1000)));
+         match self.way_there(
+             tree,
+             &b.runner.controller,
+@@ -11505,3 +11537,17 @@ mod stand_back_tests {
+         (at(3000, 0), Quat::IDENTITY)
+     }
+ }
++
++/// TRIAL: what the engine sees, said once per change.
++pub(crate) fn look(key: &str, s: String) {
++    use std::io::Write;
++    static LAST: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
++    let mut last = LAST.lock().unwrap();
++    if last.get(key) == Some(&s) {
++        return;
++    }
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/look.log") {
++        let _ = writeln!(f, "{key}: {s}");
++    }
++    last.insert(key.to_owned(), s);
++}
+diff --git a/v2/crates/worldd/tests/edit_served/member_storeys.rs b/v2/crates/worldd/tests/edit_served/member_storeys.rs
+index e5eb103a83..bbfeeeeb12 100644
+--- a/v2/crates/worldd/tests/edit_served/member_storeys.rs
++++ b/v2/crates/worldd/tests/edit_served/member_storeys.rs
+@@ -246,7 +246,11 @@ fn six_joins_build(tag: &str, pre: usize) {
+             let part = Part::read(&bytes).unwrap();
+             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                 for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+-                    feet.insert(body, pose.position);
++                    // One on a floor of the build: where that is on the site's ground.
++                    let at = (copy.tree().handle(pose.frame.node))
++                        .zip(copy.tree().node(copy.tree().handle(site).unwrap()).and_then(|s| copy.tree().handle(s.parent()?)))
++                        .and_then(|(f, g)| sim::ground::scene::xform_to(copy.tree(), f, g).ok()?.point(pose.position).ok());
++                    feet.insert(body, at.unwrap_or(pose.position));
+                 }
+             }
+             if part.effects.is_empty() {
