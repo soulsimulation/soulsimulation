@@ -24,6 +24,25 @@ const plainOf = (m: THREE.Material): m is THREE.MeshStandardMaterial =>
   (m.type === 'MeshStandardMaterial') && !m.transparent && m.opacity >= 1 && (!m.alphaTest || !m.vertexColors) && !(m as THREE.MeshStandardMaterial).wireframe && MAPS.every((k) => !(m as unknown as Record<string, unknown>)[k]);
 const r2 = (x: number) => Math.round(x * 20) / 20;
 
+/** Merging saves draws and costs memory: whatever a file was packed to becomes 32-bit floats, and the shadow copy
+ *  (shadow-proxy.ts) holds every place and corner once more. A model whose meshes have more points than this on average is
+ *  large pieces already: it keeps its meshes, its packing and its materials as they are in the file (#10584). */
+const LARGE_MESHES = 5000;
+export function largePieces(root: THREE.Object3D): boolean {
+  let meshes = 0, points = 0;
+  root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.shadowProxy) { meshes++; points += m.geometry.attributes.position?.count ?? 0; } });
+  return meshes > 0 && points / meshes > LARGE_MESHES;
+}
+/** A mesh with a material of its own and at least this many points stays as it is too: there is nothing to merge it with.
+ *  Smaller ones are still rewritten, so that repeated small things can be batched where they stand (StaticBatchOwner.ts). */
+const ALONE_KEEPS = 2000;
+/** The mesh's place in the model is a move, a turn and a scale, which a node can hold (a sheared one cannot). */
+function holdsInNode(matrix: THREE.Matrix4): boolean {
+  const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); matrix.decompose(p, q, s);
+  const back = new THREE.Matrix4().compose(p, q, s).elements, size = Math.max(...s.toArray().map(Math.abs));
+  return matrix.elements.every((v, i) => Math.abs(v - back[i]) <= 1e-6 * (i > 11 ? Math.max(1, Math.abs(v)) : size));
+}
+
 /** Merge a static model's meshes in place (scene children replaced). Returns the draw count before and after, or null when skipped. */
 export function mergeStatic(root: THREE.Object3D, animated: boolean): { before: number; after: number } | null {
   if (OFF || animated) return null;
@@ -34,7 +53,7 @@ export function mergeStatic(root: THREE.Object3D, animated: boolean): { before: 
     meshes++;
     if (Object.keys(m.geometry.morphAttributes).length || !m.geometry.attributes.position) ok = false;
   });
-  if (!ok || meshes < 3) return null;
+  if (!ok || meshes < 3 || largePieces(root)) return null;
   root.updateMatrixWorld(true);
   const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const parts: { roof: boolean; buckets: Map<string, Bucket> }[] = [{ roof: false, buckets: new Map() }, { roof: true, buckets: new Map() }];
@@ -92,7 +111,8 @@ function build(bucket: Bucket): THREE.Mesh[] {
   // attribute set: plain → position, normal, color; others → what the first geometry has (all must match, else unmerged)
   const attrs = (g: THREE.BufferGeometry) => Object.keys(g.attributes).filter((k) => k !== 'normal').sort().join();
   const names = bucket.plain ? ['position', 'normal', 'color'] : [...new Set(['position', 'normal', ...Object.keys(bucket.items[0].mesh.geometry.attributes)])];
-  if (!bucket.plain && (names.includes('tangent') || bucket.items.some((it) => attrs(it.mesh.geometry) !== attrs(bucket.items[0].mesh.geometry) || it.group >= 0))) {
+  const [first] = bucket.items, alone = bucket.items.length === 1 && first.mesh.geometry.attributes.position.count >= ALONE_KEEPS && !!first.mesh.geometry.attributes.normal && holdsInNode(first.matrix);
+  if (!bucket.plain && (alone || names.includes('tangent') || bucket.items.some((it) => attrs(it.mesh.geometry) !== attrs(bucket.items[0].mesh.geometry) || it.group >= 0))) {
     // cannot merge safely: keep each mesh as it was (re-parented with its baked transform)
     return bucket.items.map((it) => {
       let g = it.mesh.geometry; if (it.group >= 0) { const gr = g.groups[it.group]; g = g.clone(); g.clearGroups(); g.setDrawRange(gr.start, gr.count); }

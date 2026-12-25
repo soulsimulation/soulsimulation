@@ -19,6 +19,7 @@
 // storeys) registers a cut (setShadowCut): while it is cut, the proxy stays off and its casters cast themselves again.
 import * as THREE from 'three';
 import { computeBounds, transformPoints } from './fast-geometry.ts';
+import { largePieces } from './static-merge.ts';
 
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('shadowproxy') === '0';
 const nullMats = new Map<number, THREE.ShaderMaterial>();
@@ -83,7 +84,7 @@ export type ShadowProxyOptions = {
 };
 /** Add the proxy to a static model's scene (in place). Returns the casters merged, or 0 when skipped. */
 export function addShadowProxy(root: THREE.Object3D, opts: ShadowProxyOptions = {}): number {
-  if (OFF) return 0;
+  if (OFF || (!opts.generated && largePieces(root))) return 0;   // a few large casters cast themselves: a copy of them would cost more than the draws it saves
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const bySide = new Map<number, { mesh: THREE.Mesh; rel: THREE.Matrix4 }[]>();
