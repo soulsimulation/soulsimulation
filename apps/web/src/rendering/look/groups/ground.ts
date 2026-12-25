@@ -213,6 +213,12 @@ export function fromSquare(was: THREE.Vector4, had: THREE.Vector4, now: { x: num
   const gone = Math.max(Math.abs(now.x - had.x), Math.abs(now.z - had.y)); if (!gone || was.w < 1 && gone < now.size) return false;
   was.set(had.x, had.y, had.z, 0); return true;
 }
+/** Must a map be begun for this square? No while just that one is being made; yes if another is, which is asked only after a cut, also when the
+ *  square is the one in use: whoever cuts back at once would lose it to the map of the place they have left. Null: only if something changed there. */
+export function begins(map: Pick<GroundMap, 'busy' | 'aim' | 'region'>, region: { x: number; z: number }): boolean | null {
+  const making = map.busy ? map.aim : null; if (making && making.x === region.x && making.z === region.z) return false;
+  return !!making || region !== map.region || null;
+}
 const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * k;
 
 registerLookFrame({
@@ -259,9 +265,9 @@ registerLookFrame({
     if (!shot && wasAt.distanceTo(camera.position) > CUT) { cut = true; cutAt = now; } wasAt.copy(camera.position);
     // the pictures from above, a piece a frame: when the camera has gone on, and when something was built, moved or taken away
     if (worn.length && (!map.busy || cut) && !breaking && grained) {
-      const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2, making = map.busy ? map.aim : null; cut = false;
-      if (making && making.x === region.x && making.z === region.z) { /* it is being drawn already */ } else if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
-        why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
+      const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2, asked = begins(map, region); cut = false;
+      if (asked !== false && (asked || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h })))) {
+        why = afresh ? 'first' : region !== last ? 'on' : asked ? 'back' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
         map.start(renderer, region, worn.filter((w) => !w.thing).map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position);
         wear ??= sandWear('look ground drift');
         if (!drift) { drift = new Drift(wear); scene.add(drift.group); }

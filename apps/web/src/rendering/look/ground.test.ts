@@ -15,7 +15,7 @@ import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type F
 import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
 import { dressing } from './first-load.ts';
-import { dress, findGround, fromSquare, ground, laidOn, overPicture, undress } from './groups/ground.ts';
+import { begins, dress, findGround, fromSquare, ground, laidOn, overPicture, undress } from './groups/ground.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import './groups/bounce.ts';
@@ -320,6 +320,23 @@ test('after a cut the map that is being made is given up for the one wanted now,
     assert.equal(map.version, had + 1); assert.equal(map.region!.x, next); assert.ok(drawn.includes('far'), `given up at ${at}`); assert.ok(map.farAt.x === next); assert.equal(map.height(next, 0), 0); assert.ok(map.knows(next, 0, 100)); assert.ok(map.region!.x !== x);
   }
   map.dispose();
+});
+test('whoever cuts back while the other place is being drawn keeps the map of this one, and nothing is begun twice (#10830)', () => {
+  const renderer = { autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {}, setRenderTarget() {}, render() {}, readRenderTargetPixelsAsync: () => Promise.resolve() } as unknown as THREE.WebGLRenderer;
+  const land = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000, 8, 8).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial()); land.updateMatrixWorld(true);
+  const map = new GroundMap(), eye = new THREE.Vector3(0, 1.7, 0), ahead = new THREE.Vector3(1, 0, 0); let begun: number[] = [], cut = false;
+  // the page's frame, as in groups/ground.ts
+  const frame = () => { if (!map.busy || cut) { cut = false; const region = regionFor(eye, ahead, 0, 256, map.region); if (begins(map, region)) { begun.push(region.x); map.start(renderer, region, [{ mesh: land, tended: false }], [], { contact: 0.3, gather: 1.25, growth: 0.95, border: 1, wind: 0 }, new THREE.Texture(), [], eye); } } map.step(-Infinity); };
+  const to = (x: number) => { eye.x = x; cut = true; }, rest = (seen = () => {}) => { for (let i = 0; i < 9000; i++) { frame(); seen(); if (!map.busy) return; } assert.fail('it never ends'); };
+  rest(); const here = map.region!.x; assert.deepEqual(begun, [here]);
+  for (const after of [1, 5, 15]) {
+    begun = []; to(1000); for (let i = 0; i < after; i++) frame(); assert.equal(map.region!.x, here); assert.equal(begun.length, 1);
+    to(0); rest(() => assert.equal(map.region!.x, here, `back after ${after} pictures: the map here goes on`)); assert.equal(begun.length, 2, 'once there, once back'); assert.equal(begun[1], here); assert.ok(map.knows(0, 0, 78));
+  }
+  begun = []; to(20); rest(); assert.deepEqual(begun, [], 'a cut within the square, nothing being made: nothing to do');
+  to(1000); frame(); to(1000.5); frame(); rest(); assert.equal(begun.length, 1, 'two cuts to one place: one map'); assert.ok(map.region!.x > 900);
+  // a walk begins a map only when the one before is done, and none is given up
+  begun = []; let made = map.version; for (let i = 0; i < 1500; i++) { eye.x += 0.15; const had = begun.length, busy = map.busy; frame(); if (begun.length > had) assert.ok(!busy); } rest(); assert.ok(begun.length > 2); assert.equal(map.version - made, begun.length); map.dispose();
 });
 test('a new square keeps what the one before showed: only what lies outside it comes in, and it goes on if the next follows soon (#10830)', () => {
   const was = new THREE.Vector4(0, 0, 1, 1), had = new THREE.Vector4(0, 0, 1 / 256, 1);
