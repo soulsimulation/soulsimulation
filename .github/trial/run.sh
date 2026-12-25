@@ -53,6 +53,14 @@ case $PART in
     cargo test -p worldd --test edit_served undo 2>&1 | grep -v "\.\.\. ok$" | tail -80 || red served-undo
     cargo test -p worldd --test edit_served redo 2>&1 | grep -v "\.\.\. ok$" | tail -80 || red served-redo
     ;;
+  alone)
+    # Part 2 as it stands on main, without the undo's branches.
+    export CARGO_TARGET_DIR=$PWD/target
+    git worktree add -q --detach "$RUNNER_TEMP/alone" b921d5dc0c22f998fde1cf06206042dbd7068a88 || red worktree
+    cd "$RUNNER_TEMP/alone/v2"
+    cargo clippy -p replica -p gatewayd -p worldd --all-targets -- -D warnings 2>&1 | grep -v "Compiling\|Checking\|Download" | tail -150 || red clippy
+    cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | tail -80 || red operator
+    ;;
   red)
     # Each row red without its repair.
     without() {
