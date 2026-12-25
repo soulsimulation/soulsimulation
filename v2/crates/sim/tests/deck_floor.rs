@@ -373,6 +373,46 @@ fn the_deck_is_built_and_walked(room: bool) {
     assert!(down.is_err());
 }
 
+/// #9142: one who stands on a floor set in a slot is seen from another floor where they stand, not at the foot of what
+/// holds the slot: a walker on the open ground goes straight under them.
+#[test]
+fn one_on_a_seated_floor_is_seen_where_they_stand_and_a_walker_goes_under_them() {
+    let im = import_eden::load(YARD).expect("loads");
+    let (site, sheet) = (im.nodes["e_site"], im.nodes["e_sheet"]);
+    let deck = im.nodes["e_sheet/floor-1"];
+    let (mut t, _) = common::town_of(im, b"souls/deck-floor/2");
+    let ground = t.ground;
+    let slot = Frame {
+        node: site,
+        slot: Some(1),
+    };
+    let part = moved(&t, sheet, slot, Vec3::ZERO, id(100));
+    commit(&mut t, &part, "the sheet seated 2 m up");
+    let mut r = Runner::new(TICK);
+    let (above, below) = (id(1), id(2));
+    let up = stand(&t, above, deck, Vec3::new(300_000, 18_000, 0));
+    r.add_body(common::humanoid(), up).expect("one on the deck");
+    let from = Vec3::new(17 * M, 0, 0);
+    r.add_body(common::humanoid(), stand(&t, below, ground, from))
+        .expect("one on the ground");
+    let seen = r.near(below, 10 * M, &t);
+    let seen = seen.iter().find(|n| n.id == above).expect("seen").position;
+    println!("the one on the deck is seen at {seen:?}");
+    assert_eq!((seen.x, seen.z), (20_300_000, 0));
+    assert!(
+        (seen.y - 2_018_000).abs() <= 1_000,
+        "at the deck's height: {seen:?}"
+    );
+    let to = Vec3::new(23 * M, 0, 0);
+    let way = walked(&mut r, &mut t, below, ground, to, "a walk under the deck");
+    let off = way.iter().map(|(_, p)| p.z.abs()).max().unwrap_or(0);
+    println!(
+        "the walk under the deck: {off} um off its line, {} ticks",
+        way.len()
+    );
+    assert!(off <= 10_000, "straight under them, {off} um off its line");
+}
+
 /// How each of the flights is read, by thing, and that every crossing reads as in a town started anew (a restart).
 fn read_anew(t: &Town, flights: [Id; 2]) -> [&'static str; 2] {
     let restarted = common::yard::anew(t);

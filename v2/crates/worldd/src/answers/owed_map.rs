@@ -11,6 +11,9 @@
 //! that is so, the map is kept and the bodies alone are placed on it again off the clock, as an edit's are (B12b). In a
 //! crowd of 50 a load had waited 42 s: 16 of its 21 refusals were `edit.body-stale`, two seconds apart.
 //!
+//! Its map and those the line's jobs make ([`Turns`]) take turns, one at a time (#10418): two made side by side would lose
+//! each other.
+//!
 //! A thing that goes over the ground by itself (#4932, #10182) stands only between two of its ways. While it stands and
 //! somebody is about, it is owed its map like a load put down, so they go round it instead of standing before it until it
 //! leaves; once it has gone on, the walkers are owed the ground it stood on. With nobody about a stop costs no map.
@@ -33,6 +36,8 @@ const STALE_MOST: Micros = 200_000;
 const STALE_SAID: Micros = 3_000_000;
 /// How often one map's bodies are placed again before it is asked for anew, so another load's turn comes.
 const PLACED_MOST: u32 = 20;
+/// The same while others wait in the line for their maps ([`Turns`]).
+const PLACED_BESIDE: u32 = 4;
 /// How long a map something stands in the way of waits when neither that nor the ground changes.
 const BLOCKED: Micros = 60_000_000;
 
@@ -60,8 +65,7 @@ struct Owed {
     /// Since when it is owed, and how often each reason kept it waiting: said once it is installed.
     since: Micros,
     refused: BTreeMap<&'static str, u32>,
-    /// How often the bodies about it were placed again on a map that held: they had walked on. An `edit.body-stale` in
-    /// `refused` is then one of them that came or went.
+    /// How often the bodies about it were placed again on a map that held: one had walked on, come or gone.
     placed: u32,
     /// Whether what comes of it is said: not at every stop of a thing that comes and goes.
     says: bool,
@@ -113,6 +117,16 @@ impl Owing {
     /// Whether any load is still owed its map.
     pub(super) fn any(&self) -> bool {
         !self.loads.is_empty()
+    }
+
+    /// Whether an owed map is asked for and not back yet.
+    pub(super) fn is_out(&self) -> bool {
+        self.out.is_some()
+    }
+
+    /// Whether one is due and waits for its turn, or for the bodies of the next tick.
+    pub(super) fn waits(&self) -> bool {
+        self.primed.is_some()
     }
 
     /// The loads still owed their map.
@@ -521,6 +535,8 @@ impl Clock {
                 return;
             }
             Some(tick) if tick == self.tick => return,
+            // #10418: while another map is made it would only make the two lose each other. It is next.
+            Some(_) if edits.maps_asked().0 => return,
             Some(_) => {}
         }
         self.owed.primed = None;
@@ -540,6 +556,7 @@ impl Clock {
         if std::env::var_os("WORLDD_TEST_MAP").is_some() {
             eprintln!("worldd: test-owed: {} is asked for", show(load));
         }
+        edits.turns.borrow_mut().last = false;
         if edits.send(CheckJob::Owed(Box::new(ask))).is_ok() {
             self.edit_job_out();
             self.owed.out = Some(n);
@@ -588,7 +605,14 @@ impl Clock {
             let mut done = owed.then(|| self.owed_map(load, &mut back.map));
             if let Some(Ok(Done::Walked(bases))) = done {
                 let n = back.n;
-                let sent = back.placed < PLACED_MOST
+                // #10418: fewer times while others wait for their maps; it is asked for anew behind the next of them.
+                let waited_for = self.edits.as_ref().is_some_and(|q| q.maps_asked().1);
+                let most = if waited_for {
+                    PLACED_BESIDE
+                } else {
+                    PLACED_MOST
+                };
+                let sent = back.placed < most
                     && self.edits.as_ref().is_some_and(|edits| {
                         // Kept whole for the surfaces its bodies are placed on: dropped by nobody here.
                         let map = std::mem::replace(&mut back.map, Err(NoMap::stale("sent back")));

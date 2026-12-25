@@ -11,12 +11,20 @@ import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa
 import { archiveMonths, changelogHtml, parseChangelog } from './src/changelog-page.ts';
 import { buildDocs } from './src/docs-site.ts';
 import { chatAppDoorOn } from './src/chat-app-door-switch.ts';
+import { withoutShaderComments } from './src/shader-comments.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, relative, resolve as resolvePath } from 'node:path';
+
+// #9588: the look's shader texts leave without their comments (src/shader-comments.ts), 21 KB of its file. Only the look's
+// own modules, and only in a build.
+function shaderComments(): Plugin {
+  return { name: 'souls-shader-comments', apply: 'build', enforce: 'pre',
+    transform(code, id) { return /\/src\/rendering\/look\/[^?]+\.ts$/.test(id.replace(/\\/g, '/')) ? { code: withoutShaderComments(code), map: null } : null; } };
+}
 
 // Lane L3h: a new world's /v1/world/snapshot GET leaves from index.html's head, before any chunk downloads
 // (src/snapshot-prefetch.ts); WorldEntityLayer.start takes that response. The workbench page has no world.
@@ -353,6 +361,28 @@ const pageRide = (e: object) => {
   const ride = (e as { ride?: { ground?: unknown; returns?: unknown; stops?: unknown } }).ride;
   return ride ? { ride: { ground: ride.ground, returns: ride.returns, stops: ride.stops } } : {};
 };
+/** #10510: the look of its own a kind that roams names for its body (`look:…`, src/creatures/looks.ts). Every other entry's `look:…` is
+ *  no more than a name: the page draws it from its shape. */
+const lookOf = (e: { roams?: unknown; looks?: { model?: unknown } }) => e.roams && typeof e.looks?.model === 'string' && e.looks.model.startsWith('look:') ? e.looks.model : null;
+/** #10510: fills `src/v2-engine/source/kind-models.ts` with those looks by kind name. The stream's workers read it, so it is a plugin
+ *  of the workers' build too. */
+export function kindModels(): Plugin {
+  const dir = fileURLToPath(new URL('../../content/kinds', import.meta.url));
+  return {
+    name: 'souls-kind-models',
+    transform(_code, id) {
+      if (!id.endsWith('/src/v2-engine/source/kind-models.ts')) return null;
+      const out: Record<string, string> = {};
+      for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
+        if (!f.endsWith('.json')) continue;
+        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; roams?: unknown; looks?: { model?: unknown } }, look = lookOf(e);
+        this.addWatchFile(file);
+        if (typeof e.kind === 'string' && look) out[e.kind] = look;
+      }
+      return { code: `export const KIND_MODELS = ${JSON.stringify(out)};`, map: null };
+    },
+  };
+}
 export function kindBounds(): Plugin {
   const dir = fileURLToPath(new URL('../../content/kinds', import.meta.url));
   let build = false;
@@ -366,7 +396,7 @@ export function kindBounds(): Plugin {
       const cover: Record<string, { cover: string; palettes?: string[] }> = {};
       for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
         if (!f.endsWith('.json')) continue;
-        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
+        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; roams?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
         this.addWatchFile(file);
         // #8371: what the kind is as ground cover (a thing or a place), as the world publishes it with the kind
         const g = (e as { ground?: { cover?: unknown; palettes?: unknown } }).ground;
@@ -394,7 +424,7 @@ export function kindBounds(): Plugin {
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
       }
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
@@ -456,7 +486,8 @@ function builtUrl(filename: string, { hostType }: { hostType: 'js' | 'css' | 'ht
 
 export default defineConfig({
   experimental: { renderBuiltUrl: builtUrl },
-  plugins: [snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds()],
+  plugins: [shaderComments(), snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds(), kindModels()],
+  worker: { plugins: () => [kindModels()] },
   define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_CHAT_APP_DOOR__: chatAppDoorOn(process.env),   // #6424: on since #6242 passed; SIM_CHAT_APP_DOOR=0 turns it off
     __SIM_GOATCOUNTER__: JSON.stringify(process.env.SIM_GOATCOUNTER ?? 'simeden'),
     __SIM_ASSETS_CDN_ENABLED__: process.env.SIM_ASSETS_CDN_ENABLED==='1',

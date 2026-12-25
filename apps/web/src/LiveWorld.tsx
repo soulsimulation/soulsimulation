@@ -51,6 +51,8 @@ import {WorldShoulderTurn,type ShoulderSoul} from './WorldShoulderTurn.ts';
 import {WorldBodyPoses,bodyLabel} from './WorldBodyState.ts';
 import {WorldBalloonRide,parseRideOverride,previewState} from './WorldBalloonRide.ts';
 import {WorldRideCars} from './WorldRideCars.ts';
+import {WorldMovedBodies} from './WorldMovedBodies.ts';
+import {movedBodies} from './v2-engine/moved-bodies.ts';
 import {recordedCarriers,carrierPoses} from './ride-carriers.ts';
 import {WorldShadowDetail} from './WorldShadowDetail.ts';
 import {WorldPlaceActivity} from './WorldPlaceActivity.ts';
@@ -535,8 +537,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const frameEntityWorld=()=>{if(!entityLayer.active||entityWorldFramed)return;entityWorldFramed=true;const q=new URLSearchParams(location.search),pin=shotMode?shotPin():null,eye=pin?.eye??q.get('eye')?.split(',').map(Number),at=pin?.at??q.get('at')?.split(',').map(Number);  // lookrace: a re-mounted shot page keeps the look's pinned camera
       // REC3: `?at=<x>,<z>` alone (no `&eye=`) looks at that point; off the map, the world opens as usual and says so (place-link.ts)
       const lp=pin||entityView.current?null:linkPlace(location.search),linked=lp&&'at' in lp?pointPose(lp.at[0],lp.at[1],entityLayer.groundAt(lp.at[0],lp.at[1]),entityLayer.worldExtent()):null;if(lp&&'at' in lp&&!linked)sayLinkNote(LINK_NOTES.offMap);
-      if(eye?.length===3&&at?.length===3&&eye.every(Number.isFinite)&&at.every(Number.isFinite)){controls.target.set(at[0],at[1],at[2]);camera.position.set(eye[0],eye[1],eye[2]);}
-      else if(linked){controls.target.fromArray(linked.target);camera.position.fromArray(linked.eye);}
+      if(eye?.length===3&&at?.length===3&&eye.every(Number.isFinite)&&at.every(Number.isFinite)){controls.target.set(at[0],at[1],at[2]);camera.position.set(eye[0],eye[1],eye[2]);logicalFov=45;}  // #10535: the address's own view, not the angle of Broadcast's last shot
+      else if(linked){controls.target.fromArray(linked.target);camera.position.fromArray(linked.eye);logicalFov=45;}
       else if(entityView.current){controls.target.fromArray(entityView.current.target);camera.position.fromArray(entityView.current.eye);if(entityView.current.pending){camera.lookAt(controls.target);arrivalPending={eye:entityView.current.eye,target:entityView.current.target};return;}if(entityView.current.broadcast&&context.current.cameraMode==='broadcast'){camera.lookAt(controls.target);return;}}  // DIRECTOR2: a re-mount (a new Soul, a reconnect) left a broadcast viewer on 'your camera' with no input  // a re-mount (welcome, reconnect) keeps the person's camera (and an undecided arrival stays undecided)
       else{  // the orbit target is the centre of the screen and of what was built: no panel-dependent shift (Gene: off-centre pivot on small screens)
         const pose=adopted?.target&&adopted.eye?{target:adopted.target,eye:adopted.eye,opening:adopted.opening??null}:worldArrivalPose(entityLayer,camera.aspect);controls.target.fromArray(pose.target);camera.position.fromArray(pose.eye);broadcast.opening=pose.opening;  // P7f: one arrival camera (arrival-shot.ts): the poster's, and with Souls the broadcast's first shot starts from it
@@ -600,7 +602,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // #5068 item 7: the new engine's retire beam, by entity id (leavingBeams), drawn beside the old edge feed's fading states
     const leaving=new Map<string,FadingState>();let edgeFading:ReadonlyMap<string,FadingState>=new Map();const fadeOverride=parseFadeOverride(location.search),fadeSince=new Map<string,number>();
     // Balloon ride: Core's ride state (edge frames) or a native carrier; ?ride=Alice,Bob previews a flight locally.
-    const balloonRide=new WorldBalloonRide();scene.add(balloonRide.group);const rideCarsDrawn=new WorldRideCars();scene.add(rideCarsDrawn.group);const rideOverride=parseRideOverride(location.search),rideStart=performance.now();
+    const balloonRide=new WorldBalloonRide();scene.add(balloonRide.group);const rideCarsDrawn=new WorldRideCars();scene.add(rideCarsDrawn.group);
+    const movedDrawn=new WorldMovedBodies();scene.add(movedDrawn.group); // #10179: the things the world itself moves
+    const rideOverride=parseRideOverride(location.search),rideStart=performance.now();
     const atmosphere=(adopted?.atmosphere as ReturnType<typeof createWorldAtmosphere>|undefined)??createWorldAtmosphere(scene);
     // MARSLAND-FORK: the Mars fork (/worlds/w/mars) draws the mars-two template's drone surroundings and its desert sky (lazy: only the fork loads the kit)
     let forkLand:ForkLand|null=null,forkLandLoad:Promise<void>|null=null;
@@ -1187,6 +1191,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
        // #6812: a thing whose seats the world moves round is drawn turned where the world has its seats, at the time shown
        if(entityLayer.active&&!expansion)for(const id of seatTurnEntities())entityLayer.seatTurn(id,seatTurnAt(id,at.tick*TICK_US));
        for(const [cid,thing] of rideWheels){const c=more.find(x=>x.id===cid),home=(records[cid] as {carrier?:{home?:readonly number[]}}|undefined)?.carrier?.home;entityLayer.wheelRide(thing,c?{p:c.p,aloft:!!home&&Math.hypot(c.p[0]-home[0],c.p[1]-home[1],c.p[2]-home[2])>0.05}:null);}}
+      {const t=at.tick*TICK_US/1000;movedDrawn.update(movedBodies(t,past.current?v2History():null),t,{camera,scenery:entityLayer.active?entityLayer:null});} // #10179
       const cards = refresh ? cardsAt(s.plays, at.tick) : null;
       const alive = new Set<string>();
       let focus: THREE.Vector3 | null = null, focusRiding = false;   // first-day E4: the followed Soul rides a vehicle
@@ -1580,6 +1585,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       fading.dispose();
       balloonRide.dispose();
       rideCarsDrawn.dispose();
+      movedDrawn.dispose();
       placeActivity.dispose();
       try{nativeSocialDraw?.dispose(people);}catch{problem('Some fixture scenery could not be released.');}
       clearConnectedDressing();

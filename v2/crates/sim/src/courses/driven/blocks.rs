@@ -187,7 +187,10 @@ impl Blocks {
         // How far its corners are from its middle.
         let half = side(b) * 70_711 / 100_000 + 1;
         // Whoever stands on it: the thing's middle keeps half its width off besides.
-        let about = || (ground.about.iter()).map(move |(q, r)| (off(c, *q), r + self.wide));
+        let about = || {
+            let near = ground.about_near(c, self.wide + half);
+            near.map(move |(q, r)| (off(c, q), r + self.wide))
+        };
         let plugs = || self.plugs.iter().map(move |(q, r)| (off(c, *q), *r));
         if about().chain(plugs()).any(|(d, r)| d + half < r) {
             return (Is::Shut, Vec::new());
