@@ -9,7 +9,7 @@
   "scripts": {
     "predev": "(node tools/assets/pull.mjs --check --quiet --set web,runtime || echo 'warning: media missing, run pnpm assets:pull') && node tools/assets/mars-web.mjs",
     "dev": "pnpm -r --parallel --filter './apps/*' dev",
-    "build": "pnpm --filter @souls/web build && node tools/assets/mars-web.mjs",
+    "build": "env -u V2_REPLICA_PKG pnpm --filter @souls/web build && node tools/assets/mars-web.mjs",
     "build:viewer": "node tools/assets/mars-web.mjs",
     "pretest": "node tools/assets/pull.mjs --check --quiet --set web,runtime",
     "test": "pnpm -r --filter '!./mars/viewer' test && pnpm test:mars",
