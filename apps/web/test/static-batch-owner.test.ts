@@ -129,6 +129,15 @@ test('sliced preparation keeps the live batches drawing until the new set commit
  assert.equal(owner.inspection().generation,3);assert.equal(owner.inspection().batches,2);assert.equal(owner.inspection().reusedBatches,2,'unchanged cells are reused');assert.deepEqual(owner.group.children,live);
  f.b.position.x=4;f.b.updateMatrixWorld();await owner.prepare([f.root],{generation:4,incremental:true,sliceMs:0});assert.equal(owner.group.children.length,2,'a rebuilt cell replaces its old mesh, nothing extra stays in the group');owner.dispose();
 });
+test('a new choice of batches beside those that draw gives the page back after a few ms; the first of all may take longer',async()=>{
+ const f=fixture(),more=Array.from({length:40},(_,i)=>{const m=f.a.clone();m.position.x=i*50;return m;}),roots=[f.root,...more];f.scene.add(...more);
+ const owner=new StaticBatchOwner(f.scene),clock=performance.now.bind(performance),channel=globalThis.MessageChannel;let ms=0,given=0;
+ performance.now=()=>ms+=1;globalThis.MessageChannel=class extends channel{constructor(){super();given++;}};
+ try{
+  await owner.prepare(roots,{generation:1,incremental:true,sliceMs:24});const first=given;given=0;
+  await owner.prepare(roots,{generation:2,incremental:true,sliceMs:24});assert.ok(given>=first*3&&given>=6,`${given} times beside ${first}`);
+ }finally{performance.now=clock;globalThis.MessageChannel=channel;owner.dispose();}
+});
 test('reset cancels an in-flight sliced preparation instead of attaching it again afterwards',async()=>{
  const f=fixture(),owner=new StaticBatchOwner(f.scene);await owner.prepare([f.root],{generation:1});
  const pending=owner.prepare([f.root],{generation:2,sliceMs:0});owner.reset();

@@ -27,7 +27,8 @@ type SourceMaterial={input:THREE.Mesh['material'];material:THREE.Material};
 const materialOf=(mesh:THREE.Mesh,shaderMerge?:StaticShaderMerge,cache?:Map<THREE.Mesh,SourceMaterial>):THREE.Material=>{const known=cache?.get(mesh);if(known)return known.material;const material=shaderMerge?.source?.(mesh)??mesh.material as THREE.Material;cache?.set(mesh,{input:mesh.material,material});return material;};
 export type StaticBatchPreparation={generation:number;signal?:AbortSignal;budgetPolicy?:'partial-cells/1';sourcePolicy?:'complete-roots/1';sharePlainMaterials?:boolean;incremental?:boolean;hideWholeRoots?:boolean;shaderMerge?:StaticShaderMerge;
  /** PERF-LOAD: give the main thread back after this many ms of work (one cell at a time); the old batches keep drawing
-  *  until the new set is complete, and a newer generation started meanwhile makes this one obsolete. */
+  *  until the new set is complete, and a newer generation started meanwhile makes this one obsolete.
+  *  Once there are old batches somebody looks at a moving picture: then no slice is longer than LIVE_SLICE_MS. */
  sliceMs?:number;
  /** #10212: has the programs of the new meshes made beside the page; until then the originals are drawn, and nothing waits. */
  link?:(meshes:readonly THREE.Mesh[])=>Promise<void>};
@@ -183,6 +184,8 @@ function pieces(buckets:Map<string,Source[]>,most:number){
   laid.push({at,order:s.order,piece});}
 }
 /** One macrotask's pause: a posted message, not a clamped timer. */
+/** The longest slice of a new choice of batches while the old ones draw, ms: a picture has 16. */
+const LIVE_SLICE_MS=6;
 const yieldMain=()=>new Promise<void>(resolve=>{if(typeof MessageChannel==='undefined'){setTimeout(resolve,0);return;}const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();c.port2.close();resolve();};c.port2.postMessage(0);});
 
 export class StaticBatchOwner{
@@ -213,9 +216,9 @@ export class StaticBatchOwner{
   if(this.disposed||signal?.aborted||preparation!==this.preparation)throw new DOMException('Obsolete render preparation','AbortError');
   // Geometry, shader/root policy and owned materials stay private until the entire candidate can commit.
   // Even a synchronous build can invoke callbacks that render, fail or start a newer preparation.
-  const sliced=sliceMs!==undefined,previous=new Map(this.batches.map(b=>[b.key,b])),acceptedBytes=this.batches.reduce((n,b)=>n+b.bytes,0),next:Batch[]=[],built:Batch[]=[],newMaterials=new Map<string,THREE.MeshStandardMaterial>();let sliceStart=performance.now();const window=validationWindow(this.scene);
+  const sliced=sliceMs!==undefined,slice=Math.min(sliceMs??0,incremental&&this.batches.length?LIVE_SLICE_MS:Infinity),previous=new Map(this.batches.map(b=>[b.key,b])),acceptedBytes=this.batches.reduce((n,b)=>n+b.bytes,0),next:Batch[]=[],built:Batch[]=[],newMaterials=new Map<string,THREE.MeshStandardMaterial>();let sliceStart=performance.now();const window=validationWindow(this.scene);
   const obsolete=()=>this.disposed||signal?.aborted||preparation!==this.preparation;
-  const breathe=()=>{if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');if(!sliced||performance.now()-sliceStart<sliceMs)return null;return yieldMain().then(()=>{for(const [key,cache] of Object.entries(window))if(key!=='paths'&&cache instanceof Map)cache.clear();signatures.clear();sliceStart=performance.now();if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');});};
+  const breathe=()=>{if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');if(!sliced||performance.now()-sliceStart<slice)return null;return yieldMain().then(()=>{for(const [key,cache] of Object.entries(window))if(key!=='paths'&&cache instanceof Map)cache.clear();signatures.clear();sliceStart=performance.now();if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');});};
   let budgetSkippedMeshes=0,budgetSkippedBatches=0,workingGeometryPeakBytes=acceptedBytes,reusedBatches=0,builtBytes=0;
   const inputLength=roots.length,inputStamps:{index:number;root:THREE.Object3D}[]=[];
   const prepareStart=performance.now(),options=this.limits,buckets=new Map<string,Source[]>(),snapshot=new StaticBatchSnapshot(this.scene,options.maxNodes),nextRoots:THREE.Object3D[]=[],seenRoots=new Set<THREE.Object3D>(),signatures=new Map<THREE.Material,string|null>(),materials=new Set<THREE.Material>();let meshes=0,retained=0,rootInputs=0,sourceTruncated=false;
