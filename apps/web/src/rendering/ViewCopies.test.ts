@@ -121,3 +121,8 @@ test('what the wind bends into the picture is on the list, also when the wind ge
   first = at(); const wind = new WindPatches(); assert.equal(wind.scan(m.parent!, 0), 1); const bent = at(); assert.ok(bent > first, `${first}, then ${bent}`); assert.ok(bent < 8); wind.dispose(); assert.equal(at(), first);
   const sky = new THREE.Group(); sky.name = 'cloud family'; scene.add(sky); sky.add(m); m.material = new THREE.MeshStandardMaterial(); new MotionPatches().scan(scene, () => false); assert.equal(at(), 8);
 });
+test('hooks that somebody else puts in place of these stay when the kind is let go, and these are harmless when they come back', () => {
+  const m = field(many), { copies, scene, camera } = world(m); copies.apply(scene, camera); copies.restore();
+  const mine = m.onBeforeRender, theirs = () => {}; m.onBeforeRender = theirs; copies.dispose(); assert.equal(m.onBeforeRender, theirs); assert.ok(!Object.hasOwn(m, 'onAfterRender'));
+  m.onBeforeRender = mine; const again = new ViewCopies(0); again.apply(scene, camera); (m.onBeforeRender as unknown as (...a: unknown[]) => void)(null, scene, camera); assert.equal(m.count, many.length);
+});

@@ -35,6 +35,8 @@ type Kind = {
   moves: number;
   /** Middle and radius of each copy, in the world. */
   balls: Float32Array; kept: number; listed: number;
+  /** The hooks its mesh wears for this. */
+  before?: THREE.Object3D['onBeforeRender']; after?: THREE.Object3D['onAfterRender'];
   /** While the picture draws the shorter list: the whole one. */
   whole: { matrix: THREE.InstancedBufferAttribute; colour: THREE.InstancedBufferAttribute | null; count: number } | null;
 };
@@ -107,18 +109,18 @@ export class ViewCopies {
     const k: Kind = { mesh: m, carrier, matrix: list(m.instanceMatrix), colour: m.instanceColor && list(m.instanceColor), triangles: 0, source: null, tint: null, shape: null, version: -1, colourVersion: -1, count: 0, world: new THREE.Matrix4(), moves: 0, balls: new Float32Array(room * 4), kept: 0, listed: -1, whole: null };
     carrier.name = 'copies in view'; carrier.instanceMatrix = k.matrix; carrier.instanceColor = k.colour; carrier.frustumCulled = false; carrier.castShadow = carrier.receiveShadow = false; carrier.raycast = () => {}; carrier.matrixAutoUpdate = false; carrier.userData.undrawn = true;
     this.group.add(carrier); this.kinds.set(m, k);
-    m.onBeforeRender = (_renderer, _scene, camera) => { if (camera === this.camera) this.shorten(k); };
-    m.onAfterRender = () => this.back(k);
+    m.onBeforeRender = k.before = (_renderer, _scene, camera) => { if (camera === this.camera) this.shorten(k); };
+    m.onAfterRender = k.after = () => this.back(k);
   }
   private drop(k: Kind) {
     this.back(k); this.kinds.delete(k.mesh);
-    delete (k.mesh as Partial<THREE.InstancedMesh>).onBeforeRender; delete (k.mesh as Partial<THREE.InstancedMesh>).onAfterRender;
+    const m = k.mesh as Partial<THREE.InstancedMesh>; if (m.onBeforeRender === k.before) delete m.onBeforeRender; if (m.onAfterRender === k.after) delete m.onAfterRender;   // somebody may have put his own in their place since (a plant drawn grown)
     k.carrier.removeFromParent(); k.carrier.dispose();
   }
 
   /** The shorter list instead of the whole one: only while it still says where the copies are (some are moved after `apply`). */
   private shorten(k: Kind) {
-    const m = k.mesh; if (k.whole || k.kept === k.count || !this.current(k)) return;
+    const m = k.mesh; if (k.whole || k.kept === k.count || this.kinds.get(m) !== k || !this.current(k)) return;
     k.whole = { matrix: m.instanceMatrix, colour: m.instanceColor, count: m.count };
     m.instanceMatrix = k.matrix; m.instanceColor = k.colour; m.count = k.kept;
     this.stats.spared += (k.count - k.kept) * k.triangles;   // here: three may leave out all of them by itself
