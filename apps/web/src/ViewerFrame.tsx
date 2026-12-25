@@ -181,7 +181,8 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   // P7 lever D: a phone's new world drawn before the live data came: only the nearest assets still hold the card
   const early = useSyncExternalStore(earlyArrival.subscribe, earlyArrival.shown, earlyArrival.shown);
   if (early) drawnOnce.current = true;
-  const card = ((!early && (arriving || preparing)) || assetsNear) && initial?.stage !== 'failed';
+  const others = !early && (arriving || preparing), card = (others || assetsNear) && initial?.stage !== 'failed';
+  useEffect(() => { if (!others) arrivalGate.ready(); }, [others]);   // #10759: from here on the card waits for models placed later, for a short while only
   // P7d: a world already drawn before this page part came shows no light (index.html's boot light finishes that arrival).
   // #1166: the light plays once; it never returns over a world it has dissolved into.
   const [arrivalShown, setArrivalShown] = useState(() => !earlyArrival.shown());
