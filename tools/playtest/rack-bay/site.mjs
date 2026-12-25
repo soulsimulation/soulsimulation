@@ -340,6 +340,7 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, t
       terminalIntent(await call(seats[i], 'events', '--since', String(cursors[i])), asked);
     const auditActs = async () => {
       for (const [i, sequence] of acts.entries()) {
+        if (gone.has(i)) continue;
         if (await auditSeat(i) !== sequence) throw fault(step, 'missing-controller-intent');
       }
     };
@@ -366,8 +367,11 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, t
       }
     };
     let left = 0;
+    const gone = new Set();
+    const leaves = async i => { gone.add(i); return call(seats[i], 'leave', activity); };
     const leaveAll = async () => {
       for (let i = 1; i < seats.length; i++) {
+        if (gone.has(i)) continue;
         step = `${phase}leave ${i}`;
         cursors[i] = eventAnswer(await call(seats[i], 'events', '--since', String(cursors[i])), step);
         checked(await call(seats[i], 'leave', activity), step);
@@ -424,7 +428,7 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, t
       if (pins.length !== 1 || !/^mars:take_apart_activity@1220[0-9a-f]{64}$/.test(pins[0])) throw fault(step, 'activity-kind-pin');
       for (const [i, seat] of seats.entries()) cursors[i] = eventAnswer(await call(seat, 'events', '--since', String(cursors[i])), step);
       acts = []; left = 0;
-      await onTakeDown?.({ site });
+      await onTakeDown?.({ site, seats, leaves, describe, clientId });
       const opened = Date.now();
       deadline = opened + buildMs;
       await openAndJoin(openRequest(site.planId, pins[0]));
