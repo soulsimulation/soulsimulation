@@ -88,12 +88,23 @@ fn way_there() {
         let mut all: Vec<Pose> = vec![at];
         let (mut longest, mut sum, mut said) = (0, 0, String::new());
         for leg in w[3].split(';') {
-            let to: Vec<i64> = leg.split(',').map(|v| v.parse::<i64>().unwrap() * 1_000).collect();
+            let mut to: Vec<i64> = leg.split(',').map(|v| v.parse::<i64>().unwrap() * 1_000).collect();
             let from = all[all.len() - 1];
             let mut g = free.clone();
             g.from = Some((from.at, make.reach() + 1_000_000));
             let begun = std::time::Instant::now();
-            let mut s = Search::new(g, make.clone(), from, [to[0], to[1]]);
+            let mut s = Search::new(g.clone(), make.clone(), from, [to[0], to[1]]);
+            let (mut stand, mut slices) = (s.stand(), 1);
+            let near = loop {
+                if let Some(near) = stand.go(8) { break near; }
+                slices += 1;
+            };
+            println!("DIAG {arm} {name} to {to:?} | room there first             {:7.1} ms in {slices} slices | {near:?}", begun.elapsed().as_micros() as f64 / 1e3);
+            // As a driver's program goes on: to the place named.
+            if let Some(near) = near {
+                to = near.to_vec();
+                s = Search::new(g, make.clone(), from, near);
+            }
             let mut by: Vec<(String, u128, u64, [usize; 3])> = Vec::new();
             let found = loop {
                 let (what, _) = s.what();

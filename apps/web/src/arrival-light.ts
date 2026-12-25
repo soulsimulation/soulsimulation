@@ -5,6 +5,9 @@
 export const DISSOLVE_MS = 2000;
 /** The last of the light, as a compositor transition (world-chrome.css `data-fill`). */
 export const FILL_MS = 1200;
+/** So long the light's own small context is kept after it stopped drawing. Giving one back can hold the page while the graphics card is busy, and
+ *  just after the cover it is busy with the world's first frames (#10212). */
+export const KEPT_MS = 8000;
 /** The last of the light grows on the compositor (world-chrome.css `data-fill`) on an ease-in-cubic curve, the reference's
  *  flood. It takes FULL_MS for the whole way and its share of that for what is left, never less than FILL_MS, so a world
  *  that loads before the light has grown still blooms instead of jumping. */
@@ -183,7 +186,10 @@ export function startLight(canvas: HTMLCanvasElement, onLost: () => void): Light
         gl.uniform2f(uRes, w, h); gl.uniform1f(uTime, seconds); gl.uniform1f(uScale, scale);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
-      stop() { canvas.removeEventListener('webglcontextlost', onLost); gl.getExtension('WEBGL_lose_context')?.loseContext(); },
+      stop() {
+        canvas.removeEventListener('webglcontextlost', onLost); // by now the page shows its disc in place of the canvas (world-chrome.css, `data-fill`)
+        setTimeout(() => { gl.getExtension('WEBGL_lose_context')?.loseContext(); }, KEPT_MS);
+      },
     };
   } catch (e) { console.warn('arrival light', e); return null; }
 }

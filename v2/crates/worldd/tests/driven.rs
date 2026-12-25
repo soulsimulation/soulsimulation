@@ -778,6 +778,37 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     place.end();
 }
 
+/// The place a refused steer names, mm.
+fn named(why: &str) -> [i64; 2] {
+    let near = why.split("can come to (").nth(1).expect("a place");
+    let near = near.split(')').next().unwrap().split(", ");
+    let near: Vec<f64> = near.map(|n| n.parse().unwrap()).collect();
+    [0, 1].map(|k| (near[k] * 1_000.0).round() as i64)
+}
+
+/// A point 1.1 m before a wall, where a car has room in no heading: it is refused as that, not once every way there was
+/// tried, and a steer to the place it names is taken.
+#[test]
+fn a_car_steered_close_before_a_wall_is_told_where_it_has_room() {
+    let place = Place::with("no-room", &[CAR]);
+    let served = serve(&place.dir);
+    let (mut a, _) = place.join(1);
+    a.form("ride", place.thing);
+    let why = a
+        .act("carrier:steer", Some(place.thing), there([25_000, -98_700]))
+        .expect_err("no room there");
+    assert!(why.starts_with("no-way-for-its-size"), "{why}");
+    assert!(why.contains("has no room at (25.0, -98.7) m"), "{why}");
+    let near = named(&why);
+    a.done("carrier:steer", place.thing, there(near));
+    let ride = place.stands(Duration::from_secs(90));
+    ride.check(&[]);
+    let end = ride.now().at;
+    assert!(beside(end, near.map(|v| v * 1_000), 300), "{end:?} {near:?}");
+    drop(served);
+    place.end();
+}
+
 /// No way that fits: into a pen with no gate. Refused by name before anything moves, with about the nearest place it can
 /// come to; a steer there is taken.
 #[test]
@@ -796,18 +827,7 @@ fn a_place_it_cannot_come_to_is_refused_with_the_nearest_it_can() {
     assert!(why.starts_with("no-way-for-its-size"), "{why}");
     assert!(why.contains("it needs a way 1."), "{why}");
     assert!(place.ride().legs.iter().all(|l| l.3.is_none()), "unmoved");
-    let near = why
-        .split("can come to (")
-        .nth(1)
-        .expect("the nearest place");
-    let near: Vec<f64> = near
-        .split(')')
-        .next()
-        .unwrap()
-        .split(", ")
-        .map(|n| n.parse().unwrap())
-        .collect();
-    let near = [0, 1].map(|k| (near[k] * 1_000.0).round() as i64);
+    let near = named(&why);
     a.done("carrier:steer", place.thing, there(near));
     let ride = place.stands(Duration::from_secs(90));
     ride.check(&[]);
