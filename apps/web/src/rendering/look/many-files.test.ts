@@ -155,3 +155,38 @@ void test('many small meshes go to the graphics card in a few frames, and no mor
   };
   assert.equal(feed(100, 300), 7); assert.equal(feed(4, 600_000), 4, 'big ones one a frame');
 });
+
+/** How many of each stand in the scene. */
+const counted = (v: ReturnType<typeof view>) => { const n: Record<string, number> = {}; v.scene.traverse((o) => { const name = o.name === 'many files' && o.children.length ? 'files' : o.name.startsWith('own ') ? o.name : ''; if (name) n[name] = (n[name] ?? 0) + 1; }); return n; };
+const OWN = { 'own tower': 1, 'own tower-panes': 1 };
+
+void test('a named thing the record has no files for, on this tier, does not wait', async (t) => {
+  said.set('e_tower', { solids: NEW }); const v = view(t, [entry({ parts: [] })]); await v.frames(3); assert.deepEqual(counted(v), OWN);
+});
+
+void test('the record leaves the files out while they are on their way: the own models come; and it may take them in again', async (t) => {
+  said.set('e_tower', { solids: NEW }); const v = view(t); await v.frames(); v.come.get('a')!.yes(); await v.frames(2);
+  const detail = v.ctx.record.detail as unknown as { many: readonly ManyFiles[] }, was = detail.many; detail.many = []; await v.frames(5); assert.deepEqual(counted(v), OWN);
+  detail.many = was; for (let i = 0; i < 4; i++) { await v.frames(20); for (const c of v.come.values()) c.yes(); } await v.frames(); assert.deepEqual(counted(v), { files: 1 });
+});
+
+void test('the look off and on again before the own models have come: never both, and the files once', async (t) => {
+  said.set('e_tower', { solids: NEW }); const v = view(t); await v.frames(); await v.all(); await v.frames(); const done: (() => void)[] = [];
+  for (const o of v.things) o.load = () => new Promise<void>((yes) => { done.push(() => { const m = new THREE.Mesh(new THREE.BoxGeometry()); m.name = `own ${o.name}`; o.own.add(m); yes(); }); });
+  v.off(); await tick(); await tick(); v.on(); await v.frames(3); await v.all(); await v.frames(); assert.deepEqual(counted(v), { files: 1 }); for (const d of done) d(); await v.frames(); assert.equal(done.length, 2); assert.deepEqual(counted(v), { files: 1 });
+  v.off(); await tick(); await tick(); await tick(); assert.deepEqual(counted(v), OWN);
+});
+
+void test('a thing the world draws anew while its own model is in the picture does not wait again', async (t) => {
+  said.set('e_tower', { solids: OLD }); const v = view(t); await v.frames(); v.ctx.changed = false; await v.frames(3); v.drawn.length = 0;
+  v.things[0].holder.parent!.removeFromParent(); v.things[0] = v.put('tower'); await v.frames(5); assert.ok(v.drawn.filter((x) => !x.includes('own tower +')).length <= 1, String(v.drawn));
+});
+
+void test('files out of the picture ask for no finer level', async (t) => {
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000), renderer = { compile: () => new Set(), domElement: { clientHeight: 1000 }, getRenderTarget: () => null, setRenderTarget: () => {}, render: () => {} } as unknown as THREE.WebGLRenderer; t.after(setTextureRenderer(renderer, new THREE.Scene(), camera));
+  said.set('e_tower', { solids: NEW }); const v = view(t); camera.position.z = 500; camera.updateMatrixWorld(); Object.assign(v.ctx, { camera, renderer }); Object.assign(v.ctx.record.detail, { levels: [], edgePx: 8, hysteresis: 0.2, ahead: 1.6, finer: true });
+  const levels = detailLevels(), stop = levels.start!(v.ctx) as () => void; t.after(stop); const run = async (n: number) => { for (let i = 0; i < n; i++) { levels.frame!(v.ctx); await v.frames(1); } };
+  await run(30); await v.all(); await run(100); assert.deepEqual(counted(v), { files: 1 }); said.set('e_tower', { solids: OLD }); await run(30); assert.deepEqual(counted(v), OWN);
+  const before = v.asked.length; camera.position.z = 3; camera.updateMatrixWorld(); await run(100); assert.deepEqual(v.asked.slice(before), []);
+  said.set('e_tower', { solids: NEW }); await run(100); assert.ok(v.asked.length > before, 'in the picture again, it does');
+});

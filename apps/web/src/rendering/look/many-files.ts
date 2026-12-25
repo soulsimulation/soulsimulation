@@ -103,12 +103,14 @@ function join(m: Many) {
 /** Between two frames: a thing that changes is then let go by the batches before it is next drawn (WorldEntityLayer.freeze). */
 function show(m: Many, things: OwnModel[]) {
   for (const mark of m.marks) mark.removeFromParent();
+  for (const t of things) for (const o of [...t.holder.children]) if (o.name === m.group.name && o !== m.group) o.removeFromParent();   // an earlier start's, whose own models never came
   for (const t of things) { clearTimeout(t.timer); t.own.removeFromParent(); assetShown(t.file); }
   things[0].holder.add(m.group); join(m); m.group.updateWorldMatrix(true, true); trackShadowProxies(m.group);
   m.marks = things.slice(1).map((t) => { const mark = new THREE.Group(); t.holder.add(mark); return mark; });
   m.shown = things;
 }
 function hide(m: Many) {
+  if (m.shown.length && !m.group.parent) { for (const mark of m.marks) mark.removeFromParent(); m.shown = []; m.marks = []; return; }   // others were drawn in its place meanwhile
   m.group.removeFromParent(); for (const mark of m.marks) mark.removeFromParent();
   for (const t of m.shown) { t.holder.add(t.own); t.own.updateWorldMatrix(true, true); trackShadowProxies(t.own); }
   m.shown = []; m.marks = [];
@@ -174,7 +176,7 @@ export function manyFiles(): LookFrame {
     if (many === from) return; from = many;
     const had = new Map(all.map((m) => [JSON.stringify(m.entry), m]));
     all = many.filter((e) => e.parts.length).map((entry) => { const key = JSON.stringify(entry), m = had.get(key); had.delete(key); return m ?? start(entry); });
-    for (const m of had.values()) giveBack(m);
+    for (const m of had.values()) if (m.shown.length) giveBack(m); else { m.feeder?.dispose(); for (const t of thingsOf(m)) void letOwn(t); }
   };
   /** The own models come back: now, or when they are there, if the view still is. */
   const giveBack = (m: Many) => {
@@ -209,7 +211,7 @@ export function manyFiles(): LookFrame {
       return end;
     },
     start(ctx) {
-      scene = ctx.scene; holdOwn(!ctx.shot && ctx.record.detail.many.length > 0);
+      scene = ctx.scene; const things = ctx.record.detail.many.filter((e) => e.parts.length).flatMap((e) => e.things); holdOwn(!ctx.shot && things.length > 0, things);
       const unask = lookProbe('__manyFiles', () => all.map((m) => { const things = thingsOf(m), want = things.length ? wanted(m, things[0]) : null, count = (state: Part['state']) => m.parts.filter((p) => p.state === state).length;
         return { things: things.map((t) => ({ name: t.name, own: !!t.own.parent, loaded: !!t.loaded })), print: m.print, want, shown: m.shown.length > 0, parts: m.parts.length, drawn: m.group.children.length, inView: m.parts.filter((p) => p.inView).length, coming: count('coming'), ready: count('ready'), failed: count('failed') }; }));
       return () => { unask(); end(); };
