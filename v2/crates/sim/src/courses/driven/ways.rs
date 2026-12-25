@@ -1036,7 +1036,7 @@ impl Search {
         // Over the ground it is there no sooner than straight on at its full speed.
         let make = self.seek.make.clone();
         let straight = i128::from(apart(self.from.at, end)) * 1_000_000 / i128::from(make.speed);
-        if i128::from(takes) <= i128::from(OFF) * straight {
+        if i128::from(takes) <= i128::from(OFF) * straight || takes > 0 {
             return Some(Found::Way(way));
         }
         let ground = self.seek.ground.clone();
