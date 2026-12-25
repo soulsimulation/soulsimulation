@@ -54,6 +54,8 @@ export type LookFrameContext = {
    *  again in the next frame. `needed`: the page's cover stays until it is whole; with no cover up it is
    *  made at once. */
   whole: Whole;
+  /** While the rest of the programs is being linked: draws with what is there, and is not told what is not. For what may first be there in the rough. */
+  roughly: Whole | null;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };

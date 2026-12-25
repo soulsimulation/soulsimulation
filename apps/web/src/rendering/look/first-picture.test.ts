@@ -6,9 +6,12 @@ import { SkyLight } from './environment/sky-light.ts';
 import { firstTrial, FirstPicture, linkRest, plainly, programThere, type Whole } from './first-picture.ts';
 import { GroundDetail } from './ground/detail.ts';
 import { ScenePasses } from './scene-passes.ts';
-import { WorldPost, sceneFinish } from '../WorldLook.ts';
+import { pageTarget, WorldPost, sceneFinish } from '../WorldLook.ts';
 import { resolveLook } from './record.ts';
 import { LookNext } from './runtime.ts';
+import { GroundLight, type GroundLightNow } from './ground-light.ts';
+import { registerLookFrame } from './registry.ts';
+import { arrivalMark } from '../../arrival-marks.ts';
 import './index.ts';
 import { compileSceneAsync } from '../../gen-mesh/texture-budget.ts';
 
@@ -215,4 +218,39 @@ void test('a full-screen material is asked for beside the page, for the very tar
   const { seen, renderer } = canvas(), material = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, toneMapped: false }), to = new THREE.WebGLRenderTarget(4, 4), quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(9, 3)), material), flat = new THREE.Scene(); quad.frustumCulled = false; flat.add(quad);
   assert.equal(programThere(renderer, material, to), false); assert.equal(programThere(renderer, material, to), false); assert.deepEqual([seen.linked, seen.held, renderer.getRenderTarget()], [1, 0, null]);
   seen.ready = true; assert.equal(programThere(renderer, material, to), true); renderer.setRenderTarget(to); renderer.render(flat, new THREE.Camera()); assert.deepEqual([seen.linked, seen.held], [1, 0]);
+});
+
+void test('drawn roughly, what has no program is neither asked for nor missed, what is still being made neither; what the driver has only to finish is', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), to = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType }), into = () => { renderer.setRenderTarget(to); renderer.render(scene, camera); renderer.setRenderTarget(null); };
+  for (let i = 0; i < 6; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
+  seen.ready = true; into(); const { linked } = seen, new1 = new THREE.MeshPhongMaterial(), new2 = new THREE.MeshToonMaterial(); first.attach(renderer);
+  for (const m of [new1, new2, new2]) scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); const before = seen.drawn;
+  first.frame(); let whole = first.roughly(into); first.over(); assert.equal(seen.linked, linked, 'nothing new is asked for'); let n = 0; while (!whole && n < 9) { n++; first.frame(); whole = first.roughly(into); first.over(); } assert.ok(whole && n > 0 && n < 9, `${n}: a few at a time`); assert.ok(seen.drawn > before); assert.equal(seen.held, 0);
+  seen.ready = false; first.frame(); assert.equal(first.whole(into), false, 'the whole of it asks'); first.over(); assert.ok(seen.linked > linked); first.frame(); assert.equal(first.roughly(into), true, 'three things of two programs that are being made'); first.over(); assert.equal(seen.held, 0);
+  seen.ready = true; for (n = 0, whole = false; !whole && n < 9; n++) { first.frame(); whole = first.whole(into); first.over(); } assert.ok(whole); first.detach();
+});
+
+void test('trial light: the map from above is drawn into the page\'s own kind of target, for which the driver has finished the programs already', (t) => {
+  t.after(() => firstTrial('')); const took: number[] = [];
+  for (const names of ['', 'light']) {
+    firstTrial(names); const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), page = pageTarget(renderer, 64, 64, false), hemi = new THREE.HemisphereLight(); scene.add(hemi);
+    for (let i = 0; i < 12; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.position.set(i % 4, 0, i >> 2); scene.add(o); } scene.updateMatrixWorld(true);
+    seen.ready = true; begin(first, renderer); let n = 0; do { first.frame(); first.drawing(scene); renderer.setRenderTarget(page); renderer.render(scene, camera); renderer.setRenderTarget(null); first.drawing(null); } while (!first.over() && ++n < 40); assert.ok(n < 40);
+    const light = new GroundLight(), now = { renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(1, 0, 0), light: { sun: scene.children[0], baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, lamps: 1, walls: 1, across: 128, cut: 2.4, roof: 6, high: 60 }, lamps: null, shell: null, groundHeight: () => -1, whole: first.whole } as unknown as GroundLightNow;
+    assert.equal(light.there(renderer), true); for (n = 0; ; n++) { first.frame(); const done = light.tried(renderer, first.whole); first.over(); if (done) break; assert.ok(n < 30); } assert.ok(n >= 2, `${n}: its own passes a few at a time`);
+    for (n = 0; !light.drawings && n < 200; n++) { first.frame(); light.frame(now); first.over(); } assert.equal(light.drawings, 1, names); assert.equal(seen.held, 0); took.push(n); light.dispose(); first.detach();
+  }
+  assert.ok(took[1] < took[0], `${took}`);
+});
+
+// last: it ends the arrival of this file's page
+void test('trial light: what waits for the end of the arrival begins when the cover is gone; without it, when the rest is linked', async (t) => {
+  t.after(() => firstTrial('')); const told: boolean[] = []; let marked = false;
+  registerLookFrame({ id: 'probe' as never, order: 0, frame: ({ early }) => { told.push(early); } });
+  for (const names of ['', 'light']) {
+    firstTrial(names); const { seen, renderer } = canvas(), { scene, camera } = world(), sun = new THREE.DirectionalLight(); seen.ready = true;
+    const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: {} } }), at = look as unknown as { behind: boolean; camera: THREE.Camera; linkRest(): void }; at.behind = true; at.camera = camera; at.linkRest();
+    const frame = () => { look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); return told.at(-1); };
+    if (!marked) { assert.equal(frame(), true, 'the cover is up'); marked = true; arrivalMark('card-done'); } seen.ready = false; await Promise.resolve(); await Promise.resolve(); assert.equal(frame(), !names, names); look.dispose();
+  }
 });

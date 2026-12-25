@@ -22,9 +22,13 @@ const SHADE_MS = 200, SETTLES_MS = 600;
  *  links: nothing is drawn for the first time while a program asked for behind the cover is still being made. The driver takes both from one
  *    line: a first draw waits behind every program before it, the graphics process with it, and the page at its next large upload.
  *  few: no more than FEW programs are being made at a time, so that a first draw waits behind that many at most.
- *  more: a frame begins with as many first draws as the driver does in MORE_MS. */
+ *  more: a frame begins with as many first draws as the driver does in MORE_MS.
+ *  light: the light from the ground and the mirror begin when the cover is gone, not after the rest of the programs (runtime.ts); that light first
+ *    with what has its program, asking for no other, and in full once the rest is linked; both drawn into the page's own kind of target, for
+ *    which the driver has nothing to finish (as-page.ts). */
 const trial = (() => { try { return new Set((new URLSearchParams(location.search).get('lookfirst') ?? '').split(',')); } catch { return new Set<string>(); } })();
 const FEW = 8, MORE_MS = 900;
+export const tries = (name: string) => trial.has(name);
 export const firstTrial = (names: string) => { trial.clear(); for (const n of names.split(',')) trial.add(n); };
 
 /** Draws into something that is kept. False: something was left out of it, so it counts for nothing and is to be made again. `needed`: the
@@ -46,7 +50,7 @@ export class FirstPicture {
   waiting = false;
   /** What may be left out now: draws of this scene; of any, for the screen passes after it, which are drawn anew in every frame. */
   private open: THREE.Object3D | 'any' | null = null;
-  private kept = false; private inside = false; private missed = 0; private needed = 0; private begun = 0; private most = FIRST; private last = 0; private turn = 0;
+  private kept = false; private rough = false; private lacks = false; private inside = false; private missed = 0; private needed = 0; private begun = 0; private most = FIRST; private last = 0; private turn = 0;
   /** When the cover began to wait, when this frame began, and since when the graphics process has been at the last programs. */
   private from = 0; private frameAt = 0; private marked = 0;
   private readonly shade = { missed: 0, drawn: 0, /** The last time one was left out (-Infinity: not looked at yet); 0: they are whole. */ since: 0, /** A pass was asked for. */ asked: false, whole: 0 };
@@ -77,8 +81,9 @@ export class FirstPicture {
       const shade = !scene; // three draws the map of a shadow without a scene
       if (this.out || (shade ? !this.waiting : !this.kept && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; return; }
       if (trial.has('few') && this.making.size >= FEW && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) { if (shade) this.shade.missed++; else this.missed++; return; }
-      this.inside = true;
-      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; } catch (e) { if (e !== NOT_YET) throw e; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
+      if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
+      this.inside = true; this.lacks = false;
+      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; } catch (e) { if (e !== NOT_YET) throw e; if (this.rough && this.lacks) return; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
     };
     renderer.renderBufferDirect = patient; this.renderer = renderer;
     const gl = renderer.getContext() as WebGL2RenderingContext; let fence: WebGLSync | null = null;
@@ -100,8 +105,9 @@ export class FirstPicture {
   private may(p: Program): boolean {
     const to = this.renderer!.getRenderTarget(); if (to !== this.kindOf || !this.kind) { this.kindOf = to; this.kind = kindOfTarget(to); }
     let into = this.drawnInto.get(p); if (into?.has(this.kind)) return true;
-    if (trial.has('links') && this.making.size && !this.out || this.begun >= this.most || this.askedIn.get(p) === this.turn) return false;
-    if (this.late || !p.isReady!()) { this.askedIn.set(p, this.turn); return false; }
+    if (trial.has('links') && this.making.size && !this.out || this.begun >= this.most) return false;
+    if (this.askedIn.get(p) === this.turn) { this.lacks = !this.late; return false; }
+    if (this.late || !p.isReady!()) { this.askedIn.set(p, this.turn); this.lacks = !this.late; return false; }
     this.begun++; if (!into) this.drawnInto.set(p, into = new Set()); into.add(this.kind); return true;
   }
   /** Is the graphics process still at the programs it was given last? */
@@ -115,6 +121,8 @@ export class FirstPicture {
     const { kept, missed } = this; this.kept = true; this.missed = 0;
     try { draw(); if (needed) this.needed += this.missed; return !this.missed; } finally { this.kept = kept; this.missed = missed; }
   };
+  /** The same, but what has no program yet is not asked for and not missed. */
+  readonly roughly: Whole = (draw) => { this.rough = true; try { return this.whole(draw); } finally { this.rough = false; } };
   /** A frame begins, before the page looks which shadows are due. */
   frame() { this.frameAt = performance.now(); this.missed = 0; this.shade.missed = this.shade.drawn = 0; this.late = this.behind(); this.look(); }
   /** The driver goes by the order of asking: what comes after one that is not ready need not be asked about. */

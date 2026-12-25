@@ -98,6 +98,10 @@ void test('a new map is drawn over a dozen frames, in one even light, and the pa
   const other = new GroundLight(), wants: boolean[] = [], lacks = { ...now, whole: (draw: () => void) => { draw(); return wants.shift() ?? true; } }; drawn.length = 0; wants.push(false, false, true, true, true, true, false);
   for (let i = 0; i < 10; i++) { other.frame(lacks); same(); } assert.equal(other.drawings, 0); assert.deepEqual(drawn, [...Array(6).fill('colour'), ...Array(4).fill('height')]);
   other.frame(lacks); assert.equal(drawn.length, 11); assert.equal(other.drawings, 1); other.dispose(); light.frame(now);
+  // the first one in the rough, while programs are being linked; then in full, and the light stays on meanwhile
+  let roughly = 0, fully = 0; const early = new GroundLight(), first = { ...now, seconds: 0, roughly: (draw: () => void) => { roughly++; draw(); return true; }, whole: (draw: () => void) => { fully++; draw(); return true; } } as GroundLightNow;
+  for (let i = 0; i < 30; i++) { early.frame(first); same(); await Promise.resolve(); } assert.deepEqual([early.drawings, roughly, fully], [1, 8, 0]); const on = groundLight.uGroundLightOn.value; assert.ok(on > 0);
+  early.renew(); first.roughly = null; for (let i = 0; i < 12; i++) { early.frame(first); same(); assert.ok(groundLight.uGroundLightOn.value >= on, 'never dark in between'); await Promise.resolve(); } assert.deepEqual([early.drawings, roughly, fully], [2, 8, 8]); early.dispose(); light.frame(now);
   // while nothing changes it hardly works at all; a new light wakes it
   const { render } = renderer, fills = (frames: number, each = () => {}) => { let n = 0; renderer.render = (o) => { if (o !== scene) n++; render(o); }; for (let i = 0; i < frames; i++) { each(); light.frame(now); } renderer.render = render; return n; };
   const rests = () => { const n = fills(80); assert.ok(n >= 10 && n <= 12, `at rest one part in eight frames, the hall's own is two: ${n}`); };
