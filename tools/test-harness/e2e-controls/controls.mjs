@@ -36,6 +36,8 @@ export function badResponse({ method, path, status }, allow = ALLOW) {
 
 /** A world day's bundle index, as the page's history worker asks for it: `<history base>bundles/<day>/index`. */
 export const DAY_INDEX = /^(.*\/history\/)bundles\/(\d{8})\/index$/;
+/** A world day's event counts, as the time panel's bars ask for them (apps/web/src/v2-engine/history-activity.ts). */
+export const DAY_COUNTS = /^(.*\/history\/)history\/everyone\/counts\/day\/(\d{8})$/;
 const DAY_US = 86_400_000_000, TICK_US = 50_000;
 
 /** #5144: the page's history walk (apps/web/src/v2-engine/history-keys.ts `walk`, v2/docs/archive.md rule 8) asks for a
@@ -78,15 +80,43 @@ export function arrivalLine(v, waitedMs, nowMs) {
   return v?.pill === 'Live' ? `Live ${s} s after the first moment (${at})` : `not Live ${s} s after the first moment: the pill reads "${v?.pill ?? ''}" (${at})`;
 }
 
-/** A step's held day-index errors (`held`: [{path, line}], a 404 and its console line), settled at the step's end against
- *  the world's reads: the lines that still count. `eventful(base, day)` reads whether the day had a public event. */
+/** Whether a world's day had a public event, asked of its event list (`history/everyone/events/<day>`): only a 404 says no. A
+ *  list that answers anything else, or nothing, counts as yes, so no missing file passes for want of an answer. Only a list
+ *  that is there is remembered: one may come while the walk runs. */
+export function eventfulDays(origin, get = fetch) {
+  const there = new Set();
+  return async (base, day) => {
+    const url = `${origin}${base}history/everyone/events/${String(day).padStart(8, '0')}`;
+    if (there.has(url)) return true;
+    const status = await get(url).then((r) => r.status).catch(() => 0);
+    if (status === 200) there.add(url);
+    return status !== 404;
+  };
+}
+
+/** The path of a day's own file on `host` that the browser's console line `text` about `url` says is not there, else null. Only
+ *  a 404's line: a load that broke off has no response, so its line is its only sign and stays an error. */
+export function dayMissing(text, url, host) {
+  if (!/^Failed to load resource: the server responded with a status of 404\b/.test(text)) return null;
+  try { const u = new URL(url); return u.host === host && (DAY_INDEX.test(u.pathname) || DAY_COUNTS.test(u.pathname)) ? u.pathname : null; } catch { return null; }
+}
+
+/** A step's held errors for a day's own files (`held`: [{path, line}], a 404 and its console line), settled at the step's end
+ *  against the world's reads: the lines that still count. `eventful(base, day)` reads whether the day had a public event. A
+ *  day's counts are written with its events: a day that has had none yet has neither, and the time panel draws no bars. */
 export async function settleMisses(held, reads, { nowDay = Infinity, eventful }) {
   const out = [];
   for (const h of held) {
+    const c = DAY_COUNTS.exec(h.path);
+    if (c) {
+      if (Number(c[2]) > nowDay) out.push(h.line);
+      else if (await eventful(c[1], Number(c[2]))) out.push(`${h.line} (a day with public events, or its event list could not be read: its counts are missing)`);
+      continue;
+    }
     const m = DAY_INDEX.exec(h.path);
     const day = Number(m[2]), r = reads.get(m[1]) ?? new Map();
     if (!walkBackMiss(day, r, { nowDay })) { out.push(h.line); continue; }
-    if (await eventful(m[1], day)) out.push(`${h.line} (a day with public events: its index is missing)`);
+    if (await eventful(m[1], day)) out.push(`${h.line} (a day with public events, or its event list could not be read: its index is missing)`);
   }
   return out;
 }
@@ -291,19 +321,13 @@ async function walkWorld(browser, origin, slug, dir) {
   const host = new URL(origin).host;
   let errs = [], held = [], uploads = []; const noted = new Set();
   const ownUpload = (url) => uploadOf(url, `${origin}/w/${slug}/`);
-  // Day indexes read, per history base: day -> the last status. A 404 for one is held to the step's end (walkBackMiss).
-  const reads = new Map(), events = new Map();
-  const dayPath = (url) => { try { const u = new URL(url); return u.host === host && DAY_INDEX.test(u.pathname) ? u.pathname : null; } catch { return null; } };
-  const eventful = (base, day) => {
-    const k = `${base}${day}`;
-    if (!events.has(k)) events.set(k, fetch(`${origin}${base}history/everyone/events/${String(day).padStart(8, '0')}`).then((r) => r.status === 200).catch(() => false));
-    return events.get(k);
-  };
+  // Day indexes read, per history base: day -> the last status. A 404 for one, or for a day's counts, is held to the step's end.
+  const reads = new Map(), eventful = eventfulDays(origin);
   const watch = (page) => {
     page.on('console', (m) => {
       if (m.type() !== 'error' || new URL(page.url()).host !== host) return;
       const line = `console: ${m.text().slice(0, 200)}${m.location()?.url ? ` (${m.location().url.replace(origin, '').slice(0, 120)})` : ''}`;
-      const p = /^Failed to load resource/.test(m.text()) && dayPath(m.location()?.url ?? ''), file = ownUpload(m.location()?.url ?? '');
+      const p = dayMissing(m.text(), m.location()?.url ?? '', host), file = ownUpload(m.location()?.url ?? '');
       if (p) held.push({ path: p, line }); else if (file) uploads.push({ say: line, console: m.text(), file }); else errs.push(line);
     });
     page.on('pageerror', (e) => { if (new URL(page.url()).host === host) errs.push(`pageerror: ${String(e?.message ?? e).slice(0, 200)}`); });
@@ -317,6 +341,7 @@ async function walkWorld(browser, origin, slug, dir) {
         reads.get(d[1]).set(Number(d[2]), x.status);
         if (x.status === 404) { held.push({ path: x.path, line: `${x.status} ${x.method} ${x.path}` }); return; }
       }
+      if (x.status === 404 && DAY_COUNTS.test(x.path)) { held.push({ path: x.path, line: `${x.status} ${x.method} ${x.path}` }); return; }
       const file = x.method === 'GET' && x.status === 404 ? ownUpload(r.url()) : null;
       if (file) uploads.push({ say: `${x.status} ${x.method} ${x.path}`, status: x.status, file });
       else if (badResponse(x)) errs.push(`${x.status} ${x.method} ${x.path}`);
