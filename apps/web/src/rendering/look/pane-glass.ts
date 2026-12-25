@@ -22,6 +22,7 @@
 // On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light in the glass's hue.
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
+import { frameShare } from './behind-card.ts';
 import { isPane, paneWears as wears } from './glass-film.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { mirrorLevels } from './inside-mirror.ts';
@@ -382,9 +383,9 @@ function shadowsAnew(light: Daylight | undefined) { const still = light?.baked; 
 const NOWHERE = { min: new THREE.Vector3().setScalar(1e9), max: new THREE.Vector3().setScalar(-1e9) };
 /** The panes of the scene as the last frame had them, and a number that goes up when one comes, goes or moves. */
 export const panesNow = { meshes: [] as readonly THREE.Mesh[], version: 0 };
-/** Panes whose faces are still being told apart (./pane-sides.ts), and the milliseconds a frame that may take. */
+/** Panes whose faces are still being told apart (./pane-sides.ts), and the milliseconds a usual frame that may take. */
 const asking: Generator<void, void, void>[] = [], ASK_MS = 2;
-function askSides() { for (const until = performance.now() + ASK_MS; asking.length && performance.now() < until;) if (asking[0].next().done) { asking.shift(); panesNow.version++; } }
+function askSides(dt: number) { for (const until = performance.now() + frameShare(ASK_MS, dt); asking.length && performance.now() < until;) if (asking[0].next().done) { asking.shift(); panesNow.version++; } }
 /** Where the panes stood when their bodies were last worked out. */
 let stood = new Map<THREE.Mesh, { at: THREE.Matrix4; geometry: THREE.BufferGeometry }>(), asShell = '';
 function placeBodies(meshes: readonly THREE.Mesh[], shell: readonly string[]) {
@@ -413,7 +414,7 @@ registerLookFrame({
     if (differs) shadowsAnew(light);
     stood.clear(); shown.clear(); asking.length = 0; panesNow.meshes = [];
   },
-  frame({ renderer, scene, light, record, tier, changed, night }) {
+  frame({ renderer, scene, light, record, tier, changed, night, dt }) {
     const { glass: v, tone, reflections: mirror } = record;
     if (noShadows(scene, record, changed)) shadowsAnew(light);
     if (changed) {
@@ -454,6 +455,6 @@ registerLookFrame({
         m.visible = visible && part > 0; m.layers.mask = mesh.layers.mask;
       }
     }
-    placeBodies(here, record.volume.shell); askSides(); panesNow.meshes = here;
+    placeBodies(here, record.volume.shell); askSides(dt); panesNow.meshes = here;
   },
 });

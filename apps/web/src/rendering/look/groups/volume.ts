@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
-import { behindCard, frameShare, shotPage } from '../behind-card.ts';
+import { behindCard, frameShare, LookAgain, shotPage } from '../behind-card.ts';
 import { rawOf } from '../ceramic/shapes.ts';
 import { fillJob, shellJob, type Job } from '../hall-away.ts';
 import type { Filled, HallPart } from '../hall-work.ts';
@@ -13,7 +13,6 @@ import { lampClusters, type LampCluster, type VolumeLamp } from '../light-volume
 import { placedFiles, placedOver } from '../placed-files.ts';
 import type { ShellMask } from '../shell-mask.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
-import { placedVersion } from '../../../gen-mesh/placed-models.ts';
 import { lightKey, publishedLights, shareNightLights, type NightShare } from '../../../WorldNightLights.ts';
 import { lookMatches } from './subjects.ts';
 
@@ -72,15 +71,13 @@ if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
 
 /** How often the scene is walked for lamps that came, went or moved, at night only. */
 const LOOK_AGAIN_MS = 2000;
-/** And when another file was placed, for the shell may be in it: so soon after the last time. */
-const LOOK_SOON_MS = 250;
 /** What a usual frame spends on handing the work to a worker, or on the work itself where there is none (hall-away.ts), so dusk does not hold one.
  *  A `?shot` page does it all at once. */
 const FILL_MS = 2;
 const FADE_IN_S = 1.5;
-let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling: { job: Job<Filled>; lamps: VolumeLamp[]; outside: VolumeLamp[] } | null = null, fade = 0, version = 0;
+let lamps: readonly VolumeLamp[] = [], found = '', filling: { job: Job<Filled>; lamps: VolumeLamp[]; outside: VolumeLamp[] } | null = null, fade = 0, version = 0;
 let walls: ShellMask | null = null, building: Job<ShellMask> | null = null, shellFound = '', handed: string | null = null;
-let placed = -1, behind: (() => void) | null = null, prepared: LookFrameContext['record'] | null = null;
+const again = new LookAgain(LOOK_AGAIN_MS); let behind: (() => void) | null = null, prepared: LookFrameContext['record'] | null = null;
 /** The shell the light stays in, for the light its walls send back (groups/bounce.ts), which needs it by day too: `wanted`. */
 export const volumeShell = { wanted: false, get now(): ShellMask | null { return walls; } };
 /** For the features that light the same lamps in another way: what the volume shows (on phones: what is painted for
@@ -159,7 +156,7 @@ function stop() { filling?.job.end(); filling = null; }
 function forget() {
   uniforms.uVolume.value?.dispose(); uniforms.uVolume.value = null; uniforms.uVolumeLight.value.setRGB(0, 0, 0);
   if (lamps.length) version++;
-  lamps = []; found = shellFound = ''; lookedAt = -Infinity; stop(); building?.end(); walls = building = prepared = null; fade = 0; placed = -1;
+  lamps = []; found = shellFound = ''; again.forget(); stop(); building?.end(); walls = building = prepared = null; fade = 0;
   handed = null; shareNightLights(null);
 }
 
@@ -173,8 +170,8 @@ registerLookFrame({
     prepared = record; let all: VolumeLamp[] = [];
     behind = behindCard('built', (until) => {
       const now = performance.now();
-      if (!building && placed !== placedVersion() && now - lookedAt >= LOOK_SOON_MS) {
-        placed = placedVersion(); lookedAt = now; scene.updateMatrixWorld(); const shell: THREE.Mesh[] = []; all = findLamps(scene, record, shell); findShell(shell, record, box, false);
+      if (!building && again.dueForFile(now)) {
+        scene.updateMatrixWorld(); const shell: THREE.Mesh[] = []; all = findLamps(scene, record, shell); findShell(shell, record, box, false);
         if (!building) refill(all, record, box, false);
       }
       if (takeShell(until - now)) refill(all, record, box, false);
@@ -184,12 +181,11 @@ registerLookFrame({
   },
   frame({ scene, record, tier, night, changed, dt, shot }) {
     const { volume: v, subjects: { box } } = record, light = uniforms.uVolumeLight.value;
-    if (changed) { if (record !== prepared) { found = ''; handed = handed && ''; stop(); } prepared = null; lookedAt = -Infinity; }
+    if (changed) { if (record !== prepared) { found = ''; handed = handed && ''; stop(); } prepared = null; again.forget(); }
     if (!box || !(v.strength > 0)) { if (uniforms.uVolume.value || lamps.length || handed !== null) forget(); return; }
     const day = !(night > 0); if (day) { light.setRGB(0, 0, 0); if (changed && filling) { stop(); found = ''; } }
     if (day && !(volumeShell.wanted && v.shell.length && tier === 'full')) return; // by day nothing is walked, filled or looked up, but for the shell
-    const now = performance.now(), look = !filling && !building && now - lookedAt >= (placed === placedVersion() ? LOOK_AGAIN_MS : LOOK_SOON_MS);
-    if (look) { lookedAt = now; placed = placedVersion(); }
+    const now = performance.now(), look = !filling && !building && again.due(now);
     if (tier !== 'full') {
       if (!look) return;
       const next = findLamps(scene, record), key = lampsKey(next);
