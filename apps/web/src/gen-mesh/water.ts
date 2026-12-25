@@ -4,6 +4,7 @@
 // hook is needed; motion is a pure function of wall time (every viewer sees the same thing).
 // Owner: L3. The entity layer can use `waterMaterial()` for lakes and the sea (patch 02).
 import * as THREE from 'three';
+import { browserQuality } from '../quality-tier.ts';
 
 const shared = { uTime: { value: 0 }, uViewEnd: { value: 1e9 } };
 let last = -1;
@@ -86,6 +87,17 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
   return m;
 }
 
+/** A phone draws nothing of what is only seen from a few steps away; a page without a screen (tests) counts as a computer. */
+const smallThingsHere = (): boolean => { try { return browserQuality().tier !== 'phone'; } catch { return true; } };
+/** Hardly any surf on a salt lake: along the water's edge bits of pale foam, each a few centimetres to a hand wide, long gaps between
+ *  them, that go with the edge; and where the highest water stood, thinner, a crust of salt that stays. Never one white stripe. */
+const CRUST_GLSL = `
+            { float torn = calmNoise(vWaterWorld.xz / 2.7 + 11.0).x * 0.6 + calmNoise(vWaterWorld.xz / 0.55 + 5.0).x * 0.4, wide = 0.02 + 0.13 * smoothstep(0.5, 0.8, torn);
+              float foam = (1.0 - smoothstep(wide * 0.5, wide + px, abs(reach - rim - 0.12 * (torn - 0.5)))) * min(1.0, 2.0 * wide / (px + 0.02)) * smoothstep(0.47, 0.6, torn) * smoothstep(0.36, 0.56, bits) * (0.8 + 0.2 * cos(beat));
+              float high = calmNoise(vWaterWorld.xz / 1.3 + 23.0).x, salt = (1.0 - smoothstep(0.03, 0.12 + px, abs(reach - max(rim - 0.75 - 0.11 * sin(beat), 0.3) - 0.5 * (high - 0.5)))) * min(1.0, 0.16 / (px + 0.02)) * smoothstep(0.5, 0.72, high);
+              float grain = mix(1.0, 0.45 + 0.75 * calmNoise(vWaterWorld.xz / 0.045).x, 1.0 - smoothstep(0.015, 0.05, px)), pale = clamp(max(0.85 * foam, 0.5 * salt) * grain, 0.0, 0.85) * uCalm;
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.71, 0.67), pale); diffuseColor.a = max(diffuseColor.a, pale); calmShore *= 1.0 - pale; }`;
+
 /** What makes it calm: no rolling waves and no white dashes, but breath-fine ripples in patches with smooth water between
  *  them; by the shore one sees the bed through it. Its corners carry how far the shore is (`shoreWater`; far off where none says so). */
 function calmWater(shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }, of: SeaCalm) {
@@ -109,14 +121,12 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
         { float reach = vWaterUv.x, off = reach + (calmNoise(vWaterWorld.xz / vec2(71.0, 47.0)).x - 0.5) * min(reach * 0.7, 34.0) + (calmNoise(vWaterWorld.xz / 19.0 + 7.0).x - 0.5) * min(reach * 0.5, 9.0);
           float film = smoothstep(0.0, 4.2, off), deep = max(smoothstep(3.0, 88.0, off), clamp(vWaterUv.y, 0.0, 1.0)), lanes = calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x * 0.65 + calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x * 0.35;
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(uShallow, diffuseColor.rgb * (0.86 + 0.28 * lanes), sqrt(deep)), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm);
-          // where water becomes land: a metre or two of dark wet sand that it comes over and leaves again, now and then with a thin pale line
-          if (reach < 6.0) {
-            float beat = uTime * 0.33 + 6.3 * calmNoise(vWaterWorld.xz / 27.0).x, rim = 0.95 + 0.4 * sin(beat) + 0.9 * (calmNoise(vWaterWorld.xz / 5.3 + 2.0).x - 0.5), px = length(fwidth(vWaterWorld.xz)), edge = smoothstep(0.0, 0.8, reach);
-            calmShore = smoothstep(rim - 1.0, rim + 1.6, reach);
-            calmWet = (1.0 - smoothstep(rim - 0.3, rim + 1.1, reach)) * uCalm;
-            float line = (1.0 - smoothstep(0.04, 0.12 + px, abs(reach - rim))) * min(1.0, 0.16 / (px + 0.01)) * smoothstep(0.42, 0.7, calmNoise(vWaterWorld.xz / 8.7 + uTime * 0.03).x) * (0.5 + 0.5 * cos(beat)) * uCalm;
-            diffuseColor.rgb = mix(mix(diffuseColor.rgb, uShallow * 0.36, calmWet), vec3(0.72, 0.74, 0.72), line);
-            diffuseColor.a = max(mix(diffuseColor.a, 0.5, calmWet) * mix(1.0, edge, uCalm), 0.6 * line);
+          // where water becomes land: a metre or two of dark wet sand whose edge wanders, moving in and out by a hand's width
+          if (reach < 7.0) {
+            float bits = calmNoise(vWaterWorld.xz / 5.3 + 2.0).x, beat = uTime * 0.33 + 6.3 * calmNoise(vWaterWorld.xz / 27.0).x, rim = 1.55 + 0.11 * sin(beat) + 1.7 * (calmNoise(vWaterWorld.xz / 16.0 + 5.0).x - 0.5) + 0.8 * (bits - 0.5), px = length(fwidth(vWaterWorld.xz)), edge = smoothstep(0.0, 0.8, reach);
+            calmShore = smoothstep(rim - 0.5, rim + 1.6, reach);
+            calmWet = (1.0 - smoothstep(rim - 0.2, rim + 1.0, reach)) * uCalm;
+            diffuseColor.rgb = mix(diffuseColor.rgb, uShallow * 0.36, calmWet); diffuseColor.a = mix(diffuseColor.a, 0.5, calmWet) * mix(1.0, edge, uCalm);${smallThingsHere() ? CRUST_GLSL : ''}
           } }`);
   // a glint that grows bright softly: a plate with a hard rim is what a mere limit makes of it
   put('gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow', 'float shine = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), over = max(shine - 0.6, 0.0); vec3 soft = gl_FragColor.rgb * (min(shine, 0.6) + over / (1.0 + over * 3.4)) / max(shine, 1e-4); gl_FragColor.rgb = uCalm > 0.0 ? mix(min(gl_FragColor.rgb, vec3(0.7, 0.8, 0.87)), soft, uCalm) : min(gl_FragColor.rgb, uFlow');
