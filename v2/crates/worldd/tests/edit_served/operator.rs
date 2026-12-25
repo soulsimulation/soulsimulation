@@ -350,3 +350,105 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
     assert_eq!(status, 503, "{said}");
     assert!(word(&said, "detail").contains("nothing was allowed"));
 }
+
+/// A world with an operator's edits in its log goes back to an engine that knows no operators: the rollback's check lets
+/// it, the older build itself starts in the state this one starts a copy in, takes the creator's edits and refuses the
+/// operator's as any stranger's, and this build goes on from there with both.
+///
+/// `OLDER_WORLDD=$(v2/tools/older-worldd.sh <folder>) cargo test -p worldd --test edit_served goes_back_to_an_older --
+/// --ignored --nocapture`, nightly on the worldd-nightly leg (`v2/tools/ci.sh`).
+#[test]
+#[ignore = "needs OLDER_WORLDD, a released build from before operators"]
+fn a_world_with_an_operators_edits_goes_back_to_an_older_engine() {
+    use supervisor::deploy::{as_kept, rollback_check, schemas};
+    let older = PathBuf::from(std::env::var_os("OLDER_WORLDD").expect("OLDER_WORLDD"));
+    let d = scratch("operator-back");
+    let facts = testworld::generate(1, 0).unwrap().text;
+    let w = seed_by(&older, &d, &facts, 1, (-40, 30), None);
+    let bucket = d.join("bucket");
+    let site = Site::open(&bucket);
+    let (maker, ada) = (site.person("Maker"), site.person("Ada"));
+    record(&bucket, &w, maker.1);
+    site.give(&ada);
+    let (creator, operator) = (
+        Actor::Creator(maker.1),
+        Actor::Creator(of_site::of_principal(ada.1).unwrap()),
+    );
+    let socket = d.join("s");
+    let store = format!("folder:{}", bucket.display());
+    let up = |by: &Path| {
+        let s = serve_by(by, &w, &socket, Some(&store), &[], &[]);
+        s.line("listening ", 60);
+        let world = connect_socket(&socket);
+        let wait = Some(Duration::from_secs(60));
+        world.set_read_timeout(wait).unwrap();
+        (s, world)
+    };
+    let (mut sequence, mut planned) = (0, 0);
+    // The creator's is asked again until the world has read who that is.
+    let mut ask = |world: &mut UnixStream, actor: Actor, asked: Asked| {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            sequence += 1;
+            let bytes = asked_intent(&w, actor, sequence, planned, &asked);
+            let length = u32::try_from(bytes.len()).unwrap();
+            world.write_all(&length.to_be_bytes()).unwrap();
+            world.write_all(&bytes).unwrap();
+            let got = socket_answer(world);
+            planned = planned.max(got.version);
+            let unread = ["edit.creator-not-read-yet", "edit.not-the-creator"];
+            let again = got.reason == "edit.stale"
+                || actor == creator && unread.contains(&got.reason.as_str());
+            if !again || Instant::now() > end {
+                return got;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let done = |got: Got| assert_eq!(got.kind, 1, "{got:?}");
+    let lay = |x: i64| Asked::Batch(vec![wall(&w, x * M, 30 * M)], None);
+
+    let (s, mut world) = up(this_build());
+    done(ask(&mut world, creator, lay(-30)));
+    done(ask(&mut world, operator, lay(-26)));
+    done(ask(&mut world, operator, Asked::Undo));
+    done(ask(&mut world, operator, Asked::Redo));
+    drop((s, world));
+
+    let (this, old) = (schemas(this_build()).unwrap(), schemas(&older).unwrap());
+    let said = rollback_check(&old, &as_kept(this, &old, &w.dir), true);
+    assert_eq!(said, Ok(()), "it may go back");
+    let twin = |by: &Path, name: &str| {
+        let dir = d.join(name);
+        let copied = Command::new("cp").arg("-R").arg(&w.dir).arg(&dir).status();
+        assert!(copied.expect("cp").success());
+        let (souls, wall) = (w.souls.clone(), w.wall.clone());
+        let twin = Seeded {
+            dir,
+            souls,
+            wall,
+            ..w
+        };
+        let s = serve_by(by, &twin, &d.join(format!("{name}.s")), None, &[], &[]);
+        s.line("worldd: started at tick", 60)
+    };
+    let (here, there) = (twin(this_build(), "a"), twin(&older, "b"));
+    println!("this build: {here}\nthe older: {there}");
+    assert_eq!(here, there, "the same world on both");
+
+    let (s, mut world) = up(&older);
+    done(ask(&mut world, creator, lay(-22)));
+    let got = ask(&mut world, operator, lay(-18));
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "edit.not-the-creator"),
+        "an engine that knows no operators lets none in"
+    );
+    done(ask(&mut world, creator, Asked::Undo));
+    drop((s, world));
+
+    let (_s, mut world) = up(this_build());
+    done(ask(&mut world, creator, lay(-22)));
+    done(ask(&mut world, operator, lay(-18)));
+    let _ = std::fs::remove_dir_all(&d);
+}

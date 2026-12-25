@@ -27,7 +27,8 @@ Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/s
 
 - **One per world.** The world's directory record names its one creator, a grant `creator-<scope hex>-<counter>`
   that the creating account holds. worldd reads that record at start and on a change, and refuses every other
-  actor's edit `edit.not-the-creator` (`v2/crates/worldd/src/buildsafe.rs`, `Creator`). A pairing never makes a
+  actor's edit `edit.not-the-creator` (`v2/crates/worldd/src/buildsafe.rs`, `Creator`), but for the
+  [operators of the site](#operators-of-the-site). A pairing never makes a
   creator; it only gives an existing one a device.
 - **Pairing.** God Mode's **Connect your agent** gives the owner one line to hand their agent: read
   `<world>/creator.md` and pair with `--creator <grant>` (`apps/web/src/god-ui/GodModal.tsx`, `god-api.ts`
@@ -135,6 +136,30 @@ token (`POST /v2/creator-helper`, `creator.rs`): a creator-scope actor of the cr
 there builds only inside that claim, and only under it; it cannot ask for a helper, and an undo is the creator's
 alone. `build district` lays out plots to claim.
 
+## Operators of the site
+
+An operator of a site can edit its worlds without the creator's seat and without the creator being there: to mend
+one, or to help its creator.
+
+- **Who.** A signed-in account that the site's directory keeps the role for
+  (`v2/crates/directoryd/src/accounts/operators.rs`). Only `directoryd site-operator`, run on the directory's own machine, gives
+  it and takes it away ([runbook](../../v2/docs/runbook/operators.md)); each time leaves a line in its log. No request,
+  no setting and no line in a tokens file does.
+- **As itself, beside the creator.** An operator signs in under an id of its own (`v2/crates/replica/src/operator.rs`),
+  so the creator's seat, devices, sign-in and helpers stay as they are, also while both edit. Each edit is written and
+  told as the operator's: the creator's list of kept edits says so, in words, with when, and the creator can undo it.
+  An undo with no name takes back the asker's own newest edit, never the other's.
+- **For one world, for a short time.** The gateway asks the directory and gives a token for 15 minutes
+  (`v2/crates/gatewayd/src/operator.rs`). It asks again every 15 s while one lives and before each upload; the world
+  asks for each edit. The role gone, the next edit is refused `not-an-operator`; the directory out of reach, an
+  operator is refused with that reason (`operator.not-confirmed`), never let in because nobody knows.
+- **What it can do.** Send edits in batches, undo and redo, list the kept edits, and upload, list and remove the world's
+  files, under every rule a creator's edits are under (BUILDSAFE, claims, limits). Nothing else: no helper, no body to
+  drive, no act of a Soul.
+- **What it can read.** What any visitor reads. What is in a closed container, a field kept to some, a body that hides,
+  and what Souls say, ask or remember stay out of its copy, so out of an export too; of a kept edit in a closed container it is
+  told only that there is one.
+
 ## Where the code is
 
 | Part | Where |
@@ -142,7 +167,7 @@ alone. `build district` lays out plots to claim.
 | The command, its verbs and the guide | soul: `src/creator/` (`souls-god.mjs`, `VERBS`), `skills/creator.md`; served as `<world>/creator.md` |
 | The background process | soul: `src/daemon/` (`ops-creator.mjs`, `daemon.mjs`) |
 | Pairing | `v2/crates/directoryd/src/pairing/`; soul `src/pair/here.mjs` |
-| Gateway routes | `v2/crates/gatewayd/src/creator.rs` (session exchange, helpers), `bulk.rs` (large edits), `uploads.rs` |
+| Gateway routes | `v2/crates/gatewayd/src/creator.rs` (session exchange, helpers), `operator.rs`, `bulk.rs` (large edits), `uploads.rs` |
 | The edit and its checks | `v2/crates/replica/src/edit/`, `v2/crates/worldd/src/buildsafe.rs`, `v2/crates/sim/src/edit/` |
 | The page | `apps/web/src/god-ui/` (God Mode, pairing card, forsake), `apps/web/src/v2-engine/creator-socket.ts` |
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # older-worldd.sh <folder>: downloads world kit 2.48 from this repository's releases into <folder> and prints the path of
-# its worldd, the last released engine from before checkpoint format 2. edit_served's i10197 test runs a world on it, on
-# this build, and on it again (OLDER_WORLDD), so that the way back is shown with the real older engine. Linux x64; gh
-# reads GH_TOKEN.
+# its worldd, the last released engine from before checkpoint format 2, and one that knows no operators of a site.
+# edit_served's i10197 and its operators' test run a world on it, on this build, and on it again (OLDER_WORLDD), so that
+# the way back is shown with the real older engine. Linux x64; gh reads GH_TOKEN.
 set -euo pipefail
 kit=2.48
 mkdir -p "$1"
