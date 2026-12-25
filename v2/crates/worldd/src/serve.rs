@@ -11724,7 +11724,7 @@ mod tests {
     fn a_minute_too_large_ends_no_archiver() {
         let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
         let mut world = Staged::new("archiver-too-large", false);
-        let last = Part::read(world.parts.last().unwrap()).unwrap();
+        let last = replica::effects::Part::read(world.parts.last().unwrap()).unwrap();
         let last = last.effects.last().unwrap().envelope.clone();
         let (minute, began) = (60_000_000, 20 * 60_000_000);
         assert!(last.at < began);

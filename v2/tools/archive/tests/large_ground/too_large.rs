@@ -109,10 +109,12 @@ impl Drop for Told {
     }
 }
 
-/// The minutes that the day's index names, by start; each is there, and reads.
+/// The minutes that the day's index names, by start; each is there, and reads. None before the first index.
 fn minutes(store: &Memory) -> BTreeMap<i64, (String, [u8; 32])> {
-    let ix = store.get(&format!("{PREFIX}{DAY_INDEX}")).expect("get");
-    let rows = DayIndex::read(&ix.expect("an index").bytes).expect("reads");
+    let Some(ix) = store.get(&format!("{PREFIX}{DAY_INDEX}")).expect("get") else {
+        return BTreeMap::new();
+    };
+    let rows = DayIndex::read(&ix.bytes).expect("reads");
     let rows = rows.bundles.into_iter();
     rows.map(|(start, key, hash)| {
         let stored = store.get(&key).expect("get").expect("a named minute");
