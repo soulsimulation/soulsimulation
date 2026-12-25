@@ -19,10 +19,11 @@ export type SoftGround = { color: string; fade: number; streaks: number; streak:
  *  `lines`: how strong the lines are that a falling water left one below the other, `every` so many metres from the edge;
  *  `mosaic`: how much of it is a patchwork of crust (in the streaks' colour) and mud; `close`: what is seen from a few steps
  *  away: plates with cracks between them, lumps, grit and broken shells; `wet`: how dark and shining it is, inward from its
- *  edge; `tracks`: how clear the tyre marks are that cross it. */
-export type SoftMore = { lines: number; every: number; mosaic: number; close: number; wet: number; tracks: number; mud: string };
+ *  edge; `tracks`: how clear the tyre marks are that cross it; `web`: it is nothing but what many feet or wheels wore into the
+ *  ground there: tracks of uneven width that run along it, cross, split and fade, with the ground itself between them. */
+export type SoftMore = { lines: number; every: number; mosaic: number; close: number; wet: number; tracks: number; web: number; mud: string };
 const share = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
-export const softMore = (p: Record<string, unknown>): SoftMore => ({ lines: share(p.lines), every: typeof p.every === 'number' && p.every >= 2 ? p.every : 10, mosaic: share(p.mosaic), close: share(p.close), wet: share(p.wet), tracks: share(p.tracks), mud: typeof p.mud === 'string' ? p.mud : '#8a7a66' });
+export const softMore = (p: Record<string, unknown>): SoftMore => ({ lines: share(p.lines), every: typeof p.every === 'number' && p.every >= 2 ? p.every : 10, mosaic: share(p.mosaic), close: share(p.close), wet: share(p.wet), tracks: share(p.tracks), web: share(p.web), mud: typeof p.mud === 'string' ? p.mud : '#8a7a66' });
 type V2 = [number, number];
 const FACES: Record<string, V2> = { e: [1, 0], w: [-1, 0], s: [0, 1], n: [0, -1] };
 /** The pieces of an outline that it fades to: all but those that face a side in `whole` (letters of e, w, s, n) and its
@@ -53,7 +54,7 @@ export const softAlong = (poly: V2[]): V2 => { const { u, v, hl, hw } = areaFram
 const HEAD = /* glsl */`
 uniform vec3 uGround, uStreak, uMud;
 uniform vec4 uMore;   // lines, how many metres from one to the next, mosaic, close
-uniform vec2 uWet;    // wet, tracks
+uniform vec3 uWet;    // wet, tracks, web
 uniform vec4 uSoft;   // fade (m), how strong the streaks are, the way they run (x, z)
 varying vec3 vSoftAt;
 float softHigh = 0.0, softShine = 0.0;   // how high it stands at this point (m), how wet it is
@@ -69,6 +70,12 @@ vec2 softPlate(vec2 p){ vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0,
 // one wheel's mark, where a car went once: lines far apart that bend, start and stop; .x how much of it, .y how far along
 vec2 softTrack(vec2 p, vec2 way, float seed, float m){ float t = dot(p, way), s = dot(p, vec2(-way.y, way.x)) + (softNoise(vec2(t / 61.0, seed)) - 0.5) * 34.0, one = floor(s / 41.0), off = abs(abs(s - (one + 0.5) * 41.0) - 0.78);
   return vec2((1.0 - smoothstep(0.1, 0.15 + m, off)) * smoothstep(0.5, 0.62, softNoise(vec2(t / 83.0 + one * 3.7, seed + one))) * (1.0 - smoothstep(0.12, 0.5, m)), t); }
+// worn lines that follow an outline, each bent its own way: .x how worn it is here, .y how deep the wheels' two ruts are
+vec2 softWorn(vec2 p, float away, float seed, float gap, float bend, float m){
+  float at = away + (softNoise(p / 97.0 + seed) - 0.5) * bend + (softNoise(p / 29.0 + seed * 1.7) - 0.5) * bend * 0.22 + seed, one = floor(at / gap), off = abs(at - (one + 0.5) * gap), h = softHash(vec2(one, seed));
+  float used = smoothstep(0.36, 0.62, softNoise(p / 118.0 + vec2(one * 5.3, seed * 3.1)) * 0.75 + h * 0.35), half_ = mix(0.75, 1.9, h) * (0.7 + 0.6 * softNoise(p / 13.0 + seed)), soft = 0.5 + m;
+  float flat_ = (1.0 - smoothstep(half_ - soft * 0.5, half_ + soft, off)) * min(1.0, half_ / (0.5 * m + 0.01));
+  return vec2(flat_ * used * (0.45 + 0.55 * h), (1.0 - smoothstep(0.1, 0.2 + m, abs(off - 0.72))) * used * (1.0 - smoothstep(0.05, 0.25, m))); }
 `;
 const COLOUR = /* glsl */`
 {
@@ -115,10 +122,17 @@ const COLOUR = /* glsl */`
     float tread = mix(0.7 + 0.3 * step(0.5, fract(a.y * 7.0)), 0.85, smoothstep(0.01, 0.04, m)), pressed = a.x * uWet.y;
     salt *= 1.0 - 0.7 * pressed; c *= 1.0 - 0.3 * pressed * tread; softHigh -= 0.025 * pressed * tread;
   }
+  float worn = 1.0;
+  if (uWet.z > 0.0) {   // three sets of them, each with its own bends, so they cross and part
+    vec2 a = softWorn(vSoftAt.xz, away, 13.0, 11.0, 30.0, m), b = softWorn(vSoftAt.xz, away, 47.0, 17.0, 62.0, m), d = softWorn(vSoftAt.xz, away, 83.0, 26.0, 110.0, m);
+    float all = 1.0 - (1.0 - a.x) * (1.0 - b.x) * (1.0 - d.x), rut = max(a.y, max(b.y, d.y)), dust = smoothstep(0.3, 0.75, softNoise(vSoftAt.xz / 41.0 + 77.0) * 0.6 + patches * 0.4);
+    worn = uWet.z * clamp(all * (0.75 + 0.35 * wide) + 0.16 * dust, 0.0, 1.0); worn = max(worn, uWet.z * rut * 0.5);
+    c *= 1.0 - 0.16 * rut; softHigh -= 0.02 * rut;
+  }
   c = mix(c, uMud * (0.86 + 0.28 * patches), mud * 0.8 * (1.0 - salt)); c = mix(c, uStreak * (0.94 + 0.12 * patches), salt * (1.0 - 0.6 * softShine));
   diffuseColor.rgb = c * (1.0 - 0.5 * softShine);
   diffuseColor.a = smoothstep(0.1, 0.9, away / uSoft.x + (patches - 0.5) * 0.9 + (wide - 0.5) * 0.3) * smoothstep(0.0, 0.15, away / uSoft.x)
-    * smoothstep(0.1, 0.9, vColor.g * ${EDGE_M}.0 / 45.0 + (patches - 0.5) * 0.9 * step(vColor.g, 0.9)) * smoothstep(0.0, 7.0, vColor.g * ${EDGE_M}.0);
+    * smoothstep(0.1, 0.9, vColor.g * ${EDGE_M}.0 / 45.0 + (patches - 0.5) * 0.9 * step(vColor.g, 0.9)) * smoothstep(0.0, 7.0, vColor.g * ${EDGE_M}.0) * worn;
 }`;
 /** What stands up from it takes the light: from its height at the points beside this one, as a bump map does. */
 const LIGHT = /* glsl */`
@@ -132,7 +146,7 @@ export function softGround(of: SoftGround): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, transparent: true, depthWrite: false }); m.name = 'soft ground';
   const more = softMore(of.more ?? {});
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uMud: { value: new THREE.Color(more.mud) }, uMore: { value: new THREE.Vector4(more.lines, more.every, more.mosaic, more.close) }, uWet: { value: new THREE.Vector2(more.wet, more.tracks) }, uGround: { value: new THREE.Color(of.color) }, uStreak: { value: new THREE.Color(of.streak) }, uSoft: { value: new THREE.Vector4(of.fade, of.streaks, ...of.along) } });
+    Object.assign(shader.uniforms, { uMud: { value: new THREE.Color(more.mud) }, uMore: { value: new THREE.Vector4(more.lines, more.every, more.mosaic, more.close) }, uWet: { value: new THREE.Vector3(more.wet, more.tracks, more.web) }, uGround: { value: new THREE.Color(of.color) }, uStreak: { value: new THREE.Color(of.streak) }, uSoft: { value: new THREE.Vector4(of.fade, of.streaks, ...of.along) } });
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSoftAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSoftAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${HEAD}`).replace('#include <color_fragment>', COLOUR)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.32, softShine);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${LIGHT}`);
