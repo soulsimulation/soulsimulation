@@ -44,3 +44,10 @@ test('one that a node cannot hold (sheared) is rewritten, with its picture', () 
   const root = model(lean, packed(3000, pictured(), 2), packed(3000, pictured(), 4)); mergeStatic(root, false);
   const its = meshes(root).find((x) => x.material === map)!; assert.ok(its.geometry.attributes.position.array instanceof Float32Array);
 });
+
+test('a side with one caster gets no copy of it; a side with two does', () => {
+  const both = () => new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), alone = model(packed(300, pictured()), packed(300, both(), 1));
+  assert.equal(addShadowProxy(alone), 0); assert.ok(meshes(alone).every((m) => m.castShadow && !m.userData.shadowProxy));
+  const three = model(packed(300, pictured()), packed(300, both(), 1), packed(300, both(), 2)); assert.equal(addShadowProxy(three), 2);
+  assert.deepEqual(meshes(three).map((m) => [m.castShadow, !!m.userData.shadowProxy]), [[true, false], [false, false], [false, false], [true, true]]);
+});
