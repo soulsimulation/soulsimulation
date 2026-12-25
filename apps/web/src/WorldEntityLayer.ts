@@ -45,6 +45,7 @@ import {isGrowingDef, plantGroup, plantLookOf, posePlants, type PlantGroup, type
 import {itemDiffAhead} from './item-diff-clock.ts';
 import {beginOpeningMotion,stepOpeningMotion,type OpeningMotion} from './opening-motion.ts';
 import { EntityInstancer, instanceable } from './EntityInstancer.ts';
+import { plainBeyond } from './gen-mesh/beyond.ts';
 import { terrainColorFor, terrainColorDeferred, groundRealismFor, horizonBaseFor } from './gen-mesh/ground-palette.ts';
 import { mottleSector } from './gen-mesh/terrain-mottle.ts';
 import { viewPast } from './atmosphere/sky-depth.ts';
@@ -1709,7 +1710,7 @@ export class WorldEntityLayer {
     this.materials.clear();
     for (const o of this.waterGroup.children) (o as THREE.Mesh).geometry.dispose(); this.watersShown = null;
     this.waterGroup.clear(); this.terrainGroup.clear(); this.thingsGroup.clear();
-    if (this.horizon) { this.horizon.geometry.dispose(); (this.horizon.material as THREE.Material).dispose(); this.horizon = null; }
+    if (this.horizon) { this.horizon.traverse((o) => { (o as THREE.Mesh).geometry.dispose(); ((o as THREE.Mesh).material as THREE.Material).dispose(); }); this.horizon = null; }
     this.active = false; this.model = null;
   }
 
@@ -1952,7 +1953,7 @@ export class WorldEntityLayer {
   }
   /** A ring of low hills beyond the extent so the edge of the world is a horizon, not a cliff. */
   private buildHorizon() {
-    if (this.horizon) { this.group.remove(this.horizon); this.horizon.geometry.dispose(); }
+    if (this.horizon) { this.group.remove(this.horizon); this.horizon.traverse((o) => (o as THREE.Mesh).geometry.dispose()); ((this.horizon.children[0] as THREE.Mesh).material as THREE.Material).dispose(); }
     // GOD-ENV: round the world's bounds (a rectangle once extended): each spoke starts at the bounds' edge in its direction
     const m = this.model!; const [bx0, bz0, bx1, bz1] = m.ground().extent, cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2, hx = (bx1 - bx0) / 2, hz = (bz1 - bz0) / 2, half = Math.max(hx, hz);
     const edge = (a: number) => Math.min(Math.abs(Math.cos(a)) > 1e-6 ? hx / Math.abs(Math.cos(a)) : Infinity, Math.abs(Math.sin(a)) > 1e-6 ? hz / Math.abs(Math.sin(a)) : Infinity);
@@ -1977,6 +1978,8 @@ export class WorldEntityLayer {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
     this.horizon = new THREE.Mesh(g, this.material('horizon', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, fog: true })));
     this.horizon.name = 'entity-horizon'; this.horizon.userData.cameraTransparent = true;
+    // #10677: past the hills the land goes on as far as an eye up in the air sees it
+    const on = plainBeyond(this.horizon.material as THREE.MeshStandardMaterial, cx, cz, m.constants.base + 8, c.set(near).lerp(haze, 0.9), (a) => edge(a) + half * 2.2, segs); this.horizon.add(on);
     this.group.add(this.horizon);
   }
 

@@ -100,3 +100,15 @@ export function pathBeyond(path: readonly V2[], cx: number, cz: number, reach: n
   const tail = outward(path.slice(last)), head = outward(path.slice(0, first + 1).reverse()).reverse();
   return { path: [...head.slice(0, -1), ...path.slice(first, last), ...tail], ends };
 }
+
+/** Plain land round a middle, from the edge `from(angle)` to LAND_TO_M: for a world whose land simply goes on. */
+export function plainBeyond(near: THREE.MeshStandardMaterial, cx: number, cz: number, level: number, colour: THREE.Color, from: (angle: number) => number, spokes = 96): THREE.Mesh {
+  const pos: number[] = [], normal: number[] = [], col: number[] = [], idx: number[] = [], rings = 24, row = spokes + 1;
+  for (let r = 0; r <= rings; r++) for (let s = 0; s <= spokes; s++) {
+    const a = (s / spokes) * Math.PI * 2, start = from(a), d = start * (LAND_TO_M / start) ** (r / rings);
+    pos.push(cx + Math.cos(a) * d, level, cz + Math.sin(a) * d); normal.push(0, 1, 0); col.push(colour.r, colour.g, colour.b);
+    if (r < rings && s < spokes) { const i = r * row + s; idx.push(i, i + 1, i + row, i + 1, i + row + 1, i + row); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  return putBeyond(new THREE.Mesh(g, beyond(near, level, false)), 0, 'far land: ground beyond');
+}
