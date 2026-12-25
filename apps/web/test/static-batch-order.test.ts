@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
+import terrainKit from '../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
+import { meshFor, type MeshCtx } from '../src/gen-mesh/registry.ts';
+import { MaterialLib } from '../src/gen-mesh/materials.ts';
+import '../src/gen-mesh/areas.mesh.ts';
+import { mergedRealismAttributes, mergedRealismMaterial } from '../src/WorldEdenRealism.ts';
 import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js';
 import { drapeArea, Soup, soupMesh, type RGB } from '../src/gen-mesh/soup.ts';
 import { StaticBatchOwner } from '../src/rendering/StaticBatchOwner.ts';
@@ -67,8 +73,49 @@ test('plain things without any index stay without one, and a few small ones with
     // unchanged: the next preparation keeps the piece
     await owner.prepare([root], { generation: 2, sharePlainMaterials: true, incremental: true }); assert.equal(owner.inspection().reusedBatches, 1); owner.dispose();
   }
-  // a material with a shader of its own is never plain: there the index still divides
+  // a material that is not plain (here a picture on it) keeps its own copy of everything: its things get the same index
   const own = Object.assign(new THREE.MeshStandardMaterial(), { map: new THREE.Texture() }), scene = new THREE.Scene(), root = new THREE.Group(); scene.add(root);
   root.add(...[false, false, true, true].map((plain, i) => { const m = box(i * 3, plain); m.material = own; return m; }));
-  const owner = new StaticBatchOwner(scene); await owner.prepare([root], { generation: 1, sharePlainMaterials: true }); assert.equal(owner.inspection().batches, 2); owner.dispose();
+  const owner = new StaticBatchOwner(scene); await owner.prepare([root], { generation: 1, sharePlainMaterials: true }); assert.equal(owner.inspection().batches, 1);
+  const g = (owner.group.children[0] as THREE.Mesh).geometry; assert.equal(g.index!.count, 4 * 36); assert.equal(g.attributes.position.count, 2 * 24 + 2 * 36); assert.ok(g.attributes.uv); owner.dispose();
+});
+
+// Eden's meadow: grass and moss there have a shader of their own, merged through a copy of it that carries more per corner.
+const kit = () => {
+  const w = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'meadow' }), have = new Set(CORE_KIT.map((d) => d.name));
+  for (const d of [...CORE_KIT, ...(terrainKit as unknown as DefInput[]).filter((d) => !have.has(d.name))]) w.defineDef(d, 'core', 0);
+  (w.state as { ground?: { palette?: string } }).ground = { palette: 'meadow' }; return w;
+};
+const lib = new MaterialLib();
+function lawn(w: WorldModel, name: string, x: number, z: number, side: number, material: string, color: string): Ground {
+  const h = side / 2, r = applyBatch(w, { ops: [{ op: 'place', def: 'core/lawn@1', name, shape: { area: [[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]] }, params: { material, color, edge: 0 } as never }] }, 'god', 1);
+  assert.equal(r.result.accepted, true, JSON.stringify(r.result));
+  const e = w.get(name)!, def = w.resolvedDef(e.def)!, ctx: MeshCtx = { def, entity: e, params: { ...(e.params ?? {}) } as never, args: {}, baked: w.bake(def, e.params ?? {}, e.seed ?? 0, e.shape), model: w, materials: lib, tint: (_k, f) => f };
+  const mesh = meshFor(def)!.build(ctx) as THREE.Mesh; return { mesh, at: [x, z], half: h, color: [+(color === '#ff0000'), +(color === '#00ff00'), +(color === '#0000ff')] };
+}
+const shaderMerge = { material: mergedRealismMaterial, attributes: (copy: THREE.BufferGeometry, mesh: THREE.Mesh, to: THREE.Matrix4) => mergedRealismAttributes(copy, mesh, to) };
+
+for (const material of ['grass', 'moss']) test(`a small ${material} ground on a wide one lies on top from every side on Eden's meadow too`, async () => {
+  // two of 40,000 m² with an index, two small ones on them without; 37,500 m² is where the index begins
+  const w = kit(), made = [lawn(w, 'west', -110, 60, 200, material, '#ff0000'), lawn(w, 'east', 110, -60, 200, material, '#00ff00'), lawn(w, 'small-west', -95, 75, 40, material, '#0000ff'), lawn(w, 'small-east', 80, -40, 40, material, '#0000ff')];
+  assert.deepEqual(made.map((g) => !!g.mesh.geometry.index), [true, true, false, false]); assert.ok(made.every((g) => /^meadow lawn turf/.test((g.mesh.material as THREE.Material).name)));
+  const scene = new THREE.Scene(), roots = made.map((g) => { const r = new THREE.Group(); r.add(g.mesh); scene.add(r); return r; }), room = 64 * 1024 * 1024;
+  const prepare = async (owner: StaticBatchOwner, generation = 1) => { await owner.prepare(roots, { generation, sharePlainMaterials: true, shaderMerge, incremental: true, hideWholeRoots: true, budgetPolicy: 'partial-cells/1' }); return owner.inspection(); };
+  const owner = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: room, maxWorkingBytes: 2 * room }), kept = await prepare(owner);
+  assert.equal(kept.batches, 1); assert.equal(kept.batchedMeshes, 4);
+  const points: [number, number][] = [], last: RGB[] = [];
+  for (const g of made) for (const [u, v] of [[0.05, 0.03], [0.9, 0.86], [-0.88, 0.93], [0.4, -0.9]]) {
+    const x = g.at[0] + u * g.half, z = g.at[1] + v * g.half; points.push([x, z]);
+    last.push(made.findLast((o) => Math.abs(x - o.at[0]) < o.half && Math.abs(z - o.at[1]) < o.half)!.color);
+  }
+  const hue = (c: RGB): RGB => { const most = Math.max(...c); return c.map((v) => +(v > 0 && v === most)) as RGB; };
+  for (const [side, eye] of Object.entries(EYES)) owner.withRender(() => assert.deepEqual(seen(scene, eye, points).map(hue), last, `seen from the ${side}`));
+  const g = (owner.group.children[0] as THREE.Mesh).geometry, corners = made.reduce((n, { mesh: { geometry: o } }) => n + (o.index?.count ?? o.attributes.position.count), 0);
+  assert.equal(g.index!.count, corners); assert.ok(g.attributes.edenMerged && g.attributes.edenMergedS);
+  // unchanged: the next preparation keeps the piece
+  assert.equal((await prepare(owner, 2)).reusedBatches, 1); owner.dispose();
+  // The bytes of the new index are known before anything is copied: room for the grounds as they are is too little.
+  const own = made.reduce((n, { mesh: { geometry: o } }) => n + Object.values(o.attributes).reduce((m, a) => m + a.array.byteLength, 0) + (o.index?.array.byteLength ?? 0), 0);
+  const tight = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: own, maxWorkingBytes: 2 * room }), none = await prepare(tight);
+  assert.equal(none.batches, 0); assert.equal(none.workingGeometryPeakBytes, 0); tight.dispose();
 });

@@ -179,29 +179,20 @@ const sway = (i, d) => 0.6 * Math.sin(i * 1.13 + d * 0.7) + 0.4 * Math.sin(i * 2
 /** The old shore: from the town's east side it swings up north of 1st Street's level and comes down again at the green
  *  basin, with dark bushes along it. The pale flats lie between it and the water. */
 export const OLD_SHORE = curve([[-1060, 1490], [-1040, 1200], [-900, 1000], [-650, 850], [-350, 730], [0, 640], [350, 585], [750, 610], [1100, 700], [1270, 765]]);
-/** The flats below it lie in bands along its curve, [from, to] metres from its middle, dark, pale and salt-white in turn. */
-export const BANDS = [[-10, 10, 'dark'], [10, 58, 'flat'], [58, 66, 'salt'], [66, 92, 'flat'], [92, 106, 'salt'], [106, 146, 'flat'], [146, 152, 'salt']];
 const WAY = dense(OLD_SHORE, 40);
 /** The line `d` metres below the old shore's middle; near its two ends the dark ground runs out to a point. */
 const below = (d) => { const line = right(WAY, 1); return WAY.map((p, i) => { const e = Math.abs(d) > 10 ? d + sway(i, d) * 3 : (d + sway(i, d) * 4) * Math.min(1, (i + 0.2) / 3, (WAY.length - 0.8 - i) / 3); return whole([p[0] + (line[i][0] - p[0]) * e, p[1] + (line[i][1] - p[1]) * e]); }); };
-export const band = ([from, to]) => [...below(from), ...below(to).reverse()];
+const band = ([from, to]) => [...below(from), ...below(to).reverse()];
+/** The line's own dark ground, and the pale ground below it, streaked with the salt that the falling water left. */
+export const OLD_SHORE_GROUND = band([-10, 10]), OLD_SALT = band([12, 150]);
 /** The salt crust: how far up the beach it reaches from the water. */
 export const CRUST = 16;
-/** Past it the flats lie in bands along the water too, [from, to] metres up the beach: streaks of salt and of damp earth. */
-export const SHORE_BANDS = [[0, CRUST, 'salt'], [CRUST, 58, 'flat'], [58, 70, 'salt'], [70, 112, 'mud'], [112, 119, 'salt'], [119, 175, 'flat'], [175, 186, 'mud'], [186, 193, 'salt']];
-const upBeach = (d) => SHORE.map(([x, z]) => [x, z - d]), LOW = 8;
-/** The line `d` metres up the beach, swaying more the farther it lies from the water. */
-const up = (d) => (d <= 0 ? upBeach(d) : dense(upBeach(d), 60).map(([x, z], i) => whole([x, z + sway(i, d / 40) * (LOW + d / 30)])));
-export const shoreBand = ([from, to]) => [...up(from), ...up(to).reverse()];
-/** The rest of the flats: a rim along the last band of the old shore, the ground below the town, and the wide open part in an
- *  outline of few points (the page measures every point of the ground against every side of it). */
-const LAST = BANDS.at(-1)[1], TOP = up(SHORE_BANDS.at(-1)[1]), inner = right(OLD_SHORE, 230).filter((_, i, l) => i % 5 === 0 || i === l.length - 1).map(whole);
-const past = TOP.findIndex(([x]) => x > inner[0][0]);
-export const FLATS = [...inner, [1450, 965], [1700, 965], [1930, 915], [2700, 890], ...TOP.slice(past).reverse()];
-const townSide = dense([[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1800, 1486], [-1075, 1494]], 60).map(([x, z], i) => whole([x, z + sway(i, 2) * 5]));
-export const FLATS_RIMS = [[...below(LAST), ...inner.slice().reverse()], [...townSide, ...BANDS.map(([d]) => below(d)[0]), below(LAST)[0], inner[0], ...TOP.slice(0, past + 1).reverse()]];
-/** All of them in one outline, for the land past the bounds. */
+const upBeach = (d) => SHORE.map(([x, z]) => [x, z - d]), townSide = dense([[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1800, 1486], [-1075, 1494]], 60).map(([x, z], i) => whole([x, z + sway(i, 2) * 5]));
+/** Pale ground by the water, streaked with salt and damp earth, and the wet rim at the water itself. */
+export const BEACH_GROUND = [...SHORE, ...upBeach(170).reverse()], WET_RIM = [...SHORE, ...upBeach(9).reverse()];
+/** The flats: all the open ground between the town, the old shore and the water, in one outline. */
 export const FAR_FLATS = [[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1075, 1490], ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [3200, 880], [3200, 2400], [-2900, 2400]];
+export const FLATS = [...townSide, ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [2700, 890], ...SHORE.slice().reverse()];
 /** Between Avenue G and H, from the dry shore out over the water. */
 export const PIER = { from: [avenueX('g') + 30, 1805], to: [avenueX('g') + 42, 1925] };
 export const BEACH = [avenueX('e') - 60, 1765];

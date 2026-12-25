@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {plainMerge,type PlainPart} from './plain-merge.ts';
+import {inStretches,plainMerge,type PlainPart} from './plain-merge.ts';
 import {canSend,sendInParts} from './sent-in-parts.ts';
 import {StaticBatchSnapshot} from './StaticBatchSnapshot.ts';
 // A look patch (rendering/look) reads nothing per object, so hooks, keys and versions are compared as they are beneath it.
@@ -94,7 +94,10 @@ function geometryEligible(g:THREE.BufferGeometry){const pos=g.attributes.positio
  return !(g.attributes.normal&&!(g.attributes.normal.array instanceof Float32Array)||g.attributes.tangent&&!(g.attributes.tangent.array instanceof Float32Array));
 }
 const geometryBytes=(g:THREE.BufferGeometry)=>Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0)+(g.index?.array.byteLength??0);
-const estimatedBytes=(g:THREE.BufferGeometry)=>Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0)+(g.index?g.index.count*4:0);
+/** `indexed`: its piece has an index, so one without gets one of 32 bits per corner. */
+const estimatedBytes=(g:THREE.BufferGeometry,indexed=false)=>Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0)+(g.index?g.index.count:indexed?g.attributes.position.count:0)*4;
+/** Bytes of a piece that is not copied in one go. */
+const LARGE=2*1024*1024;
 /** A plain merged vertex is position, normal and colour (36 bytes); a 32-bit index per source index or vertex. */
 const estimatedPlainBytes=(g:THREE.BufferGeometry)=>g.attributes.position.count*36+(g.index?g.index.count:g.attributes.position.count)*4;
 const bounds=(g:THREE.BufferGeometry)=>[...(g.boundingBox?[g.boundingBox.min.x,g.boundingBox.min.y,g.boundingBox.min.z,g.boundingBox.max.x,g.boundingBox.max.y,g.boundingBox.max.z]:[]),...(g.boundingSphere?[g.boundingSphere.center.x,g.boundingSphere.center.y,g.boundingSphere.center.z,g.boundingSphere.radius]:[]),g.boundingBox?1:0,g.boundingSphere?1:0];
@@ -148,6 +151,9 @@ function derivedPlainMaterial(from:THREE.MeshStandardMaterial){
  const d=new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,side:from.side,shadowSide:from.shadowSide,roughness:from.roughness,metalness:from.metalness,emissive:from.emissive.clone(),emissiveIntensity:from.emissiveIntensity,flatShading:from.flatShading,polygonOffset:from.polygonOffset,polygonOffsetFactor:from.polygonOffsetFactor,polygonOffsetUnits:from.polygonOffsetUnits,envMapIntensity:from.envMapIntensity,dithering:from.dithering,toneMapped:from.toneMapped,fog:from.fog,depthFunc:from.depthFunc,colorWrite:from.colorWrite,forceSinglePass:from.forceSinglePass,premultipliedAlpha:from.premultipliedAlpha,precision:from.precision});
  d.defines=from.defines?{...from.defines}:d.defines;d.name='Derived static material';return d;
 }
+/** For a thing without an index in a piece where others have one: an index that counts its corners. Two pieces of one material
+ * would be drawn in the order of their distance, and of things at one height (painted grounds) not the last made be seen. */
+function countCorners(g:THREE.BufferGeometry){const n=g.attributes.position.count;g.setIndex(new THREE.BufferAttribute(Uint32Array.from({length:n},(_,i)=>i),1));}
 // lane PERF-MATERIALS: a mesh whose shadow a generated shadow proxy draws (`userData.shadowProxied`, castShadow off) casts
 // from its batch instead: the cell batch is the cheaper caster, and the proxy stands down while its casters are batched.
 const casts=(m:THREE.Mesh)=>m.castShadow||m.userData.shadowProxied===true;
@@ -203,7 +209,7 @@ export class StaticBatchOwner{
      if(!(o as THREE.Mesh).isMesh||!stamp.path||!eligible(o as THREE.Mesh,undefined,false,false,shaderMerge,window.derived,window.sources))continue;
      if(meshes>=options.maxMeshes){exceeded=true;break;}meshes++;
      const m=o as THREE.Mesh,g=m.geometry,material=materialOf(m,shaderMerge,window.sources),program=materialProgram(material,window.programs);if(!program)continue;
-     const signature=sharePlainMaterials?plainSignature(material,signatures):null,plain=signature!==null,attributes=plain?'plain':Object.entries(g.attributes).map(([name,a])=>`${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`).sort().join(','),p=new THREE.Vector3().setFromMatrixPosition(m.matrixWorld),key=[signature??(mergedMaterial(material,shaderMerge,window.derived)||material).uuid,Math.floor(p.x/options.cellSize),Math.floor(p.z/options.cellSize),attributes,plain||!!g.index,m.layers.mask,casts(m),m.receiveShadow,m.renderOrder,m.frustumCulled].join('|');
+     const signature=sharePlainMaterials?plainSignature(material,signatures):null,plain=signature!==null,attributes=plain?'plain':Object.entries(g.attributes).map(([name,a])=>`${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`).sort().join(','),p=new THREE.Vector3().setFromMatrixPosition(m.matrixWorld),key=[signature??(mergedMaterial(material,shaderMerge,window.derived)||material).uuid,Math.floor(p.x/options.cellSize),Math.floor(p.z/options.cellSize),attributes,m.layers.mask,casts(m),m.receiveShadow,m.renderOrder,m.frustumCulled].join('|');
      staged.push({key,source:source(m,root,signature,material,program)});
     }
     if(exceeded){captured.discard();if(sourcePolicy==='complete-roots/1'){sourceTruncated=true;break;}throw Error('static-batches.mesh-budget');}
@@ -211,13 +217,13 @@ export class StaticBatchOwner{
    }
    // A single bounded refresh after enumeration also supplies cached parent proofs for incremental reuse.
    snapshot.finishCapture();window.paths=snapshot.refresh();
-   const inverseScene=this.scene.matrixWorld.clone().invert(),candidates:{part:Source[];estimate:number;order:number;key:string}[]=[];
+   const inverseScene=this.scene.matrixWorld.clone().invert(),candidates:{part:Source[];indexed:boolean;estimate:number;order:number;key:string}[]=[];
    // Bucket insertion follows source traversal, spatial cell, material and draw
    // state. Keep this stable order for equal benefit/byte ratios; UUIDs never
    // determine prioritization. Strict preparation retains its original order.
-   for(const [bucketKey,sources] of buckets)for(let i=0;i<sources.length;i+=options.maxMeshesPerBatch){const part=sources.slice(i,i+options.maxMeshesPerBatch);if(part.length>=2)candidates.push({part,estimate:part.reduce((n,s)=>n+(s.plain?estimatedPlainBytes(s.geometry):estimatedBytes(s.geometry)),0),order:candidates.length,key:bucketKey+'#'+part.map(s=>s.mesh.uuid).join(',')});}
+   for(const [bucketKey,sources] of buckets)for(let i=0;i<sources.length;i+=options.maxMeshesPerBatch){const part=sources.slice(i,i+options.maxMeshesPerBatch);if(part.length<2)continue;const indexed=part.some(s=>s.geometry.index);candidates.push({part,indexed,estimate:part.reduce((n,s)=>n+(s.plain?estimatedPlainBytes(s.geometry):estimatedBytes(s.geometry,indexed)),0),order:candidates.length,key:bucketKey+'#'+part.map(s=>s.mesh.uuid).join(',')});}
    if(budgetPolicy==='partial-cells/1')candidates.sort((a,b)=>(b.part.length-1)/Math.max(1,b.estimate)-(a.part.length-1)/Math.max(1,a.estimate)||a.order-b.order);
-   for(const {part,estimate,key} of candidates){if(sliced){const pause=breathe();if(pause)await pause;}if(signal?.aborted)throw new DOMException('Obsolete render preparation','AbortError');
+   for(const {part,indexed,estimate,key} of candidates){if(sliced){const pause=breathe();if(pause)await pause;}if(signal?.aborted)throw new DOMException('Obsolete render preparation','AbortError');
     const old=incremental?previous.get(key):undefined;if(old&&old.sources.length===part.length&&old.sources.every((s,i)=>s.mesh===part[i].mesh&&unchanged(s,window,old.material,shaderMerge))){
      if(retained+old.bytes>options.maxMergedBytes){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}
      previous.delete(key);
@@ -227,22 +233,25 @@ export class StaticBatchOwner{
     }
     // The accepted set remains allocated until commit. Reused geometry belongs to that set and is counted once;
     // newly built geometry and the next copy/merge workspace are additional live allocations.
-    const workingBytes=acceptedBytes+builtBytes+2*estimate;
-    if(retained+estimate>options.maxMergedBytes||workingBytes>options.maxWorkingBytes){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,workingBytes);const copies:THREE.BufferGeometry[]=[];let merged:THREE.BufferGeometry|null=null,workspaceExceeded=false,copyBytes=0,mergeEstimate=0;const plain=part[0].plain,plainParts:PlainPart[]=[];
-    const derived=plain?null:mergedMaterial(part[0].material,shaderMerge,window.derived);if(derived===false)continue;
+    // Plain things and large ones go straight into their piece, a stretch of corners at a time: a ground may have millions, and
+    // copies of each would hold the page and take the room of the piece again. Small ones are copied, and so is what a shader is
+    // told something of, thing by thing.
+    const plain=part[0].plain,derived=plain?null:mergedMaterial(part[0].material,shaderMerge,window.derived);if(derived===false)continue;
+    const whole=plain!==null||!derived&&estimate>LARGE&&part.every(s=>inStretches(s.geometry));
+    const workingBytes=acceptedBytes+builtBytes+(whole?1:2)*estimate;
+    if(retained+estimate>options.maxMergedBytes||workingBytes>options.maxWorkingBytes){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,workingBytes);const copies:THREE.BufferGeometry[]=[];let merged:THREE.BufferGeometry|null=null,workspaceExceeded=false,copyBytes=0,mergeEstimate=0;const parts:PlainPart[]=[];
     try{for(const s of part){if(sliced){const pause=breathe();if(pause)await pause;}if(!unchanged(s,window,derived??s.material,shaderMerge))throw Error('static-batches.source-changed');const toBatch=new THREE.Matrix4().multiplyMatrices(inverseScene,s.mesh.matrixWorld);
-     // Plain things go straight into their piece, below, a stretch of corners at a time: a ground may have millions.
-     if(plain){const m=s.material as THREE.MeshStandardMaterial;plainParts.push({geometry:s.geometry,matrix:toBatch,color:m.color.clone(),painted:m.vertexColors});continue;}
-     const copy=s.geometry.clone();copies.push(copy);if(derived)shaderMerge!.attributes(copy,s.mesh,toBatch,derived);copy.applyMatrix4(toBatch);
+     if(whole){const m=s.material as THREE.MeshStandardMaterial;parts.push({geometry:s.geometry,matrix:toBatch,...(plain!==null?{color:m.color.clone(),painted:m.vertexColors}:{})});continue;}
+     const copy=s.geometry.clone();copies.push(copy);if(indexed&&!copy.index)countCorners(copy);if(derived)shaderMerge!.attributes(copy,s.mesh,toBatch,derived);copy.applyMatrix4(toBatch);
      // An adapter can append attributes beyond the source estimate. Account its returned copy before admitting
      // the merged allocation. Arbitrary allocations inside the callback are not a bound on total JS heap.
      copyBytes+=geometryBytes(copy);mergeEstimate+=estimatedBytes(copy);const allocated=acceptedBytes+builtBytes+copyBytes;workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,allocated);
      if(retained+mergeEstimate>options.maxMergedBytes||allocated+mergeEstimate>options.maxWorkingBytes){workspaceExceeded=true;break;}workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,allocated+mergeEstimate);
-    }if(plain){const work=plainMerge(plainParts);let done=work.next();for(;!done.done;done=work.next())if(sliced){const pause=breathe();if(pause)await pause;}merged=done.value;workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,acceptedBytes+builtBytes+geometryBytes(merged));}
+    }if(whole){const work=plainMerge(parts);let done=work.next();for(;!done.done;done=work.next())if(sliced){const pause=breathe();if(pause)await pause;}merged=done.value;workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,acceptedBytes+builtBytes+geometryBytes(merged));}
      else if(!workspaceExceeded){if(sliced){const pause=breathe();if(pause)await pause;}merged=mergeGeometries(copies,false);}}finally{for(const g of copies)this.cleanup(()=>g.dispose());}
     if(workspaceExceeded){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}
     if(!merged)continue;
-    try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');if(!plain){merged.computeBoundingBox();merged.computeBoundingSphere();}const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;
+    try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');if(!whole){merged.computeBoundingBox();merged.computeBoundingSphere();}const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;
      if(gl&&sliced&&canSend(merged)&&!(material as THREE.MeshBasicMaterial).wireframe){await sendInParts(gl,merged,()=>{if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');});this.released.bytes+=bytes;sliceStart=-Infinity;await breathe();}
      const batch:Batch={mesh,geometry:merged,geometryStamp:geometryStamp(merged),material,sources:part,bytes,key,okay:false};releaseAfterUpload(batch,this.released);next.push(batch);built.push(batch);retained+=bytes;builtBytes+=bytes;}catch(error){this.cleanup(()=>merged!.dispose());throw error;}
    }
