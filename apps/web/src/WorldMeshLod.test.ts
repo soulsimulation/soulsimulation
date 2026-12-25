@@ -60,8 +60,8 @@ test('painted vertex colours (a track across flat ground) survive simplification
   assert.ok(painted[0].triangles<32768*0.3,'and the rest of the ground still simplifies');
 });
 
-test('decals (polygon offset) and transparent layers are never simplified', async () => {
-  const scene=new THREE.Scene(),decal=new THREE.Mesh(terrain(),new THREE.MeshBasicMaterial({polygonOffset:true,polygonOffsetFactor:-2})),glass=new THREE.Mesh(terrain(),new THREE.MeshBasicMaterial({transparent:true}));scene.add(decal,glass);
+test('decals (polygon offset), transparent layers and what keeps its exact shape are never simplified', async () => {
+  const scene=new THREE.Scene(),decal=new THREE.Mesh(terrain(),new THREE.MeshBasicMaterial({polygonOffset:true,polygonOffsetFactor:-2})),glass=new THREE.Mesh(terrain(),new THREE.MeshBasicMaterial({transparent:true})),own=new THREE.Mesh(terrain(),new THREE.MeshBasicMaterial());own.userData.exactShape=true;scene.add(decal,glass,own);
   const camera=new THREE.PerspectiveCamera(45,1,0.1,2400);camera.position.set(0,40,900);scene.updateMatrixWorld(true);
   const lod=new WorldMeshLod({...PHONE_MESH_LOD,budgetMs:1e9},async()=>simplifier);await new Promise(r=>setTimeout(r,0));
   frame(lod,scene,camera);assert.equal(lod.stats.meshes,0);

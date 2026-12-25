@@ -22,6 +22,8 @@ function icoPositions(detail: 0 | 1): Float32Array {
 
 /** From this many corners on a mesh stores equal ones once (`Soup.settle`). The largest in Eden and Mars has 61,000. */
 const SHARE_FROM = 100_000;
+/** And from this many when it is finished: a road, a garden or a hedge of a town has 10,000 to 60,000, half of them equal. */
+const SHARE_AT_END = 9_000;
 /** #10191: corners equal in place, normal and colour, bit for bit, are kept once, and the triangles name them: the same
  *  picture from a third of the memory where a large ground is painted (5.3 million corners in a town of 2 km, 1.2 of them
  *  different). */
@@ -79,7 +81,7 @@ export class Soup {
   get tris() { return ((this.shared?.count ?? 0) + this.pos.length / 3) / 3; }
   /** Called now and then while a large mesh is made: once it has `SHARE_FROM` corners more, equal ones are put together. */
   settle(last = false) {
-    if (this.pos.length < SHARE_FROM * 3 && !(last && this.shared)) return;
+    if (this.pos.length < SHARE_FROM * 3 && !(last && (this.shared || this.pos.length >= SHARE_AT_END * 3))) return;
     (this.shared ??= new SharedCorners()).take(this.pos, this.nor, this.col); this.pos = []; this.nor = []; this.col = [];
   }
   /** One triangle; flat normal unless given per-vertex normals. */
@@ -229,7 +231,7 @@ export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receiv
   if (!s.tris) return null;
   const m = new THREE.Mesh(s.geometry(), s.facets ? facetMaterial() : vertexMaterial());
   m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.renderOrder = opts.layer ?? 0; m.userData.cameraTransparent = true;
-  if (m.geometry.index) m.userData.keepDetail = true;   // drawn whole at every distance, as without shared corners
+  if (m.geometry.index) m.userData.exactShape = true;   // no coarser copies for the distance (WorldMeshLod), as without shared corners
   return m;
 }
 

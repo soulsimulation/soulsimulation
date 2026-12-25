@@ -111,7 +111,7 @@ test('ground of facets (#10581): the very same triangles in the same colours and
     if (name === 'wide' && !far) assert.ok(g.attributes.position.count * 4.5 < index.length, `${g.attributes.position.count} corners for ${index.length}`);
   }
   const m = soupMesh(lay(wide, true, 1.5).s, 'ground')!, other = soupMesh(lay(wide, false, 1.5).s, 'ground')!, own = m.material as MeshStandardMaterial, was = other.material as MeshStandardMaterial;
-  assert.equal(own.flatShading, true); assert.equal(was.flatShading, false); assert.equal(own.vertexColors, true); assert.equal(own.roughness, was.roughness); assert.equal(m.userData.keepDetail, true, 'drawn whole at every distance');
+  assert.equal(own.flatShading, true); assert.equal(was.flatShading, false); assert.equal(own.vertexColors, true); assert.equal(own.roughness, was.roughness); assert.equal(m.userData.exactShape, true, 'no coarser copies for the distance'); assert.equal(m.userData.keepDetail, undefined, 'one too small to see may still be left out');
 });
 test('ground of facets: a single triangle put in by hand keeps its place and colour', () => {
   const s = new Soup(true), a: V3 = [0, 0, 0], b: V3 = [0, 0, 1], c: V3 = [1, 0, 1], red: RGB = [1, 0, 0]; drapeArea(s, [[0, 0], [6, 0], [6, 6], [0, 6]], 1.5, () => 0, 0.02, () => red); const n = s.tris; s.tri(a, b, c, red); const g = s.geometry();
@@ -120,16 +120,18 @@ test('ground of facets: a single triangle put in by hand keeps its place and col
 test('a large mesh keeps equal corners once, and its triangles are the same, bit for bit', () => {
   // flat in the west, hilly in the east; 300 by 400 m at 1 m: 720,000 corners
   const height = (x: number, z: number) => (x < 0 ? 2 : 2 + Math.sin(x / 9) * Math.cos(z / 7)), colour = (x: number, z: number): RGB => [0.5 + hf(x, z) * 0.1, 0.4, x < -100 ? -0 : 0];
-  const area: Outline = [[-150, -200], [150, -190], [149, 200], [-150, 200]], small: Outline = [[-60, -60], [60, -60], [60, 60], [-60, 60]];
+  const area: Outline = [[-150, -200], [150, -190], [149, 200], [-150, 200]], small: Outline = [[-15, -15], [15, -15], [15, 15], [-15, 15]], middle: Outline = [[-60, -60], [60, -60], [60, 60], [-60, 60]];
   const make = (poly: Outline, whole: boolean) => { const s = new Soup(); if (whole) s.settle = () => {}; drapeArea(s, poly, 1, height, 0.02, colour); return { s, g: s.geometry() }; };
-  const { s, g } = make(area, false), old = make(area, true), index = g.index!; assert.ok(index); assert.equal(old.g.index, null); assert.equal(make(small, false).g.index, null, 'a smaller mesh is as it was');
+  const { s, g } = make(area, false), old = make(area, true), index = g.index!; assert.ok(index); assert.equal(old.g.index, null); assert.equal(make(small, false).g.index, null, 'a small mesh is as it was'); assert.ok(make(small, false).s.tris > 1_500);
+  const half = make(middle, false).g, halfOld = make(middle, true).g; assert.equal(half.index!.count, halfOld.attributes.position.count); assert.ok(half.attributes.position.count < half.index!.count * 0.6, 'one of 86,400 shares them at its end');
+  for (let i = 0; i < half.index!.count; i++) for (let k = 0; k < 3; k++) if (half.attributes.position.array[half.index!.array[i] * 3 + k] !== halfOld.attributes.position.array[i * 3 + k]) assert.fail('another triangle');
   assert.equal(index.count, old.g.attributes.position.count); assert.equal(s.tris, old.s.tris); assert.ok(g.attributes.position.count < index.count * 0.6, `${g.attributes.position.count} of ${index.count} corners`);
   for (const name of ['position', 'normal', 'color']) {
     const a = new Uint32Array(g.attributes[name].array.buffer), b = new Uint32Array(old.g.attributes[name].array.buffer); let other = 0;
     for (let i = 0; i < index.count; i++) for (let k = 0; k < 3; k++) if (a[index.array[i] * 3 + k] !== b[i * 3 + k]) other++;
     assert.equal(other, 0, name);
   }
-  assert.deepEqual(g.boundingBox, old.g.boundingBox); assert.equal(soupMesh(s, 'large')!.userData.keepDetail, true);
+  assert.deepEqual(g.boundingBox, old.g.boundingBox); assert.equal(soupMesh(s, 'large')!.userData.exactShape, true);
 });
 test('shared corners: what shares a place but not its normal or colour stays apart, so no edge goes soft', () => {
   const red: RGB = [1, 0, 0], grey: RGB = [0.5, 0.5, 0.5], a: V3 = [0, 0, 0], b: V3 = [0, 0, 1], c: V3 = [1, 0, 1], d: V3 = [1, 0, 0];

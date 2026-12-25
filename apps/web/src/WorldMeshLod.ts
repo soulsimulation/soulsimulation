@@ -41,7 +41,7 @@ export function buildLevels(s:Simplifier,geometry:THREE.BufferGeometry,ratios:re
 }
 const suitable=(m:THREE.Mesh,min:number)=>{
   const mat=m.material as THREE.Material;if(Array.isArray(mat)||mat.polygonOffset||mat.transparent)return false;   // decals and see-through layers draped on other surfaces keep their exact shape
-  const g=m.geometry;if(!m.isMesh||(m as THREE.SkinnedMesh).isSkinnedMesh||(m as THREE.InstancedMesh).isInstancedMesh||!m.frustumCulled||m.userData.keepDetail||!g||!g.index)return false;
+  const g=m.geometry;if(!m.isMesh||(m as THREE.SkinnedMesh).isSkinnedMesh||(m as THREE.InstancedMesh).isInstancedMesh||!m.frustumCulled||m.userData.keepDetail||m.userData.exactShape||!g||!g.index)return false;
   const pos=g.attributes.position as THREE.BufferAttribute|undefined;
   return !!pos&&!(pos as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute&&pos.itemSize===3&&g.index.count/3>=min&&g.groups.length<=1&&g.drawRange.start===0&&g.drawRange.count===Infinity&&!Object.keys(g.morphAttributes).length;
 };
