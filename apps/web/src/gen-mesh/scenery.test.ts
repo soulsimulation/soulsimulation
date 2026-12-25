@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { BEFORE_SKY, SKY_DEPTH, seeTo, skyDepth } from '../atmosphere/sky-depth.ts';
+import { BEFORE_SKY, SKY_DEPTH, seeTo, skyDepth, viewPast } from '../atmosphere/sky-depth.ts';
 import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
@@ -39,8 +39,8 @@ test('far-land/1: Mars data within budget, nothing on the walkable terrain, join
   const w = world(), { obj, def, baked, builder } = build(w, 'far-land/1');
   assert.equal(def.layer, 'decor'); assert.ok(def.tags.includes('horizon')); assert.equal(baked.colliders.length, 0); assert.ok(builder.world);
   const st = obj.userData.farLand as { tris: number; draws: number; shrubs: number; poles: number };
-  // with what goes on past the view's end (#10677): ground, sea and, in one, strips and roads
-  assert.ok(st.tris > 20000 && st.tris < 110_000, `tris ${st.tris}`);
+  // with what goes on past the view's end (#10677): ground, sea and, in one, strips, roads and the sea's bed (some 10,000)
+  assert.ok(st.tris > 20000 && st.tris < 115_000, `tris ${st.tris}`);
   assert.ok(st.draws <= 13, `draws ${st.draws}`);
   assert.ok(st.poles > 20 && st.shrubs > 200, JSON.stringify(st));
   const [ex0, ez0, ex1, ez1] = w.ground().extent, R = [Math.floor(ex0 / TILE_M) * TILE_M, Math.floor(ez0 / TILE_M) * TILE_M, Math.ceil(ex1 / TILE_M) * TILE_M, Math.ceil(ez1 / TILE_M) * TILE_M];
@@ -100,6 +100,17 @@ test('panorama/1: every range drawn, layered far to near, within budget; sea bea
   for (const name of ['position', 'color'] as const) { const arr = mesh.geometry.attributes[name].array as Float32Array; assert.ok(!arr.some(Number.isNaN), `${name} has NaN`); }
 });
 
+test('a stream bed that goes on ends in the ground it lies on, no pale ribbon round it where that is still dark from the strip (#10677)', () => {
+  const plain = { ...(MARS_FAR_LAND as object), strips: [{ pts: [[-2600, 700], [0, 700], [2600, 700]], w: 120, m: 'scrub', bed: true }], roads: [], areas: [], sea: null }, { obj } = build(world(1200, plain), 'far-land/1');
+  const part = (name: string) => (obj.getObjectByName(name) as THREE.Mesh).geometry, land = part('far land: ground beyond'), ways = part('far land: ways beyond'), bright = (g: THREE.BufferGeometry, i: number) => { const c = g.attributes.color; return 0.2126 * c.getX(i) + 0.7152 * c.getY(i) + 0.0722 * c.getZ(i); };
+  const p = land.attributes.position, idx = land.index!, V = (i: number) => new THREE.Vector3(p.getX(i), 0, p.getZ(i)), under = (x: number, z: number) => {
+    const at = new THREE.Vector3(x, 0, z), w = new THREE.Vector3(); for (let k = 0; k < idx.count; k += 3) { const [a, b, c] = [0, 1, 2].map((j) => idx.getX(k + j)); if (Math.hypot(p.getX(a) - x, p.getZ(a) - z) < 900 && THREE.Triangle.getBarycoord(at, V(a), V(b), V(c), w) && Math.min(w.x, w.y, w.z) > -1e-6) return bright(land, a) * w.x + bright(land, b) * w.y + bright(land, c) * w.z; }
+    return NaN;
+  };
+  let most = -1, n = 0; const q = ways.attributes.position;
+  for (let i = 0; i < q.count; i++) { const x = q.getX(i), z = q.getZ(i); if (Math.abs(x) < 2610 || Math.hypot(x, z) > 2800) continue; const d = bright(ways, i) - under(x, z); assert.ok(!Number.isNaN(d)); n++; most = Math.max(most, d); }
+  assert.ok(n > 4, `${n} points`); assert.ok(most < 0.012, `${most} brighter than the ground there`);
+});
 test('the sea of a world, past the end of its drawing too, whatever the world\'s size (#10191, #10677)', () => {
   const pts = [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], land = { ...(MARS_FAR_LAND as object), sea: { pts, level: -1.2 } };
   assert.equal(openSea(world(3000, { ...land, sea: null })), null);
@@ -126,11 +137,12 @@ test('far-land/1: land, strips, roads and sea go on past the horizon, drawn afte
       for (const text of ['uSkyDepth', 'slope * farAway', 'vFogDepth = min(vFogDepth, viewReach)', 'attribute vec']) assert.ok(s.vertexShader.includes(text), `${m.name}: ${text}`); for (const text of ['uFarHaze * uFarLight', 'farGone(vPastView)']) assert.ok(s.fragmentShader.includes(text), text); assert.equal(s.uniforms.uFarSky, FAR_SKY.uFarSky); assert.equal(s.uniforms.uSkyDepth, SKY_DEPTH);
       assert.ok(!m.geometry.attributes.position.array.some(Number.isNaN) && m.geometry.attributes.normal);
     }
-    assert.ok(spread(past.find((m) => /ground/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /sea/.test(m.name))!) > 290_000); const ways = spread(past.find((m) => /ways/.test(m.name))!); assert.ok(ways > R + 3000 && ways < R + 8000, `a road pales into the land and ends: ${ways}`);
+    assert.ok(spread(past.find((m) => /ground/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /sea/.test(m.name))!) > 290_000); const over = past.find((m) => /ways/.test(m.name))!.geometry.attributes, blue = (c: typeof over.color, i: number) => c.getZ(i) - c.getX(i) > 0.05; let ways = 0; for (let i = 0; i < over.color.count; i++) if (!blue(over.color, i)) ways = Math.max(ways, Math.hypot(over.position.getX(i), over.position.getZ(i)));   // the blue in it is the sea's bed
+    assert.ok(ways > R + 3000 && ways < R + 8000, `a road pales into the land and ends: ${ways}`);
     // nearby each ends with the ring, so nothing hangs over what is not land; past it the same ground begins in the same colours
     for (const name of ['far land: strip 1', 'far land: roads']) assert.ok(spread(mesh(name)) < R + 60, `${name} ${spread(mesh(name))}`);
     const at = (m: THREE.Mesh) => { const p = m.geometry.attributes.position, c = m.geometry.attributes.color, out = new Map<string, string>(); for (let i = 0; i < p.count; i++) if (Math.abs(Math.hypot(p.getX(i), p.getZ(i)) - R) < 0.01) out.set(`${p.getX(i)} ${p.getY(i)} ${p.getZ(i)}`, `${c.getX(i)} ${c.getY(i)} ${c.getZ(i)}`); return out; };
-    const near = at(mesh('far land: ground')); const there = at(mesh('far land: ground beyond')); assert.ok(near.size >= 300 && there.size >= 150); for (const [place, colour] of there) assert.equal(near.get(place), colour);
+    const near = at(mesh('far land: ground')); const there = at(mesh('far land: ground beyond')); assert.ok(near.size >= 300 && there.size >= 150); let same = 0; for (const [place, colour] of there) { const was = near.get(place)!, [r, , b] = was.split(' ').map(Number); if (b - r > 0.05) continue; same++; assert.equal(was, colour); } assert.ok(same > 100, `${same} on land`);   // under the sea it is land from there on
   }
 });
 
@@ -232,6 +244,14 @@ test('the wet strip that a world states goes on past its edge, in its colour; a 
   assert.ok(own > p.count * 0.4, `${own} of ${p.count}`);
 });
 
+test('no far ground is painted in the blue of a sea; that lies over it with the outline of the sea (#10677)', () => {
+  const parts = new Map<string, THREE.BufferAttribute[]>(); build(world(), 'far-land/1').obj.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (g) parts.set(o.name, [g.attributes.position, g.attributes.color] as THREE.BufferAttribute[]); });
+  const blue = (c: THREE.BufferAttribute, i: number) => c.getZ(i) - c.getX(i) > 0.05, [at, ground] = parts.get('far land: ground beyond')!, [, over] = parts.get('far land: ways beyond')!, sea = parts.get('far land: sea beyond')![0]; let far = 0, bed = 0;
+  for (let i = 0; i < at.count; i++) if (Math.hypot(at.getX(i), at.getZ(i)) > 3000) { far++; assert.ok(!blue(ground, i), `${at.getX(i)}, ${at.getZ(i)}`); }
+  for (let i = 0; i < over.count; i++) if (blue(over, i)) bed++;
+  assert.ok(far > 1000 && sea.count > 1000 && bed >= sea.count, `${far} points of the ground, ${bed} of the bed, ${sea.count} of the sea`);
+});
+
 test('past what is given a way goes straight on, and only a stream bed in bends (#10677)', () => {
   const run: [number, number][] = [[0, 0], [250, 0], [40_000, 0]], side = (p: [number, number][]) => Math.max(...p.map(([, z]) => Math.abs(z)));
   assert.equal(side(straightBeyond(run)), 0); assert.ok(straightBeyond(run).at(-1)![0] > 2400); assert.ok(side(strayBeyond(run, 7)) > 100);
@@ -247,13 +267,15 @@ test('past what is given a way goes straight on, and only a stream bed in bends 
 
 test('sky, foot of the mountains, land, ways and ranges stand apart in steps of the depth buffer, rounding included (#10677)', () => {
   const step = 2 / 2 ** 24, f = Math.fround;
-  for (const end of [2400, 6000]) {
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2400); seeTo(camera, end);
+  // the usual view, a long one and that of 4 km of land; the near plane on the ground and as far out as a camera high up moves it
+  for (const end of [2400, 6000, Math.ceil(viewPast(4000 * Math.SQRT2 + 300))]) for (const near of [0.1, 1.5, 10]) {
+    const camera = new THREE.PerspectiveCamera(45, 1, near, 2400); seeTo(camera, end);
     try {
       // as the shader counts it (FAR_DEPTH), in 32 bits
       const e = camera.projectionMatrix.elements, m22 = f(e[10]), m32 = f(e[14]), m = f(f(m32 / f(m22 + 1)) * f(0.88)), sky = f(SKY_DEPTH.value), before = SKY_DEPTH.value > 0.999995 ? f(sky - f(BEFORE_SKY)) : f(f(f(m22 * -m) + m32) / m);
       const at = (o: number) => (sky - f(before + f(o))) / step, [foot, ground, over, ranges] = [at(STACK.foot), at(STACK.ground), at(STACK.over), at(STACK.ranges)];
-      assert.ok(foot >= 10, `the foot ${foot} steps before the sky`); assert.ok(ground - foot >= 2, `the land ${ground - foot} before the foot`); assert.ok(over - ground >= 2, `ways and sea ${over - ground} before the land`); assert.ok(ranges - over >= 2, `the ranges ${ranges - over} before them`);
+      // a card is off by up to about 6 across a triangle: with 2.5 the panorama's plain showed through the land in scraps
+      assert.ok(foot >= 10, `the foot ${foot} steps before the sky`); assert.ok(ground - foot >= 8, `the land ${ground - foot} before the foot`); assert.ok(over - ground >= 4.5, `ways and sea ${over - ground} before the land`); assert.ok(ranges - ground >= 4.5, `the ranges ${ranges - ground} before the land`);
     } finally { SKY_DEPTH.value = skyDepth(2400); }
   }
 });
@@ -287,4 +309,16 @@ test('a range has the same light from the sky whether the lamp gives all of it o
     if (up > 1) { day++; assert.equal(lit(0), 1, `${up} degrees up: down to the foot`); } else if (up < -0.6 && up > -0.8) { glow++; assert.ok(lit(100) === 0 && lit(1500) > 0.9, `${up} degrees: the upper slopes alone`); } else if (up < -2) { if (uSunFar.value.r > 0) gone++; else night++; assert.equal(lit(2500) * uSunFar.value.r, 0, `${up} degrees: no more`); }
   }
   assert.ok(day > 300 && glow > 0 && gone > 0 && night > 0, `${day} by day, ${glow} at sunset, ${gone} with the lamp still on, ${night} without`);
+});
+
+test('the far land begins in the colour of the paint that reaches the world\'s edge, and in the ground\'s own where none does (#10677)', () => {
+  const far = { ground: '#93612f', mottle: 0, areas: [], strips: [], roads: [], sea: null }, plain = world(1200, far), painted = world(1200, far);
+  const lay = (area: number[][], params: Record<string, unknown>) => { const r = applyBatch(painted, { ops: [{ op: 'place', def: 'core/ground-paint@1', shape: { area }, params: { material: 'sand', edge: 0, stripes: false, ...params } }] } as never, 'god', 2); assert.equal(r.result.accepted, true, JSON.stringify(r.result)); };
+  lay([[-603, -603], [0, -603], [0, 603], [-603, 603]], { color: '#a67847' });          // the west half, up to the edge and past it
+  lay([[100, -590], [590, -590], [590, 590], [100, 590]], { color: '#203040' });         // ends 10 m before the edge: no matter out there
+  const ring = (w: WorldModel) => { const g = (build(w, 'far-land/1').obj.getObjectByName('far land: ground') as THREE.Mesh).geometry, p = g.attributes.position, c = g.attributes.color, out: [number, number, number[]][] = []; for (let i = 0; i < p.count; i++) if (Math.abs(Math.max(Math.abs(p.getX(i)), Math.abs(p.getZ(i))) - 640) < 0.01) out.push([p.getX(i), p.getZ(i), [c.getX(i), c.getY(i), c.getZ(i)]]); return out; };
+  const was = ring(plain), now = ring(painted), paint = new THREE.Color('#a67847').toArray(); assert.ok(now.length >= 300, `${now.length}`); let west = 0;
+  const level = (v: number) => new THREE.Color(v, v, v).convertLinearToSRGB().r * 255, apart = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(level(v) - level(b[i]))));
+  now.forEach(([x, , c], i) => { if (x < -5) { west++; assert.ok(apart(c, paint) < 3, `${x}: ${c.map(level)}`); assert.ok(apart(was[i][2], paint) > 20, 'this test tells the two apart'); } else if (x > 5) assert.deepEqual(c, was[i][2]); });
+  assert.ok(west > 100);
 });
