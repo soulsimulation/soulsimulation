@@ -1,5 +1,9 @@
 import type * as THREE from 'three';
+import { Vector3 } from 'three';
+import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
+import { beforeLink, compileObject } from '../../gen-mesh/texture-budget.ts';
 import { sceneFinish } from '../WorldLook.ts';
+import { FirstPicture } from './first-picture.ts';
 import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
@@ -43,13 +47,16 @@ export class LookNext {
   private lists: { of: THREE.WebGLRenderer['renderLists']; undo: () => void } | null = null;
   private drawn: DrawList | null = null; private told = false;
   private gathered = false;
-  private readonly passes = new ScenePasses();
-  private halfFloat: boolean | null = null;
+  private readonly first = new FirstPicture();
+  private readonly passes: ScenePasses;
+  /** Programs of things beside the first picture are still to come; and which arrival that is about. */
+  private behind = false; private arrival = 0;
+  private halfFloat: boolean | null = null; private camera: THREE.Camera | null = null;
   /** three makes a new one when a lost graphics context has come back. */
   private shadowPass: THREE.WebGLRenderer['shadowMap'] | null = null;
 
   constructor(options: LookNextOptions) {
-    this.options = options;
+    this.options = options; this.passes = new ScenePasses(this.first, options.scene);
     const world = (options.worlds ?? WORLD_LOOKS)[options.worldId];
     // a phone's list counts for the shared default and the preset too, or they would reach phones by the back door
     this.layers = lookLayers(world, options.worlds ? {} : DEFAULT_LOOK).map((layer) => entryFor(options.tier, { ...layer, phone: world?.phone }));
@@ -62,7 +69,8 @@ export class LookNext {
     on = on && this.options.available;
     if (on === this.on) return;
     this.on = on;
-    if (!on) { this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
+    if (on) beforeLink.ask = this.askLink; else if (beforeLink.ask === this.askLink) beforeLink.ask = null;
+    if (!on) { this.first.stop(); this.behind = false; this.arrival++; this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
     this.reevaluate();
     if (on) this.scan(this.options.scene);
   }
@@ -81,6 +89,7 @@ export class LookNext {
     if (root === this.options.scene) this.beforeLink();
     root.traverse((o) => { const m = (o as THREE.Mesh).material; if (Array.isArray(m)) for (const one of m) this.meet(one, o); else if (m) this.meet(m, o); });
   }
+  private readonly askLink = (root: THREE.Object3D) => { if (this.options.tier === 'full' && !arrivalOver()) return false; this.scan(root); return true; };
   private readonly dress = (root: THREE.Object3D) => this.scan(root);
   private beforeLink() {
     const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record };
@@ -105,7 +114,32 @@ export class LookNext {
     of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; for (const one of undo.values()) one(); drawnLists.delete(scene); } };
   }
   /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
-  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; }
+  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.waiting && this.first.over()) this.linkRest(); }
+  /** Before the page's first frame, its cover still up. True: the frames ask for their programs themselves, only for what is in view,
+   *  and nothing is held up for one; `waiting` ends with the first whole picture. False: link the scene as ever. */
+  asksItself(): boolean {
+    if (!this.on || this.options.tier !== 'full' || arrivalOver() || sceneFinish.get(this.options.scene) !== this.passes || !this.first.start(this.options.renderer)) return false;
+    return this.behind = true;
+  }
+  get waiting(): boolean { return this.first.waiting; }
+  /** What the first picture did not show, once the cover is gone: linked beside the page, the nearest first, a few at a time, so that
+   *  whatever comes into view meanwhile need not wait behind all of it. */
+  private linkRest() {
+    const mine = ++this.arrival, { renderer, scene } = this.options, current = () => this.on && mine === this.arrival;
+    const done = () => { if (current()) this.behind = false; };
+    void whenMarked('card-done').then(async () => {
+      const began = performance.now(), going = () => current() && performance.now() - began < REST_MS;
+      const programs = (renderer as unknown as { properties: { get(m: object): { currentProgram?: { isReady?(): boolean } } } }).properties, there = (m: THREE.Material) => programs.get(m).currentProgram;
+      const rest: { material: THREE.Material; object: THREE.Object3D; away: number }[] = [], known = new Set<THREE.Material>(), at = new Vector3(), eye = new Vector3().copy(this.camera?.position ?? at);
+      scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const material of Array.isArray(m) ? m : [m]) if (!known.has(material) && !there(material)) { known.add(material); rest.push({ material, object: o, away: at.setFromMatrixPosition(o.matrixWorld).distanceToSquared(eye) + (o.visible ? 0 : 1e12) }); } });
+      rest.sort((a, b) => a.away - b.away);
+      for (let i = 0; going() && i < rest.length; i += AT_ONCE) {
+        const some = rest.slice(i, i + AT_ONCE).filter(({ material }) => !there(material));
+        for (const { material, object } of some) { void compileObject(Object.create(object, { children: { value: [] } }) as THREE.Object3D); } // it alone, without what hangs on it
+        do await new Promise((r) => { setTimeout(r, 16); }); while (going() && some.some(({ material }) => there(material)?.isReady?.() === false));
+      }
+    }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
+  }
   /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into a batch. */
   private gather(list: DrawList) {
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
@@ -113,8 +147,9 @@ export class LookNext {
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.meet(material, object); }
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
-  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress'>) {
-    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress };
+  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress' | 'early'>) {
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress, early: this.behind };
+    this.camera = now.camera;
     this.startOver();
     this.watchLists();
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
@@ -192,5 +227,7 @@ export class LookNext {
     setMaterialPatches(material, mine.filter((p) => p.patch || p.uniforms), { record, tier });
   }
 }
+/** So many programs are asked for together after the first picture; and after so long the rest is linked when it is drawn. */
+const AT_ONCE = 4, REST_MS = 20_000;
 const DROPPED: LookFrame = { id: 'dropped' };
 function undoAll(all: readonly ((() => void) | void)[]) { for (const undo of all) if (undo) try { undo(); } catch (e) { console.warn('look: undo', e); } }

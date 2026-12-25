@@ -46,6 +46,9 @@ export type LookFrameContext = {
   groundHeight(x: number, z: number): number | null;
   /** Patches the materials under it now, so that its programs can be linked before it is drawn. */
   dress(root: THREE.Object3D): void;
+  /** True behind the page's cover and until the programs of everything in the scene are there: whoever draws the whole scene for itself
+   *  begins after that, for it would wait for things the first picture doesn't even show. Never on a `?shot` page. */
+  early: boolean;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };

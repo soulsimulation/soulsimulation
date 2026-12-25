@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
+import { programsThere } from './first-picture.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
 import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
@@ -311,6 +312,12 @@ export class GroundLight {
     return t;
   }
 
+  /** Are the programs of its own passes there? Asks for all of them the first time. */
+  there(renderer: THREE.WebGLRenderer): boolean {
+    return this.made ||= programsThere(renderer, [[this.smooth, this.flat], [this.closed, this.wide], [this.together, this.house], [this.strip, this.next.ground], [this.carry, this.other.target],
+      [this.shine, this.lit], [this.rays, this.grid.target], [this.asks, this.facts], [this.notes, this.grid.target], [this.sums, this.shell], [this.sends, this.sent]]);
+  }
+  private made = false;
   /** Once a frame, before the page draws. */
   frame(now: GroundLightNow) {
     const { renderer, seconds, shot, tuning } = now, was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
