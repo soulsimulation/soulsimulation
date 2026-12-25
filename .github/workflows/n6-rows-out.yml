@@ -1,0 +1,48 @@
+# Trial, never merged: rows go out of a field, each only as it was laid.
+name: trial-n6-rows-out
+on: { push: { branches: [trial/n6-rows-out] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-rows-out, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -c rustfmt -c clippy -t wasm32-unknown-unknown
+      - name: Format
+        working-directory: v2
+        run: git rev-parse HEAD; git log -1 --format=%P; cargo fmt --all; echo FMT-BEGIN; git diff -- crates; echo FMT-END; test -z "$(git status --porcelain crates)"
+      - name: The wire's, the history's and the served undos
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          set -o pipefail
+          cargo test -p replica --lib --locked -- edit:: 2>&1 | tail -30
+          cargo test -p sim --lib --locked -- edit:: ground:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
+          cargo test -p worldd --test edit_served --locked -- undo kept_edits land_is_taken 2>&1 | tail -80
+          cargo test -p worldd --lib --locked -- edit_places undo:: 2>&1 | tail -40
+      - name: Clippy, also for the client's library
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          set -o pipefail
+          cargo clippy -p replica -p sim -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -40
+          cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings 2>&1 | tail -20
+      - name: Without the look at the hash, and without the look at what stands there, the new tests fail
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          red() { # <file> <sed> <cargo test's words>
+            cp "$1" /tmp/kept.rs; sed -i "$2" "$1"; git diff -- crates | grep "^[-+]"
+            if git diff --quiet -- crates; then echo "nothing was changed"; exit 1; fi
+            if cargo test --locked $3 > /tmp/without.log 2>&1; then tail -8 /tmp/without.log; echo "it passes without it"; exit 1; fi
+            grep "panicked\|test result\|FAILED\|^error" -A2 /tmp/without.log | cut -c1-400 | head -20; cp /tmp/kept.rs "$1"; }
+          red crates/replica/src/edit/mod.rs 's/if row_hash(row).is_some_and(|h| h\[..\] == hash\[..\])/if hash.len() == 32/' '-p replica --lib -- rows_go_out_by_their_hash'
+          red crates/sim/src/edit/terrain/mod.rs 's/    let on = match gone.is_empty() {/    let on = match !gone.is_empty() || gone.is_empty() {/' '-p worldd --test edit_served -- land_is_taken'
