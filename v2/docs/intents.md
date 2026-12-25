@@ -416,7 +416,9 @@ where it stepped off.
     stayed. Where all of it stays, by what somebody put or changed there since, the answer says so and the edit is not
     turned: named again once that is gone, it is taken back. Named or not, an undo takes no ground from under what stands
     on it by now: the ground's tiles stay and are named with that thing (`taken`), but for what stood there before that
-    ground was laid. One that is not there to turn, for it was turned already, is refused `undo.not-kept`. So one sent a second
+    ground was laid. Nor does it make the ground higher or lower where a building stands by now or a thing rests that it
+    doesn't move: the tiles stay, named so, and with them what the edit had lifted or lowered and the places it had laid
+    on them (`with`). While a Soul stands where it would do so, it is refused `edit.terrain-under-soul`, as an edit is. One that is not there to turn, for it was turned already, is refused `undo.not-kept`. So one sent a second
     time after a late answer, or after an edit from the creator's other window, never reaches an edit that was not
     meant. A world before it refuses `9` unread, as above.
     This adds a kind and two optional answer fields and changes no other kind's bytes

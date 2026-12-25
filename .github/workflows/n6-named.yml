@@ -1,0 +1,70 @@
+# Trial, never merged: an undo takes the one edit it names, older ones too.
+name: trial-n6-named
+on: { push: { branches: [trial/n6-named] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-named, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -c rustfmt -c clippy -t wasm32-unknown-unknown
+      - name: Format
+        working-directory: v2
+        run: git rev-parse HEAD; git log -1 --format=%P; cargo fmt --all; echo FMT-BEGIN; git diff -- crates; echo FMT-END; test -z "$(git status --porcelain crates)"
+      - name: The wire's, the history's and the served undos
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          set -o pipefail
+          cargo test -p replica --lib --locked -- edit:: 2>&1 | tail -30
+          cargo test -p sim --lib --locked -- edit::undo edit::safety::overlap edit::terrain ground:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
+          cargo test -p worldd --test edit_served --locked -- undo kept_edits 2>&1 | tail -80
+      - name: Clippy, also for the client's library
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          set -o pipefail
+          cargo clippy -p replica -p sim -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -40
+          cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings 2>&1 | tail -20
+  without:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Without each check its tests fail
+        working-directory: v2
+        run: |
+          bad=0
+          red() { # what, the tests, how many of them fail at least, then file and sed in turn
+            what=$1; tests=$2; most=$3; shift 3
+            git checkout -q -- crates
+            while [ $# -gt 0 ]; do sed -i "$2" "$1"; if git diff --quiet -- "$1"; then echo "RED $what: nothing was changed in $1"; bad=1; return; fi; shift 2; done
+            echo "RED $what"; git diff -U0 -- crates | grep "^[-+] "
+            if $tests > /tmp/red.log 2>&1; then tail -8 /tmp/red.log; echo "RED $what: it passes without it"; bad=1
+            elif ! grep -q "test result: FAILED" /tmp/red.log; then tail -30 /tmp/red.log; echo "RED $what: it did not run"; bad=1; fi
+            grep "\.\.\. FAILED\|panicked\|test result: FAILED" -A1 /tmp/red.log | cut -c1-300 | head -24
+            n=$(grep -c "\.\.\. FAILED" /tmp/red.log); if [ "$n" -lt "$most" ]; then echo "RED $what: only $n fail"; bad=1; fi
+          }
+          served() { cargo test -p worldd --test edit_served --locked -- undo_named undo_shaped; }
+          history() { cargo test -p sim --lib --locked -- i10541; }
+          H=crates/sim/src/edit/undo/mod.rs L=crates/sim/src/edit/undo/left.rs A=crates/worldd/src/undo/aside.rs
+          red "the look at the name" history 1 $H 's/let Some(first) = of else {/let Some(first) = of.filter(|_| false) else {/'
+          red "what newer edits wrote" history 1 $H 's/if redo || i + 1 >= self.done.len() {/if redo || i < usize::MAX {/'
+          red "only the rows that were laid" history 1 $L 's/Some(len) => rows_cut(now, &rows, \*len),/Some(_) => None,/'
+          red "who stands on tiles that go" served 2 $A 's/let (land, by) = match gone {/let (land, by) = match gone.filter(|_| false) {/'
+          red "who stands on ground that is shaped" served 2 $A 's/None => terrain::undone(copy, ground, &part, bodies)/None => terrain::undone(copy, ground, \&part, bodies).map(|(land, _)| (land, None))/'
+          red "what goes with the ground" served 3 $L 's/if goes && goes_with(/if goes \&\& ground.scope() != ground.scope() \&\& goes_with(/'
+          red "a Soul on it" served 1 crates/worldd/src/undo.rs 's/if let Some(land) = &land {/if let Some(land) = land.as_ref().filter(|_| false) {/' crates/worldd/src/answers.rs 's/if let Some(land) = &\*land {/if let Some(land) = land.as_ref().filter(|_| false) {/'
+          exit $bad

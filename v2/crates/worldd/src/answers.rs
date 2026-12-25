@@ -7093,6 +7093,7 @@ impl Clock {
                         effects,
                         guard,
                         classes,
+                        land,
                         souls,
                         maps,
                         places,
@@ -7100,7 +7101,7 @@ impl Clock {
                         would,
                     } = k;
                     let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
-                    let rest = (effects, guard, classes, souls, maps, places, found);
+                    let rest = (effects, guard, classes, land, souls, maps, places, found);
                     spent.push(Box::new(rest));
                     if self.asks_in_turn(job, true) {
                         continue;
@@ -7120,6 +7121,7 @@ impl Clock {
                     effects,
                     guard,
                     classes,
+                    land,
                     souls,
                     maps,
                     places,
@@ -7127,8 +7129,8 @@ impl Clock {
                     would,
                 } = k;
                 let of = would.of();
-                let (guard, classes, maps, places, _) =
-                    held.insert((guard, classes, maps, Some(places), would));
+                let (guard, classes, land, maps, places, _) =
+                    held.insert((guard, classes, land, maps, Some(places), would));
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -7195,6 +7197,9 @@ impl Clock {
                             .check(live.tree(), list)
                             .map_err(refused)?;
                         crate::undo::judge(guard, classes, &sizes, &bodies)?;
+                        if let Some(land) = &*land {
+                            land.judge(&bodies)?;
+                        }
                         if let Some(engine) = self.engine.as_ref() {
                             engine
                                 .clear_of_loads(live.tree(), preview.tree(), list)

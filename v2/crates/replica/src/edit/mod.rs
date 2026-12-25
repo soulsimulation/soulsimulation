@@ -280,7 +280,7 @@ pub fn changed_to(now: &Value, to: &Value) -> Option<(Vec<Value>, Option<u64>)> 
 }
 
 /// The two whole numbers that name a row.
-fn row_at(r: &Value) -> Option<(i64, i64)> {
+pub fn row_at(r: &Value) -> Option<(i64, i64)> {
     use crate::tree::number;
     let at = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
     match r {

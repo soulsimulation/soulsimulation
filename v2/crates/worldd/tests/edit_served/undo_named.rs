@@ -330,7 +330,8 @@ fn an_undo_by_name_takes_no_land_from_under_a_wall_or_a_soul() {
     assert_eq!(got.kind, 1, "it walks onto the new land: {got:?}");
     let all = asks.ground();
     let got = asks.ask(Asked::UndoOf(land));
-    assert_eq!(got.kind, 2, "a Soul stands there: {got:?}");
+    let refused = (2, replica::edit::BURIES);
+    assert_eq!((got.kind, got.reason.as_str()), refused, "a Soul stands there");
     assert!(asks.ground() == all, "it stands on");
     walk(&mut soul, &w, w.souls[0], 2, 24 * M, 8 * M);
     let got = socket_end(&mut soul);
