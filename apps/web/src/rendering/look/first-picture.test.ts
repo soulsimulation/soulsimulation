@@ -177,6 +177,21 @@ void test('the rest is linked after the cover, once for each way a material is d
   scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())); await linkRest(renderer, scene, camera, () => {}, () => false); assert.equal(seen.linked, linked + 3, 'the look went off');
 });
 
+void test('while the look still makes something for the picture the rest gives way, but not what it lays on the ground, and not for ever', async (t) => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(); seen.ready = true; renderer.render(scene, camera); const { linked } = seen, order: string[] = [], put = (name: string, m: THREE.Material, z: number, laid = false) => { m.name = name; const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.position.z = z; o.userData.lookLater = laid; scene.add(o); scene.updateMatrixWorld(true); };
+  put('near', new THREE.MeshPhongMaterial(), 4); put('stones', new THREE.MeshToonMaterial(), -50, true);
+  let now = 0, making = true; t.mock.method(performance, 'now', () => now); const pause = (ms: number) => new Promise((r) => { setTimeout(r, ms); }), rest = () => linkRest(renderer, scene, camera, (m) => { if (['near', 'stones', 'other'].includes(m.name)) order.push(m.name); }, () => true, () => making);
+  const all = rest(); await pause(60); assert.deepEqual([order, seen.linked - linked], [['stones'], 1], 'the rest waits'); making = false; await all; assert.deepEqual([order, seen.linked - linked], [['stones', 'near'], 2]);
+  making = true; put('other', new THREE.MeshMatcapMaterial(), 4); const more = rest(); await pause(60); assert.equal(seen.linked - linked, 2); now = 4001; await more; assert.equal(seen.linked - linked, 3, 'four seconds at most');
+});
+
+void test('it is said when something that is kept, or laid on the ground later, is still without its program or its turn', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), own = new THREE.Scene(), stones = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()), into = pageTarget(renderer, 8, 8, false); own.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial())); seen.ready = true; renderer.render(scene, camera); first.attach(renderer);
+  const frame = (keep: boolean) => { first.frame(); if (keep) first.whole(() => { renderer.setRenderTarget(into); renderer.render(own, camera); renderer.setRenderTarget(null); }); renderer.render(scene, camera); first.over(); return first.unfinished; }, settles = (keep: boolean) => { let n = 0; while (frame(keep) && n < 9) n++; return n < 9; };
+  assert.equal(frame(false), false, 'nothing of the kind'); seen.ready = false; assert.equal(frame(true), true, 'no program yet'); seen.ready = true; assert.ok(settles(true)); assert.equal(frame(true), false);
+  seen.ready = false; stones.userData.lookLater = true; scene.add(stones); assert.equal(frame(false), true, 'the stones'); seen.ready = true; assert.ok(settles(false)); assert.equal(frame(false), false); first.detach();
+});
+
 void test('grass that comes into range after the cover has its program already: nobody waits; before its turn came it is waited for, as ever', async () => {
   for (const early of [false, true]) {
     const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), grass = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ name: 'grass' }), 4); grass.count = 0; grass.frustumCulled = false; scene.add(grass);

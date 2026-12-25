@@ -136,7 +136,7 @@ export class LookNext {
   get waiting(): boolean { return this.first.waiting; }
   private linkRest() {
     const mine = ++this.arrival, { renderer, scene } = this.options, current = () => this.on && mine === this.arrival, done = () => { if (current()) this.behind = false; };
-    void whenMarked('card-done').then(() => { this.uncovered = 1; if (current() && this.camera) return linkRest(renderer, scene, this.camera, (m, o) => this.meet(m, o), current); }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
+    void whenMarked('card-done').then(() => { this.uncovered = 1; if (current() && this.camera) return linkRest(renderer, scene, this.camera, (m, o) => this.meet(m, o), current, () => this.first.unfinished); }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
   }
   /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into a batch. */
   private gather(list: DrawList) {

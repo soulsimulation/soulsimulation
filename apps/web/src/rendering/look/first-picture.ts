@@ -41,6 +41,7 @@ export class FirstPicture {
   private from = 0; private frameAt = 0; private marked = 0;
   private readonly shade = { missed: 0, drawn: 0, /** The last time one was left out (-Infinity: not looked at yet); 0: they are whole. */ since: 0, /** A pass was asked for. */ asked: false, whole: 0 };
   private late = false; private waited = false; /** The time is up. */ private out = false;
+  private left = false; /** In the last frame something that is kept, or that the look lays on the ground, was still without its program or its turn. */ unfinished = false;
   private renderer: THREE.WebGLRenderer | null = null;
   private undo: (() => void) | null = null;
   private busy = () => false; private mark = () => {};
@@ -69,7 +70,7 @@ export class FirstPicture {
       if (this.out || (shade ? !this.waiting : !this.kept && !later && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; return; }
       if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
       this.inside = true; this.lacks = false;
-      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; if (later) this.shown.add(material); } catch (e) { if (e !== NOT_YET) throw e; if (this.rough && this.lacks) return; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
+      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; if (later) this.shown.add(material); } catch (e) { if (e !== NOT_YET) throw e; if (this.rough && this.lacks) return; if (later) this.left = true; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
     };
     renderer.renderBufferDirect = patient; this.renderer = renderer;
     const gl = renderer.getContext() as WebGL2RenderingContext; let fence: WebGLSync | null = null;
@@ -103,9 +104,9 @@ export class FirstPicture {
   }
   readonly whole: Whole = (draw, needed = false) => {
     if (!this.undo || this.out || needed && !this.waiting) { draw(); return true; }
-    if (this.late) { if (needed) this.needed++; return false; } // nothing new could be begun: do not draw the rest in vain
+    if (this.late) { this.left = true; if (needed) this.needed++; return false; } // nothing new could be begun: do not draw the rest in vain
     const { kept, missed } = this; this.kept = true; this.missed = 0;
-    try { draw(); if (needed) this.needed += this.missed; return !this.missed; } finally { this.kept = kept; this.missed = missed; }
+    try { draw(); if (needed) this.needed += this.missed; if (this.missed) this.left = true; return !this.missed; } finally { this.kept = kept; this.missed = missed; }
   };
   /** The same, but what has no program yet is not asked for and not missed. */
   readonly roughly: Whole = (draw) => { this.rough = true; try { return this.whole(draw); } finally { this.rough = false; } };
@@ -116,7 +117,7 @@ export class FirstPicture {
   /** After a frame. True: the first picture was whole, this once. `again` has the shadows drawn anew in the next frame, `anew` those of still
    *  things too; `settled`: is the look's keeper of them through? */
   over(again: (anew: boolean) => void = () => {}, settled: () => boolean = () => true): boolean {
-    this.open = null; this.turn++; if (this.begun) { this.last = this.begun; this.marked = performance.now(); this.mark(); } this.begun = 0;
+    this.open = null; this.turn++; if (this.begun) { this.last = this.begun; this.marked = performance.now(); this.mark(); } this.begun = 0; this.unfinished = this.left; this.left = false;
     const missed = this.missed + this.needed; this.missed = this.needed = 0; if (!this.waiting) return false;
     const now = performance.now(), { shade } = this; this.from ||= now;
     if (shade.missed) shade.since = now; else if (shade.since && (shade.drawn ? this.frameAt - shade.since >= SHADE_MS : shade.asked)) { shade.since = 0; shade.whole = now; } // asked for and none drawn: nothing throws one
@@ -139,10 +140,12 @@ function kindOf(o: THREE.Object3D): string {
   return `${[isInstancedMesh, instanceColor, morphTexture, isBatchedMesh, _colorsTexture, isSkinnedMesh, receiveShadow, a.normal, a.tangent, a.uv, a.uv1].map((x) => x ? 1 : 0).join('')}${a.color?.itemSize ?? 0}`;
 }
 /** So many new programs are asked for together, so that whatever comes into view meanwhile need not wait behind all of them; so long a
- *  turn may take the page; and after so long what is left is linked when it is drawn. */
-const TOGETHER = 4, TURN_MS = 4, REST_MS = 20_000;
-/** What the first picture did not show, once the cover is gone: linked beside the page, the nearest first, what is hidden last. */
-export async function linkRest(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, dress: (m: THREE.Material, o: THREE.Object3D) => void, current: () => boolean) {
+ *  turn may take the page; and after so long what is left is linked when it is drawn. In the first `YIELD_MS` it goes behind what the look
+ *  still makes for the picture: the driver takes all of it from one line, and four programs in front of every first draw there hold it up. */
+const TOGETHER = 4, TURN_MS = 4, REST_MS = 20_000, YIELD_MS = 4000;
+/** What the first picture did not show, once the cover is gone: linked beside the page, what the look lays on the ground first, then the
+ *  nearest, what is hidden last. `unfinished`: is the look still at something? */
+export async function linkRest(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, dress: (m: THREE.Material, o: THREE.Object3D) => void, current: () => boolean, unfinished: () => boolean = () => false) {
   const eye = new THREE.Vector3().copy(camera.position), at = new THREE.Vector3(), all = new Map<string, { material: THREE.Material; object: THREE.Object3D; away: number }>(), programs = renderer.info.programs as unknown as Program[] | null;
   const look = (o: THREE.Object3D, seen: boolean) => {
     seen &&= o.visible; const m = (o as THREE.Mesh).material;
@@ -150,11 +153,13 @@ export async function linkRest(renderer: THREE.WebGLRenderer, scene: THREE.Scene
     for (const c of o.children) look(c, seen);
   };
   look(scene, true);
-  const rest = [...all.values()].sort((a, b) => a.away === b.away ? 0 : a.away - b.away), began = performance.now(), going = () => current() && performance.now() - began < REST_MS;
+  const laid = (r: { object: THREE.Object3D }) => r.object.userData.lookLater ? 1 : 0, rest = [...all.values()].sort((a, b) => laid(b) - laid(a) || (a.away === b.away ? 0 : a.away - b.away)), began = performance.now(), going = () => current() && performance.now() - began < REST_MS;
+  const waits = (r: (typeof rest)[number]) => !laid(r) && unfinished() && performance.now() - began < YIELD_MS;
   for (let i = 0; going() && i < rest.length;) {
+    while (waits(rest[i]) && going()) await new Promise((r) => { setTimeout(r, 16); });
     const from = performance.now(), had = programs?.length ?? 0;
     // it alone, without what hangs on it; one that has its program costs next to nothing
-    while (i < rest.length && performance.now() - from < TURN_MS && (programs?.length ?? 0) - had < TOGETHER) { const { material, object } = rest[i++]; dress(material, object); try { renderer.compile(Object.create(object, { children: { value: [] } }) as THREE.Object3D, camera, scene); } catch { /* linked when it is drawn */ } }
+    while (i < rest.length && performance.now() - from < TURN_MS && (programs?.length ?? 0) - had < TOGETHER && !waits(rest[i])) { const { material, object } = rest[i++]; dress(material, object); try { renderer.compile(Object.create(object, { children: { value: [] } }) as THREE.Object3D, camera, scene); } catch { /* linked when it is drawn */ } }
     const asked = programs?.slice(had) ?? [];
     do await new Promise((r) => { setTimeout(r, 16); }); while (going() && asked.some((p) => programs!.includes(p) && p.isReady?.() === false)); // one thrown away meanwhile is nobody's to ask about
   }
