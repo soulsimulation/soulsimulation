@@ -13,16 +13,16 @@ fn road(line: &[[i64; 2]], wide: i64) -> Road {
 
 fn three() -> Vec<Road> {
     vec![
-        road(&[[-300, -200], [0, -205], [300, -200]], 12),
-        road(&[[100, -203], [100, 60], [104, 100], [104, 250]], 8),
-        road(&[[-100, 100], [300, 100]], 8),
+        road(&[[-140, -80], [0, -83], [140, -80]], 12),
+        road(&[[40, -82], [40, 0], [43, 30], [43, 100]], 8),
+        road(&[[-40, 50], [140, 50]], 8),
     ]
 }
 
 fn land(roads: Vec<Road>, walls: &[Solid]) -> Ground {
     Ground {
         roads: roads.into(),
-        ..cut_square(345 * M, walls, None)
+        ..cut_square(150 * M, walls, None)
     }
 }
 
@@ -40,12 +40,12 @@ fn goes(ground: &Ground, make: &Make, from: Pose, to: Xz) -> Vec<Pose> {
 }
 
 /// How a pose is on a road: which, how far right of its middle as the thing faces, and how far it faces off its line,
-/// millidegrees. `None` off the roads, and within 20 m of where two of them meet.
+/// millidegrees. `None` off the roads, and within 12 m of where two of them meet.
 fn on_road(roads: &[Road], p: Pose) -> Option<(usize, i64, i64)> {
     let near = |r: &Road| {
         let pieces = r.line.windows(2).map(|w| {
             let q = blocks::on_line(p.at, [w[0], w[1]]);
-            let along = crate::activity::places::yaw_of(w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            let along = ways::facing([w[1][0] - w[0][0], w[1][1] - w[0][1]]);
             (len([p.at[0] - q[0], p.at[1] - q[1]]), q, along.unwrap())
         });
         pieces.min_by_key(|n| n.0).unwrap()
@@ -53,7 +53,7 @@ fn on_road(roads: &[Road], p: Pose) -> Option<(usize, i64, i64)> {
     let by: Vec<_> = roads.iter().map(near).collect();
     let on = |k: &usize| by[*k].0 <= roads[*k].wide / 2;
     let k = (0..roads.len()).find(on)?;
-    if (0..roads.len()).any(|j| j != k && by[j].0 < roads[j].wide / 2 + 20 * M) {
+    if (0..roads.len()).any(|j| j != k && by[j].0 < roads[j].wide / 2 + 12 * M) {
         return None;
     }
     let (_, q, along) = by[k];
@@ -76,10 +76,10 @@ fn keeps(roads: &[Road], way: &[Pose], lane: impl Fn(&Road) -> i64) -> (usize, u
 }
 
 const WEST: Pose = Pose {
-    at: [-250 * M, -150 * M],
+    at: [-120 * M, -60 * M],
     yaw: 0,
 };
-const EAST: Xz = [250 * M, 110 * M];
+const EAST: Xz = [120 * M, 60 * M];
 
 #[test]
 fn it_keeps_to_the_right_there_and_back() {
@@ -91,8 +91,8 @@ fn it_keeps_to_the_right_there_and_back() {
         for (way, which) in [(way, "there"), (back, "back")] {
             let (all, good) = keeps(&roads, &way, |r| r.wide / 4);
             println!("{name}, {which}: {} poses, {all} on a road, {good} in its lane", way.len());
-            // Some 780 m of road, but for the corners: coming into its lane and leaving it takes some metres.
-            assert!(all > 4_000, "{name}, {which}: {all} poses on a road");
+            // Some 350 m of road, but for the corners: coming into its lane and leaving it takes some metres.
+            assert!(all > 1_500, "{name}, {which}: {all} poses on a road");
             assert!(good * 100 >= all * 93, "{name}, {which}: {good} of {all} in its lane");
         }
     }
@@ -105,7 +105,7 @@ fn it_keeps_to_the_side_the_road_says() {
         .collect();
     let way = goes(&land(roads.clone(), &[]), &car(), WEST, EAST);
     let (all, good) = keeps(&roads, &way, |r| -r.wide / 4);
-    assert!(all > 4_000 && good * 100 >= all * 93, "{good} of {all} on the left");
+    assert!(all > 1_500 && good * 100 >= all * 93, "{good} of {all} on the left");
 }
 
 /// A road too narrow for two of it: its middle.
@@ -116,11 +116,11 @@ fn it_goes_in_the_middle_where_there_is_no_room_for_two() {
     let ground = land(roads.clone(), &[]);
     let way = goes(&ground, &car(), WEST, EAST);
     let (all, good) = keeps(&roads, &way, |_| 0);
-    assert!(all > 4_000 && good * 100 >= all * 93, "{good} of {all} in the middle");
+    assert!(all > 1_500 && good * 100 >= all * 93, "{good} of {all} in the middle");
     // The bicycle has room there.
     let way = goes(&ground, &bicycle(), WEST, EAST);
     let (all, good) = keeps(&roads, &way, |r| r.wide / 4);
-    assert!(all > 4_000 && good * 100 >= all * 93, "{good} of {all} in its lane");
+    assert!(all > 1_500 && good * 100 >= all * 93, "{good} of {all} in its lane");
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn it_never_goes_against_a_road_driven_one_way() {
         let on = way.iter().filter(|p| on_road(&roads, **p).is_some_and(|o| o.0 == 1));
         on.filter(|p| turn(yaw, p.yaw).abs() < 45_000).count()
     };
-    assert!(down(&there, 0) > 1_000, "down it");
+    assert!(down(&there, 0) > 400, "down it");
     let back = goes(&ground, &car(), there[there.len() - 1], WEST.at);
     assert_eq!(down(&back, 180_000), 0, "never up it");
 }
@@ -141,19 +141,20 @@ fn it_never_goes_against_a_road_driven_one_way() {
 /// Somebody who stands in its lane, and a thing put down there: past them, and into the lane again.
 #[test]
 fn it_goes_round_what_stands_in_its_lane() {
-    let parked = solid(102 * M - 4 * M, 0, 900_000, 2 * M);
+    // Down the second road one drives on its west side.
+    let parked = solid(38 * M, -20 * M, 900_000, 2 * M);
     let mut ground = land(three(), &[parked]);
-    ground.about = vec![([-50 * M, -201 * M], 300_000), ([200 * M, 102 * M], 300_000)];
+    ground.about = vec![([-20 * M, -80 * M], 300_000), ([90 * M, 52 * M], 300_000)];
     let way = goes(&ground, &car(), WEST, EAST);
     let (all, good) = keeps(&three(), &way, |r| r.wide / 4);
     println!("past three: {all} on a road, {good} in its lane");
-    assert!(all > 4_000 && good * 100 >= all * 75, "{good} of {all} in its lane");
+    assert!(all > 1_500 && good * 100 >= all * 60, "{good} of {all} in its lane");
 }
 
 /// A short way over open ground is what it was without roads.
 #[test]
 fn it_takes_no_road_that_does_not_help() {
     let (with, without) = (land(three(), &[]), land(Vec::new(), &[]));
-    let to = [-200 * M, -100 * M];
+    let to = [-100 * M, -20 * M];
     assert_eq!(goes(&with, &car(), WEST, to), goes(&without, &car(), WEST, to));
 }

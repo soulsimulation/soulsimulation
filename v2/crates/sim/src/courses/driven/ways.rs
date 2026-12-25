@@ -81,6 +81,12 @@ fn cosine(a: Xz, b: Xz) -> i64 {
     (a[0] * b[0] + a[1] * b[1]) / 1_000_000
 }
 
+/// The yaw of a thing whose front is in direction `way`.
+pub(super) fn facing([x, z]: Xz) -> Option<i64> {
+    // Given by where its own +x is, a quarter turn from its front.
+    yaw_of(z, -x).ok()
+}
+
 /// The line `aside` µm to the right of `line` as it runs (to the left, less than 0).
 fn beside(line: &[Xz], aside: i64) -> Vec<Xz> {
     let mut out: Vec<Xz> = Vec::new();
@@ -119,10 +125,6 @@ impl Lane {
             gone.push(gone[gone.len() - 1] + apart(w[0], w[1]));
         }
         (at.len() > 1).then_some(Lane { road, at, gone })
-    }
-
-    fn all(&self) -> i64 {
-        self.gone[self.gone.len() - 1]
     }
 
     /// The point `by` µm along it, straight on past its ends, and the direction there.
@@ -399,7 +401,7 @@ impl Track {
         let far: Vec<i64> = line.windows(2).map(|w| apart(w[0], w[1])).collect();
         let mut pose = Pose {
             at: line[0],
-            yaw: yaw_of(ways.first()?[0], ways[0][1]).ok()?,
+            yaw: facing(*ways.first()?)?,
         };
         let turns = seek.make.turn;
         let mut out = vec![(0, pose)];
