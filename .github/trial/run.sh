@@ -35,7 +35,10 @@ case $PART in
     cargo test -p replica --lib edit 2>&1 | grep -v "\.\.\. ok$" | tail -30 || red replica
     cargo test -p worldd --lib buildsafe 2>&1 | grep -v "\.\.\. ok$" | tail -30 || red buildsafe
     cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | tail -80 || red operator
-    for f in kept hidden_edit r17 g1e undo; do
+    cargo test -p replica --test edit 2>&1 | grep -v "\.\.\. ok$" | tail -40 || red replica-edit
+    cargo test -p worldd --lib closed 2>&1 | grep -v "\.\.\. ok$" | tail -60 || red closed
+    cargo test -p worldd --test edit 2>&1 | grep -v "\.\.\. ok$" | tail -60 || red edit
+    for f in kept hidden_edit r17 g1e undo closed_ claim tied_to_hidden named_things; do
       cargo test -p worldd --test edit_served $f 2>&1 | grep -v "\.\.\. ok$" | tail -60 || red $f
     done
     ;;
