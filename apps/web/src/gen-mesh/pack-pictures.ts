@@ -25,18 +25,21 @@ export const closeEnough = (l: readonly Closeness[]): boolean =>
   l.length > 0 && l[0].dB >= CLOSE.dB && l.every((x) => x.dB >= CLOSE.smaller && x.alpha >= CLOSE.dB) && l[0].far <= CLOSE.far;
 /** Blocks a frame. While somebody sees the world, a part may take the card TAKES ms: it begins small and grows only where the
  *  card's own clock can be read. Behind the arrival card, more. */
-const PART = { least: 1024, first: 2048, most: 32768, behind: 65536 }, TAKES = 1.6;
+const PART = { least: 1024, first: 2048, most: 16384, behind: 65536 }, TAKES = 1.6;
 export const nextPart = (now: number, ms: number): number => (ms > TAKES ? Math.max(PART.least, now >> 1) : ms < TAKES / 2.5 ? Math.min(PART.most, now * 2) : now);
 /** Smaller ones would free next to nothing. */
 const SMALLEST = 128 * 128;
 
-/** What happened so far (probes): pictures packed, left plain and why, bytes freed on the card; the longest time the page spent
+/** What happened so far (probes): pictures packed, left plain and why, bytes freed on the card and bytes of those
+ *  that stay plain; the longest time the page spent
  *  on one part and on taking an answer, and the longest the card took for a part, in ms (partsMs, answersMs: all
  *  together); blocks a part now. */
-export const packedStats = { packed: 0, freed: 0, left: {} as Record<string, number>, back: 0, partMs: 0, partsMs: 0, cardMs: 0, blocks: 0, answerMs: 0, answersMs: 0, waiting: 0, busy: false, say: [] as unknown[],
+export const packedStats = { packed: 0, freed: 0, plain: 0, left: {} as Record<string, number>, back: 0, partMs: 0, partsMs: 0, cardMs: 0, blocks: 0, answerMs: 0, answersMs: 0, waiting: 0, busy: false, say: [] as unknown[],
   /** For a proof: blocks a frame, when it does not want to wait; and nothing is packed yet, so that it can look first. */ part: 0, hold: false };
 if (typeof window !== 'undefined') (window as unknown as { __packedPictures?: unknown }).__packedPictures = packedStats;
-const leave = (why: string) => { packedStats.left[why] = (packedStats.left[why] ?? 0) + 1; };
+const leave = (why: string, t?: THREE.Texture) => {
+  packedStats.left[why] = (packedStats.left[why] ?? 0) + 1; const i = t?.image as { width?: number; height?: number } | undefined; packedStats.plain += Math.round((i?.width ?? 0) * (i?.height ?? 0) * 16 / 3);
+};
 
 const bytesOf = (levels: readonly Level[], a: (l: Level) => number) => levels.reduce((n, l) => n + a(l), 0);
 
@@ -88,7 +91,7 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
     return null;
   }
   function* one(t: THREE.Texture): Generator<boolean> {
-    const no = unfit(t); if (no) { if (no !== 'known') leave(no); return; }
+    const no = unfit(t); if (no) { if (no !== 'known') leave(no, t); return; }
     const plain = t.source, way = wayOf(t), { width: w, height: h } = t.image as { width: number; height: number }, n = levelsOf(w, h), shown = t.colorSpace === THREE.SRGBColorSpace;
     const levels: Level[] = Array.from({ length: n }, (_, i) => ({ data: null, width: Math.max(1, w >> i), height: Math.max(1, h >> i) }));
     const source = new THREE.TextureSource({ width: w, height: h }) as Source; source.dataReady = false; source.version = 1;
@@ -106,7 +109,7 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
       gl.deleteSync(fence);
       const t0 = performance.now(), came = packer.closeness(task), held = performance.now() - t0; packedStats.answerMs = Math.max(packedStats.answerMs, held); packedStats.answersMs += held;
       const close = closeEnough(came); if (packedStats.say.length < 2000) packedStats.say.push({ w, h, shown, close, levels: came.map((x) => [+x.dB.toFixed(1), +x.far.toFixed(4)]) });
-      if (!close) { never.add(plain); return leave('close'); }
+      if (!close) { never.add(plain); return leave('close', t); }
       const w8 = ways.get(plain) ?? new Map<string, Packed>(); ways.set(plain, w8); w8.set(way, p);
       making = true;
       for (const x of wearing(plain)) if (wayOf(x) === way && onCard.has(x)) { put(x, p); renderer.initTexture(x); }
