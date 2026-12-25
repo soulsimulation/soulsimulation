@@ -1,0 +1,13 @@
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index 5cb6a95..f53c9cd 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -10344,7 +10344,7 @@ impl Engine {
+         let in_vain = (self.asm.as_ref()).filter(|_| given_up.is_none() && carry.is_some());
+         let here = |body| c.body(body).map(|p| p.pose.position);
+         let in_vain =
+-            in_vain.and_then(|a| a.led_in_vain(crew, (front, LED_NEARER), here, LED_GIVEN_UP, now));
++            in_vain.and_then(|a| a.led_in_vain(crew, (front, LED_NEARER), here, LED_GIVEN_UP * 1_000, now));
+         if let Some((mover, waited)) = in_vain {
+             given_up = Some((front, unsettled(mover, waited)));
+             unsettles = true;
