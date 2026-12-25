@@ -13,8 +13,8 @@
 //!   Anything else is refused as `resource-not-held` or `resource-missing`.
 //! - **Neutral.** A resource no driver holds gets the neutral input: standing still, hands down (no move). Facing
 //!   is kept. A neutral input never moves a body: its velocity is zero.
-//! - **It stands the way it came.** A body that walked and has stood still for a whole step faces the way of its last
-//!   step, unless something turned it since: the world's record then says what is seen ([`Slot::settle`]).
+//! - **It stands the way it came.** A body that walked stops facing the way of its last step, unless something turned it
+//!   since: the world's record then says what is seen ([`Slot::settle`]).
 //! - **Logged when it changes.** A body's input enters the log only when it differs from the last one logged, so a
 //!   body walking a straight line adds no record ([`Logged`]). The log holds inputs, not motion: the mover's motion
 //!   samples are its own output.
@@ -787,12 +787,12 @@ fn hand(
 }
 
 impl Slot {
-    /// A body that has stood still for a whole step faces the way of its last step, as whoever watches saw it go. A
-    /// turn made since wins (a walk's end at a thing, a hold, a form's stand point), so this waits that one step for
-    /// it; so do a seat and a glide. It is a facing input as any other: logged, and kept until the next.
+    /// A body asked to go no further faces the way of its last step, as whoever watches saw it go. Called before the
+    /// step it stops in, so the stop's own input and record carry it. A turn made since that last step wins, and so do a
+    /// seat and a glide; one made later is made from here (a walk's end at a thing). It is a facing input as any other:
+    /// logged, and kept until the next.
     fn settle(&mut self) {
-        let still = self.input.velocity == Vec3::ZERO && self.moved.linear == Vec3::ZERO;
-        if !still || self.track.is_some() || self.glide.is_some() {
+        if self.input.velocity != Vec3::ZERO || self.track.is_some() || self.glide.is_some() {
             return;
         }
         if let Some(way) = self.gone.take()
@@ -4634,6 +4634,13 @@ mod settle_tests {
             self.c.release(self.body, d).unwrap();
         }
 
+        /// A driver turns it.
+        fn turn(&mut self, to: Quat) {
+            let d = self.c.claim(self.body, &legs("souls:face")).unwrap();
+            self.c.set(self.body, d, Part::Facing(to)).unwrap();
+            self.c.release(self.body, d).unwrap();
+        }
+
         fn facing(&self) -> Quat {
             self.c.body(self.body).unwrap().pose.orientation
         }
@@ -4652,7 +4659,7 @@ mod settle_tests {
     }
 
     #[test]
-    fn a_body_that_walked_faces_the_way_it_went_once_it_has_stood_a_step() {
+    fn a_body_that_walked_stops_facing_the_way_it_went() {
         for way in [
             [-1_000, 0],
             [0, 1_000],
@@ -4663,7 +4670,7 @@ mod settle_tests {
             let mut w = World::new();
             w.walk(way, 3_000);
             assert_eq!(w.facing(), Quat::IDENTITY, "{way:?}: not while it walks");
-            w.stand(3);
+            w.stand(1);
             assert!(alike(w.facing(), toward(way)), "{way:?}: {:?}", w.facing());
             w.stand(200);
             assert_eq!(w.turns.len(), 2, "{way:?}: one turn, written once");
@@ -4684,14 +4691,18 @@ mod settle_tests {
     fn a_turn_made_since_its_last_step_wins() {
         let mut w = World::new();
         w.walk([-1_000, 0], 3_000);
-        // as a walk's end at a thing turns it, in the tick the walk is found to have ended
-        w.stand(1);
-        let d = w.c.claim(w.body, &legs("souls:face")).unwrap();
-        w.c.set(w.body, d, Part::Facing(toward([0, 1_000])))
-            .unwrap();
-        w.c.release(w.body, d).unwrap();
+        // turned in the step it stops in
+        w.turn(toward([0, 1_000]));
         w.stand(20);
         assert_eq!(w.turns, [Quat::IDENTITY, toward([0, 1_000])]);
+        // as a walk's end at a thing turns it, once the walk is found to have ended: from the way it came, for good
+        let mut w = World::new();
+        w.walk([-1_000, 0], 3_000);
+        w.stand(1);
+        let came = w.facing();
+        w.turn(toward([0, 1_000]));
+        w.stand(20);
+        assert_eq!(w.turns, [Quat::IDENTITY, came, toward([0, 1_000])]);
         // the way the world turns who holds something with others, to the facing it has already
         let mut w = World::new();
         w.walk([-1_000, 0], 3_000);

@@ -746,7 +746,7 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
             (said.name, said.detail),
             ("node-missing", replica::world_model::show(moved))
         );
-        // Stood for a step it faces the way of its last one, not the container, and nothing turns it after that.
+        // It stops facing the way of its last step, not the container, and nothing turns it after that.
         let way = sim::activity::carry::yaw_toward(way.expect("it walked")).unwrap();
         assert_eq!(until_ended(&mut b, world, 2), None);
         for _ in 0..40 {

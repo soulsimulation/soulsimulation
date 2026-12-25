@@ -32,7 +32,7 @@ jobs:
           export TRIAL_LOG=$RUNNER_TEMP/old.log
           TRIAL_OFF=1 cargo test --locked -p worldd --test tick -- --nocapture trial_an_old_log 2>&1 | grep -E "^OLDLOG|^test |panicked" ; cargo test --locked -p worldd --test tick -- --nocapture trial_an_old_log 2>&1 | grep -E "^OLDLOG|^test |panicked|left|right"
           export TRIAL_SEEN=$RUNNER_TEMP/seen.txt TRIAL_TURNS=$RUNNER_TEMP/ride.txt
-          cargo test --locked -p worldd --test driven -- --nocapture a_car_drives_a_kilometre 2>&1 | grep -E "^test |panicked"; grep -a -B1 -A3 seated $TRIAL_SEEN | cut -c1-200 | head -80; echo "SEEN lines $(wc -l < $TRIAL_SEEN)"
+          cargo test --locked -p worldd --test driven -- --nocapture a_car_drives_a_kilometre 2>&1 | grep -E "^test |panicked"; cut -c1-200 $TRIAL_SEEN | head -80; echo "SEEN lines $(wc -l < $TRIAL_SEEN)"
           export TRIAL_SEEN=$RUNNER_TEMP/seen2.txt TRIAL_TURNS=$RUNNER_TEMP/queue.txt
           cargo test --locked -p worldd --test queue_served -- --nocapture 2>&1 | grep -E "^test |panicked"
           python3 -I ../trial/turns.py $RUNNER_TEMP/ride.txt $RUNNER_TEMP/queue.txt; unset TRIAL_SEEN TRIAL_TURNS
@@ -54,13 +54,14 @@ jobs:
           rustup target add wasm32-unknown-unknown
       - name: Leg
         run: |
-          set +e; cd v2; export TRIAL_TURNS=$RUNNER_TEMP/turns.txt; rc=0
+          set +e; cd v2; export TRIAL_TURNS=$RUNNER_TEMP/turns.txt TRIAL_OVER=$RUNNER_TEMP/over.txt; rc=0
           case "${{ matrix.leg }}" in
             sim) cargo test --locked -p sim --no-fail-fast 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
             clippy) cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
             *) bash tools/ci.sh ${{ matrix.leg }} 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
           esac
           echo "RESULT ${{ matrix.leg }}: $rc"; grep -aE "^test .* FAILED$|^test result: F|panicked at" /tmp/leg.log | sort | uniq -c | head -60
+          sort $TRIAL_OVER 2>/dev/null | uniq -c | sort -rn | cut -c1-400 | head -40; grep -aE '^LIES' /tmp/leg.log | cut -c1-600 | head -20
           python3 -I ../trial/turns.py $TRIAL_TURNS; exit $rc
   crowd:
     runs-on: ubuntu-24.04
@@ -91,8 +92,8 @@ jobs:
           (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json) || echo "RESULT facts: failed"
           for m in off on; do
             if [ $m = off ]; then export TRIAL_OFF=1; else unset TRIAL_OFF; fi
-            export TRIAL_TURNS=$RUNNER_TEMP/crowd-$m.txt
+            export TRIAL_TURNS=$RUNNER_TEMP/crowd-$m.txt TRIAL_SAMPLES=$RUNNER_TEMP/samples-$m.txt
             /usr/bin/time -f "TIME crowd $m %U s user %e s" tools/bench/crowd-gate/run.sh --fast 2>&1 | sed "s/^/$m: /"
-            cp ../.local/crowd-gate/crowd-gate.json $RUNNER_TEMP/crowd-$m.json; echo "JSON $m"; cat $RUNNER_TEMP/crowd-$m.json | head -c 20000; echo
+            cp ../.local/crowd-gate/crowd-gate.json $RUNNER_TEMP/crowd-$m.json; echo "$m: $(cat $TRIAL_SAMPLES)"; echo "JSON $m"; cat $RUNNER_TEMP/crowd-$m.json | head -c 20000; echo
           done
           python3 -I ../trial/turns.py $RUNNER_TEMP/crowd-on.txt

@@ -1967,6 +1967,13 @@ impl Bodies {
                     },
                 });
             }
+            trial_samples(
+                linear == Vec3::ZERO,
+                linear == Vec3::ZERO
+                    && was.linear == Vec3::ZERO
+                    && b.pose.position == was.pose.position
+                    && !frame,
+            );
             self.shown.insert(
                 id,
                 Shown {
@@ -7317,6 +7324,20 @@ mod taken_tests {
         );
         assert!(on_way > 0, "a leaver left on its way to its place");
         joined_one_by_one(replica::arrange::Shape::Rows, 1_500_000, &grid, 0, &sizes);
+    }
+}
+
+/// Trial only: counts the motion records.
+fn trial_samples(rest: bool, turn: bool) {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static N: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+    N[1].fetch_add(u64::from(rest), Relaxed);
+    N[2].fetch_add(u64::from(turn), Relaxed);
+    if N[0].fetch_add(1, Relaxed) % 100 == 99
+        && let Some(to) = std::env::var_os("TRIAL_SAMPLES")
+    {
+        let n = N.each_ref().map(|a| a.load(Relaxed));
+        let _ = std::fs::write(to, format!("SAMPLES all {} rest {} turn alone {}\n", n[0], n[1], n[2]));
     }
 }
 

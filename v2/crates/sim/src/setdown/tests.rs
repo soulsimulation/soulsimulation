@@ -26,7 +26,7 @@ use replica::tree::Tree;
 use replica::world_model::{Audience, parse_kinds, plain, show};
 
 use super::{
-    Ask, Chosen, NoPlan, Reach, SetDown, What, World, judge, judge_on, part, plan_told, rest_on,
+    Ask, Chosen, NoPlan, Reach, SetDown, What, World, judge, judge_on, part, plan_over, rest_on,
     root_of,
 };
 use crate::edit::safety::{Known, Who};
@@ -458,6 +458,19 @@ impl Eden {
         anchor: Option<Id>,
         facing: Facing,
     ) -> Result<(SetDown, Part), Refusal> {
+        self.plan_over(body, what, word, anchor, facing, &[])
+    }
+
+    /// [`Eden::plan`], passing over the places `over`.
+    fn plan_over(
+        &mut self,
+        body: Id,
+        what: What,
+        word: Word,
+        anchor: Option<Id>,
+        facing: Facing,
+        over: &[(Id, Vec3)],
+    ) -> Result<(SetDown, Part), Refusal> {
         let (_, at) = self.bodies();
         let soul = self.souls[&body];
         let hd = self.header();
@@ -488,7 +501,7 @@ impl Eden {
                 header: &hd,
                 mint,
             };
-            plan_told(&mut w, &ask, at_now, clock).map_err(NoPlan::said)
+            plan_over(&mut w, &ask, at_now, clock, over).map_err(NoPlan::said)
         })?;
         let p = part(
             &hd,
@@ -1164,6 +1177,26 @@ fn two_things_made_here_on_one_tree_take_two_places() {
             "a piece under its maker"
         );
     }
+}
+
+/// A place passed over is not chosen again: the nearest of the others is, one after the other.
+#[test]
+fn a_place_passed_over_gives_way_to_the_next_nearest() {
+    let mut e = built();
+    let maker = e.on_ground(Vec3::new(-39_000_000, 0, 30_000_000));
+    let hop = e.names[1].clone();
+    let (mut over, mut rings): (Vec<(Id, Vec3)>, Vec<u16>) = (Vec::new(), Vec::new());
+    for n in 0..20 {
+        let made = What::Make(hop.clone());
+        let (sd, _) = e
+            .plan_over(maker, made, Word::Here, None, Facing::AsItWas, &over)
+            .unwrap_or_else(|r| panic!("place {n}: {}: {}", r.name, r.detail));
+        let place = sd.chosen.place();
+        assert!(!over.contains(&place), "{place:?} chosen again");
+        over.push(place);
+        rings.push(sd.chosen.ring);
+    }
+    assert!(rings.is_sorted(), "the nearest first: {rings:?}");
 }
 
 /// #8827: a body in a slot its thing lists no point for is where the entry's point puts it; with none there either, its

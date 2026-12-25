@@ -1006,18 +1006,15 @@ fn a_walk_whose_act_times_out_mid_move_stops_and_ends_by_name() {
     );
     let ticks = ticks(&bytes);
     let (k, _, _) = tick_of(&ticks, id, MOVE_ENDED);
-    let mut later = 0;
     for (n, (_, rows)) in ticks.iter().enumerate().skip(k) {
         for &(_, p) in rows.iter().filter(|r| r.0 == body_id()) {
             assert!(
-                [p.x, p.y, p.z] == stopped,
+                n == k && [p.x, p.y, p.z] == stopped,
                 "the body moved after its act ended: tick +{} at {p:?}, stopped at {stopped:?}",
                 n - k
             );
-            later += usize::from(n > k);
         }
     }
-    assert_eq!(later, 1, "turned once where it stands, the way it walked");
     println!(
         "timed out: stopped at {stopped:?} um; {} later records, none moving the body",
         ticks.len() - k - 1
@@ -2644,8 +2641,8 @@ fn a_walk_to_a_thing_or_a_soul_ends_facing_it() {
         "a walk to a place ends facing the nearest thing there: {o} um off at 1 m"
     );
 
-    // To a point on the open ground with nothing standing within a few steps: it is not turned while it walks, and then
-    // faces the way of its last step, the one before the world finds it there.
+    // To a point on the open ground with nothing standing within a few steps: it is not turned while it walks, and stops
+    // facing the way of its last step, the one before the world finds it there.
     let pose = |b: &Bodies| b.runner.controller.body(body_id()).unwrap().pose;
     let before = pose(&b).orientation;
     point(&mut b, 4, start()).expect("the walk back to the start starts");
@@ -2664,8 +2661,6 @@ fn a_walk_to_a_thing_or_a_soul_ends_facing_it() {
         }
     }
     assert_eq!(ended, Some((soul(4), Ok(()))));
-    // it stands still for one whole step, and is turned at the next
-    let _ = b.step(b.runner.now + b.runner.tick);
     let (from, to) = last.expect("it walked");
     let beyond = Vec3::new(
         to.x + (to.x - from.x) * 1_000,
