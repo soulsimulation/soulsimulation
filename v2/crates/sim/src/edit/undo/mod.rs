@@ -1482,11 +1482,12 @@ impl History {
         (0..all).rev().find(is).ok_or_else(|| Refused {
             op: None,
             name: NOT_KEPT,
-            detail: format!(
-                "no edit of that number is there to {}, so nothing was turned: it was {0}ne already, or it is older \
-                 than what the world keeps; ask which edits are kept",
-                if redo { "redo" } else { "undo" }
-            ),
+            detail: match redo {
+                true => "nothing was redone: that edit is not among those undone; ask which edits are kept".to_owned(),
+                false => "nothing was undone: that edit was undone already, or is older than what the world keeps; \
+                          ask which edits are kept"
+                    .to_owned(),
+            },
         })
     }
 
