@@ -692,6 +692,7 @@ fn way_off_told(
             bare,
         })),
         next: None,
+        said: None,
     }
 }
 

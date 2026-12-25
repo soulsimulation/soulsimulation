@@ -5431,6 +5431,7 @@ impl Engine {
             refusal,
             place,
             next: None,
+            said: None,
         });
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()

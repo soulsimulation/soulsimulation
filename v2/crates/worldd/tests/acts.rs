@@ -551,6 +551,12 @@ fn entries() -> Json {
         "strike": { "who": "anyone", "starts": "act", "steps": [],
           "needs": [{ "need": "state", "field": "ringing", "is": false }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
+        "strike_told": { "who": "anyone", "starts": "act", "steps": [],
+          "needs": [{ "need": "state", "field": "ringing", "is": false, "says": "busy" }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
+        "strike_told_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "yonder" }],
+          "needs": [{ "need": "state", "field": "ringing", "is": false, "says": "busy" }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
         "ring_later": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "timer", "form": "echo", "after_us": 1000000, "event": "will_echo" }] },
         "strike_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "yonder" }],
@@ -581,7 +587,8 @@ fn entries() -> Json {
           "effects": [{ "change": "timer", "form": "haunt_again", "after_us": 1, "event": "haunting" }] },
         "haunt_again": { "who": "anyone", "steps": [],
           "effects": [{ "change": "create", "kind": "GHOST", "into": "rest", "event": "haunted" },
-            { "change": "timer", "form": "haunt_again", "after_us": 1, "event": "again" }] } } }"#
+            { "change": "timer", "form": "haunt_again", "after_us": 1, "event": "again" }] } },
+      "text": { "busy": "It rings already; next: stand by the old door" } }"#
             .replace("PLANK", &fullname(PLANK))
             .replace("GHOST", &full("test:ghost", 0xff)),
     )
@@ -1182,6 +1189,23 @@ impl Client {
             Value::Map(a) => a.get(&10).cloned(),
             _ => None,
         }
+    }
+
+    /// The last answer's words in their parts (its field 13): the world's, the kind's own, what changes, the step.
+    fn parts(&self) -> Option<[Option<String>; 4]> {
+        let Value::Map(m) = decode(&self.4).ok()?.value else {
+            return None;
+        };
+        let Value::Map(a) = m.get(&2)? else {
+            return None;
+        };
+        let Value::Map(p) = a.get(&13)? else {
+            return None;
+        };
+        Some([1, 2, 3, 4].map(|n| match p.get(&n) {
+            Some(Value::Bytes(b)) => String::from_utf8(b.clone()).ok(),
+            _ => None,
+        }))
     }
 
     /// Waits for the progress answer of the act just sent (C20: sent in the tick its run starts).
@@ -4444,6 +4468,36 @@ fn i9480_a_need_changed_on_the_way_names_its_step_as_a_fact() {
     );
     let hush = [(1, Value::Text(name("hush"))), (2, rack().to_value())];
     assert_eq!(a.next(), Some(Value::Map(hush.into())), "{said}");
+    run.stop();
+}
+
+/// A refusal says its own next step in a field of its own, apart from the kind's own words, which hold a `next:` here:
+/// as the act is asked, and as it ends after a walk.
+#[test]
+fn a_refusals_next_step_has_its_own_field() {
+    let (run, mut a, _) = serve("own-step");
+    let none = BTreeMap::new;
+    let own = "It rings already; next: stand by the old door";
+    let of = |a: &Client| a.parts().map(|p| p.map(Option::unwrap_or_default));
+    a.act("test:ring", Some(rack()), none()).expect("it rings");
+    let again = a.act("test:strike_told", Some(rack()), none());
+    assert_eq!(again, Err("field_differs".to_owned()));
+    let [what, says, then, step] = of(&a).expect("its parts");
+    assert_eq!((what.as_str(), says.as_str()), ("it is ringing; it must not be", own));
+    assert!(then.ends_with(", by the world's fade"), "{then}");
+    assert!(step.starts_with("hush, or wait ") && !step.contains("door"), "{step}");
+    assert_eq!(a.detail(), Some(format!("{what}: {own}{then}; next: {step}")));
+    a.act("test:hush", Some(rack()), none()).expect("hushed");
+    a.act("test:ring_later", Some(rack()), none())
+        .expect("it will ring in 1 s");
+    let late = a.act("test:strike_told_round", Some(rack()), none());
+    assert_eq!(late, Err("field_differs".to_owned()));
+    let [what, says, _, step] = of(&a).expect("its parts, after the walk too");
+    assert!(what.starts_with("it changed "), "{what}");
+    assert_eq!((says.as_str(), step.as_str()), (own, "hush"));
+    // One refused for no need of the kind gives no parts.
+    let missing = a.act("test:strike", Some(id(9_999)), none());
+    assert!(missing.is_err() && a.parts().is_none(), "{missing:?}");
     run.stop();
 }
 
