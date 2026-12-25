@@ -60,14 +60,14 @@ const BANK_EDGE = 4;
 const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
 /** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
  *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
-const TONE = { dark: '#6f6a58', flat: '#aba79d', beach: '#bcc0c2', salt: '#d6dad9', wet: '#7d776b', mud: '#877c6d', weed: '#6d6b5b', worn: '#bfb6aa', shell: '#e0e6ea', yard: '#a59d92', stone: '#c2beb6' };
+const TONE = { dark: '#6f6a58', flat: '#aba79d', beach: '#bcc0c2', salt: '#d6dad9', wet: '#7d776b', mud: '#877c6d', weed: '#6d6b5b', worn: '#bfb6aa', shell: '#e0e6ea', yard: '#a59d92', stone: '#c2beb6', burnt: '#554c43', ash: '#b4aea4' };
 /** The sea: a muted blue, dark from above; nothing of its bed shows. Far out it is as pale as the haze over it. */
 const SEA = '#17527a', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6f7f6c';
 /** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
 const SOFT = (() => {
   const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/terrain.json`, 'utf8')).find((d) => d.name === 'core-ground-paint' && d.version === 1);
   return { ...core, name: 'soft-ground', version: 1, extends: 'core/ground-paint@1', description: 'Painted ground that begins over some metres, with broken streaks along its edge.',
-    params: { ...core.params, fade: { type: 'number', min: 1, max: 100, default: 20, doc: 'over how many metres it begins' }, streaks: { type: 'number', min: 0, max: 1, default: 0, doc: 'how strong the streaks along its edge are' }, streak: { type: 'color', default: TONE.salt },
+    params: { ...core.params, fade: { type: 'number', min: 0.2, max: 100, default: 20, doc: 'over how many metres it begins' }, streaks: { type: 'number', min: 0, max: 1, default: 0, doc: 'how strong the streaks along its edge are' }, streak: { type: 'color', default: TONE.salt },
       whole: { type: 'enum', values: ['', 'e', 'w', 's', 'se', 'sw', 'we', 'swe'], default: '', doc: 'the sides toward which it does not fade: it ends there under water, or goes on as another' },
       out: { type: 'enum', values: ['', 'e', 'w', 's', 'es'], default: '', doc: 'the sides where it only runs out, over 45 m, without a streak: the end of the world' },
       lines: { type: 'number', min: 0, max: 1, default: 0, doc: 'how strong the lines are that a falling water left, one below the other' }, every: { type: 'number', min: 2, max: 60, default: 10, doc: 'metres from one such line to the next' },
@@ -75,13 +75,24 @@ const SOFT = (() => {
       close: { type: 'number', min: 0, max: 1, default: 0, doc: 'plates with cracks between them, lumps, grit and broken shells, seen from a few steps away' },
       wet: { type: 'number', min: 0, max: 1, default: 0, doc: 'how dark and shining it is, inward from its edge' }, tracks: { type: 'number', min: 0, max: 1, default: 0, doc: 'how clear the tyre marks are that cross it' },
       web: { type: 'number', min: 0, max: 1, default: 0, doc: 'it is only what many feet or wheels wore into the ground along `way`: faint tracks that cross, part and fade' },
+      fine: { type: 'bool', default: false, doc: 'it is only seen from near by, and left out on a phone' },
       gravel: { type: 'number', min: 0, max: 1, default: 0, doc: 'small stones thrown over it, and no plates' },
       way: { type: 'json', doc: '[[x, z, half its width], ...], 2 to 24 points: along where it was worn' } } };
 })();
+/** The library's desert scrub for low bushes and tufts one stands beside. */
+const LOW = (() => {
+  const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/desert.json`, 'utf8')).find((d) => d.name === 'core-desert-scrub' && d.version === 1);
+  return { ...core, name: 'low-scrub', version: 1, extends: 'core/desert-scrub@1', description: 'Low dry bushes and tufts in loose groups.', params: { ...core.params, twigs: { type: 'bool', default: true, doc: 'its bushes are thin twigs with small leaves' }, small: { type: 'bool', default: false, doc: 'drawn only as far as a tuft can be made out, and not on a phone' } } };
+})();
 const past = (poly, m) => { const xs = poly.map(([x]) => x); return `${Math.max(...xs) > BOX[2] + m ? 'e' : ''}${Math.min(...xs) < BOX[0] - m ? 'w' : ''}`; };
-const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' || tone === 'yard' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
+const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' || tone === 'yard' || tone === 'burnt' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
+/** A small patch with a torn edge. */
+const ragged = ([x, z], r, seed) => Array.from({ length: 22 }, (_, k) => {
+  const a = (k / 22) * Math.PI * 2, turn = seed * 2.1, d = r * (1 + 0.2 * Math.sin(a * 2 + seed * 1.7) + 0.13 * Math.sin(a * 3 + seed * 4.1) + 0.09 * Math.sin(a * 7 + seed)), u = Math.cos(a) * d * (1.1 + 0.25 * Math.sin(seed * 3)), v = Math.sin(a) * d;
+  return [r3(x + u * Math.cos(turn) - v * Math.sin(turn)), r3(z + u * Math.sin(turn) + v * Math.cos(turn))];
+});
 const land = [
-  { op: 'define', def: SOFT },
+  { op: 'define', def: SOFT }, { op: 'define', def: LOW },
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
   ...area('core/lake@1', 'salton-sea', [...L.COAST, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: L.SEA_DEPTH, edge: L.SEA_EDGE },
     { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
@@ -90,8 +101,8 @@ const land = [
   ...paint('salt-flats', L.FLATS, 'flat', 60, 0.15, { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }, 's', undefined, { mosaic: 0.9, close: 0.8, tracks: 0.6 }),
   ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.4, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's', undefined, { lines: 0.75, every: 17, mosaic: 0.7, close: 1, tracks: 0.8, streak: TONE.shell }),
   // wet mud, then a film of water: the land goes on under the sea
-  ...paint('wrack', L.WRACK, 'beach', 4, 0, undefined, '', undefined, { lines: 1, every: 3, mosaic: 0.5, close: 1, mud: TONE.weed, streak: TONE.shell }),
-  ...paint('wet-rim', L.WET_RIM, 'wet', 3, 0, undefined, 's', undefined, { close: 0.7, wet: 1 }),
+  ...paint('wrack', L.WRACK, 'beach', 4, 0, undefined, '', undefined, { fine: true, lines: 1, every: 3, mosaic: 0.5, close: 1, mud: TONE.weed, streak: TONE.shell }),
+  ...paint('wet-rim', L.WET_RIM, 'wet', 3, 0, undefined, '', undefined, { close: 0.7, wet: 1 }),
   ...L.BANK.lines.flatMap((line, i) => area('core/plateau@1', i ? `bank-${i + 1}` : 'the-bank', band(line, L.BANK.width - 2 * BANK_EDGE), { height: L.BANK.height, edge: BANK_EDGE },
     i ? undefined : { title: 'The Bank', what: 'A long low bank of earth between Bombay Beach and its shore. From its top the whole Salton Sea lies open.', aliases: ['bank', 'dike', 'levee'], kind: 'bank', role: 'landmark', salience: 2 })),
   // the old shore: lines of salt and weed, one below the other, none of them whole
@@ -99,7 +110,11 @@ const land = [
   // no road was ever built from the camp to the town, nor down to the beach
   ...L.TRACKS.flatMap(({ name, area: a, way, web }) => paint(name, a, 'worn', 5, 0, undefined, '', undefined, { web, way, close: 0.5 })),
   // gravel on the lots, block by block; it runs out before the street
-  ...L.YARDS.flatMap((block, i) => paint(`yards-${i + 1}`, block, 'yard', 5, 0, undefined, '', undefined, { gravel: 1, close: 1, mosaic: 0.35, tracks: 0.5, streak: TONE.stone })),
+  ...[...L.YARDS, L.VERGE].flatMap((block, i) => paint(`yards-${i + 1}`, block, 'yard', 5, 0, undefined, '', undefined, { fine: true, gravel: 1, close: 1, mosaic: 0.35, tracks: 0.5, streak: TONE.stone })),
+  // what is left on a few lots, and the ways trodden to a few doors
+  ...T.TRODDEN.flatMap((line, i) => paint(`trodden-${i + 1}`, band(line, 1.3), 'worn', 0.5, 0, undefined, '', undefined, { fine: true, close: 0.5 })),
+  // burnt ground: a ragged dark rim, pale ash within
+  ...T.BURNT.flatMap(([at, r], i) => [...paint(`burnt-${i + 1}`, ragged(at, r * 1.15, i), 'burnt', 0.8, 0, undefined, '', undefined, { fine: true, close: 0.6, mosaic: 0.5, mud: '#3a342e', streak: '#8f8a83' }), ...paint(`ash-${i + 1}`, ragged([at[0] + 0.15, at[1] - 0.1], r * 0.72, i + 4), 'ash', 0.45, 0, undefined, '', undefined, { fine: true, close: 0.6 })]),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
   ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark', 12)),
   ...paint('basin-ground', L.BASIN, 'dark', 40),
@@ -110,12 +125,12 @@ const land = [
   ...area('core/desert-scrub@1', 'green-basin', L.BASIN, { density: 0.014, ...thick },
     { title: 'The Green Basin', what: 'Where the strands of the wash meet: a dense green thicket east of the camp, above the flats.', aliases: ['basin', 'thicket'], kind: 'scrub', role: 'landmark', salience: 2 }),
   // dry bushes on the open lots; none grows on a street or against a house
-  ...area('core/desert-scrub@1', 'town-bushes', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.0005, cluster: 0.5, minHeight: 0.3, maxHeight: 1.1, grass: 6 }),
+  ...area('low-scrub@1', 'town-bushes', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.0005, cluster: 0.5, minHeight: 0.3, maxHeight: 1.1, grass: 6, twigs: true }),
   ...area('core/desert-scrub@1', 'basin-fan', L.FAN, { density: 0.003, ...thick }),
   // where people come down to the shore: dry tufts in loose groups with bare ground between them, and stones the water left
-  ...area('core/desert-scrub@1', 'flats-tufts', L.NEAR_FLATS, { density: 0.00014, cluster: 1, veins: 0.2, minHeight: 0.2, maxHeight: 0.55, grass: 14, gradient: 0 }),
-  ...area('core/rock-field@1', 'flats-stones', L.NEAR_FLATS, { density: 0.003, cluster: 0.85, minSpacing: 0.4, palette: [{ kind: 'rock', weight: 1, scale: [0.04, 0.15] }] }),
-  ...area('core/rock-field@1', 'town-stones', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.003, cluster: 0.7, minSpacing: 0.6, palette: [{ kind: 'rock', weight: 1, scale: [0.06, 0.2] }] }),
+  ...area('low-scrub@1', 'flats-tufts', L.NEAR_FLATS, { density: 0.00014, cluster: 1, veins: 0.2, minHeight: 0.2, maxHeight: 0.55, grass: 14, gradient: 0, small: true, twigs: true }),
+  ...area('core/rock-field@1', 'flats-stones', L.NEAR_FLATS, { density: 0.003, cluster: 0.85, minSpacing: 0.4, palette: [{ kind: 'rock', weight: 1, scale: [0.04, 0.15], small: true }] }),
+  ...area('core/rock-field@1', 'town-stones', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.003, cluster: 0.7, minSpacing: 0.6, palette: [{ kind: 'rock', weight: 1, scale: [0.06, 0.2], small: true }] }),
 ];
 // A later batch of mars-two speaks of this scrub by its name: where no wash is inside the box, its old patch stays.
 if (!land.some((o) => o.name === 'scrub-toward-the-wash')) land.push({ ...was('scrub-toward-the-wash'), shape: { area: cut([[300, -600], [600, -600], [600, 500], [300, 500]]) } });
@@ -256,10 +271,10 @@ const stops = L.STOPS.map(({ id, at, dir }) => ({ op: 'place', def: 'core/tram-s
  *  stops beside it, and its timetable with it; nothing of that is written here. */
 const bus = L.STOPS.filter((s) => s.id === 'camp').map(({ at, dir }) => ({ op: 'place', def: 'core/open-bus@1', name: 'the-bus', p: [r3(at[0] + dir[1] * L.STOP), r3(at[1] - dir[0] * L.STOP)], r: r3(Math.atan2(dir[0], dir[1])),
   about: { title: 'The Bus', what: 'An open bus that goes round by itself: from the camp to the inn, the beach, the café and back.', aliases: ['bus', 'the town bus'], kind: 'bus', role: 'landmark', salience: 3 } }));
-const THING = { boat: ['core/mars-boat-1@2'], swings: ['core/swings@1'], log: ['core/log@1'], tire: ['core/tire@1'],
+const THING = { 'flat-tire': ['core/tire@1', { pose: 'flat', burial: 0.1 }], wreck: ['old-car@1', { shape: 'sedan', paint: '#8f7058', state: 'wreck' }], 'heap-boards': ['yard-heap-boards@1'], 'heap-tyres': ['yard-heap-tyres@1'], 'heap-boat': ['yard-heap-boat@1'], boat: ['core/mars-boat-1@2'], swings: ['core/swings@1'], log: ['core/log@1'], tire: ['core/tire@1'],
   'wreck-caravan': ['core/caravan@1', { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' }], debris: ['core/debris-pile@1'] };
 const thing = (what, p, r = 0) => { const [def, params] = THING[what]; return { op: 'place', def, p: p.map(r3), r: r3(r), ...(params ? { params } : {}) }; };
-const shore = [...T.POSTS.map((line, i) => place('core/fence@1', undefined, { path: line }, { style: 'wire', height: 1.6 - i * 0.2, postSpacing: 3, color: '#6b5a48' })), ...T.LEFT_THERE.map(([what, p, r]) => thing(what, p, r)),
+const shore = [...T.POSTS.map((line, i) => place('core/fence@1', undefined, { path: line }, { style: 'wire', height: 1.6 - i * 0.2, postSpacing: 3, color: '#6b5a48' })), ...T.LEFT_THERE.map(([what, p, r]) => thing(what, p, r)), ...T.LEFT_ON_LOTS.map(({ what, p, r }) => thing(what, p, r)),
   ...T.WORKS.map(({ def, p, r, s: size, name, title, what, aliases }) => ({ op: 'place', def, name, p, r, s: size, about: { title, what, aliases, kind: 'artwork', role: 'landmark', salience: 2 } })),
   ...T.STUMPS.map((p, i) => ({ op: 'place', def: 'pier-stump@1', p, r: 0, s: [0.8, 1, 1.25][i % 3] }))];
 /** Round the inn: its lot toward the avenue with cars, an old sign and a power pole at the road, letterboxes, a tree, palms, a
