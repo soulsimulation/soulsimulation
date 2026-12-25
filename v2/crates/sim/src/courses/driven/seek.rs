@@ -179,6 +179,10 @@ impl Seek {
         self.asked = 0;
     }
 
+    pub(super) fn asked_all(&self) -> usize {
+        self.asked
+    }
+
     fn none(&self, near: Option<Xz>) -> Found {
         if self.cut {
             Found::Unsure(near)

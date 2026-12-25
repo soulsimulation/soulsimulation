@@ -731,7 +731,8 @@ pub struct Search {
     to: Xz,
     /// The way by the roads, once that is begun; and whether that is over.
     road: Option<Box<ByRoad>>,
-    over: bool,
+    pub(super) over: bool,
+    said: Vec<String>,
 }
 
 impl Search {
@@ -742,7 +743,13 @@ impl Search {
             from,
             to,
             road: None,
+            said: Vec::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn said(&self) -> String {
+        self.said.join(" | ")
     }
 
     /// Goes on by `slice` poses at most: what it came to, once that is known.
@@ -756,7 +763,19 @@ impl Search {
             return None;
         }
         let by = self.road.as_mut()?;
-        match by.step(&mut self.seek, slice) {
+        let is = |by: &ByRoad| match &by.does {
+            Does::Joins(k, b) => format!("joins {} {b}", k / 100_000),
+            Does::Goes(_, k) => format!("goes {}", k / 100_000),
+            Does::Drives(k) => format!("drives {}", k / 100_000),
+            Does::Leaves(_) => "leaves".to_owned(),
+        };
+        let was = is(by);
+        let begun = std::time::Instant::now();
+        let step = by.step(&mut self.seek, slice);
+        if is(by) != was || !matches!(step, Step::On) {
+            self.said.push(format!("{was} at {:?} asked {} {} us", by.last().at.map(|v| v / 100_000), self.seek.asked_all(), begun.elapsed().as_micros()));
+        }
+        match step {
             Step::On => None,
             Step::Found(found) => Some(found),
             Step::Not => {
