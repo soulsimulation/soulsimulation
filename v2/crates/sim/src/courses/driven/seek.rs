@@ -770,7 +770,11 @@ impl Stand {
         let mut places = vec![to];
         for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
             if (x, z) != (0, 0) {
-                let by = if x != 0 && z != 0 { near * 7 / 10 } else { near };
+                let by = if x != 0 && z != 0 {
+                    near * 7 / 10
+                } else {
+                    near
+                };
                 places.push([to[0] + x * by, to[1] + z * by]);
             }
         }
