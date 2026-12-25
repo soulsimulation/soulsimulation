@@ -26,25 +26,39 @@ const SHARE_FROM = 100_000;
  *  picture from a third of the memory where a large ground is painted (5.3 million corners in a town of 2 km, 1.2 of them
  *  different). */
 class SharedCorners {
-  private data = new Float32Array(9 << 16); private bits = new Uint32Array(this.data.buffer); private n = 0;
-  private index = new Uint32Array(1 << 18); count = 0;
-  private table = new Int32Array(1 << 17).fill(-1);
+  private data = new Float32Array(9 << 10); private bits = new Uint32Array(this.data.buffer); private n = 0;
+  private index = new Uint32Array(1 << 12); count = 0;
+  private table = new Int32Array(1 << 11).fill(-1);
   private hash(o: number): number { const b = this.bits; let h = 0; for (let k = 0; k < 9; k++) h = Math.imul(h ^ b[o + k], 0x9e3779b1) ^ h >>> 15; return (h ^ h >>> 13) >>> 0; }
   private find(o: number): number { // the slot of the corner at `o`, or the empty one where it belongs
     const { bits: b, table: t } = this, mask = t.length - 1; let s = this.hash(o) & mask;
     for (; t[s] >= 0; s = s + 1 & mask) { const q = t[s] * 9; let k = 0; while (k < 9 && b[q + k] === b[o + k]) k++; if (k === 9) break; }
     return s;
   }
+  /** Where the next corner goes, and room for `n` more triangle corners. */
+  private next(): number { const o = this.n * 9; if (o === this.data.length) { const to = new Float32Array(o * 2); to.set(this.data); this.data = to; this.bits = new Uint32Array(to.buffer); } return o; }
+  private more(n: number) { if (this.count + n > this.index.length) { const to = new Uint32Array((this.count + n) * 2); to.set(this.index.subarray(0, this.count)); this.index = to; } }
   take(pos: readonly number[], nor: readonly number[], col: readonly number[]) {
-    const more = pos.length / 3;
-    if (this.count + more > this.index.length) { const to = new Uint32Array((this.count + more) * 2); to.set(this.index.subarray(0, this.count)); this.index = to; }
+    this.more(pos.length / 3);
     for (let i = 0; i < pos.length; i += 3) {
-      let o = this.n * 9; if (o === this.data.length) { const to = new Float32Array(o * 2); to.set(this.data); this.data = to; this.bits = new Uint32Array(to.buffer); }
+      let o = this.next();
       for (let k = 0; k < 3; k++) { this.data[o + k] = pos[i + k]; this.data[o + 3 + k] = nor[i + k]; this.data[o + 6 + k] = col[i + k]; }
       const s = this.find(o); if (this.table[s] >= 0) { this.index[this.count++] = this.table[s]; continue; }
       this.table[s] = this.index[this.count++] = this.n++;
       if (this.n * 2 > this.table.length) { this.table = new Int32Array(this.table.length * 2).fill(-1); for (let q = 0; q < this.n; q++) { o = q * 9; this.table[this.find(o)] = q; } }
     }
+  }
+  /** #10581: a corner its maker names by the number it gets, so nobody has to look for it. */
+  corner(p: V3, c: RGB): number { const o = this.next(), d = this.data; d[o] = p[0]; d[o + 1] = p[1]; d[o + 2] = p[2]; d[o + 6] = c[0]; d[o + 7] = c[1]; d[o + 8] = c[2]; return this.n++; }
+  face(a: number, b: number, c: number) { this.more(3); this.index[this.count++] = a; this.index[this.count++] = b; this.index[this.count++] = c; }
+  /** Every corner's normal from the triangles round it, a larger one counting more; straight up where they are a square centimetre or less. */
+  slope() {
+    const { data: d, index, n } = this; for (let o = 3; o < n * 9; o += 9) d[o] = d[o + 1] = d[o + 2] = 0;
+    for (let t = 0; t < this.count; t += 3) {
+      const a = index[t] * 9, b = index[t + 1] * 9, c = index[t + 2] * 9, ux = d[b] - d[a], uy = d[b + 1] - d[a + 1], uz = d[b + 2] - d[a + 2], vx = d[c] - d[a], vy = d[c + 1] - d[a + 1], vz = d[c + 2] - d[a + 2];
+      const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx; for (let k = 0; k < 3; k++) { const o = index[t + k] * 9; d[o + 3] += x; d[o + 4] += y; d[o + 5] += z; }
+    }
+    for (let o = 3; o < n * 9; o += 9) { const l = Math.sqrt(d[o] * d[o] + d[o + 1] * d[o + 1] + d[o + 2] * d[o + 2]); if (l > 1e-4) { d[o] /= l; d[o + 1] /= l; d[o + 2] /= l; } else { d[o] = d[o + 2] = 0; d[o + 1] = 1; } }
   }
   geometry(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry(), { n, data } = this;
@@ -56,6 +70,12 @@ class SharedCorners {
 export class Soup {
   pos: number[] = []; nor: number[] = []; col: number[] = [];
   private shared: SharedCorners | null = null;
+  /** #10581: with `facets` each of its triangles is flat and the shader works out the normal it is lit by, so triangles that
+   *  meet share their corners whatever their slopes: the same picture from a quarter of the memory. For ground, not for round things. */
+  readonly facets: boolean;
+  constructor(facets = false) { this.facets = facets; }
+  /** The corners of ground that is laid as a net: who lays it names them. */
+  net(): SharedCorners { return this.shared ??= new SharedCorners(); }
   get tris() { return ((this.shared?.count ?? 0) + this.pos.length / 3) / 3; }
   /** Called now and then while a large mesh is made: once it has `SHARE_FROM` corners more, equal ones are put together. */
   settle(last = false) {
@@ -179,7 +199,7 @@ export class Soup {
   /** Merge another soup in. */
   add(o: Soup) { if (o.shared) throw new Error('a soup whose corners are shared already cannot be added to another'); this.pos.push(...o.pos); this.nor.push(...o.nor); this.col.push(...o.col); }
   geometry(): THREE.BufferGeometry {
-    this.settle(true); const g = this.shared?.geometry() ?? new THREE.BufferGeometry();
+    this.settle(true); if (this.facets) this.shared?.slope(); const g = this.shared?.geometry() ?? new THREE.BufferGeometry();
     if (!this.shared) {
       g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
@@ -195,9 +215,12 @@ let vcMat: THREE.MeshStandardMaterial | null = null;
 export function vertexMaterial(): THREE.MeshStandardMaterial {
   return (vcMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
 }
+let facetMat: THREE.MeshStandardMaterial | null = null;
+/** The same for a soup of facets. Its corners' normals only keep the shadows that fall on it off itself. */
+export function facetMaterial(): THREE.MeshStandardMaterial { if (!facetMat) { facetMat = vertexMaterial().clone(); facetMat.flatShading = true; } return facetMat; }
 export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receive?: boolean } = {}): THREE.Mesh | null {
   if (!s.tris) return null;
-  const m = new THREE.Mesh(s.geometry(), vertexMaterial());
+  const m = new THREE.Mesh(s.geometry(), s.facets ? facetMaterial() : vertexMaterial());
   m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.userData.cameraTransparent = true;
   if (m.geometry.index) m.userData.keepDetail = true;   // drawn whole at every distance, as without shared corners
   return m;
@@ -262,15 +285,21 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
     let b = Infinity; for (let m = 0; m < list.length; m += 2) b = Math.min(b, pieceAway(x, z, list[m], list[m + 1])); return b;
   };
   /** One line of grid points: inside or not, and what was asked about them. */
-  type Points = { z: number; inside: Uint8Array; at: (V3 | undefined)[]; col: (RGB | undefined)[] };
+  type Points = { z: number; inside: Uint8Array; at: (V3 | undefined)[]; col: (RGB | undefined)[]; id: number[] };
   const points = (z: number): Points => {
     const inside = new Uint8Array(nx + 1), cross: number[] = [];   // inPoly for the whole line: where the outline crosses it
     for (let i = 0, j = n - 1; i < n; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > z) !== (zj > z)) cross.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); }
     cross.sort((a, b) => a - b); for (let i = 0, k = 0; i <= nx; i++) { while (k < cross.length && cross[k] <= xs[i]) k++; inside[i] = (cross.length - k) & 1; }
-    return { z, inside, at: [], col: [] };
+    return { z, inside, at: [], col: [], id: [] };
   };
   const V = (x: number, z: number): V3 => [x, sample(x, z) + lift, z];
   const P = (l: Points, i: number) => (l.at[i] ??= V(xs[i], l.z)), K = (l: Points, i: number) => (l.col[i] ??= color(xs[i], l.z, edgeAt(xs[i], l.z, i)));
+  const net = s.facets ? s.net() : null, I = (l: Points, i: number) => (l.id[i] ??= net!.corner(P(l, i), K(l, i)));
+  /** The ground between two lines and two columns, as two triangles. */
+  const four = (a: Points, b: Points, i: number, j: number) => {
+    if (net) { const p = I(a, i), t = I(b, j); net.face(p, I(b, i), t); net.face(p, t, I(a, j)); }
+    else s.topQuad(P(a, i), P(b, i), P(b, j), P(a, j), [K(a, i), K(b, i), K(b, j), K(a, j)]);
+  };
   const W = far?.cells ?? 1, one = new Uint8Array(nx); let ahead: Points[] = [];
   /** The next `W` lines, and which of their squares are drawn as one. */
   const together = (gz: number, first: Points) => {
@@ -282,7 +311,7 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
       const a = P(ahead[0], i), b = P(ahead[W], i), c = P(ahead[W], i + W), d = P(ahead[0], i + W);
       let flat = true; for (let k = 0; flat && k <= W; k++) for (let u = 0; u <= W; u++) { const p = u / W, q = k / W, y = (a[1] * (1 - p) + d[1] * p) * (1 - q) + (b[1] * (1 - p) + c[1] * p) * q; if (Math.abs(P(ahead[k], i + u)[1] - y) > 0.005) { flat = false; break; } }
       if (!flat) continue;
-      s.topQuad(a, b, c, d, [K(ahead[0], i), K(ahead[W], i), K(ahead[W], i + W), K(ahead[0], i + W)]); one.fill(1, i, i + W);
+      four(ahead[0], ahead[W], i, i + W); one.fill(1, i, i + W);
     }
   };
   const start = Math.floor(z0 / cell) * cell; let below = points(start), rows = 0;
@@ -295,7 +324,7 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
       if (one[i]) continue;
       if (hi[i] < gz || lo[i] > top) continue;
       if (a.inside[i] && a.inside[i + 1] && b.inside[i] && b.inside[i + 1] && edgeAt(xs[i] + cell / 2, cz, i) > cell * 0.72) {
-        s.topQuad(P(a, i), P(b, i), P(b, i + 1), P(a, i + 1), [K(a, i), K(b, i), K(b, i + 1), K(a, i + 1)]); continue;
+        four(a, b, i, i + 1); continue;
       }
       const piece = clipSide(clipSide(strips[i], 1, gz, true), 1, top, false);
       if (piece.length < 3) continue;
@@ -303,6 +332,7 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
       for (let k = 1; k < piece.length - 1; k++) {
         const pa = piece[0], pb = piece[k], pc = piece[k + 1], A = V(pa[0], pa[1]), B = V(pb[0], pb[1]), Cc = V(pc[0], pc[1]);
         const ny = (B[2] - A[2]) * (Cc[0] - A[0]) - (B[0] - A[0]) * (Cc[2] - A[2]);
+        if (net) { const p = net.corner(A, C(pa)), q = net.corner(B, C(pb)), t = net.corner(Cc, C(pc)); if (ny >= 0) net.face(p, q, t); else net.face(p, t, q); continue; }
         if (ny >= 0) s.tri(A, B, Cc, [C(pa), C(pb), C(pc)]); else s.tri(A, Cc, B, [C(pa), C(pc), C(pb)]);
       }
     }
