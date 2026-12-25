@@ -163,14 +163,15 @@ function forget() {
 registerLookFrame({
   id: 'volume',
   start: () => forget,
-  /** Behind the page's cover, once the world stands: the shell and the lamps are there then, and nothing of this needs a frame (#10597). */
+  /** Behind the page's cover, as soon as the shell's file is placed: nothing of this needs a frame, and the first one comes half a second after
+   *  the world stands, which is too short for it (#10597). A part that comes later is another shell, and that one is worked out. */
   beforeLink({ scene, record, tier }) {
     const { volume: v, subjects: { box } } = record;
     if (behind || tier !== 'full' || !box || !(v.strength > 0) || shotPage()) return;
     prepared = record; let all: VolumeLamp[] = [];
-    behind = behindCard('built', (until) => {
+    behind = behindCard('start', (until) => {
       const now = performance.now();
-      if (!building && again.dueForFile(now)) {
+      if (again.dueForFile(now)) {
         scene.updateMatrixWorld(); const shell: THREE.Mesh[] = []; all = findLamps(scene, record, shell); findShell(shell, record, box, false);
         if (!building) refill(all, record, box, false);
       }
