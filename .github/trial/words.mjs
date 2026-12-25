@@ -59,6 +59,7 @@ try {
     await point(1, 'get in, at the wheel and beside it', async () => { for (const q of ['car', 'drive', 'get in']) await run('ada', 'help', q); await run('ada', 'inspect', car); await run('ada', 'act', `sit:${car}`, '--wait'); await run('ada', 'look'); await run('ada', 'act', 'rise', '--wait');
       await run('ada', 'act', `ride:${car}`, '--wait'); await run('bo', 'act', `board:${car}`, '--wait'); await run('cy', 'act', `board:${car}`, '--wait'); await run('ada', 'look'); });
     await point(2, 'steer the car to a thing', () => run('ada', 'act', `steer:${car}`, `toward=${inn}`, '--wait').then(() => {})); await run('ada', 'stop'); await still();
+    if (seats.get('ada') !== 'old') for (const f of [`steer:${car}`, `dev:steer:${car}`, `carrier:steer:${car}`]) { const r = await run('ada', 'act', f, '--wait'); check(r.ok === false && r.code === 'drive-where', `${f.replace(car, '<car>')} with no place is refused, never done: ${r.code}`); }
     await point(3, 'a place by its name, its id, a point', async () => { await run('ada', 'act', `carrier:steer:${car}`, `toward=${inn}`); await run('ada', 'stop'); await still(); await run('ada', 'find', 'the inn'); await steer('ada', P(60)); await still(); });
     await point(4, 'farther than 1.2 km', async () => { const far = lane.at(-1); line(`the end of the way is ${Math.round(Math.hypot(far[0] - START[0], far[1] - START[1]))} m off`); await steer('ada', far); await sleep(8000); await run('ada', 'look'); await run('ada', 'stop'); await run('ada', 'act', `carrier:stop:${car}`); await still(); });
     await point(5, 'who hears that it is there', async () => { const next = hear('bo', 70), t = Date.now(); const a = await off(); await steer('ada', P(30, 1), '--wait'); line(`the wait gave back after ${Date.now() - t} ms; car ${a} -> ${await off()}`); await run('ada', 'look'); await run('bo', 'look'); await still(); line(`it stood after ${Date.now() - t} ms; bo heard ${await next}`); await run('ada', 'events'); });
@@ -109,12 +110,13 @@ try {
     for (const k of ['bo', 'cy', 'ada']) await run(k, 'act', 'rise', '--wait'); await run('ada', 'look');
     await run('ada', 'act', `ride:${car}`, '--wait'); await run('bo', 'act', `board:${car}`, '--wait'); await run('cy', 'act', `board:${car}`, '--wait');
     await run('ada', 'act', 'drive:the pier'); await sleep(15_000); await run('ada', 'act', 'drive:the café'); await sleep(12_000); await run('bo', 'act', `carrier:stop:${car}`, '--wait'); await run('ada', 'events'); await spot();
-    await run('ada', 'act', 'drive:the café'); await sleep(8000); await run('ada', 'stop'); await sleep(5000); await run('ada', 'look');
-    await run('ada', 'act', 'rise', '--wait'); await sleep(3000); await run('bo', 'look'); await run('bo', 'act', 'drive:the café');
+    await run('ada', 'act', 'drive:the café'); await sleep(8000); await run('ada', 'stop');
+    for (let n = 0; n < 20; n++) { await sleep(1500); if (!/carrier:stop/.test(JSON.stringify((await at.ada.cli('inspect', car)).offers ?? ''))) break; }
+    await run('ada', 'look'); { const r = await run('ada', 'act', 'rise', '--wait'); check(r.ok === true, 'the driver gets out once the car stands'); } await sleep(3000); await run('bo', 'look'); await run('bo', 'act', 'drive:the café');
     await run('bo', 'plan', "act rise", `act ride:${car}`, 'act drive:the café', 'act rise', 'wait 5s', `act ride:${car}`, 'act drive:the beach');
     for (let n = 0; n < 30; n++) { await sleep(10_000); const p = await at.bo.cli('plan'); if (n % 6 === 5 || !/running/.test(JSON.stringify(p.plan?.status ?? p))) line(`bo's plan: ${JSON.stringify(p.raw ?? p).slice(0, 900)}`); if (!/running/.test(JSON.stringify(p.plan?.status ?? p))) break; }
     await spot(); await run('bo', 'look'); await run('cy', 'look'); await run('bo', 'events');
-    { const p = await at.bo.cli('plan'); check(!/"status":"paused"/.test(JSON.stringify(p)), 'the plan of two places ran through'); }
+    { const p = await at.bo.cli('plan'); check(!/"status":"(paused|running)"/.test(JSON.stringify(p)), 'the plan of two places ran through'); }
     throw Object.assign(new Error('the outing is over'), { over: true });
   }
   if (has('in')) {
