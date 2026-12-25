@@ -133,8 +133,9 @@ export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string
  *  ViewerFrame keeps the arrival card (and its byte bar) up meanwhile. Old worlds never plan, so it is always false. */
 const GATE_MS = PHONE ? 3_000 : 30_000;
 const eagerLeft = new Set<string>(); let gateUntil = 0;
-/** #10759: the same for what was placed since the world began, at most LATE_MS after everything else is ready (`ready`). */
-const LATE_MS = 2_000, LATE_FILES = 16, UNKNOWN_BYTES = 1e6, LATE_PX = 50 / 1080;
+/** #10759: the same for what was placed since the world began, at most LATE_MS after everything else is ready (`ready`; under 2 s with
+ *  the frame that takes the card away). How large their files are nobody has said: each counts as UNKNOWN_BYTES of the plan. */
+const LATE_MS = 1_900, UNKNOWN_BYTES = 1e6, LATE_PX = 50 / 1080;
 const lateLeft = new Set<string>(); let lateUntil = Infinity, plannedBytes = 0, cardGone = false;
 void whenMarked('card-done').then(() => { cardGone = true; });
 const gateListeners = new Set<() => void>();
@@ -151,8 +152,10 @@ export const arrivalGate = {
 if (typeof window !== 'undefined') (window as unknown as { __arrivalGate?: unknown }).__arrivalGate = arrivalGate;   // probes
 /** A model is in the scene (or its placeholder, when it failed): it no longer holds the arrival card. */
 export function assetShown(sha: string) { const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if ((planned || late) && !eagerLeft.size && !lateLeft.size) notifyGate(); }
-/** Whether the card is still up and may wait for more (planLate). */
-export const lateModels = () => LAZY && !PHONE && !!eager && !cardGone && performance.now() < Math.min(gateUntil, lateUntil);
+/** Whether the card still covers the world (never longer than it may wait at all, for a page that has none). */
+export const covered = () => LAZY && !cardGone && performance.now() < gateUntil;
+/** Whether it may wait for more (planLate). */
+export const lateModels = () => covered() && !PHONE && !!eager && performance.now() < lateUntil;
 /** #10759: things a creator placed since the world began are not in the snapshot planEager plans from; they come with the
  *  stream just after it. So a camp made of nothing else opened as bare ground. Called with them before they are drawn: the
  *  models the first view shows (over 50 of 1080 lines tall, the largest first) join the eager set, as far as its bytes go,
@@ -169,7 +172,7 @@ export function planLate(things: readonly { def: StoredDef; at: readonly [number
     for (const sha of shasOf(def, Math.hypot(at[0] - eye[0], at[2] - eye[2]), scale)) looks.set(sha, Math.max(looks.get(sha) ?? 0, tall));
   }
   for (const [sha] of [...looks].sort((a, b) => b[1] - a[1])) {
-    if (lateLeft.size >= LATE_FILES || plannedBytes + UNKNOWN_BYTES > EAGER_BYTES) break;
+    if (plannedBytes + UNKNOWN_BYTES > EAGER_BYTES) break;
     if (plan.has(sha)) continue;
     plan.add(sha); lateLeft.add(sha); plannedBytes += UNKNOWN_BYTES;
   }
