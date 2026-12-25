@@ -219,6 +219,24 @@ fn variant_9_every_piece_lies_a_little_off_the_fourth_way_round() {
     off("stock 0.2 m off, three quarters round", "v9d", 3);
 }
 
+/// #9345: the second way round again, and nobody takes anything aside. A beam lies in the place of each frame, and every
+/// other place waits for both frames, so the four joins alone have to clear one of them.
+#[test]
+#[ignore = "gap: #9345"]
+fn variant_9_the_joins_alone_finish_the_second_way_round() {
+    let stock = Stock::Off(200, 1);
+    let name = "stock 0.2 m off, a quarter round, joins alone";
+    run(name, "v9e", Variant { stock, ..PLAIN });
+}
+
+#[test]
+#[ignore = "gap: #9345"]
+fn variant_9_the_joins_alone_finish_the_fourth_way_round() {
+    let stock = Stock::Off(200, 3);
+    let name = "stock 0.2 m off, three quarters round, joins alone";
+    run(name, "v9f", Variant { stock, ..PLAIN });
+}
+
 /// #9356: the crew holds a frame it can neither walk on nor put straight down where it stands. The two whose hands it
 /// needs ask to leave. Each leave is accepted at once and waits; the crew carries the frame the few steps back to
 /// where it lay, which the world checked before the first step, and puts it down there; then both leaves are done.
@@ -730,6 +748,56 @@ fn boxes(entry: &J) -> Vec<[[i64; 2]; 3]> {
     vec![[[-w / 2, w / 2], [0, h], [-d / 2, d / 2]]]
 }
 
+/// How deep, mm, the solids of one part reach into another's: the least over the separating axes, the most over the pairs.
+fn crossing(
+    (one, p): (&[[[i64; 2]; 3]], (Vec3, Quat)),
+    (two, q): (&[[[i64; 2]; 3]], (Vec3, Quat)),
+) -> f64 {
+    type V = [f64; 3];
+    let dot = |a: V, b: V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: V, b: V| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let mm = |v: Vec3| [v.x as f64 / 1e3, v.y as f64 / 1e3, v.z as f64 / 1e3];
+    // The middle, half sizes and axes of a solid in the world.
+    let placed = |b: &[[i64; 2]; 3], (at, rot): (Vec3, Quat)| {
+        let half = b.map(|[l, h]| (h - l) as f64 / 2.0);
+        let m = b.map(|[l, h]| (l + h) * 500);
+        let axes = [v3(1_000_000, 0, 0), v3(0, 1_000_000, 0), v3(0, 0, 1_000_000)]
+            .map(|a| mm(rot.rotate(a).unwrap()).map(|n| n / 1e3));
+        let middle = at.plus(rot.rotate(v3(m[0], m[1], m[2])).unwrap());
+        (mm(middle.unwrap()), half, axes)
+    };
+    let mut most = 0.0_f64;
+    for a in one {
+        let (ma, ha, xa) = placed(a, p);
+        for b in two {
+            let (mb, hb, xb) = placed(b, q);
+            let d = [mb[0] - ma[0], mb[1] - ma[1], mb[2] - ma[2]];
+            let edges = xa.iter().flat_map(|u| xb.iter().map(|v| cross(*u, *v)));
+            let least = (xa.iter().chain(&xb).copied().chain(edges))
+                .filter_map(|n| {
+                    let long = dot(n, n).sqrt();
+                    if long < 1e-3 {
+                        return None;
+                    }
+                    let n = n.map(|c| c / long);
+                    let reach = |h: V, x: [V; 3]| -> f64 {
+                        (0..3).map(|k| h[k] * dot(x[k], n).abs()).sum()
+                    };
+                    Some(reach(ha, xa) + reach(hb, xb) - dot(d, n).abs())
+                })
+                .fold(f64::MAX, f64::min);
+            most = most.max(least);
+        }
+    }
+    most
+}
+
 /// Whether feet at `at` are over (within 0.3 m above the ground) one of `boxes` lying with the pose `p`.
 fn over(boxes: &[[[i64; 2]; 3]], p: Place, at: Vec3) -> bool {
     flat(at, p.position) < 4 * M
@@ -1148,6 +1216,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         .enumerate()
         .map(|(k, l)| (ids[&(k as u64 + 2)], l.as_str()))
         .collect();
+    let mut poses: BTreeMap<Id, (Vec3, Quat)> = BTreeMap::new();
+    let mut crossed: BTreeMap<(Id, Id), (f64, String)> = BTreeMap::new();
     let mut cloth = None;
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
@@ -1221,6 +1291,33 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 copy.apply(&part).unwrap();
             }
             let t = copy.tree();
+            let mut stirred = Vec::new();
+            for id in &stock {
+                let of = t.handle(*id).zip(t.handle(w.ground));
+                let pose = of
+                    .and_then(|(h, g)| sim::ground::scene::xform_to(t, h, g).ok())
+                    .or_else(|| super::held_unstuck::carried_pose(t, *id, w.ground).ok())
+                    .unwrap_or_else(|| panic!("{name}: where {} is", staged[id]));
+                if poses.insert(*id, (pose.pos, pose.rot)) != Some((pose.pos, pose.rot)) {
+                    stirred.push(*id);
+                }
+            }
+            for a in &stirred {
+                for b in stock.iter().filter(|b| *b != a && poses.contains_key(*b)) {
+                    let deep = crossing((solid[a].as_slice(), poses[a]), (solid[b].as_slice(), poses[b]));
+                    if deep > crossed.get(&(*a, *b)).map_or(0.0, |c| c.0) {
+                        let (p, q) = (poses[a].0, poses[b].0);
+                        let mm = |v: Vec3| [v.x / 1000 - x, v.y / 1000, v.z / 1000 - z];
+                        let how = format!(
+                            "tick {} {last}, {:?} and {:?}",
+                            tick - row.from,
+                            mm(p),
+                            mm(q)
+                        );
+                        crossed.insert((*a, *b), (deep, how));
+                    }
+                }
+            }
             for e in &part.effects {
                 for ev in e.events.iter().flatten() {
                     match ev.name.as_str() {
@@ -1302,6 +1399,18 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             };
             if now != reason {
                 eprintln!("{name}: tick {} waits {now:?}", tick - row.from);
+                for id in stock.iter().filter(|id| in_hands(t, **id).is_some()) {
+                    let (p, q) = poses[id];
+                    let half = p.plus(q.rotate(v3(0, 1_829_000, 0)).unwrap()).unwrap();
+                    let mm = |v: Vec3| [v.x / 1000 - x, v.y / 1000, v.z / 1000 - z];
+                    eprintln!(
+                        "HELD {tag} {} origin {:?} half way {:?} feet {:?}",
+                        staged[id],
+                        mm(p),
+                        mm(half),
+                        feet.map(mm)
+                    );
+                }
                 got_on = tick;
                 said_since = (!now.is_empty()).then_some(tick);
                 reason = now;
@@ -1683,6 +1792,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             last_place = now;
         }
         pass(&w, Duration::from_millis(250));
+    }
+    for ((a, b), (deep, how)) in &crossed {
+        eprintln!("CROSS {tag} {} {} {deep:.2} mm {how}", staged[a], staged[b]);
     }
     if v.no_rest {
         assert!(
