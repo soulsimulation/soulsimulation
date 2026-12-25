@@ -58,11 +58,11 @@ function page({ search = '', world = WORLD, full = true, store = memory(), ratio
   return { level, record, run, points, edges, drawn, taken, store };
 }
 
-void test('a page that stays slow takes every step, one after the other: air and shade are gone in ten seconds, all is done in twelve', () => {
-  const p = page(); let gone = 0, done = 0; p.run(() => { if (p.level.without.size < 2) gone += 60; if (p.level.shadows < 2) done += 60; return 60; }, 15); assert.ok(gone <= 10_000 && done <= 12_000, `${gone} ms, ${done} ms`); assert.equal(p.level.taken, ALL);
+void test('a page that stays slow takes every step, one after the other: air and shade are gone in ten seconds, and all is done', () => {
+  const p = page(); let gone = 0; p.run(() => { if (p.level.without.size < 2) gone += 60; return 60; }, 15); assert.ok(gone <= 10_000, `${gone} ms`); assert.equal(p.level.taken, ALL);
   assert.deepEqual(p.taken.map((t) => t.length).slice(1), [3, 4, 5, 6, 7], 'one at a time; the first had nothing to give at one pixel a point');
   assert.deepEqual([p.edges.mostSamples, p.level.shadows, p.record.air.rows, p.record.occlusion.quality, p.record.occlusion.fine], [2, 2, 216, 'lean', 0.25]);
-  assert.deepEqual([...p.level.without], ['air', 'occlusion']);
+  assert.deepEqual([...p.level.without], ['occlusion', 'air'], 'the warm haze of the night goes last');
   assert.deepEqual([p.record.air.beams, p.record.air.glow, p.record.occlusion.strength], [4, 0.015, 2], 'the materials are still made for the whole look');
 });
 
@@ -95,7 +95,7 @@ void test('while the look finds its step the page draws no fewer pixels than the
 void test('phones, picture pages and an address that says so take no step; a page without dials still has the others', () => {
   for (const p of [page({ full: false }), page({ search: '?shot' }), page({ search: '?quality=full' })]) { p.run(200, 60); assert.equal(p.level.taken, 0); assert.deepEqual([p.edges.mostSamples, p.level.shadows, p.level.without.size], [4, 1, 0]); }
   const store = memory(); remember(store, 'w', 'shade'); assert.equal(page({ store, search: '?shot' }).level.taken, 0, 'and no memory is read there');
-  const forced = page({ search: '?quality=middle&steps=6' }); assert.equal(forced.level.without.size, 2, 'at once'); forced.run(200, 60); assert.equal(forced.level.taken, 6); assert.equal((forced.store as ReturnType<typeof memory>).all['souls.look.level'], undefined);
+  const forced = page({ search: '?quality=middle&steps=6' }); assert.deepEqual([...forced.level.without], ['occlusion'], 'at once'); forced.run(200, 60); assert.equal(forced.level.taken, 6); assert.equal((forced.store as ReturnType<typeof memory>).all['souls.look.level'], undefined);
   const bare = page({ dials: false }); bare.run(60, 20); assert.equal(bare.level.taken, ALL); assert.equal(bare.record.air.rows, 216);
 });
 

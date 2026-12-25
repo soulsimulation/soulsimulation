@@ -38,9 +38,10 @@ export const LEVEL_STEPS: readonly LevelStep[] = [
   { id: 'edges', samples: 2, has: (_record, { edges }) => !!edges },
   { id: 'air-coarse', has: beams, set: ({ air }) => { air.rows = Math.min(air.rows, 216); } },
   { id: 'shade-coarse', has: shade, set: ({ occlusion }) => { occlusion.quality = 'lean'; occlusion.fine = Math.min(occlusion.fine, 0.25); } },
-  { id: 'air', has: beams, without: 'air', fade: ({ air }, left) => { air.beams *= left; air.glow *= left; } },
   { id: 'shade', has: shade, without: 'occlusion', fade: ({ occlusion }, left) => { occlusion.strength *= left; } },
   { id: 'shadows', shadows: 2, has: () => true },
+  // the warm haze round the lamps makes the night: it goes when nothing else is left
+  { id: 'air', has: beams, without: 'air', fade: ({ air }, left) => { air.beams *= left; air.glow *= left; } },
 ];
 
 // ---------------------------------------------------------------- the choice
