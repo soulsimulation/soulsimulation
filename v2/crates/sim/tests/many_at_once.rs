@@ -292,10 +292,12 @@ fn eden_many_things_taken_away_and_brought_back() {
         let before = Before::of(w.live.tree(), pick.iter().copied()).through(planned.stood.clone());
         let done = sim::edit::commit(&mut w.live, &mut minter, &planned, &[], 1_000 + k as i64)
             .expect("the edit is written");
+        // The part written has its own times, so its ground is cut again (a world's edit is written as it was planned).
+        drop(kept);
         let known = Known::of(&w.town);
-        let r = kept.reuse(&done.part, w.ground, known.versions, &known.basis);
+        let (_, _, r) =
+            guard_kept_classes(copy.tree(), copy.header(), &done.part, &known, []).expect("the ground");
         drop(known);
-        let r = r.expect("the ground is for this part");
         println!("  {}", said(&r));
         w.town.install(r, &done.part).expect("the ground is installed");
         let when = When {

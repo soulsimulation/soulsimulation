@@ -1534,6 +1534,13 @@ fn standing_in(tree: &Tree, parent: Id) -> Vec<Id> {
 
 fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
     let mut ids = Vec::new();
+    // Each parent's standing places are looked for once, however many of its things the part names, and each node is
+    // named once (#10130).
+    let mut asked = BTreeSet::new();
+    let mut standing_in = |parent: Id| match asked.insert(parent) {
+        true => standing_in(before, parent),
+        false => Vec::new(),
+    };
     for e in &part.effects {
         let changes = match &e.body {
             Body::Changes(changes) => changes,
@@ -1562,7 +1569,7 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
                     .and_then(|h| before.node(h))
                     .and_then(|n| n.parent());
                 for p in [from, Some(pose.frame.node)].into_iter().flatten() {
-                    ids.extend(standing_in(before, p));
+                    ids.extend(standing_in(p));
                 }
                 continue;
             }
@@ -1575,13 +1582,13 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
                 // As a transfer's, a standing place beside a part a creator places, removes or moves is read again.
                 Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. } => {
                     ids.push(*node);
-                    ids.extend(standing_in(before, pose.frame.node));
+                    ids.extend(standing_in(pose.frame.node));
                 }
                 Change::Remove { node } => {
                     ids.push(*node);
                     let parent = before.handle(*node).and_then(|h| before.node(h));
                     if let Some(p) = parent.and_then(|n| n.parent()) {
-                        ids.extend(standing_in(before, p));
+                        ids.extend(standing_in(p));
                     }
                 }
                 Change::Set { node, field, .. } | Change::Rows { node, field, .. }
@@ -1619,6 +1626,8 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
             }
         }
     }
+    let mut seen = BTreeSet::new();
+    ids.retain(|id| seen.insert(*id));
     ids
 }
 
