@@ -34,7 +34,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub mod kept;
 mod named;
+mod operator;
 
+pub(crate) use operator::Unseen;
 use replica::effects::{Actor, Body, Change, Effect, Part, Refusal, TransferRec, read_id};
 use replica::encode::{Value, decode, encode, to_hex};
 use replica::ids::{Hash, Id, Purpose};
@@ -668,6 +670,8 @@ impl Closed {
 
 /// What words say in place of a thing or a body their reader is not told of (#9226).
 pub(crate) const UNSEEN: &str = "something you cannot see";
+/// The same of a Soul, in place of the word for it too.
+const UNSEEN_SOUL: &str = "somebody you cannot see";
 
 /// The ids in `words`, `<scope>:<number>`, each with where it stands: its scope's bytes in hex, the first alone
 /// (`world_model::show`) or all sixteen.
@@ -806,7 +810,8 @@ pub(crate) fn is_said(id: &Id, scope: &[u8], n: u64) -> bool {
     id.counter() == n && id.scope().0.starts_with(scope)
 }
 
-/// `words` with each id in them that is of a node `hidden` says is replaced by [`UNSEEN`]; none when they name none.
+/// `words` with each id in them that is of a node `hidden` says is replaced by [`UNSEEN`], or with the word "Soul" before
+/// it by [`UNSEEN_SOUL`]; none when they name none.
 /// Said by its scope's first byte an id can be more than one node's: hidden when one of them is (closed, never open, on
 /// a doubt). An id `given` by the reader itself is said back, hidden or not: that it is replaced would tell its asker
 /// that the thing is there, where an id that never was comes back as it is. Only what is in a closed container now, or
@@ -833,6 +838,7 @@ pub(crate) fn unsaid(
     for ((at, ..), _) in said.iter().zip(&unseen).rev().filter(|(_, gone)| **gone) {
         out.replace_range(at.clone(), UNSEEN);
     }
+    let out = out.replace(&format!("Soul {UNSEEN}"), UNSEEN_SOUL);
     unseen.contains(&true).then_some(out)
 }
 

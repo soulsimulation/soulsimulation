@@ -58,7 +58,7 @@ test('an operator\'s login says what it may do before it is approved, and is app
   const { words, sent } = await approved({ operator: true });
   assert.match(words, /Operator of this site/);
   assert.match(words, /asks to act as an operator of this site for you/);
-  assert.match(words, /edit every world of this site as its operator/);
+  assert.match(words, /For 30 days it will be able to edit every world of this site as its operator/);
   assert.doesNotMatch(words, /see your Souls/);
   assert.deepEqual(sent, [{ operator: true }]);
 });

@@ -20,7 +20,9 @@ directory, with the settings of the directory's own unit.
 
 It answers `<account id> is an operator now (role <n>)`. What changes is one object in the directory's store,
 `site-operators`: the account in its list and a line in its log. Nothing is restarted, and no world, creator or sign-in
-is touched. The person can ask for a token of any world of the site from then on.
+is touched. The person can connect a computer as an operator from then on (`login <world url> --operator` in the client,
+approved once on the site while signed in). That connection ends after 30 days; `--again` and one Approve make the
+next. Nothing else asks for an operator's token: a web sign-in does not, whoever has it.
 
 ## Take it away
 
@@ -29,8 +31,9 @@ directoryd site-operator take <account id> --by "<who says so>" --env-file <the 
 ```
 
 The operator's next edit is refused in every world, and what is signed in ends within about 15 seconds. What was edited stays, as
-the operator's, and can be undone by each world's creator. Given again it is another role: a computer that was
-connected as an operator before has to be approved again.
+the operator's. Each world's creator can undo it until that world restarts, as with edits of its own; after that the
+world's log still says whose each edit was. Given again it is another role: a computer that was connected as an operator
+before has to be approved again.
 
 ## Look
 
@@ -39,6 +42,21 @@ directoryd site-operator list --env-file <the unit's settings>
 ```
 
 It prints who has the role, since when and by whose word, and every giving and taking there was.
+
+A file of a world that somebody removed is in that world's gateway log: `upload <hash> (<state>) removed by an operator
+of the site`, with the operator's id.
+
+## Before going back to an older directory
+
+A directory from before operators knows only ordinary connections. It finds none by an operator's token, but it lists
+an operator's connection among the account's own and takes one that still waits for its Approve as an ordinary one. So before the switch:
+
+1. Each operator logs its computers out: `logout --as <the connection's name>` on the computer, or Disconnect under
+   "Connected agents" in the account menu of the site.
+2. `directoryd site-operator list` and then `take` for each account. An older directory has no such command; the list
+   stays as it is in the store.
+
+After the switch nobody is an operator there. Back on a directory that knows them, `give` and connect again.
 
 ## If something is wrong
 

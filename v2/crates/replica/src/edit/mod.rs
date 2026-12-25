@@ -700,7 +700,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 return refuse(
                     here,
                     "edit.node-missing",
-                    format!("{r:?} is removed earlier in the batch"),
+                    format!("{} is removed earlier in the batch", ref_text(r)),
                 );
             }
             match r {
@@ -715,7 +715,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     let h = tree.handle(id);
                     match h.and_then(|h| tree.node(h)) {
                         Some(n) => Ok((n.kind().as_str().to_owned(), n.parent().map(Ref::Node))),
-                        None => refuse(here, "edit.node-missing", format!("{id:?} is not here")),
+                        None => refuse(here, "edit.node-missing", format!("{} is not here", show(id))),
                     }
                 }
             }
@@ -1440,7 +1440,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 Some(*i),
                 "kind.in-use",
                 format!(
-                    "{user:?} is still a {}; remove what uses it first",
+                    "{} is still a {}; remove what uses it first",
+                    ref_text(user),
                     plain(full)
                 ),
             );
@@ -1576,13 +1577,13 @@ pub fn confirm(live: &Replica, c: &Checked) -> Result<(), Refused> {
             return refuse(
                 Some(*i),
                 "edit.stale",
-                format!("{id:?} changed after version {}", c.edit.planned),
+                format!("{} changed after version {}", show(*id), c.edit.planned),
             );
         }
     }
     for (i, id) in &c.parents {
         if live.tree().handle(*id).is_none() {
-            return refuse(Some(*i), "edit.stale", format!("{id:?} is gone"));
+            return refuse(Some(*i), "edit.stale", format!("{} is gone", show(*id)));
         }
     }
     in_use_live(live, c)?;
@@ -1640,8 +1641,8 @@ pub fn in_use_on(tree: &crate::tree::Tree, removed: &[(Option<usize>, Id)]) -> R
                 *i,
                 "kind.in-use",
                 format!(
-                    "{:?} is still a {}; remove what uses it first",
-                    n.id(),
+                    "{} is still a {}; remove what uses it first",
+                    show(n.id()),
                     plain(full)
                 ),
             );

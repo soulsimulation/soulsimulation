@@ -124,11 +124,16 @@ impl Thing {
 }
 
 impl Edit {
-    /// Leaves out the things in closed containers, and counts them in `more`.
+    /// Leaves out the things in closed containers, and counts them in `more`; and what build and step it was called, which
+    /// may name them.
     pub fn leave_closed_out(&mut self) {
         let told = self.things.len();
         self.things.retain(|t| !t.closed);
-        self.more += (told - self.things.len()) as u64;
+        let left_out = told - self.things.len();
+        self.more += left_out as u64;
+        if left_out > 0 {
+            self.step = None;
+        }
     }
 
     pub fn to_value(&self) -> Value {
@@ -230,6 +235,13 @@ mod tests {
             step: Some(("house".to_owned(), "walls".to_owned())),
         };
         assert_eq!(Edit::read(&e.to_value()), Some(e.clone()));
+        // Without the closed: counted, and the build and step not said, which may name it. In the open all stays.
+        let mut out = e.clone();
+        out.leave_closed_out();
+        assert_eq!((out.things.len(), out.more, &out.step), (1, 4, &None));
+        out.step = e.step.clone();
+        out.leave_closed_out();
+        assert_eq!((out.more, &out.step), (4, &e.step));
         e.state = State::Made;
         (e.turned, e.turned_by, e.more, e.step) = (None, None, 0, None);
         assert_eq!(Edit::read(&e.to_value()), Some(e));
