@@ -30,7 +30,7 @@ void test('default, then the preset, then the world\'s own lines; without a pres
 
 void test('worlds that write all their values keep them one by one, on both tiers', () => {
   for (const [id, entry] of Object.entries(WORLD_LOOKS)) if (!entry.preset) for (const tier of TIERS) {
-    const look = open(id, '', undefined, tier), before = resolveLook(tier, entry);
+    const look = open(id, '', undefined, tier), before = resolveLook(tier, entryFor(tier, entry));
     for (const [group, fields] of Object.entries(before)) for (const [field, value] of Object.entries(fields)) assert.deepEqual((look.record as unknown as Record<string, Record<string, unknown>>)[group][field], value, `${id} ${tier} ${group}.${field}`);
     look.dispose();
   }
@@ -51,11 +51,11 @@ void test('phones get no new pass, texture lookup or triangle from the default o
   }
 });
 
-void test('Eden and Mars College stay as they are until their address asks, keep the page\'s own sky, and cost a phone no new texture or triangle', () => {
+void test('Eden and Mars College follow their entry until their address asks, keep the page\'s own sky, and cost a phone no new texture or triangle', () => {
   const none = resolveLook('phone', NEUTRAL);
   for (const id of ['eden-2026-1', 'mars-2027-1']) {
     const plain = open(id, ''), asked = open(id, '?look=next'), phone = open(id, '?look=next', undefined, 'phone').record;
-    assert.deepEqual([plain.on, asked.on, asked.record.sky.kind, asked.record.ground.of], [false, true, 'page', []], id);
+    assert.deepEqual([plain.on, asked.on, asked.record.sky.kind, asked.record.ground.of], [WORLD_LOOKS[id].on, true, 'page', []], id);
     assert.deepEqual([phone.environment.on, phone.environment.anisotropy, phone.reflections, phone.surface, phone.plants, phone.glass.bothSidesFrom], [false, 0, none.reflections, none.surface, none.plants, 0], id);
     plain.dispose(); asked.dispose();
   }
