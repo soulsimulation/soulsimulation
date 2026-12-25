@@ -2450,10 +2450,13 @@ fn groups_away_and_back(
             let cut = format!("{} squares, {} buildings", r.squares(), r.buildings());
             kept.insert(Size::Standard, standard);
             let mut unsafe_ = 0;
+            // What the guard finds somebody unsafe on: the edit is refused, so nobody there is placed again.
+            let mut refused = BTreeSet::new();
             for (&size, guard) in &kept {
                 let whole = guard_for(&t.tree, &header, Some(t.ground), &p, size);
                 let v = guard.judge(&who);
                 unsafe_ += v.len();
+                refused.extend(v.iter().map(|u| u.node));
                 if v != whole.expect("the whole guard").judge(&who) {
                     wrong.push(format!(
                         "{world} {round} {what}: {size:?}: judged otherwise"
@@ -2466,6 +2469,10 @@ fn groups_away_and_back(
             t.install(r, &p).expect("the ground is installed");
             let mut anew = whole_of(&t);
             for (b, stays) in &stand {
+                let on = b.pose.frame.node;
+                if !t.surfaces.contains_key(&on) && refused.contains(&on) {
+                    continue;
+                }
                 if *stays != anew.relocate(b).is_ok_and(|now| now.pose == b.pose) {
                     let (at, tall) = (b.pose.position, b.height_mm);
                     wrong.push(format!(
