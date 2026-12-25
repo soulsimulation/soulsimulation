@@ -1,0 +1,241 @@
+# Trial, never merged: a reader's own programs for how a body stands after a walk and how a search for a place goes on.
+name: trial-rdn6-facing
+on: { push: { branches: [trial/rdn6-facing] } }
+permissions: { contents: read }
+concurrency: { group: trial-rdn6-facing, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { working-directory: v2, shell: 'bash -eo pipefail {0}' } }
+jobs:
+  facing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2, ref: 539b1392cc9b0c48ea7f45885c6c6c6979a3a117 }
+      - name: The pinned toolchain
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          git log -1 --format='%H of %P'
+      - name: The programs
+        run: |
+          f=crates/sim/src/controller/mod.rs
+          test "$(tail -n 1 $f)" = "}"
+          sed -i '$ d' $f
+          cat >> $f <<'RD_END'
+              // ---------------------------------------------------------- a reader's own programs, on a trial branch only
+
+              /// What the rule says of the body from outside: the way of its last step on its feet, and the facing it should have.
+              struct Says {
+                  want: Quat,
+                  way: Option<[i64; 2]>,
+                  turned: usize,
+                  settled: usize,
+              }
+
+              /// One tick, held against the rule: `glides` when a glide is under way, `carried` when a carry is.
+              fn rd_tick(w: &mut World, says: &mut Says, glides: bool) {
+                  let was = w.c.body(w.body).unwrap().pose;
+                  let still = w.c.input(w.body).unwrap().velocity == Vec3::ZERO;
+                  let carried = w.c.carried(w.body);
+                  if still && !carried && !glides && let Some(way) = says.way.take() {
+                      let q = crate::activity::carry::yaw_toward(way).unwrap();
+                      says.settled += usize::from(q != says.want);
+                      says.want = q;
+                  }
+                  w.step();
+                  let now = w.c.body(w.body).unwrap().pose;
+                  let d = [now.position.x - was.position.x, now.position.z - was.position.z];
+                  if glides {
+                      says.way = None;
+                  } else if d[0] * d[0] + d[1] * d[1] >= 1_000_000 {
+                      says.way = Some(d);
+                  }
+                  assert_eq!(now.orientation, says.want, "after {d:?}, still {still}");
+              }
+
+              /// Walks, walks broken off, turns, turns in the tick of the stop, glides, carries of the world's own, places taken and
+              /// left, waits: drawn at random, each tick held against the rule; and twice, for the same turns.
+              #[test]
+              fn rd_drawn_lives_keep_the_rule() {
+                  let run = |seed: u64| {
+                      let mut state = seed;
+                      let mut draw = move |n: i64| {
+                          state = state
+                              .wrapping_mul(6_364_136_223_846_793_005)
+                              .wrapping_add(1_442_695_040_888_963_407);
+                          ((state >> 33) as i64).rem_euclid(n)
+                      };
+                      let mut w = World::new();
+                      let mut says = Says {
+                          want: Quat::IDENTITY,
+                          way: None,
+                          turned: 0,
+                          settled: 0,
+                      };
+                      for _ in 0..150 {
+                          match draw(8) {
+                              0..=2 => {
+                                  // A walk of 1 to 30 ticks at any pace, let go or stopped, the last step as short as it falls.
+                                  let d = w.c.claim(w.body, &legs("souls:walk")).unwrap();
+                                  let at = w.c.body(w.body).unwrap().pose.position;
+                                  let home = at.x.abs() > 8_000_000 || at.z.abs() > 8_000_000;
+                                  let (mut x, mut z) = (draw(2_801) - 1_400, draw(2_801) - 1_400);
+                                  if home {
+                                      (x, z) = (-at.x.signum() * x.abs(), -at.z.signum() * z.abs());
+                                  }
+                                  for k in 0..1 + draw(30) {
+                                      if draw(12) == 0 {
+                                          (x, z) = (z, -x);
+                                      }
+                                      let slow = if draw(9) == 0 { 40 } else { 1 };
+                                      let v = Vec3::new(x * 1_000 / slow, 0, z * 1_000 / slow);
+                                      w.c.set(w.body, d, Part::Velocity(v, Mode::Surface)).unwrap();
+                                      if draw(25) == 0 {
+                                          let q = Quat::from_yaw_mdeg(draw(360) * 1_000).unwrap();
+                                          w.c.set(w.body, d, Part::Facing(q)).unwrap();
+                                          (says.want, says.way) = (q, None);
+                                          says.turned += 1;
+                                      }
+                                      let _ = k;
+                                      rd_tick(&mut w, &mut says, false);
+                                  }
+                                  if draw(2) == 0 {
+                                      w.c.set(w.body, d, Part::Velocity(Vec3::ZERO, Mode::Surface)).unwrap();
+                                  }
+                                  w.c.release(w.body, d).unwrap();
+                              }
+                              3 => {
+                                  let q = Quat::from_yaw_mdeg(draw(360) * 1_000).unwrap();
+                                  if draw(2) == 0 { w.turn(q) } else { w.c.face(w.body, q).unwrap() }
+                                  (says.want, says.way) = (q, None);
+                                  says.turned += 1;
+                              }
+                              4 => {
+                                  let at = w.c.body(w.body).unwrap().pose.position;
+                                  let to = Vec3::new(at.x + draw(900_000) - 450_000, at.y, at.z + draw(900_000) - 450_000);
+                                  let g = Glide {
+                                      to,
+                                      land: Some(w.body),
+                                      from_at: w.now,
+                                      by: w.now + 50_000 * (1 + draw(12)),
+                                  };
+                                  w.c.glide(w.body, g).unwrap();
+                                  while w.c.gliding_to(w.body).is_some() {
+                                      rd_tick(&mut w, &mut says, true);
+                                  }
+                              }
+                              5 => {
+                                  // The world carries it a little aside: a step, not of its own.
+                                  let at = w.c.body(w.body).unwrap().pose.position;
+                                  let to = Vec3::new(at.x + draw(900_000) - 450_000, at.y, at.z + draw(900_000) - 450_000);
+                                  let track = Track {
+                                      link: None,
+                                      line: vec![to],
+                                      speed: PACE,
+                                      to: w.body,
+                                      arrive: None,
+                                      hold: false,
+                                  };
+                                  w.c.carry(w.body, track).unwrap();
+                                  while w.c.carried(w.body) {
+                                      rd_tick(&mut w, &mut says, false);
+                                  }
+                              }
+                              6 => {
+                                  let placed = *w.c.body(w.body).unwrap();
+                                  let d = w.c.claim(w.body, &legs("souls:sit")).unwrap();
+                                  let place = Frame {
+                                      node: w.body,
+                                      slot: Some(1),
+                                  };
+                                  w.c.slot_in(w.body, d, place, w.now).unwrap();
+                                  for _ in 0..draw(5) {
+                                      w.now += TICK;
+                                      w.c.step(&w.floors, TICK, w.now);
+                                  }
+                                  w.c.stand(w.body, d, placed, w.now).unwrap();
+                                  w.c.release(w.body, d).unwrap();
+                                  says.way = None;
+                              }
+                              _ => {
+                                  for _ in 0..draw(6) {
+                                      rd_tick(&mut w, &mut says, false);
+                                  }
+                              }
+                          }
+                      }
+                      (w.turns.len(), says.turned, says.settled, w.facing(), w.c.body(w.body).unwrap().pose.position)
+                  };
+                  let (mut turned, mut settled) = (0, 0);
+                  for seed in 1..=300 {
+                      let a = run(seed);
+                      assert_eq!(a, run(seed), "seed {seed}: the same twice");
+                      turned += a.1;
+                      settled += a.2;
+                  }
+                  println!("RD 300 drawn lives: {turned} turns asked, {settled} made by the rule");
+              }
+
+              /// One who stands and looks at somebody, stepped a little aside by the world: where it looks after it.
+              #[test]
+              fn rd_who_is_stepped_aside_looks_away() {
+                  let mut w = World::new();
+                  w.turn(toward([1_000, 0]));
+                  w.stand(20);
+                  let before = w.facing();
+                  let track = Track {
+                      link: None,
+                      line: vec![Vec3::new(0, 0, 400_000)],
+                      speed: PACE,
+                      to: w.body,
+                      arrive: None,
+                      hold: false,
+                  };
+                  w.c.carry(w.body, track).unwrap();
+                  w.stand(40);
+                  println!("RD stepped 400 mm aside: looks where it looked: {}; the way of the step: {}", w.facing() == before, alike(w.facing(), toward([0, 1_000])));
+              }
+          }
+          RD_END
+          cat >> crates/sim/src/setdown/tests.rs <<'RD_END'
+          // ---------------------------------------------------------------- a reader's own programs, on a trial branch only
+
+          /// The search goes on from every place it gave to its very end: each place once, always further, and it ends.
+          #[test]
+          fn rd_a_search_passed_over_to_its_end_ends_and_tries_nothing_twice() {
+              let mut e = built();
+              let hop = e.names[1].clone();
+              let spots = [(-39, 30), (-38, 26), (0, 0), (20, -20), (5, 12)];
+              for (n, (x, z)) in spots.into_iter().enumerate() {
+                  let me = e.on_ground(Vec3::new(x * 1_000_000, 0, z * 1_000_000));
+                  for (dx, dz) in [(2, 0), (0, 2), (-2, 1), (1, -2)] {
+                      e.on_ground(Vec3::new(x * 1_000_000 + dx * 900_000, 0, z * 1_000_000 + dz * 900_000));
+                  }
+                  let (mut from, mut tried) = (0, BTreeSet::new());
+                  let end = loop {
+                      let made = What::Make(hop.clone());
+                      match e.plan_from(me, made, Word::Here, None, Facing::AsItWas, from) {
+                          Ok((sd, _, next)) => {
+                              let at = (sd.chosen.ring, sd.chosen.k);
+                              assert!(tried.insert(at), "spot {n}: {at:?} twice");
+                              let next = next.expect("on the ground it goes on");
+                              assert!(next > from, "spot {n}: {next} after {from}");
+                              from = next;
+                          }
+                          Err(r) => break r,
+                      }
+                  };
+                  println!("RD spot {n}: {} places, the last search from {from}; then {}: {}", tried.len(), end.name, end.detail);
+                  // From past the end it is refused the same way.
+                  let made = What::Make(hop.clone());
+                  let r = e.plan_from(me, made, Word::Here, None, Facing::AsItWas, usize::MAX);
+                  assert!(r.is_err(), "past the end");
+              }
+          }
+          RD_END
+      - name: Built
+        run: cargo test -p sim --lib --locked --no-run 2>&1 | tail -60
+      - name: Tried
+        run: cargo test -p sim --lib --locked -- rd_ settle_tests a_place_passed --nocapture 2>&1 | cut -c1-900 | tail -80
