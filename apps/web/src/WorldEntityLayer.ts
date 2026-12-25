@@ -1925,15 +1925,15 @@ export class WorldEntityLayer {
     const { sheets, box } = groundTime, m = this.model!; if (!this.fromStream) return;
     if (sheets === undefined || sheets === this.land) {
       if (!this.land || !box || box === this.boxTaken) return;
-      this.boxTaken = box; const extent = landIn(box); if (String(extent) !== String(m.ground().extent)) this.groundOver(this.land, extent); return;
+      this.boxTaken = box; const extent = landIn(box, groundTime.bounds); if (String(extent) !== String(m.ground().extent)) this.groundOver(this.land, extent); return;
     }
-    if (!sheets) { const now = groundTime.now!; this.formNext = null; this.groundOver(now, landOfTiles(now.keys()) ?? m.ground().extent); return; }
+    if (!sheets) { const now = groundTime.now!; this.formNext = null; this.groundOver(now, landOfTiles(now.keys(), groundTime.bounds) ?? m.ground().extent); return; }
     if (this.formNext === sheets) return;
     // the squares round the camera first: nothing near changes its looks when the ground is taken over
     this.formNext = sheets; const e = this.streamEye;
     void loadFarGround().then((got) => sheets.first([[e.x, e.z]], got?.REAL_WITHIN_M ?? 0, LAND_FIRST_MS)).then(() => {
       if (this.formNext !== sheets) return; this.formNext = null; if (groundTime.sheets !== sheets || this.model !== m || !this.active) return;
-      this.boxTaken = groundTime.box; const box = groundTime.box ?? sheets.covered(); this.groundOver(sheets, box ? landIn(box) : m.ground().extent);
+      this.boxTaken = groundTime.box; const box = groundTime.box ?? sheets.covered(); this.groundOver(sheets, box ? landIn(box, groundTime.bounds) : m.ground().extent);
     });
   }
   /** Draws the world on this ground, with these bounds, from the next picture on. */

@@ -226,3 +226,18 @@ test('things of the world\'s own that come after the first picture are drawn as 
   world.next(layer as never, 0);
   assert.deepEqual((world as unknown as { later: Set<string> }).later.size, 0);
 });
+
+test('the bounds a world says it has once a creator has added land are its land\'s, on the page that is open and on one opened then; undone, it is as large as its tiles', () => {
+  const row = (tx: number) => { const [, , h, c] = tile(1500); return [tx, 0, h, c] as [number, number, Uint8Array, Uint8Array]; };
+  // ±128 m, taken as made of 100 m a side; one tile more to the east, and the place that says the bounds
+  const ground = (n: number) => at('g', 'eden:ground@1', 'w', [0, 0, 0], { origin: 'ground', tileSize: 64_000, tiles: [-2, -1, 0, 1, 2].slice(0, n).flatMap((x) => [-2, -1, 0, 1].map((z) => { const t = row(x); t[1] = z; return t; })) });
+  const place = at('ext', 'eden:place@1', 'g', [0, 0, 0], { bounds: true, outline: [[-128_000, -128_000], [192_000, -128_000], [192_000, 128_000], [-128_000, 128_000]] });
+  assert.deepEqual(streamSnapshot([WORLD[0], ground(4)], 'w').ground.extent, [-100, -100, 100, 100]);
+  assert.deepEqual(streamSnapshot([WORLD[0], ground(5), place], 'w').ground.extent, [-128, -128, 192, 128]);
+  Object.assign(groundTime, { sheets: undefined, box: null, bounds: null, now: null, named: null });
+  try {
+    const s = new SceneFromStream('w', () => {}); s.receive({ t: 'snapshot', s: { nodes: [WORLD[0], ground(4)], removed: [] } }); assert.equal(groundTime.bounds, null);
+    s.receive({ t: 'part', p: { nodes: [ground(5), place], removed: [] } }); assert.deepEqual(groundTime.bounds, [-128, -128, 192, 128]);
+    s.receive({ t: 'part', p: { nodes: [ground(4)], removed: ['ext'] } }); assert.equal(groundTime.bounds, null);
+  } finally { Object.assign(groundTime, { bounds: null, now: null, named: null }); }
+});

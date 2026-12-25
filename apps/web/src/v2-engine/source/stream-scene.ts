@@ -146,13 +146,22 @@ export function speciesDefs(params: unknown): string[] {
   return Array.isArray(p) ? p.flatMap((x) => (typeof (x as { def?: unknown } | null)?.def === 'string' ? [(x as { def: string }).def] : [])) : [];
 }
 
+/** The bounds the world says it has, m: the outline of the place that is them (land a creator added); null: it says none. */
+function boundsOf(nodes: Iterable<NodeRec>): { id: string; box: [number, number, number, number] } | null {
+  for (const n of nodes) if (n.bounds && (n.outline?.length ?? 0) >= 3) {
+    const xs = n.outline!.map((p) => p[0]), zs = n.outline!.map((p) => p[1]);
+    return { id: n.id, box: [m(Math.min(...xs)), m(Math.min(...zs)), m(Math.max(...xs)), m(Math.max(...zs))] };
+  }
+  return null;
+}
+
 const watersOf = (nodes: readonly NodeRec[]) => { const w = new Waters(); w.take(nodes); return w.list; };
 /** The snapshot of the world the stream's nodes hold. */
 export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER, land: SheetGround | null = null): StreamSnapshot {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const ground = nodes.find((n) => plainKind(n.kind).endsWith(':ground') && (n.tiles || n.far));
   const heights = land ?? tileHeights(ground);
-  const ext = ('keys' in heights ? landOfTiles(heights.keys()) : null) ?? landIn(ground?.farBox ?? land?.covered() ?? [-500, -500, 500, 500]);
+  const said = boundsOf(nodes)?.box, ext = ('keys' in heights ? landOfTiles(heights.keys(), said) : null) ?? landIn(ground?.farBox ?? land?.covered() ?? [-500, -500, 500, 500], said);
   const defs = new Map<string, StoredDef>(), entities: Entity[] = [], held: Entity[] = [], plain = new Set<string>();
   const own = worldDefs(nodes);
   for (const n of nodes) {
@@ -249,6 +258,12 @@ export class SceneFromStream {
     if (!this.names) { groundTime.named = groundTime.named ? { ...n, tilesChanged: undefined } : n; return; }
     this.names = null; groundTime.named = null; groundTime.now = tileHeights(n); groundTime.sheets = null; // small again
   }
+  /** The place that says the world's bounds, as it is now. */
+  private saidBy: string | null = null;
+  private says(nodes: readonly NodeRec[], removed: readonly string[]): void {
+    if (this.saidBy && removed.includes(this.saidBy)) { this.saidBy = null; groundTime.bounds = null; }
+    const b = boundsOf(nodes); if (b) { this.saidBy = b.id; groundTime.bounds = b.box; }
+  }
   /** A world that has grown large while the page is open: by its sheets, once all are here. */
   private turn(): void { if (this.names && this.sheets().has(this.names)) groundTime.sheets = this.sheets(); }
   private sheets(): SheetGround { if (!this.land) { this.land = new SheetGround(); this.land.ask = (squares) => this.ask(squares); } return this.land; }
@@ -258,6 +273,7 @@ export class SceneFromStream {
     const c = msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : undefined;
     if (!c) return;
     if (this.waters.take(c.nodes, c.removed, msg.t === 'snapshot') && this.done) groundTime.waters = this.waters.list; // dug, filled, raised or taken away: the layer draws it so
+    this.says(c.nodes, c.removed); // before the ground: both change in one message
     if (this.done) { for (const n of c.nodes) if ((n.tiles || n.far) && plainKind(n.kind).endsWith(':ground')) this.again(n); return; } // a creator shapes the ground: the layer takes it (ground-maker.ts)
     for (const id of c.removed) this.nodes.delete(id);
     for (const n of c.nodes) this.nodes.set(n.id, n);
