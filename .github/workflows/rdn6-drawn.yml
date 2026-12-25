@@ -1,0 +1,35 @@
+# Trial, never merged: drawn edits of the ground, two seeds, on three heads.
+name: trial-rdn6-drawn
+on: { push: { branches: [trial/rdn6-drawn] } }
+permissions: { contents: read }
+concurrency: { group: trial-rdn6-drawn, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { working-directory: v2, shell: 'bash -eo pipefail {0}' } }
+jobs:
+  drawn:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [ e399f7114c1d2e8608502b1bd86a8f33ecb3600a, 3709ce0e29553cb1bcd139eaa024b2653410a0cd, 47e54c87fe40830969cac112187375257d2f3ef1 ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2, ref: "${{ matrix.ref }}" }
+      - name: The pinned toolchain
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          git log -1 --format='%H of %P'
+      - name: Built
+        run: cargo test -p sim --lib --locked --no-run 2>&1 | tail -20
+      - name: Two seeds
+        run: |
+          pids=(); bad=0
+          for s in 201 202; do
+            ( RUST_BACKTRACE=1 RANDOM_SEED=$s RANDOM_EDITS=200 cargo test -p sim --lib --locked -- random_edits_of_platforms --nocapture > ../.rd$s.log 2>&1 ) & pids+=($!)
+          done
+          for p in "${pids[@]}"; do wait "$p" || bad=1; done
+          for s in 201 202; do echo "== seed $s"; tail -60 ../.rd$s.log | cut -c1-3000; done
+          exit $bad
