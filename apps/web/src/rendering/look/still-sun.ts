@@ -6,13 +6,14 @@
  *  it has no edge to see; and it knows nothing of the camera, so nothing comes, goes or changes while one moves. What stands
  *  outside the box keeps its shadow in the page's square (still-sides.ts).
  *
- *  It is drawn anew when the sun has turned a little (SUN_STEP), or a still thing has come, gone or moved: a portion of its
- *  triangles a frame, into a spare map, which takes the other's place once it is complete. A change in between begins the
- *  round again. Until the first one is complete the page keeps its own. What moves keeps its shadow in the sun's own map. */
+ *  It is drawn anew when the sun has turned a little (SUN_STEP), or a still thing has come, gone or moved; not when the page
+ *  only says that one has changed and it casts as before. A portion of its triangles a frame goes into a spare map, which
+ *  takes the other's place once it is complete. A change in between begins the round again. Until the first one is complete
+ *  the page keeps its own. What moves keeps its shadow in the sun's own map. */
 import * as THREE from 'three';
 import type { StillShadow } from '../SunShadowCache.ts';
-import { dress, passOver, StillSides, type Box, type Sides } from './still-sides.ts';
-import { holdsAll, standOf, StillThings, type Stand } from './still-things.ts';
+import { dress, follow, passOver, StillSides, type Box, type Copies, type Sides } from './still-sides.ts';
+import { countOf, holdsAll, isMany, movesOf, printOf, standOf, StillThings, type Stand } from './still-things.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 import { tellSunRim } from './sun-shade.ts';
 
@@ -78,6 +79,11 @@ export function castersOf(roots: readonly THREE.Object3D[], portion = PORTION): 
   return out;
 }
 
+/** All that a mesh's shadow depends on. Copies on their way are not in the map: their steps change nothing here. */
+function shadeOf(m: THREE.Mesh, triangles: number, copies?: Copies): string {
+  const { position } = m.geometry.attributes, { side, shadowSide, alphaTest } = m.material as THREE.Material;
+  return [m.id, m.geometry.id, (position as THREE.BufferAttribute | undefined)?.version, triangles, side, shadowSide, alphaTest, printOf(m.matrixWorld), copies ? `v${copies.version}` : isMany(m) ? movesOf(m) + countOf(m) / 1e6 : 0].join();
+}
 /** What casts in a map, as it stood when it was drawn. */
 type Holds = Map<THREE.Mesh, Stand>;
 const NONE: readonly THREE.Object3D[] = [], NOTHING: Holds = new Map();
@@ -104,6 +110,10 @@ export class StillSun implements StillShadow {
   private roundOf: Holds = NOTHING;
   private shownOf: Holds = NOTHING;
   private out: readonly THREE.Object3D[] = NONE;
+  /** The same three as one text each. */
+  private shade = '';
+  private roundShade = '';
+  private shownShade = '';
   private readonly sides = new StillSides();
   /** Copies drawn together that stand on both sides of the walls; and of those, the ones whose inner copies the map shown holds. */
   private both: ReadonlyMap<THREE.Mesh, Sides> = new Map();
@@ -117,6 +127,7 @@ export class StillSun implements StillShadow {
   private readonly drawnFor = new THREE.Vector3();
   /** Where the round is: the next part, or -1 for none under way. When it was first wanted, ms. */
   private at = -1;
+  private pass: THREE.WebGLRenderer['shadowMap'];
   private since = 0;
   private portion = PORTION;
   private stale = true;
@@ -125,7 +136,12 @@ export class StillSun implements StillShadow {
 
   constructor(renderer: THREE.WebGLRenderer, baked: THREE.DirectionalLight) {
     this.renderer = renderer; this.baked = baked;
-    baked.userData.stillShadow = this satisfies StillShadow;
+    baked.userData.stillShadow = this satisfies StillShadow; this.pass = renderer.shadowMap;
+  }
+  /** The graphics context was lost and is back: three has a new shadow pass and every map is empty. The page's own is drawn at once, and serves until this one is whole again. */
+  private startOver() {
+    this.pass = this.renderer.shadowMap; this.pass.needsUpdate = true; if (this.shown) this.baked.shadow.map = this.was;
+    this.spare ??= this.shown; this.shown = null; this.at = -1; this.stale = this.hurry = true; this.shownOf = NOTHING; this.leaveOut();
   }
   get ready(): boolean { return !!this.shown; }
   private light(): THREE.DirectionalLight {
@@ -138,13 +154,15 @@ export class StillSun implements StillShadow {
   /** Before each draw, when the page has set the sun and before it hides anything. */
   aim(box: Box, sun: THREE.DirectionalLight, now: number, atOnce = false) { const from = performance.now(); this.plan(box, sun, now, atOnce); this.stats.aim = Math.max(this.stats.aim, performance.now() - from); }
   private plan(box: Box, sun: THREE.DirectionalLight, now: number, atOnce: boolean) {
+    if (this.pass !== this.renderer.shadowMap) this.startOver();
     this.dir.copy(sun.position).sub(sun.target.position).normalize();
     const source = this.baked.userData.shadowSource as { statics(): readonly THREE.Object3D[]; revision(): number } | undefined, key = box.join();
     if (!source || !(sun.intensity > 0)) return;
-    const top = topOf(this.baked), revision = source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0), other = key !== this.box, anew = this.things.changed(top, now) || revision !== this.revision || other;
+    const top = topOf(this.baked), revision = source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0), other = key !== this.box, moved = this.things.changed(top, now) || other; let anew = moved || revision !== this.revision;
     if (other) this.shownOf = NOTHING;   // of another box: the page draws all until this one's map is there
+    if (anew) { this.revision = revision; this.box = key; this.collect(top, source.statics(), now, box); anew = moved || this.shade !== (this.at < 0 ? this.shownShade : this.roundShade); }
     if (anew) {
-      this.revision = revision; this.box = key; this.collect(top, source.statics(), now, box); this.stale = this.hurry = true;
+      this.stale = this.hurry = true;
       if (this.shown) this.renderer.shadowMap.needsUpdate = true;   // the page draws its shadows in every second picture only: what came has its own in this one
     }
     if (!this.shown && !this.parts.length) return;   // a world still on its way: an empty map would take the place of the page's own
@@ -162,14 +180,14 @@ export class StillSun implements StillShadow {
     ask('onBeforeShadow'); this.held = this.things.gather(top, roots, now); const parts: Part[] = [], cast: Holds = new Map(), sum = new Map<THREE.Mesh, number>(), all = new Set<THREE.Mesh>(), both = new Map<THREE.Mesh, Sides>(), outside = { things: 0, copies: 0, blocks: 0, triangles: 0 };
     this.groups = this.held.map((root) => { const of = castersOf([root]);
       for (const p of of) {
-        const side = this.sides.of(p.mesh, box); all.add(p.mesh); if (side === 'out') { outside.things++; outside.triangles += p.triangles; continue; }
+        const side = this.sides.of(p.mesh, box, this.things.of(p.mesh)); all.add(p.mesh); if (side === 'out') { outside.things++; outside.triangles += p.triangles; continue; }
         const share = side === 'in' ? 1 : side.in.length / (side.in.length + side.out.length); if (side !== 'in') { both.set(p.mesh, side); outside.copies += side.out.length; outside.blocks += side.blocks.length; outside.triangles += p.triangles * (1 - share); }
         if (share) parts.push(side === 'in' ? p : { ...p, sides: side, triangles: p.triangles * share }); sum.set(p.mesh, (sum.get(p.mesh) ?? 0) + p.triangles);
       }
       return { root, casters: [...new Set(of.map((p) => p.mesh))] }; });
     this.sides.keep(all); this.both = both; this.stats.outside = outside;
-    for (const [mesh, triangles] of sum) cast.set(mesh, standOf(mesh, triangles));
-    this.parts = parts; this.cast = cast; ask('onBeforeRender'); this.leaveOut();
+    for (const [mesh, triangles] of sum) cast.set(mesh, standOf(mesh, triangles, this.things.of(mesh)?.loose));
+    this.parts = parts; this.cast = cast; this.shade = [...sum].map(([m, n]) => shadeOf(m, n, this.things.of(m))).sort().join(' '); ask('onBeforeRender'); this.leaveOut();
   }
   /** A root whose casters are all held goes whole; of any other the held ones alone, so that one copy that came does not bring back the rest. */
   private leaveOut() {
@@ -185,7 +203,7 @@ export class StillSun implements StillShadow {
   /** For the page's own pass, which leaves out what this map holds: of what stands on both sides of the walls it draws the copies outside. */
   outside(scene: THREE.Object3D): () => void {
     const undo: (() => void)[] = [], blocks: THREE.Object3D[] = [];
-    for (const m of this.split) { const side = this.both.get(m)!; if ((m as THREE.BatchedMesh).isBatchedMesh) undo.push(passOver(m as THREE.BatchedMesh, side.in)); else for (const b of side.blocks) blocks.push(dress(b, m)); }
+    for (const m of this.split) { const side = this.both.get(m)!; if ((m as THREE.BatchedMesh).isBatchedMesh) undo.push(passOver(m as THREE.BatchedMesh, side.in)); else { for (const b of side.blocks) blocks.push(dress(b, m)); if (side.loose) blocks.push(follow(side.loose, m)); } }
     const { children } = scene; if (blocks.length) { scene.children = [...children, ...blocks]; undo.push(() => { scene.children = children; }); }
     return () => { for (const u of undo) u(); };
   }
@@ -193,7 +211,7 @@ export class StillSun implements StillShadow {
     const l = (this.spare ??= this.light()), { shadow } = l, cam = shadow.camera, { texel, up, deep, far } = fitSun(box, this.dir.toArray()); cam.up.set(...up);
     l.target.position.set((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2); l.position.copy(l.target.position).addScaledVector(this.dir, deep);
     Object.assign(cam, { left: -WIDE / 2 * texel, right: WIDE / 2 * texel, top: HIGH / 2 * texel, bottom: -HIGH / 2 * texel, near: 0, far }); cam.updateProjectionMatrix();
-    l.updateMatrixWorld(); l.target.updateMatrixWorld(); this.drawnFor.copy(this.dir); this.at = 0; this.stale = false; this.round = this.parts; this.roundOf = this.cast;
+    l.updateMatrixWorld(); l.target.updateMatrixWorld(); this.drawnFor.copy(this.dir); this.at = 0; this.stale = false; this.round = this.parts; this.roundOf = this.cast; this.roundShade = this.shade;
     this.stats.begun++; this.stats.texel = texel;
   }
 
@@ -228,7 +246,7 @@ export class StillSun implements StillShadow {
   }
   private swap() {
     const next = this.spare!, { shadow } = this.baked, { texel } = this.stats; if (!this.shown) this.was = shadow.map as THREE.WebGLRenderTarget | null;
-    this.spare = this.shown; this.shown = next; this.shownFor.copy(this.drawnFor); this.at = -1; this.stats.rounds++; this.stats.parts = this.round.length; this.shownOf = this.roundOf; this.hurry = this.stale; this.leaveOut();
+    this.spare = this.shown; this.shown = next; this.shownFor.copy(this.drawnFor); this.at = -1; this.stats.rounds++; this.stats.parts = this.round.length; this.shownOf = this.roundOf; this.shownShade = this.roundShade; this.hurry = this.stale; this.leaveOut();
     shadow.map = next.shadow.map; shadow.matrix.copy(next.shadow.matrix); shadow.mapSize.set(WIDE, HIGH); shadow.radius = Math.max(1, BLUR / texel); shadow.normalBias = OFF; shadow.bias = -0.03 / next.shadow.camera.far;
     shadow.needsUpdate = false;   // the page asks for the first pass of all to draw into this light's map (daylight.ts): not into ours
     tellSunAt({ sun: this.baked, baked: this.baked });   // the picture just being drawn already asks
@@ -246,9 +264,11 @@ export function stillSun(): LookFrame {
   return {
     id: 'still-sun', order: -95, // after the sun's own strength, before whoever reads its maps
     start() { const unask = lookProbe('__stillSun', () => still?.stats); return () => { unask(); stop(); sunAtUniforms.tSunStill.value = null; }; },
-    frame({ renderer, light, tier, shot, record: { light: { wholeShadows }, subjects: { box } } }: LookFrameContext) {
+    frame({ renderer, light, daylight, tier, shot, record: { light: { wholeShadows }, subjects: { box } } }: LookFrameContext) {
       tellSunAt(light); tellSunRim(light.sun.shadow);
       if (!wholeShadows || !box || tier !== 'full' || !light.baked || renderer.capabilities.maxTextureSize < WIDE) { if (still) stop(); return; }
+      // until the world has a clock the page puts up a sun of its own (../../daylight.ts): a map for that one would hold half a world, and at night nothing would be added to it. A world without a clock keeps the page's own map
+      if (daylight === null && !still?.ready) return;
       (still ??= new StillSun(renderer, light.baked)).aim(box, light.sun, performance.now(), shot);
     },
   };

@@ -598,6 +598,12 @@ world's config and clock are taken from the page the site sent; the stream, the 
 real servers, as for any visitor. There is no local world, server or port. Each page is a fresh browser context with no
 stored state, so nobody is signed in. `--dist-before` compares two builds.
 
+**One moment, many runs.** `--keep <dir>` saves what the page loads (its document, the world's state, kinds, models) into a
+folder while a run goes on as usual; `--kept <dir>` answers later runs from there. Every clock of the page and its workers
+then stands at the moment that was kept, so each run shows the same world, on any machine, and the live world is visited
+once. Model files that the folder lacks still come from their real address; anything else it lacks is answered "not
+there" and named. Nothing is sent and no socket is opened. It works with `--dist` as well as with the page as released.
+
 **One page, both sides.** Where the page can flip the look (`window.__soulsLookNext`), both frames and all timings come
 from one page load, off and on in turn. `--reload` loads a page for each side: slower, and the only way to see what the
 look does at a page's start.

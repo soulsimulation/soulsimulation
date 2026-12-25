@@ -25,7 +25,7 @@ const entry = (over: Partial<ManyFiles> = {}): ManyFiles => ({ things: ['tower',
 
 beforeEach(() => { said.nodes.clear(); for (const o of ownModels.values()) clearTimeout(o.timer); ownModels.clear(); (LOOK_MANY as Map<string, string[]>).set('w', ['tower', 'tower-panes']); manyIn('w', true); });
 /** One view of a tower and its panes, two things of the world; `frames` draws. */
-function view(t: TestContext, many = [entry()]) {
+function view(t: TestContext, many = [entry()], tier: 'full' | 'phone' = 'full') {
   const scene = new THREE.Scene(), asked: string[] = [], own: string[] = [], come = new Map<string, { yes(): void; no(): void }>(), drawn: string[] = [], dressed: string[] = [];
   const put = (name: string): OwnModel => {
     const thing = new THREE.Group(), holder = new THREE.Group(); thing.userData.entity = `e_${name}`; holder.name = `mesh ${name}`; thing.add(holder); scene.add(thing);
@@ -35,7 +35,7 @@ function view(t: TestContext, many = [entry()]) {
   const things = ['tower', 'tower-panes'].map(put);
   levelSource.load = (f) => new Promise((yes, no) => { asked.push(f); come.set(f, { yes: () => yes(file(f, asked.indexOf(f))), no: () => no(Error('gone')) }); });
   const target = { now: null as unknown }, renderer = { getRenderTarget: () => target.now, setRenderTarget: (x: unknown) => { target.now = x; }, render: () => {} } as unknown as THREE.WebGLRenderer;
-  const feature = manyFiles(), ctx = { renderer, scene, record: { detail: { many } }, changed: true, shot: false, dress: (o: THREE.Object3D) => o.traverse((x) => { if ((x as THREE.Mesh).isMesh) { let p = x.parent; while (p && p.userData.entity === undefined) p = p.parent; dressed.push(`${p?.userData.entity}`); } }) } as unknown as LookFrameContext;
+  const feature = manyFiles(), ctx = { renderer, scene, record: { detail: { many } }, changed: true, shot: false, tier, dress: (o: THREE.Object3D) => o.traverse((x) => { if ((x as THREE.Mesh).isMesh) { let p = x.parent; while (p && p.userData.entity === undefined) p = p.parent; dressed.push(`${p?.userData.entity}`); } }) } as unknown as LookFrameContext;
   let stop = feature.start!(ctx) as () => void;
   const picture = () => { const out = new Set<string>(); scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && !o.userData.shadowProxy && o.name !== 'shadow-proxy hook') out.add(o.name.startsWith('own') ? o.name : 'files'); }); return [...out].sort().join(' + '); };
   const frames = async (n = 30) => { for (let i = 0; i < n; i++) { feature.frame!(ctx); drawn.push(picture()); await tick(); } };
@@ -92,7 +92,13 @@ void test('own models wait only where the look is wanted, only so long, and neve
   manyIn('w', false); addOwn(one()); assert.equal(load.mock.callCount(), 3);
   t.mock.method(console, 'warn', () => {}); const scene = new THREE.Scene(), options = { worldId: 'w', tier: 'full' as const, search: '?look=next', renderer: {} as THREE.WebGLRenderer, scene, available: true };
   ownModels.clear(); const look = new LookSwitch(options, () => Promise.reject(Error('gone'))); addOwn(one()); assert.equal(load.mock.callCount(), 3); await look.probe().set(true); assert.equal(load.mock.callCount(), 4); look.dispose(); assert.equal(ownModels.size, 0);
-  for (const over of [{ search: '' }, { search: '?look=next&shot' }, { worldId: 'other' }, { available: false }]) { const n = load.mock.callCount(), s = new LookSwitch({ ...options, ...over }, () => new Promise(() => {})); addOwn(one()); assert.equal(load.mock.callCount(), n + 1, JSON.stringify(over)); s.dispose(); }
+  for (const over of [{ search: '' }, { search: '?look=next&shot' }, { worldId: 'other' }, { available: false }, { tier: 'phone' as const }]) { const n = load.mock.callCount(), s = new LookSwitch({ ...options, ...over }, () => new Promise(() => {})); addOwn(one()); assert.equal(load.mock.callCount(), n + 1, JSON.stringify(over)); s.dispose(); }
+});
+
+void test('a phone draws the own models until the files are there, and never neither', async (t) => {
+  said.set('e_tower', { solids: NEW }); manyIn('w', false); const v = view(t, undefined, 'phone'); await v.frames(); assert.deepEqual(v.own.sort(), ['tower', 'tower-panes']); assert.equal(v.drawn.at(-1), 'own tower + own tower-panes');
+  await v.all(); await v.frames(); assert.equal(v.drawn.at(-1), 'files'); assert.ok(v.drawn.slice(2).every((d) => d === 'files' || d === 'own tower + own tower-panes'), v.drawn.join(' '));
+  ownModels.clear(); v.own.length = 0; v.put('tower'); assert.deepEqual(v.own, ['tower'], 'nor does one that is built later wait');
 });
 
 void test('a stored model of a named thing waits, any other is built as before', async () => {
