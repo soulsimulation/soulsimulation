@@ -12,37 +12,35 @@ const PARS = 'uniform sampler2D uCloudMap;\n';
 /** The page's own block, from its first line to the one that lays it on the sky. */
 const FROM = ' if(d.y>0.015){\n  vec2 p=d.xz/(d.y+.06)', TO = 'col=mix(col,cc,c*(.55+.45*cover));\n }';
 const CLOUDS = /* glsl */` if(d.y>0.0&&uCloud.x>0.0){
-  float cover=uCloud.x,day=uCloud.w,low=1.0-smoothstep(.06,.4,uSunDir.y);
-  vec2 q=d.xz/(d.y+.13)*1.5,p=q+uCloud.yz,away=normalize(d.xz+1e-5);
-  // where there are any: a wide field out of the page's own noise, which drifts as its clouds do
-  float field=texture2D(uNoise,p*.15).r;
-  // small heaps and threads, each turned against the last, so that no two sizes repeat together
-  const mat2 turn=mat2(.83,.557,-.557,.83);vec2 r=turn*p;
-  vec4 heaps=texture2D(uCloudMap,r*.83+.37)-.5,fine=texture2D(uCloudMap,turn*r*2.9+.11)-.5;
-  float torn=heaps.g*.17+fine.g*.08+fine.a*.07;
-  // the same place at its foot, half way up and at its top
-  vec2 rise=away*min(length(q)*.17,.42)*.21,at=p*.21;
-  vec3 body=vec3(texture2D(uCloudMap,at).r,texture2D(uCloudMap,at+rise*.5).r,texture2D(uCloudMap,at+rise).r);
+  float cover=uCloud.x,day=uCloud.w,low=1.0-smoothstep(.06,.4,uSunDir.y),closed=clamp(cover*2.5-1.0,0.0,1.0);
+  vec2 q=d.xz/(d.y+.2)*1.5,p=q+uCloud.yz,away=normalize(d.xz+1e-5);
   // how much there has to be for a cloud: as much of the sky is covered as by the page's own
-  float need=.8-cover*(.15+.73*cover);
-  vec3 deep=body*.6+field*.4-need+torn*vec3(.5,.8,1.0)-vec3(.0,.02,.07);
-  vec3 a=smoothstep(vec3(0.0),vec3(.13,.12,.11),deep);
+  float field=texture2D(uNoise,p*.15).r,wide=field*.4-max(.984-1.21*cover,.06);
+  // what shifts the rims, never by more than a part of their width: small heaps and soft threads, each turned against the last
+  const mat2 turn=mat2(.83,.557,-.557,.83);vec2 r=turn*p;
+  vec4 near=texture2D(uCloudMap,r*.83+.37)-.5,fine=texture2D(uCloudMap,turn*r*2.3+.11)-.5;
+  float heaps=near.g*.07+fine.g*.04,threads=near.a*.12+fine.a*.042;
+  // the same place at its foot, half way up and at its top; r: with heaps on it, b: without
+  vec2 rise=away*min(length(q)*.2,.42)*.2,at=p*.2;
+  vec4 foot=texture2D(uCloudMap,at),middle=texture2D(uCloudMap,at+rise*.5);float peak=texture2D(uCloudMap,at+rise).r;
+  // the foot fades out widely and is torn, the top is round and firmer
+  vec3 a=smoothstep(vec3(-.06,-.02,.0),vec3(.24,.18,.15),vec3(foot.b*.45+foot.r*.15+threads,middle.r*.6+heaps*.8+threads*.4-.03,peak*.6+heaps-.09)+wide);
   // the light: is there less cloud a little nearer to the sun? A low sun reaches the rims alone
-  float before=texture2D(uCloudMap,at+rise*.5+uSunDir.xz/max(length(uSunDir.xz),1e-3)*.027,1.5).r;
-  float lit=clamp(.6-.25*low+(body.y-before)*(1.8+1.2*low)+torn*1.2,0.0,1.0);
-  // the shade below: deeper under more cloud, a little uneven, and in a closed sky in wide patches
-  float uneven=heaps.g*.16+fine.a*.12+(body.x-.5)*.55*clamp(cover*2.5-1.0,0.0,1.0);
-  float thick=(1.0-exp(-max(deep.x,0.0)*8.5))*clamp(.97+uneven,0.0,1.12);
-  // the page's two cloud colours: its sunlit one is whiter under a high sun, its shade takes some of the sky's blue
-  vec3 bright=mix(uCloudLit,vec3(dot(uCloudLit,vec3(.2126,.7152,.0722))),.7*day*(1.0-low));
-  vec3 dark=mix(mix(uCloudShade,bright,.2*(1.0-low)),uZenith,.3+.25*low);bright*=1.1;
-  vec3 foot=mix(bright*.97,dark,min(thick+low*.25,1.1));
-  vec3 side=mix(mix(dark,bright,.5-.35*low),bright,lit),top=mix(mix(dark,bright,.75-.4*low),bright*1.05,lit);
+  vec4 before=texture2D(uCloudMap,at+rise*.5+uSunDir.xz/max(length(uSunDir.xz),1e-3)*.022,1.0);
+  float lit=clamp(.62-.27*low+(middle.b-before.b)*(1.0+1.2*low)+(middle.r-before.r)*1.3+heaps*1.5,0.0,1.0);
+  // the shade below: deeper under more cloud, in a few wide patches
+  float patches=((foot.b-.5)*.55+(foot.r-.5)*.22+threads*.9)*closed+(field-.5)*.35+threads*.35;
+  float thick=(1.0-exp(-max(foot.b*.6+wide+.04,0.0)*(7.0-3.0*closed)))*max(1.0-.34*closed+patches,0.0);
+  thick=1.15*(1.0-exp(-1.7*thick));
+  // the page's two cloud colours: between open sky its sunlit one is whiter under a high sun, and its shade takes some of the blue
+  vec3 bright=mix(uCloudLit,vec3(dot(uCloudLit,vec3(.2126,.7152,.0722))),.7*day*(1.0-low)*(1.0-closed));
+  vec3 dark=mix(mix(uCloudShade,bright,.2*(1.0-low)),uZenith,(.3+.25*low)*(1.0-.8*closed));bright*=1.07;
+  vec3 below=mix(bright*.97,dark,min(thick+low*.25,1.05));
+  vec3 side=mix(mix(dark,bright,.5-.35*low),bright,lit),top=mix(mix(dark,bright,.72-.4*low),bright*1.04,lit);
   // the foot is nearest; where it is open one sees the side, and behind that the top
-  float c=1.0-(1.0-a.x)*(1.0-a.y)*(1.0-a.z);
-  vec3 cc=(foot*a.x+(1.0-a.x)*(side*a.y+(1.0-a.y)*top*a.z))/max(c,1e-3);
+  float c=1.0-(1.0-a.x)*(1.0-a.y)*(1.0-a.z),thin=max(1.0-thick*.8,0.0);
+  vec3 cc=(below*a.x+(1.0-a.x)*(side*a.y+(1.0-a.y)*top*a.z))/max(c,1e-3);
   // light through thin cloud: beside the sun, along the evening's horizon, beside the moon
-  float thin=max(1.0-thick*.8,0.0);
   cc+=uCloudLit*pow(max(dot(d,uSunDir),0.0),6.0)*.25*day*thin;
   cc+=uDusk.rgb*uDusk.w*pow(max(dot(away,normalize(uSun.xz+1e-5)),0.0),2.0)*thin*.45;
   cc+=vec3(.55,.6,.72)*uMoonLight.x*uMoonLight.y*uMoon.w*pow(max(dot(d,uMoon.xyz),0.0),10.0)*thin*.35;

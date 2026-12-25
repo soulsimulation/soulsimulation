@@ -14,14 +14,14 @@ function waves(out: Float32Array, size: number, cells: number, seed: number, amo
       const top = gx[a] * fx + gy[a] * fy, right = gx[b] * (fx - 1) + gy[b] * fy, low = gx[c] * fx + gy[c] * (fy - 1), far = gx[d] * (fx - 1) + gy[d] * (fy - 1), p = top + (right - top) * wx;
       out[o] += amount * (p + (low + (far - low) * wx - p) * wy); } }
 }
-/** Round heaps, `cells` along one side: 1 in the middle of each, 0 between them, laid on `out` times `amount`. */
+/** Round heaps, `cells` along one side: each a dome, 1 in its middle and 0 at a cell's width from it, laid on `out` times `amount`. */
 function heaps(out: Float32Array, size: number, cells: number, seed: number, amount: number) {
   const px = new Float32Array(cells * cells), py = new Float32Array(cells * cells), step = size / cells;
   for (let i = 0; i < px.length; i++) { px[i] = hash(i % cells, (i / cells) | 0, seed); py[i] = hash(i % cells, (i / cells) | 0, seed + 1); }
   for (let y = 0, o = 0; y < size; y++) { const v = (y + 0.5) / step, j = v | 0;
-    for (let x = 0; x < size; x++, o++) { const u = (x + 0.5) / step, i = u | 0; let near = 4;
+    for (let x = 0; x < size; x++, o++) { const u = (x + 0.5) / step, i = u | 0; let near = 1;
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const c = ((j + dj + cells) % cells) * cells + (i + di + cells) % cells, ax = i + di + px[c] - u, ay = j + dj + py[c] - v, q = ax * ax + ay * ay; if (q < near) near = q; }
-      out[o] += amount * (1 - Math.min(1, Math.sqrt(near))); } }
+      out[o] += amount * (1 - near); } }
 }
 /** Spreads a channel evenly over 0 to 1, so that "the highest fifth of it" is a fifth of the sky. */
 function even(v: Float32Array): Float32Array {
@@ -32,13 +32,14 @@ function even(v: Float32Array): Float32Array {
   for (let i = 0; i < v.length; i++) { const t = (v[i] - lo) * k, b = Math.min(BINS - 1, t | 0); v[i] = (count[b] + (count[b + 1] - count[b]) * (t - b)) / v.length; }
   return v;
 }
-/** r: heaped clouds, large and small heaps in one; g: the small heaps on their rims; b: wide waves; a: threads, for what is torn. */
+/** r: heaped clouds, on each heap smaller ones; g: small heaps, for their rims; b: the same clouds without the heaps, for their shade;
+ *  a: soft threads, for what is torn. */
 export function cloudMap(size = CLOUD_MAP_SIZE): THREE.DataTexture {
   const n = size * size, r = new Float32Array(n), g = new Float32Array(n), b = new Float32Array(n), a = new Float32Array(n);
-  waves(r, size, 4, 11, 1.1); waves(r, size, 8, 12, 0.5); heaps(r, size, 8, 21, 0.42); heaps(r, size, 17, 23, 0.16); heaps(r, size, 34, 25, 0.05);
-  heaps(g, size, 9, 31, 0.6); heaps(g, size, 19, 33, 0.4); heaps(g, size, 40, 35, 0.25);
-  waves(b, size, 3, 41, 1); waves(b, size, 7, 42, 0.5); waves(b, size, 15, 43, 0.25);
-  waves(a, size, 9, 51, 1); waves(a, size, 19, 52, 0.6); waves(a, size, 39, 53, 0.4); waves(a, size, 80, 54, 0.25);
+  waves(b, size, 4, 11, 1.1); waves(b, size, 8, 12, 0.5); r.set(b);
+  heaps(r, size, 9, 21, 0.4); heaps(r, size, 18, 23, 0.2); heaps(r, size, 36, 25, 0.1);
+  heaps(g, size, 10, 31, 0.6); heaps(g, size, 21, 33, 0.35);
+  waves(a, size, 7, 51, 1); waves(a, size, 14, 52, 0.6); waves(a, size, 29, 53, 0.35);
   const data = new Uint8Array(n * 4);
   [r, g, b, a].forEach((v, c) => { even(v); for (let i = 0; i < n; i++) data[i * 4 + c] = Math.round(v[i] * 255); });
   const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
