@@ -215,7 +215,7 @@ registerLookFrame({
     const m = copyOf(material, lookMatches(v.tended, material, object)); trials.push(m); return m;
   },
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ earth: worn.filter((w) => w.thing).map((w) => w.mesh.userData.part ?? w.mesh.name), lands: groundUniforms.uGroundEarth.value.map((c) => c.getHexString()), maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
-  frame({ renderer, scene, camera, record, tier, changed, light, target, shot, whole }: LookFrameContext) {
+  frame({ renderer, scene, camera, record, tier, changed, light, target, shot, whole, early }: LookFrameContext) {
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
     const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180; if (trials.length && arrivalOver()) endTrials();
@@ -249,14 +249,15 @@ registerLookFrame({
       }
     }
     const first = !laidAt || now - laidAt < LAYS_MS; // the first stones wait for the notes as well
-    map.step(shot ? Infinity : now + (first ? FIRST_MS : NOTES_MS), whole);
+    const covered = !early && !arrivalOver(); // the first picture is whole, and the page's cover waits for this
+    map.step(shot ? Infinity : now + (covered ? COVERED_MS : first ? FIRST_MS : NOTES_MS), whole);
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
       if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); laidAt ||= now; }
     }
-    if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot);
+    if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot || covered);
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
-    const until = Math.max(performance.now() + WORK_MS, first ? now + FIRST_MS : 0); drift?.update(map, v.drift, camera.position, until);
+    const until = Math.max(performance.now() + (covered ? FIRST_MS : WORK_MS), first ? now + FIRST_MS : 0); drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
       const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture

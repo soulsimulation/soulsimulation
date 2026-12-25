@@ -6,6 +6,7 @@ import { InsideMirror } from '../inside-mirror.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { placedFiles } from '../placed-files.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
+import { arrivalOver } from '../../../arrival-marks.ts';
 import type { LookRecord } from '../record.ts';
 import { lookMatches } from './subjects.ts';
 import { volumeLamps } from './volume.ts';
@@ -68,7 +69,7 @@ registerLookPatch({
 });
 
 /** Seconds between two looks at what stands there. */
-const LOOK_AGAIN = 2;
+const LOOK_AGAIN = 2, LOOK_BEHIND = 0.4;
 const sphere = new THREE.Sphere(), size = new THREE.Vector3(), toSun = new THREE.Vector3(), plain = THREE.Object3D.prototype.onBeforeRender;
 /** What of the scene is in the picture. `left` is not drawn; `still` is drawn without its own hook; `key` names the large
  *  things, so that another one is noticed, but not another level of detail of one. */
@@ -139,7 +140,7 @@ registerLookFrame({
     if (!shot && (ctx.early || !mirror.there(renderer))) return show(record); // #10212
     if (!mirror.busy) {
       // a still picture holds the clock: there frames count, and the picture is taken whole, again until the page has settled
-      if (shot ? ++settled % (settled > 60 ? 60 : 2) : seconds - lookedAt < LOOK_AGAIN) return show(record);
+      if (shot ? ++settled % (settled > 60 ? 60 : 2) : seconds - lookedAt < (arrivalOver() ? LOOK_AGAIN : LOOK_BEHIND)) return show(record); // behind the page's cover, which waits for it, sooner
       lookedAt = seconds;
       subjects = chooseSubjects(scene, record, mirrorPlace.uMirrorAt.value);
       const still = subjects.key === seenKey; seenKey = subjects.key;
