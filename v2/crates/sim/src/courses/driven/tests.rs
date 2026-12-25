@@ -1239,10 +1239,11 @@ fn stopped_anywhere() {
             stops.push(p);
         }
     }
-    let mut count: std::collections::BTreeMap<String, usize> = Default::default();
     let outs: [&[usize]; 6] = [&[], &[0], &[1], &[2], &[3], &[0, 1, 2, 3]];
-    let mut longest = 0;
-    for (k, p) in stops.iter().enumerate() {
+    type Count = std::collections::BTreeMap<String, (usize, usize, usize, u128)>;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let one = |k: usize, count: &mut Count| {
+        let p = &stops[k];
         let from = if k < on_way { "on its way" } else { "anywhere" };
         // Its own boxes cut out of the walkers' ground, as once that is read with it standing there; and not yet.
         for cut in [false, true] {
@@ -1266,7 +1267,6 @@ fn stopped_anywhere() {
                     let mut s = Seek::new(ground.clone(), make.clone(), *p, to);
                     let found = (0..200_000).find_map(|_| s.go(8)).expect("it ends");
                     let ms = begun.elapsed().as_millis();
-                    longest = longest.max(ms);
                     let is = match &found {
                         Found::Way(w) => {
                             drives(&ground, &make, w);
@@ -1275,16 +1275,41 @@ fn stopped_anywhere() {
                         Found::None(_) => "NO WAY",
                         Found::Unsure(_) => "NONE IN TIME",
                     };
-                    *count.entry(format!("{from}, cut {cut}, out {}: {is}", out.len())).or_default() += 1;
-                    if is != "a way" {
-                        println!("STOPS {from} {p:?} cut {cut} out {out:?} to {:?}: {found:?} {ms} ms; {}", to.map(|v| v / M), s.why());
+                    let (asked, tries) = s.took();
+                    let c = count.entry(format!("{from}, cut {cut}, out {}: {is}", out.len())).or_default();
+                    *c = (c.0 + 1, c.1.max(asked), c.2.max(tries), c.3.max(ms));
+                    let far = asked.max(1).ilog2();
+                    let c = count.entry(format!("poses asked under {:7}: {is}", 2usize << far)).or_default();
+                    *c = (c.0 + 1, c.1.max(asked), c.2.max(tries), c.3.max(ms));
+                    if is != "a way" || asked > 100_000 {
+                        println!("STOPS {is} {from} {p:?} cut {cut} out {out:?} to {:?}: {ms} ms; {}", to.map(|v| v / M), s.why());
                     }
                 }
             }
         }
+    };
+    let threads = of("THREADS", 4);
+    let all: Vec<Count> = std::thread::scope(|scope| {
+        let work = || {
+            let mut count = Count::new();
+            loop {
+                let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if k >= stops.len() {
+                    return count;
+                }
+                one(k, &mut count);
+            }
+        };
+        let hands: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        hands.into_iter().map(|h| h.join().expect("no panic")).collect()
+    });
+    let mut count = Count::new();
+    for (k, v) in all.into_iter().flatten() {
+        let c = count.entry(k).or_default();
+        *c = (c.0 + v.0, c.1.max(v.1), c.2.max(v.2), c.3.max(v.3));
     }
-    for (k, n) in count {
-        println!("COUNT {n:6} {k}");
+    for (k, (n, asked, tries, ms)) in count {
+        println!("COUNT {n:6} {k}; at most {asked} poses asked, {tries} tried, {ms} ms");
     }
-    println!("COUNT stops {} longest {longest} ms", stops.len());
+    println!("COUNT stops {}", stops.len());
 }
