@@ -175,9 +175,13 @@ enum Write<'a> {
     Other,
 }
 
-/// Whether `id` is a Soul's body.
+/// The kind of a Soul's body. One that an undo brings back has no Soul's link yet, so the kind says it.
+const BODY: &str = "souls:body";
+
+/// Whether `id` is a Soul's body, or was one's.
 fn is_body(tree: &Tree, id: Id) -> bool {
-    soul_of(tree, id) != id
+    let kind = tree.handle(id).and_then(|h| tree.node(h)).map(|n| n.kind());
+    kind.is_some_and(|k| plain(k.as_str()) == BODY) || soul_of(tree, id) != id
 }
 
 /// `id` and what it is in, the nearest first.
@@ -280,7 +284,7 @@ fn written<'a>(tree: &'a Tree, effects: &'a [Effect], turned: bool) -> Vec<Write
                 } => {
                     let (kind, into) = (kind.as_str(), at(pose.frame.node));
                     out.push(Write::Into(into));
-                    if !matches!(into, At::Whole) {
+                    if !matches!(into, At::Whole) || plain(kind) == BODY {
                         out.push(Write::Comes(kind, *audience));
                     }
                     if !turned {
@@ -413,6 +417,7 @@ impl Closed {
                 up(tree, *id).any(|id| is_body(tree, id)).then_some(RIGHTS)
             }
             Write::Into(At::New(kind)) => self.kinds.contains_key(plain(kind)).then_some(NOT_OPEN),
+            Write::Comes(kind, _) if plain(kind) == BODY => Some(RIGHTS),
             Write::Comes(kind, audience) => (plain(kind) == AUDIENCE_KIND
                 || *audience != Audience::Everyone)
                 .then_some(NOT_OPEN),
