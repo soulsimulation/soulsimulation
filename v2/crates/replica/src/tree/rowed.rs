@@ -300,7 +300,10 @@ mod tests {
         assert_eq!(two.get(&24), Some(&Value::Uint(7)));
         let small = Arc::new(Fields::from([(24, Value::Uint(1))]));
         let of = |to| fields_but(&small, 24, Value::Uint(to));
-        assert!(!Arc::ptr_eq(&of(2), &of(2)), "small fields are each tree's own");
+        assert!(
+            !Arc::ptr_eq(&of(2), &of(2)),
+            "small fields are each tree's own"
+        );
         // What is kept of a change that nobody can ask for again leaves its last holder alone.
         let mut tree = fields(300);
         tree = fields_but(&tree, 24, Value::Uint(2));
@@ -316,8 +319,9 @@ mod tests {
     #[test]
     fn a_small_field_and_many_rows_are_each_trees_own_and_a_refusal_is_told() {
         let (small, large) = (fields(10), fields(300));
-        let own =
-            |f: &Arc<Fields>, rows: &[Value]| fields_with(f, 25, rows, None, None).unwrap().is_none();
+        let own = |f: &Arc<Fields>, rows: &[Value]| {
+            fields_with(f, 25, rows, None, None).unwrap().is_none()
+        };
         assert!(own(&small, &[row(7, 2, 10)]));
         let many = |bytes| (0..300).map(|at| row(at, 2, bytes)).collect::<Vec<_>>();
         assert!(own(&large, &many(ROWS_MOST / 300)));
