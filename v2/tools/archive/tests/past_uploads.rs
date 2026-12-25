@@ -14,7 +14,6 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::kinds::defined;
-use replica::time::{Mapping, TimeEffect};
 use replica::tree::Tree;
 use replica::world_model::Audience;
 use sim::checkpoint::Checkpoints;
@@ -128,6 +127,7 @@ fn every_upload_a_definition_ever_named_is_noted_also_from_a_cut_log() {
         seen.push(a.past_uploads().unwrap().len());
     }
     assert_eq!(seen, [0, 1, 2, 2, 2, 3, 3]);
+    assert_eq!(a.real_at(5 * SECOND), Some(5 * SECOND), "world time is real");
     let all = hashes(&["ab", "cd", "ef"]);
     assert_eq!(a.past_uploads(), Some(&all));
     a.flush().unwrap();
@@ -155,10 +155,6 @@ fn a_fork_s_past_needs_what_its_base_names_and_what_came_after() {
     let _ = std::fs::remove_dir_all(&dir);
     let mut parent = World::new();
     parent.room(1, 1);
-    let mapping = Body::Time(vec![TimeEffect::Mapping(Mapping::new(0, 0, 1, 1).unwrap())]);
-    let mut time = parent.entry(parent.header.zone, vec![]);
-    time.body = mapping;
-    parent.commit(vec![time]);
     let (root, before) = (parent.header.zone, parent.id());
     let named = defined_as(root, before, &upload("ab"));
     part(&parent.header, &mut parent.tree, 0, root, named);
@@ -195,6 +191,9 @@ fn a_fork_s_past_needs_what_its_base_names_and_what_came_after() {
     let mut a = small(Archiver::open_based(&store, PREFIX, &base).unwrap());
     a.push(0, fork.head.clone()).unwrap();
     assert_eq!(a.past_uploads(), Some(&hashes(&["ab"])));
+    // The parent has no clock of its own, as a template: the copy counts its time from the copy, at 59.5 s.
+    assert_eq!(a.real_at(0), Some(59_500_000));
+    assert_eq!(a.real_at(60 * SECOND), Some(119_500_000));
     let (header, root) = (fork.header.clone(), fork.header.zone);
     let after = fork.minter.mint().unwrap();
     let steps = [

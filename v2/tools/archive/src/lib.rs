@@ -46,6 +46,7 @@ use replica::kinds::defined::defines;
 use replica::stream::far::File;
 use replica::stream::named::Named;
 use replica::stream::public::{Projection, project, touched};
+use replica::time::{Line, TimeEffect};
 use replica::tree::Tree;
 use replica::views::{Key, Level, Redactions, View};
 use replica::world_model::Audience;
@@ -2008,6 +2009,19 @@ impl<S: Store> Archiver<S> {
     /// begin with the world's first (`past.rs`).
     pub fn past_uploads(&self) -> Option<&BTreeSet<String>> {
         self.past.names()
+    }
+    /// When world time `at` was, in real time (µs from the Unix epoch), by the time mapping of the records taken so far.
+    /// A copied world's own clock begins at the copy; with no mapping yet, world time is real time, as the world itself
+    /// starts (E7b).
+    pub fn real_at(&self, at: i64) -> Option<i64> {
+        let time = &self.bundler.world().time;
+        let mapping = time.iter().rev().find_map(|t| match t {
+            TimeEffect::Mapping(m) => Some(*m),
+            _ => None,
+        });
+        mapping.map_or(Some(at), |m| {
+            Line::new(m.real_us, m.world_us, m.rate()).x_of(at).ok()
+        })
     }
     pub fn source_base(&self) -> u64 {
         self.based.as_ref().map_or(0, |(_, base)| base.record)

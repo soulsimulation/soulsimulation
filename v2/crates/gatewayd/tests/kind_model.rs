@@ -619,21 +619,21 @@ async fn a_file_only_the_past_needs_is_kept_unless_the_creator_says_it_may_be_lo
     let figures = "\"files\":2,\"bytes\":24,\"most_files\":200,\"most_bytes\":200000000,\
                    \"past_files\":1,\"past_bytes\":12,\"most_past_bytes\":200000000}";
     assert!(said.ends_with(figures), "{said}");
-    for body in ["", "lose", "{\"past\":\"keep\"}", "{\"past\":[\"lose\"]}"] {
+    for body in ["", "anyway", "{\"anyway\":false}", "{\"anyway\":[true]}"] {
         let (status, said) = remove(past, body.as_bytes()).await;
         assert_eq!(status, 409, "{body}: {said}");
         assert!(said.contains("\"refused\":\"upload.in-past\""), "{said}");
     }
     assert!(dir.join(past).is_file(), "kept");
     // What a kind names now is not lost for any word.
-    let lose = b"{\"past\": \"lose\"}";
-    let (status, said) = remove(now, lose).await;
+    let anyway = b"{\"anyway\": true}";
+    let (status, said) = remove(now, anyway).await;
     assert_eq!(status, 409, "{said}");
     assert!(said.contains("\"refused\":\"upload.in-use\""), "{said}");
     let (status, said) = remove(spare, b"").await;
     assert_eq!(status, 200, "{said}");
     assert!(!said.contains("\"past\":"), "{said}");
-    let (status, said) = remove(past, lose).await;
+    let (status, said) = remove(past, anyway).await;
     assert_eq!(status, 200, "{said}");
     assert!(
         said.contains("\"past\":\"lost\"") && said.contains("\"past_files\":0,"),
@@ -641,6 +641,40 @@ async fn a_file_only_the_past_needs_is_kept_unless_the_creator_says_it_may_be_lo
     );
     let left: Vec<bool> = hashes.iter().map(|h| dir.join(h).exists()).collect();
     assert_eq!(left, [true, false, false]);
+    cleared(&dir);
+}
+
+/// A picture may hang by its address in a frame, now or in the recorded past, in words the gateway does not look through:
+/// it is never listed as unused, and goes only when the creator says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_is_never_called_unused_and_goes_only_when_the_creator_says_so() {
+    let dir = uploads_dir("pictures");
+    let (picture, model) = (
+        format!("1220{}", "ab".repeat(32)),
+        format!("1220{}", "cd".repeat(32)),
+    );
+    std::fs::write(dir.join(&picture), b"\x89PNG a picture").unwrap();
+    std::fs::write(dir.join(&model), b"glTF a model").unwrap();
+    let (_c, _, _, base, token) = world_with("pictures", &dir, |u| u).await;
+    past_needs(&dir, i64::MAX, &[]);
+    let (_, list) = http(&base, "GET", "/v2/uploads", &token, b"").await;
+    println!("the list: {list}");
+    for (h, of) in [(&picture, "maybe"), (&model, "unused")] {
+        let row = list.split('}').find(|row| row.contains(h.as_str()));
+        let of = format!("\"use\":\"{of}\"");
+        assert!(row.is_some_and(|row| row.ends_with(&of)), "{of}: {list}");
+    }
+    let at = format!("/v2/uploads/{picture}");
+    let (status, said) = http(&base, "DELETE", &at, &token, b"").await;
+    assert_eq!(status, 409, "{said}");
+    assert!(
+        said.contains("\"refused\":\"upload.maybe-used\""),
+        "{said}"
+    );
+    assert!(dir.join(&picture).is_file(), "kept");
+    let (status, said) = http(&base, "DELETE", &at, &token, b"{\"anyway\":true}").await;
+    assert_eq!(status, 200, "{said}");
+    assert!(!dir.join(&picture).exists(), "removed");
     cleared(&dir);
 }
 

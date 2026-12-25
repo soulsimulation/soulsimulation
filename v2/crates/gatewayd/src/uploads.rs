@@ -29,17 +29,18 @@
 //!   refuse or the figures are told; while it does not say, every file counts as the present's.
 //! - **`GET /v2/uploads`** (the creator's token): the world's files, each `{"hash", "format", "bytes", "state":
 //!   "allowed" | "held"}`, an allowed one with its `use`: `now` (a kind names it), `past` (only the recorded past
-//!   does), `unused`, or `unknown` while the world has not said; with the quota's figures, and the past's
-//!   (`past_files`, `past_bytes`, `most_past_bytes`). **`DELETE /v2/uploads/<hash>`** (the creator's token) removes one
-//!   and frees its share of the quota, unless a kind the world defines names it (`looks.model: "upload:<hash>"`, read
-//!   from the world's own definitions over the sync link): `upload.in-use` (409), naming the kind; `upload.unknown`
-//!   (404) for a file the world does not hold; `upload.in-past` (409) for one only the recorded past needs, unless the
-//!   request's body is `{"past": "lose"}`: replays draw that thing without its model from then on; `upload.unchecked`
-//!   (503) when the world did not say which kinds name it or what its past needs, or not yet since an edit named it
-//!   here or this program started, or an edit naming it passed here and may still reach the world, and nothing is
-//!   removed. A helper's token (`/v2/creator-helper`) neither lists nor removes. A removed file is no longer served
-//!   here, but copies already served may stay in caches for up to a year (`GET /v2/uploads/<hash>` is immutable): the
-//!   answer says so.
+//!   does), `maybe` (a picture no kind names: a frame, a mural or a screen shows one by its address, in words this
+//!   program does not look through), `unused`, or `unknown` while the world has not said; with the quota's figures,
+//!   and the past's (`past_files`, `past_bytes`, `most_past_bytes`). **`DELETE /v2/uploads/<hash>`** (the creator's
+//!   token) removes one and frees its share of the quota, unless a kind the world defines names it (`looks.model:
+//!   "upload:<hash>"`, read from the world's own definitions over the sync link): `upload.in-use` (409), naming the
+//!   kind; `upload.unknown` (404) for a file the world does not hold; `upload.in-past` (409) for one only the recorded
+//!   past needs and `upload.maybe-used` (409) for a picture, unless the request's body is `{"anyway": true}`: what
+//!   still showed it is drawn without it from then on; `upload.unchecked` (503) when the world did not say which kinds
+//!   name it or what its past needs, or not yet since an edit named it here or this program started, or an edit naming
+//!   it passed here and may still reach the world, and nothing is removed. A helper's token (`/v2/creator-helper`)
+//!   neither lists nor removes. A removed file is no longer served here, but copies already served may stay in caches
+//!   for up to a year (`GET /v2/uploads/<hash>` is immutable): the answer says so.
 //! - **`GET /v2/uploads/<hash>`** serves an allowed upload's bytes, with their type and a year's immutable caching
 //!   (the bytes are their hash's); held, removed or unknown is 404. No sign-in: a page draws what a world shows.
 //! - **One at a time:** checks run on a blocking thread, one upload at a time per gateway, each logged with its size,
@@ -60,11 +61,12 @@
 //! - **Naming and removing are one at a time (#6471):** an edit naming an upload passes [`edit_refusal`] and a removal
 //!   marks its file under one lock ([`Naming`]). While a removal is under way, an edit naming that file is refused
 //!   `kind.model-unknown`; an edit that passed before is recorded until its expiry (at most [`NAMED_MOST_US`] on, and
-//!   [`NAMED_SLACK_US`] after), and a removal that finds no kind naming the file in the world still refuses
-//!   `upload.unchecked` until then, so a file is never removed from under a definition on its way. Keeping a file and
-//!   removing one both happen under the store's lock, so a removal never counts a file the store counted and has not
-//!   yet written, nor removes its `.part`. The file is removed on a task of its own that holds the mark until the file
-//!   is gone, so a request dropped meanwhile never unmarks a file still there.
+//!   [`NAMED_SLACK_US`] after; the full time when its expiry is past here, as in a world whose clock is its own), and
+//!   a removal that finds no kind naming the file in the world still refuses `upload.unchecked` until then, so a file
+//!   is never removed from under a definition on its way. Keeping a file and removing one both happen under the
+//!   store's lock, so a removal never counts a file the store counted and has not yet written, nor removes its
+//!   `.part`. The file is removed on a task of its own that holds the mark until the file is gone, so a request
+//!   dropped meanwhile never unmarks a file still there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -140,14 +142,15 @@ struct Naming {
     removing: BTreeSet<String>,
     /// Each hash an edit that passed here named, and until when (unix µs) that edit may still reach the world.
     named: BTreeMap<String, i64>,
-    /// The latest such time of those dropped since, or when this gateway started: an edit it knows nothing of may have
-    /// named any upload until then.
+    /// The latest such time of those dropped since, or when this gateway started and [`NAMED_SLACK_US`] after: an edit
+    /// it knows nothing of may have named any upload until then.
     dropped: i64,
 }
 
 impl Naming {
     /// Whether edits naming `hashes` may go on, at `now`, sent with `expiry`: refused while any is being removed; else
-    /// each is recorded as named until the edit's expiry.
+    /// each is recorded as named until the edit's expiry. That is a world time, and `now` the wall clock's: in a world
+    /// that counts its own from its copy it lies far back here, and says nothing of how long the edit has left.
     fn passes(&mut self, hashes: &[&str], expiry: i64, now: i64) -> bool {
         if hashes.iter().any(|h| self.removing.contains(*h)) {
             return false;
@@ -159,9 +162,9 @@ impl Naming {
             }
             *until > now
         });
-        let until = expiry
-            .min(now.saturating_add(NAMED_MOST_US))
-            .saturating_add(NAMED_SLACK_US);
+        let most = now.saturating_add(NAMED_MOST_US);
+        let left = if expiry > now { expiry } else { most };
+        let until = left.min(most).saturating_add(NAMED_SLACK_US);
         for h in hashes {
             let at = self.named.entry((*h).to_owned()).or_insert(until);
             *at = (*at).max(until);
@@ -231,7 +234,7 @@ impl Uploads {
             count_folder(&folder, &mut store)?;
         }
         let naming = Naming {
-            dropped: crate::socket::unix_us(),
+            dropped: crate::socket::unix_us().saturating_add(NAMED_SLACK_US),
             ..Naming::default()
         };
         Ok(Uploads {
@@ -824,9 +827,21 @@ fn format_of(head: &[u8]) -> &'static str {
     }
 }
 
+/// Whether a kept file of `format` is no model: a picture, which a thing may show by its address and not by its kind.
+fn is_picture(format: &str) -> bool {
+    format != "glb"
+}
+
+/// The format of the kept file at `path`.
+fn format_at(path: &Path) -> &'static str {
+    use std::io::Read;
+    let mut head = [0u8; 4];
+    let read = std::fs::File::open(path).and_then(|mut f| f.read(&mut head));
+    format_of(&head[..read.unwrap_or(0)])
+}
+
 /// The hash-named files of `folder`: each one's hash, format and size.
 fn files_in(folder: &Path) -> Vec<(String, &'static str, u64)> {
-    use std::io::Read;
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -835,11 +850,7 @@ fn files_in(folder: &Path) -> Vec<(String, &'static str, u64)> {
         .filter_map(|e| {
             let name = e.file_name().into_string().ok().filter(|n| is_hash(n))?;
             let meta = e.metadata().ok().filter(std::fs::Metadata::is_file)?;
-            let mut head = [0u8; 4];
-            let n = std::fs::File::open(e.path())
-                .and_then(|mut f| f.read(&mut head))
-                .unwrap_or(0);
-            Some((name, format_of(&head[..n]), meta.len()))
+            Some((name, format_at(&e.path()), meta.len()))
         })
         .collect();
     out.sort();
@@ -868,9 +879,10 @@ pub async fn list(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Respons
         (Some(past), Some(now)) => only_past(past, now),
         _ => BTreeSet::new(),
     };
-    let use_of = |hash: &str| match (&now, &past) {
+    let use_of = |hash: &str, format: &str| match (&now, &past) {
         (Some(now), _) if now.contains_key(hash) => "now",
         (Some(_), Some(past)) if past.names.contains(hash) => "past",
+        (Some(_), _) if is_picture(format) => "maybe",
         (Some(_), Some(past)) if up.settled(past, hash) => "unused",
         _ => "unknown",
     };
@@ -886,7 +898,7 @@ pub async fn list(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Respons
         for (hash, format, bytes) in files {
             // A held one waits for its review: no kind can name it, and it is not "unused".
             let used = match state {
-                "allowed" => format!(",\"use\":\"{}\"", use_of(&hash)),
+                "allowed" => format!(",\"use\":\"{}\"", use_of(&hash, format)),
                 _ => String::new(),
             };
             rows.push(format!(
@@ -915,17 +927,16 @@ fn start_removing(gw: &Arc<Gateway>, hash: &str) -> Option<Removing> {
     })
 }
 
-/// Whether a removal's `body` says that replays may lose the file: `{"past": "lose"}`.
-fn loses_past(body: &[u8]) -> bool {
-    let said = std::str::from_utf8(body).ok().and_then(|t| {
-        let v = json::parse(t).ok()?;
-        Some(v.get("past")?.str()? == "lose")
-    });
-    said.unwrap_or(false)
+/// Whether a removal's `body` says to remove the file though something may still show it: `{"anyway": true}`.
+fn anyway(body: &[u8]) -> bool {
+    let said = std::str::from_utf8(body)
+        .ok()
+        .and_then(|t| json::parse(t).ok());
+    said.is_some_and(|v| v.get("anyway") == Some(&json::Value::Bool(true)))
 }
 
-/// `DELETE /v2/uploads/<hash>`: the creator removes a file no kind of the world names, nor its recorded past unless the
-/// request says so (see the module's notes).
+/// `DELETE /v2/uploads/<hash>`: the creator removes a file no kind of the world names; one its recorded past names, and
+/// a picture, only when the request says so (see the module's notes).
 pub async fn remove(
     State(gw): State<Arc<Gateway>>,
     headers: HeaderMap,
@@ -1005,13 +1016,21 @@ pub async fn remove(
             }
         }
         // What the creator loses on purpose needs no word of the world's past.
-        let lose = loses_past(&body);
-        if lost && !lose {
+        let anyway = anyway(&body);
+        if lost && !anyway {
             return refuse(
                 StatusCode::CONFLICT,
                 "upload.in-past",
                 "no kind names this upload now, but the world's recorded past shows it: without it replays draw that \
-                 thing without its model; nothing was removed ({\"past\": \"lose\"} removes it all the same)",
+                 thing without its model; nothing was removed ({\"anyway\": true} removes it all the same)",
+            );
+        }
+        if !anyway && is_picture(format_at(&path)) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "upload.maybe-used",
+                "a frame, a mural or a screen may show this picture by its address, now or in the recorded past, and \
+                 that is not looked up; nothing was removed ({\"anyway\": true} removes it all the same)",
             );
         }
         let named = up
@@ -1030,7 +1049,7 @@ pub async fn remove(
             );
         }
         let settled = past.is_some_and(|p| up.settled(&p, &hash));
-        if !settled && !lose {
+        if !settled && !anyway {
             return refuse(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "upload.unchecked",
@@ -1331,7 +1350,13 @@ mod naming_tests {
             Some(10 + NAMED_MOST_US + NAMED_SLACK_US)
         );
         // A later pass drops the lapsed records.
-        assert!(n.passes(&[&a], 20, 3_000_000 + NAMED_SLACK_US));
+        let later = 3_000_000 + NAMED_SLACK_US;
+        assert!(n.passes(&[&a], 20, later));
         assert!(!n.named.contains_key(&b));
+        // In a world that counts its time from its copy an expiry lies far back here: the bound holds.
+        n.named.clear();
+        assert!(n.passes(&[&b], 20, later));
+        let most = later + NAMED_MOST_US + NAMED_SLACK_US;
+        assert_eq!(n.named_until(&b, later), Some(most));
     }
 }

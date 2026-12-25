@@ -51,7 +51,9 @@ The gateway counts them from the folder (and its `held` folder) at each start, a
 upload in memory (#6583).
 
 An upload that no kind names any more but that the world's recorded past shows is kept: `DELETE` refuses it
-`upload.in-past`, unless its body is `{"past": "lose"}`, after which replays draw that thing without its model. The world
+`upload.in-past`, unless its body is `{"anyway": true}`, after which replays draw that thing without its model. A picture
+no kind names may still hang by its address in a frame, a mural or a screen, which is not looked up, so it goes only with
+that body too (`upload.maybe-used`). The world
 writes what its past needs to `<world>/uploads.past`, beside the folder. These files count neither as files nor as bytes
 of the world's 200 and 200 MB, up to 200 MB of their own (`--uploads-most-past-bytes <n>`); what they hold over that
 counts with the others, and nothing is removed for it. A world of a release before this one writes no such file: its

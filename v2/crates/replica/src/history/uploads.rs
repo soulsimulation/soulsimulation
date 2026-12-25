@@ -7,8 +7,11 @@
 //! 2. **The world makes the list, the gateway reads it.** The archiver makes the public history from the log's first
 //!    record again at each start and notes the names on the way (`v2/tools/archive`, `past.rs`): no stored minute is
 //!    read for it. The list lies in the world's folder, beside its `uploads` ([`FILE`]).
-//! 3. **It says up to when it is whole** ([`Past::to`], world time, µs): every name the world was given before then is in
-//!    it. A list that is missing or cut short says nothing ([`read`] gives `None`), which a reader never takes for "none".
+//! 3. **It says up to when it is whole** ([`Past::to`], the machine's clock, µs from the Unix epoch, whatever the world's
+//!    own clock says): every name the world was given before then is in it. A list that is missing or cut short says
+//!    nothing ([`read`] gives `None`), which a reader never takes for "none".
+//! 4. **Only models.** A frame, a mural or a screen may show an uploaded picture by its address, in words a Soul wrote;
+//!    those are not looked through, so the gateway never calls a picture unused.
 
 use crate::rules::json;
 use std::collections::BTreeSet;
@@ -22,7 +25,8 @@ const FORMAT: &str = "souls-uploads-past/1";
 /// What the recorded past needs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Past {
-    /// Every upload named before this world time, µs, is in `names`; `i64::MAX` for a world that records no history.
+    /// Every upload named before this time, µs from the Unix epoch, is in `names`; `i64::MAX` for a world that never
+    /// recorded a history.
     pub to: i64,
     pub names: BTreeSet<String>,
 }

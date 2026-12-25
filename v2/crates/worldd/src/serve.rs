@@ -4814,8 +4814,11 @@ fn archive_parts(
             (fresh, viewed) = (false, std::time::Instant::now());
         }
         // None while a record waits to be taken, so what is written holds every name the world had until then.
-        if let (Some(to), Some(names)) = (feed.handover.taken_to(), a.past_uploads()) {
-            uploads.tell(to, names);
+        if let Some(to) = feed.handover.taken_to()
+            && let (Some(real), Some(names)) = (a.real_at(to), a.past_uploads())
+        {
+            let ahead = measures::CLOCK_AHEAD_MS.load(std::sync::atomic::Ordering::Relaxed);
+            uploads.tell(past_uploads::on_machine(real, ahead), names);
         }
         if looked.is_none_or(|at: std::time::Instant| at.elapsed() >= OLDER_EVERY) {
             older_go(&mut a, std::time::Instant::now(), &mut kept);
@@ -6198,6 +6201,7 @@ fn serve(args: &[String]) -> R<()> {
     worldd::removal::watch(dir.clone(), Arc::clone(&text)).map_err(|e| e.to_string())?;
     let (mut off, with) = match &bucket {
         Some(spec) => {
+            past_uploads::recording(&dir);
             let machine = arg(args, "--machine")
                 .cloned()
                 .or_else(|| std::env::var("WORLDD_MACHINE").ok())
