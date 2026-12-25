@@ -11782,6 +11782,11 @@ mod tests {
             }
             assert!(measures::HISTORY_EXPORT.count() >= before + run);
         }
+        let left_out = format!("bundles/00000000/{began:020}");
+        assert!(
+            !measures::HISTORY_EXPORT.fault(&left_out, "again"),
+            "said, and by its name"
+        );
         let _ = std::fs::remove_dir_all(&world.dir);
     }
 
