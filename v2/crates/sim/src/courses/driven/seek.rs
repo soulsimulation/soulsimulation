@@ -369,6 +369,11 @@ impl Seek {
         };
         self.tries -= 1;
         self.since += 1;
+        #[cfg(test)]
+        if std::env::var("TRACE").is_ok() {
+            let t = &self.tried[k];
+            println!("try {k}: at {:?} yaw {} gone {} back {} next {} left {:?} came {:?}", t.pose.at.map(|v| v / 1000), t.pose.yaw / 1000, t.gone / 1000, t.back, t.next, self.left(self.tried[k].pose, self.tried[k].next), self.came);
+        }
         let way = if self.there(self.tried[k].pose) {
             self.way(k, Vec::new())
         } else {
@@ -487,11 +492,29 @@ impl Seek {
         for (n, aim) in aims.into_iter().enumerate() {
             let far = len([aim[0] - mid[0], aim[1] - mid[1]]) > AIM + SQUARE;
             if far || !self.blocks.sees(&self.ground, mid, aim) {
+                #[cfg(test)]
+                if std::env::var("TRACE").is_ok() {
+                    println!("  aim {n} {:?}: {}", aim.map(|v| v / 1000), if far { "far" } else { "not seen" });
+                }
                 continue;
             }
             let Some(line) = self.toward(pose, aim, self.make.turn) else {
                 continue;
             };
+            #[cfg(test)]
+            if std::env::var("TRACE").is_ok() {
+                let was = self.asked;
+                let ok = self.goes(pose, &line);
+                let ends = std::iter::once(&pose).chain(&line).zip(&line);
+                let poses: Vec<Pose> = ends.flat_map(|(a, b)| self.make.between(*a, *b)).collect();
+                let bad = poses.iter().position(|p| !self.clear(*p));
+                let why = bad.map(|k| {
+                    let p = poses[k];
+                    let a = axes(p.yaw);
+                    (k, p.at.map(|v| v / 1000), p.yaw / 1000, self.ground.apart(&self.make, p), self.ground.room(&self.make, p, a))
+                });
+                println!("  aim {n} {:?}: goes {ok}, {} asked, of {}: first bad {why:?}", aim.map(|v| v / 1000), self.asked - was, poses.len());
+            }
             if self.goes(pose, &line) {
                 let line = self.wider(pose, aim, line);
                 if n == 0 {

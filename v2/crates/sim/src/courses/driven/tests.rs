@@ -1313,3 +1313,21 @@ fn stopped_anywhere() {
     }
     println!("COUNT stops {}", stops.len());
 }
+
+#[test]
+#[ignore = "a measurement"]
+fn trace_one() {
+    let make = open_car();
+    let p = Pose { at: [6_036_723, -213_181_154], yaw: 173_188 };
+    let own = beside(p, [0, 0], [850_000, 1_850_000], 0);
+    let mut ground = Ground {
+        from: Some((p.at, make.reach() + M)),
+        own: vec![own.ring],
+        ..cut_square(345 * M, &[own.clone()], None)
+    };
+    ground.about = [0, 1, 2, 3].iter().map(|i: &usize| (put(p.at, axes(p.yaw), make.stands[*i]), 300_000)).collect();
+    println!("stand {:?}", ground.about);
+    let mut s = Seek::new(ground, make, p, [330 * M, -330 * M]);
+    let found = (0..60).find_map(|_| s.go(1));
+    println!("found {:?}", found.is_some());
+}
