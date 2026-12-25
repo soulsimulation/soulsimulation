@@ -84,6 +84,12 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
      the canary of the move that follows. The label and the undo line reach the summary even when it stops. Its undo
      is `rollback-v2.yml -f reseed=<label>`, which takes a turn in the `release` group. Store calls retry a dropped
      connection, a stall or a 5xx with back-off (world-aside's `tried`).
+   - **What a start reads (`release.sh reads`).** Read only, in a dry run too, and asked again by the move before it
+     changes anything: could every world that runs or sleeps, and the directory, start again? A world whose start cannot
+     read a file its settings name is down on every build, and a rehearsal, run without those settings, passes. It is
+     asked in a throw-away unit with the real unit's user, settings files, credentials and start line, as systemd
+     resolves them, drop-ins included. A `no` refuses `release.unreadable` and restarts nothing; one that cannot be
+     asked is `warn: release.reads`. `/etc/souls/reads-check.txt` on the machine says which and what, never a value.
 4. **Move.** The canary world (input `canary`, default the first awake world by name) by `deploy`: rehearsal, pin,
    restart, the canary watch, a rollback by itself on a fault; a sleeping canary is woken for it. Then every other
    world, one at a time, by `deploy --leave-asleep`: a world asleep is pinned and given its entries, not started

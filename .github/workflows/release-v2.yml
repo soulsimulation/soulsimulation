@@ -277,6 +277,15 @@ jobs:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
         run: |
           bash v2/tools/ops/release/release.sh remote stage "$RUNNER_TEMP/bundle" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" | sed 's/^warn: release\.launcher: /::warning title=The launcher::/'
+      # Read only: whether every world and the directory could start again, asked before anything restarts, in a dry run
+      # too. The move asks again.
+      - name: What a start reads
+        if: ${{ inputs.part != 'stage' }}
+        env:
+          RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+        run: |
+          set -o pipefail
+          bash v2/tools/ops/release/release.sh remote reads 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       # #6558: whether the live front door is this release's (release.sh front-door plan, from the proxy.tar it staged),
       # read only: `same`, or `differs` with the path families the live file lacks and how many world lines differ; never
       # a line of either file (the live one holds the machine's port and proxy ranges). First in the move's summary: with

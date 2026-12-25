@@ -258,8 +258,18 @@ test('move: the directory and the origin go on the release once, after the world
     // is-enabled answers, unlogged: each world's worldd is enabled unless DISABLED names it (worldd@<world>)
     // #6198: the connector's unit is disabled until the release enables it (then $LOG.mcp-enabled says so)
     // #6586: worldd@<world> is inactive with last exit 75 (asleep) when ASLEEP names it, else active; unlogged
+    // UNIT: what `systemctl show` says of every unit, and CAT its text, unlogged; without them, that it knows no unit.
+    // systemd-run: the settings files and the credentials as systemd gives them, then the command; its words, to $LOG.asked
+    exe(join(shim, 'systemd-run'), [
+      '[ -z "$NO_RUN" ] || { echo "Failed to start transient service unit" >&2; exit 1; }',
+      'echo "$*" >> "$LOG.asked"',
+      'while [ $# -gt 0 ]; do case $1 in -p) case $2 in EnvironmentFile=*) f=${2#*=}; case $f in -*) f=${f#-}; [ -e "$f" ] || f=/dev/null ;; esac; set -a; . "$f"; set +a ;; Environment=*) export "${2#*=}" ;; LoadCredential=*) c=${2#*=}; CREDENTIALS_DIRECTORY=$LOG.credentials; export CREDENTIALS_DIRECTORY; mkdir -p "$CREDENTIALS_DIRECTORY"; cp "${c#*:}" "$CREDENTIALS_DIRECTORY/${c%%:*}" || { echo "Failed to set up credentials" >&2; exit 243; } ;; esac; shift ;; -*) ;; *) break ;; esac; shift; done',
+      'exec "$@"',
+    ].join('\n'));
     exe(join(shim, 'systemctl'), [
-      'case "$1 $2" in "is-active --quiet") case $3 in worldd@*) w=${3#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) exit 3 ;; esac; exit 0 ;; esac ;; esac',
+      'case "$1 $3 $4" in "show -p LoadState") if [ -n "$UNIT" ]; then printf "LoadState=loaded\\n%s\\n" "$UNIT"; else echo LoadState=not-found; fi; exit 0 ;; esac',
+      'case $1 in cat) printf "%s\\n" "$CAT"; exit 0 ;; esac',
+      'case "$1 $2" in "is-active --quiet") case $3 in worldd@*) w=${3#worldd@}; case " $STILL " in *" ${w%.service} "*) exit 3 ;; esac; case " $ASLEEP " in *" ${w%.service} "*) exit 3 ;; esac; exit 0 ;; esac ;; esac',
       'case "$1 $2 $3 $4" in "show -p ExecMainStatus --value") w=${5#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) echo 75 ;; *) echo 0 ;; esac; exit 0 ;; esac',
       'case "$1 $2" in "is-enabled souls-mcp.service") if [ -f "$LOG.mcp-enabled" ]; then echo enabled; exit 0; fi; echo disabled; exit 1 ;; esac',
       'case "$1" in is-enabled) case " $DISABLED " in *" ${2%.service} "*) echo disabled; exit 1 ;; esac; echo enabled; exit 0 ;; esac',
@@ -282,6 +292,8 @@ test('move: the directory and the origin go on the release once, after the world
     assert.equal(staged.status, 0, staged.stdout + staged.stderr);
     return { env, lib, units, worlds, rel: join(data, 'releases', sha), lines: () => read(log).trim().split('\n') };
   };
+
+  const lines0 = (m) => (existsSync(m.env.LOG) ? m.lines() : []);
 
   // Healthy: both worlds and the gateway first, then one daemon-reload for the changed directory unit, then each
   // service restarted once and asked; the release's programs and units are in place and nothing is left beside them.
@@ -469,6 +481,74 @@ test('move: the directory and the origin go on the release once, after the world
     assert.equal(deadCanary.status, 3, deadCanary.stdout + deadCanary.stderr);
     assert.match(deadCanary.stdout, /refused: release\.canary-not-serving/);
   } finally { live.kill(); }
+
+  // A world's start that cannot read a file its settings name is down on every build, and a rehearsal, run without those
+  // settings, does not see it: the move asks as the unit's own user before anything restarts, and refuses.
+  const reads = machine('reads'), etcOf = reads.env.RELEASE_ETC, keyFile = join(etcOf, 'a.key'), secrets = join(etcOf, 'secrets.env');
+  const asUnit = { ...reads.env, UNIT: `User=souls\nSupplementaryGroups=\nProtectHome=yes\nEnvironment=\nEnvironmentFiles=${join(etcOf, 'directory.env')} (ignore_errors=yes)\nEnvironmentFiles=${secrets} (ignore_errors=yes)` };
+  const note = join(etcOf, 'reads-check.txt'), quietly = lines0(reads);
+  const refusedFor = (why, more = {}) => {
+    for (const cmd of [['reads'], ['move', sha]]) {
+      const r = run(cmd, { ...asUnit, ...more });
+      assert.equal(r.status, 3, r.stdout + r.stderr);
+      assert.match(r.stdout, /refused: release\.unreadable: 3 of 3 could not start again: nothing was restarted \(reads-check\.txt/);
+      assert.ok(!(r.stdout + r.stderr).includes(keyFile) && !r.stdout.includes('SOULS_BACKUP'), 'the log is public');
+      const said = read(note).trim().split('\n');
+      assert.deepEqual(said.map((l) => l.split(' ')[0]), [...reads.worlds.map((w) => `worldd@${w}.service`), 'souls-directory.service']);
+      for (const l of said) assert.match(l, why);
+      assert.equal(statSync(note).mode & 0o777, 0o600);
+      assert.deepEqual(lines0(reads), quietly, 'no world deployed, nothing restarted');
+    }
+  };
+  writeFileSync(secrets, 'SOULS_BACKUP_URL=s3:https://store.test/backup\n');
+  refusedFor(/cannot: SOULS_BACKUP_URL is set and SOULS_BACKUP_KEY_FILE is not/);
+  writeFileSync(secrets, `SOULS_BACKUP_URL=s3:https://store.test/backup\nSOULS_BACKUP_KEY_FILE=${keyFile}\n`);
+  refusedFor(/cannot: the file SOULS_BACKUP_KEY_FILE names is not there or not readable by /);
+  writeFileSync(keyFile, 'too short\n');
+  refusedFor(/cannot: the first line of the file SOULS_BACKUP_KEY_FILE names has fewer than 16 bytes/);
+  writeFileSync(keyFile, 'a passphrase of the test\n');
+  if (process.getuid() !== 0) {
+    chmodSync(keyFile, 0);
+    refusedFor(/not readable by /);
+    chmodSync(keyFile, 0o600);
+  }
+  // a check that cannot ask holds nothing up
+  const unasked = run(['reads'], { ...asUnit, NO_RUN: '1' });
+  assert.equal(unasked.status, 0, unasked.stdout + unasked.stderr);
+  assert.match(unasked.stdout, /^warn: release\.reads: 3 of 3 could not be asked /m);
+  assert.match(read(note), /could not be asked: Failed to start transient service unit/);
+  writeFileSync(`${reads.env.LOG}.asked`, '');
+  const readable = run(['reads'], asUnit);
+  assert.equal(readable.status, 0, readable.stdout + readable.stderr);
+  assert.match(readable.stdout, /^reads: all 3 can read what their start needs$/m);
+  assert.equal(existsSync(note), false, 'the note of an earlier refusal goes');
+  assert.equal(read(`${reads.env.LOG}.asked`), `--quiet --wait --pipe --collect -p RuntimeMaxSec=30 -p User=souls -p ProtectHome=yes -p EnvironmentFile=-${join(etcOf, 'directory.env')} -p EnvironmentFile=-${secrets} /bin/sh -s -- \n`,
+    'as the unit runs, and units of the same settings once');
+  // A drop-in that gives the unit the file as a credential, named in its start line: that one counts, and what the
+  // settings file names, which the unit's user cannot read, does not. `systemctl show` does not print the credential.
+  const kept = join(etcOf, 'kept.key');
+  writeFileSync(kept, 'another passphrase of the test\n');
+  writeFileSync(secrets, `SOULS_BACKUP_URL=s3:https://store.test/backup\nSOULS_BACKUP_KEY_FILE=${join(etcOf, 'not-here')}\n`);
+  refusedFor(/not there or not readable/);
+  const given = { ...asUnit, CAT: `[Service]\nUser=souls\n\n# a drop-in\n[Service]\nLoadCredential=the-key:${kept}\nExecStart=`,
+    UNIT: `${asUnit.UNIT}\nLoadCredential=[unprintable]\nExecStart={ path=/usr/bin/env ; argv[]=/usr/bin/env SOULS_BACKUP_KEY_FILE=\${CREDENTIALS_DIRECTORY}/the-key /bin/program launch a ; ignore_errors=no ; pid=0 }` };
+  for (const cmd of [['reads'], ['move', sha]]) assert.match(run(cmd, given).stdout, /^reads: all 3 can read what their start needs$/m);
+  rmSync(`${reads.env.LOG}.credentials`, { recursive: true });
+  writeFileSync(kept, 'too short\n');
+  assert.match(run(['reads'], given).stdout, /refused: release\.unreadable: 3 of 3 /);
+  rmSync(kept);
+  assert.match(run(['reads'], given).stdout, /refused: release\.unreadable: 3 of 3 /);
+  assert.match(read(note), /cannot: a credential of its unit cannot be set up/);
+  rmSync(join(reads.env.RELEASE_DATA, 'releases', sha, 'moved'), { recursive: true });
+  mkdirSync(join(reads.env.RELEASE_DATA, 'releases', sha, 'moved'));
+  writeFileSync(secrets, `SOULS_BACKUP_URL=s3:https://store.test/backup\nSOULS_BACKUP_KEY_FILE=${keyFile}\n`);
+  // a world that does not run holds no release: a release does not start it
+  writeFileSync(keyFile, 'too short\n');
+  assert.match(run(['reads'], { ...asUnit, STILL: reads.worlds.join(' ') }).stdout, /refused: release\.unreadable: 1 of 1 /);
+  writeFileSync(secrets, 'SOULS_BACKUP_URL=\n'); // no bucket: nothing ships, so nothing is read
+  const goes = run(['move', sha], asUnit);
+  assert.equal(goes.status, 0, goes.stdout + goes.stderr);
+  assert.match(goes.stdout, /^reads: all 3 can read[^]*^move: deploy /m);
 
   // An unhealthy directory: its previous program and unit go back, it is restarted on them, and the release stops
   // before the origin.
