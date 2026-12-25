@@ -65,6 +65,12 @@ export class StaticBatchSnapshot{
    const okay=linked&&parentOkay&&ordinary(o);if(okay){refresh(o);this.matrixUpdates++;}paths.set(o,okay&&o.visible&&isStatic(o));
   }return paths;
  }
+ /** Trial only: which nodes make `unchanged` say no. */
+ changes(){const count:Record<string,number>={},examples:Record<string,string[]>={};const path=(o:THREE.Object3D|null)=>{const out:string[]=[];for(;o&&out.length<5;o=o.parent)out.push((o.name||o.type)+(o.userData.kind?'('+o.userData.kind+')':''));return out.join(' < ');};
+  for(const s of this.records){const o=s.object,why:string[]=[];if(o.parent!==(s.parent?.object??null))why.push('another parent');else if(s.parent&&s.parent.object.children[s.index]!==o)why.push('another place among its parent\'s children');if(!ordinary(o))why.push('own matrix');
+   if(s.complete){if(o.children.length!==s.childCount)why.push(o.children.length>s.childCount?'children added':'children taken away');if(o.visible!==s.visible)why.push(o.visible?'shown':'hidden');if(isStatic(o)!==s.static)why.push('became static or not');}
+   if(!why.length)continue;const k=why.join(' + ');count[k]=(count[k]??0)+1;const e=(examples[k]??=[]);if(e.length<8)e.push(path(o)+(o.children.length>s.childCount?' | new: '+o.children.slice(s.childCount).slice(0,3).map(c=>c.name||c.type).join(','):''));}
+  return {records:this.records.length,count,examples};}
  unchanged(){return this.records.every(s=>s.object.parent===(s.parent?.object??null)&&(!s.parent||s.parent.object.children[s.index]===s.object)&&ordinary(s.object)&&(!s.complete||s.object.children.length===s.childCount&&s.object.visible===s.visible&&isStatic(s.object)===s.static));}
  covered(root:THREE.Object3D,represented:Set<THREE.Mesh>,cache:Map<THREE.Object3D,boolean>){
   if(!cache.size){
