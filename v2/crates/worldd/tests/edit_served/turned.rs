@@ -547,3 +547,55 @@ fn i10197_a_turn_that_cannot_be_done_is_refused_and_the_world_serves_as_it_was()
     assert!(!turned(&t) && may_go_back(&t));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// TRIAL: the turn back is cut off once its record is on the disk and before a checkpoint in one piece is. The next start
+/// says it is done: is there a checkpoint that a build from before reads by then? Once as it goes, once on a disk that
+/// takes no checkpoint.
+#[test]
+fn trial_the_word_that_it_is_turned_back_and_the_checkpoint() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (d, w, _) = world("backword");
+    assert_eq!(turn(&d, &w, Form::Blocks).state, Is::Turned);
+    assert!(ask_for(&w, Form::OnePiece).status.success());
+    let newest_in_blocks = |t: &Seeded| {
+        let r = sim::checkpoint::restore(&t.dir.join("checkpoints")).unwrap().unwrap();
+        (r.root.record, r.tree.cuts_fields())
+    };
+    let mut bad = Vec::new();
+    for full in [false, true] {
+        let t = twin(&d, &w, if full { "full" } else { "goes" });
+        let mut s = serve_by(this_build(), &t, &d.join("s"), None, &[], &[("WORLDD_TEST_TURN", "stop:logged")]);
+        while s.child.try_wait().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(s);
+        println!("TRIAL full={full} cut off: step {:?}, may go back {}, newest checkpoint {:?}", step(&t), may_go_back(&t), newest_in_blocks(&t));
+        let dir = t.dir.join("checkpoints");
+        if full {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        let mut s = serve_by(this_build(), &t, &d.join("s"), None, &[], &[]);
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut said = None;
+        while Instant::now() < end {
+            if said.is_none() && step(&t) == Some(Is::Turned) {
+                said = Some(Instant::now());
+                println!("TRIAL full={full} says turned; newest checkpoint {:?}", newest_in_blocks(&t));
+            }
+            if said.is_some() && !newest_in_blocks(&t).1 {
+                println!("TRIAL full={full} a checkpoint in one piece {:?} after the word", said.unwrap().elapsed());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        println!("TRIAL full={full} the process: {:?}", s.child.try_wait().unwrap());
+        drop(s);
+        let now = (step(&t), may_go_back(&t), newest_in_blocks(&t));
+        println!("TRIAL full={full} at the end: step, may go back, newest checkpoint: {now:?}");
+        if now.1 && now.2.1 {
+            bad.push(full);
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert!(bad.is_empty(), "a rollback is allowed and no checkpoint is one a build from before reads: full={bad:?}");
+}
