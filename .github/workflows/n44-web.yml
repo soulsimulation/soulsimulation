@@ -1,0 +1,30 @@
+# Trial, never merged: the page's own tests and its types on one head. Publishes nothing.
+name: n44-web
+on: { push: { branches: ['trial/n44-web'] } }
+permissions: { contents: read }
+concurrency: { group: 'trial/n44-web-${{ github.sha }}', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', HUSKY: 0 }
+jobs:
+  web:
+    name: page tests ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy: { fail-fast: false, matrix: { part: ['1/3', '2/3', '3/3', 'types'] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: 4cb88ea38111882e283e00c88e979c1e2fa92f44 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.cache/sim-assets, key: "sim-assets-${{ hashFiles('tools/assets/manifest.json') }}", restore-keys: sim-assets- }
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - if: matrix.part == 'types'
+        run: pnpm --filter @souls/web exec tsc --noEmit -p .
+      - if: matrix.part != 'types'
+        run: |
+          shopt -s globstar nullglob
+          node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 --test-shard=${{ matrix.part }} apps/web/src/**/*.test.ts apps/web/src/**/*.test.tsx > "$RUNNER_TEMP/out" 2>&1; code=$?
+          sed -n '/failing tests/,$p' "$RUNNER_TEMP/out" | head -150; grep -E '^(# |ℹ )(tests|pass|fail)' "$RUNNER_TEMP/out"; exit $code
