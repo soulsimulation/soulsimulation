@@ -109,7 +109,7 @@ varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varyi
 uniform sampler2D uGroundColour, uGroundField; uniform vec4 uGroundRegion, uGroundOwn, uGroundMore; uniform float uGroundBase;
 ${GROUND_TINT}
 /** The dust here is that of the ground here: red on what lies in red soil, tan out in the open; and how high the ground lies. */
-float stoneLand = -30000.0, stoneCrack = 0.0; // the land's height here; how deep in a crack
+float stoneLand = -30000.0; // the land's height here
 vec3 stoneDust() {
   vec2 at = ( vStoneAt - uGroundRegion.xy ) * uGroundRegion.z + 0.5; vec4 own = texture2D( uGroundColour, at ); float tended = texture2D( uGroundField, at ).a;
   if ( uGroundRegion.w <= 0.0 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust; stoneLand = own.a + uGroundBase;
@@ -129,20 +129,16 @@ vec4 stoneAt( vec3 p, vec3 by, float off ) { vec4 n = stoneNoise( STONE_TURN * (
 vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   vec4 skin = 0.55 * stoneAt( p, vec3( 4.0 ), 0.0 ) + 0.22 * smoothstep( 0.050, 0.018, px ) * stoneAt( p, vec3( 11.0 ), 3.0 );
   if ( vStoneKind.x < 0.22 ) { vec4 n = stoneAt( p, vec3( 9.0 ), 5.0 ); float t = clamp( ( n.x - 0.62 ) / 0.30, 0.0, 1.0 ); skin -= 0.45 * smoothstep( 0.050, 0.018, px ) * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.30 * n.yzw ); }` : `
-  // the skin of a break: lumps some 8 cm apart, coarse grain, two cracks, then grit; each ends where the
-  // picture could no longer show it
+  // the skin of a break: broad unevenness, the stone's own beds, tipped as it lies and strong in one place and worn away in another,
+  // then grain and grit; each ends where the picture could no longer show it, the beds long before, or from far a stone is striped like wood
   vec4 skin = vec4( 0.30, 0.0, 0.0, 0.0 ); float torn = 0.35 + 0.65 * smoothstep( 0.35, 0.65, stoneNoise( STONE_TURN * p * 0.45 + 17.0 ).x );
-  float show = smoothstep( 0.45, 0.20, px * 2.1 ); vec3 bent = p; if ( show > 0.0 ) { vec4 n = stoneAt( p, vec3( 2.1 ), 0.0 ); bent += 0.02 * n.yzw; skin += 0.46 * show * torn * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
-  show = smoothstep( 0.45, 0.20, px * 5.3 ); float rough = smoothstep( 0.40, 0.62, stoneNoise( STONE_TURN * p * 0.7 + 61.0 ).x ); if ( show > 0.0 ) skin += 0.34 * show * rough * ( stoneAt( bent, vec3( 5.3 ), 11.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ); // coarse in patches, fine between them
-  // two cracks, each on a bent sheet through the stone, open here and closed there
-  show = smoothstep( 0.16, 0.05, px ); if ( show > 0.0 ) for ( float k = 0.0; k < 2.0; k += 1.0 ) {
-    float turn = 6.283 * vStoneKind.x + 1.9 * k; vec3 way = normalize( vec3( cos( turn ), 0.7 * k - 0.25, sin( turn ) ) ); vec4 n = stoneAt( p, vec3( 0.55 ), 41.0 + 9.0 * k ), f = stoneAt( p, vec3( 2.6 ), 45.0 );
-    float off = dot( vStoneOwn, way ) + 1.7 * ( n.x - 0.5 ) + 0.22 * ( f.x - 0.5 ) - ( 1.2 * vStoneKind.y - 0.6 ), wide = 0.05 + 0.8 * px, c = max( 0.0, 1.0 - abs( off ) / wide ) * show * smoothstep( 0.42, 0.60, stoneNoise( p * 0.37 + 53.0 + 7.0 * k ).x );
-    stoneCrack = max( stoneCrack, c ); skin.x -= 0.55 * c; skin.yzw += 0.45 * step( 0.001, c ) * sign( off ) * c / wide * 0.12 * ( way + 1.7 * n.yzw + 0.22 * f.yzw );
-  }
-  show = smoothstep( 0.45, 0.20, px * 11.0 ); if ( show > 0.0 ) skin += ( 0.17 - 0.09 * rough ) * show * ( stoneAt( p, vec3( 11.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
-  if ( vStoneHigh.z > 0.5 ) skin += 0.35 * ( stoneAt( p, vec3( 4.0 ), 0.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.9 * ( stoneAt( p, vec3( 0.75 ), 9.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.8 * smoothstep( 0.16, 0.05, px ) * ( stoneAt( bent, vec3( 0.9, 5.0, 0.9 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ); // in the open its beds are weathered out
-  show = smoothstep( 0.45, 0.20, px * 24.0 ); if ( show > 0.0 ) skin += 0.09 * show * ( stoneAt( p, vec3( 24.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );`}
+  float show = smoothstep( 0.45, 0.20, px * 2.1 ); vec3 bent = p; if ( show > 0.0 ) { vec4 n = stoneAt( p, vec3( 2.1 ), 0.0 ); bent += 0.02 * n.yzw; skin += 0.22 * show * torn * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
+  float fine = 0.15 + 0.85 * smoothstep( 0.38, 0.66, stoneNoise( STONE_TURN * p * 0.9 + 61.0 ).x ), dip = 6.283 * vStoneKind.y; vec2 tip = 0.45 * vec2( cos( dip ), sin( dip ) ); vec3 bed = vec3( p.x, p.y + dot( tip, p.xz ), p.z );
+  show = smoothstep( 0.16, 0.045, px * 4.2 ); if ( show > 0.0 ) { vec4 n = stoneAt( bed, vec3( 0.8, 4.2, 0.8 ), 71.0 ); float t = clamp( ( n.x - 0.36 ) / 0.28, 0.0, 1.0 ); n.yw += n.z * tip; skin += 0.24 * show * torn * vec4( t * t * ( 3.0 - 2.0 * t ) - 0.5, 4.8 * t * ( 1.0 - t ) / 0.28 * n.yzw ); }
+  show = smoothstep( 0.22, 0.08, px * 12.0 ); if ( show > 0.0 ) { vec4 n = stoneAt( bed, vec3( 2.0, 12.0, 2.0 ), 73.0 ); n.yw += n.z * tip; skin += 0.27 * show * fine * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
+  show = smoothstep( 0.45, 0.20, px * 13.0 ); if ( show > 0.0 ) skin += ( 0.15 - 0.06 * fine ) * show * ( stoneAt( p, vec3( 13.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+  if ( vStoneHigh.z > 0.5 ) skin += 0.35 * ( stoneAt( p, vec3( 4.0 ), 0.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.9 * ( stoneAt( p, vec3( 0.75 ), 9.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.55 * smoothstep( 0.16, 0.05, px ) * ( stoneAt( bent, vec3( 0.9, 5.0, 0.9 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ); // in the open its beds are weathered out
+  show = smoothstep( 0.45, 0.20, px * 29.0 ); if ( show > 0.0 ) skin += 0.12 * show * ( stoneAt( p, vec3( 29.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );`}
   return skin; }`)
       .replace('#include <lights_fragment_end>', reach ? '#include <lights_fragment_end>' : `#include <lights_fragment_end>
 reflectedLight.indirectDiffuse *= 1.0 + stoneFromSand * ( 0.5 - 0.5 * inverseTransformDirection( normal, viewMatrix ).y ); // the sand before a rock is lit by the same sky, and sends it back in its own colour: most at the foot, and to what faces down
@@ -167,7 +163,6 @@ ${reach ? '' : 'vec3 stoneFromSand = vec3( 0.0 );'}
     dusty = much * max( dusty, smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ).x - 0.5 ) * 0.8 ) );
   } else {
     dusty = smoothstep( 0.50, 0.98, up + 0.20 * less + 0.3 * low + 0.35 * torn ) * ( 0.55 + 0.45 * smoothstep( -0.20, 0.30, broad + less ) ); // a thin coat that lets the stone through, not a cap
-    dusty = max( dusty, 0.7 * smoothstep( 0.35, 0.80, stoneCrack + torn ) );
     dusty = much * max( dusty, 0.6 * smoothstep( 0.45, 0.80, vStoneHigh.y + torn ) * smoothstep( -0.35, 0.10, up ) );
   }
   // sand blown against it, thinning upwards, in tongues; on one that lies singly only where the wind meets it
