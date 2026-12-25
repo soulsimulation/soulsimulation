@@ -99,10 +99,10 @@ const EDGE_GLSL = `
               float rim = 2.0 + 1.5 * (calmNoise(vWaterWorld.xz / 16.0 + 5.0).x - 0.5) + 0.8 * (bits - 0.5) + 0.3 * (big - 0.5) + 0.05 * (mid - 0.5) + 0.1 * sin(beat) + 0.03 * sin(beat * 3.7 + 9.0 * big);
               calmLine = mix(reach - rim, calmLine, smoothstep(5.0, 7.0, reach)); calmIn = smoothstep(-0.5 * across, 0.5 * across, calmLine);
               float dried = -calmLine + 0.8 * (bits - 0.5) + 0.7 * (mid - 0.5);
-              calmWet = (1.0 - calmIn) * (1.0 - smoothstep(0.5, 1.0, dried)) * mix(1.0, smoothstep(0.3, 0.55, torn), smoothstep(0.15, 0.7, dried)) * smoothstep(0.0, 0.4, reach) * uCalm;
-              float fresh = 1.0 - smoothstep(0.05, 0.5, 0.4 * (big - 0.5) - calmLine), gaps = smoothstep(0.37, 0.5, bits * 0.55 + big * 0.45), wide = 0.008 + 0.05 * gaps * big * (0.2 + 1.6 * mid), at = abs(calmLine - 0.02 - 0.05 * (mid - 0.5) - 0.012 * (small - 0.5)),
-              wetter = calmWet * fresh * smoothstep(0.4, 0.62, torn);
-              calmShore = mix(0.05 * calmWet + 0.3 * wetter, 1.0, calmIn); calmGlint = mix(0.4 * wetter, 1.0, calmIn);
+              calmWet = (1.0 - calmIn) * (1.0 - smoothstep(0.5, 1.0, dried)) * mix(1.0, smoothstep(0.22, 0.62, torn), smoothstep(0.15, 0.7, dried)) * smoothstep(0.0, 0.4, reach) * uCalm;
+              float fresh = 1.0 - smoothstep(0.0, 0.4, 0.4 * (big - 0.5) - calmLine), gaps = smoothstep(0.37, 0.5, bits * 0.55 + big * 0.45), wide = 0.008 + 0.05 * gaps * big * (0.2 + 1.6 * mid), at = abs(calmLine - 0.02 - 0.05 * (mid - 0.5) - 0.012 * (small - 0.5)),
+              wetter = calmWet * fresh * (0.3 + 0.7 * smoothstep(0.25, 0.75, big * 0.7 + mid * 0.3));
+              calmShore = mix(0.05 * calmWet + 0.3 * wetter, 1.0, calmIn); calmGlint = mix(0.16 * wetter, 1.0, calmIn);
               calmFoam = clamp((1.0 - smoothstep(wide * 0.4, wide + across, at)) * min(1.0, 2.0 * wide / across) * max(smoothstep(0.42, 0.56, torn) * gaps * (0.25 + 0.75 * smoothstep(0.3, 0.6, small)), 0.14), 0.0, 0.8) * uCalm; }
             #undef calmBit
 `;
@@ -130,17 +130,17 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
   put('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, mix(0.2, 0.31, smoothstep(10.0, 400.0, length(vWaterWorld - cameraPosition))) + 0.2 * (1.0 - calmIn), uCalm);');
   put('// soft broken streaks, not a W across the bed', `// soft broken streaks, not a W across the bed
         if (all(greaterThan(vWaterWorld.xz, uWithout.xy)) && all(lessThan(vWaterWorld.xz, uWithout.zw))) discard;
-        { float reach = max(vWaterUv.x - ${BED_ABOVE_M}, 0.0), foot = length(fwidth(vWaterWorld.xz)), across = fwidth(vWaterUv.x) + 0.004; calmLine = reach - 2.0;
+        { float reach = max(vWaterUv.x - ${BED_ABOVE_M}, 0.0), foot = length(fwidth(vWaterWorld.xz)), across = fwidth(vWaterUv.x) + 0.004; calmLine = reach - 2.0; float up = smoothstep(25.0, 140.0, cameraPosition.y - vWaterWorld.y);
           if (reach < 7.0) {${EDGE_GLSL}          }
           float out0 = max(calmLine, 0.0), off = out0 + (calmNoise(vWaterWorld.xz / vec2(71.0, 47.0)).x - 0.5) * min(out0 * 0.7, 34.0) + (calmNoise(vWaterWorld.xz / 19.0 + 7.0).x - 0.5) * min(out0 * 0.5, 9.0);
           // from high above the shallows are a narrow seam, half the sea's own blue and half wet sand: at eye height's green and width, or in the sand's tone alone, they glow around the lake
-          float up = smoothstep(25.0, 140.0, cameraPosition.y - vWaterWorld.y); vec3 shoal = mix(uShallow * vec3(0.3, 0.44, 0.4), mix(diffuseColor.rgb, vec3(0.12, 0.115, 0.095), 0.5), up);
+          vec3 shoal = mix(uShallow * vec3(0.3, 0.44, 0.4), mix(diffuseColor.rgb, vec3(0.12, 0.115, 0.095), 0.5), up);
           float film = smoothstep(0.0, 2.4, off), lanes = mix(calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x, 0.5, smoothstep(300.0, 1200.0, foot)) * 0.65 + mix(calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x, 0.5, smoothstep(100.0, 400.0, foot)) * 0.35;
           // water swallows red within a few metres, green next, blue last: over sand it turns to its own blue, and not by way of a green belt
           vec3 seen = exp(-off / (vec3(1.2, 1.6, 4.5) * mix(1.0, 0.6, up))) * (1.0 - clamp(vWaterUv.y, 0.0, 1.0));
-          diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * (0.86 + 0.28 * lanes), shoal, seen), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm);
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * (0.86 + 0.28 * lanes), shoal, seen), uCalm); diffuseColor.a *= mix(1.0, 0.42 + 0.58 * film, uCalm);
           // above the line only wet sand, dark: the ground itself, its grains and shells, shows through it as through the first metre of water
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.043, 0.032), (1.0 - calmIn) * uCalm); diffuseColor.a = mix(0.6 * calmWet, diffuseColor.a, mix(1.0, calmIn, uCalm));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.043, 0.032), (1.0 - calmIn) * uCalm); diffuseColor.a = mix((0.6 - 0.4 * up) * calmWet, diffuseColor.a, mix(1.0, calmIn, uCalm));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.71, 0.67), calmFoam); diffuseColor.a = max(diffuseColor.a, calmFoam); calmShore *= 1.0 - calmFoam; }`);
   // only the sun and lamps are mirrored: the page's last light is a fill that stands in no sky (daylight.ts), and a ripple that threw it back was a pale patch half a metre wide
   put('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>
