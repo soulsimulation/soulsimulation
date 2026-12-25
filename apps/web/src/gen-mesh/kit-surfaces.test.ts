@@ -250,7 +250,7 @@ test('#10723: a weathered kit has programs of its own, and no other surface prog
   worn.material.onBeforeCompile(dusk, {} as THREE.WebGLRenderer); assert.match(dusk.fragmentShader, /#define OLD_NIGHT\nuniform vec4 uEdenWindows;/); assert.match(dusk.fragmentShader, /totalEmissiveRadiance\+=oldGlow;/);
   // A pane carries metres from its own middle and its half size in centimetres; the rest the kit's metres.
   const S = worn.geometry.attributes.edenSurf, P = worn.geometry.attributes.position; let panes = 0;
-  for (let i = 0; i < S.count; i++) if (Math.floor(S.getW(i)) === 10) { panes++; assert.equal(S.getZ(i), 70 + 1000 * 40); assert.ok(Math.abs(Math.abs(S.getX(i)) - 0.7) < 1e-6); } else assert.ok(Math.abs(S.getY(i) - P.getY(i)) < 1e-6);
+  for (let i = 0; i < S.count; i++) if (Math.floor(S.getW(i)) === 10) { panes++; assert.ok(Math.abs(S.getZ(i) * 1e4 - (70 + 1000 * 40)) < 0.01); assert.ok(S.getZ(i) < 10, 'small, or its rounding is as wide as a pixel'); assert.ok(Math.abs(Math.abs(S.getX(i)) - 0.7) < 1e-6); } else assert.ok(Math.abs(S.getY(i) - P.getY(i)) < 1e-6);
   assert.equal(panes, 36);
 });
 

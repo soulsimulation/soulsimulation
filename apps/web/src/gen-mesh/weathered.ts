@@ -23,6 +23,8 @@ const PANE = 10, isPane = (sh: KitShape) => sh.material === 'ceramic' && sh.kind
  *  leaves, and lit as a part of a round bush. Of `grass` it is the fan of a palm, whose stalk points back along its own z. Its corners carry metres from its middle, in its own plane, and how far it reaches. */
 const SPRAY = 11, FAN = 12, isSpray = (sh: KitShape) => isLeaves(sh.material) && sh.kind === 'cone' && sh.segments === 4 && (sh.h ?? 1) <= 0.06;
 
+/** The plate a spray is cut from: round enough that its shadow, which knows nothing of the cut, is no square, and no larger in all. */
+export const sprayPlate = (sh: KitShape): THREE.BufferGeometry | null => (isSpray(sh) && sh.material !== 'grass' ? new THREE.ConeGeometry((sh.r ?? 0.5) * 0.82, sh.h, 8) : null);
 /** What a phone draws of a weathered kit: its shapes in their plain colours, with the program every plain kit has, one draw and no sum of noise
  *  more. A spray would show there as the flat square it is, so a crown is blobs with a few tufts, and a palm's fan one narrow blade: no more
  *  triangles than such a plant had before it had leaves. `colorOf`: the colour of a material, for a shape that names no other. */
@@ -51,7 +53,7 @@ float oldNoise(vec2 at,vec2 cell,float px){vec2 p=at/cell,i=floor(p),f=fract(p);
 `;
 const WEATHER = /* glsl */`
    float axis=floor(ring/16.),kind=ring-axis*16.;bool pane=kind>9.5;vec2 half2=vec2(0.);
-   if(pane){float q=floor(L.z+.5);half2=vec2(mod(q,1000.),floor(q/1000.))*.01;kind=5.;}
+   if(pane){float q=floor(L.z*1e4+.5);half2=vec2(mod(q,1000.),floor(q/1000.))*.01;kind=5.;}
    float h=pane?L.y+1.4:L.y,lying=smoothstep(.55,.8,abs(n.y));
 #ifdef OLD_NIGHT
    oldRoof=1.-.94*lying*step(0.,n.y)*smoothstep(1.9,2.3,L.y);
@@ -98,7 +100,7 @@ const WEATHER = /* glsl */`
    }else if(kind<4.5){ // cloth: faded, with folds
     c=mix(c,vec3(lum)*1.15,.3)*(.82+.3*oldNoise(vec2(along,over*.3),vec2(.22),px));
    }else if(kind<5.5){ // glass: the sky in it, dust on it, something pale behind it here and there
-    // one window is one throw of the dice: which home it is in, to 11 m, and its own number there. Its middle wavers by a centimetre from pixel to pixel: finer cells left specks on the glass
+    // one window is one throw of the dice: which home it is in, to 11 m, and its own number there. Finer cells would split one: its middle is not exact to the millimetre
     float seat=floor(vEdenKS.y*100.+.5);vec2 mid2=pane?vEdenW.xz-normalize(vec2(vEdenN.z,-vEdenN.x)+1e-5)*L.x:floor(vEdenW.xz/2.7);float one=oldHash(floor(mid2/11.+.37)+seat*3.),two=oldHash(floor(mid2/11.+.37)+17.+seat*7.),back=pane?step(.62,one):0.;c=mix(c*.55,mix(vec3(.2,.27,.33),c,.35),smoothstep(-.4,.5,(mid-.5)+(h-1.35)*.8));
     c=mix(c,vec3(.42,.38,.31)*(.75+.35*oldNoise(vec2(wide,1.),vec2(.07),px)),back*.7);dusty=.6;shine=.55+.5*mid;
     if(pane){ // its frame, a bar down the middle of a wide one, dirt in the corners
@@ -109,7 +111,7 @@ const WEATHER = /* glsl */`
      c=mix(c,mix(vec3(.5,.47,.41),vec3(.26,.2,.15),step(.6,two))*(.7+.45*mid),frame);shine=mix(shine,1.6,frame);
 #ifdef OLD_NIGHT
      // a light behind it in the evening, in the homes that are lived in: lamps, now and then a screen; a curtain or a blind before most
-     float lit=uEdenNight.x*step(oldHash(floor(mid2/11.)+71.),uEdenWindows.x*.8)*step(two,.78); // about half the homes, and most of the windows of one
+     float lit=uEdenNight.x*step(oldHash(floor(mid2/11.+.37)+71.),uEdenWindows.x*.8)*step(two,.78); // about half the homes, and most of the windows of one
      if(lit>.001){float fold=oldNoise(vec2(L.x,1.),vec2(.09),px),blind=step(.75,fract(two*13.)),slat=mix(1.,.55+.45*step(.35,fract(L.y/.05)),blind*(1.-smoothstep(.01,.03,px)));
       vec3 lamp=mix(vec3(1.,.56,.22),vec3(1.,.74,.45),fract(one*7.));if(fract(one*31.)>.86)lamp=vec3(.2,.31,.5);
       oldGlow=lamp*lit*(1.-frame)*(.42+.4*fold)*slat*(.65+.5*smoothstep(-half2.y,half2.y,L.y))*(.6+.6*fract(one*17.));c*=1.-.8*lit*(1.-frame);}
@@ -181,8 +183,10 @@ export function weatheredAttribute(sh: KitShape, g: THREE.BufferGeometry, offset
   const p = g.attributes.position, n = p.count, out = new Float32Array(n * 4), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], from = offset ? offset.toArray() : [0, 0, 0];
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const v = p.array[i * 3 + k] + from[k]; out[i * 4 + k] = v; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
   const reach = hi.map((v, k) => v - lo[k]), axis = reach.indexOf(Math.max(...reach)), pane = isPane(sh), word = pane ? PANE + (Math.round(Math.abs(sh.at[0] * 7 + sh.at[1] * 13 + sh.at[2] * 29)) % 97) / 100 : isSpray(sh) ? (sh.material === 'grass' ? FAN : SPRAY) + (Math.round(Math.abs(sh.at[0] * 7 + sh.at[1] * 13 + sh.at[2] * 29)) % 97) / 100 : axis * 16 + (WEATHERED_AS[(sh.material ?? 'paint') as Material] ?? 0);
+  // Its size is one number for all corners, and a small one: the program asks how L changes from pixel to pixel, and a number in the ten
+  // thousands is only exact to millimetres there, as much as a pixel is wide: the glass was full of specks and its frame ragged.
   // `turn`: x runs to the right of one who looks out of it, so that the shader finds the window's middle in the world
-  if (pane) { const u = reach[0] > reach[2] ? 0 : 2, turn = (u === 0 ? sh.at[2] < 0 : sh.at[0] > 0) ? -1 : 1, size = Math.round(reach[u] * 50) + 1000 * Math.round(reach[1] * 50); for (let i = 0; i < n; i++) { const x = (out[i * 4 + u] - (lo[u] + hi[u]) / 2) * turn, y = out[i * 4 + 1] - (lo[1] + hi[1]) / 2; out.set([x, y, size], i * 4); } }
+  if (pane) { const u = reach[0] > reach[2] ? 0 : 2, turn = (u === 0 ? sh.at[2] < 0 : sh.at[0] > 0) ? -1 : 1, size = (Math.round(reach[u] * 50) + 1000 * Math.round(reach[1] * 50)) / 1e4; for (let i = 0; i < n; i++) { const x = (out[i * 4 + u] - (lo[u] + hi[u]) / 2) * turn, y = out[i * 4 + 1] - (lo[1] + hi[1]) / 2; out.set([x, y, size], i * 4); } }
   if (isSpray(sh)) {
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(sh.pitch ?? 0, sh.yaw ?? 0, sh.roll ?? 0, 'YXZ')), e = [new THREE.Vector3(1, 0, 0).applyQuaternion(q), new THREE.Vector3(0, 0, 1).applyQuaternion(q)], size = sh.r ?? 0.5, at = new THREE.Vector3(...sh.at), v = new THREE.Vector3(), normal = g.attributes.normal ?? new THREE.BufferAttribute(new Float32Array(n * 3), 3);
     for (let i = 0; i < n; i++) { v.fromArray(out, i * 4).sub(at); const x = v.dot(e[0]), y = v.dot(e[1]); out.set([x, y, size * Math.SQRT1_2], i * 4); v.multiplyScalar(0.8 / size); v.y += 0.55; v.z += Math.sign(sh.at[2]) * 0.3; v.normalize(); normal.setXYZ(i, v.x, v.y, v.z); }
