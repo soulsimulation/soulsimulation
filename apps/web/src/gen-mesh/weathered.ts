@@ -59,7 +59,7 @@ const WEATHER = /* glsl */`
      vec2 turn=normalize(vec2(dot(dl,dw),dl.x*dw.y-dl.y*dw.x)+vec2(1e-12,0.)),stand=vEdenW.xz-vec2(turn.x*L.x-turn.y*L.z,turn.y*L.x+turn.x*L.z);roof=dot(stand,vec2(.137,.093)); // it is a little uncertain: what follows from it changes smoothly, or a roof speckles
      sheet=floor(L.z/1.22)+7.*floor(L.x/1.9);one=abs(fract(oldHash(vec2(sheet,3.))+roof)-.5)*2.;f=L.x/.2;rib=abs(fract(f)-.5)*2.;}
     float seam=lying>.5?min(abs(fract(L.z/1.22)-.5),1.):abs(fract(wide/1.22)-.5);seam=smoothstep(.5-.012-px*1.2,.5,seam)*(1.-smoothstep(.05,.3,px));
-    c*=.9+.16*one;if(lying>.5&&one>.8)c=mix(c,one>.9?vec3(.035,.033,.032):vec3(.25,.25,.24),.75); // a sheet put on later, or a square of tar
+    c*=.9+.16*one;if(lying>.5)c=mix(c,mix(vec3(.25,.25,.24),vec3(.035,.033,.032),smoothstep(.87,.93,one)),.75*smoothstep(.77,.83,one)); // a sheet put on later, or a square of tar
     c*=1.-.22*smoothstep(.55,.95,rib)*near2;edenBump=rib*.006;edenBumpAmt=near*near2;
     rust=smoothstep(.57,.72,runs*.5+broad*.3+mid*.2+seam*.12);rust=max(rust*.85,smoothstep(.5,.62,mid*.5+fine*.3+broad*.2)*(1.-smoothstep(.05,.35,h))*.8*(1.-lying));
     
@@ -78,8 +78,8 @@ const WEATHER = /* glsl */`
    }else if(kind<4.5){ // cloth: faded, with folds
     c=mix(c,vec3(lum)*1.15,.3)*(.82+.3*oldNoise(vec2(along,over*.3),vec2(.22),px));
    }else if(kind<5.5){ // glass: the sky in it, dust on it, something pale behind it here and there
-    // one window is one throw of the dice: its middle in the world
-    vec2 mid2=pane?vEdenW.xz-normalize(vec2(vEdenN.z,-vEdenN.x)+1e-5)*L.x:floor(vEdenW.xz/2.7);float one=oldHash(floor(mid2*2.+.63)+vEdenKS.y*61.),two=oldHash(floor(mid2*2.+.63)+17.+vEdenKS.y*23.),back=pane?step(.62,one):0.;c=mix(c*.55,mix(vec3(.2,.27,.33),c,.35),smoothstep(-.4,.5,(mid-.5)+(h-1.35)*.8));
+    // one window is one throw of the dice: its middle in the world (.6137: no window stands just where the dice change)
+    vec2 mid2=pane?vEdenW.xz-normalize(vec2(vEdenN.z,-vEdenN.x)+1e-5)*L.x:floor(vEdenW.xz/2.7);float one=oldHash(floor(mid2*2.+.6137)+vEdenKS.y*61.),two=oldHash(floor(mid2*2.+.6137)+17.+vEdenKS.y*23.),back=pane?step(.62,one):0.;c=mix(c*.55,mix(vec3(.2,.27,.33),c,.35),smoothstep(-.4,.5,(mid-.5)+(h-1.35)*.8));
     c=mix(c,vec3(.42,.38,.31)*(.75+.35*oldNoise(vec2(wide,1.),vec2(.07),px)),back*.7);dusty=.6;shine=.55+.5*mid;
     if(pane){ // its frame, a bar down the middle of a wide one, dirt in the corners
      vec2 in2=half2-abs(L.xy);float e=min(in2.x,in2.y);if(half2.x>.55)e=min(e,abs(L.x)+.032);
