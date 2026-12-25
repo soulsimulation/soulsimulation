@@ -1045,7 +1045,9 @@ impl Bodies {
         maps: &mut crate::buildsafe::PreparedMaps,
         commit: impl FnOnce() -> Result<sim::edit::Committed, replica::edit::Refused>,
     ) -> Result<sim::edit::Committed, replica::edit::Refused> {
-        self.check_map(maps)?;
+        sim::laps::lap("before commit_map");
+self.check_map(maps)?;
+sim::laps::lap("check map");
         let rebinds = self
             .runner
             .controller
@@ -1079,18 +1081,21 @@ impl Bodies {
                     detail: r.detail,
                 })
             })?;
-        let Some(worker) = maps.worker.take() else {
+        sim::laps::lap("commit_rebinds end");
+let Some(worker) = maps.worker.take() else {
             unreachable!("taken with the live town's")
         };
         self.planner
             .install(Arc::clone(&maps.before), worker, Arc::clone(&done.part));
-        self.runner.prepared_ground(&rebinds, &self.town);
+        sim::laps::lap("planner install");
+self.runner.prepared_ground(&rebinds, &self.town);
         self.runner.controller.renumber_moving(&maps.rebinds);
         self.form_map = Arc::clone(&maps.after);
         self.planned.keep_map(&self.form_map);
         self.reached.clear();
         self.form_answers.clear();
-        Ok(done)
+        sim::laps::lap("after map");
+Ok(done)
     }
 
     /// Adds a body of `family`, standing as the mover placed it.

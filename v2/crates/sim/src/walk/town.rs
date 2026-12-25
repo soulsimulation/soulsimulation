@@ -1132,10 +1132,15 @@ impl Installing<'_> {
         match fresh {
             Fresh::Whole(g) => {
                 let (map, surfaces, buildings, _, square_pieces) = *g;
-                *self.map = map;
+                crate::laps::lap("put: to here");
+*self.map = map;
+crate::laps::lap("drop map");
                 *self.surfaces = surfaces;
+crate::laps::lap("drop surfaces");
                 *self.buildings = buildings;
+crate::laps::lap("drop buildings");
                 *self.square_pieces = square_pieces;
+crate::laps::lap("drop square pieces");
             }
             Fresh::Squares(squares, _, bs) => {
                 let cut = squares
@@ -1184,9 +1189,13 @@ impl Installing<'_> {
                 versions,
             ),
         }
-        *self.basis = after;
+        crate::laps::lap("squares and buildings");
+*self.basis = after;
+crate::laps::lap("drop basis");
         *self.link_at = link_index(self.buildings);
+crate::laps::lap("link index");
         *self.passages = passages_of(self.buildings, ground);
+crate::laps::lap("passages");
     }
 }
 
@@ -2971,7 +2980,8 @@ impl Town {
         // What the threads' route searches found joins the map before it changes (N17b): no scratch outlives its map.
         self.keep_scratches();
         self.check_install(r)?;
-        let mut p = part.clone();
+        crate::laps::lap("before install");
+let mut p = part.clone();
         let mut effects: Vec<_> = r
             .prerequisites
             .iter()
@@ -3026,16 +3036,23 @@ impl Town {
         for (k, e) in p.effects.iter_mut().enumerate() {
             e.envelope.sequence = self.doors.next + k as u64;
         }
-        let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
+        crate::laps::lap("town part");
+let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
         // #7607: the nodes copied in are the world's, as it admitted them: applied, not judged again; the part's own
         // effects are committed with the map's rules.
-        let committed = self.tree.commit_copied_then(
+        crate::laps::lap("town encode");
+let read = Part::read(&bytes)?;
+crate::laps::lap("town read");
+let committed = self.tree.commit_copied_then(
             &self.doors.header,
-            &Part::read(&bytes)?,
+            &read,
             copied,
             &self.doors.rules,
-            commit,
+            || { crate::laps::lap("town tree apply"); let r = commit(); crate::laps::lap("live commit rest"); r },
         )?;
+crate::laps::lap("town tree after");
+drop((read, bytes));
+crate::laps::lap("town drop part");
         self.doors.next += p.effects.len() as u64;
         let Some(Rebuilt {
             mut touched,
@@ -3083,12 +3100,14 @@ impl Town {
             Some(cut) => self.recut.squares.extend(cut),
             None => self.recut.whole |= touched.contains(&ground),
         }
-        for (size, (f, _)) in classes {
+        crate::laps::lap("install sets");
+for (size, (f, _)) in classes {
             let (Some(g), Some(b)) = (self.classes.get_mut(&size), after.classes.get(&size)) else {
                 unreachable!("check_install matched the prepared classes");
             };
             Installing::of(g).put(&self.tree, ground, f, b.clone(), &versions);
         }
+crate::laps::lap("put classes");
         Installing {
             map: &mut self.map,
             surfaces: &mut self.surfaces,
@@ -3099,13 +3118,15 @@ impl Town {
             square_pieces: &mut self.square_pieces,
         }
         .put(&self.tree, ground, fresh, after, &versions);
-        self.versions = versions;
+        crate::laps::lap("put standard");
+self.versions = versions;
         // The wet surfaces follow the map's wet pieces (#3225).
         if self.water.built {
             self.water
                 .cut(&self.map, ground, self.basis.open.terrain.as_ref());
         }
-        // How far along its squares a walk first reaches a square cut again (0: where it starts), if it does.
+        crate::laps::lap("water");
+// How far along its squares a walk first reaches a square cut again (0: where it starts), if it does.
         let reaches = |who: &Id| match &cut {
             None => Some(0),
             Some(cut) => self
@@ -3167,7 +3188,8 @@ impl Town {
         self.lines.retain(|(_, l)| {
             !(changed(&l.node) || (l.node == ground && touched.contains(&ground) && crosses(l)))
         });
-        Ok(committed)
+        crate::laps::lap("stale and lines");
+Ok(committed)
     }
 
     /// The route map, each node's surface, the buildings and the basis for a rebuild, read from `tree` at `versions`.
