@@ -275,7 +275,8 @@ mod tests {
             other.insert(n, to);
             let other = Arc::new(other);
             for _ in 0..20 {
-                (made(&was), set(&was));
+                made(&was);
+                set(&was);
                 let mut alone = (*other).clone();
                 let now = crate::effects::rows_into(other.get(&25), &rows, Some(301));
                 alone.insert(25, now.unwrap());
