@@ -147,7 +147,13 @@ fn digest(t: &Town) -> String {
         let mut pieces: Vec<String> = (0..map.counts().0 as u32)
             .map(|q| {
                 let at = map.patch_of(q);
-                format!("{:?} {:?} {:?} {:?}", at.node, at.square, map.water_of(q), map.piece(q))
+                format!(
+                    "{:?} {:?} {:?} {:?}",
+                    at.node,
+                    at.square,
+                    map.water_of(q),
+                    map.piece(q)
+                )
             })
             .collect();
         pieces.sort();
@@ -181,16 +187,14 @@ fn guards_alike(
 ) -> usize {
     let mut found = 0;
     for (&size, guard) in kept {
-        let whole = guard_for(
-            w.live.tree(),
-            w.live.header(),
-            Some(w.ground),
-            part,
-            size,
-        )
-        .expect("the whole guard");
+        let whole = guard_for(w.live.tree(), w.live.header(), Some(w.ground), part, size)
+            .expect("the whole guard");
         let v = guard.judge(who);
-        assert_eq!(v, whole.judge(who), "{what}, {size:?}: judged as on the whole ground");
+        assert_eq!(
+            v,
+            whole.judge(who),
+            "{what}, {size:?}: judged as on the whole ground"
+        );
         found += v.len();
     }
     found
@@ -225,10 +229,17 @@ fn said(r: &Rebuilt) -> String {
 fn eden_many_things_taken_away_and_brought_back() {
     let t = Instant::now();
     let mut w = eden();
-    println!("Eden with {} body sizes: {:.0} ms", 1 + CLASSES.len(), ms(t));
+    println!(
+        "Eden with {} body sizes: {:.0} ms",
+        1 + CLASSES.len(),
+        ms(t)
+    );
     let whole = std::env::var("MANY_WHOLE").is_ok();
     let counts = std::env::var("MANY").unwrap_or_else(|_| "10,20,50,150,256".into());
-    let counts: Vec<usize> = counts.split(',').map(|n| n.trim().parse().unwrap()).collect();
+    let counts: Vec<usize> = counts
+        .split(',')
+        .map(|n| n.trim().parse().unwrap())
+        .collect();
     let all = loose(&w);
     println!("{} things stand free on the open ground", all.len());
     let as_it_was = digest(&w.town);
@@ -294,8 +305,8 @@ fn eden_many_things_taken_away_and_brought_back() {
         // The part written has its own times, so its ground is cut again (a world's edit is written as it was planned).
         drop(kept);
         let known = Known::of(&w.town);
-        let (_, _, r) =
-            guard_kept_classes(copy.tree(), copy.header(), &done.part, &known, []).expect("the ground");
+        let (_, _, r) = guard_kept_classes(copy.tree(), copy.header(), &done.part, &known, [])
+            .expect("the ground");
         drop(known);
         println!("  {}", said(&r));
         let t = Instant::now();
@@ -324,7 +335,10 @@ fn eden_many_things_taken_away_and_brought_back() {
             .expect("the undo's guard");
         let guard_ms = ms(t);
         drop((known, stood));
-        println!("undo {n}: found {find_ms:.0} ms, guard {guard_ms:.0} ms; {}", said(&r));
+        println!(
+            "undo {n}: found {find_ms:.0} ms, guard {guard_ms:.0} ms; {}",
+            said(&r)
+        );
         if whole {
             let found = guards_alike(
                 &w,
@@ -336,7 +350,13 @@ fn eden_many_things_taken_away_and_brought_back() {
             println!("  {} bodies, {found} unsafe", who.len());
         }
         let back = history
-            .undo(&mut w.live, &w.world, actor, 2_000 + k as i64, &mut |_, _| Ok(()))
+            .undo(
+                &mut w.live,
+                &w.world,
+                actor,
+                2_000 + k as i64,
+                &mut |_, _| Ok(()),
+            )
             .expect("the undo is written");
         if !back.stays.is_empty() {
             println!("  stays as it is: {:?}", back.stays);

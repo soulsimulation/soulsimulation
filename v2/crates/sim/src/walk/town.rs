@@ -2395,7 +2395,9 @@ impl Town {
             let surface = pieces.iter().cloned().zip(on.iter().cloned());
             squares.push(Square {
                 at: sq,
-                surface: surface.map(|(p, on)| Arc::new(PieceCut::of(p, on))).collect(),
+                surface: surface
+                    .map(|(p, on)| Arc::new(PieceCut::of(p, on)))
+                    .collect(),
                 map: Ready::of(pieces, wet),
                 on,
             });
@@ -2432,7 +2434,9 @@ impl Town {
             of.map(|(t, _)| *t)
                 .or_else(|| step_holder(after, &basis.index, l))
         };
-        for (l, moved) in (moved.iter().map(|l| (*l, true))).chain(beside.iter().map(|l| (*l, false))) {
+        for (l, moved) in
+            (moved.iter().map(|l| (*l, true))).chain(beside.iter().map(|l| (*l, false)))
+        {
             match holder(l) {
                 Some(t) if moved || otherwise(&t) => {
                     things.insert(t);
@@ -7134,11 +7138,7 @@ mod prepared_transport_tests {
             panic!("building install")
         };
         live[0].0.links[0].line.clear();
-        live[0]
-            .1
-            .get_mut(&floor)
-            .unwrap()
-            .replace(&[0], Vec::new());
+        live[0].1.get_mut(&floor).unwrap().replace(&[0], Vec::new());
         let frame = Frame {
             node: floor,
             slot: None,

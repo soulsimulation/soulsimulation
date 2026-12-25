@@ -1083,8 +1083,12 @@ impl Bodies {
         let Some(worker) = maps.worker.take() else {
             unreachable!("taken with the live town's")
         };
-        self.planner
-            .install(Arc::clone(&maps.before), worker, Arc::clone(&done.part), left);
+        self.planner.install(
+            Arc::clone(&maps.before),
+            worker,
+            Arc::clone(&done.part),
+            left,
+        );
         self.runner.prepared_ground(&rebinds, &self.town);
         self.runner.controller.renumber_moving(&maps.rebinds);
         self.form_map = Arc::clone(&maps.after);

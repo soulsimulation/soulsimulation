@@ -333,7 +333,12 @@ impl Headroom {
         let (Some(limits), Some(t)) = (self.0.get(&sq), t) else {
             return out;
         };
-        let about = [bb[0] - 12_000, bb[1] - 12_000, bb[2] + 12_000, bb[3] + 12_000];
+        let about = [
+            bb[0] - 12_000,
+            bb[1] - 12_000,
+            bb[2] + 12_000,
+            bb[3] + 12_000,
+        ];
         let hangs = |y: i64| {
             let over = |(l, whole): &(Arc<Limit>, bool)| {
                 !whole && l.terrain && (from..height).contains(&(l.gap - y))
@@ -793,7 +798,10 @@ mod tests {
                         most = most.max((t0.elapsed().as_micros(), a));
                     }
                 }
-                println!("{what}: the same; the longest question {} us at {:?}", most.0, most.1);
+                println!(
+                    "{what}: the same; the longest question {} us at {:?}",
+                    most.0, most.1
+                );
             }
         }
     }

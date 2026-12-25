@@ -774,7 +774,11 @@ fn jambs<'a>(
     // can stand in it: no more of the others is read than their corners.
     let mut near = Vec::new();
     for b in solids {
-        let r = b.ring.iter().map(|p| g(*p)).collect::<Result<Vec<P>, _>>()?;
+        let r = b
+            .ring
+            .iter()
+            .map(|p| g(*p))
+            .collect::<Result<Vec<P>, _>>()?;
         near.push((b, bounds(&r), r));
     }
     let sides = sides(&door_on(dw, ground, &[], &g)?);
