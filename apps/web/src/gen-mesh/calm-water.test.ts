@@ -56,7 +56,8 @@ test('a surface that fills both of its water coordinates with one large number, 
 });
 test('the water\'s edge has its bits of foam inside the sea\'s own drawing, and other water has nothing of it', () => {
   const text = (still: { calm: number; shallow: string } | null) => { const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; waterMaterial({ color: '#17527b', still }).onBeforeCompile(shader as never, undefined as never); return shader.fragmentShader; };
-  const calm = text({ calm: 1, shallow: '#6f7f6c' }); assert.ok(calm.includes('max(vWaterUv.x - 3.3, 0.0)'), 'it begins where the bed goes under, or the ground hides it'); assert.ok(calm.includes('float foam =') && !calm.includes('salt')); assert.ok(!text(null).includes('foam'));
+  const calm = text({ calm: 1, shallow: '#6f7f6c' }); assert.ok(calm.includes('max(vWaterUv.x - 3.3, 0.0)'), 'it begins where the bed goes under, or the ground hides it'); assert.ok(calm.includes('calmFoam = clamp(')); assert.ok(!/calmFoam|calmLine|calmWet/.test(text(null)));
+  const edge = calm.slice(calm.indexOf('if (reach < 7.0) {'), calm.indexOf('float out0 =')); assert.equal(edge.match(/calmNoise\(|calmBit\(0/g)!.length, 6 + 1, 'six sums of noise at the edge (and the macro\'s own), as many as before'); assert.ok(!/texture/.test(edge));
   for (const [a, b] of ['{}', '()']) assert.equal(calm.split(a).length, calm.split(b).length, `${a}${b}`);
 });
 test('a phone keeps the sea it had, letter by letter: a sea that asks for calm has the plain programs there, only its colour is its own', () => {
