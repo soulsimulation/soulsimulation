@@ -22,11 +22,12 @@ function track(bytes = 3e5) {
   try { const size = fstatSync(fd).size, n = Math.min(size, bytes), b = Buffer.alloc(n); readSync(fd, b, 0, n, size - n); return b.toString('utf8').split('\n').slice(1).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }); } finally { closeSync(fd); }
 }
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
-/** Where `id` is (m), and an eye where it was when it was 1.4 m from there or, if it stood, 1.4 m off on the free side. */
+/** Where `id` is (m), and an eye where it was when it was 1.4 m from there, or in a room where it goes less far, where it was farthest. */
 function chase(list, id, up, far = 1400) {
   const way = list.flatMap(([, things, souls]) => [...things, ...souls].filter((x) => x[0] === id).map((x) => x[1])), now = way.at(-1);
   if (!now) return null;
-  const from = way.findLast((p) => flat(p, now) > far && Math.abs(p[1] - now[1]) < 400);
+  const level = way.filter((p) => Math.abs(p[1] - now[1]) < 400), farthest = level.reduce((a, p) => (flat(p, now) > flat(a, now) ? p : a), now);
+  const from = level.findLast((p) => flat(p, now) > far) ?? (flat(farthest, now) > 600 ? farthest : null);
   return from && { eye: [from[0] / 1000, from[1] / 1000 + up, from[2] / 1000], at: [now[0] / 1000, now[1] / 1000 + 0.15, now[2] / 1000] };
 }
 
@@ -69,7 +70,7 @@ function read(surfaces, under) {
 }
 
 const page = rows('events.jsonl').find((e) => e.ev === 'world').page, things = JSON.parse(readFileSync(join(day, 'things.json'), 'utf8')), facts = { page: 'two windows', looks: [], errors: [] };
-const save = () => writeFileSync(join(out, 'figures.json'), JSON.stringify(facts, null, 1));
+const save = () => writeFileSync(join(out, 'look.json'), JSON.stringify(facts, null, 1));
 browsersPath();
 const browser = await resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', args: launchArgs({}).args });
 let bad = 0;
