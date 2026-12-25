@@ -31,7 +31,6 @@ jobs:
       - name: The engine with the mends, and without them
         run: |
           git rev-parse HEAD; git log -1 --format=%P; grep -m1 "model name" /proc/cpuinfo; nproc
-          git apply .local/n6/far.patch
           env -u CI node v2/tools/dev/engine-build.mjs --env > /tmp/engine.env; mkdir -p /tmp/after/bin
           for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$(sed -n 's/^V2_BIN=//p' /tmp/engine.env)/$p" /tmp/after/bin/; done; cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" /tmp/after/pkg; echo "V2_BIN=/tmp/after/bin" >> "$GITHUB_ENV"; echo "V2_REPLICA_PKG=/tmp/after/pkg" >> "$GITHUB_ENV"
       - name: The two templates' worlds, and what the larger has more
@@ -46,7 +45,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -o pipefail
-          V2_BIN=/tmp/after/bin V2_REPLICA_PKG=/tmp/after/pkg EVERY=1 node .local/n6/trial.mjs after --undo --restart | cut -c1-1500
+          V2_BIN=/tmp/after/bin V2_REPLICA_PKG=/tmp/after/pkg node .local/n6/trial.mjs after --undo --restart | cut -c1-1500
       - name: The tool's tests
         if: ${{ !cancelled() }}
         run: node --test --test-reporter=tap tools/worlds/extend/extension.test.mjs | grep "^not ok\|^ok\|^# \|    not ok"

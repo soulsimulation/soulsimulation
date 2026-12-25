@@ -241,7 +241,7 @@ export function compile({ name, from, to, about = [], library = new Map(), witho
   if (other.length) throw no('extend.old-differs', `the larger world's ground differs from the old one's in field ${other.join(', ')}`);
   if (g1.fields[F.PALETTE] !== undefined && !same(g0.fields[F.PALETTE] ?? null, g1.fields[F.PALETTE])) { if (colours) changed.push({ kind: plain(g0.kind), def: null, field: F.PALETTE, from: g0.fields[F.PALETTE] ?? null, to: g1.fields[F.PALETTE] }); else leftOut.set(`${plain(g0.kind)}/palette`, 1); }
   const had = new Set((g0.fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))), looks = (g1.fields[F.LOOKS] ?? []).filter(([ref]) => !had.has(textOf(ref)));
-  return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), changed, looks, nodes: out, left_out: Object.fromEntries(leftOut), words, kinds: needs(out), revisions: revisionsOf(nodes),
+  return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), old_tiles: [...old.at.keys()].filter((k) => land.at.has(k)).length, changed, looks, nodes: out, left_out: Object.fromEntries(leftOut), words, kinds: needs(out), revisions: revisionsOf(nodes),
     goes: nodes.filter((n) => n.fields[F.COURSE] !== undefined && textOf(n.fields[F.ORIGIN])).map((n) => originFor(name, textOf(n.fields[F.ORIGIN]))),
     beside: [...new Set(crossing(out.filter((n) => n.parent === 'ground'), from.nodes.filter((n) => n.parent === g0.id), library).map(([, o]) => seenAs(o)))] };
 }
@@ -380,6 +380,12 @@ export function changesOf(ext, live) {
 
 /** The definitions that new things are drawn by and `live` has none of that name for: rows for its ground, where the page looks them up. */
 export const looksFor = (ext, live) => { const there = new Set((groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))); return (ext.looks ?? []).filter(([ref]) => !there.has(textOf(ref))); };
+
+/** How much of the extension stands in `live`: its things, its new tiles, the old things that are as it changed them, its definitions. Each of its edits brings something of these (its own kinds' records alone do not count). */
+export function standing(ext, live) {
+  const { at } = tilesOf(groundOf(live)), is = (c, n) => plain(n.kind) === c.kind && same(textOf(n.fields[F.DEF]) ?? null, c.def) && same(n.fields[c.field] ?? null, c.to);
+  return broughtBy(ext, live).length + ext.tiles.filter(([x, z]) => at.has(`${x},${z}`)).length - (ext.old_tiles ?? 0) + ext.changed.filter((c) => live.nodes.some((n) => is(c, n))).length + (ext.looks ?? []).length - looksFor(ext, live).length;
+}
 
 /** The new things as a file the client's import takes (`creator/genesis.mjs` importOf), for `live`; `lift` from `landOf`.
  *  What has its geometry in the world's own frame (a road, an area) stands at the origin and is not lifted. */

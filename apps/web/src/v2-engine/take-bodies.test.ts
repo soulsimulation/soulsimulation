@@ -1,5 +1,6 @@
 // #4175: a v2 body in a slot sits (or lies) there in the take, stands when it leaves; a thing in its hand is its prop.
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
@@ -227,6 +228,22 @@ test('every prop the page hands the old renderer is one it draws; a held book is
   assert.equal(carriedProp('cup', 'idle'), 'cup');
   assert.equal(carrySide('plate'), 'left');
   assert.equal(carrySide('tome'), 'right');
+});
+
+test('whoever sits in the open car rests the feet on its floor: a contact point before each place says how high (#4932)', () => {
+  const read = (path: string) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/${path}.json`, import.meta.url), 'utf8')) as { slots: object; looks: { shape: { shapes: { at: number[]; size: number[] }[] } } };
+  const car = read('vehicles/open_car'), floor = car.looks.shape.shapes[0], top = floor.at[1] + floor.size[1] / 2;
+  const places = bodySlotsOf(car);
+  assert.equal(places.length, 4);
+  for (const p of places) {
+    assert.equal(p.feet, top, 'the drawn floor');
+    assert.deepEqual(seatOf('eden:open_car@1', p.row, p), { height: p.row[2] - top, lie: false }, 'the body stands on the floor, its seat as high as a chair over it');
+  }
+  // What is pedalled has its cranks for the feet, and a chair stands on the ground.
+  for (const kind of ['vehicles/bicycle', 'vehicles/open_bus']) for (const p of bodySlotsOf(read(kind))) assert.equal(p.feet, undefined, kind);
+  // Turned about, the point before a place is before it still.
+  const turned = { owner: 'thing', points: { rest: { role: 'contact', at_mm: [500, 150, 0] } }, slots: { a: { admits: 'body', posture: 'sit', at_mm: [0, 700, 0], yaw_mdeg: 90000 }, b: { admits: 'body', posture: 'sit', at_mm: [0, 700, 0], yaw_mdeg: -90000 } } };
+  assert.deepEqual(bodySlotsOf(turned).map((p) => p.feet), [150, undefined]);
 });
 
 const entryNode = (kind: string, entry: unknown) => node('entry.1', 'souls:kind', null, [0, 0, 0], { defines: kind, entry: new TextEncoder().encode(JSON.stringify(entry)) });

@@ -109,6 +109,7 @@
 pub mod ahead;
 pub mod amounts;
 mod links;
+mod recount;
 pub mod stock;
 pub mod touch;
 
@@ -1189,6 +1190,8 @@ pub struct Forms {
     pub out: Vec<Effect>,
     /// Keys written to [`Forms::out`] and not yet logged.
     pending: BTreeSet<(Id, u64)>,
+    /// Those of them that move a count, with what they read, until they are written ([`recount`]).
+    counts: BTreeMap<(Id, u64), recount::Counted>,
     /// Keys in the log, by intent, until the intent's expiry.
     applied: BTreeMap<Id, Kept>,
     expiring: BTreeSet<(Micros, Id)>,
@@ -3898,6 +3901,9 @@ impl Forms {
                 }
             };
             keys.push((id, n));
+            if let Some(counted) = recount::Counted::of(e, &cx, &entries) {
+                self.counts.insert((id, n), counted);
+            }
             for (i, (node, audience, body)) in entries.into_iter().enumerate() {
                 let key = (i == 0).then(|| Event {
                     name: name(KEY),
@@ -3978,6 +3984,14 @@ impl Forms {
         self.by_intent
             .get(&intent)
             .is_some_and(|r| self.committing.contains_key(r))
+    }
+
+    /// The run of `intent`, if it goes on, due `by` later: it waited that long for the host's commit (#10418).
+    pub fn later(&mut self, intent: Id, by: Micros) -> Option<RunId> {
+        let run = *self.by_intent.get(&intent)?;
+        let fr = self.runs.get_mut(&run)?;
+        fr.due = fr.due.saturating_add(by);
+        Some(run)
     }
 
     /// Resume only after the host committed all effects and their prepared maps, or end by its refusal.

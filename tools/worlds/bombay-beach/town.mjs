@@ -20,6 +20,10 @@ export const MAST = [X('a') + 73, Z('2nd') + 24];
 /** The hall and its park: trees in two rows down Avenue C, a bare field behind. */
 export const COMMUNITY_HALL = { at: [X('c') + 44, Z('3rd') + 26], front: 'n' };
 export const PARK = [X('c') + 9, Z('3rd') + 10, X('c') + 48, Z('3rd') + 112];
+/** A little theatre on Avenue E below 4th Street. */
+export const THEATRE = { at: [X('e') - 20, Z('4th') + 95], front: 'e' };
+/** The camping ground: bare sand west of Avenue A, with a track in. Caravans, [from the fire east, south, turn], round a fire. */
+export const CAMPING = { at: [X('a') - 38, Z('3rd') + 160], track: [[X('a'), Z('3rd') + 160], [X('a') - 35, Z('3rd') + 160]], vans: [[-14, -9, 0.9], [-15, 4, 1.7], [-6, 13, 2.8], [7, 12, 3.6], [-5, -15, 0.1]] };
 export const CHURCH = { at: [X('h') + 40, Z('4th') + 25], front: 'n' };
 /** North of the town, across 1st Street, on open ground with a gravel yard. */
 export const NORTH_HALL = { at: [X('h') + 55, Z('1st') - 62], front: 's' };
@@ -33,7 +37,7 @@ export const DRIVE_IN = { sign: [X('e') - 9, Z('3rd') + 62], house: [X('e') - 26
   rows: [-14, -22, -30, -38].flatMap((x, r) => Array.from({ length: 5 }, (_, k) => [X('e') + x + ((k * 7 + r * 3) % 5) * 0.3, Z('3rd') + 70 + k * 8 + (r % 2) * 3])).filter((_, i) => ![7, 13].includes(i)) };
 
 /** Ground the lots leave free, [west, north, east, south]. */
-const KEPT = [[X('a') + 4, Z('1st') + 51, X('a') + 53, Z('2nd') - 5], [CAFE.at[0] - 11, Z('2nd') + 5, CAFE.at[0] + 11, Z('2nd') + 36], [X('a') + 4, Z('3rd') - 44, X('a') + 45, Z('3rd') - 4],
+const KEPT = [[THEATRE.at[0] - 11, THEATRE.at[1] - 9, X('e') - 4, THEATRE.at[1] + 9], [X('a') + 4, Z('1st') + 51, X('a') + 53, Z('2nd') - 5], [CAFE.at[0] - 11, Z('2nd') + 5, CAFE.at[0] + 11, Z('2nd') + 36], [X('a') + 4, Z('3rd') - 44, X('a') + 45, Z('3rd') - 4],
   [X('b') - 31, Z('3rd') - 44, X('b') - 5, Z('3rd') - 4], [MAST[0] - 6, MAST[1] - 6, MAST[0] + 6, MAST[1] + 6], [PARK[0], PARK[1], X('c') + 62, Z('3rd') + 44], PARK, [X('h') + 28, Z('4th') + 6, X('h') + 52, Z('4th') + 44],
   [SETS.at[0] - 9, Z('4th') - 22, SETS.at[0] + 9, Z('4th') - 4], [X('e') - 50, Z('3rd') + 24, X('e') - 4, Z('3rd') + 114]];
 const kept = ([x0, z0, x1, z1]) => KEPT.some((k) => x0 < k[2] && k[0] < x1 && z0 < k[3] && k[1] < z1) || STOPS.some(({ at: [x, z] }) => x > x0 - 4 && x < x1 + 4 && z > z0 - 4 && z < z1 + 4);
@@ -114,7 +118,7 @@ export const LEFT_THERE = [['boat', [-1600, -22], 0.5], ['boat', [-1352, -22], 2
 
 /** What people built on the beach, invented for this world: [kind, x, metres down the beach from the water's edge (minus: on land), turn, size, name, title, what, other names]. */
 export const WORKS = [
-  ['core/swings@1', -1612, 9, Math.PI, 1, 'swing-in-the-sea', 'The Swing in the Sea', 'A swing that stands out in the shallow water of the Salton Sea.', ['swing', 'sea swing', 'swing in the water']],
+  ['sea-swing@1', -1612, 3.2, Math.PI, 1, 'swing-in-the-sea', 'The Swing in the Sea', 'A swing that stands out in the shallow water of the Salton Sea.', ['swing', 'sea swing', 'swing in the water']],
   ['pipe-ribs@1', -1440, -262, 0.15, 1.3, 'the-ribs', 'The Ribs', 'Seven bent ribs of rusty pipe beside the path to the beach. One can walk through them.', ['ribs', 'pipe ribs', 'whale']],
   ['post-ring@1', -1428, -172, 0, 1.3, 'the-post-ring', 'The Ring of Posts', 'Old pier posts in a ring, with coloured bottles on their tops.', ['ring of posts', 'bottle posts', 'bottles']],
   ['tyre-tower@1', -1500, -92, 0.4, 1.5, 'the-tyre-tower', 'The Tyre Tower', 'A leaning tower of painted tyres with a tin star on top.', ['tyre tower', 'tire tower', 'tin star']],

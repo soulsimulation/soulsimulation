@@ -45,10 +45,15 @@ const PASSED: i64 = 300_000;
 /// How much way is asked for, in one look, for a way back to its walk, µm: past that its walk is chosen again.
 const BACK_MOST: i64 = 100_000_000;
 /// The longest a thing that stands waits before it turns to go when it is given a walk, µs: each its own time, so many
-/// placed in one moment do not set out as one.
+/// placed in one moment do not set out as one. With somebody on the way to it there is no such wait.
 const PAUSE: Micros = 2_000_000;
 /// How many clocks (seeds) are looked at for a walk that takes it away from where it stands at once, to a rest like any.
 const CLOCKS: i64 = 32;
+/// How many places compared with somebody's take as long as laying out a walk by one such clock.
+const LAID: usize = 1_000;
+/// It is a rest like any when it is no longer than this, or than its kind's longest, µs: whoever comes back to a walk has
+/// two turns to make there, so for a kind that never rests longer than those next to no clock would do.
+const LIKE_ANY: Micros = 3 * TURN;
 /// A rest nearer than this is where the thing stands already, µm: no two places of a walk are so near.
 const AWAY: i64 = 300_000;
 /// What a new walk's hashes are for.
@@ -374,8 +379,8 @@ fn past(movers: &[Mover], a: Vec3, c: Vec3, half: i64) -> bool {
 
 /// `change` with its way back to a walk: to the first rest it can be at while the thing rests there, straight from where
 /// its runs end or by where it began, through nobody of `movers` who stands. The walk is the first of `roams`, all of the
-/// same places, on which that is elsewhere than where its runs end and it stands there no longer than it ever rests; or the
-/// one nearest to that.
+/// same places, on which that is elsewhere than where its runs end and it stands there no longer than it ever rests (or than
+/// [`LIKE_ANY`]); or the one nearest to that.
 fn rejoin(
     change: Change,
     roams: impl IntoIterator<Item = Roam>,
@@ -448,7 +453,7 @@ fn rejoin(
             let change = Some(change);
             best = Some((does, Moved { roam, change }));
         }
-        if !does.0 && does.1 <= wants.rest[1] {
+        if !does.0 && does.1 <= wants.rest[1].max(LIKE_ANY) {
             break;
         }
     }
@@ -459,7 +464,7 @@ fn rejoin(
 /// the walk's ground and that is the ground beside it. `None` when none of its places can be walked to straight, past
 /// everybody of `movers` who stands.
 ///
-/// It turns to go within [`PAUSE`]. A walk is read from the world's time, so it may be most of a minute from coming by
+/// It turns to go within [`PAUSE`], and at once when somebody walks who can be here within [`AHEAD`]. A walk is read from the world's time, so it may be most of a minute from coming by
 /// where the thing stands: then the same places are given another clock ([`CLOCKS`]), here, before the walk is written.
 pub fn onto(
     now: &Reading,
@@ -480,13 +485,16 @@ pub fn onto(
         sees: None,
     };
     let goes = walk.places.len() > 1;
-    if goes && now.speed == 0 {
+    let here = flat(now.at);
+    let comes = |m: &Mover| m.speed > 0 && m.can_meet(here, wants.half, 0, AHEAD);
+    if goes && now.speed == 0 && !movers.iter().any(comes) {
         let pause = between(mix(walk.seed, 0, 0, TAG_PAUSE), 0, PAUSE);
         change.runs.push(run(change.stands(), pause));
     }
     change.runs.extend(first.map(|to| run(to, 0)));
     let clocks = if goes { CLOCKS } else { 1 };
     let others = (1..clocks).filter_map(|k| {
+        ground.compared(LAID);
         let walk = Walk {
             seed: roam::seed(mix(walk.seed, k, 0, TAG_CLOCK)),
             ..walk.clone()
