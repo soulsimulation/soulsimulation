@@ -79,7 +79,8 @@ test('#10596: a kind with nothing to show is not sent to the card: WebGL would t
       const camera = new THREE.PerspectiveCamera(); camera.position.set(-12, height, 0); camera.updateMatrixWorld();
       const parts = () => (cover.group.children as THREE.InstancedMesh[]).map((m) => [m.instanceMatrix, m.instanceColor!, m.geometry.getAttribute('coverRank') as THREE.BufferAttribute]);
       const before = parts().map((list) => list.map((a) => a.version));
-      scene.onBeforeRender({} as never, scene, camera, null as never, null as never, null as never);
+      // a slow machine deals the cells round the camera in more than one picture
+      do scene.onBeforeRender({} as never, scene, camera, null as never, null as never, null as never); while (cover.stats.pending);
       const [tall, tuft] = cover.group.children as THREE.InstancedMesh[];
       assert.ok(tall.count > 0); assert.equal(tuft.count > 0, tufts, 'tufts end at 28 m');
       for (const [i, list] of parts().entries()) for (const [k, a] of list.entries()) {
@@ -88,6 +89,38 @@ test('#10596: a kind with nothing to show is not sent to the card: WebGL would t
       }
     }
   } finally { cover.dispose(); }
+});
+
+test('after an edit the cover is made again a few things a picture, the old one drawn meanwhile, and one edit a picture does not keep it from coming', () => {
+  const model = fixture();
+  let seq = 0; const edit = (ops: object[]) => { const r = applyBatch(model, { ops } as never, 'god', 1); assert.equal(r.result.accepted, true, JSON.stringify(r.result)); seq++; };
+  // a town's many things, far from the camera
+  for (let n = 0; n < 1500; n += 100) edit(Array.from({ length: 100 }, (_, i) => ({ op: 'place', def: 'core/chair@2', name: `far${n + i}`, p: [30 + ((n + i) % 48), 30 + Math.floor((n + i) / 48)] })));
+  const cover = new GroundCover(() => model, { enabled: true, reason: 'test' }, () => seq), scene = new THREE.Scene(); cover.bindScene(scene);
+  const camera = new THREE.PerspectiveCamera(); camera.position.set(-12, 5.7, 0); camera.updateMatrixWorld();
+  // each look at the clock is half a millisecond later: what is done in a picture does not hang on this machine
+  const real = performance.now, asked = model.footprint; let ms = 0, looks = 0;
+  model.footprint = (...a) => { looks++; return asked.apply(model, a); };
+  const picture = () => { looks = 0; scene.onBeforeRender({} as never, scene, camera, null as never, null as never, null as never); return looks; };
+  const [tall] = cover.group.children as THREE.InstancedMesh[];
+  const roots = () => Array.from({ length: tall.count }, (_, i) => [tall.instanceMatrix.array[i * 16 + 12], tall.instanceMatrix.array[i * 16 + 14]]);
+  let spot = [0, 0]; const under = () => roots().filter(([x, z]) => Math.hypot(x - spot[0], z - spot[1]) < 0.3).length;
+  performance.now = () => (ms += 0.5);
+  try {
+    assert.ok(picture() > 1500, 'the first at once'); for (let i = 0; i < 400; i++) picture();
+    spot = roots().find(([x, z]) => x < -14 && x > -30 && z > 8 && z < 20)!;
+    const all = tall.count, grass = under(); assert.ok(grass > 0, 'grass where the table will stand');
+    edit([{ op: 'place', def: 'core/table@1', name: 'table', p: spot }]);
+    let most = 0; const drawn: number[] = [];
+    for (let i = 0; i < 12; i++) { most = Math.max(most, picture()); drawn.push(tall.count); }
+    assert.ok(most <= 500, `footprints asked for in one picture: ${most}`); assert.equal(drawn[0], all, 'the old cover is drawn');
+    for (let i = 0; i < 400; i++) most = Math.max(most, picture());
+    assert.ok(most <= 500); assert.equal(under(), 0, 'nothing grows through the table');
+    // gone again, while something is moved in every picture
+    edit([{ op: 'remove', id: model.get('table')!.id }]);
+    for (let i = 0; i < 400; i++) { edit([{ op: 'move', id: model.get('far0')!.id, p: [28, 28 + (i % 2) / 2] }]); picture(); }
+    assert.equal(under(), grass, 'it has grown back');
+  } finally { performance.now = real; cover.dispose(); }
 });
 
 test('scene binding chains the prior callback, is idempotent, and restores on rebind and disposal', () => {
