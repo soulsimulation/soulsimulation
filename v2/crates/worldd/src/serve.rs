@@ -3058,17 +3058,14 @@ impl Again {
                 }
             }
             ["bundles", day, name] => {
-                let body = archive::bundle_body(bytes)?;
+                let body = archive::bundle_body_named(bytes, digest_in(name))?;
                 let bundle = replica::history::Bundle::read(&body)?;
                 if bundle.header != Header::read(&self.header)?.hash().to_bytes()
                     || day.parse::<i64>() != Ok(replica::history::day_of(bundle.start))
                 {
                     return Err(fail("bundle day differs"));
                 }
-                if let Some((_, digest)) = name.rsplit_once('-')
-                    && digest.len() == 64
-                    && to_hex(&bundle.hash()) != digest
-                {
+                if digest_in(name).is_some_and(|digest| to_hex(&bundle.hash()) != digest) {
                     return Err(fail("bundle hash differs"));
                 }
             }
@@ -3368,6 +3365,12 @@ impl Again {
                         e.detail
                     );
                 }
+                // A minute too large, as an older build stored it: skipped too. The archive's remake leaves it out, and
+                // removes it once it is past that minute.
+                Err(e) if e.name == archive::TOO_LARGE => {
+                    let hashed = digest_in(&key).and_then(|_| key.rsplit_once('-'));
+                    minute_left_out(hashed.map_or(&key, |(minute, _)| minute));
+                }
                 placed => placed?,
             }
         }
@@ -3457,6 +3460,31 @@ impl Again {
                 );
             }
         }
+    }
+}
+
+/// The SHA-256, in hex, at the end of a bundle's key or name: none where it is stored under its start alone.
+fn digest_in(name: &str) -> Option<&str> {
+    let (_, digest) = name.rsplit_once('-')?;
+    Some(digest).filter(|d| d.len() == 64)
+}
+
+/// The minutes the archive has left out of the public history since the last call, as too large, each said.
+fn say_left_out(a: &mut Archiver<Again>) {
+    for start in a.left_out() {
+        let day = replica::history::day_of(start);
+        minute_left_out(&format!("bundles/{day:08}/{start:020}"));
+    }
+}
+
+/// The public history goes on without `minute` (`bundles/<day>/<start>`), which is too large for it: counted in
+/// `health.json` (`history_export`) and logged once.
+fn minute_left_out(minute: &str) {
+    if measures::HISTORY_EXPORT.fault(minute, archive::TOO_LARGE) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "worldd: the public history goes on without {minute}: more was changed in that minute than one may hold"
+        );
     }
 }
 
@@ -4723,6 +4751,7 @@ fn archive_parts(
             }
             a.publish_open()?;
             a.shelf.flush()?;
+            say_left_out(&mut a);
             publish(&a, &feed.place);
             last.done.store(true, std::sync::atomic::Ordering::Release);
             loop {
@@ -4758,6 +4787,7 @@ fn archive_parts(
                     a.refresh_redactions(text.redactions())?;
                 }
                 a.flush()?;
+                say_left_out(&mut a);
                 feed.place.published();
                 return Ok(());
             }
@@ -4768,6 +4798,7 @@ fn archive_parts(
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;
         }
+        say_left_out(&mut a);
         publish(&a, &feed.place);
         let due = match feed.place.ended {
             0 => viewed.elapsed() >= VIEWS_EVERY,
@@ -11597,6 +11628,161 @@ mod tests {
         assert!(!public.join(&old).exists());
         assert_eq!(under().get(&old).unwrap().unwrap().bytes, stored);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A minute in the store that holds more than one may, as an older build wrote it: a start passes over it, says so
+    /// once and counts it, and copies everything else, in a new folder too. A damaged minute still ends the start, also a
+    /// too large one that is cut or changed.
+    #[test]
+    fn a_start_passes_over_a_minute_too_large_and_not_over_a_damaged_one() {
+        use replica::history::events::{EventIndex, events_key};
+        use replica::history::{Bundle, WINDOW_LEAST};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("start-too-large-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = || Under {
+            store: store.clone(),
+            prefix: "h/w/".into(),
+        };
+        let start = |folder: &str| {
+            let to = dir.join(folder);
+            Again::new(under(), to, header.stored().to_vec()).restore_public()
+        };
+        let index = EventIndex {
+            day: 20781,
+            hour: None,
+            split: Vec::new(),
+            rows: Vec::new(),
+        };
+        let (last, index) = (events_key(20781, None), index.to_bytes().unwrap());
+        under().put(&last, &index, When::Absent).unwrap();
+        // The keys of a minute from `at` that holds `bytes`, under its start and its hash, and as it is stored.
+        let minute = |at: i64, bytes: usize| {
+            let nothing = Value::Map([(1, Value::Array(vec![])), (2, Value::Array(vec![]))].into());
+            let view = Value::Map([(8, Value::Array(vec![Value::Bytes(vec![7; bytes])]))].into());
+            let made = Bundle::new(header.hash().to_bytes(), at, WINDOW_LEAST, nothing, view);
+            let made = made.unwrap();
+            let plain = format!("bundles/00000000/{at:020}");
+            let hashed = format!("{plain}-{}", to_hex(&made.hash()));
+            (plain, hashed, archive::bundle_stored(&made))
+        };
+        let (plain, large, stored) = minute(59_900_000, 160 << 20);
+        let (_, beside, other) = minute(119_900_000, 100);
+        under().put(&large, &stored, When::Absent).unwrap();
+        under().put(&beside, &other, When::Absent).unwrap();
+        let before = measures::HISTORY_EXPORT.count();
+        for folder in ["history", "history", "a new folder"] {
+            start(folder).unwrap();
+            let public = dir.join(folder);
+            assert!(!public.join(&large).exists());
+            assert_eq!(std::fs::read(public.join(&last)).unwrap(), index);
+            assert_eq!(std::fs::read(public.join(&beside)).unwrap(), other);
+        }
+        assert!(measures::HISTORY_EXPORT.count() >= before + 3);
+        assert!(
+            !measures::HISTORY_EXPORT.fault(&plain, "again"),
+            "one line for the minute"
+        );
+        // Cut, or with a bit changed, past what one may hold and before it; and an ordinary minute cut.
+        let changed = |at: usize| {
+            let mut bad = stored.clone();
+            bad[at] ^= 0x10;
+            bad
+        };
+        let end = stored.len();
+        for bad in [
+            stored[..end - 1].to_vec(),
+            stored[..end / 2].to_vec(),
+            changed(end - end / 20),
+            changed(end / 2),
+        ] {
+            let now = under().get(&large).unwrap().unwrap().etag;
+            under().put(&large, &bad, When::Is(&now)).unwrap();
+            assert_eq!(start("history").unwrap_err().name, "history-inflate");
+        }
+        under().delete(&large).unwrap();
+        let now = under().get(&beside).unwrap().unwrap().etag;
+        let cut = &other[..other.len() - 1];
+        under().put(&beside, cut, When::Is(&now)).unwrap();
+        assert_eq!(start("another folder").unwrap_err().name, "history-inflate");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A running world whose minute grows too large says so and saves on: the archiver takes every part, and the
+    /// minutes after it are there; after a start over again too, which finds nothing it would end at.
+    #[test]
+    fn a_minute_too_large_ends_no_archiver() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut world = Staged::new("archiver-too-large", false);
+        let last = replica::effects::Part::read(world.parts.last().unwrap()).unwrap();
+        let last = last.effects.last().unwrap().envelope;
+        let (minute, began) = (60_000_000, 20 * 60_000_000);
+        assert!(last.at < began);
+        let mut at = vec![began];
+        at.extend((1..=6).map(|s| began + s * 1_000_000));
+        at.extend([began + minute, began + 2 * minute]);
+        for (i, at) in at.into_iter().enumerate() {
+            let bytes = if (1..=6).contains(&i) { 26 << 20 } else { 1 };
+            let mut envelope = last;
+            envelope.sequence += 1 + i as u64;
+            envelope.at = at;
+            envelope.node = world.root;
+            let effect = replica::effects::Effect {
+                envelope,
+                body: replica::effects::Body::Changes(vec![replica::effects::ChangeRec {
+                    change: replica::effects::Change::Set {
+                        node: world.root,
+                        field: 77,
+                        to: Value::Bytes(vec![i as u8; bytes]),
+                        by: None,
+                    },
+                    rest: Default::default(),
+                }]),
+                events: None,
+                rest: Default::default(),
+            };
+            let part = Value::Map(
+                [
+                    (1, Value::Bytes(world.header.hash().to_bytes())),
+                    (2, Value::Array(vec![effect.to_value()])),
+                ]
+                .into(),
+            );
+            let part = encode(&part).unwrap();
+            world.log.append(part.clone()).unwrap();
+            world.parts.push(part);
+        }
+        world.log.wait_durable(world.parts.len() as u64).unwrap();
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let before = measures::HISTORY_EXPORT.count();
+        for run in 1..=2 {
+            let mut work = world.at_work(&s, "w");
+            for (n, p) in world.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            let (again, ended) = work.ends();
+            ended.expect("no minute ends it");
+            let ix = again.get("bundles/00000000/index").unwrap().unwrap();
+            let ix = replica::history::DayIndex::read(&ix.bytes).unwrap();
+            let rows: Vec<i64> = ix.bundles.iter().map(|(s, _, _)| *s).collect();
+            assert!(!rows.contains(&began), "run {run}: {rows:?}");
+            assert!(rows.ends_with(&[began + minute, began + 2 * minute]));
+            for (_, key, _) in &ix.bundles {
+                assert!(again.public.join(key).exists(), "run {run}: {key}");
+            }
+            assert!(measures::HISTORY_EXPORT.count() >= before + run);
+        }
+        let _ = std::fs::remove_dir_all(&world.dir);
     }
 
     #[test]
