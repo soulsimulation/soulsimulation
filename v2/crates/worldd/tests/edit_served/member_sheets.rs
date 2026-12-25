@@ -327,9 +327,17 @@ fn i9142_three_hear_once_how_many_a_sheet_takes() {
             }
         }
     }
-    println!("told:\n{}\nas said:\n{}", few.told().join("\n"), said.join("\n"));
+    println!(
+        "told:\n{}\nas said:\n{}",
+        few.told().join("\n"),
+        said.join("\n")
+    );
     let told = few.told();
-    assert!(told.last().is_some_and(|t| t.contains(" together; this build has 3")), "{told:?}");
+    assert!(
+        told.last()
+            .is_some_and(|t| t.contains(" together; this build has 3")),
+        "{told:?}"
+    );
     assert!(said.len() <= 3, "said {} times in a minute", said.len());
 }
 
