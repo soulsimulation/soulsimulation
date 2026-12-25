@@ -133,14 +133,17 @@ export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string
  *  ViewerFrame keeps the arrival card (and its byte bar) up meanwhile. Old worlds never plan, so it is always false. */
 const GATE_MS = PHONE ? 3_000 : 30_000;
 const eagerLeft = new Set<string>(); let gateUntil = 0;
-/** #10759: the same for what was placed since the world began, at most LATE_MS after everything else is ready (`ready`). */
-const LATE_MS = 2_000, LATE_FILES = 16, UNKNOWN_BYTES = 1e6, LATE_PX = 50 / 1080;
+/** #10759: the same for what was placed since the world began, at most LATE_MS after everything else is ready (`ready`; under 2 s with
+ *  the frame that takes the card away). How large their files are nobody has said: each counts as UNKNOWN_BYTES of the plan. */
+const LATE_MS = 1_900, UNKNOWN_BYTES = 1e6, LATE_PX = 50 / 1080;
 const lateLeft = new Set<string>(); let lateUntil = Infinity, plannedBytes = 0, cardGone = false;
 void whenMarked('card-done').then(() => { cardGone = true; });
 const gateListeners = new Set<() => void>();
 function notifyGate() { for (const f of gateListeners) f(); }
 export const arrivalGate = {
-  pending: (): boolean => LAZY && (eagerLeft.size > 0 && performance.now() < gateUntil || lateLeft.size > 0 && performance.now() < Math.min(gateUntil, lateUntil)),
+  pending: (): boolean => LAZY && eagerLeft.size > 0 && performance.now() < gateUntil || arrivalGate.late(),
+  /** Whether it waits for what was placed since the world began (planLate). */
+  late: (): boolean => LAZY && lateLeft.size > 0 && performance.now() < Math.min(gateUntil, lateUntil),
   /** But for these files the card would go now (ViewerFrame). */
   ready() { if (lateUntil !== Infinity) return; lateUntil = performance.now() + LATE_MS; setTimeout(notifyGate, LATE_MS + 50); },
   subscribe(fn: () => void) { gateListeners.add(fn); return () => { gateListeners.delete(fn); }; },
@@ -149,15 +152,17 @@ export const arrivalGate = {
 if (typeof window !== 'undefined') (window as unknown as { __arrivalGate?: unknown }).__arrivalGate = arrivalGate;   // probes
 /** A model is in the scene (or its placeholder, when it failed): it no longer holds the arrival card. */
 export function assetShown(sha: string) { const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if ((planned || late) && !eagerLeft.size && !lateLeft.size) notifyGate(); }
-/** Whether the card is still up and may wait for more (planLate). */
-export const lateModels = () => qs.get('latewait') !== '0' && LAZY && !PHONE && !!eager && !cardGone && performance.now() < Math.min(gateUntil, lateUntil);
+/** Whether the card still covers the world (never longer than it may wait at all, for a page that has none). */
+export const covered = () => qs.get('latewait') !== '0' && LAZY && !cardGone && performance.now() < gateUntil;
+/** Whether it may wait for more (planLate). */
+export const lateModels = () => covered() && !PHONE && !!eager && performance.now() < lateUntil;
 /** #10759: things a creator placed since the world began are not in the snapshot planEager plans from; they come with the
  *  stream just after it. So a camp made of nothing else opened as bare ground. Called with them before they are drawn: the
  *  models the first view shows (over 50 of 1080 lines tall, the largest first) join the eager set, as far as its bytes go,
  *  and the card waits for them too, LATE_MS at most. After the card, and on a phone (its poster is drawn before they come),
  *  nothing changes. `things`: where each stands, metres. */
 export function planLate(things: readonly { def: StoredDef; at: readonly [number, number, number]; scale: number }[], eye: readonly number[], target: readonly number[], aspect: number) {
-  if (!lateModels()) return;
+  const plan = eager; if (!plan || !lateModels()) return;
   const cam = new THREE.PerspectiveCamera(45, aspect, 0.1, 1e4), ball = new THREE.Sphere(); cam.position.set(eye[0], eye[1], eye[2]); cam.lookAt(target[0], target[1], target[2]); cam.updateMatrixWorld();
   const view = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)), looks = new Map<string, number>();
   for (const { def, at, scale } of things) {
@@ -167,9 +172,9 @@ export function planLate(things: readonly { def: StoredDef; at: readonly [number
     for (const sha of shasOf(def, Math.hypot(at[0] - eye[0], at[2] - eye[2]), scale)) looks.set(sha, Math.max(looks.get(sha) ?? 0, tall));
   }
   for (const [sha] of [...looks].sort((a, b) => b[1] - a[1])) {
-    if (lateLeft.size >= LATE_FILES || plannedBytes + UNKNOWN_BYTES > EAGER_BYTES) break;
-    if (eager.has(sha) || lateLeft.has(sha)) continue;
-    eager.add(sha); lateLeft.add(sha); plannedBytes += UNKNOWN_BYTES;
+    if (plannedBytes + UNKNOWN_BYTES > EAGER_BYTES) break;
+    if (plan.has(sha)) continue;
+    plan.add(sha); lateLeft.add(sha); plannedBytes += UNKNOWN_BYTES;
   }
   notifyGate();
 }
