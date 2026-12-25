@@ -149,6 +149,11 @@ impl Seek {
         }
     }
 
+    /// Whether the thing has room at the point at all, to be asked first.
+    pub fn stand(&self) -> Stand {
+        Stand::new(self.ground.clone(), self.make.clone(), self.to)
+    }
+
     /// Goes on by `slice` poses at most, and by [`BLOCKS_A_POSE`] blocks of the ground for each: what it came to, once
     /// that is known. Where a slice ends changes nothing of what is found.
     pub fn go(&mut self, slice: usize) -> Option<Found> {

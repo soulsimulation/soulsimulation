@@ -2258,7 +2258,7 @@ impl Road {
         let mut stand = None;
         if let Some(intent) = intent {
             self.searched.insert(intent, (thing, over.clone()));
-            stand = Some(Stand::new(seek.ground.clone(), seek.make.clone(), to));
+            stand = Some(seek.stand());
         }
         self.asked.push(DriveAsk {
             thing,
