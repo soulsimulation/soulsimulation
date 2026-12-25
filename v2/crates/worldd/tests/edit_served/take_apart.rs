@@ -428,7 +428,7 @@ impl Yard {
         }
     }
 
-    /// Soul `k`, out of the take-down at `from`, walks at least a metre off, by itself.
+    /// Soul `k`, which held at `from` and is out of the take-down, is at least a metre off, by itself.
     fn steps_clear(&self, k: usize, from: Vec3) {
         let out = world_tick(&self.w);
         loop {
@@ -890,6 +890,7 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
     println!("Soul {} asks to leave:{}", k + 1, y.seen());
     y.hands[k].send("activity:leave", y.apart, BTreeMap::new());
     let asked = world_tick(&y.w);
+    let held_at = body_at(&y.w, y.bodies[k]);
     let stands = |k: &str| ["frame", "bent"].iter().any(|s| k.starts_with(s));
     let hang: Vec<_> = (y.beams.iter())
         .filter(|b| !stands(&b.0))
@@ -911,7 +912,6 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
         world_since(&y.w, asked),
         y.seen()
     );
-    let left_at = body_at(&y.w, y.bodies[k]);
     let down = y.down();
     assert!(hang.iter().all(|b| down.contains(b)), "{hang:?}: {down:?}");
     let got = socket_end(&mut y.hands[k].s);
@@ -921,7 +921,7 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
     assert!(told.iter().any(|n| n == "member.leave-unloading"));
     assert!(!told.iter().any(|n| n == "member.leave-bracing"));
     // Its last move for this work: clear of where the others go on.
-    y.steps_clear(k, left_at);
+    y.steps_clear(k, held_at);
     y.lies(&stood.iter().map(|(_, h)| h.load).collect::<Vec<_>>());
 }
 

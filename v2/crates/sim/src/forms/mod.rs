@@ -109,6 +109,7 @@
 pub mod ahead;
 pub mod amounts;
 mod links;
+mod recount;
 pub mod stock;
 pub mod touch;
 
@@ -1189,6 +1190,8 @@ pub struct Forms {
     pub out: Vec<Effect>,
     /// Keys written to [`Forms::out`] and not yet logged.
     pending: BTreeSet<(Id, u64)>,
+    /// Those of them that move a count, with what they read, until they are written ([`recount`]).
+    counts: BTreeMap<(Id, u64), recount::Counted>,
     /// Keys in the log, by intent, until the intent's expiry.
     applied: BTreeMap<Id, Kept>,
     expiring: BTreeSet<(Micros, Id)>,
@@ -3898,6 +3901,9 @@ impl Forms {
                 }
             };
             keys.push((id, n));
+            if let Some(counted) = recount::Counted::of(e, &cx, &entries) {
+                self.counts.insert((id, n), counted);
+            }
             for (i, (node, audience, body)) in entries.into_iter().enumerate() {
                 let key = (i == 0).then(|| Event {
                     name: name(KEY),
