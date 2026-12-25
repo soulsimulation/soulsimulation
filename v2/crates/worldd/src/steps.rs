@@ -3148,7 +3148,9 @@ impl Engine {
                     let mut next = work(&free);
                     // #9142: a part that those who come first find no way to hand up is asked for with others of them in
                     // their stead: who fits where it is raised, and who above, is not alike for a wide or a tall one.
-                    if self.hand_up_plans.found_none() {
+                    if self.hand_up_plans.found_none()
+                        && self.hand_up_plans.asks_others(plan, now)
+                    {
                         let all: Vec<_> =
                             free.iter().map(|m| hand_up::frame_of(c, m.body)).collect();
                         let mut other = None;
@@ -3166,8 +3168,10 @@ impl Engine {
                                 break;
                             }
                         }
-                        if let Some(other) = other {
-                            (next, free) = other;
+                        match other {
+                            Some(other) => (next, free) = other,
+                            None if self.hand_up_plans.waits() => {}
+                            None => self.hand_up_plans.no_other(plan, now),
                         }
                     }
                     // #8145: where all that is left needs a place that one was kept off for its head alone, another goes

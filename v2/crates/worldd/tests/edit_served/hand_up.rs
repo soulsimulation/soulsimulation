@@ -25,6 +25,8 @@ const TICK_FAR: i64 = 150_000;
 const NEAR: i64 = 18;
 /// A standard body's radius and height, µm.
 const BODY: (i64, i64) = (280_000, 1_750_000);
+/// How high it reaches, µm.
+const REACH: i64 = 2_060_000;
 
 pub(super) struct Deck {
     pub(super) w: Seeded,
@@ -35,6 +37,8 @@ pub(super) struct Deck {
     pub(super) bodies: Vec<Id>,
     slots: Vec<(String, J)>,
     pub(super) row: Id,
+    /// How high the tallest of them reaches above its feet, µm.
+    pub(super) reach: i64,
     loose: BTreeMap<u64, Id>,
     floors: [Id; 2],
 }
@@ -113,6 +117,7 @@ impl Deck {
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut k = Deck {
             row: ids[&1],
+            reach: REACH,
             loose: (0..loose.len() as u64)
                 .map(|n| (n, ids[&(n + 2)]))
                 .collect(),
@@ -168,6 +173,7 @@ impl Deck {
             hands,
             slots,
             row,
+            reach: REACH,
             loose: BTreeMap::new(),
             floors: [row; 2],
         }
@@ -683,7 +689,7 @@ impl Deck {
             "{name}: {ticks} ticks, seated {done}"
         );
         assert!(
-            far <= 700_000 && high <= 2_060_000,
+            far <= 700_000 && high <= self.reach,
             "{name}: said to hold it from {far} µm off, {high} µm below it"
         );
         assert!(bad.is_empty(), "{name}: {bad:#?}");

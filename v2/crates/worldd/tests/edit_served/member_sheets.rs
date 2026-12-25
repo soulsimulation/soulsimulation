@@ -194,17 +194,23 @@ fn open_plan(
         let got = h.act("activity:join", build, BTreeMap::new());
         assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
     }
+    let mut row = Deck::of(
+        (w, server, socket, author),
+        hands,
+        (site, [stand, open].concat()),
+    );
+    // One 2.00 m tall reaches higher by as much as it is taller.
+    let tall = |b: &&str| ["tall", "medium"].contains(b);
+    if bodies.iter().flatten().any(|b| tall(&b)) {
+        row.reach = row.reach * 2_000 / 1_750;
+    }
     Floor {
         build,
         first,
         sheets: (2..2 + sheets as u64).map(|k| ids[&k]).collect(),
         names: open.iter().map(|s| s.0.clone()).collect(),
-        from: world_tick(&w),
-        row: Deck::of(
-            (w, server, socket, author),
-            hands,
-            (site, [stand, open].concat()),
-        ),
+        from: world_tick(&row.w),
+        row,
     }
 }
 
@@ -275,8 +281,11 @@ impl Floor {
             }
             assert!(
                 since < most,
-                "{} of {n} sheets lie; the build told:\n{}",
+                "{} of {n} sheets lie; they stand at {:?}; the build told:\n{}",
                 laid.len(),
+                (self.row.bodies.iter())
+                    .map(|b| self.row.mm(*b))
+                    .collect::<Vec<_>>(),
                 self.told().join("\n")
             );
             pass(&self.row.w, Duration::from_secs(1));

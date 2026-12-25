@@ -587,6 +587,9 @@ struct Plan {
 /// voids none, and what is in the way of the part is seen as it is raised.
 const MADE_AGAIN: Micros = 10_000_000;
 
+/// How long after every order of a build's members was asked for, and none was better, they are asked for again.
+const ASKED_AGAIN: Micros = 2_000_000;
+
 /// The [`Plan`] for each [`Place`]. At most one look round a place is made in a pass, in the whole world: it takes long.
 #[derive(Default)]
 pub(super) struct Plans(std::sync::Mutex<Kept>);
@@ -602,6 +605,8 @@ struct Kept {
     put_off: bool,
     /// One was asked for that finds those who were to do it no place.
     none: bool,
+    /// When all of a build's members were last asked for in every order ([`orders`]) and none was better.
+    asked: BTreeMap<Id, Micros>,
 }
 
 impl Kept {
@@ -648,6 +653,19 @@ impl Plans {
         (self.0.lock()).is_ok_and(|mut kept| std::mem::take(&mut kept.none))
     }
 
+    /// Whether the members of `plan` are to be asked for in every order: not again so soon after none was better.
+    pub(super) fn asks_others(&self, plan: Id, now: Micros) -> bool {
+        let long = |at: &Micros| now - at >= ASKED_AGAIN;
+        (self.0.lock()).is_ok_and(|kept| kept.asked.get(&plan).is_none_or(long))
+    }
+
+    /// Notes that no other order of them is better.
+    pub(super) fn no_other(&self, plan: Id, now: Micros) {
+        if let Ok(mut kept) = self.0.lock() {
+            kept.asked.insert(plan, now);
+        }
+    }
+
     /// Whether place `slot` of `plan` is one that parts are handed up to.
     pub(super) fn handed(&self, plan: Id, slot: u64) -> bool {
         let there = |k: &Place| (k.0, k.1) == (plan, slot);
@@ -689,6 +707,7 @@ impl Plans {
     pub(super) fn retain(&mut self, keep: impl Fn(&Id) -> bool) {
         if let Ok(kept) = self.0.get_mut() {
             kept.plans.retain(|(plan, ..), _| keep(plan));
+            kept.asked.retain(|plan, _| keep(plan));
         }
     }
 
@@ -730,6 +749,11 @@ fn i9142_one_plan_is_made_in_a_pass_and_no_build_shuts_another_out() {
     plans.next_pass();
     assert!(!plans.made((a, 3), (1, 0)), "the other's turn");
     assert!(plans.turn(b) && !plans.made((b, 1), (1, 0)));
+    // Other orders of its members are asked for again after a while only.
+    assert!(plans.asks_others(a, 0));
+    plans.no_other(a, 0);
+    assert!(!plans.asks_others(a, ASKED_AGAIN - 1) && plans.asks_others(b, 0));
+    assert!(plans.asks_others(a, ASKED_AGAIN));
     // A turn that is not taken is over with its pass.
     plans.next_pass();
     plans.next_pass();
