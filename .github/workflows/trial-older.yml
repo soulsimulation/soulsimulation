@@ -1,0 +1,68 @@
+name: trial-older-engines
+on:
+  push:
+    branches: [trial/r1-older-2]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: This build
+        working-directory: v2
+        run: cargo build -p worldd -p templates -p ops -p supervisor -p directoryd --bins --locked --quiet
+      # Two older engines, each its own checkout and target folder: the release that runs now, and the cut before this.
+      - name: Worlds of two older engines, changed by this one, and back
+        run: |
+          set +e
+          for one in now=5273d9e3dad3f52667ef3ba0e2769a3de75eda2a cut=9dacf0f4d6d1089f28a3353cbaa8642e0d33f4ac; do
+            name=${one%%=*} sha=${one#*=} at=$RUNNER_TEMP/${one%%=*}
+            git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$sha" && git worktree add -q "$at" "$sha"
+            (cd "$at/v2" && CARGO_TARGET_DIR=$RUNNER_TEMP/$name-target cargo build -p worldd -p templates --locked --quiet) || echo "EXIT build-$name=9" | tee -a "$RUNNER_TEMP/exits"
+            mkdir -p "$at/v2/target/debug"
+            cp "$RUNNER_TEMP/$name-target"/debug/{worldd,templates} "$at/v2/target/debug/"
+            rm -rf "${RUNNER_TEMP:?}/$name-target"
+            (cd v2 && MADE_ROOT=$at MADE_BIN=$at/v2/target/debug node --test --test-name-pattern 'mended' tools/ops/restore-after-release.test.mjs) > "$RUNNER_TEMP/older-$name.log" 2>&1; rc=$?
+            grep -E "would change|kept as they are|added by the release|^# added by|^the rollback|ready for an old|starts with|only the entries|not put back|goes in|put back for|swapped in|who is told|^kept:|^ok|^not ok" "$RUNNER_TEMP/older-$name.log" | cut -c1-240 | head -60
+            [ $rc = 0 ] || tail -150 "$RUNNER_TEMP/older-$name.log" | cut -c1-600
+            echo "EXIT older-$name=$rc" | tee -a "$RUNNER_TEMP/exits"
+            (cd v2 && OLDER_WORLDD=$at/v2/target/debug/worldd OLDER_KINDS=$at/content/kinds cargo test -p worldd --locked --test edit_served an_older_build_opens -- --ignored --nocapture) > "$RUNNER_TEMP/played-$name.log" 2>&1; rc=$?
+            grep -E "entries: |^exit|as it was left|the piste after it|^mended: |^test |panicked|^kept:|^error" -A1 "$RUNNER_TEMP/played-$name.log" | cut -c1-420 | head -60
+            [ $rc = 0 ] || tail -150 "$RUNNER_TEMP/played-$name.log" | cut -c1-600
+            echo "EXIT played-$name=$rc" | tee -a "$RUNNER_TEMP/exits"
+            (cd v2 && OLDER_WORLDD=$at/v2/target/debug/worldd cargo test -p worldd --locked --test edit_served i10197 -- --ignored --nocapture) > "$RUNNER_TEMP/ground-$name.log" 2>&1; rc=$?
+            grep -E "older build|refus|^test |panicked|^error" "$RUNNER_TEMP/ground-$name.log" | cut -c1-420 | head -40
+            echo "EXIT ground-$name=$rc" | tee -a "$RUNNER_TEMP/exits"
+          done
+          df -h . | tail -1
+      - name: The answer
+        run: |
+          cat "$RUNNER_TEMP/exits"
+          ! grep -q "FORMAT" "$RUNNER_TEMP/exits"
+          ! grep -E "^EXIT .*=[1-9]" "$RUNNER_TEMP/exits"
+          test "$(grep -c '^EXIT .*=0$' "$RUNNER_TEMP/exits")" = 6
+          test "$(sed -nE 's/^ARM .*: ([0-9]+) fail, wanted ([0-9]+)$/\1 \2/p' "$RUNNER_TEMP/exits" | awk '$1==$2' | wc -l)" = 0
