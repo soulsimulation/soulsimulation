@@ -23,8 +23,10 @@ const LAID_AGAIN = 2_000;
 const LOOK_AGAIN = 30_000;
 /** How far the drawn ground may be from the world's, m, for a body to be in the picture. */
 const UNEVEN = 1;
+/** One without a walk that was put this much over the ground, m, is on something: a table, a roof. The world's own measure. */
+const UP = 0.25;
 
-type Drawn = { root: THREE.Group; look: string | null; size: string; stand: THREE.Object3D | null; creature: Creature | null; seen: boolean; ask: number; floor: boolean; ground: Ground };
+type Drawn = { root: THREE.Group; look: string | null; size: string; stand: THREE.Object3D | null; creature: Creature | null; seen: boolean; ask: number; floor: boolean; placed: boolean; ground: Ground };
 
 export class WorldMovedBodies {
   readonly group = new THREE.Group();
@@ -65,9 +67,11 @@ export class WorldMovedBodies {
       if (d && (d.look !== b.look || d.size !== size)) { this.drop(b.id, d); d = undefined; }
       if (!d) this.drawn.set(b.id, d = this.begin(b, size));
       if (d.floor !== !!b.floor) { d.floor = !!b.floor; d.seen = false; }
+      if (d.placed !== !!b.placed) { d.placed = !!b.placed; d.seen = false; }
       if (now >= d.ask) this.dress(d, b);
       const tall = Math.max(...b.size_mm) / 1000;
-      this.ball.center.set(x, s.y / 1000 + tall / 2, z); this.ball.radius = tall + UNEVEN;
+      // one put into a hill by a wrong height stands on the hill, as high as that is
+      this.ball.center.set(x, (d.placed ? d.ground(x, z, s.y / 1000) : s.y / 1000) + tall / 2, z); this.ball.radius = tall + UNEVEN;
       const visible = this.ball.center.distanceTo(this.eye) < FAR && this.view.intersectsSphere(this.ball);
       d.root.visible = visible;
       if (!visible) { d.seen = false; continue; }
@@ -95,8 +99,8 @@ export class WorldMovedBodies {
   private begin(b: MovedBody, size: string): Drawn {
     // On a floor of its own the world's height, as for a Soul's feet: the page knows only the terrain, under it or over it.
     // Asked at each call, by the body and by its feet, so both follow when it is put on another.
-    const ground: Ground = (x, z, y) => d.floor ? y : this.ground(x, z, y);
-    const root = new THREE.Group(), d: Drawn = { root, look: b.look, size, stand: this.standIn(b), creature: null, seen: false, ask: b.look ? 0 : Infinity, floor: !!b.floor, ground };
+    const ground: Ground = (x, z, y) => { if (d.floor) return y; const on = this.ground(x, z, y); return d.placed && y - on > UP ? y : on; };
+    const root = new THREE.Group(), d: Drawn = { root, look: b.look, size, stand: this.standIn(b), creature: null, seen: false, ask: b.look ? 0 : Infinity, floor: !!b.floor, placed: !!b.placed, ground };
     root.name = `moved:${b.kind}`; root.add(d.stand!); this.group.add(root);
     return d;
   }

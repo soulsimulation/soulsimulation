@@ -3,12 +3,15 @@ import type {StoredDef} from '@souls/world-compiler';
 import type {HeldEntry} from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 type HeldKind = {def:StoredDef;grip:[number,number,number];points:Record<string,{role:string;at:[number,number,number]}>;state:Record<string,boolean|number|string>};
 type Resolver = (entry:HeldEntry)=>HeldKind|null;
-let current:Resolver|null=null;
+/** Every thing the stream has shown, by node: its record as the world sends it. */
+type Records = () => ReadonlyMap<string,{origin?:string}>;
+let current:Resolver|null=null, records:Records|null=null;
 /** A stale world's cleanup cannot clear the replacement world's resolver. */
-export function setHeldKindResolver(resolve:Resolver|null):()=>void {
-  current=resolve;
-  return ()=>{if(current===resolve)current=null;};
+export function setHeldKindResolver(resolve:Resolver|null,seen:Records|null=null):()=>void {
+  current=resolve;records=seen;
+  return ()=>{if(current===resolve)current=records=null;};
 }
+export const streamRecords=()=>records?.()??null;
 export const heldKindOf=(entry:HeldEntry):HeldKind|null=>current?.(entry)??null;
 
 /** Preserve the existing old-page entity identity for imported and native nodes (one implementation, shared). */

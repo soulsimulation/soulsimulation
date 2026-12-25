@@ -3,18 +3,21 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js';
 import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFrame, registerLookPatch, tiered, hourOfDay, type LookFrameContext } from './index.ts';
-import { compileUnderLook, keyValueUnderLook, LOOK_ON, versionUnderLook } from './first-load.ts';
-import { LOOK_DEFAULTS, resolveLook } from './record.ts';
+import { variantOf } from '../../gen-mesh/material-variants.ts';
+import { compileUnderLook, dressing, keyValueUnderLook, versionUnderLook } from './first-load.ts';
+import { LOOK_MANY, LOOK_ON } from './first-names.ts';
+import { entryFor, LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
+import { findBodies } from './groups/halos.ts';
 import { StaticBatchOwner } from '../StaticBatchOwner.ts';
 
 /** A renderer as far as the look reads one: the list of what was drawn. */
-function view(search: string, worlds = {}) {
+function view(search: string, worlds = {}, tier: 'full' | 'phone' = 'full') {
   const scene = new THREE.Scene(), drawn = { opaque: [] as unknown[], transmissive: [], transparent: [] };
   const renderer = { renderLists: { get: () => drawn } } as unknown as THREE.WebGLRenderer;
-  const look = new LookNext({ worldId: 'w', tier: 'full', search, renderer, scene, available: true, worlds });
+  const look = new LookNext({ worldId: 'w', tier, search, renderer, scene, available: true, worlds });
   const draw = (...meshes: THREE.Mesh[]) => { drawn.opaque = meshes.map((object) => ({ object, material: object.material })); if (look.on) look.collect(); };
-  return { look, scene, draw };
+  return { look, scene, draw, renderer };
 }
 type Shader = Parameters<THREE.Material['onBeforeCompile']>[0];
 /** What three does for a material without a program of its key: its hook over a fresh shader. */
@@ -25,7 +28,8 @@ const comment = (id: string, order: number) => registerLookPatch({ id, order, ap
 void test('the switch: next is on, off and flat beat a world whose default is on, and no world turns it on', () => {
   assert.deepEqual([lookNextWanted('?look=next', false), lookNextWanted('', false), lookNextWanted('', true)], [true, false, true]);
   assert.deepEqual([lookNextWanted('?look=off', true), lookNextWanted('?look=flat', true)], [false, false]);
-  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); assert.equal(LOOK_ON.has(id), world.on === true, `${id}: \`on\` in worlds.ts and LOOK_ON in first-load.ts say the same`); resolveLook('phone', world); }
+  for (const [id, world] of Object.entries(WORLD_LOOKS)) assert.deepEqual([...LOOK_MANY.get(id) ?? []].sort(), [...new Set((['full', 'phone'] as const).flatMap((tier) => resolveLook(tier, entryFor(tier, world)).detail.many.flatMap((m) => m.things)))].sort(), `${id}: \`detail.many\` in worlds.ts and LOOK_MANY in first-load.ts name the same things`);
+  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); assert.equal(LOOK_ON.has(id), world.on === true, `${id}: \`on\` in worlds.ts and LOOK_ON in first-load.ts say the same`); resolveLook('phone', entryFor('phone', world)); }
 });
 
 void test('a patch runs once per material, in order, over the material\'s own hook, and the key changes with the switch', () => {
@@ -91,6 +95,28 @@ void test('the record: defaults, the world\'s values, the phone\'s, overrides in
   assert.deepEqual(look.values(null).light, { ...LOOK_DEFAULTS.light, sun: 1.5 });
 });
 
+void test('phones take the groups an entry names for them; the rest of it, and all of it elsewhere, is as before', () => {
+  const world = { on: true, phone: ['tone', 'light'], tone: { exposure: 1.3 }, light: { sun: tiered(1.5, 1.2) }, glass: { rim: 0.123 } } as const, worlds = { w: world };
+  const [full, phone] = (['full', 'phone'] as const).map((tier) => view('', worlds, tier).look);
+  assert.deepEqual([full.on, phone.on], [true, true], 'on for both');
+  assert.deepEqual([full.record.tone.exposure, full.record.light.sun, full.record.glass.rim], [1.3, 1.5, 0.123]);
+  assert.deepEqual([phone.record.tone.exposure, phone.record.light.sun, phone.record.glass], [1.3, 1.2, resolveLook('phone').glass]);
+  assert.equal(phone.values({ glass: { rim: 0.2 } }).glass.rim, 0.2, 'values laid over in the page reach every group'); assert.deepEqual(phone.values(null).glass, resolveLook('phone').glass);
+  const { phone: _, ...all } = world; assert.equal(view('', { w: all }, 'phone').look.record.glass.rim, 0.123, 'without a list phones take everything');
+  assert.deepEqual(resolveLook('full', world), full.record, 'an entry can be read as it stands');
+  assert.throws(() => entryFor('full', { phone: ['glas'] } as never), /glas/);
+});
+
+void test('a lost graphics context has come back: the features let go of what they drew and begin again, once', () => {
+  const log: string[] = [], off = registerLookFrame({ id: 'log', start: () => { log.push('start'); return () => log.push('undo'); }, frame: ({ changed }) => log.push(changed ? 'changed' : 'frame') });
+  try {
+    const { look, renderer } = view('?look=next'), pass = () => { (renderer as unknown as { shadowMap: object }).shadowMap = {}; }, now = { light: { setLookScale() {} } } as unknown as LookFrameContext, frame = () => look.frame(now);
+    pass(); frame(); frame(); pass(); frame(); frame();
+    assert.deepEqual(log, ['start', 'changed', 'frame', 'undo', 'start', 'changed', 'frame']);
+    look.dispose();
+  } finally { off(); }
+});
+
 void test('frame features start with the look, hear of a changed record and are undone with it', () => {
   const log: string[] = [], off = registerLookFrame({ id: 'log', start: () => { log.push('start'); return () => log.push('undo'); }, frame: ({ changed }) => log.push(changed ? 'changed' : 'frame') });
   try {
@@ -125,6 +151,18 @@ void test('a render that ended in an error, and a material that cannot be dresse
   } finally { console.warn = warn; off(); }
 });
 
+void test('a lamp that takes a new material for its next glow step is drawn dressed at once', () => {
+  const off = comment('p', 1), lists = new (WebGLRenderLists as unknown as new () => { get(scene: THREE.Scene, depth: number): List })(), scene = new THREE.Scene(), base = new THREE.MeshStandardMaterial({ name: 'lamp' }), lamp = mesh(base, 'lamp'); scene.add(lamp);
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer: { renderLists: lists } as unknown as THREE.WebGLRenderer, scene, available: true, worlds: {} });
+  /** Whether the lamp wears the look when three draws it: after its list is closed, before the page collects. */
+  const drawn = () => { if (look.on) look.frame({ shot: true } as Parameters<LookNext['frame']>[0]); const list = lists.get(scene, 0); list.init(); list.push(lamp, lamp.geometry, lamp.material, 0, 0, null, { reversedDepth: false }); list.finish(); const has = compile(lamp.material as THREE.Material).fragmentShader.includes('/p'); if (look.on) look.collect(); return has; };
+  const step = (q: number) => { lamp.material = variantOf(base, `glow:${q}`, (m) => { m.emissiveIntensity = q; }); };
+  try {
+    look.scan(scene); assert.equal(drawn(), true); step(2); assert.equal(drawn(), true, 'the first draw of a step'); step(3); assert.equal(drawn(), true);
+    look.set(false); step(4); assert.equal(drawn(), false, 'off: nothing is touched'); assert.ok(!Object.hasOwn(lamp.material, 'onBeforeCompile')); assert.ok(!Object.hasOwn(lists.get(scene, 0), 'finish') || lists.get(scene, 0).finish.name !== 'end', 'three has its own back'); look.dispose();
+  } finally { off(); }
+});
+
 void test('a patched material stays in its merged batch through the switch', async () => {
   const off = comment('batch', 1);
   try {
@@ -141,6 +179,31 @@ void test('a patched material stays in its merged batch through the switch', asy
     look.set(true); await batches.prepare([root], { generation: 2, sharePlainMaterials: true }); assert.equal(render().usedLastRender, 2, 'and is merged when patched already');
     batches.dispose(); look.dispose();
   } finally { off(); }
+});
+
+/** Two pieces of clay and two plain ones in one cell, and two lamps found by their mesh's name, each piece with a material of its own as its file brings it. */
+function cell(tier: 'full' | 'phone' = 'full') {
+  const world = { subjects: { lamps: ['level-* glow'] }, ceramic: { of: ['clay'] } }, scene = new THREE.Scene(), root = new THREE.Group(), drawn = { opaque: [], transmissive: [], transparent: [] };
+  const look = new LookNext({ worldId: 'w', tier, search: '', renderer: { renderLists: { get: () => drawn } } as unknown as THREE.WebGLRenderer, scene, available: true, worlds: { w: world } });
+  const piece = (material: string, name = '') => { const m = mesh(new THREE.MeshStandardMaterial({ name: material, color: 0x884422 }), name); m.geometry.setAttribute('bend', new THREE.BufferAttribute(new Float32Array(24 * 2).fill(0.5), 2)); root.add(m); return m; };
+  const clay = [piece('clay'), piece('clay')], plain = [piece('wood'), piece('stone')], lamps = [piece('lit', 'level-0 glow'), piece('lit', 'level-1 glow')]; scene.add(root); scene.updateMatrixWorld(true);
+  const batches = new StaticBatchOwner(scene); let generation = 0;
+  return { look, scene, clay, plain, lamps, batches, prepare: () => batches.prepare([root], { generation: ++generation, sharePlainMaterials: true, incremental: true, hideWholeRoots: true }),
+    /** What is drawn, by material name, with the attributes and corners of each: merged ones first. */
+    seen: () => batches.withRender(() => { const out: string[] = []; for (const from of [batches.group, root]) from.traverseVisible((o) => { const { isMesh, material, geometry: g } = o as THREE.Mesh; if (isMesh) out.push(`${(material as THREE.Material).name}: ${Object.keys(g.attributes).sort()} ${g.attributes.position.count}`); }); return out; }, dressing.count) };
+}
+void test('clay keeps its name and all its attributes: what the look dresses by name is never merged as plain, and only while the look is on', async () => {
+  const ALL = ['Derived static material: color,normal,position 144'], REST = ['Derived static material: color,normal,position 96'], CLAY = Array<string>(2).fill('clay: bend,normal,position,uv 24');
+  const { look, scene, clay, lamps, batches, prepare, seen } = cell();
+  await prepare(); assert.deepEqual(seen(), ALL, 'without the look all six are one'); const was = batches.group.children[0];
+  look.set(true); assert.deepEqual(seen().slice(0, 2), CLAY, 'the old merge is dropped in the same frame'); await prepare(); assert.deepEqual(seen(), [...REST, ...CLAY]);
+  for (const m of clay) assert.match(m.material.customProgramCacheKey(), /look:.*ceramic/);
+  assert.equal(findBodies(scene, look.record).filter(({ object }) => lamps.some((l) => l === object)).length, 2, 'the lamps are merged, and still found by their names');
+  look.values({ ceramic: { of: ['stone'] } }); await prepare(); assert.deepEqual(seen(), ['Derived static material: color,normal,position 120', 'stone: bend,normal,position,uv 24'], 'other names, another choice');
+  look.values(null); look.set(false); await prepare(); assert.deepEqual(seen(), ALL); const now = batches.group.children[0] as THREE.Mesh;
+  for (const k of ['position', 'normal', 'color'] as const) assert.deepEqual(now.geometry.attributes[k].array, (was as THREE.Mesh).geometry.attributes[k].array, `${k}: the same as before the look`);
+  batches.dispose(); look.dispose();
+  const phone = cell('phone'), before = dressing.count; phone.look.set(true); await phone.prepare(); assert.deepEqual(phone.seen(), ALL, 'phones merge as before'); assert.equal(dressing.count, before); phone.batches.dispose(); phone.look.dispose();
 });
 
 void test('what a feature does before the first link is linked with the scene, once dressed, and undone when the look goes off', () => {

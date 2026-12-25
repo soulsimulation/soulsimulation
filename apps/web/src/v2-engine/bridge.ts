@@ -692,7 +692,7 @@ export class V2Bridge {
     const on = n.parent, under = [...this.above(on)], goes = under.some((u) => u.course), look = movedLook(n.kind, this.kindEntryBytes.get(n.kind) ?? kindEntry(n.kind.split('@')[0]));
     // what it stands on is under way, or was till just now: it goes along
     const ride = goes || under.some((u) => this.places.has(u.id) || u.slot !== null && this.places.has(seatKey(u.parent ?? '', u.slot)));
-    return { frame, look, in: on, floor: goes || onAFloor(on, (p) => this.nodes.get(p)), ...(ride ? { ride: (t: number) => this.world(on, 0, t) } : {}) };
+    return { frame, look, in: on, floor: goes || onAFloor(on, (p) => this.nodes.get(p)), placed: !!n.roam?.stands, ...(ride ? { ride: (t: number) => this.world(on, 0, t) } : {}) };
   }
 
   /** What node `id` is in, itself first. */

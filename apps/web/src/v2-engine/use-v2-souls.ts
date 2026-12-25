@@ -141,21 +141,24 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         paused = false; bridge?.hidden(false);
         if (life.lastPartAt !== null) life.lastPartAt = performance.now();
       });
+      // The world's body catalogue, where its config (or `?bodies=`, as on the v2 page) names the v2 body assets: each
+      // body is then drawn in the look the v2 world gives it (take-bodies.ts); without it, body kinds stay default people.
+      // Asked for before anything here is waited for: a link to a moment asks for the past at once (`looksComing`).
+      const bodies = (async () => {
+        const { bodiesUrl, catalogueOf, loadBodyResources } = await import('./take-bodies.ts');
+        const url = bodiesUrl(new URLSearchParams(location.search).get('bodies') ?? PAGE_CONFIG?.v2Bodies);
+        const rows = url ? catalogueOf(await fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)) : null;
+        if (!rows || !url || stopped) return;
+        made.looks(rows); history?.looks(rows);   // #5780: the past too, in the bodies the live page draws
+        const resolved = await loadBodyResources(rows, url.slice(0, url.lastIndexOf('/') + 1));
+        if (!stopped) { made.looks(resolved); history?.looks(resolved); }
+      })();
+      history?.looksComing(bodies);
       members = (await import('./member-turns.ts')).memberTurns((h) => bridge?.heard(h), (grants) => bridge?.bodiesOf(grants) ?? []); // R3b: private turns, to their members
       if (stopped) members.stop();
       // read-only, for checks and proof: what the stream gave (parts played, newest time, the reader's last error)
       (window as unknown as { __soulsV2?: unknown }).__soulsV2 = bridge.view;
-      // The world's body catalogue, where its config (or `?bodies=`, as on the v2 page) names the v2 body assets: each
-      // body is then drawn in the look the v2 world gives it (take-bodies.ts); without it, body kinds stay default people.
-      const { bodiesUrl, catalogueOf, loadBodyResources } = await import('./take-bodies.ts');
-      const cfg = PAGE_CONFIG?.v2Bodies;
-      const url = bodiesUrl(new URLSearchParams(location.search).get('bodies') ?? cfg);
-      const rows = url ? catalogueOf(await fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)) : null;
-      if (rows && url && !stopped) {
-        bridge.looks(rows); history?.looks(rows);   // #5780: the past too, in the bodies the live page draws
-        const resolved = await loadBodyResources(rows, url.slice(0, url.lastIndexOf('/') + 1));
-        if (!stopped) { bridge.looks(resolved); history?.looks(resolved); }
-      }
+      await bodies;
      } catch (e) { failed = true; console.warn('v2 stream:', e); }
     })();
     const get = (path: string) => fetch(apiPath(path)).then((r) => (r.ok ? r.json() : null)).catch(() => null);

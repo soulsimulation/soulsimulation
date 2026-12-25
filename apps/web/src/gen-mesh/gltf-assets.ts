@@ -48,7 +48,7 @@ const failed = new Set<string>();
 export function loadAsset(sha: string): Promise<GLTF> { return load(sha, prepare); }
 /** Another level of detail of a file already shown (rendering/look/detail-levels.ts), by sha or address: loaded the same way, but its meshes stay as
  *  they are in the file (nothing merged, no shadow proxy, no pass over its vertices), and it is decoded off the main thread. */
-const loadLevel = (file: string) => { if (!/^[0-9a-f]{64}$/.test(file)) setAssetSource(file, new URL(file, location.href).href); MeshoptDecoder.useWorkers(1); return load(file, dress); };
+export const loadLevel = (file: string) => { if (!/^[0-9a-f]{64}$/.test(file)) setAssetSource(file, new URL(file, location.href).href); MeshoptDecoder.useWorkers(1); return load(file, dress); };
 function load(sha: string, prepare: (g: GLTF) => void): Promise<GLTF> {
   const l = loader();
   const hit = cache.get(sha);

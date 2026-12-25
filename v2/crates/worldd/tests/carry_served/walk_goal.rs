@@ -727,3 +727,81 @@ async fn walk_goal_a_point_another_soul_keeps_is_done_beside_it_naming_that_soul
     );
     drop(served);
 }
+
+/// #10036: a point close by a wall, where nobody can stand: whoever is sent there first stands a little off it and has
+/// arrived. Whoever is sent there after that, and ends beside that Soul as near as the bodies allow, has arrived too:
+/// `done.as-near-as-the-crowd-allows`, how far (field 7) and the Soul that has the point (field 11). Before, the walk
+/// was judged by the point's own ground, and its end said `walk.stopped-short` though it stood beside that Soul. Whoever
+/// ends farther off than beside that one (1.5 m), the places there taken, is still told `walk.stopped-short`.
+/// N2's test world, ten Souls and the outside of the hall's front wall.
+#[tokio::test(flavor = "multi_thread")]
+async fn walk_goal_a_point_by_a_wall_another_soul_has_is_done_beside_it() {
+    const SOULS: usize = 10;
+    let d = scratch("wgwall");
+    let facts = world(&d);
+    let socket = d.join("s");
+    let (dir, ids, served) = seed_and_serve(&d, &facts, (0, 36), &socket, SOULS as u64);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let ground = im.nodes["ground"];
+    let lineage = im.nodes["world"].scope();
+    // 100 mm off the wall, 8 m from its door: nearer than a body can stand.
+    let face = testworld::HALL_Z - testworld::HALL_DEPTH / 2 - testworld::WALL;
+    let goal = Vec3::new(8 * M, 0, (face - 100) * 1000);
+    let (url, tokens) = gateway(&socket, &ids).await;
+    let mut souls = Vec::new();
+    for (id, token) in ids.iter().zip(&tokens) {
+        souls.push(Soul::connect(&url, *id, lineage, token).await);
+    }
+    let mut first = None;
+    let mut far = 0;
+    for (k, soul) in souls.iter_mut().enumerate() {
+        let got = soul.act("eden:walk", ground, point(goal)).await;
+        let body = body_of(&dir, ids[k]);
+        let off = gap(stood(&dir)[&body], goal) / 1000;
+        let f = move_ended(&dir, body);
+        println!(
+            "Soul {}: {got:?}, {off} mm off; its end's word {:?}, field 7 {:?}, field 11 {:?}",
+            k + 1,
+            text(f.get(&2)),
+            f.get(&7),
+            f.get(&11)
+        );
+        let Some(first) = first else {
+            assert!(got.is_ok(), "the first arrives: {got:?}");
+            assert!((100..=400).contains(&off), "a little off its point: {off}");
+            first = Some(body);
+            continue;
+        };
+        if off > 1_500 {
+            far += 1;
+            assert_eq!(
+                got.err().as_deref(),
+                Some("walk.stopped-short"),
+                "Soul {}: not beside the first",
+                k + 1
+            );
+            continue;
+        }
+        assert!(got.is_ok(), "Soul {}: beside the first: {got:?}", k + 1);
+        assert_eq!(
+            text(f.get(&2)).as_deref(),
+            Some(worldd::answers::DONE_SHORT),
+            "Soul {}",
+            k + 1
+        );
+        assert!(
+            matches!(f.get(&7), Some(Value::Uint(mm)) if (*mm as i64 - off).abs() <= 2),
+            "Soul {}: field 7 says how far",
+            k + 1
+        );
+        assert_eq!(
+            f.get(&11),
+            Some(&first.to_value()),
+            "Soul {}: field 11 names the Soul that has the point",
+            k + 1
+        );
+    }
+    assert!(far > 0, "somebody ends farther off");
+    drop(served);
+}
