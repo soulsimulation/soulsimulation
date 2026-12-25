@@ -1,0 +1,91 @@
+// #10212: the programs of the first picture, asked for while the world is still being built behind the page's cover.
+//
+// A world is built thing after thing, for seconds, and only when all of it stood did the first picture ask for its programs: on a first
+// visit to Eden 45 in one go, and the cover stayed for as long as the driver took. What stands already and will be seen can be asked for at
+// once. Nobody writes down what a world needs: three keeps a program under a key of all that goes into it, so the first picture finds each
+// early one that is still right. Where a thing has changed meanwhile (its picture came, it was merged, there is a light more) the early one
+// was made in vain and the draw asks for its own, as ever. Too much or too little, never wrong.
+import * as THREE from 'three';
+import { kindOf } from './first-picture.ts';
+
+type Program = { isReady?(): boolean };
+/** So many programs at most are with the driver at a time: the world's own pictures and shapes still go through the same hands. */
+const AT_ONCE = 6;
+/** So long a turn may ask, and so long it then leaves the page to the building of the world. */
+const TURN_MS = 4, EVERY_MS = 50;
+/** So many corners of a shape say roughly how large it is; and a thing so far beside the picture still counts as in it. */
+const CORNERS = 64, MARGIN_M = 2;
+
+export type Ahead = { renderer: THREE.WebGLRenderer; scene: THREE.Scene;
+  /** Where the first picture will be seen from; null: nobody knows yet, and nothing is asked for. */
+  view: () => THREE.Camera | null;
+  dress: (m: THREE.Material, o: THREE.Object3D) => void;
+  /** False once the world stands: from then on the frames ask for themselves. */
+  going: () => boolean };
+
+export async function askAhead({ renderer, scene, view, dress, going }: Ahead): Promise<void> {
+  const programs = renderer.info.programs as unknown as Program[] | null; if (!programs) return;
+  let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [];
+  for (;;) {
+    await new Promise((r) => { setTimeout(r, EVERY_MS); }); if (!going()) return;
+    making = making.filter((p) => programs.includes(p) && p.isReady?.() === false); if (making.length >= AT_ONCE) continue;
+    const from = view(); if (!from) continue;
+    const seen = picture(from), todo: { material: THREE.Material; object: THREE.Object3D; kind: string; away: number }[] = [];
+    let now = `${renderer.toneMapping} ${renderer.shadowMap.enabled} ${renderer.shadowMap.type} ${!!scene.fog} ${scene.environment?.id} `;
+    const look = (object: THREE.Object3D) => {
+      if (!object.visible) return;
+      if ((object as THREE.Light).isLight) now += object.type + (object.castShadow ? '! ' : ' ');
+      const { material, count = 0 } = object as THREE.InstancedMesh;
+      if (material) {
+        let k = known.get(object); if (!k || k.material !== material || k.count !== count) known.set(object, k = { material, count, kind: kindOf(object), away: awayFrom(object, seen) });
+        if (k.away !== null) for (const m of Array.isArray(material) ? material : [material]) { const had = asked.get(m); if (had?.version !== m.version || !had.kinds.has(k.kind)) todo.push({ material: m, object, kind: k.kind, away: k.away }); }
+      }
+      for (const c of object.children) look(c);
+    };
+    look(scene);
+    // the lights and the rest of the scene go into every program: only when they were the same twice running is anything asked for
+    if (now !== under) { under = now; asked = new WeakMap(); continue; }
+    todo.sort((a, b) => a.away - b.away); const until = performance.now() + TURN_MS;
+    for (const { material, object, kind } of todo) {
+      if (making.length >= AT_ONCE || performance.now() >= until) break;
+      let had = asked.get(material); if (had?.version === material.version && had.kinds.has(kind)) continue; // by the thing before it
+      const { length } = programs; dress(material, object);
+      try { renderer.compile(Object.create(object, { children: { value: [] } }) as THREE.Object3D, from, scene); } catch { /* the draw asks */ }
+      if (had?.version !== material.version) asked.set(material, had = { version: 0, kinds: new Set() });
+      had.kinds.add(kind); had.version = material.version; // dressing it and three itself count it up
+      making.push(...programs.slice(length));
+    }
+  }
+}
+
+/** A thing as it was looked at; and how far from the eye, null: not in the picture. */
+type Known = { material: THREE.Material | THREE.Material[]; count: number; kind: string; away: number | null };
+type Picture = { sides: THREE.Plane[]; eye: THREE.Vector3 };
+function picture(camera: THREE.Camera): Picture {
+  const f = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
+  return { sides: f.planes.slice(0, 4), eye: new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld) };
+}
+
+const ball = new THREE.Sphere(), at = new THREE.Vector3(), one = new THREE.Matrix4();
+/** Read only. three's own way to ask for a thing's size keeps the answer for good, and this one is still being built: it would be left out of a
+ *  picture later. And what three last worked out for the place of a thing that was moved while frozen is out of date. */
+function awayFrom(object: THREE.Object3D, { sides, eye }: Picture): number | null {
+  const { isInstancedMesh, count, instanceMatrix, geometry, frustumCulled } = object as THREE.InstancedMesh, size = geometry && sizeOf(geometry); if (!size) return null;
+  const place = placeOf(object), here = () => {
+    if (!(ball.radius > 0) || !sides.every((p) => p.distanceToPoint(ball.center) >= -ball.radius - MARGIN_M)) return null;
+    return Math.max(0, ball.center.distanceTo(eye) - ball.radius);
+  };
+  if (!isInstancedMesh) { ball.copy(size).applyMatrix4(place); return frustumCulled ? here() : 0; }
+  for (let i = 0; i < count; i++) { ball.copy(size).applyMatrix4(one.fromArray(instanceMatrix.array, i * 16).premultiply(place)); const away = here(); if (away !== null) return away; }
+  return null;
+}
+function placeOf(object: THREE.Object3D): THREE.Matrix4 {
+  const m = new THREE.Matrix4(); for (let o: THREE.Object3D | null = object; o; o = o.parent) m.premultiply(o.matrixAutoUpdate ? one.compose(o.position, o.quaternion, o.scale) : o.matrix); return m;
+}
+const sizes = new WeakMap<THREE.BufferGeometry, THREE.Sphere>();
+function sizeOf(geometry: THREE.BufferGeometry): THREE.Sphere | null {
+  const had = geometry.boundingSphere ?? sizes.get(geometry); if (had) return had;
+  const p = geometry.attributes?.position; if (!p?.count) return null;
+  const box = new THREE.Box3(), step = Math.max(1, Math.floor(p.count / CORNERS)); for (let i = 0; i < p.count; i += step) box.expandByPoint(at.fromBufferAttribute(p, i));
+  const size = box.getBoundingSphere(new THREE.Sphere()); size.radius = Math.max(0.01, size.radius); sizes.set(geometry, size); return size;
+}

@@ -140,7 +140,7 @@ export class FirstPicture {
 const kindOfTarget = (t: THREE.WebGLRenderTarget | null) => t ? [t.samples, t.texture.type, t.texture.format, t.texture.internalFormat, t.texture.colorSpace, t.depthBuffer, t.depthTexture?.type].join() : 'canvas';
 
 /** What makes three write another program for the same material: how the thing is drawn, and what its shape brings along. */
-function kindOf(o: THREE.Object3D): string {
+export function kindOf(o: THREE.Object3D): string {
   const { isInstancedMesh, instanceColor, morphTexture, isBatchedMesh, _colorsTexture, isSkinnedMesh, receiveShadow, geometry } = o as THREE.InstancedMesh & { isBatchedMesh?: boolean; _colorsTexture?: unknown; isSkinnedMesh?: boolean }, a = geometry?.attributes ?? {};
   return `${[isInstancedMesh, instanceColor, morphTexture, isBatchedMesh, _colorsTexture, isSkinnedMesh, receiveShadow, a.normal, a.tangent, a.uv, a.uv1].map((x) => x ? 1 : 0).join('')}${a.color?.itemSize ?? 0}`;
 }

@@ -428,7 +428,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const scene = (adopted?.scene as THREE.Scene|undefined) ?? new THREE.Scene();
     const farStandIns=quality.tier==='phone'&&quality.detail&&!phoneOff.has('cards')?new WorldFarStandIns(PHONE_STAND_INS,rendererSnapshotter(renderer)):null;if(farStandIns)scene.add(farStandIns.group);  // lane phones: flat cards for far scattered things
     // the next look (rendering/look): off unless ?look=next or the world says so, and then its code is not fetched and a frame costs one check
-    const lookNext=new LookSwitch({worldId:owner.worldId,tier:quality.tier,search:location.search,renderer,scene,available:look.enabled});if(shotMode)(window as unknown as {__soulsLookNext?:unknown}).__soulsLookNext=lookNext.probe();
+    const lookNext=new LookSwitch({worldId:owner.worldId,tier:quality.tier,search:location.search,renderer,scene,available:look.enabled,firstView:()=>firstView()});if(shotMode)(window as unknown as {__soulsLookNext?:unknown}).__soulsLookNext=lookNext.probe();
     const staticBatches=new StaticBatchOwner(scene),batchEnabled=new URLSearchParams(location.search).get('staticBatches')!=='0';
     let batchGeometry:WorldGeometry|null=null,batchRevision=-1,batchGeneration=0;
     // PERF-BATCH: the entity world's frozen things (WorldEntityLayer.staticBatchRoots) merge per cell and plain material
@@ -548,6 +548,14 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         camera.lookAt(controls.target);arrivalPending={eye:camera.position.toArray(),target:controls.target.toArray()};return;}  // R4-LIVE: broadcast if Souls live here (decided once the welcome lists them), as on /w/eden
       camera.lookAt(controls.target);context.current.cameraMode='manual';context.current.setCameraMode('manual');};  // lane W1: at once, not at React's next render: the socket's takes now arrive during the build, and a broadcast frame in between moved a ?shot's eye/at camera
     let arrivalPending:{eye:[number,number,number];target:[number,number,number]}|null=null,arrivalWelcome:number|null=null;
+    // #10212: where frameEntityWorld will put the camera, as soon as the world's records are here (the look asks for the programs of what stands in
+    // that view while the rest is built). A guess: another view only means that other programs were asked for early
+    let guessed:THREE.PerspectiveCamera|null=null;
+    const firstView=():THREE.Camera|null=>{
+      if(guessed||!newWorld||shotMode||eyes||!entityLayer.entityCount)return guessed;
+      const q=new URLSearchParams(location.search),[eye,at]=['eye','at'].map(k=>q.get(k)?.split(',').map(Number)),own=eye?.length===3&&at?.length===3&&[...eye,...at].every(Number.isFinite)?{eye,target:at}:entityView.current;
+      const pose=own??worldArrivalPose(entityLayer,camera.aspect),c=new THREE.PerspectiveCamera(45,camera.aspect,.1,1e4);
+      c.position.fromArray(pose.eye);c.lookAt(new THREE.Vector3().fromArray(pose.target));c.updateMatrixWorld();return guessed=c;};
     // ?shot=1: a clean picture for `god look` (canvas over every overlay, camera from eye/at, title 'ready' once drawn).
     const shotHour=parseShotHour(location.search);
     if(shotMode){const c=renderer.domElement;Object.assign(c.style,{position:'fixed',inset:'0',width:'100vw',height:'100vh',zIndex:'2147483000'});document.title='loading';}
