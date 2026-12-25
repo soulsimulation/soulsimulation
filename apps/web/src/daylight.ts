@@ -11,6 +11,16 @@ import { fitNearPlane } from '../../../mars/viewer/lib/depth-fit.ts';
 const DAY_SKY = new THREE.Color('#a6bed0'), NIGHT_SKY = new THREE.Color('#121a2b'), DUSK_SKY = new THREE.Color('#d99a6c');
 const SUN_WHITE = new THREE.Color('#fff2dc'), SUN_WARM = new THREE.Color('#ffb36b');
 
+/** three gives a sun's shadow map a colour picture of four bytes a point beside its depth, and nothing reads it: the lit
+ *  materials compare with the depth. WebGLRenderer has no target without colour, so this one has a single byte a point
+ *  (#10596). Otherwise as three makes it (WebGLShadowMap.js); it is sized there to `mapSize` before each draw, and made
+ *  anew, with four, only if the kind of shadow map changes. */
+function oneChannel(light: THREE.DirectionalLight) {
+  const { x, y } = light.shadow.mapSize, map = light.shadow.map = new THREE.WebGLRenderTarget(x, y, { format: THREE.RedFormat });
+  const depth = map.depthTexture = new THREE.DepthTexture(x, y, THREE.UnsignedIntType);
+  depth.name = `${light.name}.shadowMap`; depth.compareFunction = THREE.LessEqualCompare; depth.minFilter = depth.magFilter = THREE.LinearFilter;
+}
+
 /** Sky colour, sun and fill light for the world clock (Bombay Beach sun, the engine's own solar model). */
 export class Daylight {
   readonly hemi = new THREE.HemisphereLight(0xffffff, 0x5b5040, 1.6);
@@ -27,13 +37,16 @@ export class Daylight {
   private readonly edenDaylight=createEdenDaylight();
   private daylightFactor:number|null=null;
   private lookScale={sun:1,hemi:1,fill:1};
-  /** The look record's multipliers on the three lights (rendering/look/groups/light.ts); 1 is the page's own light. */
+  /** The look record's multipliers on the three lights (rendering/look/groups/light.ts); 1 is the page's own light. They count
+   *  from the next `update` on: the look sets them after the weather has dimmed the lights, and lights written anew then
+   *  would be drawn without the weather, in every frame while the look goes with the daylight. */
   setLookScale(sun:number,hemi:number,fill:number){
     const k=this.lookScale;if(k.sun===sun&&k.hemi===hemi&&k.fill===fill)return;
-    this.lookScale={sun,hemi,fill};this.key='';this.update(this.datetime);
+    this.lookScale={sun,hemi,fill};this.key='';
   }
   private skyShare=1;
-  /** What is left of the hemisphere light while an environment map carries the light of sky and ground (#9591). */
+  /** What is left of the hemisphere light while an environment map carries the light of sky and ground (#9591). At once: it
+   *  changes only as the map comes or goes, and a frame with both or neither would flash. */
   setSkyShare(k:number){if(k===this.skyShare)return;this.skyShare=k;this.key='';this.update(this.datetime);}
   private get hemiScale(){return this.lookScale.hemi*this.skyShare;}
   /** 0 at night .. 1 in full day; null before the first clock. */
@@ -71,14 +84,14 @@ export class Daylight {
     installStableShadowFilter();
     this.scene = scene;
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(2048, 2048); oneChannel(this.sun);
     this.sun.shadow.bias = -0.0002;
     this.sun.shadow.normalBias = 0.05;
     this.fill.position.set(-12, 18, 12);
     scene.add(this.hemi, this.sun, this.sun.target);
     if (bakedShadow && installBakedSunShadow()) {
       const baked = this.baked = new THREE.DirectionalLight(0x000000, 0);
-      baked.name = 'sun (cached shadow)'; baked.castShadow = true;
+      baked.name = 'sun (cached shadow)'; baked.castShadow = true; oneChannel(baked);
       // drawn once by whichever shadow pass comes first (so it is never unwritten), then only by SunShadowCache
       baked.shadow.autoUpdate = false; baked.shadow.needsUpdate = true;
       scene.add(baked, baked.target);

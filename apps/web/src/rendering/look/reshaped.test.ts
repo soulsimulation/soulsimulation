@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { StaticBatchOwner } from '../StaticBatchOwner.ts';
+import { dressedByName } from './first-load.ts';
 import { Strewn } from './ground/strewn.ts';
+import { dress, undress } from './groups/ground.ts';
 
 const boulder = (x: number) => { const m = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0x111111 })); m.name = `garden-boulder-${x}`; m.position.set(x, 0.4, 0); return m; };
 /** The page's part of it: a merged copy is asked whether it is true, and made anew, only when the number goes up. */
@@ -31,4 +33,14 @@ void test('a boulder that was merged into a copy before it became rock is drawn 
 });
 void test('without the word the copy goes on being drawn: that is what the word is for', async () => {
   const p = page(); p.add(0); await p.prepare(); p.drawn(); while (p.strewn.dress([p.roots[0].children[0] as THREE.Mesh], [], ['#6b5c55'])); assert.deepEqual(p.drawn(), ['copy']); p.dispose();
+});
+void test('ground that was merged into a copy before it was dressed is drawn dressed from the next picture on: a slow computer merges first', async () => {
+  const scene = new THREE.Scene(), owner = new StaticBatchOwner(scene), lawn = (x: number) => { const root = new THREE.Group(), m = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial({ color: 0xc08030 })); m.name = `lawn regolith-${x}`; m.position.x = x; root.add(m); scene.add(root); return root; };
+  const roots = [lawn(0), lawn(5)], meshes = roots.map((r) => r.children[0] as THREE.Mesh); let revision = 0, generation = 0; scene.updateMatrixWorld(true); dressedByName.set(scene, (m) => m.name === 'look ground'); // as the look tells the batcher (#10212)
+  const prepare = () => owner.prepare(roots, { sourcePolicy: 'complete-roots/1', budgetPolicy: 'partial-cells/1', generation: ++generation, sharePlainMaterials: true, incremental: true, hideWholeRoots: true });
+  const drawn = () => { let own: string[] = []; owner.withRender(() => { own = meshes.map((m) => m.parent!.visible && m.visible ? (m.material as THREE.Material).name || 'its own' : 'copy'); }, revision); return own; };
+  await prepare(); assert.deepEqual(drawn(), ['copy', 'copy']);
+  assert.equal(dress(meshes, []), true); assert.deepEqual(drawn(), ['copy', 'copy'], 'without the word'); revision++; assert.deepEqual(drawn(), ['look ground', 'look ground'], 'with it');
+  await prepare(); assert.deepEqual(drawn(), ['look ground', 'look ground']); assert.equal(dress(meshes, []), false, 'nothing new, no word');
+  assert.equal(undress(), true); revision++; assert.deepEqual(drawn(), ['its own', 'its own']); await prepare(); assert.deepEqual(drawn(), ['copy', 'copy']); assert.equal(undress(), false); owner.dispose();
 });

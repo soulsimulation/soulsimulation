@@ -73,6 +73,7 @@ mod contact;
 pub mod driven;
 mod fit_return;
 mod fit_room;
+mod hand_up;
 mod handed;
 mod holder_there;
 mod holding_stance;
@@ -1051,6 +1052,9 @@ pub struct Engine {
     asm: Option<crate::assembly::Assembly>,
     /// Each take waiting for its commit: the crew's ground, its node's pose and its audience, to start its carry.
     taking: BTreeMap<Id, Taking>,
+    /// The crews whose part a lone holder lays down, prepared and not yet written or refused ([`Engine::lay_down`]): a
+    /// kept leave asks no second one meanwhile (#7794).
+    laying: BTreeSet<Id>,
     /// Each unseat waiting for its commit whose part leaves its place on a planned track of more than one leg (#8511,
     /// [`way_out`]): the place it leaves, the track, and its crew's reach.
     ways_out: BTreeMap<Id, WayOut>,
@@ -1174,6 +1178,8 @@ pub struct Engine {
     departures: steps::Departures,
     /// Each crew's ways aside in this lift (#9242).
     asides: BTreeMap<Id, steps::Aside>,
+    /// What lies in the way where each crew's part is to be laid down to be raised, and would tip (#6503).
+    lies: BTreeMap<Id, steps::Lies>,
     no_asides: bool,
     /// How many of a lift's ways aside are given up at their first step: none but in a test of a debug build.
     asides_up: usize,
@@ -1213,6 +1219,13 @@ pub struct Engine {
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
     /// The part each joined build's crew is on its way to lift (#9142).
     choices: steps::Choices,
+    /// The part each joined build's crew is on its way to hand up, and who stands where for it (#9142).
+    hand_ups: BTreeMap<Id, hand_up::Planned>,
+    /// #9142: where those above stand for each place a part is handed up to ([`hand_up::Plans`]).
+    hand_up_plans: hand_up::Plans,
+    /// Where each crew raises its part beside its place for those above (#9142): None once it was led there, and where
+    /// there is no such place. From then on the put says where it goes.
+    beside: BTreeMap<Id, Option<(Vec3, replica::pose::Quat)>>,
     /// #9983: the builds in which what a leaving member holds could not be laid down, and what each goes on to bring
     /// instead ([`Engine::decide_bracing`]).
     bracing: BTreeMap<Id, steps::Bracing>,
@@ -4608,6 +4621,7 @@ impl Engine {
             held_on: BTreeMap::new(),
             withdraw_kept: BTreeMap::new(),
             taking: BTreeMap::new(),
+            laying: BTreeSet::new(),
             take_lifting: BTreeSet::new(),
             ways_out: BTreeMap::new(),
             fed_outs: std::collections::BTreeSet::new(),
@@ -4686,6 +4700,7 @@ impl Engine {
             held: BTreeMap::new(),
             departures: steps::Departures::default(),
             asides: BTreeMap::new(),
+            lies: BTreeMap::new(),
             // A debug build's switch, so that a test can hold a crew where it finds no place aside.
             no_asides: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
             asides_up: (std::env::var("WORLDD_TEST_ASIDES_UP").ok())
@@ -4710,6 +4725,9 @@ impl Engine {
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
             choices: steps::Choices::default(),
+            hand_ups: BTreeMap::new(),
+            hand_up_plans: Default::default(),
+            beside: BTreeMap::new(),
             bracing: BTreeMap::new(),
             turns: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
@@ -6160,6 +6178,11 @@ impl Engine {
                     }
                     return Err(r);
                 }
+                // #7794: what one held standing, as it was before; not looked for while its leave waits.
+                let carried = carried.or_else(|| {
+                    let of_a_build = activity != request;
+                    (of_a_build.then(|| self.stood_way(live, activity, a.body))).flatten()
+                });
                 // After a pre-pickup departure, a surviving child releases
                 // its reservation. Replacement workers need a fresh start.
                 if joined && named_load(&tree, activity).is_some() {
@@ -13368,7 +13391,10 @@ impl Engine {
             return Err(refusal("part.out-of-reach", show(part)).into());
         }
         let fixed = Fixed::of(tree, ground).map_err(|e| refusal("laydown.geometry", e))?;
-        // Every other part the rule reads, at any height, as a square about its middle as wide as it is long.
+        // Every other part the rule reads, at any height, as a square about its middle as wide as it is long; by its
+        // own outline where nobody else can take the part over (#7794).
+        let close =
+            (self.activities.holder(holder)).is_some_and(|crew| self.nobody_takes_over(tree, crew));
         let is_part = |k: &str| self.asm.as_ref().is_some_and(|s| s.is_part(k));
         let mut others: Vec<Quad> = Vec::new();
         let mut stack = vec![tree.root()];
@@ -13386,6 +13412,10 @@ impl Engine {
                 .for_kind(n.kind().as_str())
                 .copied()
                 .unwrap_or_else(Load::board);
+            if let Some(own) = close.then(|| steps::own_outline(&l, &o)).flatten() {
+                others.push(own);
+                continue;
+            }
             let m = o
                 .rot
                 .rotate(l.middle)
@@ -13430,6 +13460,7 @@ impl Engine {
             load.half_length.max(load.half_width),
             load.half_width.min(load.half_length),
         );
+        let own_plan = close.then(|| steps::own_outline(&load, &x)).flatten();
         let unit = |v: Vec3| x.rot.rotate(v).map(|r| [r.x, r.z]);
         let to_holder = [at.x - x.pos.x, at.z - x.pos.z];
         let bay_at = pn
@@ -13481,7 +13512,12 @@ impl Engine {
                 &load,
             );
             // The sweep: from the part's far edge behind where it stands to the far edge of where it rests, as wide as
-            // the larger of the two.
+            // the larger of the two. Read by its own outline, it stands only as deep as it is.
+            let lz = own_plan.as_ref().map_or(lz, |q| {
+                let behind =
+                    |p: &[i64; 2]| -dot(&d, [p[0] - x.pos.x, p[1] - x.pos.z]) / i128::from(LAY_OUT);
+                q.iter().map(behind).max().map_or(lz, |b| b.max(0) as i64)
+            });
             let (from, to) = (scaled(d, -lz), scaled(d, LAY_OUT + load.half_width));
             let mid = [
                 x.pos.x + (from[0] + to[0]) / 2,
@@ -13723,7 +13759,8 @@ impl Engine {
 
     /// A lone holder `holder` of crew `activity` lays its seated `part` down beside its bay ([`Engine::lay_place`]), at
     /// rest as its kind's entry lays it (C3's set-down, C4's load); written through the walkers' maps as a seating is,
-    /// and refused by B18 when another part hangs by it. Then its holder may leave. The hold ends in the same commit, as
+    /// and refused by B18 when another part hangs by it: asked here already, so that one that cannot be written is never
+    /// sent to have maps made (#7794). Then its holder may leave. The hold ends in the same commit, as
     /// at a carry's set-down and at a lowering's end: the hands on the part let go of it ([`grips::RELEASED`]) and are
     /// free for whatever its Soul does next, the crew's node is on the ground again ([`Engine::off_the_part`]), and the
     /// shares kept for holders who went ([`sim::structure::F_KEPT`]) are kept no more (#9776). Refused at its commit,
@@ -13773,7 +13810,12 @@ impl Engine {
             .mint
             .mint()
             .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
+        let was = tree.frozen();
         carry.set_down_here(tree, now, ground, None, transfer)?;
+        let moved: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
+        if let Some(asm) = &self.asm {
+            asm.structure().check(&was, &moved)?;
+        }
         let n = self.activities.stream.len();
         let foot = Vec3::new(place.x, place.y - carry.load.carried, place.z);
         let over = self.hold_over(tree, now, by, (activity, audience), ground, (foot, yaw));
@@ -13782,11 +13824,7 @@ impl Engine {
             self.activities.stream.truncate(n);
             return Err(r);
         }
-        let effects: Vec<Effect> = carry
-            .log
-            .parts
-            .drain(..)
-            .flatten()
+        let effects: Vec<Effect> = (moved.into_iter())
             .chain(self.activities.stream.drain(n..))
             .map(|mut e| {
                 e.envelope.cause = Cause::Intent(by.0);
@@ -13808,6 +13846,7 @@ impl Engine {
             effects,
             holders: Vec::new(),
         });
+        self.laying.insert(activity);
         Ok(())
     }
 
@@ -15092,6 +15131,9 @@ impl Engine {
         live: &Tree,
         controller: Option<&Controller>,
     ) {
+        if r.step == crate::assembly::Step::Laid {
+            self.laying.remove(&r.activity);
+        }
         if written
             && r.step.seating()
             && let Some(asm) = self.asm.as_mut()
