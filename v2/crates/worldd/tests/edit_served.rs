@@ -4329,6 +4329,8 @@ mod closed_public;
 mod creator_timed;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
+#[path = "edit_served/hand_up.rs"]
+mod hand_up;
 #[path = "edit_served/heard.rs"]
 mod heard;
 #[path = "edit_served/held_entries.rs"]
@@ -4448,6 +4450,8 @@ mod roams;
 mod state_values;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
+#[path = "edit_served/take_apart.rs"]
+mod take_apart;
 #[path = "edit_served/take_entry.rs"]
 mod take_entry;
 #[path = "edit_served/two_bays.rs"]
@@ -7660,8 +7664,11 @@ fn left_the_world(w: &Seeded, body: Id, what: &str) {
 
 /// The crews on part `id` (its children of the crew's kind) and how many of them are kept holds (B18's `F_KEPT`).
 fn crews_on(w: &Seeded, id: Id) -> (usize, usize) {
-    let (copy, _) = served_copy(w);
-    let t = copy.tree();
+    crews_in(served_copy(w).0.tree(), id)
+}
+
+/// [`crews_on`] in `t`, a copy of the world.
+fn crews_in(t: &replica::tree::Tree, id: Id) -> (usize, usize) {
     let crews: Vec<_> = t
         .children(t.handle(id).unwrap())
         .unwrap_or(&[])

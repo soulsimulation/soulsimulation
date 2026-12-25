@@ -1518,8 +1518,17 @@ impl Across<'_> {
             };
             // a node under a parent with no place (one moving) has no frame to carry a point by
             let place = n.place()?;
-            origin = place
-                .position
+            // A thing in a slot stands from the slot's point ([`crate::ground::scene::xform_to`]): a floor set in one
+            // is where it was put, not at its parent's foot (#9142).
+            let point = match n.slot() {
+                Some(s) => {
+                    crate::ground::scene::slot_point(self.tree, self.tree.handle(parent)?, s)?
+                }
+                None => Vec3::ZERO,
+            };
+            origin = point
+                .plus(place.position)
+                .ok()?
                 .plus(place.orientation.rotate(origin).ok()?)
                 .ok()?;
             turn = place.orientation.then(turn).ok()?;

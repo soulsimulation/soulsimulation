@@ -1569,8 +1569,8 @@ pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
     out
 }
 
-/// A grip that lies within this of its load's centre line across the carry is on the line (a beam's): a side carrier
-/// on either side may hold it. One farther off lies at an edge (a sheet's side grip).
+/// A grip that lies within this of its load's centre line (its own long axis, however it lies between its carriers) is
+/// on the line (a beam's): a side carrier on either side may hold it. One farther off lies at an edge (a sheet's side grip).
 pub const ON_LINE: i64 = 10_000;
 
 /// [`pair_sides`] for a load whose grips between its ends may lie off its centre line (a sheet's, one on each long
@@ -4682,6 +4682,13 @@ impl Carry {
             None => self.track.last().map(|t| (t.1, t.2)).or(here),
         };
         from.map(|p| self.outline(p)).transpose()
+    }
+
+    /// The load's outline on the plan where a lift that goes back rests it: straight under its track, where it was taken up
+    /// (#9242). None for any other carry, which [`Carry::release_landing`] tells of.
+    pub fn back_landing(&self) -> R<Option<Quad>> {
+        let back = (self.hoist).filter(|h| h.phase == Phase::Lift && self.back);
+        back.map(|h| self.outline(h.at)).transpose()
     }
 
     /// Where breaking the carry off now would set its load down, before any step aside ([`Carry::release`]): the point

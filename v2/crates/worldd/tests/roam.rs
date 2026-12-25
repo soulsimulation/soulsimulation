@@ -359,6 +359,52 @@ impl W {
         id
     }
 
+    /// The `n`th person, asked to lie down on a mat right there: its middle at `at`, along z, or for a `quarter` of 1 along x.
+    fn lies_down(&mut self, n: u64, at: [i64; 2], quarter: i64) -> Id {
+        let y = self.stands(at).expect("ground");
+        let body = self.person_at(n, Vec3::new(at[0], y, at[1]));
+        let mat = Id::new(Scope([0x3a; 16]), n + 1).expect("an id");
+        let place = sim::slots::PlaceAt {
+            thing: mat,
+            place: replica::moves::Place {
+                slot: 1,
+                height: 80_000,
+                stand: [0, 0],
+            },
+            point: Vec3::new(at[0], y + 80_000, at[1]),
+            facing: Quat::IDENTITY,
+            floor: self.ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: quarter * 90_000,
+        };
+        self.bodies.add_place(place).expect("a place");
+        let asked = Asked {
+            body,
+            actor: Actor::Soul(body),
+            ask: Ask::Lie { thing: mat },
+            fallbacks: Vec::new(),
+        };
+        let intent = Id::new(Scope([0x3b; 16]), n + 1).expect("an id");
+        self.bodies.agent_acted(body, self.now);
+        let started = self.bodies.start(vec![(intent, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        body
+    }
+
+    /// Fifteen seconds, in which whoever was asked to lies down: how many did.
+    fn until_they_lie(&mut self) -> usize {
+        let mut down = 0;
+        for _ in 0..15 * M / TICK {
+            let (_, ended) = self.tick(&[]);
+            down += ended.iter().filter(|(_, r)| r.is_ok()).count();
+            // Whether a place is in reach is answered off the clock: it lies down once answered.
+            let started = self.bodies.start(Vec::new());
+            assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        }
+        down
+    }
+
     /// One tick of the world's: the bodies' step, then the things it moves itself, `effects` the tick's own so far. How
     /// many effects were written, and the walks that ended.
     // Reads a clock to say what a tick takes; nothing of the world is decided by it.
@@ -1001,47 +1047,11 @@ fn i10179_they_go_round_who_lies_in_a_place() {
         let Some((points, quarter)) = clear else {
             continue;
         };
-        let k = beds.len() as u64;
-        let y = w.stands(points[0]).expect("ground");
-        let middle = Vec3::new(points[0][0], y, points[0][1]);
-        let body = w.person_at(k, middle);
-        let mat = Id::new(Scope([0x3a; 16]), k + 1).expect("an id");
-        let place = sim::slots::PlaceAt {
-            thing: mat,
-            place: replica::moves::Place {
-                slot: 1,
-                height: 80_000,
-                stand: [0, 0],
-            },
-            point: Vec3::new(middle.x, y + 80_000, middle.z),
-            facing: Quat::IDENTITY,
-            floor: w.ground,
-            more: Vec::new(),
-            turns: Vec::new(),
-            yaw: quarter * 90_000,
-        };
-        w.bodies.add_place(place).expect("a place");
-        let asked = Asked {
-            body,
-            actor: Actor::Soul(body),
-            ask: Ask::Lie { thing: mat },
-            fallbacks: Vec::new(),
-        };
-        let intent = Id::new(Scope([0x3b; 16]), k + 1).expect("an id");
-        w.bodies.agent_acted(body, w.now);
-        let started = w.bodies.start(vec![(intent, asked)]);
-        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let body = w.lies_down(beds.len() as u64, points[0], quarter);
         beds.push((body, points));
     }
     assert!(beds.len() >= 8, "{} lie", beds.len());
-    let mut down = 0;
-    for _ in 0..15 * M / TICK {
-        let (_, ended) = w.tick(&[]);
-        down += ended.iter().filter(|(_, r)| r.is_ok()).count();
-        // Whether a place is in reach is answered off the clock: it lies down once answered.
-        let started = w.bodies.start(Vec::new());
-        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
-    }
+    let down = w.until_they_lie();
     assert_eq!(down, beds.len(), "they lie");
     let (mut least, mut ways) = (i64::MAX, BTreeSet::new());
     let (mut near, begun) = (Vec::new(), w.now);
@@ -1725,6 +1735,57 @@ fn what_they_cost() {
     }
 }
 
+/// The same for a crowd at rest: 200 people lie side by side, or stand there, and 200 of them live among the people, so
+/// most find few places or none. Five minutes, after the two in which each finds what it can.
+#[test]
+#[ignore = "a measurement"]
+fn what_they_cost_in_a_crowd_at_rest() {
+    println!("things people      lie   have a walk    mean us  most us a tick   records an hour");
+    for (n, crowd, lie) in [
+        (200, 0, false),
+        (200, 200, false),
+        (12, 200, true),
+        (200, 200, true),
+    ] {
+        let text = testworld::generate(1, 0).expect("the test world").text;
+        let mut w = W::of(&text, [[-5, 5]; 2], n, 0);
+        // Their mats 0.75 m by 1.9 m, in ten rows of twenty.
+        let mats = (0..crowd).map(|k| {
+            [
+                (k % 20) * 750_000 - 7_125_000,
+                (k / 20) * 1_900_000 - 8_550_000,
+            ]
+        });
+        let mut down = 0;
+        for (k, at) in (0..).zip(mats) {
+            if lie {
+                w.lies_down(k, at, 0);
+            } else {
+                let y = w.stands(at).expect("ground");
+                w.person_at(k, Vec3::new(at[0], y, at[1]));
+            }
+        }
+        if lie {
+            down = w.until_they_lie();
+        }
+        for _ in 0..120 * M / TICK {
+            w.tick(&[]);
+        }
+        w.cost = Cost::default();
+        for _ in 0..300 * M / TICK {
+            w.tick(&[]);
+        }
+        let c = w.cost;
+        println!(
+            "{n:6} {crowd:6} {down:8} {:13} {:10.2} {:15.1} {:17}",
+            w.moves(),
+            c.ns as f64 / 1_000.0 / f64::from(c.ticks),
+            c.most as f64 / 1_000.0,
+            c.records * 12
+        );
+    }
+}
+
 /// Every entry under `dir`, by its kind.
 fn read_entries(dir: &std::path::Path, out: &mut Vec<(String, Json)>) {
     let files = std::fs::read_dir(dir).expect("the entries' folder");
@@ -1916,6 +1977,44 @@ fn what_is_placed_sets_out_within_seconds() {
     println!("one placed or moved: its first step after {late:?} ms");
     assert!(late.len() >= 17, "{} of 20", late.len());
     assert!(late.iter().all(|ms| *ms <= 5_000), "{late:?}");
+}
+
+/// A start between a thing's new walk and its first step changes nothing: it sets out when it would have.
+#[test]
+fn a_start_before_its_first_step_does_not_hold_it() {
+    for n in 0..6 {
+        let runs = [false, true].map(|starts| {
+            let mut w = W::new(n + 1, 0);
+            let id = *w.things.keys().last().expect("one");
+            let goes = |m: Moved| m.roam.walk().places.len() > 1;
+            for _ in 0..60 * M / TICK {
+                w.tick(&[]);
+                if w.walk(id).is_some_and(goes) {
+                    break;
+                }
+            }
+            assert_eq!(flat(w.at(id)), flat(w.home(id)), "case {n}: not yet");
+            let says = [F_ROAM, F_ROAM_NOW].map(|f| w.field(id, f));
+            if starts {
+                w.roaming = Roaming::default();
+            }
+            let went: Vec<Vec3> = (0..10 * M / TICK)
+                .map(|_| {
+                    w.tick(&[]);
+                    w.at(id)
+                })
+                .collect();
+            let as_said = says == [F_ROAM, F_ROAM_NOW].map(|f| w.field(id, f));
+            (went, as_said)
+        });
+        let [(alone, _), (started, as_said)] = runs;
+        assert!(as_said, "case {n}: the start wrote another walk");
+        assert_eq!(alone, started, "case {n}");
+        assert!(
+            started.iter().any(|p| p != &started[0]),
+            "case {n}: it goes"
+        );
+    }
 }
 
 /// Placed in a pen too small to walk in it stands; the pen taken away, it goes.

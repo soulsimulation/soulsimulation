@@ -1,0 +1,485 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-24 (#10526). No def revision changed. building/1 has one more param, wear (sand on the floor and faded woodwork; 0 to 1, unset: none), so the k=2 sweep has two endpoints more on every building and its random points fall elsewhere. The 56 findings here are those points: overruns of the 6000-triangle gallery budget and layout findings that the sweep had not met before. wear only changes colours: with it held at 0 in apps/web/src/gen-mesh/building-buffers.ts the sweep gives the same 56, each with the same number. No budget, sample or gap check was relaxed.",
+  "findings": [
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6214 > 6000",
+      "fields": [
+        "params.wear.min",
+        "params.wear.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@1",
+      "hash": "8ab1b6bba3c0532bec66cceebfff76d80c85b26c1881244dc1ce91976b600836",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "14702 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-apartment-block@2",
+      "hash": "1a1f9b3ea74a354b2d12674e0eb6be4ce17a6444c53de51b3244b594f2bac0c6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6202 > 6000",
+      "fields": [
+        "params.wear.min",
+        "params.wear.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6058 > 6000",
+      "fields": [
+        "params.wear.min",
+        "params.wear.max"
+      ]
+    },
+    {
+      "def": "core-apartment-block@3",
+      "hash": "78aa01901a67fb45de6199f82d5dc3be87f34dea061061c3ea267c5fd30c3aa2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "20056 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-bank@1",
+      "hash": "43832151c76c965a9de89a3baf8c2a1dc238fccfe57b5af55b893831fe0e571d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6442 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-cabin@1",
+      "hash": "67daa59b29e89af250a3eb638a8fe66cdb504add0a26c7a0d2f935ffa7010a20",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6432 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-cottage@2",
+      "hash": "aeb09ddb7a10fbe06d8d78d67b6ec6a1b7f753afa9d3aaa3319cc043be63ff5e",
+      "stage": "place",
+      "code": "architecture",
+      "detail": " stairs.outside-room: stairs runs through a wall of living",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-dormitory@1",
+      "hash": "8ce6fd21fab4c61f5513e46f8b45b5a61e51e9e234bd959f03e8702916fa56fa",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9132 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-dormitory@2",
+      "hash": "64d30cf173507884ab4696d3a84d1ca7063893741129fce04c6cc90cd8f1323b",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8242 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-fire-station@1",
+      "hash": "b184cb69c908a5ab8916215ed3ddd12e924bb5ada78922a87158a7f979b99946",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7334 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-fire-station@2",
+      "hash": "9435801bb4dec4aa31c02a24f492b8f7ec35bd451fe6fcfdb252855041060df6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "11860 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-garage@2",
+      "hash": "fe9aef005b285f3bb6044d10ecf7b76659d706f451098ca81dc07d5bca6e0759",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7508 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-hospital@1",
+      "hash": "a2000d8cd01afae53e84f717a27bb7dc1b2edd21fd06dbff35bd96d3e2f7ccf0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9816 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7450 > 6000",
+      "fields": [
+        "params.wear.min",
+        "params.wear.max"
+      ]
+    },
+    {
+      "def": "core-hotel@1",
+      "hash": "2ce8e700bec7886d07aa0c92fa123bf2d559dec5338017d7b4c56e5a7c1cda89",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "10418 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7438 > 6000",
+      "fields": [
+        "params.wear.min",
+        "params.wear.max"
+      ]
+    },
+    {
+      "def": "core-hotel@2",
+      "hash": "f8e93f0d53f7face204dd7e37c76a13304a9a11396223b3b6f3935ab5060fe7a",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "18112 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7294 > 6000",
+      "fields": [
+        "params.wear.min",
+        "params.wear.max"
+      ]
+    },
+    {
+      "def": "core-hotel@3",
+      "hash": "586940099f0c990660d69a61e678879188f30235225e3889b6e5b170ae630bd0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "13714 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-house@3",
+      "hash": "a4973e7bbdb51d8fed5deafc0cf706b5a497eb5e3b76994cbfba98f75f94b854",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "11846 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-house@5",
+      "hash": "9bd4aeef8a4da46bddb84583af6822c3fb5edb05bec0ddf6059687fd3ae42161",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7008 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-lighthouse@1",
+      "hash": "4db3efa2a1d2c61128af191a80aa33d3ca55ee7d08a4a41e046e0269b5635764",
+      "stage": "place",
+      "code": "architecture",
+      "detail": " building.no-entrance: no door to the outside; room.unreachable: entrance (floor 0) cannot be reached from a door to the outside; room.unreachable: lantern (floor 1) cannot be reached from a door to the outside",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-lighthouse@3",
+      "hash": "e4c444ea01fdf11cf62817942727a7fccff99f07b312ac956ec30367383641d6",
+      "stage": "place",
+      "code": "architecture",
+      "detail": " building.no-entrance: no door to the outside; room.unreachable: entrance (floor 0) cannot be reached from a door to the outside; room.unreachable: room (floor 1) cannot be reached from a door to the outside; room.unreachable: room-2 (floor 2) cannot be reached from a door to the outside; room.unreachable: lantern (floor 3) cannot be reached from a door to the outside",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-mall@3",
+      "hash": "a887fff028b9f91dddcb737461ac1b998650260407c634378b6bb16e2e1bf7df",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6478 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-mansion@1",
+      "hash": "5241876127e1b004eec23c3404f02ee1ef7ba0f1973ad8cc7bfe4bc8305395cb",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6196 > 6000",
+      "fields": [
+        "params.wear.min",
+        "params.wear.max"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6184 > 6000",
+      "fields": [
+        "params.wear.min",
+        "params.wear.max"
+      ]
+    },
+    {
+      "def": "core-mansion@2",
+      "hash": "e73aedecc949e23c1465328169c05fd49bbcee727054da2ff199a5aec3495d22",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8572 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6088 > 6000",
+      "fields": [
+        "params.wear.min",
+        "params.wear.max"
+      ]
+    },
+    {
+      "def": "core-mansion@3",
+      "hash": "86a1c20e3107a3cd7cf8b1c9fe26a529b88b0934ec817368c414f2f0b3b89fe6",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "10438 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-office-block@1",
+      "hash": "899ac1ca6a359e0759e01212ba7c8ac49562a66f637d938707ae735deb942ed2",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "18136 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-office-block@2",
+      "hash": "f857d0985109240292bcf45d80959ea8a27c8b80d0bfe2f544ebaa7fb1c6470d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6198 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-petrol-station@3",
+      "hash": "72d4a3da3d19e6d278c1a41b952b8da8189c49a0534cb4b9fb8b2de87fb49dfc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7350 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-prison@1",
+      "hash": "ad35a5d52cf6c73f8d75c0cc0b3f64b594b6458e837797d629e53d8bcff9da27",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6606 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-school@1",
+      "hash": "38555abe0259a5e9fc3da7b0f6578ccf8bc2baeabefdc2af3e270bc35d5e5bae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7740 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-school@2",
+      "hash": "05346d6d9197eeca50c1329ec50c76d982335cd02367de66dfac8a8001a0cf90",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9042 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-school@2",
+      "hash": "05346d6d9197eeca50c1329ec50c76d982335cd02367de66dfac8a8001a0cf90",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7196 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-school@3",
+      "hash": "e4f682290ff2971becdf4d2e21e5182dd7d530aaa980e9cb0e35c787800763b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8034 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-supermarket@3",
+      "hash": "a28118eaaaf0bfb536bf243aa22fb2da9d9177aad70a5eb3fb4b59bb5b179a74",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6296 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-tower@1",
+      "hash": "bf42fcdbf659892614be6a978a8e32416a8045ec574529390f2d2d52d7b800f7",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6600 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-town-hall@1",
+      "hash": "fdf63c775f35c9c19cdaf70541dc550da09639ee87c509c55ea2d8b1dc1aac3e",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8366 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@1",
+      "hash": "d1d08f9a925c62925ebd6fbf967ccfb697b2a4f4f3babab19918580134cc6eae",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "15354 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@2",
+      "hash": "18a884c734d82eb0bd815c5fb0818df5e1a02c4bdab573ac9bfdfbc3e3381b4d",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "9272 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@3",
+      "hash": "b32f6fdecb54420ba87e17fa06a1701df5efda26cf5a32cc5a9cd35bea1dd0e0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "13182 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-townhouse-row@3",
+      "hash": "b32f6fdecb54420ba87e17fa06a1701df5efda26cf5a32cc5a9cd35bea1dd0e0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "11362 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse@1",
+      "hash": "39b5e57f1e2b874ddfc16163822f71ea7595ea4bcd5657583a5266f1330770dc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7970 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-townhouse@2",
+      "hash": "261535a8758be862b35b8a17f794bd30188ceb49816d69c92c3234a143cc1377",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6452 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    }
+  ]
+}

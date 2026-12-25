@@ -145,15 +145,17 @@ function derivedPlainMaterial(from:THREE.MeshStandardMaterial){
  const d=new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,side:from.side,shadowSide:from.shadowSide,roughness:from.roughness,metalness:from.metalness,emissive:from.emissive.clone(),emissiveIntensity:from.emissiveIntensity,flatShading:from.flatShading,polygonOffset:from.polygonOffset,polygonOffsetFactor:from.polygonOffsetFactor,polygonOffsetUnits:from.polygonOffsetUnits,envMapIntensity:from.envMapIntensity,dithering:from.dithering,toneMapped:from.toneMapped,fog:from.fog,depthFunc:from.depthFunc,colorWrite:from.colorWrite,forceSinglePass:from.forceSinglePass,premultipliedAlpha:from.premultipliedAlpha,precision:from.precision});
  d.defines=from.defines?{...from.defines}:d.defines;d.name='Derived static material';return d;
 }
-/** The source geometry with only position, normal (computed when absent) and the material colour × its vertex colour. */
-function plainCopy(s:Source,copy:THREE.BufferGeometry){
+/** The source geometry with only position, normal (computed when absent) and the material colour × its vertex colour.
+ * `indexed`: others of its piece have an index, so one without gets one that counts its corners. Two pieces of one material
+ * would be drawn in the order of their distance, and of things at one height (painted grounds) not the last made be seen. */
+function plainCopy(s:Source,copy:THREE.BufferGeometry,indexed:boolean){
  const g=s.geometry,n=g.attributes.position.count;
  copy.setAttribute('position',g.attributes.position.clone());
  if(g.attributes.normal)copy.setAttribute('normal',g.attributes.normal.clone());else copy.computeVertexNormals();
  const base=(s.material as THREE.MeshStandardMaterial).color,vc=(s.material as THREE.MeshStandardMaterial).vertexColors?g.attributes.color:undefined,color=new Float32Array(n*3);
  for(let i=0;i<n;i++){const o=i*3;if(vc&&vc.itemSize>=3){color[o]=base.r*vc.getX(i);color[o+1]=base.g*vc.getY(i);color[o+2]=base.b*vc.getZ(i);}else{color[o]=base.r;color[o+1]=base.g;color[o+2]=base.b;}}
  copy.setAttribute('color',new THREE.BufferAttribute(color,3));
- if(g.index)copy.setIndex(g.index.clone());
+ if(g.index)copy.setIndex(g.index.clone());else if(indexed)copy.setIndex(new THREE.BufferAttribute(Uint32Array.from({length:n},(_,i)=>i),1));
  return copy;
 }
 // lane PERF-MATERIALS: a mesh whose shadow a generated shadow proxy draws (`userData.shadowProxied`, castShadow off) casts
@@ -211,7 +213,7 @@ export class StaticBatchOwner{
      if(!(o as THREE.Mesh).isMesh||!stamp.path||!eligible(o as THREE.Mesh,undefined,false,false,shaderMerge,window.derived,window.sources))continue;
      if(meshes>=options.maxMeshes){exceeded=true;break;}meshes++;
      const m=o as THREE.Mesh,g=m.geometry,material=materialOf(m,shaderMerge,window.sources),program=materialProgram(material,window.programs);if(!program)continue;
-     const signature=sharePlainMaterials?plainSignature(material,signatures):null;if(signature!==null&&window.dressed?.(material,m))continue;const plain=signature!==null,attributes=plain?'plain':Object.entries(g.attributes).map(([name,a])=>`${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`).sort().join(','),p=new THREE.Vector3().setFromMatrixPosition(m.matrixWorld),key=[signature??(mergedMaterial(material,shaderMerge,window.derived)||material).uuid,Math.floor(p.x/options.cellSize),Math.floor(p.z/options.cellSize),attributes,!!g.index,m.layers.mask,casts(m),m.receiveShadow,m.renderOrder,m.frustumCulled].join('|');
+     const signature=sharePlainMaterials?plainSignature(material,signatures):null;if(signature!==null&&window.dressed?.(material,m))continue;const plain=signature!==null,attributes=plain?'plain':Object.entries(g.attributes).map(([name,a])=>`${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`).sort().join(','),p=new THREE.Vector3().setFromMatrixPosition(m.matrixWorld),key=[signature??(mergedMaterial(material,shaderMerge,window.derived)||material).uuid,Math.floor(p.x/options.cellSize),Math.floor(p.z/options.cellSize),attributes,plain||!!g.index,m.layers.mask,casts(m),m.receiveShadow,m.renderOrder,m.frustumCulled].join('|');
      staged.push({key,source:source(m,root,signature,material,program)});
     }
     if(exceeded){captured.discard();if(sourcePolicy==='complete-roots/1'){sourceTruncated=true;break;}throw Error('static-batches.mesh-budget');}
@@ -236,9 +238,9 @@ export class StaticBatchOwner{
     // The accepted set remains allocated until commit. Reused geometry belongs to that set and is counted once;
     // newly built geometry and the next copy/merge workspace are additional live allocations.
     const workingBytes=acceptedBytes+builtBytes+2*estimate;
-    if(retained+estimate>options.maxMergedBytes||workingBytes>options.maxWorkingBytes){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,workingBytes);const copies:THREE.BufferGeometry[]=[];let merged:THREE.BufferGeometry|null=null,workspaceExceeded=false,copyBytes=0,mergeEstimate=0;const plain=part[0].plain;
+    if(retained+estimate>options.maxMergedBytes||workingBytes>options.maxWorkingBytes){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,workingBytes);const copies:THREE.BufferGeometry[]=[];let merged:THREE.BufferGeometry|null=null,workspaceExceeded=false,copyBytes=0,mergeEstimate=0;const plain=part[0].plain,indexed=part.some(s=>s.geometry.index);
     const derived=plain?null:mergedMaterial(part[0].material,shaderMerge,window.derived);if(derived===false)continue;
-    try{for(const s of part){if(sliced){const pause=breathe();if(pause)await pause;}if(!unchanged(s,window,derived??s.material,shaderMerge))throw Error('static-batches.source-changed');const copy=plain?new THREE.BufferGeometry():s.geometry.clone();copies.push(copy);if(plain)plainCopy(s,copy);const toBatch=new THREE.Matrix4().multiplyMatrices(inverseScene,s.mesh.matrixWorld);if(derived)shaderMerge!.attributes(copy,s.mesh,toBatch,derived);copy.applyMatrix4(toBatch);
+    try{for(const s of part){if(sliced){const pause=breathe();if(pause)await pause;}if(!unchanged(s,window,derived??s.material,shaderMerge))throw Error('static-batches.source-changed');const copy=plain?new THREE.BufferGeometry():s.geometry.clone();copies.push(copy);if(plain)plainCopy(s,copy,indexed);const toBatch=new THREE.Matrix4().multiplyMatrices(inverseScene,s.mesh.matrixWorld);if(derived)shaderMerge!.attributes(copy,s.mesh,toBatch,derived);copy.applyMatrix4(toBatch);
      // An adapter can append attributes beyond the source estimate. Account its returned copy before admitting
      // the merged allocation. Arbitrary allocations inside the callback are not a bound on total JS heap.
      copyBytes+=geometryBytes(copy);mergeEstimate+=estimatedBytes(copy);const allocated=acceptedBytes+builtBytes+copyBytes;workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,allocated);
