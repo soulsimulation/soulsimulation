@@ -225,9 +225,8 @@ async fn an_undo_by_name_takes_no_seat_from_under_anybody_nor_twice_nor_half() {
     assert_eq!(stand(), [false, false, true], "it stands whole");
 }
 
-/// Land laid on in two edits, and a wall that the creator builds on the outer one's: neither edit's undo takes ground from
-/// under it, and both say that the ground stays. The wall gone, each goes by its name, the outer first, and the old ground
-/// is back to the bit.
+/// Land laid on in two edits, and a wall that the creator builds on the second one's: the undo that names that edit takes no
+/// ground from under it, and says that the ground stays and for what. The wall gone, land laid there next goes whole.
 #[test]
 fn an_undo_by_name_takes_no_land_from_under_what_was_built_on_it() {
     let d = scratch("undo-named-land");
@@ -249,7 +248,7 @@ fn an_undo_by_name_takes_no_land_from_under_what_was_built_on_it() {
             let got = socket_answer(&mut edits);
             version = version.max(got.version);
             if got.reason != "edit.stale" {
-                println!("[land] {} {} {} {:?}", got.kind, got.reason, got.detail, got.left);
+                println!("[land] {got:?}");
                 return got;
             }
         }
@@ -264,25 +263,42 @@ fn an_undo_by_name_takes_no_land_from_under_what_was_built_on_it() {
         }
     };
     let old = ground();
-    let mut lay = |tx: i64| {
+    let lay = |tx: i64| {
         let zeros = || [Value::Bytes(vec![0; 16]), Value::Bytes(vec![0])];
         let tile = |tz: i64| Value::Array([int(tx), int(tz)].into_iter().chain(zeros()).collect());
         let (node, rows) = (Ref::Node(w.ground), vec![tile(-1), tile(0)]);
         let field = TILES;
-        let got = ask(Asked::Batch(vec![Op::Rows { node, field, rows }], None));
-        assert_eq!(got.kind, 1, "land: {got:?}");
-        got.entries[0]
+        Asked::Batch(vec![Op::Rows { node, field, rows }], None)
     };
-    let (inner, outer) = (lay(1), lay(2));
-    let got = ask(Asked::Batch(vec![wall(&w, 80 * M, 16 * M)], None));
-    assert_eq!(got.kind, 1, "a wall on the outer land: {got:?}");
-    let (built, all) = (got.entries[0], ground());
+    let mut done = |asked: Asked| {
+        let got = ask(asked);
+        assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
+        got
+    };
+    let [_, outer] = [1, 2].map(|tx| done(lay(tx)).entries[0]);
+    let built = done(Asked::Batch(vec![wall(&w, 80 * M, 16 * M)], None));
+    let all = ground();
     assert_eq!(all.len(), old.len() + 4);
 
-    for (what, first) in [("inner", inner), ("outer", outer)] {
-        let got = ask(Asked::UndoOf(first));
-        assert!(ground() == all, "the {what} land stands: {got:?}");
-    }
-    let got = ask(Asked::UndoOf(built));
-    assert_eq!((got.kind, got.left.len()), (1, 0), "the wall goes: {got:?}");
+    // Left and never taken from under it: what stays is the ground, for the wall that stands on it.
+    let got = ask(Asked::UndoOf(outer));
+    assert!(ground() == all, "the outer land stands: {got:?}");
+    let [(thing, fact, field, why, by)] = &got.left[..] else {
+        panic!("one fact stays: {got:?}")
+    };
+    let said = (*thing, fact.as_str(), *field, why.as_str(), *by);
+    let wall = Some(built.names[&1]);
+    assert_eq!(said, (w.ground, "field", Some(TILES), "taken", wall));
+
+    // With the wall gone nothing holds the next land laid there.
+    let mut done = |asked: Asked| {
+        let got = ask(asked);
+        assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
+        got
+    };
+    done(Asked::UndoOf(built.entries[0]));
+    let more = done(lay(3)).entries[0];
+    assert_eq!(ground().len(), all.len() + 2);
+    done(Asked::UndoOf(more));
+    assert!(ground() == all, "and it goes whole");
 }

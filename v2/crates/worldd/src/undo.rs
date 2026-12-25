@@ -177,10 +177,12 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         held,
     } = match ground {
         Some(ground) => {
+            let bodies: Vec<Id> = souls.iter().map(|s| s.body).collect();
             let w = aside::World {
                 copy: a.copy,
                 ground,
                 entries: a.entries,
+                bodies: &bodies,
             };
             let writes = (effects, would.exact.clone());
             let without = |held: &Held| would.without(held, a.copy);
