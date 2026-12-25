@@ -34,6 +34,9 @@ type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean }
 const FIRST_FRAMES = 3;
 /** Behind the cover, the first picture being whole: when nothing new has come for so long, nothing more is waited for. */
 const QUIET_MS = 250;
+/** For what still comes to be seen by itself it waits only where the driver was so long at the first picture: there each new program is a stop, on a
+ *  second visit none is. */
+const HARD_MS = 1000;
 
 /** The look of one live view. While `on` is false the page asks nothing else of it. */
 export class LookNext {
@@ -139,7 +142,7 @@ export class LookNext {
   /** The first picture is whole. Is there anything out of it that was not drawn yet, or something of the look's own still to come? */
   private readonly more = () => {
     const now = performance.now(), begins = !this.rested; this.rested = true;
-    if (begins || this.beside.left || this.first.unfinished || this.features.some((f) => { try { return f.coming?.() === true; } catch (e) { lookWarn(f.id, e); return false; } })) this.quietAt = now;
+    if (begins || this.beside.left || this.first.unfinished || this.first.worked >= HARD_MS && this.features.some((f) => { try { return f.coming?.() === true; } catch (e) { lookWarn(f.id, e); return false; } })) this.quietAt = now;
     if (this.beside.shades) this.shadeAgain(false);
     return now - this.quietAt < QUIET_MS;
   };

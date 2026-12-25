@@ -49,6 +49,7 @@ export class FirstPicture {
   /** When the cover began to wait, when this frame began, and since when the graphics process has been at the last programs. */
   private from = 0; private frameAt = 0; private marked = 0;
   private readonly shade = { missed: 0, drawn: 0, /** The last time one was left out (-Infinity: not looked at yet); 0: they are whole. */ since: 0, /** A pass was asked for. */ asked: false, whole: 0 };
+  /** So long the graphics process was still at new programs behind this cover, ms: next to nothing on a second visit. */ worked = 0;
   private late = false; private waited = false; /** The time is up. */ private out = false;
   private left = false; /** In the last frame something that is kept, or that the look lays on the ground, was still without its program or its turn. */ unfinished = false;
   private renderer: THREE.WebGLRenderer | null = null;
@@ -99,7 +100,7 @@ export class FirstPicture {
   /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
   start(): boolean {
     if (!this.undo) return false;
-    this.from = this.wholeAt = 0; this.most = FIRST; this.waited = this.out = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
+    this.from = this.wholeAt = this.worked = 0; this.most = FIRST; this.waited = this.out = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
     return this.waiting = true;
   }
   /** May this program be drawn with now? */
@@ -114,7 +115,7 @@ export class FirstPicture {
   /** Is the graphics process still at the programs it was given last? */
   private behind(): boolean {
     if (!this.marked) return false; const took = performance.now() - this.marked; if (this.busy() && took < BEHIND_MS) return this.waited = true;
-    this.marked = 0; if (this.waited) { const fits = (this.waiting ? SHARE_MS : SEEN_MS) * this.last / took; this.most = Math.max(1, Math.round(this.waiting ? Math.min(fits, Math.max(FIRST, 2 * this.last)) : fits)); } else if (this.last >= this.most) this.most *= 2; return this.waited = false;
+    this.marked = 0; if (this.waited) { if (this.waiting) this.worked += took; const fits = (this.waiting ? SHARE_MS : SEEN_MS) * this.last / took; this.most = Math.max(1, Math.round(this.waiting ? Math.min(fits, Math.max(FIRST, 2 * this.last)) : fits)); } else if (this.last >= this.most) this.most *= 2; return this.waited = false;
   }
   readonly whole: Whole = (draw, needed = false, small = false) => {
     if (!this.undo || this.out || needed && !this.waiting) { draw(); return true; }

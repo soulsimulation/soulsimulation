@@ -153,6 +153,7 @@ registerLookFrame({
     do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone, ctx.whole)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
     show(record);
   },
+  coming: () => !!mirror && !taken,
 });
 function show(record: LookRecord) {
   mirrorPlace.uMirrorMiddle.value.w = taken && record.reflections.near ? 1 : 0; // until then the sky's light is looked up, and that has no place

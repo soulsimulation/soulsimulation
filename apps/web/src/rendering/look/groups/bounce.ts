@@ -102,14 +102,14 @@ if ( uGroundLightRoofs > 0.0 ) {
 #endif`, 'before'),
 });
 
-let mine: GroundLight | null = null, rough = false;
+let mine: GroundLight | null = null, rough = false, dawns = false;
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
-  start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
+  start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = dawns = false; },
   frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, early, whole, roughly, groundHeight, record: { bounce: k, tone, volume: v, glass, subjects } }) {
-    if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; volumeShell.wanted = false; return; }
+    if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; volumeShell.wanted = dawns = false; return; }
     volumeShell.wanted = k.walls > 0;
-    mine ??= new GroundLight();
+    mine ??= new GroundLight(); dawns = !mine.drawings;
     if (changed) mine.forget();
     if (!shot && (early || !mine.there(renderer) || !mine.tried(renderer, whole))) return; // #10212: the light comes up a little later, and holds nothing up
     mine.tone = tone; roofs.uGroundLightRoofs.value = k.roofs * daylight; roofs.uRoomLight.value.set(k.rooms / Math.max(0.02, divided.hemi * divided.skyShare), k.roomMirrors, k.roomGrey);
@@ -119,4 +119,5 @@ registerLookFrame({
     mine.frame({ whole, roughly, noHall: !named || (volumeShell.none && !arrivalGate.pending()), renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
       shell: volumeShell.now && k.walls > 0 ? { mask: volumeShell.now, is: (mesh) => lookMatches(v.shell, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh) } : null });
   },
+  coming: () => dawns,
 });
