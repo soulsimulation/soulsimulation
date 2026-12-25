@@ -2072,15 +2072,15 @@ fn i10541_nothing_is_taken_from_under_what_was_set_on_it_since() {
     let names = w.edit(ops, None).names;
     let (table, plain) = (names[&1], names[&2]);
     let town = standing(&w)[0];
-    let cup = w.puts(room, "souls:key", on(table, 4));
+    let small = w.puts(room, "souls:key", on(table, 4));
     let there = |w: &W, id: Id| w.live.tree().handle(id).is_some();
     let why = |r: &Reversed| -> Vec<_> {
         let stays = r.stays.iter();
         stays.map(|s| (s.thing, s.fact, s.why)).collect()
     };
     let r = w.undo_of(town).expect("undone");
-    assert_eq!(why(&r), [(table, Fact::There, Why::Holds(cup))]);
-    assert!(there(&w, table) && there(&w, cup) && !there(&w, plain));
+    assert_eq!(why(&r), [(table, Fact::There, Why::Holds(small))]);
+    assert!(there(&w, table) && there(&w, small) && !there(&w, plain));
     // Moved, and then set on: it stays there. What stood on it before the move does not hold it.
     let (node, at) = (Ref::Node(table), spot(9, None));
     w.edit(vec![Op::Move { node, at }], None);
