@@ -517,6 +517,21 @@ fn along(ring: &[Xz], out: &mut Vec<[i64; 4]>) {
     }
 }
 
+/// The boxes of [`along`], no farther than `ring` goes: one that ends at an edge comes to it, and not past it.
+fn no_farther(ring: &[Xz], out: &mut Vec<[i64; 4]>) {
+    let first = out.len();
+    along(ring, out);
+    let Some(most) = ring_bounds(ring) else {
+        return;
+    };
+    for b in &mut out[first..] {
+        for k in 0..2 {
+            b[k] = b[k].max(most[k]);
+            b[k + 2] = b[k + 2].min(most[k + 2]);
+        }
+    }
+}
+
 /// Whether the outline `ring` goes round `p`, in either direction: where it lies over itself too, as a road that
 /// crosses itself does.
 fn wound(ring: &[Xz], p: Xz) -> bool {
@@ -715,11 +730,18 @@ pub fn standing_on(
         |b: &[i64; 4]| tiles(b[0], b[2]).any(|i| tiles(b[1], b[3]).any(|j| on.contains(&(i, j))));
     let mut out = Vec::new();
     for &c in tree.children(gh).unwrap_or(&[]) {
-        let mut boxes = reaches(&Scene::of_child(tree, gh, c, None)?);
+        let mut scene = Scene::of_child(tree, gh, c, None)?;
+        let mut boxes = Vec::new();
+        for f in scene.footprints.drain(..).chain(scene.covers.drain(..)) {
+            no_farther(&f.ring, &mut boxes);
+        }
+        // A place's outline is asked itself.
+        scene.areas.clear();
+        boxes.extend(reaches(&scene));
         let n = tree.node(c).ok_or("a node that is gone")?;
         let has = |f: u64| n.fields().get(&f);
         if let Some(ring) = has(F_OUTLINE) {
-            along(&ring_mm(ring)?, &mut boxes);
+            no_farther(&ring_mm(ring)?, &mut boxes);
         }
         if let Some(line) = has(F_LINE) {
             let half = has(F_LINE_WIDTH).and_then(um).unwrap_or(0) / 2;

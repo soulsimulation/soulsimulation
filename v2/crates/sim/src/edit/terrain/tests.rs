@@ -1092,3 +1092,23 @@ fn i10490_a_ground_whose_parts_lie_apart_is_cut_where_they_are() {
     assert!(holds(20, 20) && holds(far * N + 8, far * N + 8));
     assert!(!holds(1_000, 1_000));
 }
+
+/// A place stands on the tiles that it lies over, inside its outline as at its edge, and not on one that it only touches.
+#[test]
+fn i10541_what_ends_at_a_tiles_edge_does_not_stand_on_the_next() {
+    let im = field();
+    let (ground, side) = (im.nodes["ground"], N * M);
+    let on = |tile: (i64, i64)| {
+        crate::ground::open::standing_on(&im.tree, ground, (side, &BTreeSet::from([tile])))
+            .expect("who stands there")
+    };
+    let last = TILES - 1;
+    for beyond in [(TILES, 0), (0, TILES), (TILES, TILES), (-1, 0), (0, -1)] {
+        assert_eq!(on(beyond), [], "{beyond:?}");
+    }
+    let area = im.nodes["field.area"];
+    for tile in [(0, 0), (last, 0), (0, last), (last, last)] {
+        assert_eq!(on(tile), [area], "{tile:?}");
+    }
+    assert_eq!(on((1, 1)).len(), 2, "the box, and the field that it is in");
+}
