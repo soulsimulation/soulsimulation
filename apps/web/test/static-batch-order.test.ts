@@ -119,9 +119,9 @@ function lawn(w: WorldModel, name: string, x: number, z: number, side: number, m
 const shaderMerge = { material: mergedRealismMaterial, attributes: (copy: THREE.BufferGeometry, mesh: THREE.Mesh, to: THREE.Matrix4) => mergedRealismAttributes(copy, mesh, to) };
 
 for (const material of ['grass', 'moss']) test(`a small ${material} ground on a wide one lies on top from every side on Eden's meadow too`, async () => {
-  // two of 40,000 m² with an index, two small ones on them without; 37,500 m² is where the index begins
+  // Every lawn shares its corners now (#10581); the two small ones are given without an index, as other makers' things can come.
   const w = kit(), made = [lawn(w, 'west', -110, 60, 200, material, '#ff0000'), lawn(w, 'east', 110, -60, 200, material, '#00ff00'), lawn(w, 'small-west', -95, 75, 40, material, '#0000ff'), lawn(w, 'small-east', 80, -40, 40, material, '#0000ff')];
-  assert.deepEqual(made.map((g) => !!g.mesh.geometry.index), [true, true, false, false]); assert.ok(made.every((g) => /^meadow lawn turf/.test((g.mesh.material as THREE.Material).name)));
+  assert.ok(made.every((g) => g.mesh.geometry.index)); for (const g of made.slice(2)) g.mesh.geometry = g.mesh.geometry.toNonIndexed(); assert.ok(made.every((g) => /^meadow lawn turf/.test((g.mesh.material as THREE.Material).name)));
   const scene = new THREE.Scene(), roots = made.map((g) => { const r = new THREE.Group(); r.add(g.mesh); scene.add(r); return r; }), room = 64 * 1024 * 1024;
   const prepare = async (owner: StaticBatchOwner, generation = 1) => { await owner.prepare(roots, { generation, sharePlainMaterials: true, shaderMerge, incremental: true, hideWholeRoots: true, budgetPolicy: 'partial-cells/1' }); return owner.inspection(); };
   const owner = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: room, maxWorkingBytes: 2 * room }), kept = await prepare(owner);
