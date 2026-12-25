@@ -6,7 +6,7 @@ import { compileUnderLook } from '../first-load.ts';
 import { resolveLook } from '../record.ts';
 import { WORLD_LOOKS } from '../worlds.ts';
 import { lookLayers } from '../presets.ts';
-import { SKIN_KEEPS, TOE_GLSL, TOOK_GLSL } from './tone.ts';
+import { GLOW_TURNS, MOON_GLOW, SKIN_GLOW, SKIN_KEEPS, TOE_GLSL, TOOK_GLSL } from './tone.ts';
 import { GRADE_A, GRADE_B, setGrade } from '../../../atmosphere/grade.ts';
 import { humanoidMaterial } from '../../../humanoid/material.ts';
 
@@ -141,12 +141,22 @@ void test('skin by night: grey-brown where nothing lights it, as it was beside a
   }
 });
 
+void test('the red that shines through grazed skin is red under the sun, a lamp or a fire, and by moonlight a near grey as bright', () => {
+  const red = new Function('uToneNight', 'lit', 'smoothstep', 'max', `return ${GLOW_TURNS}`) as (...a: unknown[]) => number, of = (light: Rgb, night: number) => red(night, { r: light[0], b: light[2] }, ramp, Math.max);
+  const moon = [0.1, 0.12, 0.16], warm = [0.3, 0.2, 0.11], sun = [1.5, 1.42, 1.25];
+  assert.deepEqual([of(moon, 1), of(warm, 1), of(sun, 0), of(moon, 0)], [1, 0, 0, 0]);
+  const grey = MOON_GLOW.match(/0\.\d+/g)!.map(Number), bright = (c: number[]) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+  assert.ok(Math.abs(bright(grey) / bright([0.15, 0.05, 0.02]) - 1) < 0.02);
+  assert.ok(grey[2] / grey[0] > 0.68, 'and the curve then keeps that skin its colour');
+});
+
 void test('only skin is told apart, only under Neutral, and the night comes with the daylight', () => {
   const { look, scene, frame } = page({ curve: 'neutral' }, ''), wall = new THREE.MeshStandardMaterial(), body = humanoidMaterial(new Float32Array(54), 0);
   for (const m of [wall, body]) scene.add(new THREE.Mesh(new THREE.BufferGeometry(), m));
   const of = (m: THREE.Material) => { const s = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} } as unknown as Shader; m.onBeforeCompile(s, null as unknown as THREE.WebGLRenderer); return s; };
   look.set(true); const s = of(body), t = s.fragmentShader, at = t.indexOf('if ( uToneNight > 0.0 && edenHumanRole < 1.5 )');
   assert.ok(t.startsWith('uniform float uToneNight;') && at > t.indexOf('#include <opaque_fragment>') && at < t.indexOf('#define toneMapping NeutralToneMapping') && t.includes(SKIN_KEEPS));
+  assert.ok(t.includes(GLOW_TURNS) && !t.includes(SKIN_GLOW), 'the red that shines through skin is found where a body draws it');
   assert.ok(!of(wall).fragmentShader.includes('uToneNight'));
   frame(1); assert.equal(s.uniforms.uToneNight.value, 0); frame(0); assert.equal(s.uniforms.uToneNight.value, 1);
   look.values({ tone: { curve: 'agx' } }); assert.ok(!of(body).fragmentShader.includes('uToneNight')); look.dispose();
