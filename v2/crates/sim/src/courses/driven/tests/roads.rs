@@ -2,6 +2,8 @@
 //! North is -z, east +x.
 use super::*;
 
+mod read;
+
 fn road(line: &[[i64; 2]], wide: i64) -> Road {
     Road {
         line: line.iter().map(|p| p.map(|v| v * M)).collect(),
