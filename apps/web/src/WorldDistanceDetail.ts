@@ -25,7 +25,7 @@ import type {DistanceDetailOptions} from './quality-tier.ts';
  *    slice in each. */
 type Ancestor={object:THREE.Object3D;parent?:Ancestor;frame:number;scan:number;shown:boolean;frozen:unknown;/** the thing whose mark `frozen` is */holder?:THREE.Object3D};
 /** `list` is the freeze list the world sphere `wx..wr` belongs to; `at` its place among the still or the loose ones, or -1. */
-type Candidate={mesh:THREE.Mesh;centre:THREE.Vector3;radius:number;ancestor?:Ancestor;list:unknown;holder?:THREE.Object3D;wx:number;wy:number;wz:number;wr:number;still:boolean;at:number;round:number};
+type Candidate={mesh:THREE.Mesh;centre:THREE.Vector3;radius:number;ancestor?:Ancestor;list:unknown;holder?:THREE.Object3D;wx:number;wy:number;wz:number;wr:number;still:boolean;at:number;round:number;/** the picture it came in */since:number};
 type Body={mesh:THREE.SkinnedMesh;known:boolean;round:number};
 type FrozenMark={frozen?:unknown};
 const DRAWN=0,NO_SHADOW=1,HIDDEN=2,tmpBody=new THREE.Vector3();
@@ -72,12 +72,13 @@ export class WorldDistanceDetail{
    let b=this.knownBodies.get(m);if(!b){b={mesh:m as THREE.SkinnedMesh,known:false,round:-1};this.knownBodies.set(m,b);}
    if(b.round<0)this.bodies.push(b);b.round=this.round;return;
   }
-  if(!m.frustumCulled||m.userData.keepDetail)return;
+  if(!m.frustumCulled||m.userData.keepDetail){const c=this.known.get(m);if(c)this.drop(c);return;}
   const im=m as THREE.InstancedMesh;
   if(im.isInstancedMesh){if(!im.boundingSphere)im.computeBoundingSphere();if(!im.boundingSphere)return;this.sphere.copy(im.boundingSphere);}
   else{const g=m.geometry;if(!g)return;if(!g.boundingSphere)g.computeBoundingSphere();if(!g.boundingSphere||!Number.isFinite(g.boundingSphere.radius))return;this.sphere.copy(g.boundingSphere);}
   let c=this.known.get(m);
-  if(!c){c={mesh:m,centre:new THREE.Vector3(),radius:0,ancestor:undefined,list:undefined,wx:0,wy:0,wz:0,wr:0,still:false,at:-1,round:0};this.known.set(m,c);}
+  if(!c){c={mesh:m,centre:new THREE.Vector3(),radius:0,ancestor:undefined,list:undefined,wx:0,wy:0,wz:0,wr:0,still:false,at:-1,round:0,since:0};this.known.set(m,c);}
+  if(c.at<0)c.since=this.frame;
   c.centre.copy(this.sphere.center);c.radius=this.sphere.radius;c.ancestor=this.chain(m.parent);c.round=this.round;this.setLoose(c);
  }
  private setLoose(c:Candidate){
@@ -162,6 +163,8 @@ export class WorldDistanceDetail{
   this.lastRevision=revision;
   for(let i=0;i<this.loose.length;i++){
    const c=this.loose[i],m=c.mesh,a=c.ancestor&&this.ancestorState(c.ancestor),frozen=a?.frozen;
+   // drawn whole in the picture it comes in: only that picture's render gives it its matrix, and a pool of models its bounds (glb-instances.ts)
+   if(c.since===this.frame&&this.frame>1)continue;
    if(!frozen&&(!m.visible||a&&!a.shown))continue;
    asked++;
    // An instanced pool's sphere moves and resizes between scans (EntityInstancer.updateBounds): its things move, and a pool

@@ -164,12 +164,13 @@ test('P2 rescan: candidates and ancestry records are reused; removals, reparenti
   assert.equal(records(detail).length,count-1);assert.ok(!record(detail,s.near),'a removed mesh is no longer a candidate');
 });
 
-/** The rules asked of every mesh from its matrix, as each picture did before #10669: what is not drawn, and what casts no shadow. */
-function plain(root:THREE.Object3D,camera:THREE.PerspectiveCamera,height:number,o:typeof options){
+/** The rules asked of every mesh from its matrix, as each picture did before #10669: what is not drawn, and what casts no shadow.
+ *  One that came since the last picture (not in `known`) is drawn whole: nothing has given it its matrix yet. */
+function plain(root:THREE.Object3D,camera:THREE.PerspectiveCamera,height:number,o:typeof options,known:Set<THREE.Object3D>){
   const none=new Set<string>(),px=height/(2*Math.tan(camera.fov*Math.PI/360))*camera.zoom,at=new THREE.Vector3(),e=new THREE.Vector3();
   const walk=(obj:THREE.Object3D)=>{
     if(!obj.visible)return;const m=obj as THREE.Mesh;
-    if(m.isMesh&&m.frustumCulled&&!m.userData.keepDetail){
+    if(m.isMesh&&known.has(m)&&m.frustumCulled&&!m.userData.keepDetail){
       const s=(m as THREE.InstancedMesh).boundingSphere??m.geometry.boundingSphere!,r=s.radius*e.setFromMatrixScale(m.matrixWorld).toArray().reduce((a,b)=>Math.max(a,b)),d=at.copy(s.center).applyMatrix4(m.matrixWorld).distanceTo(camera.position)-r;
       if(d>0&&r*px/d<o.minRadiusPx){none.add('hidden '+m.name);return;}
       if(d>0&&m.castShadow&&r<o.shadowMaxRadius&&d>o.shadowNear+o.shadowPerMetre*r)none.add('no shadow '+m.name);
@@ -192,7 +193,7 @@ test('#10669: over a long walk, with everything that can happen on the way, the 
   const thing=()=>{const t=new THREE.Group() as Thing;t.name='t'+names++;const part=new THREE.Group();part.name=t.name+' part';t.add(part);for(let i=0;i<4;i++)(rnd()<.5?t:part).add(mesh());t.position.set(between(-300,300),0,between(-300,300));town.add(t);things.push(t);return t;};
   for(let i=0;i<150;i++){const t=thing();if(i%5)freeze(t);}
   const pool=new THREE.InstancedMesh(new THREE.SphereGeometry(.1,6,4),new THREE.MeshBasicMaterial(),4);pool.name='pool';pool.castShadow=true;pool.boundingSphere=new THREE.Sphere(new THREE.Vector3(),1);root.add(pool);
-  const detail=new WorldDistanceDetail(o),goal=new THREE.Vector3();let height=900,asked=0,pictures=0,known=0;camera.position.set(0,2,0);
+  const detail=new WorldDistanceDetail(o),goal=new THREE.Vector3();let height=900,asked=0,pictures=0,known=0,met=new Set<THREE.Object3D>();root.traverse(x=>met.add(x));camera.position.set(0,2,0);
   const events:(()=>void)[]=[
     ()=>{camera.position.set(between(-300,300),between(1,120),between(-300,300));},                 // a cut
     ()=>{camera.fov=between(20,70);},()=>{camera.zoom=between(1,3);},()=>{height=pick([500,900,1400]);},
@@ -212,7 +213,7 @@ test('#10669: over a long walk, with everything that can happen on the way, the 
     if(i%400<250)camera.position.lerp(goal,.02);                                                    // walks, then stands
     if(rnd()<.08)pick(events)();
     root.updateMatrixWorld();const before=new Map<THREE.Object3D,[boolean,boolean]>();root.traverse(x=>before.set(x,[x.visible,x.castShadow]));
-    const want=plain(root,camera,height,o);detail.apply(root,camera,height,revision);
+    const want=plain(root,camera,height,o,met);met=new Set(before.keys());detail.apply(root,camera,height,revision);
     assert.deepEqual(left(root,before),want,'picture '+i);
     detail.restore();root.traverse(x=>assert.deepEqual([x.visible,x.castShadow],before.get(x),'given back'));
     asked+=detail.stats.asked;known+=detail.stats.candidates;pictures++;
@@ -239,4 +240,15 @@ test('#10669: bodies far from the shadow limit are read where they were last dra
   const detail=new WorldDistanceDetail(at);root.add(body);
   assert.equal(casts(-80),false,'its matrix was never read yet');
   for(const [z,want] of [[-79,false],[-62,false],[-61,false],[-59.9,true],[-60.1,false],[-58,true],[-40,true]] as const)assert.equal(casts(z),want,'at '+z);
+});
+
+test('#10669: what comes into the scene is drawn whole in its first picture, before three has given it its matrix or its pool its bounds',()=>{
+  const root=new THREE.Scene(),camera=new THREE.PerspectiveCamera(45,1.6,.1,4000),detail=new WorldDistanceDetail(options),picture=()=>{detail.apply(root,camera,900,1);const drawn=root.children.map(c=>[c.visible,c.castShadow]);root.updateMatrixWorld();detail.restore();return drawn;};
+  camera.position.set(500,2,0);picture();
+  // a small thing drawn anew in its place, right before a camera far from the world's middle
+  const cup=new THREE.Mesh(new THREE.SphereGeometry(.1,6,4));cup.castShadow=true;cup.position.set(500,2,-3);root.add(cup);assert.deepEqual(picture(),[[true,true]]);assert.deepEqual(picture(),[[true,true]]);
+  // a pool of models (glb-instances.ts): no copies and no bounds until the hook of the scene's own render
+  const pool=new THREE.InstancedMesh(cup.geometry,new THREE.MeshBasicMaterial(),4);pool.count=0;pool.castShadow=true;root.add(pool);assert.deepEqual(picture()[1],[true,true]);
+  // and one that is far off is left out from its second picture
+  const far=cup.clone();far.position.x=-500;root.add(far);assert.deepEqual(picture()[2],[true,true]);assert.equal(picture()[2][0],false);detail.dispose();
 });
