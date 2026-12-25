@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
-import { EDGE_M, softAlong, softAway, softGround, softSides } from './soft-ground.ts';
+import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
 import { Soup, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
@@ -74,8 +74,6 @@ registerMesh({
 
 // ---------- lawn / ground paint ----------
 const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
-/** From this size on (a flat, a shore; no garden) its middle is drawn in squares of 6 m where the ground is flat. */
-const WIDE_M2 = 20_000;
 registerMesh({
   gen: 'lawn/1', world: true,
   *buildSteps(ctx) {
@@ -85,10 +83,10 @@ registerMesh({
     if (fade > 0) {   // no outline to be seen (soft-ground.ts): the corners say how far it is, in squares of 8 m where the ground is flat
       const soup = new Soup(), color = typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass;
       const sides = softSides(poly, String(ctx.params.whole ?? ''), String(ctx.params.out ?? '')), away = softAway(sides.fade), past = softAway(sides.past);
-      yield* drapeAreaSteps(soup, poly, 2, G(ctx), 0.02, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 4, edge: 0 });
+      yield* drapeAreaSteps(soup, poly, 2, G(ctx), SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 4, edge: 0 });
       const mesh = soupMesh(soup, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }); if (!mesh) return null;
       mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly) });
-      mesh.renderOrder = -1 - fade / 1000;   // a wide soft ground lies under a narrower one
+      const { hl, hw } = areaFrame(poly); mesh.renderOrder = softOrder(fade, 4 * hl * hw);
       return mesh;
     }
     const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup();
@@ -100,7 +98,7 @@ registerMesh({
       if (stripes) { const a = (x - fr.c[0]) * fr.u[0] + (z - fr.c[1]) * fr.u[1]; c = scale(c, Math.floor(a / 3.5) % 2 === 0 ? 1.2 : 0.9); }
       if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, d / edge * (0.7 + hf(x, z, 2) * 0.6)));
       return c;
-    }, fr.hl * fr.hw > WIDE_M2 / 4 && !stripes && mat !== 'rock' ? { cells: 4, edge: edge / 0.7 } : undefined);
+    });   // every square, none joined (`far`): sheets that overlap lie at the same height only while their triangles are the same
     const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false });
     // On Eden's meadow, unstriped turf lawns take the same realism ground shader as the terrain around them. W2b: a grass
     // lawn is mown like old Eden's commons (the shader's 3.2 m bands along its long side). Authored stripes keep their own
