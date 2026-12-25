@@ -1637,6 +1637,14 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 if still && !moving[a] && !moving[b] {
                     if d < REST_APART_UM && rest_seen.insert((a, b)) {
                         m.rest_pairs.push((a, b, d / 1000, t));
+                        // TRIAL: where everybody is the moment two are first at rest too near, mm: x, z, radius, still.
+                        let all: Vec<_> = (0..n)
+                            .map(|k| {
+                                let still = i64::from(t - moved_at[k] >= STILL_TICKS && !moving[k]);
+                                [pos[k].x / 1000, pos[k].z / 1000, s.sizes[k].radius_mm(), still]
+                            })
+                            .collect();
+                        println!("N42PIC {{\"seed\": {seed}, \"n\": {n}, \"tick\": {t}, \"a\": {a}, \"b\": {b}, \"mm\": {}, \"all\": {all:?}}}", d / 1000);
                         m.rest_waiting += usize::from(doing(a, t).or(doing(b, t)).is_some());
                     }
                     if d < radii {
