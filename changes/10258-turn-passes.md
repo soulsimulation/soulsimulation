@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-When somebody blocks one end of a stair, a ladder or a narrow doorway, those going the other way get their turn after 2 seconds instead of 10.
+When somebody stands in the way at one end of a stair, a ladder or a narrow doorway, the people who can still get through go after 2 seconds; before, everyone stood waiting for up to 10.
