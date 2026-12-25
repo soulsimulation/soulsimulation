@@ -133,7 +133,7 @@ impl Seek {
             make,
             from,
             to,
-            tight: false,
+            tight: std::env::var_os("N8_TIGHT").is_some(),
             blocks,
             easy: BTreeMap::new(),
             stage,
