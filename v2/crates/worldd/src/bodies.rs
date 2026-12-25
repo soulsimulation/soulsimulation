@@ -4618,6 +4618,15 @@ impl Bodies {
                     if goal == to {
                         on = gap <= i128::from(ON_PLACE);
                         if !on {
+                            eprintln!(
+                                "LOOK ended {} at {:?} for {to:?} granted {:?} asks {:?} running {} overflow {}",
+                                replica::world_model::show(body),
+                                self.runner.controller.body(body).map(|m| m.pose.position),
+                                self.runner.granted.get(&body),
+                                self.runner.asks.get(&body).map(|(_, by)| replica::world_model::show(*by)),
+                                self.runner.running(body),
+                                self.runner.overflow.contains(&body)
+                            );
                             // A finished walk can still hold the spot it reached. Only its
                             // own displaced grant may go, never a newer order's.
                             if joined

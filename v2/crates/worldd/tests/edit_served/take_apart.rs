@@ -875,6 +875,21 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) -> (Yard, Vec<Id>) {
 #[ignore = "gap: after a holder's leave the last standing part is left waiting"]
 fn gap_i7793_the_three_who_are_left_after_a_holders_leave_take_down_what_stands() {
     let (y, stood) = a_holder_leaves(Yard::built("take-apart-left"), 1, true);
+    what_stood_is_down(&y, &stood);
+}
+
+#[test]
+fn gap_i7793_the_three_who_are_left_finish_when_the_one_who_left_walks_off() {
+    let (mut y, stood) = a_holder_leaves(Yard::built("take-apart-walks-off"), 1, true);
+    let of = who(&y.w, y.apart);
+    let k = (0..4).find(|k| !of.contains(&y.bodies[*k])).unwrap();
+    let at = body_at(&y.w, y.bodies[k]);
+    y.hands[k].walk_to(y.w.ground, v3(at.x - 6_000_000, 0, at.z + 2_000_000));
+    println!("LOOK Soul {} walks off from {at:?}", k + 1);
+    what_stood_is_down(&y, &stood);
+}
+
+fn what_stood_is_down(y: &Yard, stood: &[Id]) {
     let gone = world_tick(&y.w);
     let lies = |id: &Id| where_is(&y.w, *id).0 == Some(y.w.ground) && crews_on(&y.w, *id).0 == 0;
     while !stood.iter().all(lies) {

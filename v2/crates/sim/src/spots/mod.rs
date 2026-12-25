@@ -2071,6 +2071,22 @@ impl Spots {
                 holders,
                 places_of: &self.places_of,
             };
+            for p in tb.places.iter().filter(|p| p.ring == 0) {
+                let at = stand(stay, a.who, *size, p, &g, t.node);
+                let held: Vec<_> = (self.held.iter())
+                    .filter(|(_, h)| flat(h.world, p.world) < 1_500_000)
+                    .map(|(w, h)| (show(*w), h.world, h.place, h.target.at, show(h.order)))
+                    .collect();
+                let near: Vec<_> = (still.iter())
+                    .filter(|b| flat(b.1, p.world) < 1_500_000)
+                    .map(|b| (show(b.0), b.1))
+                    .collect();
+                eprintln!(
+                    "LOOK ask {} {} from {:?} target {:?} k{} at {:?} stands {at:?} held {held:?} still {near:?} crews {} places_of {:?}",
+                    show(a.who), show(a.order), a.from, t.at, p.k, p.world,
+                    self.crews.contains(&a.who), self.places_of.get(&a.who).map(|i| show(*i))
+                );
+            }
             let kept = |held: &BTreeMap<Id, Held>, g: &dyn Ground, p: &Place| -> bool {
                 // Where the asker would stand for this place: the place itself, or stepped off a member at rest of
                 // its own activity (#6950). A body the world will not move keeps it (#5617, #6940): a body at rest
