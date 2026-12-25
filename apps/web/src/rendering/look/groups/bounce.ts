@@ -5,6 +5,7 @@ import { GROUND_LIGHT_GLSL, GroundLight, groundLight } from '../ground-light.ts'
 import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
+import { insidePicture } from './reflections.ts';
 import { volumeShell } from './volume.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
 
@@ -65,7 +66,7 @@ let mine: GroundLight | null = null, opening = 0;
 const OPENING = 2;
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
-  start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
+  start: () => { (globalThis as Record<string, unknown>).__lookHall = () => ({ known: !!volumeShell.now?.plan, walled: (mine as unknown as { walled?: number } | null)?.walled ?? 0, mirror: !!insidePicture() }); return () => { mine?.dispose(); mine = null; volumeShell.wanted = false; }; },
   frame(ctx) {
     const { renderer, scene, camera, target, light, dt, seconds, changed, tier, daylight, groundHeight, record: { bounce: k, tone, volume: v, glass } } = ctx;
     opening = arrivalOver() ? Math.max(0, opening - 1) : OPENING;
