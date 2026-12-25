@@ -1350,7 +1350,10 @@ fn a_car_steered_in_its_last_second_goes_there_from_where_it_stands() {
         let end = to[k - 1].map(|v| v * 1_000);
         assert!(beside([down.1.x, down.1.z], end, 300), "{:?}", down.1);
         let off: Vec<Micros> = since.filter(|l| l.3.is_some()).map(|l| l.0).collect();
-        println!("{what}: asked at {asked}, put down at {}, off at {off:?}", down.0);
+        println!(
+            "{what}: asked at {asked}, put down at {}, off at {off:?}",
+            down.0
+        );
         assert_eq!(off.len(), 1, "it stands once, and goes");
     }
     let ride = place.stands(Duration::from_secs(90));
