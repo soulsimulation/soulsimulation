@@ -142,16 +142,15 @@ export function shellKey(meshes: readonly THREE.Mesh[]): string {
 
 type Box = NonNullable<LookFrameContext['record']['subjects']['box']>;
 function show(fill: VolumeFill, box: Box, push: number, now: boolean) {
-  const { nx, ny, nz, dx, dy, dz } = fill.grid, half = fill.half as Uint16Array<ArrayBuffer>, was = uniforms.uVolume.value?.image, min = uniforms.uVolumeMin.value, size = uniforms.uVolumeSize.value, out = uniforms.uVolumePush.value;
+  const { nx, ny, nz, dx, dy, dz } = fill.grid, half = fill.half as Uint16Array<ArrayBuffer>, was = uniforms.uVolume.value?.image, min = uniforms.uVolumeMin.value, size = uniforms.uVolumeSize.value;
   over = null;
-  pushed.set(dx, dy, dz).multiplyScalar(push);
-  if (!now && pushed.equals(out) && was?.width === nx && was.height === ny && was.depth === nz && min.equals(corner.set(box[0], box[1], box[2])) && size.equals(corner.set(box[3], box[4], box[5]).sub(min))) {
+  if (!now && was?.width === nx && was.height === ny && was.depth === nz && min.equals(corner.set(box[0], box[1], box[2])) && size.equals(corner.set(box[3], box[4], box[5]).sub(min))) {
     over = new VolumeFade(fill.grid, was.data as unknown as Uint16Array, fill.cells, half, GOES_OVER_S, THREE.DataUtils.toHalfFloat, THREE.DataUtils.fromHalfFloat); return;
   }
   uniforms.uVolume.value?.dispose(); uniforms.uVolume.value = gridTexture(half, nx, ny, nz); uniforms.uVolume.value.needsUpdate = true;
-  min.set(box[0], box[1], box[2]); size.set(box[3], box[4], box[5]).sub(min); out.copy(pushed);
+  min.set(box[0], box[1], box[2]); size.set(box[3], box[4], box[5]).sub(min); uniforms.uVolumePush.value.set(dx, dy, dz).multiplyScalar(push);
 }
-const corner = new THREE.Vector3(), pushed = new THREE.Vector3(), cells = new THREE.Box3();
+const corner = new THREE.Vector3(), cells = new THREE.Box3();
 function gridTexture(half: Uint16Array<ArrayBuffer>, nx: number, ny: number, nz: number) {
   const texture = new THREE.Data3DTexture(half, nx, ny, nz);
   texture.format = THREE.RGBAFormat; texture.type = THREE.HalfFloatType; texture.minFilter = texture.magFilter = THREE.LinearFilter; return texture;
