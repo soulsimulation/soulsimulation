@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LookNext, type LookValues } from './index.ts';
 import { lampClusters, VolumeFill, volumeGrid, type VolumeBox, type VolumeLamp } from './light-volume.ts';
-import { findLamps, volumeLamps } from './groups/volume.ts';
+import { volumeUniforms } from './air-light.ts';
+import { atRest, findLamps, volumeLamps } from './groups/volume.ts';
+import { animate } from '../../gen-mesh/motion.ts';
 import { resolveLook } from './record.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
 
@@ -66,6 +68,28 @@ void test('lamps: one per thing whatever its parts, one per placed instance, and
   assert.deepEqual(found, [[10, 1.2, 0, 'published'], [4, 2, 0, 'subject'], [-10, 3, 0, 'subject'], [-20, 3, 0, 'subject']]);
 });
 
+void test('a lamp that bobs stays where it was counted, across any line and in any order; one that goes away is counted where it is', () => {
+  const at = (x: number, y: number, weight = 1): VolumeLamp => ({ x, y, z: 0, weight, from: 'subject' }), counted = [at(0, 1.24), at(9, 2), { ...at(5, 1), from: 'published' as const }];
+  for (let i = 0; i < 40; i++) { const bob = 0.1 * Math.sin(i), now = [at(9, 2 + bob, 1.004), at(0, 1.24 - bob), counted[2]]; assert.deepEqual(atRest(now, counted), [counted[1], counted[0], counted[2]]); }
+  let kept = counted, moves = 0; // 3 m in steps of 1 cm: never more than 15 cm behind, and told apart from standing
+  for (let i = 0; i <= 300; i++) { const [l] = atRest([at(i / 100, 1.24)], kept); if (l !== kept[0]) moves++; kept = [l]; assert.ok(Math.abs(l.x - i / 100) <= 0.151); }
+  assert.ok(moves > 15 && moves < 21, `${moves}`);
+  assert.equal(atRest([{ ...counted[2], x: 5.1 }], counted)[0].x, 5.1, 'a published light by its exact place');
+  assert.equal(atRest([at(0, 1.24, 2)], counted)[0].weight, 2, 'a larger body is another lamp');
+  // each weighs what it is against the mean of those there: while they come in one after another, no old weight may stay
+  const size = (i: number) => 2 - i * 0.012, weigh = (n: number) => { const mean = Array.from({ length: n }, (_, i) => size(i) ** 2).reduce((s, v) => s + v, 0) / n; return Array.from({ length: n }, (_, i) => at(i * 3, 0, size(i) ** 2 / mean)); };
+  let come: VolumeLamp[] = []; for (let n = 10; n <= 110; n += 10) come = atRest(weigh(n), come); const sum = (l: VolumeLamp[]) => l.reduce((s, x) => s + x.weight, 0);
+  assert.ok(Math.abs(sum(come) / sum(weigh(110)) - 1) < 0.005);
+  assert.equal(atRest([at(0, 1.24), at(0, 1.3)], counted).filter((l) => l === counted[0]).length, 1, 'each place once');
+});
+
+void test('hundreds of lamps in another order each find their own place again, next to one another and on both sides of zero', () => {
+  const lamps = Array.from({ length: 900 }, (_, i): VolumeLamp => ({ x: (i % 30 - 15) * 0.4, y: 1, z: (Math.floor(i / 30) - 15) * 0.4, weight: 1, from: 'subject' }));
+  const now = lamps.map((l, i) => ({ ...l, x: l.x + 0.1 * Math.sin(i), z: l.z + 0.1 * Math.cos(i) })), order = now.map((_, i) => (i * 7 + 3) % 900);
+  assert.deepEqual(atRest(order.map((i) => now[i]), lamps), order.map((i) => lamps[i]));
+  assert.ok(atRest(now.map((l) => ({ ...l, x: l.x + 0.2, y: 1.2 })), lamps).every((l) => l.y === 1.2), 'and none another lamp\'s');
+});
+
 void test('the feature: nothing by day, no lookup on phones; at night one lookup lit by strength; a moved lamp fills it again; off lets go', (t) => {
   installNightLighting();
   for (const tier of ['full', 'phone'] as const) {
@@ -86,12 +110,38 @@ void test('the feature: nothing by day, no lookup on phones; at night one lookup
     row.getMatrixAt(0, a); row.getMatrixAt(1, b); row.setMatrixAt(0, b); row.setMatrixAt(1, a);
     const { version } = volumeLamps, now = performance.now(), later = t.mock.method(performance, 'now', () => now + 5000); frame(1); later.mock.restore();
     assert.equal(volumeLamps.version, version, 'not added up again');
+    for (const [i, up] of [0.2, 0.4, -0.3].entries()) { thing.userData.hoverMiddle = 2; thing.position.y = 2 + up; scene.updateMatrixWorld(true); const clock = t.mock.method(performance, 'now', () => now + 10_000 + 5000 * i); frame(1); clock.mock.restore(); }
+    assert.equal(volumeLamps.version, version, 'nor for a lamp that bobs'); thing.position.y = 2;
     thing.position.x += 3; scene.updateMatrixWorld(true); look.values({ volume: { reach: 12 } }); frame(1);
     assert.equal(volumeLamps.version, version + 1); assert.notEqual(uVolume.value, first); assert.ok(volumeLamps.clusters(100).length >= 1);
     frame(0); assert.equal(uVolumeLight.value.r, 0);
     look.set(false); assert.equal(uVolume.value, null); assert.equal(volumeLamps.all.length, 0);
     look.dispose();
   }
+});
+
+void test('a lamp that has moved on takes its light along by and by, in the texture there is', (t) => {
+  installNightLighting();
+  const sent: number[] = [], { scene, thing } = place(), renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) }, copyTextureToTexture: (from: THREE.Data3DTexture, to: THREE.Data3DTexture, box: THREE.Box3, at: THREE.Vector3) => { assert.ok(from !== to && from.image.data === to.image.data && box.min.equals(at)); sent.push(box.max.clone().sub(box.min).x); } } as unknown as THREE.WebGLRenderer;
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: VALUES } }); let clock = 1e6; t.mock.method(performance, 'now', () => clock += 0.01);
+  const frame = () => look.frame({ camera: null as never, light: { setLookScale() {} } as never, daylight: 0, night: 1, hour: 22, dt: 1 / 60, seconds: 0, target: null as never, shot: false, groundHeight: () => 0 });
+  look.scan(scene); let n = 0; while (!volumeLamps.all.length && n++ < 5000) frame();
+  const texture = volumeUniforms()!.uVolume.value!, before = (texture.image.data as unknown as Uint16Array).slice(), { version } = volumeLamps; assert.equal(sent.length, 0, 'the first comes whole');
+  thing.position.x += 3; scene.updateMatrixWorld(true); clock += 5000; n = 0; while (volumeLamps.version === version && n++ < 5000) frame();
+  for (let i = 0; i < 400; i++) frame();
+  assert.equal(volumeUniforms()!.uVolume.value, texture, 'nothing that keeps the texture has to look for another'); assert.ok(sent.length > 100); assert.notDeepEqual(texture.image.data, before);
+  const done = sent.length; for (let i = 0; i < 50; i++) frame(); assert.equal(sent.length, done, 'and then it rests');
+  thing.position.x -= 3; scene.updateMatrixWorld(true); clock += 5000; for (let i = 0; i < 20; i++) frame(); assert.ok(sent.length > done);
+  look.values({ volume: { reach: 12 } }); n = 0; while (volumeUniforms()!.uVolume.value === texture && n++ < 30) frame(); assert.ok(n < 30, 'another value does not wait for that');
+  look.dispose();
+});
+
+void test('a lamp that hovers counts at the middle of its way, at any moment and also where the layer lets it rest', () => {
+  const { scene, thing } = place(), record = resolveLook('full', VALUES), def = { components: { hover: { height: 0.6, bob: 0.3, period: 5 } }, tags: [] } as unknown as Parameters<typeof animate>[2], entity = { id: 'e_1' } as Parameters<typeof animate>[1];
+  const heights = new Set<number>(), y = () => { scene.updateMatrixWorld(true); const l = findLamps(scene, record).find((f) => Math.abs(f.x - 4) < 0.01)!; return l.y; };
+  assert.equal(y(), 2, 'before its first move: where it stands');
+  for (let i = 0; i < 20; i++) { animate(thing, entity, def, 2e9 + i * 0.37, { y: 2, yaw: 0 }); heights.add(+thing.position.y.toFixed(3)); assert.ok(Math.abs(y() - 2.6) < 1e-6); thing.position.y = 2; assert.ok(Math.abs(y() - 2.6) < 1e-6); }
+  assert.ok(heights.size > 15, 'and it did bob');
 });
 
 void test('976 lamps over a hall fill in well under 0.3 s', () => {
