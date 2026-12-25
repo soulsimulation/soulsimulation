@@ -243,6 +243,10 @@ const AWAKE = 80, CHANGED = 0.03;
 type Hall = { mask: ShellMask; plan: HallPlan; map: THREE.DataTexture; deep: THREE.Data3DTexture; views: THREE.WebGLRenderTarget; next: number; seen: boolean; thick: ReturnType<typeof thickPanes>; lit: boolean };
 /** How far it is day in what a hall sends (`sends`, uDay), 0 to 1. */
 const sunnyAt = (sun: THREE.DirectionalLight) => { const up = toSun.copy(sun.position).sub(sun.target.position).normalize().y, { r, g, b } = sun.color; return Math.min(1, 2 * sun.intensity * onDome(up) * (0.2126 * r + 0.7152 * g + 0.0722 * b)); };
+/** How much of the hall's light its floor takes in place of the open sky's: all of it down to a sun of some 12 degrees, and less
+ *  with a lower one, to nothing as it sets. At dusk and at night what is worked out for a hall is darker than that sky, and the
+ *  floor would go black between the lamps. A stand-in, by eye. */
+export const byDay = (sun: THREE.DirectionalLight) => sun.intensity > 0 ? THREE.MathUtils.smoothstep(toSun.copy(sun.position).sub(sun.target.position).normalize().y, 0, 0.2) : 0;
 /** How many times as much of it the floor has as what stands high over it: `sends` makes the light by day `wallsDay` times as strong. */
 const floorTimes = (sun: THREE.DirectionalLight, { wallsDay = 1, floorDay = wallsDay }: GroundLightTuning) => { const day = sunnyAt(sun); return (1 + day * (floorDay - 1)) / (1 + day * (wallsDay - 1)); };
 /** Does this light differ from that by more than `CHANGED`, measured against the brighter of the two in each group of three? */
@@ -360,7 +364,7 @@ export class GroundLight {
     }
     if (lit && this.outlined !== h!.mask) { this.outlined = h!.mask; const { middle } = h!.plan, sides = outline(h!.plan, h!.mask); floorLight.uFloorMiddle.value.set(middle.x, middle.z); floorLight.uFloorSides.value.forEach((v, i) => v.fromArray(sides, i * 2)); }
     // comes and goes with the walls' light; and out of a hall what is in the picture is its own again and not looked at
-    floorLight.uFloorPart.value = lit ? (tuning.floor ?? 1) * this.walled : 0;
+    floorLight.uFloorPart.value = lit ? (tuning.floor ?? 1) * byDay(sun) * this.walled : 0;
     floorLight.uFloorHow.value.set(tuning.floorColour ?? 1, floorTimes(sun, tuning));
   }
   private floorIn: THREE.Texture | null = null; private sentNew = false; private outlined: ShellMask | null = null;
@@ -568,7 +572,7 @@ export class GroundLight {
       v.uDay.value.set(tuning.wallsHue ?? '#ffffff').multiplyScalar(tuning.wallsDay ?? 1);
       this.blend(renderer, this.sends, this.sent, !h.lit || shot ? 1 : over ? 1 - Math.exp(-4 * dt / GOES_OVER) : FOLLOWS); h.lit = this.sentNew = true;
     }
-    n.uLow.value = (tuning.floor ?? 1) * (floorTimes(light.sun, tuning) - 1);
+    n.uLow.value = (tuning.floor ?? 1) * byDay(light.sun) * (floorTimes(light.sun, tuning) - 1);
     this.fill(renderer, this.notes, this.grid.target, LAYERS); this.noted = this.grid;
   }
   private readonly sums = screen({ uSeen: { value: null }, uVeil: { value: 0 }, uNeutral: { value: 0 } }, /* glsl */`

@@ -28,7 +28,7 @@ export const bounce = {
   wallsDay: 1,
   /** And its colour, times this. */
   wallsHue: '#ffffff',
-  /** How much of the hall's light its floor gets in place of the open sky's; 0: the floor is lit as the open is. */
+  /** How much of the hall's light its floor gets by day in place of the open sky's, less with a low sun, none at night; 0: the floor is lit as the open is. */
   floor: 1,
   /** `wallsDay` for the floor; not set: the same, and floor and things are lit alike. */
   floorDay: undefined as number | undefined,
