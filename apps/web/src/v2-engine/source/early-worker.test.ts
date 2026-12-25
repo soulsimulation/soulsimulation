@@ -46,16 +46,19 @@ export class StreamPlayer {
 registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: pathToFileURL(fake).href, shortCircuit: true } : next(s, c)) });
 
 const own = new Uint8Array(16).fill(1), id = (n: number): [Uint8Array, number] => [own, n];
-const thing = (x: number) => new Map<number, unknown>([[1, 'atelier:birdbath@1'], [2, id(0)], [4, 0], [5, new Map()], [6, new Map([[2, [x, 0, 0]], [3, [1 << 30, 0, 0, 0]]])]]);
+const thing = (x: number, on = 0) => new Map<number, unknown>([[1, 'atelier:birdbath@1'], [2, id(on)], [4, 0], [5, new Map()], [6, new Map([[2, [x, 0, 0]], [3, [1 << 30, 0, 0, 0]]])]]);
 const land = new Map<number, unknown>([[1, 'souls:world@1'], [4, 0], [5, new Map()]]);
 type Msg = { t: string; e?: Change; p?: PartRec; s?: SnapshotRec; message?: string };
 
-test('told of an edit, the worker says it before its part; the part is said as it is, and what it leaves out is put back', async () => {
+let pages = 0;
+/** A page on a stream made up here, open: `run` tells it of edits and cuts parts. */
+async function open(run: (w: {
+  now: (part: number, version: number, rows: unknown[]) => void; told: (to: number) => void; cut: (part: number, version: number, rows: unknown[]) => void;
+  until: (what: () => boolean) => Promise<void>; posts: Msg[]; asked: string[]; seen: () => string[] }) => Promise<void>) {
   const baseline = encode(new Map<number, unknown>([[3, new Map<number, unknown>([[1, 100], [2, [[id(0), land], [id(1), thing(1)]]]])]])), gen = createHash('sha256').update(baseline).digest('hex');
   const start = Date.now(), files = new Map<string, Uint8Array>(), asked: string[] = [], posts: Msg[] = [];
   let newest: number | null = null, to = 0;
   const pointer = () => new TextEncoder().encode(JSON.stringify({ newest, newestTo: to, period: 500_000, anchorWorld: 0, anchorWallMs: start, quietUntil: null, header: 'h', baseline: gen, generation: gen }));
-  const now = (part: number, version: number, rows: unknown[]) => files.set('now', encode(new Map<number, unknown>([[1, 1], [2, new Uint8Array(Buffer.from(gen, 'hex'))], [3, part], [4, new Map<number, unknown>([[1, version], [2, rows]])]])));
   const real = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval, self: (globalThis as { self?: unknown }).self };
   // the worker reads on for as long as the page is open; its timers do not hold the test's process
   Object.assign(globalThis, {
@@ -69,28 +72,60 @@ test('told of an edit, the worker says it before its part; the part is said as i
     self: { location: { origin: 'https://site.example.invalid' }, onmessage: null, postMessage: (m: Msg) => { posts.push(m); } },
   });
   const until = async (what: () => boolean) => { for (let i = 0; i < 400 && !what(); i++) await new Promise((go) => real.setTimeout(go, 10)); assert.ok(what(), JSON.stringify(posts.filter((p) => p.t === 'error'))); };
+  const send = (data: unknown) => (globalThis as unknown as { self: { onmessage: (e: unknown) => void } }).self.onmessage({ data });
+  /** What a page that draws every message whole has shown, in order: `<number>:<place>`, or `<number>:-` when it went. */
+  const seen = () => {
+    const at = new Map<string, number>(), all: string[] = [];
+    for (const m of posts) {
+      const c = m.p ?? m.s, e = m.t === 'early' ? m.e : c?.early, says = new Map<string, number | null>();
+      for (const n of c?.nodes ?? []) says.set(n.id, n.pos[0]);
+      for (const x of [...c?.removed ?? [], ...e?.removed ?? []]) says.set(x, null);
+      for (const n of e?.nodes ?? []) says.set(n.id, n.pos[0]);
+      for (const [n, x] of says) { if ((at.get(n) ?? null) === x) continue; if (x === null) at.delete(n); else at.set(n, x); if (m.t !== 'snapshot') all.push(`${n.split(/\W/).pop()}:${x ?? '-'}`); }
+    }
+    return all;
+  };
   try {
-    await import(`./worker.ts?early-${start}`);
-    const send = (data: unknown) => (globalThis as unknown as { self: { onmessage: (e: unknown) => void } }).self.onmessage({ data });
+    await import(`./worker.ts?early-${start}-${pages++}`);
     send({ stream: 'https://edge.example.invalid/a/b/c/d/' });
     await until(() => posts.some((p) => p.t === 'snapshot'));
-    const [, one] = posts.find((p) => p.t === 'snapshot')!.s!.nodes.map((n) => n.id), before = asked.length;
-    assert.equal(asked.some((a) => a.endsWith(' now')), false, 'nobody who made no edit asks for it');
-
-    now(0, 102, [[id(1), thing(5)], [id(2), thing(7)]]);
-    send({ edited: 101 });
-    await until(() => posts.some((p) => p.t === 'early'));
-    const early = posts.find((p) => p.t === 'early')!.e!;
-    assert.deepEqual(early.nodes.map((n) => [n.pos[0], n.parent !== null]), [[5, true], [7, true]]);
-    assert.equal(early.nodes[0]!.id, one);
-    assert.deepEqual(asked.slice(before).filter((a) => a.endsWith(' now')), ['site.example.invalid now'], 'once, from the page\'s own origin');
-
-    // the part holds the first change and not the second (undone within the same half second)
-    files.set('0', encode([0, 500_000, 103, [[id(1), thing(5)]]])); newest = 0; to = 500_000;
-    await until(() => posts.some((p) => p.t === 'part'));
-    const part = posts.find((p) => p.t === 'part')!.p!;
-    assert.deepEqual(part.nodes, [early.nodes[0]], 'the same record, so nothing moves');
-    assert.deepEqual(part.early, { nodes: [], removed: [early.nodes[1]!.id], settled: early.nodes.map((n) => n.id) });
+    await run({ until, posts, asked, seen, told: (n) => send({ edited: n }),
+      now: (part, version, rows) => { files.set('now', encode(new Map<number, unknown>([[1, 1], [2, new Uint8Array(Buffer.from(gen, 'hex'))], [3, part], [4, new Map<number, unknown>([[1, version], [2, rows]])]]))); },
+      cut: (part, version, rows) => { files.set(String(part), encode([part, (part + 1) * 500_000, version, rows])); newest = part; to = (part + 1) * 500_000; } });
     assert.deepEqual(posts.filter((p) => p.t === 'error'), []);
   } finally { Object.assign(globalThis, real); }
-});
+}
+
+test('told of an edit, the worker says it before its part; the part is said as it is, and what it leaves out is put back', () => open(async (w) => {
+  const [, one] = w.posts.find((p) => p.t === 'snapshot')!.s!.nodes.map((n) => n.id), before = w.asked.length;
+  assert.equal(w.asked.some((a) => a.endsWith(' now')), false, 'nobody who made no edit asks for it');
+
+  w.now(0, 102, [[id(1), thing(5)], [id(2), thing(7)]]); w.told(101);
+  await w.until(() => w.posts.some((p) => p.t === 'early'));
+  const early = w.posts.find((p) => p.t === 'early')!.e!;
+  assert.deepEqual(early.nodes.map((n) => [n.pos[0], n.parent !== null]), [[5, true], [7, true]]);
+  assert.equal(early.nodes[0]!.id, one);
+  assert.deepEqual(w.asked.slice(before).filter((a) => a.endsWith(' now')), ['site.example.invalid now'], 'once, from the page\'s own origin');
+
+  // the part holds the first change and not the second (undone within the same half second)
+  w.cut(0, 103, [[id(1), thing(5)]]);
+  await w.until(() => w.posts.some((p) => p.t === 'part'));
+  const part = w.posts.find((p) => p.t === 'part')!.p!;
+  assert.deepEqual(part.nodes, [early.nodes[0]], 'the same record, so nothing moves');
+  assert.deepEqual(part.early, { nodes: [], removed: [early.nodes[1]!.id], settled: early.nodes.map((n) => n.id) });
+}));
+
+const count = (posts: Msg[], t: string) => posts.filter((p) => p.t === t).length;
+test('an edit made while the page still waits for the part of the one before it takes nothing away', () => open(async (w) => {
+  w.now(0, 102, [[id(2), thing(5)]]); w.told(101); await w.until(() => count(w.posts, 'early') === 1);
+  w.now(1, 103, [[id(3), thing(7)], [id(4), thing(8, 2)]]); w.told(102); await w.until(() => count(w.posts, 'early') === 2);
+  w.cut(0, 102, [[id(2), thing(5)]]); await w.until(() => count(w.posts, 'part') === 1);
+  w.cut(1, 103, [[id(3), thing(7)], [id(4), thing(8, 2)]]); await w.until(() => count(w.posts, 'part') === 2);
+  assert.deepEqual(w.seen(), ['2:5', '3:7', '4:8']);
+}));
+
+test('drawn early, then put by its part into something the page does not draw: it goes', () => open(async (w) => {
+  w.now(0, 102, [[id(2), thing(5)]]); w.told(101); await w.until(() => count(w.posts, 'early') === 1);
+  w.cut(0, 103, [[id(2), thing(5, 9)]]); await w.until(() => count(w.posts, 'part') === 1);
+  assert.deepEqual(w.seen(), ['2:5', '2:-']);
+}));

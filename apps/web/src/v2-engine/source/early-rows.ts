@@ -7,6 +7,9 @@
 // one the page takes as it takes a part's. The part that holds the edit then takes its place: what that part says is
 // drawn, and what it does not say (undone within the same half second) is put back as the parts have it. So is all of it
 // when no part has confirmed it within HELD_MS. A part from before the edit does not put the thing back meanwhile.
+//
+// It is held by the part it waits for. The world cuts a part 0.2 to 0.4 s before a page has it: an edit made meanwhile is
+// in the next part's file, which says nothing of the edit before it. That one stays drawn until its own part is there.
 import type { NodeRec } from './source.ts';
 
 /** The file, read: the generation and the number of the part that will hold it, the version it leaves the world at, and
@@ -46,20 +49,21 @@ export type Ports = {
   record(id: string, row: Map<number, unknown>): NodeRec | null;
   /** Whether a node is drawn, so that what is in or on it can be. */
   drawn(id: string): boolean;
-  /** These nodes as the parts played so far have them. */
+  /** These nodes as the parts played so far have them; what the page does not draw is among `removed`. */
   stands(ids: string[]): Change;
   post(c: Change): void;
 };
 
+/** What one part is to bring: the file's version, its rows, and when they are given up. */
+type Held = { version: number; rows: Map<string, NodeRec | null>; late: ReturnType<typeof setTimeout> };
+
 export class EarlyRows {
   private readonly p: Ports;
-  private held = new Map<string, NodeRec | null>();
+  /** By the part that will hold it, the older first; all of one generation. */
+  private readonly parts = new Map<number, Held>();
   private generation: string | undefined;
-  private part = -1;
-  private version = -1;
   private wanted = -1;
   private reading = false;
-  private late: ReturnType<typeof setTimeout> | null = null;
   constructor(ports: Ports) { this.p = ports; }
 
   /** The world has carried out an edit of this page's creator, with its log entries up to `to`. */
@@ -73,7 +77,7 @@ export class EarlyRows {
         const t = await this.p.read().catch(() => null);
         if (t) this.take(t);
         if (this.wanted > last) { last = this.wanted; i = 0; }
-        if (this.version > this.wanted || this.p.here().version > this.wanted || i >= AGAIN.length) return;
+        if (this.version() > this.wanted || this.p.here().version > this.wanted || i >= AGAIN.length) return;
         await new Promise((go) => setTimeout(go, AGAIN[i]));
       }
     } finally { this.reading = false; }
@@ -81,56 +85,74 @@ export class EarlyRows {
 
   private take(t: Told): void {
     const at = this.p.here();
-    if (t.generation !== at.generation || t.part < at.next || t.part > at.next + BEHIND || t.version <= this.version) return;
-    const now = new Map<string, NodeRec | null>();
+    if (t.generation !== at.generation || t.part < at.next || t.part > at.next + BEHIND || t.version <= this.version()) return;
+    const rows: Held['rows'] = new Map();
     for (const [id, row] of t.rows) {
       const r = row && this.p.record(id, row);
-      if (r || !row) now.set(id, r);
+      if (r || !row) rows.set(id, r);
     }
-    // a thing whose frame the page does not draw (yet) comes with it, by the part; so does what is on that thing
-    const stands = (r: NodeRec, depth = 0): boolean => {
-      if (r.parent === null) return true;
-      const up = now.get(r.parent);
-      return up === null ? false : up ? depth < 32 && stands(up, depth + 1) : this.p.drawn(r.parent);
-    };
-    const apart = [...now].filter(([, r]) => r && !stands(r)).map(([id]) => id);
-    for (const id of apart) now.delete(id);
-    // what an earlier file said and this one does not is as the parts have it again
-    const back = [...this.held.keys()].filter((id) => !now.has(id));
-    this.held = now; this.generation = t.generation; this.part = t.part; this.version = t.version;
-    if (this.late !== null) clearTimeout(this.late);
-    this.late = setTimeout(() => { const all = [...this.held.keys()]; this.clear(); if (all.length) this.p.post({ ...this.p.stands(all), settled: all }); }, HELD_MS);
-    (this.late as unknown as { unref?: () => void }).unref?.();
-    if (now.size || back.length) this.p.post(this.change(now.keys(), back));
+    const other = this.generation !== t.generation, was = new Set(this.ids());
+    const before = this.drop((n) => other || n === t.part); // the newer file of a part takes the older one's place
+    const late = setTimeout(() => { const c = this.settle(this.drop((n) => n === t.part), () => false); if (c) this.p.post(c); }, HELD_MS);
+    (late as unknown as { unref?: () => void }).unref?.();
+    this.generation = t.generation; this.parts.set(t.part, { version: t.version, rows, late });
+    // a thing whose frame the page does not draw (yet) comes with it, by the part; so does what is on that thing.
+    // What an earlier file said and this one does not is as the parts have it again.
+    const ids = [...before, ...this.apart(), ...rows.keys()].filter((id) => was.has(id) || this.held(id) !== undefined), c = this.change(new Set(ids));
+    if (c.nodes.length || c.removed.length) this.p.post(c);
   }
 
   /** Part `n` has been played, and says something of the nodes `said`: what is to be drawn after it, if anything. */
   after(n: number, said: ReadonlySet<string>): Change | undefined {
-    if (this.part < 0) return undefined;
-    const ids = [...this.held.keys()];
-    if (n < this.part && this.p.here().generation === this.generation) return this.some(this.change(ids.filter((id) => said.has(id)), []));
-    this.clear();
-    return this.some({ ...this.p.stands(ids.filter((id) => !said.has(id))), settled: ids });
+    const other = this.p.here().generation !== this.generation;
+    return this.settle(this.drop((k) => other || k <= n), (id) => said.has(id));
   }
 
   /** The page has just been shown its whole copy: what is to be drawn after it, if anything. */
   whole(): Change | undefined {
-    if (this.part < 0) return undefined;
-    const at = this.p.here(), ids = [...this.held.keys()];
-    if (at.generation === this.generation && at.next <= this.part) return this.some(this.change(ids, []));
-    this.clear();
-    return this.some({ nodes: [], removed: this.p.stands(ids).removed, settled: ids });
+    const at = this.p.here();
+    return this.settle(this.drop((k) => at.generation !== this.generation || k < at.next), () => true);
   }
 
-  private some(c: Change): Change | undefined { return c.nodes.length || c.removed.length || c.settled?.length ? c : undefined; }
-  private change(ids: Iterable<string>, back: string[]): Change {
-    const c: Change = back.length ? this.p.stands(back) : { nodes: [], removed: [] };
-    for (const id of ids) { const r = this.held.get(id); if (r) c.nodes.push(r); else c.removed.push(id); }
-    return c;
+  private ids(): string[] { return [...this.parts.values()].flatMap((h) => [...h.rows.keys()]); }
+  private version(): number { return Math.max(-1, ...[...this.parts.values()].map((h) => h.version)); }
+  /** The newest row held of a node (null: gone); undefined: none. */
+  private held(id: string): NodeRec | null | undefined {
+    let r: NodeRec | null | undefined;
+    for (const h of this.parts.values()) if (h.rows.has(id)) r = h.rows.get(id);
+    return r;
   }
-  private clear(): void {
-    if (this.late !== null) clearTimeout(this.late);
-    this.late = null; this.held = new Map(); this.part = this.version = -1;
+  /** What waits for these parts is held no longer; the nodes it is about. */
+  private drop(which: (part: number) => boolean): Set<string> {
+    const ids = new Set<string>();
+    for (const [n, h] of this.parts) if (which(n)) { clearTimeout(h.late); this.parts.delete(n); for (const id of h.rows.keys()) ids.add(id); }
+    return ids;
+  }
+  /** What is held in or on something that neither a part nor an early row draws is held no longer; the nodes. */
+  private apart(): string[] {
+    const stands = (r: NodeRec, depth = 0): boolean => {
+      if (r.parent === null) return true;
+      const up = this.held(r.parent);
+      return up === null ? false : up ? depth < 32 && stands(up, depth + 1) : this.p.drawn(r.parent);
+    };
+    const ids = [...new Set(this.ids())].filter((id) => { const r = this.held(id); return r && !stands(r); });
+    for (const h of this.parts.values()) for (const id of ids) h.rows.delete(id);
+    return ids;
+  }
+  /** `gone` is held no longer, and the page is just shown something of the nodes `said`: what is to be drawn after that. */
+  private settle(gone: Set<string>, said: (id: string) => boolean): Change | undefined {
+    for (const id of this.apart()) gone.add(id);
+    const settled = [...gone].filter((id) => this.held(id) === undefined);
+    // What is said is drawn as it is said; but a thing it puts where the page draws nothing was never on the page's own
+    // list, so nobody else takes it away.
+    const c = this.change(new Set([...this.ids().filter(said), ...settled.filter((id) => !said(id) || !this.p.drawn(id))]));
+    return settled.length ? { ...c, settled } : c.nodes.length || c.removed.length ? c : undefined;
+  }
+  /** These nodes as they are to be drawn: as held, else as the parts have them. */
+  private change(ids: Set<string>): Change {
+    const back = [...ids].filter((id) => this.held(id) === undefined), c: Change = back.length ? this.p.stands(back) : { nodes: [], removed: [] };
+    for (const id of ids) { const r = this.held(id); if (r) c.nodes.push(r); else if (r === null) c.removed.push(id); }
+    return c;
   }
 }
 

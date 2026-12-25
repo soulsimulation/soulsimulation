@@ -90,6 +90,36 @@ test('two edits within one half second: the second file holds both, and neither 
   assert.deepEqual(p.moves, [['a', 5], ['b', 7]]);
 });
 
+test('two edits on both sides of a cut whose part the page has not played: each stays drawn until its own part', async () => {
+  const p = new Page();
+  for (const [id, x] of [['m', 1], ['r', 3]] as const) { p.parts.set(id, row(x)); p.sees.set(id, x); }
+  await p.tell([['a', row(5)], ['m', row(2)], ['r', null]], 101); // placed, moved, taken away: part 10 will hold them
+  await p.tell([['b', row(7)], ['on-a', row(6, 'a')]], 102, 11); // the world has cut part 10; its next file says nothing of them
+  p.play([['a', row(5)], ['m', row(2)], ['r', null]], 101);
+  p.play([['b', row(7)], ['on-a', row(6, 'a')]], 102);
+  assert.deepEqual(p.moves, [['r', null], ['a', 5], ['m', 2], ['b', 7], ['on-a', 6]]);
+});
+
+test('one thing moved on both sides of the cut goes on from the later place, whichever part comes; taken back in the later file it is as the earlier has it', async () => {
+  const p = new Page(); p.parts.set('a', row(1)); p.sees.set('a', 1);
+  await p.tell([['a', row(5)]], 101);
+  await p.tell([['a', row(8)]], 102, 11);
+  await p.tell([], 103, 11);
+  await p.tell([['a', row(9)]], 104, 11);
+  p.play([['a', row(5)]], 101); p.play([['a', row(9)]], 104);
+  assert.deepEqual(p.moves, [['a', 5], ['a', 8], ['a', 5], ['a', 9]]);
+});
+
+test('each part\'s rows have 3 s of their own, and what stands on a thing that is given up goes with it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = new Page();
+  await p.tell([['a', row(5)]], 101); t.mock.timers.tick(2000);
+  await p.tell([['b', row(7)], ['on-a', row(6, 'a')]], 102, 11); t.mock.timers.tick(HELD_MS - 2001);
+  assert.deepEqual([...p.sees.keys()], ['land', 'a', 'b', 'on-a']);
+  t.mock.timers.tick(1); assert.deepEqual([...p.sees.keys()], ['land', 'b']);
+  t.mock.timers.tick(2000); assert.deepEqual([...p.sees.keys()], ['land']);
+});
+
 test('told of both before the file holds the second: the page reads on until it does', async () => {
   const p = new Page();
   p.file = { generation: 'g1', part: 10, version: 101, rows: [['a', row(5)]] };

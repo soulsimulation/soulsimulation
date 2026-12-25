@@ -83,8 +83,8 @@ for (const pictures of [2, 1, 0]) test(`two things removed one after the other a
   assert.equal(p.counts.made, made, 'and nothing is taken out again');
 });
 
-// the tab in the background draws nothing; while one looks back, the log waits (applyEdge): for longer than it keeps its diffs
-for (const [away, steps] of [['with the tab in the background', 0], ['while one looks back for two minutes', 600]] as const) test(`a scene changed all over ${away} is right in the first pictures after it`, () => {
+// a tab in the background draws nothing; the second for more steps than the log keeps diffs
+for (const [away, steps] of [['with the tab in the background', 0], ['with no picture for 600 steps', 600]] as const) test(`a scene changed all over ${away} is right in the first pictures after it`, () => {
   const p = page(), q = page(), ids = Array.from({ length: 12 }, (_, i) => `aa11.${20 + i}`), at = (id: string, i: number, extra = {}) => node(id, 'eden:bench@1', [i * 3_000_000, 0, 0], extra);
   p.says(ids.slice(0, 9).map((id, i) => at(id, i))); p.settle();
   ids.slice(0, 3).forEach((id) => p.says([], [id])); // three taken away, three painted, three turned, three new ones painted
