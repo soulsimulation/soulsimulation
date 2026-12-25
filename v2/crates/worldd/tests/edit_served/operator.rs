@@ -484,8 +484,7 @@ async fn an_operator_neither_changes_nor_learns_what_is_in_a_closed_container() 
         of.get()
     };
     let edited = |op: Op| Asked::Batch(vec![op], None);
-    let ask =
-        |a: Actor, planned: u64, asked: Asked| asked_intent(&w, a, count(a), planned, &asked);
+    let ask = |a: Actor, planned: u64, asked: Asked| asked_intent(&w, a, count(a), planned, &asked);
 
     let op = edited(place(&chest, w.ground, ground(-20)));
     let (got, _) = send(&mut theirs, ask(creator, 0, op)).await;
@@ -532,10 +531,14 @@ async fn an_operator_neither_changes_nor_learns_what_is_in_a_closed_container() 
     for got in [&told, &kept_from] {
         assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"));
     }
-    assert!(told.detail.contains(&format!("Soul {hider} is in ")), "{told:?}");
+    assert!(
+        told.detail.contains(&format!("Soul {hider} is in ")),
+        "{told:?}"
+    );
     assert_eq!(
         kept_from.detail,
-        told.detail.replace(&format!("Soul {hider}"), "somebody you cannot see"),
+        told.detail
+            .replace(&format!("Soul {hider}"), "somebody you cannot see"),
         "somebody, and not who"
     );
 
@@ -604,7 +607,11 @@ async fn an_operator_neither_changes_nor_learns_what_is_in_a_closed_container() 
             };
             let bytes = ask(operator, latest(), turn.clone());
             let (got, _) = send(&mut ops, bytes).await;
-            assert_eq!((got.kind, got.reason.as_str()), (2, name), "{turn:?}: {got:?}");
+            assert_eq!(
+                (got.kind, got.reason.as_str()),
+                (2, name),
+                "{turn:?}: {got:?}"
+            );
             let (got, _) = send(&mut theirs, ask(creator, latest(), turn)).await;
             assert_eq!(got.kind, 1, "the creator's own: {got:?}");
         }

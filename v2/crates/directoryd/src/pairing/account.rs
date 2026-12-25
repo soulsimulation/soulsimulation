@@ -308,7 +308,9 @@ impl Pairing {
         let mut q = sql(db.prepare("SELECT id,label,device_name,created,last_used,id IN (SELECT login FROM agent_operator_logins_v1) FROM agent_logins_v1 WHERE account=?1 AND ended IS NULL ORDER BY created DESC,id"))?;
         let rows = sql(q.query_map(params![account],|r| Ok((r.get::<_,i64>(3)? as u64,r.get::<_,bool>(5)?,json!({"id":r.get::<_,String>(0)?,"agentLabel":r.get::<_,String>(1)?,"device":{"name":r.get::<_,String>(2)?},"createdAt":r.get::<_,i64>(3)?*1000,"lastUsedAt":r.get::<_,Option<i64>>(4)?.map(|n|n*1000),"operator":r.get::<_,bool>(5)?})))))?;
         let rows = sql(rows.collect::<rusqlite::Result<Vec<_>>>())?;
-        let live = |&(created, operator, _): &(u64, bool, Value)| !operator || at < operator_until(created);
+        let live = |&(created, operator, _): &(u64, bool, Value)| {
+            !operator || at < operator_until(created)
+        };
         let rows: Vec<Value> = rows.into_iter().filter(live).map(|(.., v)| v).collect();
         Ok(json!({"agents":rows}))
     }
@@ -841,12 +843,20 @@ mod tests {
         let hers = Ok(("owner".to_owned(), 4));
         assert_eq!(p.operator_login(Some(&first), ends - 1), hers);
         assert_eq!(p.operator_login(Some(&first), ends), Err("account.expired"));
-        let listed = |at| p.agents("owner", at).unwrap()["agents"].as_array().unwrap().len();
+        let listed = |at| {
+            p.agents("owner", at).unwrap()["agents"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
         assert_eq!((listed(ends - 1), listed(ends)), (2, 1));
         // One approval more, and it goes on; the account's own connection never ended.
         let second = operators(4, ends);
         assert_eq!(p.operator_login(Some(&second), ends + 1), hers);
-        assert_eq!(p.operator_login(Some(&first), ends + 1), Err("account.revoked"));
+        assert_eq!(
+            p.operator_login(Some(&first), ends + 1),
+            Err("account.revoked")
+        );
         assert!(p.login(Some(&own), ends + 1).is_ok());
         // What a directory that knows no operators looks a connection up by.
         let found = |token: &str| -> u64 {
