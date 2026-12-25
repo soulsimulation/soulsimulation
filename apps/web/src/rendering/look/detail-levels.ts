@@ -277,7 +277,7 @@ export function detailLevels(): LookFrame {
       }
       if (!subjects.size) return;
       const ppu = pixelsAtOne(renderer, camera);
-      let next: { level: Level; subject: Subject; px: number } | null = null;
+      let next: { level: Level; subject: Subject; px: number } | null = null, throwerComes = false;
       for (const s of subjects.values()) {
         const { object, model } = s.placed; if (!object.parent) continue;
         // in the model's own units, where its cells are; the scale drops out of edge over distance
@@ -289,10 +289,12 @@ export function detailLevels(): LookFrame {
         let best = s.own; for (let i = first; i < s.levels.length; i++) if (s.levels[i].state === 'ready' && Math.abs(i - want) < Math.abs(best - want)) best = i;
         draw(s, best);
         // what is in view goes before what is not, what is to be drawn now before what may be soon, then the one whose edges look longest
-        if (!busy) for (const i of [want, soon]) if (s.levels[i].state === 'waiting') { const px = edges[s.own] + (inView(s, camera) ? 2e6 : 0) + (i === want ? 1e6 : 0); if (!next || px > next.px) next = { level: s.levels[i], subject: s, px }; break; }
+        const by = s.levels.findIndex((l) => l.shadow), ask = by >= soon ? [want, soon, by] : [want, soon];   // whoever is drawn so fine throws the marked level's shadow
+        if (ask.some((i) => i === by && /waiting|coming/.test(s.levels[i].state))) throwerComes = true;
+        if (!busy) for (const i of ask) if (s.levels[i].state === 'waiting') { const px = edges[s.own] + (inView(s, camera) ? 2e6 : 0) + (i === want ? 1e6 : 0); if (!next || px > next.px) next = { level: s.levels[i], subject: s, px }; break; }
       }
-      // the shadow changes hands once nothing more is on its way: many parts then make one new map
-      if (!next && !busy) for (const s of subjects.values()) { const by = s.levels.find((l) => l.shadow && l.state === 'ready' && l.object); if (by && by !== s.thrower) s.throwBy?.(by); }
+      // the shadows change hands once no more of them are on their way: many parts then make one new map
+      if (!throwerComes) for (const s of subjects.values()) { const by = s.levels.find((l) => l.shadow && l.state === 'ready' && l.object); if (by && by !== s.thrower) s.throwBy?.(by); }
       if (next && !busy && frames > FIRST_FRAMES) fetch(next.level, next.subject);
     },
   };

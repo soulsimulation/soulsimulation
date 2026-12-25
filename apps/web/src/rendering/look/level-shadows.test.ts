@@ -21,7 +21,7 @@ function wall(n: number, ...of: THREE.Material[]): GLTF {
   addShadowProxy(scene);
   return { scene, scenes: [scene], animations: [], userData: {} } as unknown as GLTF;
 }
-async function page(t: import('node:test').TestContext, { whole = true, of = [clay, rim] as THREE.Material[], by = false } = {}) {
+async function page(t: import('node:test').TestContext, { whole = true, of = [clay, rim] as THREE.Material[], by = '' } = {}) {
   (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');
   const index = new URL('../../gen-mesh/index.ts', import.meta.url).href, hooks = registerHooks({ load: (url, context, next) => url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, context) });
   const { WorldEntityLayer } = await import('../../WorldEntityLayer.ts').finally(() => hooks.deregister()), layer = new WorldEntityLayer((p) => p); layer.active = layer.freezeSettled = true;
@@ -37,7 +37,7 @@ async function page(t: import('node:test').TestContext, { whole = true, of = [cl
   } };
   let target: unknown = null; const renderer = { shadowMap, clear() {}, capabilities: { maxTextureSize: 8192 }, domElement: { clientHeight: 1000 }, getRenderTarget: () => target, setRenderTarget: (x: unknown) => { target = x; }, render() {} } as unknown as THREE.WebGLRenderer;
   const cache = new SunShadowCache(renderer, scene, sun, baked, { enabled: () => true, statics: () => layer.shadowStatics([]), revision: () => layer.shadowRevision }), keeper = whole ? new StillSun(renderer, baked) : null;
-  const levels = detailLevels(), record = { detail: { levels: of.map((m) => ({ of: m.name, levels: [{ file: 'near', triangles: 2 * 40 * 40 * of.length, ...(by && { shadow: true as const }) }, { file: 'far', triangles: 2 * 2 * 2 * of.length }] })), edgePx: 40, hysteresis: 0.1, ahead: 1.2, finer: true } }, ctx = { renderer, scene, camera, record, changed: true } as unknown as LookFrameContext;
+  const levels = detailLevels(), record = { detail: { levels: of.map((m) => ({ of: m.name, levels: [{ file: 'near', triangles: 2 * 40 * 40 * of.length, ...(by === 'near' && { shadow: true as const }) }, { file: 'far', triangles: 2 * 2 * 2 * of.length, ...(by === 'far' && { shadow: true as const }) }] })), edgePx: 40, hysteresis: 0.1, ahead: 1.2, finer: true } }, ctx = { renderer, scene, camera, record, changed: true } as unknown as LookFrameContext;
   levelSource.load = async (file) => wall(file === 'near' ? 40 : 2, ...of); const stop = levels.start!(ctx) as () => void; t.after(() => { stop(); levelSource.load = null; });
   const inner = layer as unknown as { drawn: Map<string, { obj: THREE.Object3D; frozen?: unknown; settled: boolean }>; thingsGroup: THREE.Group };
   const thing = (id: string) => { const obj = new THREE.Group(), p = new THREE.Vector3(); obj.userData.entity = id; inner.thingsGroup.add(obj); inner.drawn.set(id, { settled: true, obj, from: { p, s: 1 }, to: { p, s: 1 }, t0: 0, dur: 0.001, defHash: id } as never); return obj; };
@@ -79,8 +79,13 @@ void test('panes throw no shadow at any level, and a change of theirs asks for n
 });
 
 void test('a level marked for it throws the shadow from when it is there, at every level: one map for all the parts, and no other', async (t) => {
-  const p = await page(t, { by: true, of: [clay] }), a = p.arrives(p.thing('a')).object, b = p.arrives(p.thing('b')).object; await p.frames(120, FAR); const maps = p.maps(), before = p.told();
+  const p = await page(t, { by: 'near', of: [clay] }), a = p.arrives(p.thing('a')).object, b = p.arrives(p.thing('b')).object; await p.frames(120, FAR); const maps = p.maps(), before = p.told();
   await p.frames(300, NEAR); assert.equal(p.drawn(a), 3200); assert.equal(p.drawn(b), 3200); assert.equal(p.maps(), maps + 1); assert.ok(p.told() > before); const told = p.told();
   for (const [distance, triangles] of [...LEVELS, ...LEVELS]) { await p.frames(20, distance); assert.equal(p.drawn(a), triangles); assert.equal(p.maps(), maps + 1); assert.equal(p.told(), told); }
   p.passes.length = 0; p.turn(); await p.frames(6); assert.deepEqual(p.passes.filter((x) => x.still).flatMap((x) => x.drawn), ['3200 0,10,0', '3200 0,10,0']);
+});
+
+void test('a part drawn finer than the level marked for its shadow fetches that one too', async (t) => {
+  const p = await page(t, { by: 'far', of: [clay] }), a = p.arrives(p.thing('a')).object; await p.frames(300, NEAR); assert.equal(p.drawn(a), 3200);
+  p.passes.length = 0; p.turn(); await p.frames(6); assert.deepEqual(p.passes.filter((x) => x.still).flatMap((x) => x.drawn), ['8 0,10,0']);
 });
