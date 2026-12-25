@@ -49,7 +49,7 @@ const HALVED = 1950;
 const halves = (def, name, poly, params, about, box, sides = null) => {
   const p = cut(poly, box), xs = p.map(([x]) => x), x0 = Math.min(...xs), x1 = Math.max(...xs);
   if (x1 - x0 <= HALVED) return area(def, name, poly, { ...params, ...(sides ? { whole: sides } : {}) }, about, box);
-  const mid = Math.round((x0 + x1) / 2), [w, n, e, s] = box, its = (more) => (sides === null ? params : { ...params, whole: sides + more });
+  const mid = Math.round((x0 + x1) / 2), [w, n, e, s] = box, its = (more) => { if (sides === null) return params; const { out = '', ...rest } = params, o = out.replace(more, ''); return { ...rest, whole: [...'swe'].filter((c) => (sides + more).includes(c)).join(''), ...(o ? { out: o } : {}) }; };
   return [...area(def, name, poly, its('e'), about, [w, n, mid + 1, s]), ...area(def, `${name}-east`, poly, its('w'), undefined, [mid, n, e, s])];
 };
 /** A line as a band `w` wide: its one side there, its other side back. */
@@ -68,9 +68,11 @@ const SOFT = (() => {
   const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/terrain.json`, 'utf8')).find((d) => d.name === 'core-ground-paint' && d.version === 1);
   return { ...core, name: 'soft-ground', version: 1, extends: 'core/ground-paint@1', description: 'Painted ground that begins over some metres, with broken streaks along its edge.',
     params: { ...core.params, fade: { type: 'number', min: 1, max: 100, default: 20, doc: 'over how many metres it begins' }, streaks: { type: 'number', min: 0, max: 1, default: 0, doc: 'how strong the streaks along its edge are' }, streak: { type: 'color', default: TONE.salt },
-      whole: { type: 'enum', values: ['', 'e', 'w', 's', 'se', 'sw'], default: '', doc: 'the sides toward which it does not fade: it ends there under water, or goes on as another' } } };
+      whole: { type: 'enum', values: ['', 'e', 'w', 's', 'se', 'sw', 'we', 'swe'], default: '', doc: 'the sides toward which it does not fade: it ends there under water, or goes on as another' },
+      out: { type: 'enum', values: ['', 'e', 'w', 's', 'es'], default: '', doc: 'the sides where it only runs out, over 45 m, without a streak: the end of the world' } } };
 })();
-const paint = (name, poly, tone, fade, streaks, about, sides = '') => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}) }, about, wide(170), sides);
+const past = (poly, m) => { const xs = poly.map(([x]) => x); return `${Math.max(...xs) > BOX[2] + m ? 'e' : ''}${Math.min(...xs) < BOX[0] - m ? 'w' : ''}`; };
+const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170)) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}) }, about, wide(170), sides);
 const land = [
   { op: 'define', def: SOFT },
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
@@ -84,7 +86,7 @@ const land = [
   ...L.BANK.lines.flatMap((line, i) => area('core/plateau@1', i ? `bank-${i + 1}` : 'the-bank', band(line, L.BANK.width - 2 * BANK_EDGE), { height: L.BANK.height, edge: BANK_EDGE },
     i ? undefined : { title: 'The Bank', what: 'A long low bank of earth between Bombay Beach and its shore. From its top the whole Salton Sea lies open.', aliases: ['bank', 'dike', 'levee'], kind: 'bank', role: 'landmark', salience: 2 })),
   // the old shore's dark ground carries the line of its bushes where they are too small to see; the salt lies below it
-  ...paint('old-salt', L.OLD_SALT, 'flat', 24, 0.8), ...paint('old-shore-ground', L.OLD_SHORE_GROUND, 'dark', 7),
+  ...paint('old-salt', L.OLD_SALT, 'flat', 24, 0.8, undefined, '', 'es'), ...paint('old-shore-ground', L.OLD_SHORE_GROUND, 'dark', 7),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
   ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark', 12)),
   ...paint('basin-ground', L.BASIN, 'dark', 40),
@@ -116,6 +118,8 @@ far.params = {
 const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: '#1c2a24' };
 
 // --- roads, rails, poles ------------------------------------------------------------------------------------------------
+/** Bare earth driven pale. */
+const DIRT = '#b8b0a6';
 /** Old asphalt: grey, cracked and patched, its edge still clear, sand only over the edges. */
 const PAVED = { material: 'asphalt', color: '#6b7078', wear: 0.4, kerb: false, shoulder: 0, lines: false };
 const street = (name, line, title, aliases) => path('core/road@1', name, line, { width: L.WIDTH.street, ...PAVED }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
@@ -129,25 +133,25 @@ const poles = T.POLES.flatMap(({ line, spacing }, i) => path('core/power-line@1'
 const roads = [
   ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true, ...HIGHWAY },
     { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }, TILES),
-  ...path('core/road@1', 'camp-road', L.CAMP_ROAD, { width: 9, material: 'gravel', kerb: false, shoulder: 0, lines: false },
+  ...path('core/road@1', 'camp-road', L.CAMP_ROAD, { width: 9, material: 'gravel', color: DIRT, kerb: false, shoulder: 0, lines: false },
     { title: 'Camp Road', what: 'The dirt road from the camp, past the tyre ring, to 1st Street in Bombay Beach.', aliases: ['road to town', 'road to camp', 'dirt road'], kind: 'road', role: 'landmark', salience: 2 }),
-  ...path('core/road@1', 'north-road', L.NORTH_ROAD, { width: L.WIDTH.dirt, material: 'gravel', kerb: false, shoulder: 0, lines: false },
+  ...path('core/road@1', 'north-road', L.NORTH_ROAD, { width: L.WIDTH.dirt, material: 'gravel', color: DIRT, kerb: false, shoulder: 0, lines: false },
     { title: 'North Road', what: 'The dirt road from the camp, past the tyre ring, north to Highway 111.', aliases: ['road to the highway', 'way to the highway'], kind: 'road', role: 'landmark', salience: 2 }),
   // the bus's one closed way; it lies on the camp road and the streets, whose surface shows, and has one of its own only where it turns
   ...path('core/track@1', 'bus-round', L.BUS_ROUND, { width: 3, surface: false, shoulder: 0, maxGrade: 0 },
     { title: 'Bus Round', what: 'The way the bus drives: from the camp to Bombay Beach, past the inn, down to the beach, past the café and back.', aliases: ['bus road', 'bus line', 'bus route'], kind: 'road', role: 'minor', salience: 1 }),
-  ...L.TURNS.flatMap((line, i) => path('core/track@1', `bus-turn-${i + 1}`, line, { width: 3, material: 'gravel', shoulder: 0, maxGrade: 0 })),
+  ...L.TURNS.flatMap((line, i) => path('core/track@1', `bus-turn-${i + 1}`, line, { width: 3, material: 'gravel', color: DIRT, shoulder: 0, maxGrade: 0 })),
   ...street('town-entry', L.ENTRY, 'Avenue A North', ['town entry']),
   ...L.AVENUES.flatMap(([id]) => street(`avenue-${id}`, [[L.avenueX(id), north], [L.avenueX(id), south]], id === 'palms' ? 'Aisle of Palms' : `Avenue ${id.toUpperCase()}`, [id === 'palms' ? 'palms' : `${id} avenue`])),
   ...L.STREETS.flatMap(([id]) => street(`street-${id}`, [[west, L.streetZ(id)], [east, L.streetZ(id)]], `${id} Street`, [`${id} st`])),
-  ...path('core/road@1', 'beach-road', L.BEACH_ROAD, { width: 9, material: 'gravel', kerb: false, shoulder: 0, lines: false },
+  ...path('core/road@1', 'beach-road', L.BEACH_ROAD, { width: 9, material: 'gravel', color: DIRT, kerb: false, shoulder: 0, lines: false },
     { title: 'Beach Road', what: 'The dirt road from the end of Avenue D down to the beach.', aliases: ['road to the beach'], kind: 'road', role: 'minor', salience: 1 }),
-  ...path('core/track@1', 'beach-path', [[L.avenueX('e'), south], [L.avenueX('e'), south + 90], [L.BEACH[0] + 45, L.BEACH[1] - 25], L.PIER.from], { width: 3.5, material: 'gravel', shoulder: 0 },
+  ...path('core/track@1', 'beach-path', [[L.avenueX('e'), south], [L.avenueX('e'), south + 90], [L.BEACH[0] + 45, L.BEACH[1] - 25], L.PIER.from], { width: 3.5, material: 'gravel', color: DIRT, shoulder: 0 },
     { title: 'Beach Path', what: 'The dirt track from the end of Avenue E down to the beach and the pier.', aliases: ['way to the beach'], kind: 'path', role: 'minor', salience: 1 }),
   // rails, sleepers and bed in one: the way the train goes along
   ...path('core/railway@1', 'railway-bed', L.RAILWAY, { width: 4, maxGrade: 0.02 },
     { title: 'Railway', what: 'The railway line that runs beside the highway on its far side. A small train goes there and back on it.', aliases: ['railroad', 'train tracks', 'rails'], kind: 'railway', role: 'landmark', salience: 2 }),
-  ...L.HALT_PATHS.flatMap(([id, line]) => path('core/track@1', `halt-path-${id}`, line, { width: 2.5, material: 'gravel', shoulder: 0, maxGrade: 0 },
+  ...L.HALT_PATHS.flatMap(([id, line]) => path('core/track@1', `halt-path-${id}`, line, { width: 2.5, material: 'gravel', color: DIRT, shoulder: 0, maxGrade: 0 },
     id === 'town' ? { title: 'Halt Path', what: 'The short path from the highway, at the top of Avenue A, to the train’s halt.', aliases: ['way to the train'], kind: 'path', role: 'minor', salience: 1 }
       : { title: 'Halt Track', what: 'The straight track from the tyre ring over the flats and the highway to the train’s halt.', aliases: ['way to the train', 'way to the camp halt'], kind: 'path', role: 'minor', salience: 1 })),
   ...path('core/power-line@1', 'power-line', L.POWER, { spacing: 60, height: 11, wires: 3 },
