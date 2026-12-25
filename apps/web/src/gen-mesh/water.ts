@@ -4,6 +4,7 @@
 // hook is needed; motion is a pure function of wall time (every viewer sees the same thing).
 // Owner: L3. The entity layer can use `waterMaterial()` for lakes and the sea (patch 02).
 import * as THREE from 'three';
+import { shownTo } from '../atmosphere/sky-depth.ts';
 
 const shared = { uTime: { value: 0 }, uViewEnd: { value: 1e9 } };
 let last = -1;
@@ -11,7 +12,7 @@ let last = -1;
 export function tickWater(nowMs = performance.now()) { if (nowMs !== last) { last = nowMs; shared.uTime.value = nowMs / 1000; } }
 
 const cache = new Map<string, THREE.MeshStandardMaterial>();
-/** Where water that goes on past the view's end is let go (#10314), in parts of the camera's far end: whole up to the
+/** Where water that goes on past the view's end is let go (#10314, #10677), in parts of the distance to which things are shown: whole up to the
  *  first, gone at the second, short of where the camera cuts it off in a line. Never before the line of sight has left the
  *  sea bed drawn under it (`letGo`, a disc: middle and radius), whose round end would show through. */
 export const LET_GO = [0.84, 0.99] as const;
@@ -166,6 +167,6 @@ export function setWaterUv(g: THREE.BufferGeometry, uv?: number[]) {
 export function waterMesh(g: THREE.BufferGeometry, m: THREE.Material, name: string): THREE.Mesh {
   if (!g.attributes.waterUv) setWaterUv(g);
   const mesh = new THREE.Mesh(g, m); mesh.name = name; mesh.userData.cameraTransparent = true; mesh.renderOrder = 2;
-  mesh.onBeforeRender = (_r, _s, camera) => { tickWater(); shared.uViewEnd.value = (camera as THREE.PerspectiveCamera).far; };
+  mesh.onBeforeRender = (_r, _s, camera) => { tickWater(); shared.uViewEnd.value = shownTo((camera as THREE.PerspectiveCamera).far); };
   return mesh;
 }
