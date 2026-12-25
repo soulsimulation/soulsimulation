@@ -31,7 +31,7 @@ mod rowed;
 mod seal;
 
 pub(crate) use blocks::number;
-pub use blocks::{field_of, in_blocks, is_index};
+pub use blocks::{F_IN_BLOCKS, IN_BLOCKS_REFUSED, field_of, in_blocks, is_index, mark, marked};
 pub use check::{F_BORROWS, F_SCALE, Rules, Sizes, lent_by, lent_takes};
 pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, FIELD_APART, FIELDS_APART, Sealed};
 
@@ -342,7 +342,7 @@ pub struct Tree {
     cuts: HashMap<u32, BTreeMap<u64, blocks::Kept>>,
     /// The places of blocks that hold none any more, for the next seal ([`Sealed`]'s `gone`).
     gone: Vec<(Id, u64)>,
-    /// Whether a field of tiles is cut into blocks (`blocks`): as the world's header says ([`Tree::cut_fields`]).
+    /// Whether a field of tiles is cut into blocks (`blocks`): as the world says ([`Tree::tiles_in_blocks`]).
     cut: bool,
     /// Whether its child lists past [`CHUNK`] are chunked (`seal`, #6675): [`CHUNKED`] at the start.
     chunked: bool,
@@ -1218,7 +1218,7 @@ impl Tree {
         then: impl FnOnce() -> R<T>,
     ) -> R<T> {
         debug_assert!(self.undo.is_empty() && self.dead.is_empty());
-        self.cut_fields(header.tiles_in_blocks());
+        self.cut_fields(self.tiles_in_blocks(header));
         self.changes += 1;
         let mut result = Ok(());
         for (k, e) in effects.iter().enumerate() {
@@ -1266,6 +1266,8 @@ impl Tree {
         for slot in std::mem::take(&mut self.dead) {
             self.release(slot);
         }
+        // This part may be the one that turns the world.
+        self.cut_fields(self.tiles_in_blocks(header));
         Ok(value.expect("a successful transaction ran its paired writer"))
     }
 

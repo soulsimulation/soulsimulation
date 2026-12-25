@@ -427,6 +427,55 @@ fn a_ground_that_grows_past_the_line_begins_a_generation() {
     assert!(again.gens == ran.gens, "a restart writes the same files");
 }
 
+/// #10197: a world made before there were blocks gives its ground whole, however large; the entry that turns it begins a
+/// generation that gives the ground in sheets, though that entry doesn't touch it, and a writer opened again anywhere
+/// writes the same files. One turned while its ground is small goes on as it was, until the ground grows past the line.
+#[test]
+fn a_large_ground_of_a_turned_world_begins_a_generation() {
+    let h = header();
+    assert!(!h.tiles_in_blocks());
+    let hill = |seq, up| {
+        let change = Change::Rows {
+            node: ground_id(),
+            field: TILES,
+            rows: vec![tile((1, 1), up)],
+            len: None,
+        };
+        wrote(seq, ground_id(), change)
+    };
+    let turn = |seq| {
+        let change = set(h.zone, replica::tree::F_IN_BLOCKS, replica::tree::mark());
+        wrote(seq, h.zone, change)
+    };
+    let first = [laid(&h, 0, Audience::Everyone, tiles(32))];
+    let packets = [hill(1, 5), turn(2), hill(3, 7), hill(4, 9)];
+    let ran = run("turned", &h, &first, &packets, &[]);
+    assert_eq!(ran.began.len(), 2);
+    let (before, after) = (&ran.gens[&ran.began[0]], &ran.gens[&ran.began[1]]);
+    assert_eq!(format_of(&before["baseline"]), Value::Uint(FORMAT));
+    assert!(before.keys().all(|n| !n.starts_with("f/")));
+    assert_eq!(format_of(&after["baseline"]), Value::Uint(FAR_FORMAT));
+    let mut p = PublicPlayer::start(h.stored(), &after["baseline"]).unwrap();
+    let at = |p: &PublicPlayer| read(after, p.state()).unwrap();
+    assert!(at(&p) == ground_with(&[vec![tile((1, 1), 5)]], 32));
+    let mut n = 0;
+    while let Some(part) = after.get(&n.to_string()) {
+        p.play(part).unwrap();
+        n += 1;
+    }
+    assert!(n > 0 && at(&p) == ground_with(&[vec![tile((1, 1), 9)]], 32));
+    let again = run("turned-again", &h, &first, &packets, &[0, 1, 2]);
+    assert_eq!(again.began, ran.began);
+    assert!(again.gens == ran.gens, "a restart writes the same files");
+
+    let small = [laid(&h, 0, Audience::Everyone, tiles(16))];
+    let ran = run("turned-small", &h, &small, &packets[..3], &[]);
+    assert_eq!(ran.began.len(), 1, "nothing for the page to load again");
+    let of = &ran.gens[&ran.began[0]];
+    assert_eq!(format_of(&of["baseline"]), Value::Uint(FORMAT));
+    assert!(of.keys().all(|n| !n.starts_with("f/")));
+}
+
 /// One that shrinks below the line goes on in sheets to its generation's end, and the next gives it whole again.
 #[test]
 fn a_ground_that_shrinks_below_the_line_is_given_whole_from_the_next_generation() {

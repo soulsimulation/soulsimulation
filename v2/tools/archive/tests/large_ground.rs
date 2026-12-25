@@ -303,6 +303,78 @@ fn a_saved_minute_names_a_large_ground_and_its_files_hold_it_as_it_stood() {
     assert_eq!(store.list(PREFIX).expect("lists"), before);
 }
 
+/// #10197: a world made before there were blocks, turned in the middle of a minute: its minutes until then hold the
+/// ground's tiles, the one of the turn begins with them and ends with their names, and those after name them. The same
+/// comes out of the log from the start, of an archive that goes on from before the turn, and of one from after it.
+#[test]
+fn a_world_turned_in_the_middle_of_a_minute_names_its_ground_from_there_on() {
+    let mut w = World::new(false);
+    let rows = ground(8, 7);
+    let turn = Change::Set {
+        node: w.root,
+        field: replica::tree::F_IN_BLOCKS,
+        to: replica::tree::mark(),
+        by: None,
+    };
+    let list = [
+        w.entry(1, vec![w.create(rows.clone())]),
+        w.entry(MINUTE, vec![w.rows(vec![tile((3, 3), 500)], None)]),
+        {
+            let mut e = w.entry(1_000_000, vec![turn]);
+            e.envelope.node = w.root;
+            e
+        },
+        w.entry(1_000_000, vec![w.rows(vec![tile((4, 4), 700)], None)]),
+        w.entry(MINUTE, vec![w.rows(vec![tile((3, 3), 0)], None)]),
+        w.entry(MINUTE, vec![w.set(200, Value::Uint(1))]),
+    ];
+    let parts: Vec<Vec<u8>> = list.iter().map(|e| w.part(e)).collect();
+    let store = Memory::default();
+    started(&store, &w, &parts);
+    let fetched = fetch(&store, PREFIX).expect("fetched");
+    let bundles = stored_bundles(&store, PREFIX, &fetched).expect("stored");
+    let sizes: Vec<usize> = bundles.iter().map(|b| b.bytes().len()).collect();
+    println!("bundles of {sizes:?} bytes");
+    assert_eq!(bundles.len(), 4);
+    assert!(sizes[0] > 1_000_000 && sizes[1] > 1_000_000, "the tiles");
+    assert!(sizes[2] < 20_000 && sizes[3] < 20_000, "the names");
+
+    let was = by_place(&rows);
+    let (mut raised, mut both, mut last) = (was.clone(), was.clone(), was.clone());
+    raised.insert((3, 3), tile((3, 3), 500));
+    for m in [&mut both, &mut last] {
+        m.insert((4, 4), tile((4, 4), 700));
+    }
+    both.insert((3, 3), tile((3, 3), 500));
+    let file = |hash: &[u8]| {
+        let key = format!("{PREFIX}history/f/{}", to_hex(hash));
+        store.get(&key).expect("get").expect("a named file").bytes
+    };
+    let named = |k: usize| -> Vec<BTreeMap<At, Value>> {
+        let v = decode(bundles[k].bytes()).expect("decodes").value;
+        let mut out = Vec::new();
+        grounds(&v, &mut out);
+        out.iter().map(|f| tiles(w.land, f, &file)).collect()
+    };
+    assert!(named(0).is_empty(), "before the turn");
+    let turned = named(1);
+    assert!(turned.contains(&raised) && turned.contains(&both));
+    assert!(named(2).contains(&both) && named(2).contains(&last));
+    assert!(named(3).iter().all(|g| *g == last) && !named(3).is_empty());
+
+    let again = rebuild_bundles(&fetched, ClosedKinds::default()).expect("made again");
+    assert_eq!(again, bundles);
+    // Closed and opened again at every entry: the same store.
+    for stop in 1..parts.len() {
+        let store_two = Memory::default();
+        started(&store_two, &w, &parts[..stop]);
+        started(&store_two, &w, &parts);
+        let fetched = fetch(&store_two, PREFIX).expect("fetched");
+        let two = stored_bundles(&store_two, PREFIX, &fetched).expect("stored");
+        assert_eq!(two, bundles, "opened again after {stop}");
+    }
+}
+
 /// Every ground that a bundle in `store` names, its tiles read out of the files it names; the kept days' indexes and
 /// older copies of an open minute too. A file named and not there fails.
 fn all_named(store: &Memory, land: Id) -> Vec<(String, BTreeMap<At, Value>)> {

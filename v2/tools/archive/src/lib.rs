@@ -44,7 +44,7 @@ use replica::kinds::defined::defines;
 use replica::stream::far::File;
 use replica::stream::named::Named;
 use replica::stream::public::{Projection, project, touched};
-use replica::tree::Tree;
+use replica::tree::{Tree, marked};
 use replica::views::{Key, Level, Redactions, View};
 use replica::world_model::Audience;
 use sim::checkpoint::replay;
@@ -951,7 +951,8 @@ pub struct Bundler {
     /// `before`'s public projection, by rows (#5577); stale after an effect whose rows could not be told one by one.
     public: Option<Projection>,
     stale: bool,
-    /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry.
+    /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry, nor
+    /// in a world that doesn't keep its tiles in blocks.
     grounds: Option<Named>,
 }
 
@@ -1025,7 +1026,10 @@ impl Bundler {
 
     /// What the public is told instead of `e`; none for `e` as it is.
     fn told(&mut self, header: &Header, e: &Effect) -> R<Option<Vec<Effect>>> {
-        if self.grounds.is_none() && header.tiles_in_blocks() {
+        let root = self.after.nodes.get(&self.root);
+        if self.grounds.is_none()
+            && (header.tiles_in_blocks() || root.is_some_and(|n| marked(&n.fields)))
+        {
             let mut grounds = Named::default();
             grounds.begin(&mut self.after)?;
             self.before = self.after.clone();
@@ -1035,6 +1039,16 @@ impl Bundler {
             Some(shown) => shown.follow(header, e, &self.after)?,
             None => None,
         };
+        // A world made before there were blocks is turned by this entry, in the middle of what is being told.
+        if self.grounds.is_none() && Named::turns(e, self.root) {
+            let mut list = told.unwrap_or_else(|| vec![e.clone()]);
+            let mut grounds = Named::default();
+            if let Some(turn) = list.iter_mut().find(|e| Named::turns(e, self.root)) {
+                grounds.turned(turn, &self.after)?;
+            }
+            self.grounds = Some(grounds);
+            return Ok(Some(list));
+        }
         let Some(grounds) = &mut self.grounds else {
             return Ok(told);
         };

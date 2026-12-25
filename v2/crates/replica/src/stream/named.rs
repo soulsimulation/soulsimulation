@@ -9,12 +9,15 @@
 //!
 //! Which grounds: those in a world that keeps tiles in blocks, open to everyone, and large as they stand
 //! ([`super::far::large`]). It follows from the ground alone, whatever it was before, so a history made again from the
-//! log says the same. An entry that ends it tells the tiles whole again.
+//! log says the same. An entry that ends it tells the tiles whole again, and the entry that turns a world made before
+//! there were blocks ([`crate::tree::F_IN_BLOCKS`]) tells the names of the grounds that are large already
+//! ([`Named::turned`]): the copy holds their tiles until then, also in the middle of a minute.
 
 use super::far::{Far, File, TILE_SIZE, TILES};
 use crate::effects::{Body, Change, ChangeRec, Effect, NodeState, Refusal, State, TransferRec};
 use crate::encode::Value;
 use crate::ids::{Hash, Id};
+use crate::tree::F_IN_BLOCKS;
 use crate::world_model::Audience;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -45,6 +48,33 @@ impl Named {
         let flying = state.in_flight.values_mut().flat_map(|f| &mut f.nodes);
         for (id, n) in state.nodes.iter_mut().chain(flying) {
             self.node(*id, n)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `e` is the entry that turns the world whose root is `root`.
+    pub fn turns(e: &Effect, root: Id) -> bool {
+        changes(&e.body).iter().any(|c| {
+            matches!(&c.change, Change::Set { node, field: F_IN_BLOCKS, to, .. }
+                if *node == root && *to == crate::tree::mark())
+        })
+    }
+
+    /// `e`, the entry that turns the world, as it is told to `public`, the copy before it: with the names of every
+    /// ground that is large set after what it does itself, in place of the tiles the copy holds.
+    pub fn turned(&mut self, e: &mut Effect, public: &State) -> R<()> {
+        let mut names = Vec::new();
+        for (id, n) in &public.nodes {
+            if n.audience == Audience::Everyone && n.fields.contains_key(&TILES) {
+                let named = self.now(*id, &Arc::new(tiles(&n.fields)))?;
+                names.extend(named.map(|v| ChangeRec {
+                    change: set(*id, v),
+                    rest: BTreeMap::new(),
+                }));
+            }
+        }
+        if let Body::Changes(cs) = &mut e.body {
+            cs.extend(names);
         }
         Ok(())
     }
