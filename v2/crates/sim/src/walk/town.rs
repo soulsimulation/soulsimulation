@@ -6715,7 +6715,16 @@ fn link_seen(
     }
     Some(Seen {
         id: link,
-        kind: tree.link(link)?.0.clone(),
+        kind: match tree.link(link) {
+            Some(t) => t.0.clone(),
+            None if skills::route::n42r(16)
+                && !(narrow(l) && skills::route::n42r(64))
+                && (!skills::route::n42r(128) || turns?.state(l).is_some_and(|s| s.stuck)) =>
+            {
+                Name::new(l.kind.move_name())?
+            }
+            None => return None,
+        },
         parent: None,
         position: Vec3::ZERO,
         fields,
@@ -6746,6 +6755,7 @@ impl Links for Town {
 
     fn in_turns(&self, link: Id) -> bool {
         self.read_link(link).is_some()
+            && !(skills::route::n42r(32) && self.tree.link(link).is_none())
     }
 
     fn end_room(&self, body: Id, link: Id) -> Option<i64> {
