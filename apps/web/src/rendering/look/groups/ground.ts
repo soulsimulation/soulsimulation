@@ -223,14 +223,15 @@ registerLookFrame({
         drift.touch(changes); still.drew(); changes = [];
       }
     }
-    map.step(shot ? Infinity : now + (map.version ? NOTES_MS : FIRST_MS), whole);
+    const first = !laidAt || now - laidAt < LAYS_MS; // the first stones wait for the notes as well
+    map.step(shot ? Infinity : now + (first ? FIRST_MS : NOTES_MS), whole);
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
       if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); laidAt ||= now; }
     }
     if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot);
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
-    const until = performance.now() + (laidAt && now - laidAt < LAYS_MS ? FIRST_MS : WORK_MS); drift?.update(map, v.drift, camera.position, until);
+    const until = Math.max(performance.now() + WORK_MS, first ? now + FIRST_MS : 0); drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
       const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture

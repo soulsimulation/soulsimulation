@@ -17,8 +17,9 @@ const LONGEST_MS = 15_000;
 const SHADE_MS = 200, SETTLES_MS = 600;
 
 /** Draws into something that is kept. False: something was left out of it, so it counts for nothing and is to be made again. `needed`: the
- *  picture is wrong without it. Behind the cover, the cover stays for it; without one it is made at once and waited for, as three does. */
-export type Whole = (draw: () => void, needed?: boolean) => boolean;
+ *  picture is wrong without it. Behind the cover, the cover stays for it; without one it is made at once and waited for, as three does.
+ *  `small`: so little that it is tried also while the driver is still at something new of others: with a program drawn with before it goes through. */
+export type Whole = (draw: () => void, needed?: boolean, small?: boolean) => boolean;
 /** The page waits for every program, as three does. */
 export const plainly: Whole = (draw) => { draw(); return true; };
 
@@ -102,9 +103,9 @@ export class FirstPicture {
     if (!this.marked) return false; const took = performance.now() - this.marked; if (this.busy() && took < BEHIND_MS) return this.waited = true;
     this.marked = 0; if (this.waited) this.most = Math.max(1, Math.round((this.waiting ? SHARE_MS : SEEN_MS) * this.last / took)); else if (this.last >= this.most) this.most *= 2; return this.waited = false;
   }
-  readonly whole: Whole = (draw, needed = false) => {
+  readonly whole: Whole = (draw, needed = false, small = false) => {
     if (!this.undo || this.out || needed && !this.waiting) { draw(); return true; }
-    if (this.late) { this.left = true; if (needed) this.needed++; return false; } // nothing new could be begun: do not draw the rest in vain
+    if (this.late && !small) { this.left = true; if (needed) this.needed++; return false; } // nothing new could be begun: do not draw the rest in vain
     const { kept, missed } = this; this.kept = true; this.missed = 0;
     try { draw(); if (needed) this.needed += this.missed; if (this.missed) this.left = true; return !this.missed; } finally { this.kept = kept; this.missed = missed; }
   };

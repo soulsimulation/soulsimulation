@@ -228,6 +228,8 @@ const PLAN_MS = 1.5;
 const SETTLE = 30;
 /** How far a layer goes towards its new value each time it is worked out. */
 const EASE = 0.3;
+/** So many seconds the first map waits for the programs of its roofs; then it is made without those that are missing, and the light comes. */
+const ROOFS_AT_MOST = 10;
 /** Seconds in which the light comes up after a page has opened. */
 const COMES_UP = 1.5;
 /** Frames between two times the hall's light is worked out, and how far it goes towards the new value each time. */
@@ -405,12 +407,12 @@ export class GroundLight {
   }
 
   private step(now: GroundLightNow) {
-    const w = this.work!, { renderer, tuning } = now, whole = now.whole ?? plainly, half = tuning.across / 2;
+    const w = this.work!, { renderer, tuning, seconds } = now, whole = now.whole ?? plainly, half = tuning.across / 2;
     // a quarter at a time: first what lies on the ground, then the roofs over it. Only the first may be rough: no one but this map asks for the roofs' programs, and without them every room is open ground
     const quarter = w.part % 4, px = (w.part < 4 ? DRAWN : LIT) / 2, i = quarter % 2, j = quarter >> 1, top = w.level + tuning.cut;
     const left = -half + i * half, bottom = -half + j * half, part = [i * px, j * px, px, px] as const;
     if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!(now.roughly ?? whole)(() => this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked))) return; }
-    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!whole(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked))) return; }
+    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!((seconds - this.drawnAt > ROOFS_AT_MOST ? now.roughly : null) ?? whole)(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked))) return; }
     if (++w.part < 8) return;
     this.understand(renderer, tuning);
     this.work = null; this.drawings++; this.ready = true; if (!now.roughly) arrivalMark('ground-light-whole');

@@ -177,6 +177,15 @@ void test('the rest is linked after the cover, once for each way a material is d
   scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())); await linkRest(renderer, scene, camera, () => {}, () => false); assert.equal(seen.linked, linked + 3, 'the look went off');
 });
 
+void test('a small pass with a program drawn with before goes through while the driver is at something new of others; a large picture waits, and so does a new program', () => {
+  const { seen, renderer } = canvas(), { camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>, into = pageTarget(renderer, 8, 8, false); let done = true;
+  Object.assign(gl, { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({}), getSyncParameter: () => done ? 3 : 2 }); seen.ready = true; first.attach(renderer);
+  const of = (m: THREE.Material) => { const s = new THREE.Scene(); s.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); return () => { renderer.setRenderTarget(into); renderer.render(s, camera); renderer.setRenderTarget(null); }; };
+  const known = of(new THREE.MeshPhongMaterial()), fresh = of(new THREE.MeshToonMaterial()), other = of(new THREE.MeshLambertMaterial()), frame = (draw: () => void, small: boolean) => { first.frame(); const whole = first.whole(draw, false, small); first.over(); return whole; };
+  for (let i = 0; i < 9 && !frame(known, true); i++); assert.ok(frame(known, true)); done = false; let n = 0; while (!frame(other, true) && n < 9) n++; assert.ok(n < 9, 'something new of others is begun');
+  assert.equal(frame(known, true), true, 'known, small'); assert.equal(frame(known, false), false, 'known, large'); assert.equal(frame(fresh, true), false, 'new'); done = true; n = 0; while (!frame(fresh, true) && n < 9) n++; assert.ok(n < 9); assert.equal(seen.held, 0); first.detach();
+});
+
 void test('while the look still makes something for the picture the rest gives way, but not what it lays on the ground, and not for ever', async (t) => {
   const { seen, renderer } = canvas(), { scene, camera } = world(); seen.ready = true; renderer.render(scene, camera); const { linked } = seen, order: string[] = [], put = (name: string, m: THREE.Material, z: number, laid = false) => { m.name = name; const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.position.z = z; o.userData.lookLater = laid; scene.add(o); scene.updateMatrixWorld(true); };
   put('near', new THREE.MeshPhongMaterial(), 4); put('stones', new THREE.MeshToonMaterial(), -50, true);
@@ -263,6 +272,6 @@ void test('what waits for the end of the arrival begins a few frames after the c
   const { seen, renderer } = canvas(), { scene, camera } = world(), sun = new THREE.DirectionalLight(); seen.ready = true;
   const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: {} } }), at = look as unknown as { behind: boolean; camera: THREE.Camera; linkRest(): void }; at.behind = true; at.camera = camera; at.linkRest();
   const frame = () => { look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); return told.at(-1); };
-  for (let i = 0; i < 6; i++) assert.equal(frame(), true, 'the cover is up'); arrivalMark('card-done'); seen.ready = false; await Promise.resolve(); await Promise.resolve();
-  for (let i = 0; i < 3; i++) assert.equal(frame(), true, 'the first frames are for what comes into view'); assert.equal(frame(), false); assert.equal(at.behind, true, 'the rest is still being linked'); look.dispose();
+  for (let i = 0; i < 6; i++) assert.equal(frame(), true, 'the cover is up'); arrivalMark('card-done'); seen.ready = false; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshMatcapMaterial())); const asked = seen.linked, pause = () => new Promise((r) => { setTimeout(r, 40); }); await pause();
+  for (let i = 0; i < 3; i++) { assert.equal(seen.linked, asked, 'nothing is asked for in front of it'); assert.equal(frame(), true, 'the first frames are for what comes into view'); await pause(); } assert.equal(frame(), false); assert.ok(seen.linked > asked, 'then the rest'); assert.equal(at.behind, true, 'the rest is still being linked'); look.dispose();
 });
