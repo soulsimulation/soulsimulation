@@ -28,6 +28,8 @@ export const popupMs=(text:string)=>Math.min(16_000,Math.max(9_000,2_500+text.le
 /** #7010: a line is being spoken while its pop-up would be up (`now` on the performance.now() clock): `speakingNow` keeps
  *  each Soul's last line for good, so "has a line" is not "speaks now". */
 export const speaksNow=(s:Speaking,now:number)=>now-s.since<popupMs(s.text??'');
+/** #8116: whether `soulId`'s last line may still show over its head, as a pop-up or a dot. */
+export const mayShowLine=(soulId:string,now:number)=>{const s=speakingNow.get(soulId);return !!s&&now-s.since<Math.max(SPEAKING_SHOW_MS,16_000);};
 const POPUP_FADE_MS=600;
 
 /** How high over a person's body point (the floor under it, seated too) its speech bubble's tail sits (m): just over the head it is drawn with. Seated or

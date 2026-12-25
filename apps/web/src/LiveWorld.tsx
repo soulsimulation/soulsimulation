@@ -146,7 +146,7 @@ import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, typ
 import { DrawnHeads, FLOATER_GAP, tagPlace } from './WorldTagAnchor.ts';
 import { cardLook, cardRevealed, fadeCard, sightCounts, sightsDue, TAG_SHOWN_MIN, ViewCut } from './WorldCardSight.ts';
 import {projectSpeechAnchors,type SpeechAnchorPoint} from './WorldSpeechAnchors.ts';
-import {anchorsWanted,bubbleLift,bubbleShows,paintSpeakingDot,speakingClock,speakingNow} from './dialogue-speaking.ts';
+import {anchorsWanted,bubbleLift,bubbleShows,paintSpeakingDot,mayShowLine,speakingClock,speakingNow} from './dialogue-speaking.ts';
 import {WorldGames} from './WorldGames.ts';
 import {parsePlatformFloors,platformFloorOffset,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
 import {WorldPlatforms} from './WorldPlatforms.ts';
@@ -911,7 +911,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const plateRadius = () => ring.geometry.parameters.outerRadius * ring.scale.x;
     const screenDown = new THREE.Vector3();
     // #2195: name cards show selectively (WorldCardSight.ts). Sightlines are checked for the cards they change, a few at a time (sightsDue).
-    const cardForward=new THREE.Vector3(),cardFocus=new THREE.Vector3(),cardOffset=new THREE.Vector3();let cardSpeakers=new Set<string>(),cardsCheckedAt=0,anchorsSeen=0;const viewCut=new ViewCut();
+    const cardForward=new THREE.Vector3(),cardFocus=new THREE.Vector3(),cardOffset=new THREE.Vector3();let cardSpeakers=new Set<string>(),cardsCheckedAt=0,anchorsSeen=0,tagTurn=0;const viewCut=new ViewCut();
     const standInGeometry = new THREE.CapsuleGeometry(0.22, 1.2, 4, 12), standInMaterial = new THREE.MeshStandardMaterial({ color: 0x5d7f9e, roughness: 0.7 });
     const standIns = new THREE.Group(); scene.add(standIns);
     const bodyStandIns = new WorldBodyStandIns(standIns,standInGeometry,standInMaterial);
@@ -1209,6 +1209,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if (focusEntity) cardFocus.set(focusEntity[0], focusEntity[1], focusEntity[2]); else cardFocus.copy(controls.target);
       const focusAhead = viewing === 'broadcast' && !focusEntity ? null : cardOffset.copy(cardFocus).sub(eye).dot(cardForward);
       const focusDepth = focusAhead !== null && focusAhead > 1 ? focusAhead : null;
+      const newLine = speakingClock.version !== paintedSpeaking; let turn = 0; tagTurn++;
       for (const soul of souls) {
         const pos = at.entities[soul.entityId]?.p, rec = records[soul.entityId];
         if (!pos || fadedOut.has(soul.id)) continue;   // DLG1: a faded (absent) Soul has no name tag or speech anchor
@@ -1225,15 +1226,21 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         const sat = fb ? null : seatedPlate(at.entities[soul.entityId]?.activity, at.entities[soul.entityId]?.state?.seatHeight);
         // #7054: plate and bubble hang on the body as drawn (its Head bone, a floater's drawn top and underside), the
         // world's point only while no body is drawn: a hovering body's tag sat on the ground metres under it
-        const tag = tagPlace(drawnHeads.place(fb ? floaters.object(soul.entityId) : people?.bodyObject(soul.entityId), fb ? fb.radius : null, now), pos,
-          { bubble: fb ? lift : bubbleLift(at.entities[soul.entityId]?.activity), seated: sat }, !!fb);
-        l.head.set(...tag.bubble);
-        const plate = plateAnchor(tag.plateGround, eye, down, ringR);  // ground point (lying sleepers too), at the ring's near edge
-        if (tag.over !== null) { l.up = true; l.obj.center.set(0.5, 1); l.obj.position.set(tag.plateGround[0], tag.over, tag.plateGround[2]); }
-        else { l.up = false; l.obj.center.set(0.5, 0); const floor = markHeight(waterDetail.regions, plate[0], plate[1], plate[2]) + 0.03; l.obj.position.set(plate[0], tag.under === null ? floor : Math.max(floor, tag.under - FLOATER_GAP), plate[2]); }
-        l.bubble.position.set(...tag.bubble); l.bubble.visible = !tagCull || l.bubbleBusy;   // its tail just over the head
-        const lifted = sat !== null && l.tall ? `${l.offset.dx}px ${l.offset.dy - l.tall}px` : '', bubbleEl = l.bubble.element as HTMLElement;
-        if (bubbleEl.style.translate !== lifted) bubbleEl.style.translate = lifted;
+        // #8116: a tag that draws nothing (out of reach, no bubble, nobody talking) is hung anew in every 8th picture, in turn, and
+        // in the very picture in which it shows again; every other one in each picture.
+        const rests = tagCull && l.live && !l.obj.visible && !l.bubble.visible && !newLine && !anchorsWanted.ids.has(soul.id) && !cardSpeakers.has(soul.id) && !mayShowLine(soul.id, now) && ((tagTurn + turn) & 7) !== 0; turn++;
+        const hang = () => {
+          const tag = tagPlace(drawnHeads.place(fb ? floaters.object(soul.entityId) : people?.bodyObject(soul.entityId), fb ? fb.radius : null, now), pos,
+            { bubble: fb ? lift : bubbleLift(at.entities[soul.entityId]?.activity), seated: sat }, !!fb);
+          l.head.set(...tag.bubble);
+          const plate = plateAnchor(tag.plateGround, eye, down, ringR);  // ground point (lying sleepers too), at the ring's near edge
+          if (tag.over !== null) { l.up = true; l.obj.center.set(0.5, 1); l.obj.position.set(tag.plateGround[0], tag.over, tag.plateGround[2]); }
+          else { l.up = false; l.obj.center.set(0.5, 0); const floor = markHeight(waterDetail.regions, plate[0], plate[1], plate[2]) + 0.03; l.obj.position.set(plate[0], tag.under === null ? floor : Math.max(floor, tag.under - FLOATER_GAP), plate[2]); }
+          l.bubble.position.set(...tag.bubble); l.bubble.visible = !tagCull || l.bubbleBusy;   // its tail just over the head
+          const lifted = sat !== null && l.tall ? `${l.offset.dx}px ${l.offset.dy - l.tall}px` : '', bubbleEl = l.bubble.element as HTMLElement;
+          if (bubbleEl.style.translate !== lifted) bubbleEl.style.translate = lifted;
+        };
+        if (!rests) hang();
         l.live = true;
         if (cards) {
           const activity = at.entities[soul.entityId]?.activity;
@@ -1257,7 +1264,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         if (shown !== l.shown) { l.shown = shown; el.style.opacity = shown.toFixed(2); el.style.pointerEvents = shown > 0.3 ? 'auto' : 'none'; }
         // Page FPS: a tag faded below TAG_SHOWN_MIN is already left unplaced and hidden (below); now CSS2D skips it too (no
         // projection, transform or z-index write, no style recalc), so hundreds of faded tags in a crowd cost nothing a frame
-        l.obj.visible = !tagCull || l.shown >= TAG_SHOWN_MIN;
+        l.obj.visible = !tagCull || l.shown >= TAG_SHOWN_MIN; if (rests && l.obj.visible) hang();
         if (look.emphasis !== l.emphasis) { l.emphasis = look.emphasis; l.name.style.fontSize = look.emphasis ? '1.2em' : ''; el.style.boxShadow = look.emphasis ? '0 0 0 1.5px rgba(140,220,255,.95)' : ''; }
       }
       // W4: who can hear each recent line (spectators see all channels).
