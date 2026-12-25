@@ -115,9 +115,10 @@ const crowns = (list, turns, tints) => sprays(list.flatMap(([x, y, z, reach, tal
  *  a plant's crown is leaves and not a ball. A colour that is not named here stays as it is. */
 const OF = { wall: 'metal', roof: 'metal', glass: 'ceramic', floor: 'dirt', post: 'wood', wood: 'wood', plank: 'wood', cloth: 'fabric', load: 'fabric', rope: 'fabric', wire: 'metal', tin: 'metal', rust: 'metal', chrome: 'metal', leg: 'metal', pole: 'wood', tyre: 'rubber', paint: 'paint', trim: 'paint', white: 'paint', blue: 'paint', seat: 'paint', lamp: 'paint', case1: 'wood', case2: 'paint', case3: 'paint', case4: 'paint' };
 const PLASTERED = { wall: 'plaster', trim: 'wood' }, BOARDS = { wall: 'wood' };
-const OWN = { 'desert-house': PLASTERED, 'fallen-house': PLASTERED, 'yard-hut': BOARDS, 'white-screen': { wall: 'paint' }, 'welcome-board': { board: '', roof: 'wood' }, 'drift-figures': { cloth1: 'fabric', cloth2: 'fabric' } };
-const PLANT = { bark: 'bark', dry: 'grass', leaf: 'leaf', leaf2: 'leaf', leaf3: 'leaf' }, FANS = { bark: 'bark', dry: 'grass', leaf: 'grass', leaf2: 'grass' };
-const worn = (d) => { const of = d.tags.includes('palm') ? FANS : d.tags.includes('plant') ? PLANT : { ...OF, ...OWN[d.name] }; return { ...d, make: { ...d.make, args: { ...d.make.args, shapes: d.make.args.shapes.map((s) => (of[s.tint] ? { ...s, material: of[s.tint], pattern: 'weathered' } : s)) } } }; };
+const OWN = { 'desert-house': PLASTERED, 'fallen-house': PLASTERED, 'yard-hut': BOARDS, 'white-screen': { wall: 'paint' }, 'welcome-board': { post: '', trim: '' }, 'log-edging': {}, 'drift-figures': { cloth1: 'fabric', cloth2: 'fabric' } };
+const PLANT = { bark: 'bark', dry: 'grass', leaf: 'leaf', leaf2: 'leaf', leaf3: 'leaf' }, FANS = { bark: 'bark', dry: 'grass', dry2: 'grass', leaf: 'grass', leaf2: 'grass' };
+const ALOE = { leaf: 'leaf', leaf2: 'leaf', leaf3: 'leaf', stalk: 'leaf', bloom: 'leaf', bloom2: 'leaf' };
+const worn = (d) => { const of = d.tags.includes('aloe') ? ALOE : d.tags.includes('palm') ? FANS : d.tags.includes('plant') ? PLANT : { ...OF, ...OWN[d.name] }; return { ...d, make: { ...d.make, args: { ...d.make.args, shapes: d.make.args.shapes.map((s) => (of[s.tint] ? { ...s, material: of[s.tint], pattern: 'weathered' } : s)) } } }; };
 
 /** A wire fence that went over: five posts at five leanings, two slack wires from head to head and lower down. */
 const FALLEN = (() => {
@@ -130,6 +131,88 @@ const FALLEN = (() => {
 const ARROW = [cyl([-0.5, 2.1, 0], 0.06, 4.2, 'pole2', { segments: 6 }), box([0, 3.6, 0], [2.4, 0.56, 0.1], 'sheet', thin), box([1.2, 3.6, 0], [0.9, 0.9, 0.098], 'sheet', { roll: 0.785, ...thin }),
   ...[3.34, 3.86].map((y) => box([-0.18, y, 0], [2, 0.07, 0.17], 'tube', { glow: 1, ...thin })), box([-1.18, 3.6, 0], [0.07, 0.59, 0.17], 'tube', { glow: 1, ...thin }), ...[1, -1].map((k) => box([1.5, round(3.6 + k * 0.32), 0], [0.93, 0.07, 0.17], 'tube', { roll: round(k * -0.785), glow: 1, ...thin })),
   ...[-0.7, -0.1, 0.5].map((x) => box([x, 3.6, 0], [0.34, 0.11, 0.16], 'tube2', { glow: 1, ...thin }))];
+
+// --- the welcome sign at the turnoff (#10681): two logs, a painted board under a shingled roof, raised letters, and the bed round it ------------
+/** The same every time, 0 to 1. */
+const chance = (i, k) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
+/** A thin rod from one point to another. */
+const rod = (a, b, r, tint) => { const d = b.map((v, k) => v - a[k]), flat = Math.hypot(d[0], d[2]); return cyl(a.map((v, k) => round((v + b[k]) / 2)), r, round(Math.hypot(flat, d[1])), tint, { segments: 3, pitch: round(Math.PI / 2 - Math.atan2(d[1], flat)), yaw: round(Math.atan2(d[0], d[2])), material: 'bark', ...thin }); };
+/** Fat narrow letters with slabs at their ends, as outlines 1 high: [how wide, outline, holes]. */
+const GLYPHS = {
+  A: [0.6, [[0, 0], [0.24, 0], [0.24, 0.11], [0.19, 0.13], [0.21, 0.27], [0.37, 0.27], [0.39, 0.13], [0.34, 0.11], [0.34, 0], [0.6, 0], [0.6, 0.12], [0.55, 0.14], [0.41, 1], [0.16, 1], [0.16, 0.9], [0.2, 0.88], [0.05, 0.14], [0, 0.12]], [[[0.23, 0.39], [0.35, 0.39], [0.29, 0.76]]]],
+  B: [0.52, [[0, 0], [0.33, 0], [0.45, 0.06], [0.51, 0.17], [0.51, 0.36], [0.47, 0.47], [0.42, 0.51], [0.46, 0.57], [0.49, 0.67], [0.49, 0.84], [0.43, 0.95], [0.32, 1], [0, 1], [0, 0.88], [0.06, 0.86], [0.06, 0.14], [0, 0.12]], [[[0.25, 0.13], [0.3, 0.14], [0.33, 0.21], [0.33, 0.35], [0.3, 0.43], [0.25, 0.44]], [[0.25, 0.57], [0.29, 0.58], [0.32, 0.64], [0.32, 0.79], [0.29, 0.86], [0.25, 0.87]]]],
+  C: [0.52, [[0.5, 0.32], [0.5, 0.17], [0.44, 0.06], [0.34, 0], [0.2, 0], [0.09, 0.05], [0.02, 0.17], [0, 0.32], [0, 0.68], [0.02, 0.83], [0.09, 0.95], [0.2, 1], [0.33, 1], [0.4, 0.95], [0.43, 1], [0.5, 1], [0.5, 0.66], [0.42, 0.66], [0.38, 0.8], [0.32, 0.87], [0.25, 0.87], [0.2, 0.8], [0.19, 0.68], [0.19, 0.32], [0.2, 0.2], [0.25, 0.13], [0.31, 0.13], [0.36, 0.2], [0.38, 0.32]]],
+  E: [0.52, [[0, 0], [0.5, 0], [0.52, 0.28], [0.43, 0.28], [0.38, 0.14], [0.27, 0.14], [0.27, 0.43], [0.32, 0.43], [0.34, 0.35], [0.4, 0.35], [0.4, 0.65], [0.34, 0.65], [0.32, 0.57], [0.27, 0.57], [0.27, 0.86], [0.38, 0.86], [0.43, 0.72], [0.52, 0.72], [0.5, 1], [0, 1], [0, 0.88], [0.07, 0.86], [0.07, 0.14], [0, 0.12]]],
+  H: [0.58, [[0, 0], [0.27, 0], [0.27, 0.12], [0.235, 0.14], [0.235, 0.43], [0.345, 0.43], [0.345, 0.14], [0.31, 0.12], [0.31, 0], [0.58, 0], [0.58, 0.12], [0.53, 0.14], [0.53, 0.86], [0.58, 0.88], [0.58, 1], [0.31, 1], [0.31, 0.88], [0.345, 0.86], [0.345, 0.57], [0.235, 0.57], [0.235, 0.86], [0.27, 0.88], [0.27, 1], [0, 1], [0, 0.88], [0.05, 0.86], [0.05, 0.14], [0, 0.12]]],
+  L: [0.52, [[0, 0], [0.5, 0], [0.52, 0.32], [0.43, 0.32], [0.38, 0.14], [0.27, 0.14], [0.27, 0.86], [0.34, 0.88], [0.34, 1], [0, 1], [0, 0.88], [0.07, 0.86], [0.07, 0.14], [0, 0.12]]],
+  M: [0.72, [[0, 0], [0.23, 0], [0.23, 0.12], [0.18, 0.14], [0.18, 0.62], [0.3, 0.06], [0.4, 0.06], [0.52, 0.62], [0.52, 0.14], [0.47, 0.12], [0.47, 0], [0.72, 0], [0.72, 0.12], [0.67, 0.14], [0.67, 0.86], [0.72, 0.88], [0.72, 1], [0.48, 1], [0.355, 0.44], [0.23, 1], [0, 1], [0, 0.88], [0.05, 0.86], [0.05, 0.14], [0, 0.12]]],
+  O: [0.54, [[0.19, 0], [0.35, 0], [0.46, 0.05], [0.52, 0.17], [0.54, 0.32], [0.54, 0.68], [0.52, 0.83], [0.46, 0.95], [0.35, 1], [0.19, 1], [0.08, 0.95], [0.02, 0.83], [0, 0.68], [0, 0.32], [0.02, 0.17], [0.08, 0.05]], [[[0.27, 0.13], [0.33, 0.18], [0.35, 0.32], [0.35, 0.68], [0.33, 0.82], [0.27, 0.87], [0.21, 0.82], [0.19, 0.68], [0.19, 0.32], [0.21, 0.18]]]],
+  T: [0.58, [[0.17, 0], [0.41, 0], [0.41, 0.12], [0.39, 0.14], [0.39, 0.86], [0.46, 0.86], [0.5, 0.7], [0.58, 0.7], [0.57, 1], [0.01, 1], [0, 0.7], [0.08, 0.7], [0.12, 0.86], [0.19, 0.86], [0.19, 0.14], [0.17, 0.12]]],
+  W: [0.76, [[0, 1], [0, 0.88], [0.05, 0.86], [0.17, 0], [0.31, 0], [0.38, 0.5], [0.45, 0], [0.59, 0], [0.71, 0.86], [0.76, 0.88], [0.76, 1], [0.52, 1], [0.52, 0.88], [0.565, 0.86], [0.515, 0.38], [0.45, 0.9], [0.31, 0.9], [0.245, 0.38], [0.195, 0.86], [0.24, 0.88], [0.24, 1]]],
+  Y: [0.58, [[0.17, 0], [0.41, 0], [0.41, 0.12], [0.385, 0.14], [0.385, 0.42], [0.53, 0.86], [0.58, 0.88], [0.58, 1], [0.34, 1], [0.34, 0.88], [0.38, 0.86], [0.29, 0.58], [0.2, 0.86], [0.24, 0.88], [0.24, 1], [0, 1], [0, 0.88], [0.05, 0.86], [0.195, 0.42], [0.195, 0.14], [0.17, 0.12]]],
+};
+const LETTER = 0.236, FACE = 0.032;   // how high a letter is, and where the board's front lies
+/** One raised letter, cut by hand and worn: its middle at [x, y] on the board, leaning by `turn`. An extrude has no roll of its own that would lean it, so its outline does. */
+const letter = (ch, x, y, turn, seed) => {
+  const [w, outline, holes = []] = GLYPHS[ch], c = Math.cos(turn), s = Math.sin(turn);
+  const cut = (line, k) => line.map(([u, v], i) => { const a = (u - w / 2 + (chance(seed + i, k) - 0.5) * 0.026) * LETTER, b = (v - 0.5 + (chance(seed + i, k + 1) - 0.5) * 0.026) * LETTER; return [round(a * c - b * s), round(-(a * s + b * c))]; });
+  return { kind: 'extrude', at: [round(x), round(y), FACE], polygon: cut(outline, 1), ...(holes.length ? { holes: holes.map((h, i) => cut(h, 5 + 2 * i)) } : {}), h: 0.02, round: 0.006, pitch: 1.571, tint: 'letter', material: 'wood', ...thin };
+};
+/** WELCOME in an arc, TO below it, BOMBAY BEACH straight below that. */
+const WORDS = [
+  ...[-0.715, -0.485, -0.25, -0.016, 0.21, 0.45, 0.69].map((x, i) => { const a = (x + 0.012) / 2.02; return letter('WELCOME'[i], x, 2.4 - 2.02 * (1 - Math.cos(a)), -a, i * 41); }),
+  letter('T', -0.088, 2.042, 0, 301), letter('O', 0.09, 2.042, 0.02, 347),
+  ...[['BOMBAY', [-0.915, -0.755, -0.565, -0.375, -0.215, -0.062]], ['BEACH', [0.235, 0.41, 0.58, 0.755, 0.91]]].flatMap(([word, xs], k) => xs.map((x, i) => letter(word[i], x, 1.678 + (chance(i, k + 9) - 0.5) * 0.01, (chance(i, k + 11) - 0.5) * 0.03, 401 + k * 300 + i * 37))),
+];
+/** A log that stands: uneven, a little bent, with splits that run along it, some all the way, some only for a part. */
+const log = (x, seed) => {
+  const at = [-0.06, 0.62, 1.34, 2.06, 2.8], n = 28, splits = [3, 8, 13, 17, 22, 26].map((k, i) => [k, 0.02 + 0.035 * chance(seed, i + 3), i]);
+  const ring = (l) => Array.from({ length: n }, (_, i) => { const a = (i * 2 * Math.PI) / n, cut = splits.find(([k]) => k === i), r = 0.186 * (1 + 0.05 * Math.sin(2 * a + seed) + 0.035 * Math.sin(3 * a + seed * 2 + l * 0.5) + (chance(seed + i, 1) - 0.5) * 0.05 + (l ? 0 : 0.05)) - (cut ? cut[1] * (0.25 + chance(seed + l * 5, cut[2] + 20)) : 0); return [round(r * Math.sin(a) + 0.012 * Math.sin(l * 1.4 + seed)), round(r * Math.cos(a) + 0.01 * Math.cos(l * 1.9 + seed))]; });
+  return at.slice(1).map((y, l) => ({ kind: 'loft', at: [x, at[l], 0], polygon: ring(l), top: ring(l + 1), h: round(y - at[l]), tint: 'post', material: 'bark', ...solid }));
+};
+const ROOF = { half: 1.85, deep: 1.02, eave: 2.875, ridge: 3.27, courses: 7 }, PITCH = Math.atan((ROOF.ridge - ROOF.eave) / ROOF.deep), SLOPE = Math.hypot(ROOF.ridge - ROOF.eave, ROOF.deep);
+/** The shingles, course by course from the eave up: each course is two combs of loose teeth, one browner, one paler, their upper part under the next course; it lies flatter than the roof, so its lower edge stands off. */
+const SHINGLES = [1, -1].flatMap((side) => Array.from({ length: ROOF.courses }, (_, c) => {
+  const step = (SLOPE + 0.05) / ROOF.courses, long = step + 0.07, up = SLOPE + 0.05 - (c + 1) * step, l = 2 * ROOF.half + 0.06, n = 18, edges = [0];   // `up`: from the ridge down to where it shows
+  for (let i = 0; i < n; i++) edges.push(edges[i] + 0.55 + 0.9 * chance(i + c * 31, side + 4));
+  const x = edges.map((v) => (v / edges[n]) * l - l / 2), back = up - 0.07;
+  return [0, 1].map((odd) => {
+    const teeth = []; for (let i = odd; i < n; i += 2) { const z = long + (chance(i + c * 17, side + 7) - 0.5) * 0.035, skew = (chance(i + c * 13, side + 8) - 0.5) * 0.02; teeth.push([x[i] + 0.004, 0.05], [x[i] + 0.004, z + skew], [x[i + 1] - 0.004, z - skew], [x[i + 1] - 0.004, 0.05]); }
+    const polygon = [[-l / 2, 0], ...teeth, [l / 2, 0]].map(([a, z], i, all) => (i === 0 || i === all.length - 1 ? [round(a), z] : [round(Math.max(-l / 2 + 0.002, Math.min(l / 2 - 0.002, a))), round(z)]));
+    const y = ROOF.ridge + 0.022 - back * Math.sin(PITCH) + odd * 0.004, z = back * Math.cos(PITCH), lean = PITCH - 0.075;
+    return { kind: 'extrude', at: [0, round(y), round(side * z)], polygon, h: 0.012, pitch: round(lean), ...(side < 0 ? { yaw: 3.142 } : {}), tint: c === 0 ? 'shingle4' : ['shingle1', 'shingle2', 'shingle3'][(c * 2 + odd * (1 + (c % 2))) % 3], material: 'wood', ...thin };
+  });
+}).flat());
+const lies = (side, d) => ({ y: ROOF.eave + (ROOF.deep - d) * Math.tan(PITCH), z: side * d, pitch: round(side * PITCH) });
+const SIGN = [
+  ...log(-1.466, 1), ...log(1.466, 6), box([0, 1.996, 0], [2.52, 1.3, 0.064], 'board', { material: 'wood' }), ...WORDS,
+  // its frame, the beam it stands on and the one it hangs from
+  ...[-1, 1].map((k) => box([k * 1.24, 2, 0], [0.05, 1.36, 0.12], 'dark', { material: 'bark', ...thin })), box([0, 2.655, 0], [2.5, 0.045, 0.12], 'dark', { material: 'bark', ...thin }), box([0, 1.345, 0], [2.5, 0.03, 0.13], 'dark', { material: 'bark', ...thin }),
+  box([0, 1.265, 0.02], [2.72, 0.125, 0.16], 'dark', { material: 'bark', roll: 0.006, ...thin }), box([0, 2.755, 0], [3.3, 0.15, 0.14], 'dark', { material: 'bark', ...thin }),
+  // the roof: joists, boards, eaves and gables of old red-brown boards, the gable's triangle cream
+  ...[-1.72, -0.6, 0.6, 1.72].map((x) => box([x, 2.8, 0], [0.06, 0.1, 1.86], 'dark', { material: 'bark', ...thin })),
+  ...[1, -1].flatMap((k) => { const m = lies(k, 0.5); return [box([0, round(m.y - 0.012), m.z], [3.66, 0.03, 1.08], 'dark', { material: 'bark', pitch: m.pitch, ...thin }), box([0, round(ROOF.eave - 0.062), k * ROOF.deep], [2 * ROOF.half + 0.02, 0.125, 0.04], 'trim', { material: 'wood', ...thin }),
+    ...[-1, 1].map((e) => box([e * ROOF.half, round(m.y - 0.045), round(m.z)], [0.045, 0.135, 1.1], 'trim', { material: 'wood', pitch: m.pitch, ...thin }))]; }),
+  ...[-1, 1].map((e) => ({ kind: 'extrude', at: [e * 1.815 - 0.012, 2.805, 0], polygon: [[-0.98, 0], [0.98, 0], [0.98, -0.02], [0, -0.415], [-0.98, -0.02]], h: 0.024, pitch: 1.571, yaw: 1.571, tint: 'board', material: 'wood', ...thin })), ...[-1, 1].map((e) => box([e * 1.815, 2.79, 0], [0.05, 0.035, 1.98], 'trim', { material: 'wood', ...thin })),
+  ...SHINGLES, box([0, 3.285, 0], [3.72, 0.02, 0.17], 'shingle2', { material: 'wood', ...thin }),
+  // the tube light under the front eave, its tin gone to rust; two old wires that hold the eaves
+  box([0.12, 2.79, 0.62], [1.02, 0.05, 0.13], 'rusty', { material: 'wood', ...thin }), box([0.12, 2.752, 0.68], [1.02, 0.05, 0.012], 'rusty', { material: 'wood', pitch: 0.3, ...thin }), box([0.12, 2.745, 0.615], [0.94, 0.032, 0.034], 'tube', { glow: 0.4, ...thin }),
+  ...[-1, 1].map((e) => rod([e * 1.6, 2.2, 0.12], [e * 1.72, 2.79, 0.62], 0.006, 'dark')),
+];
+/** Thorny leaves in rosettes, close together, green at the heart and yellow outside, with a few thin stalks in flower. */
+const ALOES = (() => {
+  const out = [], hearts = [[-0.52, 0.12], [-0.17, -0.24], [0.02, 0.26], [0.3, -0.12], [0.6, 0.18], [-0.38, -0.55]], n = 13;
+  hearts.forEach(([x, z], k) => { const size = 0.85 + 0.3 * chance(k, 2);
+    for (let i = 0; i < n; i++) { const a = i * 2.4 + k, up = 1.42 - 0.075 * i + (chance(i, k) - 0.5) * 0.2, l = size * (0.36 + 0.2 * Math.sin((i / n) * Math.PI) + 0.08 * chance(i, k + 9)), c = Math.cos(up), o = 0.015 + 0.003 * i; out.push({ kind: 'cone', at: [round(x + (o + (l / 2) * c) * Math.sin(a)), round((l / 2) * Math.sin(up) - 0.01), round(z + (o + (l / 2) * c) * Math.cos(a))], r: round(0.036 * size), h: round(l), segments: 3, tint: ['leaf', 'leaf2', 'leaf', 'leaf3', 'leaf2'][(i + k) % 5], pitch: round(Math.PI / 2 - up), yaw: round(a), scale: [1, 1, 0.5], material: 'leaf', ...thin }); } });
+  [[-0.5, 0.1, 1.02, 0.05], [0.32, -0.1, 1.24, -0.06], [0.05, 0.27, 0.86, 0.04]].forEach(([x, z, h, lean]) => { const top = [round(x + Math.sin(lean) * h), round(h * Math.cos(lean)), z]; out.push({ kind: 'cyl', at: [round((x + top[0]) / 2), round(h / 2), z], r: 0.009, h, segments: 3, tint: 'stalk', roll: round(-lean), material: 'leaf', ...thin }, ...[[0, 0.034, 0.16], [0.09, 0.022, 0.16]].map(([d, r, l]) => ({ kind: 'cone', at: [top[0], round(top[1] + d), z], r, h: l, segments: 5, tint: d ? 'bloom2' : 'bloom', roll: round(-lean), material: 'leaf', ...thin }))); });
+  return out;
+})();
+/** A low stout palm: a short trunk that nobody sees for its skirt, a wide head of stiff fans close over the ground. */
+const YOUNG_PALM = [cyl([0, 0.55, 0], 0.24, 1.1, 'bark', { r2: 0.2, segments: 8 }), ...fans(9, -1.36, 0.2, 1.12, 0.5, 'dry'), ...fans(8, -1.12, 0, 1.28, 0.56, 'dry2'), ...fans(7, -0.8, 0.45, 1.35, 0.62, 'dry'), { kind: 'sphere', at: [0, 1.3, 0], r: 0.26, segments: 6, tint: 'leaf2', ...thin },
+  ...fans(9, -0.42, 0.1, 1.36, 0.7, 'leaf2'), ...fans(10, -0.06, 0.3, 1.4, 0.76, 'leaf'), ...fans(9, 0.32, 0, 1.42, 0.78, 'leaf2'), ...fans(8, 0.72, 0.4, 1.44, 0.78, 'leaf'), ...fans(5, 1.15, 0.1, 1.46, 0.74, 'leaf')];
+/** Short logs set upright side by side in a bend, no two of one height, their cut ends paler. */
+const EDGING = Array.from({ length: 24 }, (_, i) => { const a = -0.5 + (i / 23) * 2.25, r = [0.13, 0.09, 0.15, 0.105, 0.12, 0.085, 0.16][(i * 3) % 7], h = 0.2 + 0.26 * chance(i, 5) + (i % 9 === 4 ? 0.14 : 0), R = 2.5 + (chance(i, 6) - 0.5) * 0.16, x = round(R * 1.25 * Math.sin(a)), z = round(R * Math.cos(a)), lean = { pitch: round((chance(i, 7) - 0.5) * 0.14), roll: round((chance(i, 8) - 0.5) * 0.14) };
+  return [cyl([x, round(h / 2 - 0.03), z], r, round(h + 0.06), i % 4 === 1 ? 'dark' : 'log', { segments: 9, r2: round(r * 0.94), yaw: i, material: 'bark', ...lean, collide: h > 0.3 }), cyl([round(x + lean.roll * -h / 2), round(h + 0.002), round(z + lean.pitch * h / 2)], round(r * 0.86), 0.014, i % 4 === 1 ? 'dark' : 'cut', { segments: 9, yaw: i, material: 'wood', ...lean, ...thin })]; }).flat();
 
 export const KINDS = [
   def('desert-trailer', 'An old house trailer of the desert (4 x 11 m): thin pale walls, a flat roof, a door in its long side, one room with a counter.', ['building', 'home', 'trailer'],
@@ -187,7 +270,11 @@ export const KINDS = [
   def('yard-heap-tyres', 'Old tyres, a washing machine and a broken trailer frame behind a house.', ['clutter'], [wheel(0, 0.11, 0, true), wheel(0.05, 0.33, 0.04, true), wheel(-0.03, 0.55, 0, true), wheel(0.8, 0.11, 0.3, true), wheel(0.55, 0.33, -0.62), box([-1.1, 0.42, 0.2], [0.6, 0.84, 0.6], 'white'), box([-0.6, 0.2, -1.2], [3, 0.1, 0.1], 'rust'), box([-0.6, 0.2, -0.75], [3, 0.1, 0.1], 'rust'), box([1.5, 0.3, 0.9], [0.8, 0.6, 0.5], 'wood')], JUNK),
   def('yard-heap-boat', 'A small dry boat on blocks with crates round it.', ['clutter'], [{ kind: 'loft', at: [0, 0.35, 0], polygon: [[-0.45, -1.9], [0.45, -1.9], [0.45, 1.2], [0, 2.1], [-0.45, 1.2]], top: [[-0.9, -2.1], [0.9, -2.1], [0.9, 1.3], [0, 2.7], [-0.9, 1.3]], h: 0.8, tint: 'white' }, box([0, 0.18, -1.2], [1.2, 0.36, 0.3], 'wood'), box([0, 0.18, 0.9], [1.2, 0.36, 0.3], 'wood'), box([1.5, 0.3, 0.4], [0.7, 0.6, 0.6], 'wood'), box([1.6, 0.25, -0.6], [0.6, 0.5, 0.6], 'blue')], JUNK),
   def('wall-of-old-sets', 'A long wall of old television sets, stacked four high on boards beside the street, their dead glass to the road.', ['landmark', 'art'], SETS, { case1: color('#6b4a34'), case2: color('#8d8a82'), case3: color('#4d4f52'), case4: color('#7fb0a4'), glass: color('#5d7078'), lit: color('#d8cfae'), plank: color('#8f7c63') }),
-  def('welcome-board', 'A wide painted board under a little roof between two thick posts, that says Welcome to Bombay Beach.', ['signage', 'sign'], [box([-1.7, 1.2, 0], [0.32, 2.4, 0.32], 'post'), box([1.7, 1.2, 0], [0.32, 2.4, 0.32], 'post'), box([0, 1.35, 0], [3.1, 1.3, 0.12], 'board', { faces: [{ side: 'front', text: ['Welcome to', 'Bombay Beach'], bg: '#ead9b0', ink: '#2f5d6b' }, { side: 'back', text: ['Drive slowly', 'over the desert'], bg: '#ead9b0', ink: '#2f5d6b' }] }), box([0, 2.5, 0.3], [4.3, 0.1, 0.8], 'roof', { pitch: 0.32 }), box([0, 2.5, -0.3], [4.3, 0.1, 0.8], 'roof', { pitch: -0.32 })], { post: color('#6b4f3a'), board: color('#ead9b0'), roof: color('#8a6a4c') }, { components: { sign: { lines: ['Welcome to', 'Bombay Beach'] } } }),
+  def('welcome-board', 'A wide cream board between two thick old logs, under a little roof of shingles, that says Welcome to Bombay Beach in raised dark letters.', ['signage', 'sign'], SIGN, { post: color('#4a372c'), board: color('#d9c98e'), letter: color('#3d291d'), dark: color('#3a2b22'), trim: color('#7a452f'), rusty: color('#7a4a26'), tube: color('#f4ecd6'), shingle1: color('#8a6f59'), shingle2: color('#6f5644'), shingle3: color('#a08a74'), shingle4: color('#a89a8a') },
+    { args: { surfaces: true }, components: { sign: { lines: ['Welcome to', 'Bombay Beach'] }, light: { color: '#ffdcae', range: 7, on: true, at: [0.12, 2.7, 0.7] } } }),
+  def('aloe-bed', 'Aloes close together: thorny green and yellow leaves in rosettes, a few thin stalks with orange-red flowers.', ['aloe', 'succulent', 'scrub'], ALOES, { leaf: color('#7f8b45'), leaf2: color('#9a9a52'), leaf3: color('#a48a50'), stalk: color('#8a5a44'), bloom: color('#c4532f'), bloom2: color('#d98a5a') }, { layer: 'decor' }),
+  def('young-fan-palm', 'A young fan palm of the desert, about 3 m: stiff green fans close over the ground, and under them a skirt of its own dry leaves.', ['plant', 'palm'], YOUNG_PALM, { bark: color('#6b5846'), dry: color('#a58d62'), dry2: color('#8a7350'), leaf: color('#71884a'), leaf2: color('#5d753c') }),
+  def('log-edging', 'A low edging of short logs set upright side by side in a bend, no two of one height.', ['boundary', 'edging'], EDGING, { log: color('#8d7052'), dark: color('#4d3c30'), cut: color('#a68b68') }, { args: { surfaces: true } }),
   def('pier-stump', 'A dark old post of a pier that is gone.', ['structure', 'ruin'], [cyl([0, 0.55, 0], 0.15, 1.1, 'post', { segments: 6 })], { post: color('#4a3f36') }),
   // things made of what the sea left, in the manner of what stands on that beach, none a copy of a real one
   def('pipe-ribs', 'Seven bent ribs of rusty pipe in a row, smaller toward one end, high enough to walk through.', ['landmark', 'art'], Array.from({ length: 7 }, (_, i) => ({ kind: 'arch', at: [0, round(1.55 - i * 0.09), i * 1.1 - 3.3], size: [round(3.2 - i * 0.22), round(3.1 - i * 0.18), 0.12], segments: 7, tint: 'rust', collide: false })), { rust: color('#8a4f32') }),

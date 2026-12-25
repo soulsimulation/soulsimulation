@@ -5,7 +5,7 @@
 // that is lived on, and a small hash that says which ones. How the lots and the small lanes lie, how full the parts of the town are (in round
 // figures), where its named places stand (to some metres), and what homes, yards and places look like follow, by eye, what is seen from
 // the air and from the streets. Nothing is traced; no building outline and no real house is used.
-import { AVENUES, STOPS, STREETS, avenueX, shoreZ, streetZ } from './layout.mjs';
+import { AVENUES, ENTRY, HIGHWAY, STOPS, STREETS, avenueX, shoreZ, streetZ } from './layout.mjs';
 
 const X = avenueX, Z = streetZ, r2 = (v) => Math.round(v * 100) / 100;
 /** The same every time: no randomness but this small hash. */
@@ -29,8 +29,16 @@ export const CAMPING = { at: [X('a') - 38, Z('3rd') + 160], track: [[X('a'), Z('
 export const CHURCH = { at: [X('h') + 40, Z('4th') + 25], front: 'n' };
 /** North of the town, across 1st Street, on open ground with a gravel yard. */
 export const NORTH_HALL = { at: [X('h') + 55, Z('1st') - 62], front: 's' };
-/** Beside Avenue A where it leaves the highway. */
-export const WELCOME = { at: [X('a') - 17, Z('1st') - 305], yaw: 2.3 };
+/** In the corner south-west of the turnoff from the highway to Avenue A: 17 m before the avenue and 14.5 m from the middle of the highway, square to it. */
+export const WELCOME = (() => {
+  const [x, z] = ENTRY.at(-1), i = HIGHWAY.findIndex((p) => p[0] === x), before = HIGHWAY[i - 1], l = Math.hypot(x - before[0], z - before[1]), u = [(x - before[0]) / l, (z - before[1]) / l], n = [-u[1], u[0]];   // along the highway to the north-east; toward the town
+  const at = [r2(x - 17 * u[0] + 14.5 * n[0]), r2(z - 17 * u[1] + 14.5 * n[1])], yaw = Math.round(Math.atan2(-n[0], -n[1]) * 1000) / 1000;
+  /** A place by the sign: `a` to the right of who reads it, `b` toward them. */
+  const by = (a, b) => [r2(at[0] + a * Math.cos(yaw) + b * Math.sin(yaw)), r2(at[1] - a * Math.sin(yaw) + b * Math.cos(yaw))];
+  return { at, yaw, palm: by(3.35, 0.1), edging: by(1.7, 0.6),
+    /** Loose, longer behind the board than before it; the foot of the left log stays free. [place, turn, size] */
+    aloes: [[-0.62, 0.55, 0.2, 1], [0.42, 0.66, 3.3, 0.9], [-4.2, -0.95, 0.5, 1], [-3.35, -0.7, 2.9, 1.1], [-2.45, -0.75, 0.1, 1], [-1.4, -0.7, 3.5, 1.1], [-0.35, -0.65, 0.4, 1], [0.75, -0.62, 2.7, 1.1], [1.9, -0.85, 0, 1], [-3, -1.6, 3.8, 1], [-1.95, -1.65, 0.7, 1.1], [-0.85, -1.55, 3, 1], [0.25, -1.6, 0.2, 1.1], [1.35, -1.65, 3.6, 1], [2.5, -1.35, 0.6, 1.1]].map(([a, b, turn, s]) => [by(a, b), Math.round((yaw + turn) * 100) / 100, s]) };
+})();
 /** The wall of old sets, at the edge of 4th Street between Avenues G and H. */
 export const SETS = { at: [X('g') + 57, Z('4th') - 9], front: 's' };
 /** The drive-in: an open lot on the west side of Avenue E, below 3rd Street. Rows of old cars look west at a white wall; beside
