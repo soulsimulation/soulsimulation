@@ -22,7 +22,7 @@ const BAND: i64 = BODY_HIGH * 1000;
 /// every top under it for each body size, most of what an edit's cut took.
 pub(super) const HIGH: i64 = 4_000_000;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 struct Limit {
     ring: Vec<P>,
     bounds: [i32; 4],
@@ -376,11 +376,6 @@ impl Headroom {
             }
         }
         out
-    }
-
-    /// Whether what hangs over the square `sq` is the same in both, so that a body standing there still may.
-    pub(crate) fn alike(&self, other: &Self, sq: Square) -> bool {
-        self.0.get(&sq) == other.0.get(&sq)
     }
 
     pub(crate) fn update(&mut self, sq: Square, source: &Self) {
