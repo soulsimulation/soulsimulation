@@ -182,6 +182,8 @@ class Buf {
 // ---------------------------------------------------------------- far-land/1
 /** How far off a strip of a few metres can still be told from the beach beside it. */
 const WET_TO_M = 9000;
+/** What is seen through a sea, away from its shore. */
+const BED = '#5f8fb0';
 type Area = { poly: V2[]; bb: [number, number, number, number]; p: Paint; edge: number };
 type Strip = { path: V2[]; ends: V2[][]; bb: [number, number, number, number]; p: Paint; w: number; edge: number; tracks: number[]; trackW: number; trackC: RGB };
 type Road = { path: V2[]; ends: V2[][]; w: number; lines: boolean; dashed: boolean; c: RGB; middle: RGB; poles: { side: number; every: number; h: number } | null };
@@ -218,24 +220,27 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const groundAt = (x: number, z: number) => (bare ? bareGround(x, z) : paintAt(groundP, x, z, mottle));
   // patches smaller than the steps in which the far land is painted would come out as streaks: there the ground has its mean colour
   let mean: RGB | null = null; const meanGround = (): RGB => (mean ??= Array.from({ length: 64 }, (_, i) => groundAt(cx + (h01(i, 1) - 0.5) * 2 * R, cz + (h01(i, 2) - 0.5) * 2 * R)).reduce<RGB>((a, c) => [a[0] + c[0] / 64, a[1] + c[1] / 64, a[2] + c[2] / 64], [0, 0, 0]));
-  const colourAt = (x: number, z: number, soft: number, water = sea, ribbons = strips, even = 0): RGB => {
+  const colourAt = (x: number, z: number, soft: number, water = sea, ribbons = strips, even = 0, dry = false): RGB => {
     let c = even < 1 ? groundAt(x, z) : meanGround(); if (even > 0 && even < 1) c = mix(c, meanGround(), even);
     for (const a of areas) { if (!inBox(x, z, a.bb)) continue; const e = Math.max(a.edge, soft), d = lineDist(x, z, a.poly, true), s = inPoly(x, z, a.poly) ? d : -d, t = sstep(-e, e, s); if (t > 0) c = mix(c, paintAt(a.p, x, z, mottle), t); }
     for (const s of ribbons) { if (!inBox(x, z, s.bb)) continue; const e = Math.max(s.edge, soft), d = lineDist(x, z, s.path, false), t = sstep(s.w / 2 + e, s.w / 2 - e * 0.5, d); if (t > 0) c = mix(c, paintAt(s.p, x, z, mottle), t); }
     if (water && inBox(x, z, water.bb)) {
       const d = lineDist(x, z, water.poly, true), inside = inPoly(x, z, water.poly);
-      if (inside) c = mix(paintAt(water.beachP, x, z, mottle), rgb('#5f8fb0'), sstep(0, 60, d));
+      if (inside && !dry) c = mix(paintAt(water.beachP, x, z, mottle), rgb(BED), sstep(0, 60, d));
       else if (water.beach > 0) c = mix(c, paintAt(water.beachP, x, z, mottle), sstep(water.beach + Math.max(10, soft), water.beach * 0.5, d));
     }
     return c;
   };
+  /** The far ground past the ring: the land's own colour under the sea too. Its points lie up to kilometres apart, and one in the
+   *  sea's blue would tint the land behind every bay; the bed lies over it, as exact as the sea (below). */
+  const landAt = (x: number, z: number, soft: number): RGB => colourAt(x, z, soft, farSea, [], 1, true);
   /** The fine-detail ink at a point (same weights as colourAt): its finish's dark mottle and how much of it. */
-  const detailAt = (x: number, z: number, soft: number, water = sea, ribbons = strips): Det => {
+  const detailAt = (x: number, z: number, soft: number, water = sea, ribbons = strips, dry = false): Det => {
     let d: RGB = groundP.det, a = groundP.da;
     const blend = (p: Paint, t: number) => { const wa = a * (1 - t), wb = p.da * t, w = wa + wb; d = w > 1e-6 ? mix(d, p.det, wb / w) : d; a = w; };
     for (const ar of areas) { if (!inBox(x, z, ar.bb)) continue; const e = Math.max(ar.edge, soft), dd = lineDist(x, z, ar.poly, true), sgn = inPoly(x, z, ar.poly) ? dd : -dd, t = sstep(-e, e, sgn); if (t > 0) blend(ar.p, t); }
     for (const st of ribbons) { if (!inBox(x, z, st.bb)) continue; const e = Math.max(st.edge, soft), dd = lineDist(x, z, st.path, false), t = sstep(st.w / 2 + e, st.w / 2 - e * 0.5, dd); if (t > 0) blend(st.p, t); }
-    if (water && inBox(x, z, water.bb)) { const dd = lineDist(x, z, water.poly, true); if (inPoly(x, z, water.poly)) a = 0; else if (water.beach > 0) a *= 1 - sstep(water.beach + Math.max(10, soft), water.beach * 0.5, dd); }
+    if (water && inBox(x, z, water.bb)) { const dd = lineDist(x, z, water.poly, true); if (!dry && inPoly(x, z, water.poly)) a = 0; else if (water.beach > 0) a *= 1 - sstep(water.beach + Math.max(10, soft), water.beach * 0.5, dd); }
     return [d[0], d[1], d[2], a];
   };
   const heightAt = (x: number, z: number, water = sea): number => {
@@ -266,12 +271,12 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         const y = k === 0 ? hEdge : heightAt(x, z) + (hEdge - base) * join;
         const c = k === 0 ? cEdge : mix(colourAt(x, z, step * 0.6, sea, strips, sstep(R * 0.55, R, r)), cEdge, join * 0.85);
         const dd = detailAt(x, z, step * 0.6), det: Det = k === 0 ? NO_DET : [dd[0], dd[1], dd[2], dd[3] * (1 - join)];
-        b.v(x, y, z, c, det); if (goesOn && s % 2 === 0 && (k >= FIRST || k % 4 === 0)) far.v(x, y, z, c, det);
+        b.v(x, y, z, c, det); if (goesOn && s % 2 === 0 && (k >= FIRST || k % 4 === 0)) far.v(x, y, z, k === K ? landAt(x, z, step * 0.6) : c, k === K ? detailAt(x, z, step * 0.6, farSea, [], true) : det);
       }
       if (goesOn && s % 2 === 0) for (let k = K + 1; k < ROWS; k++) {
         const r = R * Math.pow(WIDER, k - K), x = cx + ca * r, z = cz + sa * r, wide = r * (WIDER - 1), soft = Math.min(wide * 0.3, 400); let c: RGB = [0, 0, 0];
-        for (let i = 0; i < 4; i++) { const at = colourAt(x + (h01(s % SEG, k, i) - 0.5) * wide, z + (h01(s % SEG, k, i + 4) - 0.5) * wide, soft, farSea, [], 1); c = [c[0] + at[0] / 4, c[1] + at[1] / 4, c[2] + at[2] / 4]; }
-        far.v(x, heightAt(x, z, farSea), z, c, detailAt(x, z, soft, farSea, []));
+        for (let i = 0; i < 4; i++) { const at = landAt(x + (h01(s % SEG, k, i) - 0.5) * wide, z + (h01(s % SEG, k, i + 4) - 0.5) * wide, soft); c = [c[0] + at[0] / 4, c[1] + at[1] / 4, c[2] + at[2] / 4]; }
+        far.v(x, heightAt(x, z, farSea), z, c, detailAt(x, z, soft, farSea, [], true));
       }
     }
     for (const [of, rows, segs] of [[b, K + 1, SEG], [far, FAR_ROWS, goesOn ? SEG / 2 : 0]] as const) for (let s = 0; s < segs; s++) for (let k = 0; k < rows - 1; k++) { const a = s * rows + k, a2 = (s + 1) * rows + k; of.quad(a, a + 1, a2, a2 + 1); }
@@ -323,8 +328,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       // as the land they cross, and gone after a few kilometres
       for (const run of s.ends) {
         const [x0, z0] = run[0], gone = (x: number, z: number, to: number) => sstep(0, to, Math.hypot(x - x0, z - z0)), plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3);
-        const col = (x: number, z: number, o: number) => mix(colourAt(x, z, 0, farSea, [], 1), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
-        if (!s.p.bed) { ribbon(over, straightBeyond(run), bands.map((q) => ({ ...q, col: (x, z, o) => mix(q.col(x, z, o), colourAt(x, z, 0, farSea, [], 1), gone(x, z, 2400)), det: ink })), 0.05, 0, 0, rect, Infinity); continue; }
+        const col = (x: number, z: number, o: number) => mix(landAt(x, z, 0), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
+        if (!s.p.bed) { ribbon(over, straightBeyond(run), bands.map((q) => ({ ...q, col: (x, z, o) => mix(q.col(x, z, o), landAt(x, z, 0), gone(x, z, 2400)), det: ink })), 0.05, 0, 0, rect, Infinity); continue; }
         ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col, det: ink }, { o0: 0, o1: hw, col, det: ink }], 0.05, 0, 0, rect, Infinity, (x, z) => 0.5 - 0.3 * gone(x, z, 3500));
       }
       if (goesOn) b.within(cx, cz, R); if (!b.tris) return;
@@ -426,6 +431,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     if (goesOn) {
       const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk * 0.99999 }), base, true);   // of a material that nothing nearby wears: the page works on those (WorldWaterDetail.ts), and a copy would be worked on twice
       group.addEventListener('removed', () => mat.dispose());
+      const p = on.attributes.position, blue = rgb(BED), n = over.pos.length / 3; for (let i = 0; i < p.count; i++) { over.v(p.getX(i), p.getY(i), p.getZ(i), blue); over.idx.push(n + i); }   // its bed, over the ground and over ways that run on under it
       past.add(putBeyond(waterMesh(on, mat, ''), 2, sea.one ? 'far land: sea water beyond' : 'far land: sea beyond')); stats.tris += on.attributes.position.count / 3; stats.draws++;
     }
   }
