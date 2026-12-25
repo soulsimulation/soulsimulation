@@ -666,7 +666,7 @@ impl Engine {
         };
         // The floors walked on to from `floor`, and where they are come onto, on the plan's ground.
         let landing = |floor: Id| {
-            let (floors, ways) = b.town.landing(size, floor);
+            let (floors, ways) = b.town.ways_onto(size, floor);
             let ways: Vec<Vec3> = ways.into_iter().filter_map(there).collect();
             (floors, ways)
         };

@@ -51,7 +51,7 @@ struct Row {
     build: Id,
     /// The loose frames, the plan's own order, lying as [`FRAMES`] has them.
     frames: Vec<Id>,
-    /// The loose beams, in that order too.
+    /// The loose beams, in that order too; the floor's timbers where every beam stands.
     beams: Vec<Id>,
     /// The pallets in the way.
     pallets: Vec<Id>,
@@ -64,7 +64,8 @@ struct Row {
 }
 
 /// The site with the places `filled` filled by a creator, a loose frame and beam for each other place that takes one (the
-/// beams along the row, each at its x and z in `beams`, mm, as many as that has) and a pallet at each of `pallets`, then
+/// beams along the row, or the timbers across it where no beam is missing, each at its x and z in `beams`, mm, as many
+/// as that has) and a pallet at each of `pallets`, then
 /// `joins` Souls who start `off` m east of it and join its build once each.
 fn row(
     tag: &str,
@@ -123,13 +124,18 @@ fn row(
     let loose = (open.iter())
         .filter(|(_, (_, s))| slot_kind(s) == "mars:rack_upright_6m")
         .count();
+    let beam = "mars:deck_beam";
+    let next = match open.iter().any(|(_, (_, s))| slot_kind(s) == beam) {
+        true => beam,
+        false => "mars:two_by_four",
+    };
     let (mut frames, mut part) = (Vec::new(), Vec::new());
     for (_, (_, slot)) in &open {
         match slot_kind(slot) {
             kind if kind == "mars:rack_upright_6m" => {
                 frames.push(add(kind, FRAMES[3 - loose + frames.len()]));
             }
-            kind if kind == "mars:deck_beam" => {
+            kind if kind == next => {
                 if let Some((x, z)) = beams.get(part.len()) {
                     part.push(add(kind, (*x, *z, 0)));
                 }
@@ -353,6 +359,49 @@ fn i9142_a_joined_build_says_how_many_hand_a_beam_up() {
     assert!(row.first_lifts(1, Duration::from_secs(40)).is_empty());
     let said = row.said();
     let words = "takes 4 together; this build has 3; next: 1 more join this build";
+    assert!(said.iter().any(|s| s.contains(words)), "{said:?}");
+}
+
+/// Both storeys' frames and beams stand. A timber of the upper floor slides 1.9 m over the first beam into its place,
+/// farther than two hold it: two raise it, two take it over at the deck's edge and a third beyond them, each at a place
+/// of their own on a deck where nobody can pass another. Two go in, one after the other.
+#[test]
+fn i9142_a_joined_build_hands_the_upper_floors_timbers_in() {
+    let below: Vec<u64> = (1..=29).collect();
+    let lie = [(5_600, 4_000), (5_600, 4_500)];
+    let row = row("hand-in", &below, (6, -9), &lie, &[]);
+    let mut seated = Vec::new();
+    while seated.len() < lie.len() {
+        let (copy, _) = served_copy(&row.w);
+        let since = world_since(&row.w, row.from);
+        for k in 30..=39 {
+            if let Some(id) = in_slot(copy.tree(), row.site, k)
+                && !seated.contains(&id)
+            {
+                println!("place {k} filled after {since:?}");
+                seated.push(id);
+            }
+        }
+        assert!(
+            since < Duration::from_secs(900),
+            "{} went in; said {:?}",
+            seated.len(),
+            row.said()
+        );
+        pass(&row.w, Duration::from_secs(1));
+    }
+    assert!(seated.iter().all(|id| row.beams.contains(id)));
+    println!("said {:?}", row.said());
+}
+
+/// Four cannot hand one of them in: the build says that it takes five together, and nobody lifts one.
+#[test]
+fn i9142_a_joined_build_says_how_many_hand_a_timber_in() {
+    let below: Vec<u64> = (1..=29).collect();
+    let row = row("hand-in-four", &below, (4, -9), &[(5_600, 4_000)], &[]);
+    assert!(row.first_lifts(1, Duration::from_secs(40)).is_empty());
+    let said = row.said();
+    let words = "takes 5 together; this build has 4; next: 1 more join this build";
     assert!(said.iter().any(|s| s.contains(words)), "{said:?}");
 }
 
