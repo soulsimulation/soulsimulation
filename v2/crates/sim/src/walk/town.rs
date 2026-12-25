@@ -2998,6 +2998,7 @@ impl Town {
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
     /// `ground` is taken by a success alone: a refusal leaves it with the caller, who may let go of it off its clock.
+    /// `part` is one that was read from its bytes ([`Part::read`]).
     pub fn install_then<T>(
         &mut self,
         ground: &mut Option<Rebuilt>,
@@ -3043,6 +3044,7 @@ impl Town {
         // #7607: by the predicate the prerequisites were judged by (a thing's words, never an activity's members), and
         // only an effect this leaves with no change goes: one that had none keeps its place.
         let mut emptied = Vec::with_capacity(p.effects.len());
+        let mut whole = true;
         for e in &mut p.effects {
             let mut gone = false;
             if let replica::effects::Body::Changes(cs) = &mut e.body {
@@ -3053,6 +3055,7 @@ impl Town {
                     }
                     _ => true,
                 });
+                whole &= cs.len() == had;
                 gone = had > 0 && cs.is_empty();
             }
             emptied.push(gone);
@@ -3065,12 +3068,28 @@ impl Town {
         for (k, e) in p.effects.iter_mut().enumerate() {
             e.envelope.sequence = self.doors.next + k as u64;
         }
-        let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
+        // The part was read from its bytes: whole, and with nothing before it, it reads back as itself under the town's
+        // numbers. So it is taken as it is, and the clock doesn't write a land edit's rows out and read them back once
+        // more (#10541). A debug build does, and compares.
+        let again = |p: &Part| {
+            let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
+            Part::read(&bytes)
+        };
+        if copied > 0 || !whole {
+            p = again(&p)?;
+        } else {
+            debug_assert!(
+                again(&p).is_ok_and(|read| {
+                    (&read.header, &read.effects, &read.rest) == (&p.header, &p.effects, &p.rest)
+                }),
+                "a part taken as it is reads back otherwise"
+            );
+        }
         // #7607: the nodes copied in are the world's, as it admitted them: applied, not judged again; the part's own
         // effects are committed with the map's rules.
         let committed = self.tree.commit_copied_then(
             &self.doors.header,
-            &Part::read(&bytes)?,
+            &p,
             copied,
             &self.doors.rules,
             commit,
