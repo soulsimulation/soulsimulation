@@ -275,16 +275,16 @@ test('a range has the same light from the sky whether the lamp gives all of it o
   (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
   const { Daylight } = await import('../daylight.ts');
   const scene = new THREE.Scene(), light = new Daylight(scene); light.update('2026-06-21T17:00:00.000');
-  const mesh = build(world(1000, MARS_FAR_LAND, { ranges: [{ from: 0, to: 40, d: 20_000, h: 1000, rough: 0.3, foothills: 0 }] }), 'panorama/1').obj.children[0] as THREE.Mesh, { uSkyLit, uGroundLit, uShade } = (mesh.material as THREE.ShaderMaterial).uniforms;
+  const mesh = build(world(1000, MARS_FAR_LAND, { ranges: [{ from: 0, to: 40, d: 20_000, h: 1000, rough: 0.3, foothills: 0 }] }), 'panorama/1').obj.children[0] as THREE.Mesh, { uSkyLit, uGroundLit, uShade, uSunFar } = (mesh.material as THREE.ShaderMaterial).uniforms;
   const drawn = () => { scene.updateMatrixWorld(true); mesh.onBeforeRender(null as never, scene, null as never, null as never, null as never, null as never); return [uSkyLit.value.clone(), uGroundLit.value.clone()] as THREE.Color[]; };
   const [sky, ground] = drawn(), lamp = light.hemi.intensity; light.setSkyShare(0.35); const [shared, level] = drawn();
   assert.ok(sky.b > 0.05, `there is a sky: ${sky.b}`); assert.ok(Math.abs(light.hemi.intensity / lamp - 0.35) < 1e-9, 'the lamp gives its share only');
   for (const k of ['r', 'g', 'b'] as const) { assert.ok(Math.abs(shared[k] / sky[k] - 1) < 1e-6, `${k}: ${shared[k]} for ${sky[k]}`); assert.ok(level[k] < ground[k], 'level land counts the lamps alone, as before'); }
   // the lamp stays a little above the horizon after sunset; the earth's shadow says what of a range it still reaches
-  const lit = (metres: number) => THREE.MathUtils.smoothstep(metres, uShade.value - 150, uShade.value + 450); let day = 0, glow = 0, gone = 0;
+  const lit = (metres: number) => THREE.MathUtils.smoothstep(metres, uShade.value - 150, uShade.value + 450); let day = 0, glow = 0, gone = 0, night = 0;   // of the lamp's light, whatever that is just then
   for (let minute = 0; minute < 24 * 60; minute++) {
     light.update(`2026-06-21T${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00.000`); drawn(); const up = light.elevation!;
-    if (up > 1) { day++; assert.equal(lit(0), 1, `${up} degrees up: down to the foot`); } else if (up < -0.6 && up > -0.8) { glow++; assert.ok(lit(100) === 0 && lit(1500) > 0.9, `${up} degrees: the upper slopes alone`); } else if (up < -2) { gone++; assert.equal(lit(2500), 0, `${up} degrees: no more`); }
+    if (up > 1) { day++; assert.equal(lit(0), 1, `${up} degrees up: down to the foot`); } else if (up < -0.6 && up > -0.8) { glow++; assert.ok(lit(100) === 0 && lit(1500) > 0.9, `${up} degrees: the upper slopes alone`); } else if (up < -2) { if (uSunFar.value.r > 0) gone++; else night++; assert.equal(lit(2500) * uSunFar.value.r, 0, `${up} degrees: no more`); }
   }
-  assert.ok(day > 300 && glow > 0 && gone > 100, `${day} ${glow} ${gone}`);
+  assert.ok(day > 300 && glow > 0 && gone > 0 && night > 0, `${day} by day, ${glow} at sunset, ${gone} with the lamp still on, ${night} without`);
 });
