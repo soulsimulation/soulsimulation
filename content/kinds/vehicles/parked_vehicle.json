@@ -17,6 +17,9 @@
   },
   "text": {
     "card": "A vehicle or boat parked on the campus; it stays where it is.",
+    "van": "van",
+    "car": "car",
+    "lorry": "lorry",
     "vehicle": "vehicle",
     "truck": "truck",
     "bus": "bus",
@@ -28,7 +31,10 @@
     "synonyms": [
       "truck",
       "bus",
-      "boat"
+      "boat",
+      "van",
+      "car",
+      "lorry"
     ]
   }
 }

@@ -65,12 +65,15 @@
   },
   "text": {
     "card": "A stop with a shelter and a bench: what calls here stands beside it.",
+    "bus_shelter": "bus shelter",
+    "station": "station",
+    "waiting_place": "waiting place",
     "getting_around": "transport",
     "stop": "stop",
     "bus_stop": "bus stop",
     "tram_stop": "tram stop",
     "howto_sit": "Sit on the bench and wait; the bus says when it stands here next."
   },
-  "card": {"text": "card", "category": "getting_around", "synonyms": ["stop", "bus_stop", "tram_stop"]},
+  "card": {"text": "card", "category": "getting_around", "synonyms": ["stop", "bus_stop", "tram_stop", "bus_shelter", "station", "waiting_place"]},
   "howtos": {"sit": {"text": "howto_sit", "steps": [{"form": "sit"}]}}
 }

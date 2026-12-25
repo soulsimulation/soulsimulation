@@ -6,11 +6,13 @@
   "loose": { "ever": true },
   "text": {
     "card": "A caravan: a small home on wheels, parked.",
+    "motorhome": "motorhome",
+    "camping_car": "camping car",
     "home": "home",
     "camper": "camper",
     "travel_trailer": "travel trailer",
     "trailer": "trailer",
     "rv": "rv"
   },
-  "card": { "text": "card", "category": "home", "synonyms": ["camper", "travel_trailer", "trailer", "rv"] }
+  "card": { "text": "card", "category": "home", "synonyms": ["camper", "travel_trailer", "trailer", "rv", "motorhome", "camping_car"] }
 }

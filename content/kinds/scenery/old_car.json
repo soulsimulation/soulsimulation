@@ -6,11 +6,15 @@
   "loose": { "ever": true },
   "text": {
     "card": "A long low car of long ago, its paint gone dull; some have lost their wheels.",
+    "rusty_car": "rusty car",
+    "vintage_car": "vintage car",
+    "abandoned_car": "abandoned car",
+    "sedan": "sedan",
     "vehicle": "vehicle",
     "car": "car",
     "automobile": "automobile",
     "wreck": "wreck",
     "junk_car": "junk car"
   },
-  "card": { "text": "card", "category": "vehicle", "synonyms": ["car", "automobile", "wreck", "junk_car"] }
+  "card": { "text": "card", "category": "vehicle", "synonyms": ["car", "automobile", "wreck", "junk_car", "rusty_car", "vintage_car", "abandoned_car", "sedan"] }
 }

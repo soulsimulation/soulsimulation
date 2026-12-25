@@ -115,6 +115,8 @@
   },
   "text": {
     "card": "A campfire in a stone ring: light it, feed it a log, warm up, sit, put it out.",
+    "fire_pit": "fire pit",
+    "campground_fire": "campground fire",
     "fuel_full": "The fire is stacked high: let it burn down before adding another log.",
     "already_lit": "The campfire is already burning.",
     "already_out": "The campfire is already out.",
@@ -124,7 +126,7 @@
     "fire": "fire",
     "howto_light": "With a hand free, light the logs; put it out the same way."
   },
-  "card": { "text": "card", "category": "camp", "synonyms": ["bonfire", "fire"] },
+  "card": { "text": "card", "category": "camp", "synonyms": ["bonfire", "fire", "fire_pit", "campground_fire"] },
   "howtos": {
     "light": { "text": "howto_light", "steps": [{ "form": "light" }] }
   }

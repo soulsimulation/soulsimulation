@@ -6,11 +6,14 @@
   "loose": { "ever": true },
   "text": {
     "card": "A dark old post of a pier that is gone.",
+    "piling": "piling",
+    "jetty_remains": "jetty remains",
+    "dock_post": "dock post",
     "post": "post",
     "pier_post": "pier post",
     "old_pier": "old pier",
     "pile": "pile",
     "wooden_post": "wooden post"
   },
-  "card": { "text": "card", "category": "post", "synonyms": ["pier_post", "old_pier", "pile", "wooden_post"] }
+  "card": { "text": "card", "category": "post", "synonyms": ["pier_post", "old_pier", "pile", "wooden_post", "piling", "jetty_remains", "dock_post"] }
 }

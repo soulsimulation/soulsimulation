@@ -6,10 +6,13 @@
   "loose": { "ever": true },
   "text": {
     "card": "An old pickup truck, sun-bleached and rusty, a load under a tarp in its bed.",
+    "rusty_truck": "rusty truck",
+    "abandoned_truck": "abandoned truck",
+    "vintage_truck": "vintage truck",
     "vehicle": "vehicle",
     "pickup": "pickup",
     "truck": "truck",
     "pickup_truck": "pickup truck"
   },
-  "card": { "text": "card", "category": "vehicle", "synonyms": ["pickup", "truck", "pickup_truck"] }
+  "card": { "text": "card", "category": "vehicle", "synonyms": ["pickup", "truck", "pickup_truck", "rusty_truck", "abandoned_truck", "vintage_truck"] }
 }
