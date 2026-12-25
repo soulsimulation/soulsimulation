@@ -594,7 +594,11 @@ impl Engine {
             .into_iter()
             .filter(|who| *who != by)
             .find_map(near)
-            .filter(|_| !self.road.on.contains_key(&id))?;
+            .filter(|_| !self.road.on.contains_key(&id));
+        let Some(who) = who else {
+            self.road.waited.remove(&id);
+            return None;
+        };
         // Kept when nobody comes any more: whoever breaks off and starts again holds it no longer than one who comes.
         let since = self.road.waited.entry(id).or_insert(now);
         waits_on_for(since, now).then_some(who)
