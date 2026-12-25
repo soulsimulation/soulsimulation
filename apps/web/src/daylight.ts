@@ -6,7 +6,6 @@ import { siteNorthOffset } from './site-north.ts';
 import { sunSite } from './sun-site.ts';
 import {createEdenDaylight} from './atmosphere/visual-transitions.ts';
 import {shadowFollowBox,installStableShadowFilter,installBakedSunShadow,SOFT_RIM} from './rendering/WorldLook.ts';
-import { dressedByName } from './rendering/look/first-load.ts';
 import { daylightFactors } from '../../../mars/viewer/engine/env/daylight.ts';
 import { fitNearPlane } from '../../../mars/viewer/lib/depth-fit.ts';
 const DAY_SKY = new THREE.Color('#a6bed0'), NIGHT_SKY = new THREE.Color('#121a2b'), DUSK_SKY = new THREE.Color('#d99a6c');
@@ -124,6 +123,8 @@ export class Daylight {
     this.update(this.datetime);
   }
 
+  /** #10212: the look asks for soft ends of the sun's shadows while it is on (look/groups/light.ts). */
+  softRim = false;
   private followKey = '';
   /** Entity worlds (viewer look pass): keep the sun's shadow box on what the camera is looking at. A god builds
    *  anywhere in a kilometre-wide world, but fit() is called once with the origin's rectangle, so builds more than
@@ -131,7 +132,7 @@ export class Daylight {
    *  to 8 m steps), centre snapped to whole shadow texels: a still camera gives the same shadow every frame, so shots
    *  stay deterministic. Soft edges: the PCF disk radius is about 18 cm of ground (1.25..3.5 texels). */
   follow(target: THREE.Vector3, eye: THREE.Vector3) {
-    this.sun.shadow.intensity = this.baked && dressedByName.has(this.scene) ? SOFT_RIM : 1;   // #10212: with the look on, its shadows end softly
+    this.sun.shadow.intensity = this.baked && this.softRim ? SOFT_RIM : 1;
     const box = shadowFollowBox(target, eye, this.sun.shadow.mapSize.x);
     if (!box || box.key === this.followKey) return;
     this.followKey = box.key;
