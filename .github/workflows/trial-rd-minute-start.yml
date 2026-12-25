@@ -1,0 +1,33 @@
+# Trial, never merged: a kept world whose newest minute of history is too large, started on two builds: what it takes.
+name: trial-rd-minute-start
+on: { push: { branches: [trial/rd-minute-start] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: trial-rd-minute-start, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy: { matrix: { include: [ { b: base, ref: 530fe39048ca44384d2ff0c5806222c7a956d136 }, { b: head, ref: 78be3cf33928a1086968fc30c6076497dc0d4a91 } ] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.ref }}' }
+      - run: |
+          cd v2; rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          cargo build --release --locked -q -p worldd --bin worldd; mkdir -p ../bin/${{ matrix.b }}; cp target/release/worldd ../bin/${{ matrix.b }}/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'worldd-${{ matrix.b }}', path: bin, retention-days: 3 }
+  start:
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { include: [ { kept: stuck-old-1, run: '51793037031' }, { kept: stuck-new-1, run: '51794260811' } ] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: trial }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { pattern: 'worldd-*', path: bin, merge-multiple: true }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: '${{ matrix.kept }}', path: kept, run-id: '${{ matrix.run }}', github-token: '${{ github.token }}' }
+      - run: find bin kept -type f | xargs ls -la; chmod +x bin/*/worldd; bash trial/.local/rd/start.sh kept/world.tgz
