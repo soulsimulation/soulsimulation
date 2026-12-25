@@ -560,7 +560,7 @@ impl Seek {
     fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
         let ends = std::iter::once(&from).chain(line).zip(line);
         let poses: Vec<Pose> = ends.flat_map(|(a, b)| self.make.between(*a, *b)).collect();
-        let (first, rest) = poses.split_at(poses.len().min(FIRST));
+        let (first, rest) = poses.split_at(poses.len().min(std::env::var("FIRST").map_or(FIRST, |n| n.parse().unwrap())));
         first.iter().all(|p| self.clear(*p))
             && [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {
                 let mut some = (0..rest.len()).step_by(by);
