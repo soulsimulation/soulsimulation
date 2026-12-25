@@ -299,10 +299,6 @@ fn int(n: i64) -> Value {
 /// A body standing this near what it would turn to face, µm, keeps its facing: it is on it ([`facing_toward`]).
 pub const FACE_NEAR: i64 = 100_000;
 
-/// How far a body goes on the level before it is turned for it, µm: one that came no farther than this from where it last
-/// stood still or was turned (a shuffle aside, one place's correction) keeps its facing ([`Slot::settle`]).
-pub const STRIDE: i64 = 250_000;
-
 /// The facing (its +x turned on the level) of a body standing at `at` that faces `to`, both in its frame, µm; none
 /// within [`FACE_NEAR`] of it. The one rule for a body turning to what it came to (0.135): a walk's end at a thing or
 /// another Soul (worldd's `Bodies::face`) and a form's walk to its stand point (`crate::forms`).
@@ -598,20 +594,8 @@ struct Slot {
     /// Where the world's carry of it out of a place it held lands it ([`Controller::carry_out`], #8584): the node and
     /// the point. It counts only while its track still lands there.
     out_to: Option<(Id, Vec3)>,
-    /// The way it goes on its feet since it last stood still or was turned ([`Slot::settle`]).
-    gone: Option<Gone>,
-}
-
-/// Where a body went on its feet, in its frame ([`Slot::settle`]).
-#[derive(Clone, Copy)]
-struct Gone {
-    /// Where it began, and whether it has been a [`STRIDE`] from there.
-    from: Vec3,
-    far: bool,
-    /// Where its last step ended.
-    at: Vec3,
-    /// The way of its last step of a millimetre or more, x and z, µm.
-    way: Option<[i64; 2]>,
+    /// The way of its last step on its feet since it last stood still or was turned, x and z, µm ([`Slot::settle`]).
+    gone: Option<[i64; 2]>,
 }
 
 /// Immutable admission basis. Resource claims, input and crossing state are checked again before a change.
@@ -803,17 +787,17 @@ fn hand(
 }
 
 impl Slot {
-    /// A body that has stood still for a whole step faces the way of its last step, as whoever watches saw it go, if it
-    /// went a [`STRIDE`] at all. A turn made since wins (a walk's end at a thing, a hold, a form's stand point), so
-    /// this waits that one step for it; so do a seat and a glide. It is a facing input as any other: logged, and kept
-    /// until the next.
+    /// A body that has stood still for a whole step faces the way of its last step, as whoever watches saw it go. A
+    /// turn made since wins (a walk's end at a thing, a hold, a form's stand point), so this waits that one step for
+    /// it; so do a seat and a glide. It is a facing input as any other: logged, and kept until the next.
     fn settle(&mut self) {
         let still = self.input.velocity == Vec3::ZERO && self.moved.linear == Vec3::ZERO;
         if !still || self.track.is_some() || self.glide.is_some() {
             return;
         }
-        if let Some(way) = self.gone.take().filter(|g| g.far).and_then(|g| g.way)
+        if let Some(way) = self.gone.take()
             && let Ok(facing) = crate::activity::carry::yaw_toward(way)
+            && facing != self.input.facing
         {
             self.input.facing = facing;
             self.touched = true;
@@ -821,38 +805,19 @@ impl Slot {
     }
 
     /// Takes in the step that brought it here from `was` ([`Slot::settle`]). A glide has no way (a sit, a step off a
-    /// seat), nor has a step into another frame, whose axes are others.
+    /// seat), a step of less than a millimetre is none, and one onto another floor leaves the way it had, as it leaves
+    /// the facing.
     fn went(&mut self, was: Pose, glided: bool) {
         let now = self.moved.pose;
-        if glided || now.frame != was.frame {
+        if glided {
             self.gone = None;
-            return;
+        } else if now.frame == was.frame {
+            let (to, from) = (now.position, was.position);
+            let way = [to.x - from.x, to.z - from.z];
+            if way.iter().map(|v| i128::from(*v).pow(2)).sum::<i128>() >= 1_000_000 {
+                self.gone = Some(way);
+            }
         }
-        if now.position == was.position {
-            return;
-        }
-        // Put elsewhere between two steps (an edit): that was no step of its own.
-        let g = self
-            .gone
-            .filter(|g| g.at == was.position)
-            .unwrap_or(Gone {
-                from: was.position,
-                far: false,
-                at: was.position,
-                way: None,
-            });
-        let level = |a: Vec3, b: Vec3| {
-            let d = [b.x - a.x, b.z - a.z];
-            (d, d.iter().map(|v| i128::from(*v).pow(2)).sum::<i128>())
-        };
-        let (way, step) = level(was.position, now.position);
-        let (_, from) = level(g.from, now.position);
-        self.gone = Some(Gone {
-            from: g.from,
-            far: g.far || from >= i128::from(STRIDE).pow(2),
-            at: now.position,
-            way: if step >= 1_000_000 { Some(way) } else { g.way },
-        });
     }
 
     /// The voice's utterance ends when its time is up, and the next waiting one starts (B11), listed in `said`.
@@ -2565,6 +2530,7 @@ impl Controller {
                     let (was, glided) = (s.moved.pose, s.glide.is_some());
                     let put = s.step_one(id, on, near, dt, at, o);
                     s.went(was, glided);
+                    trial_seen::seen(id, at, s);
                     o.put.push(put);
                 }
                 None => {
@@ -3093,6 +3059,49 @@ mod trial {
             p.z / 1000
         );
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+}
+
+/// Trial only: a line whenever a body's facing, frame or slot is another than at its last step.
+mod trial_seen {
+    use super::*;
+    use std::io::Write;
+    use std::sync::{Mutex, OnceLock};
+    fn short(id: Id) -> String {
+        let s = id.scope().0;
+        format!("{:02x}{:02x}-{}", s[0], s[1], id.counter())
+    }
+    type Last = Mutex<BTreeMap<Id, (Frame, bool, Quat)>>;
+    pub fn seen(id: Id, at: Micros, s: &Slot) {
+        static TO: OnceLock<Option<String>> = OnceLock::new();
+        static LAST: Last = Mutex::new(BTreeMap::new());
+        let Some(to) = TO.get_or_init(|| std::env::var("TRIAL_SEEN").ok()) else {
+            return;
+        };
+        let p = s.moved.pose;
+        let now = (p.frame, p.support == Support::Slot, p.orientation);
+        let Ok(mut last) = LAST.lock() else { return };
+        if last.insert(id, now) == Some(now) {
+            return;
+        }
+        let f = p.orientation.rotate(Vec3::new(1_000_000, 0, 0)).unwrap_or(Vec3::ZERO);
+        let deg = (f.z as f64).atan2(f.x as f64).to_degrees().round();
+        let line = format!(
+            "SEEN {} {} {at} on {} {} facing {deg} at {} {}\n",
+            std::process::id(),
+            short(id),
+            short(p.frame.node),
+            if now.1 { "seated" } else { "standing" },
+            p.position.x / 1000,
+            p.position.z / 1000
+        );
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(to)
+        {
             let _ = f.write_all(line.as_bytes());
         }
     }
@@ -4644,7 +4653,13 @@ mod settle_tests {
 
     #[test]
     fn a_body_that_walked_faces_the_way_it_went_once_it_has_stood_a_step() {
-        for way in [[-1_000, 0], [0, 1_000], [0, -1_000], [600, 800], [-800, 600]] {
+        for way in [
+            [-1_000, 0],
+            [0, 1_000],
+            [0, -1_000],
+            [600, 800],
+            [-800, 600],
+        ] {
             let mut w = World::new();
             w.walk(way, 3_000);
             assert_eq!(w.facing(), Quat::IDENTITY, "{way:?}: not while it walks");
@@ -4686,28 +4701,18 @@ mod settle_tests {
     }
 
     #[test]
-    fn a_shuffle_of_centimetres_turns_nobody_and_a_step_aside_at_a_walks_end_is_its_last_step() {
+    fn a_step_aside_of_ten_centimetres_is_a_way_and_the_same_way_again_is_no_turn() {
         let mut w = World::new();
-        for _ in 0..40 {
-            for way in [[0, 1_000], [0, -1_000], [-1_000, 0], [1_000, 0]] {
-                w.walk(way, STRIDE / 1_000 - 10);
-                w.stand(5);
-            }
-        }
-        assert_eq!(w.turns, [Quat::IDENTITY], "less than a stride at a time");
-        // back and forth, never farther than a stride from where it stood, without standing still
-        for _ in 0..40 {
-            for way in [[0, 1_000], [0, -1_000]] {
-                w.walk(way, STRIDE / 1_000 - 10);
-            }
-        }
-        w.stand(3);
-        assert_eq!(w.turns, [Quat::IDENTITY], "nowhere, however often");
         w.walk([-1_000, 0], 3_000);
-        w.walk([0, 1_000], 200);
+        w.walk([0, 1_000], 100);
         w.stand(3);
         assert!(alike(w.facing(), toward([0, 1_000])), "{:?}", w.facing());
-        assert_eq!(w.turns.len(), 2, "one turn");
+        assert_eq!(w.turns.len(), 2, "one turn, to its last step's way");
+        for _ in 0..20 {
+            w.walk([0, 1_000], 100);
+            w.stand(3);
+        }
+        assert_eq!(w.turns.len(), 2, "on the same way, wait by wait");
     }
 
     #[test]

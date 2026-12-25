@@ -217,6 +217,7 @@ fn set_down_where_it_will_lie(tag: &str, after: bool) {
     // The bent's middle will lie 2.2 m out from where it stands, a post 850 mm to either side of that; what is set down
     // here goes about 550 mm north of who does.
     let z = k.along[0] - 2_200 - 850 - 575;
+    k.y.walk(&[(2, (-1_000, z))], "Soul 3 west of that");
     k.y.walk(&[(2, (0, z))], "Soul 3 south of where it will lie");
     let here = Value::Text(Name::new("place:here").unwrap());
     let here = BTreeMap::from([(1, here)]);

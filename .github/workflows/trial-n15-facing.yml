@@ -31,6 +31,11 @@ jobs:
           TRIAL_OFF=1 rows off 2>&1 | tee /tmp/off.log; rows on 2>&1 | tee /tmp/on.log
           export TRIAL_LOG=$RUNNER_TEMP/old.log
           TRIAL_OFF=1 cargo test --locked -p worldd --test tick -- --nocapture trial_an_old_log 2>&1 | grep -E "^OLDLOG|^test |panicked" ; cargo test --locked -p worldd --test tick -- --nocapture trial_an_old_log 2>&1 | grep -E "^OLDLOG|^test |panicked|left|right"
+          export TRIAL_SEEN=$RUNNER_TEMP/seen.txt TRIAL_TURNS=$RUNNER_TEMP/ride.txt
+          cargo test --locked -p worldd --test driven -- --nocapture a_car_drives_a_kilometre 2>&1 | grep -E "^test |panicked"; grep -a -B1 -A3 seated $TRIAL_SEEN | cut -c1-200 | head -80; echo "SEEN lines $(wc -l < $TRIAL_SEEN)"
+          export TRIAL_SEEN=$RUNNER_TEMP/seen2.txt TRIAL_TURNS=$RUNNER_TEMP/queue.txt
+          cargo test --locked -p worldd --test queue_served -- --nocapture 2>&1 | grep -E "^test |panicked"
+          python3 -I ../trial/turns.py $RUNNER_TEMP/ride.txt $RUNNER_TEMP/queue.txt; unset TRIAL_SEEN TRIAL_TURNS
           grep -hE "^RESULT|^test .*(ok|FAILED)$" /tmp/off.log | sed 's/^/OFF /'; grep -hE "^RESULT|^test .*(ok|FAILED)$" /tmp/on.log | sed 's/^/ON /'
           [ "$(grep -c '^RESULT.*: 0$' /tmp/on.log)" = 3 ] && [ "$(grep -c '^RESULT.*: 0$' /tmp/off.log)" = 0 ]
   legs:

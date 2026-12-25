@@ -5170,6 +5170,7 @@ fn motion_start_preserves_moving_keyframe_cadence_and_standing_turns() {
             (1_750_000, true),
             (1_950_000, true),
             (2_050_000, false),
+            // Stood for a step, it is turned the way it walked.
             (2_100_000, false)
         ]
     );

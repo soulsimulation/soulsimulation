@@ -859,7 +859,11 @@ fn link8442_return_checks_each_bend_new_obstacles_and_the_departure() {
     for _ in 0..10 {
         step(&mut c, &floors, false);
     }
-    assert_eq!(c.body(id).unwrap().pose.position, home.position);
+    // Home again, facing the way it came back: along -x.
+    let back = c.body(id).unwrap().pose;
+    let ahead = back.orientation.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
+    assert_eq!((back.position, back.frame), (home.position, home.frame));
+    assert!(ahead.x < -999_000, "facing {ahead:?}");
     assert!(c.crossing(id).is_none());
 }
 

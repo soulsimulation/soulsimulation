@@ -4,10 +4,15 @@ for f in sys.argv[1:]:
     by = collections.defaultdict(list)
     try: lines = open(f).read().splitlines()
     except FileNotFoundError: print(f, "no turns"); continue
+    last, worlds = {}, collections.Counter()
     for l in lines:
         m = re.match(r"(\d+) (ThreadId\(\d+\)) (.*) (-?\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)$", l)
         if not m: print("odd line", l[:120]); continue
-        by[m.group(1, 2, 3)].append(tuple(int(x) for x in m.group(4, 5, 6, 7, 8)))
+        # The time running back in one thread is the next world of that test.
+        k, at = m.group(1, 2), int(m.group(4))
+        if at < last.get(k, 0): worlds[k] += 1
+        last[k] = at
+        by[(*m.group(1, 2, 3), worlds[k])].append(tuple(int(x) for x in m.group(4, 5, 6, 7, 8)))
     n = sum(map(len, by.values())); again = 0; worst = (0, None); small = 0
     for k, v in by.items():
         v.sort()

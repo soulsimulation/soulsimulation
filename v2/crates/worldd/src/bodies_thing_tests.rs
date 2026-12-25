@@ -688,7 +688,7 @@ fn until_ended(b: &mut Bodies, world: &Tree, ticks: i64) -> Option<(Id, Result<(
 
 /// #8812: the thing a walk goes to is put into a closed container in the middle of the walk. The walk ends
 /// `node-missing`, as a walk to a node that is not there is refused, with no distance told and no turn toward the
-/// container; the same walk with the thing left where it was ends done, with a distance.
+/// container (it faces the way it went); the same walk with the thing left where it was ends done, with a distance.
 #[test]
 fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a_word_of_where() {
     let facing = |b: &Bodies, who: Id| b.runner.controller.body(who).unwrap().pose.orientation;
@@ -715,8 +715,18 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
         // Two seconds on its way, then the thing is put away (or not).
         assert_eq!(until_ended(&mut b, &before, 40), None, "still on its way");
         let world = if hidden { now.tree() } else { &before };
-        let (ended, how) = until_ended(&mut b, world, 2_000).expect("the walk ends");
-        let stood = facing(&b, walker);
+        let at = |b: &Bodies| b.runner.controller.body(walker).unwrap().pose.position;
+        let (mut way, mut last) = (None, None);
+        for _ in 0..2_000 {
+            let was = at(&b);
+            last = until_ended(&mut b, world, 1);
+            let d = [at(&b).x - was.x, at(&b).z - was.z];
+            way = if d == [0, 0] { way } else { Some(d) };
+            if last.is_some() {
+                break;
+            }
+        }
+        let (ended, how) = last.expect("the walk ends");
         println!(
             "hidden {hidden}: {how:?}, told {:?}, {:?}",
             b.away_of.get(&id),
@@ -736,11 +746,13 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
             (said.name, said.detail),
             ("node-missing", replica::world_model::show(moved))
         );
+        // Stood for a step it faces the way of its last one, not the container, and nothing turns it after that.
+        let way = sim::activity::carry::yaw_toward(way.expect("it walked")).unwrap();
+        assert_eq!(until_ended(&mut b, world, 2), None);
         for _ in 0..40 {
-            let now = b.runner.now + 50_000;
-            b.step_jointly_in(world, now, &mut sim::controller::Alone);
+            assert_eq!(facing(&b, walker), way);
+            assert_eq!(until_ended(&mut b, world, 1), None);
         }
-        let _ = stood;
     }
 }
 

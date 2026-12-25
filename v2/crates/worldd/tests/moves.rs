@@ -1006,6 +1006,7 @@ fn a_walk_whose_act_times_out_mid_move_stops_and_ends_by_name() {
     );
     let ticks = ticks(&bytes);
     let (k, _, _) = tick_of(&ticks, id, MOVE_ENDED);
+    let mut later = 0;
     for (n, (_, rows)) in ticks.iter().enumerate().skip(k) {
         for &(_, p) in rows.iter().filter(|r| r.0 == body_id()) {
             assert!(
@@ -1013,8 +1014,10 @@ fn a_walk_whose_act_times_out_mid_move_stops_and_ends_by_name() {
                 "the body moved after its act ended: tick +{} at {p:?}, stopped at {stopped:?}",
                 n - k
             );
+            later += usize::from(n > k);
         }
     }
+    assert_eq!(later, 1, "turned once where it stands, the way it walked");
     println!(
         "timed out: stopped at {stopped:?} um; {} later records, none moving the body",
         ticks.len() - k - 1
