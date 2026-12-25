@@ -180,6 +180,13 @@ export function across(position: THREE.BufferAttribute | THREE.InterleavedBuffer
   }
   return out;
 }
+/** The page draws what stands still in batches, each with a copy of the material it had: another material on it is not seen there. A mesh
+ *  with a child is left out of them, and a new child makes the page put its batches together again (rendering/StaticBatchOwner.ts). */
+export function alone(mesh: THREE.Mesh, on: boolean) {
+  let mark = mesh.children.find((c) => c.name === 'look alone'); if (!!mark === on) return;
+  if (on) { mark = new THREE.Object3D(); mark.name = 'look alone'; mark.matrixAutoUpdate = false; mesh.add(mark); return; }
+  mesh.remove(mark!); const gone = new THREE.Object3D(); mesh.add(gone); mesh.remove(gone);
+}
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
  *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
 function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], tracks: readonly string[]) {
@@ -189,10 +196,10 @@ function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], tracks:
     const was = mesh.material, track = lookMatches(tracks, was, mesh), over = !track && lookMatches(tended, was, mesh), made = track ? pressed : over ? above : copies; let now = made.get(was);
     if (!now) { now = was.clone(); now.name = 'look ground'; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } if (track) now.defines = { ...now.defines, GROUND_TRACK: '' }; grounds.add(now); made.set(was, now); }
     if (track && !mesh.geometry.attributes.lookAcross && !mesh.geometry.index) mesh.geometry.setAttribute('lookAcross', new THREE.BufferAttribute(across(mesh.geometry.attributes.position), 3));
-    mesh.material = now; worn.push({ mesh, was, now });
+    mesh.material = now; if (track) alone(mesh, true); worn.push({ mesh, was, now });
   }
 }
-function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above, pressed]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
+function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) { mesh.material = was; alone(mesh, false); } for (const made of [copies, above, pressed]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
 function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null;
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;

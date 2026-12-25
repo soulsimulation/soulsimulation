@@ -240,7 +240,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     + ( large.z - 0.45 ) * 0.45 * swell + ( ripple.z - 0.45 ) * 0.42 * rippled - ( lumps2.z < 0.45 ? 0.08 : 0.0 ) * settled;
   share = mix( share, 0.44 + ( soft.x - 0.5 ) * 0.55 + ( fine.x - 0.5 ) * 0.35 + ( lumps.z - 0.5 ) * 0.35, tended );
   share += trod * ( 0.22 + ( fine.z - 0.5 ) * 0.5 ) * ( 1.0 - 0.8 * rim ); // where feet go the crust is broken to dust
-  share += dry * open * ( ( 1.0 - cracked ) * 0.42 + ( vast.z - 0.5 ) * 0.9 ); // blown sand, in sheets of its own
+  share += dry * open * ( ( 1.0 - cracked ) * 0.42 + ( vast.z - 0.5 ) * 0.7 ); // blown sand, in sheets of its own
   share -= 0.60 * gather * uGroundMix.y + 0.10 * crusted * crust.w;
   #ifdef GROUND_TAIL
   share -= 0.30;
@@ -249,7 +249,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   float gDark = clamp( uGroundMix.w * smoothstep( 0.10, 0.92, share + ( grains.w - 0.5 ) * 0.55 * gSee + ( lumps.z - 0.5 ) * 0.16 ), 0.0, 0.92 );
   gBase = mix( dust, dark, gDark );
   // dust is not one colour either: redder and paler places, metres wide
-  gBase *= mix( vec3( 0.95, 0.99, 1.06 ), vec3( 1.07, 1.0, 0.91 ), smoothstep( 0.30, 0.70, mix( land.w, soft.z, dry ) * 0.4 + soft.x * 0.3 + fine.x * 0.3 ) );
+  gBase *= mix( mix( vec3( 0.95, 0.99, 1.06 ), vec3( 0.98, 1.0, 1.02 ), dry ), mix( vec3( 1.07, 1.0, 0.91 ), vec3( 1.02, 1.0, 0.97 ), dry ), smoothstep( 0.30, 0.70, mix( land.w, soft.z, dry ) * 0.4 + soft.x * 0.3 + fine.x * 0.3 ) );
 
   float gLight = 1.0 + 0.14 * ( ripple.z - 0.42 ) * rippled;
   gLight *= ( 1.0 + 0.30 * ( lumps.z - 0.45 ) * settled ) * ( 1.0 + 0.34 * ( lumps2.z - 0.45 ) * settled );

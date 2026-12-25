@@ -13,7 +13,7 @@ import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
 import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
-import { findGround, ground, laidOn, overPicture } from './groups/ground.ts';
+import { across, alone, findGround, ground, laidOn, overPicture } from './groups/ground.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import { chooseSubjects } from './groups/reflections.ts';
@@ -33,6 +33,21 @@ void test('the square seen from above lies around what is looked at, and stays p
   const wide = regionFor(new THREE.Vector3(-190, 70, 170), new THREE.Vector3(190, -52, -170).normalize(), 0, 256, null); assert.ok(Math.hypot(wide.x, wide.z) < 90);
   // straight down and at the sky: still a finite square
   for (const f of [new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 1, 0)]) assert.ok(Object.values(regionFor(eye, f, 0, 256, null)).every(Number.isFinite));
+});
+
+void test('a dressed track is drawn by itself, and goes back into the page\'s batches afterwards', () => {
+  const mesh = new THREE.Mesh(); let told = 0; mesh.addEventListener('childadded', () => told++);
+  alone(mesh, true); alone(mesh, true); assert.deepEqual([mesh.children.length, told], [1, 1]);
+  alone(mesh, false); alone(mesh, false); assert.deepEqual([mesh.children.length, told], [0, 2]);
+});
+void test('a strip of track says of each corner on which edge it lies, and which way across is', () => {
+  const lo = [[0, 0], [2, 0.3], [4, 1]], hi = lo.map(([x, z]) => [x, z + 0.24]), at: number[] = [], edge: string[] = [];
+  for (let i = 1; i < lo.length; i++) for (const [side, k] of [['lo', i - 1], ['hi', i - 1], ['hi', i], ['lo', i - 1], ['hi', i], ['lo', i]] as const) { const p = (side === 'lo' ? lo : hi)[k]; at.push(p[0], 0, p[1]); edge.push(side); }
+  const out = across(new THREE.Float32BufferAttribute(at, 3));
+  for (let t = 0; t < edge.length; t += 3) for (let a = t; a < t + 3; a++) {
+    for (let b = t; b < t + 3; b++) assert.equal(out[a * 3] === out[b * 3], edge[a] === edge[b], 'the same edge, the same side');
+    assert.ok(Math.abs(out[a * 3 + 1]) < 1e-6 && Math.abs(out[a * 3 + 2]) > 0.999); assert.equal(Math.sign(out[a * 3] * out[a * 3 + 2]), edge[a] === 'hi' ? 1 : -1, 'and the way points from -1 to 1');
+  }
 });
 
 void test('a stone is a closed round body with normals that point out, and the same one every time', () => {
