@@ -3826,9 +3826,8 @@ fn moves_toward(entry: &Json, form: &str) -> bool {
 use sim::reach::{obj_mut, targets};
 
 /// `kinds` (entries by kind) with each form's `create` kind written as `pinned` names it (`<kind>@<hash>`), where it
-/// pins one; any other is left as it is, and its make is refused by name (`name-not-pinned`). A world's kinds are its
-/// header's and those a release added since, which its start gives (`serve`'s `added_pins`).
-pub fn pin_made(kinds: Json, pinned: &[Name]) -> Json {
+/// pins one; any other is left as it is, and its make is refused by name (`name-not-pinned`).
+pub(crate) fn pin_made(kinds: Json, pinned: &[Name]) -> Json {
     let pin = |k: &str| {
         pinned
             .iter()
