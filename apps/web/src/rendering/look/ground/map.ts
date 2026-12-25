@@ -179,7 +179,7 @@ export class GroundMap {
       return scenes;
     };
     /** One draw; what was left out for want of a program is drawn again in the next frame. */
-    const drawn = function* (to: () => void) { while (!mine.whole(() => aside(renderer, to))) yield; }, mine = this;
+    const drawn = function* (to: () => void, small = false) { while (!mine.whole(() => aside(renderer, to), false, small)) yield; }, mine = this;
     /** A list of scenes into one picture, one a frame. */
     const draw = function* (target: THREE.WebGLRenderTarget, alpha: number, scenes: readonly THREE.Scene[]) {
       let first = true; for (const scene of scenes.length ? scenes : [new THREE.Scene()]) { yield* drawn(() => { renderer.setRenderTarget(target); renderer.setClearColor(0x000000, alpha); renderer.autoClear = first; renderer.render(scene, camera); }); first = false; yield; }
@@ -188,7 +188,7 @@ export class GroundMap {
     /** One full-screen pass, in strips. */
     const pass = function* (target: THREE.WebGLRenderTarget, material: THREE.ShaderMaterial, strips = 1) {
       const { width, height } = target;
-      for (let k = 0; k < strips; k++) { quad.material = material; target.scissorTest = strips > 1; target.scissor.set(0, Math.floor(height * k / strips), width, Math.ceil(height / strips)); yield* drawn(() => { renderer.setRenderTarget(target); renderer.render(stage, eye); }); yield; }
+      for (let k = 0; k < strips; k++) { quad.material = material; target.scissorTest = strips > 1; target.scissor.set(0, Math.floor(height * k / strips), width, Math.ceil(height / strips)); yield* drawn(() => { renderer.setRenderTarget(target); renderer.render(stage, eye); }, true); yield; }
       target.scissorTest = false; target.scissor.set(0, 0, width, height);
     };
     yield* draw(to.colour, NONE, proxies(grounds.map((g) => g.mesh).sort((a, b) => layer(a) - layer(b)), (mesh) => {

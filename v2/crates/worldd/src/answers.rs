@@ -4579,7 +4579,9 @@ impl Clock {
                     let (mut edits, older) = self.history.told(before, edit::kept::EDITS_MOST);
                     // An operator of the site is not told what is in a closed container, only that there is more.
                     if replica::operator::acts(actor) {
-                        edits.iter_mut().for_each(edit::kept::Edit::leave_closed_out);
+                        edits
+                            .iter_mut()
+                            .for_each(edit::kept::Edit::leave_closed_out);
                     }
                     Answer::Kept {
                         actor,
@@ -7221,10 +7223,10 @@ impl Clock {
                     r.map(|r| {
                         let hidden =
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
-                        left =
+                        let said =
                             crate::undo::said::said(replica.tree(), &self.boot, &hidden, &r, redo);
                         let whose = crate::undo::said::whose(&r.made, actor, now);
-                        left = crate::undo::said::and(left, whose);
+                        left = crate::undo::said::and(said, whose);
                         sim::edit::Committed {
                             part: r.part,
                             names: BTreeMap::new(),

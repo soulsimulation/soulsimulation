@@ -80,13 +80,11 @@ pub fn read_principal(body: &str) -> Option<&str> {
 async fn who(directory: &str, session: &str) -> Result<String, &'static str> {
     // The sign-in for test worlds takes a name; the directory refuses it unless it is on.
     let (path, auth, body) = match session.strip_prefix("test:") {
-        Some(name) if is_test_name(name) => {
-            (
-                "/v1/account/test-sign-in",
-                String::new(),
-                format!("{{\"name\":\"{name}\"}}"),
-            )
-        }
+        Some(name) if is_test_name(name) => (
+            "/v1/account/test-sign-in",
+            String::new(),
+            format!("{{\"name\":\"{name}\"}}"),
+        ),
         Some(_) => return Err("session-refused"),
         None if session.bytes().all(|b| b.is_ascii_graphic()) => (
             "/v1/account/session",
@@ -346,7 +344,8 @@ pub async fn helper(
     if getrandom::fill(&mut bytes).is_err() {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "random-unavailable");
     }
-    let counter = replica::operator::HELPERS + bytes.iter().fold(0u64, |n, b| (n << 8) | u64::from(*b));
+    let counter =
+        replica::operator::HELPERS + bytes.iter().fold(0u64, |n, b| (n << 8) | u64::from(*b));
     let Some(id) = Id::new(owner.scope(), counter) else {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "random-unavailable");
     };
