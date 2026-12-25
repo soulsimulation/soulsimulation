@@ -154,8 +154,9 @@ const DRY = [
 far.params = {
   radius: 2400,
   areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.FAR_BEACH), m: 'beach', c: FAR_SHELL, edge: 200 }, ...DRY],
-  // each strip is a mesh of its own, on a phone too: the three beds and one damp thread, no more than there ever were
-  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), { pts: rel(L.DAMP[0].filter(([x, z]) => Math.hypot(x - far.p[0], z - far.p[1]) < 1900)), w: 9, edge: 4, m: 'mud', c: TONE.damp }],
+  // each strip is a mesh of its own, on a phone too: the three beds and one damp thread, no more than there ever were. The far land is drawn round the world's middle, and past
+  // its radius a bed bends away; the thread ends before that
+  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), { pts: rel(L.DAMP[0].filter(([x, z]) => Math.hypot(x - (BOX[0] + BOX[2]) / 2, z - (BOX[1] + BOX[3]) / 2) < far.params.radius - 150)), w: 9, edge: 4, m: 'mud', c: TONE.damp }],
   roads: [{ pts: rel(L.HIGHWAY), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
   sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 7.4, under: 8 }, beach: L.CRUST, pts: rel([...L.FAR_COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
