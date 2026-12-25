@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { StaticBatchOwner } from '../StaticBatchOwner.ts';
+import { dressedByName } from './first-load.ts';
 import { Strewn } from './ground/strewn.ts';
 import { dress, undress } from './groups/ground.ts';
 
@@ -35,7 +36,7 @@ void test('without the word the copy goes on being drawn: that is what the word 
 });
 void test('ground that was merged into a copy before it was dressed is drawn dressed from the next picture on: a slow computer merges first', async () => {
   const scene = new THREE.Scene(), owner = new StaticBatchOwner(scene), lawn = (x: number) => { const root = new THREE.Group(), m = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial({ color: 0xc08030 })); m.name = `lawn regolith-${x}`; m.position.x = x; root.add(m); scene.add(root); return root; };
-  const roots = [lawn(0), lawn(5)], meshes = roots.map((r) => r.children[0] as THREE.Mesh); let revision = 0, generation = 0; scene.updateMatrixWorld(true);
+  const roots = [lawn(0), lawn(5)], meshes = roots.map((r) => r.children[0] as THREE.Mesh); let revision = 0, generation = 0; scene.updateMatrixWorld(true); dressedByName.set(scene, (m) => m.name === 'look ground'); // as the look tells the batcher (#10212)
   const prepare = () => owner.prepare(roots, { sourcePolicy: 'complete-roots/1', budgetPolicy: 'partial-cells/1', generation: ++generation, sharePlainMaterials: true, incremental: true, hideWholeRoots: true });
   const drawn = () => { let own: string[] = []; owner.withRender(() => { own = meshes.map((m) => m.parent!.visible && m.visible ? (m.material as THREE.Material).name || 'its own' : 'copy'); }, revision); return own; };
   await prepare(); assert.deepEqual(drawn(), ['copy', 'copy']);
