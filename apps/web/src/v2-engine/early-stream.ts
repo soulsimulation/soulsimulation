@@ -60,12 +60,12 @@ export class EarlyReader extends EventTarget {
   private started = false;
   private replaying = false;
   private stopped = false;
-  constructor(worker: WorkerLike, stream: string, replica: string) {
+  constructor(worker: WorkerLike, stream: string, replica: string, ahead = true) {
     super();
     this.worker = worker; this.stream = stream; this.replica = replica;
     worker.addEventListener('message', (e) => this.got({ event: e as MessageEvent }));
     worker.addEventListener('error', (e) => this.got({ error: (e as ErrorEvent).message || 'the v2 reader stopped' }));
-    worker.postMessage({ stream });
+    worker.postMessage(ahead ? { stream } : { stream, ahead });
   }
   /** Held: messages the worker posted that not everyone has had yet. */
   get pending(): number { return this.held.length; }
@@ -133,14 +133,15 @@ const errorEvent = (message: string): ErrorEvent => typeof ErrorEvent === 'funct
 
 let early: EarlyReader | null = null, scene: Promise<unknown> | null = null, unclaimed: ReturnType<typeof setTimeout> | undefined;
 
-/** Starts this page's stream reader and its /v1/scene request, when its inline config names a v2 stream (once). */
-export function startEarlyReader(make: (replica: string) => WorkerLike = makeReader): EarlyReader | null {
+/** Starts this page's stream reader and its /v1/scene request, when its inline config names a v2 stream (once). `ahead`:
+ *  the world's state is asked for beside the replica (#10212, source/ahead.ts). */
+export function startEarlyReader(make: (replica: string) => WorkerLike = makeReader, ahead = true): EarlyReader | null {
   if (early || typeof window === 'undefined' || typeof Worker === 'undefined') return early;
   const stream = v2Stream(); if (!stream) return null;
   const config = pageConfig();
   if (config?.v2Views !== false && typeof fetch === 'function') scene = fetch(apiPath('/v1/scene')).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const replica = replicaUrl(config?.v2Replica);
-  const reader = early = new EarlyReader(make(replica), new URL(streamReadUrl(stream, config, location.search), location.href).href, replica);
+  const reader = early = new EarlyReader(make(replica), new URL(streamReadUrl(stream, config, location.search), location.href).href, replica, ahead);
   unclaimed = setTimeout(() => { if (early === reader) { early = null; reader.terminate(); } }, UNCLAIMED_MS);
   return reader;
 }

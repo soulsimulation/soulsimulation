@@ -13,7 +13,8 @@ const phase2 = (hold = false) => callPhase2(hold ? true : undefined);
 const POSTER_WAIT_MS = 5_000;
 let started = false;
 // time to Live: a v2 world's stream reader and its /v1/scene leave now, not with phase two (v2-engine/early-stream.ts)
-try { startEarlyReader(); } catch { /* useV2Souls starts its own */ }
+// #10212: a phone's card lifts on the near world alone (early-arrival.ts), so there the world's state does not compete with it
+try { startEarlyReader(undefined, !earlyLayerWanted()); } catch { /* useV2Souls starts its own */ }
 try {
   // P7d: when the snapshot is in, the early renderer's chunk is asked for first (ahead of phase two on the link); phase
   // two downloads (and its socket opens) meanwhile, but its entry (React, the Shell, LiveWorld: ~1 s of a phone's CPU)
