@@ -1401,13 +1401,16 @@ pub fn rehearse(
     rehearse_after(build, state, scratch, window, c, probe, &After::default())
 }
 
+/// Something done to a rehearsal's scratch copy.
+type ToCopy<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
+
 /// What a rehearsal does beside what a deploy's does.
 #[derive(Default)]
 pub(crate) struct After<'a> {
     /// The scratch copy, before the build starts on it.
-    pub(crate) copied: Option<&'a dyn Fn(&Path) -> Result<(), String>>,
+    pub(crate) copied: Option<ToCopy<'a>>,
     /// The same once it answered everything, before the build is ended.
-    pub(crate) served: Option<&'a dyn Fn(&Path) -> Result<(), String>>,
+    pub(crate) served: Option<ToCopy<'a>>,
     /// The program that runs the build and its arguments, before the build's own: one that holds it to less of the
     /// machine than the worlds beside it have.
     pub(crate) under: Vec<String>,

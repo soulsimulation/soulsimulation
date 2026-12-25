@@ -2,6 +2,7 @@
 cd v2; bad=0
 step() { local n=$1; shift; echo "=== $n"; "$@"; local c=$?; echo "=== $n: exit $c"; [ $c = 0 ] || bad=1; }
 step fmt cargo fmt --all --check
+step names bash -c 'source <(sed -n "/^ENGINE_OWN=/,/^no_kind_names/p" tools/ci.sh | grep -v "^no_kind_names"); kind_names'
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
 step clippy cargo clippy -p replica -p sim -p supervisor -p worldd -p archive -p ops --all-targets --locked -- -D warnings
 step blocks cargo test -p replica --test blocks

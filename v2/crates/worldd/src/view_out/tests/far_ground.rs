@@ -469,7 +469,7 @@ fn a_large_ground_of_a_turned_world_begins_a_generation() {
     assert!(again.gens == ran.gens, "a restart writes the same files");
 
     let small = [laid(&h, 0, Audience::Everyone, tiles(16))];
-    let ran = run("turned-small", &h, &small, &packets[..3], &[]);
+    let ran = run("turned-small", &h, &small, &[turn(1), hill(2, 5)], &[]);
     assert_eq!(ran.began.len(), 1, "nothing for the page to load again");
     let of = &ran.gens[&ran.began[0]];
     assert_eq!(format_of(&of["baseline"]), Value::Uint(FORMAT));
