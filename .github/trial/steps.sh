@@ -1,7 +1,7 @@
 case "$1" in
   core)
-    say sim-debug cargo test -p sim --lib --locked --no-fail-fast -- trial_past past_another --nocapture --test-threads=1
-    say sim-release cargo test --release -p sim --lib --locked --no-fail-fast -- trial_past --nocapture --test-threads=1 ;;
+    say sim-lib cargo test -p sim --lib --locked --no-fail-fast -- courses --nocapture
+    say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- driven carrier ;;
   held) say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=4 ;;
   wheels)
     cd ..
@@ -41,7 +41,14 @@ case "$1" in
     say landing cargo test -p worldd --test landing_stranger --locked --no-fail-fast -- i9369 i9568 i4932 --nocapture --test-threads=4
     say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=2 ;;
   way) say sim-lib cargo test -p sim --lib --locked --no-fail-fast ;;
-  ride) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=5 ;;
+  ride) nproc
+    two() { say "two-$1-$N8_SHIFT" cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_two_that_come --nocapture; }
+    for by in 0 400 800 1200 1600 2000 2400 2800 3200 3600 4000 4400; do
+      N8_SHIFT=$by two wide
+      N8_SHIFT=$by N8_TIGHT=1 two tight
+      N8_SHIFT=$((by + 4800)) N8_TIGHT=1 two tight
+      N8_SHIFT=$((by + 4800)) two wide
+    done ;;
   sits)
     gunzip -c ../.github/trial/town.facts.json.gz > "${RUNNER_TEMP:-target}/town.facts.json"
     TOWN_FACTS="$(cd "${RUNNER_TEMP:-target}" && pwd)/town.facts.json" say sits cargo test --release -p worldd --lib --locked -- what_those_who_sit --ignored --nocapture ;;
