@@ -133,16 +133,19 @@ export function overPicture(land: readonly THREE.Material[], picture: THREE.Obje
 }
 /** The page draws its picture of the far land at this place in the order, just before the sky. */
 const PICTURE_ORDER = 1e6 - 1, UNSEEN = 4;
+/** The land past the view's end that the page draws under its picture (gen-mesh/beyond.ts) gives way to it too. */
+let hidden: THREE.Object3D | null = null;
+function showBeyond(scene: THREE.Scene | null) { if (hidden) hidden.visible = true; hidden = scene?.getObjectByName('far land: beyond') ?? null; if (hidden) hidden.visible = false; }
 /** In place of the page's picture of the far land, the land itself; or that picture given back. */
 function paintSkyline(scene: THREE.Scene, on: boolean) {
   const picture = on ? scene.getObjectByName('panorama')?.getObjectByProperty('isMesh', true) as THREE.Mesh | undefined : undefined;
-  if (skyline && (skyline.picture !== picture || !skyline.group.parent)) { skyline.picture.renderOrder = PICTURE_ORDER; skyline.dispose(); skyline = null; }
+  if (skyline && (skyline.picture !== picture || !skyline.group.parent)) { showBeyond(null); skyline.picture.renderOrder = PICTURE_ORDER; skyline.dispose(); skyline = null; }
   if (!picture || skyline || picture.geometry === refused || !(picture.material as THREE.ShaderMaterial).uniforms?.uBase) return;
   const ranges = rangesOf(picture.geometry); if (!ranges) { refused = picture.geometry; return; }
   if (!plain) { plain = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); plain.name = 'look ground far'; farGround(plain); grounds.add(plain); farLand.add(plain); }
   // the ground's own colour out there is that of the picture's plain
   const far = picture.geometry.attributes.far, colour = picture.geometry.attributes.color; for (let i = 0; i < far.count; i++) if (far.getZ(i) < 0) { plain.color.setRGB(colour.getX(i), colour.getY(i), colour.getZ(i)); break; }
-  skyline = new Skyline(picture, ranges, plain, scene.getObjectByName('far land')?.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined ?? null); stood = -1; came = ''; scene.add(skyline.group);
+  skyline = new Skyline(picture, ranges, plain, scene.getObjectByName('far land')?.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined ?? null); stood = -1; came = ''; scene.add(skyline.group); showBeyond(scene);
 }
 /** Towards the sun as the page has set it; null: it has not yet. */
 function sunIn(scene: THREE.Scene): THREE.Vector3 | null {
@@ -190,7 +193,7 @@ export function undress(things = false) {
   if (back) dressing.count++;
 }
 function forget(scene?: THREE.Scene) {
-  strewn?.dispose(scene); strewn = null;
+  strewn?.dispose(scene); strewn = null; showBeyond(null);
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
   undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
   detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';

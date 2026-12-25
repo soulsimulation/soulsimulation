@@ -20,6 +20,8 @@ export const DEFAULT_LOOK: LookValues = {
   glass: { centre: 0.35, rim: 1.6, power: 3 },
   // hills pale with distance
   air: { haze: 1600, hazeFrom: 40, hazeMost: 0.3 },
+  // clouds with light and body in the page's own sky, #10809
+  sky: { clouds: tiered(true, false) },
 };
 /** What a sort of world lays over that. */
 export const PRESETS = {
@@ -29,7 +31,7 @@ export const PRESETS = {
     environment: { ground: '#b79a6f', bounce: 0.4, skyHue: 0.25 },
     sky: { kind: 'mars-held' },
     air: { tint: '#ffe2c4', hazeMost: 0.4 },
-    ground: { of: ['entity-terrain *', 'far land: ground'], ripples: 0.35, crust: 1, lumps: 0.5, grains: 1, sparkle: 0.3, stones: 0.35 },
+    ground: { of: ['entity-terrain *', 'far land: ground', 'far land: ground beyond'], ripples: 0.35, crust: 1, lumps: 0.5, grains: 1, sparkle: 0.3, stones: 0.35 },
   } satisfies LookValues,
   /** Grass, trees and water under a blue sky. */
   'green-earth': {

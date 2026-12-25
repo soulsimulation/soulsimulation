@@ -13,6 +13,8 @@ export const plants = {
   relief: 1,
   /** The pale powder of wax on petals. */
   wax: 1,
+  /** Grey-green lichen on stems. */
+  lichen: 1,
   /** Dust low down: how much, its colour, and how high it reaches (metres). */
   dust: 1, dustColour: '#a85f38', dustHigh: 0.45,
   /** A coarser level is drawn once its flat faces stray less than this many CSS pixels from the curve. */
