@@ -188,7 +188,7 @@ fn carts() -> [Id; 2] {
 type Hung = ([Result<(), String>; 2], [bool; 2], [i64; 3]);
 
 /// The two ask at tick 20 and at `tick`.
-fn hung(on: [Id; 2], amount: i64, tick: u64) -> Hung {
+fn hung(on: [Id; 2], amount: i64, tick: i64) -> Hung {
     let g = ground();
     let cart = |thing, p| {
         let (on, mut cart) = create(thing, CART, g, p);
@@ -201,9 +201,8 @@ fn hung(on: [Id; 2], amount: i64, tick: u64) -> Hung {
     };
     let at = |thing, entry: &str, p| borrowing(create(thing, "test:borrower", g, p), entry, &[]);
     let args = |item: Id| {
-        let one = |k: &[u8], thing: Id| {
-            Value::Array(vec![Value::Bytes(k.to_vec()), thing.to_value()])
-        };
+        let one =
+            |k: &[u8], thing: Id| Value::Array(vec![Value::Bytes(k.to_vec()), thing.to_value()]);
         let named = vec![one(b"from", stand()), one(b"item", item)];
         p(&[(1, Value::Array(named))])
     };
@@ -253,7 +252,11 @@ fn i10418_two_written_together_who_take_from_one_count_both_count() {
 fn i10418_of_two_written_together_the_count_has_enough_for_one() {
     let told: Vec<_> = (18..=23).map(|t| (t, hung(racks(), 3, t))).collect();
     for (tick, (said, hang, has)) in told {
-        assert_eq!(said.map(|s| s.is_ok()), hang, "{tick}: told what came of it");
+        assert_eq!(
+            said.map(|s| s.is_ok()),
+            hang,
+            "{tick}: told what came of it"
+        );
         let one = match hang {
             [true, false] => [2, 3, 0],
             [false, true] => [2, 0, 3],
@@ -269,7 +272,11 @@ fn i10418_of_two_who_take_one_place_at_once_one_has_it() {
     let one = [racks()[0]; 2];
     let told: Vec<_> = (18..=23).map(|t| (t, hung(one, 1, t))).collect();
     for (tick, (said, hang, has)) in told {
-        assert_eq!(said.map(|s| s.is_ok()), hang, "{tick}: told what came of it");
+        assert_eq!(
+            said.map(|s| s.is_ok()),
+            hang,
+            "{tick}: told what came of it"
+        );
         assert_eq!(hang.iter().filter(|h| **h).count(), 1, "{tick}: {hang:?}");
         assert_eq!(has, [4, 1, 0], "{tick}");
     }
