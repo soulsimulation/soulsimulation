@@ -7,11 +7,12 @@ import { lumpGeometry } from './rock.ts';
 import { DUSTY, DUSTY_OFF, DUSTY_ON, dustySun } from './dusty.ts';
 import { GROUND_TINT, groundUniforms } from './surface.ts';
 
-export type StoneClass = { /** Metres: smallest and largest half length. */ least: number; most: number; /** Drawn within this many metres. */ reach: number; /** A square metre holds this many where they lie thickest. */ dense: number; cell: number; shapes: number; /** Chips broken off a shape's corners. */ detail: number; /** Near ones are drawn as a rock is, with worn edges and a broken skin. */ worn?: true; shade: boolean };
+export type Foot = { dark: number; out: number };
+export type StoneClass = { /** Metres: smallest and largest half length. */ least: number; most: number; /** Drawn within this many metres. */ reach: number; /** A square metre holds this many where they lie thickest. */ dense: number; cell: number; shapes: number; /** Chips broken off a shape's corners. */ detail: number; /** Near ones are drawn as a rock is, with worn edges and a broken skin. */ worn?: true; shade: boolean; /** How dark the ground is at its edge, on all sides, and at how many times its size that ends. Without: fainter, as the shade where things meet (../screen-shade.ts) sees the largest from everywhere, and the two add up. */ foot?: Foot };
 export const CLASSES: readonly StoneClass[] = [
   { least: 0.005, most: 0.016, reach: 8, dense: 42, cell: 0.5, shapes: 1, detail: 0, shade: false },
-  { least: 0.015, most: 0.040, reach: 18, dense: 12, cell: 1, shapes: 3, detail: 2, shade: true },
-  { least: 0.035, most: 0.075, reach: 38, dense: 3.8, cell: 3, shapes: 5, detail: 4, worn: true, shade: true },
+  { least: 0.015, most: 0.040, reach: 18, dense: 12, cell: 1, shapes: 3, detail: 2, shade: true, foot: { dark: 0.35, out: 1.8 } },
+  { least: 0.035, most: 0.075, reach: 38, dense: 3.8, cell: 3, shapes: 5, detail: 4, worn: true, shade: true, foot: { dark: 0.24, out: 1.6 } },
   // as large as a foot steps over: what is larger is the world's to place, or a body would walk through it
   { least: 0.075, most: 0.15, reach: 78, dense: 0.80, cell: 5, shapes: 6, detail: 7, worn: true, shade: true },
 ];
@@ -168,24 +169,27 @@ float groundDusty = 1.0; vec3 groundToSun = vec3( 0.0 ); { vec3 sN = inverseTran
   };
   m.customProgramCacheKey = () => `look-ground-stone:${reach}:${near ? near.fine : ''}`; return m;
 }
+/** How dark the ground is round a stone, `far` its sizes from its middle: soft and long outwards, and hardly darker under its edge, so that a
+ *  stone that is narrower on one side has no black ring there. */
+export const footShade = ({ dark, out }: Foot) => `min( ${(dark * 1.2).toFixed(3)}, ${(dark / (out - 1) ** 2).toFixed(4)} * pow( max( 0.0, ${out.toFixed(2)} - far ), 2.0 ) )`;
 /** The shade a stone throws: dark where it touches, then a streak away from the sun that softens with its length. */
-function shadeMaterial(reach: number): THREE.ShadowMaterial {
-  const m = new THREE.ShadowMaterial({ color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); m.name = 'look ground shade';
+function shadeMaterial({ reach, foot }: StoneClass): THREE.ShadowMaterial {
+  const out = (foot?.out ?? 1.35).toFixed(2), m = new THREE.ShadowMaterial({ color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); m.name = 'look ground shade';
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 stone; uniform vec4 uStoneSun; varying vec3 vShade;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 { // the plane's x is across, z along the streak; the length is what this height throws at this sun
   vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( ${(reach * 0.72).toFixed(2)}, ${reach.toFixed(2)}, distance( cameraPosition, o ) );
-  float wide = stone.x * 1.35, far = min( stone.y * uStoneSun.z, stone.x * 9.0 ); vec2 away = - uStoneSun.xy, side = vec2( away.y, - away.x );
-  vec2 q = side * position.x * wide + away * mix( - wide, far + stone.x, position.z + 0.5 ); transformed = vec3( q.x, 0.004, q.y ) * s; vShade = vec3( position.x, mix( - wide, far + stone.x, position.z + 0.5 ) / stone.x, far / stone.x );
+  float wide = stone.x * ${out}, far = min( stone.y * uStoneSun.z, stone.x * 9.0 ), end = max( far + stone.x, wide ); vec2 away = - uStoneSun.xy, side = vec2( away.y, - away.x );
+  vec2 q = side * position.x * wide + away * mix( - wide, end, position.z + 0.5 ); transformed = vec3( q.x, 0.004, q.y ) * s; vShade = vec3( position.x, mix( - wide, end, position.z + 0.5 ) / stone.x, far / stone.x );
 }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uStoneSun; varying vec3 vShade;')
-      .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `float across = abs( vShade.x ) * 1.35, along = vShade.y;
-  float touch = smoothstep( 1.35, 0.55, length( vec2( across, along ) ) );
+      .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `float across = abs( vShade.x ) * ${out}, along = vShade.y, far = length( vec2( across, along ) ), sun = uStoneSun.w * getShadowMask();
+  float touch = ${foot ? `${footShade(foot)} * ( 1.0 - 0.4 * sun )` : '0.30 * smoothstep( 1.35, 0.55, far )'}; // the sun shines into it, the sky's light and that of lamps less
   float run = clamp( along / max( 0.2, vShade.z ), 0.0, 1.0 ), soft = 0.24 + 0.30 * run, body = along < 0.0 ? length( vec2( across, along ) ) : along > vShade.z ? length( vec2( across, along - vShade.z ) ) : across;
   float streak = ( 1.0 - smoothstep( 0.86 - soft, 0.86 + soft * 0.6, body * ( 1.0 + 0.30 * run ) ) ) * ( 1.0 - 0.45 * run );
-  gl_FragColor = vec4( color, max( 0.30 * touch, uStoneSun.w * 0.62 * streak * getShadowMask() ) ); // the darker of the two and not both: together they were a black crescent at noon`);
+  gl_FragColor = vec4( color, max( touch, 0.62 * streak * sun ) ); // the darker of the two and not both: together they were a black crescent at noon`);
   };
   m.customProgramCacheKey = () => `look-ground-shade:${reach}`; return m;
 }
@@ -202,7 +206,7 @@ export class GroundStones {
     CLASSES.forEach((spec, k) => {
       const wear = stoneMaterial(spec.reach), meshes = Array.from({ length: spec.shapes * 2 }, (_, s) => { const m = new THREE.InstancedMesh(shapeOf(spec, k * 10 + s % spec.shapes + 1, s >= spec.shapes), wear, Math.ceil(CAP / spec.shapes)); m.setColorAt(0, new THREE.Color(1, 1, 1)); m.count = 0; quiet(m, `look ground stones ${k}.${s}`); this.group.add(m); return m; });
       let shade: THREE.InstancedMesh | null = null, stone: THREE.InstancedBufferAttribute | null = null;
-      if (spec.shade) { const plane = new THREE.PlaneGeometry(2, 1).rotateX(-Math.PI / 2); plane.attributes.position.needsUpdate = true; stone = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 2), 2); plane.setAttribute('stone', stone); shade = new THREE.InstancedMesh(plane, shadeMaterial(spec.reach), CAP); shade.count = 0; quiet(shade, `look ground shade ${k}`); this.group.add(shade); }
+      if (spec.shade) { const plane = new THREE.PlaneGeometry(2, 1).rotateX(-Math.PI / 2); plane.attributes.position.needsUpdate = true; stone = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 2), 2); plane.setAttribute('stone', stone); shade = new THREE.InstancedMesh(plane, shadeMaterial(spec), CAP); shade.count = 0; quiet(shade, `look ground shade ${k}`); this.group.add(shade); }
       this.laid.push({ spec, meshes, shade, stone, at: new THREE.Vector2(Infinity, Infinity), made: '' });
     });
   }

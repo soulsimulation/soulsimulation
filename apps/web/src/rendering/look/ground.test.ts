@@ -5,7 +5,7 @@ import { regionFor } from './ground/map.ts';
 import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
-import { CLASSES, hash, STEP, stoneGeometry, thickness } from './ground/stones.ts';
+import { CLASSES, footShade, hash, STEP, stoneGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, cleft, faceOf, farTriangles, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { finish, FOOT, lumpGeometry, rockGeometry, rockTriangles, rockWork } from './ground/rock.ts';
@@ -438,4 +438,13 @@ void test('the air before the far land is given every value it asks for, the glo
   const s = { uniforms: {}, vertexShader: '', fragmentShader: '#include <fog_fragment>' } as unknown as LookShader; assert.ok(farAir(s, true));
   const asked = [...s.fragmentShader.matchAll(/uniform vec\d ([^;]+);/g)].flatMap(([, names]) => names.split(',').map((n) => n.trim()));
   assert.ok(asked.includes('uAirAfter')); assert.deepEqual(asked.filter((n) => !(n in farUniforms)), []); assert.match(s.fragmentShader, /airAfterglow\( farDir \)/);
+});
+
+void test('the ground is darkest at a small stone and softly lighter outwards, without a black ring', () => {
+  const small = CLASSES.filter((c) => c.shade && c.most < 0.1); assert.equal(small.length, 2); assert.ok(small[0].foot!.dark > small[1].foot!.dark, 'the smallest have nothing else'); assert.equal(CLASSES.at(-1)!.foot, undefined);
+  for (const { foot } of small) {
+    const at = new Function('far', `const { min, max, pow } = Math; return ${footShade(foot!)};`) as (far: number) => number;
+    assert.ok(Math.abs(at(1) - foot!.dark) < 0.002); assert.equal(at(foot!.out), 0); assert.ok(at(0) < 0.43 && at(foot!.out - 0.1) < 0.01);
+    for (let far = 0; far < 2; far += 0.02) { const step = at(far) - at(far + 0.02); assert.ok(step >= 0 && step < 0.02, `${step} at ${far}`); }
+  }
 });
