@@ -70,14 +70,25 @@ fn on_road(roads: &[Road], p: Pose) -> Option<(usize, i64, i64)> {
     Some((k, right, (aside.abs() * 1_000_000 / all) as i64))
 }
 
-/// Of the poses on a road: how many there are, and how many of them are within 35 cm of `lane` right of its middle and face
-/// along it.
-fn keeps(roads: &[Road], way: &[Pose], lane: impl Fn(&Road) -> i64) -> (usize, usize) {
-    let on: Vec<_> = way.iter().filter_map(|p| on_road(roads, *p)).collect();
-    let good = |(k, right, off): &&(usize, i64, i64)| {
-        (right - lane(&roads[*k])).abs() < 350_000 && *off < 87_000
+/// Of the poses on a road, how many are in its lane: within 35 cm of `lane` right of its middle, and facing along it. And
+/// how long it is out of it each time between the first of those and the last, in poses: so neither where it comes onto the
+/// road counts, nor where it leaves it.
+fn keeps(roads: &[Road], way: &[Pose], lane: impl Fn(&Road) -> i64) -> (usize, Vec<usize>) {
+    let on = way.iter().filter_map(|p| on_road(roads, *p));
+    let good = |(k, right, off): (usize, i64, i64)| {
+        (right - lane(&roads[k])).abs() < 350_000 && off < 87_000
     };
-    (on.len(), on.iter().filter(good).count())
+    let (mut all, mut run, mut out) = (0, 0, Vec::new());
+    for is in on.map(good).skip_while(|is| !is) {
+        if is {
+            all += 1;
+            out.extend((run > 0).then_some(run));
+            run = 0;
+        } else {
+            run += 1;
+        }
+    }
+    (all, out)
 }
 
 const WEST: Pose = Pose {
@@ -94,17 +105,9 @@ fn it_keeps_to_the_right_there_and_back() {
         let way = goes(&ground, &make, WEST, EAST);
         let back = goes(&ground, &make, way[way.len() - 1], WEST.at);
         for (way, which) in [(way, "there"), (back, "back")] {
-            let (all, good) = keeps(&roads, &way, |r| r.wide / 4);
-            println!(
-                "{name}, {which}: {} poses, {all} on a road, {good} in its lane",
-                way.len()
-            );
-            // Some 350 m of road, but for the corners: coming into its lane and leaving it takes some metres.
-            assert!(all > 1_500, "{name}, {which}: {all} poses on a road");
-            assert!(
-                good * 100 >= all * 93,
-                "{name}, {which}: {good} of {all} in its lane"
-            );
+            let (all, out) = keeps(&roads, &way, |r| r.wide / 4);
+            println!("{name}, {which}: {all} poses in its lane, out of it {out:?}");
+            assert!(all > 1_200 && out.is_empty(), "{name}, {which}: {all}, {out:?}");
         }
     }
 }
@@ -115,11 +118,8 @@ fn it_keeps_to_the_side_the_road_says() {
         .map(|r| Road { left: true, ..r })
         .collect();
     let way = goes(&land(roads.clone(), &[]), &car(), WEST, EAST);
-    let (all, good) = keeps(&roads, &way, |r| -r.wide / 4);
-    assert!(
-        all > 1_500 && good * 100 >= all * 93,
-        "{good} of {all} on the left"
-    );
+    let (all, out) = keeps(&roads, &way, |r| -r.wide / 4);
+    assert!(all > 1_200 && out.is_empty(), "{all}, {out:?}");
 }
 
 /// A road too narrow for two of it: its middle.
@@ -129,18 +129,12 @@ fn it_goes_in_the_middle_where_there_is_no_room_for_two() {
     let roads: Vec<Road> = three().into_iter().map(narrow).collect();
     let ground = land(roads.clone(), &[]);
     let way = goes(&ground, &car(), WEST, EAST);
-    let (all, good) = keeps(&roads, &way, |_| 0);
-    assert!(
-        all > 1_500 && good * 100 >= all * 93,
-        "{good} of {all} in the middle"
-    );
+    let (all, out) = keeps(&roads, &way, |_| 0);
+    assert!(all > 1_200 && out.is_empty(), "{all}, {out:?}");
     // The bicycle has room there.
     let way = goes(&ground, &bicycle(), WEST, EAST);
-    let (all, good) = keeps(&roads, &way, |r| r.wide / 4);
-    assert!(
-        all > 1_500 && good * 100 >= all * 93,
-        "{good} of {all} in its lane"
-    );
+    let (all, out) = keeps(&roads, &way, |r| r.wide / 4);
+    assert!(all > 1_200 && out.is_empty(), "{all}, {out:?}");
 }
 
 #[test]
@@ -168,12 +162,11 @@ fn it_goes_round_what_stands_in_its_lane() {
     let mut ground = land(three(), &[parked]);
     ground.about = vec![([-20 * M, -80 * M], 300_000), ([90 * M, 52 * M], 300_000)];
     let way = goes(&ground, &car(), WEST, EAST);
-    let (all, good) = keeps(&three(), &way, |r| r.wide / 4);
-    println!("past three: {all} on a road, {good} in its lane");
-    assert!(
-        all > 1_500 && good * 100 >= all * 60,
-        "{good} of {all} in its lane"
-    );
+    let (all, out) = keeps(&three(), &way, |r| r.wide / 4);
+    println!("past three: {all} poses in its lane, out of it {out:?}");
+    // A pose is some 15 cm: 15 m to come aside, the 4 m of the parked one and its own length, 15 m to come back.
+    let short = out.iter().all(|n| *n < 240);
+    assert!(all > 1_000 && out.len() == 3 && short, "{all}, {out:?}");
 }
 
 /// A short way over open ground is what it was without roads.
