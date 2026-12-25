@@ -224,7 +224,8 @@ impl Engine {
             let way = match back {
                 Some(way) => Some((way, None)),
                 None => {
-                    (self.place_aside(tree, b, crew, now, &a.went)).map(|(w, far)| (w, Some(far)))
+                    let to = self.place_aside(tree, b, crew, now, (&a.went, tips));
+                    to.map(|(w, far)| (w, Some(far)))
                 }
             };
             if let Some((way, far)) = way {
@@ -402,14 +403,15 @@ impl Engine {
     }
 
     /// The nearest place aside for `crew` and its part (the module's notes), none of them near one of `went`, and how
-    /// far off it is, µm.
+    /// far off it is, µm. For a part that `tips` where it is held, clear of that spot too: another like it may be brought
+    /// there first (#6503).
     fn place_aside(
         &self,
         tree: &Tree,
         b: &crate::bodies::Bodies,
         crew: Id,
         now: Micros,
-        went: &[Vec3],
+        (went, tips): (&[Vec3], bool),
     ) -> Option<(Return, i64)> {
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
@@ -454,8 +456,10 @@ impl Engine {
             // The part itself, put first, is on its way with them.
             work.remove(0);
         }
-        let lays = goal_of(tree, crew).map(|(p, own)| self.lays(tree, k.ground, (p, Some(own))));
-        let lays = lays.unwrap_or_default();
+        let but = |own| Some(own).filter(|_| !tips);
+        let lays = goal_of(tree, crew).map(|(p, own)| self.lays(tree, k.ground, (p, but(own))));
+        let mut lays = lays.unwrap_or_default();
+        lays.extend(tips.then_some(here));
         // 0 where the part shuts nobody's way to go on with the assembly, 1 where it only lies near one, 2 where it lies
         // on the spot of a part to come.
         let shuts = |by: [i64; 2]| {
