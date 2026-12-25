@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { MeshStandardMaterial } from 'three';
-import { Soup, distEdge, drapeArea, drapeAreaSteps, hf, inPoly, soupMesh, type RGB, type V3 } from './soup.ts';
+import { Soup, distEdge, drapeArea, drapeAreaSteps, hf, inPoly, overLand, soupMesh, type RGB, type V3 } from './soup.ts';
 
 type Outline = [number, number][];
 /** The routine as it was: every cell of the bounding box, every point against the whole outline. */
@@ -151,4 +151,9 @@ test('a wide flat (#10526): its middle in larger squares, no hole, the same heig
   const c = draw(hills), d = draw(hills, { cells: 4, edge: 10 }); assert.ok(d.tris > c.tris * 0.97, `${d.tris} of ${c.tris} on hills`);
   // on a saddle the two triangles of a large square leave what its four corners say in the middle: there the squares stay small, or the land would come through
   const saddle = (x: number, z: number) => x * z / 200, e = draw(saddle, { cells: 4, edge: 0 }); for (let i = 0; i < e.tris * 9; i += 9) { const m = [0, 1, 2].map((k) => (e.pos[i + k] + e.pos[i + 3 + k] + e.pos[i + 6 + k]) / 3); assert.ok(m[1] > saddle(m[0], m[2]), `${m[0].toFixed(1)}, ${m[2].toFixed(1)}: ${((m[1] - saddle(m[0], m[2])) * 100).toFixed(1)} cm over it`); }
+});
+test('what lies on the ground is laid by the land as it is drawn where that is higher, by 10 cm at most (#10581)', () => {
+  const bowl = (x: number, z: number) => (x * x + z * z) / 100, over = overLand(bowl); assert.ok(Math.abs(over(1, 0) - 0.02) < 1e-12, 'in the middle of a 2 m side that spans a hollow'); assert.equal(over(2, 4), bowl(2, 4)); assert.equal(overLand((x) => -x * x)(1, 0), -1, 'never below the ground');
+  const step = (x: number) => (x > 0.5 ? 5 : 0); assert.ok(Math.abs(overLand(step)(0.4, 0) - 0.1) < 1e-12, 'at a wall it stays by the ground');
+  for (let i = 0; i < 3000; i++) { const x = (i * 7.13) % 90 - 45, z = (i * 3.77) % 70 - 35, y = over(x, z); assert.equal(y, overLand(bowl)(x, z), 'the same whatever was asked before'); assert.ok(y >= bowl(x, z) && y <= bowl(x, z) + 0.1); }
 });
