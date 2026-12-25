@@ -37,6 +37,7 @@ pub mod orders;
 pub mod parts;
 pub mod place_classes;
 pub mod places;
+pub mod refill;
 pub mod removal;
 pub mod roam;
 pub mod said;
