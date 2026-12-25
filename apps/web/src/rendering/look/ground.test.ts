@@ -15,7 +15,7 @@ import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type F
 import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
 import { dressing } from './first-load.ts';
-import { dress, findGround, ground, laidOn, overPicture, undress } from './groups/ground.ts';
+import { dress, findGround, laidByHand, ground, laidOn, overPicture, undress } from './groups/ground.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import './groups/bounce.ts';
@@ -64,6 +64,12 @@ void test('ground is what the record names; glass, bodies that walk and its own 
   own.userData.lookGround = true; gone.visible = false; const body = new THREE.SkinnedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); scene.add(plain, wall, fern, pane, own, gone, body);
   const found = findGround(scene, ['lawn *'], ['fern']);
   assert.deepEqual(found.ground, [plain]); assert.deepEqual(found.standing.map((t) => [t.object.name, t.plant]), [['wall', false], ['fern', true]]);
+});
+
+void test('a stone path beside pale ground tiles has the colour of a land and is no earth all the same: people laid it', () => {
+  const tile = new THREE.Color('#dbd4c2'), of = (name: string) => mesh(name, new THREE.MeshStandardMaterial({ color: '#bdb5a5', roughness: 0.95 })); // roads.mesh.ts: stone flags
+  for (const name of ['road beacon-walk', 'plaza court', 'bridge b1']) { assert.ok(ofEarth(of(name), [tile]), 'by its colour it would be'); assert.ok(laidByHand(of(name)), name); }
+  for (const name of ['mesh mound', 'broadway home', '']) assert.equal(laidByHand(of(name)), false, name);
 });
 
 void test('a mound in the colour of the land is told as earth, by no name; a slab, wood, clay, brick, skin and glass are not', () => {
