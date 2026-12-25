@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+// What fills the time until everything of the look is there (#10581), on a Linux machine with NVIDIA cards, headless: one
+// first visit of a world's page as this checkout builds it, then repeat visits, each opened anew. The world, its stream and its
+// files come from the real servers, as for any visitor who only looks; the page's own files come from the build. Nothing is sent.
+//   node tools/look-proof/first-picture/run.mjs --world <address> --dist <built page, with source maps> --out <dir> [--visits 3] [--once] [--trace] [--hour 18:48] [--query '...'] [--card 0]
+// --once: whatever the look works out, it works out at once and lets everybody wait (window.__lookAtOnce), until all is there.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { browsersPath, resolvePlaywright } from '../../playtest/lib/platform.mjs';
+import { serveBuild } from '../serve.mjs';
+import { namer, table, until } from './table.mjs';
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, dist: { type: 'string' }, out: { type: 'string' }, name: { type: 'string', default: 'run' }, visits: { type: 'string', default: '3' }, once: { type: 'boolean' }, trace: { type: 'boolean' }, hour: { type: 'string', default: '18:48' }, card: { type: 'string', default: '0' }, query: { type: 'string', default: 'look=next&dpr=1' } } });
+const say = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a), OUT = resolve(o.out), dist = resolve(o.dist), mapOf = (f) => { try { return JSON.parse(readFileSync(join(dist, 'assets', `${f}.map`), 'utf8')); } catch { return null; } }, ALL = ['card gone', 'ground, whole', 'far land', 'plants', 'clay'];
+function told(r) {
+  const T = r.there, all = ['card gone', 'ground, whole', 'far land', 'plants', 'clay'], end = Math.max(...all.map((k) => T[k] ?? Infinity)), stop = Number.isFinite(end) ? end : r.pictures.at(-1);
+  const w = (n) => String(n).padStart(7), out = [`\n${r.name}: load ${r.load}, everything there ${Number.isFinite(end) ? `${(end / 1000).toFixed(1)} s` : `NOT YET at ${(stop / 1000).toFixed(1)} s (missing ${all.filter((k) => T[k] === undefined).join(', ')})`}, card gone ${((T['card gone'] ?? NaN) / 1000).toFixed(1)} s`];
+  out.push(`there after s: ${Object.entries(T).sort((a, b) => a[1] - b[1]).map(([k, v]) => `${k} ${(v / 1000).toFixed(1)}`).join(', ')}`, `the page's marks: ${r.marks.map(([k, v]) => `${k} ${(v / 1000).toFixed(1)}`).join(', ')}`);
+  out.push(`shaders: ${r.programs} asked for (${r.kinds} texts); time inside the calls, ms: ${Object.entries(r.card).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${Math.round(v)}`).join(', ')}; sent: pictures ${(r.shapes.texture / 1e6).toFixed(0)} MB, shapes ${(r.shapes.buffer / 1e6).toFixed(0)} MB`);
+  out.push(`workers: ${r.workers.map((x) => `${x.name} from ${x.first} to ${x.last}, busy ${Math.round(x.busy)}, ${x.answered}/${x.asked} answers`).join(' | ')}`, `longest holds: ${r.long.filter(([t]) => t < stop).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t, d]) => `${d} ms at ${(t / 1000).toFixed(1)} s`).join(', ')}`, `the processor until everything is there, ms:`);
+  for (const x of until(r.rows, stop, r.offset).slice(0, 26)) out.push(`${w(x.ms)}  ${x.stretch.padEnd(34)} from ${((x.from - r.offset) / 1000).toFixed(1)} to ${((x.by.findLastIndex((y) => y > 1) * 500 + 500 - r.offset) / 1000).toFixed(1)} s   ${x.most.slice(0, 2).join(' | ')}`);
+  if (r.gpu) out.push(`the card's own process, ms by half second: ${r.gpu.by.join(' ')}`, `  most: ${r.gpu.most.slice(0, 12).map(([n, v]) => `${Math.round(v)} ${n}`).join(', ')}`);
+  return out.join('\n');
+}
+
+/** Every process below this one. */
+function ours() {
+  const rows = execFileSync('ps', ['-eo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)), mine = new Set([process.pid]);
+  for (let grew = true; grew;) { grew = false; for (const [pid, up] of rows) if (!mine.has(pid) && mine.has(up)) { mine.add(pid); grew = true; } } return mine;
+}
+/** Throws when a process of ours is on a card that is not the allowed one. */
+function guard(where) {
+  const mine = ours(), on = execFileSync('nvidia-smi', ['-q', '-x'], { encoding: 'utf8' }).split('<gpu id=').slice(1).map((g, i) => ({ card: i, usedMB: Number(/<fb_memory_usage>[\s\S]*?<used>(\d+)/.exec(g)?.[1]), busy: /<gpu_util>([^<]*)/.exec(g)?.[1], mine: [...g.matchAll(/<process_info>[\s\S]*?<pid>(\d+)<\/pid>/g)].filter((m) => mine.has(+m[1])).length }));
+  say('cards', where, JSON.stringify(on)); if (on.some((c) => c.mine && c.card !== Number(o.card))) throw Error('our browser is on another card: closed');
+}
+mkdirSync(OUT, { recursive: true }); browsersPath(); const { chromium } = resolvePlaywright(), salt = `${Math.floor(Math.random() * 1e6) + 1e5}.5`, all = [], origin = new URL(o.world).origin; let browser;
+const down = async () => { await browser?.close().catch(() => {}); browser = null; }; for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await down(); process.exit(143); });
+try {
+  guard('before'); browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'] });
+  { const p = await browser.newPage(), by = await p.evaluate(() => { const gl = document.createElement('canvas').getContext('webgl2'), x = gl?.getExtension('WEBGL_debug_renderer_info'); gl?.clear(gl.COLOR_BUFFER_BIT); gl?.finish(); return gl && gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER); }); say('drawn by', by); guard('blank page'); if (!/NVIDIA/.test(by ?? '')) throw Error('not on a graphics card'); await p.close(); }
+  for (let v = 0; v <= Number(o.visits); v++) {
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, serviceWorkers: 'block', locale: 'en-US' }); await serveBuild(ctx, { world: o.world, dist });
+    await ctx.route(`${origin}/__blank`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' }));
+    await ctx.addInitScript({ content: `window.__firstSalt=${JSON.stringify(salt)};window.__lookAtOnce=${!!o.once};\n${readFileSync(new URL('./inpage.js', import.meta.url), 'utf8')}` }); const page = await ctx.newPage(); page.on('pageerror', (e) => say('page error', String(e.message).slice(0, 200)));
+    await page.goto(`${origin}/__blank`); const cdp = await ctx.newCDPSession(page), whole = await browser.newBrowserCDPSession(), events = []; whole.on('Tracing.dataCollected', ({ value }) => { for (const e of value) if (e.ph === 'X' || e.name === 'thread_name' || e.name === 'process_name') events.push({ pid: e.pid, tid: e.tid, ts: e.ts, dur: e.dur, name: e.name, args: e.ph === 'M' ? e.args : undefined }); });
+    if (o.trace) await whole.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['gpu', 'toplevel', 'disabled-by-default-gpu.service'], recordMode: 'recordUntilFull' } });
+    await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); const started = Date.now(), load = +loadavg()[0].toFixed(0);
+    await page.goto(`${o.world}?appcdn=0&hour=${o.hour}&${o.query}`, { waitUntil: 'commit', timeout: 60_000 });
+    const done = () => page.evaluate((all) => all.every((k) => window.__first.there[k] !== undefined), ALL), from = Date.now(); let since = 0;
+    while (Date.now() - from < 75_000) { await page.waitForTimeout(250); if (await done()) { since ||= Date.now(); if (Date.now() - since > 2500) break; } else since = 0; }
+    if (!v) guard('page open'); const { profile } = await cdp.send('Profiler.stop'); let gpu = null;
+    if (o.trace) { const end = new Promise((r) => whole.once('Tracing.tracingComplete', r)); await whole.send('Tracing.end'); await end; gpu = card(events); }
+    const r = await page.evaluate(() => { const { there, card, sent, workers, long, pictures, shapes, programs, kinds, origin } = window.__first, drawn = {}; window.__soulsEntity?.scene?.traverse?.((m) => { if (m.isMesh && /^eden-/.test(m.material?.name ?? '')) { const d = drawn[m.material.name] ??= { meshes: 0, corners: 0, triangles: 0 }; d.meshes++; d.corners += m.geometry.attributes.position?.count ?? 0; d.triangles += (m.geometry.index?.count ?? 0) / 3; } });
+      return { there, card, sent, workers, long, pictures, shapes, programs, kinds, origin, drawn, marks: performance.getEntriesByType('mark').filter((m) => m.name.startsWith('sim:')).map((m) => [m.name.slice(4), Math.round(m.startTime)]) }; });
+    const one = { name: `${o.name}: ${v ? `repeat visit ${v}` : 'first visit'}`, once: !!o.once, load, offset: Math.round(r.origin - started), rows: table(profile, namer(mapOf)), ...r, gpu }; all.push(one); console.log(told(one)); console.log('the dome drawn:', JSON.stringify(r.drawn));
+    await page.screenshot({ path: join(OUT, `${o.name}-${v}.jpg`), type: 'jpeg', quality: 80 }).catch((e) => say('no picture', String(e).slice(0, 120))); await ctx.close(); writeFileSync(join(OUT, `${o.name}.json`), JSON.stringify(all));
+  }
+} catch (e) { say('FAILED', String(e.stack).slice(0, 700)); process.exitCode = 1; } finally { await down(); say('all closed'); }
+/** What the browser's own process for the card did: time by half second, and by name, each without what it calls. */
+function card(events) {
+  const names = new Map(events.filter((e) => e.name === 'process_name').map((e) => [e.pid, e.args?.name])), mine = events.filter((e) => e.dur && /GPU/i.test(names.get(e.pid) ?? '')).sort((a, b) => a.ts - b.ts || b.dur - a.dur); if (!mine.length) return null;
+  const t0 = mine[0].ts, by = [], most = new Map(), open = new Map(); for (const e of mine) { const k = e.tid, stack = open.get(k) ?? []; while (stack.length && stack.at(-1).ts + stack.at(-1).dur <= e.ts) stack.pop(); most.set(e.name, (most.get(e.name) ?? 0) + e.dur / 1000); if (stack.length) most.set(stack.at(-1).name, most.get(stack.at(-1).name) - e.dur / 1000); else { const c = Math.floor((e.ts - t0) / 5e5); by[c] = (by[c] ?? 0) + e.dur / 1000; } stack.push(e); open.set(k, stack); }
+  return { by: Array.from(by, (x) => Math.round(x ?? 0)), most: [...most].sort((a, b) => b[1] - a[1]).slice(0, 25) };
+}
