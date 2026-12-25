@@ -2723,6 +2723,13 @@ impl EditQueue {
         Ok(())
     }
 
+    /// The snapshot that a newer one took the place of, to be let go of by the checker's thread (#10541).
+    fn done_with(&self, was: Option<Arc<buildsafe::BodySnapshot>>) {
+        if let Some(was) = was {
+            let _ = self.sent(CheckJob::Spent(vec![Box::new(was)]));
+        }
+    }
+
     /// `job`, which makes the walkers a new map, to the line of those that do (#10418): behind them, or before them when
     /// it had its turn already and is asked `again`. Whether it `ends` something says who goes first ([`Turns`]).
     #[allow(clippy::result_large_err)]
@@ -12935,8 +12942,10 @@ impl Clock {
         if let (Some(c), Some(b)) = (&self.edits, &self.bodies)
             && c.walkers.asked()
         {
-            c.walkers
+            let was = c
+                .walkers
                 .offer_map(b, self.replica.version(), c.offered.get());
+            c.done_with(was);
         }
     }
 
@@ -13353,9 +13362,10 @@ impl Clock {
                 w.want();
             }
             let tick = u64::try_from(n).unwrap_or(0);
-            w.offer_map(b, self.replica.version(), tick);
+            let was = w.offer_map(b, self.replica.version(), tick);
             if let Some(c) = &self.edits {
                 c.offered.set(tick);
+                c.done_with(was);
             }
         }
         if let Some(job) = next {
