@@ -8493,10 +8493,7 @@ impl Engine {
                     .or_else(|| carry.track.last().map(|t| (t.1, t.2)))
                     .or(from);
                 let selected = held.filter(|h| {
-                    !freely
-                        && h.holds.len() == 1
-                        && h.load == load
-                        && h.phase == grips::CARRY
+                    !freely && h.holds.len() == 1 && h.load == load && h.phase == grips::CARRY
                 });
                 let Some((h, start)) = selected
                     .zip(start)
