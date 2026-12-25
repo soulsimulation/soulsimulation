@@ -312,6 +312,42 @@ fn a_large_ground_dug_in_a_tile_is_told_as_that_tile() {
     ];
     assert_eq!(first[&4], Value::Array(vec![Value::Array(one)]));
 }
+/// A node with a small row is told whole at each change, a small ground too: a page takes rows alone for a large ground's
+/// tiles, and for nothing else.
+#[test]
+fn a_small_ground_dug_in_a_tile_is_told_whole() {
+    let h = header();
+    let land = id(&h, 1);
+    let tile = |x: u64, b: u8| {
+        Value::Array(vec![
+            Value::Uint(x),
+            Value::Uint(0),
+            Value::Bytes(vec![b; 1024]),
+        ])
+    };
+    let laid = Change::Set {
+        node: land,
+        field: 25,
+        to: Value::Array((0..40).map(|x| tile(x, 0)).collect()),
+        by: None,
+    };
+    let dig = Change::Rows {
+        node: land,
+        field: 25,
+        rows: vec![tile(3, 1)],
+        len: None,
+    };
+    let mut s = State::start(h.zone, h.kinds[0].clone());
+    for (n, node, change) in [(0, h.zone, create(&h, land, h.zone)), (1, land, laid)] {
+        s.apply_entry(&h, &effect(n, 0, node, vec![change]))
+            .unwrap();
+    }
+    let es = [effect(2, 1_000_000, land, vec![dig])];
+    let t = read(&h, &archived(&h, &s, &es), 0);
+    assert_eq!(t.transitions.len(), 1);
+    assert!(t.transitions[0].rows.is_empty());
+    assert!(t.transitions[0].nodes.contains_key(&land));
+}
 #[test]
 fn cross_parent_reparent_is_refused_not_an_omitted_descendant() {
     let h = header();
