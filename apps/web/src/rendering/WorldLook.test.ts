@@ -38,6 +38,9 @@ void test('material detail: lit materials only, one shared strength uniform, cla
  // normal/matcap materials include normal_fragment_maps but not lights_pars_begin: the guard keeps them compiling
  assert.ok(THREE.ShaderChunk.normal_fragment_maps.includes('#if defined( EDEN_DETAIL_PARS ) && ( defined( STANDARD ) || defined( LAMBERT ) || defined( PHONG ) || defined( TOON ) )'));
  assert.ok(THREE.ShaderChunk.lights_pars_begin.includes('#define EDEN_DETAIL_PARS'));
+ // from high up the ground's patches gather over broad ones: from 25 m on, on ground only, without a texture
+ const high=THREE.ShaderChunk.normal_fragment_maps.split('float edenHigh = ')[1]?.split('edenPatch = mix')[0]??'';
+ assert.ok(high.startsWith('smoothstep( 25.0, 90.0, cameraPosition.y - edenP.y ) * edenUp')&&!/texture/.test(high));
  const u=THREE.ShaderLib.standard.uniforms.uEdenDetail.value,clone=THREE.UniformsUtils.clone(THREE.ShaderLib.standard.uniforms).uEdenDetail.value;
  assert.equal(clone,u,'per-material uniform clones share the plain object');
  setMaterialDetail(3);assert.equal(u.x,1);setMaterialDetail(-1);assert.equal(u.x,0);

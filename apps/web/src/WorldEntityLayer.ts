@@ -45,8 +45,10 @@ import {isGrowingDef, plantGroup, plantLookOf, posePlants, type PlantGroup, type
 import {itemDiffAhead} from './item-diff-clock.ts';
 import {beginOpeningMotion,stepOpeningMotion,type OpeningMotion} from './opening-motion.ts';
 import { EntityInstancer, instanceable } from './EntityInstancer.ts';
+import { flatsOn, landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
 import { terrainColorFor, terrainColorDeferred, groundRealismFor, horizonBaseFor } from './gen-mesh/ground-palette.ts';
 import { mottleSector } from './gen-mesh/terrain-mottle.ts';
+import { edgePaint } from './gen-mesh/areas.mesh.ts';
 import { viewPast } from './atmosphere/sky-depth.ts';
 import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
@@ -1742,7 +1744,7 @@ export class WorldEntityLayer {
     this.materials.clear();
     for (const o of this.waterGroup.children) (o as THREE.Mesh).geometry.dispose(); this.watersShown = null;
     this.waterGroup.clear(); this.terrainGroup.clear(); this.thingsGroup.clear();
-    if (this.horizon) { this.horizon.geometry.dispose(); (this.horizon.material as THREE.Material).dispose(); this.horizon = null; }
+    if (this.horizon) { this.horizon.traverse((o) => { (o as THREE.Mesh).geometry.dispose(); ((o as THREE.Mesh).material as THREE.Material).dispose(); }); this.horizon = null; }
     this.active = false; this.model = null;
   }
 
@@ -1894,6 +1896,7 @@ export class WorldEntityLayer {
     const c = new THREE.Color();
     const palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
     const terrainColor = terrainColorFor(palette), deferred = deferMottle ? terrainColorDeferred(palette) : null;
+    const [ex0, ez0, ex1, ez1] = m.ground().extent, painted = x0 < ex0 || z0 < ez0 || x0 + w > ex1 || z0 + d > ez1 ? edgePaint(m) : null;   // the last metres, past the world's edge, wear the paint that reaches it
     const nv = (nx + 1) * (nz + 1), rgb = deferred ? new Float64Array(nv * 3) : null, xz = deferred ? new Float64Array(nv * 2) : null, mottled: number[] = [];
     for (let j = 0; j <= nz; j++) { if (j % 16 === 15) yield; for (let i = 0; i <= nx; i++) {
       const x = x0 + i * step, z = z0 + j * step;
@@ -1901,10 +1904,11 @@ export class WorldEntityLayer {
       const k = (j * (nx + 1) + i) * 3;
       pos[k] = x; pos[k + 1] = y; pos[k + 2] = z;
       const slope = coarse ? coarse.slope(i, j) : terrain.slope(Math.min(x, x0 + w - 1e-3), Math.min(z, z0 + d - 1e-3));
+      const on = painted && (x < ex0 || z < ez0 || x > ex1 || z > ez1) ? painted(x, z) : null;
       if (deferred) {   // the colour before the mottling now; the mottling (playa-mottle.ts) after, in a worker
-        if (deferred(c, y, slope, m.constants.base)) mottled.push(k / 3);
+        if (on) c.setRGB(...on); else if (deferred(c, y, slope, m.constants.base)) mottled.push(k / 3);
         rgb![k] = c.r; rgb![k + 1] = c.g; rgb![k + 2] = c.b; xz![k / 3 * 2] = x; xz![k / 3 * 2 + 1] = z;
-      } else terrainColor(c, y, slope, m.constants.base, x, z);
+      } else if (on) c.setRGB(...on); else terrainColor(c, y, slope, m.constants.base, x, z);
       col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
     } }
     yield;
@@ -2020,20 +2024,25 @@ export class WorldEntityLayer {
   }
   /** A ring of low hills beyond the extent so the edge of the world is a horizon, not a cliff. */
   private buildHorizon() {
-    if (this.horizon) { this.group.remove(this.horizon); this.horizon.geometry.dispose(); }
+    if (this.horizon) { this.group.remove(this.horizon); this.horizon.traverse((o) => { (o as THREE.Mesh).geometry.dispose(); if (o !== this.horizon) ((o as THREE.Mesh).material as THREE.Material).dispose(); }); }
     const m = this.model!, c = new THREE.Color();
     // its near colour is the world's ground (a desert world's horizon is desert), fading into the sky's haze
     const near = new THREE.Color(horizonBaseFor((m.state as { ground?: { palette?: string } }).ground?.palette)), haze = new THREE.Color(0x9fb3c8);
     // t4-phone: the heights along the edge from the ground recipe at each point (no bake of every tile along the world's edge:
     // ~0.1 s of 4x CPU before a phone's poster); the same heights as the tiles' within their 1 m interpolation
     const heights = (x: number, z: number) => fixedTerrain(m.terrain) ? m.terrain.sample(x, z) : heightAt(groundForTile(m.terrain.ground, Math.floor(x / TILE_M), Math.floor(z / TILE_M)), x, z);
-    const [tx0, tz0, tx1, tz1] = this.tileRange(); // the land is drawn to its last tile's edge
-    const { position, index, far } = landBeyond([tx0 * TILE_M, tz0 * TILE_M, (tx1 + 1) * TILE_M, (tz1 + 1) * TILE_M], heights, { base: m.constants.base, seed: hashSeed(m.seed), under: this.land ? 3 : 0.5 });
-    const col = far.flatMap((f) => { c.set(near).lerp(haze, f * 0.9); return [c.r, c.g, c.b]; });
+    const [tx0, tz0, tx1, tz1] = this.tileRange(), land = [tx0 * TILE_M, tz0 * TILE_M, (tx1 + 1) * TILE_M, (tz1 + 1) * TILE_M] as const; // the land is drawn to its last tile's edge
+    // on a phone the hills are the world's end, a coarse ring gone in the haze; else land goes on behind them (#10677)
+    const goesOn = landGoesOn(), { position, index, far, lump, outer } = landBeyond(land, heights, { base: m.constants.base, seed: hashSeed(m.seed), under: this.land ? 3 : 0.5, goesOn });
+    const col = far.flatMap((f, i) => { c.set(near).lerp(haze, f * (goesOn ? 0.12 : 0.9)).multiplyScalar(1 + 0.07 * lump[i] * Math.min(1, f * 4)); return [c.r, c.g, c.b]; });
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(index); g.computeVertexNormals();
     this.horizon = new THREE.Mesh(g, this.material('horizon', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, fog: true })));
+    const cx = (land[0] + land[2]) / 2, cz = (land[1] + land[3]) / 2;
+    if (goesOn) flatsOn(this.horizon.material as THREE.MeshStandardMaterial, [cx, cz, land[2] - cx, land[3] - cz], near.g > near.r);
     this.horizon.name = 'entity-horizon'; this.horizon.userData.cameraTransparent = true;
+    // #10677: past the hills the land goes on as far as an eye up in the air sees it
+    if (goesOn) this.horizon.add(plainBeyond(this.horizon.material as THREE.MeshStandardMaterial, cx, cz, m.constants.base + 8, c.set(near).lerp(haze, 0.12), (a) => outer(a) * 0.98));
     this.group.add(this.horizon);
   }
 
