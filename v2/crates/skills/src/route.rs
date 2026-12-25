@@ -1145,7 +1145,7 @@ impl Skill for Route {
             let (off, end) = mouth([p.x, p.z]);
             // Out of the mouth: away from the end; standing on it (a gap of 0, the closest case, #7664: it reached
             // the end in the tick another was let in from the far one), back the way it came, else away from the
-            // nearest body, so the one let in never lands on it.
+            // nearest body, else to where the ground is, so the one let in never lands on it.
             let out = if off > 0 {
                 Some(([p.x - end.x, p.z - end.z], off))
             } else {
@@ -1158,6 +1158,23 @@ impl Skill for Route {
                             .filter(|(_, d, _)| *d > 0)
                             .min_by_key(|(_, d, id)| (*d, *id))
                             .map(|(o, d, _)| (o, d))
+                    })
+                    .or_else(|| {
+                        // A new route, and nobody near: the side the ground lets it go farthest to, first away from
+                        // where the link leads. Else two of them, one on each end of a stair, stand there for ever.
+                        let on = self.legs.get(self.leg + 1)?.to;
+                        let back = [p.x - on.x, p.z - on.z];
+                        let (l, half) = (len(back), self.speed / 2);
+                        let [x, z] = (l > 0).then(|| back.map(|c| c * half / l))?;
+                        let goes = |w| {
+                            host.step_position(walking(w), self.tick)
+                                .map_or(0, |q| len([q.x - p.x, q.z - p.z]))
+                        };
+                        [[x, z], [-z, x], [z, -x], [-x, -z]]
+                            .into_iter()
+                            .map(|w| (goes(w), w))
+                            .reduce(|a, b| if b.0 > a.0 { b } else { a })
+                            .map(|(_, w)| (w, half))
                     })
             };
             if off < KEEP
