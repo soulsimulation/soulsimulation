@@ -32,6 +32,10 @@ test('by the shore the ground does not step at the world\'s edge down to the wat
     if (inside > LEVEL - 0.5) assert.ok(Math.abs(inside - past) < (inside > LEVEL ? 0.03 : 0.3), `x ${edge}, ${d} m past the coast: ${inside.toFixed(3)} inside, ${past.toFixed(3)} past it`);
   }
 });
+test('the ground keeps its height as far as the lake goes, for the world\'s paint lies on it to there, and is gone 60 m on', () => {
+  const by = far['far land: ground by the shore'];
+  for (const s of [-1, 1]) { for (let x = 645; x < 798; x += 9) for (const d of [-20, -5, 0, 3]) { const want = terrain.sample(s * 639.95, coast(s * 639.95) + d), is = height(by, s * x, coast(s * x) + d); assert.ok(Math.abs(want - is) < 0.05, `x ${s * x}, ${d} m: ${is.toFixed(3)}, at the edge ${want.toFixed(3)}`); } assert.ok(Number.isNaN(height(by, s * 860, coast(s * 860)))); }
+});
 test('the far sea begins under the lake\'s end, not beside it: no row of dots over the water', () => {
   const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
   (far['far land: sea water'].material as THREE.Material).onBeforeCompile(shader as never, undefined as never);

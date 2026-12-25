@@ -363,15 +363,18 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   // and sinks into the ring at its end and, softly, at its two sides.
   const lake = sea?.still ? (m.ground().waters.find((w) => w.area && Math.abs(w.level - sea.level) < 0.05)?.area as V2[] | undefined) : undefined, lakeBox = lake && bbox(lake, 0);
   if (lake && lakeBox) {
-    const cut = (a: V2, b: V2) => [0, 1].some((k) => [lakeBox[k], lakeBox[k + 2]].some((v) => Math.abs(a[k] - v) < 0.01 && Math.abs(b[k] - v) < 0.01)), b = new Buf(), n = lake.length, WIDE = 34;
+    const cut = (a: V2, b: V2) => [0, 1].some((k) => [lakeBox[k], lakeBox[k + 2]].some((v) => Math.abs(a[k] - v) < 0.01 && Math.abs(b[k] - v) < 0.01)), b = new Buf(), n = lake.length, WIDE = 34, SINK = 40;
     const first = lake.findIndex((p, i) => cut(lake[(i + n - 1) % n], p) && !cut(p, lake[(i + 1) % n])), shore: V2[] = first < 0 ? [] : [lake[first]];
     for (let i = first; shore.length && i < first + n && !cut(lake[i % n], lake[(i + 1) % n]); i++) shore.push(lake[(i + 1) % n]);
     const from = (p: V2) => ([0, 1] as const).flatMap((k) => ([k, k + 2] as const).filter((e) => Math.abs(p[k] - rect[e]) < 0.01).map((e) => ({ k, inward: e < 2 ? 0.05 : -0.05 })))[0];
     for (const found of shore.length ? outsideRect(shore, rect) : []) {
-      const piece = from(found[0]) ? found : [...found].reverse(), start = from(piece[0]); if (!start) continue;   // it begins at the world's edge
+      const piece = from(found[0]) ? [...found] : [...found].reverse(), start = from(piece[0]); if (!start) continue;   // it begins at the world's edge
+      // what the world paints reaches to the lake's end: the ground goes on past that along the far sea's shore, and sinks only there
+      const sp = farSea!.poly, e = piece[piece.length - 1], f = piece[piece.length - 2], off = (p: V2) => (p[0] - e[0]) * (e[0] - f[0]) + (p[1] - e[1]) * (e[1] - f[1]), near = sp.reduce((best, p, i) => (Math.hypot(p[0] - e[0], p[1] - e[1]) < Math.hypot(sp[best][0] - e[0], sp[best][1] - e[1]) ? i : best), 0), by = off(sp[(near + 1) % sp.length]) > off(sp[(near + sp.length - 1) % sp.length]) ? 1 : sp.length - 1;
+      for (let i = near, k = 0, left = SINK; left > 0 && k < sp.length; k++, i = (i + by) % sp.length) { const last = piece[piece.length - 1], q = sp[i], l = Math.hypot(q[0] - last[0], q[1] - last[1]); if (off(q) <= 0 || l < 0.01) continue; const t = Math.min(1, left / l); piece.push([last[0] + (q[0] - last[0]) * t, last[1] + (q[1] - last[1]) * t]); left -= l; }
       const [x0, z0] = piece[0], side = (p: V2, o: number): V2 => (start.k ? [p[0] + o, p[1]] : [p[0], p[1] + o]), section = Array.from({ length: 2 * WIDE + 1 }, (_, i) => { const [x, z] = side([x0, z0], i - WIDE); return m.terrain.sample(start.k ? x : x + start.inward, start.k ? z + start.inward : z); });
       const way = resample(piece, 6), long = way.reduce((l, p, i) => l + (i ? Math.hypot(p[0] - way[i - 1][0], p[1] - way[i - 1][1]) : 0), 0); let gone = 0;
-      const rows = way.map((p, i) => { gone += i ? Math.hypot(p[0] - way[i - 1][0], p[1] - way[i - 1][1]) : 0; const sink = 1.5 * sstep(long - 40, long, gone); return section.map((y, j) => { const [x, z] = side(p, j - WIDE), d = detailAt(x, z, 0); return b.v(x, y - sink - 0.15 * sstep(WIDE - 8, WIDE, Math.abs(j - WIDE)) * sstep(0, 10, gone), z, colourAt(x, z, 0), d); }); });
+      const rows = way.map((p, i) => { gone += i ? Math.hypot(p[0] - way[i - 1][0], p[1] - way[i - 1][1]) : 0; const sink = 1.5 * sstep(long - SINK, long, gone); return section.map((y, j) => { const [x, z] = side(p, j - WIDE), d = detailAt(x, z, 0); return b.v(x, y - sink - 0.15 * sstep(WIDE - 8, WIDE, Math.abs(j - WIDE)) * sstep(0, 10, gone), z, colourAt(x, z, 0), d); }); });
       const a = b.pos.slice(rows[0][0] * 3, rows[0][0] * 3 + 3), up = (way[1][0] - a[0]) * (side([0, 0], 1)[1]) - (way[1][1] - z0) * (side([0, 0], 1)[0]) > 0;
       for (let i = 1; i < rows.length; i++) for (let j = 1; j < section.length; j++) { const [p, q, s, t] = [rows[i - 1][j - 1], rows[i][j - 1], rows[i - 1][j], rows[i][j]]; if (up) b.quad(p, q, s, t); else b.quad(p, s, q, t); }
     }
