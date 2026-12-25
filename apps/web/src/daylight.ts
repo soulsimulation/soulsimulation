@@ -156,7 +156,7 @@ export class Daylight {
   update(datetime: string | null) {
     const key = datetime ? `${datetime}|${siteNorthOffset()}` : 'none';
     if (key === this.key) return;
-    this.key = key;this.datetime=datetime;
+    this.key = key;this.datetime=datetime;this.hemi.userData.skyShare=this.skyShare; // for what has no sky map (gen-mesh/scenery.mesh.ts)
     if (!datetime) { // no clock yet: a soft midday so the camp reads
       this.daylightFactor=null;
       this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(20, 35, 15));

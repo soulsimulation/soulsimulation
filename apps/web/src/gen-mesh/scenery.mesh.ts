@@ -575,8 +575,9 @@ ${relief ? `  vec3 air = uHaze * uLight;
     // rock under the sun shows the colour of the land it stands in (never brighter than the sky, however pale the world has it), in its own shade the colour the world gives the range; the air
     // before it has something of the sky low down, as that is just now
     vec3 n = normalize(vStands); float grey = dot(vColor, vec3(0.2126, 0.7152, 0.0722));
-    c = vColor * uSkyLit * (0.38 + 0.42 * n.y) + (0.3 * vColor + uRock * grey * 3.75 / (1.0 + 14.7 * grey)) * uSunFar * max(dot(n, uSunAt), 0.0);
-    if (uFarReach > 0.0) air = mix(air, farSky(vFarTo), 0.15);
+    float dims = 1.0;   // under the look's own sky: as much as it dims all far land (rendering/look/sky/dome.ts)
+    c = vColor * min(uSkyLit * (0.38 + 0.42 * n.y), vec3(uLight)) + (0.3 * vColor + uRock * grey * 3.75 / (1.0 + 14.7 * grey)) * uSunFar * max(dot(n, uSunAt), 0.0); c *= dims;
+    if (uFarReach > 0.0) air = mix(air, uFarSky, 0.15);
   }
 ` : ''}  // the long-range haze, then the scene's own air (the same exp² fog as every lit thing, up to the view's reach)
   float farF = (1.0 - exp(-vD / uVis)) * vHz;
@@ -606,8 +607,8 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     return [{ from, to, d: Math.max(2500, num(o.d, 15000)), h: Math.max(1, num(o.h, 500)), rough: Math.max(0, Math.min(1, num(o.rough, 0.5))), c: rgb(isHex(o.c) ? o.c : '#7d7a86'), c2: isHex(o.c2) ? rgb(o.c2) : null, bands: num(o.bands, 0.35), haze: Math.max(0, num(o.haze, 1)), seed: num(o.seed, seed + i * 17) | 0, profile: Array.isArray(o.profile) ? (o.profile as unknown[]).map((v) => Math.max(0, Math.min(1.5, num(v, 0.5)))) : null, foot: Math.max(0, Math.min(1, num(o.foothills, 0.5))) }];
   });
   // foothills: a lower, nearer front range under each range (`foothills` 0 = none), darker, its own ridges
-  const ranges: (Range & { front?: boolean })[] = [...given];
-  for (const r of given) if (r.foot > 0) ranges.push({ ...r, d: r.d * 0.9, h: r.h * 0.42 * r.foot * 0.9, c: mul(r.c, 0.86), c2: r.c2 ? mul(r.c2, 0.86) : null, seed: r.seed + 999, profile: null, rough: Math.min(1, r.rough + 0.2), front: true });
+  const ranges: (Range & { front?: boolean; wall?: boolean })[] = given.map((r) => ({ ...r, wall: r.rough < WALL }));   // the hills before a wall keep its light
+  for (const r of given) if (r.foot > 0) ranges.push({ ...r, d: r.d * 0.9, h: r.h * 0.42 * r.foot * 0.9, c: mul(r.c, 0.86), c2: r.c2 ? mul(r.c2, 0.86) : null, seed: r.seed + 999, profile: null, rough: Math.min(1, r.rough + 0.2), front: true, wall: r.rough < WALL });
   ranges.sort((a, b) => b.d - a.d);   // far first; each nearer range a depth layer in front
   const wo = P.water as Record<string, unknown> | null | undefined;
   const water = wo ? { from: num(wo.from, 135), to: num(wo.to, 225), c: rgb(isHex(wo.c) ? wo.c : '#5d93b8'), far: rgb(isHex(wo.far) ? wo.far : '#a9c7dc') } : null;
@@ -660,7 +661,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
       for (let o = 0; o < 6; o++) { ridge += Math.pow(1 - Math.abs(vn1((b / ang) * f, r.seed + o * 3) * 2 - 1), 1.6) * amp; sum += amp; amp *= 0.55; f *= 2.05; }
       return r.h * env * prof * Math.max(0.05, 1 - r.rough + r.rough * ((ridge / sum) * 1.7 - 0.3));
     };
-    const relief = goesOn && r.rough >= WALL, grid: { b: number; y: number; rr: number }[][] = [];
+    const relief = goesOn && !r.wall, grid: { b: number; y: number; rr: number }[][] = [];
     if (!relief) for (let i = 0; i <= n; i++) {
       const b = bAt(i), h = height(b), spur = (vn1((b / ang) * 5.3, r.seed + 41) - 0.5) * 1.4;
       grid.push(FR.map((f, k) => {
@@ -713,7 +714,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   const day = new THREE.Color('#a6bed0'), dayL = day.r * 0.2126 + day.g * 0.7152 + day.b * 0.0722;
   // level ground's light, as MeshStandardMaterial sees it (albedo/π × (sun·up + sky + ambient)); lights found once a second
   let lights: THREE.Light[] = [], found = -Infinity;
-  const sun = new THREE.Vector3(), lit = uniforms.uGroundLit.value as THREE.Color, tmp = new THREE.Color();
+  const sun = new THREE.Vector3(), more = new THREE.Color(), lit = uniforms.uGroundLit.value as THREE.Color, tmp = new THREE.Color();
   mesh.onBeforeRender = (_r, scene) => {
     readSky(scene);
     const bg = scene.background as THREE.Color | null;
@@ -721,16 +722,16 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     uniforms.uLight.value = LONG_AIR.uFarLight.value = Math.max(0.05, Math.min(1.1, l));
     const now = performance.now();
     if (now - found > 1000) { found = now; lights = []; scene.traverse((o) => { const L = o as THREE.Light; if (L.isLight && L.visible) lights.push(L); }); }
-    lit.setRGB(0, 0, 0); hour.uSunLit.value.setRGB(0, 0, 0); hour.uSunFar.value.setRGB(0, 0, 0); let most = 0;   // uSunFar: a low sun's light is twice as warm out there, having come and gone through the air
+    more.setRGB(0, 0, 0); lit.setRGB(0, 0, 0); hour.uSunLit.value.setRGB(0, 0, 0); hour.uSunFar.value.setRGB(0, 0, 0); let most = 0;   // uSunFar: a low sun's light is twice as warm out there, having come and gone through the air
     for (const L of lights) {
       if ((L as THREE.DirectionalLight).isDirectionalLight) { const d = L as THREE.DirectionalLight; sun.setFromMatrixPosition(d.matrixWorld).sub(tmpV.setFromMatrixPosition(d.target.matrixWorld)).normalize(); lit.add(tmp.copy(d.color).multiplyScalar(d.intensity * Math.max(0, sun.y))); if (d.castShadow && d.intensity > most) { most = d.intensity; hour.uSunAt.value.copy(sun); hour.uSunLit.value.copy(d.color).multiplyScalar(d.intensity / Math.PI); hour.uSunFar.value.copy(hour.uSunLit.value).multiply(d.color); } }
-      else if ((L as THREE.HemisphereLight).isHemisphereLight) lit.add(tmp.copy(L.color).multiplyScalar(L.intensity));
+      else if ((L as THREE.HemisphereLight).isHemisphereLight) { lit.add(tmp.copy(L.color).multiplyScalar(L.intensity)); const share = (L.userData.skyShare as number | undefined) ?? 1; if (share > 0 && share < 1) more.add(tmp.multiplyScalar(1 / share - 1)); }
       else if ((L as THREE.AmbientLight).isAmbientLight) lit.add(tmp.copy(L.color).multiplyScalar(L.intensity));
     }
     if (!lights.length) lit.setRGB(Math.PI, Math.PI, Math.PI);
     lit.multiplyScalar(1 / Math.PI);
     // the sky's share: all that lights level ground but the sun, which is the light that throws the near ground's shadows
-    const own = hour.uSunLit.value, y = Math.max(0, hour.uSunAt.value.y); hour.uSkyLit.value.setRGB(Math.max(0, lit.r - own.r * y), Math.max(0, lit.g - own.g * y), Math.max(0, lit.b - own.b * y));
+    const own = hour.uSunLit.value, y = Math.max(0, hour.uSunAt.value.y); hour.uSkyLit.value.setRGB(Math.max(0, lit.r - own.r * y), Math.max(0, lit.g - own.g * y), Math.max(0, lit.b - own.b * y)).add(more.multiplyScalar(1 / Math.PI));   // `more`: what a sky map lights the near ground with in the lamp's place
   };
   mesh.userData.panorama = { tris: drawn.length / 3, ranges: ranges.length };
   const group = new THREE.Group(); group.name = 'panorama'; group.add(mesh); group.userData.cameraTransparent = true;

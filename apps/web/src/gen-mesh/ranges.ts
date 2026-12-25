@@ -42,7 +42,7 @@ export function reliefOf(r: Rising, line: Float32Array): Relief {
   const H = new Float32Array(columns * DEEP), R = new Float32Array(columns * DEEP), S = new Float32Array(columns * DEEP), crest = new Float32Array(columns), eye = r.h * 0.2;   // looked at from a little above the plain
   const cut = Math.min(0.9, 0.36 + r.rough * 1.1);
   // the mountains' bodies follow the crest without its teeth: each of those would run down to the foot as a fold, like a curtain
-  const reach = Math.max(1, Math.round((r.h * 0.45) / along)), body = new Float32Array(columns); let sum = 0;
+  const reach = Math.min(columns, Math.max(1, Math.round((r.h * 0.45) / along))), body = new Float32Array(columns); let sum = 0;
   for (let c = -reach; c < columns; c++) { if (c + reach < columns) sum += line[c + reach]; if (c > reach) sum -= line[c - reach - 1]; if (c >= 0) body[c] = sum / (Math.min(columns - 1, c + reach) - Math.max(0, c - reach) + 1); }
   for (let c = 0; c < columns; c++) {
     const tall = body[c], X = (c * along) / size;
