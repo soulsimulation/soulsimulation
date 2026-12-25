@@ -74,7 +74,7 @@ fn print(to: To, lines: Receiver<Line>) {
     }
 }
 
-/// Queues the line, never waiting; given back if there was no room.
+/// Queues the line, never waiting; given back if there was no room, or no printer.
 fn queue(to: To, text: Option<String>, done: Option<Sender<()>>) -> Result<(), Option<String>> {
     let printer = PRINTERS[to as usize].get_or_init(|| {
         let (tx, rx) = sync_channel(QUEUED);
@@ -93,9 +93,16 @@ fn queue(to: To, text: Option<String>, done: Option<Sender<()>>) -> Result<(), O
     })
 }
 
+/// Whether the stream's printer could not start: a line is then written by the thread that says it, or nobody would.
+fn no_printer(to: To) -> bool {
+    matches!(PRINTERS[to as usize].get(), Some(None))
+}
+
 fn say(to: To, text: String) {
-    if queue(to, Some(text), None).is_err() {
-        LOST[to as usize].fetch_add(1, Ordering::Relaxed);
+    match queue(to, Some(text), None) {
+        Err(Some(text)) if no_printer(to) => write(to, text),
+        Err(_) => _ = LOST[to as usize].fetch_add(1, Ordering::Relaxed),
+        Ok(()) => {}
     }
 }
 
@@ -137,7 +144,11 @@ fn written(lines: Vec<(To, String)>, until: Instant) {
     for (to, mut text) in lines.chain(marks) {
         while let Err(back) = queue(to, text, Some(done.clone())) {
             text = back;
-            if !matches!(PRINTERS[to as usize].get(), Some(Some(_))) || Instant::now() >= until {
+            if no_printer(to) {
+                text.into_iter().for_each(|text| write(to, text));
+                break;
+            }
+            if Instant::now() >= until {
                 break;
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -170,4 +181,57 @@ pub fn flush(within: Duration) {
 pub fn exit(code: i32, lines: Vec<(To, String)>) -> ! {
     written(lines, Instant::now() + EXIT_WITHIN);
     std::process::exit(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::{Command, Stdio};
+
+    /// #6395: this library's own `eprintln!` on a clock waits for nobody, and every line of it is there. This test again
+    /// as a child whose stderr nobody reads until it has said more than a pipe holds.
+    #[test]
+    fn i6395_this_librarys_own_lines_never_hold_the_clock() {
+        const CHILD: &str = "SIM_SAID_MACRO";
+        const NAME: &str = "said::tests::i6395_this_librarys_own_lines_never_hold_the_clock";
+        const SAID: usize = 3_000;
+        let line = |k: usize| format!("line {k} of what a clock said while nothing was read");
+        if std::env::var_os(CHILD).is_some() {
+            let clock = std::thread::spawn(move || {
+                crate::commit::mark_clock_thread();
+                (0..SAID).for_each(|k| eprintln!("{}", line(k)));
+            });
+            clock.join().expect("the clock says it all");
+            println!("\nall said");
+            flush(Duration::from_secs(20));
+            return;
+        }
+        let mut c = Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env(CHILD, "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the child runs");
+        let mut out = BufReader::new(c.stdout.take().expect("its stdout")).lines();
+        let (tx, all_said) = channel();
+        let reader = std::thread::spawn(move || {
+            let said = out.by_ref().map_while(Result::ok).any(|l| l == "all said");
+            let _ = tx.send(said);
+            out.for_each(drop);
+        });
+        let never_waited = all_said.recv_timeout(Duration::from_secs(20)) == Ok(true);
+        if !never_waited {
+            c.kill().expect("it ends");
+        }
+        let mut err = String::new();
+        let mut from = c.stderr.take().expect("its stderr");
+        from.read_to_string(&mut err).expect("its stderr reads");
+        c.wait().expect("it ended");
+        reader.join().expect("its stdout reads");
+        assert!(never_waited, "the clock said it all while nothing was read");
+        let told = err.lines().filter(|l| l.starts_with("line "));
+        assert!(told.eq((0..SAID).map(line)), "all of it, in order");
+    }
 }

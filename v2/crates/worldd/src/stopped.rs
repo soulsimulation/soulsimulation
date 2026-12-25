@@ -305,8 +305,8 @@ mod tests {
 
     /// #5634: a world asked to stop before any stop hook is set (start-up, recovery, a public stream still refused)
     /// ends by the signal within the line's half second, whether its stderr is read (the line said), has no reader, or
-    /// is a full pipe nothing reads. One that is read late (#6395) has all the clock said, then the line. The handler wrote the line itself before: a full pipe held the thread that took
-    /// the signal, and the world ran on.
+    /// is a full pipe nothing reads. One that is read late (#6395) has all the clock said, then the line. The handler
+    /// wrote the line itself before: a full pipe held the thread that took the signal, and the world ran on.
     // Real processes on the real clock.
     #[allow(clippy::disallowed_methods)]
     #[test]
