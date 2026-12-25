@@ -6,7 +6,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Entity, StoredDef } from '@souls/world-compiler';
-import { oneOfEqual, VARIANT_CAP, variantCount, variantOf } from './material-variants.ts';
+import { RainbowThings, holdRainbow } from '../atmosphere/rainbow-things.ts';
+import { WindPatches } from '../atmosphere/wind.ts';
+import { buildingOf, shareInBuilding, VARIANT_CAP, variantCount, variantOf } from './material-variants.ts';
 import { quantizeGlow, setClockNight, STEADY_WOBBLE_HZ, steadyGlowAt, syncLightGlow } from './motion.ts';
 import { mergedMaterialCount, mergeStatic } from './static-merge.ts';
 
@@ -121,12 +123,32 @@ test('#1588: the shared steady glow level steps at most ~4 times a second (day, 
   setClockNight(null);
 });
 
-test('equal materials of different files are one: equal in every number, in their maps and in their name', () => {
-  const make = (name = 'clay', edit: (m: THREE.MeshPhysicalMaterial) => void = () => {}) => { const m = new THREE.MeshPhysicalMaterial({ name, color: '#aa5533', roughness: 0.4, clearcoat: 0.3 }); m.userData.edenAsset = true; edit(m); return m; }, first = make();
-  assert.equal(oneOfEqual(first), first); assert.equal(oneOfEqual(make()), first); assert.equal(oneOfEqual(first), first);
+const clay = (name = 'clay', edit: (m: THREE.MeshPhysicalMaterial) => void = () => {}) => { const m = new THREE.MeshPhysicalMaterial({ name, color: '#aa5533', roughness: 0.4, clearcoat: 0.3 }); m.userData.edenAsset = true; edit(m); return m; };
+/** A thing as the page builds it: its model in a group, `building` its def's tag. */
+const thing = (m: THREE.Material, building: string | null, mesh = 'Mesh_0') => { const o = new THREE.Group(), part = new THREE.Mesh(new THREE.BoxGeometry(), m); part.name = mesh; o.add(part); if (building) shareInBuilding(o, building); return part; };
+
+test('the parts of one building wear one material where theirs say the same; nothing else does', () => {
+  const dome = buildingOf({ tags: ['walls', 'part-of-dome'] })!; assert.equal(dome, 'part-of-dome'); assert.equal(buildingOf({ tags: ['dome'] }), null);
+  const first = thing(clay(), dome).material; assert.equal(thing(clay(), dome).material, first);
+  assert.notEqual(thing(clay(), 'part-of-barn').material, first); const alone = clay(); assert.equal(thing(alone, null).material, alone);
   const other: ((m: THREE.MeshPhysicalMaterial) => void)[] = [(m) => { m.roughness = 0.41; }, (m) => { m.color.r += 1e-4; }, (m) => { m.side = THREE.DoubleSide; }, (m) => { m.clearcoat = 0; }, (m) => { m.transparent = true; }, (m) => { m.normalScale.x = 2; }, (m) => { m.map = new THREE.Texture(); }, (m) => { m.userData.glow = 1; }, (m) => { m.attenuationColor.g = 0.5; }, (m) => { m.onBeforeCompile = () => {}; }];
-  for (const edit of other) { const m = make('clay', edit); assert.equal(oneOfEqual(m), m, String(edit)); }
-  const glass = make('glass'); assert.equal(oneOfEqual(glass), glass);
-  const none = make(''); assert.equal(oneOfEqual(none), none); const again = make(''); assert.equal(oneOfEqual(again), again, 'without a name a look finds it by its mesh: never shared');
-  const map = new THREE.Texture(), a = make('panel', (m) => { m.map = map; }); oneOfEqual(a); assert.equal(oneOfEqual(make('panel', (m) => { m.map = map; })), a);
+  for (const edit of other) { const m = clay('clay', edit); assert.equal(thing(m, dome).material, m, String(edit)); }
+  const glass = clay('glass'); assert.equal(thing(glass, dome).material, glass); const none = clay(''); thing(clay(''), dome); assert.equal(thing(none, dome).material, none, 'without a name a look finds it by its mesh');
+});
+test('with the wind on: no wall sways and the plant beside it does, whoever loads first; a part that comes later is dressed as the others', () => {
+  for (const plantFirst of [true, false]) {
+    const scene = new THREE.Scene(), wind = new WindPatches(), building = `part-of-hall-${plantFirst}`;
+    const plant = () => thing(clay(), null, 'leaf clusters'), wall = () => thing(clay(), building, 'Mesh_0'), [a, b] = plantFirst ? [plant(), wall()] : [wall(), plant()], [leaves, stone] = plantFirst ? [a, b] : [b, a];
+    scene.add(a.parent!); wind.scan(scene, 0); scene.add(b.parent!); wind.scan(scene, 1);
+    assert.deepEqual(wind.modes(), { crown: 1 }); assert.ok(Object.hasOwn(leaves.material as THREE.Material, 'onBeforeCompile')); assert.equal(Object.hasOwn(stone.material as THREE.Material, 'onBeforeCompile'), false);
+    const mine = stone.material as THREE.MeshPhysicalMaterial; mine.onBeforeCompile = () => {}; mine.side = THREE.DoubleSide;   // a look has dressed it
+    const late = wall(); scene.add(late.parent!); wind.scan(scene, 2); assert.equal(late.material, mine); assert.equal(wind.count, 1);
+  }
+});
+test('one part fades, is tinted or goes dark: the part beside it, of the same material, stays as it is', () => {
+  const one = thing(clay(), 'part-of-mill'), beside = thing(clay(), 'part-of-mill'), shared = beside.material as THREE.MeshPhysicalMaterial, was = JSON.stringify(shared.toJSON()); assert.equal(one.material, shared);
+  holdRainbow(one.parent!); const scene = new THREE.Scene(); scene.add(one.parent!, beside.parent!); const fading = new RainbowThings(); fading.scan(scene);
+  for (const k of [0.7, 0.2, 0]) { fading.apply(k); assert.equal((one.material as unknown as THREE.Material).opacity, k); assert.equal(beside.material, shared); assert.equal(shared.opacity, 1); assert.equal(shared.transparent, false); }
+  const tinted = variantOf(shared, 'look:red', (m) => { m.color.set('#ff0000'); }); assert.notEqual(tinted, shared);
+  assert.equal(JSON.stringify(shared.toJSON()), was); assert.equal(thing(clay(), 'part-of-mill').material, shared, 'the next part wears the untouched one');
 });

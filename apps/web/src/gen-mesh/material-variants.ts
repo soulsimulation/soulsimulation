@@ -30,25 +30,37 @@ export function variantOf<M extends THREE.Material>(base: M, key: string, edit: 
 /** Variants made from `base` so far (tests and probes). */
 export function variantCount(base: THREE.Material): number { return variants.get(base)?.size ?? 0; }
 
-/** A model in many files (a building in parts) brings its material once per file, and at every change of material three
- *  works through all of its numbers and tells the card which differ. Materials that say the same, and have the same name (a look and a
- *  level of detail find theirs by it), are therefore one. Without a name a material is never shared. */
+/** A building in parts, each a file and a thing of its own, brings its material once per part, and at every change of
+ *  material three works through all of its numbers and tells the card which differ. Things whose def carries the same tag
+ *  `part-of-<building>` therefore wear one material where theirs say the same and have the same name.
+ *
+ *  Only the parts of one building: the wind (atmosphere/wind.ts) and the surface finish (WorldEdenRealism.ts) write into the
+ *  shared material, by the names and shapes of what wears it, so between two unlike things the first would decide for the other. */
+export const buildingOf = (def: { tags?: readonly string[] }): string | null => def.tags?.find((t) => t.startsWith('part-of-')) ?? null;
 const known = new Map<string, WeakRef<THREE.Material>>();
 const PLAIN = new Set<unknown>([THREE.MeshStandardMaterial, THREE.MeshPhysicalMaterial]), LEFT_OUT = new Set(['uuid', 'version', '_listeners']);
+/** What it says, before anything else has written into it; null: never shared (no name, a shader or extras of its own kind). */
+const firstSaid = new WeakMap<THREE.Material, string | null>();
 function saysOf(m: THREE.Material): string | null {
-  if (!m.name || !PLAIN.has(m.constructor) || Object.hasOwn(m, 'onBeforeCompile') || Object.hasOwn(m, 'customProgramCacheKey')) return null;
-  const says: unknown[] = [m.type];
-  for (const key of Object.keys(m).sort()) {
-    if (LEFT_OUT.has(key)) continue;
-    const v = (m as unknown as Record<string, unknown>)[key] as { isTexture?: boolean; uuid?: string; toArray?: () => unknown } | null | undefined | number | string | boolean;
-    if (typeof v === 'function') return null;
-    says.push(key, typeof v !== 'object' || v === null ? v : v.isTexture ? v.uuid : v.toArray ? v.toArray() : v);
+  let says = firstSaid.get(m); if (says !== undefined) return says;
+  says = null;
+  if (m.name && PLAIN.has(m.constructor) && !Object.hasOwn(m, 'onBeforeCompile') && !Object.hasOwn(m, 'customProgramCacheKey')) {
+    const all: unknown[] = [m.type];
+    for (const key of Object.keys(m).sort()) {
+      if (LEFT_OUT.has(key)) continue;
+      const v = (m as unknown as Record<string, unknown>)[key] as { isTexture?: boolean; uuid?: string; toArray?: () => unknown } | null | undefined | number | string | boolean;
+      all.push(key, typeof v !== 'object' || v === null ? v : v.isTexture ? v.uuid : v.toArray ? v.toArray() : v);
+    }
+    try { says = JSON.stringify(all); } catch { /* extras that hold themselves */ }
   }
-  try { return JSON.stringify(says); } catch { return null; }   // extras that hold themselves
+  firstSaid.set(m, says); return says;
 }
-/** The material that already says what `m` says, else `m`, which from now on is that one. Ask while a file is being prepared, before anything is made from it. */
-export function oneOfEqual<M extends THREE.Material>(m: M): M {
+function sharedIn<M extends THREE.Material>(building: string, m: M): M {
   const says = saysOf(m); if (says === null) return m;
-  const had = known.get(says)?.deref() as M | undefined; if (had) return had;
-  known.set(says, new WeakRef(m)); return m;
+  const key = `${building}\n${says}`, had = known.get(key)?.deref() as M | undefined; if (had) return had;
+  known.set(key, new WeakRef(m)); return m;
+}
+/** One part has loaded: it wears the building's materials from here on. */
+export function shareInBuilding(part: THREE.Object3D, building: string) {
+  part.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.material) m.material = Array.isArray(m.material) ? m.material.map((x) => sharedIn(building, x)) : sharedIn(building, m.material); });
 }

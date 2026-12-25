@@ -18,7 +18,7 @@ import { adoptInstance, GLB_INSTANCING } from './glb-instances.ts';
 import { lookKey } from './vocab-look.ts';
 import { trackShadowProxies } from './shadow-proxy.ts';
 import { meshLodAsset, type LodMake } from './mesh-lod.ts';
-import { variantOf } from './material-variants.ts';
+import { buildingOf, shareInBuilding, variantOf } from './material-variants.ts';
 
 const HIDE_ROOFS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hideRoofs') && new URLSearchParams(location.search).get('hideRoofs') !== '0';
 const MOVING = new Set(['wander', 'graze', 'fly', 'swim', 'follow']);
@@ -68,6 +68,7 @@ const meshBuilder: MeshBuilder = {
       if (gone) return;
       const loaded = instantiate(gltf, { box: ctx.def.size.box as [number, number, number] });
       const v = variants.get(sha); if (v) v.inst = loaded; else inst = loaded;
+      const building = buildingOf(ctx.def); if (building) shareInBuilding(loaded.object, building);   // the parts of one building wear one material
       // flat things (rugs, boards, plates a few cm thick) would z-fight with gently uneven ground: draw them
       // a hair towards the camera (the materials are shared per asset, so every copy of it gets the same)
       // (the materials are shared per asset and, merged, across assets: the offset is a shared variant, never a write)
