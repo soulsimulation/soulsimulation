@@ -618,3 +618,98 @@ fn i10197_a_turn_that_cannot_be_done_is_refused_and_the_world_serves_as_it_was()
     assert_eq!(Step::read(&t.dir).unwrap(), Some(is));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+// ---- Trial, never merged: the power goes. The world lies on a file system of its own ($RDT_MNT), which is shut without
+// writing what it still holds in memory (EXT4_IOC_SHUTDOWN, no log flush), mounted again and looked at.
+fn sudo(what: &str) -> bool {
+    Command::new("sudo").args(["bash", "-c", what]).status().unwrap().success()
+}
+
+/// Cuts the power to $RDT_MNT when the process `pid` ends, or after `ms`; then ends `pid` and mounts the disk again.
+fn cut_power(s: Served, ms: Option<u64>) {
+    let mnt = std::env::var("RDT_MNT").unwrap();
+    let pid = s.child.id();
+    let arg = ms.map_or("-".to_owned(), |m| m.to_string());
+    assert!(sudo(&format!("python3 $PWD/../../../rdt-cut.py {mnt} {pid} {arg}")), "the cut");
+    drop(s);
+    let img = std::env::var("RDT_IMG").unwrap();
+    let mut out = false;
+    for _ in 0..50 {
+        if sudo(&format!("umount {mnt} 2>/dev/null")) { out = true; break; }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(out, "umount");
+    assert!(sudo(&format!("mount -o loop {img} {mnt}")), "mount");
+}
+
+fn after_power(d: &Path, w: &Seeded, t: &Seeded, into: Form, was: &State, what: &str) -> &'static str {
+    let to = into == Form::Blocks;
+    let left = Step::read(&t.dir).unwrap().expect("a step");
+    let (log_says, newest) = (turned(t), newest_in_blocks(t));
+    println!("POWER {into:?} {what}: left {:?}, log says blocks {log_says}, newest checkpoint in blocks {newest}, may go back {}, copy {:?}", left.state, may_go_back(t), tiles::kept(&t.dir).map(|k| k.record));
+    same(w, what, was, &state(t));
+    assert!(!may_go_back(t) || (!log_says && !newest), "{what}: a build from before cannot read it");
+    if to && log_says {
+        let copy = Seeded { dir: t.dir.join(KEPT), souls: w.souls.clone(), wall: w.wall.clone(), ..*w };
+        assert!(tiles::kept(&t.dir).is_some(), "{what}: the copy is whole");
+        same(w, "the copy", was, &state(&copy));
+    }
+    let run = up(t, &d.join("s"), &[]);
+    let is = ended(t);
+    drop(run);
+    println!("POWER {into:?} {what}: then {:?}: {}", is.state, is.said.chars().take(90).collect::<String>());
+    same(w, what, was, &state(t));
+    assert_eq!(turned(t), log_says, "{what}: not tried again by itself");
+    assert_eq!(is.state == Is::Turned, log_says == to, "{what}");
+    assert_eq!(may_go_back(t), !turned(t), "{what}");
+    assert!(!may_go_back(t) || !newest_in_blocks(t), "{what}");
+    if log_says != to {
+        assert!(ask_for(t, into).status.success(), "{what}: asked again");
+        let run = up(t, &d.join("s"), &[]);
+        assert_eq!(ended(t).state, Is::Turned, "{what}: asked again");
+        drop(run);
+        assert_eq!(turned(t), to, "{what}");
+        same(w, what, was, &state(t));
+        return "as it was";
+    }
+    "turned"
+}
+
+fn power(tag: &str, into: Form) {
+    let (d, w, _) = world(tag);
+    if into == Form::OnePiece { assert_eq!(turn(&d, &w, Form::Blocks).state, Is::Turned); }
+    let was = state(&w);
+    assert!(ask_for(&w, into).status.success());
+    let mnt = PathBuf::from(std::env::var("RDT_MNT").unwrap());
+    let mut ends: BTreeMap<&str, u32> = BTreeMap::new();
+    let points = ["begun", "copying", "copied", "tried", "written", "logged", "on-disk"];
+    let mut cuts: Vec<(String, Option<&str>, Option<u64>)> = points.iter().filter(|p| into == Form::Blocks || **p != "copying")
+        .map(|p| ((*p).to_owned(), Some(*p), None)).collect();
+    let each: usize = std::env::var("RDT_EACH").unwrap().parse().unwrap();
+    let to: u64 = std::env::var("RDT_TO").unwrap().parse().unwrap();
+    for ms in (0..to).step_by(each) { cuts.push((format!("after {ms} ms"), None, Some(ms))); }
+    for (what, at, ms) in cuts {
+        let t = twin(&mnt, &w, "t");
+        assert!(sudo("sync"));
+        let stop = at.map(|p| format!("stop:{p}"));
+        let envs: Vec<(&str, &str)> = stop.iter().map(|s| ("WORLDD_TEST_TURN", s.as_str())).collect();
+        let s = serve_by(this_build(), &t, &d.join("s"), None, &[], &envs);
+        cut_power(s, ms);
+        // A cut before the start read the ask: nothing to compare but the ask itself.
+        if Step::read(&t.dir).unwrap().expect("a step").state == Is::Asked {
+            println!("POWER {into:?} {what}: still asked");
+            same(&w, &what, &was, &state(&t));
+            *ends.entry("still asked").or_insert(0) += 1;
+        } else {
+            *ends.entry(after_power(&d, &w, &t, into, &was, &what)).or_insert(0) += 1;
+        }
+        std::fs::remove_dir_all(&t.dir).unwrap();
+    }
+    println!("POWER {into:?}: every cut: {ends:?}");
+}
+
+#[test]
+fn rdt_power_into_blocks() { power("pwin", Form::Blocks); }
+
+#[test]
+fn rdt_power_into_one_piece() { power("pwback", Form::OnePiece); }

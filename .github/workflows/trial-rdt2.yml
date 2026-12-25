@@ -1,0 +1,28 @@
+name: trial rdt2
+on:
+  push:
+    branches: ["trial/rdt2-10729-again"]
+permissions:
+  contents: read
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { what: [power, mutants] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0", RDT_MNT: /mnt/pw, RDT_IMG: /tmp/pw.img, RDT_EACH: "20", RDT_TO: "900" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: The power goes
+        if: matrix.what == 'power'
+        working-directory: v2
+        run: |
+          sudo mkdir -p /mnt/pw && truncate -s 5G /tmp/pw.img && mkfs.ext4 -q /tmp/pw.img && sudo mount -o loop /tmp/pw.img /mnt/pw && sudo chown "$(id -u)" /mnt/pw
+          set +e; cargo test --locked -p worldd --test edit_served rdt_power -- --nocapture --test-threads 1 2>&1 | tee /tmp/o; r=${PIPESTATUS[0]}
+          echo '--- summary'; grep -E '^POWER|panicked|test result|^test ' /tmp/o; exit "$r"
+      - name: Each mend taken out
+        if: matrix.what == 'mutants'
+        working-directory: v2
+        run: python3 ../mutants.py
