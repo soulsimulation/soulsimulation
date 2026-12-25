@@ -20,6 +20,8 @@ export const DEFAULT_LOOK: LookValues = {
   glass: { centre: 0.35, rim: 1.6, power: 3 },
   // hills pale with distance
   air: { haze: 1600, hazeFrom: 40, hazeMost: 0.3 },
+  // clouds with light and body in the page's own sky, #10809
+  sky: { clouds: tiered(true, false) },
 };
 /** What a sort of world lays over that. */
 export const PRESETS = {
