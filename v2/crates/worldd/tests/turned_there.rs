@@ -2826,7 +2826,7 @@ impl Place {
 
     /// The copy put in place of a world that no build can serve, by the runbook's words; `old` goes on with it. What of
     /// `now` is not in it is said.
-    fn the_copy_by_the_runbook(&mut self, stage: &str, then: &Seen, now: &Seen) {
+    fn the_copy_by_the_runbook(&mut self, stage: &str, then: &Seen, now: &Seen, hands: &[Id]) {
         let unit = format!("worldd@{}.service", self.name);
         self.let_go();
         assert!(self.systemctl(&["stop", &unit]).status().unwrap().success());
@@ -2881,7 +2881,7 @@ impl Place {
         self.lost.borrow_mut().clear();
         self.answers(stage, &old);
         let is = self.seen_still();
-        self.the_same(&format!("{stage}: as it stood at the turn"), &then.state, &is.state, &[]);
+        self.the_same(&format!("{stage}: as it stood at the turn"), &then.state, &is.state, hands);
         let less = now.records.saturating_sub(is.records);
         let gone: Vec<_> = now.state.nodes.keys().filter(|id| !is.state.nodes.contains_key(id)).collect();
         println!("SEEN {stage}: {less} records and {} things made since are not in it", gone.len());
@@ -3026,7 +3026,7 @@ fn turned(tag: &str) {
 
     // The copy: the older build goes on with it in the world's place.
     let now = p.seen_still();
-    p.the_copy_by_the_runbook("8 the copy", &then, &now);
+    p.the_copy_by_the_runbook("8 the copy", &then, &now, &hands);
     p.done();
 }
 
@@ -3087,7 +3087,7 @@ fn a_world_whose_log_was_cut_is_turned() {
     p.history("3 started again");
     p.healthy("3 started again", Some(0));
     let now = p.seen_still();
-    p.the_copy_by_the_runbook("4 the copy", &then, &now);
+    p.the_copy_by_the_runbook("4 the copy", &then, &now, &[]);
     p.done();
 }
 
