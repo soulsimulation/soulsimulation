@@ -414,6 +414,8 @@
       "to": "a highway has its middle line in its own colour (\\#10526), and old asphalt a surface of its own: the ground’s colour and the way in from its edge at every corner (\\#10723)",
       "reason": "Intended change (#10723): cracks and mended squares on old asphalt are drawn by the pixel, so they are no longer triangles to count; the test holds what the surface needs at its corners instead",
       "pr": "#10754"
-    }
+    },
+    {"step": "V4-web", "from": "the switch: next is on, off and flat beat a world whose default is on, and no world turns it on", "to": "the switch: next is on, off and flat beat a world whose default is on, and both lists name the same worlds", "reason": "Intended change: worlds have their look on now; the test holds the two lists together", "pr": "#9588"},
+    {"step": "V4-web", "from": "Eden and Mars College stay as they are until their address asks, keep the page's own sky, and cost a phone no new texture or triangle", "to": "Eden and Mars College follow their entry until their address asks, keep the page's own sky, and cost a phone no new texture or triangle", "reason": "Intended change: the two worlds have their look on now", "pr": "#9588"}
   ]
 }
