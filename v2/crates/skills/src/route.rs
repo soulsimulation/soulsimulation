@@ -658,6 +658,12 @@ fn reaches(host: &mut dyn Host, s: Vec3) -> bool {
     matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
 }
 
+/// TRIAL: which rules are off (N42R, bits).
+pub fn off() -> u32 {
+    static A: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *A.get_or_init(|| std::env::var("N42R").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
 /// Whether link `link` lets `who` in now.
 fn let_in(host: &dyn Host, link: Id, who: Id) -> bool {
     host.read(link)
@@ -1123,13 +1129,13 @@ impl Skill for Route {
             if queued && self.giving.take().is_some() {
                 self.name_way(host, body, None);
             }
-            if queued && let Some(step) = self.out_of_way(&*host, p, (leg, gap), &near) {
+            if queued && crate::route::off() & 1 == 0 && let Some(step) = self.out_of_way(&*host, p, (leg, gap), &near) {
                 walk(host, step);
                 return Progress::Going;
             }
             // The mouth it keeps out of: its own link's, or, in the queue, the one it landed from where that is nearer
             // (#10258): on a piece hardly longer than a body the two lie together.
-            let came = self.landed.filter(|_| queued);
+            let came = self.landed.filter(|_| queued && crate::route::off() & 2 == 0);
             let mouth = |q: [i64; 2]| {
                 let own = (len([q[0] - leg.to.x, q[1] - leg.to.z]), leg.to);
                 came.map(|m| (len([q[0] - m.x, q[1] - m.z]), m))
@@ -1196,7 +1202,7 @@ impl Skill for Route {
                 // One that waits without leave too and stands nearer a mouth has to come out of it: this one makes room,
                 // straight away from it (#10258).
                 let comes = |n: &&Near| {
-                    dist(n) <= touch
+                    crate::route::off() & 4 == 0 && dist(n) <= touch
                         && mouth([n.position.x, n.position.z]).0 < off
                         && mark_of(host, n.id).is_some_and(|(l, _)| !let_in(host, l, n.id))
                 };
