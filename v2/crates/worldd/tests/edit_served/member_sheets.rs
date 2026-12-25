@@ -392,7 +392,9 @@ impl Floor {
                 }
             }
         });
-        println!("HELD in {held} parts of the log, in nobody's hands in {loose}: {far} µm off, {low} µm below the feet");
+        println!(
+            "HELD in {held} parts of the log, in nobody's hands in {loose}: {far} µm off, {low} µm below the feet"
+        );
         assert!(
             far <= 700_000 && low <= 500_000,
             "said to be held from {far} µm off, {low} µm below the feet"

@@ -121,9 +121,8 @@ impl Engine {
             return false;
         };
         let members = self.activities.everyone(activity).unwrap_or_default();
-        on.holds.retain(|x| {
-            !(members.iter()).any(|m| m.body == x.body && Some(m.soul) == gone)
-        });
+        on.holds
+            .retain(|x| !(members.iter()).any(|m| m.body == x.body && Some(m.soul) == gone));
         let reach = |b| {
             sim::slots::standing_reach(c.build(b).unwrap_or(replica::kinds::sizes::Build::STANDARD))
         };
@@ -146,23 +145,19 @@ mod tests {
     use super::*;
     use replica::rules::json::parse;
 
+    /// How far aside it goes, how it can be taken up again, the boxes there and what the world said.
+    type Down = (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>);
+
     /// Two who hold a rail of 2.5 m at rest, 1.5 m either side of its middle, for a `build` or by themselves, with a box
     /// 0.4 m wide and 1.2 m high at each of `boxes`, mm on the plan. What the world lets down, and what it said.
-    fn let_down(
-        build: bool,
-        boxes: &[[i64; 2]],
-    ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
+    fn let_down(build: bool, boxes: &[[i64; 2]]) -> Down {
         let (down, ..) = let_down_as(build, None, false, boxes, RESTARTED);
         down
     }
 
     /// As [`let_down`], for a build and with the rail found `high` µm over the ground by a restart, one of the two
     /// holding it `alone`.
-    fn let_down_from(
-        high: i64,
-        alone: bool,
-        boxes: &[[i64; 2]],
-    ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
+    fn let_down_from(high: i64, alone: bool, boxes: &[[i64; 2]]) -> Down {
         let at = (Vec3::new(0, high, 0), replica::pose::Quat::IDENTITY);
         let_down_as(true, Some((at, Some(0))), alone, boxes, RESTARTED).0
     }
@@ -174,7 +169,7 @@ mod tests {
         alone: bool,
         boxes: &[[i64; 2]],
         why: &'static str,
-    ) -> ((Option<[i64; 2]>, TakenUp, Fixed, Vec<String>), bool) {
+    ) -> (Down, bool) {
         let rail = r#"{"format": "souls-entry/1", "kind": "souls:board", "owner": "thing",
             "points": {"a": {"role": "grip", "at_mm": [-1200, 50, 0]},
                        "b": {"role": "grip", "at_mm": [1200, 50, 0]}},
@@ -272,7 +267,8 @@ mod tests {
         let boxes = [[-500, 0], [500, 0]];
         let high = |y| Some(((Vec3::new(0, y, 0), replica::pose::Quat::IDENTITY), Some(0)));
         for why in ["souls:partner-left", RESTARTED] {
-            let ((aside, up, fixed, _), held) = let_down_as(true, high(3_000_000), true, &boxes, why);
+            let ((aside, up, fixed, _), held) =
+                let_down_as(true, high(3_000_000), true, &boxes, why);
             let d = aside.expect("beside");
             assert!(up.room(&fixed, d), "{why}: {d:?}");
             assert!(!held, "{why}: said to be held {d:?} off");
