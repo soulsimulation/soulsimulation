@@ -22,7 +22,7 @@ import { mergeStatic } from './static-merge.ts';
 import { preciseBounds } from './fast-geometry.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
 import { captureTexturePreparation, compileModel, fitTextures, inWorker, texturesOf, uploadTextures } from './texture-budget.ts';
-import { keepBytes, ModelPicture, picturesBack } from './model-pictures.ts';
+import { keepBytes, leavePicture, picturesBack, takePicture, wear, type SharedPicture } from './model-pictures.ts';
 import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
 import { levelSource, placeModel, type PlacedModel } from './placed-models.ts';
 
@@ -96,11 +96,13 @@ function download(l: GLTFLoader, url: string): Promise<GLTF> {
 // sources, as GLTFLoader's own ImageBitmapLoader path would make them (Texture(bitmap), needsUpdate, the source's extras
 // and mimeType; one source shared as clones). Anything else, or a non-ImageBitmap loader, takes three's path.
 type Parser = { json: { images?: { mimeType?: string; extras?: unknown; bufferView?: number }[]; bufferViews?: { byteOffset?: number; byteLength: number }[] }; extensions?: { KHR_binary_glTF?: { body: ArrayBuffer | null } }; sourceCache: Record<number, Promise<THREE.Texture>>; loadImageSource(i: number, loader: { isImageBitmapLoader?: boolean }): Promise<THREE.Texture> };
-let pendingImages: Map<number, ImageBitmap> | null = null;
+let pendingImages: Map<number, { picture: SharedPicture; shrunk?: number }> | null = null;
 const withImagePlugin = new WeakSet<GLTFLoader>();
 function parseWithImages(l: GLTFLoader, buffer: ArrayBuffer, path: string): Promise<GLTF> {
-  const images = decodedImagesOf(buffer);
-  if (!images) return l.parseAsync(buffer, path);
+  const given = decodedImagesOf(buffer);
+  if (!given) return l.parseAsync(buffer, path);
+  const images = new Map<number, { picture: SharedPicture; shrunk?: number }>();
+  for (const [i, bitmap, key, shrunk] of given) { const picture = takePicture(bitmap, key); if (picture) images.set(i, { picture, shrunk }); }
   if (!withImagePlugin.has(l)) {
     withImagePlugin.add(l);
     l.register((parser) => {
@@ -108,14 +110,13 @@ function parseWithImages(l: GLTFLoader, buffer: ArrayBuffer, path: string): Prom
       if (pre) {
         const own = p.loadImageSource.bind(p);
         p.loadImageSource = (i, loader) => {
-          const bmp = pre.get(i);
-          if (!bmp || loader.isImageBitmapLoader !== true) return own(i, loader);
+          const its = pre.get(i);
+          if (!its || loader.isImageBitmapLoader !== true) return own(i, loader);
           if (p.sourceCache[i] !== undefined) return p.sourceCache[i].then((t) => t.clone());
-          pre.delete(i);
           const def = p.json.images![i];
-          const t = new ModelPicture(bmp); t.needsUpdate = true;
+          const t = wear(its.picture);
           const body = p.extensions?.KHR_binary_glTF?.body, view = p.json.bufferViews?.[def.bufferView!];
-          if (body && view) keepBytes(t, () => new Blob([new Uint8Array(body, view.byteOffset ?? 0, view.byteLength)], { type: def.mimeType }), inWorker);
+          if (body && view) keepBytes(t, () => new Blob([new Uint8Array(body, view.byteOffset ?? 0, view.byteLength)], { type: def.mimeType }), inWorker, its.shrunk);
           if (def.extras !== undefined && typeof def.extras === 'object') Object.assign(t.userData, def.extras);
           t.userData.mimeType = def.mimeType;
           return (p.sourceCache[i] = Promise.resolve(t));
@@ -128,7 +129,7 @@ function parseWithImages(l: GLTFLoader, buffer: ArrayBuffer, path: string): Prom
   let parsed: Promise<GLTF>;
   try { parsed = l.parseAsync(buffer, path); } finally { pendingImages = null; }
   // bitmaps the parse did not take (an unused image, a texture through another loader) are released
-  const release = () => { for (const b of images.values()) b.close(); images.clear(); };
+  const release = () => { for (const { picture } of images.values()) leavePicture(picture); images.clear(); };
   return parsed.then((g) => { release(); return g; }, (e: unknown) => { release(); throw e; });
 }
 export function assetFailed(sha: string) { return failed.has(sha); }

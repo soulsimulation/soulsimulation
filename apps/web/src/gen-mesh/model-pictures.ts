@@ -35,11 +35,38 @@ export class ModelPicture extends THREE.Texture {
 /** What three keeps separate room on the card for (WebGLTextures.getTextureCacheKey). */
 const wayOf = (t: THREE.Texture) => [t.wrapS, t.wrapT, t.magFilter, t.minFilter, t.anisotropy, t.internalFormat, t.format, t.type, t.generateMipmaps, t.premultiplyAlpha, t.flipY, t.unpackAlignment, t.colorSpace].join();
 /** `t`'s picture can be decoded from `bytes` at any time, so its decoded copy may go. */
-export function keepBytes(t: ModelPicture, bytes: Bytes, by: Decode): void {
-  decode = by; kept.set(t.source, { bytes, cap: Infinity, held: 0, ways: new Set(), asked: new Set(), coming: null });
+export function keepBytes(t: ModelPicture, bytes: Bytes, by: Decode, cap = Infinity): void {
+  decode = by; if (!kept.has(t.source)) kept.set(t.source, { bytes, cap, held: 0, ways: new Set(), asked: new Set(), coming: null });
+}
+/** One picture as the download worker gave it, for every file that holds the same (#10584): the same bytes at the same
+ *  size share one source, so the card has them once, however many files bring them. */
+export type SharedPicture = { source: Source; key: string | undefined; files: number; worn: boolean };
+const byKey = new Map<string, WeakRef<SharedPicture>>(), sharedOf = new WeakMap<Source, SharedPicture>();
+/** The picture for a file being read: from its bitmap, or, with none, the one an earlier file brought. Null when that one
+ *  is gone. Each one taken is given back with `leavePicture` when the file has been read. */
+export function takePicture(bitmap: ImageBitmap | null, key?: string): SharedPicture | null {
+  const known = key ? byKey.get(key)?.deref() : undefined;
+  if (known) { bitmap?.close(); known.files++; return known; }
+  if (!bitmap) return null;
+  const p: SharedPicture = { source: new THREE.Texture(bitmap).source, key, files: 1, worn: false };
+  p.source.version = 1; sharedOf.set(p.source, p);   // held by its source, so it lives as long as any texture wears it
+  if (key) byKey.set(key, new WeakRef(p));
+  return p;
+}
+export function leavePicture(p: SharedPicture): void {
+  if (--p.files || p.worn) return;
+  if (p.key && byKey.get(p.key)?.deref() === p) byKey.delete(p.key);
+  (p.source.data as ImageBitmap | null)?.close?.();
+}
+/** A texture of its own for the material that asks, on the shared picture. */
+export function wear(p: SharedPicture): ModelPicture {
+  const t = new ModelPicture(); t.source = p.source; t.version = 1; p.worn = true;   // its own version only: the card is not asked to take the picture again
+  return t;
 }
 /** The page shrank this picture to `cap` points on its longer side: so it is when it is decoded again. */
 export function shrunkTo(t: THREE.Texture, cap: number): void { const k = kept.get(t.source); if (k) k.cap = cap; }
+/** `t`'s picture was shrunk before it came here, or by the page. */
+export const isShrunk = (t: THREE.Texture): boolean => Number.isFinite(kept.get(t.source)?.cap ?? Infinity);
 
 const gone = (s: Source) => s.dataReady === false;
 function uploaded(t: THREE.Texture): void {
