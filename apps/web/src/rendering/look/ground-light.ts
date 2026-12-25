@@ -180,7 +180,8 @@ float inTheHall( float there, float ahead, float high ) {
 export const ROOFS_GLSL = /* glsl */`
 #define LOOK_ROOMS
 uniform float uGroundLightRoofs; uniform vec3 uRoomLight;
-float lookRoom = 0.0; // how far this point keeps the page's own colours of a room (groups/bounce.ts, groups/tone.ts)
+const vec3 LOOK_LUMA = vec3( 0.2126, 0.7152, 0.0722 );
+float lookRoom = 0.0; // how far this side stands in the light of a room (groups/bounce.ts)
 float roofOver( vec3 world, vec3 n ) {
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
   if ( near <= 0.0 ) return 0.0;

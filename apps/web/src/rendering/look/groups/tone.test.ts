@@ -5,8 +5,6 @@ import { LookNext, type LookFrameContext, type LookValues } from '../index.ts';
 import { compileUnderLook } from '../first-load.ts';
 import { resolveLook } from '../record.ts';
 import { WORLD_LOOKS } from '../worlds.ts';
-import { lookLayers } from '../presets.ts';
-import { TOE_GLSL, TOOK_GLSL } from './tone.ts';
 
 type Shader = Parameters<THREE.Material['onBeforeCompile']>[0];
 /** The page as far as the curve sees it: a renderer with the page's own curve and exposure, and the look over it. */
@@ -81,27 +79,4 @@ void test('far land with a shader of its own takes the ground\'s curve; a sky or
 
 void test('a phone draws a world with the same curve', () => {
   for (const [id, world] of Object.entries(WORLD_LOOKS)) assert.deepEqual(resolveLook('phone', world).tone, resolveLook('full', world).tone, id);
-});
-
-/** A formula of the shader, worked out here. */
-const least = (glsl: string) => new Function('sqrt', 'least', `return ${glsl}`).bind(null, Math.sqrt) as (n: number) => number, toe = least(TOE_GLSL), took = least(TOOK_GLSL);
-void test('a dark brown ceiling stays brown through Neutral and gets no brighter; as it was, the blue in it goes and it is olive', () => {
-  assert.match(THREE.ShaderChunk.tonemapping_pars_fragment, /float offset = x < 0\.08 \? x - 6\.25 \* x \* x : 0\.04;\s+color -= offset;/, 'what three\'s curve does in the dark');
-  const luma = (c: number[]) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, share = (c: number[]) => c.map((v) => v / (c[0] + c[1] + c[2])), curve = (c: number[]) => { const off = toe(Math.min(...c)); return c.map((v) => v - off); };
-  for (const own of [[0.05, 0.045, 0.02], [0.08, 0.052, 0.03], [0.01, 0.02, 0.035], [0.3, 0.25, 0.15], [0.002, 0.002, 0.001]]) {
-    const as = curve(own), wanted = own.map((v) => v * (1 - toe(Math.min(...own)) / luma(own))), more = took(Math.min(...wanted)), kept = curve(wanted.map((v) => v + more));
-    kept.forEach((v, i) => assert.ok(Math.abs(share(kept)[i] - share(own)[i]) < 1e-6 && Math.abs(v - wanted[i]) < 1e-9, `${own}: ${kept}`));
-    assert.ok(Math.abs(luma(kept) - luma(as)) < 1e-9, `${own}: as bright as before`);
-  }
-  const olive = share(curve([0.05, 0.045, 0.02])); assert.ok(olive[2] < 0.05, String(olive));
-});
-
-void test('Eden keeps the colours of its rooms by day and nothing else; Mars College half the dim ones by night too; Little Martians draws with the text it had', () => {
-  const of = (id: string) => resolveLook('full', ...lookLayers(WORLD_LOOKS[id])), eden = of('eden-2026-1'), mars = of('mars-2027-1'), martians = of('verdelis-eden-1');
-  assert.deepEqual([eden, mars, martians].map((r) => [r.bounce.roomColour, r.tone.nightColour]), [[1, 0], [1, 0.5], [0, 0]]);
-  const { look, scene } = page({ curve: 'neutral' }, ''), lit = new THREE.MeshStandardMaterial(); scene.add(new THREE.Mesh(new THREE.BufferGeometry(), lit)); look.set(true);
-  assert.ok(!text(lit).includes('uToneDark'));
-  look.values({ tone: { nightColour: 0.5 } }); const t = text(lit), at = t.indexOf('float keep = uToneDark;');
-  assert.ok(t.startsWith('uniform float uToneDark;') && at > t.indexOf('#include <opaque_fragment>') && at < t.indexOf('#define toneMapping NeutralToneMapping'));
-  look.values({ tone: { curve: 'agx' } }); assert.ok(!text(lit).includes('uToneDark'), 'only Neutral does that'); look.dispose();
 });

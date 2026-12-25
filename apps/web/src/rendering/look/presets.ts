@@ -11,8 +11,8 @@ export const DEFAULT_LOOK: LookValues = {
   light: { sunShare: 0.8 },
   // the sky lights what the sun does not, and is mirrored
   environment: { on: tiered(true, false), hold: true, strength: 1, hemi: 0.35, skyHue: 0.12, nightSky: 1.9, ground: '#a39a84', bounce: 0.2, anisotropy: tiered(8, 0) },
-  // the ground sends light back up; a room keeps a light and colours of its own
-  bounce: { strength: 1, lamps: 0.5, roofs: 1, rooms: 1.25, roomColour: 1 },
+  // the ground sends light back up; a room keeps a light of its own, half without colour
+  bounce: { strength: 1, lamps: 0.5, roofs: 1, rooms: 1.25, roomGrey: 0.5 },
   // shade where things meet
   occlusion: { strength: 1.35, fine: 0.334, wideReach: 4, wide: 0.9, contactReach: 0.35, contact: 1.3, thickness: 1 },
   // panes: clear in the middle, bright at a slant

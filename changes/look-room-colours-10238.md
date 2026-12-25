@@ -2,4 +2,4 @@
 type: internal
 issue: 10238
 ---
-Behind the look switch: by day, ceilings and dark things in a room keep their own colour instead of turning olive or orange, and in Mars College the moon greys unlit wood by night again, half as far as today. Nothing changes for a visitor who opens the world as usual.
+Behind the look switch: by day the light in a room is half without colour, and what comes up from below takes the room's colour instead of the lawn's, so dark ceilings are no longer olive. Nothing changes for a visitor who opens the world as usual.
