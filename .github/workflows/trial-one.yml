@@ -1,0 +1,33 @@
+name: trial-one
+on:
+  push:
+    branches: [trial/r1-one-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_INCREMENTAL: '0'
+jobs:
+  one:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --no-self-update
+      - run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+      - name: The one test
+        working-directory: v2
+        run: |
+          d=$PWD/../.local/import-eden; ls -la "$d"; export EDEN_FACTS=$d/eden-2026.facts.json FACTS=$d/eden-2026.facts.json
+          cargo build --release --locked -p worldd
+          cargo test -p worldd --release --locked --test wind_down -- --ignored --exact served::b16_served_eden_winds_down_a_soul_whose_agent_went_and_wakes_it_on_return --nocapture 2>&1 | tee "$RUNNER_TEMP/log"
+          grep -q '^test result: ok. 1 passed' "$RUNNER_TEMP/log"
