@@ -11,7 +11,7 @@ use replica::encode::{Name, Value, decode, encode, encoded_len};
 use replica::ids::{Id, Scope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::sync::{ASK_BYTES, Copy, Records, Served};
-use replica::tree::{BIG_FIELD, Sealed, Tree, in_blocks};
+use replica::tree::{BIG_FIELD, F_IN_BLOCKS, Sealed, Tree, in_blocks, mark};
 use replica::world_model::Audience;
 use std::collections::BTreeMap;
 
@@ -154,10 +154,16 @@ impl World {
     }
 
     fn apply(&mut self, node: Id, audience: Audience, changes: Vec<Change>) -> Result<(), Refusal> {
-        let e = Effect {
+        self.apply_all(vec![(node, audience, changes)])
+    }
+
+    /// One part with an effect for each.
+    fn apply_all(&mut self, all: Vec<(Id, Audience, Vec<Change>)>) -> Result<(), Refusal> {
+        let (at, many) = (self.seq as i64 * 50_000, all.len() as u64);
+        let effect = |sequence, (node, audience, changes): (Id, Audience, Vec<Change>)| Effect {
             envelope: Envelope {
-                sequence: self.seq,
-                at: self.seq as i64 * 50_000,
+                sequence,
+                at,
                 cause: Cause::World,
                 actor: Actor::World,
                 audience,
@@ -177,10 +183,18 @@ impl World {
         };
         let v = Value::Map(BTreeMap::from([
             (1, Value::Bytes(self.header_hash.clone())),
-            (2, Value::Array(vec![e.to_value()])),
+            (
+                2,
+                Value::Array(
+                    (self.seq..)
+                        .zip(all)
+                        .map(|(sequence, one)| effect(sequence, one).to_value())
+                        .collect(),
+                ),
+            ),
         ]));
         self.replica.apply_bytes(&encode(&v).unwrap())?;
-        self.seq += 1;
+        self.seq += many;
         Ok(())
     }
 
@@ -497,6 +511,132 @@ fn a_tree_read_back_goes_on_as_the_one_it_was_read_from() {
             back.seal_whole().unwrap().hashes()
         );
     }
+}
+
+/// The entry that turns a world made before there were blocks.
+fn turn(w: &World) -> Change {
+    Change::Set {
+        node: w.root,
+        field: F_IN_BLOCKS,
+        to: mark(),
+        by: None,
+    }
+}
+
+/// #10197: a world whose header says nothing of blocks is turned by one entry on its root. It holds the same fields to
+/// the byte, its ground has the records of a world made in blocks, and every copy of it agrees at every entry: one that
+/// follows, one read back from before the turn or after it, and one that takes only the turn's records.
+#[test]
+fn a_world_made_before_is_turned_by_one_entry() {
+    let in_blocks_from_the_start = {
+        let mut w = World::new(Audience::Everyone, true, ground(12, &hills));
+        w.seal();
+        w.field_hash()
+    };
+    let mut w = World::new(Audience::Everyone, false, ground(12, &hills));
+    w.write(vec![tile(1, 1, &flat)], None);
+    w.write(vec![tile(1, 1, &hills)], None);
+    w.follow();
+    let whole = w.field_hash();
+    assert_ne!(whole, in_blocks_from_the_start);
+    assert!(!w.replica.tree().cuts_fields());
+    let header = w.replica.header().clone();
+    assert!(!w.replica.tree().tiles_in_blocks(&header));
+    let (before, was) = (w.reopened(), w.replica.tree().to_state());
+
+    w.apply(w.root, Audience::Everyone, vec![turn(&w)]).unwrap();
+    assert!(w.replica.tree().cuts_fields(), "at the entry itself");
+    assert!(w.replica.tree().tiles_in_blocks(&header));
+    assert_eq!(w.replica.header().stored(), header.stored());
+    let (fetched, got) = w.follow();
+    println!("the turn: {fetched} records, {got} bytes");
+    assert_eq!(w.field_hash(), in_blocks_from_the_start);
+    same_when_read_back(&w);
+
+    // Nothing else is another.
+    let mut now = w.replica.tree().to_state();
+    let root = now.nodes.get_mut(&w.root).unwrap();
+    assert_eq!(root.fields.remove(&F_IN_BLOCKS), Some(mark()));
+    assert_eq!(now.nodes, was.nodes);
+    assert_eq!(now.links, was.links);
+
+    // What a client holds is the ground, read out of its blocks.
+    let held = map(w.copy.record(&w.copy.roots()[&w.ground]).unwrap());
+    assert!(w.copy.field(&held, TILES) == Some(w.tiles()));
+
+    // A copy from before the turn takes the same entry, and both go on.
+    let mut other = before;
+    let set = turn(&w);
+    let one = |w: &World, seq: u64, node: Id, change: Change| {
+        let e = Effect {
+            envelope: Envelope {
+                sequence: seq,
+                at: seq as i64 * 50_000,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change,
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        replica::effects::Part::of_effects(w.header_hash.clone(), vec![e]).unwrap()
+    };
+    let p = one(&w, w.seq - 1, w.root, set);
+    other.apply(&header, &p).unwrap();
+    assert!(other.cuts_fields());
+    assert_eq!(
+        other.state_hashes().unwrap(),
+        w.replica.tree().state_hashes_whole().unwrap()
+    );
+    let mut after = w.reopened();
+    let dig = Change::Rows {
+        node: w.ground,
+        field: TILES,
+        rows: vec![tile(2, 2, &flat)],
+        len: None,
+    };
+    let p = one(&w, w.seq, w.ground, dig.clone());
+    w.apply(w.ground, Audience::Everyone, vec![dig]).unwrap();
+    let (fetched, _) = w.follow();
+    assert_eq!(fetched, 4, "the block, the index, the ground's, the root's");
+    for t in [&mut other, &mut after] {
+        t.apply(&header, &p).unwrap();
+        assert_eq!(
+            t.state_hashes().unwrap(),
+            w.replica.tree().state_hashes_whole().unwrap()
+        );
+    }
+}
+
+/// The turn and a change that is refused in one part: the world is as it was, and is still turned by the next.
+#[test]
+fn a_refused_turn_leaves_the_world_in_the_form_it_had() {
+    let mut w = World::new(Audience::Everyone, false, ground(8, &hills));
+    let before = w.seal().hashes();
+    let bad = Change::Rows {
+        node: w.ground,
+        field: TILES,
+        rows: vec![tile(90, 90, &flat)],
+        len: None,
+    };
+    let e = w.apply_all(vec![
+        (w.root, Audience::Everyone, vec![turn(&w)]),
+        (w.ground, Audience::Everyone, vec![bad]),
+    ]);
+    assert_eq!(e.unwrap_err().name, "rows-not-in-field");
+    assert!(!w.replica.tree().cuts_fields());
+    assert_eq!(w.seal().hashes(), before);
+    w.apply(w.root, Audience::Everyone, vec![turn(&w)]).unwrap();
+    assert!(w.replica.tree().cuts_fields());
+    assert_ne!(w.seal().hashes(), before);
+    // No edit may write the word: `edit.tiles-in-blocks`.
+    let (name, _) = replica::fields::world_only(F_IN_BLOCKS).unwrap();
+    assert_eq!(name, replica::tree::IN_BLOCKS_REFUSED);
 }
 
 #[test]

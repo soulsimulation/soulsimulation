@@ -1,0 +1,417 @@
+//! #10197: a world made before its tiles were kept in blocks, turned at the one start its operator asked for
+//! (`supervisor::tiles`): it is the same world, wherever the process ends it is the old one or the turned one, whole,
+//! and a world nobody asked for goes on as it was.
+use super::*;
+use replica::effects::{Header, NodeState, Part, State};
+use replica::tree::{F_IN_BLOCKS, mark};
+use sim::log::{FileStore, Log};
+use supervisor::deploy::{as_kept, rollback_check, schemas_said};
+use supervisor::tiles::{self, KEPT, State as Is, Step};
+
+/// A field of 256 KiB of rows on the ground, kept in blocks where a world keeps its tiles so.
+const FIELD: u64 = 90;
+
+fn row(k: u64, b: u8) -> Value {
+    let bytes = Value::Bytes(vec![b; 4096]);
+    Value::Array(vec![Value::Uint(k), Value::Uint(0), bytes])
+}
+
+/// A seeded world as a build from before blocks made it: its header says nothing of them, and every record names that.
+fn made_before(w: &Seeded) {
+    let path = w.dir.join("header");
+    let is = Header::read(&std::fs::read(&path).unwrap()).unwrap();
+    let Value::Map(mut m) = decode(is.stored()).unwrap().value else {
+        panic!("a header is a map")
+    };
+    assert_eq!(m.remove(&8), Some(Value::Uint(1)), "one record made it");
+    let was = Header::read(&encode(&Value::Map(m)).unwrap()).unwrap();
+    assert!(!was.tiles_in_blocks());
+    let log = w.dir.join("log");
+    let (old, found) = Log::open(FileStore::open(&log).unwrap(), 1).unwrap();
+    drop(old.close());
+    std::fs::remove_file(&log).unwrap();
+    let (mut new, _) = Log::open(FileStore::open(&log).unwrap(), 1).unwrap();
+    for bytes in &found.records {
+        let part = Part::of_effects(was.hash().to_bytes(), Part::read(bytes).unwrap().effects);
+        new.append(part.unwrap().stored().to_vec()).unwrap();
+    }
+    new.wait_durable(found.records.len() as u64).unwrap();
+    drop(new.close());
+    std::fs::write(&path, was.stored()).unwrap();
+}
+
+/// One world's edits, each asked again until it is not stale.
+struct Edits<'a> {
+    w: &'a Seeded,
+    actor: Actor,
+    sequence: u64,
+    planned: u64,
+}
+
+impl Edits<'_> {
+    fn ask(&mut self, world: &mut UnixStream, asked: Asked) -> Got {
+        loop {
+            self.sequence += 1;
+            let bytes = asked_intent(self.w, self.actor, self.sequence, self.planned, &asked);
+            let long = u32::try_from(bytes.len()).unwrap();
+            world.write_all(&long.to_be_bytes()).unwrap();
+            world.write_all(&bytes).unwrap();
+            let got = socket_answer(world);
+            self.planned = self.planned.max(got.version);
+            if got.reason != "edit.stale" {
+                return got;
+            }
+        }
+    }
+
+    fn done(&mut self, world: &mut UnixStream, asked: Asked) {
+        let got = self.ask(world, asked);
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+
+    fn rows(&self, rows: Vec<Value>) -> Asked {
+        let node = Ref::Node(self.w.ground);
+        let field = FIELD;
+        Asked::Batch(vec![Op::Rows { node, field, rows }], None)
+    }
+}
+
+fn up(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> (Served, UnixStream) {
+    let s = serve_by(this_build(), w, socket, None, &[], envs);
+    s.line("listening ", 60);
+    let world = connect_socket(socket);
+    let within = Some(Duration::from_secs(60));
+    world.set_read_timeout(within).unwrap();
+    (s, world)
+}
+
+/// The world made before, with its field of tiles, a wall and a Soul in it, stopped.
+fn world(tag: &str) -> (PathBuf, Seeded, Actor) {
+    let d = scratch(tag);
+    let text = testworld::generate(1, 0).unwrap().text;
+    let w = seed(&d, &text, 1, (-40, 30));
+    made_before(&w);
+    let (id, actor) = creator(0xc3);
+    static_creator(&w, id);
+    let (s, mut world) = up(&w, &d.join("s"), &[]);
+    let mut e = Edits {
+        w: &w,
+        actor,
+        sequence: 0,
+        planned: 0,
+    };
+    let to = Value::Array((0..64).map(|k| row(k, 1)).collect());
+    let node = Ref::Node(w.ground);
+    let field = FIELD;
+    let laid = Asked::Batch(vec![Op::Set { node, field, to }], None);
+    e.done(&mut world, laid);
+    e.done(
+        &mut world,
+        Asked::Batch(vec![wall(&w, -30 * M, 30 * M)], None),
+    );
+    drop((s, world));
+    (d, w, actor)
+}
+
+/// A copy of the stopped world `w` beside it.
+fn twin(d: &Path, w: &Seeded, name: &str) -> Seeded {
+    let dir = d.join(name);
+    let copied = Command::new("cp").arg("-R").arg(&w.dir).arg(&dir).status();
+    assert!(copied.expect("cp").success());
+    Seeded {
+        dir,
+        souls: w.souls.clone(),
+        wall: w.wall.clone(),
+        ..*w
+    }
+}
+
+fn state(w: &Seeded) -> State {
+    served_copy(w).0.tree().to_state()
+}
+
+/// Whether the world on the disk says that it was turned.
+fn turned(w: &Seeded) -> bool {
+    state(w).nodes[&w.root].fields.get(&F_IN_BLOCKS) == Some(&mark())
+}
+
+/// Every thing of the world as `s` has it, its root without the word that it was turned, and without its hour's light and
+/// weather, which the running world writes as its time goes on.
+fn things(w: &Seeded, s: &State) -> BTreeMap<Id, NodeState> {
+    use replica::{sky, time};
+    let mut nodes = s.nodes.clone();
+    let root = nodes.get_mut(&w.root).expect("the root");
+    for of_time in [
+        F_IN_BLOCKS,
+        time::F_CLOCK_WORLD,
+        time::F_CLOCK_REAL,
+        time::F_CLOCK_RATE,
+        sky::F_LIGHT,
+        sky::F_LIGHT_NEXT,
+        sky::F_DATE,
+        sky::F_WEEKDAY,
+        sky::F_DAY_NEXT,
+        sky::F_WEATHER,
+        sky::F_CLOUD,
+        sky::F_RAIN,
+        sky::F_WIND,
+        sky::F_WEATHER_NEXT,
+        sky::F_STRIKE,
+    ] {
+        root.fields.remove(&of_time);
+    }
+    nodes
+}
+
+fn same(w: &Seeded, what: &str, was: &State, is: &State) {
+    let (was_nodes, is_nodes) = (things(w, was), things(w, is));
+    for (id, n) in &was_nodes {
+        let now = is_nodes.get(id);
+        assert!(now.is_some(), "{what}: {id:?} is gone");
+        let now = now.expect("there");
+        let other = |f: &&u64| n.fields.get(f) != now.fields.get(f);
+        let fields: Vec<_> = n
+            .fields
+            .keys()
+            .chain(now.fields.keys())
+            .filter(other)
+            .collect();
+        assert!(fields.is_empty(), "{what}: {id:?}: fields {fields:?}");
+        assert!(n == now, "{what}: {id:?}: {n:?} is {now:?}");
+    }
+    assert_eq!(was_nodes.len(), is_nodes.len(), "{what}: more things");
+    assert_eq!(was.links, is.links, "{what}: the links");
+}
+
+fn step(w: &Seeded) -> Option<Is> {
+    Step::read(&w.dir).unwrap().map(|s| s.state)
+}
+
+fn ask(w: &Seeded) -> std::process::Output {
+    let mut c = Command::new(this_build());
+    let c = c.args(["tiles", "--into-blocks", "--dir"]).arg(&w.dir);
+    c.env_remove("WORLDD_BUILD").output().unwrap()
+}
+
+/// Whether a rollback to a build from before blocks may take the world.
+fn may_go_back(w: &Seeded) -> bool {
+    let first = supervisor::deploy::FIRST_KEPT;
+    let kept = first.map(|k| format!("kept-reads {k}\nkept-writes {k}\n"));
+    let old = schemas_said(&format!("reads s\nwrites s\n{}", kept.concat()));
+    let said = Command::new(this_build()).arg("schemas").output().unwrap();
+    let said = String::from_utf8(said.stdout).unwrap();
+    assert!(said.lines().any(|l| l == tiles::SAYS), "{said}");
+    let mut new = schemas_said(&said);
+    (new.reads, new.writes) = (old.reads.clone(), old.writes.clone());
+    rollback_check(&old, &as_kept(new, &old, &w.dir), true).is_ok()
+}
+
+/// Waits until the step has come to an end, and says which.
+fn ended(w: &Seeded) -> Step {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let s = Step::read(&w.dir).unwrap().expect("a step");
+        if matches!(s.state, Is::Turned | Is::Refused) {
+            return s;
+        }
+        assert!(Instant::now() < end, "{s:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
+    let (d, w, actor) = world("turn");
+    let was = state(&w);
+    assert!(!turned(&w) && may_go_back(&w));
+    // What a start does to the world by itself.
+    let plain = twin(&d, &w, "plain");
+    drop(up(&plain, &d.join("p"), &[]));
+    same(&w, "a start nobody asked anything of", &was, &state(&plain));
+    assert!(!turned(&plain) && may_go_back(&plain) && step(&plain).is_none());
+
+    let said = ask(&w);
+    assert!(said.status.success(), "{said:?}");
+    assert_eq!(step(&w), Some(Is::Asked));
+    assert!(may_go_back(&w), "nothing is done yet");
+    let (s, mut world) = up(&w, &d.join("s"), &[]);
+    let done = ended(&w);
+    println!("{}", done.said);
+    assert_eq!(done.state, Is::Turned, "{}", done.said);
+    let health = std::fs::read_to_string(w.dir.join("health.json")).unwrap();
+    println!(
+        "{}",
+        &health[health.find("\"tiles\"").unwrap_or(0)..]
+            .chars()
+            .take(300)
+            .collect::<String>()
+    );
+    // Nothing from before the start can be undone, as after any start.
+    let mut e = Edits {
+        w: &w,
+        actor,
+        sequence: 100,
+        planned: 0,
+    };
+    let got = e.ask(&mut world, Asked::Undo);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "undo.before-start"));
+    // No creator writes the word, nor takes it back.
+    for to in [Value::Uint(0), mark()] {
+        let node = Ref::Node(w.root);
+        let field = F_IN_BLOCKS;
+        let got = e.ask(
+            &mut world,
+            Asked::Batch(vec![Op::Set { node, field, to }], None),
+        );
+        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.tiles-in-blocks"));
+    }
+    drop((s, world));
+    assert!(turned(&w) && !may_go_back(&w));
+    same(&w, "turned", &was, &state(&w));
+    let copy = tiles::kept(&w.dir).expect("a copy");
+    println!("{KEPT}: {copy:?}");
+
+    // It goes on: an edit, its undo and its redo, and another start.
+    let (s, mut world) = up(&w, &d.join("s"), &[]);
+    let dug = e.rows(vec![row(5, 9)]);
+    e.done(&mut world, dug);
+    e.done(&mut world, Asked::Undo);
+    e.done(&mut world, Asked::Redo);
+    drop((s, world));
+    let mut dug = was.clone();
+    let ground = dug.nodes.get_mut(&w.ground).unwrap();
+    if let Some(Value::Array(rows)) = ground.fields.get_mut(&FIELD) {
+        rows[5] = row(5, 9);
+    }
+    same(&w, "turned and dug", &dug, &state(&w));
+    drop(up(&w, &d.join("s"), &[]));
+    same(&w, "started again", &dug, &state(&w));
+    assert_eq!(step(&w), Some(Is::Turned));
+    // Asked again, nothing is to be done.
+    let again = ask(&w);
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("tiles.in-blocks"));
+
+    // The copy is the world as it stood, and a start goes on from it.
+    let back = twin(&d, &w, "back");
+    std::fs::remove_dir_all(back.dir.join("checkpoints")).unwrap();
+    std::fs::remove_dir_all(back.dir.join("views")).unwrap();
+    for e in std::fs::read_dir(w.dir.join(KEPT)).unwrap() {
+        let from = e.unwrap().path();
+        let to = back.dir.join(from.file_name().unwrap());
+        let _ = std::fs::remove_dir_all(&to);
+        let copied = Command::new("cp").arg("-R").arg(&from).arg(&to).status();
+        assert!(copied.unwrap().success());
+    }
+    std::fs::remove_file(back.dir.join(tiles::STEP)).unwrap();
+    // It makes its views anew, a moment after it serves.
+    let run = up(&back, &d.join("b"), &[]);
+    let is = state(&back);
+    drop(run);
+    same(&w, "the copy, started", &was, &is);
+    assert!(!turned(&back) && may_go_back(&back));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The process ended at each point of the step: the next start serves the same world, turned where its log says so and
+/// as it was everywhere else, and does not try again by itself.
+#[test]
+fn i10197_a_turn_cut_off_anywhere_leaves_the_world_whole() {
+    let (d, w, _) = world("turncut");
+    let was = state(&w);
+    assert!(ask(&w).status.success());
+    let points = [
+        ("begun", false),
+        ("copying", false),
+        ("copied", false),
+        ("tried", false),
+        ("written", false),
+        ("logged", true),
+        ("on-disk", true),
+    ];
+    for (point, done) in points {
+        let t = twin(&d, &w, point);
+        let stop = format!("stop:{point}");
+        let envs = [("WORLDD_TEST_TURN", stop.as_str())];
+        let mut s = serve_by(this_build(), &t, &d.join("s"), None, &[], &envs);
+        let end = Instant::now() + Duration::from_secs(60);
+        while s.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "{point}: it ends there");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(s);
+        println!("{point}: left {:?}", step(&t));
+        same(&w, point, &was, &state(&t));
+        assert_eq!(turned(&t), done, "{point}: what the log says");
+        assert!(may_go_back(&t) || done || point == "written", "{point}");
+        drop(up(&t, &d.join("s"), &[]));
+        let is = Step::read(&t.dir).unwrap().unwrap();
+        println!("{point}: then {:?}: {}", is.state, is.said);
+        assert_eq!(is.state == Is::Turned, done, "{point}");
+        assert_eq!(turned(&t), done, "{point}: not tried again");
+        assert_eq!(may_go_back(&t), !done, "{point}");
+        assert_eq!(tiles::kept(&t.dir).is_some(), done, "{point}: the copy");
+        same(&w, point, &was, &state(&t));
+        if !done {
+            // Asked again, it is done.
+            assert!(ask(&t).status.success(), "{point}");
+            let up = up(&t, &d.join("s"), &[]);
+            assert_eq!(ended(&t).state, Is::Turned, "{point}");
+            drop(up);
+            assert!(turned(&t), "{point}");
+            same(&w, point, &was, &state(&t));
+        }
+        std::fs::remove_dir_all(&t.dir).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// What fails before the word is written, a disk with no room among it, leaves the world serving as it was; and an ask
+/// for another world, or for another build, is no other's to carry out.
+#[test]
+fn i10197_a_turn_that_cannot_be_done_is_refused_and_the_world_serves_as_it_was() {
+    let (d, w, _) = world("turnno");
+    let was = state(&w);
+    assert!(ask(&w).status.success());
+    for point in ["begun", "copying", "copied", "tried"] {
+        let t = twin(&d, &w, point);
+        let fail = format!("fail:{point}");
+        let up = up(&t, &d.join("s"), &[("WORLDD_TEST_TURN", &fail)]);
+        let is = ended(&t);
+        println!("{point}: {}", is.said);
+        assert_eq!(is.state, Is::Refused, "{point}");
+        assert!(is.said.contains("the world is as it was"), "{}", is.said);
+        drop(up);
+        assert!(!turned(&t) && may_go_back(&t), "{point}");
+        assert!(tiles::kept(&t.dir).is_none(), "{point}");
+        same(&w, point, &was, &state(&t));
+        std::fs::remove_dir_all(&t.dir).unwrap();
+    }
+    let asked = Step::read(&w.dir).unwrap().unwrap();
+    let others = [
+        ("another world's", Step::asked("0-0-1", &asked.build)),
+        ("another build's", Step::asked(&asked.world, "00")),
+    ];
+    for (what, other) in others {
+        let t = twin(&d, &w, "other");
+        other.write(&t.dir).unwrap();
+        let (s, _) = up(&t, &d.join("s"), &[]);
+        std::thread::sleep(Duration::from_secs(2));
+        drop(s);
+        assert_eq!(Step::read(&t.dir).unwrap().unwrap(), other, "{what}");
+        assert!(!turned(&t) && may_go_back(&t), "{what}");
+        same(&w, what, &was, &state(&t));
+        std::fs::remove_dir_all(&t.dir).unwrap();
+    }
+    // A copy an earlier step left stays, and is not written over.
+    let t = twin(&d, &w, "there");
+    std::fs::create_dir(t.dir.join(KEPT)).unwrap();
+    std::fs::write(t.dir.join(KEPT).join("mine"), "x").unwrap();
+    let (s, _) = up(&t, &d.join("s"), &[]);
+    let is = ended(&t);
+    assert!(is.said.starts_with("tiles.copy-there"), "{}", is.said);
+    drop(s);
+    assert!(t.dir.join(KEPT).join("mine").exists());
+    assert!(!turned(&t) && may_go_back(&t));
+    let _ = std::fs::remove_dir_all(&d);
+}

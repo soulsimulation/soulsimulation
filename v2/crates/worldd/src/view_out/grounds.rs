@@ -6,9 +6,10 @@
 //! disk once.
 //!
 //! A ground is given so for a whole generation or not at all. One that grows past the line in the middle of a generation
-//! begins the next ([`Grounds::grown`]), as a new world's does, whose log starts with it.
+//! begins the next ([`Grounds::grown`]), as a new world's does, whose log starts with it, and so does one that is large
+//! already when its world, made before tiles were kept in blocks, is turned ([`Tree::tiles_in_blocks`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,6 +58,9 @@ pub(super) struct Grounds {
     of: BTreeMap<Id, Far>,
     /// The files in the generation's folder, those on their way there counted.
     there: BTreeSet<Hash>,
+    /// Whether the grounds that stood when the world was known to keep its tiles in blocks were looked at, once
+    /// ([`Grounds::grown`]).
+    looked: Cell<bool>,
 }
 
 impl Grounds {
@@ -64,13 +68,14 @@ impl Grounds {
         Grounds {
             of: ids.into_iter().map(|id| (id, Far::default())).collect(),
             there: BTreeSet::new(),
+            looked: Cell::new(false),
         }
     }
 
     /// The grounds of `tree` that a generation begun now gives as sheets: none in a world that keeps no blocks.
     pub(super) fn large(header: &Header, rules: Rules<'_>, tree: &Tree) -> BTreeSet<Id> {
         let mut ids = BTreeSet::new();
-        if !header.tiles_in_blocks() {
+        if !tree.tiles_in_blocks(header) {
             return ids;
         }
         let mut todo = vec![tree.root()];
@@ -108,7 +113,9 @@ impl Grounds {
         RefCell::new(Grounds::from(ids))
     }
 
-    /// Whether one of `touched` is a ground this generation gives whole and one begun now would not.
+    /// Whether this generation gives a ground whole that one begun now would not: one of `touched`, or, the first time
+    /// this is asked of a world that keeps its tiles in blocks, any there is, for the entry that turned the world touched
+    /// none of them.
     pub(super) fn grown<'a>(
         &self,
         header: &Header,
@@ -116,14 +123,20 @@ impl Grounds {
         tree: &Tree,
         mut touched: impl Iterator<Item = &'a Id>,
     ) -> bool {
-        header.tiles_in_blocks()
-            && touched.any(|id| {
-                !self.of.contains_key(id)
-                    && tree
-                        .handle(*id)
-                        .and_then(|h| tree.node(h))
-                        .is_some_and(|n| far::large(n.shared_fields()) && rules.open(tree, &n))
-            })
+        if !tree.tiles_in_blocks(header) {
+            return false;
+        }
+        if !self.looked.replace(true) {
+            let now = Grounds::large(header, rules, tree);
+            return now.iter().any(|id| !self.of.contains_key(id));
+        }
+        touched.any(|id| {
+            !self.of.contains_key(id)
+                && tree
+                    .handle(*id)
+                    .and_then(|h| tree.node(h))
+                    .is_some_and(|n| far::large(n.shared_fields()) && rules.open(tree, &n))
+        })
     }
 
     pub(super) fn are(&self, ids: &BTreeSet<Id>) -> bool {

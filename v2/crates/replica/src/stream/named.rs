@@ -9,12 +9,17 @@
 //!
 //! Which grounds: those in a world that keeps tiles in blocks, open to everyone, and large as they stand
 //! ([`super::far::large`]). It follows from the ground alone, whatever it was before, so a history made again from the
-//! log says the same. An entry that ends it tells the tiles whole again.
+//! log says the same. An entry that ends it tells the tiles whole again, and the entry that turns a world made before
+//! there were blocks ([`crate::tree::F_IN_BLOCKS`]) tells the names of the grounds that are large already
+//! ([`Named::turned`]): the copy holds their tiles until then, also in the middle of a minute.
 
 use super::far::{Far, File, TILE_SIZE, TILES};
-use crate::effects::{Body, Change, ChangeRec, Effect, NodeState, Refusal, State, TransferRec};
+use crate::effects::{
+    Body, Change, ChangeRec, Effect, Envelope, NodeState, Refusal, State, TransferRec,
+};
 use crate::encode::Value;
 use crate::ids::{Hash, Id};
+use crate::tree::F_IN_BLOCKS;
 use crate::world_model::Audience;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -47,6 +52,42 @@ impl Named {
             self.node(*id, n)?;
         }
         Ok(())
+    }
+
+    /// Whether `e` is the entry that turns the world whose root is `root`.
+    pub fn turns(e: &Effect, root: Id) -> bool {
+        changes(&e.body).iter().any(|c| {
+            matches!(&c.change, Change::Set { node, field: F_IN_BLOCKS, to, .. }
+                if *node == root && *to == crate::tree::mark())
+        })
+    }
+
+    /// What is told after `e`, the entry that turns the world, to `public`, the copy before it, at the same place in the
+    /// log: an entry for every ground that is large, for an entry writes its own node alone. It holds the ground's names
+    /// in place of the tiles that the copy holds.
+    pub fn turned(&mut self, e: &Effect, public: &State) -> R<Vec<Effect>> {
+        let mut told = Vec::new();
+        for (id, n) in &public.nodes {
+            if n.audience != Audience::Everyone || !n.fields.contains_key(&TILES) {
+                continue;
+            }
+            let Some(names) = self.now(*id, &Arc::new(tiles(&n.fields)))? else {
+                continue;
+            };
+            told.push(Effect {
+                envelope: Envelope {
+                    node: *id,
+                    ..e.envelope
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: set(*id, names),
+                    rest: BTreeMap::new(),
+                }]),
+                events: None,
+                rest: BTreeMap::new(),
+            });
+        }
+        Ok(told)
     }
 
     fn node(&mut self, id: Id, n: &mut NodeState) -> R<()> {

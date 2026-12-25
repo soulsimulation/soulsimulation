@@ -25,7 +25,7 @@
 //!   of that record. The zone's root (the calendar's offsets, about 5 KB on Eden) is the one every follow re-sent.
 //!   The rule reads the field alone, never the node's children: whether a field is apart never tells a reader of
 //!   one audience, or one outside a closed container, that a child it may not see is there.
-//! - **A field of tiles is cut into blocks** (`blocks`), in a world whose header says so ([`Tree::cut_fields`]): the open
+//! - **A field of tiles is cut into blocks** (`blocks`), in a world that says so ([`Tree::tiles_in_blocks`]): the open
 //!   ground's terrain, a big field, is many records of a bounded size under an index, which key 0 names in the place of
 //!   the one record. An edited tile changes its block and the indexes over it.
 //! - **Public and private are hashed apart** (T3 rule 11): no hash covers a node, a link or a timer of another
@@ -58,7 +58,7 @@
 
 use super::blocks::{self, BLOCK_KEY, Kept, Of};
 use super::{Away, Big, Life, LinkRec, Moved, NONE, NodeRec, Place, R, Tree, Where, refuse, show};
-use crate::effects::{TimerState, read_id};
+use crate::effects::{Header, TimerState, read_id};
 use crate::encode::{Name, Value, decode, encode, encoded_len, to_hex};
 use crate::ids::{Hash, Id, Purpose, Scope, Sha256};
 use crate::pose::{Frame, HandOff, Pose};
@@ -604,26 +604,35 @@ impl Tree {
         self.kept = None;
     }
 
-    /// Cuts a field of tiles into blocks or not. Every part applied sets it as its world's header says
-    /// ([`Header::tiles_in_blocks`]), so every copy of a world has the form the world was made in, whatever the copy
-    /// began from. A tree read back from a checkpoint that holds such a field knows it already, and one that holds none
-    /// has the same hashes in either form, so a world changes nothing here. Where a field does change its form, every
-    /// node is hashed again.
+    /// Whether the world this is a copy of keeps a field of tiles in blocks: it was made so, as its header says
+    /// ([`Header::tiles_in_blocks`]), or was turned since, as its root does ([`blocks::F_IN_BLOCKS`]).
+    pub fn tiles_in_blocks(&self, header: &Header) -> bool {
+        header.tiles_in_blocks() || blocks::marked(&self.nodes[self.root as usize].fields)
+    }
+
+    /// Cuts a field of tiles into blocks or not. Every part applied sets it as its world says
+    /// ([`Tree::tiles_in_blocks`]), before it and after it, so every copy of a world has the form the world has, whatever
+    /// the copy began from. A tree read back from a checkpoint that holds such a field knows it already, and one that
+    /// holds none has the same hashes in either form, so a world changes nothing here but at the entry that turns it.
+    /// Where a field does change its form, its node and those over it are hashed again.
     pub fn cut_fields(&mut self, on: bool) {
         if self.cut == on {
             return;
         }
         self.cut = on;
         self.cuts.clear();
-        let mut fields = self.nodes.iter().flat_map(|rec| rec.fields.iter());
-        if !fields.any(|(n, v)| blocks::in_blocks(*n, v)) {
+        let holds = |rec: &NodeRec| rec.fields.iter().any(|(n, v)| blocks::in_blocks(*n, v));
+        let with: Vec<u32> = (0..)
+            .zip(&self.nodes)
+            .filter(|(_, rec)| holds(rec))
+            .map(|(slot, _)| slot)
+            .collect();
+        if with.is_empty() {
             return;
         }
-        for rec in &mut self.nodes {
-            (rec.hash, rec.state) = (None, None);
+        for slot in with {
+            self.touch(slot);
         }
-        self.heads.clear();
-        self.bigs.clear();
         self.kept = None;
     }
 
@@ -1023,7 +1032,7 @@ impl Tree {
         // field held apart below [`BIG_FIELD`] is read back with its fields apart (#6687), for the same reason.
         let mut chunked = false;
         let mut apart = false;
-        // One that holds a field in blocks is read back so, as its world's header says too ([`Tree::cut_fields`]).
+        // One that holds a field in blocks is read back so, as its world says too ([`Tree::tiles_in_blocks`]).
         let mut cut = false;
         for (a, h) in audiences {
             let mut m = map(read(*a, h)?.0)?;
