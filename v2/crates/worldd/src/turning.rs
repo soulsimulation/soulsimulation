@@ -191,8 +191,8 @@ impl Found {
         let root = tree.node(tree.root());
         let is = made || root.as_ref().is_some_and(|n| marked(n.fields()));
         // In one piece, by the entry that turned it back.
-        let back = !is
-            && root.is_some_and(|n| n.fields().contains_key(&replica::tree::F_IN_BLOCKS));
+        let back =
+            !is && root.is_some_and(|n| n.fields().contains_key(&replica::tree::F_IN_BLOCKS));
         let turned = |into| Step::asked(into, "", &this_build().unwrap_or_default());
         let own = "the world says so itself";
         let Some(step) = self.step.clone() else {
@@ -292,7 +292,8 @@ impl Found {
     /// is on the disk, which holds the world so. Until then the step is `turning`, by which no rollback is allowed.
     fn confirm(self, step: Step) -> Option<(TilesTurn, Watch)> {
         let blocks = step.into == Form::Blocks;
-        let said = "the world's log says it is done; a checkpoint of it so is on its way to the disk";
+        let said =
+            "the world's log says it is done; a checkpoint of it so is on its way to the disk";
         let step = step.now(State::Turning, said);
         if let Err(e) = step.write(&self.dir) {
             eprintln!("worldd: tiles: {e}");
