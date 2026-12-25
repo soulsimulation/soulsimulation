@@ -63,7 +63,7 @@ void test('bodies are the small things that throw a shadow: the whole of one wit
   const now = [...all.now(Infinity)]; assert.equal(now.length, 4);
   const t = now.find((b) => b.at.x === -3)!; assert.ok(Math.abs(t.at.y - 0.375) < 1e-6 && Math.abs(t.wide / t.high - 0.5 / 0.375) < 1e-6 && t.wide < 0.35, 'and light passes under a table');
   stone.position.x = 2.5; stone.updateMatrixWorld(); assert.ok([...all.now(0)].some((b) => b.at.x === 2.5), 'it goes with the thing at once');
-  stone.removeFromParent(); all.look(scene, eye, () => false, 100); assert.equal(all.count, 4, 'the search has its pause'); all.look(scene, eye, () => false, 5000); assert.equal(all.count, 4, 'the stone is gone, and what was a lamp counts now');
+  stone.removeFromParent(); all.look(scene, eye, () => false, 100); assert.equal(all.count, 4, 'the search has its pause'); all.look(scene, eye, () => false, 5000); assert.equal([...all.now(1)].length, 4, 'the stone is gone, and what was a lamp counts now');
 });
 
 void test('a body keeps off as much light as what is there of it', () => {
@@ -177,4 +177,20 @@ void test('a new list of lamps changes nothing but the lamps that changed: near 
     last = now;
   }
   assert.ok(last.size >= 12, `${last.size} shades`); assert.equal(moved, 0, `${moved} shades went over to another channel`); assert.ok(stepped < 0.05, `a shade changed by ${stepped.toFixed(3)} from one picture to the next`);
+});
+
+void test('a plant that is drawn finer from near by, or whose copy is given up, hands its shade over softly', () => {
+  // two stems in one shape, 5 m high; coarse and fine they stand a little differently and are cut into columns anew
+  const stems = (sides: number, off: number) => { const parts = [-0.55, 0.45].map((x, i) => new THREE.CylinderGeometry(0.12, 0.2, 5, sides, 24).translate(x + off, 2.5, 0.3 * i - off).toNonIndexed()), g = new THREE.BufferGeometry(); for (const name of ['position', 'normal', 'uv']) { const all = parts.map((p) => p.attributes[name]); g.setAttribute(name, new THREE.BufferAttribute(Float32Array.from(all.flatMap((a) => [...a.array])), all[0].itemSize)); } return g; };
+  const batch = new THREE.BatchedMesh(4, 20000, 0, new THREE.MeshStandardMaterial()), [far, near] = [stems(5, 0), stems(12, 0.12)].map((g) => batch.addGeometry(g)), copy = batch.addInstance(far), scene = sceneOf(new THREE.Group()); batch.setMatrixAt(copy, new THREE.Matrix4()); batch.castShadow = true; scene.add(batch); scene.updateMatrixWorld(true);
+  const cast = new LampCast('', {}), camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 100), lamps = [lamp(3, 1.4, 1, 1), lamp(-14, 1.4, 2, 1)]; camera.position.set(0, 1.5, 5); camera.lookAt(0, 0.5, 0); camera.updateMatrixWorld(true);
+  // what falls on spots of the ground beside the stems: of each lamp the darkest shade
+  const spots = Array.from({ length: 60 }, (_, i) => new THREE.Vector3(-0.8 - 0.25 * (i % 10), 0, -1.6 + 0.4 * Math.floor(i / 10))), ray = new THREE.Vector3(), to = new THREE.Vector3();
+  const shade = () => { const held = [...cast.bodies.now(0)]; return spots.map((p) => lamps.reduce((sum, l, i) => sum + Math.max(0, ...held.map(({ at, wide, here, lit }) => { const much = lit?.pairs.find((q) => q.lamp === i)?.much ?? 0; ray.set(l.x, l.y, l.z).sub(p); to.copy(at).sub(p); const t = to.dot(ray) / ray.lengthSq(); return t > 0 && t < 1 ? much * here * (lit?.rank ?? 0) * (lit?.far ?? 0) * Math.max(0, 1 - to.addScaledVector(ray, -t).setY(0).length() / (2 * wide)) : 0; })), 0)); };
+  let was: number[] | null = null, worst = 0; const run = (from: number, frames: number) => { for (let k = from; k < from + frames; k++) { cast.bodies.look(scene, camera.position, () => false, k * 33, true); cast.plan({ camera, dt: 0.033, shot: false, groundHeight: () => 0 }, lamps, law, 12); const now = shade(); now.forEach((v, i) => { worst = Math.max(worst, Math.abs(v - (was?.[i] ?? v))); }); was = now; } return was!; };
+  const before = run(0, 60), all = before.reduce((a, b) => a + b, 0); assert.ok(all > 5, `it throws a shade: ${all}`); worst = 0;
+  batch.setGeometryIdAt(copy, near); let least = Infinity; for (let k = 60; k < 130; k++) least = Math.min(least, run(k, 1).reduce((a, b) => a + b, 0));
+  assert.ok(worst < 0.09, `another shape: a spot changed by ${worst.toFixed(3)} in one picture`); assert.ok(least > 0.8 * all, `and its shade does not go away for it: ${least} of ${all}`);
+  assert.ok(![...cast.bodies.now(0)].some((b) => b.alive), 'nor does it count as something that walks');
+  worst = 0; batch.deleteInstance(copy); const last = run(130, 60); assert.ok(worst < 0.09, `given up: ${worst.toFixed(3)}`); assert.equal(last.reduce((a, b) => a + b, 0), 0); assert.equal(cast.bodies.count, 0);
 });
