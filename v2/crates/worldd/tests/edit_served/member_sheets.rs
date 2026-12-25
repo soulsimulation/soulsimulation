@@ -1,6 +1,8 @@
 //! #9142: the upper floor's sheets by joins. A creator has filled every place of the row of two bays and two storeys up
 //! to its last joists, the four sheets of the upper floor lie beside it, and six Souls join its build once each. No one
-//! sends anything after that.
+//! sends anything after that. What the log says of each sheet from the start of its way up to its place is judged tick by
+//! tick as in [`super::hand_up`]: enough hold it, each within reach, and it goes through nobody.
+use super::hand_up::Deck;
 use super::member_bay::{field, place, slot_kind};
 use super::*;
 use replica::effects::read_id;
@@ -20,11 +22,11 @@ const LIE: [(i64, i64); 4] = [
 ];
 
 struct Floor {
-    w: Seeded,
-    _server: Served,
-    site: Id,
+    row: Deck,
     build: Id,
+    /// The loose sheets and the names of the places they are laid for.
     sheets: Vec<Id>,
+    names: Vec<String>,
     /// The world's tick once the last of them had joined.
     from: i64,
 }
@@ -116,12 +118,15 @@ fn floor(tag: &str, joins: u64, sheets: usize) -> Floor {
         assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
     }
     Floor {
-        site,
         build,
         sheets: (2..2 + sheets as u64).map(|k| ids[&k]).collect(),
+        names: open.iter().map(|s| s.0.clone()).collect(),
         from: world_tick(&w),
-        w,
-        _server: server,
+        row: Deck::of(
+            (w, server, socket, author),
+            hands,
+            (site, [stand, open].concat()),
+        ),
     }
 }
 
@@ -130,7 +135,7 @@ impl Floor {
     /// a reason said again left out.
     fn told(&self) -> Vec<String> {
         let mut told: Vec<String> = Vec::new();
-        for part in logged(&self.w) {
+        for part in logged(&self.row.w) {
             for ev in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
                 let text = |k: u64| match ev.fields.get(&k) {
                     Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
@@ -155,14 +160,32 @@ impl Floor {
         told
     }
 
-    /// `n` sheets lie in the upper floor, the last within `most` of the last join.
+    /// Where in the log the last way of `sheet` to its place begins, and the crew that has it then.
+    fn set_off(&self, sheet: Id) -> (usize, Id) {
+        let mut last = None;
+        for (n, part) in logged_all(&self.row.w).iter().enumerate() {
+            for ev in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                let is = |k: u64, v: &Value| ev.fields.get(&k) == Some(v);
+                let fit = Value::Text(Name::new("souls:fit").unwrap());
+                if ev.name.as_str() == "souls:carry-track"
+                    && is(2, &sheet.to_value())
+                    && is(3, &fit)
+                {
+                    last = Some((n, read_id(&ev.fields[&1]).unwrap()));
+                }
+            }
+        }
+        last.expect("a sheet that lies there was set in")
+    }
+
+    /// `n` sheets lie in the upper floor, the last within `most` of the last join, each held all the way there.
     fn lay(&self, n: usize, most: Duration) {
         let mut laid: BTreeMap<u64, Id> = BTreeMap::new();
         loop {
-            let (copy, _) = served_copy(&self.w);
-            let since = world_since(&self.w, self.from);
+            let (copy, _) = served_copy(&self.row.w);
+            let since = world_since(&self.row.w, self.from);
             for k in FIRST as u64..FIRST as u64 + 4 {
-                match in_slot(copy.tree(), self.site, k) {
+                match in_slot(copy.tree(), self.row.row, k) {
                     Some(id) if laid.insert(k, id).is_none() => {
                         println!("place {k} filled after {since:?}");
                     }
@@ -178,9 +201,15 @@ impl Floor {
                 laid.len(),
                 self.told().join("\n")
             );
-            pass(&self.w, Duration::from_secs(1));
+            pass(&self.row.w, Duration::from_secs(1));
         }
-        assert!(laid.values().all(|id| self.sheets.contains(id)));
+        for (k, id) in laid {
+            assert!(self.sheets.contains(&id));
+            let (start, crew) = self.set_off(id);
+            let name = &self.names[k as usize - FIRST];
+            self.row.judge(start, crew, id, name, true);
+        }
+        self.row.nobody_jumped();
     }
 }
 

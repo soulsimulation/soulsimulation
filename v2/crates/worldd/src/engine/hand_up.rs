@@ -134,6 +134,19 @@ fn worst(p: Vec3, hold: Vec3, beside: Vec3) -> i128 {
     off(p, hold).max(off(p, there))
 }
 
+/// Whether floor `top` is over any of a part, or nearer to it than [`BESIDE_STEP`], whose middle is at `at` and whose
+/// halves along `axis` and across it are `half`: as near to its ends as to its sides, however wide it is.
+fn reaches_over(top: &Surface, at: [i64; 2], axis: [i64; 2], [long, wide]: [i64; 2]) -> bool {
+    let tried = |half: i64| [-half, -half / 2, 0, half / 2, half];
+    tried(long).into_iter().any(|along| {
+        tried(wide).into_iter().any(|across| {
+            let [x, z] = Load::stand_at(at, axis, [along, across]);
+            let p = Vec3::new(x, top.y, z);
+            stood_on(std::slice::from_ref(top), p, BESIDE_STEP)
+        })
+    })
+}
+
 /// Where a part comes level with its place, tried beside it out to `most`, the nearest first: to either side of its
 /// length `axis` and beyond either end, straight or some way aside.
 fn tries(axis: [i64; 2], most: i64) -> Vec<Vec3> {
@@ -494,16 +507,9 @@ impl Engine {
     /// Whether no floor of the build is over the part `beside` its place, where it is on its way up.
     fn no_floor_over(goes: &Goes, axis: [i64; 2], middle: Vec3, beside: Vec3) -> bool {
         let at = [middle.x + beside.x, middle.z + beside.z];
-        let half = goes.load.half_length;
-        [-half, -half / 2, 0, half / 2, half]
-            .into_iter()
-            .all(|along| {
-                let [x, z] = Load::stand_at(at, axis, [along, 0]);
-                !goes.decks.iter().flat_map(|d| &d.tops).any(|s| {
-                    let room = goes.load.half_width + BESIDE_STEP;
-                    stood_on(std::slice::from_ref(s), Vec3::new(x, s.y, z), room)
-                })
-            })
+        let half = [goes.load.half_length, goes.load.half_width];
+        let mut tops = goes.decks.iter().flat_map(|d| &d.tops);
+        !tops.any(|s| reaches_over(s, at, axis, half))
     }
 
     /// How far beside its place the crew `hands` raises the part, each at its of `feet` from the part's middle, and what
@@ -998,6 +1004,24 @@ mod tests {
         let who = [Err(900), Ok(3), Err(400)];
         assert_eq!(one_behind_another(&who, &[10, 30, 20]), [0, 1, 2]);
         assert_eq!(one_behind_another(&[], &[]), [0; 0]);
+    }
+
+    /// A wide part comes up as near to a floor beyond its end as beside its length: what counts is where its edge is,
+    /// not how wide it is.
+    #[test]
+    fn a_wide_part_comes_up_beyond_its_end_as_near_as_beside_it() {
+        let [x, z] = [914_500, 1_219_000];
+        let top = Surface {
+            y: 2_010 * MM,
+            ring: vec![[-x, -z], [x, -z], [x, z], [-x, z]],
+        };
+        let over = |[x, z]: [i64; 2], half| reaches_over(&top, [x * MM, z * MM], [1, 0], half);
+        let sheet = [914_500, 609_500];
+        assert!(over([1_870, 0], sheet) && !over([1_880, 0], sheet));
+        assert!(over([0, 1_870], sheet) && !over([0, 1_880], sheet));
+        let joist = [914_500, 19_000];
+        assert!(over([1_870, 0], joist) && !over([1_880, 0], joist));
+        assert!(over([0, 1_280], joist) && !over([0, 1_290], joist));
     }
 
     /// The nearest place beside comes first: to a side of the part's length before one as far beyond its end.
