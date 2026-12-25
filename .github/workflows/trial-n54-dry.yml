@@ -13,7 +13,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: |
-          sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends caddy > /dev/null; sudo systemctl disable --now caddy || true; caddy version; corepack enable; c=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml); rustup toolchain install "$c" --profile minimal --no-self-update --target wasm32-unknown-unknown
+          V=2.10.0; B=https://github.com/caddyserver/caddy/releases/download/v$V; T=caddy_${V}_linux_amd64.tar.gz; curl -sSfLO "$B/$T"; curl -sSfLO "$B/caddy_${V}_checksums.txt"; grep " $T\$" caddy_${V}_checksums.txt | sha512sum -c -; mkdir -p ../bin; tar -xzf "$T" -C ../bin caddy; rm caddy_*; export CADDY=$(cd ../bin; pwd)/caddy; "$CADDY" version
+          corepack enable; c=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml); rustup toolchain install "$c" --profile minimal --no-self-update --target wasm32-unknown-unknown
           export FARM_DATA=$RUNNER_TEMP/data FARM_LANE=page IN=$RUNNER_TEMP/data/page/in SOUL=341637f7691b529abc6b388f132cf5ad41277454; mkdir -p "$IN"; cp .local/page/* "$IN/"
           env -u CI bash "$IN/page-job.sh"
       - if: always()
