@@ -4777,11 +4777,7 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
         [-90, 130],
     ];
     let lamps = lamps.map(|[x, z]| [x * 1000, z * 1000, 300, 300, 0, 0, 3000, 0, 0]);
-    things.push(thing(
-        "e_lamps",
-        [0, 0],
-        format!(r#""solids": {lamps:?}"#),
-    ));
+    things.push(thing("e_lamps", [0, 0], format!(r#""solids": {lamps:?}"#)));
     let tile = |x: i64, z: i64| {
         format!(
             r#"{{"tx": {x}, "tz": {z}, "heights": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "classes": "AAAAAA=="}}"#
