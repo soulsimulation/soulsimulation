@@ -242,9 +242,12 @@ const LAND_M = 2;
  *  (x + 2, z) to (x, z + 2), and on a hill it, and what is painted on it, stand over the finer ground here and there. What lies on
  *  both is laid by this (#10581). */
 export function overLand(sample: Sample): Sample {
-  const known = new Map<string, number>(), at = (i: number, k: number) => { const key = `${i},${k}`; let y = known.get(key); if (y === undefined) known.set(key, y = sample(i * LAND_M, k * LAND_M)); return y; };
+  // the squares asked for last, 16 by 16 of them: a way is made place by place, and comes back to a square within a few steps
+  const at = new Int32Array(512).fill(0x7fffffff), high = new Float64Array(1024);
   return (x, z) => {
-    const i = Math.floor(x / LAND_M), k = Math.floor(z / LAND_M), u = x / LAND_M - i, v = z / LAND_M - k, b = at(i + 1, k), c = at(i, k + 1), corner = u + v <= 1 ? at(i, k) : at(i + 1, k + 1);
+    const i = Math.floor(x / LAND_M), k = Math.floor(z / LAND_M), u = x / LAND_M - i, v = z / LAND_M - k, n = (i & 15) * 16 + (k & 15), o = n * 4;
+    if (at[n * 2] !== i || at[n * 2 + 1] !== k) { const X = i * LAND_M, Z = k * LAND_M; at[n * 2] = i; at[n * 2 + 1] = k; high[o] = sample(X, Z); high[o + 1] = sample(X + LAND_M, Z); high[o + 2] = sample(X, Z + LAND_M); high[o + 3] = sample(X + LAND_M, Z + LAND_M); }
+    const b = high[o + 1], c = high[o + 2], corner = u + v <= 1 ? high[o] : high[o + 3];
     return Math.max(sample(x, z), u + v <= 1 ? corner + (b - corner) * u + (c - corner) * v : corner + (c - corner) * (1 - u) + (b - corner) * (1 - v));
   };
 }
