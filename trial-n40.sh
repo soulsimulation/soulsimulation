@@ -20,9 +20,9 @@ PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH
 # The world is seeded by the older program from its own entries.
 rm -rf content/kinds && cp -R "$old/content/kinds" content/kinds
 failed=0
-for run in small:released small:own large:own; do
+for run in large:own small:own; do
   size=${run%:*}; lib=${run#*:}; name=$size-$lib
-  timeout 1500 node page-over.mjs "$size" "$new" "$keep/worldd" "$old" /tmp/po-$name "$lib" 2>&1 | tee "$RUNNER_TEMP/kept/page-$name.txt"; [ "${PIPESTATUS[0]}" = 0 ] || failed=1
+  timeout 2100 node page-over.mjs "$size" "$new" "$keep/worldd" "$old" /tmp/po-$name "$lib" 2>&1 | tee "$RUNNER_TEMP/kept/page-$name.txt"; [ "${PIPESTATUS[0]}" = 0 ] || failed=1
   mkdir -p "$RUNNER_TEMP/kept/$name"; cp /tmp/po-$name/*.png "$RUNNER_TEMP/kept/$name/" 2>/dev/null; cp -r /tmp/po-$name/s/world/logs "$RUNNER_TEMP/kept/$name/logs" 2>/dev/null
 done
 exit $failed

@@ -95,25 +95,27 @@ try {
   };
   const page = await open();
   await page.evaluate(() => { window.__stays = 'the same page'; });
-  const seen = (p) => p.evaluate(() => { const e = window.__soulsEntity; return e && { mark: window.__stays, souls: Object.fromEntries(e.residents().map((r) => [r.body, r.p])), draws: e.stats().draws, entities: e.stats().entities }; });
+  const seen = (p) => p.evaluate(() => { const e = window.__soulsEntity; return e && { mark: window.__stays, souls: Object.fromEntries(e.residents().map((r) => [r.body, [...r.p]])), draws: e.stats().draws, entities: e.stats().entities }; });
   const height = (p, [x, z]) => p.evaluate(([x, z]) => window.__soulsEntity?.layer?.groundAt(x, z) ?? null, [x, z]);
   const far = [[-70, 60], [70, -70], [0, 0], [60, 40], ...(size === 'large' ? [[-500, 300], [560, 560]] : [])];
   const lie = async (p) => { const h = []; for (const q of far) h.push(await height(p, q)); return h; };
-  const drawn = (who) => `v2_${who.body.replace(/[^0-9a-z]/gi, '_')}`; let there = false, first = null; const raised = [];
+  const key = (s) => s.replace(/^v2_/, '').replace(/[^0-9a-z]/gi, '_'); const names = async () => page.evaluate(() => window.__soulsEntity?.residents().map((r) => ({ id: r.id, body: r.body, p: [...r.p] })) ?? null);
+  await until(async () => (await names())?.length >= 2, 60); const all = await names(); console.log(`SEEN the page's Souls ${JSON.stringify(all)}`);
+  const by = new Map([a, b].map((who) => [who, (all ?? []).find((x) => key(x.body) === key(who.body) || key(x.body).endsWith(`_${who.body.split('-').pop()}`) || key(x.id).includes(key(who.body)))?.body])); const drawn = (who) => by.get(who); let there = false, first = null; const raised = [];
   async function look(name) {
     stage = name;
     for (const who of [a, b]) {
       const back = await until(() => who.say('status').connected === true, 120); ask(`${name}: ${who.name}'s client is connected by itself`, back !== null, back);
       const before = (await seen(page))?.souls[drawn(who)] ?? null, to = there ? 'bank-bench' : '2,30';
       const w = to === 'bank-bench' && who === a ? who.say('act', to, '--wait') : who.say('walk', who === a ? to : (there ? '6,34' : '-4,34'), '--wait'); ask(`${name}: ${who.name} walks`, w.phase === 'done', short(w));
-      const moved = await until(async () => { const now = (await seen(page))?.souls[drawn(who)]; return now && before && Math.hypot(now[0] - before[0], now[2] - before[2]) > 1; }, 120);
+      const moved = await until(async () => { const now = (await seen(page))?.souls[drawn(who)]; return now && before && Math.hypot(now[0] - before[0], now[2] - before[2]) > 1; }, 45);
       ask(`${name}: the open page draws ${who.name} walk`, moved !== null, { before, now: (await seen(page))?.souls[drawn(who)], ms: moved });
     }
     there = !there;
     const s = await seen(page); ask(`${name}: it is the page opened first, never loaded again`, s?.mark === 'the same page' && s.draws > 0 && s.entities > 0, { mark: s?.mark, draws: s?.draws, entities: s?.entities, loads });
     const h = await lie(page); first ??= h; ask(`${name}: its ground lies as it lay`, JSON.stringify(h) === JSON.stringify(first) && h.every((x) => x !== null), h);
     for (const [q, to] of raised) { const now = await height(page, q); ask(`${name}: land raised before is there`, Math.abs(now - to) < 0.02, { q, now, to }); }
-    const pill = await page.evaluate(() => document.body.innerText.slice(0, 200)); ask(`${name}: the page does not say its stream is gone`, !/stream is not available|out of step/i.test(pill), pill.slice(0, 90)); await page.screenshot({ path: join(out, `${name.replace(/\W+/g, '-')}.png`), timeout: 180_000 }).catch((e) => console.log(`SEEN no picture: ${e.message.slice(0, 100)}`));
+    const pill = await page.evaluate(() => document.body.innerText.slice(0, 1500)); ask(`${name}: the page does not say its stream is gone`, !/stream is not available|out of step/i.test(pill), pill.replace(/\s+/g, ' ').slice(0, 300)); await page.screenshot({ path: join(out, `${name.replace(/\W+/g, '-')}.png`), timeout: 180_000 }).catch((e) => console.log(`SEEN no picture: ${e.message.slice(0, 100)}`));
   }
   async function raise(name, who, x, must = true) {
     const q = [x, 80], was = await height(page, q), k = who.say('god', 'land', 'knoll', '--at', q.join(','), '--height', '1', '--radius', '6');
@@ -128,7 +130,15 @@ try {
   const c = await person('c', own).god(); await raise('into blocks, by a client with this library', c, 60, lib === 'own');
   await again('into blocks, started again'); await look('into blocks, started again');
   stage = 'a page opened in blocks'; const second = await open(); console.log(`SEEN its ground came after ${await until(async () => (await lie(second)).every((x) => x !== null), 120)} ms`); await second.screenshot({ path: join(out, 'opened-in-blocks.png'), timeout: 180_000 }).catch(() => {}); const h2 = await lie(second); ask(`${stage}: the same ground`, JSON.stringify(h2) === JSON.stringify(first), h2);
-  for (const [q, to] of raised) { const now = await height(second, q); ask(`${stage}: the raised land`, Math.abs(now - to) < 0.02, { q, now, to }); } await second.close();
+  for (const [q, to] of raised) { const now = await height(second, q); ask(`${stage}: the raised land`, Math.abs(now - to) < 0.02, { q, now, to }); } if (lib === 'own') {
+    const q = [100, 80], k = c.say('god', 'land', 'knoll', '--at', q.join(','), '--height', '1', '--radius', '6'); ask('both pages open: a creator raises land', k.ok === true, short(k));
+    const [m1, m2] = await Promise.all([page, second].map((p) => until(async () => (await height(p, q)) > 0.5, 60)));
+    ask('both pages open: the page opened in blocks draws it', m2 !== null, m2); ask('both pages open: the page opened before draws it', m1 !== null, m1);
+    if (m1 === null || m2 === null) for (const [n, p] of [['before', page], ['in blocks', second]]) {
+      await p.evaluate(([x, z]) => { const e = window.__soulsEntity; e.controls?.target?.set(x, 0, z); e.camera.position.set(x + 15, 12, z + 15); e.camera.lookAt(x, 0, z); e.controls?.update?.(); }, q);
+      const near = await until(async () => (await height(p, q)) > 0.5, 60); console.log(`SEEN the page opened ${n}, its view brought near the knoll: ${near} ms, height ${await height(p, q)}, [60,80] ${await height(p, [60, 80])}`);
+    }
+  } await second.close();
   const back = await turn('one piece', '--into-one-piece');
   if (size === 'large') ask('one piece: refused, too large', back?.state === 'refused' && /tiles.too-large/.test(back.said), back);
   else ask('one piece: the world says so', back?.state === 'turned', back);
