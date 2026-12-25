@@ -555,9 +555,7 @@ export class WorldEntityLayer {
     if (this.decoderDisposed) throw new DOMException('Snapshot decoder disposed', 'AbortError');
     return this.decoder ??= new SnapshotDecoder(typeof Worker === 'undefined' || (typeof location !== 'undefined' && new URLSearchParams(location.search).get('snapshotWorker') === '0') ? null : () => new Worker(new URL('./snapshot-delta.worker.ts', import.meta.url), { type: 'module' }));
   }
-  /** What came since the last snapshot was asked for (`resync`); on the stream there is none, and it would only grow. */
   private readonly touched = new Set<string>();
-  private touch(id: string) { if (!this.fromStream) this.touched.add(id); }
   private groundTouched = false;
   /** Resync: the snapshot again, as a delta against the last one the worker saw (snapshot-delta.ts), applied over short
    *  tasks (applyDelta): only what changed is replaced, re-posed or removed; an unchanged thing is never drawn again, so
@@ -832,10 +830,11 @@ export class WorldEntityLayer {
       if(contextChanged&&(d as DiffMsg&{by?:string}).by!=='engine')this.onContextChanged?.();
       for (const def of [...(d.defs ?? []), ...d.diff.defs]) { this.model.defs.set('sha:' + def.hash, def); this.model.defs.set(def.ref, def); if (def.ref.startsWith('core-')) this.model.defs.set('core/' + def.ref.slice(5), def); }
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
-      for (const id of d.diff.removes) { this.touch(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
+      for (const id of d.diff.removes) { this.touched.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
-      for (const e of d.diff.upserts) this.touch(e.id);
+      for (const e of d.diff.upserts) this.touched.add(e.id);
       if (d.ground || d.diff.world) this.groundTouched = true;
+      if (this.fromStream) this.touched.clear();   // for `resync`, which a page on the stream never asks for: there it would only grow
       for (const e of d.diff.upserts) { if (this.model.entities.has(e.id)) this.model.delete(e.id); this.model.insert(e); }
       for (const e of d.diff.upserts) { const def = this.model.resolvedDef(e.def); if (def?.layer === 'solid') { try { this.model.index(e.id, this.model.footprint(e, def)); } catch { /* best effort */ } } }
       // a moved parent carries its lamps (their pools move with it)
