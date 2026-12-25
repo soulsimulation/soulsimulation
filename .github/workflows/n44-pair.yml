@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix: { include: [{ as: hamlet, template: hello-hamlet, parts: 'pair', clients: 'old,new', engine: 04a54c3c5cf0720d53924b9f57c341afc57c1585 }, { as: martians, template: littlemartians-two, parts: 'why,pair', clients: 'new', engine: __ENGINE__ }] }
+      matrix: { include: [{ as: hamlet, template: hello-hamlet, parts: 'pair', clients: 'old,new', engine: 04a54c3c5cf0720d53924b9f57c341afc57c1585 }, { as: martians, template: littlemartians-two, parts: 'why,pair', clients: 'new', engine: 04a54c3c5cf0720d53924b9f57c341afc57c1585 }] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.engine }}' }
