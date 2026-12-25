@@ -92,7 +92,7 @@ function calmWater(shader: { uniforms: Record<string, THREE.IUniform>; fragmentS
   const put = (a: string, b: string) => { if (!shader.fragmentShader.includes(a)) throw new Error(`water: no ${a.slice(0, 40)}`); shader.fragmentShader = shader.fragmentShader.replace(a, b); };
   put('#include <common>', `#include <common>
 uniform float uCalm; uniform vec3 uShallow; uniform vec4 uWithout;
-float calmRough = 0.0;
+float calmRough = 0.0, calmWet = 0.0;
 float calmHash(vec2 p){ p = fract(mod(p, 512.0) * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13 + p.y); }
 vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f); float a = calmHash(i), b = calmHash(i + vec2(1, 0)), c = calmHash(i + vec2(0, 1)), d = calmHash(i + vec2(1, 1));
   return vec3(a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y, du * (vec2(b - a, c - a) + (a - b - c + d) * u.yx)); }`);
@@ -107,14 +107,22 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
         if (all(greaterThan(vWaterWorld.xz, uWithout.xy)) && all(lessThan(vWaterWorld.xz, uWithout.zw))) discard;
         { float reach = vWaterUv.x, off = reach + (calmNoise(vWaterWorld.xz / vec2(71.0, 47.0)).x - 0.5) * min(reach * 0.7, 34.0) + (calmNoise(vWaterWorld.xz / 19.0 + 7.0).x - 0.5) * min(reach * 0.5, 9.0);
           float film = smoothstep(0.0, 9.0, off), deep = smoothstep(3.0, 88.0, off), lanes = calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x * 0.65 + calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x * 0.35;
-          diffuseColor.rgb = mix(diffuseColor.rgb, mix(uShallow, diffuseColor.rgb * (0.86 + 0.28 * lanes), sqrt(deep)), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm); }`);
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(uShallow, diffuseColor.rgb * (0.86 + 0.28 * lanes), sqrt(deep)), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm);
+          // where water becomes land: a metre or two of dark wet sand that it comes over and leaves again, now and then with a thin pale line
+          if (reach < 6.0) {
+            float beat = uTime * 0.33 + 6.3 * calmNoise(vWaterWorld.xz / 27.0).x, rim = 0.95 + 0.4 * sin(beat) + 0.9 * (calmNoise(vWaterWorld.xz / 5.3 + 2.0).x - 0.5), px = length(fwidth(vWaterWorld.xz)), edge = smoothstep(0.0, 0.45, reach);
+            calmWet = (1.0 - smoothstep(rim - 0.3, rim + 1.1, reach)) * uCalm;
+            float line = (1.0 - smoothstep(0.04, 0.12 + px, abs(reach - rim))) * min(1.0, 0.16 / (px + 0.01)) * smoothstep(0.42, 0.7, calmNoise(vWaterWorld.xz / 8.7 + uTime * 0.03).x) * (0.5 + 0.5 * cos(beat)) * uCalm;
+            diffuseColor.rgb = mix(mix(diffuseColor.rgb, uShallow * 0.36, calmWet), vec3(0.72, 0.74, 0.72), line);
+            diffuseColor.a = max(mix(diffuseColor.a, 0.5, calmWet) * mix(1.0, edge, uCalm), 0.6 * line);
+          } }`);
   // a glint that grows bright softly: a plate with a hard rim is what a mere limit makes of it
   put('gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow', 'float shine = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), over = max(shine - 0.6, 0.0); vec3 soft = gl_FragColor.rgb * (min(shine, 0.6) + over / (1.0 + over * 3.4)) / max(shine, 1e-4); gl_FragColor.rgb = uCalm > 0.0 ? mix(min(gl_FragColor.rgb, vec3(0.7, 0.8, 0.87)), soft, uCalm) : min(gl_FragColor.rgb, uFlow');
   // the sky lies on it: seen flat it is nearly all sky, from above hardly any. The sky by the horizon has the colour of the scene's
   // haze, whatever the hour; a ruffled patch turns to the darker sky higher up, so wind shows as lanes
   put('#include <fog_fragment>', `#ifdef USE_FOG
-  { float low = max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0) + 0.02 + 0.05 * calmRough, sky = (0.02 + 0.9 * pow(1.0 - min(low, 1.0), 5.0)) * uCalm;
-    vec3 sun = reflectedLight.directSpecular; sun *= mix(0.55, 1.2, calmRough) / (1.0 + 2.4 * max(sun.r, max(sun.g, sun.b)));   // the sun's path stays on it, broken by smooth water
+  { float low = max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0) + 0.02 + 0.05 * calmRough, sky = (0.02 + 0.9 * pow(1.0 - min(low, 1.0), 5.0)) * uCalm * (1.0 - 0.72 * calmWet) * smoothstep(0.0, 0.6, vWaterUv.x);   // wet sand shines too, but less
+    vec3 sun = reflectedLight.directSpecular; sun *= mix(0.55, 1.2, calmRough) / (1.0 + mix(1.4, 2.4, smoothstep(0.04, 0.2, low)) * max(sun.r, max(sun.g, sun.b)));   // the sun's path stays on it, broken by smooth water
     gl_FragColor.rgb = mix(gl_FragColor.rgb, min(fogColor * mix(vec3(1.0), vec3(0.66, 0.8, 0.93), smoothstep(0.03, 0.5, low)) + sun, 1.0), sky); gl_FragColor.a = mix(gl_FragColor.a, 1.0, sky); }
 #endif
 #include <fog_fragment>`);
