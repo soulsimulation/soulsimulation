@@ -1,0 +1,747 @@
+//! Keeping to the roads (#4932): the way of a driven thing over ground with ways on it that say they are roads.
+//!
+//! - **Lanes.** A road wide enough for two of the thing has one on each side of its middle, each driven in its own
+//!   direction; a narrower one, and one driven in one direction, has one, along its middle. Which side is kept to is the
+//!   road's own fact.
+//! - **The plan** ([`plan`]). Roads join where their lines cross or one ends on another's width. A metre off the roads
+//!   counts as [`OFF`] on them: so it comes onto them where that helps, at a slant, and leaves them for the last stretch.
+//!   Where they do not help there is no plan.
+//! - **The lane driven** ([`Track`]) is that line with a bend at each corner: as wide as the thing's speed wants, and
+//!   passing the corner by no more than [`INSIDE`], so it stays on the road.
+//! - **The way** ([`Search`]). Over the ground to the road, and from it to the point, it is searched as anywhere
+//!   ([`Seek`]). On the road each pose of the lane is judged as any other; where something stands in it the thing goes
+//!   round that, as over open ground, and back into its lane. Where that does not come through, the whole way is searched
+//!   as if there were no road.
+//!
+//! Without a road on the ground it is [`Seek`] alone.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use super::*;
+use crate::activity::places::yaw_of;
+
+/// A metre off the roads counts as so many on them.
+const OFF: i64 = 3;
+/// How far down the road it comes onto it from beside it, in thousandths of how far that is: the cheapest for [`OFF`].
+const SLANT: i64 = 354;
+/// What going from one road into another counts, µm: of two ways as long it takes the one with fewer corners.
+const CORNER: i64 = 10_000_000;
+/// How much wider than the thing half a road is at least where each half is a lane, µm.
+const SPARE: i64 = 600_000;
+/// How far a bend passes a corner of the lane at most, µm, unless its turning circle takes more.
+const INSIDE: i64 = 1_000_000;
+/// How much of the lane is read at a time, and how much of it, read and free, is held back for going round what stands
+/// farther on, µm.
+const READS: i64 = 64_000_000;
+const HOLDS: i64 = 20_000_000;
+/// How long the piece of the lane may be that something takes up, µm, and how often it goes round something.
+const ROUND: i64 = 80_000_000;
+const ROUNDS: usize = 16;
+/// How far down the lane it aims to come into it, µm.
+const INTO: [i64; 8] = [
+    8_000_000, 12_000_000, 16_000_000, 24_000_000, 32_000_000, 48_000_000, 64_000_000, 96_000_000,
+];
+/// How far off its lane it may come in a bend back into it, µm.
+const PAST: i64 = 300_000;
+/// Turned by less than this it faces down its lane, millidegrees.
+const FACES: i64 = 2_000;
+
+/// A way that is a road.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Road {
+    /// Its middle line in the ground's frame, and its width, µm.
+    pub line: Vec<Xz>,
+    pub wide: i64,
+    /// Whether it is driven in both directions, or only as its line runs; and whether on its left side.
+    pub both: bool,
+    pub left: bool,
+}
+
+fn apart(a: Xz, b: Xz) -> i64 {
+    len([b[0] - a[0], b[1] - a[1]])
+}
+
+/// The direction from `a` to `b`, a million long.
+fn unit(a: Xz, b: Xz) -> Xz {
+    let l = i128::from(apart(a, b).max(1));
+    [0, 1].map(|k| (i128::from(b[k] - a[k]) * 1_000_000 / l) as i64)
+}
+
+/// `by` µm from `at` in direction `way`.
+fn on(at: Xz, way: Xz, by: i64) -> Xz {
+    [0, 1].map(|k| at[k] + (i128::from(way[k]) * i128::from(by) / 1_000_000) as i64)
+}
+
+/// The sine and the cosine of the turn from one direction to another, in millionths.
+fn sine(a: Xz, b: Xz) -> i64 {
+    (a[0] * b[1] - a[1] * b[0]) / 1_000_000
+}
+fn cosine(a: Xz, b: Xz) -> i64 {
+    (a[0] * b[0] + a[1] * b[1]) / 1_000_000
+}
+
+/// The line `aside` µm to the right of `line` as it runs (to the left, less than 0).
+fn beside(line: &[Xz], aside: i64) -> Vec<Xz> {
+    let mut out: Vec<Xz> = Vec::new();
+    for (k, p) in line.iter().enumerate() {
+        let from = k.checked_sub(1).map(|j| unit(line[j], *p));
+        let to = line.get(k + 1).map(|q| unit(*p, *q));
+        let (Some(a), Some(b)) = (from.or(to), to.or(from)) else {
+            continue;
+        };
+        // The right of a direction (x, z), seen from above, is (-z, x); in a corner both sides' lines meet farther out.
+        let wide = (1_000_000 + cosine(a, b)).max(200_000);
+        let out_by = |k: usize| {
+            let right = [-a[1] - b[1], a[0] + b[0]][k];
+            (i128::from(right) * i128::from(aside) / i128::from(wide)) as i64
+        };
+        let q = [p[0] + out_by(0), p[1] + out_by(1)];
+        // On the inside of a sharp corner a short piece would run back.
+        if out.last().is_none_or(|l| cosine(unit(*l, q), a) > 0) {
+            out.push(q);
+        }
+    }
+    out
+}
+
+/// A side of a road as it is driven: its line in that direction, and how far along it each point is.
+struct Lane {
+    road: usize,
+    at: Vec<Xz>,
+    gone: Vec<i64>,
+}
+
+impl Lane {
+    fn new(road: usize, at: Vec<Xz>) -> Option<Lane> {
+        let mut gone = vec![0];
+        for w in at.windows(2) {
+            gone.push(gone[gone.len() - 1] + apart(w[0], w[1]));
+        }
+        (at.len() > 1).then_some(Lane { road, at, gone })
+    }
+
+    fn all(&self) -> i64 {
+        self.gone[self.gone.len() - 1]
+    }
+
+    /// The point `by` µm along it, straight on past its ends, and the direction there.
+    fn on(&self, by: i64) -> (Xz, Xz) {
+        let k = self.gone.partition_point(|g| *g <= by);
+        let k = k.clamp(1, self.at.len() - 1);
+        let way = unit(self.at[k - 1], self.at[k]);
+        (on(self.at[k - 1], way, by - self.gone[k - 1]), way)
+    }
+
+    /// Of each straight piece of it: how far along it is beside `p`, `slant` thousandths of how far off `p` is farther on.
+    fn beside(&self, p: Xz, slant: i64) -> impl Iterator<Item = i64> + '_ {
+        (1..self.at.len()).map(move |k| {
+            let (a, way) = (self.at[k - 1], unit(self.at[k - 1], self.at[k]));
+            let d = [p[0] - a[0], p[1] - a[1]].map(i128::from);
+            let w = way.map(i128::from);
+            let along = ((d[0] * w[0] + d[1] * w[1]) / 1_000_000) as i64;
+            let off = ((d[1] * w[0] - d[0] * w[1]) / 1_000_000).abs() as i64;
+            (self.gone[k - 1] + along + off * slant / 1_000).clamp(self.gone[k - 1], self.gone[k])
+        })
+    }
+
+    /// How far along it is nearest to `p`.
+    fn nearest(&self, p: Xz) -> i64 {
+        let all = self.beside(p, 0);
+        all.min_by_key(|by| (apart(self.on(*by).0, p), *by))
+            .unwrap_or(0)
+    }
+}
+
+/// The lanes of `roads` for a thing so wide, µm: none of a road narrower than it.
+fn lanes(roads: &[Road], wide: i64) -> Vec<Lane> {
+    let mut out = Vec::new();
+    for (n, r) in roads.iter().enumerate().filter(|(_, r)| r.wide >= wide) {
+        let mut line = r.line.clone();
+        line.dedup_by(|a, b| apart(*a, *b) < 10_000);
+        let half = r.wide / 2;
+        let aside = match r.both && half >= wide + SPARE {
+            true if r.left => -half / 2,
+            true => half / 2,
+            false => 0,
+        };
+        out.extend(Lane::new(n, beside(&line, aside)));
+        if r.both {
+            line.reverse();
+            out.extend(Lane::new(n, beside(&line, aside)));
+        }
+    }
+    out
+}
+
+/// Where the lines from `a` to `b` and from `c` to `d` cross.
+fn crossing([a, b]: [Xz; 2], [c, d]: [Xz; 2]) -> Option<Xz> {
+    let by = |p: Xz, q: Xz, r: Xz, s: Xz| {
+        let ([x, z], [u, w]) = ([q[0] - p[0], q[1] - p[1]], [s[0] - r[0], s[1] - r[1]]);
+        i128::from(x) * i128::from(w) - i128::from(z) * i128::from(u)
+    };
+    let all = by(a, b, c, d);
+    let (t, u) = (by(a, c, c, d), by(a, c, a, b));
+    let within = |n: i128| n * all.signum() >= 0 && n * all.signum() <= all.abs();
+    let at = |k: usize| a[k] + (i128::from(b[k] - a[k]) * (t * 1_000_000 / all) / 1_000_000) as i64;
+    (all != 0 && within(t) && within(u)).then(|| [at(0), at(1)])
+}
+
+/// Where two roads meet: where their lines cross, or one ends on the other's width.
+fn joints(roads: &[Road]) -> Vec<(usize, usize, Xz)> {
+    let bounds = |r: &Road| {
+        let end = |k: usize| {
+            let on = r.line.iter().map(move |p| p[k]);
+            (on.clone().min().unwrap_or(0), on.max().unwrap_or(0))
+        };
+        [end(0), end(1)]
+    };
+    let all: Vec<_> = roads.iter().map(bounds).collect();
+    let mut out = Vec::new();
+    for (i, a) in roads.iter().enumerate() {
+        for (j, b) in roads.iter().enumerate().skip(i + 1) {
+            let near = (a.wide + b.wide) / 2;
+            if (0..2).any(|k| {
+                all[i][k].0 > all[j][k].1 + near || all[j][k].0 > all[i][k].1 + near
+            }) {
+                continue;
+            }
+            let mut at: Vec<Xz> = Vec::new();
+            let mut take = |p: Xz| {
+                if at.iter().all(|q| apart(*q, p) > near) {
+                    at.push(p);
+                }
+            };
+            for v in a.line.windows(2) {
+                for w in b.line.windows(2) {
+                    crossing([v[0], v[1]], [w[0], w[1]]).map(&mut take);
+                }
+            }
+            for (x, y) in [(a, b), (b, a)] {
+                let Some(y) = Lane::new(0, y.line.clone()) else {
+                    continue;
+                };
+                for end in [x.line.first(), x.line.last()].into_iter().flatten() {
+                    let p = y.on(y.nearest(*end)).0;
+                    if apart(p, *end) <= near {
+                        take(p);
+                    }
+                }
+            }
+            out.extend(at.into_iter().map(|p| (i, j, p)));
+        }
+    }
+    out
+}
+
+/// A stretch of a lane that is driven: from where along it to where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Leg {
+    lane: usize,
+    from: i64,
+    to: i64,
+}
+
+/// What a stop of the plan was come to from.
+#[derive(Clone, Copy)]
+enum By {
+    /// Over the ground, onto its lane so far along.
+    Ground(i64),
+    /// Another stop: along its lane, or round a corner.
+    Stop(usize),
+}
+
+/// Which lanes a thing that stands at `from` drives, one after the other, to come to `to`: `None` where going straight over
+/// the ground counts no more.
+fn legs(roads: &[Road], lanes: &[Lane], make: &Make, from: Pose, to: Xz) -> Option<Vec<Leg>> {
+    // Each lane's corners in their order, twice: as it is come to along the lane, and as it is turned into there.
+    let mut stops: Vec<(usize, i64, usize)> = Vec::new();
+    for (n, (a, b, at)) in joints(roads).into_iter().enumerate() {
+        for (k, l) in lanes.iter().enumerate() {
+            if l.road == a || l.road == b {
+                stops.push((k, l.nearest(at), n));
+            }
+        }
+    }
+    stops.sort_unstable();
+    let front = axes(from.yaw)[1].map(|v| v * 1_000_000 / ONE);
+    let mut best = vec![(i64::MAX, By::Ground(0)); 2 * stops.len()];
+    let mut open = BinaryHeap::new();
+    let onto = |k: usize| {
+        let l: &Lane = &lanes[k];
+        l.beside(from.at, SLANT).map(move |by| {
+            let (p, way) = l.on(by);
+            // Facing the other way it has to turn about first.
+            let about = make.turn / 1_000 * (1_000_000 - cosine(front, way)) / 1_000;
+            (by, OFF * (apart(from.at, p) + about))
+        })
+    };
+    for (s, &(lane, by, _)) in stops.iter().enumerate() {
+        let come = onto(lane).filter(|o| o.0 <= by);
+        if let Some((cost, at)) = come.map(|(at, c)| (c + by - at, at)).min() {
+            best[2 * s] = (cost, By::Ground(at));
+            open.push(Reverse((cost, 2 * s)));
+        }
+    }
+    let mut end: Option<(i64, Leg, By)> = None;
+    let mut ends = |cost: i64, lane: usize, at: i64, by: By| {
+        let l = &lanes[lane];
+        for off in l.beside(to, -SLANT).filter(|off| *off >= at) {
+            let all = cost + (off - at) + OFF * apart(l.on(off).0, to);
+            if end.as_ref().is_none_or(|e| all < e.0) {
+                end = Some((all, Leg { lane, from: at, to: off }, by));
+            }
+        }
+    };
+    for k in 0..lanes.len() {
+        for (at, cost) in onto(k) {
+            ends(cost, k, at, By::Ground(at));
+        }
+    }
+    while let Some(Reverse((cost, n))) = open.pop() {
+        if cost > best[n].0 {
+            continue;
+        }
+        let (lane, at, joint) = stops[n / 2];
+        ends(cost, lane, at, By::Stop(n));
+        let mut take = |m: usize, cost: i64| {
+            if cost < best[m].0 {
+                best[m] = (cost, By::Stop(n));
+                open.push(Reverse((cost, m)));
+            }
+        };
+        if let Some(next) = stops.get(n / 2 + 1).filter(|s| s.0 == lane) {
+            take(2 * (n / 2 + 1), cost + next.1 - at);
+        }
+        if n % 2 == 1 {
+            continue;
+        }
+        let way = lanes[lane].on(at).1;
+        for (m, s) in stops.iter().enumerate() {
+            let turn = cosine(way, lanes[s.0].on(s.1).1);
+            // No sharper than by 135 degrees.
+            if s.2 == joint && lanes[s.0].road != lanes[lane].road && turn > -707_000 {
+                take(2 * m + 1, cost + if turn < 866_000 { CORNER } else { 0 });
+            }
+        }
+    }
+    let (cost, mut leg, mut by) = end?;
+    if cost >= OFF * apart(from.at, to) {
+        return None;
+    }
+    let mut out = Vec::new();
+    loop {
+        match by {
+            By::Ground(at) => {
+                out.push(Leg { from: at, ..leg });
+                break;
+            }
+            By::Stop(n) => {
+                let (lane, at, _) = stops[n / 2];
+                if lane != leg.lane {
+                    out.push(leg);
+                    leg = Leg { lane, from: at, to: at };
+                }
+                leg.from = at;
+                by = best[n].1;
+            }
+        }
+    }
+    out.reverse();
+    Some(out)
+}
+
+/// The line of the lanes a thing drives from `from` to `to`, corner by corner; `None` where no road helps.
+fn plan(roads: &[Road], make: &Make, from: Pose, to: Xz) -> Option<Vec<Xz>> {
+    let lanes = lanes(roads, 2 * make.half[0]);
+    let legs = legs(roads, &lanes, make, from, to)?;
+    let mut out: Vec<Xz> = Vec::new();
+    let half = |l: &Leg| roads[lanes[l.lane].road].wide / 2;
+    for (k, leg) in legs.iter().enumerate() {
+        let l = &lanes[leg.lane];
+        let next = legs.get(k + 1);
+        // On the other road's own width it is in the corner, whatever its line does there.
+        let first = k.checked_sub(1).map_or(0, |j| half(&legs[j]));
+        let last = next.map_or(0, half);
+        if k == 0 {
+            out.push(l.on(leg.from).0);
+        }
+        let inner = l.gone.iter().zip(&l.at);
+        let inner = inner.filter(|(g, _)| **g > leg.from + first && **g < leg.to - last);
+        out.extend(inner.map(|(_, p)| *p));
+        let Some(n) = next else {
+            out.push(l.on(leg.to).0);
+            break;
+        };
+        let (a, way) = l.on(leg.to - last);
+        let (b, then) = lanes[n.lane].on(n.from + half(leg));
+        let by = sine(way, then);
+        // Its two lanes meet in the corner; two that run on in one line are joined by a slant.
+        if by.abs() > 173_000 {
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let far = i128::from(d[0]) * i128::from(then[1]) - i128::from(d[1]) * i128::from(then[0]);
+            out.push(on(a, way, (far / i128::from(by)) as i64));
+        } else {
+            out.extend([a, b]);
+        }
+    }
+    out.dedup_by(|a, b| apart(*a, *b) < SQUARE);
+    let all: i64 = out.windows(2).map(|w| apart(w[0], w[1])).sum();
+    (all > 3 * make.turn).then_some(out)
+}
+
+/// The lane driven, its bends in it: its poses, and how far along it each is.
+struct Track(Vec<(i64, Pose)>);
+
+impl Track {
+    fn new(seek: &Seek, line: &[Xz]) -> Option<Track> {
+        let ways: Vec<Xz> = line.windows(2).map(|w| unit(w[0], w[1])).collect();
+        let far: Vec<i64> = line.windows(2).map(|w| apart(w[0], w[1])).collect();
+        let mut pose = Pose {
+            at: line[0],
+            yaw: yaw_of(ways.first()?[0], ways[0][1]).ok()?,
+        };
+        let turns = seek.make.turn;
+        let mut out = vec![(0, pose)];
+        let mut wide = turns;
+        for k in 1..line.len() {
+            // How far before the corner the bend begins, and its radius: so wide that it passes the corner by [`INSIDE`],
+            // that its pace is full, or that it has room beside the corners next to it.
+            let (before, next) = match ways.get(k) {
+                None => (0, turns),
+                Some(way) => {
+                    let tan = sine(ways[k - 1], *way).abs() * 1_000_000
+                        / (1_000_000 + cosine(ways[k - 1], *way)).max(1);
+                    let past = (1_000_000_000_000 + sq(tan)).isqrt() as i64 - 1_000_000;
+                    let most = i128::from(INSIDE) * 1_000_000 / i128::from(past.max(1));
+                    let wide = most.min(i128::from(full(&seek.make))) as i64;
+                    let end = |k: usize, whole: bool| if whole { far[k] } else { far[k] / 2 };
+                    let room = end(k - 1, k == 1).min(end(k, k + 2 == line.len()));
+                    let by = |wide: i64| (i128::from(wide) * i128::from(tan) / 1_000_000) as i64;
+                    let before = by(wide).min(room).max(by(turns));
+                    let wide = i128::from(before) * 1_000_000 / i128::from(tan.max(1));
+                    let wide = if tan < 1_000 { full(&seek.make) } else { wide as i64 };
+                    (before, wide.max(turns))
+                }
+            };
+            let on = seek.toward(pose, on(line[k], ways[k - 1], -before), wide)?;
+            // Not round about to a point too near for its bend.
+            if turned(pose, &on) > 150_000 {
+                return None;
+            }
+            for p in on {
+                let (gone, last) = out[out.len() - 1];
+                out.push((gone + apart(last.at, p.at), p));
+            }
+            pose = out[out.len() - 1].1;
+            wide = next;
+        }
+        Some(Track(out))
+    }
+
+    fn all(&self) -> i64 {
+        self.0[self.0.len() - 1].0
+    }
+
+    /// Where the thing is `by` µm along it.
+    fn pose(&self, by: i64) -> Pose {
+        let k = self.0.partition_point(|p| p.0 <= by).clamp(1, self.0.len() - 1);
+        let ((a, from), (b, to)) = (self.0[k - 1], self.0[k]);
+        let (by, all) = ((by - a).clamp(0, b - a), (b - a).max(1));
+        let part = |v: i64| (i128::from(v) * i128::from(by) / i128::from(all)) as i64;
+        Pose {
+            at: [0, 1].map(|k| from.at[k] + part(to.at[k] - from.at[k])),
+            yaw: (from.yaw + part(turn(from.yaw, to.yaw))).rem_euclid(360_000),
+        }
+    }
+
+    /// Its poses past `from` as far as `to`, that among them.
+    fn over(&self, from: i64, to: i64) -> impl Iterator<Item = (i64, Pose)> + '_ {
+        let a = self.0.partition_point(|p| p.0 <= from);
+        let b = self.0.partition_point(|p| p.0 < to).max(a);
+        self.0[a..b].iter().copied().chain([(to, self.pose(to))])
+    }
+}
+
+/// The radius on which a bend is gone through at full speed, µm; no less than its turning circle's.
+fn full(make: &Make) -> i64 {
+    let wide = i128::from(make.speed) * i128::from(make.speed) / i128::from(SIDEWAYS);
+    (wide as i64).max(make.turn)
+}
+
+/// How much it turns in all from `pose` along `line`, millidegrees.
+fn turned(pose: Pose, line: &[Pose]) -> i64 {
+    let ends = std::iter::once(&pose).chain(line).zip(line);
+    ends.map(|(a, b)| turn(a.yaw, b.yaw).abs()).sum()
+}
+
+/// What a thing that goes by the roads does next.
+enum Does {
+    /// Comes into its lane so far along or later; `true` once the ground was searched for a way to it.
+    Joins(i64, bool),
+    /// Goes over the ground to its lane there.
+    Goes(Box<Seek>, i64),
+    /// Drives its lane, so far along.
+    Drives(i64),
+    /// Goes from its lane to the point.
+    Leaves(Box<Seek>),
+}
+
+/// The search for a way by the roads.
+struct ByRoad {
+    track: Track,
+    /// How far along the lane it leaves it.
+    leaves: i64,
+    to: Xz,
+    /// What is found of the way.
+    way: Vec<Pose>,
+    does: Does,
+    rounds: usize,
+}
+
+/// What a step of that search came to.
+enum Step {
+    On,
+    Found(Found),
+    /// It does not come through by the roads.
+    Not,
+}
+
+impl ByRoad {
+    fn new(seek: &Seek, from: Pose, to: Xz) -> Option<ByRoad> {
+        let line = plan(&seek.ground.roads, &seek.make, from, to)?;
+        let track = Track::new(seek, &line)?;
+        Some(ByRoad {
+            leaves: track.all() - seek.make.turn,
+            track,
+            to,
+            way: vec![from],
+            does: Does::Joins(0, false),
+            rounds: 0,
+        })
+    }
+
+    fn last(&self) -> Pose {
+        self.way[self.way.len() - 1]
+    }
+
+    fn step(&mut self, seek: &mut Seek, slice: usize) -> Step {
+        match &mut self.does {
+            Does::Joins(from, asked) => {
+                let (from, asked) = (*from, *asked);
+                if let Some((line, by)) = self.joins(seek, from) {
+                    self.way.extend(line);
+                    self.does = Does::Drives(by);
+                } else if asked {
+                    return Step::Not;
+                } else {
+                    let aim = self.toward_it(&seek.make);
+                    let over = Seek::new(seek.ground.clone(), seek.make.clone(), self.last(), aim);
+                    self.does = Does::Goes(Box::new(over), 0);
+                }
+            }
+            Does::Goes(over, by) => match over.go(slice) {
+                None => {}
+                Some(Found::Way(way)) => {
+                    let by = *by;
+                    self.way.extend(way.into_iter().skip(1));
+                    self.does = Does::Joins(by, true);
+                }
+                Some(_) => return Step::Not,
+            },
+            Does::Drives(by) => {
+                let by = *by;
+                return self.drives(seek, by);
+            }
+            Does::Leaves(over) => match over.go(slice) {
+                None => {}
+                Some(Found::Way(way)) => {
+                    self.way.extend(way.into_iter().skip(1));
+                    // Each part of it stops at its end where the whole goes on: it goes into other poses.
+                    if seek.slips(&self.way).is_some() {
+                        return Step::Not;
+                    }
+                    return Step::Found(Found::Way(std::mem::take(&mut self.way)));
+                }
+                Some(found) => return Step::Found(found),
+            },
+        }
+        Step::On
+    }
+
+    /// The point from which a thing that comes over the ground bends into its lane; the lane itself, when it is beside it.
+    fn toward_it(&self, make: &Make) -> Xz {
+        let (from, lane) = (self.last(), self.track.pose(0));
+        let far = apart(from.at, lane.at);
+        if far < 4 * make.turn {
+            return self.track.pose((2 * make.turn).min(self.leaves)).at;
+        }
+        let (way, then) = (unit(from.at, lane.at), axes(lane.yaw)[1]);
+        let then = then.map(|v| v * 1_000_000 / ONE);
+        let tan = sine(way, then).abs() * 1_000_000 / (1_000_000 + cosine(way, then)).max(1);
+        let before = (i128::from(full(make)) * i128::from(tan) / 1_000_000) as i64;
+        on(lane.at, way, -before.min(far / 2))
+    }
+
+    /// From where it stands into its lane, not before `from` along it, in a bend as wide as there is room for: its way, and
+    /// how far along the lane it is then.
+    fn joins(&self, seek: &mut Seek, from: i64) -> Option<(Vec<Pose>, i64)> {
+        let pose = self.last();
+        let (turns, full) = (seek.make.turn, full(&seek.make));
+        let mut wides = vec![full, full / 2, full / 4];
+        wides.retain(|w| *w > turns);
+        wides.push(turns);
+        // How far aside it comes in a bend of this radius that turns it by so much.
+        let aside = |wide: i64, by: i64| {
+            let off = ONE - axes(by.abs().min(90_000))[1][1];
+            (i128::from(wide) * i128::from(off) / i128::from(ONE)) as i64
+        };
+        for wide in wides {
+            for far in INTO.map(|by| from + by) {
+                if far > self.leaves {
+                    break;
+                }
+                let lane = self.track.pose(far);
+                let Some(mut line) = seek.toward(pose, lane.at, wide) else {
+                    continue;
+                };
+                let end = line.last().map_or(pose, |p| *p);
+                let by = turn(lane.yaw, end.yaw);
+                // Coming from the lane's own +x it still faces off to the other side; turned back to that, it went past.
+                let right = axes(lane.yaw)[0];
+                let d = [pose.at[0] - lane.at[0], pose.at[1] - lane.at[1]];
+                let off = i128::from(right[0]) * i128::from(d[0]) + i128::from(right[1]) * i128::from(d[1]);
+                let past = off.signum() * i128::from(by) > 0;
+                if aside(if past { wide } else { turns }, by) > PAST
+                    || turned(pose, &line) > 200_000
+                    || !seek.goes(pose, &line)
+                {
+                    continue;
+                }
+                // Then straight, in as many short bends as it takes to face down the lane.
+                let (mut at, mut last) = (far, end);
+                for _ in 0..3 {
+                    let next = (at + INTO[1]).min(self.leaves);
+                    if turn(self.track.pose(at).yaw, last.yaw).abs() < FACES || next == at {
+                        break;
+                    }
+                    let on = seek.toward(last, self.track.pose(next).at, turns);
+                    let Some(on) = on.filter(|on| turned(last, on) < 90_000) else {
+                        break;
+                    };
+                    if !seek.goes(last, &on) {
+                        break;
+                    }
+                    (at, last) = (next, on.last().map_or(last, |p| *p));
+                    line.extend(on);
+                }
+                return Some((line, at));
+            }
+        }
+        None
+    }
+
+    /// How far along its lane it has room from `by` on, at most to `to`.
+    fn free(&self, seek: &mut Seek, by: i64, to: i64) -> i64 {
+        let (mut at, mut last) = (by, self.last());
+        for (next, p) in self.track.over(by, to) {
+            if !seek.goes(last, &[p]) {
+                let poses: Vec<Pose> = seek.make.between(last, p).collect();
+                let k = poses.iter().position(|p| !seek.clear(*p)).unwrap_or(0);
+                return at + (next - at) * k as i64 / poses.len().max(1) as i64;
+            }
+            (at, last) = (next, p);
+        }
+        to
+    }
+
+    /// Drives its lane on from `by`: as far as it is free, and round what stands in it.
+    fn drives(&mut self, seek: &mut Seek, by: i64) -> Step {
+        let to = (by + READS).min(self.leaves);
+        let free = if by < to { self.free(seek, by, to) } else { to };
+        let stop = if free == self.leaves { free } else { (free - HOLDS).max(by) };
+        if stop > by {
+            let on: Vec<Pose> = self.track.over(by, stop).map(|p| p.1).collect();
+            self.way.extend(on);
+        }
+        let leaves = |s: &ByRoad, seek: &Seek| {
+            let over = Seek::new(seek.ground.clone(), seek.make.clone(), s.last(), s.to);
+            Does::Leaves(Box::new(over))
+        };
+        if stop == self.leaves {
+            self.does = leaves(self, seek);
+            return Step::On;
+        }
+        if free == to {
+            self.does = Does::Drives(stop);
+            return Step::On;
+        }
+        self.rounds += 1;
+        if self.rounds > ROUNDS {
+            return Step::Not;
+        }
+        // The first place past it where the lane has room again, for some metres.
+        let most = (free + ROUND).min(self.leaves);
+        let mut on = (free + SQUARE..most).step_by(SQUARE as usize);
+        let on = on.find(|on| (0..=8).all(|k| seek.clear(self.track.pose(on + k * SQUARE))));
+        self.does = match on {
+            Some(on) => {
+                let aim = self.track.pose((on + 4 * SQUARE).min(self.leaves)).at;
+                let over = Seek::new(seek.ground.clone(), seek.make.clone(), self.last(), aim);
+                Does::Goes(Box::new(over), on)
+            }
+            None if most == self.leaves => leaves(self, seek),
+            None => return Step::Not,
+        };
+        Step::On
+    }
+}
+
+/// The search for a driven thing's way, in slices ([`Search::go`]): by the roads of its ground where they help, else over
+/// the ground alone.
+pub struct Search {
+    seek: Seek,
+    from: Pose,
+    to: Xz,
+    /// The way by the roads, once that is begun; and whether that is over.
+    road: Option<Box<ByRoad>>,
+    over: bool,
+}
+
+impl Search {
+    pub fn new(ground: Ground, make: Make, from: Pose, to: Xz) -> Search {
+        Search {
+            over: ground.roads.is_empty(),
+            seek: Seek::new(ground, make, from, to),
+            from,
+            to,
+            road: None,
+        }
+    }
+
+    /// Goes on by `slice` poses at most: what it came to, once that is known.
+    pub fn go(&mut self, slice: usize) -> Option<Found> {
+        if self.over {
+            return self.seek.go(slice);
+        }
+        if self.road.is_none() {
+            self.road = ByRoad::new(&self.seek, self.from, self.to).map(Box::new);
+            self.over = self.road.is_none();
+            return None;
+        }
+        let by = self.road.as_mut()?;
+        match by.step(&mut self.seek, slice) {
+            Step::On => None,
+            Step::Found(found) => Some(found),
+            Step::Not => {
+                self.road = None;
+                self.over = true;
+                self.seek.afresh();
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
