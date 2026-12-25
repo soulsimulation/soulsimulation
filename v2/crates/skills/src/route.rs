@@ -1066,12 +1066,14 @@ impl Skill for Route {
                 let back = kept(want);
                 let most = half * self.tick / 1_000_000;
                 let step = match gains(back) {
-                    Some(g) if g < most / 4 => [[-want[1], want[0]], [want[1], -want[0]]]
-                        .into_iter()
-                        .map(kept)
-                        .filter_map(|s| gains(s).map(|g| (g, s)))
-                        .fold((g, back), |a, b| if b.0 > a.0 { b } else { a })
-                        .1,
+                    Some(g) if g < most / 4 => {
+                        [[-want[1], want[0]], [want[1], -want[0]]]
+                            .into_iter()
+                            .map(kept)
+                            .filter_map(|s| gains(s).map(|g| (g, s)))
+                            .fold((g, back), |a, b| if b.0 > a.0 { b } else { a })
+                            .1
+                    }
                     _ => back,
                 };
                 walk(host, step);

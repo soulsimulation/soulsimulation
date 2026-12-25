@@ -89,7 +89,7 @@ fn meet(piece: i64, size: Size, lead: i64) -> Met {
     };
     let long = PIECES * piece * 1000;
     let mut c = Runner::new(TICK);
-    let mut put = |c: &mut Runner, t: &mut Town, who: Id, from: i64, to: i64| {
+    let put = |c: &mut Runner, t: &mut Town, who: Id, from: i64, to: i64| {
         t.set_class(who, size);
         let frame = Frame {
             node: ground,
@@ -105,7 +105,9 @@ fn meet(piece: i64, size: Size, lead: i64) -> Met {
             legs.iter().filter(|l| l.link.is_some()).count() as i64 > PIECES - 1,
             "over the deck, a step at each seam: {legs:?}"
         );
-        c.controller.add_built(humanoid(), body, build).expect("added");
+        c.controller
+            .add_built(humanoid(), body, build)
+            .expect("added");
         c.start(who, route(&legs, SPEED, TICK)).expect("walks");
     };
     put(&mut c, &mut t, id(1), -5 * M, long + 5 * M);
@@ -154,14 +156,22 @@ fn two_who_meet_on_a_deck_of_short_pieces_step_aside_and_never_stand_in_one_anot
     ] {
         for lead in (-2_000..=2_000).step_by(250) {
             let m = meet(piece, size, lead * 1000);
-            let what = format!("pieces of {piece} mm, {}, lead {lead} mm: {m:?}", size.name());
+            let what = format!(
+                "pieces of {piece} mm, {}, lead {lead} mm: {m:?}",
+                size.name()
+            );
             println!("{what}");
             assert!(
-                m.ended.iter().all(|e| matches!(e, Some((_, Progress::Done)))),
+                m.ended
+                    .iter()
+                    .all(|e| matches!(e, Some((_, Progress::Done)))),
                 "both arrive: {what}"
             );
             assert!(m.still.0 < 5, "neither waits standing in the other: {what}");
-            assert!(m.nearest.0 >= 200_000, "nor passes through the other: {what}");
+            assert!(
+                m.nearest.0 >= 200_000,
+                "nor passes through the other: {what}"
+            );
         }
     }
 }
