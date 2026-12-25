@@ -754,7 +754,9 @@ pub struct Stand {
     next: usize,
     /// The open ground nearest to the point, once those at the point have none: the side of a fence it lies on.
     side: Option<Xz>,
-    /// The nearest place with room, where that is not on that side.
+    /// The nearest place on that side where it has room facing some way, as in a lane too narrow to turn in; and the nearest
+    /// beyond, where it has whichever way it faces.
+    some: Option<Xz>,
     over: Option<Xz>,
 }
 
@@ -794,6 +796,7 @@ impl Stand {
             places,
             next: 0,
             side: None,
+            some: None,
             over: None,
         }
     }
@@ -819,11 +822,11 @@ impl Stand {
 
     /// Judges `slice` places on. `Some(None)`: a way there is to be looked for. `Some` of a place: it has no room at the
     /// point whichever way it faces, and that is the nearest where it has room whichever way it comes: on the point's side of
-    /// a wall or a fence, if there is one.
+    /// a wall or a fence, if there is one, and there rather one where it has room facing some way than any beyond.
     pub fn go(&mut self, slice: usize) -> Option<Option<Xz>> {
         for _ in 0..slice {
             let Some(&at) = self.places.get(self.next) else {
-                return Some(self.over);
+                return Some(self.some.or(self.over));
             };
             if self.next == Stand::HERE {
                 self.side = self.beside();
@@ -833,11 +836,15 @@ impl Stand {
                 if (0..360_000).step_by(5_000).any(room) {
                     return Some(None);
                 }
-            } else if (0..360_000).step_by(15_000).all(room) {
-                if !self.beyond(at) {
-                    return Some(Some(at));
+            } else {
+                let has = (0..360_000).step_by(15_000).filter(|yaw| room(*yaw)).count();
+                match (has, has > 0 && self.beyond(at)) {
+                    (0, _) => {}
+                    (24, false) => return Some(Some(at)),
+                    (_, false) => _ = self.some.get_or_insert(at),
+                    (24, true) => _ = self.over.get_or_insert(at),
+                    _ => {}
                 }
-                self.over.get_or_insert(at);
             }
             self.next += 1;
         }
