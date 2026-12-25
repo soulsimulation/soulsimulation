@@ -82,7 +82,7 @@ case $PART in
     IN="-p worldd --test edit_served an_operator_neither"
     WAYS="-p worldd --test edit_served an_operator_lets_nobody"
     UNIT="-p worldd --lib an_operator_changes_who_may"
-    for c in rowlink tielink turned locks; do without $c $WAYS; done
+    for c in rowlink tie unlinked locks; do without $c $WAYS; done
     for c in rowlink tielink turned locks defined newkept unlinked; do without $c $UNIT; done
     without written $WAYS
     without refusal $IN

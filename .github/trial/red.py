@@ -13,6 +13,7 @@ cases = {
   'tick': [(C, '        if !operator::acts(actor) {\n            return Ok(());\n        }\n        match', '        if true || !operator::acts(actor) {\n            return Ok(());\n        }\n        match')],
   'rowlink': [(C, '(!bare).then(||', '(false && !bare).then(||')] + judge(),
   'tielink': [(C, 'row.flatten().or_else(|| by.tie(ty.as_str()))', 'row.flatten()')] + judge(),
+  'tie': [(C, '        let ty = plain(ty);\n', '        if true {\n            return None;\n        }\n        let ty = plain(ty);\n')],
   'turned': [(C, 'false => by.tie(ty.as_str()),\n                },\n                Change::Unlink', 'false => None,\n                },\n                Change::Unlink')],
   'unlinked': [(C, 'false if ends.iter().any(goes) => None,', 'false if ends.iter().any(goes) || true => None,')],
   'locks': [(C, 'right.then_some(RIGHTS)', '(false && right).then_some(RIGHTS)')],
