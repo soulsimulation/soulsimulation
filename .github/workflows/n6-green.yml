@@ -20,28 +20,37 @@ jobs:
         run: git log -1 --format='%H of %P'; cargo fmt --all --check
       - name: replica, the edits
         if: ${{ !cancelled() }}
-        run: cargo test -p replica --lib --locked -- edit:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
+        run: |
+          cargo test -p replica --lib --locked -- edit:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
       - name: replica, the intents
         if: ${{ !cancelled() }}
-        run: cargo test -p replica --test intents --locked 2>&1 | tail -30
+        run: |
+          cargo test -p replica --test intents --locked 2>&1 | tail -30
       - name: sim, the edits and the ground
         if: ${{ !cancelled() }}
-        run: cargo test -p sim --lib --locked -- edit:: ground:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
+        run: |
+          cargo test -p sim --lib --locked -- edit:: ground:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
       - name: worldd, the served undos
         if: ${{ !cancelled() }}
-        run: cargo test -p worldd --test edit_served --locked -- undo kept_edits land_is_taken 2>&1 | tail -80
+        run: |
+          cargo test -p worldd --test edit_served --locked -- undo kept_edits land_is_taken 2>&1 | tail -80
       - name: worldd, its history of edits
         if: ${{ !cancelled() }}
-        run: cargo test -p worldd --lib --locked -- edit_places undo:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
+        run: |
+          cargo test -p worldd --lib --locked -- edit_places undo:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
       - name: worldd, the edits
         if: ${{ !cancelled() }}
-        run: cargo test -p worldd --test edit --locked 2>&1 | tail -60
+        run: |
+          cargo test -p worldd --test edit --locked 2>&1 | tail -60
       - name: Clippy
         if: ${{ !cancelled() }}
-        run: cargo clippy -p replica -p sim -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -40
+        run: |
+          cargo clippy -p replica -p sim -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -40
       - name: Clippy, the client's library
         if: ${{ !cancelled() }}
-        run: cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings 2>&1 | tail -20
+        run: |
+          cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings 2>&1 | tail -20
       - name: The whole workspace builds
         if: ${{ !cancelled() }}
-        run: cargo check --workspace --all-targets --locked 2>&1 | tail -30
+        run: |
+          cargo check --workspace --all-targets --locked 2>&1 | tail -30
