@@ -4696,7 +4696,10 @@ impl Carry {
     /// that floor; with none, under `here` (the frame's pose, its second the carriers' floor when known); on a lift's
     /// track, under where the node is, on the floor its last sample or its track's end has. None when it is on a
     /// set-down's track already, goes back along its lift, or has no sample and no `here`.
-    fn release_under(&self, here: Option<((Vec3, Quat), Option<i64>)>) -> Option<(Vec3, Quat)> {
+    pub fn release_under(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+    ) -> Option<(Vec3, Quat)> {
         match self.hoist {
             Some(h) if h.phase == Phase::Lift && !self.back => {
                 let floor = match (self.track.last(), here) {

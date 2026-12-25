@@ -1918,6 +1918,27 @@ fn break_off(
     Ok(())
 }
 
+/// #9142: why a load is set down beside where it would come straight down, with nobody in its way there and enough to
+/// rest on: those who take it up again have no room at its ends.
+const NO_ROOM_TO_TAKE: &str = "carry.no-room-to-take";
+
+/// #9142: where the two who take a load up by its ends would stand, for one that the world sets down and a build goes on
+/// with ([`Engine::taken_up_at`]). Each a whole answer ([`steps::takers`]), the load straight under where it is held.
+struct TakenUp(Vec<Vec<[i64; 2]>>);
+
+impl TakenUp {
+    /// Whether both have room among the boxes `fixed`, those of their floor, with the load set down `d` aside.
+    fn room(&self, fixed: &Fixed, d: [i64; 2]) -> bool {
+        let r = (sim::ground::HUMAN_RADIUS + sim::ground::CUT_ROOM + 1) * 1000;
+        let free = |p: &[i64; 2]| {
+            let [x, z] = [p[0] + d[0], p[1] + d[1]];
+            let body = [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]];
+            fixed.hit(&body).is_none()
+        };
+        self.0.iter().any(|w| w.iter().all(free))
+    }
+}
+
 /// What a look for a place to put a load down found ([`Engine::place_beside`]).
 enum Beside {
     /// It goes down there: straight down, or `aside` as the carry holds it.
@@ -8056,8 +8077,10 @@ impl Engine {
             // on one end, use the same geometry for a search beside it.
             if why != LIFT_RETURN {
                 let fixed = Fixed::of(tree, carry.ground).ok();
-                if !fixed.as_ref().is_some_and(|f| carry.release_borne(f, here)) {
-                    return self.down_beside(c, tree, carry, here, why, by, (fixed, false));
+                let borne = fixed.as_ref().is_some_and(|f| carry.release_borne(f, here));
+                // #9142: nor is a build's load left where nobody can take it up again.
+                if !borne || !self.taken_up_below(tree, &carry, here, fixed.as_ref()) {
+                    return self.down_beside(c, tree, carry, here, why, by, (fixed, borne));
                 }
             }
             let now = by.0;
@@ -8215,6 +8238,7 @@ impl Engine {
         let borne = fixed.as_ref().is_some_and(|f| carry.release_borne(f, here));
         if !straight
             && borne
+            && self.taken_up_below(tree, &carry, here, fixed.as_ref())
             && self
                 .release_onto(c, tree, &carry, here.map(|h| h.0), by.0)
                 .is_empty()
@@ -8314,8 +8338,12 @@ impl Engine {
         let (activity, load) = (carry.activity, carry.board);
         let straight = in_way.is_empty() && borne;
         // Said once judged: where it goes down, or that nowhere is clear.
-        let rule = if !borne && in_way.is_empty() {
+        let rule = if !in_way.is_empty() {
+            replica::edit::BURIES
+        } else if !borne {
             sim::activity::carry::UNBALANCED
+        } else if !self.taken_up_below(tree, &carry, here, fixed.as_ref()) {
+            NO_ROOM_TO_TAKE
         } else {
             replica::edit::BURIES
         };
@@ -8395,8 +8423,38 @@ impl Engine {
         None
     }
 
+    /// #9142: where the two would stand who take `carry`'s load up again from straight under where it is held. Only for a
+    /// crew of a build, which goes on with it by itself: one held or set down by hand is its carriers' own to place. None
+    /// too for a load that would not come to lie.
+    fn taken_up_at(&self, tree: &Tree, carry: &Carry, here: Option<Here>) -> Option<TakenUp> {
+        steps::member_parent(tree, carry.activity)?;
+        let n = tree.node(tree.handle(carry.board)?)?;
+        let load = self.loads.for_kind(n.kind().as_str())?;
+        let (under, turn) = carry.release_under(here)?;
+        let axis = load.lies_along(turn.then(carry.load.turn).ok()?).ok()??;
+        let entry = self.entries.get(plain(n.kind().as_str()));
+        (steps::takers(load, entry, ([under.x, under.z], axis)).ok()).map(TakenUp)
+    }
+
+    /// Whether `carry`'s load can be taken up again from where it comes straight down ([`Engine::taken_up_at`]); yes of
+    /// one that nobody is to take up.
+    fn taken_up_below(
+        &self,
+        tree: &Tree,
+        carry: &Carry,
+        here: Option<Here>,
+        fixed: Option<&Fixed>,
+    ) -> bool {
+        let Some((fixed, up)) = fixed.zip(self.taken_up_at(tree, carry, here)) else {
+            return true;
+        };
+        let floor = carry.release_under(here).map_or(0, |(p, _)| p.y);
+        up.room(&fixed.seen_from(floor), [0, 0])
+    }
+
     /// Where `carry`'s load goes down: straight down first when `straight`, then the nearest places beside, each judged
-    /// in turn by its landing's own guard off the clock. Says and keeps nothing.
+    /// in turn by its landing's own guard off the clock. Says and keeps nothing. A build's load goes where it can be
+    /// taken up again before it goes anywhere else, straight down too (#9142, [`Engine::taken_up_at`]).
     #[allow(clippy::too_many_arguments)]
     fn place_beside(
         &mut self,
@@ -8444,13 +8502,18 @@ impl Engine {
         // first clear one is where it goes down; while one is out, the load is kept held.
         let named_places = places;
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
-        if straight {
-            places.push(None);
-        }
+        let up = self.taken_up_at(tree, &carry, here);
+        let floor = carry.release_under(here).map_or(0, |(p, _)| p.y);
+        let seen = fixed.as_ref().map(|f| f.seen_from(floor));
+        let room = |d: [i64; 2]| {
+            let known = up.as_ref().zip(seen.as_deref());
+            known.is_none_or(|(up, f)| up.room(f, d))
+        };
         let mut checked_offset = false;
         let mut bends = BTreeMap::new();
         let between = self.between.get(&activity).copied();
-        let mut look = |shift: Option<[i64; 2]>| {
+        let mut look = |shift: Option<[i64; 2]>, only_room: bool| {
+            let room = |d: [i64; 2]| !only_room || room(d);
             fixed.as_ref().and_then(|f| {
                 // The leave can be judged before it has removed the old hand.
                 // A later retry sees the actual remaining assignments instead.
@@ -8475,7 +8538,12 @@ impl Engine {
                     .filter(|(_, (_, q))| matches!(q.parts(), [_, 0, _, 0]))
                 else {
                     return match shift {
-                        None => carry.clear_asides(here, f, bodies, rests, PROBE_PLACES),
+                        None => {
+                            let rests = |d, q: &sim::activity::carry::Quad, band| {
+                                room(d) && rests(q, band)
+                            };
+                            carry.accepted_asides(here, f, bodies, rests, PROBE_PLACES)
+                        }
                         Some(by) => carry.asides_between(here, f, bodies, rests, PROBE_PLACES, by),
                     }
                     .ok();
@@ -8483,7 +8551,8 @@ impl Engine {
                 checked_offset = true;
                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
                 let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
-                    holder.leg([0, 0], d)
+                    room(d)
+                        && holder.leg([0, 0], d)
                         && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)
                         && rests(q, band)
                 };
@@ -8517,16 +8586,32 @@ impl Engine {
                     .ok()
             })
         };
-        let mut found = |shift| {
-            let found = look(shift);
+        let mut found = |shift, only_room| {
+            let found = look(shift, only_room);
             // A look that could not be made says nothing of what barred it.
             barred.borrow_mut().more |= found.is_none();
             found.into_iter().flatten().map(Some)
         };
-        places.extend(found(None));
+        let below = room([0, 0]);
+        if straight && below {
+            places.push(None);
+        }
+        if up.is_some() {
+            places.extend(found(None, true));
+        }
+        if straight && !below {
+            places.push(None);
+        }
+        if places.len() < PROBE_PLACES {
+            for more in found(None, false) {
+                if !places.contains(&more) {
+                    places.push(more);
+                }
+            }
+        }
         let rings = places.len();
         if let Some(n) = between {
-            places.extend(found(Some(shift_of(n))));
+            places.extend(found(Some(shift_of(n)), false));
         }
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
