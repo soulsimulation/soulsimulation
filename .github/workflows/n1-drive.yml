@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'the stands', parts: stands, seats: '' }
+          - { name: 'the outing', parts: outing, seats: '' }
     timeout-minutes: 50
     env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0 }
     steps:
@@ -32,7 +32,7 @@ jobs:
           npm ci --prefix v2/web --no-audit --no-fund
           (cd v2/web && V2_REPLICA_PKG="$PWD/../target/wasm-load/pkg" npx vite build --logLevel warn)
           git clone -q https://github.com/soulsimulation/soul.git "$RUNNER_TEMP/new"; cp -r "$RUNNER_TEMP/new" "$RUNNER_TEMP/old"
-          (cd "$RUNNER_TEMP/new" && git checkout -q 489701635def3dbb21a8799871969cb59d89690b && npm ci --no-audit --no-fund --silent && SOULS_KIT="$(ls "$RUNNER_TEMP"/engine/*.tar.gz)" node tools/kit.mjs fetch && git log -1 --format='next client %H %s')
+          (cd "$RUNNER_TEMP/new" && git checkout -q a23e45af216880e8d1ae32b6d4edb9e4a0202546 && npm ci --no-audit --no-fund --silent && SOULS_KIT="$(ls "$RUNNER_TEMP"/engine/*.tar.gz)" node tools/kit.mjs fetch && git log -1 --format='next client %H %s')
           (cd "$RUNNER_TEMP/old" && git checkout -q v0.6.37 && npm ci --no-audit --no-fund --silent && node tools/kit.mjs fetch && git log -1 --format='client 0.6.37 %H')
           test -f "$RUNNER_TEMP/new/kit/lib/replica.js" && test -f "$RUNNER_TEMP/old/kit/lib/replica.js"
       - name: Drive
