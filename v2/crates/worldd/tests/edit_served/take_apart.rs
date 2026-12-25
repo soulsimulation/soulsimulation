@@ -888,7 +888,9 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
     let meanwhile = y.sets_down(panel);
     pass(&y.w, Duration::from_secs(30));
     let judged = y.lay_downs();
-    println!("{judged} lay-downs judged; a set-down took {before:?} before, {meanwhile:?} meanwhile");
+    println!(
+        "{judged} lay-downs judged; a set-down took {before:?} before, {meanwhile:?} meanwhile"
+    );
     println!("it waits:{}", y.seen());
     for n in 0..4 {
         let got = socket_read(&mut y.hands[k].s);

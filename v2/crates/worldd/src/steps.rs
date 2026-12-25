@@ -2283,12 +2283,7 @@ impl Engine {
     /// from it to where it lay; where each held part of the plan would be laid down by one alone
     /// ([`Engine::lay_place`]), to either side; then the plan's places and what lies loose for them. None when it holds
     /// no such part.
-    pub(super) fn stood_way(
-        &self,
-        tree: &Tree,
-        activity: Id,
-        body: Id,
-    ) -> Option<(Id, Vec<Way>)> {
+    pub(super) fn stood_way(&self, tree: &Tree, activity: Id, body: Id) -> Option<(Id, Vec<Way>)> {
         let parent = member_parent(tree, activity)?;
         let (plan, _) = self.scope(tree, parent)?;
         if !self.member_takes_apart(tree.node(tree.handle(parent)?)?.kind()) {
@@ -2331,7 +2326,8 @@ impl Engine {
             let [_, wide, _] = upright_sides(load, x.rot)?;
             let len = i128::from(level_len(wide).max(1));
             let by = |v: i64| (i128::from(v) * i128::from(load.half_length) / len) as i64;
-            let ends = [-1, 1].map(|s| Vec3::new(at.x + s * by(wide.x), at.y, at.z + s * by(wide.z)));
+            let ends =
+                [-1, 1].map(|s| Vec3::new(at.x + s * by(wide.x), at.y, at.z + s * by(wide.z)));
             Some((ends, LAY_OUT + load.half_width))
         };
         let held = (self.activities.ids().into_iter())
@@ -6266,7 +6262,9 @@ fn too_few_free(part: Id, takes: u64, free: usize) -> Refusal {
     let more = takes.saturating_sub(free as u64);
     refusal(
         CREW_MISSING,
-        format!("{part} is taken out by {takes} together, {free} with free hands; next: {more} more join"),
+        format!(
+            "{part} is taken out by {takes} together, {free} with free hands; next: {more} more join"
+        ),
     )
 }
 

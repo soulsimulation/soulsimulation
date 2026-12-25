@@ -13379,8 +13379,8 @@ impl Engine {
         let fixed = Fixed::of(tree, ground).map_err(|e| refusal("laydown.geometry", e))?;
         // Every other part the rule reads, at any height, as a square about its middle as wide as it is long; by its
         // own outline where nobody else can take the part over (#7794).
-        let close = (self.activities.holder(holder))
-            .is_some_and(|crew| self.nobody_takes_over(tree, crew));
+        let close =
+            (self.activities.holder(holder)).is_some_and(|crew| self.nobody_takes_over(tree, crew));
         let is_part = |k: &str| self.asm.as_ref().is_some_and(|s| s.is_part(k));
         let mut others: Vec<Quad> = Vec::new();
         let mut stack = vec![tree.root()];
@@ -13500,9 +13500,8 @@ impl Engine {
             // The sweep: from the part's far edge behind where it stands to the far edge of where it rests, as wide as
             // the larger of the two. Read by its own outline, it stands only as deep as it is.
             let lz = own_plan.as_ref().map_or(lz, |q| {
-                let behind = |p: &[i64; 2]| {
-                    -dot(&d, [p[0] - x.pos.x, p[1] - x.pos.z]) / i128::from(LAY_OUT)
-                };
+                let behind =
+                    |p: &[i64; 2]| -dot(&d, [p[0] - x.pos.x, p[1] - x.pos.z]) / i128::from(LAY_OUT);
                 q.iter().map(behind).max().map_or(lz, |b| b.max(0) as i64)
             });
             let (from, to) = (scaled(d, -lz), scaled(d, LAY_OUT + load.half_width));
