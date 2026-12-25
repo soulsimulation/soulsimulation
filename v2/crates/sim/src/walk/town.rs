@@ -7108,7 +7108,7 @@ mod prepared_transport_tests {
             .1
             .get_mut(&floor)
             .unwrap()
-            .replace(&[0], Vec::new(), Vec::new());
+            .replace(&[0], Vec::new());
         let frame = Frame {
             node: floor,
             slot: None,
