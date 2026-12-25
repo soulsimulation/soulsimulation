@@ -21,7 +21,7 @@ import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
-import { BEHIND, beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, strayBeyond, waverBeyond } from './beyond.ts';
+import { BEHIND, beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, landGoesOn, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, strayBeyond, waverBeyond } from './beyond.ts';
 
 type V2 = [number, number];
 type RGB = [number, number, number];
@@ -120,6 +120,7 @@ function landMat(offset = 0): THREE.MeshStandardMaterial {
 /** Fine ground detail the coarse grid cannot carry: a vertex's `detail` (rgb = its finish's dark mottle, a = amount)
  *  breaks the colour into patches with the atmosphere's tiling noise at three scales (one texture, three taps). */
 function withDetail(m: THREE.MeshStandardMaterial) {
+  const wide = landGoesOn();   // a fourth tap, not on a phone
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uFarNoise = NOISE_MAP; sh.uniforms.uFarNoiseOn = { get value() { return NOISE_MAP.value ? 1 : 0; } };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 detail;\nvarying vec4 vFarDetail;\nvarying vec2 vFarXZ;')
@@ -129,14 +130,14 @@ function withDetail(m: THREE.MeshStandardMaterial) {
       if (uFarNoiseOn > 0.5 && vFarDetail.a > 0.001) {
         vec2 q1 = mat2(0.866, 0.5, -0.5, 0.866) * vFarXZ, q2 = mat2(0.6, -0.8, 0.8, 0.6) * vFarXZ;   // rotated taps: no lattice-aligned blocks
         float n1 = texture2D(uFarNoise, vFarXZ * (1.0 / 173.0)).r, n2 = texture2D(uFarNoise, q1 * (1.0 / 41.0) + 0.37).b, n3 = texture2D(uFarNoise, q2 * (1.0 / 13.0) + 0.71).g;
-        // from high up the tile of 173 m would show again and again: thicker here, thinner there over a kilometre, and softer far off
+${wide ? `// from high up the tile of 173 m would show again and again: thicker here, thinner there over a kilometre, and softer far off
         float n0 = texture2D(uFarNoise, q2 * (1.0 / 1190.0) + 0.19).g, off = smoothstep(150.0, 900.0, length(vFarXZ - cameraPosition.xz) + cameraPosition.y);
         float n = n1 * 0.5 + n2 * 0.38 + n3 * 0.12 + (n0 - 0.5) * 0.42 * off, w = mix(0.09, 0.2, off);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.55 - w, 0.55 + w, n) * vFarDetail.a * mix(1.0, 0.8, off));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.55 - w, 0.55 + w, n) * vFarDetail.a * mix(1.0, 0.8, off));` : `diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.46, 0.64, n1 * 0.5 + n2 * 0.38 + n3 * 0.12) * vFarDetail.a);`}
         diffuseColor.rgb *= 1.0 + (n3 - 0.5) * 0.1 * vFarDetail.a;
       }`);
   };
-  m.customProgramCacheKey = () => 'far-land-detail';
+  m.customProgramCacheKey = () => `far-land-detail${wide ? ' wide' : ''}`;
 }
 /** The same land past the view's end; `over`: strips and roads on it. */
 function beyondMat(base: number, over: boolean): THREE.MeshStandardMaterial { const k = `beyond${base}${over}`; let m = mats.get(k) as THREE.MeshStandardMaterial | undefined; if (!m) { m = beyond(landMat(), base, over); mats.set(k, m); } return m; }
@@ -184,14 +185,15 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const groundP: Paint = { base: gBase, mott: [mul(gBase, 0.92), mul(gBase, 1.05), mix(gBase, [0.6, 0.6, 0.6], 0.18)], shrub: null, sh: 0, seed: seed + 1, det: mul(gBase, 0.82), da: 0.3 };
   const bare = isBare((m.state as { ground?: { palette?: string } }).ground?.palette), bareGround = (x: number, z: number): RGB => { terrainColor(tc, base, 0, base, x, z); return [tc.r, tc.g, tc.b]; };   // scraped and worn as the ground inside
   const areas: Area[] = (Array.isArray(P.areas) ? P.areas : []).flatMap((f, i) => { const o = f as Record<string, unknown>; const poly = W(pointsOf(o.pts)); if (poly.length < 3) return []; const edge = num(o.edge, 30); return [{ poly, bb: bbox(poly, edge), p: paintOf(o, seed + 11 + i), edge }]; });
-  const strips: Strip[] = (Array.isArray(P.strips) ? P.strips : []).flatMap((f, i) => { const o = f as Record<string, unknown>; const { path, ends } = pathBeyond(W(pointsOf(o.pts)), cx, cz, R); if (path.length < 2) return []; const w = Math.max(2, num(o.w, 60)), edge = num(o.edge, Math.min(30, w * 0.3)); return [{ path, ends, bb: bbox(path, w / 2 + edge), p: paintOf(o, seed + 31 + i), w, edge, tracks: Array.isArray(o.tracks) ? (o.tracks as unknown[]).filter((t): t is number => typeof t === 'number') : [], trackW: num(o.trackW, 4), trackC: rgb(FINISH.track.c) }]; });
+  const goesOn = landGoesOn(), on = (path: V2[]): { path: V2[]; ends: V2[][] } => (goesOn ? pathBeyond(path, cx, cz, R) : { path, ends: [] });
+  const strips: Strip[] = (Array.isArray(P.strips) ? P.strips : []).flatMap((f, i) => { const o = f as Record<string, unknown>; const { path, ends } = on(W(pointsOf(o.pts))); if (path.length < 2) return []; const w = Math.max(2, num(o.w, 60)), edge = num(o.edge, Math.min(30, w * 0.3)); return [{ path, ends, bb: bbox(path, w / 2 + edge), p: paintOf(o, seed + 31 + i), w, edge, tracks: Array.isArray(o.tracks) ? (o.tracks as unknown[]).filter((t): t is number => typeof t === 'number') : [], trackW: num(o.trackW, 4), trackC: rgb(FINISH.track.c) }]; });
   const hex = (v: unknown, d: string) => rgb(typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d);
-  const roads: Road[] = (Array.isArray(P.roads) ? P.roads : []).flatMap((f) => { const o = f as Record<string, unknown>; const { path, ends } = pathBeyond(W(pointsOf(o.pts)), cx, cz, R); if (path.length < 2) return []; const po = o.poles as Record<string, unknown> | undefined; return [{ path, ends, w: Math.max(4, num(o.w, 12)), lines: o.lines !== false, dashed: o.lines === 'dashed', c: hex(o.c, '#4d5054'), middle: hex(o.middle, '#ece8dc'), poles: po ? { side: num(po.side, 1) < 0 ? -1 : 1, every: Math.max(20, num(po.every, 60)), h: num(po.h, 10) } : null }]; });
+  const roads: Road[] = (Array.isArray(P.roads) ? P.roads : []).flatMap((f) => { const o = f as Record<string, unknown>; const { path, ends } = on(W(pointsOf(o.pts))); if (path.length < 2) return []; const po = o.poles as Record<string, unknown> | undefined; return [{ path, ends, w: Math.max(4, num(o.w, 12)), lines: o.lines !== false, dashed: o.lines === 'dashed', c: hex(o.c, '#4d5054'), middle: hex(o.middle, '#ece8dc'), poles: po ? { side: num(po.side, 1) < 0 ? -1 : 1, every: Math.max(20, num(po.every, 60)), h: num(po.h, 10) } : null }]; });
   const so = P.sea as Record<string, unknown> | null | undefined;
   const seaPoly = so ? W(pointsOf(so.pts)) : [];
   const sea: Sea | null = seaPoly.length >= 3 ? { poly: seaPoly, bb: bbox(seaPoly, num(so!.beach, 40) + 10), level: base + num(so!.level, -1), c: typeof so!.c === 'string' ? so!.c : '#4f8fb4', murk: seaMurk(so!), one: typeof so!.murk === 'number', beach: num(so!.beach, 40), beachP: paintOf({ m: 'beach' }, seed + 71) } : null;
   // past the ring the sea and its shore go on to the horizon
-  const open = sea && waverBeyond(openSea(m, waterOf(m)), cx, cz, R * 1.15, seed), farSea: Sea | null = sea && open ? { ...sea, poly: open, bb: bbox(open, sea.beach + 10) } : sea;
+  const open = goesOn && sea && waverBeyond(openSea(m, waterOf(m)), cx, cz, R * 1.15, seed), farSea: Sea | null = sea && open ? { ...sea, poly: open, bb: bbox(open, sea.beach + 10) } : sea;
   const rect: [number, number, number, number] = [bx0, bz0, bx1, bz1];
 
   /** The far ground's colour and height at a point (the painted features in order, then the sea). */
@@ -245,16 +247,16 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         const y = k === 0 ? hEdge : heightAt(x, z) + (hEdge - base) * join;
         const c = k === 0 ? cEdge : mix(colourAt(x, z, step * 0.6, sea, strips, sstep(R * 0.55, R, r)), cEdge, join * 0.85);
         const dd = detailAt(x, z, step * 0.6), det: Det = k === 0 ? NO_DET : [dd[0], dd[1], dd[2], dd[3] * (1 - join)];
-        b.v(x, y, z, c, det); if (k >= FIRST || k % 4 === 0) far.v(x, y, z, c, det);
+        b.v(x, y, z, c, det); if (goesOn && s % 2 === 0 && (k >= FIRST || k % 4 === 0)) far.v(x, y, z, c, det);
       }
-      for (let k = K + 1; k < ROWS; k++) {
+      if (goesOn && s % 2 === 0) for (let k = K + 1; k < ROWS; k++) {
         const r = R * Math.pow(WIDER, k - K), x = cx + ca * r, z = cz + sa * r, wide = r * (WIDER - 1), soft = Math.min(wide * 0.3, 400); let c: RGB = [0, 0, 0];
         for (let i = 0; i < 4; i++) { const at = colourAt(x + (h01(s % SEG, k, i) - 0.5) * wide, z + (h01(s % SEG, k, i + 4) - 0.5) * wide, soft, farSea, [], 1); c = [c[0] + at[0] / 4, c[1] + at[1] / 4, c[2] + at[2] / 4]; }
         far.v(x, heightAt(x, z, farSea), z, c, detailAt(x, z, soft, farSea, []));
       }
     }
-    for (const [of, rows] of [[b, K + 1], [far, FAR_ROWS]] as const) for (let s = 0; s < SEG; s++) for (let k = 0; k < rows - 1; k++) { const a = s * rows + k, a2 = (s + 1) * rows + k; of.quad(a, a + 1, a2, a2 + 1); }
-    past.add(putBeyond(new THREE.Mesh(far.geometry(), beyondMat(base, false)), 0, 'far land: ground beyond')); stats.tris += far.tris; stats.draws++;
+    for (const [of, rows, segs] of [[b, K + 1, SEG], [far, FAR_ROWS, goesOn ? SEG / 2 : 0]] as const) for (let s = 0; s < segs; s++) for (let k = 0; k < rows - 1; k++) { const a = s * rows + k, a2 = (s + 1) * rows + k; of.quad(a, a + 1, a2, a2 + 1); }
+    if (goesOn) { past.add(putBeyond(new THREE.Mesh(far.geometry(), beyondMat(base, false)), 0, 'far land: ground beyond')); stats.tris += far.tris; stats.draws++; }
     const mesh = new THREE.Mesh(b.geometry(), landMat()); mesh.name = 'far land: ground'; mesh.receiveShadow = false; mesh.castShadow = false;
     group.add(mesh); stats.tris += b.tris; stats.draws++;
   }
@@ -296,14 +298,14 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         bands.push({ o0, o1, det: track ? NO_DET : [s.p.det[0], s.p.det[1], s.p.det[2], s.p.da], col: track ? (x, z) => mix(s.trackC, paintAt(s.p, x, z, mottle), 0.45) : (x, z, o) => { const c = paintAt(s.p, x, z, mottle); return mix(c, colourAt(x, z, 0), sstep(hw * 0.55, hw * 1.05, Math.abs(o)) * 0.6); } });
       }
       ribbon(b, s.path, bands, 0.05, s.w * 0.3, seed + 101 + i);
-      over.add(b, cx, cz, OVER_M);
+      if (goesOn) over.add(b, cx, cz, OVER_M);
       // past what is given: on in bends, narrower and more and more as the land it crosses, and gone after a few kilometres
       for (const run of s.ends) {
         const [x0, z0] = run[0], gone = (x: number, z: number, to: number) => sstep(0, to, Math.hypot(x - x0, z - z0)), plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3);
         const col = (x: number, z: number, o: number) => mix(colourAt(x, z, 0, farSea, [], 1), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
         ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col }, { o0: 0, o1: hw, col }], 0.05, 0, 0, rect, Infinity, (x, z) => 1 - 0.75 * gone(x, z, 3500));
       }
-      b.within(cx, cz, R); if (!b.tris) return;
+      if (goesOn) b.within(cx, cz, R); if (!b.tris) return;
       const mesh = new THREE.Mesh(b.geometry(), landMat(1 + i)); mesh.name = `far land: strip ${i + 1}`; group.add(mesh); stats.tris += b.tris; stats.draws++;
     });
   }
@@ -344,7 +346,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         }
       }
     }
-    over.add(b, cx, cz, OVER_M); for (const end of ends) end(); b.within(cx, cz, R);
+    if (goesOn) { over.add(b, cx, cz, OVER_M); for (const end of ends) end(); b.within(cx, cz, R); }
     if (b.tris) { const mesh = new THREE.Mesh(b.geometry(), landMat(1 + strips.length)); mesh.name = 'far land: roads'; group.add(mesh); stats.tris += b.tris; stats.draws++; }
     if (poleB.tris) { const g = poleB.geometry(); const mesh = new THREE.Mesh(g, poleMat()); mesh.name = 'far land: poles'; group.add(mesh); stats.tris += poleB.tris; stats.draws++; }
     if (wires.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3)); const lines = new THREE.LineSegments(g, wireMat()); lines.name = 'far land: wires'; lines.raycast = () => {}; group.add(lines); stats.draws++; }
@@ -378,14 +380,16 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   if (sea) {
     const shape = new THREE.Shape(sea.poly.map(([x, z]) => new THREE.Vector2(x, z)));
     const geo = new THREE.ShapeGeometry(shape); geo.rotateX(Math.PI / 2); geo.translate(0, sea.level, 0);
-    const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, letGo: { x: cx, z: cz, r: R } }), sea.one ? 'far land: sea water' : 'far land: sea');
+    const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, letGo: goesOn || largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
-    const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk * 0.99999 }), base, true);   // of a material that nothing nearby wears: the page works on those (WorldWaterDetail.ts), and a copy would be worked on twice
-    group.addEventListener('removed', () => mat.dispose());
-    past.add(putBeyond(waterMesh(on, mat, ''), 2, sea.one ? 'far land: sea water beyond' : 'far land: sea beyond')); stats.tris += on.attributes.position.count / 3; stats.draws++;
+    if (goesOn) {
+      const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk * 0.99999 }), base, true);   // of a material that nothing nearby wears: the page works on those (WorldWaterDetail.ts), and a copy would be worked on twice
+      group.addEventListener('removed', () => mat.dispose());
+      past.add(putBeyond(waterMesh(on, mat, ''), 2, sea.one ? 'far land: sea water beyond' : 'far land: sea beyond')); stats.tris += on.attributes.position.count / 3; stats.draws++;
+    }
   }
   if (over.tris) { past.add(putBeyond(new THREE.Mesh(over.geometry(), beyondMat(base, true)), 1, 'far land: ways beyond')); stats.tris += over.tris; stats.draws++; }
-  group.add(past);
+  if (goesOn) group.add(past);
   group.userData.farLand = stats;
   disposeOnRemove(group);
   return group;
@@ -432,7 +436,7 @@ const DEG = Math.PI / 180;
  *  is where the drawing stops, and the sea and its shore go on past it. A border that leaves the shore straight out to sea (to a
  *  far corner that lies within the bearings of water, `wet`) is no shore: the sea goes on beside it as far as the bearings say.
  *  Null where there is no sea. */
-const OPEN_M = 12_000, OPEN_TO_M = 3_000_000;
+const OPEN_M = 12_000, OPEN_TO_M = 3_000_000, SEA_POINTS = 48;
 /** The bearings between which the world's panorama says there is water. */
 function waterOf(m: WorldModel): { from: number; to: number } | null {
   for (const e of m.entities.values()) { const d = m.resolvedDef(e.def); if (d?.make.kind !== 'gen' || d.make.gen !== 'panorama/1') continue; const w = (e.params?.water ?? d.params.water?.default) as Record<string, unknown> | null | undefined; if (!w) return null; const from = num(w.from, 135); let to = num(w.to, 225); while (to <= from) to += 360; return { from, to }; }
@@ -455,9 +459,21 @@ export function openSea(m: WorldModel, wet: { from: number; to: number } | null 
   }
   return null;
 }
-const PANO_VERT = /* glsl */`
+/** A phone draws no land past its view: in a large world, whose shore a compass bearing doesn't tell from high up or from its edge, the
+ *  panorama's foot looks up where the sea is (#10191). At most `SEA_POINTS` corners, those kept that change the shore most. */
+function footSea(m: WorldModel, wet: { from: number; to: number } | null): V2[] | null {
+  const out = !landGoesOn() && largeGround(m.ground().extent) ? openSea(m, wet) : null;
+  while (out && out.length > SEA_POINTS) {
+    const area = (i: number) => { const a = out[(i || out.length) - 1], b = out[i], c = out[(i + 1) % out.length]; return Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])); };
+    let least = 0; for (let i = 1; i < out.length; i++) if (area(i) < area(least)) least = i;
+    out.splice(least, 1);
+  }
+  return out;
+}
+/** `sea`: how many corners that sea has (0: water by bearing only). */
+const PANO_VERT = (sea: number) => /* glsl */`
 attribute vec3 color;
-attribute vec4 far;       // x: distance (m; < 0 = skirt row: fraction of the horizon distance), y: haze multiplier, z: depth layer, w: how much of it covers what lies behind
+${sea ? 'attribute vec3 water;\nvarying vec3 vWater;\n' : ''}attribute vec4 far;       // x: distance (m; < 0 = skirt row: fraction of the horizon distance), y: haze multiplier, z: depth layer, w: how much of it covers what lies behind (left out, it is 1)
 uniform float uBase, uK, uSkirtMin, uSkyDepth;
 varying vec3 vColor;
 varying float vD, vHz, vW, vThere;
@@ -479,9 +495,9 @@ void main(){
   float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${BEHIND.foot.toExponential()} : -far.z * ${RANGE_STEP.toExponential()});
   p.z = zn * p.w;
   gl_Position = p;
-  vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vFarTo = wp - cameraPosition;
+  vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vFarTo = wp - cameraPosition;${sea ? ' vWater = water;' : ''}
 }`;
-const PANO_FRAG = /* glsl */`
+const PANO_FRAG = (sea: number) => /* glsl */`
 uniform vec3 fogColor;
 uniform float fogDensity;
 uniform vec3 uHaze;
@@ -490,11 +506,27 @@ uniform vec3 uGroundLit;
 varying vec3 vColor;
 varying float vD, vHz, vW, vThere;
 varying vec3 vFarTo;
-${FAR_SKY_GLSL}
+${sea ? `varying vec3 vWater;
+uniform vec2 uSea[${sea}];
+uniform float uBase, uK;
+// how much of the place where this ray meets the smooth earth is sea: 0 to 1, soft over the ground that one point covers
+float seaThere(){
+  float camH = max(cameraPosition.y - uBase, 0.5), l = max(length(vFarTo.xz), 1e-3), s = -vFarTo.y / l;
+  vec2 at = cameraPosition.xz + vFarTo.xz / l * (2.0 * camH / max(s + sqrt(max(s * s - 4.0 * uK * camH, 0.0)), 1e-6)), soft = fwidth(at);
+  float d = 1e18, side = -1.0; vec2 a = uSea[${sea - 1}] - at;
+  for (int i = 0; i < ${sea}; i++) {
+    vec2 b = uSea[i] - at, e = b - a, q = a + e * clamp(-dot(a, e) / max(dot(e, e), 1e-6), 0.0, 1.0);
+    d = min(d, dot(q, q)); if ((a.y > 0.0) != (b.y > 0.0) && a.x - a.y * e.x / e.y > 0.0) side = -side;
+    a = b;
+  }
+  return clamp(0.5 + side * sqrt(d) / max(soft.x + soft.y, 1.0), 0.0, 1.0);
+}
+` : ''}${FAR_SKY_GLSL}
 ${GRADE_PARS}
 void main(){
   // ground in the skirt is lit like the far land (sun and sky light on a level surface); water and ranges follow the sky
-  vec3 c = vColor * mix(uGroundLit, vec3(uLight), clamp(vW, 0.0, 1.0));
+  vec3 c = vColor * mix(uGroundLit, vec3(uLight), clamp(vW, 0.0, 1.0));${sea ? `
+  float there = seaThere(); if (vWater.x >= 0.0) c = mix(vColor, vWater, there) * mix(uGroundLit, vec3(uLight), there);` : ''}
   // the long-range haze, then the scene's own air (the same exp² fog as every lit thing, up to the view's reach)
   float farF = (1.0 - exp(-vD / uVis)) * vHz;
   c = mix(c, uHaze * uLight, clamp(farF, 0.0, 0.94));
@@ -528,25 +560,26 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   if (water) while (water.to <= water.from) water.to += 360;
   const tcol = new THREE.Color(); terrainColorFor((m.state as { ground?: { palette?: string } }).ground?.palette)(tcol, m.constants.base, 0, m.constants.base, 0, 0);
   const ground: RGB = isHex(P.ground) ? rgb(P.ground) : [tcol.r, tcol.g, tcol.b];   // default: the terrain palette's plain
-  const pos: number[] = [], col: number[] = [], far: number[] = [];
+  const pos: number[] = [], col: number[] = [], far: number[] = [], goesOn = landGoesOn(), sea = footSea(m, water), wet: number[] = [];   // wet: each corner's water, below 0 on a range
   const dir = (b: number): [number, number] => [Math.sin(b * DEG), -Math.cos(b * DEG)];
-  const vert = (b: number, y: number, c: RGB, D: number, hz: number, layer: number, there = 1) => { const [dx, dz] = dir(b); pos.push(dx, y, dz); col.push(c[0], c[1], c[2]); far.push(D, hz, layer, there); };
+  const vert = (b: number, y: number, c: RGB, D: number, hz: number, layer: number, there = 1, w?: RGB) => { if (sea) wet.push(...(w ?? [-1, -1, -1])); const [dx, dz] = dir(b); pos.push(dx, y, dz); col.push(c[0], c[1], c[2]); far.push(D, hz, layer); if (goesOn) far.push(there); };
   // ---- skirt below the horizon (layer 0): ground or water per bearing, rows by fraction of the horizon distance
   const inWater = (b: number) => { if (!water) return 0; let x = b; while (x < water.from) x += 360; const t = x - water.from, span = water.to - water.from; return t > span ? 0 : sstep(0, 2.5, t) * sstep(0, 2.5, span - t); };
   const ROWS = [1, 0.62, 0.34, 0.16, 0.06, 0];
-  const corner = (b: number, f: number): [RGB, number, number] => { const w = inWater(b), wc = water ? mix(water.c, water.far, Math.pow(f, 0.6)) : ground, gc = mul(ground, 0.97 + 0.06 * vn1(b / 7, seed)); return [mix(gc, wc, w), -(f || 0.0001), -(0.5 + w)]; };
+  const seaC = water ?? (sea && { c: rgb('#5d93b8'), far: rgb('#a9c7dc') });
+  const corner = (b: number, f: number): [RGB, number, number, RGB] => { const w = sea ? 0 : inWater(b), wc = mix(seaC?.c ?? ground, seaC?.far ?? ground, Math.pow(f, 0.6)), gc = mul(ground, 0.97 + 0.06 * vn1(b / 7, seed)); return [mix(gc, wc, w), -(f || 0.0001), -(0.5 + w), wc]; };
   for (let s = 0; s < 360; s += 1) {
     const b0 = s, b1 = s + 1;
     for (let r = 1; r < ROWS.length; r++) {
-      const [cA, fA, wA] = corner(b0, ROWS[r - 1]), [cB, fB, wB] = corner(b1, ROWS[r - 1]), [cC, fC, wC] = corner(b0, ROWS[r]), [cD, fD, wD] = corner(b1, ROWS[r]);
-      vert(b0, 0, cA, fA, 1, wA); vert(b0, 0, cC, fC, 1, wC); vert(b1, 0, cB, fB, 1, wB);
-      vert(b1, 0, cB, fB, 1, wB); vert(b0, 0, cC, fC, 1, wC); vert(b1, 0, cD, fD, 1, wD);
+      const [cA, fA, wA, sA] = corner(b0, ROWS[r - 1]), [cB, fB, wB, sB] = corner(b1, ROWS[r - 1]), [cC, fC, wC, sC] = corner(b0, ROWS[r]), [cD, fD, wD, sD] = corner(b1, ROWS[r]);
+      vert(b0, 0, cA, fA, 1, wA, 1, sA); vert(b0, 0, cC, fC, 1, wC, 1, sC); vert(b1, 0, cB, fB, 1, wB, 1, sB);
+      vert(b1, 0, cB, fB, 1, wB, 1, sB); vert(b0, 0, cC, fC, 1, wC, 1, sC); vert(b1, 0, cD, fD, 1, wD, 1, sD);
     }
   }
   // ---- ranges: rows foot → crest of flat-shaded facets. For shading only, each row sits nearer the eye the lower it is
   // (slopes ~25°) and spurs/gullies push it in and out, so facets tilt like real mountainsides; lit by a high sun from the SSW.
   const L = new THREE.Vector3(-0.32, 0.77, 0.56).normalize(), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), N = new THREE.Vector3(), E1 = new THREE.Vector3();
-  const FR = [0, 0.22, 0.45, 0.7, 1], FOOT = 0.4;   // down there the land it stands on comes through more and more: no edge between the two
+  const FR = [0, 0.22, 0.45, 0.7, 1], FOOT = goesOn ? 0.4 : 1;   // down there the land it stands on comes through more and more: no edge between the two
   ranges.forEach((r, li) => {
     const layer = li + 1, span = r.to - r.from, ang = (2200 / r.d) / DEG;   // a ridge every ~2.2 km, as an angle
     const n = Math.max(8, Math.ceil(span / 0.3)), bAt = (i: number) => r.from + (span * i) / n;
@@ -588,18 +621,19 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     // what the range has shed lies before its foot, ever thinner over the plain, so that from high up it stands on the land and
     // does not end in a line (#10677). It reaches out as far as the range is high there, here more, there less.
     const FAN = [0, 0.3, 0.65, 1], cover = [FOOT, FOOT * 0.7, FOOT * 0.26, 0], fan = (i: number) => { const b = bAt(i), h = height(b), wide = Math.min(r.d * 0.3, h * (3 + 7 * vn1((b / ang) * 1.7, r.seed + 61) * vn1((b / ang) * 6.1, r.seed + 67) * 2)); return { b, wide, thick: sstep(0, r.h * 0.12, h), c: mul(r.c, 0.86 * (0.93 + 0.14 * vn1((b / ang) * 7, r.seed + 11))) }; };
-    for (let i = 0; i < n; i++) for (let k = 0; k < FAN.length - 1; k++) {
+    if (goesOn) for (let i = 0; i < n; i++) for (let k = 0; k < FAN.length - 1; k++) {
       if (i % 3) continue; const p = fan(i), q = fan(Math.min(i + 3, n)), at = (e: typeof p, j: number) => vert(e.b, 0, e.c, r.d - e.wide * FAN[j], hzOf(0), layer, cover[j] * e.thick);
       at(p, k); at(q, k); at(p, k + 1); at(q, k); at(q, k + 1); at(p, k + 1);
     }
   });
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('far', new THREE.Float32BufferAttribute(far, 4));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('far', new THREE.Float32BufferAttribute(far, goesOn ? 4 : 3)); if (sea) g.setAttribute('water', new THREE.Float32BufferAttribute(wet, 3));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);
   const haze = rgb(isHex(P.haze) ? P.haze : '#c6d6e2');
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uBase: { value: m.constants.base }, uK: { value: FALLS }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: num(P.visibility, 70000) }, uLight: { value: 1 }, uNearCap: { value: AIR_CAP_M }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
+  if (sea) (uniforms as Record<string, { value: unknown }>).uSea = { value: sea.map(([x, z]) => new THREE.Vector2(x, z)) };
   Object.assign(uniforms, FAR_SKY, { uSkyDepth: SKY_DEPTH }); (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
-  const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT, fragmentShader: PANO_FRAG, uniforms, fog: true, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });   // solid (drawn before the sky), but thin at the ranges' foot
+  const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT(sea?.length ?? 0), fragmentShader: PANO_FRAG(sea?.length ?? 0), uniforms, fog: true, side: THREE.DoubleSide, ...(goesOn && { blending: THREE.CustomBlending, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }) });   // solid (drawn before the sky), but thin at the ranges' foot
   LONG_AIR.uFarHaze.value.setRGB(...haze); LONG_AIR.uFarVis.value = uniforms.uVis.value as number;   // the land under it has the same
   const mesh = new THREE.Mesh(g, mat);
   airFrom = mesh; mesh.name = 'panorama'; mesh.frustumCulled = false; mesh.renderOrder = 1e6 - 1; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};

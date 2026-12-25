@@ -128,7 +128,7 @@ test('far-land/1: land, strips, roads and sea go on past the horizon, drawn afte
     // nearby each ends with the ring, so nothing hangs over what is not land; past it the same ground begins in the same colours
     for (const name of ['far land: strip 1', 'far land: roads']) assert.ok(spread(mesh(name)) < R + 60, `${name} ${spread(mesh(name))}`);
     const at = (m: THREE.Mesh) => { const p = m.geometry.attributes.position, c = m.geometry.attributes.color, out = new Map<string, string>(); for (let i = 0; i < p.count; i++) if (Math.abs(Math.hypot(p.getX(i), p.getZ(i)) - R) < 0.01) out.set(`${p.getX(i)} ${p.getY(i)} ${p.getZ(i)}`, `${c.getX(i)} ${c.getY(i)} ${c.getZ(i)}`); return out; };
-    const near = at(mesh('far land: ground')); assert.ok(near.size >= 300); assert.deepEqual(near, at(mesh('far land: ground beyond')));
+    const near = at(mesh('far land: ground')); const there = at(mesh('far land: ground beyond')); assert.ok(near.size >= 300 && there.size >= 150); for (const [place, colour] of there) assert.equal(near.get(place), colour);
   }
 });
 

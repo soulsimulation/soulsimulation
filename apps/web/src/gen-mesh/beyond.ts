@@ -8,6 +8,7 @@ import { BEFORE_SKY, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
 import { GRADE_GLSL } from '../atmosphere/grade.ts';
 import { AIR_CAP_M } from './water.ts';
+import { browserQuality } from '../quality-tier.ts';
 
 type V2 = [number, number];
 /** How the earth falls away with the square of the distance, the air's bending of light included. */
@@ -73,6 +74,8 @@ export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: numb
   m.customProgramCacheKey = () => `${key} beyond${over ? ' over' : ` ${wide}`}`;
   return m;
 }
+/** Whether the page draws land past its view's end. A phone doesn't: it gets no triangle, draw or texture read more than it had (#10677). */
+export const landGoesOn = (): boolean => browserQuality().tier !== 'phone';
 /** Puts a mesh of it there. `order`: the later, the more it lies over the others (all of them before the mountains and the sky). */
 export function putBeyond(mesh: THREE.Mesh, order: number, name: string): THREE.Mesh {
   mesh.name = name; mesh.frustumCulled = false; mesh.renderOrder = 1e6 - 1.9 + order * 0.1; mesh.castShadow = mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.userData.cameraTransparent = true;
