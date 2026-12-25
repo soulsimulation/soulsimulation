@@ -1,6 +1,7 @@
 // What a page's frames do while its pictures are packed (#10595): a world as any visitor opens it, with a branch's build laid over it
 // (../serve.mjs). Nothing is written, nobody is signed in.
 //   node tools/look-proof/packed/frames.mjs --world <address> --dist <build of apps/web> --out <folder> [--view 'eye=x,y,z&at=x,y,z'] [--arrivals 3] [--rest 15] [--most 240]
+//  --rest 0: the arrivals alone.
 // First the arrivals, plain and packed in turn: the frames of the first 20 s after the start card. Then one page that rests, packs and rests again.
 import { mkdirSync, writeFileSync } from 'node:fs'; import { loadavg } from 'node:os'; import { join, resolve } from 'node:path'; import { parseArgs } from 'node:util';
 import { browsersPath, launchArgs, resolvePlaywright } from '../../playtest/lib/platform.mjs'; import { serveBuild } from '../serve.mjs';
@@ -29,9 +30,10 @@ const brief = (s) => s && { ...s, say: undefined };
 
 try {
   for (let i = 0; i < Number(o.arrivals); i++) for (const packed of i % 2 ? [true, false] : [false, true]) {
-    const { ctx, state, take } = await open(packed, false); await sleep(20_000);
-    const row = { packed, load: loadavg()[0], ...sum(await take()), said: brief(await state()) }; r.arrivals.push(row); say(JSON.stringify(row)); save(); await ctx.close();
+    const { ctx, p, state, take } = await open(packed, false); await sleep(20_000);
+    const row = { packed, load: loadavg()[0], ...sum(await take()), said: brief(await state()) }; r.arrivals.push(row); say(JSON.stringify(row)); save(); if (!i) await p.screenshot({ path: join(out, `arrival-${packed ? 'packed' : 'plain'}.png`) }).catch(() => {}); await ctx.close();
   }
+  if (Number(o.rest)) {
   const { p, state, take } = await open(true, true);
   let was = -1, since = Date.now(); const begun = Date.now(); while (Date.now() - begun < 120_000) { const n = (await state())?.waiting ?? -1; if (n !== was) { was = n; since = Date.now(); } if (Date.now() - since > 15_000) break; await sleep(500); }
   say('at rest', JSON.stringify(brief(await state())));
@@ -41,4 +43,5 @@ try {
   r.packedInS = +((Date.now() - from) / 1000).toFixed(1); r.phases.packing = sum(await take());
   await sleep(Number(o.rest) * 1000); r.phases.after = sum(await take()); r.said = await state(); r.errors = errors.slice(0, 8); r.loadAfter = loadavg();
   save(); await p.screenshot({ path: join(out, 'frames.png') }).catch(() => {}); say(JSON.stringify({ ...r, arrivals: undefined, said: brief(r.said) }, null, 1));
+  }
 } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 600)); process.exitCode = 1; } finally { clearTimeout(end); await Promise.race([browser.close().catch(() => {}), sleep(8000)]); process.exit(); }
