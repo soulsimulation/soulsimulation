@@ -92,6 +92,16 @@ void test('phone: the published lights stay painted, and each lamp nobody publis
   look.dispose(); assert.equal(sharedNightLights(), null);
 });
 
+void test('a lamp too small for the volume is painted on every tier, brighter by its surface, and changes no other lamp', () => {
+  for (const tier of ['full', 'phone'] as const) {
+    const { scene } = world(), { look, frame } = looking(scene, tier); frame(); const before = JSON.stringify(volumeLamps.all), pools = sharedNightLights()!.pools.length;
+    const spark = (x: number, r: number) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r), new THREE.MeshStandardMaterial()); m.name = 'spark'; m.position.set(x, 1, 2); scene.add(m); m.updateMatrixWorld(true); };
+    spark(1, 0.1); spark(2, 0.2); look.values({ subjects: { smallLamps: ['spark'] } }); frame();
+    assert.equal(JSON.stringify(volumeLamps.all), before, tier); const small = sharedNightLights()!.pools.slice(pools); assert.deepEqual(small.map((p) => p.x), [1, 2]);
+    assert.ok(Math.abs(small[1].intensity / small[0].intensity - 4) < 1e-6); assert.ok(small.every((p) => p.radius < 2)); look.dispose();
+  }
+});
+
 /** A placed file with the hall's shell in it, and another level of detail of it to draw instead (./detail-levels.ts). */
 function placedHall(scene: THREE.Scene) {
   const glass = new THREE.MeshStandardMaterial({ name: 'shell' }), level = (fine: number) => { const g = new THREE.Group(); for (const x of hall(0.3, fine)) g.add(new THREE.Mesh(x, glass)); return g; };

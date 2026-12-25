@@ -10,8 +10,9 @@ export type VolumeLamp = {
   x: number; y: number; z: number;
   /** 1: an ordinary lamp. */
   weight: number;
-  /** `published`: a light the page also paints into its ground map. `subject`: one the look record names. */
-  from: 'published' | 'subject';
+  /** `published`: a light the page also paints into its ground map. `subject`: one the look record names. `small`: one it
+   *  names that is too small for the grid, and always painted. */
+  from: 'published' | 'subject' | 'small';
   /** Of a published light with a colour of its own. The volume has one colour for all lamps and does not read it. */
   color?: string;
 };

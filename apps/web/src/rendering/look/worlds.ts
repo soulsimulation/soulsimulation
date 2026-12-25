@@ -18,6 +18,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       // lamps
       lamps: ['entity garden-bubble-*'],
 
+      // small lamps: the glowing balls between the succulents
+      smallLamps: ['*kit:paint:4'],
+
       // bodies that throw a sun shadow, #10211
       bodies: tiered(['body:*'], []),
 

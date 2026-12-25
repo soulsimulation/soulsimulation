@@ -33,6 +33,9 @@ export const volume = {
    *  wide (metres). 0: no pools. */
   pool: 0.2,
   poolSize: 5,
+  /** The pool of a small lamp (`subjects.smallLamps`), metres: about as wide as such a lamp hangs high. Its brightness is
+   *  the lamps' own, by its surface. */
+  smallPool: 1.2,
 };
 
 const uniforms = {
@@ -81,7 +84,8 @@ const sphere = new THREE.Sphere(), matrix = new THREE.Matrix4(), point = new THR
 /** Every lamp of the record and every published light in the box that keeps still and steady. A thing made of several
  *  matching meshes is one lamp. `shell`, when given, receives the meshes the record names as the shell. */
 export function findLamps(scene: THREE.Scene, { subjects, volume: v }: LookFrameContext['record'], shell?: THREE.Mesh[]): VolumeLamp[] {
-  const box = subjects.box, out: VolumeLamp[] = [], parts = new Map<unknown, THREE.Sphere>();
+  const box = subjects.box, out: VolumeLamp[] = [], large = new Map<unknown, THREE.Sphere>(), little = new Map<unknown, THREE.Sphere>();
+  let parts = large;
   if (!box) return out;
   const add = (key: unknown, at: THREE.Matrix4, geometry: THREE.BufferGeometry) => {
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
@@ -94,14 +98,15 @@ export function findLamps(scene: THREE.Scene, { subjects, volume: v }: LookFrame
     const mesh = o as THREE.InstancedMesh, material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     if (!mesh.isMesh) return;
     if (shell && !(mesh as unknown as THREE.BatchedMesh).isBatchedMesh && lookMatches(v.shell, material, mesh)) shell.push(mesh);
-    if (!lookMatches(subjects.lamps, material, mesh)) return;
+    if (lookMatches(subjects.lamps, material, mesh)) parts = large; else if (lookMatches(subjects.smallLamps, material, mesh)) parts = little; else return;
     if (mesh.isInstancedMesh) { for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, matrix); add(`${mesh.id}:${i}`, matrix.premultiply(mesh.matrixWorld), mesh.geometry); } return; }
     let thing: THREE.Object3D = mesh; for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (p.userData.entity !== undefined) { thing = p; break; }
     add(thing, mesh.matrixWorld, mesh.geometry);
   });
-  const all = [...parts.values()], mean = all.reduce((s, p) => s + p.radius ** 2, 0) / Math.max(1, all.length);
+  const all = [...large.values()], mean = all.reduce((s, p) => s + p.radius ** 2, 0) / Math.max(1, all.length);
   // a larger body gives more light, by its surface
   for (const { center: c, radius } of all) out.push({ x: c.x, y: c.y, z: c.z, weight: Math.max(0.3, Math.min(3, radius ** 2 / mean)), from: 'subject' });
+  for (const { center: c, radius } of all.length ? little.values() : []) out.push({ x: c.x, y: c.y, z: c.z, weight: radius ** 2 / mean, from: 'small' });
   return out.filter((l) => l.x >= box[0] && l.x <= box[3] && l.y >= box[1] && l.y <= box[4] && l.z >= box[2] && l.z <= box[5]);
 }
 
@@ -139,9 +144,11 @@ function hand(held: readonly VolumeLamp[], painted: readonly VolumeLamp[], v: Lo
   if (key === handed) return;
   handed = key; shareNightLights({ held: new Set(names), pools: lampPools(painted, v) });
 }
-/** What is painted for lamps nobody publishes, on phones and outside the shell: a soft pool under each; crowded ones add up, but level off. */
-export function lampPools(all: readonly VolumeLamp[], { pool, poolSize, color }: LookFrameContext['record']['volume']): NightShare['pools'] {
-  return pool > 0 ? all.filter((l) => l.from === 'subject').map(({ x, y, z, weight }) => ({ x, y, z, radius: poolSize, halo: poolSize * 1.6, intensity: pool * weight, color })) : [];
+/** What is painted for lamps nobody publishes, on phones and outside the shell: a soft pool under each; crowded ones add up, but level off.
+ *  And for small lamps, everywhere: what the volume would give at the pool's width under a lamp of that surface. */
+export function lampPools(all: readonly VolumeLamp[], { pool, poolSize, smallPool, strength, color }: LookFrameContext['record']['volume']): NightShare['pools'] {
+  const small = smallPool > 0 ? all.filter((l) => l.from === 'small').map(({ x, y, z, weight }) => ({ x, y, z, radius: smallPool, halo: smallPool * 2, intensity: 0.75 * strength * weight / smallPool ** 2, color })) : [];
+  return pool > 0 ? all.filter((l) => l.from === 'subject').map(({ x, y, z, weight }) => ({ x, y, z, radius: poolSize, halo: poolSize * 1.6, intensity: pool * weight, color })).concat(small) : small;
 }
 /** To half a metre: a lamp that bobs is not a new one, nor is a pool drawn in another order (InstanceOrder.ts). A published light by its exact name, the one the painted map uses. */
 const lampsKey = (of: readonly VolumeLamp[]) => { const half = (m: number) => Math.round(m * 2); return of.map((l) => `${l.from === 'published' ? lightKey(l) : `${half(l.x)},${half(l.y)},${half(l.z)}`},${l.weight.toFixed(1)}`).sort().join(' '); };
@@ -166,7 +173,7 @@ registerLookFrame({
     if (tier !== 'full') {
       if (!look) return;
       const next = findLamps(scene, record), key = lampsKey(next);
-      if (key !== found) { found = key; lamps = next; version++; hand([], next, v); }
+      if (key !== found) { found = key; lamps = next.filter((l) => l.from !== 'small'); version++; hand([], next, v); }
       return;
     }
     const until = now + (shot ? Infinity : FILL_MS);
@@ -185,9 +192,9 @@ registerLookFrame({
     light.set(v.color).multiplyScalar(v.strength * night * fade * Math.PI);
   },
 });
-/** Add the lamps up again if they changed. A lamp outside the shell is the painted map's, not the volume's. */
+/** Add the lamps up again if they changed. A small lamp, and one outside the shell, is the painted map's, not the volume's. */
 function refill(all: readonly VolumeLamp[], { volume: v }: LookFrameContext['record'], box: NonNullable<LookFrameContext['record']['subjects']['box']>) {
-  const shell = walls, out = (l: VolumeLamp) => !!shell?.outside(l.x, l.y, l.z), next = all.filter((l) => !out(l)), key = `${lampsKey(all)}|${shell ? shellFound : ''}`;
+  const shell = walls, out = (l: VolumeLamp) => l.from === 'small' || !!shell?.outside(l.x, l.y, l.z), next = all.filter((l) => !out(l)), key = `${lampsKey(all)}|${shell ? shellFound : ''}`;
   if (key === found) return;
   found = key;
   filling = { lamps: next, outside: all.filter(out), fill: new VolumeFill(box, next, { ...v, ...(shell && { mask: (x: number, y: number, z: number) => shell.share(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
