@@ -46,7 +46,7 @@ export const volume = {
 /** Heights of the sun, in degrees, and the lamps' share of their full strength there. As its last light goes they come up to
  *  half, or a hall would have its darkest minutes then; with all of it, beside a sky that is still bright and drawn so, it
  *  would be brighter than before sunset. From there the lamps make up for what the sky loses, and the hall stays as bright as at
- *  night. Measured in the served world's own hall, every five minutes. */
+ *  night. Set by the brightness of a hall's picture, every five minutes. */
 export const LAMPS_COME = [[2, 0], [0.8, 0.15], [-0.4, 0.46], [-4, 0.62], [-6.8, 0.64], [-10, 1]] as const;
 /** The lamps' share of their full strength. By the page's night lights they would come up with the dark and, on the screen,
  *  with the opening eye too, and a hall they light would be brightest at night. So where sunset is known they come up with it,
