@@ -77,6 +77,7 @@ import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
 import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, landIn, landOfTiles, largeGround } from './ground-size.ts';
+import { landBeyond } from './land-beyond.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
@@ -2020,28 +2021,17 @@ export class WorldEntityLayer {
   /** A ring of low hills beyond the extent so the edge of the world is a horizon, not a cliff. */
   private buildHorizon() {
     if (this.horizon) { this.group.remove(this.horizon); this.horizon.geometry.dispose(); }
-    // GOD-ENV: round the world's bounds (a rectangle once extended): each spoke starts at the bounds' edge in its direction
-    const m = this.model!; const [bx0, bz0, bx1, bz1] = m.ground().extent, cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2, hx = (bx1 - bx0) / 2, hz = (bz1 - bz0) / 2, half = Math.max(hx, hz);
-    const edge = (a: number) => Math.min(Math.abs(Math.cos(a)) > 1e-6 ? hx / Math.abs(Math.cos(a)) : Infinity, Math.abs(Math.sin(a)) > 1e-6 ? hz / Math.abs(Math.sin(a)) : Infinity);
-    const segs = 96, rings = 6;
-    const pos: number[] = [], col: number[] = [], idx: number[] = [];
-    const c = new THREE.Color();
-    const seed = hashSeed(m.seed);
+    const m = this.model!, c = new THREE.Color();
     // its near colour is the world's ground (a desert world's horizon is desert), fading into the sky's haze
     const near = new THREE.Color(horizonBaseFor((m.state as { ground?: { palette?: string } }).ground?.palette)), haze = new THREE.Color(0x9fb3c8);
-    // t4-phone: the inner ring's heights from the ground recipe at each point (no bake of every tile along the world's edge:
+    // t4-phone: the heights along the edge from the ground recipe at each point (no bake of every tile along the world's edge:
     // ~0.1 s of 4x CPU before a phone's poster); the same heights as the tiles' within their 1 m interpolation
-    const edgeHeight = (x: number, z: number) => fixedTerrain(m.terrain) ? m.terrain.sample(x, z) : heightAt(groundForTile(m.terrain.ground, Math.floor(x / TILE_M), Math.floor(z / TILE_M)), x, z);
-    for (let r = 0; r <= rings; r++) for (let s = 0; s <= segs; s++) {
-      const a = (s / segs) * Math.PI * 2, d = edge(a), inner = d + half * 0.02, outer = d + half * 2.2, radius = inner + (outer - inner) * (r / rings);
-      const f = r / rings, bump = Math.sin(a * 7 + seed) * 0.5 + Math.sin(a * 13 + seed * 1.7) * 0.3 + Math.sin(a * 29 + seed * 0.3) * 0.2;
-      const h = r === 0 ? edgeHeight(cx + Math.cos(a) * (d - 1), cz + Math.sin(a) * (d - 1)) : m.constants.base + Math.max(0, bump) * half * 0.25 * Math.sin(Math.PI * f) + f * 8;
-      pos.push(cx + Math.cos(a) * radius, h, cz + Math.sin(a) * radius);
-      c.set(near).lerp(haze, f * 0.9); col.push(c.r, c.g, c.b);
-    }
-    for (let r = 0; r < rings; r++) for (let s = 0; s < segs; s++) { const a = r * (segs + 1) + s, b = a + 1, cc = a + segs + 1, d = cc + 1; idx.push(a, b, cc, b, d, cc); }
+    const heights = (x: number, z: number) => fixedTerrain(m.terrain) ? m.terrain.sample(x, z) : heightAt(groundForTile(m.terrain.ground, Math.floor(x / TILE_M), Math.floor(z / TILE_M)), x, z);
+    const [tx0, tz0, tx1, tz1] = this.tileRange(); // the land is drawn to its last tile's edge
+    const { position, index, far } = landBeyond([tx0 * TILE_M, tz0 * TILE_M, (tx1 + 1) * TILE_M, (tz1 + 1) * TILE_M], heights, { base: m.constants.base, seed: hashSeed(m.seed), under: this.land ? 3 : 0.5 });
+    const col = far.flatMap((f) => { c.set(near).lerp(haze, f * 0.9); return [c.r, c.g, c.b]; });
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(index); g.computeVertexNormals();
     this.horizon = new THREE.Mesh(g, this.material('horizon', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, fog: true })));
     this.horizon.name = 'entity-horizon'; this.horizon.userData.cameraTransparent = true;
     this.group.add(this.horizon);
