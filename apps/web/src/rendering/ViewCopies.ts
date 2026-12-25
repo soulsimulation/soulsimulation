@@ -49,8 +49,8 @@ function sortable(m: THREE.InstancedMesh): boolean {
 export class ViewCopies {
   /** The carriers: in the scene, never drawn. */
   readonly group = new THREE.Group();
-  /** Last frame: kinds, copies there are and copies drawn, triangles the picture was spared. */
-  readonly stats = { kinds: 0, copies: 0, drawn: 0, spared: 0, lists: 0 };
+  /** Last frame: kinds, copies there are and copies drawn, triangles the picture was spared. Since the start: lists made, frames, and what `apply` took in all, ms. */
+  readonly stats = { kinds: 0, copies: 0, drawn: 0, spared: 0, lists: 0, frames: 0, ms: 0 };
   /** Draw them all, as without this (`?copies=all`; `__soulsQuality.copies(true)`). */
   all = OFF;
   private readonly kinds = new Map<THREE.InstancedMesh, Kind>();
@@ -68,6 +68,9 @@ export class ViewCopies {
   /** Right before the picture is drawn. */
   apply(scene: THREE.Object3D, camera: THREE.PerspectiveCamera) {
     if (this.all) return;
+    const from = performance.now(); this.prepare(scene, camera); this.stats.frames++; this.stats.ms += performance.now() - from;
+  }
+  private prepare(scene: THREE.Object3D, camera: THREE.PerspectiveCamera) {
     if (this.frame++ % SEARCH === 0) this.search(scene);
     if (!this.kinds.size) return;
     camera.updateMatrixWorld(); this.look(camera); this.camera = camera;

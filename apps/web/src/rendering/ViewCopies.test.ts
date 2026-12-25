@@ -46,6 +46,15 @@ test('no copy is missed at any step between two lists', () => {
   }
   assert.ok(copies.stats.lists < 150);
 });
+test('a camera that whips round finds every copy in the very picture it comes into, also at the border', () => {
+  const places = Array.from({ length: 400 }, (_, i) => new THREE.Vector3(Math.sin(i * 2.4) * (3 + i / 3), Math.cos(i) * 2, Math.cos(i * 2.4) * (3 + i / 3))), m = field(places), { scene, camera, copies, drawn } = world(m);
+  const frustum = new THREE.Frustum(), ball = new THREE.Sphere(new THREE.Vector3(), 0.5);
+  for (const turn of [0.039, 0.041, 0.3, 0.9, 2.5]) for (let step = 0; step < 60; step++) {   // radians a picture
+    camera.rotation.y += turn * (step % 7 ? 1 : -1); camera.rotation.x = Math.sin(step) * 0.4; copies.apply(scene, camera); const seen = new Set(drawn()); copies.restore();
+    frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const p of places) if (frustum.intersectsSphere(ball.set(p, 0.5))) assert.ok(seen.has([Math.fround(p.x), Math.fround(p.z)].join()), `${turn} a picture, step ${step}`);
+  }
+});
 test('a copy moved after the list was made: that picture draws them all, the next the right ones', () => {
   const m = field(many), { scene, camera, copies, drawn } = world(m);
   copies.apply(scene, camera); m.setMatrixAt(1, new THREE.Matrix4().makeTranslation(1, 0, -30)); m.instanceMatrix.needsUpdate = true;
