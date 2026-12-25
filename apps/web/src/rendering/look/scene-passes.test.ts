@@ -67,6 +67,24 @@ void test('a pass with nothing to give for a while costs no new program when it 
   } finally { off(); }
 });
 
+void test('a pass the middle level leaves out is not drawn, and the end of the frame keeps its program', () => {
+  for (const gives of ['shade', 'light'] as const) {
+    let drew = 0; const { off } = pass({ gives, draw: (ctx) => { drew++; const to = ctx.map('p', 0.5); return to.texture; } });
+    try {
+      const { look, draw, ends } = view(), nothing = () => [...(ends.at(-1) as THREE.ShaderMaterial).uniforms.tMap0.value.image.data]; look.values({ light: { sun: 2 } });
+      draw(); assert.equal(drew, 1); look.level.without.add('p'); draw(); draw(40, 20); assert.equal(drew, 1); assert.equal(ends[1], ends[0]); assert.equal(ends[2], ends[0]);
+      assert.deepEqual(nothing(), gives === 'shade' ? [255, 255, 255, 255] : [0, 0, 0, 255]);
+      look.set(false); assert.equal(look.level.without.size, 0); look.dispose();
+    } finally { off(); }
+  }
+});
+
+void test('the steps for the pictures change the record of this view only, and come off again', () => {
+  const { look } = view(), whole = look.record.air.rows; look.values({ air: { beams: 4 } });
+  look.steps(3); assert.deepEqual([look.record.air.rows, look.level.taken], [216, 3]); look.values({ air: { glow: 0.02 } }); assert.equal(look.record.air.rows, 216, 'also in the next record');
+  look.steps(0); assert.equal(look.record.air.rows, whole); look.dispose();
+});
+
 void test('the share of sky and bounced light goes into the alpha of opaque lit materials, when a pass shades', () => {
   const { off } = pass({ gives: 'shade' });
   try {

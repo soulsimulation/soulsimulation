@@ -15,7 +15,8 @@
 // that a window with a stall (one frame over 250 ms and over 4× the window's median: a hitch, a hidden tab) does not
 // count, but a renderer that is slow on every frame does: SwiftShader drew Eden at about 2 fps and, when every 2 s
 // window held a frame over 250 ms, it never stepped down. A software renderer (SwiftShader, llvmpipe: no GPU) starts at
-// 0.5 and LiveWorld turns its shadows off. `?dpr=fixed` turns it off; `?dpr=<n>` pins a ratio.
+// 0.5 and LiveWorld turns its shadows off. Where the next look is on, its middle level (rendering/look/level.ts) comes first:
+// `first` keeps the ratio at 1 while that finds its step, and `limit` is that level's own first step. `?dpr=fixed` turns it off; `?dpr=<n>` pins a ratio.
 import type * as THREE from 'three';
 
 const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
@@ -48,7 +49,7 @@ export function worldResolution(renderer: THREE.WebGLRenderer, deviceRatio: numb
 }
 
 export class AdaptiveResolution {
-  private readonly max: number;
+  private max: number;
   private ratio: number;
   private last = 0;
   private window: number[] = [];
@@ -62,6 +63,8 @@ export class AdaptiveResolution {
   private noDownUntil = 0;
   private lastDown: { from: number; median: number; again?: boolean } | null = null;
   private readonly started = performance.now();
+  /** While this says so, no step goes below 1: something else gives way first. */
+  first: (() => boolean) | null = null;
   readonly log: { t: number; ratio: number; median: number }[] = [];
   // An explicit field, not a parameter property, so Node's strip-only TypeScript loader can run the tests.
   private readonly renderer: THREE.WebGLRenderer;
@@ -74,6 +77,14 @@ export class AdaptiveResolution {
     if (pinned) renderer.setPixelRatio(pinned);
   }
   get pixelRatio() { return this.ratio; }
+  /** A step up is being tried. */
+  get trying() { return this.raised !== null; }
+  /** Never more than this from now on. */
+  limit(ratio: number) {
+    if (!this.enabled) return;
+    this.max = Math.min(this.max, ratio); if (this.ratio <= this.max) return;
+    this.raised = this.lastDown = null; this.slowRuns = this.goodRuns = 0; this.window = []; this.set(this.max, this.last, 0);
+  }
   get enabled() { return MODE !== 'fixed' && !(MODE && Number.isFinite(Number(MODE))); }
 
   /** Call once per rendered frame. */
@@ -89,13 +100,13 @@ export class AdaptiveResolution {
     const s = [...iv].sort((a, b) => a - b), median = s[s.length >> 1];
     // a stall (one long frame among quicker ones) says nothing of the renderer; a frame that is slow like the rest does
     if (s[s.length - 1] > Math.max(250, median * 4)) { this.slowRuns = 0; return; }
-    const slow = median > SLOW, good = median < GOOD;
+    const slow = median > SLOW, good = median < GOOD, least = this.first?.() ? Math.min(1, this.max) : MIN_PIXEL_RATIO;
     // a step down that did not help: the frame is CPU-bound, fewer pixels only blur it; undo and leave it for 2 min
     if (this.lastDown) {
       const d = this.lastDown; this.lastDown = null;
       if (median > d.median * 0.95) {
         this.slowRuns = 0;
-        if (median > HOLDS_30 && !d.again && this.ratio > MIN_PIXEL_RATIO) { this.lastDown = { ...d, again: true }; this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median); }
+        if (median > HOLDS_30 && !d.again && this.ratio > least) { this.lastDown = { ...d, again: true }; this.set(Math.max(least, this.ratio * 0.85), now, median); }
         else { this.noDownUntil = now + 120_000; this.set(d.from, now, median); }
         return;
       }
@@ -109,7 +120,7 @@ export class AdaptiveResolution {
         this.set(up!.from, now, median);
       } else if (++this.slowRuns >= 2) {
         this.slowRuns = 0;
-        if (now > this.noDownUntil && this.ratio > MIN_PIXEL_RATIO) { this.lastDown = { from: this.ratio, median }; this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median); }
+        if (now > this.noDownUntil && this.ratio > least) { this.lastDown = { from: this.ratio, median }; this.set(Math.max(least, this.ratio * 0.85), now, median); }
       }
       return;
     }

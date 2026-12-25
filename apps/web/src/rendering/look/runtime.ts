@@ -1,9 +1,10 @@
 import type * as THREE from 'three';
 import { sceneFinish } from '../WorldLook.ts';
 import { lookNextWanted } from './first-load.ts';
-import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
+import { lookFrames, lookPatches, lookProbe, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
 import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
+import { LookLevel, type PageDials } from './level.ts';
 import { drawsHalfFloat, ScenePasses } from './scene-passes.ts';
 import type { LookTier } from './tiered.ts';
 import { WORLD_LOOKS } from './worlds.ts';
@@ -12,6 +13,8 @@ import { drawnList, drawnLists, type DrawList } from './drawn-list.ts';
 export type LookNextOptions = { worldId: string; tier: LookTier; search: string; renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   /** False: this view has no look pass at all (`?look=flat`, an old world), and the look cannot be turned on. */
   available: boolean;
+  /** What the middle level may turn down in the page itself (level.ts). */
+  page?: PageDials;
   worlds?: Readonly<Record<string, WorldLookEntry>> };
 type Seen = { generation: number; undo: (() => void)[]; object: WeakRef<THREE.Object3D> | null };
 type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean };
@@ -20,6 +23,9 @@ type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean }
 export class LookNext {
   on = false;
   record: LookRecord;
+  /** How much of the look this computer has given up, and how it finds that out. */
+  readonly level: LookLevel;
+  private unask: (() => void) | null = null;
   private readonly options: LookNextOptions;
   private readonly world: WorldLookEntry;
   private overrides: LookValues[] = [];
@@ -45,6 +51,8 @@ export class LookNext {
     this.options = options;
     this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {};
     this.record = resolveLook(options.tier, this.world);
+    this.level = new LookLevel({ search: options.search, world: options.worldId, full: options.tier === 'full', page: options.page });
+    this.passes.without = this.level.without;
     this.set(lookNextWanted(options.search, this.world.on === true));
   }
 
@@ -53,17 +61,21 @@ export class LookNext {
     on = on && this.options.available;
     if (on === this.on) return;
     this.on = on;
-    if (!on) { this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
+    if (on) { this.record = resolveLook(this.options.tier, this.world, ...this.overrides); this.level.dress(this.record); this.unask = lookProbe('__lookLevel', () => ({ taken: this.level.taken, steps: this.level.steps })); }
+    else { this.unask?.(); this.unask = null; this.level.leave(); this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
     this.reevaluate();
     if (on) this.scan(this.options.scene);
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {
     const overrides = patch ? [...this.overrides, patch] : [], record = resolveLook(this.options.tier, this.world, ...overrides);
-    this.overrides = overrides; this.record = record; this.recordChanged = true;
+    this.overrides = overrides; this.record = record; this.recordChanged = true; if (this.on) this.level.dress(record);
     this.reevaluate();
     return record;
   }
+
+  /** The middle level's first `taken` steps, for the pictures. */
+  steps(taken: number) { this.level.to(taken); this.values({}); }
 
   /** Every material under `root`, now: before its programs are linked, so they are linked once, patched. In the whole scene the
    *  features go first: what they put there is among them. */
@@ -98,7 +110,8 @@ export class LookNext {
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.meet(material, object); }
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
-  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed'>) {
+  frame({ stands, ...now }: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed'> & { /** The world is there, and this is the page's own view of it: its pictures may be timed. */ stands?: boolean }) {
+    this.level.frame(performance.now(), stands === true);
     const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false };
     this.watchLists();
     if (this.registry !== lookRegistryVersion()) this.reevaluate();

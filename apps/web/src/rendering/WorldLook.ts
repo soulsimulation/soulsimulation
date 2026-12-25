@@ -271,6 +271,8 @@ export class WorldPost {
   private readonly composite: THREE.ShaderMaterial;
   /** Occlusion radius (m), intensity, composite strength, fade distance (m). */
   readonly params = { radius: 1.4, intensity: 2.0, strength: 0.65, fadeFar: 170 };
+  /** The most samples a pixel gets for smooth edges; the look's middle level lowers it (look/level.ts). */
+  mostSamples = 4;
   failed = false;
   constructor() {
     const geometry = new THREE.BufferGeometry();
@@ -285,11 +287,12 @@ export class WorldPost {
   private ensure(renderer: THREE.WebGLRenderer, half: boolean) {
     renderer.getDrawingBufferSize(this.size);
     const w = Math.max(1, Math.floor(this.size.x)), h = Math.max(1, Math.floor(this.size.y));
-    if (this.target && this.target.width === w && this.target.height === h && (this.target.texture.type === THREE.HalfFloatType) === half) return;
+    // 4× MSAA at one drawing-buffer pixel per CSS pixel, 2× on high-density screens (their pixels are already small)
+    const samples = Math.min(this.mostSamples, renderer.getPixelRatio() >= 1.5 ? 2 : 4);
+    if (this.target && this.target.width === w && this.target.height === h && this.target.samples === samples && (this.target.texture.type === THREE.HalfFloatType) === half) return;
     this.disposeTargets();
     const depthTexture = new THREE.DepthTexture(w, h); depthTexture.type = THREE.FloatType;  // 32-bit float depth: 24-bit steps band the occlusion on near ground
-    // 4× MSAA at one drawing-buffer pixel per CSS pixel, 2× on high-density screens (their pixels are already small)
-    const target = new THREE.WebGLRenderTarget(w, h, { samples: renderer.getPixelRatio() >= 1.5 ? 2 : 4, depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
+    const target = new THREE.WebGLRenderTarget(w, h, { samples, depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
     target.texture.colorSpace = THREE.SRGBColorSpace;
     // ... but stored as plain RGBA8 (display-encoded bytes, read back raw): the multisample buffer is RGBA8 for XR targets
     target.texture.internalFormat = half ? 'RGBA16F' : 'RGBA8';
