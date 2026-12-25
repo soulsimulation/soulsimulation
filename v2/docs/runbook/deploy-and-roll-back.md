@@ -186,6 +186,10 @@ What to know before:
   compares them; nothing is moved or made anew.
 - **Creators need a client that reads blocks**, one after 0.6.37: an older one is told `land.no-ground` when it shapes or
   lays land, until its owner runs `upgrade`. Souls on an older client go on as before.
+- **Pages.** A world on at most 49 squares of 256 m gives its pages the stream it gave before, and one left open goes on.
+  A larger one gives its ground in files of their own from the turn on: the client the world serves must be one after
+  0.6.37, whose library every page reads it with, and whoever has the page open loads it again once after the turn, or
+  sees no change of the land from then on.
 - **When it goes wrong.** Before the record is written nothing of the world has changed: it serves as it was, and `deploy
   tiles <world>`, `tiles.step` in its folder and `health.json` (`tiles`) say why. A start killed on the way leaves the
   old world, or the turned one if the record was written; it is never tried again by itself, so ask again. If the record
