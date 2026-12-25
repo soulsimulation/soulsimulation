@@ -62,6 +62,8 @@ const { keepGodHint } = await import('./god-early.ts');
 const { v2Creator } = await import('./god-api.ts');
 const { godState, sendCommand, watchInbox } = await import('./god-store.ts');
 const { CHECKING_MOST_MS } = await import('./god-agent-state.ts');
+const { choose } = await import('./message-about.ts');
+const { setBuildNodes } = await import('../v2-engine/creator-build.ts');
 const { OwnerGod } = await import('./GodModal.tsx');
 const { AGENT_NOW_MS } = await import('../v2-engine/creator-socket.ts');
 const { BoxSocket } = await import('../v2-engine/owner-mailbox.ts');
@@ -282,4 +284,31 @@ test('#9886: "Agent listening" only when the agent\'s client says that somebody 
     await act(async () => g.ws().says(true, false)); await pass(12_000);
     assert.match(g.box.textContent, /Agent connected, not listening/);
   } finally { await g.done(); }
+});
+
+test('what is selected in Build goes with the command: shown first, each part can be left out, once only, and the log keeps the owner\'s words', async () => {
+  const S = '1a'.repeat(16), g = await commanding('acct_about');
+  setBuildNodes(() => new Map([[`${S}.3`, { id: `${S}.3`, kind: 'eden:park_bench@x', parent: `${S}.2`, texts: { 4: 'green bench' } }]]) as never);
+  const submit = async (words: string) => {
+    const props = (n: Node_) => Object.entries(n).find(([k]) => k.startsWith('__reactProps$'))![1] as Record<string, (e: unknown) => void>;
+    const all = (n: Node_, name: string): Node_[] => [...(n.nodeName === name ? [n] : []), ...n.childNodes.flatMap((c) => all(c, name))];
+    await act(async () => props(all(g.box, 'TEXTAREA')[0]).onChange({ target: { value: words } }));
+    await act(async () => props(all(g.box, 'FORM')[0]).onSubmit({ preventDefault() {} })); await settle();
+  };
+  const line = `about: {"selected":[{"id":"${S}-3","name":"green bench","kind":"eden:park_bench"}]}`, spot = 'about: {"point":[1,0,2]}';
+  try {
+    assert.doesNotMatch(g.box.textContent, /about:/, 'nothing chosen and no world drawn: no line');
+    await act(async () => choose({ selected: `${S}.3` })); await settle();
+    assert.match(g.box.textContent, /about: green bench/);
+    await submit('make THAT one red'); await submit('and now the one beside it');
+    assert.deepEqual(g.ws().puts, [`make THAT one red\n${line}`, 'and now the one beside it'], 'a choice belongs to its own message');
+    await act(async () => choose({ selected: `${S}.3`, point: [1, 0, 2] })); await settle();
+    await g.press(g.box.buttons().find((b) => b.getAttribute('data-about-drop') === 'selected')!);
+    assert.doesNotMatch(g.box.textContent, /about: green bench ×/);
+    await submit('put a lamp here');
+    assert.equal(g.ws().puts[2], `put a lamp here\n${spot}`, 'what was left out is not sent');
+    await pass(12_000);
+    assert.deepEqual(godState().inbox?.log?.map((t) => [t.text, t.about]), [['put a lamp here', 'the spot you clicked'], ['and now the one beside it', undefined], ['make THAT one red', 'green bench']]);
+    assert.doesNotMatch(g.box.textContent, /"id"|\{/);
+  } finally { setBuildNodes(null); choose(null); await g.done(); }
 });

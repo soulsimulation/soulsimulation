@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import type { Asked, Op, V2Creator } from '../v2-engine/creator-socket.ts';
 import { aboutSets, arrivalSet, boxIn, boxOf, buildHeader, buildKinds, buildNodes, isNamedPlace, isPlace, isThing, moveOp, namePlaceOp, namingOf, placeKind, placeMiddle, placeOp, placeUnder, placedAt, removeOp, setBuildClicks, shortKind, thingNear, thingOf, turnOp, unnameSets, type Naming } from '../v2-engine/creator-build.ts';
 import { catalogueOf, pinnedKinds, searchKinds } from '../v2-engine/creator-catalogue.ts';
+import { choose, chosen } from './message-about.ts';
 
 type Entity = { layer?: { group?: THREE.Object3D; terrainMeshes?(): THREE.Object3D[] }; camera?: THREE.Camera; scene?: THREE.Scene;
   renderer?: { domElement: HTMLCanvasElement }; controls?: { enabled: boolean } };
@@ -26,7 +27,10 @@ const TURN = Math.PI / 12;
 const SHOWN = 60;
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable);
 
-export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creator>; start: 'place' | 'select'; onClose: () => void }) {
+export function BuildBar({ creator, start, onClose: closed }: { creator: Promise<V2Creator>; start: 'place' | 'select'; onClose: () => void }) {
+  // the God panel takes Build's place while it is open: what was selected is kept for the message sent there and for
+  // Build when it comes back (message-about.ts); closing Build lets it go
+  const onClose = () => { choose(null); closed(); };
   const [mode, setMode] = useState<'place' | 'select' | 'name'>(start);
   /** A box drawn in Name, not yet named: its corners ([x, z] m) and the building it is in, if any. */
   const [draft, setDraft] = useState<{ area: [number, number][]; at: { in?: string; level?: number } } | null>(null);
@@ -39,7 +43,13 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
   const [q, setQ] = useState('');
   const [pinned, setPinned] = useState<string[] | null>(null);
   const [entries, setEntries] = useState<unknown[] | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(() => chosen()?.selected ?? null);
+  /** The spot last clicked in Select or Name where no thing stands. */
+  const [spot, setSpot] = useState<[number, number, number] | null>(null);
+  useEffect(() => {
+    const at = draft?.area;
+    choose({ ...(selected ? { selected } : {}), ...(at ? { box: [at[0][0], at[0][1], at[2][0], at[2][1]] } : {}), ...(spot && !at ? { point: spot } : {}) });
+  }, [selected, draft, spot]);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const live = useRef({ mode, kind, selected, busy, onClose });
@@ -122,6 +132,12 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
       const at = hits[0]?.point ?? groundAt(x, y);
       return at ? thingNear(nodes, [at.x, at.z]) : null;
     };
+    /** Selects the thing under the pointer, else the place there (the smallest area on the open ground holding the point)
+     *  and the spot itself. */
+    const select = (x: number, y: number) => {
+      const nodes = buildNodes(), g = groundAt(x, y), id = pick(x, y);
+      setSelected(id ?? (nodes && g ? placeUnder(nodes, [g.x, g.z]) : null)); setSpot(id || !g ? null : [g.x, g.y, g.z]);
+    };
     /** Whether a press at (x, y) is on thing `id`: the thing hit, or the ground or a surface within GRAB of it. */
     const onThing = (id: string, x: number, y: number) => {
       if (pick(x, y) === id) return true;
@@ -200,12 +216,11 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
         const to = dragTo; dragTo = null;
         if (to && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) {
           const nodes = buildNodes(), area = boxOf([p.from.x, p.from.z], [to.x, to.z]);
-          setSelected(null); setDraft({ area, at: nodes ? boxIn(nodes, area) : {} });
+          setSelected(null); setSpot(null); setDraft({ area, at: nodes ? boxIn(nodes, area) : {} });
           return;
         }
         box.visible = false; setDraft(null);
-        const nodes = buildNodes(), g = groundAt(e.clientX, e.clientY);
-        setSelected(pick(e.clientX, e.clientY) ?? (nodes && g ? placeUnder(nodes, [g.x, g.z]) : null));
+        select(e.clientX, e.clientY);
         return;
       }
       if (p.drag) {
@@ -220,12 +235,10 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
         if (!nodes || !g || !k) return;
         const op = placeOp(nodes, k, [g.x, g.y, g.z]);
         if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
-        void send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`).then((names) => { const id = names?.get(1); if (id) setSelected(id); });
+        void send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`).then((names) => { const id = names?.get(1); if (id) { setSelected(id); setSpot(null); } });
         return;
       }
-      // a thing, else the place there (the smallest area on the open ground holding the point)
-      const nodes = buildNodes(), g = groundAt(e.clientX, e.clientY);
-      setSelected(pick(e.clientX, e.clientY) ?? (nodes && g ? placeUnder(nodes, [g.x, g.z]) : null));
+      select(e.clientX, e.clientY);
     };
     const onKey = (e: KeyboardEvent) => {
       if (typing(e.target)) return;

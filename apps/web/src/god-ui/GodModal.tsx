@@ -6,7 +6,9 @@
 // opens it (U3: only the god has the God button). GodPanel (in the world view) owns the data and renders this.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { closeGod, presenceWord, sendCommand, showSection, ticketStatus, useGod, withdrawCommand, type Ticket } from './god-store.ts';
-import { flyTo } from './camera.ts';
+import { canFly, flyTo, viewNow } from './camera.ts';
+import { aboutOf, choose, partsOf, useChosen } from './message-about.ts';
+import { buildNodes } from '../v2-engine/creator-build.ts';
 import { clockAt } from '../agent-presence.ts';
 import { copyText } from '../clipboard.ts';
 import './god-modal.css';
@@ -135,19 +137,22 @@ function GodConsole({ paired, tools, prayers }: { paired: boolean; tools: ReactN
   const [text, setText] = useDraft(`god:${worldKey}`), [sending, setSending] = useState(false), [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
   const box = useRef<HTMLTextAreaElement>(null);
+  // what the command is about, as the line under the box shows it: what is chosen in Build, and the view unless left out
+  const v2 = !!inbox?.v2, picked = useChosen(), [noView, setNoView] = useState(false);
+  const about = v2 ? aboutOf(picked, buildNodes()) : null, seen = v2 && !noView && canFly();
   // phones: no focus on open, so the keyboard does not cover the sheet
   useEffect(() => { if (open && !(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches)) box.current?.focus(); }, [open]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   const send = async () => {
     const t = text.trim(); if (sending || !t) return;
     setSending(true); setError('');
-    try { await sendCommand(t); setText(''); }
+    try { const view = seen ? viewNow() : null; await sendCommand(t, about || view ? { ...about, ...(view ? { view } : {}) } : null); setText(''); choose(null); }
     catch (e) { setError(e instanceof Error ? e.message : 'That did not reach the world. Try again.'); }
     finally { setSending(false); box.current?.focus(); }
   };
   const log = inbox?.log ?? [];
   // #9886: on a v2 world the agent's client says whether anybody reads its messages, and a command waits 15 minutes
-  const waiting = inbox?.queued ?? 0, v2 = !!inbox?.v2, connected = !!inbox?.connected, reads = connected && (!v2 || inbox?.presence === 'listening');
+  const waiting = inbox?.queued ?? 0, connected = !!inbox?.connected, reads = connected && (!v2 || inbox?.presence === 'listening');
   return <div className="gm-console" data-god-console="1" data-agent-message="god">
     <form className="gm-compose" onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <textarea ref={box} rows={2} aria-label="Command for your agent" placeholder={paired ? 'Tell your agent what to build or change…' : 'Write a command; it waits for your agent…'}
@@ -155,6 +160,7 @@ function GodConsole({ paired, tools, prayers }: { paired: boolean; tools: ReactN
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
       <button type="submit" className="gm-send" disabled={sending || !text.trim()}>{sending ? 'Sending…' : 'Send'}</button>
     </form>
+    <AboutLine parts={[...partsOf(about), ...(seen ? [{ key: 'view' as const, words: 'your view' }] : [])]} leaveOut={(k) => { if (k === 'view') setNoView(true); else { const { [k]: _, ...rest } = picked ?? {}; choose(rest); } }} />
     <p className="gm-under" data-direct-chat="1">You can also give instructions directly in your agent’s chat.</p>
     <p className="gm-under">
       {waiting > 0 ? <b data-queued={waiting}>{waiting === 1 ? '1 command' : `${waiting} commands`} {reads ? 'in the queue' : 'waiting for your agent'}</b>
@@ -165,8 +171,15 @@ function GodConsole({ paired, tools, prayers }: { paired: boolean; tools: ReactN
     <div className="gm-tools" data-god-tools="1">{tools}</div>
     {prayers}
     {inbox && !log.length && <p className="gm-empty">Nothing sent yet. Each command you send shows here with what happened to it.</p>}
-    {log.length > 0 && <ol className="gm-log" data-god-log="1" aria-label="Commands, newest first">{log.map((t, i) => <TicketRow key={t.id} t={t} now={now} unavailable={!reads} withdraws={!v2} resent={log.slice(0, i).some((x) => x.text === t.text)} />)}</ol>}
+    {log.length > 0 && <ol className="gm-log" data-god-log="1" aria-label="Commands, newest first">{log.map((t, i) => <TicketRow key={t.id} t={t} now={now} unavailable={!reads} withdraws={!v2} resent={log.slice(0, i).some((x) => (x.whole ?? x.text) === (t.whole ?? t.text))} />)}</ol>}
   </div>;
+}
+
+/** What goes with the command, each part removable: nothing goes that is not shown here. */
+function AboutLine({ parts, leaveOut }: { parts: ReturnType<typeof partsOf>; leaveOut: (key: 'selected' | 'box' | 'point' | 'view') => void }) {
+  if (!parts.length) return null;
+  return <p className="gm-under gm-about" data-about={parts.map((p) => p.key).join(' ')}>about: {parts.map((p, i) => <span key={p.key} className="gm-about-part">{i > 0 && ' · '}{p.key === 'selected' ? <b>{p.words}</b> : p.words}
+    <button type="button" className="gm-textbtn" data-about-drop={p.key} aria-label={`Leave out ${p.words}`} title="Leave this out: your agent is not told" onClick={() => leaveOut(p.key)}>×</button></span>)}</p>;
 }
 
 /** #9886: what a v2 world's command came to when nobody answered it, as far as this page knows; null while it is open. */
@@ -190,6 +203,7 @@ function TicketRow({ t, now, unavailable, withdraws, resent }: { t: Ticket; now:
     <span className="gm-glyph" aria-hidden="true" />
     <div className="gm-tbody">
       <p className="gm-cmd">{t.text}</p>
+      {t.about && <p className="gm-note" data-ticket-about="1">about: {t.about}</p>}
       {t.reply && <p className="gm-reply">{t.reply}</p>}
       {s.key === 'pending' && unavailable && now - t.sentAt >= 8000 && <ListenerNotice until={t.until} />}
       {ended && <p className="gm-note" data-ended={s.key}>{ended}</p>}
@@ -197,7 +211,7 @@ function TicketRow({ t, now, unavailable, withdraws, resent }: { t: Ticket; now:
       <div className="gm-tmeta">
         <span className="gm-status">{s.word}</span><span className="gm-when" title={new Date(when).toLocaleString()}>{ago(when, now)}</span>
         {go && <button type="button" className="gm-go" data-ticket-go={t.id} onClick={go} title="Fly the camera to it">{GO}<span>{t.focus!.label ? `Go to ${t.focus!.label}` : 'Go there'}{t.focus!.count > 1 ? ` +${t.focus!.count - 1}` : ''}</span></button>}
-        {s.key === 'lapsed' && !resent && <button type="button" className="gm-textbtn gm-withdraw" data-send-again={t.id} disabled={busy} onClick={async () => { setBusy(true); try { await sendCommand(t.text); setError(''); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>Send again</button>}
+        {s.key === 'lapsed' && !resent && <button type="button" className="gm-textbtn gm-withdraw" data-send-again={t.id} disabled={busy} onClick={async () => { setBusy(true); try { await sendCommand(t.whole ?? t.text); setError(''); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>Send again</button>}
         {open && withdraws && <button type="button" className="gm-textbtn gm-withdraw" data-withdraw={t.id} disabled={busy} onClick={async () => { setBusy(true); try { await withdrawCommand(t.id); } catch { /* the next poll shows the truth */ } finally { setBusy(false); } }}>Withdraw</button>}
       </div>
     </div>

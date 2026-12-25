@@ -7,13 +7,14 @@ import { whenVisible } from '../poll-pace.ts';
 import { apiPath } from '../world-path.ts';
 import { userAuthHeaders } from '../auth-session.ts';
 import { v2Creator } from './god-api.ts';
+import { withAbout, wordsOf, type About } from './message-about.ts';
 
 /** G5: one view ('agent'); 'forsake' is the danger zone that takes the modal over (hand the world on, or archive it). */
 export type Section = 'agent' | 'forsake';
 export type Outcome = 'done' | 'failed' | 'withdrawn';
 export type Presence = 'listening' | 'working' | 'recent' | 'away';
 export type TicketFocus = { x: number; y: number; z: number; span: number; label?: string; count: number };
-export type Ticket = { id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt: number; deliveredAt?: number; acknowledgedAt?: number; reply?: string; outcome?: Outcome; focus?: TicketFocus; touched?: number; /** #9886, a v2 world: when an unanswered command lapses. */ until?: number; /** #9885: the page's connection broke while it was open, so what came of it is not known. */ missed?: true };
+export type Ticket = { id: string; text: string; /** A v2 world: what the command was about, in words, and the whole message as it was sent (message-about.ts). */ about?: string; whole?: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt: number; deliveredAt?: number; acknowledgedAt?: number; reply?: string; outcome?: Outcome; focus?: TicketFocus; touched?: number; /** #9886, a v2 world: when an unanswered command lapses. */ until?: number; /** #9885: the page's connection broke while it was open, so what came of it is not known. */ missed?: true };
 export type GodInbox = { /** G1: the creator's mailbox on a v2 world (no presence is known there). */ v2?: true; connected: boolean; /** #7517: the gateway has not said yet whether the agent is connected. */ unknown?: true; /** #9073: the page's box socket has been down for a while: the world, not the agent, is what is out of reach. */ unavailable?: true; /** #8060: told by the session exchange, before the creator's box has spoken: the time this word stands until. */ early?: number; presence?: Presence; lastSeenAt: number | null; listenedAt?: number | null; listenerExpiresAt?: number | null; workingUntil?: number | null; latest: Ticket | null; queued?: number; log?: Ticket[] };
 
 type State = { open: boolean; section: Section; inbox: GodInbox | null; inboxError: boolean };
@@ -49,10 +50,16 @@ function freshInbox(inbox: GodInbox, now = Date.now()): GodInbox {
   return inbox.presence === presence && inbox.connected === (presence !== 'away') ? inbox : { ...inbox, presence, connected: presence !== 'away' };
 }
 
+/** The log with each command's words as the owner typed them; what it was about beside them. */
+function spoken(inbox: GodInbox): GodInbox {
+  const of = (t: Ticket): Ticket => { const w = wordsOf(t.text); return w.text === t.text ? t : { ...t, ...w, whole: t.text }; };
+  return { ...inbox, latest: inbox.latest && of(inbox.latest), ...(inbox.log ? { log: inbox.log.map(of) } : {}) };
+}
+
 async function call(path: string, body?: unknown): Promise<GodInbox> {
   // G1 (0.133): on a v2 world the command box is the creator's mailbox; its agent's `listen` prints each command
   const c = v2Creator();
-  if (c) { if (path.endsWith('/withdraw')) throw new Error('A command sent to the mailbox cannot be withdrawn.'); return (await c).inbox((body as { text?: string } | undefined)?.text); }
+  if (c) { if (path.endsWith('/withdraw')) throw new Error('A command sent to the mailbox cannot be withdrawn.'); return spoken(await (await c).inbox((body as { text?: string } | undefined)?.text)); }
   const r = await fetch(apiPath(path), { method: body === undefined ? 'GET' : 'POST', headers: { ...(await userAuthHeaders()), 'content-type': 'application/json' }, cache: 'no-store', ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || !d.inbox) throw new Error(d.message ?? d.error?.message ?? (r.status === 429 ? 'Too many commands are waiting. Withdraw some, or let your agent catch up.' : 'That did not reach the world. Try again.'));
@@ -83,6 +90,6 @@ export function watchInbox() {
   }
   return () => { watchers = Math.max(0, watchers - 1); if (!watchers) { inflight = null; clearTimeout(timer); clearInterval(availabilityTimer); unwatchBox?.(); unwatchBox = null; generation++; set({ inbox: null, inboxError: false }); } };
 }
-/** Send a command; the answer is the new log. */
-export async function sendCommand(text: string) { generation++; const inbox = await call('/v1/god/inbox', { text }); set({ inbox, inboxError: false }); return inbox; }
+/** Send a command, with what it is about (v2 worlds: message-about.ts); the answer is the new log. */
+export async function sendCommand(text: string, about: About | null = null) { generation++; const inbox = await call('/v1/god/inbox', { text: withAbout(text, about) }); set({ inbox, inboxError: false }); return inbox; }
 export async function withdrawCommand(id: string) { generation++; const inbox = await call(`/v1/god/inbox/${encodeURIComponent(id)}/withdraw`, {}); set({ inbox, inboxError: false }); return inbox; }
