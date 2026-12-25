@@ -1,0 +1,51 @@
+# Trial, never merged: the Soul client to be published next (soul e7dcb2b0f8e54cfc0f274862e161e6ec6ff03cf0) with a world kit built here from this very commit of main.
+# Publishes nothing. Souls are made up, minds are fake, every world is started by its job.
+name: r2-kit-word
+on: { push: { branches: ['trial/r2-word2'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: 'trial/r2-word2', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: e7dcb2b0f8e54cfc0f274862e161e6ec6ff03cf0, ENGINE: 8c10f7fdfec1d08967ba4d21fc296ce0e060b72f, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.38, KIT: '2.900' }
+jobs:
+  client-tests:
+    name: the client's own tests, the new kit pinned as its pull request pins it (${{ matrix.part }}/3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { part: [1] } }
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The kit, pinned (its file is already in the cache folder, so nothing is fetched from an address that isn't there)
+        run: |
+          gh run download 51754697396 --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"
+          git clone -q https://github.com/soulsimulation/soul . && git checkout -q "$SOUL_SHA" && npm install --no-audit --no-fund --silent && git log -1 --format='client %H %s'
+          mkdir -p .cache && cp "$RUNNER_TEMP/kit/souls-kit-$KIT.tar.gz" .cache/
+          node -e 'const fs=require("fs"),[v,h]=process.argv.slice(1),p=JSON.parse(fs.readFileSync("kit.pin.json"));fs.writeFileSync("kit.pin.json",JSON.stringify({...p,version:v,sha256:h,url:`https://github.com/soulsimulation/soulsimulation/releases/download/kit-${v}/souls-kit-${v}.tar.gz`},null,2)+"\n")' "$KIT" "$(cut -d' ' -f1 "$RUNNER_TEMP/kit/souls-kit-$KIT.sha256")"
+          cat kit.pin.json; node tools/kit.mjs fetch; node tools/carry.mjs check
+      - run: npm test -- --part=${{ matrix.part }}/3
+      - name: The kit is still the one under test
+        if: always()
+        run: v=$(node -p 'require("./kit/kit.json").version'); echo "kit after the tests $v"; [ "$v" = "$KIT" ]
+      - name: The walk from empty folders
+        if: always() && matrix.part == 1
+        run: npm run walk
+  crate:
+    name: the crate test ten times, ${{ matrix.form }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { form: [with the wait, without it] } }
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The kit, pinned (its file is already in the cache folder, so nothing is fetched from an address that isn't there)
+        run: |
+          gh run download 51754697396 --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"
+          git clone -q https://github.com/soulsimulation/soul . && git checkout -q "$SOUL_SHA" && npm install --no-audit --no-fund --silent && git log -1 --format='client %H %s'
+          mkdir -p .cache && cp "$RUNNER_TEMP/kit/souls-kit-$KIT.tar.gz" .cache/
+          node -e 'const fs=require("fs"),[v,h]=process.argv.slice(1),p=JSON.parse(fs.readFileSync("kit.pin.json"));fs.writeFileSync("kit.pin.json",JSON.stringify({...p,version:v,sha256:h,url:`https://github.com/soulsimulation/soulsimulation/releases/download/kit-${v}/souls-kit-${v}.tar.gz`},null,2)+"\n")' "$KIT" "$(cut -d' ' -f1 "$RUNNER_TEMP/kit/souls-kit-$KIT.sha256")"
+          cat kit.pin.json; node tools/kit.mjs fetch; node tools/carry.mjs check
+      - name: Ten times (without the wait it may fail, that is only counted; with it each must pass)
+        run: |
+          [ "${{ matrix.form }}" = "with the wait" ] || { git checkout -q 55aeaeb94dfaa85eb6fbc57d075dbda2b0406a09 -- src/wake/contents.world.test.mjs; }
+          command -v taskset; bad=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do if node tools/test.mjs src/wake/contents.world.test.mjs > out 2>&1; then echo "$i passed"; else bad=$((bad+1)); echo "$i FAILED: $(grep -m1 -E "error:|timed out" out)"; fi; done
+          echo "RESULT ${{ matrix.form }}: $bad of 10 failed"; [ "${{ matrix.form }}" != "with the wait" ] || [ $bad = 0 ]
