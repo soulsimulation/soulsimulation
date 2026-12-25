@@ -10,7 +10,7 @@ import { strikesBetween, SOUND_MPS, type Strike } from '@souls/world-compiler';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { warmSceneChange } from './gen-mesh/texture-budget.ts';
 import { arrivalMark, arrivalOver } from './arrival-marks.ts';
-import { audible } from './audio-focus.ts';
+import { audible, audioFocus } from './audio-focus.ts';
 import { pageSound } from './gen-mesh/sound-start.ts';
 
 type ModelLike = { state: unknown; seed: string; ground(): { extent: readonly number[] } };
@@ -38,6 +38,8 @@ export class WorldLightning {
   private lightWanted = 0;          // performance.now() ms until which the light stays in the scene (storm, or a recent bolt)
   private flashLevel = 0;
   private noise: AudioBuffer | null = null;
+  /** Another tab takes the sound: the page's context is put to sleep, and what was still to roll would roll on when it wakes. */
+  private leave = audioFocus()?.subscribe(() => { if (!audible()) this.hush(); });
   private master: GainNode | null = null;
   readonly heard: Heard[] = [];
   muted = false;
@@ -124,14 +126,18 @@ export class WorldLightning {
   /** The noise thunder is made of, once: when a storm is on, or a bolt has struck out of fair weather. A page that sees
    *  neither never works it out (#10218: it used to, in the first press). */
   private readyThunder(a: AudioContext): boolean {
-    if (this.noise) return true;
     try {
+      if (!this.master) { this.master = a.createGain(); this.master.gain.value = 0.8; this.master.connect(a.destination); }
+      if (this.noise) return true;
       const len = a.sampleRate * 6, buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
       // brown-ish noise: thunder is mostly low frequencies
       let last = 0; for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + 0.035 * w) / 1.035; d[i] = last * 3.2 + w * 0.08; }
-      this.master = a.createGain(); this.master.gain.value = 0.8; this.master.connect(a.destination); this.noise = buf; return true;
+      this.noise = buf; return true;
     } catch { return false; /* no audio: silent lightning */ }
   }
+
+  /** Whatever thunder is under way or still to come is not heard any more; the next one is. */
+  private hush() { this.master?.disconnect(); this.master = null; }
 
   /** Schedule one thunder; false when the browser has not allowed sound yet. */
   private thunder(delay: number, dist: number, gain: number, r: () => number): boolean {
@@ -192,6 +198,6 @@ export class WorldLightning {
     for (const b of this.bolts) b.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     this.lightState = 'off'; this.light.dispose();
     this.bolts = []; this.group.clear(); this.core.dispose(); this.glow.dispose();
-    this.master?.disconnect(); this.master = this.noise = null;   // the context is the page's
+    this.leave?.(); this.hush(); this.noise = null;   // the context is the page's
   }
 }
