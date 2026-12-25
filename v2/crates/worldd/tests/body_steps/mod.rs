@@ -8,7 +8,7 @@ use std::path::Path;
 use replica::effects::{Body, Change, Part, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
-use replica::pose::{Pose, Vec3};
+use replica::pose::{Pose, Quat, Vec3};
 use replica::tree::Tree;
 use worldd::answers;
 
@@ -58,14 +58,28 @@ pub struct Row {
 /// A body in a place writes no row of its own while its thing is moved, so a row is added wherever its thing then is:
 /// a body carried off in its thing and then put back where the thing had stood is a step as long as the carry.
 pub fn rows(dir: &Path, tree: &Tree, things: &[Id], body: Id) -> Vec<Row> {
+    rows_at(dir, tree, things, body, &|_, _| Vec3::ZERO)
+}
+
+/// [`rows`], a row in a place of a thing counted at that place: `places` gives a thing's place's own point, µm in the
+/// thing's axes. While another body holds the thing it is where that body is, as in [`rows`].
+pub fn rows_at(
+    dir: &Path,
+    tree: &Tree,
+    things: &[Id],
+    body: Id,
+    places: &dyn Fn(Id, u64) -> Vec3,
+) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
-    let mut placed: BTreeMap<Id, (Id, Vec3)> = BTreeMap::new();
+    let mut placed: BTreeMap<Id, (Id, Vec3, Quat)> = BTreeMap::new();
+    // The point of the place the body's last row is in, in its thing's axes.
+    let mut sat = Vec3::ZERO;
     let mut walkers: BTreeMap<Id, Vec3> = BTreeMap::new();
     for p in parts(dir) {
         for e in &p.effects {
             let mut put = |node: Id, pose: &Pose| {
                 if things.contains(&node) {
-                    placed.insert(node, (pose.frame.node, pose.position));
+                    placed.insert(node, (pose.frame.node, pose.position, pose.orientation));
                 }
             };
             match &e.body {
@@ -85,9 +99,10 @@ pub fn rows(dir: &Path, tree: &Tree, things: &[Id], body: Id) -> Vec<Row> {
         let Some(Value::Uint(tick)) = p.rest.get(&answers::TICK) else {
             continue;
         };
-        let place = |walkers: &BTreeMap<Id, Vec3>, (parent, own): &(Id, Vec3)| {
+        let place = |walkers: &BTreeMap<Id, Vec3>, (parent, own, turn): &(Id, Vec3, Quat), at: Vec3| {
             let held = walkers.get(parent).copied();
-            held.or_else(|| in_world(tree, *parent, *own))
+            let at = turn.rotate(at).and_then(|at| own.plus(at)).unwrap();
+            held.or_else(|| in_world(tree, *parent, at))
                 .unwrap_or_else(|| panic!("tick {tick}: a thing on a node not known"))
         };
         if let Some(Row {
@@ -97,7 +112,7 @@ pub fn rows(dir: &Path, tree: &Tree, things: &[Id], body: Id) -> Vec<Row> {
         }) = out.last()
         {
             let (was, thing) = (*at, *thing);
-            let at = place(&walkers, &placed[&thing]);
+            let at = place(&walkers, &placed[&thing], sat);
             if at != was {
                 walkers.insert(body, at);
                 out.push(Row {
@@ -113,8 +128,11 @@ pub fn rows(dir: &Path, tree: &Tree, things: &[Id], body: Id) -> Vec<Row> {
         for v in list {
             let (id, pose, _): (Id, Pose, _) =
                 worldd::bodies::read_row(v).expect("a body's row reads");
+            let slot = pose.frame.slot;
+            let own = slot.filter(|_| placed.contains_key(&pose.frame.node));
+            let own = own.map_or(Vec3::ZERO, |slot| places(pose.frame.node, slot));
             let (at, seat) = match placed.get(&pose.frame.node) {
-                Some(on) => (place(&walkers, on), Some(pose.frame.node)),
+                Some(on) => (place(&walkers, on, own), Some(pose.frame.node)),
                 None => (
                     in_world(tree, pose.frame.node, pose.position).unwrap_or_else(|| {
                         panic!("tick {tick}: a row in a frame the test does not know")
@@ -124,6 +142,7 @@ pub fn rows(dir: &Path, tree: &Tree, things: &[Id], body: Id) -> Vec<Row> {
             };
             walkers.insert(id, at);
             if id == body {
+                sat = own;
                 out.push(Row {
                     tick: *tick,
                     at,

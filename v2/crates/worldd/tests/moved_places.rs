@@ -24,7 +24,7 @@
 //!   joins the table and leaves.
 //!
 //! **The check** ([`jumps`]): every row the world's log holds of each body, in order, each laid in the world's frame
-//! (a body in a thing's place is at that thing). Two rows of one body in a row more than [`STEP`] apart are a place
+//! (a body in a thing's place is at that place, or in the other scenarios at the thing's middle). Two rows of one body in a row more than [`STEP`] apart are a place
 //! changed without the way between (#8726: however many ticks apart, as a body's rows are written only when it moves).
 //! None is allowed, for either body, over the whole log.
 //!
@@ -46,7 +46,7 @@ use replica::rules::json::{self, Value as Json};
 use worldd::answers::{self, JOIN};
 
 mod body_steps;
-use body_steps::{Row, STEP, flat, in_world, jumps, jumps_over, parts, rows};
+use body_steps::{Row, STEP, flat, in_world, jumps, jumps_over, parts, rows, rows_at};
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -483,13 +483,32 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
     // The check: every row of both bodies, in the world's frame.
     let (me, other) = souls.get().expect("both Souls were born");
     let things = [chair, table, bench];
+    // Counted to the place a body takes, not to its thing's middle: a table set down in front of whoever pushed it has
+    // its middle 1.10 m from them, and its places 0.62 m from that.
+    let entries = [
+        (chair, "seating/chair.json"),
+        (table, "games/card_table.json"),
+        (bench, "seating/bench.json"),
+    ]
+    .map(|(thing, file)| {
+        let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        let text = std::fs::read_to_string(kinds.join(file)).unwrap();
+        let n = im.tree.node(im.tree.handle(thing).unwrap()).unwrap();
+        let (kind, fields) = (n.kind().as_str(), n.fields());
+        let name = import_eden::entry_name(kind, fields).to_owned();
+        let named = [(name, json::parse(&text).unwrap())];
+        (thing, import_eden::body_slots_of(thing, kind, fields, &named))
+    });
+    let places = |thing: Id, slot: u64| {
+        let (_, slots) = entries.iter().find(|(id, _)| *id == thing).unwrap();
+        let own = slots.iter().find(|s| s.slot == slot);
+        own.expect("a place of its entry").at
+    };
     let mut all = Vec::new();
     let mut seated = Vec::new();
     for (who, body) in [("the first Soul", me), ("the second Soul", other)] {
-        let rows = rows(&dir, &im.tree, &things, body);
-        // A row in a thing's place counts at the thing's middle: a table set down in front of whoever pushed it has its
-        // middle 1.10 m from them, and its places 0.62 m from its middle.
-        let (found, longest) = jumps_over(&rows, 1_200_000);
+        let rows = rows_at(&dir, &im.tree, &things, body, &places);
+        let (found, longest) = jumps(&rows);
         let sat = [chair, table, bench].map(|t| seated_rows(&rows, t));
         println!(
             "{who}: {} rows; in the chair {}, at the table {}, on the bench {}; longest step {:.3} m; \

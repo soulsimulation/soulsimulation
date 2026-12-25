@@ -1,10 +1,10 @@
 name: trial facing
 on:
   push:
-    branches: ["trial/n15-here2"]
+    branches: ["trial/n15-here3"]
 permissions:
   contents: read
-concurrency: { group: trial-n15-here2, cancel-in-progress: true }
+concurrency: { group: trial-n15-here3, cancel-in-progress: true }
 env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0", BRAIN_MODE: fake }
 jobs:
   rows:
@@ -18,34 +18,12 @@ jobs:
           cd v2; channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
           rustup target add wasm32-unknown-unknown
-      - name: Format, the new rows with the order left out, then in
+      - name: Format, the three rows and clippy
         run: |
-          set +e; cd v2; cargo fmt --all; echo FMT-DIFF-BEGIN; git diff; echo FMT-DIFF-END
-          rows() { cargo test --locked -p sim --lib -- setdown 2>&1 | grep -aE "^error|^test .*(FAILED|in_front|passed_over|within_reach)|panicked|^test result" -A2; cargo test --locked -p worldd --lib -- setdown 2>&1 | grep -aE "^error|^test |panicked|^test result"; cargo test --locked -p worldd --test stage_restart -- --nocapture i8827 2>&1 | grep -aE "^error|^#8827|^test |panicked" -A2; }
-          sed -i 's/points.sort_by_key(|p| round_a_body(ahead, \*p));/let _ = (ahead, round_a_body);/' crates/sim/src/setdown/mod.rs; git diff --stat; echo ROWS-OFF; rows
-          git checkout -q crates; cargo fmt --all; echo ROWS-ON; rows
-  legs:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix: { leg: [sim, worldd, worldd-long, worldd-slow, worldd-edit-0, worldd-edit-1, clippy] }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Tools
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
-          cd v2; channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
-          rustup target add wasm32-unknown-unknown
-      - name: Leg
-        run: |
-          set +e; cd v2; export TRIAL_TURNS=$RUNNER_TEMP/turns.txt TRIAL_OVER=$RUNNER_TEMP/over.txt; rc=0
-          case "${{ matrix.leg }}" in
-            sim) cargo test --locked -p sim --no-fail-fast 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
-            clippy) cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
-            *) bash tools/ci.sh ${{ matrix.leg }} 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
-          esac
-          echo "RESULT ${{ matrix.leg }}: $rc"; grep -aE "^test .* FAILED$|^test result: F|panicked at" /tmp/leg.log | sort | uniq -c | head -60
-          sort $TRIAL_OVER 2>/dev/null | uniq -c | sort -rn | cut -c1-400 | head -40; grep -aE '^LIES' /tmp/leg.log | cut -c1-600 | head -20
+          set +e; cd v2; cargo fmt --all; echo FMT-DIFF-BEGIN; git diff; echo FMT-DIFF-END; rc=0
+          t() { "$@" 2>&1 | grep -aE "^error|^warning|^test |panicked|the first Soul|the second Soul|the table: on|bodies changed|^  *-->" -A1 | cut -c1-300; r=${PIPESTATUS[0]}; echo "RESULT $r: $*"; [ $r = 0 ] || rc=1; }
+          t cargo test --locked -p sim --test ordinary_consumers --test ordinary_tops
+          t cargo test --locked -p worldd --test moved_places -- --nocapture
+          t cargo test --locked -p worldd --test walk_to_moved_thing --test setdown
+          t cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings
           exit $rc
