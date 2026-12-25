@@ -276,3 +276,14 @@ test('#10723: the fan of a palm points away from the trunk, and its corners say 
   const at = weatheredAttribute(sh, g), p = g.attributes.position;
   for (let i = 0; i < at.count; i++) { assert.equal(Math.floor(at.getW(i)), 12); assert.ok(Math.abs(new THREE.Vector3().fromBufferAttribute(p, i).dot(out) - 1 - at.getY(i)) < 1e-4, 'its own y is the way out from the trunk'); }
 });
+
+test('#10723: a phone draws a weathered kit with the program every plain kit has, letter by letter, in one draw; leaves are blobs and blades there, not flat squares', () => {
+  const page = globalThis as unknown as { window?: unknown; location?: unknown }, was = [page.window, page.location];
+  const shapes = [{ material: 'metal' }, { material: 'wood', color: '#8a7a66', at: [3, 1, 0] }, ...[0, 1, 2, 3, 4, 5].map((t) => ({ kind: 'cone', material: 'leaf', at: [0, 3, 0], size: undefined, r: 1.4, h: 0.03, segments: 4, yaw: t / 2, pitch: t % 3 === 1 ? 0.62 : 1.4 })), { kind: 'cone', material: 'grass', at: [0, 5, 1], size: undefined, r: 0.9, h: 0.03, segments: 4, pitch: -0.4 }].map((s) => ({ ...s, pattern: 'weathered' }));
+  const computer = meshes(draw(kit(shapes))); let phone: M[];
+  try { page.window = globalThis; page.location = { search: '?quality=phone' }; phone = meshes(draw(kit(shapes))); } finally { [page.window, page.location] = was; if (was[0] === undefined) delete page.window; if (was[1] === undefined) delete page.location; }
+  assert.deepEqual(computer.map((m) => m.name).sort(), ['kit:leaf:0:weathered', 'kit:paint:0:weathered']); assert.deepEqual(phone.map((m) => m.name), ['kit:paint:0']);
+  const [m] = phone, plain = meshes(draw(kit([{}])))[0]; assert.equal(surfaced(m), false); assert.equal(m.geometry.attributes.edenSurf, undefined); assert.equal(m.material.customProgramCacheKey(), plain.material.customProgramCacheKey());
+  const text = compile(m.material), same = compile(plain.material); assert.equal(sha(text.fragmentShader), sha(same.fragmentShader)); assert.equal(sha(text.vertexShader), sha(same.vertexShader)); assert.equal(m.material.alphaToCoverage, false); assert.equal(m.material.transparent, false);
+  m.geometry.computeBoundingBox(); const p = m.geometry.attributes.position; assert.ok(p.count / 3 <= 90, `${p.count / 3} triangles`); for (let i = 0; i < p.count * 3; i++) assert.ok(Number.isFinite(p.array[i]));
+});

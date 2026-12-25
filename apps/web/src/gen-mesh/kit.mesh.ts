@@ -8,8 +8,8 @@ import { fallingWaterMaterial, fallingWaterSheets, isSprayShape, rippleMaterial,
 import { flameClusters, flameHint, isFlameShape, isSmokeShape, mountFlames, smokeSources } from '../fx/flames.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { shapeFaceMeshes } from './faces.ts'; // XP8 hook
-import { isWeathered, kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix } from './kit-surfaces.ts'; // Y1 / XP7 hook
-import { isLeaves, LEAVES_CLASS, weatheredAttribute, WEATHERED_CLASS } from './weathered.ts';
+import { drawsWeather, isWeathered, kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix } from './kit-surfaces.ts'; // Y1 / XP7 hook
+import { isLeaves, LEAVES_CLASS, plainShapes, weatheredAttribute, WEATHERED_CLASS } from './weathered.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
 import { recolourOf } from './vocab-look.ts';
 
@@ -176,7 +176,8 @@ export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'
   const color = new THREE.Color(), surfaces = args.v === 2 && args.surfaces === true; // Y1: the kit's surfaces opt-in
   // a wheel part that names no pivot turns with the first wheel that does, as all did when a role had one pivot
   const axle = args.shapes.find((s) => s.role === 'wheel' && s.pivot && (!s.when || kitWhen(s.when, ctx.params ?? {}, ctx.state ?? {})))?.pivot;
-  for (const sh of args.shapes) {
+  const shapes = args.shapes.some((s) => s.pattern === 'weathered') && !drawsWeather() ? plainShapes(args.shapes, (m) => ctx.materials.colorOf(m)) : args.shapes;
+  for (const sh of shapes) {
     if (sh.when && !kitWhen(sh.when, ctx.params ?? {}, ctx.state ?? {})) continue;
     if (ctx.smokeFx && isSmokeShape(sh)) { smoke.push(sh); continue; } // W2: drawn by the atmosphere's moving smoke
     // W2: a glowing flame-tinted shape (or a warm glow in a def that says fire) is a flame, role or not (fx/flames.ts)

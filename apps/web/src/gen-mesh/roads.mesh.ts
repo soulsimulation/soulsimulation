@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { terrainColorFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { at, bridgeDeck, dirAt, line, type Line } from './l3-path.ts';
+import { smallThings } from './small-scatter.ts';
 import { roadIn, wornRoad } from './worn-road.ts';
 import { Soup, h01, mix, overLand, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
@@ -211,8 +212,8 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   // two roads that meet agree. Its edge is ragged: `rim` metres are gone from it here
   const wear = mat in GROUT || mat === 'wood' ? 0 : Math.max(0, Math.min(1, num(p.wear, 0))), ramp = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v * v * (3 - 2 * v));
   // #10723: old asphalt without lines is drawn a pixel at a time (worn-road.ts): its corners carry the ground's colour alone
-  // and so is a worn way over sand or earth, its ruts with it
-  const way = (mat === 'sand' || mat === 'dirt') && wear > 0 && !spans.length, old = way || mat === 'asphalt' && wear > 0 && !lines && !spans.length;
+  // and so is a worn way over sand or earth, its ruts with it. A phone keeps the plain program, with cracks and ruts as pieces of their own
+  const fine = smallThings(), way = fine && (mat === 'sand' || mat === 'dirt') && wear > 0 && !spans.length, old = way || fine && mat === 'asphalt' && wear > 0 && !lines && !spans.length;
   const groundColor = terrainColorFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), gc = new THREE.Color(), level = ctx.model.constants?.base ?? 0;
   const worn = (x: number, z: number, e: number): RGB => {
     groundColor(gc, level, 0, level, x, z); if (old) return [gc.r, gc.g, gc.b];
@@ -260,6 +261,23 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
         const col = scale(base, tone(row, k, 7));
         soup.topQuad(G(a[0], a[1], 0.085), G(b[0], b[1], 0.085), G(c[0], c[1], 0.085), G(d[0], d[1], 0.085), col);
       }
+    }
+  }
+  // 2b) old asphalt: squares mended with newer, darker asphalt, and thin cracks across the road and down its middle, a few
+  // straight pieces each. By place along the road alone, so that every viewer sees the same; none where another road lies
+  if (mat === 'asphalt' && wear > 0 && !old) {
+    const free = (q: number, t: number, r: number) => { const [x, z] = at(L, q, t); return !inSpan(q) && q > r && q < L.total - r && !onOther(others, x, z, r) && !inJunc(x, z, r); };
+    const flag = (q0: number, q1: number, t0: number, t1: number, lift: number, c: RGB) => { const a = at(L, q0, t1), b = at(L, q1, t1), d = at(L, q1, t0), e = at(L, q0, t0); soup.topQuad(G(a[0], a[1], lift), G(b[0], b[1], lift), G(d[0], d[1], lift), G(e[0], e[1], lift), c); };
+    const half = w / 2 - 0.9, dark = scale(base, 0.42), crack = (pts: [number, number][]) => { for (let i = 1; i < pts.length; i++) {
+      const [q0, t0] = pts[i - 1], [q1, t1] = pts[i], l = Math.hypot(q1 - q0, t1 - t0) || 1, n: [number, number] = [-(t1 - t0) / l * 0.03, (q1 - q0) / l * 0.03];
+      const P = (q: number, t: number): V3 => { const [x, z] = at(L, q, t); return G(x, z, 0.062); };
+      soup.topQuad(P(q0 + n[0], t0 + n[1]), P(q1 + n[0], t1 + n[1]), P(q1 - n[0], t1 - n[1]), P(q0 - n[0], t0 - n[1]), dark);
+    } };
+    const [ox, oz] = L.c[0], pick = (i: number, k: number) => h01(Math.round(ox) + i, Math.round(oz) + k, k);
+    for (let i = 0, q = 4; q < L.total - 4; i++, q += 7) {
+      if (pick(i, 1) < wear * 0.55) { const t = (pick(i, 2) * 2 - 1) * (half - 1), l = 1 + pick(i, 3) * 2.4, b = 0.6 + pick(i, 4) * 0.9; if (free(q, t, 3)) flag(q - l / 2, q + l / 2, Math.max(-half, t - b), Math.min(half, t + b), 0.057, scale(base, 0.68 + pick(i, 5) * 0.16)); }
+      if (pick(i, 6) < wear * 1.6 && free(q + 3, 0, 4)) crack([-1, -0.5, 0, 0.45, 1].map((f, k) => [q + 3 + (pick(i, 10 + k) - 0.5) * 1.1, f * (half + 0.3)]));
+      if (pick(i, 7) < wear * 1.3 && free(q + 1, 0, 6)) crack([0, 1, 2, 3].map((k) => [q - 2 + k * 2.1, (pick(i, 20 + k) - 0.5) * 0.5]));
     }
   }
   // 3) markings on asphalt: dashed centre line, solid edge lines; stop at junctions

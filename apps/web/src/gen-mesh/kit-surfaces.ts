@@ -8,12 +8,15 @@
 import * as THREE from 'three';
 import type { KitShape, Material } from '@souls/generators';
 import { GOD_SURFACE_KEY, patchGodSurface, type GodSurface, type RealismClass } from '../WorldEdenRealism.ts';
+import { smallThings } from './small-scatter.ts';
 import { readSamples, SOFT_EDGE } from './soft-cut.ts';
 import { isLeaves, LEAVES_KEY, WEATHERED_KEY, weatherShader } from './weathered.ts';
 
 export type KitSurface = GodSurface;
 export const KIT_PATTERN_ID: Readonly<Record<string, number>> = { marble: 1, ashlar: 2, planks: 3, shingles: 4, stripes: 5, weathered: 6 };
 const WEATHERED = 6, LEAVES = 7; // a crown of leaves is `weathered` too, in a program of its own
+/** #10723: is the weather drawn on this page at all? Not on a phone, where every sum at a point of the picture counts (weathered.ts `plainShapes`). */
+export const drawsWeather = () => !OFF && smallThings();
 /** #10723: does a shape wear the weather (weathered.ts)? */
 export const isWeathered = (sh: Pick<KitShape, 'pattern' | 'glow' | 'material'>) => !OFF && sh.pattern === 'weathered' && !sh.glow && sh.material !== 'emissive' && sh.material !== 'water';
 /** The realism class a contract-2 material gets by default; absent materials (paint, plastic, ceramic…) stay flat. */

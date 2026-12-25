@@ -352,3 +352,17 @@ test('#10723: a road without `wear` is what it was before old asphalt had a surf
   }
   assert.equal(hash.digest('hex').slice(0, 16), '04c0e54b75cb7aea');
 });
+
+test('#10723: on a phone a worn road or way is what it was before it had a surface of its own, to the byte: plain program, cracks and ruts as pieces', () => {
+  const page = globalThis as unknown as { window?: unknown; location?: unknown }, was = [page.window, page.location], hash = createHash('sha256');
+  const roads: [string, Record<string, unknown>][] = [['core/road@1', { material: 'asphalt', wear: 0.4 }], ['core/street@1', { material: 'asphalt', wear: 0.6, lines: true, middle: '#c79a1e' }], ['core/track@1', { material: 'sand', wear: 0.5, width: 4 }], ['core/road@1', { material: 'dirt', wear: 0.7, width: 5 }]];
+  try {
+    page.window = globalThis; page.location = { search: '?quality=phone' };
+    for (const [def, look] of roads) {
+      const w = world(), all = { width: 8, maxGrade: 0, ...look }; placeP(w, def, 'one', { path: [[-60, 0], [0, 12], [60, 0]] }, all); placeP(w, def, 'cross', { path: [[-30, -40], [-30, 40]] }, all);
+      for (const n of ['one', 'cross']) draw(w, n)!.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; assert.equal(m.geometry.attributes.roadIn, undefined); assert.doesNotMatch((m.material as THREE.Material).name, /^worn /);
+        for (const k of Object.keys(m.geometry.attributes).sort()) { const a = m.geometry.attributes[k].array; hash.update(k); hash.update(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)); } if (m.geometry.index) hash.update(new Uint8Array(new Uint32Array(m.geometry.index.array).buffer)); });
+    }
+  } finally { [page.window, page.location] = was; if (was[0] === undefined) delete page.window; if (was[1] === undefined) delete page.location; }
+  assert.equal(hash.digest('hex').slice(0, 16), 'f769c31920497486');
+});

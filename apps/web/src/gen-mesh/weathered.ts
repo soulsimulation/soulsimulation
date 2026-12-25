@@ -23,6 +23,24 @@ const PANE = 10, isPane = (sh: KitShape) => sh.material === 'ceramic' && sh.kind
  *  leaves, and lit as a part of a round bush. Of `grass` it is the fan of a palm, whose stalk points back along its own z. Its corners carry metres from its middle, in its own plane, and how far it reaches. */
 const SPRAY = 11, FAN = 12, isSpray = (sh: KitShape) => isLeaves(sh.material) && sh.kind === 'cone' && sh.segments === 4 && (sh.h ?? 1) <= 0.06;
 
+/** What a phone draws of a weathered kit: its shapes in their plain colours, with the program every plain kit has, one draw and no sum of noise
+ *  more. A spray would show there as the flat square it is, so a crown is blobs with a few tufts, and a palm's fan one narrow blade: no more
+ *  triangles than such a plant had before it had leaves. `colorOf`: the colour of a material, for a shape that names no other. */
+export function plainShapes(shapes: readonly KitShape[], colorOf: (material: Material | undefined) => string): KitShape[] {
+  const out: KitShape[] = [], r3 = (v: number) => Math.round(v * 1000) / 1000; let fans = 0, upright = 0;
+  for (const sh of shapes) {
+    if (sh.pattern !== 'weathered' || sh.glow || sh.material === 'emissive' || sh.material === 'water') { out.push(sh); continue; }
+    const { pattern: _, material, ...rest } = sh, plain: KitShape = { ...rest, color: sh.color ?? colorOf(material) } as KitShape; if (!isSpray(sh)) { out.push(plain); continue; }
+    const size = sh.r ?? 0.5, pitch = sh.pitch ?? 0, yaw = sh.yaw ?? 0;
+    if (material === 'grass') { if (fans++ % 8 !== 7) out.push({ ...plain, r: r3(0.4 * size), h: r3(Math.max(0.2, 1.7 * size)), segments: 3, pitch: r3(pitch - Math.PI / 2), scale: [1, 1, 0.16] }); continue; }
+    if (Math.abs(Math.cos(pitch)) > 0.55) { const reach = size / 1.2; out.push({ ...plain, kind: 'sphere', h: undefined, r: r3(0.84 * reach), segments: 4, at: [sh.at[0], r3(sh.at[1] - 0.3 * reach), sh.at[2]], pitch: 0.12, scale: [1.15, 0.92, 1] }); continue; }
+    const i = upright++; if (i % 6) continue;   // it stands: now and then a tuft that sticks out of the blob
+    const reach = size / 1.41, turn = i % 12 ? yaw + Math.PI : yaw, up = 0.6;
+    out.push({ ...plain, r: r3(0.45 * reach), h: r3(1.2 * reach), segments: 3, yaw: r3(turn), pitch: r3(Math.PI / 2 - up), scale: [1, 1, 0.7], at: [r3(sh.at[0] + 0.6 * reach * Math.cos(up) * Math.sin(turn)), r3(sh.at[1] + 0.6 * reach * Math.sin(up)), r3(sh.at[2] + 0.6 * reach * Math.cos(up) * Math.cos(turn))] });
+  }
+  return out;
+}
+
 const NOISE = /* glsl */`
 // The noise of what the weather did (#10723): by place, which may be kilometres from the middle, so its cells repeat after
 // 512 to stay exact; cell is its size in metres and px a pixel's: what is finer than a pixel is its own mean.
