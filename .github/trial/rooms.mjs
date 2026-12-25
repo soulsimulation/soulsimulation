@@ -8,8 +8,9 @@ const [template, out, work] = process.argv.slice(2).map((a, i) => (i ? resolve(a
 mkdirSync(out, { recursive: true }); mkdirSync(work, { recursive: true });
 const t0 = Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a);
 const top = join(work, 'A'), home = join(top, '.souls'); mkdirSync(home, { recursive: true });
+let profile = false;
 const run = (src, args, { onText, ms = 240_000 } = {}) => new Promise((ok) => {
-  const p = spawn(process.execPath, args.map((a, i) => (i ? String(a) : join(src, a))), { env: { PATH: process.env.PATH, HOME: top, SOULS_HOME: home, SOULS_REPLICA_PKG: PKG, BRAIN_MODE: 'fake', TMPDIR: process.env.TMPDIR ?? '/tmp' }, cwd: work, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, args.map((a, i) => (i ? String(a) : join(src, a))), { env: { PATH: process.env.PATH, HOME: top, SOULS_HOME: home, SOULS_REPLICA_PKG: PKG, BRAIN_MODE: 'fake', ...(profile ? { NODE_OPTIONS: `--cpu-prof --cpu-prof-interval=2000 --cpu-prof-dir=${join(out, 'prof')}` } : {}), TMPDIR: process.env.TMPDIR ?? '/tmp' }, cwd: work, stdio: ['ignore', 'pipe', 'pipe'] });
   let o = '', e = ''; const t = setTimeout(() => p.kill('SIGKILL'), ms);
   p.stdout.on('data', (d) => { o += d; onText?.(o); }); p.stderr.on('data', (d) => { e += d; }); p.on('close', (code) => { clearTimeout(t); ok({ code, o, e }); });
 });
@@ -30,6 +31,7 @@ try {
     await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asked.code, confirm: true, test_person: 'Ada' }) });
   } });
   if (paired.code !== 0) throw new Error(`pairing: ${paired.o.slice(-300)} ${paired.e.slice(-300)}`);
+  await god('quit'); await sleep(3000); profile = true; await god('status'); profile = false;
   for (let i = 0; i < 60; i++) { const s = await god('status'); if (s?.connected && s?.ok) break; await sleep(1000); }
   const s0 = await snap(), all = [...s0.values()], entry = readdirSync(join(home, 'kinds'), { recursive: true }).filter((f) => String(f).endsWith('.json')).map((f) => { try { return JSON.parse(readFileSync(join(home, 'kinds', String(f)), 'utf8')); } catch { return null; } }).find((e) => String(e?.kind).split('@')[0] === 'eden:lamp_post');
   const half = (entry?.geometry?.bounds_mm ?? [500, 0, 500]).filter((_, i) => i !== 1).map((v) => v / 2);
@@ -61,9 +63,17 @@ try {
       await god('undo'); await sleep(1500); note(`${kind}: after one undo`, { nodes: (await snap()).size, before: s0.size });
     }
     const near = { asked: 0, in_its_room: 0, outside: 0, refused: 0 };
-    for (const n of some) { const r = await god('check', 'place', 'eden:lamp_post', '--near', n.id), o = r.ops?.[0]; near.asked++; if (!r.ok || !o) { near.refused++; continue; } const ring = s0.get(n.parent).fields[11].map((p) => p.map(Number)); if (String(o.in) === n.parent && inRing(ring, o.at[0], o.at[2])) near.in_its_room++; else near.outside++; }
+    for (const n of some) { const r = await god('check', 'place', 'eden:lamp_post', '--near', n.id), h = r.chose, o = Array.isArray(h?.at) ? { in: h.in, at: (h.at.length === 3 ? h.at : [h.at[0], 0, h.at[1]]).map((v) => v * 1000) } : null; near.asked++; if (!r.ok || !o) { near.refused++; continue; } const ring = s0.get(n.parent).fields[11].map((p) => p.map(Number)); if (String(o.in) === n.parent && inRing(ring, o.at[0], o.at[2])) near.in_its_room++; else near.outside++; }
     note(`${kind}: the older --near, one at a time, checked only`, near);
   }
 } catch (e) { facts.failed = String(e.stack ?? e).slice(0, 1200); say('FAILED', facts.failed); }
-await god('quit').catch(() => {}); if (world) await Promise.race([stopWorld(world).catch(() => {}), sleep(15_000)]);
+await god('quit').catch(() => {}); await sleep(6000);
+try {
+  const dir = join(out, 'prof'), f = readdirSync(dir).map((x) => [x, readFileSync(join(dir, x)).length]).sort((a, b) => b[1] - a[1])[0][0], p = JSON.parse(readFileSync(join(dir, f), 'utf8')), by = new Map(p.nodes.map((n) => [n.id, n])), up = new Map(p.nodes.flatMap((n) => (n.children ?? []).map((c) => [c, n.id])));
+  const self = new Map(), whole = new Map(), nameOf = (n) => `${n.callFrame.functionName || '(anonymous)'} ${n.callFrame.url.split('/').slice(-2).join('/')}:${n.callFrame.lineNumber + 1}`;
+  p.samples.forEach((id, i) => { const ms = p.timeDeltas[i] / 1000, seen = new Set(); self.set(nameOf(by.get(id)), (self.get(nameOf(by.get(id))) ?? 0) + ms); for (let n = id; n !== undefined; n = up.get(n)) { const k = nameOf(by.get(n)); if (!seen.has(k)) { seen.add(k); whole.set(k, (whole.get(k) ?? 0) + ms); } } });
+  const top = (m, n) => [...m].filter(([k]) => !/^\((root|idle|program)/.test(k)).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${Math.round(v)} ${k}`);
+  say('the background process, ms by itself'); for (const l of top(self, 18)) say('  ', l); say('ms with what it calls'); for (const l of top(whole, 40)) say('  ', l);
+} catch (e) { say('no profile', String(e).slice(0, 200)); }
+if (world) await Promise.race([stopWorld(world).catch(() => {}), sleep(15_000)]);
 say('done'); process.exit(facts.failed ? 1 : 0);
