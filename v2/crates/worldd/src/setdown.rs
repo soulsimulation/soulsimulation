@@ -550,11 +550,12 @@ pub fn check(
 ) -> Result<Checked, Told> {
     let town = town.ok_or_else(|| refusal("setdown.no-ground", "the zone has no open ground"))?;
     let pose = bodies.iter().find(|w| w.body == a.body).map(|w| w.pose);
-    // Whether it stands: a seat it was in is no point to send it back to (#8827).
-    let stands = match pose {
-        Some(p) => p.frame.slot.is_none(),
-        None => placed(copy.tree(), a.body)?.0.slot.is_none(),
+    let held = match pose {
+        Some(p) => p.frame,
+        None => placed(copy.tree(), a.body)?.0,
     };
+    // Whether it stands: a seat it was in is no point to send it back to (#8827).
+    let stands = held.slot.is_none();
     // #8833: a rider refused while what it rides is under way is told where it gets off next as a fact too.
     let tree = standing(copy, entries, a.body, pose, a.clock).map_err(|r| {
         let frame = pose.map(|p| p.frame);
@@ -589,6 +590,7 @@ pub fn check(
         facing: a.facing,
         bodies: &standing,
         reach: Some(reach),
+        ahead: ahead_in(copy.tree(), entries, held),
     };
     let header = copy.header();
     let none = |_: &Name| None;
@@ -771,6 +773,17 @@ fn placed(tree: &Tree, body: Id) -> R<(Frame, Vec3)> {
         .ok_or_else(|| refusal("intent.no-body", show(body)))
 }
 
+/// The way a body in `frame` faces, in its own pose's axes ([`e4::Ask::ahead`]): in a slot of a thing, that slot's front.
+fn ahead_in(tree: &Tree, entries: &Json, frame: Frame) -> Vec3 {
+    let seat = || {
+        let n = tree.node(tree.handle(frame.node)?)?;
+        let entry = crate::acts::entry_in(entries, tree, &n)?;
+        let yaw = replica::kinds::defined::slot_yaw(n.fields(), &entry, frame.slot?);
+        sim::slots::slot_front(yaw).ok()
+    };
+    seat().unwrap_or(e4::AHEAD)
+}
+
 /// The reach of a body of class `size` (the standard when `None`) at a place of `tree` at world time `at`: a form's
 /// own ([`crate::acts`]).
 fn reach_from(
@@ -900,6 +913,11 @@ pub fn check_makes(
         .find(|w| w.body == a.body)
         .map(|w| w.pose)
         .or(a.pose);
+    let held = match pose {
+        Some(p) => p.frame,
+        None => placed(copy.tree(), a.body)?.0,
+    };
+    let ahead = ahead_in(copy.tree(), entries, held);
     let before = standing(copy, entries, a.body, pose, a.clock)?;
     let standing = stood(&before, entries, bodies, classes, a.clock);
     let mut reach = reach_from(
@@ -926,6 +944,7 @@ pub fn check_makes(
                 facing: Facing::AsItWas,
                 bodies: &standing,
                 reach: Some(reach),
+                ahead,
             };
             let planned = {
                 let mut w = e4::World {
@@ -1313,6 +1332,19 @@ mod tests {
     use super::*;
     use replica::effects::Envelope;
     use replica::world_model::Audience;
+
+    /// A body in a seat faces the seat's way, not its own +x: what it sets down lands in front of the seat.
+    #[test]
+    fn a_body_in_a_slot_faces_the_way_of_the_slot() {
+        let chair = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+        let tree = Tree::start(chair, Name::new("test:chair").unwrap());
+        let entries = r#"{"test:chair":{"slots":{"seat":{},"side":{"yaw_mdeg":90000}}}}"#;
+        let entries = replica::rules::json::parse(entries).unwrap();
+        let ahead = |slot| ahead_in(&tree, &entries, Frame { node: chair, slot });
+        assert_eq!(ahead(None), e4::AHEAD);
+        assert_eq!(ahead(Some(1)), Vec3::new(0, 0, 1_000_000));
+        assert_eq!(ahead(Some(2)), Vec3::new(1_000_000, 0, 0));
+    }
 
     /// A set-down with no place left says whom it would come down on or shut in, and one next step.
     #[test]

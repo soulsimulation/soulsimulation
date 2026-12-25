@@ -1,10 +1,10 @@
 name: trial facing
 on:
   push:
-    branches: ["trial/n15-here"]
+    branches: ["trial/n15-here2"]
 permissions:
   contents: read
-concurrency: { group: trial-n15-here, cancel-in-progress: true }
+concurrency: { group: trial-n15-here2, cancel-in-progress: true }
 env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0", BRAIN_MODE: fake }
 jobs:
   rows:
@@ -21,7 +21,7 @@ jobs:
       - name: Format, the new rows with the order left out, then in
         run: |
           set +e; cd v2; cargo fmt --all; echo FMT-DIFF-BEGIN; git diff; echo FMT-DIFF-END
-          rows() { cargo test --locked -p sim --lib -- setdown 2>&1 | grep -aE "^error|^test .*(FAILED|in_front|passed_over|within_reach)|panicked|^test result" -A2; cargo test --locked -p worldd --lib -- setdown 2>&1 | grep -aE "^error|^test |panicked|^test result"; }
+          rows() { cargo test --locked -p sim --lib -- setdown 2>&1 | grep -aE "^error|^test .*(FAILED|in_front|passed_over|within_reach)|panicked|^test result" -A2; cargo test --locked -p worldd --lib -- setdown 2>&1 | grep -aE "^error|^test |panicked|^test result"; cargo test --locked -p worldd --test stage_restart -- --nocapture i8827 2>&1 | grep -aE "^error|^#8827|^test |panicked" -A2; }
           sed -i 's/points.sort_by_key(|p| round_a_body(ahead, \*p));/let _ = (ahead, round_a_body);/' crates/sim/src/setdown/mod.rs; git diff --stat; echo ROWS-OFF; rows
           git checkout -q crates; cargo fmt --all; echo ROWS-ON; rows
   legs:

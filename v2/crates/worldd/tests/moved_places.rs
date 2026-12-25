@@ -487,7 +487,9 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
     let mut seated = Vec::new();
     for (who, body) in [("the first Soul", me), ("the second Soul", other)] {
         let rows = rows(&dir, &im.tree, &things, body);
-        let (found, longest) = jumps(&rows);
+        // A row in a thing's place counts at the thing's middle: a table set down in front of whoever pushed it has its
+        // middle 1.10 m from them, and its places 0.62 m from its middle.
+        let (found, longest) = jumps_over(&rows, 1_200_000);
         let sat = [chair, table, bench].map(|t| seated_rows(&rows, t));
         println!(
             "{who}: {} rows; in the chair {}, at the table {}, on the bench {}; longest step {:.3} m; \

@@ -149,7 +149,17 @@ pub struct Ask<'a> {
     pub bodies: &'a [(Vec3, Size)],
     /// How far the body reaches, for a set-down a resident asks (#8798); `None` for one that is not judged by reach.
     pub reach: Option<Reach>,
+    /// The way the body faces, in its own pose's axes: [`AHEAD`], or in a slot that slot's front
+    /// ([`crate::slots::slot_front`]).
+    pub ahead: Vec3,
 }
+
+/// The way a body in no slot faces, in its own pose's axes: its +x.
+pub const AHEAD: Vec3 = Vec3 {
+    x: 1_000_000,
+    y: 0,
+    z: 0,
+};
 
 /// How far a resident's body reaches to put a thing down (#8798): where the body is, µm in the root's frame (where it
 /// stands, or its place when it sits or lies), and how far from there the thing's outline may be on the plan, µm. The
@@ -931,7 +941,7 @@ impl Me {
     fn ahead(&self, w: &World, a: &Ask) -> R<Option<[i64; 2]>> {
         Ok(match self {
             Me::Body => {
-                let v = root_of(w.tree, a.body)?.rot.rotate(Vec3::new(1_000_000, 0, 0));
+                let v = root_of(w.tree, a.body)?.rot.rotate(a.ahead);
                 v.ok().map(|v| [v.x, v.z])
             }
             Me::At { .. } => None,
@@ -2235,7 +2245,9 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
         };
         let level = |f: &Foot| !f.sized || (f.y0 < floor.y + h && f.y1 > floor.y);
         if let Some(f) = near.iter().find(|f| level(f) && f.meets(lo, hi)) {
-            *taken.entry(f.of).or_default() += 1;
+            if f.of != a.body {
+                *taken.entry(f.of).or_default() += 1;
+            }
             continue;
         }
         if a.bodies
@@ -3207,6 +3219,7 @@ pub fn plan_left(
         facing: Facing::AsItWas,
         bodies,
         reach: None,
+        ahead: AHEAD,
     };
     let me = Me::At {
         node: on,

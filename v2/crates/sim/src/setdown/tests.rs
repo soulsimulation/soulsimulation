@@ -103,6 +103,8 @@ struct Eden {
     owed: Micros,
     /// What its asker cannot see ([`World::unseen`]).
     unseen: BTreeSet<Id>,
+    /// The way its asker faces, in its own pose's axes ([`Ask::ahead`]).
+    ahead: Vec3,
     spare: Vec<Id>,
     /// The tree as imported, and every part committed since.
     start: Tree,
@@ -205,6 +207,7 @@ fn eden_of(text: &str) -> Eden {
         live: false,
         owed: 0,
         unseen: BTreeSet::new(),
+        ahead: super::AHEAD,
         spare,
         start,
         log: Vec::new(),
@@ -484,6 +487,7 @@ impl Eden {
             facing,
             bodies: &at,
             reach: self.reach_of(body),
+            ahead: self.ahead,
         };
         let (kinds, by_plain) = (&self.kinds, &self.by_plain);
         let (live, unseen) = (self.live, &self.unseen);
@@ -1216,7 +1220,13 @@ fn side(ahead: [i64; 2], off: [i64; 2]) -> Option<u8> {
 #[test]
 fn here_is_in_front_of_the_body_then_beside_it_then_behind_it() {
     let points = super::rings(100_000, 12).unwrap();
-    for ahead in [[1_000, 0], [0, 1_000], [-1_000, 0], [0, -1_000], [600, -800]] {
+    for ahead in [
+        [1_000, 0],
+        [0, 1_000],
+        [-1_000, 0],
+        [0, -1_000],
+        [600, -800],
+    ] {
         let mut sorted = points.clone();
         sorted.sort_by_key(|p| super::round_a_body(ahead, *p));
         let order: Vec<(u8, u16)> = sorted[1..]
@@ -1231,27 +1241,31 @@ fn here_is_in_front_of_the_body_then_beside_it_then_behind_it() {
         }
     }
 
-    let mut e = built();
-    let maker = e.on_ground(Vec3::new(-39_000_000, 0, 30_000_000));
-    let at = e.pos(maker);
-    let ahead = root_of(&e.town.tree, maker).unwrap().rot;
-    let ahead = ahead.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
-    let hop = e.names[1].clone();
-    let (mut from, mut sides) = (0, Vec::new());
-    while !sides.contains(&2) {
-        let made = What::Make(hop.clone());
-        let (sd, _, next) = e
-            .plan_from(maker, made, Word::Here, None, Facing::AsItWas, from)
-            .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
-        let to = e
-            .pos(sd.chosen.parent)
-            .plus(sd.chosen.pose.position)
-            .unwrap();
-        sides.extend(side([ahead.x, ahead.z], [to.x - at.x, to.z - at.z]));
-        from = next.expect("on the ground the search goes on");
+    // Standing, and in a seat whose slot is turned a quarter in its thing.
+    for own in [super::AHEAD, crate::slots::slot_front(0).unwrap()] {
+        let mut e = built();
+        e.ahead = own;
+        let maker = e.on_ground(Vec3::new(-39_000_000, 0, 30_000_000));
+        let at = e.pos(maker);
+        let ahead = root_of(&e.town.tree, maker).unwrap().rot;
+        let ahead = ahead.rotate(own).unwrap();
+        let hop = e.names[1].clone();
+        let (mut from, mut sides) = (0, Vec::new());
+        while !sides.contains(&2) {
+            let made = What::Make(hop.clone());
+            let (sd, _, next) = e
+                .plan_from(maker, made, Word::Here, None, Facing::AsItWas, from)
+                .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+            let to = e
+                .pos(sd.chosen.parent)
+                .plus(sd.chosen.pose.position)
+                .unwrap();
+            sides.extend(side([ahead.x, ahead.z], [to.x - at.x, to.z - at.z]));
+            from = next.expect("on the ground the search goes on");
+        }
+        assert_eq!(sides[0], 0, "in front of it");
+        assert!(sides.contains(&1) && sides.is_sorted(), "{sides:?}");
     }
-    assert_eq!(sides[0], 0, "in front of it");
-    assert!(sides.contains(&1) && sides.is_sorted(), "{sides:?}");
 }
 
 /// #8827: a body in a slot its thing lists no point for is where the entry's point puts it; with none there either, its
