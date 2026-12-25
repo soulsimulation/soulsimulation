@@ -834,7 +834,7 @@ impl Stand {
                     return Some(None);
                 }
             } else if (0..360_000).step_by(15_000).all(room) {
-                if !self.beyond(at) {
+                if !self.beyond(at) || self.side.is_some() {
                     return Some(Some(at));
                 }
                 self.over.get_or_insert(at);
