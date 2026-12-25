@@ -1672,7 +1672,7 @@ const BEFORE = Array(5).fill('before');
 
 test('placement: a template is replaced only when every world has its support in the bucket; otherwise the whole placement waits, says so, and a rerun does it (#9562)', () => {
   const p = placementMachine('support');
-  const untouched = () => { const t = { ...p.all(p.lib), ...p.all(p.etc) }; delete t['support-check.txt']; return t; }, first = untouched(), worldsFirst = p.all(p.worlds);
+  const untouched = () => { const t = { ...p.all(p.lib), ...p.all(p.etc) }; delete t['support-check.txt']; delete t['support-ahead.txt']; return t; }, first = untouched(), worldsFirst = p.all(p.worlds);
   const waits = (r, why) => {
     assert.equal(r.status, 0, `the release goes on: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, why);
@@ -1689,6 +1689,7 @@ test('placement: a template is replaced only when every world has its support in
   // Asked with the store settings a world ships its own with.
   // A dry run says already whether the run would wait, and for how many: not for a world whose support is only not there
   // yet, which the run ships, nor for a copy that does not fit where the run replaces it. It ships nothing itself.
+  const named = () => p.lines(join(p.etc, 'support-ahead.txt'));
   const ahead = (more, why, names) => {
     const r = p.place('check', more);
     assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -1696,11 +1697,11 @@ test('placement: a template is replaced only when every world has its support in
     assert.match(r.stdout, /; check only, nothing changed$/m);
     assert.deepEqual(untouched(), first, 'a check changes nothing');
     assert.deepEqual(readdirSync(p.bucket), []);
-    assert.deepEqual(noted(), names.map((n) => `a run would wait for ${n}`));
+    assert.deepEqual(named(), names);
     quiet(r);
   };
   const UNFIT = 'there but does not fit: support (made from eden-2026; ', broken = `broken-folder-1 ${NOTHING}`;
-  ahead({}, /^warn: release\.placement-waits: a run now would wait, and new worlds would be made as before: a release cannot ship the support of 1 world \(1 nothing left to ship\), named in support-check\.txt \(/m, [broken]);
+  ahead({}, /^warn: release\.placement-waits: a run now would wait, and new worlds would be made as before: a release cannot ship the support of 1 world \(1 nothing left to ship\), named in support-ahead\.txt \(/m, [broken]);
   for (const life of ['archived)', 'asleep)', 'held; the log: whole)', 'stopped)', 'running)']) ahead({ ODD: 'held-1', ODD_WHY: UNFIT + life }, /support of 1 world \(1 nothing/, [broken]);
   for (const why of [`${UNFIT}not serving, not known to be stopped)`, 'there but does not fit: support; not replaced, for the bucket\'s entries has a and the folder has not (made from eden-2026; asleep)', 'could not be judged: its row: no lineage']) {
     ahead({ ODD: 'held-1', ODD_WHY: why }, /support of 2 worlds \(/, [broken, `held-1 ${why}`]);
@@ -1708,7 +1709,7 @@ test('placement: a template is replaced only when every world has its support in
   for (const more of [{ BUCKET_DOWN: '1' }, { GARBLED: 'held-1' }, { UNREAD: 'held-1' }]) assert.match(p.place('check', more).stdout, /^warn: release\.placement-waits: a run now would wait, and new worlds would be made as before: the bucket could not be asked /m);
   p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n');
   assert.match(p.place('check').stdout, /^placement: a run would wait for no world's support$/m);
-  assert.deepEqual(noted(), []);
+  assert.deepEqual([...named(), ...noted()], []);
   rmSync(join(p.etc, 'support-missing'));
   assert.ok(p.lines(p.asked).every((l) => l.startsWith('support-ship --in-release --check ')), 'it only asks');
   rmSync(p.asked);
@@ -1815,7 +1816,9 @@ test('placement: stopped at any of its renames, every world keeps a way back, an
     delete files['renames.log'];
     // before the first rename is listed, a check goes on as any does, and clears what the killed run had only prepared
     const kept = (all) => Object.fromEntries(Object.entries(all).filter(([f]) => n > 1 || !/(^|\/)\.(templates\.next\/|[a-z.]+\.new)/.test(f)));
-    assert.deepEqual(kept(p.all(p.m)), kept(files), `${at}: a check changes nothing`);
+    const looked = p.all(p.m);
+    for (const f of ['ops.log', 'within.log']) { delete looked[f]; delete files[f]; } // what was asked, as the stand-ins note it
+    assert.deepEqual(kept(looked), kept(files), `${at}: a check changes nothing`);
     // With the bucket out of reach the rerun puts everything back and waits: never half of each.
     if (n === between || n === steps.length) {
       const waits = p.place('run', { BUCKET_DOWN: '1' });

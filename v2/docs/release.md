@@ -297,7 +297,7 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    started and does not start now, is refused `release.host-agent-missing`. Any failure
    before the renames (`release.template-seed`, `-publish`, `-fork`) fails the job and leaves the previous templates,
    `worldd` and pin. A dry run asks the bucket too, writing nothing there, whether the run would wait for a world's
-   support (`warn: release.placement-waits: a run now would wait`), and names those worlds in `support-check.txt`: a
+   support (`warn: release.placement-waits: a run now would wait`), and names those worlds in `/etc/souls/support-ahead.txt`: a
    world whose support is only not there yet is none of them, for the run ships it. Done once per release
    (`moved/placement`). `rollback-v2.yml` moves worlds only: the library, the pin and the templates stay on the release,
    the previous ones beside them for a hand put-back.

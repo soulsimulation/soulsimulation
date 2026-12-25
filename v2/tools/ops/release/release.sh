@@ -784,10 +784,11 @@ supported() {
 }
 # supports_ahead <rel>: for `placement check`, whether a run would wait for a world's support. It only asks the bucket. What
 # is not there the run ships itself; a copy that does not fit it replaces where the world stands still, and a world that
-# runs ships its own when it starts on this release. Which would hold it: $ETC/support-check.txt.
+# runs ships its own when it starts on this release. Which would hold it: $ETC/support-ahead.txt.
 supports_ahead() {
-  local out s=0 left note=$ETC/support-check.txt would="and new worlds would be made as before"
+  local out s=0 left note=$ETC/support-ahead.txt would="and new worlds would be made as before"
   if no_support "$1" > /dev/null; then return 0; fi
+  rm -f "$note"
   out=$(support_ops "$1" --check 2> /dev/null) || s=$?
   # as `supported` takes it: a `missing` line it cannot read is no answer
   if grep '^missing' <<< "$out" | grep -qvE '^missing [0-9A-Za-z._-]+: ' || { [ "$s" != 0 ] && { [ "$s" != 1 ] || [ -z "$(missing_of "$out")" ]; }; }; then
@@ -798,9 +799,9 @@ supports_ahead() {
     why ~ /^not in the bucket:/ { next }
     why ~ /^there but does not fit:/ && (why ~ /; running[;)]/ || (why ~ /; (archived|asleep|held|stopped)[;)]/ && why !~ /; not replaced, for /)) { next }
     { print }')" "$(named)")
-  if [ -z "$left" ]; then rm -f "$note"; echo "placement: a run would wait for no world's support"; return 0; fi
-  (umask 077; sed 's/^/a run would wait for /' <<< "$left" > "$note.new" && mv -f "$note.new" "$note") || true
-  echo "warn: release.placement-waits: a run now would wait, $would: a release cannot ship the support of $(reasons "$left"), named in support-check.txt (mend it, or name it in support-missing)"
+  if [ -z "$left" ]; then echo "placement: a run would wait for no world's support"; return 0; fi
+  (umask 077; echo "$left" > "$note.new" && mv -f "$note.new" "$note") || true
+  echo "warn: release.placement-waits: a run now would wait, $would: a release cannot ship the support of $(reasons "$left"), named in support-ahead.txt (mend it, or name it in support-missing)"
 }
 # reasons <`<instance> <why>` lines>: how many worlds and why, never which: `3 worlds (2 not in the bucket, 1 there but
 # does not fit)`. The command's why begins with one of its fixed ones and goes on about the world, which is left out
