@@ -261,11 +261,18 @@ export type SceneFinish = { ownContact: boolean; begin(): void; end(): void; fin
 export const sceneFinish = new WeakMap<THREE.Scene, SceneFinish>();
 
 /** 4× MSAA at one drawing-buffer pixel per CSS pixel, 2× on high-density screens (their pixels are already small). */
-export const pageSamples = (renderer: THREE.WebGLRenderer) => renderer.getPixelRatio() >= 1.5 ? 2 : 4;
+const byRatio = (renderer: THREE.WebGLRenderer) => renderer.getPixelRatio() >= 1.5 ? 2 : 4;
+const lookSamples = new WeakMap<THREE.WebGLRenderer, number>();
+/** With the look (`half`: its passes read half-float targets) a renderer keeps the number its first such target had. The page lowers its sharpness
+ *  while one watches (adaptive-resolution.ts), and with the other number the driver finishes every program anew: 38 of them, 2.8 s on an M1 Pro. */
+export function pageSamples(renderer: THREE.WebGLRenderer, half: boolean): number {
+  if (!half) return byRatio(renderer);
+  let n = lookSamples.get(renderer); if (!n) lookSamples.set(renderer, n = byRatio(renderer)); return n;
+}
 /** A target of the kind the page's scene is drawn into. */
 export function pageTarget(renderer: THREE.WebGLRenderer, w: number, h: number, half: boolean): THREE.WebGLRenderTarget {
   const depthTexture = new THREE.DepthTexture(w, h); depthTexture.type = THREE.FloatType;  // 32-bit float depth: 24-bit steps band the occlusion on near ground
-  const target = new THREE.WebGLRenderTarget(w, h, { samples: pageSamples(renderer), depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
+  const target = new THREE.WebGLRenderTarget(w, h, { samples: pageSamples(renderer, half), depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
   target.texture.colorSpace = THREE.SRGBColorSpace;
   // ... but stored as plain RGBA8 (display-encoded bytes, read back raw): the multisample buffer is RGBA8 for XR targets
   target.texture.internalFormat = half ? 'RGBA16F' : 'RGBA8';

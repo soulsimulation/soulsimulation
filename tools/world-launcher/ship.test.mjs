@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkPairCard, checkPoster, checkQuickCheck, checkStall, checkWalks } from './deploy/ship/checks.mjs';
-import { NOTCH_FACTOR, zoomStep } from './deploy/ship/walk.mjs';
+import { NOTCH_FACTOR, keepNodes, namesOf, sortErrors, uploadOf, zoomStep } from './deploy/ship/walk.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHIP = join(HERE, 'deploy/ship-dual-stage.sh');
@@ -222,6 +222,79 @@ test('checks.mjs pair-card: 200 with the approve button and the pairing module; 
   assert.equal(checkPairCard('200', card).ok, true);
   assert.match(checkPairCard('403', 'forbidden').problems[0], /403: most likely Caddy \(user caddy\) cannot traverse/);
   assert.match(checkPairCard('200', '<!doctype html><title>Souls</title><script type="module" src="/assets/main-x.js"></script>').problems[0], /not with the pairing card \(no id="approve", no pairing module script\)/);
+});
+
+// A file of a kind that is gone by now: a page opens from the world's last base state, asks for that kind's model and is told
+// of the change right after. A note, and only then: every other missing file stays a problem.
+const PAGE = 'https://sim.stub/w/camp/', hexOf = (c) => c.repeat(64), fileOf = (c) => `1220${hexOf(c)}`, addressOf = (c) => `${PAGE}v2/uploads/${fileOf(c)}`;
+const missing = (c, status = 404) => ({ say: `${status} ${addressOf(c)}`, status, file: uploadOf(addressOf(c), PAGE) });
+const browserLine = (url, status = 404) => { const console = `Failed to load resource: the server responded with a status of ${status} ()`; return { say: `console ${console}`, console, file: uploadOf(url, PAGE) }; };
+const verdict = (met, names) => { const x = { slug: 'camp', dpr: 1, arrivalMs: 900, resync: 0, picks: [], ...sortErrors(met, names) }; return { ...x, ...checkWalks([{ name: 'walk-phone', entries: [x] }], 1) }; };
+/** A finished page: its reader's messages in order, the things it draws, the world's own looks. */
+async function pageOf({ messages, things = [{ id: 't', def: 'tree@1' }], defs = {}, looks = null }) {
+  const host = { Worker: class extends EventTarget {}, __simConfig: looks ? { v2Appearance: { url: '/looks.json' } } : {}, fetch: async () => looks };
+  keepNodes(host);
+  const reader = new host.Worker('reader.js');
+  for (const data of messages) reader.dispatchEvent(Object.assign(new Event('message'), { data }));
+  host.__soulsEntity = { layer: { model: { entities: new Map(things.map((e) => [e.id, e])), resolvedDef: (ref) => defs[ref] } } };
+  return host;
+}
+const kind = (id, c) => ({ id, kind: 'souls:kind', defines: `camp:${id}@1`, entry: new TextEncoder().encode(JSON.stringify({ kind: `camp:${id}`, looks: { model: `upload:${fileOf(c)}` } })) });
+const base = { t: 'snapshot', s: { nodes: [kind('old', 'a'), kind('couch', 'b'), { id: 'n1', kind: 'camp:couch' }], removed: [] } };
+const since = { t: 'part', p: { nodes: [kind('new', 'c')], removed: ['old'] } };
+
+test('walk.mjs uploadOf: only this world\'s own upload address', () => {
+  assert.equal(uploadOf(addressOf('a'), PAGE), fileOf('a'));
+  assert.equal(uploadOf(addressOf('a'), PAGE.slice(0, -1)), fileOf('a'), 'the page without its last slash');
+  for (const [why, u] of [['another world', addressOf('a').replace('/camp/', '/eden/')], ['another site', addressOf('a').replace('sim.stub', 'cdn.stub')], ['another path', addressOf('a').replace('uploads', 'bodies')],
+    ['a short name', addressOf('a').slice(0, -1)], ['no such hash', addressOf('a').replace('1220', '1330')], ['a question', `${addressOf('a')}?x=1`], ['no address', '']]) assert.equal(uploadOf(u, PAGE), null, why);
+});
+
+test('checks.mjs walks: a missing file nothing on the finished page names is a note, with the browser\'s own line about it', async () => {
+  const names = await namesOf([fileOf('a')], await pageOf({ messages: [base, since] }));
+  assert.deepEqual(names, { [fileOf('a')]: [] });
+  const r = verdict([missing('a'), browserLine(addressOf('a'))], names);
+  assert.equal(r.ok, true, r.problems.join('\n'));
+  assert.deepEqual(r.notes, [`walk-phone camp dpr 1: 1 file(s) not there (404) that nothing on the finished page names: ${fileOf('a')}`]);
+});
+
+test('checks.mjs walks: a missing file the finished page still names is a problem, whoever names it', async () => {
+  const file = fileOf('a'), told = [base, since], shape = { make: { kind: 'mesh', asset: hexOf('a') } };
+  for (const [why, page, by] of [
+    ['a kind, no change since', { messages: [base] }, 'camp:old@1'],
+    ['a kind told anew', { messages: [...told, { t: 'part', p: { nodes: [kind('again', 'a')], removed: [] } }] }, 'camp:again@1'],
+    ['a thing\'s own fields', { messages: [...told, { t: 'part', p: { nodes: [{ id: 'n2', kind: 'camp:board', texts: new Map([[1, `upload:${file}`]]) }], removed: [] } }] }, 'camp:board'],
+    ['a thing drawn, by its definition', { messages: told, things: [{ id: 't', def: 'couch@1' }], defs: { 'couch@1': shape } }, 'a thing drawn, couch@1'],
+    ['the world\'s looks', { messages: told, looks: { ok: true, json: async () => ({ rows: [{ entry: { model: file } }] }) } }, 'the world\'s looks'],
+  ]) {
+    const names = await namesOf([file], await pageOf(page));
+    assert.deepEqual(names[file], [by], why);
+    const r = verdict([missing('a'), browserLine(addressOf('a'))], names);
+    assert.equal(r.ok, false, why); assert.deepEqual(r.retired, [], why); assert.match(r.problems[0], /2 error\(s\): 404 .*still named by/, why);
+  }
+});
+
+test('checks.mjs walks: a finished page that cannot be asked leaves every missing file a problem', async () => {
+  const file = fileOf('a'), told = [base, since];
+  const blank = await pageOf({ messages: told }); delete blank.__soulsEntity;
+  for (const [why, host] of [['no world drawn', blank], ['nothing drawn', await pageOf({ messages: told, things: [] })], ['nothing told', await pageOf({ messages: [] })],
+    ['no kind told', await pageOf({ messages: [{ t: 'snapshot', s: { nodes: [{ id: 'n1', kind: 'camp:couch' }], removed: [] } }] })], ['its looks are not there', await pageOf({ messages: told, looks: { ok: false } })]]) assert.equal(await namesOf([file], host), null, why);
+  for (const names of [null, {}, { [file]: undefined }]) { const r = verdict([missing('a')], names); assert.equal(r.ok, false); assert.match(r.problems[0], /could not be asked/); assert.deepEqual(r.notes, []); }
+});
+
+test('checks.mjs walks: beside a retired file every other fault is still a problem', () => {
+  const names = { [fileOf('a')]: [] }, other = `${PAGE.replace('camp', 'eden')}v2/uploads/${fileOf('a')}`, script = `${PAGE}assets/index.js`, gone = [missing('a'), browserLine(addressOf('a'))];
+  for (const [why, met] of [
+    ['a file that fails otherwise', [missing('a', 500)]], ['the line of a file that fails otherwise', [browserLine(addressOf('a'), 503)]], ['another world\'s file', [{ say: `404 ${other}`, status: 404, file: uploadOf(other, PAGE) }]],
+    ['a script', [{ say: `404 ${script}`, status: 404, file: uploadOf(script, PAGE) }]], ['the browser\'s line about a script', [browserLine(script)]],
+    ['another file, not asked about', [missing('b')]], ['the page\'s own error', [{ say: 'pageerror TypeError' }]], ['the page\'s own words', [{ say: 'console boom', console: 'boom', file: fileOf('a') }]],
+  ]) {
+    const r = verdict([...gone, ...met], names);
+    assert.equal(r.ok, false, why); assert.equal(r.errors.length, 1, why); assert.equal(r.notes.length, 1, why);
+  }
+  // the errors kept are cut to 15: a world that retired many kinds does not push a real one out
+  const many = Array.from({ length: 40 }, (_, i) => `1220${String(i).padStart(64, '0')}`), r = verdict([...many.map((file) => ({ say: `404 ${file}`, status: 404, file })), { say: 'pageerror last' }], Object.fromEntries(many.map((f) => [f, []])));
+  assert.deepEqual(r.errors, ['pageerror last']); assert.equal(r.retired.length, 40); assert.match(r.notes[0], /40 file\(s\)/);
 });
 
 test('walk.mjs zoomStep keeps the orbit eye in open space', () => {
