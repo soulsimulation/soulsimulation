@@ -220,7 +220,6 @@ void test('the floor\'s light goes into the picture the ground shows now, once f
   inner.ready = true; inner.walled = 1; inner.hall = { lit: true, mask: { box: [0, 0, 0, 2, 2, 2], grid: { nx: 2, ny: 2, nz: 2, dx: 1, dy: 1, dz: 1 } }, plan: { nx: 2, nz: 2, data: new Float32Array(8).fill(1), middle: new THREE.Vector3(1, 1, 1) } };
   assert.equal(frame(), 1); frame(); assert.deepEqual(copies, [a]);
   inner.sentNew = true; frame(); bend.value = b; assert.equal(frame(), 1); assert.deepEqual(copies, [a, a, b]);
-  assert.equal(floorLight.uFloorHow.value.y, 1, 'as bright as what stands on it'); frame({ wallsDay: 2.5, floorDay: 1 }); assert.ok(Math.abs(floorLight.uFloorHow.value.y - 0.4) < 1e-9);
   const part = (degrees: number) => { sun.position.set(Math.cos(degrees * Math.PI / 180), Math.sin(degrees * Math.PI / 180), 0); return frame(); };
   assert.deepEqual([90, 11.8, 0, -5].map(part), [1, 1, 0, 0]); let was = 1; for (let d = 11; d >= 0; d -= 0.5) { const now = part(d); assert.ok(now <= was && was - now < 0.07, `${d}: ${was} to ${now}`); was = now; }
   sun.position.set(0, 1, 0); sun.intensity = 0; assert.equal(frame(), 0, 'at night the floor is lit as the open is'); sun.intensity = 3;

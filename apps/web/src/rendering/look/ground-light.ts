@@ -27,7 +27,7 @@ import { UNDO_TONE } from './inside-mirror.ts';
 import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
 
-export type GroundLightTuning = { strength: number; lamps: number; lampsFar?: number; lampsHigh?: number; lampsTint?: string; walls: number; wallsTint?: number; wallsDay?: number; wallsHue?: string; floor?: number; floorDay?: number; floorColour?: number; across: number; cut: number; roof: number; high: number };
+export type GroundLightTuning = { strength: number; lamps: number; lampsFar?: number; lampsHigh?: number; lampsTint?: string; walls: number; wallsTint?: number; wallsDay?: number; floor?: number; floorDay?: number; floorColour?: number; across: number; cut: number; roof: number; high: number };
 /** Pixels along a side: drawn from above; lit; cells of the grid, and its layers. */
 const DRAWN = 512, LIT = 256, CELLS = 96;
 export const LAYERS = 12;
@@ -150,19 +150,21 @@ export const groundLight = {
  *  ground reads anyway and never up to its rim (`uGroundBend`, ground/surface.ts), with the hall's outline from above
  *  (hall-light.ts). It never leaves the card: reading 16 bytes back held the page for 100 ms, also when it was not waited for. */
 export const floorLight = {
-  uGroundBend: groundUniforms.uGroundBend, /** how much of the floor's light is the hall's, 0 until it is known */ uFloorPart: { value: 0 }, /** how much of its colour, and how many times as bright */ uFloorHow: { value: new THREE.Vector2(1, 1) },
+  uGroundBend: groundUniforms.uGroundBend, /** how much of the floor's light is the hall's, 0 until it is known */ uFloorPart: { value: 0 }, /** how much of its colour */ uFloorHue: { value: 1 },
   /** Metres out of the hall's middle to its side, and how soft that is, all the way round. */
   uFloorMiddle: { value: new THREE.Vector2() }, uFloorSides: { value: Array.from({ length: WAYS }, () => new THREE.Vector2(0, 1)) },
   uGroundLightAround: groundLight.uGroundLightAround, uGroundLightOn: groundLight.uGroundLightOn,
 };
+/** The second of the two lights a hall sends, for its floor (`GroundLight.sent`). */
+const FOR_FLOOR = new THREE.Box2(new THREE.Vector2(1, 0), new THREE.Vector2(2, 1));
 /** For the ground's vertex shader. */
 export const FLOOR_VERTEX_GLSL = 'uniform sampler2D uGroundBend; flat varying vec3 vFloorLight;', FLOOR_VERTEX_MAIN = 'vFloorLight = texelFetch( uGroundBend, ivec2( 0 ), 0 ).rgb;';
-/** For its fragment shader: how much of its light from around it a place has from the hall, and that light: `how.y` times, `how.x`
+/** For its fragment shader: how much of its light from around it a place has from the hall, and that light: `hue`
  *  of its colour, for the rest the sky's, as bright on a ground that `sees` so much of each. */
 export const FLOOR_LIGHT_GLSL = /* glsl */`
-flat varying vec3 vFloorLight; uniform float uFloorPart; uniform vec2 uFloorHow, uFloorMiddle, uFloorSides[ ${WAYS} ]; uniform vec4 uGroundLightAround; uniform float uGroundLightOn;
+flat varying vec3 vFloorLight; uniform float uFloorPart, uFloorHue; uniform vec2 uFloorMiddle, uFloorSides[ ${WAYS} ]; uniform vec4 uGroundLightAround; uniform float uGroundLightOn;
 ${OUTLINE_GLSL}
-vec3 floorFrom( vec3 sky, vec3 hall, vec3 sees, vec2 how ) { return how.y * mix( sky * dot( hall, sees ) / max( dot( sky, sees ), 1e-6 ), hall, how.x ); }
+vec3 floorFrom( vec3 sky, vec3 hall, vec3 sees, float hue ) { return mix( sky * dot( hall, sees ) / max( dot( sky, sees ), 1e-6 ), hall, hue ); }
 float floorInHall( vec3 world ) {
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
   return inOutline( world.xz - uFloorMiddle, uFloorSides ) * near * uFloorPart * uGroundLightOn;
@@ -241,14 +243,10 @@ const RESTS = 8;
 const AWAKE = 80, CHANGED = 0.03;
 /** A closed hall the light is worked out for; `seen`: looked at all round, and summed up in `shell`. */
 type Hall = { mask: ShellMask; plan: HallPlan; map: THREE.DataTexture; deep: THREE.Data3DTexture; views: THREE.WebGLRenderTarget; next: number; seen: boolean; thick: ReturnType<typeof thickPanes>; lit: boolean };
-/** How far it is day in what a hall sends (`sends`, uDay), 0 to 1. */
-const sunnyAt = (sun: THREE.DirectionalLight) => { const up = toSun.copy(sun.position).sub(sun.target.position).normalize().y, { r, g, b } = sun.color; return Math.min(1, 2 * sun.intensity * onDome(up) * (0.2126 * r + 0.7152 * g + 0.0722 * b)); };
 /** How much of the hall's light its floor takes in place of the open sky's: all of it down to a sun of some 12 degrees, and less
  *  with a lower one, to nothing as it sets. At dusk and at night what is worked out for a hall is darker than that sky, and the
  *  floor would go black between the lamps. A stand-in, by eye. */
 export const byDay = (sun: THREE.DirectionalLight) => sun.intensity > 0 ? THREE.MathUtils.smoothstep(toSun.copy(sun.position).sub(sun.target.position).normalize().y, 0, 0.2) : 0;
-/** How many times as much of it the floor has as what stands high over it: `sends` makes the light by day `wallsDay` times as strong. */
-const floorTimes = (sun: THREE.DirectionalLight, { wallsDay = 1, floorDay = wallsDay }: GroundLightTuning) => { const day = sunnyAt(sun); return (1 + day * (floorDay - 1)) / (1 + day * (wallsDay - 1)); };
 /** Does this light differ from that by more than `CHANGED`, measured against the brighter of the two in each group of three? */
 export function lightChanged(was: ArrayLike<number>, now: ArrayLike<number>): boolean {
   if (was.length !== now.length) return true;
@@ -295,7 +293,8 @@ export class GroundLight {
   private noHall: ShellMask | null = null;
   private readonly facts = new THREE.WebGLRenderTarget(4, 1, { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   private readonly shell = new THREE.WebGLRenderTarget(2, 1, { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-  private readonly sent = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  /** For what stands in the hall, and for its floor. */
+  private readonly sent = new THREE.WebGLRenderTarget(2, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   private follows = 0;
   /** The light and the things all this was last worked out for in full; the frames of full work left; and the turns taken since. */
   private readonly lightThen = new Float32Array(18); private readonly lightNow = new Float32Array(18);
@@ -360,12 +359,12 @@ export class GroundLight {
     const into = floorLight.uGroundBend.value, h = this.hall, lit = !!into && this.ready && !!h?.lit;
     if (lit && (into !== this.floorIn || this.sentNew)) {
       const was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
-      renderer.copyTextureToTexture(this.sent.texture, into); renderer.setRenderTarget(was, face, level); this.floorIn = into; this.sentNew = false;
+      renderer.copyTextureToTexture(this.sent.texture, into, FOR_FLOOR); renderer.setRenderTarget(was, face, level); this.floorIn = into; this.sentNew = false;
     }
     if (lit && this.outlined !== h!.mask) { this.outlined = h!.mask; const { middle } = h!.plan, sides = outline(h!.plan, h!.mask); floorLight.uFloorMiddle.value.set(middle.x, middle.z); floorLight.uFloorSides.value.forEach((v, i) => v.fromArray(sides, i * 2)); }
     // comes and goes with the walls' light; and out of a hall what is in the picture is its own again and not looked at
     floorLight.uFloorPart.value = lit ? (tuning.floor ?? 1) * byDay(sun) * this.walled : 0;
-    floorLight.uFloorHow.value.set(tuning.floorColour ?? 1, floorTimes(sun, tuning));
+    floorLight.uFloorHue.value = tuning.floorColour ?? 1;
   }
   private floorIn: THREE.Texture | null = null; private sentNew = false; private outlined: ShellMask | null = null;
   private nextLayer(now: GroundLightNow, ease: number) { this.gather(now, this.layer, ease); this.layer = (this.layer + 1) % LAYERS; }
@@ -568,11 +567,11 @@ export class GroundLight {
       const v = this.sends.uniforms, { sun } = light; v.uFacts.value = this.facts.texture; v.uShell.value = this.shell.texture; v.uHow.value.set(tuning.walls, floorSeen(h.plan), h.thick ? 1 : 0); v.uSky.value.copy(plain);
       if (h.thick) { v.uThrough.value.copy(h.thick.through); v.uGlow.value.copy(h.thick.glow); }
       v.uTint.value = tuning.wallsTint ?? 1; v.uFar.value.copy(this.fromLamps(now)).multiplyScalar(wideAt(h.plan, h.plan.high / 2) * leftAt(h.plan.high / 2, tuning.lampsHigh ?? Infinity));
-      const up = toSun.copy(sun.position).sub(sun.target.position).normalize().y; v.uSun.value.copy(sun.color).multiplyScalar(sun.intensity * onDome(up)); v.uInside.value.copy(sun.color).multiplyScalar(up > 0 ? sun.intensity * onWalls(up) : 0);
-      v.uDay.value.set(tuning.wallsHue ?? '#ffffff').multiplyScalar(tuning.wallsDay ?? 1);
+      const up = toSun.copy(sun.position).sub(sun.target.position).normalize().y; v.uSun.value.copy(sun.color).multiplyScalar(sun.intensity * onDome(up)); v.uInside.value.copy(sun.color).multiplyScalar(up > 0 ? sun.intensity * onWalls(up) : 0); v.uFloorSun.value.copy(sun.color).multiplyScalar(sun.intensity * Math.max(0, up));
+      v.uTimes.value.set(tuning.wallsDay ?? 1, tuning.floorDay ?? tuning.wallsDay ?? 1);
       this.blend(renderer, this.sends, this.sent, !h.lit || shot ? 1 : over ? 1 - Math.exp(-4 * dt / GOES_OVER) : FOLLOWS); h.lit = this.sentNew = true;
     }
-    n.uLow.value = (tuning.floor ?? 1) * byDay(light.sun) * (floorTimes(light.sun, tuning) - 1);
+    n.uLow.value = (tuning.floor ?? 1) * byDay(light.sun);
     this.fill(renderer, this.notes, this.grid.target, LAYERS); this.noted = this.grid;
   }
   private readonly sums = screen({ uSeen: { value: null }, uVeil: { value: 0 }, uNeutral: { value: 0 } }, /* glsl */`
@@ -581,17 +580,19 @@ export class GroundLight {
     void main() { vec4 frame, pane; sumShell( uSeen, frame, pane ); gl_FragColor = gl_FragCoord.x < 1.0 ? frame : pane; }`);
   /** The light of the hall, from its shell and what is there: the plain `uSky` and the `uSun` on the panes the page knows by
    *  itself. */
-  private readonly sends = eased(screen({ uFacts: { value: null }, uShell: { value: null }, uHow: { value: new THREE.Vector3() }, uSky: { value: new THREE.Color() }, uSun: { value: new THREE.Color() }, uThrough: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uFar: { value: new THREE.Color() }, uTint: { value: 1 }, uInside: { value: new THREE.Color() }, uDay: { value: new THREE.Color() } }, /* glsl */`
-    uniform sampler2D uFacts, uShell; uniform vec3 uHow, uSky, uSun, uThrough, uGlow, uFar, uInside, uDay; uniform float uTint; ${HALL_GLSL}
+  private readonly sends = eased(screen({ uFacts: { value: null }, uShell: { value: null }, uHow: { value: new THREE.Vector3() }, uSky: { value: new THREE.Color() }, uSun: { value: new THREE.Color() }, uThrough: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uFar: { value: new THREE.Color() }, uTint: { value: 1 }, uInside: { value: new THREE.Color() }, uFloorSun: { value: new THREE.Color() }, uTimes: { value: new THREE.Vector2(1, 1) } }, /* glsl */`
+    uniform sampler2D uFacts, uShell; uniform vec3 uHow, uSky, uSun, uThrough, uGlow, uFar, uInside, uFloorSun; uniform vec2 uTimes; uniform float uTint; ${HALL_GLSL}
     vec3 fact( int i ) { return texelFetch( uFacts, ivec2( i, 0 ), 0 ).rgb; }
     void main() {
       vec4 frame = texelFetch( uShell, ivec2( 0 ), 0 ); vec3 pane = texelFetch( uShell, ivec2( 1, 0 ), 0 ).rgb, glow = vec3( 0.0 );
       if ( uHow.z > 0.0 ) { pane = uThrough * ( 1.0 - frame.a ); glow = uGlow * ( 1.0 - frame.a ); }
       // who stands in a room of tinted glass takes its light for nearly white after a minute; a picture has to do that for him
       pane = mix( vec3( dot( pane, vec3( 0.2126, 0.7152, 0.0722 ) ) ), pane, uTint ); glow = mix( vec3( dot( glow, vec3( 0.2126, 0.7152, 0.0722 ) ) ), glow, uTint );
-      vec3 ground = fact( 0 ), lamps = fact( 3 ) + uFar + pane * uInside, behind = ( pane + glow ) * ( fact( 1 ) + uSky ) + glow * uSun, c;
-      for ( int i = 0; i < 3; i ++ ) c[ i ] = uHow.x * hallLit( frame[ i ], frame.a, behind[ i ], ground[ i ], lamps[ i ], uHow.y );
-      gl_FragColor = vec4( c * mix( vec3( 1.0 ), uDay, clamp( 2.0 * dot( uSun, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.0, 1.0 ) ), 1.0 );
+      vec3 sky = fact( 1 ) + uSky, ground = fact( 0 ), inside = pane * uInside, lamps = fact( 3 ) + uFar + inside, behind = ( pane + glow ) * sky + glow * uSun, c;
+      // what of it the sun has brought in, times wallsDay or floorDay: with a low sun that is little, and shade stays shade
+      vec3 sunny = ground * uFloorSun / max( uFloorSun + sky, vec3( 1e-6 ) ); float more = ( gl_FragCoord.x < 1.0 ? uTimes.x : uTimes.y ) - 1.0;
+      for ( int i = 0; i < 3; i ++ ) c[ i ] = uHow.x * ( hallLit( frame[ i ], frame.a, behind[ i ], ground[ i ], lamps[ i ], uHow.y ) + more * hallLit( frame[ i ], frame.a, glow[ i ] * uSun[ i ], sunny[ i ], inside[ i ], uHow.y ) );
+      gl_FragColor = vec4( c, 1.0 );
     }`));
   /** The grid's last layer: see `groundLight`. */
   private readonly notes = screen({ uFacts: { value: null }, uSent: { value: null }, uPlainSky: { value: new THREE.Color() }, uWalls: { value: 0 }, uLow: { value: 0 } }, /* glsl */`
@@ -600,7 +601,7 @@ export class GroundLight {
       ivec2 at = ivec2( gl_FragCoord.xy ); vec3 c = vec3( 0.0 );
       if ( at.y == 0 && at.x == 0 ) c = texelFetch( uFacts, ivec2( 2, 0 ), 0 ).rgb;
       if ( at.y == 0 && at.x == 1 && uWalls > 0.0 ) c = ( texelFetch( uSent, ivec2( 0 ), 0 ).rgb - texelFetch( uFacts, ivec2( 1, 0 ), 0 ).rgb - uPlainSky ) * uWalls;
-      if ( at.y == 0 && at.x == 2 ) c = texelFetch( uSent, ivec2( 0 ), 0 ).rgb * uWalls * uLow;
+      if ( at.y == 0 && at.x == 2 ) c = ( texelFetch( uSent, ivec2( 1, 0 ), 0 ).rgb - texelFetch( uSent, ivec2( 0 ), 0 ).rgb ) * uWalls * uLow;
       gl_FragColor = vec4( c, 0.0 );
     }`);
   private readonly asks = screen({

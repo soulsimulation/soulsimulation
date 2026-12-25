@@ -23,11 +23,10 @@ export const bounce = {
   walls: 1,
   /** How much of the panes' tint that light keeps: 1 is physical; less, as an eye used to the room sees it. */
   wallsTint: 1,
-  /** That light while the sun shines, times this. A stand-in, set by hand: the sun that lies on ribs and sills is not in what is
-   *  reckoned here, and how much that is has not been measured. 1 is physical. */
+  /** What the sun brings into the hall and its floor and walls send back, times this. A stand-in, set by hand: patches of sun on ribs
+   *  and sills light what is near them more than a mean over the hall says, and how much that is has not been measured. 1 is
+   *  physical. The sky's light and the lamps' stay as they are, so it grows and goes with the sunlight that comes in. */
   wallsDay: 1,
-  /** And its colour, times this. */
-  wallsHue: '#ffffff',
   /** How much of the hall's light its floor gets by day in place of the open sky's, less with a low sun, none at night; 0: the floor is lit as the open is. */
   floor: 1,
   /** `wallsDay` for the floor; not set: the same, and floor and things are lit alike. */
@@ -94,10 +93,10 @@ if ( uGroundLightOn > 0.0 ) {
 	#endif
 	irradiance = max( vec3( 0.0 ), irradiance - floorSky * floorHall );
 	#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
-	vec3 floorHas = floorFrom( floorSky + iblIrradiance, vFloorLight, floorSees, uFloorHow );
+	vec3 floorHas = floorFrom( floorSky + iblIrradiance, vFloorLight, floorSees, uFloorHue );
 	iblIrradiance = mix( iblIrradiance, floorHas, floorHall );
 	#else
-	irradiance += floorFrom( floorSky, vFloorLight, floorSees, uFloorHow ) * floorHall;
+	irradiance += floorFrom( floorSky, vFloorLight, floorSees, uFloorHue ) * floorHall;
 	#endif
 }
 #endif`, 'before'),
