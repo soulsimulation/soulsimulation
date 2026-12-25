@@ -9,7 +9,7 @@ import { flameClusters, flameHint, isFlameShape, isSmokeShape, mountFlames, smok
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { shapeFaceMeshes } from './faces.ts'; // XP8 hook
 import { drawsWeather, isWeathered, kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix } from './kit-surfaces.ts'; // Y1 / XP7 hook
-import { isLeaves, LEAVES_CLASS, plainShapes, weatheredAttribute, WEATHERED_CLASS } from './weathered.ts';
+import { isLeaves, LEAVES_CLASS, plainShapes, sprayPlate, weatheredAttribute, WEATHERED_CLASS } from './weathered.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
 import { recolourOf } from './vocab-look.ts';
 
@@ -107,7 +107,7 @@ function loft(sh: KitShape): THREE.BufferGeometry {
 
 /** Transform a primitive by scale, rotation (YXZ: yaw, pitch, roll) and position; returns non-indexed geometry with vertex colours. */
 function placed(sh: KitShape, round: number, v: number, color: THREE.Color, offset?: THREE.Vector3, surface = false): THREE.BufferGeometry {
-  const g0 = primitive(sh, round, v); const g = g0.index ? g0.toNonIndexed() : g0; if (g !== g0) g0.dispose();
+  const g0 = (surface && isWeathered(sh) ? sprayPlate(sh) : null) ?? primitive(sh, round, v); const g = g0.index ? g0.toNonIndexed() : g0; if (g !== g0) g0.dispose();
   if (surface && !isWeathered(sh)) g.setAttribute('edenSurf', kitSurfaceAttribute(sh, g)); // Y1: shape-local metres, before placement
   const m = new THREE.Matrix4().compose(
     new THREE.Vector3(sh.at[0], sh.at[1], sh.at[2]).sub(offset ?? new THREE.Vector3()),
