@@ -1,0 +1,75 @@
+diff --git a/v2/crates/worldd/src/engine.rs b/v2/crates/worldd/src/engine.rs
+index e6afc0db85..4a720f3fa1 100644
+--- a/v2/crates/worldd/src/engine.rs
++++ b/v2/crates/worldd/src/engine.rs
+@@ -9582,6 +9582,7 @@ impl Engine {
+             return;
+         };
+         self.kept_judged.remove(&activity);
++        eprintln!("LOOK: {} goes down at {now} ({why}) on {} from {here:?}, aside {:?}", show(load), show(carry.ground), carry.aside);
+         match self.broke_off(&mut carry, tr, now, here, why, None) {
+             Ok(()) => {
+                 if carry.lowering() {
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index 491f1b66b5..4148124b7e 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -4566,6 +4566,7 @@ impl Engine {
+                 if parent.is_none() {
+                     let members = self.activities.members(build).unwrap_or_default();
+                     let joins = members.iter().map(|m| m.intent).collect();
++                    eprintln!("LOOK: at {now} {} from {:?}, off {at:?} on {}: {}", show(key.1), b.runner.controller.body(key.1).map(|m| (show(m.pose.frame.node), m.pose.position)), show(node), off_place(key.1, node, at, &kept));
+                     let off = self.stations_off.entry(key.0).or_default();
+                     off.retain(|s| (s.node, s.at) != (node, at) || !s.shuts(Some(key.1)));
+                     off.push(StationOff {
+diff --git a/v2/crates/worldd/tests/edit_served/member_sheets.rs b/v2/crates/worldd/tests/edit_served/member_sheets.rs
+index 5dc2077790..5653b609c5 100644
+--- a/v2/crates/worldd/tests/edit_served/member_sheets.rs
++++ b/v2/crates/worldd/tests/edit_served/member_sheets.rs
+@@ -221,13 +221,18 @@ impl Floor {
+ 
+     /// The crew that has the one sheet, once that is on its way up past `high` mm.
+     fn rises(&self, high: i64) -> Id {
++        self.goes(|p| p.y > high * 1_000)
++    }
++
++    /// The crew that has the one sheet, once its way has come `past` a point.
++    fn goes(&self, past: impl Fn(&Vec3) -> bool) -> Id {
+         loop {
+             let crew = self.row.lies(self.sheets[0]).0;
+             let up = |c: &Id| {
+                 let way = super::deck::node_samples(&self.row.w, *c);
+-                way.last().is_some_and(|p| p.y > high * 1_000)
++                way.last().is_some_and(&past)
+             };
+-            assert!(!self.in_place(), "never seen above {high} mm");
++            assert!(!self.in_place(), "never seen there on its way");
+             if let Some(crew) = crew.filter(up) {
+                 return crew;
+             }
+@@ -274,8 +279,11 @@ fn i9142_one_below_leaves_a_joined_build_as_the_sheet_goes_up() {
+ /// stand, lay it.
+ #[test]
+ fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
++    let at: Vec<i64> = (std::env::var("AT").unwrap().split(','))
++        .map(|v| v.parse().unwrap())
++        .collect();
+     let mut one = floor("upper-sheet-restart", 5, 1);
+-    let crew = one.rises(3_000);
++    let crew = one.goes(|p| p.y >= at[0] * 1_000 && p.x >= at[1] * 1_000);
+     let w = &one.row.w;
+     let tick = world_tick(w);
+     one.row.hands.clear();
+@@ -311,8 +319,10 @@ fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
+         }
+         std::thread::sleep(Duration::from_millis(500));
+     }
+-    println!("in its place after {:?}", served.elapsed());
+-    assert!(down, "it came down first");
++    println!("in its place after {:?}, down first: {down}", served.elapsed());
++    println!("told:\n{}", one.told().join("\n"));
++    let said: Vec<String> = one.row.server.lines.try_iter().collect();
++    println!("the world said:\n{}", said.join("\n"));
+     let (start, had) = one.set_off(one.sheets[0]);
+     let place = served_copy(&one.row.w).0;
+     let place = (FIRST as u64..FIRST as u64 + 4)
