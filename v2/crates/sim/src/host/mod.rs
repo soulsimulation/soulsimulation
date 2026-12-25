@@ -786,10 +786,11 @@ pub fn carry_past(
             }
             // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
             // where it lands ([`Controller::land_along`]); none is being carried across the link the other way, one
-            // begun this tick too (#6719, #7664: its line is one track); and whoever goes the same way is a body's room
-            // ahead (#10258).
+            // begun this tick too (#6719, #7664: its line is one track); whoever goes the same way is a body's room
+            // ahead (#10258); and none being carried over another link lands there first.
             Ok(Some(t))
                 if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving)
+                    && !controller.landing_met(body, &t, LANDING_ROOM)
                     && !controller.oncoming(body, &t)
                     && !controller.abreast(body, &t, LANDING_ROOM) =>
             {
@@ -807,8 +808,9 @@ pub fn carry_past(
                 }
                 r
             }
-            // A shut door being opened, a body standing where it would land (#4215), or one being carried across the
-            // link the other way (#6719) or beside it (#10258): it stands and asks again.
+            // A shut door being opened, a body standing where it would land (#4215) or on its way there over another
+            // link, or one being carried across the link the other way (#6719) or beside it (#10258): it stands and
+            // asks again.
             Ok(_) => controller.set(
                 body,
                 driver,

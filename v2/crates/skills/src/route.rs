@@ -29,7 +29,9 @@
 //!   standing waiter steps aside, square to the line between them, for a walker let into a narrow place near it (for
 //!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
 //!   a mouth or walls a walker in. With neither, it steps back from a body at rest not waiting that is nearer than the
-//!   two keep apart at rest (the world's distance for their sizes, `Host::apart`, #7359). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
+//!   two keep apart at rest (the world's distance for their sizes, `Host::apart`, #7359). A walker without leave inside [`KEEP`] of the near end steps back out of it,
+//!   or aside where straight back leads nowhere (the ground ends there, or a body stands there), until whoever is carried
+//!   toward it has landed. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it or is inside it (0.133 A2-4, #6719).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
@@ -406,17 +408,26 @@ fn name(t: &str) -> Name {
 /// Whether a body is being carried across `link` toward its end `end` (#7664), still on its way there: it shows the
 /// link's id ([`F_CROSSING`], the world's fact on a carried body), its velocity points at `end`, and it is more than
 /// two rooms from it. A link's line is one track, so one about to cross toward it, or standing in its mouth, would
-/// meet it: it keeps out of the mouth until that one has landed.
-fn coming(host: &dyn Host, link: Id, end: Vec3) -> bool {
+/// meet it: it keeps out of the mouth until that one has landed. To one that stands where it lands (`gap` from `end`
+/// nearer than the two keep apart) it is coming until it has landed: nearer than two rooms too, and held there,
+/// standing in the air until the place is free.
+fn coming(host: &dyn Host, link: Id, end: Vec3, gap: i64) -> bool {
     let Some(Answer::Near(near)) = host.ask(&Ask::Near { radius: RANGE }) else {
         return false;
     };
+    let lands_here = gap < 2 * ROOM + SLACK;
     near.iter().any(|n| {
+        let left = len([end.x - n.position.x, end.z - n.position.z]);
+        let toward = i128::from(n.velocity.x) * i128::from(end.x - n.position.x)
+            + i128::from(n.velocity.z) * i128::from(end.z - n.position.z)
+            > 0;
+        let held = n.velocity.x == 0 && n.velocity.z == 0;
         host.field(n.id, F_CROSSING).and_then(|v| read_id(&v).ok()) == Some(link)
-            && i128::from(n.velocity.x) * i128::from(end.x - n.position.x)
-                + i128::from(n.velocity.z) * i128::from(end.z - n.position.z)
-                > 0
-            && len([end.x - n.position.x, end.z - n.position.z]) > 2 * ROOM
+            && if left > 2 * ROOM {
+                toward
+            } else {
+                lands_here && (toward || held)
+            }
     })
 }
 
@@ -837,7 +848,9 @@ impl Skill for Route {
                     // An ask made under the link's turns keeps asking (its grant is the link's to take back).
                     // One carried across the link toward it holds it back too, under a grant or not (#7664: the world
                     // begins no crossing toward one coming): it waits out of the mouth until that one lands.
-                    let toward = leg.link.is_some_and(|l| coming(&*host, l, leg.to));
+                    let toward = leg.link.is_some_and(|l| {
+                        coming(&*host, l, leg.to, len([leg.to.x - p.x, leg.to.z - p.z]))
+                    });
                     let held = toward
                         || self.asked_free
                             && leg.link.and_then(|l| host.read(l)).is_some_and(|s| {
@@ -879,7 +892,7 @@ impl Skill for Route {
         let wait = narrow && !granted
             || leg
                 .link
-                .is_some_and(|l| gap < KEEP && coming(&*host, l, leg.to));
+                .is_some_and(|l| gap < KEEP && coming(&*host, l, leg.to, gap));
         // #8383: taking a place in a shape (ON_SPOT) needs both bodies' room throughout the
         // approach. Link turns and free walks in a crowd keep their own passing policy.
         // The guard must see even the widest pair before either can spend its half of the gap.
@@ -1042,14 +1055,25 @@ impl Skill for Route {
                 // let in next reaches the end (N8's keep-clear, A2-2).
                 let half = self.speed / 2;
                 let want = [o[0] * half / norm, o[1] * half / norm];
-                let step = guard(
-                    [p.x, p.z],
-                    want,
-                    self.tick,
-                    &near,
-                    2 * self.room + SLACK,
-                    None,
-                );
+                let kept = |want| guard([p.x, p.z], want, self.tick, &near, room, None);
+                // How far from the end a step takes it, as the ground lets it go.
+                let gains = |step| {
+                    host.step_position(walking(step), self.tick)
+                        .map(|q| len([leg.to.x - q.x, leg.to.z - q.z]) - gap)
+                };
+                // Straight back is no way out where the ground ends behind it (a short piece of a deck, a landing) or
+                // a body stands there: then square to it, along the edge, to the side that leads farther out.
+                let back = kept(want);
+                let most = half * self.tick / 1_000_000;
+                let step = match gains(back) {
+                    Some(g) if g < most / 4 => [[-want[1], want[0]], [want[1], -want[0]]]
+                        .into_iter()
+                        .map(kept)
+                        .filter_map(|s| gains(s).map(|g| (g, s)))
+                        .fold((g, back), |a, b| if b.0 > a.0 { b } else { a })
+                        .1,
+                    _ => back,
+                };
                 walk(host, step);
                 return Progress::Going;
             }
