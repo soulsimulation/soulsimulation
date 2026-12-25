@@ -103,8 +103,13 @@ void test('a new map is drawn over a dozen frames, in one even light, and the pa
   let roughly = 0, fully = 0; const early = new GroundLight(), first = { ...now, seconds: 0, roughly: (draw: () => void) => { roughly++; draw(); return true; }, whole: (draw: () => void) => { fully++; draw(); return true; } } as GroundLightNow;
   for (let i = 0; i < 30; i++) { early.frame(first); same(); await Promise.resolve(); } assert.deepEqual([early.drawings, roughly, fully], [1, 4, 4]); const on = groundLight.uGroundLightOn.value; assert.ok(on > 0);
   early.renew(); first.roughly = null; for (let i = 0; i < 12; i++) { early.frame(first); same(); assert.ok(groundLight.uGroundLightOn.value >= on, 'never dark in between'); await Promise.resolve(); } assert.deepEqual([early.drawings, roughly, fully], [2, 4, 12]); early.dispose(); light.frame(now);
-  // a roof whose program never comes keeps the first one waiting for ten seconds, no longer
-  const never = new GroundLight(), stuck = { ...now, seconds: 0, roughly: (draw: () => void) => { draw(); return true; }, whole: () => false } as GroundLightNow; for (; !never.drawings && stuck.seconds < 20; stuck.seconds += 0.1) { never.frame(stuck); await Promise.resolve(); } assert.ok(stuck.seconds > 10 && stuck.seconds < 11, `${stuck.seconds}`); never.dispose(); light.frame(now);
+  // a roof whose program never comes keeps the first one waiting for ten seconds, no longer, also when the rest is linked already
+  for (const roughly of [(draw: () => void) => { draw(); return true; }, null]) {
+    // only the roofs are drawn with a material laid over everything: those are never whole
+    let roofs = false; const { render: plain } = renderer; renderer.render = (o) => { if (o === scene) roofs = !!o.overrideMaterial; plain(o); };
+    const never = new GroundLight(), stuck = { ...now, seconds: 0, roughly, whole: (draw: () => void) => { roofs = false; draw(); return !roofs; } } as unknown as GroundLightNow;
+    for (; !never.drawings && stuck.seconds < 20; stuck.seconds += 0.1) { never.frame(stuck); await Promise.resolve(); } assert.ok(stuck.seconds > 10 && stuck.seconds < 11, `${roughly ? 'before' : 'after'}: ${stuck.seconds}`); never.dispose(); renderer.render = plain; light.frame(now);
+  }
   // while nothing changes it hardly works at all; a new light wakes it
   const { render } = renderer, fills = (frames: number, each = () => {}) => { let n = 0; renderer.render = (o) => { if (o !== scene) n++; render(o); }; for (let i = 0; i < frames; i++) { each(); light.frame(now); } renderer.render = render; return n; };
   const rests = () => { const n = fills(80); assert.ok(n >= 10 && n <= 12, `at rest one part in eight frames, the hall's own is two: ${n}`); };

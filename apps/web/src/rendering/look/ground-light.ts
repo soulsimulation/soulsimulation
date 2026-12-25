@@ -412,7 +412,7 @@ export class GroundLight {
     const quarter = w.part % 4, px = (w.part < 4 ? DRAWN : LIT) / 2, i = quarter % 2, j = quarter >> 1, top = w.level + tuning.cut;
     const left = -half + i * half, bottom = -half + j * half, part = [i * px, j * px, px, px] as const;
     if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!(now.roughly ?? whole)(() => this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked))) return; }
-    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!((seconds - this.drawnAt > ROOFS_AT_MOST ? now.roughly : null) ?? whole)(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked))) return; }
+    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); const up = seconds - this.drawnAt > ROOFS_AT_MOST; if (!whole(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked), false, up) && !up) return; }
     if (++w.part < 8) return;
     this.understand(renderer, tuning);
     this.work = null; this.drawings++; this.ready = true; if (!now.roughly) arrivalMark('ground-light-whole');
