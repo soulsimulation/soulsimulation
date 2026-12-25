@@ -18,6 +18,8 @@ import { drawnList, drawnLists, type DrawList } from './drawn-list.ts';
 export type LookNextOptions = { worldId: string; tier: LookTier; search: string; renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   /** False: this view has no look pass at all (`?look=flat`, an old world), and the look cannot be turned on. */
   available: boolean;
+  /** True: the processor draws, there is no graphics card. The look then stays off as if the site had switched it off; `?look=next` still turns it on. */
+  noCard?: boolean;
   /** What the page has decided (first-names.ts `lookHere`); without it the address and the world's entry decide. */
   on?: boolean;
   /** Where the page's first picture will be seen from, as soon as the world's records tell; null until then. */
