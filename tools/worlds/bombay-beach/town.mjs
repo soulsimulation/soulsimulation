@@ -2,8 +2,9 @@
 // places a Soul asks for by name. The land, the streets and the shore are layout.mjs's; build.mjs lays both.
 //
 // Every home here is invented and laid by a rule that gives the same town every time: a few zones, each with the share of its lots
-// that is lived on, and a small hash that says which ones. How full each part is follows, by eye, what is seen from the air and from
-// the streets, in round figures for whole parts of the town. Nothing is traced; no building outline and no real house is used.
+// that is lived on, and a small hash that says which ones. How the lots and the small lanes lie, how full the parts of the town are (in round
+// figures), where its named places stand (to some metres), and what homes, yards and places look like follow, by eye, what is seen from
+// the air and from the streets. Nothing is traced; no building outline and no real house is used.
 import { AVENUES, STOPS, STREETS, avenueX, shoreZ, streetZ } from './layout.mjs';
 
 const X = avenueX, Z = streetZ, r2 = (v) => Math.round(v * 100) / 100;

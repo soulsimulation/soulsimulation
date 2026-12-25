@@ -6,7 +6,7 @@
 // Contains information from OpenStreetMap (https://www.openstreetmap.org/copyright), which is made available under the
 // Open Database License (ODbL). Used: 24 features of one small extract (13 street ways A Avenue to H Avenue, Aisle of
 // Palms and 1st to 4th Street, the 7 ways of 5th Street, Route 111, two railway ways, the café's point), rounded to
-// 5 m. No building outline is used: every house here is invented, on this file's own spacing.
+// 5 m. No building outline is used: every house here is invented; how the lots lie follows, by eye, what is seen from the air.
 //
 // The tyre ring and the middle strand of the wash are mars-two's own. The shore, the bank, the beach and the pier are this file's:
 // set by eye after what is seen from the air and from the town, not off the map and not traced from a picture.
