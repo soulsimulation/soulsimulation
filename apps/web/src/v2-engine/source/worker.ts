@@ -546,7 +546,7 @@ async function run(stream: URL) {
     read: async () => {
       const at = scope.location?.origin?.startsWith('http') ? new URL(stream.pathname, scope.location.origin) : stream;
       const res = await fetch(new URL('now', at), { cache: 'no-store', signal: AbortSignal.timeout(LOOK_MS) });
-      return res.ok ? readTold(decode(new Uint8Array(await res.arrayBuffer())), key) : null;
+      return res.status === 200 ? readTold(decode(new Uint8Array(await res.arrayBuffer())), key) : null; // 204: not there yet
     },
     here: () => ({ generation: active, next: Number(player.next()), version }),
     record: (id, row) => {

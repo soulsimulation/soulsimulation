@@ -89,7 +89,9 @@ test('the pointer is kept for half a period, rounded up to the one whole second 
 
 test('what a creator\'s edit just changed (`now`, beside the pointer) is never kept, and the newest is served', async () => {
   const at = join(dir, stream, 'now');
-  assert.equal((await fetch(`${base}/now`)).status, 404, 'none before an edit');
+  const none = await fetch(`${base}/now`);
+  assert.deepEqual([none.status, none.headers.get('cache-control')], [204, 'no-store'], 'none before an edit, and that is no fault');
+  assert.equal((await fetch(`${base}-none/now`)).status, 404, 'no such stream');
   for (const byte of [0x01, 0x02]) {
     writeFileSync(at, Buffer.from([byte]));
     const r = await fetch(`${base}/now`);
@@ -98,7 +100,7 @@ test('what a creator\'s edit just changed (`now`, beside the pointer) is never k
     assert.deepEqual(Buffer.from(await r.arrayBuffer()), Buffer.from([byte]));
   }
   rmSync(at);
-  assert.equal((await fetch(`${base}/now`)).status, 404, 'gone with the file');
+  assert.equal((await fetch(`${base}/now`)).status, 204, 'gone with the file');
 });
 
 test('every 404 is no-store: a part not yet written, a temporary file, a query string, a path outside', async () => {
