@@ -575,7 +575,7 @@ ${relief ? `  vec3 air = uHaze * uLight;
     // rock under the sun shows the colour of the land it stands in, in its own shade the colour the world gives the range; the air
     // before it is half what the world says and half the sky low down, as that is just now
     vec3 n = normalize(vStands); float grey = dot(vColor, vec3(0.2126, 0.7152, 0.0722));
-    c = vColor * uSkyLit * (0.55 + 0.45 * n.y) + mix(vColor, uRock * grey, 0.7) * uSunLit * max(dot(n, uSunAt), 0.0);
+    c = vColor * uSkyLit * (0.55 + 0.45 * n.y) + (0.3 * vColor + 1.5 * uRock * grey) * uSunLit * max(dot(n, uSunAt), 0.0);
     if (uFarReach > 0.0) air = mix(air, farSky(vFarTo), 0.5);
   }
 ` : ''}  // the long-range haze, then the scene's own air (the same exp² fog as every lit thing, up to the view's reach)
@@ -640,9 +640,9 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   const raise = (r: Range & { front?: boolean }, m: Relief, layer: number, held: boolean, strata: (y: number, b: number) => number) => {
     const first = pos.length / 3;
     for (let c = 0; c < m.columns; c++) for (let j = 0; j < m.rows; j++) {
-      const i = c * m.rows + j, b = r.from + ((r.to - r.from) * c) / (m.columns - 1), [x, z] = dir(b), al = -m.along[i] * 1.25, inn = -m.into[i] * 1.25, l = Math.hypot(al, inn, 1);
-      // gullies lie deeper in shade than ridges; the air is thickest in the valleys and before what lies farther in
-      const tone = 0.72 + 0.62 * m.ridge[i], air = r.haze * (0.8 + 0.7 * m.deep[i] + 1.1 * Math.exp(-m.high[i] / 0.14)), base = r.c2 ? mix(r.c, r.c2, strata(m.high[i] * r.h, b)) : r.c;
+      const i = c * m.rows + j, b = r.from + ((r.to - r.from) * c) / (m.columns - 1), [x, z] = dir(b), al = -m.along[i] * 2.2, inn = -m.into[i] * 2.2, l = Math.hypot(al, inn, 1);
+      // slopes are drawn twice as steep as they are, or so far off they would hardly show; gullies lie deeper in shade than ridges; the air is thickest in the valleys and before what lies farther in
+      const tone = 0.35 + 1.5 * m.ridge[i], air = r.haze * (0.5 + 0.8 * m.deep[i] + 1.2 * Math.exp(-m.high[i] / 0.12)), base = r.c2 ? mix(r.c, r.c2, strata(m.high[i] * r.h, b)) : r.c;
       place(b, m.up[i], mul(base, tone), r.d, air, layer, j || held ? 3 : 2 + FOOT, undefined, [(-z * al + x * inn) / l, 1 / l, (x * al + z * inn) / l]);
     }
     for (let c = 0; c < m.columns - 1; c++) for (let j = 0; j < m.rows - 1; j++) { const a = first + c * m.rows + j, b = a + m.rows; drawn.push(a, a + 1, b, b, a + 1, b + 1); }
@@ -696,7 +696,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     // does not end in a line (#10677). It reaches out as far as the range is high there, here more, there less.
     const FAN = [0, 0.3, 0.65, 1], cover = held ? [1, 0.85, 0.4, 0] : [FOOT, FOOT * 0.7, FOOT * 0.26, 0], fan = (i: number) => { const b = bAt(i), h = height(b), wide = held ? r.d * 0.11 * sstep(0, r.h * 0.3, h) : Math.min(r.d * 0.3, h * (3 + 7 * vn1((b / ang) * 1.7, r.seed + 61) * vn1((b / ang) * 6.1, r.seed + 67) * 2)); return { b, wide, thick: sstep(0, r.h * 0.12, h), c: mul(r.c, 0.86 * (0.93 + 0.14 * vn1((b / ang) * 7, r.seed + 11))) }; };
     if (goesOn) for (let i = 0; i < n; i++) for (let k = 0; k < FAN.length - 1; k++) {
-      if (i % 3) continue; const p = fan(i), q = fan(Math.min(i + 3, n)), at = (e: typeof p, j: number) => vert(e.b, 0, e.c, r.d - e.wide * FAN[j], relief ? r.haze * 1.9 : hzOf(0), layer, cover[j] * e.thick, undefined, relief ? up : none);
+      if (i % 3) continue; const p = fan(i), q = fan(Math.min(i + 3, n)), at = (e: typeof p, j: number) => vert(e.b, 0, e.c, r.d - e.wide * FAN[j], relief ? r.haze * 1.7 : hzOf(0), layer, cover[j] * e.thick, undefined, relief ? up : none);
       at(p, k); at(q, k); at(p, k + 1); at(q, k); at(q, k + 1); at(p, k + 1);
     }
   });

@@ -37,18 +37,18 @@ const ease = (a: number, b: number, x: number) => { const t = Math.max(0, Math.m
 /** `body`: how high the range stands at a bearing, metres, without its peaks and notches. `mean`: the height its crest has on average. */
 export function reliefOf(r: Rising, body: (bearing: number) => number, mean: number): Relief {
   const columns = Math.max(8, Math.ceil((r.to - r.from) / STEP_DEG)) + 1, rows = r.front ? 6 : 10, along = ((r.to - r.from) * DEG * r.d) / (columns - 1);
-  const DEEP = r.front ? 14 : 28, wide = r.h * (r.front ? 5 : 3.6), into = wide / (DEEP - 1), size = Math.max(1400, r.h * 2.3);   // `size`: metres from one great spur to the next
+  const DEEP = r.front ? 14 : 28, wide = r.h * (r.front ? 5 : 3.6), into = wide / (DEEP - 1), size = Math.max(1100, r.h * 1.35);   // `size`: metres from one great spur to the next
   const H = new Float32Array(columns * DEEP), R = new Float32Array(columns * DEEP), eye = r.h * 0.2;   // looked at from a little above the plain
-  const cut = Math.min(0.85, 0.3 + r.rough * 1.1);
+  const cut = Math.min(0.9, 0.36 + r.rough * 1.1);
   for (let c = 0; c < columns; c++) {
     const tall = body(r.from + ((r.to - r.from) * c) / (columns - 1)), X = (c * along) / size;
     for (let k = 0; k < DEEP; k++) {
-      const s = k / (DEEP - 1), Z = (k * into) / size, bend = 0.55 * (noise(X * 0.9, Z * 0.9, r.seed + 5) - 0.5), x = X + bend, z = Z - bend;
+      const s = k / (DEEP - 1), Z = (k * into) / size, bend = 1.5 * (noise(X * 0.7, Z * 0.9, r.seed + 5) - 0.5), x = X + bend, z = Z - 0.5 * bend;
       // great spurs run down towards the eye, lesser ones branch off them, and with every size smaller the cuts are finer
-      const great = crested(x, z * 0.45, r.seed + 11), less = crested(x * 2.1 + great * 0.4, z * 1.2, r.seed + 12), fine = crested(x * 4.7, z * 3.1 + less * 0.3, r.seed + 13), least = crested(x * 10.3, z * 7.7, r.seed + 14);
-      const ridge = 0.46 * great + 0.30 * less * (0.4 + 0.6 * great) + 0.16 * fine * (0.4 + 0.6 * less) + 0.08 * least;
-      const rise = ease(-0.05, 0.8, s + 0.34 * (great - 0.5) * ease(0, 0.2, s));   // where a spur is, the slope begins nearer
-      R[c * DEEP + k] = ridge; H[c * DEEP + k] = k ? tall * rise * (1 - cut + cut * 1.55 * ridge) : 0;
+      const great = crested(x, z * 0.5, r.seed + 11), less = crested(x * 2.3 + great * 0.5, z * 1.5, r.seed + 12), fine = crested(x * 5.3 + less * 0.4, z * 3.7, r.seed + 13), least = crested(x * 10.7, z * 7.3, r.seed + 14);
+      const ridge = 0.34 * great * great + 0.36 * less * less * (0.35 + 0.65 * great) + 0.20 * fine * (0.35 + 0.65 * less) + 0.08 * least;
+      const t = Math.max(0, Math.min(1, (s + 0.42 * (great - 0.5) * ease(0, 0.2, s) + 0.14 * (less - 0.5) * ease(0, 0.3, s)) / 0.78)), rise = 0.35 * t + 0.65 * t * t * (1.6 - 0.6 * t);   // where a spur is, the slope begins nearer; it grows steeper upward
+      R[c * DEEP + k] = ridge; H[c * DEEP + k] = k ? tall * rise * (1 - cut + cut * 1.7 * ridge) : 0;
     }
   }
   const seen = new Float32Array(DEEP), crest = new Float32Array(columns); let sum = 0;
