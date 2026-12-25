@@ -802,7 +802,7 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
 /// One who holds what still has parts hanging in it asks to leave, with a part in two others' hands (`in_hand`) or
 /// between two parts: the others go on taking them out, it is told that and nothing of bringing any, and goes once the
 /// last is out and one of them has hold of the standing part too.
-fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
+fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) -> (Yard, Vec<Id>) {
     use sim::activity::carry::grips;
     let all = |y: &Yard, phase: &str| -> Vec<(Id, grips::Holds)> {
         let (copy, _) = served_copy(&y.w);
@@ -827,7 +827,8 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
             Vec::new()
         }
     };
-    let (crew, held) = all(&y, grips::HELD).remove(0);
+    let stood = all(&y, grips::HELD);
+    let (crew, held) = stood[0].clone();
     let k = y.bodies.iter().position(|b| *b == held.holds[0].body);
     let k = k.unwrap();
     assert!(!ks.contains(&k));
@@ -864,6 +865,26 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
     println!("told {told:?}");
     assert!(told.iter().any(|n| n == "member.leave-unloading"));
     assert!(!told.iter().any(|n| n == "member.leave-bracing"));
+    (y, stood.into_iter().map(|(_, h)| h.load).collect())
+}
+
+/// Gap: the three who are left take down one of the two standing parts and then wait for the other: its next holder
+/// does not reach its place (`member.place-unreachable`), so the work stops there. Red in each of the three rows
+/// below, on the bay and on the shade, while they asked this too.
+#[test]
+#[ignore = "gap: after a holder's leave the last standing part is left waiting"]
+fn gap_i7793_the_three_who_are_left_after_a_holders_leave_take_down_what_stands() {
+    let (y, stood) = a_holder_leaves(Yard::built("take-apart-left"), 1, true);
+    let gone = world_tick(&y.w);
+    let lies = |id: &Id| where_is(&y.w, *id).0 == Some(y.w.ground) && crews_on(&y.w, *id).0 == 0;
+    while !stood.iter().all(lies) {
+        assert!(
+            world_since(&y.w, gone) < Duration::from_secs(180),
+            "what stood is down:{}",
+            y.seen()
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
 }
 
 #[test]

@@ -186,7 +186,9 @@ hands are free leaves at once. After a minute with nothing in hand between two p
 again; refused for ten seconds, the build goes on once more.
 Where the plan is being taken apart (#7793) the others go on taking out what hangs in that part, and only that
 (`member.leave-unloading`), as long as two of them have their hands free of a standing part. The last of it out, one of
-them takes hold of the standing part as well, for it is their next work, and the member goes.
+them takes hold of the standing part as well, for it is their next work, and the member goes. Not mended yet: the three
+who are left then lay down one of two standing parts and wait for the other, whose next holder does not reach its place
+(`member.place-unreachable`); the work stops there.
 Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
 taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
 on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and
