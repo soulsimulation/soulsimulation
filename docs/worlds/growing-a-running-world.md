@@ -27,8 +27,8 @@ What it holds to:
   edge. A world's ground has one palette, old land and new: where the larger template has another, it is left out
   (`eden:ground/palette`) unless `--colours` asks for it, and colours somebody chose are left as they are even then.
 - **The land joins as it is.** New tiles start at the height the old edge has now and ease to the template's, so a hill
-  somebody raised at the edge has no step behind it. The land goes in pieces of about 96 tiles, so that no edit takes
-  the world longer than a step.
+  somebody raised at the edge has no step behind it. The land goes in pieces of about 96 tiles: each holds the
+  world for one step of 50 to 150 ms, a town's 16 pieces within the first minute. The things after them hold it for none.
 - **Kinds.** A world takes things of the kinds it pins. A kind it lacks that no library entry gives, or a building that
   could not hold its floors there, comes as a kind of the extension's own (`<name>:road`); it looks the same, and
   borrows the entry of the kind it stands for, so a bus finds its road. What goes on a course of its own (a bus, a
@@ -55,3 +55,6 @@ What it holds to:
   things by the names the extension gave them. It takes those away and leaves the land, since no edit removes tiles, and
   the backdrop, the looks and the records of its kinds; what somebody put in one of its houses goes with the house, so
   that is listed first.
+
+Tried so far: two runs of a whole town (2,900 things) in a world of 249 things with four Souls, whose minds were scripted,
+and nobody else editing. Not yet in a world where people live.
