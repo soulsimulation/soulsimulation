@@ -39,7 +39,7 @@ const wanted = ({ surface: { maps } }: LookRecord, tier: LookTier) => tier === '
 // A subject loaded before the look is switched on in a running page may keep its usual size; accepted.
 registerLookFrame({ id: 'surface-maps', start: ({ record, tier }) => wanted(record, tier) ? keepMapFiles() : undefined });
 registerLookPatch({
-  id: 'surface-maps', order: 5,
+  id: 'surface-maps', order: 5, named: true,
   applies: (material, object, record, tier) => wanted(record, tier) && mapsFor(record.surface.maps, material, object) !== null,
   enter: (material, object, { record }) => raiseMaps(material, mapsFor(record.surface.maps, material, object) ?? {}),
 });

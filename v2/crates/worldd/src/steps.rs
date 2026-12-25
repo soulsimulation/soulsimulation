@@ -9,6 +9,9 @@ pub(super) use required_leave::Departures;
 mod carried_aside;
 pub(super) use carried_aside::Aside;
 use carried_aside::Because;
+#[path = "engine/lies_there.rs"]
+mod lies_there;
+pub(super) use lies_there::Lies;
 
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
@@ -948,7 +951,9 @@ pub(super) type Stations = Vec<Spot>;
 type Work = (Option<(Id, u64)>, Stations);
 /// The planned lying pose. A reverse approach carries the slot
 /// position for checking the actual path again when the crew arrives.
-type RaiseLay = ((Vec3, Quat), Option<Vec3>);
+/// The last names a reverse approach that would do if its ground were
+/// clear, where the first has no rest (#6503).
+type RaiseLay = ((Vec3, Quat), Option<Vec3>, Option<(Raise, Vec3)>);
 type Carried<'a> = (&'a Carry, &'a [Member], (Id, u64));
 
 type Place = (Id, Id, Id, Id, Vec3, Quat);
@@ -10098,7 +10103,7 @@ impl Engine {
             .plus(Vec3::new(off.x, spec.half_thick, off.z))
             .map_err(|_| invalid_station())?;
         check_delta(at, p)?;
-        let normal = ((p, lie), None);
+        let normal = ((p, lie), None, None);
         // A symmetric part can stand either way. Keep a declared approach
         // and any balanced lay unchanged. Otherwise try its opposite on
         // clear floor before asking the crew to walk and turn (#9306).
@@ -10136,9 +10141,9 @@ impl Engine {
             .map_err(|_| invalid_station())?;
         let geo = up(spec, (other, reverse), at)?;
         if !geo.clear_to(&here, at) {
-            return Ok(normal);
+            return Ok((normal.0, None, Some((geo, at))));
         }
-        Ok(((other, reverse), Some(at)))
+        Ok(((other, reverse), Some(at), None))
     }
 
     /// Whether take-apart crew `crew`, bound for `point` with its first member at `feet`, has been bound there from
@@ -10262,7 +10267,7 @@ impl Engine {
         let kind = plain(node.kind().as_str());
         let spec = *self.raise_specs.get(kind).ok_or_else(stale)?;
         let load = self.loads.get(kind).ok_or_else(stale)?;
-        let ((_, lie), _) = self.member_raise_lay(tree, ground, (plan, slot), kind, spec, load)?;
+        let ((_, lie), ..) = self.member_raise_lay(tree, ground, (plan, slot), kind, spec, load)?;
         let top = lie
             .rotate(Vec3::new(0, 1_000_000, 0))
             .map_err(|_| invalid_station())?;
@@ -11507,7 +11512,7 @@ impl Engine {
         let node = node.ok_or_else(stale)?;
         let kind = plain(node.kind().as_str());
         let load = &carry.load;
-        let (lay, opposite) =
+        let (lay, opposite, _) =
             self.member_raise_lay(tree, ground, (plan, slot), kind, spec, load)?;
         let proposed = up(spec, lay, front)?;
         self.raise_slot(tree, ground, plan, slot, &proposed, stock)?;
@@ -11561,7 +11566,8 @@ impl Engine {
     /// #9242: `crew`, with its part where it is to turn it or lay it down to be raised, is refused that as `r` says. It is
     /// counted as a refused put is (#8717): something loose can lie in the way of the turn, which nobody else knows to
     /// take away. Past its time the part is set down where it is and its place passed over, so that the crew's hands
-    /// are free; over somebody, or where it would tip, it is carried aside. What the build says.
+    /// are free; over somebody, or where it would tip, it is carried aside. Where it would tip that is after half a minute
+    /// (#6503): what lies there does not walk off, and the build names it from the first. What the build says.
     #[allow(clippy::too_many_arguments)]
     fn refused_there(
         &mut self,
@@ -11574,6 +11580,11 @@ impl Engine {
         now: Micros,
     ) -> Refusal {
         let mut tested = self.asm.as_ref().and_then(|a| a.tested(crew, &r));
+        let tips = r.name == sim::activity::carry::UNBALANCED;
+        let r = match tips {
+            true => self.tips_there(tree, crew, place, r, now),
+            false => r,
+        };
         if tested.is_none() && r.name == replica::edit::BURIES {
             tested = (self
                 .beneath(tree, &b.runner.controller, crew, now)
@@ -11584,12 +11595,18 @@ impl Engine {
         let Some(asm) = self.asm.as_mut() else {
             return r;
         };
-        let cause = crate::assembly::Stall::of(tested);
+        let cause = match tips {
+            true => (crate::assembly::Stall::Loose, LED_GIVEN_UP),
+            false => crate::assembly::Stall::of(tested),
+        };
         if !asm.stalls(crew, now, cause, i64::MAX, 0) {
             return r;
         }
         let stood = self.stood_in_way(tree, b, parent, (tested, None), now);
-        let reason = crate::assembly::Stated { refusal: r, tested };
+        let reason = crate::assembly::Stated {
+            refusal: r.clone(),
+            tested,
+        };
         let a = at_member(m, crew, Verb::SetDown, BTreeMap::new());
         let c = &mut b.runner.controller;
         if let Err(no) = self.act(tree, c, &mut b.slots, &b.town, &a, now) {
@@ -11597,17 +11614,13 @@ impl Engine {
                 let cause = Because::Refused(0);
                 self.looks_aside(tree, b, (parent, crew), (reason, stood), cause, now);
             }
-            return would_tip(no);
+            return if tips { r } else { would_tip(no) };
         }
         // Taken is not yet going down: where it would rest is judged off the clock first, and asked again meanwhile.
         if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
             return reason.refusal;
         }
-        let joins = self.build_joins(parent);
-        match self.asm.as_mut() {
-            Some(asm) => asm.skip(tree, place, reason, joins, stood, now),
-            None => reason.refusal,
-        }
+        self.passes_over(tree, (parent, crew), place, (reason, stood), now)
     }
 
     /// Where the body in the way of a put stood at the refusal `tested`, when the reason names one (#8717 part 2): as it

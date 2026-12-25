@@ -15,6 +15,9 @@
 //!   taken back, what only makes sense with it aside, so the older edits are not shut.
 //! - **Bounded.** The searches of one undo make [`safety::SEARCH_TESTS`] tests together at most and are [`MOST`] at most,
 //!   and the undo is looked at whole again as [`LOOKS`] and [`ROUNDS`] say. What is not settled by then stays too.
+//! - **Ground stays under what stands on it by now** (#10541): an undo that takes tiles off the open ground from under a
+//!   thing ([`safety::from_under`]), or makes it higher or lower where something stands ([`terrain::undone`]), leaves the
+//!   ground as it is, by the same rule as a shape that something else stands in.
 //! - Not here: a body in the way, which the guard judges for the spot found (`super::check`).
 
 use super::{part_from, part_on, refused};
@@ -27,6 +30,7 @@ use replica::pose::{Pose, Vec3};
 use replica::rules::json::Value as Json;
 use replica::tree::Tree;
 use sim::edit::safety::{self, SEARCH_TESTS, Search, Stood};
+use sim::edit::terrain;
 use sim::edit::undo::{Aside, Asides, Held};
 use sim::ground::open::off_ground;
 use sim::ground::scene::{
@@ -57,6 +61,8 @@ pub struct World<'a> {
     /// Its open ground.
     pub ground: Id,
     pub entries: &'a Arc<Json>,
+    /// The bodies on it, which the guard judges and nothing here gives way to.
+    pub bodies: &'a [Id],
 }
 
 /// What an undo or a redo writes, and those of its things that go nowhere but where it puts them.
@@ -68,6 +74,8 @@ pub struct Settled {
     pub effects: Vec<Effect>,
     pub asides: Asides,
     pub held: Held,
+    /// Where it makes the open ground higher or lower, which no Soul may stand on then.
+    pub land: Option<terrain::Guard>,
 }
 
 /// The change by which `e` puts `id` somewhere.
@@ -294,6 +302,37 @@ fn allowed(w: &World<'_>, after: &Tree, effects: &[Effect], (id, at): (Id, Vec3)
         && claims::judge_effects(w.copy, &one).is_ok()
 }
 
+/// Has the open ground of `w` stay as it is, in `held`, where `effects` would take it from under what stands on it by now,
+/// but for what `stood` there without it, or make it higher or lower under that. Where they do so elsewhere, that.
+fn keeps_ground(
+    w: &World<'_>,
+    effects: &[Effect],
+    stood: &Stood,
+    held: &mut Held,
+) -> Result<Option<terrain::Guard>, Refused> {
+    let World {
+        copy,
+        ground,
+        bodies,
+        ..
+    } = *w;
+    if held.shapes.contains_key(&ground) || !posed(effects).1.contains(&ground) {
+        return Ok(None);
+    }
+    let unchecked = |e: String| refused("edit.unsafe-check", e);
+    let part = part_on(copy, effects.to_vec())?;
+    let gone = safety::from_under(copy, ground, &part, (stood, bodies)).map_err(unchecked)?;
+    let (land, by) = match gone {
+        Some(_) => (None, gone),
+        None => terrain::undone(copy, ground, &part, bodies).map_err(unchecked)?,
+    };
+    if by.is_none() {
+        return Ok(land);
+    }
+    held.shapes.insert(ground, by);
+    Ok(None)
+}
+
 /// What an undo or a redo that would write `writes` on the world `w` writes so that nothing it puts back stands through
 /// another thing on its open ground (the module's notes); `without` says what it writes with some left as they are.
 /// Those that `stood` through each other are in nobody's way.
@@ -307,6 +346,10 @@ pub fn settle(
     let unchecked = |e: String| refused("edit.unsafe-check", e);
     let (mut effects, mut exact) = writes;
     let (mut asides, mut held) = (Asides::new(), Held::default());
+    let mut land = keeps_ground(w, &effects, stood, &mut held)?;
+    if held.shapes.contains_key(&ground) {
+        (effects, exact) = without(&held)?;
+    }
     let tests = Cell::new(SEARCH_TESTS);
     // What was in the way of each at its place, and the spots it had since.
     let mut had: BTreeMap<Id, (InWay, Vec<Vec3>)> = BTreeMap::new();
@@ -383,6 +426,12 @@ pub fn settle(
         }
         if (held.places.len(), held.shapes.len()) != left {
             (effects, exact) = without(&held)?;
+            // One that stays after all may stand on ground that would go.
+            let stays = held.shapes.contains_key(&ground);
+            land = keeps_ground(w, &effects, stood, &mut held)?;
+            if held.shapes.contains_key(&ground) != stays {
+                (effects, exact) = without(&held)?;
+            }
             asides.retain(|id, a| put(&mut effects, *id, a.at));
         }
         if last {
@@ -393,6 +442,7 @@ pub fn settle(
         effects,
         asides,
         held,
+        land,
     })
 }
 

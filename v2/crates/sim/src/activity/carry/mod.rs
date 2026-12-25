@@ -1572,8 +1572,8 @@ pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
     out
 }
 
-/// A grip that lies within this of its load's centre line across the carry is on the line (a beam's): a side carrier
-/// on either side may hold it. One farther off lies at an edge (a sheet's side grip).
+/// A grip that lies within this of its load's centre line (its own long axis, however it lies between its carriers) is
+/// on the line (a beam's): a side carrier on either side may hold it. One farther off lies at an edge (a sheet's side grip).
 pub const ON_LINE: i64 = 10_000;
 
 /// [`pair_sides`] for a load whose grips between its ends may lie off its centre line (a sheet's, one on each long
