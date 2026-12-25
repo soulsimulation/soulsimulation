@@ -95,14 +95,15 @@ async function run(o) {
       got = await god('place', KIND, '--in', where, '--at', at.join(','));
       if (!got.ok) continue;
       // One put between two desks has nowhere to go, and stands: such a one lives elsewhere. The places it goes to are the
-      // first entry of the walk the world gave it (field 112); that it has none is said in field 113.
+      // first entry of the walk the world gave it (field 112); that it has none is said in field 113. Three or more, or in a
+      // room where twenty tries found no such spot, two.
       let places = 0, no = null;
       for (let k = 0; k < 20 && !places && !no; k++) {
         await sleep(300);
         const f = (await god('describe', got.names[1])).fields ?? {};
         places = (f['112'] ?? []).find(([n]) => n === 1)?.[1].length ?? 0; no = (f['113'] ?? []).find(([n]) => n === 8)?.[1] ?? null;
       }
-      if (places < 3) { ev('elsewhere', { say: h.say, at, places, no }); await god('remove', got.names[1]); got = { ok: false, places, no }; } else got.places = places;
+      if (places < (i < 20 ? 3 : 2)) { ev('elsewhere', { say: h.say, at, places, no }); await god('remove', got.names[1]); got = { ok: false, places, no }; } else got.places = places;
     }
     ev('placed', { say: h.say, at, in: where, ok: !!got.ok, id: got.names?.[1] ?? null, places: got.places, ...(got.ok ? {} : { got }) });
     if (!got.ok) throw Error(`nothing is placed at ${h.say}`);
