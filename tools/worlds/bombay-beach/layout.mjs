@@ -232,7 +232,7 @@ export const FAR_COAST = COAST.flatMap(([x, z], i) => {
   const out = [x, beyondEdge(x) ? r1(z + WATER_FROM) : z], a = COAST[i - 1]; if (!a || beyondEdge(a[0]) === beyondEdge(x)) return [out];
   const west = Math.min(a[0], x) < STAGES[STAGE][0], e = STAGES[STAGE][west ? 0 : 2], at = a[1] + ((z - a[1]) * (e - a[0])) / (x - a[0]), step = [[west ? e - 0.5 : e + 0.5, r1(at + WATER_FROM)], [e, r1(at)]];
   return [...(west ? step : step.reverse()), out];
-});
+}).filter((p, i, all) => !i || p[0] !== all[i - 1][0]);   // the coast may have a point on the edge itself
 const outInto = COAST.map(([x, z]) => [x, r1(z + (beyondEdge(x) ? -RIM : UNDER))]);   // past the world's edge the beach ends at the rim, which goes on as wide as inside until the far land's own takes over
 export const BEACH_GROUND = [...outInto, ...upBeach(170).reverse()], WET_RIM = [...COAST.map(([x, z]) => [x, r1(z + UNDER + 5)]), ...COAST.map(([x, z]) => [x, r1(z - 4 - 1.3 * Math.sin(x / 31) - 0.8 * Math.sin(x / 12 + 1))]).reverse()];
 /** What the last high waters left behind the wet strip: broken lines of shell, foam and weed. */
