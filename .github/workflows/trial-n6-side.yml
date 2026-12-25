@@ -50,7 +50,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           L=.local/n6/w/hosted/logs/worldd.log
-          grep -c "SIDE cells" $L; grep -c "SIDE pairs" $L; grep -c "SIDE cut: the same" $L; grep "SIDE cut: not alone" $L | sort | uniq -c | head; grep "SIDE cut: the same" $L | sort -k6,6nr | head -12; grep -c "differ" $L || true
+          grep -c "SIDE cells" $L; grep -c "SIDE pairs" $L; grep -c "SIDE cut: the same" $L; grep "SIDE cut: not alone" $L | sort | uniq -c | head; grep "SIDE cut: the same" $L | sort -k10,10nr | head -12; grep -c "differ" $L || true
           grep "SIDE cells" $L | sort -k11,11nr | head -4; grep "SIDE pairs" $L | sort -k10,10nr | head -8
-          grep "SIDE cut: the same" $L | awk '{l+=($6>0); m+=$6; o+=$10; os+=$12; n+=$15; ns+=$17} END {print NR, "cuts;", l, "with limits,", m, "limits; squares", o, "old", n, "new; ms", os/1000, "old", ns/1000, "new"}'
+          grep "SIDE cut: the same" $L | awk '{l+=($5>0); m+=$5; o+=$8; os+=$10; n+=$13; ns+=$15} END {print NR, "cuts;", l, "with limits,", m, "limits; squares", o, "old", n, "new; ms", os/1000, "old", ns/1000, "new"}'
           grep "SIDE cells" $L | tail -1; grep "SIDE cut: the same" $L | tail -1; grep "SIDE" $L | grep -v "the same\|not alone" | head
