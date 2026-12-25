@@ -841,6 +841,11 @@ pub fn validate_projection(header: &Header, value: &Value) -> R<()> {
 /// Apply exactly the existing public per-id delta rules, atomically, for an integrity-bound observation.
 pub fn apply_observation(header: &Header, before: &Value, delta: &Value) -> R<Value> {
     validate(header, before)?;
+    applied(header, before, delta)
+}
+
+/// [`apply_observation`] on a state already checked; the state it gives is checked whole.
+fn applied(header: &Header, before: &Value, delta: &Value) -> R<Value> {
     let mut next = map(before)?.clone();
     for (k, v) in map(delta)? {
         if [2, 3, 4, 6, 8, 9].contains(k) {
@@ -2534,14 +2539,72 @@ fn rows_in_id_order(state: &Value) -> R<bool> {
     Ok(true)
 }
 
-/// Read-only history observation state. It uses the stream reader's validated plans and row
-/// encodings, without inventing a stream part or relaxing the genuine history cursor checks.
-/// The current SHA-256 format still hashes every cached byte; unsupported deltas use whole validation.
+/// A projection's keyed fields as a reader keeps them beside its state: each row's encoding in its bucket, with the
+/// bucket's hash ([`Keyed`]), so the digest after a change hashes the buckets of the rows it changed and no others.
+struct KeptRows([Keyed; KEYED.len()]);
+
+impl KeptRows {
+    /// The rows of `state`; none when a keyed field is out of id order, which the buckets do not bind ([`digest`]).
+    fn of(state: &Value) -> R<Option<KeptRows>> {
+        let m = map(state)?;
+        let mut kept = KEYED.map(|_| Keyed::new());
+        for (k, rows) in KEYED.iter().zip(&mut kept) {
+            let mut previous = None;
+            for row in arr(field(m, *k)?)? {
+                let (id, _) = id_value(row)?;
+                if previous.replace(id).is_some_and(|p| p >= id) {
+                    return Ok(None);
+                }
+                rows.insert(id, row_encoding(row)?);
+            }
+        }
+        Ok(Some(KeptRows(kept)))
+    }
+    /// Takes in the keyed rows of `delta`: `[id, value]` is `id`'s row from now on, `[id]` takes it out.
+    fn take(&mut self, delta: &BTreeMap<u64, Value>) -> R<()> {
+        for (k, rows) in KEYED.iter().zip(&mut self.0) {
+            for row in delta.get(k).map(arr).transpose()?.unwrap_or(&[]) {
+                match arr(row)? {
+                    [id] => {
+                        rows.remove(&read_id(id)?);
+                    }
+                    [id, _] => {
+                        rows.insert(read_id(id)?, row_encoding(row)?);
+                    }
+                    _ => return bad("delta row shape"),
+                }
+            }
+        }
+        Ok(())
+    }
+    /// [`digest`] of the projection with these rows, `next` its field 1 and `time` its field 7.
+    fn digest(&self, next: &Value, time: &Value) -> R<Vec<u8>> {
+        let hashes = self.0.iter().map(Keyed::hash);
+        Ok(digest_top(&encoded(next)?, &encoded(time)?, hashes))
+    }
+}
+
+/// The encoding of a keyed `row` as it stands in a projection, two containers down.
+fn row_encoding(row: &Value) -> R<Vec<u8>> {
+    let mut b = Vec::new();
+    crate::encode::encode_into(&mut b, row, 2).map_err(|e| Refusal {
+        name: "encoding",
+        detail: e.to_string(),
+    })?;
+    Ok(b)
+}
+
+/// Read-only history observation state. It uses the stream reader's validated plans, without inventing a stream part
+/// or relaxing the genuine history cursor checks. The digest after each change is worked out from the rows it changed
+/// and the kept hashes of all others; [`ProjectionReader::whole`] checks the state itself, once, at the end.
+/// Unsupported deltas use whole validation.
 pub struct ProjectionReader<'a> {
     header: &'a Header,
     state: Value,
     digest: Vec<u8>,
-    enc: Option<Vec<Vec<u8>>>,
+    /// The state's rows; none when they are out of id order, and after a refusal, so the next change works them out
+    /// again from the state, which a refusal leaves as it was.
+    kept: Option<KeptRows>,
     ordered: bool,
     frames: std::cell::RefCell<Option<Frames>>,
     pub fast_rows: usize,
@@ -2550,12 +2613,16 @@ pub struct ProjectionReader<'a> {
 impl<'a> ProjectionReader<'a> {
     pub fn new(header: &'a Header, state: Value) -> R<Self> {
         validate(header, &state)?;
+        let kept = KeptRows::of(&state)?;
         Ok(Self {
             header,
-            digest: digest(&state)?,
+            digest: match &kept {
+                Some(kept) => kept.digest(field(map(&state)?, 1)?, field(map(&state)?, 7)?)?,
+                None => digest(&state)?,
+            },
             ordered: rows_in_id_order(&state)?,
             state,
-            enc: None,
+            kept,
             frames: std::cell::RefCell::new(None),
             fast_rows: 0,
             whole_rows: 0,
@@ -2566,6 +2633,13 @@ impl<'a> ProjectionReader<'a> {
     }
     pub fn digest(&self) -> &[u8] {
         &self.digest
+    }
+    /// Whether the state itself, hashed whole, has the digest its changes led to.
+    pub fn whole(&self) -> R<()> {
+        if digest(&self.state)? != self.digest {
+            return bad("history observation result digest");
+        }
+        Ok(())
     }
     /// Atomically accept an integrity-bound history row. Returns true for the cached plan path.
     pub fn apply(&mut self, delta: &Value, before: &[u8], after: &[u8], sequence: u64) -> R<bool> {
@@ -2587,30 +2661,30 @@ impl<'a> ProjectionReader<'a> {
         } else {
             None
         };
+        // Taken out here and put back once the change is in.
+        let mut kept = match self.kept.take() {
+            Some(kept) => Some(kept),
+            None => KeptRows::of(&self.state)?,
+        };
         if let Some(mut plan) = plan {
-            if self.enc.is_none() {
-                self.enc = Some(
-                    arr(field(map(&self.state)?, 2)?)?
+            let m = map(&self.state)?;
+            let actual = match &mut kept {
+                Some(kept) => {
+                    kept.take(map(delta)?)?;
+                    kept.digest(&plan.v1, field(m, 7)?)?
+                }
+                None => {
+                    let enc: Vec<Vec<u8>> = arr(field(m, 2)?)?
                         .iter()
                         .map(encoded)
-                        .collect::<R<_>>()?,
-                );
-            }
-            let actual = streamed_digest(
-                &self.state,
-                self.enc.as_deref().unwrap_or_default(),
-                Some(&plan),
-            )?;
+                        .collect::<R<_>>()?;
+                    streamed_digest(&self.state, &enc, Some(&plan))?
+                }
+            };
             if actual != after {
                 return bad("history observation result digest");
             }
             plan.swap(&mut self.state);
-            if let Err(e) = plan.encodings_after(self.enc.as_mut().expect("created"), &self.state) {
-                plan.swap(&mut self.state);
-                self.enc = None;
-                self.frames.replace(None);
-                return Err(e);
-            }
             if let Some(f) = self.frames.borrow_mut().as_mut() {
                 for (id, to) in &plan.moved {
                     f.reparent(*id, *to);
@@ -2619,19 +2693,27 @@ impl<'a> ProjectionReader<'a> {
                     f.remove(*id);
                 }
             }
+            self.kept = kept;
             self.digest = actual;
             self.fast_rows += 1;
             Ok(true)
         } else {
-            let next = apply_observation(self.header, &self.state, delta)?;
-            let actual = digest(&next)?;
+            let next = applied(self.header, &self.state, delta)?;
+            let m = map(&next)?;
+            let actual = match &mut kept {
+                Some(kept) => {
+                    kept.take(map(delta)?)?;
+                    kept.digest(field(m, 1)?, field(m, 7)?)?
+                }
+                None => digest(&next)?,
+            };
             if actual != after {
                 return bad("history observation result digest");
             }
             self.ordered = rows_in_id_order(&next)?;
             self.state = next;
+            self.kept = kept;
             self.digest = actual;
-            self.enc = None;
             self.frames.replace(None);
             self.whole_rows += 1;
             Ok(false)
@@ -5857,6 +5939,95 @@ mod bucketed_digest_tests {
         };
         f(rows);
         Value::Map(m)
+    }
+
+    /// The rows a reader keeps hash again only the buckets a change touches, and give the digest of the whole.
+    #[test]
+    fn kept_rows_hash_again_only_the_buckets_a_change_touches() {
+        let v = small();
+        let of = |w: &Value, kept: &KeptRows| {
+            let m = map(w).unwrap();
+            kept.digest(&m[&1], &m[&7]).unwrap()
+        };
+        let mut kept = KeptRows::of(&v).unwrap().expect("rows in id order");
+        assert_eq!(of(&v, &kept), digest(&v).unwrap());
+        // In field 2: its first row changed, its second gone, one made after the last.
+        let (changed, gone, made) = (id(7, 5), id(7, 8), id(9, 1));
+        let delta = BTreeMap::from([(
+            2,
+            Value::Array(vec![
+                pair(changed, Value::Uint(999)),
+                Value::Array(vec![gone.to_value()]),
+                pair(made, Value::Uint(1)),
+            ]),
+        )]);
+        kept.take(&delta).unwrap();
+        let again: Vec<BTreeSet<usize>> = kept
+            .0
+            .iter()
+            .map(|f| {
+                let hashes = f.hashes.borrow();
+                (0..BUCKETS).filter(|i| hashes[*i].is_none()).collect()
+            })
+            .collect();
+        assert_eq!(again[0], BTreeSet::from([changed, gone, made].map(bucket)));
+        assert!(again[1..].iter().all(BTreeSet::is_empty));
+        let w = with(&v, 2, |rows| {
+            rows[0] = pair(changed, Value::Uint(999));
+            rows.remove(1);
+            rows.push(pair(made, Value::Uint(1)));
+        });
+        assert_eq!(of(&w, &kept), digest(&w).unwrap());
+        for k in KEYED {
+            let out = with(&v, k, |rows| rows.swap(0, 1));
+            assert!(KeptRows::of(&out).unwrap().is_none(), "field {k}");
+        }
+    }
+
+    /// A reader whose kept hash is stale refuses the change, stays where it was, and then takes the change from its
+    /// state; a state that is not what its changes led to is caught by the check of the whole.
+    #[test]
+    fn a_reader_catches_a_stale_hash_and_a_state_its_changes_did_not_lead_to() {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let state = State::start(header.zone, header.kinds[0].clone());
+        let at = |n: u64| {
+            let mut m = map(&project(&header, &state).unwrap()).unwrap().clone();
+            let Some(Value::Array(rows)) = m.get_mut(&2) else {
+                unreachable!()
+            };
+            let mut root = map(&arr(&rows[0]).unwrap()[1]).unwrap().clone();
+            root.insert(5, Value::Map(BTreeMap::from([(42, Value::Uint(n))])));
+            rows[0] = pair(header.zone, Value::Map(root));
+            m.insert(1, Value::Uint(n));
+            Value::Map(m)
+        };
+        let states: Vec<Value> = (0..4).map(at).collect();
+        let mut reader = ProjectionReader::new(&header, states[0].clone()).unwrap();
+        let step = |reader: &mut ProjectionReader, n: usize| {
+            let (old, new) = (&states[n - 1], &states[n]);
+            let delta = observation_delta(&header, old, new).unwrap();
+            let (before, after) = (digest(old).unwrap(), digest(new).unwrap());
+            reader.apply(&delta, &before, &after, n as u64 - 1)
+        };
+        step(&mut reader, 1).unwrap();
+        stale::set(true);
+        let refused = step(&mut reader, 2);
+        stale::set(false);
+        assert_eq!(
+            refused.unwrap_err().detail,
+            "history observation result digest"
+        );
+        assert_eq!(reader.state(), &states[1]);
+        for n in 2..4 {
+            step(&mut reader, n).unwrap();
+            assert_eq!(reader.state(), &states[n]);
+            reader.whole().unwrap();
+        }
+        reader.state = states[2].clone();
+        assert_eq!(
+            reader.whole().unwrap_err().detail,
+            "history observation result digest"
+        );
     }
 
     /// #8967: a projection whose keyed rows are out of id order never has the digest of the same rows in id order,
