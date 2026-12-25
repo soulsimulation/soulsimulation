@@ -133,10 +133,10 @@ const COLOUR = /* glsl */`
     // low plates of crust with ragged edges, a few steps wide: a lit rim, a thin line of shadow below it
     float plates = smoothstep(0.4, 0.85, uMore.z) * (1.0 - uWet.w) * (1.0 - 0.8 * smoothstep(70.0, 200.0, far));
     if (plates > 0.0) { vec2 at = vSoftAt.xz, lie = mat2(0.8, 0.6, -0.6, 0.8) * at;
-      float high = softNoise(at / 5.3 + vec2(0.0, 71.0)) * 0.42 + softNoise(lie / 1.7 + vec2(43.0, 0.0)) * 0.33 + mix(softNoise(at / 0.47 + vec2(5.0, 0.0)), 0.5, smoothstep(0.25, 0.7, m)) * 0.17 + mix(softNoise(lie / 0.15), 0.5, smoothstep(0.06, 0.2, m)) * 0.08;
+      float high = softNoise(at / 5.3 + vec2(0.0, 71.0)) * 0.4 + softNoise(lie / 1.7 + vec2(43.0, 0.0)) * 0.27 + mix(softNoise(at / 0.47 + vec2(5.0, 0.0)), 0.5, smoothstep(0.25, 0.7, m)) * 0.21 + mix(softNoise(lie / 0.15), 0.5, smoothstep(0.06, 0.2, m)) * 0.12;
       float soft = 0.012 + 0.16 * min(m, 0.8), top = smoothstep(0.5 - soft, 0.5 + soft, high), close = 1.0 - smoothstep(14.0, 32.0, far);
-      float under = smoothstep(0.455, 0.485, high) * (1.0 - smoothstep(0.488, 0.502, high)) * close, lit = smoothstep(0.5, 0.512, high) * (1.0 - smoothstep(0.52, 0.56, high)) * close;
-      salt = clamp(salt + plates * (0.3 * top - 0.12 + 0.22 * lit), 0.0, 1.0); c *= 1.0 - plates * (0.34 * under + 0.07 * (1.0 - top)); softHigh += plates * 0.016 * top * close; }
+      float under = smoothstep(0.478, 0.492, high) * (1.0 - smoothstep(0.492, 0.502, high)) * close * smoothstep(0.3, 0.6, softNoise(at / 2.9 + vec2(0.0, 13.0))), lit = smoothstep(0.5, 0.512, high) * (1.0 - smoothstep(0.52, 0.56, high)) * close;
+      salt = clamp(salt + plates * (0.3 * top - 0.12 + 0.22 * lit), 0.0, 1.0); c *= 1.0 - plates * (0.3 * under + 0.07 * (1.0 - top)); softHigh += plates * 0.026 * top * close; }
   }
   if (uMore.x > 0.0) {   // the shores of other years, a bundle of thin pale lines of salt with dark weed between them, no two as wide or as far apart
     float at = (away + (softNoise(vSoftAt.xz / 88.0 + 7.0) - 0.5) * 18.0 + (softNoise(vSoftAt.xz / 23.0 + 3.0) - 0.5) * 3.2 + (softNoise(vSoftAt.xz / 6.0) - 0.5) * 0.9) / uMore.y, blur = px / uMore.y;
@@ -180,7 +180,7 @@ const COLOUR = /* glsl */`
     if (k.x > 0.1) softShell = vec2(max(softShell.x, 0.6 * k.x), k.y);
     if (g.x > 0.1) softShell = vec2(max(softShell.x, 0.85 * g.x), g.y);
     softHigh += 0.012 * g.x + 0.004 * k.x;
-    float oil = step(0.7, has) * (1.0 - smoothstep(0.5, 1.0, length(o / vec2(0.75, 0.5)) + rag * 0.35)); c *= 1.0 - 0.55 * oil; salt *= 1.0 - oil; softShell.x *= 1.0 - 0.7 * oil; edge = max(edge, 0.8 * oil);
+    float oil = step(0.9, has) * (0.5 + 0.5 * (1.0 - smoothstep(25.0, 60.0, length(vViewPosition)))) * (1.0 - smoothstep(0.5, 1.0, length(o / vec2(0.75, 0.5)) + rag * 0.35)); c *= 1.0 - 0.55 * oil; salt *= 1.0 - oil; softShell.x *= 1.0 - 0.7 * oil; edge = max(edge, 0.8 * oil);
   }
   float worn = 1.0;
   if (uWet.z > 0.0) { vec4 w = softWorn(vSoftAt.xz, patches, m); float by = 1.0 - smoothstep(0.03, 0.3, m);   // close by the packed ground itself is seen
@@ -188,6 +188,7 @@ const COLOUR = /* glsl */`
     c *= (1.0 - 0.5 * w.y / (w.x + w.y + 0.25 * w.w + 1e-4)) * (1.0 - 0.22 * w.z); softHigh -= 0.02 * w.z; }
   c = mix(c, uMud * (0.8 + 0.4 * patches), mud * 0.75 * (1.0 - salt)); c = mix(c, uStreak * (0.85 + 0.1 * patches + 0.1 * grain), salt * (1.0 - 0.6 * softShine)); c = mix(c, uStreak * mix(0.55, 1.12, softShell.y), softShell.x);
   diffuseColor.rgb = c * (1.0 - 0.26 * softShine);
+  if (uWet.x > 0.0) away += uWet.x * ((softNoise(vSoftAt.xz / 2.7 + vec2(0.0, 15.0)) - 0.5) * 2.2 + (softNoise(vSoftAt.xz / 0.7) - 0.5) * 0.7);   // the last wave ran out farther here than there
   diffuseColor.a = smoothstep(0.1, 0.9, away / uSoft.x + (patches - 0.5) * 0.9 + (wide - 0.5) * 0.3) * smoothstep(0.0, 0.15, away / uSoft.x)
     * smoothstep(0.1, 0.9, vColor.g * ${EDGE_M}.0 / 45.0 + (patches - 0.5) * 0.9 * step(vColor.g, 0.9)) * smoothstep(0.0, 7.0, vColor.g * ${EDGE_M}.0) * worn;
   if (uWet.w > 0.0) diffuseColor.a = mix(diffuseColor.a, edge, uWet.w);

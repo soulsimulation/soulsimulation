@@ -209,7 +209,9 @@ const upBeach = (d) => SHORE.map(([x, z]) => [x, z - d]), townSide = dense([[-29
 /** Pale ground by the water, streaked with salt and damp earth, and the wet mud at the water itself. */
 const UNDER = 3.3;   // the painted ground goes on to where the water stands: the bed is still above it for the first 3.5 m
 const outInto = COAST.map(([x, z]) => [x, r1(z + UNDER)]);
-export const BEACH_GROUND = [...outInto, ...upBeach(170).reverse()], WET_RIM = [...COAST.map(([x, z]) => [x, r1(z + UNDER + 1.7)]), ...COAST.map(([x, z]) => [x, r1(z - 15 - 4 * Math.sin(x / 31) - 2 * Math.sin(x / 12 + 1))]).reverse()];
+export const BEACH_GROUND = [...outInto, ...upBeach(170).reverse()], WET_RIM = [...COAST.map(([x, z]) => [x, r1(z + UNDER + 1.7)]), ...COAST.map(([x, z]) => [x, r1(z - 4 - 1.3 * Math.sin(x / 31) - 0.8 * Math.sin(x / 12 + 1))]).reverse()];
+/** What the last high waters left behind the wet strip: broken lines of shell, foam and weed. */
+export const WRACK = [...COAST.map(([x, z]) => [x, r1(z - 2.5)]), ...COAST.map(([x, z]) => [x, r1(z - 19 - 4 * Math.sin(x / 41))]).reverse()];
 /** The flats: all the open ground between the town, the old shore and the water, in one outline. */
 export const FAR_FLATS = [[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1075, 1490], ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [3200, 880], [3200, 2400], [-2900, 2400]];
 export const FLATS = [...townSide, ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [2700, 890], ...COAST.slice().reverse()];
