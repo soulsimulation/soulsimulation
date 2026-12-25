@@ -20,9 +20,10 @@ use std::collections::BTreeMap;
 /// How much nearer than its reach a grip has to be for one who is to take it, µm: the crew and the one above each end a
 /// walk a little off their place.
 const SPARE: i64 = 75_000;
-/// How far the tries lie apart, µm: beside a place, and on a floor.
+/// How far the tries lie apart, µm: beside a place, and on a floor, where the finer ones come after the others.
 const BESIDE_STEP: i64 = 50_000;
 const STAND_STEP: i64 = 100_000;
+const STAND_FINE: i64 = 50_000;
 /// How far to either side of a straight way into its place a part is tried, and in what steps, µm.
 const ASIDE: i64 = 1_200_000;
 const ASIDE_STEP: i64 = 300_000;
@@ -207,6 +208,73 @@ impl Way {
         }
         self.rests.len()
     }
+}
+
+/// Which of the places `at` those above stand at to hold a part all along `way`, the n-th for the n-th of `sizes`, who
+/// has to stand there (`stands`, by place and n). Two who carry it are placed together, where they hold it longest: the
+/// best place for one alone may leave the other none beside them. Any more come one by one, each where the others would
+/// lose it. Of places as good the nearest to its grips. None where they lose it all the same.
+fn held_from(
+    way: &Way,
+    grips: (&[Vec3], &[usize]),
+    crew: usize,
+    (at, sizes): (&[Vec3], &[Size]),
+    mut stands: impl FnMut(usize, usize) -> bool,
+) -> Option<Vec<usize>> {
+    let far = GRIP_REACH - SPARE;
+    let feet = |set: &[usize]| -> Vec<Vec3> { set.iter().map(|k| at[*k]).collect() };
+    // The places from which a grip is reached as the part is at point `k` of its way, for the n-th.
+    let mut near = |k: usize, n: usize| -> Vec<usize> {
+        let d = way.at(k);
+        let there = |p: &Vec3| {
+            let gap = |g: &Vec3| off(*p, Vec3::new(g.x + d.x, 0, g.z + d.z));
+            grips.0.iter().any(|g| gap(g) <= i128::from(far).pow(2))
+        };
+        let all = (0..at.len()).filter(|i| there(&at[*i]));
+        all.filter(|i| stands(*i, n)).collect()
+    };
+    let apart = |(i, n): (usize, usize), (j, m): (usize, usize)| {
+        let room = sizes[n].apart_mm(sizes[m]) * 1000 + skills::route::AT_SPOT;
+        off(at[i], at[j]) >= i128::from(room).pow(2)
+    };
+    // How long a set of places holds it, the longest first, and how near they are to its grips.
+    let weigh = |set: Vec<usize>| {
+        let held = way.held(grips, crew.min(set.len()), &feet(&set), far);
+        let gap = |i: &usize| grips.0.iter().map(|g| worst(at[*i], *g, way.from)).min();
+        let gaps: i128 = set.iter().filter_map(gap).sum();
+        (std::cmp::Reverse(held), gaps, set)
+    };
+    let ones = near(0, 0);
+    let best = match crew.min(sizes.len()) {
+        0 => return None,
+        1 => ones.into_iter().map(|i| weigh(vec![i])).min()?,
+        _ => {
+            let others = near(0, 1);
+            let alike = sizes[0] == sizes[1];
+            let pairs = ones.iter().flat_map(|i| others.iter().map(move |j| (*i, *j)));
+            (pairs.filter(|(i, j)| (i < j || !alike) && apart((*i, 0), (*j, 1))))
+                .map(|(i, j)| weigh(vec![i, j]))
+                .min()?
+        }
+    };
+    let (std::cmp::Reverse(mut held), _, mut set) = best;
+    while set.len() < crew || held < way.rests.len() {
+        let n = set.len();
+        if held == 0 || n >= sizes.len().min(MOST_ABOVE) {
+            return None;
+        }
+        // As many as carry it take it as it comes up.
+        let from = if n < crew { 0 } else { held };
+        let next = near(from, n)
+            .into_iter()
+            .filter(|i| set.iter().enumerate().all(|(m, j)| apart((*i, n), (*j, m))));
+        let next = next.map(|i| weigh([&set[..], &[i]].concat())).min()?;
+        if n >= crew && next.0.0 <= held {
+            return None;
+        }
+        (held, set) = (next.0.0, next.2);
+    }
+    Some(set)
 }
 
 /// What a plan was made for. The same again gives the same plan.
@@ -532,9 +600,10 @@ impl Engine {
             });
             let (hands, above) = who.split_at_checked(crew)?;
             let (grips, theirs) = self.taken_at(goes)?;
-            let mut stands = Stands::on(b, goes, &others);
+            let mut stands = [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, &others, step));
             let (_, got) = self.ways_in((tree, b), goes, (hands, under), |way| {
-                stands.over(way, (&grips, &theirs), crew, above)
+                let mut all = stands.iter_mut();
+                all.find_map(|s| s.over(way, (&grips, &theirs), crew, above))
             })?;
             Some(got)
         })
@@ -600,8 +669,8 @@ struct Stands<'a> {
 }
 
 impl<'a> Stands<'a> {
-    /// The places clear of `others`, who stand there.
-    fn on(b: &'a Bodies, goes: &'a Goes, others: &[Vec3]) -> Self {
+    /// The places `step` apart that are clear of `others`, who stand there.
+    fn on(b: &'a Bodies, goes: &'a Goes, others: &[Vec3], step: i64) -> Self {
         let room = i128::from(Size::Standard.apart_mm(Size::Standard) * 1000).pow(2);
         let mut cells = Vec::new();
         for (deck, d) in goes.decks.iter().enumerate() {
@@ -610,12 +679,12 @@ impl<'a> Stands<'a> {
                 let steps = |k: usize, from: i64| {
                     let all = || top.ring.iter().map(move |p| p[k] - from);
                     let (low, high) = (all().min().unwrap_or(0), all().max().unwrap_or(-1));
-                    low.div_euclid(STAND_STEP)..=high.div_euclid(STAND_STEP)
+                    low.div_euclid(step)..=high.div_euclid(step)
                 };
                 let (x, z) = (goes.at.0.x, goes.at.0.z);
                 for i in steps(0, x) {
                     for k in steps(1, z) {
-                        let at = Vec3::new(x + i * STAND_STEP, top.y, z + k * STAND_STEP);
+                        let at = Vec3::new(x + i * step, top.y, z + k * step);
                         if stood_on(std::slice::from_ref(top), at, 0)
                             && others.iter().all(|o| off(*o, at) >= room)
                         {
@@ -652,8 +721,7 @@ impl<'a> Stands<'a> {
         spot
     }
 
-    /// Where the first of `who` stand to hold the part all along `way`: one after the other goes to where it is held
-    /// longest, of such places to the one nearest to a grip.
+    /// Where the first of `who` stand to hold the part all along `way` ([`held_from`]).
     fn over(
         &mut self,
         way: &Way,
@@ -661,52 +729,15 @@ impl<'a> Stands<'a> {
         crew: usize,
         who: &[Id],
     ) -> Option<Stations> {
-        let far = GRIP_REACH - SPARE;
-        let near = i128::from(far).pow(2);
-        let mut got: Vec<(usize, Id)> = Vec::new();
-        let mut feet: Vec<Vec3> = Vec::new();
-        let mut held = 0;
-        for &body in who.iter().take(MOST_ABOVE) {
-            let size = body_class(&self.b.runner.controller, body);
-            let room = i128::from(size.apart_mm(size) * 1000 + skills::route::AT_SPOT).pow(2);
-            let need = crew.min(got.len() + 1);
-            // As many as carry it take it as it comes up, any more where the others would lose it.
-            let first = way.at(match got.len() < crew {
-                true => 0,
-                false => held.min(way.rests.len() - 1),
-            });
-            let mut all: Vec<(std::cmp::Reverse<usize>, i128, usize)> = Vec::new();
-            for (k, c) in self.cells.iter().enumerate() {
-                let there = |g: &Vec3| off(c.at, Vec3::new(g.x + first.x, 0, g.z + first.z));
-                if feet.iter().any(|f| off(*f, c.at) < room)
-                    || grips.0.iter().all(|g| there(g) > near)
-                {
-                    continue;
-                }
-                feet.push(c.at);
-                let n = way.held(grips, need, &feet, far);
-                feet.pop();
-                let gap = grips.0.iter().map(|g| worst(c.at, *g, way.from)).min();
-                all.push((std::cmp::Reverse(n), gap.unwrap_or(i128::MAX), k));
-            }
-            all.sort_unstable();
-            let (std::cmp::Reverse(n), _, k) = all
-                .into_iter()
-                .find(|(.., k)| self.spot(*k, body).is_some())?;
-            if n == 0 || (got.len() >= crew && n <= held) {
-                return None;
-            }
-            got.push((k, body));
-            feet.push(self.cells.get(k)?.at);
-            held = if got.len() < crew { 0 } else { n };
-            if held == way.rests.len() {
-                return got
-                    .into_iter()
-                    .map(|(k, b)| self.station(way, k, b))
-                    .collect();
-            }
-        }
-        None
+        let at: Vec<Vec3> = self.cells.iter().map(|c| c.at).collect();
+        let c = &self.b.runner.controller;
+        let sizes: Vec<Size> = who.iter().map(|m| body_class(c, *m)).collect();
+        let set = held_from(way, grips, crew, (&at, &sizes), |cell, n| {
+            who.get(n).is_some_and(|m| self.spot(cell, *m).is_some())
+        })?;
+        (set.into_iter().zip(who))
+            .map(|(cell, body)| self.station(way, cell, *body))
+            .collect()
     }
 
     /// Cell `cell` as a place to stand and look out to where the part comes from.
@@ -769,6 +800,35 @@ mod tests {
         assert_eq!(held(&[]), w.rests.len(), "the nearer one, all the way");
         assert!(held(&[1]) < w.rests.len(), "the other, until it is too far");
         assert_eq!(held(&[0, 1]), w.rests.len(), "the nearer one of theirs");
+    }
+
+    /// The two who take a part as it comes up are placed together. The best place for one alone is on the part's own
+    /// line, where the other finds no room beside them; so are the places of a third beyond, who gets it as they lose
+    /// it. A floor that ends too far from where it comes up has no such places.
+    #[test]
+    fn those_who_take_a_part_first_are_placed_together() {
+        let own = [at(-732, 0), at(732, 0)];
+        let over = [(-890, -19), (-890, 19), (890, -19), (890, 19)].map(|(x, z)| at(x, z));
+        let grips = [&own[..], &over[..]].concat();
+        let cells = |edge: i64| -> Vec<Vec3> {
+            let along = move |x: i64| (-22..=22).map(move |z| at(x * 50, z * 50));
+            (-edge / 50..=edge / 50).flat_map(along).collect()
+        };
+        let sizes = [Size::Standard; MOST_ABOVE];
+        let w = way(1_900, |x| x - 914 < 600);
+        let on = |cells: &[Vec3], few: &[Size]| {
+            held_from(&w, (&grips, &[0, 1]), 2, (cells, few), |_, _| true)
+        };
+        let floor = cells(570);
+        let set = on(&floor, &sizes).expect("places for a part that slides 1.9 m");
+        assert_eq!(set.len(), 3);
+        let feet: Vec<Vec3> = set.iter().map(|k| floor[*k]).collect();
+        assert_eq!(w.held((&grips, &[0, 1]), 2, &feet, GRIP_REACH - SPARE), w.rests.len());
+        for (i, a) in feet.iter().enumerate() {
+            assert!(feet[..i].iter().all(|b| off(*a, *b) >= i128::from(610 * MM).pow(2)));
+        }
+        assert_eq!(on(&floor, &sizes[..2]), None, "two lose it on the way");
+        assert_eq!(on(&cells(300), &sizes), None, "a floor that ends too far away");
     }
 
     /// The nearest place beside comes first: to a side of the part's length before one as far beyond its end.
