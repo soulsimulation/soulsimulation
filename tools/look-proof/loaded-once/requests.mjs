@@ -50,7 +50,7 @@ const visit = async (base, cdn, src) => {
 };
 const results = [];
 const one = async (host, name, arm, src) => {
-  const H = HOSTS[host], L = LINES[name]; if (H.h2 && !spki) return; const l = line(L), own = await serve(H.h2, 'own', L.wait), cdn = H.cdn ? await serve(true, 'cdn', L.wait) : null, s = H.h2 ? 'https' : 'http';
+  const H = HOSTS[host], L = LINES[name]; if (H.h2 && !spki) return; const l = line(L), own = await serve(H.h2, 'own', H.cdn && name.startsWith('hang') ? () => 50 : L.wait), cdn = H.cdn ? await serve(true, 'cdn', L.wait) : null, s = H.h2 ? 'https' : 'http';
   try {
     const base = `${s}://127.0.0.1:${await l.through(own.port)}/`, far = cdn ? `${s}://127.0.0.1:${await l.through(cdn.port)}` : null, visits = [];
     for (let v = 0; v < 2; v++) { own.again(); cdn?.again(); l.bytes = 0; const rows = await visit(base, far, src), log = [...own.log, ...(cdn?.log ?? [])].map((r) => ({ ...r })), per = new Map(); for (const r of log) per.set(r.i, (per.get(r.i) ?? 0) + 1);
