@@ -18,6 +18,7 @@ try {
         await page.screenshot({ path: `${out}/${name}-${hour}-${label}.png` });
       }
     }
+    if (job.askEach) console.log(label, JSON.stringify(await page.evaluate(job.askEach)));
     rows.push([label, await page.evaluate(() => window.__lookGround?.() ?? null)]);
   }
   console.log(JSON.stringify(rows)); console.log(errors.length ? `ERRORS ${errors.length}: ${[...new Set(errors)].slice(0, 4).join('\n')}` : 'no errors');
