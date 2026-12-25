@@ -158,7 +158,7 @@ far.params = {
   // each strip is a mesh of its own, on a phone too: the three beds and one damp thread, no more than there ever were
   strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), { pts: rel(L.DAMP[0].filter(([x, z]) => Math.hypot(x - far.p[0], z - far.p[1]) < 1900)), w: 9, edge: 4, m: 'mud', c: TONE.damp }],
   roads: [{ pts: rel(L.HIGHWAY), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
-  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: r3(L.RIM + L.WATER_FROM), under: 8 }, beach: L.CRUST, pts: rel([...L.FAR_COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
+  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 7.4, under: 8 }, beach: L.CRUST, pts: rel([...L.FAR_COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
 
 const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: SEA_FAR };
