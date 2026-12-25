@@ -13,7 +13,7 @@ import { AROUND, CUTS, RockFeet, rockFeet } from './ground/rock-foot.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
 import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
-import { airBefore, DOUBLINGS, farAir, farGround, plainGeometry, rangesOf, Skyline, SLICE, SLICE_LONG, worn } from './ground/skyline.ts';
+import { airBefore, DOUBLINGS, farAir, farGround, farUniforms, plainGeometry, rangesOf, Skyline, SLICE, SLICE_LONG, worn } from './ground/skyline.ts';
 import { BEFORE_SKY, SKY_DEPTH, skyDepth, viewPast } from '../../atmosphere/sky-depth.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
@@ -432,4 +432,10 @@ void test('that factor is on the sun alone, by its direction, and three still as
   assert.ok(dustyFits()); assert.ok(GROUND_PARS.includes(DUSTY));
   const names = GROUND_MAIN.indexOf('#define getDirectionalLightInfo( from, light )'); assert.ok(names > 0 && GROUND_MAIN.slice(names).includes('dot( from.direction, groundToSun )') && GROUND_MAIN.endsWith('\n'));
   assert.ok(GROUND_LIT.startsWith('#undef getDirectionalLightInfo\n')); assert.ok(!/texture/.test(DUSTY), 'reads nothing');
+});
+
+void test('the air before the far land is given every value it asks for, the glow after sunset among them', () => {
+  const s = { uniforms: {}, vertexShader: '', fragmentShader: '#include <fog_fragment>' } as unknown as LookShader; assert.ok(farAir(s, true));
+  const asked = [...s.fragmentShader.matchAll(/uniform vec\d ([^;]+);/g)].flatMap(([, names]) => names.split(',').map((n) => n.trim()));
+  assert.ok(asked.includes('uAirAfter')); assert.deepEqual(asked.filter((n) => !(n in farUniforms)), []); assert.match(s.fragmentShader, /airAfterglow\( farDir \)/);
 });

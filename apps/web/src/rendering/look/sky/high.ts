@@ -29,17 +29,24 @@ function band([round, height, tilt, long, wide, dense]: (typeof BANDS)[number], 
   const co = Math.cos(tilt * r), si = Math.sin(tilt * r), along = e.clone().multiplyScalar(co).addScaledVector(n, si), across = n.clone().multiplyScalar(co).addScaledVector(e, -si);
   return `    clear *= airBand( q, ${v3(c)}, ${v3(along)}, ${v3(across)}, vec2( ${f(long * r)}, ${f(wide * r)} ), ${f(dense)}, ${k.toFixed(1)} );`;
 }
+/** The glow after sunset, for the sky and for the air before the far land. */
+export const AFTERGLOW = /* glsl */`
+uniform vec3 uAirAfter;
+// long after sunset the dust high up is still lit: wide and bluish over the place where the sun went down, dusty rose on the other side
+vec3 airAfterglow( vec3 d ) {
+  float to = dot( d.xz, uAirAfter.xy ) / max( length( d.xz ), 0.001 ), y = max( d.y, 0.0 ), near = exp( ( to - 1.0 ) * 1.25 ), e = ( y - 0.10 ) / 0.28;
+  return uAirAfter.z * ( vec3( 0.048, 0.108, 0.168 ) * near * exp( - y / ( 0.16 + 0.16 * near ) ) + vec3( 0.084, 0.036, 0.021 ) * pow( max( 0.0, 0.5 - 0.5 * to ), 1.3 ) * exp( - e * e ) );
+}
+`;
 export const HIGH_PARS = /* glsl */`
-uniform vec3 uAirAfter, uAirHigh, uAirHighTurn, uAirHighLit, uAirHighSide;
+uniform vec3 uAirHigh, uAirHighTurn, uAirHighLit, uAirHighSide;
 // overhead one looks through less dust: darker, and at least as tan as low down; round the sun it stays light, and a low sun's blue has a warm sky opposite
 vec3 airCourse( vec3 col, vec3 d, float off ) {
   col *= 1.0 + vec3( - 0.595, - 0.723, - 0.875 ) * uAirHigh.x * smoothstep( - 0.03, 0.74, d.y ) * ( 1.0 - 0.8 * exp( - off * off * 1.5 ) );
   return col * ( 1.0 + vec3( 0.045, - 0.02, - 0.13 ) * uAirHighTurn.z * smoothstep( 0.45, 1.15, off ) );
 }
-// long after sunset the dust high up is still lit: wide and bluish over the place where the sun went down, dusty rose on the other side
 vec3 airAfter( vec3 col, vec3 d ) {
-  float to = dot( d.xz, uAirAfter.xy ) / max( length( d.xz ), 0.001 ), y = max( d.y, 0.0 ), near = exp( ( to - 1.0 ) * 1.25 ), e = ( y - 0.10 ) / 0.28;
-  col += uAirAfter.z * ( vec3( 0.048, 0.108, 0.168 ) * near * exp( - y / ( 0.16 + 0.16 * near ) ) + vec3( 0.084, 0.036, 0.021 ) * pow( max( 0.0, 0.5 - 0.5 * to ), 1.3 ) * exp( - e * e ) );
+  col += airAfterglow( d );
   // so dark and so even a sky shows the steps of the screen's colours as bands: about one step of noise hides them
   float n = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) - 0.5;
   return col * ( 1.0 + n * 0.011 / sqrt( max( col.g, 0.004 ) ) );

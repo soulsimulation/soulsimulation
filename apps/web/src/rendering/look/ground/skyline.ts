@@ -31,7 +31,7 @@ export const farUniforms = {
    *  to which the ground's dust lies before a range's foot. */
   uFarAir: { value: new THREE.Vector4(0, 0, 1 / FOOT, 0) },
   uHorizon: { value: new THREE.Color() }, uZenith: { value: new THREE.Color() }, uSun: { value: new THREE.Vector4(0, 1, 0, 0) }, uDusk: { value: new THREE.Vector4() },
-  uAirAround: domeUniforms.uAirAround, uAirNear: domeUniforms.uAirNear, uAirSun: domeUniforms.uAirSun, uAirDust: domeUniforms.uAirDust,
+  uAirAround: domeUniforms.uAirAround, uAirNear: domeUniforms.uAirNear, uAirSun: domeUniforms.uAirSun, uAirDust: domeUniforms.uAirDust, uAirAfter: domeUniforms.uAirAfter,
 };
 type Sky = { uZenith: { value: THREE.Color }; uHorizon: { value: THREE.Color }; uDusk: { value: THREE.Vector4 }; uSun: { value: THREE.Vector4 } };
 /** The sky as it is drawn just now, for the air before the far land. */
@@ -83,7 +83,7 @@ ${rock ? /* glsl */`float farLeft = min( 1.0, 1.3 * exp( - vRock.w * uFarAir.x *
     : `float farLeft = farDust * exp( - clamp( farAway - ${NEAR_CAP.toFixed(1)}, 0.0, ${HAZE_PLAIN.toFixed(1)} ) * uFarAir.x );`}
   vec3 farDir = farTo / farAway; farDir = normalize( vec3( farDir.x, max( farDir.y, 0.0 ) * 0.35, farDir.z ) ); // the air is that of low down
   vec3 farSky = mix( uHorizon, uZenith, pow( max( farDir.y, 0.0 ), 0.55 ) );
-  if ( uFarAir.y > 0.5 ) { float off = length( farDir - uSun.xyz ); farSky = airGlow( airEven( farSky, farDir, off ), farDir, off ); }
+  if ( uFarAir.y > 0.5 ) { float off = length( farDir - uSun.xyz ); farSky = airEven( farSky, farDir, off ); if ( uAirAfter.z > 0.0 ) farSky += airAfterglow( farDir ); farSky = airGlow( farSky, farDir, off ); }
   else farSky += uDusk.rgb * uDusk.w * exp( - max( farDir.y + 0.02, 0.0 ) * 6.0 ) * ( 0.2 + 0.8 * pow( max( dot( normalize( farDir.xz ), normalize( uSun.xz + 1e-5 ) ), 0.0 ), 2.0 ) );
   gl_FragColor.rgb = mix( linearToOutputTexel( vec4( farSky, 1.0 ) ).rgb, gl_FragColor.rgb, farLeft );
 }

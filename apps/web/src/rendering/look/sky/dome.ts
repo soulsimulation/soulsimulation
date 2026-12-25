@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { insertShaderText } from '../material-hooks.ts';
 import type { LookShader } from '../registry.ts';
-import { HIGH_PARS, highUniforms } from './high.ts';
+import { AFTERGLOW, HIGH_PARS, highUniforms } from './high.ts';
 
 export const domeUniforms = {
   /** rgb of the wide glow, times its strength; w: 1 over its reach. */
@@ -25,7 +25,7 @@ export const domeUniforms = {
 };
 /** The air of this sky without what stands in it: its dust, darker away from the sun, and the glow about it. Land far away fades into
  *  the same (../ground/skyline.ts). Wants uHorizon and uSun, as the page's sky has them. */
-export const AIR_BEHIND = /* glsl */`
+export const AIR_BEHIND = /* glsl */`${AFTERGLOW}
 // one very wide, faint bank of dust, soft on top, a little firmer below, where its own shade lies. x: its light, y: its shade
 vec2 airBank( vec2 f, float turn, float height, vec2 soft, float bend, float y ) {
   vec2 to = vec2( cos( turn ), sin( turn ) ); float s = f.x * to.y - f.y * to.x;
