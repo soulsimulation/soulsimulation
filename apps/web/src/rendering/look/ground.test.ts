@@ -16,6 +16,7 @@ import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
 import { findGround, ground, laidOn, overPicture } from './groups/ground.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
+import './groups/bounce.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -65,7 +66,7 @@ void test('ground is what the record names; glass, bodies that walk and its own 
 void test('nothing is drawn by default, nor on phones; the shader text it edits is there', () => {
   assert.deepEqual(ground.of, []); installNightLighting();
   const patch = lookPatches().find((p) => p.id === 'ground')!, record = resolveLook('phone', { ground: { of: ['*'] } });
-  assert.ok(lookFrames().some((x) => x.id === 'ground')); assert.equal(patch.applies(new THREE.MeshStandardMaterial(), null, record, 'phone'), false);
+  const order = lookFrames().map((x) => x.id); assert.ok(order.includes('ground')); assert.ok(order.indexOf('ground') < order.indexOf('bounce'), 'after the cover the ground has the first turn'); assert.equal(patch.applies(new THREE.MeshStandardMaterial(), null, record, 'phone'), false);
   assert.equal(patch.applies(new THREE.MeshStandardMaterial(), null, record, 'full'), false, 'only the copies the feature made');
   const lib = THREE.ShaderLib.standard, shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: {} } as unknown as LookShader;
   assert.notEqual(patch.patch!(shader, {} as LookPatchContext), false);
