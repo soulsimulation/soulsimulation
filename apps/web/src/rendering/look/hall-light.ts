@@ -171,7 +171,9 @@ export const HALL_GLSL = /* glsl */`
 float hallLit( float frame, float share, float behind, float ground, float lamps, float sees ) {
   float back = frame + 0.09 * ( 1.0 - share ); // clean glass throws back a little, too
   return ( back * ( sees * ground + lamps ) + behind ) / ( 1.0 - back * ( 1.0 - sees ) );
-}`;
+}
+// what of the floor's light the sun has thrown on it, not the sky: both as light on a floor in the open
+float sunnyPart( float ground, float sun, float sky ) { return sun > 0.0 ? ground * sun / ( sun + sky ) : 0.0; }`;
 /** That part, for a cap of the hall's height over its floor. */
 export const floorSeen = ({ floor, high }: Pick<HallPlan, 'floor' | 'high'>) => 1 / (1 + (high * high * Math.PI) / floor);
 /** The mean over the panes of a dome of the sun's light on them; `up`: the sine of its height. */

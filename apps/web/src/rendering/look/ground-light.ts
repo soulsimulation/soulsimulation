@@ -590,8 +590,8 @@ export class GroundLight {
       pane = mix( vec3( dot( pane, vec3( 0.2126, 0.7152, 0.0722 ) ) ), pane, uTint ); glow = mix( vec3( dot( glow, vec3( 0.2126, 0.7152, 0.0722 ) ) ), glow, uTint );
       vec3 sky = fact( 1 ) + uSky, ground = fact( 0 ), inside = pane * uInside, lamps = fact( 3 ) + uFar + inside, behind = ( pane + glow ) * sky + glow * uSun, c;
       // what of it the sun has brought in, times wallsDay or floorDay: with a low sun that is little, and shade stays shade
-      vec3 sunny = ground * uFloorSun / max( uFloorSun + sky, vec3( 1e-6 ) ); float more = ( gl_FragCoord.x < 1.0 ? uTimes.x : uTimes.y ) - 1.0;
-      for ( int i = 0; i < 3; i ++ ) c[ i ] = uHow.x * ( hallLit( frame[ i ], frame.a, behind[ i ], ground[ i ], lamps[ i ], uHow.y ) + more * hallLit( frame[ i ], frame.a, glow[ i ] * uSun[ i ], sunny[ i ], inside[ i ], uHow.y ) );
+      float more = ( gl_FragCoord.x < 1.0 ? uTimes.x : uTimes.y ) - 1.0;
+      for ( int i = 0; i < 3; i ++ ) c[ i ] = uHow.x * ( hallLit( frame[ i ], frame.a, behind[ i ], ground[ i ], lamps[ i ], uHow.y ) + more * hallLit( frame[ i ], frame.a, glow[ i ] * uSun[ i ], sunnyPart( ground[ i ], uFloorSun[ i ], sky[ i ] ), inside[ i ], uHow.y ) );
       gl_FragColor = vec4( c, 1.0 );
     }`));
   /** The grid's last layer: see `groundLight`. */
