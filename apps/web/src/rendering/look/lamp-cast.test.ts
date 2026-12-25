@@ -138,3 +138,12 @@ void test('walking and turning past far more things than may throw a shade at on
   }
   assert.ok(crowded <= most + 16 && crowded >= most - 2, `${crowded} at once`); assert.ok(worst < 0.05, `a shade changed by ${worst.toFixed(3)} from one picture to the next`);
 });
+
+void test('where more stands near lamps than may throw a shade, what walks keeps its own among large still things', () => {
+  // trunks of 0.9 x 2.8 m, 5 to 9 m from the eye, and a small thing that walks 6 m from it
+  const trunks = Array.from({ length: 40 }, (_, i) => thing(0.9, 2.8, 0.9, [(i % 10) * 1.6 - 7, 1.4, -Math.floor(i / 10) * 1.3])), small = thing(0.35, 0.3, 0.35, [0, 0.15, 1]), scene = sceneOf(...trunks, small);
+  const lamps = [-6, -2, 2, 6].map((x) => lamp(x, 1.2, 2.4, 1)), cast = new LampCast('', {}), camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 100); camera.position.set(0, 1.5, 6.5); camera.lookAt(0, 0.8, 0); camera.updateMatrixWorld(true);
+  const rank = () => [...cast.bodies.now(0)].find((b) => b.high < 0.3)!.lit!.rank, run = (frames: number, walks: boolean) => { for (let k = 0; k < frames; k++) { if (walks) { small.position.x += 0.02; small.updateMatrixWorld(true); } cast.bodies.look(scene, camera.position, () => false, (clock += 33), true); cast.plan({ camera, dt: 0.033, shot: false, groundHeight: () => 0 }, lamps, law, 12); } };
+  let clock = 0; run(90, false); const stood = rank(); run(90, true); const walked = rank(); run(150, false); const rests = rank();
+  assert.ok(stood < 0.05, `still among 40 trunks: ${stood}`); assert.ok(walked > 0.9, `walking: ${walked}`); assert.ok(rests > 0.9, `it stops for five seconds and keeps its shade: ${rests}`);
+});

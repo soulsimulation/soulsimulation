@@ -34,6 +34,8 @@ export const CAST_REACH = 6;
 const COME_S = 0.5;
 /** A body that moved less than this, metres, keeps the lamps it had; and so many more than allowed can be on their way out. */
 const STILL = 0.03, SPARE = 16;
+/** What walks or floats counts as so many times its size when places are short: without its shade it hangs in the air, and among trees one still column more or less is hardly seen. */
+const ALIVE = 12;
 /** Channels of the map. */
 const CHANNELS = 4;
 /** How large a lamp is whose size nobody knows: its radius, metres. */
@@ -41,7 +43,7 @@ const SMALL = 0.2;
 
 export type CastBody = { at: THREE.Vector3; /** Half its width and height, metres. */ wide: number; high: number; /** 0 to 1: how far its shade has come. */ here: number;
   /** The lamps its shade comes from, kept until it moves or the lamps change, and the most that one of them would take of the light. */ lit: CastLit | null };
-export type CastLit = { by: unknown; at: THREE.Vector3; pairs: CastPair[]; most: number; /** 0 to 1: how far it is among those that are drawn, and what is left of it at this distance. */ rank: number; far: number };
+export type CastLit = { by: unknown; at: THREE.Vector3; pairs: CastPair[]; most: number; /** It has moved since it was first seen: it keeps its place while it rests. */ alive: boolean; /** 0 to 1: how far it is among those that are drawn, and what is left of it at this distance. */ rank: number; far: number };
 type Column = { at: THREE.Vector3; wide: number; high: number };
 type Held = CastBody & { mesh: THREE.Mesh; copy: number; /** Its middle, in the mesh's own measure. */ inside: THREE.Vector3; seen: number; /** Half the width and height it goes over to. */ half: number; up: number };
 /** What a batch knows of its copies; three keeps it to itself (still-things.ts reads it too). */
@@ -275,13 +277,13 @@ export class LampCast {
     const ahead = camera.getWorldDirection(this.ahead), P = camera.projectionMatrix.elements, corner = 1 / Math.hypot(1, 1 / P[0], 1 / P[5]); // how far from straight ahead the corners of the picture are, as a cosine
     const step = shot ? Infinity : dt, ease = 1 - Math.exp(-step / COME_S);
     for (const body of this.bodies.now(step)) {
-      const d = body.at.distanceTo(eye), lit = body.lit ??= { by: null, at: new THREE.Vector3(), pairs: [], most: 0, rank: shot ? 1 : 0, far: 0 };
-      if (lit.by !== lamps || lit.at.distanceToSquared(body.at) > STILL ** 2) { lit.by = lamps; lit.at.copy(body.at); lampsFor(body.at, body.wide, lamps, law, lit.pairs); lit.most = 0; for (const p of lit.pairs) lit.most = Math.max(lit.most, p.much * p.part); }
+      const d = body.at.distanceTo(eye), lit = body.lit ??= { by: null, at: new THREE.Vector3(), pairs: [], most: 0, alive: false, rank: shot ? 1 : 0, far: 0 };
+      const went = lit.at.distanceToSquared(body.at) > STILL ** 2; if (lit.by !== lamps || went) { lit.alive ||= went && lit.by !== null; lit.by = lamps; lit.at.copy(body.at); lampsFor(body.at, body.wide, lamps, law, lit.pairs); lit.most = 0; for (const p of lit.pairs) lit.most = Math.max(lit.most, p.much * p.part); }
       lit.far = 1 - smooth(0.75 * LOOK, LOOK, d - body.wide);
       // beside the picture and behind the eye it takes nobody's place, unless its shade can reach in
       const turned = smooth(corner - 0.5, corner - 0.1, this.end.subVectors(body.at, eye).dot(ahead) / Math.max(d, 1e-3)), seen = turned + (1 - turned) * (1 - smooth(CAST_REACH, 1.5 * CAST_REACH, d));
       // how much shade it would throw into the picture: how large it looks, by how much of the light it takes; one that has just come counts little
-      near.push({ body, lit, score: Math.max(body.wide, body.high) / Math.max(d, 1) * lit.most * seen * body.here * lit.far });
+      near.push({ body, lit, score: Math.max(body.wide, body.high) / Math.max(d, 1) * (lit.alive ? ALIVE : 1) * lit.most * seen * body.here * lit.far });
     }
     near.sort((a, b) => b.score - a.score);
     // the shade of the last ones has run out where the first stands that is left out, and goes there in time: none comes or goes at once
