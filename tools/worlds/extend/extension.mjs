@@ -28,6 +28,8 @@ export const OUTSIDE = 4;
 export const LAND_BYTES = 2 << 20;
 /** Fields the world writes itself, as a bus sets out: where it is on its way, and when it calls at its stops. */
 const WORLDS_OWN = [F.COURSE, F.CALLS];
+/** What a thing gets of its kind when the world places it, where it was sent with none. */
+const WORLD_GIVES = [F.SOLIDS];
 /** What a creator makes a thing of, whether it was sent with it or given later: a change of any other field is its use (a door opened, a lamp lit). */
 const MADE = [F.DEF, F.NAME, F.OUTLINE, F.SOLIDS, F.LINE, F.LINE_WIDTH, F.WATER, F.PARAMS, F.PLACE_OF, F.SCALE, F.BORROWS, F.ALIASES, F.WHAT, F.TINT];
 /** The most operations an edit carries (`replica::edit::OPS_MOST`). */
@@ -307,6 +309,24 @@ export function kindsFor(ext, pinned, library) {
 const byOrigin = (world) => { const m = new Map(); for (const n of world.nodes) { const o = textOf(n.fields?.[F.ORIGIN]); if (o) { if (!m.has(o)) m.set(o, []); m.get(o).push(n); } } return m; };
 /** The running world's nodes that this extension brought. */
 export const broughtBy = (ext, live) => { const o = byOrigin(live); return ext.nodes.flatMap((n) => o.get(textOf(n.fields[F.ORIGIN])) ?? []); };
+/** The names that the things an edit places go by (their origins). */
+export const placedBy = (ops) => ops.filter((o) => o.op === 'place').map((o) => textOf(o.fields?.[F.ORIGIN])).filter(Boolean);
+/**
+ * `live` as this extension sees it. A creator's copy of a thing keeps its origin, so an origin alone does not say whose a thing is: here only the extension's
+ * own have theirs, and a copy is somebody's thing like any other. Its own are the ones that the answers to its edits named (`rec`). Of an edit whose answer
+ * never came, and where nothing is written down, it is the first that was made, for a copy comes after; never one that was there before.
+ */
+export function ownSeen(ext, live, rec = null) {
+  const made = new Set(), sure = new Set(), unsure = new Set(), before = new Set([...(rec?.had ?? []), ...(rec?.copies ?? [])]), at = byOrigin(live), copies = new Set(), age = (n) => Number(n.id.slice(n.id.lastIndexOf('-') + 1));
+  for (const e of rec?.edits ?? []) { for (const id of e.made) made.add(id); for (const o of e.placed ?? []) (e.state === 'sent' ? unsure : sure).add(o); }
+  for (const n of ext.nodes) {
+    const origin = textOf(n.fields[F.ORIGIN]), all = at.get(origin) ?? []; if (!all.length) continue;
+    let own = all.filter((m) => made.has(m.id)); if (!own.length && (unsure.has(origin) || !sure.has(origin))) own = all.filter((m) => !before.has(m.id)).toSorted((a, b) => age(a) - age(b)).slice(0, 1);
+    for (const m of all) if (!own.includes(m)) copies.add(m.id);
+  }
+  if (!copies.size) return live;
+  return { ...live, copies: [...copies], nodes: live.nodes.map((n) => { if (!copies.has(n.id)) return n; const { [F.ORIGIN]: _, ...fields } = n.fields; return { ...n, fields }; }) };
+}
 
 /** The most houses and roads whose rooms or doors one edit brings: the world reads each again, 64 together at most, and all within the time an edit may take. */
 const BUILDINGS_MOST = 6;
@@ -457,25 +477,38 @@ export function onNewLand(live, core, library, had = new Set()) {
   }
   return out;
 }
-/** How each thing that the extension brought stands in `live`, by its id: `[where, what it is made of]`, each in a few letters. Where a thing on a course is changes by itself. */
+const short = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 12);
+/** What tells whether somebody has changed a thing: `[where it is, what it is made of, the rest]`, each in a few letters. `of` is the extension's own node. The rest is
+ *  what only the world can tell once the thing is there: its words, which it names by an id, and what its kind gave it. Where a thing on a course is changes by itself. */
+function sealOf(ext, of, { parent, pose, fields }) {
+  const named = (k) => namesNode(of.fields[k]) || (of.fields[k] === undefined && WORLD_GIVES.includes(k)), keys = [...new Set([...Object.keys(of.fields).map(Number), ...MADE])].filter((k) => !WORLDS_OWN.includes(k)).sort((a, b) => a - b), read = (some) => short(some.map((k) => fields[k] ?? null));
+  return [short([parent, (ext.goes ?? []).includes(textOf(of.fields[F.ORIGIN])) || !pose ? null : [pose.at.map(Number), pose.orientation.map(Number)]]), read(keys.filter((k) => !named(k))), read(keys.filter(named))];
+}
+/** How each thing that the extension brought stands in `live`, by its id. */
 export function sealsOf(ext, live) {
-  const at = byOrigin(live), goes = new Set(ext.goes ?? []), short = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 12), out = {};
-  for (const n of ext.nodes) {
-    const origin = textOf(n.fields[F.ORIGIN]), keys = [...new Set([...Object.keys(n.fields).map(Number), ...MADE])].filter((k) => !WORLDS_OWN.includes(k)).sort((a, b) => a - b);
-    for (const m of at.get(origin) ?? []) out[m.id] = [short([m.parent, goes.has(origin) ? null : m.pose ?? null]), short(keys.map((k) => m.fields[k] ?? null))];
+  const at = byOrigin(live), out = {};
+  for (const n of ext.nodes) for (const m of at.get(textOf(n.fields[F.ORIGIN])) ?? []) out[m.id] = sealOf(ext, n, m);
+  return out;
+}
+/** The same for what the edit `ops` placed, by the ids `names` of its answer, as it was sent: whoever changes one while the rest still goes in has changed it. `file` is `thingsOf`'s. */
+export function sealsSent(ext, file, ops, names) {
+  const at = byOrigin(file), of = byOrigin(ext), out = {};
+  for (const o of ops) {
+    const origin = o.op === 'place' ? textOf(o.fields?.[F.ORIGIN]) : null, [n] = at.get(origin) ?? []; if (!n || !names[o.name]) continue;
+    out[names[o.name]] = sealOf(ext, of.get(origin)[0], { ...n, parent: names[o.in] ?? o.in }).slice(0, 2);
   }
   return out;
 }
 /**
- * What of the extension stands in `live` and why it stays: `{ free, stays }`. `free`: the things that nobody has changed since (`seals`, as `sealsOf` gave
- * them when it was whole; null where that is not known) and that nothing of anybody else's is in, on or joined to. `stays`: the others, `[{ id, kind, name,
+ * What of the extension stands in `live` and why it stays: `{ free, stays }`. `free`: the things that nobody has changed since (`seals`, as they
+ * were sent, and as `sealsOf` gave them when it was whole; null where that is not known) and that nothing of anybody else's is in, on or joined to. `stays`: the others, `[{ id, kind, name,
  * why, with }]`, `with` what else is in or on it.
  */
 export function heldIn(ext, live, seals = null) {
   const mine = broughtBy(ext, live), own = new Set(mine.map((n) => n.id)), by = new Map(live.nodes.map((n) => [n.id, n])), now = seals && sealsOf(ext, live), why = new Map();
   const say = (n) => ({ id: n.id, kind: plain(n.kind), ...nameOf(live, n) });
-  for (const n of mine) { const a = seals?.[n.id], b = now?.[n.id]; if (a && b && (a[0] !== b[0] || a[1] !== b[1])) why.set(n.id, { why: a[0] !== b[0] ? 'somebody moved it' : 'somebody changed it' }); }
-  const holds = (id, what) => { for (let at = id; own.has(at); at = by.get(at).parent) { const w = why.get(at) ?? { why: 'something else is in or on it' }; (w.with ??= []).push(say(what)); why.set(at, w); } };
+  for (const n of mine) { const a = seals?.[n.id], b = now?.[n.id]; if (a && b && a.some((x, k) => x !== b[k])) why.set(n.id, { why: a[0] !== b[0] ? 'somebody moved it' : 'somebody changed it' }); }
+  const holds = (id, what) => { for (let at = id; own.has(at); at = by.get(at).parent) { const w = why.get(at) ?? { why: 'something else is in or on it' }; w.with ??= []; if (!w.with.some((x) => x.id === what.id)) w.with.push(say(what)); why.set(at, w); } };
   for (const n of live.nodes) {
     if (own.has(n.id)) { if (why.get(n.id)?.why.startsWith('somebody') && own.has(n.parent)) holds(n.parent, n); }
     else for (const at of new Set([n.parent, n.pose?.support?.node])) if (own.has(at)) holds(at, n);
