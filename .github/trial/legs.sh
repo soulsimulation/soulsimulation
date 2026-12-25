@@ -29,6 +29,7 @@ case "$1" in
     say export node --test v2/tools/import-eden/export/road.test.ts ;;
   redright) say sim cargo test --release -p sim --lib --locked --no-fail-fast -- roads
     say roads cargo test -p worldd --test driven --locked --no-fail-fast -- a_car_and_a_bicycle_keep --nocapture ;;
+  look) say look cargo test --release -p sim --lib --locked --no-fail-fast -- roads --nocapture ;;
   *) echo "no leg $1"; bad=1 ;;
 esac
 exit $bad
