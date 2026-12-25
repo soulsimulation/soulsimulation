@@ -1,0 +1,45 @@
+# Trial, never merged: a kind a release added is made in a world made before it.
+name: trial-added-kind
+on: { push: { branches: [trial/added-kind] } }
+permissions: { contents: read }
+concurrency: { group: trial-added-kind, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { working-directory: v2, shell: 'bash -eo pipefail {0}' } }
+jobs:
+  trial:
+    name: ${{ matrix.leg }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: { leg: [without, with, clippy, served-0, served-1, served-2, served-3, acts, own] }
+    env: { LEG: '${{ matrix.leg }}' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - name: The pinned toolchain
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -c rustfmt -c clippy
+      - name: ${{ matrix.leg }}
+        run: |
+          case "$LEG" in
+          without) # the test on the engine as it was: it must fail, by the world's refusal
+            git checkout -q a4a5fcffbd191389787200109453f1c6d5c94d63 -- crates/worldd/src
+            git diff --stat a4a5fcffbd191389787200109453f1c6d5c94d63 -- crates/worldd | cat
+            if cargo test -p worldd --test edit_served --locked -- added_kind_made --nocapture > out.txt 2>&1; then tail -40 out.txt; echo "::error::passes without the mend"; exit 1; fi
+            grep -E 'name-not-pinned|panicked|test result' out.txt | head -20
+            grep -q 'name-not-pinned' out.txt ;;
+          with)
+            cargo fmt --all --check || bad=1
+            cargo test -p worldd --test edit_served --locked -- added_kind_made --nocapture 2>&1 | grep -E 'named:|panicked|test |assert|^error' | tail -80 || bad=1
+            [ -z "${bad:-}" ] ;;
+          clippy) cargo clippy -p worldd -p supervisor --all-targets --locked -- -D warnings 2>&1 | tail -40 ;;
+          served-*)
+            cargo test -p worldd --test edit_served --locked --no-run
+            cargo test -p worldd --test edit_served --locked -- --list 2>/dev/null | sed -n 's/: test$//p' | awk -v k="${LEG#served-}" 'NR%4==k' > names.txt
+            wc -l names.txt
+            cargo test -p worldd --test edit_served --locked -- --exact $(cat names.txt) 2>&1 | grep -vE '\.\.\. (ok|ignored)' | tail -80 ;;
+          acts) cargo test -p worldd --test acts --locked 2>&1 | grep -vE '\.\.\. (ok|ignored)' | tail -60 ;;
+          own) cargo test -p worldd --lib --bins --locked 2>&1 | grep -vE '\.\.\. (ok|ignored)' | tail -80 ;;
+          esac
