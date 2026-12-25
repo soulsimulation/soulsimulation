@@ -1,6 +1,7 @@
 // Lane phones (V4): one quality tier per page, picked automatically. A phone (touch-first, short side ≤ 820 CSS px)
 // gets the `phone` tier; everything else stays `full`, exactly as before. `?quality=phone|full` overrides for tests and
-// for anyone who wants to compare. The tier only changes how the view is drawn (pixel ratio, shadow map, distance
+// for anyone who wants to compare; `?quality=middle` is `full` here, with the next look at its middle level
+// (rendering/look/level.ts), which a page otherwise finds by timing its own pictures. The tier only changes how the view is drawn (pixel ratio, shadow map, distance
 // detail, far stand-ins), never what the world is.
 export type QualityTier = 'phone' | 'full';
 export type QualitySettings = {
@@ -62,7 +63,7 @@ export type QualityEnvironment = { search: string; coarsePointer: boolean; scree
 export function pickQualityTier(env: QualityEnvironment): QualitySettings {
   const forced = new URLSearchParams(env.search).get('quality');
   const shortSide = Math.min(env.screen[0], env.screen[1]);
-  const [tier, reason]: [QualityTier, string] = forced === 'phone' || forced === 'full' ? [forced, `?quality=${forced}`]
+  const [tier, reason]: [QualityTier, string] = forced === 'phone' || forced === 'full' ? [forced, `?quality=${forced}`] : forced === 'middle' ? ['full', '?quality=middle']
     : env.coarsePointer && shortSide > 0 && shortSide <= 820 ? ['phone', `touch screen, short side ${shortSide}px`]
     : env.coarsePointer && env.deviceMemory !== undefined && env.deviceMemory <= 2 ? ['phone', `touch device with ${env.deviceMemory} GB`]
     : ['full', 'desktop or large screen'];

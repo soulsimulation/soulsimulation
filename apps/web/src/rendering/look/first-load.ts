@@ -43,12 +43,13 @@ export class LookSwitch {
   dispose() { this.closed = true; this.look?.dispose(); this.look = null; }
 
   /** What a `?shot` page offers the proof tool as `window.__soulsLookNext`: off against on, and value against value, in one
-   *  page. Both calls fetch the look's code first if need be: wait for their promise. `record` is null until then. */
+   *  page; and `steps(n)`, the middle level's first n steps (level.ts). All fetch the look's code first if need be: wait for their promise. `record` is null until then. */
   probe() {
     const at = () => this.look;
     return {
       get on() { return at()?.on === true; }, get record(): LookRecord | null { return at()?.record ?? null; },
       set: async (on: boolean) => { (this.look ?? (on || this.coming ? await this.fetch() : null))?.set(on); },
+      steps: async (taken: number) => { (this.look ?? await this.fetch())?.steps(taken); },
       values: async (patch: LookValues | null) => (this.look ?? await this.fetch())?.values(patch) ?? null,
     };
   }

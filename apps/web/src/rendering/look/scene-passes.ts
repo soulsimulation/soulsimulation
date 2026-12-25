@@ -172,10 +172,19 @@ for (const kind of ['byAlpha', 'plain'] as const) registerLookPatch({
   },
 });
 
+const one = (...rgba: number[]) => { const t = new THREE.DataTexture(new Uint8Array(rgba), 1, 1); t.needsUpdate = true; return t; };
+/** No shade: all light is left. No light: none is added, and all of what is behind comes through. */
+const NOTHING: Record<LookPass['gives'], THREE.Texture> = { shade: one(255, 255, 255, 255), light: one(0, 0, 0, 255) };
+
 type Running = { pass: LookPass; undo: (() => void) | void };
 /** The passes of one live view. */
 export class ScenePasses implements SceneFinish {
   ownContact = false;
+  /** Passes left out for now, by id (level.ts). A map that says "nothing" stands where such a pass had its own, so that the end
+   *  of the frame keeps its program: another takes some 50 ms to build, in full view. */
+  without: ReadonlySet<string> = new Set();
+  /** What each pass last gave, as the end of the frame reads it. */
+  private readonly gave = new Map<string, { gives: LookPass['gives']; depth: boolean }>();
   private wanted: readonly LookPass[] = [];
   private readonly running = new Map<string, Running>();
   private readonly dropped = new Set<LookPass>();
@@ -220,11 +229,12 @@ export class ScenePasses implements SceneFinish {
     const maps: { gives: LookPass['gives']; depth: boolean; map: THREE.Texture }[] = [];
     for (const pass of this.wanted) {
       if (this.dropped.has(pass)) continue;
+      if (this.without.has(pass.id)) { const had = this.gave.get(pass.id); if (had) maps.push({ ...had, map: NOTHING[had.gives] }); continue; }
       let r = this.running.get(pass.id);
       try {
         if (!r) { this.running.set(pass.id, r = { pass, undo: undefined }); ctx.changed = true; r.undo = pass.start?.(ctx); }
         const map = pass.draw(ctx), image = map?.image as { width: number } | undefined;
-        if (map) maps.push({ gives: pass.gives, depth: pass.enlarge !== 'smooth' && image!.width < target.width, map });
+        if (map) { const mine = { gives: pass.gives, depth: pass.enlarge !== 'smooth' && image!.width < target.width }; this.gave.set(pass.id, mine); maps.push({ ...mine, map }); } else this.gave.delete(pass.id);
       } catch (e) { lookWarn(pass.id, e); this.dropped.add(pass); if (r) this.stop(pass.id, r); this.contactOwned(); }
       ctx.changed = this.now.changed;
     }
@@ -239,7 +249,7 @@ export class ScenePasses implements SceneFinish {
   dispose() { this.stopAll(); this.quad.geometry.dispose(); }
 
   private stop(id: string, r: Running) { this.running.delete(id); try { r.undo?.(); } catch (e) { lookWarn(id, e); } }
-  private free() { for (const t of this.targets.values()) t.dispose(); this.targets.clear(); for (const m of this.ends.values()) m.dispose(); this.ends.clear(); }
+  private free() { this.gave.clear(); for (const t of this.targets.values()) t.dispose(); this.targets.clear(); for (const m of this.ends.values()) m.dispose(); this.ends.clear(); }
   private material(maps: readonly { gives: LookPass['gives']; depth: boolean }[], contact: boolean): THREE.ShaderMaterial {
     const key = `${contact}|${maps.map((m) => m.gives + m.depth).join()}`;
     let end = this.ends.get(key);
