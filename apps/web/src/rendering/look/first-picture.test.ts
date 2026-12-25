@@ -9,16 +9,18 @@ import { ScenePasses } from './scene-passes.ts';
 import { WorldPost, sceneFinish } from '../WorldLook.ts';
 import { resolveLook } from './record.ts';
 import './index.ts';
+import { compileSceneAsync } from '../../gen-mesh/texture-budget.ts';
 
 /** three's own renderer over a canvas that only keeps count: programs linked, how often the page was held for one that was not ready, draws. */
 function canvas() {
-  const seen = { linked: 0, held: 0, drawn: 0, ready: false }, ready = new WeakSet<object>(), PARALLEL = { COMPLETION_STATUS_KHR: 0x91b1 };
+  const seen = { linked: 0, held: 0, drawn: 0, ready: false, askedGone: 0 }, ready = new WeakSet<object>(), gone = new WeakSet<object>(), PARALLEL = { COMPLETION_STATUS_KHR: 0x91b1 };
   const known: Record<string, unknown> = {
     getContextAttributes: () => ({ alpha: true, depth: true }), getExtension: (name: string) => name === 'KHR_parallel_shader_compile' ? PARALLEL : name === 'EXT_color_buffer_float' ? {} : null, getInternalformatParameter: () => new Int32Array([4]), isContextLost: () => false,
     getParameter: (what: number) => what === 0x1f02 ? 'WebGL 2.0' : what === 0x8b8c ? 'WebGL GLSL ES 3.00' : what === 0x0c10 || what === 0x0ba2 ? new Int32Array(4) : 16,
     getShaderPrecisionFormat: () => ({ precision: 23, rangeMin: 127, rangeMax: 127 }), getShaderInfoLog: () => '', getProgramInfoLog: () => '', getError: () => 0, checkFramebufferStatus: () => 0x8cd5,
     linkProgram: () => { seen.linked++; }, getAttribLocation: () => 0,
-    getProgramParameter: (p: object, what: number) => { if (what === 0x91b1) { if (seen.ready) ready.add(p); return ready.has(p); } if (what === 0x8b82) { if (!ready.has(p)) seen.held++; ready.add(p); return true; } return 0; },
+    deleteProgram: (p: object) => { gone.add(p); },
+    getProgramParameter: (p: object, what: number) => { if (gone.has(p)) { seen.askedGone++; return null; } if (what === 0x91b1) { if (seen.ready) ready.add(p); return ready.has(p); } if (what === 0x8b82) { if (!ready.has(p)) seen.held++; ready.add(p); return true; } return 0; },
     drawElements: () => { seen.drawn++; }, drawArrays: () => { seen.drawn++; },
   };
   const gl = new Proxy(known, { get: (all, k: string) => k in all ? all[k] : k in GL ? GL[k as keyof typeof GL] : /^[A-Z]/.test(k) ? 0 : /^create/.test(k) ? () => ({}) : () => null, has: () => true });
@@ -139,6 +141,21 @@ void test('the rest is linked after the cover, once for each way a material is d
   await linkRest(renderer, scene, camera, (m) => dressed.add(m), () => true); assert.equal(seen.linked, linked + 3); assert.equal(seen.held, held); assert.ok(dressed.has(one) && dressed.has(hidden.material));
   hidden.visible = true; renderer.render(scene, camera); assert.equal(seen.linked, linked + 3, 'and these are the ones the draws use');
   scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())); await linkRest(renderer, scene, camera, () => {}, () => false); assert.equal(seen.linked, linked + 3, 'the look went off');
+});
+
+void test('grass that comes into range after the cover has its program already: nobody waits; before its turn came it is waited for, as ever', async () => {
+  for (const early of [false, true]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), grass = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ name: 'grass' }), 4); grass.count = 0; grass.frustumCulled = false; scene.add(grass);
+    seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; const { linked, held } = seen;
+    if (!early) { await linkRest(renderer, scene, camera, () => {}, () => true); assert.equal(seen.linked, linked + 1, 'linked though there is none of it yet'); }
+    seen.ready = false; grass.count = 3; frame(); assert.deepEqual([seen.linked - linked, seen.held - held], [1, early ? 1 : 0]);
+  }
+});
+
+void test('a program thrown away while it is being made is asked about no more, whoever waits for it', async () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), late = new THREE.MeshPhongMaterial(); scene.add(new THREE.Mesh(new THREE.BoxGeometry(), late));
+  const ask = async (wait: Promise<unknown>) => { await new Promise((r) => { setTimeout(r, 40); }); late.dispose(); await new Promise((r) => { setTimeout(r, 60); }); seen.ready = true; await wait; const { askedGone } = seen; seen.askedGone = 0; seen.ready = false; return askedGone; };
+  assert.equal(await ask(compileSceneAsync(renderer, scene, camera)), 0, 'the page\'s own wait'); assert.equal(await ask(linkRest(renderer, scene, camera, () => {}, () => true)), 0, 'the rest after the cover');
 });
 
 void test('a full-screen material is asked for beside the page, for the very target it will draw into', () => {

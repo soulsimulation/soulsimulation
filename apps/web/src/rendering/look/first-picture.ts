@@ -144,7 +144,7 @@ export async function linkRest(renderer: THREE.WebGLRenderer, scene: THREE.Scene
     // it alone, without what hangs on it; one that has its program costs next to nothing
     while (i < rest.length && performance.now() - from < TURN_MS && (programs?.length ?? 0) - had < TOGETHER) { const { material, object } = rest[i++]; dress(material, object); try { renderer.compile(Object.create(object, { children: { value: [] } }) as THREE.Object3D, camera, scene); } catch { /* linked when it is drawn */ } }
     const asked = programs?.slice(had) ?? [];
-    do await new Promise((r) => { setTimeout(r, 16); }); while (going() && asked.some((p) => p.isReady?.() === false));
+    do await new Promise((r) => { setTimeout(r, 16); }); while (going() && asked.some((p) => programs!.includes(p) && p.isReady?.() === false)); // one thrown away meanwhile is nobody's to ask about
   }
 }
 
