@@ -98,12 +98,12 @@ const ragged = ([x, z], r, seed) => Array.from({ length: 22 }, (_, k) => {
 const land = [
   { op: 'define', def: SOFT }, { op: 'define', def: LOW }, { op: 'define', def: BED },
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
-  ...area('sea-bed@1', 'salton-sea-bed', [...L.COAST, [2600, 2600], [-2800, 2600]], { height: L.SEA_LEVEL - L.SEA_DEPTH, edge: L.SEA_EDGE }, undefined, wide(100)),
+  ...area('sea-bed@1', 'salton-sea-bed', [...L.COAST, [2600, 2600], [-2800, 2600]], { height: L.SEA_LEVEL - L.SEA_DEPTH, edge: L.SEA_EDGE }, undefined, wide(170)),   // past the bounds by more than a ground tile (64 m) and its soft edge, so that no bank stands there
   // only the water: the least bed a lake can have, so gentle that it changes nothing where the shore is
   ...area('core/lake@1', 'salton-sea', [...L.WATERLINE, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: 0.3, edge: 60 },
     { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
-    // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
-    wide(100)),
+    // past the bounds as far as the ground is painted there, so that its shore looks the same up to where the far land's own takes over
+    wide(170)),
   ...paint('salt-flats', L.FLATS, 'flat', 60, 0.35, { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }, 's', undefined, { mosaic: 0.9, close: 0.8, tracks: 0.6 }),
   ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.9, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's', undefined, { lines: 0.75, every: 17, mosaic: 0.7, close: 1, tracks: 0.8, streak: TONE.shell }),
   // wet mud, then a film of water: the land goes on under the sea
@@ -158,12 +158,12 @@ const DRY = [
 ];
 far.params = {
   radius: 2400,
-  areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.FAR_BEACH), m: 'beach', c: FAR_SHELL, edge: 200 }, ...DRY],
+  areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, ...[L.FAR_BEACH, L.FAR_BEACH_EAST].map((pts) => ({ pts: rel(pts), m: 'beach', c: FAR_SHELL, edge: 200 })), ...DRY],
   // each strip is a mesh of its own, on a phone too: the three beds and one damp thread, no more than there ever were. The far land is drawn round the world's middle, and past
   // its radius a bed bends away; the thread ends before that
   strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), { pts: rel(L.DAMP[0].filter(([x, z]) => Math.hypot(x - (BOX[0] + BOX[2]) / 2, z - (BOX[1] + BOX[3]) / 2) < far.params.radius - 150)), w: 9, edge: 4, m: 'mud', c: TONE.damp }],
   roads: [{ pts: rel(L.HIGHWAY), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
-  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 5.5, under: 8 }, beach: L.CRUST, pts: rel([...L.WATERLINE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
+  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 4.3, under: 8 }, beach: L.CRUST, pts: rel([...L.WATERLINE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
 
 const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: SEA_FAR };
