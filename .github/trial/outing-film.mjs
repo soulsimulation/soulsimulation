@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { startOldPage } from '../../tools/playtest/arena/new-engine/old-page.mjs';
 import { capture } from '../../tools/launch-video/capture.mjs';
 import { historyCovering, rangeShot, worldOf } from '../../tools/launch-video/scene.mjs';
+import { placesIn } from '../../tools/launch-video/v2-history.mjs';
 
 const REC = resolve(process.env.REC), dir = resolve(process.env.COPY), FILMS = resolve(process.env.LOOKS_OUT); mkdirSync(FILMS, { recursive: true });
 const t0 = Date.now(), say = (what, facts = {}) => console.log(JSON.stringify({ at: +((Date.now() - t0) / 1000).toFixed(1), what, ...facts }));
@@ -29,7 +30,7 @@ try {
       const q = even(p.from + at * 1e6, c.even ?? 14), h = even(p.from + at * 1e6, 25).yaw, f = [Math.sin(h), Math.cos(h)], r = [-f[1], f[0]];
       path.push({ at, position: [q.x - f[0] * c.back + r[0] * (c.side ?? 0), q.y + c.up, q.z - f[1] * c.back + r[1] * (c.side ?? 0)], target: [q.x + f[0] * (c.ahead ?? 4), q.y + 1, q.z + f[1] * (c.ahead ?? 4)], fov: c.fov ?? 46 });
     }
-    await historyCovering({ history: join(dir, 'page/world/world/history'), fromUs: p.from, toUs: p.to });
+    await historyCovering({ history: join(dir, 'page/world/world/history'), fromUs: p.from, toUs: p.to, read: (a) => placesIn({ ...a, pkg: process.env.V2_REPLICA_PKG }) });
     const size = (process.env.SIZE ?? '1280x720').split('x').map(Number), shot = rangeShot({ path, smooth: true }, { fromUs: p.from, toUs: p.to, aspect: size[0] / size[1] });
     const clip = await capture({ url: page.page, out: join(FILMS, `${p.name}.mp4`), size: size.join('x'), fps: 60, hour: p.hour ?? '15:00', preset: 'veryfast', step: true, shot, log: (s) => say('film', { note: String(s).replace(/https?:\S+/g, '<page>').slice(0, 200) }) });
     say('filmed', { name: p.name, seconds: clip.seconds, frames: clip.pacing?.frames, black: clip.blackFrames?.black ?? null, pageErrors: clip.pageErrors?.length });

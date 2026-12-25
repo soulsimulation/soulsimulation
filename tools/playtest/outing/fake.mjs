@@ -1,10 +1,10 @@
 // A scripted mind in the place of an agent's session (outing.mjs --fake): the same outing with the same runner, record and
 // client commands, and no model. The first name drives, as `help drive` says it; each waits for what its own listener and the
-// client's answers say, as an agent does, and calls the others by name. On the way to the third stop a rider has the car stop. Its commands and what they answer come out as a session's events do.
+// client's answers say, as an agent does, and calls the others by name. On the way to the third stop (or the last) a rider has the car stop. Its commands and what they answer come out as a session's events do.
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /** Where the driver takes them, by name; at each everybody gets out, walks a little, speaks, and gets in again. */
-export const STOPS = ['Bombay Beach', 'the cafe', 'the pier', 'the inn'];
+export const STOPS = (process.env.FAKE_STOPS ?? 'Bombay Beach,the cafe,the pier,the inn').split(',');
 const quoted = (w) => (/^[\w:.,=-]+$/.test(w) ? w : `'${w.replaceAll("'", "'\\''")}'`);
 export const lastJson = (s) => { for (const l of String(s).trim().split('\n').reverse()) { try { return JSON.parse(l); } catch { /* not JSON */ } } return null; };
 
@@ -24,6 +24,8 @@ export function fakeMind({ seat, names, row, onBetween, stops = STOPS }) {
   const act = async (what) => {
     let a = await cli('act', what, '--wait');
     for (let k = 0; k < 14 && a.sequence && (a.stillRunning || a.phase === 'running'); k++) a = { sequence: a.sequence, ...(await cli('receipt', String(a.sequence), '--wait')) };
+    // a drive that a rider stopped, or that something stood in the way of, ends `stopped-short`: it is not there yet
+    if (what.startsWith('drive:') && a.reason !== 'completed') { await sleep(8000); return false; }
     return a.ok !== false && a.phase !== 'refused' && !a.stillRunning;
   };
   const inCar = () => names.filter((k) => row()?.souls?.[k] === 'in the car');
@@ -53,7 +55,7 @@ export function fakeMind({ seat, names, row, onBetween, stops = STOPS }) {
         await did(`drives to ${stop}`, again(4, `drive:${stop}`));
         await cli('say', `${others.join(' and ')}, we are at ${stop}. Hop out!`);
       } else {
-        if (i === 2 && seat.name === names[1]) {
+        if (i === Math.min(2, stops.length - 1) && seat.name === names[1]) {
           await until(() => row()?.goes && inCar().length === names.length, 90); await sleep(12_000);
           await did(`stops the car on the way to ${stop}`, again(3, `carrier:stop:${car}`));
           await did('sees it stand', until(() => row()?.goes === false, 20));
