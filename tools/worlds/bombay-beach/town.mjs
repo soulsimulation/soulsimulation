@@ -35,7 +35,7 @@ export const WELCOME = (() => {
   const at = [r2(x - 17 * u[0] + 14.5 * n[0]), r2(z - 17 * u[1] + 14.5 * n[1])], yaw = Math.round(Math.atan2(-n[0], -n[1]) * 1000) / 1000;
   /** A place by the sign: `a` to the right of who reads it, `b` toward them. */
   const by = (a, b) => [r2(at[0] + a * Math.cos(yaw) + b * Math.sin(yaw)), r2(at[1] - a * Math.sin(yaw) + b * Math.cos(yaw))];
-  return { at, yaw, palm: by(3.35, 0.1), edging: by(1.7, 0.6),
+  return { at, yaw, palm: by(3.85, -0.9), edging: by(1.7, 0.9),
     /** Loose, longer behind the board than before it; the foot of the left log stays free. [place, turn, size] */
     aloes: [[-0.62, 0.55, 0.2, 1], [0.42, 0.66, 3.3, 0.9], [-4.2, -0.95, 0.5, 1], [-3.35, -0.7, 2.9, 1.1], [-2.45, -0.75, 0.1, 1], [-1.4, -0.7, 3.5, 1.1], [-0.35, -0.65, 0.4, 1], [0.75, -0.62, 2.7, 1.1], [1.9, -0.85, 0, 1], [-3, -1.6, 3.8, 1], [-1.95, -1.65, 0.7, 1.1], [-0.85, -1.55, 3, 1], [0.25, -1.6, 0.2, 1.1], [1.35, -1.65, 3.6, 1], [2.5, -1.35, 0.6, 1.1]].map(([a, b, turn, s]) => [by(a, b), Math.round((yaw + turn) * 100) / 100, s]) };
 })();
