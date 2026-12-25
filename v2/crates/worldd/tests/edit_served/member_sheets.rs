@@ -718,7 +718,8 @@ fn i9142_those_who_all_find_no_room_are_told_before_they_lift() {
     assert!(said.contains(next), "{said}");
 }
 
-/// A stage 2.01 m high that is open below, with a flight of stairs to it, and a long table that stands across it. No rack.
+/// A stage 2.01 m high that is open below and stands by itself, with a flight of stairs to it, and a long table that
+/// stands across it. No rack.
 fn stage() -> [(&'static str, String); 3] {
     let looks = |size: [i64; 3]| {
         let [x, y, z] = size;
@@ -731,7 +732,8 @@ fn stage() -> [(&'static str, String); 3] {
     };
     let block = format!(
         r#"{{"format":"souls-entry/1","kind":"mars:stage_block","owner":"thing","motion":{{"how":"fixed"}},
-          "points":{{"rest":{{"role":"joint","connector":"stage_top","mates":"table_feet","at_mm":[0,2010,-1500]}}}},
+          "state":{{"brace_levels":{{"n":31,"type":"int","unit":"count","default":0,"audience":{{"rule":"everyone"}}}}}},
+          "points":{{"rest":{{"role":"joint","brace":"top","connector":"stage_top","mates":"table_feet","at_mm":[0,2010,-1500]}}}},
           "geometry":{{"under":"open","bounds_mm":[2400,2010,6000],
             "solids_mm":[[0,0,1200,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910]],
             "floors":[{{"top_mm":2010,"size_mm":[2400,6000]}}]}},{}}}"#,
