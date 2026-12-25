@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# TRIAL, never merged (#4932). From the checked-out source's root. Every step's exit code is kept; one failure ends the leg red.
+set -uo pipefail
+bad=0; root=$PWD; mkdir -p .local/out
+say() { local name=$1; shift; echo "::group::$name"; "$@"; local c=$?; echo "::endgroup::"; echo "TRIAL $name exit $c"; [ $c = 0 ] || bad=1; return $c; }
+fmt() { cargo fmt --all; if git diff --quiet; then echo "TRIAL fmt clean"; else bad=1; echo "TRIAL fmt exit 1"; echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 150; echo "FMT-PATCH-END"; fi; }
+cd v2
+case "$1" in
+  lint) fmt; say arch node tools/arch/check.mjs; say clippy cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings; say wasm cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings ;;
+  field)
+    say replica cargo test -p replica --locked --no-fail-fast
+    say import cargo test -p import-eden --locked --no-fail-fast --test eden
+    say edit cargo test -p worldd --test edit --locked --no-fail-fast
+    say undo cargo test -p worldd --lib --locked --no-fail-fast -- undo ;;
+  kinds) cd ..
+    say export node --test v2/tools/import-eden/export/road.test.ts v2/tools/import-eden/export/with.test.ts
+    say typecheck pnpm typecheck
+    say compiler pnpm --filter ./packages/world-compiler test
+    say generators pnpm --filter ./packages/generators test
+    say conformance pnpm --filter ./packages/conformance test ;;
+  sim) say sim cargo test --release -p sim --lib --locked --no-fail-fast -- courses --nocapture; say driven cargo test -p worldd --lib --locked --no-fail-fast -- driven carrier lines ;;
+  ride) say ride cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=5 ;;
+  roads) say roads cargo test -p worldd --test driven --locked --no-fail-fast -- a_car_and_a_bicycle_keep --nocapture ;;
+  lines) say lines cargo test -p worldd --test edit_served --locked --no-fail-fast -- lines i10182 i4932 --nocapture --test-threads=4 ;;
+  way) cd ..; WORK=$root/.local/roads say way bash v2/tools/standing-sweep/tests/roads/run.sh; cp -r .local/roads/out .local/out/drives || true ;;
+  *) echo "no leg $1"; bad=1 ;;
+esac
+exit $bad
