@@ -115,6 +115,8 @@ test('#10182: a ride whose stops lie apart says its line: what it goes along, wh
   // One that hauls others along a way of its own: its riders may step off to both sides, never over an end.
   const train = copy(load('content/kinds/vehicles/locomotive.json'));
   assert.deepEqual(train.ride.line.hauls, ['eden:rail_wagon']);
+  // An engine somebody set off by its old entry holds a value here: with the field gone a world keeps that old entry (#10108).
+  assert.equal(train.state.under_way.n, 29);
   x = copy(train); delete x.ride.line.hauls; refused(x, 'ride.seats', 'one side');
   x = copy(train); x.points.cab_left.at_mm[0] = 0; refused(x, 'ride.seats', 'one side');
   // What a line hauls runs none of its own, whichever of the two is written later.

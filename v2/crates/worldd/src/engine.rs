@@ -17632,8 +17632,9 @@ fn trip_end(live: &Tree, thing: Id, ends: &[(u64, Value)], now: Micros) -> Optio
 
 /// The courses of the slots that move with their cabins (N14) of the rides `changed`, written onto each whose
 /// [`replica::schedule::F_SEAT_COURSES`] is not what its slots run now (`slots`, from its entry), or cleared on one whose
-/// slots no longer run (a ride a god edit moved where they do not): one entry of the world's a ride, so every copy and
-/// the page read where each slot and its rider are. A restart with the same entries writes nothing.
+/// slots no longer run (a ride a god edit moved where they do not, one whose entry a release changed): one entry of the
+/// world's a ride, so every copy and the page read where each slot and its rider are. A restart with the same entries
+/// writes nothing.
 fn slot_courses(live: &Tree, slots: &Slots, changed: &BTreeSet<Id>, now: Micros) -> Vec<Effect> {
     let mut by: BTreeMap<Id, BTreeMap<u64, Value>> =
         changed.iter().map(|t| (*t, BTreeMap::new())).collect();

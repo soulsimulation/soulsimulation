@@ -1881,8 +1881,14 @@ impl Slots {
         self.runs.iter().map(|(k, r)| (k.0, k.1, &r.course))
     }
 
-    /// The things whose runs were registered or retired (a start, a god edit) since this was last asked: the world
-    /// writes their courses again (N14).
+    /// `thing` holds courses of its slots an earlier start wrote (#10108): it is among the changed, so that where its
+    /// slots run no more (an entry a release changed) those are cleared, and where they do nothing is written.
+    pub fn runs_written(&mut self, thing: Id) {
+        self.runs_changed.insert(thing);
+    }
+
+    /// The things whose runs were registered or retired (a start, a god edit) since this was last asked, and those with
+    /// courses written before ([`Slots::runs_written`]): the world writes their courses again (N14).
     pub fn runs_changed(&mut self) -> std::collections::BTreeSet<Id> {
         std::mem::take(&mut self.runs_changed)
     }
