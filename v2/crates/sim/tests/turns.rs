@@ -1927,3 +1927,54 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
         "two reaching the stair's two ends at once came within two radii: {nearest:?}"
     );
 }
+
+/// TRIAL: a few up and a few down, again and again in one world, each time to the places of those across.
+#[test]
+#[ignore]
+fn n42_few_on_the_stair() {
+    for n in [2usize, 3, 4, 6, 10] {
+        let outs: Vec<(usize, usize, i64)> = std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..4u64).map(|w| sc.spawn(move || {
+                let mut o = Vec::new();
+                for seed in (0..240u64).filter(|s| s % 4 == w) { o.push(few(seed, n)); }
+                o
+            })).collect();
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        println!("N42F {n} up {n} down: walks {} lost {} starts with a loss {} of {} last {}", outs.iter().map(|o| o.0).sum::<usize>(), outs.iter().map(|o| o.1).sum::<usize>(), outs.iter().filter(|o| o.1 > 0).count(), outs.len(), outs.iter().map(|o| o.2).max().unwrap());
+    }
+}
+
+fn few(seed: u64, n: usize) -> (usize, usize, i64) {
+    let (mut t, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let l = t.buildings.iter().flat_map(|b| b.links.iter()).find(|l| l.kind == Kind::Stairs).expect("the stair").clone();
+    let (mut down, mut up) = (spots(&t, f0), spots(&t, f1));
+    // Near the stair's ends: they meet there.
+    let end = |k: usize| l.ends[k].unwrap();
+    let k0 = usize::from(end(0).floor != f0);
+    let (e0, e1) = (end(k0).middle(), end(1 - k0).middle());
+    let d = |a: Vec3, b: Vec3| i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2);
+    down.sort_by_key(|p| d(*p, e0)); up.sort_by_key(|p| d(*p, e1));
+    down.truncate(4 * n); up.truncate(4 * n);
+    let mut s = Seed(seed + 1);
+    shuffle(&mut down, &mut s);
+    shuffle(&mut up, &mut s);
+    let mut c = Runner::new(TICK);
+    let mut ladder = Ladder::new();
+    for k in 0..n as u64 {
+        for (who, from, to, at, goal) in [(id(1 + k), f0, f1, down[k as usize], up[k as usize]), (id(101 + k), f1, f0, up[k as usize], down[k as usize])] {
+            let body = stand(&t, who, from, at);
+            let legs = walk(&mut c, &mut t, body, SPEED, to, goal).unwrap_or_else(|e| panic!("no plan: {}: {}", e.name, e.detail));
+            ladder.add(who, who, SPEED, to, goal, legs);
+        }
+    }
+    let mut last = 0;
+    for tick in 0..12_000 {
+        if ladder.done(&c) { break; }
+        ladder.step(&mut c, &mut t).unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        last = tick;
+    }
+    let lost = (0..n as u64).flat_map(|k| [id(1 + k), id(101 + k)]).filter(|w| !matches!(c.ended.get(w), Some((_, replica::host::Progress::Done)))).count();
+    (2 * n, lost, last)
+}
