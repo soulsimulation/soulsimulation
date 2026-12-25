@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, WALLS_UP } from './ground-light.ts';
+import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, heights, HEIGHTS_GLSL, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, ROOF_HIGH_GLSL, WALLS_UP } from './ground-light.ts';
 import './index.ts';
 import { lookFrames, lookPatches, type LookFrameContext, type LookShader } from './registry.ts';
 import { volumeShell } from './groups/volume.ts';
@@ -172,6 +172,18 @@ void test('the grid tells a hall by a height over 0 and another roof by one unde
   assert.equal(under(room, asks(3.3, -1)), 1, 'the ceiling, which is the roof the grid knows'); assert.ok(under(room, asks(3.3, -0.8)) > 0.9, 'a sloping one'); assert.equal(under(room, asks(3.4, 1)), 0, 'the top of the roof');
   assert.equal(under(0, asks(0.7, -1)), 0, 'the lower side of a bench in the open'); assert.equal(asks(2, 0), 2, 'a wall');
 });
+void test('a house of two storeys is indoors on both: its lowest ceiling alone would put the upper one on a roof, in the open', () => {
+  const uCut = 2.4, uRoof = 8.4, m = heights(); assert.equal(m.blendEquation, THREE.MaxEquation); assert.equal(m.depthTest, false, 'nothing hides anything');
+  // what is over one place, metres over the ground: ceiling, floor upstairs, a ceiling there, the roof; the card keeps the largest of each
+  const seen = (over: number[]) => HEIGHTS_GLSL.map((glsl) => over.reduce((most, vHigh) => Math.max(most, sum(glsl, { vHigh, uRoof, uCut })), 0));
+  const grid = (over: number[], tops = true) => { const [low, any, top] = seen(over); assert.equal(any, 1); return sum(HIGH_GLSL, { walled: 0, hallHigh: 0, uRoofs: 1, covered: 1, roofHigh: sum(ROOF_HIGH_GLSL.replace('uMin.y', 'foot'), { lowest: uRoof - low, highest: tops ? uCut + top : uCut, foot: -0.5 }) }); };
+  const inside = (number: number, up: number, facing: number) => sum(UNDER_GLSL, { number, high: sum(ASKS_GLSL, { up: up + 0.5, facing }) }), near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1e-9, `${what}: ${a}`);
+  const house = [2.8, 3, 5.8, 6], before = grid(house, false), now = grid(house); near(before, -3.3, 'the first ceiling'); near(now, -6.5, 'the top of the house'); near(grid([...house].reverse()), now, 'drawn in any order');
+  for (const [what, up, facing] of [['floor', 0, 1], ['wall', 1.7, 0], ['ceiling', 2.8, -1]] as const) for (const number of [before, now]) near(inside(number, up, facing), 1, `${what} downstairs`);
+  for (const [what, up, facing] of [['floor', 3, 1], ['wall', 4.7, 0], ['ceiling', 5.8, -1]] as const) { near(inside(before, up, facing), 0, `${what} upstairs, by the first ceiling`); near(inside(now, up, facing), 1, `${what} upstairs`); }
+  near(inside(now, 6, 1), 0, 'the top of the roof'); near(inside(now, 5.99, 0.7), 0, 'a slope of it'); near(grid([2.8, 3]), -3.5, 'a house of one storey ends at its own top');
+  near(inside(grid([2.8, 3, 14.2]), 13, 0), 1, 'the fifth storey, over the height at which roofs are looked for'); assert.deepEqual(seen([12]).slice(0, 2), [0, 0], 'a crown high up is no roof');
+});
 void test('rooms wait for a closed hall that is to come: its own roof is none of theirs', () => {
   const light = new GroundLight() as unknown as { hall: { mask: object; seen: boolean } | null; noHall: object | null; rooms(now: unknown): boolean }, mask = {}, now = (more: object) => ({ tuning: { roofs: 1 }, shell: null, noHall: false, ...more });
   assert.equal(light.rooms(now({ noHall: true })), true, 'no hall is named, or it is not there'); assert.equal(light.rooms(now({})), false, 'its walls are still summed up');
@@ -193,10 +205,10 @@ void test('without a value for roofs a material is as it was; with one it asks b
 });
 
 void test('the outer side of a roofed wall is outside down to its foot, wherever the cells fall, and its inner side inside', () => {
-  for (const across of [128, 256]) for (const slant of [0, 0.3, 0.52, 0.785]) for (let phase = 0; phase < 4; phase += 0.2) for (let along = 0; along < 22; along += 0.7) for (const y of [0.1, 1.3, 2.4]) {
-    // a roof 3.3 m over the grid's foot on one side of a wall at this slant; what the grid holds of it fades out past its edge as `covered` does
-    const cell = across / 96, blur = across / 64, nx = Math.cos(slant), nz = Math.sin(slant), what = `${across} ${slant} ${phase} ${along} ${y}`;
-    const cellAt = (i: number, j: number) => sum(HIGH_GLSL, { walled: 0, hallHigh: 0, uRoofs: 1, covered: THREE.MathUtils.smoothstep(0.5 + (phase - ((i + 0.5) * nx + (j + 0.5) * nz) * cell) / (2 * blur), 0.2, 0.8), roofHigh: 3.3 });
+  for (const roofHigh of [3.3, 6.5, 9.6]) for (const across of [128, 256]) for (const slant of [0, 0.3, 0.52, 0.785]) for (let phase = 0; phase < 4; phase += 0.2) for (let along = 0; along < 22; along += 0.7) for (const y of [0.1, 1.3, 2.4]) {
+    // a roof that high over the grid's foot on one side of a wall at this slant; what the grid holds of it fades out past its edge as `covered` does
+    const cell = across / 96, blur = across / 64, nx = Math.cos(slant), nz = Math.sin(slant), what = `${roofHigh} ${across} ${slant} ${phase} ${along} ${y}`;
+    const cellAt = (i: number, j: number) => sum(HIGH_GLSL, { walled: 0, hallHigh: 0, uRoofs: 1, covered: THREE.MathUtils.smoothstep(0.5 + (phase - ((i + 0.5) * nx + (j + 0.5) * nz) * cell) / (2 * blur), 0.2, 0.8), roofHigh });
     const a = (off: number) => { const u = (off * nx - along * nz) / cell - 0.5, v = (off * nz + along * nx) / cell - 0.5, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j; return (cellAt(i, j) * (1 - f) + cellAt(i + 1, j) * f) * (1 - g) + (cellAt(i, j + 1) * (1 - f) + cellAt(i + 1, j + 1) * f) * g; };
     const side = (off: number, way: number) => sum(UNDER_GLSL, { number: a(off + way * Math.max(1.5, ASKED * cell)), high: y + 0.5 });
     assert.ok(side(phase, 1) < 0.02, `outer side, ${what}: ${side(phase, 1)}`); assert.ok(side(phase, -1) > 0.85 || y > 2, `inner side, ${what}: ${side(phase, -1)}`);
