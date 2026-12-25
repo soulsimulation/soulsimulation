@@ -22,6 +22,7 @@ const LOOSE = 0.045;                  // cycles a foot may be late to go up or e
 const LIFT = 0.024, SEE = 1400, EVERY = 50;
 const PART = 0.020;                   // seconds: the longest part of a step made at once
 const BACK = 250, ASLEEP = 250;       // ms the clock may go back, or miss, before the body is put down anew where it is
+const SLOPE = [0.18, 0.36];           // rise of the ground from which it goes with care, and at which it does so fully: 10 and 20 degrees
 const STEP = 0.010;                   // metres: more than this at once is an edge, not a slope
 const FAR = 300;                      // mm it may move in one step before the same
 const GROUP = [0, 0.5, 0, 0.5, 0, 0.5]; // left front, right middle, left back go together; then the others
@@ -54,6 +55,8 @@ export class Walk {
   private readonly head = [new Spring(15, 0.82), new Spring(13, 0.85), new Spring(11, 0.75)];
   private readonly body = [new Spring(9, 0.9), new Spring(10, 0.7), new Spring(10, 0.8), new Spring(6, 0.9)]; // height, pitch, roll, yaw
   private readonly slope = [new Spring(7, 1), new Spring(7, 1), new Spring(9, 1)];
+  /** On a slope the feet stand nearer together and the steps are shorter, and more: 0 on the level, where nothing changes. */
+  private care = 0;
   private readonly push = new Spring(16, 1);
   private readonly feeler: Spring[] = [];
   /** How much of its standing life (alive.ts) is in the body, and in the head, which may have something to look at. */
@@ -68,14 +71,16 @@ export class Walk {
 
   /** Where a foot belongs when the body is at `g`. `run` draws the forelegs in, which stand far out in front at rest. */
   private stand(leg: number, g: { x: number; z: number; yaw: number }, run = 0): V {
-    const at = LEGS[leg].foot, f = [at[0], 0, at[2] - (leg % 3 === 0 ? 0.026 : 0) * run], c = Math.cos(g.yaw), s = Math.sin(g.yaw), k = this.size;
+    const at = LEGS[leg].foot, f = [at[0], 0, at[2] - (leg % 3 === 0 ? 0.026 : 0) * run], c = Math.cos(g.yaw), s = Math.sin(g.yaw), k = this.size * (1 - 0.22 * this.care);
     const x = g.x + (f[0] * c + f[2] * s) * k, z = g.z + (-f[0] * s + f[2] * c) * k;
     return [x, this.ground(x, z, this.place.y), z];
   }
-  private cycle(v: number) { return mix(CYCLE, CYCLE_HURRY, smooth(0.30, 0.65, v / this.size)) * this.size; }
+  private cycle(v: number) { return mix(CYCLE, CYCLE_HURRY, smooth(0.30, 0.65, v / this.size)) * this.size * (1 - 0.2 * this.care); }
+  /** Whether it stands and does not turn, so that what turns it between two moments is what it stands on: a boat. */
+  private borne(a: State, b: State) { return !a.speed && !b.speed && a.doing !== 'turns' && b.doing !== 'turns'; }
   /** Ground covered between two moments, in cycles. */
-  private cover(a: State, b: State) {
-    const w = b.went >= a.went ? b.went - a.went : b.went, r = Math.abs(angleTo(yawOf(b), yawOf(a)));
+  private cover(a: State, b: State, borne = this.borne(a, b)) {
+    const w = b.went >= a.went ? b.went - a.went : b.went, r = borne ? 0 : Math.abs(angleTo(yawOf(b), yawOf(a)));
     return (w / 1000 + r * TURN_R * this.size) / this.cycle(b.speed / 1000);
   }
   /** The way ahead as far as it is known, and where (in cycles) the body comes to rest on it. */
@@ -83,7 +88,8 @@ export class Walk {
     const list: Glimpse[] = [{ x: now.x / 1000, z: now.z / 1000, yaw: this.place.yaw, p: this.p }]; let a = now, idle = 0, rest = Infinity;
     for (let k = EVERY; k <= SEE; k += EVERY) {
       const b = at(now.t + k); if (!b) break;
-      const d = this.cover(a, b), l = list[list.length - 1]; list.push({ x: b.x / 1000, z: b.z / 1000, yaw: l.yaw + angleTo(yawOf(b), l.yaw), p: l.p + d });
+      // Without what carries it: the feet go along with that when it comes.
+      const d = this.cover(a, b), l = list[list.length - 1], own = a.speed || b.speed ? 1 / 1000 : 0; list.push({ x: l.x + (b.x - a.x) * own, z: l.z + (b.z - a.z) * own, yaw: l.yaw + angleTo(yawOf(b), l.yaw), p: l.p + d });
       idle = d < 0.004 ? idle + 1 : 0; if (idle >= 3) { rest = l.p + d; break; }
       a = b;
     }
@@ -102,6 +108,8 @@ export class Walk {
     this.feet.length = 0;
     LEGS.forEach((_, i) => { const at = this.stand(i, g); this.feet.push({ at, up: false, from: at, to: at, p0: 0, p1: 0, k: Math.floor(this.p + GROUP[i]) - 1, clock: 0, toe: 0, most: 1, late: 0, early: 0, cut: false, u: 0 }); });
     for (const q of [...this.head, ...this.body, ...this.slope, ...this.feeler, this.push]) q.set(0);
+    // Put down on a slope it stands as the slope lies, at once.
+    const { fall, roll, high } = this.lie(); [fall, roll, high].forEach((v, i) => this.slope[i].set(v)); this.care = this.steep(); this.body[0].set(-0.022 * this.care);
     const share = s.speed === 0 ? CALM[s.doing] : undefined; this.calm[0].set(share === undefined ? 0 : 1); this.calm[1].set(share ?? 0);
     this.last = s; this.sunk = 0; this.began = this.p;
   }
@@ -118,16 +126,28 @@ export class Walk {
     return this.pose;
   }
   private part(now: State, dt: number, at: Ahead) {
-    const was = this.last!, g = this.place, yaw0 = g.yaw, y0 = g.y;
-    this.p += this.cover(was, now); this.last = now;
+    const was = this.last!, g = this.place, yaw0 = g.yaw;
+    // Just before its own turn begins its heading is on the way there already: that is its own.
+    const borne = this.borne(was, now) && (now.heading === was.heading || at(now.t + 100)?.doing !== 'turns'), y0 = g.y + (was.speed || now.speed ? 0 : this.bear(was, now, borne));
+    this.p += this.cover(was, now, borne); this.last = now;
     g.x = now.x / 1000; g.z = now.z / 1000; g.yaw += angleTo(yawOf(now), g.yaw); g.y = this.ground(g.x, g.z, now.y / 1000);
     // At the edge of something laid down the ground under the body steps: the body does not, its feet lift it.
     if (Math.abs(g.y - y0) > STEP) this.slope[2].x -= (g.y - y0) / this.size;
-    const v = now.speed / 1000, push = dt > 0 ? (v - this.speed) / dt : 0, spin = dt > 0 ? (g.yaw - yaw0) / dt : 0; this.speed = v;
+    const v = now.speed / 1000, push = dt > 0 ? (v - this.speed) / dt : 0, spin = dt > 0 && !borne ? (g.yaw - yaw0) / dt : 0; this.speed = v;
     const { list, rest } = this.look(now, at), resting = rest - this.p < 0.012;
     this.still = resting ? this.still + dt : 0; if (resting) this.began = this.p;
     this.walk(list, rest, resting, dt);
     this.carry(now, list, push, spin, dt, at);
+  }
+
+  /** With no speed of its own its feet are places on what it stands on, and go with that; they turn with it too, but for its own
+   *  turn (`turns` false). How far that rose under it, metres. */
+  private bear(was: State, now: State, turns: boolean) {
+    if (was.x === now.x && was.y === now.y && was.z === now.z && was.heading === now.heading) return 0;
+    const [x, z] = [was.x / 1000, was.z / 1000], up = this.ground(x, z, now.y / 1000) - this.ground(x, z, was.y / 1000), a = turns ? angleTo(yawOf(now), yawOf(was)) : 0, c = Math.cos(a), s = Math.sin(a);
+    const go = ([fx, fy, fz]: V): V => [now.x / 1000 + (fx - x) * c + (fz - z) * s, fy + up, now.z / 1000 - (fx - x) * s + (fz - z) * c];
+    for (const f of this.feet) { f.at = go(f.at); f.from = go(f.from); f.to = go(f.to); }
+    return up;
   }
 
   /** How far (in cycles) a group's feet stand behind their places, seen along the way the body goes; below 0 ahead of them. */
@@ -180,6 +200,15 @@ export class Walk {
     else if (this.still < 0.06 + dt * 2 || F.some((f, i) => f.k !== Math.floor(this.p + GROUP[i]) - 1)) { this.p = Math.ceil(this.p) + HOLD - 0.01 + (chance(this.seed, Math.round(this.p)) < 0.5 ? 0 : 0.5); F.forEach((f, i) => { f.k = Math.floor(this.p + GROUP[i]) - 1; }); }
   }
 
+  private steep() { return smooth(SLOPE[0], SLOPE[1], Math.hypot(Math.tan(this.slope[0].x), Math.tan(this.slope[1].x))); }
+
+  /** The feet as the body sees them, and how the ground lies under those that are down. */
+  private lie() {
+    const own = this.feet.map((f) => this.own(f.at)), mean = own.reduce((s, q) => s + q[1], 0) / 6;
+    const side = (pick: (i: number) => boolean) => { let s = 0, n = 0; own.forEach((q, i) => { if (!this.feet[i].up && pick(i)) { s += q[1]; n++; } }); return n ? s / n : mean; };
+    return { own, fall: Math.atan2(side((i) => i % 3 === 2) - side((i) => i % 3 === 0), 0.27), roll: Math.atan2(side((i) => i < 3) - side((i) => i >= 3), 0.27), high: side(() => true) };
+  }
+
   /** The body on its feet, the head, the feelers: then every bone. */
   private carry(now: State, list: Glimpse[], push: number, spin: number, dt: number, at: Ahead) {
     const S = this.seed, t = now.t / 1000, g = this.place, k = this.size, doing = now.doing, moves = clamp(this.speed / (0.16 * k) + Math.abs(spin) * 0.35);
@@ -201,14 +230,14 @@ export class Walk {
     else if (doing === 'walks') { hy = clamp(clamp(soon(0.7) * 1.2, -0.4, 0.4) + 0.12 * glance(1.6, 1), -0.45, 0.45); hp = 0.05 + 0.04 * glance(1.3, 2); }
     else if (!all) { hy = 0.22 * glance(1.8, 1); hp = 0.05 * glance(1.8, 2); hr = 0.08 * glance(2.7, 3); }
     low -= 0.015 * smooth(0.28, 0.66, this.speed / k); // the faster, the closer to the ground
+    low -= 0.022 * this.care; // and on a slope, so that the legs reach down it
     const c = 2 * Math.PI * this.p, slow = this.push.to(clamp(push / k, -3, 3), dt);
     hy = this.head[0].to(hy, dt); hp = this.head[1].to(hp + 0.018 * moves * Math.sin(2 * c + 0.8), dt); hr = this.head[2].to(hr, dt);
 
     // The lie of the ground under the feet, then the small life of the trunk: it dips at each change of legs, leans into speed.
-    const own = this.feet.map((f) => this.own(f.at)), mean = own.reduce((s, q) => s + q[1], 0) / 6;
-    const side = (pick: (i: number) => boolean) => { let s = 0, n = 0; own.forEach((q, i) => { if (!this.feet[i].up && pick(i)) { s += q[1]; n++; } }); return n ? s / n : mean; };
-    const fall = Math.atan2(side((i) => i % 3 === 2) - side((i) => i % 3 === 0), 0.27), roll = Math.atan2(side((i) => i < 3) - side((i) => i >= 3), 0.27);
-    const dy = this.slope[2].to(side(() => true), dt) + this.body[0].to(low, dt) + moves * (0.0048 * Math.cos(2 * c) + 0.0012 * Math.sin(c + 0.6)) + (1 - moves) * 0.0016 * Math.sin(t * 1.9 + S);
+    const { own, fall, roll, high } = this.lie();
+    this.care = this.steep();
+    const dy = this.slope[2].to(high, dt) + this.body[0].to(low, dt) + moves * (0.0048 * Math.cos(2 * c) + 0.0012 * Math.sin(c + 0.6)) + (1 - moves) * 0.0016 * Math.sin(t * 1.9 + S);
     const p = this.body[1].to(lean - 0.030 * slow, dt) + this.slope[0].to(fall, dt) + moves * 0.014 * Math.sin(2 * c + 0.9), r = this.body[2].to(-0.08 * clamp(spin, -3, 3) * this.speed, dt) + this.slope[1].to(roll, dt) + moves * 0.036 * Math.sin(c + 0.35), w = this.body[3].to(turnBody, dt) + moves * 0.022 * Math.cos(c);
     const M = this.pose, b = life ? life.body.map((v) => v * all) : null, E = b ? euler(w + b[3], p + b[4], r + b[5]) : euler(w, p, r);
     if (life) { hy += life.head[0] * inHead; hp += life.head[1] * inHead; hr += life.head[2] * inHead; }
@@ -244,7 +273,7 @@ export class Walk {
       if (f.up && f.from[1] - f.to[1] > STEP) need = Math.max(need, lack(leg, [own[i][0], (f.to[1] - g.y) / k, own[i][2]], 0) * smooth(0, 0.75, f.u));
     });
     const deep = Math.max(Math.min(need, 0.06), this.sunk * Math.exp(-dt * 7));
-    this.sunk = Math.max(Math.min(deep, this.sunk + dt * 0.30), Math.min(must, 0.06));
+    this.sunk = Math.max(Math.min(deep, this.sunk + dt * 0.30), Math.min(must, 0.06 + 0.02 * this.care));
     if (this.sunk > 1e-5) { M[1][13] -= this.sunk; for (let b = 2; b < bone; b++) M[b][13] -= this.sunk; carried = times(M[1], undo(this.list[1].bind)); }
     LEGS.forEach((leg, i) => {
       const q = reach(leg, put(carried, leg.hip), own[i], this.feet[i].toe);

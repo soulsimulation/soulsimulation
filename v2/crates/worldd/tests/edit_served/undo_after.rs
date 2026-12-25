@@ -14,17 +14,22 @@ fn left(got: &Got) -> Vec<(&str, Option<u64>, &str)> {
 }
 
 /// A served world with a few of the library's things, one Soul beside where they are placed.
-struct Yard {
-    w: Seeded,
-    socket: PathBuf,
+pub(super) struct Yard {
+    pub(super) w: Seeded,
+    pub(super) socket: PathBuf,
     author: (Id, Actor),
-    served: Option<Served>,
+    pub(super) served: Option<Served>,
     /// The creator's next intent.
     next: std::cell::Cell<u64>,
 }
 
 impl Yard {
     fn new(tag: &str) -> Yard {
+        Yard::on(tag, &testworld::generate(1, 0).unwrap().text, (-40, 30))
+    }
+
+    /// The same in the world of these facts, its Soul at `at`, m.
+    pub(super) fn on(tag: &str, text: &str, at: (i64, i64)) -> Yard {
         let d = scratch(tag);
         let entries = d.join("entries");
         std::fs::create_dir_all(&entries).unwrap();
@@ -41,8 +46,7 @@ impl Yard {
             let name = file.rsplit('/').next().unwrap();
             std::fs::copy(kinds.join(file), entries.join(name)).unwrap();
         }
-        let text = testworld::generate(1, 0).unwrap().text;
-        let w = seed_entries(&d, &text, 1, (-40, 30), Some(&entries));
+        let w = seed_entries(&d, text, 1, at, Some(&entries));
         let author = creator(0xc9);
         static_creator(&w, author.0);
         let socket = d.join("s");
@@ -84,7 +88,7 @@ impl Yard {
         member_bay::edit_from(&self.w, &self.socket, self.author, self.seq(), &[op], true)
     }
 
-    fn place(&self, plain: &str, at: [i64; 2]) -> Id {
+    pub(super) fn place(&self, plain: &str, at: [i64; 2]) -> Id {
         let op = Op::Place {
             name: 1,
             kind: self.kind(plain),
@@ -97,7 +101,11 @@ impl Yard {
     }
 
     fn undo(&self) -> Got {
-        member_bay::undo_from(&self.w, &self.socket, self.author, self.seq())
+        self.ask(&Asked::Undo)
+    }
+
+    pub(super) fn ask(&self, asked: &Asked) -> Got {
+        member_bay::asks_from(&self.w, &self.socket, self.author, self.seq(), asked)
     }
 
     fn stands(&self, node: Id) -> bool {
@@ -166,13 +174,13 @@ fn used_since(tag: &str, plain: &str, edit: Edit, does: impl Fn(&Yard, &mut Hand
     said
 }
 
-fn walks(y: &Yard, soul: &mut Hand, [x, z]: [i64; 2]) {
+pub(super) fn walks(y: &Yard, soul: &mut Hand, [x, z]: [i64; 2]) {
     soul.walk_to(y.w.ground, v3(x * 1000, 0, z * 1000));
     let got = socket_end(&mut soul.s);
     assert_eq!(got.kind, 1, "the walk to ({x}, {z}): {got:?}");
 }
 
-fn does(soul: &mut Hand, verb: &str, on: Id) {
+pub(super) fn does(soul: &mut Hand, verb: &str, on: Id) {
     let got = soul.act(verb, on, BTreeMap::new());
     assert_eq!(got.kind, 1, "{verb}: {got:?}");
 }
@@ -365,6 +373,63 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
     asks("and undone", Asked::Undo);
     assert_eq!(now(), was);
     assert!(walks(inside), "through the door that is back");
+    drop(y.served);
+}
+
+/// Three stools in a row are taken away, and in one tick a Soul sets a fourth down where they stood and the creator takes
+/// the removal back. The undo waits in the line behind the set-down (#10418), and is looked at on the world as it is when
+/// its turn comes: what stands in the fourth's place by then comes back beside it.
+#[test]
+fn i10418_what_came_while_an_undo_waited_in_the_line_is_stood_beside() {
+    let y = Yard::new("i10418-undo-waits");
+    let fourth = y.place("eden:stool", FIRST);
+    let row = [-400, 0, 400].map(|x| y.place("eden:stool", [THERE[0] + x, THERE[1]]));
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    walks(&y, &mut ada, [FIRST[0], FIRST[1] - 700]);
+    let thing = vec![Value::Bytes(b"thing".to_vec()), fourth.to_value()];
+    let named = Value::Array(vec![Value::Array(thing)]);
+    let me = body_of(&y.w, ada.soul);
+    let got = ada.act("eden:pick_up", me, BTreeMap::from([(1, named)]));
+    assert_eq!(got.kind, 1, "it is picked up: {got:?}");
+    let gone = row.map(|id| Op::Remove {
+        node: Ref::Node(id),
+    });
+    let gone = member_bay::try_edit_from(&y.w, &y.socket, y.author, y.seq(), &gone, true);
+    assert_eq!(gone.kind, 1, "the row is taken away: {gone:?}");
+    // Straight up to where they stood, so it goes down there.
+    for off in [3_000, 700] {
+        walks(&y, &mut ada, [THERE[0], THERE[1] - off]);
+    }
+
+    let mut creator = connect_socket(&y.socket);
+    let within = Some(Duration::from_secs(60));
+    creator.set_read_timeout(within).unwrap();
+    let here = Value::Text(Name::new("place:here").unwrap());
+    ada.send("hands:set-down", fourth, BTreeMap::from([(1, here)]));
+    let sequence = y.seq();
+    let asked = asked_intent(&y.w, y.author.1, sequence, gone.version, &Asked::Undo);
+    let length = u32::try_from(asked.len()).unwrap().to_be_bytes();
+    creator.write_all(&length).unwrap();
+    creator.write_all(&asked).unwrap();
+    let clock = clock_of(&y.w.dir);
+    clock_sent(&creator, clock.as_ref(), y.author.0, sequence);
+    let down = socket_end(&mut ada.s);
+    let back = socket_end(&mut creator);
+    let at = |id| where_is(&y.w, id).2;
+    let (its, theirs) = (at(fourth), row.map(|id| y.stands(id).then(|| at(id))));
+    println!("WAITED {down:?}, at {its:?}; {back:?}, at {theirs:?}");
+    assert_eq!((down.kind, back.kind), (1, 1));
+    assert!(!back.left.is_empty(), "it went down where they stood");
+    for (id, fact, _, why, other) in &back.left {
+        let said = (row.contains(id), fact.as_str(), why.as_str(), *other);
+        assert_eq!(said, (true, "place", "beside", Some(fourth)));
+    }
+    for there in theirs {
+        let there = there.expect("all three are back");
+        let off = [there.x - its.x, there.z - its.z].map(|v| (v / 1_000).pow(2));
+        let off = off.iter().sum::<i64>().isqrt();
+        assert!(off >= 355, "clear of the fourth, 360 mm wide: {off} mm");
+    }
     drop(y.served);
 }
 

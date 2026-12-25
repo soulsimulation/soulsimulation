@@ -737,8 +737,13 @@ pub fn carry_past(
             // A link taken in turns (#6263): its crossing lands only on a spot APART from every body, standing there
             // or being carried to land there: the end's middle, else the nearest free spot along the end the link's
             // width leaves room for; and at its end it is held for good, never set down on a body, landing on a free
-            // spot along the end if one stands where it lands then ([`Controller::hold_along`]).
-            Ok(Some(mut t)) if links.in_turns(link) && !controller.oncoming(body, &t) => {
+            // spot along the end if one stands where it lands then ([`Controller::hold_along`]). Nor does it set out
+            // abreast of one already on the line (#10258): it stands and asks again, below.
+            Ok(Some(mut t))
+                if links.in_turns(link)
+                    && !controller.oncoming(body, &t)
+                    && !controller.abreast(body, &t, LANDING_ROOM) =>
+            {
                 let landed = landings.get_or_insert_with(|| {
                     controller
                         .ids()
@@ -1513,8 +1518,17 @@ impl Across<'_> {
             };
             // a node under a parent with no place (one moving) has no frame to carry a point by
             let place = n.place()?;
-            origin = place
-                .position
+            // A thing in a slot stands from the slot's point ([`crate::ground::scene::xform_to`]): a floor set in one
+            // is where it was put, not at its parent's foot (#9142).
+            let point = match n.slot() {
+                Some(s) => {
+                    crate::ground::scene::slot_point(self.tree, self.tree.handle(parent)?, s)?
+                }
+                None => Vec3::ZERO,
+            };
+            origin = point
+                .plus(place.position)
+                .ok()?
                 .plus(place.orientation.rotate(origin).ok()?)
                 .ok()?;
             turn = place.orientation.then(turn).ok()?;
@@ -1615,6 +1629,17 @@ pub(crate) fn near_points(
     });
     let end = move |(x, z)| (true, Vec3::new(at.x + x, at.y, at.z + z));
     std::iter::once((false, at)).chain(ends.into_iter().flatten().map(end))
+}
+
+/// The node `b` is met on, and where on it, the first its middle: where it stands or walks; held in a place, that place's point
+/// on the floor; and for one that lies two more ([`near_points`]). None for one on its way into a place or out of it.
+pub fn met(controller: &Controller, b: &Moved) -> Option<(Id, impl Iterator<Item = Vec3>)> {
+    let on = match (b.pose.support, b.pose.frame.slot) {
+        (replica::pose::Support::Slot, _) => controller.near().body(b.id).map(|(on, _)| on),
+        (_, None) => Some(b.pose.frame.node),
+        _ => None,
+    }?;
+    Some((on, near_points(controller, b).map(|(_, p)| p)))
 }
 
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.

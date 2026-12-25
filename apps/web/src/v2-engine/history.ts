@@ -79,6 +79,13 @@ export class V2History {
    *  as a default person, a preset's hover lift still applied (#5780). */
   private catalogue: readonly CatalogueBody[] | null = null;
   looks(bodies: readonly CatalogueBody[]): void { this.catalogue = bodies; }
+  /** The catalogue on its way: a past chunk is made once and kept, so a window asked for before it is in (a link to a
+   *  moment, opened cold: #10637) waits for it, `most` ms at most: without it the past is drawn in default people. */
+  private coming: Promise<unknown> = Promise.resolve();
+  looksComing(p: Promise<unknown>, most = 10_000): void {
+    let late: ReturnType<typeof setTimeout> | undefined;
+    this.coming = Promise.race([p.catch(() => {}), new Promise((ok) => { late = setTimeout(ok, most); })]).finally(() => clearTimeout(late));
+  }
 
   /** The world's first moment (µs), else the moment asked for: no seek walks to a day before it. */
   private floor: number | undefined;
@@ -155,13 +162,14 @@ export class V2History {
     const { ThingsPast, changesIn } = await import('./things-then.ts'), changes: number[] = [];
     this.things ??= new ThingsPast();
     const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
+    await this.coming;
     if (this.catalogue) bridge.looks(this.catalogue);
     bridge.listsSouls = false;
     bridge.movers = new MovedBodies(Infinity); // #10179
     await seededLooksReady().catch(() => {}); // the looks of Souls with none of their own: a past chunk is made once and kept
     const parts=this.parts?.fork(),bodies=new Map<string,string>(),weather:ReturnType<typeof weatherIn>=[],spans:{at:number;span:GroundSpan}[]=[];
     const now = (nowTick ?? to) * TICK_US;
-    let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null;
+    let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null, before: Seeked | null = null;
     const last = Math.min(endUs + STEP_US, at + limit * TICKS * TICK_US + BEHIND_US); // no bundle from here on is needed
     const take = () => { for(const [node,entity]of bridge.nativeBodies)bodies.set(node,entity);for (const c of bridge.view.takes.chunks) if (c.fromTick >= from && c.toTick <= to) got.set(c.fromTick, c); };
     // a chunk is made once the world is the bridge's lag past it, so the bundle after the window is read too
@@ -177,7 +185,8 @@ export class V2History {
       this.met(s); weather.push(...weatherIn(s)); changes.push(...changesIn(s));
       // #10286: a window that begins in this bundle has the gestures that began before it, if the one before was played
       const begun = this.begun.get(s.start); if (s.next !== null) { this.begun.set(s.next, underWay(s, begun)); if (this.begun.size > 12) this.begun.delete(this.begun.keys().next().value!); }
-      feedBundle(first && begun?.length ? { ...s, gestures: [...begun, ...(s.gestures ?? [])] } : s, bridge, parts, take, first, STEP_US, read);
+      feedBundle(first && begun?.length ? { ...s, gestures: [...begun, ...(s.gestures ?? [])] } : s, bridge, parts, take, first, STEP_US, read, before);
+      before = s;
       const span = this.grounds.get(s); if (span) spans.push({ at: s.timeline?.from ?? s.start, span });
       first = false;
       for (let t = Math.max(s.timeline?.transitions.at(-1)?.at ?? s.start, s.gestures?.at(-1)?.at ?? 0) + STEP_US; t < until + STEP_US && got.size < limit; t += STEP_US) {

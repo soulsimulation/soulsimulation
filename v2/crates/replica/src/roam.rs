@@ -19,9 +19,9 @@
 //!   ...], 2: speed, 3: [shortest, longest rest], 4: bow, 5: seed, 6: the formula}`, and [`F_ROAM_NOW`], the last change,
 //!   `{1: since, 2: [x, y, z], 3: facing, 4: glide, 5: went, 6: [[[x, y, z], speed, stay, 1 when it hurries, facing it
 //!   sees], ...], 7: last facing, 9: the way it glides}` (the last item of a run only when it stays for somebody, 9 only
-//!   when it is not 3). µm, µs and µm a second. A thing that has no walk holds an empty map, or none, in the first, and
-//!   may say in the second why ([`WHY`]). A walk of another formula than this one's ([`FORMULA`]) is not read: the thing
-//!   is at its home until the world has chosen it another.
+//!   when it is not 3). µm, µs and µm a second. A thing that has no walk holds an empty map, or none, in the first; one
+//!   with nowhere to go may say in the second why ([`WHY`]). A walk of another formula than this one's ([`FORMULA`]) is not
+//!   read: the thing is at its home until the world has chosen it another.
 //!
 //! Whole numbers only (T4 rule 3), no platform `sin` or `cos`: every copy agrees to the micrometre. Choices come from
 //! the seed and counters, never from the world's random source. A facing is a unit vector on the ground, `[x, z]` in
@@ -50,8 +50,9 @@ pub fn has_walk(fields: &BTreeMap<u64, Value>) -> bool {
     matches!(fields.get(&F_ROAM), Some(Value::Map(m)) if !m.is_empty())
 }
 
-/// The key of [`F_ROAM_NOW`] that says, beside an empty walk, why the thing stands where it was placed; and the one reason
-/// there is: neither there nor right beside it is ground it could walk on.
+/// The key of [`F_ROAM_NOW`] that says why the thing only stands: beside an empty walk where it was placed, beside one of one
+/// place, and the change that took it there, where it stopped. And the one reason there is: neither there nor right beside
+/// it is ground it could walk on.
 pub const WHY: u64 = 8;
 pub const NO_GROUND: &str = "souls:no-open-ground";
 

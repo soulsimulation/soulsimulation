@@ -95,13 +95,24 @@ fn a_carrier_who_leaves_a_build_stopped_for_good_is_let_go_with_the_part_at_rest
     );
 }
 
-/// #8717 part 1b, the set-down is refused. A body stands under the held part when the ten seconds are up: the part stays
+/// #8717 part 1b, the set-down is refused, and the crew has no place aside. A body stands under the held part when the
+/// ten seconds are up: the part stays
 /// in its crew's hands, and the build says that refusal, once, with the body it names and no fact of its own. Once the
 /// body has walked off the same ask goes through: the part rests and the place is passed over.
 #[test]
 fn a_set_down_refused_for_a_body_is_the_builds_wait_until_the_body_goes() {
     let clear = waits("member-wait-clear-f", None);
-    waits("member-wait-fixed-refused", Some((Blocker::Fixed, clear)));
+    let held = Some((Blocker::Fixed, clear));
+    waits("member-wait-fixed-refused-held", held);
+}
+
+/// #9242: the same body stays for good. Its crew carries the part aside, sets it down there and has its hands free; the
+/// place is passed over as ever, and nobody but the crew has moved.
+#[test]
+fn i9242_a_part_over_a_body_that_stays_is_carried_aside_and_set_down() {
+    let clear = waits("member-wait-clear-aside", None);
+    let stays = Some((Blocker::Fixed, clear));
+    waits("member-wait-fixed-refused-stays", stays);
 }
 
 /// #8717 part 1b, a carrier asks to leave while that set-down is refused: its crew says the same reason, the leave is
@@ -268,11 +279,11 @@ fn a_body_standing_where_the_part_goes_is_named_and_waited_for_a_minute() {
 
 const DECK: (&str, &str) = (
     "construction/deck_single.json",
-    "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
 );
 const SHADE: (&str, &str) = (
     "carpentry/shade_site.json",
-    "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
 );
 
 /// #9380. The stool blocks the exact station. The bystander keeps the
@@ -483,6 +494,16 @@ fn a_lift_a_body_holds_for_a_minute_is_ended_and_another_place_worked() {
     waits("member-wait-lift-held", Some((Blocker::Lift, NOWHERE)));
 }
 
+/// #9242: the one over the stock joins the build then. A member who stands idle there is sent off by the build, with no
+/// command of its own, and the stock comes down.
+#[test]
+fn i9242_a_member_under_a_lift_that_was_ended_is_walked_off() {
+    waits(
+        "member-wait-joins-lift-held",
+        Some((Blocker::Lift, NOWHERE)),
+    );
+}
+
 /// #9219 on a plan that is no rack: the shade's cloth, with no other place to work.
 #[test]
 fn a_shades_lift_a_body_holds_for_a_minute_is_ended_and_tried_again() {
@@ -655,14 +676,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let (file, hash, label, under) = if shade {
         (
             "carpentry/shade_site.json",
-            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
             if occupied { "bent_a" } else { "cloth" },
             if occupied { 0 } else { 4 },
         )
     } else {
         (
             "construction/deck_single.json",
-            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
             "joist_1_1",
             6,
         )
@@ -704,7 +725,10 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         short_soul(&w, 5);
     }
     let socket = d.join("s");
-    let server = serve_clocked(&w, &socket);
+    // A crew of two that finds no place aside (#9242) holds on; the shade's cloth is held by four, who look for none.
+    let holds_on = refused && !shade && (tag.ends_with("-leave") || tag.ends_with("-held"));
+    let no_aside = [("WORLDD_TEST_NO_ASIDE", "1")];
+    let server = serve_clocked_env(&w, &socket, if holds_on { &no_aside } else { &[] });
     server.line("listening ", 120);
 
     let point = |dx, dz| Vec3::new(x * 1000 + dx, 0, z * 1000 + dz);
@@ -1509,9 +1533,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             resumed.child.wait().unwrap();
             return NOWHERE;
         }
-        if !clears {
+        let joins = tag.contains("-joins-");
+        if joins {
+            let got = stranger_hand.act("activity:join", parent, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{got:?}");
+        } else if !clears {
             stranger_hand.walk_to(w.ground, off);
         }
+        let asked = stranger_hand.sequence;
         let rests = || where_is(&w, stock).0 == Some(w.ground);
         while !rests() {
             assert!(
@@ -1527,6 +1556,10 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         );
         assert_eq!(Some(where_is(&w, stock)), origin);
         assert_ne!(body_at(&w, stranger), stands);
+        assert_eq!(stranger_hand.sequence, asked);
+        if joins {
+            return NOWHERE;
+        }
         assert_eq!(said("souls:lift-cancelled").len(), 1);
         assert_eq!(said("souls:set-down").len(), 1);
         if clears {
@@ -2240,6 +2273,36 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         eprintln!("{tag}: down; the member walked {} mm off", off / 1000);
                         assert!(off > 0, "{tag}: it was walked off");
                         assert_eq!(stranger_hand.sequence, asked, "with no command of its own");
+                        replayed_state(&w, &served_copy(&w).0);
+                        return blocked_by.expect("a blocked build").1;
+                    }
+                    if tag.ends_with("-stays") {
+                        let mut decided = None;
+                        while where_is(&w, stock).0 != Some(w.ground) || decided.is_none() {
+                            let now = looked(served_copy(&w).0.tree());
+                            let since = world_since(&w, blocked_at);
+                            assert!(
+                                since < Duration::from_secs(40),
+                                "{tag}: never set down: {:?}, {now:?}",
+                                where_is(&w, stock)
+                            );
+                            pass(&w, Duration::from_millis(250));
+                            decided = decided.or_else(&passed_over);
+                        }
+                        let said = waits_since(&w, cursor, parent);
+                        let aside = said.iter().find(|(_, s)| {
+                            s.name == wait.name && s.words.ends_with("sets it down there")
+                        });
+                        let lies = where_is(&w, stock).2;
+                        eprintln!(
+                            "{tag}: down {:?} after its put was refused, {} mm from where it was held; said {aside:?}, \
+                             then {decided:?}",
+                            world_since(&w, blocked_at),
+                            flat(lies, Vec3::new(x, 0, z)) / 1000
+                        );
+                        assert!(aside.is_some(), "{said:?}");
+                        assert_eq!(body_at(&w, stranger), stood, "the body was not moved");
+                        assert_eq!(decided.unwrap().thing, thing, "passed over for the thing");
                         replayed_state(&w, &served_copy(&w).0);
                         return blocked_by.expect("a blocked build").1;
                     }
@@ -3644,6 +3707,12 @@ fn waits_since(w: &Seeded, from: usize, build: Id) -> Vec<(i64, Wait)> {
         .collect()
 }
 
+/// The names of the reasons [`waits_since`] finds, in order.
+pub(super) fn reasons_since(w: &Seeded, from: usize, node: Id) -> Vec<String> {
+    let said = waits_since(w, from, node).into_iter();
+    said.map(|(_, s)| s.name).collect()
+}
+
 /// What part `p` of the log says of `build`'s wait, each with its world time.
 fn waits_in(p: &replica::effects::Part, build: Id) -> impl Iterator<Item = (i64, Wait)> + '_ {
     p.effects
@@ -3887,7 +3956,7 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
     let kinds = root.join("content/kinds");
     let plan = pinned(
         &kinds.join("construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let entries = d.join("entries");
@@ -4278,7 +4347,7 @@ fn opposite_end(tag: &str, late: bool) {
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let plan = pinned(
         &kinds.join("construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let target = number(slots, "joist_1_1");
@@ -4453,13 +4522,13 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
     let (file, hash, goal) = if shade {
         (
             "carpentry/shade_site.json",
-            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
             "rail_l",
         )
     } else {
         (
             "construction/deck_single.json",
-            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
             "beam_1_high_l",
         )
     };

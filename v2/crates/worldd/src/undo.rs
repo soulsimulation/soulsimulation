@@ -15,7 +15,7 @@ use crate::measures;
 use aside::Settled;
 use replica::apply::Replica;
 use replica::edit::{Refused, Unsafe};
-use replica::effects::{Actor, Effect, Header, Part};
+use replica::effects::{Actor, Body, Change, ChangeRec, Effect, Header, Part};
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
@@ -23,6 +23,7 @@ use replica::rules::json::Value as Json;
 use replica::world_model::Kind;
 use sim::edit::PlannedMap;
 use sim::edit::safety::{self, Guard, Known, Stood, Who};
+use sim::edit::terrain;
 use sim::edit::undo::{Asides, Found, Held, Preview};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -35,6 +36,8 @@ pub struct Checked {
     pub guard: Guard,
     /// The guard for each body size other than the standard one (as an edit's, `sim::edit::plan_classes`).
     pub classes: BTreeMap<Size, Guard>,
+    /// Where it makes the open ground higher or lower: refused while a Soul stands there, as an edit is (#10541).
+    pub land: Option<terrain::Guard>,
     pub souls: Vec<Who>,
     pub maps: Option<PreparedMaps>,
     /// The places of the things it changes, filed as an edit's are.
@@ -42,6 +45,9 @@ pub struct Checked {
     /// What of `effects` stands beside its place and what is not among them, for another thing stands there by now, and
     /// what the things they move, remove or reshape stand through before them.
     pub found: Found,
+    /// What it was found from, to be looked at again whole when the walkers' map changed meanwhile (#10418): on the world
+    /// as it is then, another thing may stand in the way, or none.
+    pub would: Preview,
 }
 
 fn refused(name: &'static str, detail: impl Into<String>) -> Refused {
@@ -134,6 +140,8 @@ pub struct Ask<'a> {
     pub movers: &'a [sim::controller::BuildBasis],
     /// Where its time goes, recorded as an edit's (#5216, #8714).
     pub stages: &'a measures::EditStages,
+    /// Whether its asker still waits for it (#10418).
+    pub awaited: &'a dyn Fn() -> bool,
 }
 
 /// Off the clock: the creator, G2's rule on `town` (or on the copy's whole ground without one) and the maps.
@@ -150,6 +158,19 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     // A live claim's area is its holder's: the lead's undo may not reach into it (#3727).
     let would = &a.would;
     replica::edit::claims::judge_effects(a.copy, &would.effects)?;
+    // Asked on the world as it stood and looked at on a later copy (#10541): what it takes away can be gone by then.
+    let gone = |c: &ChangeRec| match c.change {
+        Change::Remove { node } => a.copy.tree().handle(node).is_none(),
+        _ => false,
+    };
+    let mut changes = would.effects.iter().flat_map(|e| match &e.body {
+        Body::Changes(cs) => cs.as_slice(),
+        _ => &[],
+    });
+    if changes.any(gone) {
+        let why = "the world changed since the undo was asked";
+        return Err(refused("edit.stale", why));
+    }
     let souls = buildsafe::judged(buildsafe::souls(a.copy, a.kinds), a.moving);
     let ground = buildsafe::open_ground(a.copy);
     let effects = would.effects.clone();
@@ -157,12 +178,15 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         effects,
         asides,
         held,
+        land,
     } = match ground {
         Some(ground) => {
+            let bodies: Vec<Id> = souls.iter().map(|s| s.body).collect();
             let w = aside::World {
                 copy: a.copy,
                 ground,
                 entries: a.entries,
+                bodies: &bodies,
             };
             let writes = (effects, would.exact.clone());
             let without = |held: &Held| would.without(held, a.copy);
@@ -172,6 +196,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
             effects,
             asides: Asides::new(),
             held: Held::default(),
+            land: None,
         },
     };
     let part = part_on(a.copy, effects.clone())?;
@@ -181,10 +206,11 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     // Each body class on the town's kept basis, as an edit's (#6285): no class's whole ground cut.
     let sizes: BTreeSet<Size> = a.sizes.values().copied().collect();
     a.stages.end(measures::EDIT_CHECK);
+    let entry = town.entry;
     let t = town.on(a.copy, ground, false);
     a.stages.end(measures::EDIT_TOWN);
     // The ground the guard cut is kept for the walkers' maps, as an edit's is (#3743, #8714).
-    let (guard, classes, kept) = match t {
+    let (guard, classes, kept) = match t.as_deref() {
         Some(t) => {
             let known = Known::of(t);
             safety::guard_kept_classes(a.copy.tree(), header, &part, &known, sizes)
@@ -202,12 +228,27 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     .map_err(unchecked)?;
     a.stages.end(measures::EDIT_PLAN);
     judge(&guard, &classes, a.sizes, &souls)?;
-    let places = Projection::of_undo(a.copy, &part, a.entries)?;
+    if let Some(land) = &land {
+        land.judge(&souls)?;
+    }
+    let mut places = Projection::of_undo(a.copy, &part, a.entries)?;
     a.stages.end(measures::EDIT_PLACES);
+    let part = Arc::new(part);
     let maps = a
         .source
-        .map(|s| PreparedMaps::prepare_undo(a.copy, Arc::new(part), kept, s, a.movers))
+        .map(|s| PreparedMaps::prepare_undo(a.copy, Arc::clone(&part), kept, s, a.movers))
         .transpose()?;
+    // #10384: where each place it brings back is taken from, on the ground it leaves.
+    if let Some(t) = t {
+        let live = maps.as_ref().and_then(|m| m.live.as_ref());
+        // An undo is never refused for this: where the ground can't be tried here, the commit finds what it can on it.
+        if let Err(e) = places.stands_after(t, &part, live, entry, None, a.awaited) {
+            if !(a.awaited)() {
+                return Err(e);
+            }
+            eprintln!("worldd: undo places not found off the clock: {}", e.detail);
+        }
+    }
     a.stages.end(measures::EDIT_MAPS);
     if let Some(live) = maps.as_ref().and_then(|m| m.live.as_ref()) {
         a.stages.ground_of(live);
@@ -217,6 +258,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         effects,
         guard,
         classes,
+        land,
         souls,
         maps,
         places,
@@ -225,6 +267,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
             held,
             stood,
         },
+        would: a.would,
     })
 }
 

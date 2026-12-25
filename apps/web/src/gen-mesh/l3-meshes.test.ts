@@ -10,6 +10,7 @@ import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-co
 import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
+import { Soup, drapeAreaSteps } from './soup.ts';
 import './roads.mesh.ts';
 import './water.mesh.ts';
 import './areas.mesh.ts';
@@ -246,4 +247,67 @@ test('where two roads of the same look cross, the rim of the round patch lies on
     assert.ok(lifts.length >= 24, `${lifts.length} corners on the rim`); return Math.max(...lifts);
   };
   assert.ok(Math.abs(rimAt('dirt') - 0.052) < 1e-3); assert.ok(Math.abs(rimAt('gravel') - 0.075) < 1e-3);
+});
+
+test('a worn road is ragged at its edges and as the ground is there, whole where roads meet, and no heavier than a new one', () => {
+  const made = (more: Record<string, unknown>) => {
+    const w = world(), look = { width: 8, material: 'asphalt', color: '#7d7871', kerb: false, lines: false, shoulder: 0, maxGrade: 0, ...more };
+    placeP(w, 'core/road@1', 'one', { path: [[-60, 0], [60, 0]] }, look); placeP(w, 'core/road@1', 'cross', { path: [[-30, -40], [-30, 40]] }, look); placeP(w, 'core/road@1', 'tee', { path: [[30, 0], [30, 40]] }, look);
+    return w;
+  };
+  const worn = made({ wear: 1 }), fresh = made({}), names = ['one', 'cross', 'tee'];
+  /** The corners of `one` between its crossings: how far out they lie, and how bright they are. */
+  const corners = (w: WorldModel) => { const out: { z: number; b: number }[] = []; draw(w, 'one')!.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (!g) return; const p = g.attributes.position, c = g.attributes.color; for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < 20) out.push({ z: Math.abs(p.getZ(i)), b: c.getY(i) }); }); return out; };
+  const edge = (w: WorldModel) => corners(w).filter((c) => c.z > 3.05), middle = (w: WorldModel) => corners(w).filter((c) => c.z < 1.5), mean = (l: { b: number }[]) => l.reduce((s, c) => s + c.b, 0) / l.length;
+  assert.ok(edge(fresh).every((c) => Math.abs(c.z - 4) < 1e-6), 'new: straight');
+  const out = edge(worn).map((c) => c.z); assert.ok(Math.max(...out) - Math.min(...out) > 0.3 && Math.max(...out) <= 4 + 1e-6 && Math.min(...out) >= 3 - 1e-6, `edge ${Math.min(...out)} to ${Math.max(...out)}`);
+  const apart = (w: WorldModel) => mean(edge(w)) - mean(middle(w));
+  assert.ok(apart(worn) > 0.04 && Math.abs(apart(fresh)) < 0.01, `its edge is greener, as the grass beside it: ${apart(worn)}, new ${apart(fresh)}`);
+  for (const at of [[-32.9, -8, -27.1, 8], [27.1, -2.9, 32.9, 8]] as [number, number, number, number][]) { const { bare } = paving(worn, names, at); assert.ok(bare < 0.6, `${bare.toFixed(2)} m² bare where they meet`); }
+  assert.ok(names.reduce((s, n) => s + tris(draw(worn, n)), 0) <= names.reduce((s, n) => s + tris(draw(fresh, n)), 0));
+});
+
+test('a highway has its middle line in its own colour, and old asphalt has cracks and mended squares on it (#10526)', () => {
+  const plain = { kerb: false, shoulder: 0, maxGrade: 0, width: 12, material: 'asphalt', color: '#6b7078' };
+  const made = (def: string, look: Record<string, unknown>) => { const w = world(); placeP(w, def, 'way', { path: [[-60, 0], [60, 0]] }, { ...plain, ...look }); return w; };
+  const count = (w: WorldModel, is: (r: number, g: number, b: number, z: number, y: number) => boolean) => { let n = 0; draw(w, 'way')!.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (!g) return; const p = g.attributes.position, c = g.attributes.color; for (let i = 0; i < p.count; i++) if (is(c.getX(i), c.getY(i), c.getZ(i), Math.abs(p.getZ(i)), p.getY(i))) n++; }); return n; };
+  const yellow = (r: number, g: number, b: number, z: number) => b < g * 0.5 && z < 0.1, white = (r: number, g: number, b: number, z: number) => b > 0.6 && z > 5;
+  const highway = made('core/street@1', { middle: '#c79a1e' }), street = made('core/street@1', {});
+  assert.ok(count(highway, yellow) > 40 && count(highway, white) > 100); assert.equal(count(street, yellow), 0);
+  const dark = (r: number, g: number, b: number) => g < 0.09, worn = made('core/road@1', { wear: 0.4 }), fresh = made('core/road@1', {});
+  assert.equal(count(fresh, dark), 0); assert.ok(count(worn, dark) > 20, `${count(worn, dark)}`);
+  const at = (w: WorldModel) => tris(draw(w, 'way')); assert.ok(at(worn) < 2 * at(fresh), `${at(worn)} of ${at(fresh)}`);
+});
+
+test('two wide painted grounds that overlap are the same triangles there, so the same one is on top at every point (#10526)', () => {
+  // each from its own corner, over ground that is flat to some millimetres
+  const w = world(), uneven = (x: number, z: number) => 3 + 0.004 * Math.sin(x / 2.3) * Math.cos(z / 1.9), flat = Object.create(w, { terrain: { value: Object.create(w.terrain, { sample: { value: uneven } }) } }) as WorldModel;
+  const areas: Record<string, [number, number][]> = { under: [[-131, -90], [140, -90], [140, 101], [-131, 101]], over: [[-97.3, -61.7], [203, -61.7], [203, 160], [-97.3, 160]] }, seen: Map<string, number>[] = [];
+  for (const [name, area] of Object.entries(areas)) {
+    placeP(w, 'core/lawn@1', name, { area }, { material: name === 'under' ? 'sand' : 'dirt' });
+    const plain = new Soup(); for (const _ of drapeAreaSteps(plain, area, 1.5, uneven, 0.02, () => [1, 1, 1])) { /* all */ }
+    const g = (draw(flat, name) as THREE.Mesh).geometry, p = g.attributes.position, n = g.index ? g.index.count : p.count, at = new Map<string, number>(); assert.equal(n / 3, plain.tris, `${name}: every square of its own`);
+    const c = [0, 0, 0].map(() => new THREE.Vector3());
+    for (let i = 0; i < n; i += 3) {   // the height at each whole metre
+      c.forEach((v, k) => v.fromBufferAttribute(p, g.index ? g.index.getX(i + k) : i + k)); const [a, b, d] = c, m = (b.x - a.x) * (d.z - a.z) - (d.x - a.x) * (b.z - a.z); if (Math.abs(m) < 1e-9) continue;
+      for (let x = Math.ceil(Math.min(a.x, b.x, d.x)); x <= Math.max(a.x, b.x, d.x); x++) for (let z = Math.ceil(Math.min(a.z, b.z, d.z)); z <= Math.max(a.z, b.z, d.z); z++) {
+        const u = ((x - a.x) * (d.z - a.z) - (d.x - a.x) * (z - a.z)) / m, v = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / m; if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) at.set(`${x},${z}`, a.y + u * (b.y - a.y) + v * (d.y - a.y));
+      }
+    }
+    seen.push(at);
+  }
+  let both = 0, apart = 0; for (let x = -94; x <= 137; x++) for (let z = -58; z <= 98; z++) { const a = seen[0].get(`${x},${z}`), b = seen[1].get(`${x},${z}`); assert.ok(a !== undefined && b !== undefined, `a hole at ${x},${z}`); both++; if (Math.abs(a - b) > 1e-5) apart++; }
+  assert.ok(both > 30_000); assert.equal(apart, 0, `at ${apart} of ${both} points one lies above the other`);
+});
+
+test('a way that is only a line draws nothing, and the road it runs on is whole and has no crossing with it', () => {
+  const made = (lane: Record<string, unknown> | null) => {
+    const w = world(), plain = { kerb: false, lines: false, shoulder: 0, maxGrade: 0 };
+    placeP(w, 'core/road@1', 'street', { path: [[-40, 0], [40, 0]] }, { ...plain, width: 8, material: 'asphalt' });
+    if (lane) placeP(w, 'core/track@1', 'lane', { path: [[-30, -12], [-10, 2.5], [10, 2.5], [30, -12]] }, { ...plain, width: 3, material: 'gravel', ...lane });
+    return w;
+  };
+  const alone = tris(draw(made(null), 'street')), line = made({ surface: false });
+  assert.equal(draw(line, 'lane'), null); assert.equal(tris(draw(line, 'street')), alone);
+  const seen = made({}); assert.ok(tris(draw(seen, 'lane')) > 0); assert.notEqual(tris(draw(seen, 'street')) + tris(draw(seen, 'lane')), alone);
 });

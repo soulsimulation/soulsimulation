@@ -285,6 +285,16 @@ function shownState(fields: Fields | undefined, d: Drawn): Record<string, boolea
   return power && !('on' in out) ? { ...out, on: out[power] !== 'off' } : out;
 }
 
+/** Whether a picture by a kind's own shape can show this field: its shapes or its table name it, or it says whether the thing
+ *  runs; a kind with tags is drawn by code that may read any of them. */
+const looksText = new WeakMap<object, string>();
+const reads = (d: Drawn, k: string): boolean => {
+  const make = d.def.make as unknown as { args?: Record<string, unknown> };
+  let text = looksText.get(make);
+  if (text === undefined) { const { looks_units: _u, ...args } = make.args ?? {}; looksText.set(make, text = JSON.stringify(args)); }
+  return !!d.def.tags?.length || k === 'on' || k === 'lit' || new RegExp(`(?<![\\w-])${k}(?![\\w-])`).test(text); // `"field":"full"` in a table, `@full&!open` in a `when`
+};
+
 /** What the look of a thing reads of a frame it is in or on, at any depth: where that stands (`placedOf`), whether it is a
  *  body (`inHand`), and the layer's thing it is (`entityOf`). */
 const UNDER = ['parent', 'slot', 'slots', 'pos', 'rot', 'kind', 'soul', 'origin'] as const satisfies readonly (keyof NodeLike)[];
@@ -549,6 +559,15 @@ export class CreatorKinds {
     return this.selfs.get(kind) ?? undefined;
   }
 
+  /** #10372: the state a thing of this record, today's or another moment's, is drawn by as the layer's `e` (`look` gives a
+   *  thing its state so); its words are not in it. */
+  stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, boolean | number | string> {
+    const d = [this.defs.get(n.kind), this.selfDrawn(n.kind), this.shapes.get(n.kind)].find((x) => x?.def.ref === e.def);
+    // without its origin: `thingState` hands on the words of a thing that has one
+    const state = d ? (d.fields ? Object.fromEntries(Object.entries(shownState(n.fields as Fields | undefined, d)).filter(([k]) => reads(d, k))) : {}) : drawnState(thingState({ ...n, origin: undefined }) ?? {}, (e.def ? resolvedDef(e.def) : null) as Parameters<typeof drawnState>[1]);
+    return { ...state, tint: tintState(n.tint) ?? '' };
+  }
+
   /** The layer's id of a node: its own origin when the world's scene draws it, else the one this class gives it. */
   private entityOf(id: string): string { const n = this.nodes.get(id); return n?.origin && layerDraws(n) ? n.origin : entityId(id); }
 
@@ -738,4 +757,7 @@ export class CreatorKinds {
 }
 
 // A callback into the live hook's existing catalogue; no duplicate registry or definition ownership.
-export const setHeldKinds = (kinds: CreatorKinds | null) => setHeldKindResolver(kinds ? entry => kinds.held(entry) : null);
+let live: CreatorKinds | null = null;
+/** The kinds the page's world draws by (for things-then.ts); null before there is one. */
+export const liveKinds = () => live;
+export const setHeldKinds = (kinds: CreatorKinds | null) => (live = kinds, setHeldKindResolver(kinds ? entry => kinds.held(entry) : null));

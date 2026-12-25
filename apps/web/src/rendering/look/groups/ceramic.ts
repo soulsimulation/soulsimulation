@@ -12,6 +12,7 @@ import type { LookTier } from '../tiered.ts';
 import { insidePicture, mirrorPlace } from './reflections.ts';
 import { lookMatches } from './subjects.ts';
 import { namesBody } from './surface.ts';
+import { drawnList } from '../drawn-list.ts';
 
 export const ceramic = {
   /** What is glazed ceramic: patterns as in `subjects`. None: nothing is drawn, read or worked out. */
@@ -112,9 +113,9 @@ const uniforms = {
   uCeramicScan: { value: new THREE.Vector4() }, uCeramicOwn: { value: new THREE.Vector4() }, uCeramicReach: { value: new THREE.Vector4() }, uCeramicTrim: { value: 0 }, uCeramicTrimFar: { value: new THREE.Vector2() },
   uCeramicDeep: colour(), uCeramicClay: colour(), uCeramicStain: colour(), uCeramicIron: colour(), uCeramicDust: colour(),
 };
-registerLookPatch({ id: 'ceramic', order: 40, uniforms, applies: glazed, patch: (shader) => patchGlaze(shader, THREE.ShaderChunk.common) });
+registerLookPatch({ id: 'ceramic', order: 40, named: true, uniforms, applies: glazed, patch: (shader) => patchGlaze(shader, THREE.ShaderChunk.common) });
 registerLookPatch({
-  id: 'ceramic-trim', order: 40, uniforms: { uCeramicBroad: uniforms.uCeramicBroad, uCeramicDust: uniforms.uCeramicDust, uCeramicTrim: uniforms.uCeramicTrim, uCeramicTrimFar: uniforms.uCeramicTrimFar },
+  id: 'ceramic-trim', order: 40, named: true, uniforms: { uCeramicBroad: uniforms.uCeramicBroad, uCeramicDust: uniforms.uCeramicDust, uCeramicTrim: uniforms.uCeramicTrim, uCeramicTrimFar: uniforms.uCeramicTrimFar },
   applies: (material, object, record, tier) => wanted(record, tier) && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && !!trimOf(material, object, record) && !glazed(material, object, record, tier),
   enter: (material, object, { record }) => {
     const m = material as THREE.MeshStandardMaterial, to = trimOf(m, object, record); if (!to) return;
@@ -125,7 +126,7 @@ registerLookPatch({
   patch: (shader) => patchTrim(shader, THREE.ShaderChunk.common),
 });
 registerLookPatch({
-  id: 'ceramic-scans', order: 40, uniforms: { uCeramicScan: uniforms.uCeramicScan, uCeramicOwn: uniforms.uCeramicOwn, uCeramicMirror: uniforms.uCeramicMirror, uCeramicNight: uniforms.uCeramicNight, uCeramicInside: uniforms.uCeramicInside, ...mirrorPlace },
+  id: 'ceramic-scans', order: 40, named: true, uniforms: { uCeramicScan: uniforms.uCeramicScan, uCeramicOwn: uniforms.uCeramicOwn, uCeramicMirror: uniforms.uCeramicMirror, uCeramicNight: uniforms.uCeramicNight, uCeramicInside: uniforms.uCeramicInside, ...mirrorPlace },
   applies: (material, object, record, tier) => coats(record, tier) && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && namesBody(record.ceramic.scans.of, object),
   patch: (shader) => patchCoat(shader, THREE.ShaderChunk.common),
 });
@@ -169,6 +170,6 @@ registerLookFrame({
       uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicTrimFar.value.set(...c.trimFar); uniforms.uCeramicReach.value.set(c.beside, c.corner, c.uneven, c.gather);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
-    shapes!.read(scene, renderer.renderLists.get(scene, 0).opaque as Drawn[], c, shot ? Infinity : FILL_MS, eye.setFromMatrixPosition(camera.matrixWorld));
+    shapes!.read(scene, drawnList(renderer, scene).opaque as Drawn[], c, shot ? Infinity : FILL_MS, eye.setFromMatrixPosition(camera.matrixWorld));
   },
 });

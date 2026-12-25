@@ -116,9 +116,9 @@ let refused = false;
 let fails = 0;
 
 /** `limitMs`: the read, body included, is given up after it (0: never). `head` (#8808) is given the first HEAD bytes as
- *  soon as they are here; when it throws, the rest is not read. */
-async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uint8Array) => void, notThere?: (res: Response) => Promise<void>): Promise<Uint8Array | null> {
-  const res = await fetch(url, { cache: 'no-store', ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
+ *  soon as they are here; when it throws, the rest is not read. Past the browser's cache, unless `cache` says otherwise. */
+async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uint8Array) => void, notThere?: (res: Response) => Promise<void>, cache: RequestCache = 'no-store'): Promise<Uint8Array | null> {
+  const res = await fetch(url, { cache, ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
   if (!res.ok && res.status !== 404) { refused = true; onRefused?.(); }
   if (res.status === 404) await notThere?.(res);
   if (!res.ok) return null;
@@ -184,7 +184,7 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   };
   const links = publicLinks(v.get(9), key); // C05 (#5345): membership and reservations, for the camera
   if (links) rec.links = links;
-  Object.assign(rec, ifRead(roamOf(f, encode), replica.roamAt)); // #10179: a thing the world itself moves, if the replica can say where it is
+  ifRead(Object.assign(rec, roamOf(f, encode)), replica.roamAt); // #10179: a thing the world itself moves, if the replica can say where it is or it has a look to stand in
   // The importer's fields share numbers with a kind's own state fields (a fridge's `open` is field 1): each is read
   // only in the shape the importer writes it.
   const o = f.get(1);
@@ -238,10 +238,6 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (Array.isArray(inside) && Array.isArray(inside[0])) rec.placeIn = { building: key(inside[0] as IdValue), level: inside.length > 1 ? num(inside[1]) : null };
   const box = f.get(PART_BOX);
   if (Array.isArray(box) && box.length === 6) rec.partBox = box.map(num);
-  // R4 (0.134): a creator's tint, `[part, rgb]` rows (field 145)
-  const tint = f.get(145);
-  const text = (t: unknown) => (typeof t === 'string' ? t : t instanceof Uint8Array ? new TextDecoder().decode(t) : null);
-  if (Array.isArray(tint)) rec.tint = tint.flatMap((r) => (Array.isArray(r) && r.length === 2 && text(r[0]) !== null ? [[text(r[0])!, num(r[1])] as [string, number]] : []));
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   const fields = fieldsOf(f); // #3871: its kind's state, by field number
   if (fields) rec.fields = fields;
@@ -568,17 +564,23 @@ async function run(stream: URL) {
     post({ t: 'out-of-step', waits: stuck });
     return !stuck;
   };
+  // #10596: a header and a baseline are named by the hash of what they hold and served to be kept for a year, so a copy the
+  // browser kept is as good as a new one: which of them is the world's state now, the pointer says, read past the cache.
+  // After a try that did not hold, both are fetched anew: it may have been the kept copy.
+  let anewNext = false;
   const install = async (p: StreamPointer) => {
     refuseFormat(p);
     newHead = null;
+    const cache = anewNext ? 'reload' : 'default';
+    anewNext = true;
     // #4898: a baseline's words are asked for beside it. #7986: if they cannot be had the picture is shown without them.
     const said = /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream), BASELINE_MS) : null;
     said?.catch(() => {});
-    const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS);
+    const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS, undefined, undefined, undefined, cache);
     if (!header) throw new Error('no header');
-    if (!p.generation) { player = new StreamPlayer(header); active = undefined; retake = stuck = false; return; }
+    if (!p.generation) { player = new StreamPlayer(header); active = undefined; retake = stuck = anewNext = false; return; }
     if (!/^[0-9a-f]{64}$/.test(p.generation) || p.baseline !== p.generation) throw new Error('stream-generation-record');
-    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS, undefined, (b) => refuseFormat(p, b));
+    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS, undefined, (b) => refuseFormat(p, b), undefined, cache);
     // #6354: refused or not there is not corruption: only bytes that came and do not match are a hash error
     if (!baseline) throw new Error('stream-baseline-refused');
     // Private HTTP viewers may lack SubtleCrypto; keep exact SHA-256 verification on both paths.
@@ -597,7 +599,7 @@ async function run(stream: URL) {
     const previous = player;
     // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
     if (active !== p.generation) shownTo = -1;
-    player = nextPlayer; version = nextVersion; active = p.generation; cold = true; retake = stuck = false; joinedTo = -1;
+    player = nextPlayer; version = nextVersion; active = p.generation; cold = true; retake = stuck = anewNext = false; joinedTo = -1;
     for (const file of fetching.keys()) if (!file.startsWith(path(p, ''))) fetching.delete(file); // an older generation's
     previous?.free();
     if (shownTo >= 0) return;
