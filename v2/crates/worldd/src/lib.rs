@@ -3,6 +3,15 @@
 //! machine (O3, #2732), and the thread that answers sync requests (C16, #3450). The binary is `main.rs`.
 #![forbid(unsafe_code)]
 
+/// `eprintln!` in this library: a line the clock says never holds it up (#6395, [`said::line`]).
+macro_rules! eprintln {
+    ($($line:tt)*) => { $crate::said::line($crate::said::To::Err, format!($($line)*)) };
+}
+/// `println!` in this library, as `eprintln!`.
+macro_rules! println {
+    ($($line:tt)*) => { $crate::said::line($crate::said::To::Out, format!($($line)*)) };
+}
+
 pub mod activity_kinds;
 pub mod acts;
 pub mod answers;
@@ -40,7 +49,7 @@ pub mod places;
 pub mod refill;
 pub mod removal;
 pub mod roam;
-pub mod said;
+pub use sim::said;
 pub mod seed_parts;
 pub mod setdown;
 pub mod shipping;

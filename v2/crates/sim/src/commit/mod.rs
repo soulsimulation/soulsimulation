@@ -263,9 +263,14 @@ fn take_room(len: usize) -> Result<(), Refusal> {
 
 static ON_CLOCK: AtomicU64 = AtomicU64::new(0);
 
-/// Marks the calling thread as the clock thread, for [`off_clock`].
+/// Marks the calling thread as the clock thread, for [`off_clock`] and [`on_clock`].
 pub fn mark_clock_thread() {
     CLOCK.set(true);
+}
+
+/// Whether the calling thread is a world's clock.
+pub fn on_clock() -> bool {
+    CLOCK.get()
 }
 
 /// A checker calls this before each rule check or route search. On the clock thread it panics in a debug build (so

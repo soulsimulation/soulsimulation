@@ -38,8 +38,10 @@ fn line(sig: libc::c_int) -> &'static [u8] {
     }
 }
 
-/// Says the line and ends by the signal's default action.
+/// Says the line, after those still queued ([`worldd::said`]), and ends by the signal's default action.
 fn end(sig: libc::c_int) {
+    // Half of what a stop with no hook has in all, so the line has its time too.
+    worldd::said::flush(worldd::said::EXIT_WITHIN / 2);
     let line = line(sig);
     // SAFETY: write is async-signal-safe; the line is a static byte string.
     unsafe {
@@ -303,14 +305,24 @@ mod tests {
 
     /// #5634: a world asked to stop before any stop hook is set (start-up, recovery, a public stream still refused)
     /// ends by the signal within the line's half second, whether its stderr is read (the line said), has no reader, or
-    /// is a full pipe nothing reads. The handler wrote the line itself before: a full pipe held the thread that took
+    /// is a full pipe nothing reads. One that is read late (#6395) has all the clock said, then the line. The handler wrote the line itself before: a full pipe held the thread that took
     /// the signal, and the world ran on.
     // Real processes on the real clock.
     #[allow(clippy::disallowed_methods)]
     #[test]
     fn w5634_a_stop_with_no_hook_ends_by_the_signal_whatever_stderr_is() {
-        if std::env::var_os(NO_HOOK).is_some() {
+        const SAID: usize = 3_000;
+        let line = |k: usize| format!("line {k} of what a clock said while nothing was read");
+        if let Ok(case) = std::env::var(NO_HOOK) {
             install();
+            if case == "late" {
+                // More than a pipe holds, so most of it is still queued at the signal.
+                let clock = std::thread::spawn(move || {
+                    sim::commit::mark_clock_thread();
+                    (0..SAID).for_each(|k| worldd::said::line(worldd::said::To::Err, line(k)));
+                });
+                clock.join().expect("the clock never waits");
+            }
             println!("\ninstalled");
             // Never left running: well past the test's own wait.
             std::thread::sleep(Duration::from_secs(30));
@@ -318,7 +330,7 @@ mod tests {
         }
         let ms = Duration::from_millis;
         let mut wrong = Vec::new();
-        for case in ["open", "closed", "full"] {
+        for case in ["open", "late", "closed", "full"] {
             let (said, pipe) = std::io::pipe().expect("a pipe");
             let mut child = Ended(
                 Command::new(std::env::current_exe().expect("this test"))
@@ -327,7 +339,7 @@ mod tests {
                         "stopped::tests::w5634_a_stop_with_no_hook_ends_by_the_signal_whatever_stderr_is",
                         "--nocapture",
                     ])
-                    .env(NO_HOOK, "1")
+                    .env(NO_HOOK, case)
                     .stdout(Stdio::piped())
                     .stderr(pipe.try_clone().expect("its stderr"))
                     .spawn()
@@ -347,7 +359,7 @@ mod tests {
                 != "installed"
             {}
             let said = match case {
-                "open" => {
+                "open" | "late" => {
                     drop(pipe);
                     Some(said)
                 }
@@ -362,6 +374,13 @@ mod tests {
                     Some(said)
                 }
             };
+            let mut said = said;
+            let read = said.take_if(|_| case == "late").map(|mut said| {
+                std::thread::spawn(move || {
+                    let mut err = String::new();
+                    said.read_to_string(&mut err).map(|_| err)
+                })
+            });
             let sent = Instant::now();
             // SAFETY: a signal to this test's own child, not yet waited for.
             assert_eq!(
@@ -384,6 +403,16 @@ mod tests {
             println!("{case}: {status} after {} ms", took.as_millis());
             if status.signal() != Some(libc::SIGTERM) || took > ms(2_000) {
                 wrong.push(format!("{case}: {status} after {took:?}"));
+            }
+            if let Some(read) = read {
+                let err = read.join().expect("the reader").expect("its stderr reads");
+                let told: Vec<&str> = err.lines().filter(|l| l.starts_with("line ")).collect();
+                if !told.iter().copied().eq((0..SAID).map(line)) {
+                    wrong.push(format!("{case}: {} of {SAID} lines in order", told.len()));
+                }
+                if !err.ends_with("worldd: stopped by SIGTERM\n") {
+                    wrong.push(format!("{case}: the line is not said last"));
+                }
             }
             if let (Some(mut said), "open") = (said, case) {
                 let (tx, read) = channel();
