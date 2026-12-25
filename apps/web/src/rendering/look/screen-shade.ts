@@ -20,8 +20,11 @@
  *  Darkening worked out ahead of time (#9608) belongs in a pass of its own that also gives 'shade': of all such maps the
  *  least counts, so the two are never multiplied. A material that already scales its light from the sky would be. */
 import * as THREE from 'three';
-import { passMaterial } from './scene-passes.ts';
+import { passMaterial, SCENE_GLSL } from './scene-passes.ts';
 import { REST_GLSL } from './body-rest.ts';
+import { lookMatches } from './groups/subjects.ts';
+import { LampCast } from './lamp-cast.ts';
+import type { LampLaw, VolumeLamp } from './light-volume.ts';
 import type { LookPassContext } from './registry.ts';
 
 export const screenShade = {
@@ -53,6 +56,11 @@ export const screenShade = {
   /** At night: how much of the lamps' light a floating body (`subjects.bodies`) keeps from the ground below it. 1: as much as a
    *  ball of its size hides; 0: none; more is a stand-in that can be seen (body-rest.ts). */
   underBodies: 0,
+  /** At night: how much of its lamp's light a thing near a lamp takes from what lies behind it (lamp-cast.ts): 1 all of it,
+   *  0 none. Asks for the light volume. */
+  cast: 0,
+  /** So many things at once, those that look largest. */
+  castMost: 48,
 };
 
 /** The lamps' shade comes with the dark: none while the sun is up, all of it from 3 degrees below. The walk takes the light around
@@ -71,6 +79,9 @@ void main() {
 	vec2 uv = shadePixel( ivec2( gl_FragCoord.xy ) ); float d = lookDepth( uv ); bool sky = lookIsSky( d ); vec3 at = lookView( uv, d );
 	gl_FragColor = vec4( sky ? 1e6 : -at.z ); shadeSide = vec4( sky ? vec3( 0.0 ) : lookNormal( uv, at ), 1.0 );
 }`;
+
+// light on the ground at night that no lamp gives, in the volume's unit: where the lamps give less, their shade fades
+const ELSEWHERE = '\nconst float ELSEWHERE = 0.35;';
 
 const CELLS = /* glsl */`${PIXEL}
 uniform highp sampler2D tAway;
@@ -91,9 +102,9 @@ float shadeOn( ivec2 cell, vec3 at, vec3 side ) {
 	return max( 1e-4, 1.0 - abs( dot( side, shadeAt( cell, shadeAway( cell ) ) - at ) ) / ( 0.01 - at.z * shadeTexel() * 3.0 ) );
 }`;
 
-const WALK = /* glsl */`${CELLS}${REST_GLSL}
-uniform sampler2D tSide;
-uniform float uThick, uStrength; uniform int uLines, uSteps;
+const WALK = /* glsl */`${CELLS}${REST_GLSL}${ELSEWHERE}
+uniform sampler2D tSide, tCast;
+uniform float uThick, uStrength, uCast; uniform int uLines, uSteps;
 const float PI = 3.14159265;
 // how much of the light on a matt surface comes from between the line of sight and an angle \`a\` to the surface's own side, in one
 // slice that turns about the line of sight; the side leans from it by \`lean\` (Jimenez et al. 2016, as in GTAO)
@@ -106,8 +117,6 @@ int shadeCount( uint v ) {
 	return int( ( ( ( v + ( v >> 4u ) ) & 0x0f0f0f0fu ) * 0x01010101u ) >> 24u );
 }
 uniform vec4 uLampWalk; uniform float uLampRise; uniform int uLampSteps; // how much, metres, width, how much more close by
-// light on the ground at night that no lamp gives, in the volume's unit: where the lamps give less, their shade fades
-const float ELSEWHERE = 0.35;
 // the last pass gives a part of every shade back (its floor, and the colour of the surface): so much more has to be asked for
 const float GIVEN = 1.6;
 uniform sampler3D uVolume; uniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight;
@@ -191,6 +200,7 @@ void main() {
 		vec2 lamps = pow( shadeLamps( at, dot( side, own ) > 0.95 ? side : own, low, float( k ) ), vec2( 1.0 / uStrength ) );
 		left = min( left * lamps.x, lamps.y );
 	}
+	if ( uCast > 0.0 ) left *= pow( max( 0.0, 1.0 - GIVEN * uCast * dot( texelFetch( tCast, cell, 0 ), vec4( 1.0 ) ) ), 1.0 / uStrength );
 	gl_FragColor = vec4( left );
 }`;
 
@@ -214,6 +224,7 @@ void main() {
 }`;
 
 const EXACT: THREE.RenderTargetOptions = { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
+const BYTES: THREE.RenderTargetOptions = { type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
 const ONE: THREE.RenderTargetOptions = { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
 
 /** The maps are as fine as `fine` says, in CSS pixels, whatever the screen's density, so a sharper screen does not cost more. */
@@ -223,7 +234,8 @@ export const shadeLean = (quality: typeof screenShade.quality, pixelRatio: numbe
 /** The materials, and one frame's work. */
 export class ScreenShade {
   private readonly cells = { value: new THREE.Vector2() };
-  private readonly own = { tAway: { value: null as THREE.Texture | null }, tSide: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null },
+  readonly cast: LampCast;
+  private readonly own = { tCast: { value: null as THREE.Texture | null }, uCast: { value: 0 }, tAway: { value: null as THREE.Texture | null }, tSide: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null },
     uCells: this.cells, uReach: { value: new THREE.Vector4() }, uThick: { value: 0 }, uStrength: { value: 1 }, uLeast: { value: 0 }, uLines: { value: 2 }, uSteps: { value: 10 },
     uLampWalk: { value: new THREE.Vector4() }, uLampRise: { value: 0 }, uLampSteps: { value: 5 } };
   private readonly near: THREE.ShaderMaterial;
@@ -231,11 +243,11 @@ export class ScreenShade {
   constructor({ renderer, uniforms }: LookPassContext) {
     if (!renderer.extensions.has('EXT_color_buffer_float')) throw Error('no exact distances on this device; the page\'s own contact shading stays');
     const make = (text: string) => passMaterial(text, { ...uniforms, ...this.own });
-    this.near = make(NEAR); this.walk = make(WALK); this.even = make(EVEN(false)); this.last = make(EVEN(true));
+    this.near = make(NEAR); this.walk = make(WALK); this.even = make(EVEN(false)); this.last = make(EVEN(true)); this.cast = new LampCast(SCENE_GLSL + CELLS + ELSEWHERE, { ...uniforms, ...this.own });
   }
-  /** `lit`: how far the lamps' shade is there, 0 to 1. */
-  draw({ record: { occlusion: v }, renderer, map, fill, shot }: LookPassContext, lit = 0): THREE.Texture {
-    const u = this.own, ratio = renderer.getPixelRatio(), scale = shadeScale(ratio, v.fine), lean = shadeLean(v.quality, ratio, shot);
+  /** `lit`: how far the lamps' shade is there, 0 to 1; `lamps`: those of the light volume. */
+  draw(ctx: LookPassContext, lit = 0, lamps: { all: readonly VolumeLamp[]; law: LampLaw } | null = null): THREE.Texture {
+    const { record: { occlusion: v, subjects }, renderer, map, fill, shot } = ctx, u = this.own, ratio = renderer.getPixelRatio(), scale = shadeScale(ratio, v.fine), lean = shadeLean(v.quality, ratio, shot);
     u.uReach.value.set(v.contactReach, v.contact, v.wideReach, v.wide); u.uThick.value = v.thickness; u.uStrength.value = v.strength; u.uLeast.value = v.least;
     u.uLines.value = lean ? 1 : 2; u.uSteps.value = lean ? Math.min(7, v.steps) : v.steps;
     u.uLampWalk.value.set(lit * v.lamps, v.lampReach, v.lampWide, v.lampClose); u.uLampRise.value = v.lampRise; u.uLampSteps.value = lean ? 4 : 5;
@@ -243,10 +255,15 @@ export class ScreenShade {
     const a = map('shade-a', scale, ONE), b = map('shade-b', scale, ONE), last = map('shade', scale);
     this.cells.value.set(near.width, near.height);
     fill(this.near, near); u.tAway.value = away; u.tSide.value = side;
+    u.uCast.value = 0;
+    if (lit * v.cast > 0 && lamps?.all.length) {
+      this.cast.bodies.look(ctx.scene, ctx.camera.position, (mesh) => lookMatches(subjects.lamps, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh), performance.now(), shot);
+      if (this.cast.plan(ctx, lamps.all, lamps.law, v.castMost)) { const to = map('shade-cast', scale, BYTES); this.cast.draw(renderer, to); u.tCast.value = to.texture; u.uCast.value = lit * v.cast; }
+    }
     fill(this.walk, a); u.tShade.value = a.texture;
     fill(this.even, b); u.tShade.value = b.texture;
     fill(this.last, last);
     return last.texture;
   }
-  dispose() { for (const m of [this.near, this.walk, this.even, this.last]) m.dispose(); }
+  dispose() { for (const m of [this.near, this.walk, this.even, this.last]) m.dispose(); this.cast.dispose(); }
 }

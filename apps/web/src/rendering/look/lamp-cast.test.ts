@@ -1,0 +1,92 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { CastBodies, castRect, coverOf, LampCast, lampChannels, lampsFor } from './lamp-cast.ts';
+import type { VolumeLamp } from './light-volume.ts';
+import type { LookPassContext } from './registry.ts';
+import { ScreenShade, screenShade } from './screen-shade.ts';
+
+const law = { reach: 28, soft: 2, limit: 0.3 }, lamp = (x: number, y: number, z: number, weight = 1): VolumeLamp => ({ x, y, z, weight, radius: 0.5, from: 'subject' });
+const thing = (w: number, h: number, d: number, at: [number, number, number], casts = true) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial()); m.position.set(...at); m.castShadow = casts; return m; };
+const sceneOf = (...all: THREE.Object3D[]) => { const s = new THREE.Scene(); s.add(...all); s.updateMatrixWorld(true); return s; };
+
+void test('a body takes the light of its strongest lamp; where all give the same, nothing falls', () => {
+  const [one, ...none] = lampsFor({ x: 0, y: 0.2, z: 0 }, 0.2, [lamp(2, 1, 0)], law); assert.equal(one.lamp, 0); assert.equal(none.length, 0); assert.ok(one.much > 0.99);
+  const ring = [0, 1, 2, 3, 4, 5].map((i) => lamp(6 * Math.cos(i * Math.PI / 3), 1, 6 * Math.sin(i * Math.PI / 3)));
+  assert.equal(lampsFor({ x: 0, y: 0.2, z: 0 }, 0.2, ring, law).length, 0);
+  assert.equal(lampsFor({ x: 2.1, y: 1, z: 0 }, 0.2, [lamp(2, 1, 0)], law).length, 0, 'none from a lamp it stands in');
+  assert.equal(lampsFor({ x: 0, y: 3, z: 0 }, 0.2, [lamp(2, 1, 0)], law).length, 0, 'none from a lamp well below it');
+  assert.equal(lampsFor({ x: 0, y: 0, z: 0 }, 0.2, [lamp(40, 1, 0)], law).length, 0, 'none from beyond its reach');
+});
+
+void test('on the way from lamp to lamp no shade jumps', () => {
+  const lamps = [lamp(0, 1, 2), lamp(5, 1, -2, 0.8), lamp(10, 1, 2), lamp(15, 1.4, -2, 1.3)]; let last = new Map<number, number>(), most = 0;
+  for (let i = 0; i <= 3000; i++) {
+    const now = new Map(lampsFor({ x: 15 * i / 3000, y: 0.2, z: 0 }, 0.2, lamps, law).map((p) => [p.lamp, p.much]));
+    if (i) for (const k of new Set([...now.keys(), ...last.keys()])) most = Math.max(most, Math.abs((now.get(k) ?? 0) - (last.get(k) ?? 0)));
+    last = now;
+  }
+  assert.ok(most < 0.02, `${most} in a step of 5 mm`);
+});
+
+void test('lamps beside each other have channels of their own', () => {
+  const at = [[0, 0], [1, 0], [0, 1], [1, 1], [20, 0], [21, 0], [20, 1], [21, 1]].map(([x, z]) => ({ x, y: 1, z })), of = lampChannels(at);
+  assert.equal(new Set(of.slice(0, 4)).size, 4); assert.equal(new Set(of.slice(4)).size, 4);
+});
+
+void test('the part of the picture holds the whole shade, also of one that goes past the eye', () => {
+  const eye = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100); eye.position.set(0, 1, 5); eye.lookAt(0, 0, 0); eye.updateMatrixWorld(); const to = new THREE.Matrix4().multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse), rect = new THREE.Vector4(), a = new THREE.Vector3(0.5, 0.2, 0), b = new THREE.Vector3(-1.5, -0.3, 1);
+  assert.equal(castRect(a, 0.2, b, 0.6, to, rect), true);
+  for (let i = 0; i <= 20; i++) for (const [x, y, z] of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 0], [0, 0, -1]]) {
+    const r = 0.2 + 0.4 * i / 20, p = new THREE.Vector3().lerpVectors(a, b, i / 20).add(new THREE.Vector3(x, y, z).multiplyScalar(r)).project(eye);
+    assert.ok(p.x >= rect.x - 1e-6 && p.x <= rect.z + 1e-6 && p.y >= rect.y - 1e-6 && p.y <= rect.w + 1e-6);
+  }
+  assert.ok((rect.z - rect.x) * (rect.w - rect.y) < 1.2, 'and little more');
+  assert.equal(castRect(new THREE.Vector3(0, 0, 9), 0.2, new THREE.Vector3(0, 0, 12), 0.5, to, rect), false, 'behind the eye');
+  assert.equal(castRect(new THREE.Vector3(30, 0, 0), 0.2, new THREE.Vector3(33, 0, 0), 0.5, to, rect), false, 'beside the picture');
+  assert.equal(castRect(new THREE.Vector3(0, 0, 0), 0.2, new THREE.Vector3(0, 1, 9), 0.5, to, rect), true); assert.ok(rect.w === 1 || rect.y === -1, 'what goes past the eye reaches the picture\'s side');
+});
+
+void test('bodies are the small things that throw a shadow: the whole of one with parts, each copy, and none of a lamp or a wall', () => {
+  const eye = new THREE.Vector3(), stone = thing(0.4, 0.4, 0.4, [2, 0.2, 0]), wall = thing(9, 3, 0.2, [0, 1.5, -6]), quiet = thing(0.4, 0.4, 0.4, [3, 0.2, 0], false), glows = thing(0.4, 0.4, 0.4, [4, 0.2, 0]), far = thing(0.4, 0.4, 0.4, [60, 0.2, 0]);
+  const table = new THREE.Group(); table.userData.entity = 'table'; table.add(thing(1, 0.1, 1, [0, 0.7, 0]), thing(0.1, 0.7, 0.1, [0, 0.35, 0])); table.position.set(-3, 0, 0);
+  const many = new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshStandardMaterial(), 3); many.castShadow = true; for (let i = 0; i < 3; i++) many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i === 2 ? 70 : i, 0, 4));
+  const scene = sceneOf(stone, wall, quiet, glows, far, table, many), all = new CastBodies(); all.look(scene, eye, (m) => m === glows, 0, true);
+  const now = [...all.now(Infinity)]; assert.equal(now.length, 4);
+  const t = now.find((b) => b.at.x === -3)!; assert.ok(Math.abs(t.at.y - 0.375) < 1e-6 && Math.abs(t.wide / t.high - 0.5 / 0.375) < 1e-6 && t.wide < 0.35, 'and light passes under a table');
+  stone.position.x = 2.5; stone.updateMatrixWorld(); assert.ok([...all.now(0)].some((b) => b.at.x === 2.5), 'it goes with the thing at once');
+  stone.removeFromParent(); all.look(scene, eye, () => false, 100); assert.equal(all.count, 4, 'the search has its pause'); all.look(scene, eye, () => false, 5000); assert.equal(all.count, 4, 'the stone is gone, and what was a lamp counts now');
+});
+
+void test('a body keeps off as much light as what is there of it', () => {
+  const of = (g: THREE.BufferGeometry) => { g.computeBoundingBox(); return coverOf([{ shape: g, at: null }], g.boundingBox!); };
+  assert.ok(Math.abs(of(new THREE.SphereGeometry(0.3, 48, 32)) - 1) < 0.08, 'a ball is itself'); assert.ok(Math.abs(of(new THREE.BoxGeometry(1, 2, 0.5)) - 1.128) < 0.01, 'a box is a little more');
+  const legs = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, z]) => ({ shape: new THREE.BoxGeometry(0.05, 1, 0.05), at: new THREE.Matrix4().makeTranslation(x, 0.5, z) }));
+  assert.ok(coverOf(legs, new THREE.Box3(new THREE.Vector3(-0.025, 0, -0.025), new THREE.Vector3(1.025, 1, 1.025))) < 0.5, 'four thin legs are little');
+});
+
+void test('a box that is turned about its height is no wider for it', () => {
+  const box = thing(0.4, 0.4, 0.4, [0, 0.2, 0]), all = new CastBodies(); box.rotation.y = Math.PI / 4; all.look(sceneOf(box), new THREE.Vector3(), () => false, 0, true);
+  const [b] = all.now(0); assert.ok(Math.abs(b.wide - 0.2 * Math.sqrt(4 / Math.PI)) < 1e-3 && b.here === 0); assert.equal([...all.now(0.25)][0].here, 0.5, 'its shade comes in half a second');
+});
+
+void test('when there are more things than places the smallest go first, and their shade has run out by then', () => {
+  const cast = new LampCast('', {}), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100); camera.position.set(0, 2, 8); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+  cast.bodies.look(sceneOf(...[0.8, 0.7, 0.6, 0.5, 0.49, 0.2].map((w, i) => thing(w, w, w, [i - 3, w / 2, 0]))), camera.position, () => false, 0, true);
+  const ctx = { camera, dt: 0, shot: true, groundHeight: () => 0 }, lamps = [lamp(0, 1.5, -3)];
+  assert.equal(cast.plan(ctx, lamps, law, 48), 6); assert.deepEqual(cast.stats, { bodies: 6, shades: 6 });
+  const strength = () => Array.from({ length: cast.stats.shades }, (_, i) => ((cast as unknown as { parts: THREE.InstancedBufferAttribute[] }).parts[3]).getW(i));
+  const all = strength(); assert.equal(cast.plan(ctx, lamps, law, 4), 4); const few = strength();
+  assert.ok(few[0] === all[0] && few[3] < 0.1 * all[3], `${few} of ${all}`); cast.dispose();
+});
+
+void test('things throw the lamps\' shade only at night, in a world that asks for it and has lamps', () => {
+  const drawn: string[] = [], walks: number[] = [], scene = sceneOf(thing(0.4, 0.4, 0.4, [0, 0.2, 0])), camera = new THREE.PerspectiveCamera(); camera.position.set(0, 1, 5); camera.updateMatrixWorld();
+  const renderer = { extensions: { has: () => true }, getPixelRatio: () => 1, autoClear: false, getClearAlpha: () => 1, getClearColor: (c: THREE.Color) => c.set(0x123456), setClearColor: (c: THREE.Color | number, a: number) => { drawn.push(`clear ${typeof c === 'number' ? c : c.getHex()} ${a}`); }, setRenderTarget: () => {}, render: () => { drawn.push('cast'); } };
+  const ctx = (cast: number) => ({ renderer, scene, camera, dt: 0, uniforms: {}, shot: true, groundHeight: () => 0, record: { subjects: { lamps: [] }, occlusion: { ...screenShade, strength: 1, cast } },
+    map: () => new THREE.WebGLRenderTarget(4, 4, { count: 2 }), fill: (m: THREE.ShaderMaterial) => { if (m.fragmentShader.includes('uCast;')) walks.push(m.uniforms.uCast.value as number); } }) as unknown as LookPassContext;
+  const shade = new ScreenShade(ctx(1)), lamps = { all: [lamp(1, 1, 0)], law };
+  shade.draw(ctx(1), 1, lamps); assert.deepEqual(drawn, ['clear 0 0', 'cast', 'clear 1193046 1']); assert.equal(renderer.autoClear, false);
+  shade.draw(ctx(1), 0, lamps); shade.draw(ctx(0), 1, lamps); shade.draw(ctx(1), 1, { all: [], law }); shade.draw(ctx(1), 1); assert.equal(drawn.length, 3);
+  shade.draw(ctx(1), 0.5, lamps); shade.dispose(); assert.deepEqual(walks, [1, 0, 0, 0, 0, 0.5]); assert.equal(screenShade.cast, 0);
+});

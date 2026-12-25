@@ -12,6 +12,8 @@ export type VolumeLamp = {
   weight: number;
   /** `published`: a light the page also paints into its ground map. `subject`: one the look record names. */
   from: 'published' | 'subject';
+  /** How large the body is that glows, metres; of a published light nobody knows it. */
+  radius?: number;
   /** Of a published light with a colour of its own. The volume has one colour for all lamps and does not read it. */
   color?: string;
 };
@@ -27,6 +29,8 @@ export type VolumeOptions = {
   /** 0 (dark) to 1 at a cell's centre, for light that must stay on one side of a wall. */
   mask?: (x: number, y: number, z: number) => number;
 };
+/** What says how much light a lamp gives at a distance. */
+export type LampLaw = Pick<VolumeOptions, 'reach' | 'soft' | 'limit'>;
 /** Writes the finished numbers for the card (three's half floats), a slice at a time with the rest. */
 export type ToHalf = (value: number) => number;
 export type VolumeGrid = { nx: number; ny: number; nz: number; dx: number; dy: number; dz: number };

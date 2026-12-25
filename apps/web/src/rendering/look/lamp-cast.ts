@@ -1,0 +1,240 @@
+/** What stands near a lamp throws its shade (#10211): away from the lamp, long when the lamp stands low, softer the farther
+ *  it falls and the larger the lamp is, and only as dark as that lamp's part of the light there.
+ *
+ *  The light volume (groups/volume.ts) adds all lamps up and is stopped by nothing. Its cells are too coarse to say where the
+ *  light beside a lamp comes from, but the list of lamps it is filled from does. So each body asks that list for its two
+ *  strongest lamps. A lamp counts by how much more it gives than the third: a body on its way from one lamp to the next lets
+ *  one shade go before the other comes, and where the light comes from everywhere nothing falls.
+ *
+ *  A body is an upright egg of its shape, as large as what of it keeps light off (a table or a plant lets much of it through),
+ *  reckoned with and not searched for on the screen. For each pair of
+ *  body and lamp only the part of the picture is drawn where the shade can fall. A lamp has one of four channels, and there the
+ *  darkest shade counts and not the sum: two bodies before one lamp take its light once. What different lamps lose adds up.
+ *  screen-shade.ts takes the result into its own shade.
+ *
+ *  Bodies are all things that throw a shadow of the sun and are small enough, whatever they are. Nothing by day or on phones. */
+import * as THREE from 'three';
+import type { LampLaw, VolumeLamp } from './light-volume.ts';
+import type { LookPassContext } from './registry.ts';
+
+/** Metres from the eye within which bodies are looked for, and how often, ms. */
+const LOOK = 28, AGAIN_MS = 1500;
+/** Half the longer side and height of the largest thing one egg can stand for, and half the width of the smallest, metres. */
+const WIDEST = 1.3, HIGHEST = 1.6, LEAST = 0.05;
+/** Cells each way in which it is seen how much of its box a thing fills, triangles looked at, and how long a search may do that, ms. */
+const GRID = 14, LOOKED = 1500, COVER_MS = 2;
+/** Metres a shade reaches at most; over the last part it fades. */
+export const CAST_REACH = 6;
+/** Seconds in which the shade of a thing that came grows to its own. */
+const COME_S = 0.5;
+/** Channels of the map. */
+const CHANNELS = 4;
+/** How large a lamp is whose size nobody knows: its radius, metres. */
+const SMALL = 0.2;
+
+export type CastBody = { at: THREE.Vector3; /** Half its width and height, metres. */ wide: number; high: number; /** 0 to 1: how far its shade has come. */ here: number };
+type Held = CastBody & { mesh: THREE.Mesh; copy: number; /** Its middle, in the mesh's own measure. */ inside: THREE.Vector3; seen: number; /** Half the box round it, and how much of that the egg takes: now, and in the end. */ half: number; up: number; fills: number; own: number };
+const box = new THREE.Box3(), one = new THREE.Box3(), size = new THREE.Vector3(), scale = new THREE.Vector3(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), back = new THREE.Matrix4();
+const placeOf = (mesh: THREE.Mesh, copy: number) => { if (copy < 0) return mesh.matrixWorld; (mesh as THREE.InstancedMesh).getMatrixAt(copy, matrix); return matrix.premultiply(mesh.matrixWorld); };
+/** The thing a mesh is a part of: the page's entity, or a body that floats. */
+function thingOf(mesh: THREE.Object3D): THREE.Object3D { for (let o: THREE.Object3D | null = mesh; o; o = o.parent) if (o.userData.entity !== undefined || o.userData.bodyModel !== undefined) return o; return mesh; }
+/** An egg that keeps off as much light from the side as these parts do in their box: its width against the box's. A ball: 1. */
+export function coverOf(parts: readonly { shape: THREE.BufferGeometry; at: THREE.Matrix4 | null }[], round: THREE.Box3): number {
+  const seen = new Uint8Array(2 * GRID * GRID), corner = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], { min, max } = round, k = (v: number, a: number, b: number) => (v - a) / Math.max(b - a, 1e-6) * GRID, cell = (v: number) => Math.min(GRID - 1, Math.max(0, Math.floor(v)));
+  let all = 0; for (const { shape } of parts) all += (shape.index ?? shape.attributes.position).count / 3;
+  const step = Math.max(1, Math.ceil(all / LOOKED));
+  for (const { shape, at } of parts) for (let i = 0, { index, attributes: { position } } = shape, n = (index ?? position).count; i + 2 < n; i += 3 * step) {
+    for (let c = 0; c < 3; c++) { const p = corner[c].fromBufferAttribute(position, index ? index.getX(i + c) : i + c); if (at) p.applyMatrix4(at); p.set(k(p.x, min.x, max.x), k(p.y, min.y, max.y), k(p.z, min.z, max.z)); }
+    const [a, b, c] = corner, wide = Math.max(1, Math.ceil(Math.max(a.distanceTo(b), a.distanceTo(c), b.distanceTo(c))));
+    for (let u = 0; u <= wide; u++) for (let v = 0; u + v <= wide; v++) {
+      const p = u / wide, q = v / wide, y = GRID * cell(a.y + (b.y - a.y) * p + (c.y - a.y) * q);
+      seen[y + cell(a.x + (b.x - a.x) * p + (c.x - a.x) * q)] = 1; seen[GRID * GRID + y + cell(a.z + (b.z - a.z) * p + (c.z - a.z) * q)] = 1;
+    }
+  }
+  let n = 0; for (const one of seen) n += one;
+  return Math.min(1.13, Math.sqrt(n / seen.length * 4 / Math.PI));
+}
+const fits = (long: number, wide: number, high: number) => wide >= LEAST && long <= WIDEST && high <= HIGHEST && high >= LEAST / 2;
+
+/** The things near the eye that throw a shade, found anew now and then, and where they are now. */
+export class CastBodies {
+  private readonly held = new Map<string, Held>();
+  private lookedAt = -Infinity; private round = 0; private until = 0;
+  /** How much each shape, or thing of several parts, keeps off: worked out once, a few in a search. */
+  private readonly covers = new WeakMap<object, number>();
+  /** How long the last search took, ms. */
+  took = 0;
+  get count() { return this.held.size; }
+  /** `not`: something of a lamp, which is in nobody's way. `whole`: whatever time it takes. */
+  look(scene: THREE.Object3D, eye: THREE.Vector3, not: (mesh: THREE.Mesh) => boolean, now: number, whole = false): void {
+    if (now - this.lookedAt < AGAIN_MS) return;
+    const from = performance.now(), things = new Map<THREE.Object3D, { box: THREE.Box3; meshes: THREE.Mesh[] }>(); this.lookedAt = now; this.round++; this.until = whole ? Infinity : from + COVER_MS;
+    const walk = (o: THREE.Object3D) => {
+      if (!o.visible) return;
+      const mesh = o as THREE.Mesh; if (mesh.isMesh && mesh.castShadow && mesh.geometry?.attributes.position && !(mesh as unknown as THREE.BatchedMesh).isBatchedMesh) {
+        const { geometry: g } = mesh; if (!g.boundingBox) g.computeBoundingBox(); if (!g.boundingSphere) g.computeBoundingSphere();
+        if ((mesh as THREE.InstancedMesh).isInstancedMesh) { if (!not(mesh)) for (let i = 0, n = (mesh as THREE.InstancedMesh).count; i < n; i++) this.keep(mesh, i, eye); }
+        else if (ball.copy(g.boundingSphere!).applyMatrix4(mesh.matrixWorld).distanceToPoint(eye) < LOOK && !not(mesh)) {
+          const thing = thingOf(mesh); let w = things.get(thing); if (!w) things.set(thing, w = { box: new THREE.Box3(), meshes: [] });
+          w.box.union(one.copy(g.boundingBox!).applyMatrix4(mesh.matrixWorld)); w.meshes.push(mesh);
+        }
+      }
+      for (const c of o.children) walk(c);
+    };
+    walk(scene);
+    // a thing of many parts is one body; of one too large for that, each part that is small enough
+    for (const { box: b, meshes } of things.values()) { b.getSize(size); if (meshes.length > 1 && fits(Math.max(size.x, size.z) / 2, Math.sqrt(size.x * size.z) / 2, size.y / 2)) this.keep(meshes[0], -1, eye, b, meshes); else for (const m of meshes) this.keep(m, -1, eye); }
+    for (const [key, h] of this.held) if (h.seen !== this.round) this.held.delete(key);
+    this.took = performance.now() - from;
+  }
+  /** Until there was time for it a thing counts as a ball; then it goes over to its own size. */
+  private cover(of: object, look: () => number) { let c = this.covers.get(of); if (c === undefined) { if (performance.now() > this.until) return 1; this.covers.set(of, c = look()); } return c; }
+  /** `all`: the box round the whole thing, when this mesh is one of its `parts`. */
+  private keep(mesh: THREE.Mesh, copy: number, eye: THREE.Vector3, all: THREE.Box3 | null = null, parts: readonly THREE.Mesh[] = []) {
+    const place = placeOf(mesh, copy), own = mesh.geometry.boundingBox!; if (copy >= 0 && ball.copy(mesh.geometry.boundingSphere!).applyMatrix4(place).distanceToPoint(eye) >= LOOK) return;
+    (all ? box.copy(all) : box.copy(own).applyMatrix4(place)).getSize(size); const high = size.y / 2; if (!(high > 0)) return;
+    // turned about its height a box is no wider for it: its own sides say what it holds, and so how wide it is
+    let wide = Math.sqrt(size.x * size.z) / 2, long = Math.max(size.x, size.z) / 2; if (!all) { own.getSize(size).multiply(scale.setFromMatrixScale(place)); wide = Math.min(wide, Math.sqrt(size.x * size.y * size.z / (8 * high))); long = Math.min(long, Math.max(size.x, size.y, size.z) / 2); }
+    if (!fits(long, wide, high)) return;
+    const key = `${mesh.id}:${copy}`; let h = this.held.get(key); if (!h) this.held.set(key, h = { mesh, copy, inside: new THREE.Vector3(), at: new THREE.Vector3(), wide: 0, high: 0, here: 0, seen: 0, half: 0, up: 0, fills: 0, own: 1 });
+    h.half = wide; h.up = high; h.own = all ? this.cover(thingOf(mesh), () => coverOf(parts.map((m) => ({ shape: m.geometry, at: m.matrixWorld })), all)) : this.cover(mesh.geometry, () => coverOf([{ shape: mesh.geometry, at: null }], own));
+    h.fills ||= h.own; h.seen = this.round; h.inside.copy(box.getCenter(h.at)).applyMatrix4(back.copy(place).invert());
+  }
+  /** Where they are in this frame. */
+  now(dt: number): Iterable<CastBody> {
+    for (const h of this.held.values()) { h.at.copy(h.inside).applyMatrix4(placeOf(h.mesh, h.copy)); h.here = Math.min(1, h.here + dt / COME_S); h.fills += (h.own - h.fills) * (1 - Math.exp(-dt / COME_S)); h.wide = h.half * h.fills; h.high = h.up * h.fills; }
+    return this.held.values();
+  }
+}
+
+/** One of four channels for each lamp, so that two lamps near each other have different ones. */
+export function lampChannels(lamps: readonly { x: number; y: number; z: number }[]): number[] {
+  const out: number[] = [];
+  for (const [i, l] of lamps.entries()) {
+    const near = new Array<number>(CHANNELS).fill(0);
+    for (let k = 0; k < i; k++) { const o = lamps[k]; near[out[k]] += 1 / ((l.x - o.x) ** 2 + (l.y - o.y) ** 2 + (l.z - o.z) ** 2 + 0.01) ** 2; }
+    out.push(near.indexOf(Math.min(...near)));
+  }
+  return out;
+}
+
+const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+export type CastPair = { lamp: number; /** 0 to 1. */ much: number };
+/** The two lamps a body's shade comes from, by the volume's own law, and how much of each. `wide`: half the body's width. */
+export function lampsFor(at: { x: number; y: number; z: number }, wide: number, lamps: readonly VolumeLamp[], { reach, soft }: LampLaw, out: CastPair[] = []): CastPair[] {
+  let a = -1, b = -1, sa = 0, sb = 0, third = 0, sum = 0; const r2 = reach * reach, s2 = soft * soft; out.length = 0;
+  for (let i = 0; i < lamps.length; i++) {
+    const l = lamps[i], d2 = (l.x - at.x) ** 2 + (l.y - at.y) ** 2 + (l.z - at.z) ** 2; if (d2 >= r2) continue;
+    const w = 1 - d2 / r2, s = l.weight * w * w / (d2 + s2); sum += s;
+    if (s > sa) { third = sb; sb = sa; b = a; sa = s; a = i; } else if (s > sb) { third = sb; sb = s; b = i; } else if (s > third) third = s;
+  }
+  for (const [i, s] of [[a, sa], [b, sb]] as const) {
+    if (i < 0) continue; const l = lamps[i], d = Math.hypot(l.x - at.x, l.y - at.y, l.z - at.z), own = l.radius ?? SMALL;
+    // none from a lamp it stands in, none from one well below it, whose shade goes up, and none that nobody would see
+    const much = (1 - third / s) * smooth(0.03, 0.08, s / sum) * smooth(own, own + 0.5 * wide + 0.05, d) * (1 - smooth(0.1, 0.35, (at.y - l.y) / Math.max(d, 1e-3)));
+    if (much > 0.01) out.push({ lamp: i, much });
+  }
+  return out;
+}
+
+const cut = new THREE.Vector4(), corners = Array.from({ length: 16 }, () => new THREE.Vector4());
+/** The part of the picture (left, low, right, high, each -1 to 1) that balls at `a` and `b` and all between them can cover;
+ *  false: none of it. */
+export function castRect(a: THREE.Vector3, ra: number, b: THREE.Vector3, rb: number, toScreen: THREE.Matrix4, out: THREE.Vector4): boolean {
+  const near = 0.05; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, before = 0;
+  const add = (x: number, y: number, w: number) => { x0 = Math.min(x0, x / w); y0 = Math.min(y0, y / w); x1 = Math.max(x1, x / w); y1 = Math.max(y1, y / w); };
+  for (let i = 0; i < 16; i++) {
+    const c = i < 8 ? a : b, r = i < 8 ? ra : rb, p = corners[i].set(c.x + (i & 1 ? r : -r), c.y + (i & 2 ? r : -r), c.z + (i & 4 ? r : -r), 1).applyMatrix4(toScreen);
+    if (p.w > near) { before++; add(p.x, p.y, p.w); }
+  }
+  if (!before) return false;
+  // what goes past the eye is cut where it does
+  if (before < 16) for (const p of corners) if (p.w > near) for (const q of corners) if (q.w <= near) { cut.lerpVectors(p, q, (p.w - near) / (p.w - q.w)); add(cut.x, cut.y, near); }
+  out.set(Math.max(-1, x0), Math.max(-1, y0), Math.min(1, x1), Math.min(1, y1));
+  return out.x < out.z && out.y < out.w;
+}
+
+const VERT = /* glsl */`
+attribute vec4 aRect, aBall, aLamp, aMore, aTo;
+flat varying vec4 vBall, vLamp, vMore, vTo; varying vec2 vUv;
+void main() { vBall = aBall; vLamp = aLamp; vMore = aMore; vTo = aTo; vec2 at = mix( aRect.xy, aRect.zw, position.xy ); vUv = at * 0.5 + 0.5; gl_Position = vec4( at, 0.0, 1.0 ); }`;
+/** Behind the text that knows the small maps (CELLS in screen-shade.ts). */
+const FRAG = /* glsl */`
+// the body's middle and half its width; the lamp and its weight; width for height, the lamp's radius, how far the shade goes, how much; the channel
+flat varying vec4 vBall, vLamp, vMore, vTo;
+uniform sampler2D tSide; uniform sampler3D uVolume;
+uniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight, uLampLaw; // the law: metres a lamp reaches, how blunt it is, where crowded ones level off
+void main() {
+	ivec2 cell = ivec2( gl_FragCoord.xy ); float away = shadeAway( cell ); gl_FragColor = vec4( 0.0 ); if ( away > 1e5 ) return;
+	// measured in half widths of the body, and squeezed until it is as high as it is wide
+	vec3 here = lookWorld( shadeAt( cell, away ) ), v = vLamp.xyz - here, own = vec3( 1.0, vMore.x, 1.0 ) / vBall.w, to = v * own, q = ( here - vBall.xyz ) * own;
+	float t = - dot( q, to ) / dot( to, to ); if ( t <= 0.0 || t >= 1.0 ) return; // the body is behind the point, or behind the lamp
+	float d = length( v ), gone = t * d; if ( gone > vMore.z ) return;
+	float w = max( vMore.y * t, 1.5 * away * shadeTexel() ) / vBall.w, past = length( q + to * t ); if ( past >= 1.0 + w ) return;
+	float hidden = ( 1.0 - smoothstep( abs( 1.0 - w ), 1.0 + w, past ) ) * min( 1.0, 1.0 / ( w * w ) );
+	hidden *= smoothstep( 0.0, 0.4, t * length( to ) ) * ( 1.0 - smoothstep( 0.6, 1.0, gone / vMore.z ) ); // not on the body's own bright side
+	vec3 side = mat3( uLookToWorld ) * texelFetch( tSide, cell, 0 ).xyz, p = ( here + side * uVolumePush - uVolumeMin ) / uVolumeSize;
+	if ( any( notEqual( p, clamp( p, 0.0, 1.0 ) ) ) ) return;
+	// this lamp's part of the light the volume gives here, by the law it is filled with
+	vec4 all = textureLod( uVolume, p, 0.0 ); float lit = max( 0.0, 0.25 * all.w + 0.5 * dot( all.xyz, side ) ), far = max( 0.0, 1.0 - d * d / ( uLampLaw.x * uLampLaw.x ) );
+	float its = vLamp.w * far * far / ( d * d + uLampLaw.y * uLampLaw.y ) * max( 0.0, 0.25 + 0.5 * dot( v, side ) / d ) * max( 0.0, 1.0 - all.w / uLampLaw.z );
+	float share = min( 1.0, its / max( lit, 1e-5 ) ); lit *= max( uVolumeLight.r, max( uVolumeLight.g, uVolumeLight.b ) );
+	gl_FragColor = vTo * ( vMore.w * hidden * share * lit / ( lit + ELSEWHERE ) );
+}`;
+
+/** The map of it: in each channel the share of the soft light that is taken, 0 to 1. */
+export class LampCast {
+  readonly bodies = new CastBodies();
+  /** Of the last frame: bodies that throw a shade, and shades drawn. */
+  readonly stats = { bodies: 0, shades: 0 };
+  private readonly scene = new THREE.Scene(); private readonly eye = new THREE.Camera(); private readonly material: THREE.ShaderMaterial; private readonly mesh: THREE.Mesh;
+  private geometry = new THREE.InstancedBufferGeometry(); private room = 0; private parts: THREE.InstancedBufferAttribute[] = [];
+  private lamps: readonly VolumeLamp[] | null = null; private channels: number[] = [];
+  private readonly law = { value: new THREE.Vector3() };
+  private readonly near: { body: CastBody; score: number }[] = []; private readonly pairs: CastPair[] = [];
+  private readonly toScreen = new THREE.Matrix4(); private readonly end = new THREE.Vector3(); private readonly rect = new THREE.Vector4(); private readonly was = new THREE.Color();
+  /** `text`: what the fragment shader builds on. */
+  constructor(text: string, uniforms: Record<string, THREE.IUniform>) {
+    this.material = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: text + FRAG, uniforms: { ...uniforms, uLampLaw: this.law }, depthTest: false, depthWrite: false, toneMapped: false,
+      blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
+    this.mesh = new THREE.Mesh(this.geometry, this.material); this.mesh.frustumCulled = false; this.scene.add(this.mesh);
+  }
+  private space(n: number) {
+    if (this.room >= n) return;
+    this.geometry.dispose(); const g = this.mesh.geometry = this.geometry = new THREE.InstancedBufferGeometry(); this.room = n;
+    g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0], 3));
+    this.parts = ['aRect', 'aBall', 'aLamp', 'aMore', 'aTo'].map((name) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(4 * n), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); return a; });
+  }
+  /** Works out this frame's shades and says how many. `most`: bodies at once, those that look largest. */
+  plan({ camera, dt, shot, groundHeight }: Pick<LookPassContext, 'camera' | 'dt' | 'shot' | 'groundHeight'>, lamps: readonly VolumeLamp[], law: LampLaw, most: number): number {
+    if (lamps !== this.lamps) { this.lamps = lamps; this.channels = lampChannels(lamps); }
+    this.space(2 * most); this.law.value.set(law.reach, law.soft, law.limit); this.toScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const { near, rect, end } = this, [rects, balls, from, more, to] = this.parts, eye = camera.position; near.length = 0; let n = 0, bodies = 0;
+    for (const body of this.bodies.now(shot ? Infinity : dt)) { const d = body.at.distanceTo(eye); near.push({ body, score: Math.max(body.wide, body.high) / Math.max(d, 1) * (1 - smooth(0.75 * LOOK, LOOK, d)) }); }
+    near.sort((a, b) => b.score - a.score);
+    // the shade of the last ones has run out where the first stands that is left out: none comes or goes at once
+    const out = near[most]?.score ?? 0;
+    for (const { body: { at, wide, high, here }, score } of near.slice(0, most)) {
+      if (!(score > out)) break;
+      const rank = out > 0 ? smooth(1, 1.3, score / out) : 1, large = Math.max(wide, high), before = n;
+      for (const { lamp, much } of lampsFor(at, wide, lamps, law, this.pairs)) {
+        const l = lamps[lamp], own = l.radius ?? SMALL, d = Math.hypot(at.x - l.x, at.y - l.y, at.z - l.z), down = (l.y - at.y) / d;
+        // as far as the ground and a little more, for it may fall away
+        const over = Math.max(high, at.y - (groundHeight(at.x, at.z) ?? at.y - high)), long = Math.min(CAST_REACH, down > 0.02 ? 1.3 * over / down + high + 1 : CAST_REACH);
+        end.set(at.x - l.x, at.y - l.y, at.z - l.z).multiplyScalar(long / d).add(at);
+        if (!castRect(at, large, end, large + (large + own) * long / d, this.toScreen, rect)) continue;
+        const c = this.channels[lamp]; rects.setXYZW(n, rect.x, rect.y, rect.z, rect.w); balls.setXYZW(n, at.x, at.y, at.z, wide); from.setXYZW(n, l.x, l.y, l.z, l.weight);
+        more.setXYZW(n, wide / high, own, long, much * here * rank); to.setXYZW(n, +(c === 0), +(c === 1), +(c === 2), +(c === 3)); n++;
+      }
+      if (n > before) bodies++;
+    }
+    for (const a of this.parts) a.needsUpdate = true;
+    this.geometry.instanceCount = n; this.stats.bodies = bodies; this.stats.shades = n; return n;
+  }
+  draw(renderer: THREE.WebGLRenderer, to: THREE.WebGLRenderTarget) {
+    const { was } = this, alpha = renderer.getClearAlpha(), auto = renderer.autoClear; renderer.getClearColor(was);
+    renderer.setRenderTarget(to); renderer.setClearColor(0x000000, 0); renderer.autoClear = true;
+    try { renderer.render(this.scene, this.eye); } finally { renderer.setClearColor(was, alpha); renderer.autoClear = auto; }
+  }
+  dispose() { this.geometry.dispose(); this.material.dispose(); }
+}
