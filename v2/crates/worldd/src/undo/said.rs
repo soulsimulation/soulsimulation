@@ -44,8 +44,10 @@ pub const OPERATORS_EDIT: &str = "souls:operators-edit";
 pub const CREATORS_EDIT: &str = "souls:creators-edit";
 
 /// How to go on where the next one was not turned, for a newer edit of another side holds it ([`Reversed::stands`]).
-const STILL_STANDS: &str = "; next: that edit still stands and is the newest of your own: name an older one to go past it";
-const STILL_UNDONE: &str = "; next: that edit is still undone and is the next of your own: name another to go past it";
+const STILL_STANDS: &str =
+    "; next: that edit still stands and is the newest of your own: name an older one to go past it";
+const STILL_UNDONE: &str =
+    "; next: that edit is still undone and is the next of your own: name another to go past it";
 
 /// How many of the facts left the words name; the rest are counted.
 const NAMED_MOST: usize = 3;

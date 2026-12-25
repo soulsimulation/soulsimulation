@@ -1958,14 +1958,20 @@ fn what_a_soul_changed_shuts_no_older_edit_while_the_other_side_edits() {
     elsewhere(&mut w, room, 4);
     w.sets(cr, FIELD, Value::Uint(7));
     let r = w.undo(&mut ok()).expect("stepped past");
-    assert_eq!((facts(&r), r.stands), (vec![(cr, Fact::Field(FIELD))], false));
+    assert_eq!(
+        (facts(&r), r.stands),
+        (vec![(cr, Fact::Field(FIELD))], false)
+    );
     w.undo(&mut ok()).expect("the older one");
     assert_eq!([cr, key].map(|id| field(&w, id, FIELD)), [is(7), is(0)]);
     // The same for a redo, whose next is the older one.
     elsewhere(&mut w, room, 6);
     w.sets(key, FIELD, Value::Uint(8));
     let r = w.redo().expect("stepped past");
-    assert_eq!((facts(&r), r.stands), (vec![(key, Fact::Field(FIELD))], false));
+    assert_eq!(
+        (facts(&r), r.stands),
+        (vec![(key, Fact::Field(FIELD))], false)
+    );
     w.redo().expect("the newer one");
     assert_eq!(w.redo().unwrap_err().name, "undo.nothing-to-redo");
     // And for a rewind.
