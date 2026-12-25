@@ -48,7 +48,11 @@ fn a_copied_worlds_minute_of_two_hundred_digs_is_kept_and_plays_as_the_ground_st
 
     let day = store.get(&format!("{PREFIX}bundles/00000000/index"));
     let day = DayIndex::read(&day.expect("get").expect("a day").bytes).expect("reads");
-    let (_, key, _) = day.bundles.iter().find(|b| b.0 == FIRST).expect("the minute");
+    let (_, key, _) = day
+        .bundles
+        .iter()
+        .find(|b| b.0 == FIRST)
+        .expect("the minute");
     let minute = store.get(key).expect("get").expect("there").bytes;
     let minute = bundle_body(&minute).expect("inflates").len();
     let whole = encode(&Value::Array(rows.clone())).expect("bytes").len();
