@@ -1,0 +1,34 @@
+# Trial, never merged: the Soul client to be published next (soul e7dcb2b0f8e54cfc0f274862e161e6ec6ff03cf0) with a world kit built here from this very commit of main.
+# Publishes nothing. Souls are made up, minds are fake, every world is started by its job.
+name: r2-crate3
+on: { push: { branches: ['trial/r2-crate3'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: 'trial/r2-crate3', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: e7dcb2b0f8e54cfc0f274862e161e6ec6ff03cf0, ENGINE: 8c10f7fdfec1d08967ba4d21fc296ce0e060b72f, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.38, KIT: '2.900' }
+jobs:
+  crate:
+    name: the crate test six times, ${{ matrix.form }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { form: [no pause at all, half a second under the limit, half a second over it] } }
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The kit, pinned (its file is already in the cache folder, so nothing is fetched from an address that isn't there)
+        run: |
+          gh run download 51754697396 --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"
+          git clone -q https://github.com/soulsimulation/soul . && git checkout -q "$SOUL_SHA" && npm install --no-audit --no-fund --silent && git log -1 --format='client %H %s'
+          mkdir -p .cache && cp "$RUNNER_TEMP/kit/souls-kit-$KIT.tar.gz" .cache/
+          node -e 'const fs=require("fs"),[v,h]=process.argv.slice(1),p=JSON.parse(fs.readFileSync("kit.pin.json"));fs.writeFileSync("kit.pin.json",JSON.stringify({...p,version:v,sha256:h,url:`https://github.com/soulsimulation/soulsimulation/releases/download/kit-${v}/souls-kit-${v}.tar.gz`},null,2)+"\n")' "$KIT" "$(cut -d' ' -f1 "$RUNNER_TEMP/kit/souls-kit-$KIT.sha256")"
+          cat kit.pin.json; node tools/kit.mjs fetch; node tools/carry.mjs check
+      - name: Six times each, the time from the opening's answer to the emptying set by hand
+        run: |
+          case "${{ matrix.form }}" in no*) ms=0;; *under*) ms=4500;; *) ms=5500;; esac
+          node - "$ms" <<'EOF'
+          const fs = require('fs'), f = 'src/wake/contents.world.test.mjs', ms = process.argv[2]; let t = fs.readFileSync(f, 'utf8'); const was = t;
+          t = t.replace("await sleep(Math.max(1500, openedAt + 6500 - Date.now()));", ''); t = t.replace(/  assert\.deepEqual\(await handed\(1000\), \[\], [^\n]*\n/, '');
+          t = t.replace("  const step = async (n, want) => {\n", `  let once = true;\n  const step = async (n, want) => {\n    if (once) { once = false; await sleep(Math.max(0, openedAt + ${ms} - 350 - Date.now())); }\n`);
+          t = t.replace("assert.equal(set.ok, true, JSON.stringify(set));\n", "assert.equal(set.ok, true, JSON.stringify(set));\n    if (n === 0) console.log(`EMPTIED ${Date.now() - openedAt} ms after the opening`);\n");
+          if (t === was || !t.includes('EMPTIED') || t.includes('openedAt + 6500')) throw Error('not changed'); fs.writeFileSync(f, t);
+          EOF
+          for i in 1 2 3 4 5 6; do if node tools/test.mjs src/wake/contents.world.test.mjs > out 2>&1; then r=passed; else r="FAILED: $(grep -m1 -E "error:" out)"; fi; echo "$i $(grep -oE 'EMPTIED [0-9]+ ms' out) $r"; done
