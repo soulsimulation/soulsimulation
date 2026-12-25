@@ -1,0 +1,41 @@
+# Trial, never merged: a page left open while a local test world's land changes (fake minds, nobody in it).
+name: trial-rd-land-afar
+on: { push: { branches: [trial/rd-land-afar] } }
+permissions: { contents: read }
+concurrency: { group: trial-rd-land-afar, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  GH_TOKEN: ${{ github.token }}
+  PLAYWRIGHT_BROWSERS_PATH: /home/runner/pw
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        cases: ["afar", "fresh", "phonefresh", "onepiece"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: 66f892243b5ab6af05103674cc3ab1cd76b1cc92, path: .local/soul-client }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.cache/sim-assets, key: "sim-assets-${{ hashFiles('tools/assets/manifest.json') }}", restore-keys: sim-assets- }
+      - name: Media
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - name: Chromium and caddy
+        run: |
+          pnpm --filter @souls/web exec playwright install --with-deps chromium 2>&1 | tail -2
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The cases
+        run: mkdir -p "$RUNNER_TEMP/rd"; mv .local/soul-client "$RUNNER_TEMP/rd/soul"; bash .local/rd/brk.sh ${{ matrix.cases }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'land-${{ strategy.job-index }}', path: '${{ runner.temp }}/rd/out', retention-days: 5, if-no-files-found: ignore }
