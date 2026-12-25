@@ -23,6 +23,13 @@ impl Unstick for Town {
         self.turns.as_ref()?.state(l)?.moved
     }
 
+    fn called(&self, link: Id) -> &'static str {
+        self.buildings
+            .iter()
+            .find_map(|b| b.link(link))
+            .map_or("way through", |l| l.kind.called())
+    }
+
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
         let l = self.buildings.iter().find_map(|b| b.link(link))?;
         let near = (0..2)
