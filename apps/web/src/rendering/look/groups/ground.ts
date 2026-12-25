@@ -167,17 +167,20 @@ function readySkyline(renderer: THREE.WebGLRenderer, scene: THREE.Scene, until: 
 const SEEK_MS = 100; let soughtAt = -Infinity, lamp: THREE.DirectionalLight | null = null, behind: (() => void) | null = null;
 
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
- *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
-function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]) {
-  worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now);
+ *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. True: one was given it now.
+ *  Then the page has to hear of it: by now it may have merged that ground, as it was, into a copy, and would go on drawing the copy.
+ *  Dressed ground is not merged again: the patch 'ground' is `named` (../registry.ts). */
+export function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]): boolean {
+  let any = false; worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now);
   for (const mesh of meshes) {
     if (Array.isArray(mesh.material) || grounds.has(mesh.material)) continue;
     const was = mesh.material, over = lookMatches(tended, was, mesh), made = over ? above : copies; let now = made.get(was);
     if (!now) { now = was.clone(); now.name = 'look ground'; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } grounds.add(now); made.set(was, now); }
-    mesh.material = now; worn.push({ mesh, was, now });
+    mesh.material = now; worn.push({ mesh, was, now }); any = true;
   }
+  return any;
 }
-function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
+export function undress(): boolean { const any = worn.length > 0; for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; return any; }
 const newStrewn = () => { told = 0; return new Strewn(); };
 /** The page's merged copies still show the old shapes: said once, when all that is there has been exchanged. */
 const nobody = () => {}; let reshaped = nobody, told = 0;
@@ -185,7 +188,7 @@ function tellExchanged() { if (strewn && strewn.exchanged !== told) { told = str
 function forget(scene?: THREE.Scene) {
   if (strewn) { strewn.dispose(scene); tellExchanged(); strewn = null; }
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
-  undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
+  if (undress()) reshaped(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
   detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
@@ -221,7 +224,7 @@ registerLookFrame({
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= newStrewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`, shot ? Infinity : now + (map.version ? ROCK_MS : FIRST_ROCK_MS)) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); if (!breaking) tellExchanged(); anew = true;
       strewn?.cast(v.sunSideCasts);
       if (now - lookedAt >= LOOK_AGAIN_MS) {
-        lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground, v.tended); paintSkyline(scene, v.skyline > 0);
+        lookedAt = now; const found = findGround(scene, v.of, v.plants); if (dress(found.ground, v.tended)) reshaped(); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }
