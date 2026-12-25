@@ -616,7 +616,8 @@ async fn an_operator_neither_changes_nor_learns_what_is_in_a_closed_container() 
             assert_eq!(got.kind, 1, "the creator's own: {got:?}");
         }
     }
-    assert!(synced(&mut theirs).await.contains(&hidden));
+    let there = |id: Id| served_copy(&w).0.tree().handle(id).is_some();
+    assert!(there(hidden));
     let of_operator = |p: &replica::effects::Part| {
         let by = |e: &replica::effects::Effect| e.envelope.actor == operator;
         p.effects.iter().any(by)
@@ -639,11 +640,20 @@ async fn an_operator_neither_changes_nor_learns_what_is_in_a_closed_container() 
     // The chest is in the open: away with all it holds, and back with it.
     let (got, _) = send(&mut ops, ask(operator, latest(), away())).await;
     assert_eq!(got.kind, 1, "the chest away: {got:?}");
-    assert!(!synced(&mut theirs).await.contains(&hidden));
+    assert!(!there(the_chest) && !there(hidden));
     let (got, _) = send(&mut ops, ask(operator, latest(), Asked::Undo)).await;
     assert_eq!(got.kind, 1, "and back: {got:?}");
-    let (whole, strangers) = (synced(&mut theirs).await, synced(&mut ops).await);
-    assert!(whole.contains(&hidden) && strangers.contains(&the_chest));
+    assert!(there(the_chest) && there(hidden));
+    // A copy asked for at once may be of the world just before.
+    let end = Instant::now() + Duration::from_secs(30);
+    let strangers = loop {
+        let copy = synced(&mut ops).await;
+        if copy.contains(&the_chest) {
+            break copy;
+        }
+        assert!(Instant::now() < end, "the chest is in its copy again");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     assert!(!strangers.contains(&hidden));
 }
 
