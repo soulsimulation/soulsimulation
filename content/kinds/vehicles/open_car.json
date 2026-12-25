@@ -1,0 +1,78 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:open_car",
+  "owner": "thing",
+  "state": {},
+  "points": {
+    "left_front": {"role": "stand", "at_mm": [1200, 0, 150], "yaw_mdeg": -90000},
+    "right_front": {"role": "stand", "at_mm": [-1200, 0, 150], "yaw_mdeg": 90000},
+    "left_back": {"role": "stand", "at_mm": [1200, 0, -750], "yaw_mdeg": -90000},
+    "right_back": {"role": "stand", "at_mm": [-1200, 0, -750], "yaw_mdeg": 90000},
+    "wheel": {"role": "grip", "at_mm": [400, 1140, 600]},
+    "floor_driver": {"role": "contact", "at_mm": [400, 380, 550]},
+    "floor_front": {"role": "contact", "at_mm": [-400, 380, 550]},
+    "floor_back_left": {"role": "contact", "at_mm": [400, 380, -350]},
+    "floor_back_right": {"role": "contact", "at_mm": [-400, 380, -350]}
+  },
+  "slots": {
+    "driver": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [400, 860, 150], "stand": "left_front"},
+    "front": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-400, 860, 150], "stand": "right_front"},
+    "back_left": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [400, 860, -750], "stand": "left_back"},
+    "back_right": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-400, 860, -750], "stand": "right_back"}
+  },
+  "geometry": {"bounds_mm": [1700, 1400, 3700]},
+  "forms": {
+    "ride": {"who": "anyone", "starts": "act", "needs": [{"need": "slot_free", "slot": "driver"}], "steps": [{"step": "walk_to", "point": "driver"}, {"step": "sit", "slot": "driver"}], "effects": [{"change": "reparent", "what": "actor", "into": "driver", "event": "took_the_wheel"}]},
+    "board": {"who": "anyone", "starts": "act", "takes": {"seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "slot_free", "slot": {"arg": "seat"}}], "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}], "effects": [{"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "boarded"}]},
+    "steer": {"who": "holder", "starts": "act", "takes": {"toward": {"type": "thing", "select": {"of": "things", "in": "here", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [], "steps": [{"step": "move", "move": "steer", "at": "wheel", "toward": {"arg": "toward"}}], "effects": []}
+  },
+  "vehicle": {"drive": "driver", "steer": "steer", "speed_mm_s": 9000, "turn_mm": 4500, "ground": "level"},
+  "motion": {"how": "fixed"},
+  "loose": {"ever": true},
+  "looks": {
+    "model": "look:open_car",
+    "shape": {
+      "shapes": [
+        {"kind": "box", "at": [0, 300, 0], "size": [1700, 160, 3700], "round": 0, "tint": "dark"},
+        {"kind": "box", "at": [800, 400, -180], "size": [100, 40, 1640], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [-800, 400, -180], "size": [100, 40, 1640], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [790, 580, 765], "size": [80, 520, 250], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [-790, 580, 765], "size": [80, 520, 250], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [790, 580, -1135], "size": [80, 520, 270], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [-790, 580, -1135], "size": [80, 520, 270], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [0, 620, 1350], "size": [1500, 600, 900], "round": 60, "tint": "paint"},
+        {"kind": "box", "at": [0, 620, -1540], "size": [1500, 600, 580], "round": 60, "tint": "paint"},
+        {"kind": "box", "at": [0, 1130, 880], "size": [1400, 460, 30], "round": 0, "tint": "glass", "pitch": -22000},
+        {"kind": "cyl", "at": [760, 310, 1200], "r": 310, "h": 180, "segments": 14, "tint": "tyre", "roll": 90000, "role": "wheel", "pivot": [760, 310, 1200]},
+        {"kind": "box", "at": [760, 310, 1200], "size": [190, 400, 70], "round": 0, "tint": "metal", "role": "wheel", "pivot": [760, 310, 1200]},
+        {"kind": "box", "at": [760, 310, 1200], "size": [190, 70, 400], "round": 0, "tint": "metal", "role": "wheel", "pivot": [760, 310, 1200]},
+        {"kind": "cyl", "at": [760, 310, -1200], "r": 310, "h": 180, "segments": 14, "tint": "tyre", "roll": 90000, "role": "wheel", "pivot": [760, 310, -1200]},
+        {"kind": "box", "at": [760, 310, -1200], "size": [190, 400, 70], "round": 0, "tint": "metal", "role": "wheel", "pivot": [760, 310, -1200]},
+        {"kind": "box", "at": [760, 310, -1200], "size": [190, 70, 400], "round": 0, "tint": "metal", "role": "wheel", "pivot": [760, 310, -1200]},
+        {"kind": "cyl", "at": [-760, 310, 1200], "r": 310, "h": 180, "segments": 14, "tint": "tyre", "roll": 90000, "role": "wheel", "pivot": [-760, 310, 1200]},
+        {"kind": "box", "at": [-760, 310, 1200], "size": [190, 400, 70], "round": 0, "tint": "metal", "role": "wheel", "pivot": [-760, 310, 1200]},
+        {"kind": "box", "at": [-760, 310, 1200], "size": [190, 70, 400], "round": 0, "tint": "metal", "role": "wheel", "pivot": [-760, 310, 1200]},
+        {"kind": "cyl", "at": [-760, 310, -1200], "r": 310, "h": 180, "segments": 14, "tint": "tyre", "roll": 90000, "role": "wheel", "pivot": [-760, 310, -1200]},
+        {"kind": "box", "at": [-760, 310, -1200], "size": [190, 400, 70], "round": 0, "tint": "metal", "role": "wheel", "pivot": [-760, 310, -1200]},
+        {"kind": "box", "at": [-760, 310, -1200], "size": [190, 70, 400], "round": 0, "tint": "metal", "role": "wheel", "pivot": [-760, 310, -1200]},
+        {"kind": "box", "at": [400, 620, 150], "size": [480, 480, 480], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [400, 1100, -100], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
+        {"kind": "box", "at": [-400, 620, 150], "size": [480, 480, 480], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [-400, 1100, -100], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
+        {"kind": "box", "at": [400, 620, -750], "size": [480, 480, 480], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [400, 1100, -1000], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
+        {"kind": "box", "at": [-400, 620, -750], "size": [480, 480, 480], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [-400, 1100, -1000], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
+        {"kind": "torus", "at": [400, 1140, 600], "r": 170, "r2": 18, "segments": 14, "tint": "dark", "pitch": 25000},
+        {"kind": "sphere", "at": [560, 700, 1790], "r": 80, "segments": 8, "tint": "lamp"},
+        {"kind": "sphere", "at": [-560, 700, 1790], "r": 80, "segments": 8, "tint": "lamp"}
+      ],
+      "round": 20,
+      "palette": {"paint": "#b5533c", "dark": "#2b2b2b", "tyre": "#262626", "metal": "#b9b9b4", "seat": "#d9c7a3", "glass": "#8fa6ad", "lamp": "#f3ead2"},
+      "tags": ["transport", "vehicle", "open_car"]
+    }
+  },
+  "text": {"card": "An open car with four seats: whoever sits at the wheel drives it, others board.", "getting_around": "transport", "automobile": "automobile", "buggy": "buggy", "howto_drive": "Sit at the wheel, let the others board, then steer to where you are going.", "steering_wheel": "steering wheel"},
+  "card": {"text": "card", "category": "getting_around", "synonyms": ["automobile", "buggy"], "parts": [{"name": "steering_wheel", "at": "wheel"}]},
+  "howtos": {"drive": {"text": "howto_drive", "steps": [{"form": "ride"}, {"form": "steer"}]}}
+}

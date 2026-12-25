@@ -18,7 +18,7 @@ o.push(area([...L.SHORE, [2700, 2300], [-2900, 2300]], '#7fb8d6'));
 for (const r of [500, 1000, 1500, 2000]) o.push(`<circle cx="${X(0)}" cy="${Y(0)}" r="${r * K}" fill="none" stroke="#2b2a27" stroke-opacity=".28" stroke-dasharray="3 6"/>`, text(r * 0.9848 + 8, r * 0.1736, `${r} m`, { size: 12, c: '#6a655c' }));
 o.push(line(L.POWER, '#7a4b2b', 1.4, 'stroke-dasharray="1 6"'), line(L.RAILWAY, '#4b4744', 4), line(L.RAILWAY, '#dccdb4', 2, 'stroke-dasharray="5 5"'));
 o.push(line(L.HIGHWAY, '#4d5563', 7), line(L.HIGHWAY, '#f3d36b', 1.2), line(L.ENTRY, '#6d6b68', 3.4));
-o.push(line(L.CAMP_ROAD, '#a3835a', 4));
+o.push(line(L.CAMP_ROAD, '#a3835a', 4), line(L.NORTH_ROAD, '#a3835a', 4));
 const [[wx, nz], [ex, sz]] = L.TOWN_BOX;
 o.push(`<rect x="${X(wx)}" y="${Y(nz)}" width="${(ex - wx) * K}" height="${(sz - nz) * K}" fill="#e9dfcd"/>`);
 for (const [, e] of L.AVENUES) o.push(line([[L.TOWN[0] + e, nz], [L.TOWN[0] + e, sz]], '#6d6b68', 2.6));
@@ -34,7 +34,7 @@ dot(L.INN.at, `The inn, ${dist(L.INN.at)} m`, -45, 10, 'end'); dot(L.CAFE.at, `T
 o.push(text(L.PIER.to[0] + 20, L.PIER.to[1] + 15, `The pier, ${dist(L.PIER.to)} m`, { b: 1, size: 14 }));
 o.push(text(L.TOWN[0], nz - 25, 'Bombay Beach', { size: 21, b: 1, a: 'middle' }), text(L.TOWN[0], sz + 50, `Avenues A to H, 1st to 5th Street: ${ex - wx} x ${sz - nz} m`, { size: 12, a: 'middle' }));
 o.push(text(-760, -430, 'Highway 111', { size: 15, b: 1, turn: -39, c: '#30363f' }), text(-900, -480, 'Railway and power line', { size: 14, turn: -39, c: '#5a3a22' }));
-o.push(text(-480, 430, 'Camp road (dirt)', { size: 14, c: '#6d4f27', b: 1 }), text(1560, -40, 'Bushy wash', { size: 16, b: 1, c: '#465328' }), text(1960, 640, 'Green basin', { size: 16, b: 1, c: '#465328' }));
+o.push(text(-480, 430, 'Camp road (dirt)', { size: 14, c: '#6d4f27', b: 1 }), text(-300, -430, 'North road (dirt)', { size: 14, c: '#6d4f27', b: 1 }), text(1560, -40, 'Bushy wash', { size: 16, b: 1, c: '#465328' }), text(1960, 640, 'Green basin', { size: 16, b: 1, c: '#465328' }));
 o.push(text(150, 540, 'Old shore', { size: 14, c: '#465328', b: 1 }), text(250, 1250, 'Salt flats', { size: 17, c: '#8a8169' }), text(100, 2030, 'Salton Sea', { size: 26, b: 1, c: '#1f5573' }));
 for (const [k, b] of Object.entries(L.STAGES)) o.push(`<rect x="${X(b[0])}" y="${Y(b[1])}" width="${(b[2] - b[0]) * K}" height="${(b[3] - b[1]) * K}" fill="none" stroke="#b0302a" stroke-width="1.6" stroke-dasharray="10 6"/>`, text(b[2] - 15, b[1] + 48, `${k === 'whole' ? 'whole' : 'first'} stage: ${b[2] - b[0]} x ${b[3] - b[1]} m`, { size: 13, c: '#b0302a', a: 'end' }));
 o.push(`<g transform="translate(${X(-1780)} ${Y(-1700)})"><circle r="34" fill="#ffffffc0" stroke="#2b2a27"/><path d="M0-28 7 0H-7Z" fill="#b0302a"/><path d="M0 28 7 0H-7Z" fill="#2b2a27"/><g font-size="14" font-weight="700" text-anchor="middle"><text y="-39">N</text><text y="51">S</text><text x="46" y="5">E</text><text x="-46" y="5">W</text></g></g>`);
