@@ -35,6 +35,7 @@ use super::unset::Unset;
 use super::{BY_HAND, Beside, Held, Newer, SKY, WEATHER, Write, subtree};
 use crate::activity::carry;
 use crate::courses::lines::COUPLES;
+use crate::edit::is_body;
 use crate::edit::terrain::lies_otherwise;
 use crate::ground::scene::{F_TILES, PLACE, Terrain};
 use replica::activity;
@@ -758,7 +759,7 @@ fn others(tree: &Tree, node: Id, within: &BTreeSet<Id>, deep: bool) -> (Option<I
     while let Some(h) = stack.pop() {
         for &c in tree.children(h).unwrap_or(&[]) {
             let Some(n) = tree.node(c) else { continue };
-            if super::super::is_body(tree, n.id()) {
+            if is_body(tree, n.id()) {
                 who.get_or_insert(n.id());
             } else if within.contains(&n.id()) || !(deep || Some(h) == top) {
                 stack.push(c);
