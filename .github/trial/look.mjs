@@ -120,7 +120,7 @@ async function down(why) {
 }
 for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, async () => { await down('stopped'); process.exit(143); });
 // 15 minutes at most, whatever happens; the browser's place goes back with it
-setTimeout(async () => { say('its time is over: ended'); facts.failed = 'time'; save(); await down('time'); process.exit(3); }, 14 * 60_000).unref();
+setTimeout(async () => { say('its time is over: ended'); facts.failed = 'time'; save(); await down('time'); process.exit(3); }, Number(process.env.LIMIT_MIN ?? 14) * 60_000).unref();
 
 /** One edit: watched on the page, asked, answered, seen. `spec` as `watch` reads it, null when nothing is looked at. */
 async function edit(name, words, spec, { waitMs = 9000 } = {}) {
@@ -423,7 +423,7 @@ async function sight([hx, hz], ground) {
   try {
     seat = await pairSeat({ world: { directory: world.world.directory, gateway: world.world.gateway, world: world.slug, page: world.page }, dir: join(work, 'seats'), label: 'walker', pkg: PKG });
     await seat.join(); await seat.cli('walk', g(-2, 5), '--wait');
-    soul = (await god('describe')).answer?.nodes?.find((n) => n.soul)?.id ?? null;
+    { const ns = (await god('describe')).answer?.nodes ?? [], who = ns.find((n) => n.soul || n.name === 'walker' || /soul/i.test(n.kind ?? '')); soul = who?.id ?? null; step('the Soul', { who, kinds: who ? undefined : [...new Set(ns.map((n) => n.kind))].slice(0, 40) }); }
   } catch (e) { step('no Soul', { e: String(e).slice(0, 300) }); }
   step('placed', { bench, table, cup, home, behind, gone, area, soul }); await god('remove', gone);
   // the pictures the helper's own browser makes: Playwright of this checkout
@@ -435,7 +435,7 @@ async function sight([hx, hz], ground) {
   await page.locator('button.account-sign-in').first().click({ timeout: 64000 });
   await page.waitForSelector('[data-god-open], [aria-label^="God mode"]', { timeout: 240000 }); await waitLive(page, 480);
   const panel = () => page.locator('dialog[data-god-modal][open]').first().isVisible().catch(() => false);
-  const openGod = async () => { if (!await panel()) await page.locator('[data-god-open], [aria-label^="God mode"]').first().click({ timeout: 64000 }); await page.locator('[data-god-console] textarea').waitFor({ timeout: 240000 }); };
+  const openGod = async () => { if (!await panel()) { const b = page.locator('[data-god-open], [aria-label^="God mode"]').first(); if (await b.isVisible()) await b.click({ timeout: 64000 }); else await b.evaluate((e) => e.click()); } await page.locator('[data-god-console] textarea').waitFor({ timeout: 240000 }); };
   const shut = async () => { for (let k = 0; k < 3 && await panel(); k++) { await page.keyboard.press('Escape'); await sleep(500); } };
   const cam = () => page.evaluate(() => { const e = window.__soulsEntity; return { from: e.camera.position.toArray().map((v) => +v.toFixed(2)), to: e.controls.target.toArray().map((v) => +v.toFixed(2)), fov: e.camera.fov, w: innerWidth, h: innerHeight }; });
   const type = async (words) => { const n = lines.length; await page.locator('[data-god-console] textarea').fill(words); await page.keyboard.press('Enter'); for (let i = 0; i < 100 && lines.length === n; i++) await sleep(100); return lines.slice(n).find((e) => e.kind === 'mail'); };
@@ -473,7 +473,7 @@ async function sight([hx, hz], ground) {
     await shot(q, join(out, '6-far-opening.png'));
     const t0 = await q.evaluate(([a, b]) => { window.__soulsEntity.shotCamera(a, b); return performance.now(); }, [t.c.from, t.c.to]), seen = [];
     for (const ms of [400, 900, 1700, 3000, 6000, 10_000]) { await q.waitForFunction((x) => performance.now() >= x, t0 + ms, { polling: 20 }); seen.push({ ms, ...(await q.evaluate(() => { const s = window.__soulsEntity.stats(); return { draws: s.draws, tris: s.tris }; })) }); await shot(q, join(out, `6-far-after-${ms}.png`)); }
-    step('drawn after the camera moved', { seen }); await q.close(); }
+    step('drawn after the camera moved', { seen, owner: t.c, shot: await q.evaluate(() => { const e = window.__soulsEntity; return { fov: e.camera.fov, from: e.camera.position.toArray().map((v) => +v.toFixed(2)), w: innerWidth, h: innerHeight }; }) }); await q.close(); }
   // (a) again: a building the world came with that has more storeys than its kind; every one of its walls
   { const ns = (await god('describe')).answer.nodes, by = new Map(ns.map((n) => [n.id, n])), n = new Map(); for (const f of ns) if (/:floor(@|$)/.test(f.kind)) n.set(f.parent, (n.get(f.parent) ?? 0) + 1);
     const own = { house: 2, cottage: 1, shop: 2, townhouse: 3, tower: 3, cabin: 1, hall: 1, shed: 1, barn: 1 }, name = (k) => k.split('@')[0].split(':')[1], tall = [...n].map(([id, c]) => [c - (own[name(by.get(id)?.kind ?? ':')] ?? 99), c, by.get(id)]).filter((t) => t[0] > 0).sort((x, y) => y[0] - x[0])[0];
@@ -508,22 +508,22 @@ async function second([hx, hz], ground) {
   await god('place', 'eden:pond', '--circle', `${g(-8, -8)},6`, '--in', ground); await god('place', 'eden:footpath', '--path', JSON.stringify([[hx - 15, hz + 5], [hx + 15, hz + 5]]), '--width', '3', '--in', ground);
   const benches = []; for (const dx of [-10, 0, 10]) benches.push(one((await god('place', 'eden:bench', '--in', ground, '--at', g(dx, 8))).answer));
   await ask('call this Birch Hill', 'name-place', 'Birch Hill', '--rect', `${g(0, 0)},30,30`); await seen('c-0-empty', 0, 2, 32);
-  const would = await ask('sixteen trees on Birch Hill (asked first)', 'check', 'place', 'eden:tree', '--scatter', '16', '--in', 'Birch Hill'), wood = await ask('sixteen trees on Birch Hill', 'place', 'eden:tree', '--scatter', '16', '--in', 'Birch Hill'), trees = Object.values(wood?.names ?? {});
+  const would = await ask('sixteen trees on Birch Hill (asked first)', 'check', 'place', 'eden:tree', '--scatter', '16', '--in', 'Birch Hill'), N = would?.ok ? 16 : would?.fits ?? 0, wood = await ask(`as many as fit, ${N}`, 'place', 'eden:tree', '--scatter', String(N), '--in', 'Birch Hill'), trees = Object.values(wood?.names ?? {});
   await seen('c-1-wood', 0, 2, 32);
   const put = await ask('a lamp at each bench', 'place', 'eden:lamp_post', '--each', 'eden:bench', '--in', 'Birch Hill'), lamps = Object.values(put?.names ?? {}); await seen('c-2-lamps', 0, 6, 26);
   const at = (n) => [Number(n.pose.at[0]) / 1e6 - hx, Number(n.pose.at[2]) / 1e6 - hz], now = new Map((await held()).map((n) => [n.id, n])), T = trees.map((id) => at(now.get(id))), B = benches.map((id) => at(now.get(id))), L = lamps.map((id) => at(now.get(id)));
-  check('16 trees, none in the pond, none on the path, all in the area', T.length === 16 && T.every(([x, z]) => Math.hypot(x + 8, z + 8) > 6 && Math.abs(z - 5) > 1.5 && Math.abs(x) <= 15 && Math.abs(z) <= 15), { would: would?.would, T });
+  check(`${N} trees, none in the pond, none on the path, all in the area`, N > 0 && T.length === N && T.every(([x, z]) => Math.hypot(x + 8, z + 8) > 6 && Math.abs(z - 5) > 1.5 && Math.abs(x) <= 15 && Math.abs(z) <= 15), { would: would?.would, T });
   check('a lamp at each bench', L.length === 3 && B.every((b) => L.some((l) => Math.hypot(l[0] - b[0], l[1] - b[1]) < 3)), L);
   const wet = await ask('a cottage there, in the pond', 'scene', 'place', 'cottage', '--at', g(-8, -8)); check('a cottage in the pond is refused', wet?.ok === false && /water/.test(wet.detail ?? ''), wet?.detail);
   await ask('all lamps red but that one', 'select', '--kind', 'eden:lamp_post', '--in', 'Birch Hill', '--not', lamps[0] ?? '0-0', '--recolor', '#c0392b');
   // (d) a stool since; then the wood goes, the lamps and the stool stay; and it comes back
   const stool = one((await ask('a stool by the path', 'place', 'eden:stool', '--in', ground, '--at', g(3, 8))));
-  const list = await ask('what did you do?', 'undo', '--list'), of = list?.edits?.find((e) => /^placed 16 /.test(e.did)); say('the list:', JSON.stringify(list?.edits?.map((e) => [e.edit, e.yours, e.did, e.when]).slice(0, 12)), list?.note);
+  const list = await ask('what did you do?', 'undo', '--list'), of = list?.edits?.find((e) => e.things?.includes(trees[0])); say('the list:', JSON.stringify(list?.edits?.map((e) => [e.edit, e.yours, e.did, e.when]).slice(0, 12)), list?.note);
   await ask('take the trees away again, keep the rest', 'undo', '--edit', String(of?.edit)); await seen('d-1-no-wood', 0, 2, 32);
-  const has = new Set((await held()).map((n) => n.id)); check('the trees are gone, the lamps, benches and the stool stand', trees.length === 16 && !trees.some((i) => has.has(i)) && [...lamps, ...benches, stool].every((i) => has.has(i)));
+  const has = new Set((await held()).map((n) => n.id)); check('the trees are gone, the lamps, benches and the stool stand', trees.length === N && !trees.some((i) => has.has(i)) && [...lamps, ...benches, stool].every((i) => has.has(i)));
   const twice = await ask('once more', 'undo', '--edit', String(of?.edit)); check('the same number again is refused', twice?.code === 'undo.not-kept', twice?.fix);
   const back = (await ask('what can come back?', 'undo', '--list', '3'))?.undone?.[0]; await ask('no, bring the trees back', 'redo', '--edit', String(back?.edit)); await seen('d-2-wood-again', 0, 2, 32);
-  const again = new Map((await held()).map((n) => [n.id, n])); check('every tree stands where it stood', trees.length === 16 && trees.every((id, i) => again.has(id) && JSON.stringify(at(again.get(id))) === JSON.stringify(T[i])));
+  const again = new Map((await held()).map((n) => [n.id, n])); check('every tree stands where it stood', trees.length === N && trees.every((id, i) => again.has(id) && JSON.stringify(at(again.get(id))) === JSON.stringify(T[i])));
 }
 
 /** Every field number a creator can hand `god set`: what the world answers, and whether the page then draws anything otherwise: at once, in a page

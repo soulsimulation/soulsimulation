@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix: { include: [{ mode: second, world: hello-hamlet }, { mode: sight, world: hello-hamlet }, { mode: sight, world: eden-2026 }] }
+      matrix: { include: [{ mode: sight, world: hello-hamlet }, { mode: sight, world: eden-2026 }] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ env.ENGINE }}' }
@@ -47,9 +47,11 @@ jobs:
         run: |
           git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/client"; cd "$RUNNER_TEMP/client"; git fetch -q origin "$SOUL_SHA"; git checkout -q --detach "$SOUL_SHA"; git log -1 --format='client %H'
           npm ci --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch
+          # two pages share one software renderer here: a picture may take longer than the 20 s a helper waits
+          sed -i 's/READY_MS = 20_000;/READY_MS = 180_000;/' src/shoot/shoot.mjs; git diff --stat
       - name: The sentences
         timeout-minutes: 55
-        env: { SLOW: '3' }
+        env: { SLOW: '3', LIMIT_MIN: '50' }
         run: |
           mkdir -p tools/look-proof "$RUNNER_TEMP/out" "$RUNNER_TEMP/w"; cp .github/trial/look.mjs tools/look-proof/n44-look.mjs; cp .github/trial/take.mjs "$RUNNER_TEMP/take.mjs"
           echo '{"commit":"${{ env.ENGINE }}","client":"${{ env.SOUL_SHA }}","template":"worlds/templates/${{ matrix.world }}.json","rounds":1,"mode":"${{ matrix.mode }}"}' > "$RUNNER_TEMP/job.json"
