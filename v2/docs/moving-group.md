@@ -186,10 +186,13 @@ hands are free leaves at once. After a minute with nothing in hand between two p
 again; refused for ten seconds, the build goes on once more.
 Where the plan is being taken apart (#7793) the others go on taking out what hangs in that part, and only that
 (`member.leave-unloading`), as long as two of them have their hands free of a standing part. The last of it out, one of
-them takes hold of the standing part as well, for it is their next work, and the member goes. Not mended yet: the three
-who are left then lay down one of two standing parts and wait for the other, whose next holder does not reach its place
-(`member.place-unreachable`); the work stops there. The one who holds it cannot leave either: there is no room to lay it
-down, and nobody gets to its other end. The other two can.
+them takes hold of the standing part as well, for it is their next work, and the member goes. As the last move of its
+join it steps clear of where that part comes down, of where the others take hold of it and of the way to where it lay,
+and its leave's answer says so; with no such ground it is out all the same.
+Where nobody can take the part over, for the others are too few or got nowhere for a minute, the member lays it down
+alone beside the assembly, and goes. Only then what stands and lies around is read by its own outline there, not as a
+square as wide as it is long; no body and no other part may be in the way of it. This lay-down is one step, from
+standing to lying, with no motion between.
 Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
 taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
 on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and
