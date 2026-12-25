@@ -660,23 +660,95 @@ fn i9142_three_hear_once_how_many_a_sheet_takes() {
     assert!(said.len() <= 3, "said {} times in a minute", said.len());
 }
 
+impl Floor {
+    /// The floors of the lower sheets, the first of them at the row's -z end.
+    fn floors_below(&self) -> Vec<Id> {
+        let (copy, _) = served_copy(&self.row.w);
+        let t = copy.tree();
+        let slots = self.row.slots[..FIRST - 1].iter().zip(1..);
+        let slots = slots.filter(|(s, _)| slot_kind(&s.1) == "mars:plywood_sheet");
+        slots
+            .map(|(_, k)| in_slot(t, self.row.row, k).unwrap())
+            .flat_map(|sheet| t.children(t.handle(sheet).unwrap()).unwrap().to_vec())
+            .map(|h| t.node(h).unwrap())
+            .filter(|n| n.kind().as_str().starts_with(replica::kinds::ways::FLOOR))
+            .map(|n| n.id())
+            .collect()
+    }
+
+    /// A creator lays a sheet on lower sheet `which`: on its floor, or, `hung` on the ground's own node, as high.
+    fn lay_above(&mut self, which: usize, hung: bool) {
+        let on = self.floors_below()[which];
+        let (w, (socket, author)) = (&self.row.w, self.row.creator());
+        let (copy, rules) = served_copy(w);
+        let (t, top) = (copy.tree(), v3(0, 19_000, 0));
+        let to = sim::ground::scene::xform_to(t, t.handle(on).unwrap(), t.handle(w.ground).unwrap());
+        let mut op = on_ground(w, &rules, "mars:plywood_sheet", (0, 0));
+        let Op::Place { parent, at, .. } = &mut op else {
+            unreachable!()
+        };
+        if hung {
+            (at.position, at.support) = (to.unwrap().point(top).unwrap(), Support::None);
+        } else {
+            (*parent, at.position) = (Ref::Node(on), top);
+            at.support = Support::Surface {
+                surface: on,
+                height: 19_000,
+            };
+        }
+        let ids = super::member_bay::edit_from(w, socket, author, 1_000_000, &[op], true);
+        self.sheets = ids.values().copied().collect();
+        self.from = world_tick(w);
+        println!("it lies {:?}", self.row.lies(self.sheets[0]));
+    }
+}
+
+/// The only sheet lies on the floor above. Two on the ground fetch it down, and it goes up and into its place.
+fn lies_above(tag: &str, which: usize, hung: bool) {
+    let mut one = floor(tag, 5, 0);
+    one.lay_above(which, hung);
+    one.lay(1, Duration::from_secs(300));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
+#[test]
+fn i9142_a_sheet_that_lies_on_the_floor_above_is_fetched_down_and_laid() {
+    lies_above("upper-lies-0", 0, false);
+}
+
+#[test]
+fn i9142_a_sheet_let_down_on_the_floor_above_is_fetched_down_and_laid() {
+    lies_above("upper-lies-1", 1, true);
+}
+
+/// The two above hold it alone, and both are gone at once.
+#[test]
+fn trial_both_gone() {
+    let mut one = floor("trial-both-gone", 7, 1);
+    let crew = one.goes(|p| p.y > 3_000_000 && p.x > testworld::SITE_X * 1000 - 500_000);
+    let hold = one.holders(crew);
+    println!("Souls {hold:?} are gone");
+    for k in &hold {
+        let hand = &mut one.row.hands[*k];
+        hand.send_to(answers::LEAVE, None, BTreeMap::new());
+    }
+    for k in 0..60 {
+        pass(&one.row.w, Duration::from_secs(5));
+        if k < 6 || k % 10 == 0 {
+            println!("LIES {:?}", one.row.lies(one.sheets[0]));
+        }
+    }
+    println!("told:\n{}", one.told().join("\n"));
+}
+
 /// Stools stand all over the floor from which the sheet would be taken over, so nobody has a place there, and the creator
 /// clears them away again. Nothing on the ground has moved meanwhile. The build finds its places then and lays the sheet.
 #[test]
 fn i9142_a_joined_build_goes_on_once_the_floor_above_is_cleared() {
     let mut one = floor("upper-sheet-cleared", 5, 1);
     let (w, (socket, author)) = (&one.row.w, one.row.creator());
-    let (copy, rules) = served_copy(w);
-    let t = copy.tree();
-    let floors = one.row.slots[..FIRST - 1].iter().zip(1..);
-    let floors = floors.filter(|(s, _)| slot_kind(&s.1) == "mars:plywood_sheet");
-    let floors: Vec<Id> = floors
-        .map(|(_, k)| in_slot(t, one.row.row, k).unwrap())
-        .flat_map(|sheet| t.children(t.handle(sheet).unwrap()).unwrap().to_vec())
-        .map(|h| t.node(h).unwrap())
-        .filter(|n| n.kind().as_str().starts_with(replica::kinds::ways::FLOOR))
-        .map(|n| n.id())
-        .collect();
+    let (_, rules) = served_copy(w);
+    let floors = one.floors_below();
     assert_eq!(floors.len(), 4);
     let spots = [-650, 0, 650].into_iter();
     let spots = spots.flat_map(|x| [-300, 300].map(|z| v3(x * 1_000, 19_000, z * 1_000)));

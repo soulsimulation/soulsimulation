@@ -4859,7 +4859,15 @@ impl Assembly {
             .map(|p| kind_of(tree, p))
             .transpose()?
             .is_some_and(|k| self.seating.structure.is_bay(k.as_str()));
+        // #9142: a crew of a build takes a loose part off one of its floors as a seated one is taken out.
+        let on_floor = || {
+            use crate::engine::steps::{lies_above::lies_above, member_parent};
+            let build = member_parent(tree, activity).unwrap_or(activity);
+            let plan = tree.node(tree.handle(build)?)?.parent()?;
+            lies_above(tree, part, (plan, ground)).then_some(())
+        };
         match (unseat, in_bay) {
+            (true, false) if on_floor().is_some() => {}
             (true, false) => return Err(refusal("part.not-seated", show(part))),
             (false, true) => return Err(refusal("part.seated", show(part))),
             _ => {}
