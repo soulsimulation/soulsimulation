@@ -10,6 +10,11 @@ export const LINES = {
     { name: 'walk', from: [-1770, 1.8, 900], to: [-1770, 1.8, 960], look: [-1770, 1.7, 1100], step: 0.12, speed: 3 },
     { name: 'drive', from: [-1860, 2.4, 925], to: [-1720, 2.4, 925], look: [-1000, 2, 925], step: 0.24, speed: 12 },
     { name: 'flight', from: [-1500, 45, 720], to: [-1500, 45, 900], look: [-1500, 0, 850], step: 0.4, speed: 25, ahead: 100 }],
+  // the real world (--site), --things: a slow walk to the dome over open ground, one in its hall, one descent from 100 m
+  'verdelis-eden': [
+    { name: 'walk', from: [170, 0, 315], to: [118, 0, 219], look: [0, 6, 0], lookTo: [0, 6, 0], above: [1.7, 1.7], step: 0.15, speed: 3, every: 4 },
+    { name: 'hall', from: [-32, 0, 8], to: [10, 0, 4], look: [70, 1, 0], above: [1.7, 1.7], step: 0.15, speed: 3, every: 4 },
+    { name: 'descent', from: [330, 0, 610], to: [125, 0, 232], look: [0, 6, 0], lookTo: [0, 6, 0], above: [100, 2], step: 0.6, speed: 25, ahead: 60, every: 2 }],
   'eden-2026': [
     { name: 'walk', from: [-60, 1.7, 90.5], to: [0, 1.7, 90.5], look: [200, 1.7, 90.5], step: 0.12, speed: 3 },
     { name: 'drive', from: [105, 2.4, -36], to: [105, 2.4, 100], look: [105, 2, 300], step: 0.24, speed: 12 },

@@ -47,8 +47,33 @@
   const list = (a, b, cam) => [...a].filter((o) => !b.has(o)).map((o) => show(o, cam)).sort((p, q) => (q.px ?? 0) - (p.px ?? 0)).slice(0, 12);
   /** Where the ground under this point of the picture lies in the sun's square: inside where all of x and y are 0 to 1. */
   const inSquare = (x, y, cam, L) => { if (!L) return null; const p = cam.position.clone().set(x / 960 - 1, 1 - y / 540, 0.5).unproject(cam), e = cam.position, k = (G.ground - e.y) / (p.y - e.y); if (!(k > 0)) return 'sky'; const g = p.sub(e).multiplyScalar(k).add(e), dist = g.distanceTo(e), world = g.toArray().map((v) => +v.toFixed(1)); g.applyMatrix4(L.m); return { ground: world, dist: +dist.toFixed(1), u: +g.x.toFixed(3), v: +g.y.toFixed(3) }; };
+  /** What the page makes, thing by thing and copy by copy: which stand somewhere now that did not one sample ago, went, or changed shape, all
+   *  of them inside the view both times. px = height of its box on a 1080-line picture. A shader that shrinks a thing is not seen here. */
+  const T = G.things = { every: 0, events: [], crops: [], samples: 0, seen: 0 }; let was = null, wasPic = null;
+  const boxOf = (g) => { if (!g.boundingBox) g.computeBoundingBox(); return g.boundingBox; };
+  function sample(here, cam) {
+    if (!G.scene) return; T.samples++; const V = cam.position.constructor, M = cam.matrixWorld.constructor, now = new Map(), mw = new M(), im = new M(), v = new V(), vp = new M().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), eye = cam.position.clone();
+    const put = (o, m, g, n) => { const b = boxOf(g); if (!b || b.isEmpty()) return; let lo = 9, hi = -9, ok = true, cx = 0, cy = 0; const c = b.getCenter(new V()).applyMatrix4(m);
+      for (let k = 0; k < 8; k++) { v.set(k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z).applyMatrix4(m); const w = vp.elements[3] * v.x + vp.elements[7] * v.y + vp.elements[11] * v.z + vp.elements[15]; if (w <= 0.05) { ok = false; break; } v.applyMatrix4(vp); lo = Math.min(lo, v.y); hi = Math.max(hi, v.y); cx += v.x / 8; cy += v.y / 8; }
+      const key = `${Math.round(c.x * 8)},${Math.round(c.z * 8)}`, px = ok ? (hi - lo) * 540 : 0, e = now.get(key), d = c.distanceTo(eye); if (e) { e.g.add(g.id); if (px > e.px) { e.px = px; e.n = n; } } else now.set(key, { n, px, d, x: cx, y: cy, in: ok && Math.abs(cx) < 0.94 && Math.abs(cy) < 0.94, g: new Set([g.id]), c: [c.x, c.y, c.z] }); };
+    for (const o of here.keys()) { if (!o.isMesh || !o.geometry?.attributes?.position || o.isSkinnedMesh || o.isBatchedMesh || o.userData.shadowProxy || o.material?.name === 'shadow-proxy') continue; const n = nameOf(o);
+      if (/sky|cloud|entity-terrain|soft ground|horizon|dome of stars|drifting/i.test(n)) continue;
+      if (o.isInstancedMesh) { const a = o.instanceMatrix.array; for (let i = 0; i < o.count; i++) { if (a[i * 16] === 0 && a[i * 16 + 5] === 0 && a[i * 16 + 10] === 0) continue; im.fromArray(a, i * 16); mw.multiplyMatrices(o.matrixWorld, im); put(o, mw, o.geometry, n); } } else put(o, o.matrixWorld, o.geometry, n); }
+    T.seen = now.size; const R = G.renderer.domElement, pic = document.createElement('canvas'); pic.width = 1920; pic.height = 1080; pic.getContext('2d').drawImage(R, 0, 0, 1920, 1080);
+    if (was) { const old = was.now, inside = (c, m) => { v.set(...c); const w = m.elements[3] * v.x + m.elements[7] * v.y + m.elements[11] * v.z + m.elements[15]; if (w <= 0.05) return false; v.applyMatrix4(m); return Math.abs(v.x) < 0.94 && Math.abs(v.y) < 0.94; };
+      const note = (how, e, spot) => { const ev = { how, n: e.n, px: +e.px.toFixed(1), d: +e.d.toFixed(1), f: G.frame, eye: eye.toArray().map((q) => +q.toFixed(1)), c: e.c.map((q) => +q.toFixed(1)) }; T.events.push(ev); if (e.px < 10) return; const same = T.crops.filter((q) => q.n === e.n && q.how === how); if (same.length >= 2) { const low = same.reduce((p, q) => (q.px < p.px ? q : p)); if (low.px >= e.px) return; T.crops.splice(T.crops.indexOf(low), 1); }
+        const X = Math.round((spot.x + 1) * 960), Y = Math.round((1 - spot.y) * 540), W2 = 640, H2 = 400, x = Math.max(0, Math.min(1920 - W2, X - W2 / 2)), y = Math.max(0, Math.min(1080 - H2, Y - H2 / 2)), k = document.createElement('canvas'); k.width = W2; k.height = H2 * 2 + 6; const g = k.getContext('2d'); g.drawImage(wasPic, x, y, W2, H2, 0, 0, W2, H2); g.drawImage(pic, x, y, W2, H2, 0, H2 + 6, W2, H2); g.strokeStyle = '#f0f'; for (const q of [0, H2 + 6]) g.strokeRect(X - x - e.px / 2 - 8, Y - y - e.px / 2 - 8 + q, e.px + 16, e.px + 16); T.crops.push({ ...ev, k }); };
+      for (const [key, e] of now) { const o = old.get(key); if (!o) { if (e.in && inside(e.c, was.vp) && near(old, key) < 0) note('comes', e, e); } else if (e.in && o.in && e.px >= 4 && ![...e.g].some((id) => o.g.has(id))) note('changes shape', e, e); }
+      for (const [key, e] of old) if (!now.has(key) && e.in && inside(e.c, vp) && near(now, key) < 0) note('goes', e, e); }
+    was = { now, vp }; wasPic = pic;
+  }
+  /** A thing that moved a little is no new one. */
+  const near = (map, key) => { const [x, z] = key.split(',').map(Number); for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) if (map.has(`${x + a},${z + b}`)) return 1; return -1; };
+  const nameOf = (o) => { const n = []; if (o.userData.part) n.push(o.userData.part); for (let p = o; p && n.length < 4; p = p.parent) if (p.name) n.push(String(p.name).slice(0, 50)); return n.join(' < '); };
+  G.takeThings = async () => { const out = T.crops.sort((a, b) => b.px - a.px).map(({ k, ...e }) => ({ ...e, u: k.toDataURL('image/jpeg', 0.9) })), r = { events: T.events, samples: T.samples, seen: T.seen, crops: out }; T.events = []; T.crops = []; T.samples = 0; was = wasPic = null; return r; };
   function after() {
     const here = drawn, shade = casts; drawn = new Map(); casts = new Map(); if (!G.on || G.busy) return;
+    if (T.every) { if (G.frame % T.every === 0) sample(here, window.__soulsEntity.camera); if (++G.frame >= G.steps) { G.on = false; G.finished?.(); return; } pin(G.frame); return; }
     const cam = window.__soulsEntity.camera, R = G.renderer.domElement, c = big[turn ^= 1], prev = big[turn ^ 1]; c.getContext('2d').drawImage(R, 0, 0, 1920, 1080);
     const now = G.live ? 1 : luma(), L = lights();
     if (last && G.frame >= G.skip) {
@@ -67,8 +92,10 @@
     pin(G.frame);
   }
   const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  /** `above`: metres over the ground at the start and at the end, in place of the line's own heights. */
+  const high = (p, t) => { const a = G.line.above; if (!a) return p; let y = 0; try { y = window.__soulsEntity.layer.model.terrain.sample(p[0], p[2]); } catch { /* no ground there */ } p[1] = (Number.isFinite(y) ? y : 0) + a[0] + (a[1] - a[0]) * t; G.ground = p[1] - (a[0] + (a[1] - a[0]) * t); return p; };
   /** The orbit target `ahead` metres along the line of sight, as when a visitor walks there. */
-  const pin = (f) => { const t = G.steps > 1 ? f / (G.steps - 1) : 0, eye = mix(G.line.from, G.line.to, t), at = mix(G.line.look, G.line.lookTo ?? G.line.look.map((v, i) => v + G.line.to[i] - G.line.from[i]), t), n = Math.hypot(...at.map((v, i) => v - eye[i])), ahead = G.line.ahead ?? 12; const to = at.map((v, i) => eye[i] + (v - eye[i]) / n * ahead); window.__shotCamera = { eye, at: to }; if (G.live) { const w = window.__soulsEntity; w.camera.position.fromArray(eye); w.controls.target.fromArray(to); w.controls.update?.(); } };
+  const pin = (f) => { const t = G.steps > 1 ? f / (G.steps - 1) : 0, eye = high(mix(G.line.from, G.line.to, t), t), at = mix(G.line.look, G.line.lookTo ?? G.line.look.map((v, i) => v + G.line.to[i] - G.line.from[i]), t), n = Math.hypot(...at.map((v, i) => v - eye[i])), ahead = G.line.ahead ?? 12; const to = at.map((v, i) => eye[i] + (v - eye[i]) / n * ahead); window.__shotCamera = { eye, at: to }; if (G.live) { const w = window.__soulsEntity; w.camera.position.fromArray(eye); w.controls.target.fromArray(to); w.controls.update?.(); } };
   G.place = (line, t = 0) => { G.line = line; G.steps = 1001; pin(Math.round(t * 1000)); };
   G.run = (line, o) => new Promise((ok) => { last = null; lastDrawn = null; lastCasts = new Map(); lastLight = null; Object.assign(G, { line, frame: 0, events: [], squares: [], pics: [], skip: 6, reach: 3, over: 9, keep: 10, ground: line.ground ?? 0, ...o, finished: ok, t0: performance.now() }); pin(0); G.on = true; });
   const url = (b) => new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); });
