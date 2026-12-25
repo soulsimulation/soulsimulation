@@ -75,6 +75,8 @@ export type LookFrame = {
   start?(ctx: LookFrameContext): (() => void) | void;
   /** Before every draw while the look is on, after the page has set the sun, sky, camera and exposure. */
   frame?(ctx: LookFrameContext): void;
+  /** Once the first picture is whole: is something still to come that will be seen coming? The page's cover waits a little for it (first-picture.ts `MORE_MS`). */
+  coming?(): boolean;
 };
 
 /** A question for whoever looks into a running page: `globalThis[name]()`. The undo takes it away again: it sees what the

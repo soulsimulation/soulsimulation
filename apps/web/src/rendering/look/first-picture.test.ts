@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { ceramicMaps } from './ceramic/maps.ts';
 import { SkyLight } from './environment/sky-light.ts';
 import { FirstPicture, linkRest, plainly, programThere, type Whole } from './first-picture.ts';
+import { BesidePicture } from './beside-picture.ts';
 import { GroundDetail } from './ground/detail.ts';
 import { ScenePasses } from './scene-passes.ts';
 import { pageTarget, WorldPost, sceneFinish } from '../WorldLook.ts';
@@ -307,6 +308,45 @@ void test('what the look lays on the ground after the cover appears when its pro
     seen.ready = false; wear.defines = { A: 1 }; wear.needsUpdate = true; seen.drawn = 0; frame(); assert.equal(seen.drawn, all + 1, 'a new program for it later: waited for, it does not blink');
     const was = seen.held; scene.add(other); frame(); assert.equal(seen.held, was + 1, 'a thing of the world is waited for, as ever'); first.detach();
   }
+});
+
+/** A visit whose cover stays for what is out of the first picture. `later`: programs that are used for the first time once the cover is gone and the eye turns round. */
+function besideVisit(t: TestContext, { stay = true, never = null as THREE.Material | null, driver = 0 } = {}) {
+  let now = 1000, fresh = 0, cur: object | null = null, line = 0; const clock = t.mock.method(performance, 'now', () => now), made = new Map<object, Set<string>>();
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), beside = new BesidePicture(renderer, scene), gl = renderer.getContext() as unknown as Record<string, unknown>; first.beside = beside;
+  // what the driver has to finish: a program in its first draw, for each kind of target
+  const work = () => { seen.drawn++; if (!cur) return; const kind = String(renderer.getRenderTarget()?.texture.type), of = made.get(cur) ?? new Set(); made.set(cur, of); if (!of.has(kind)) { of.add(kind); fresh++; line = Math.max(line, now) + driver; } };
+  Object.assign(gl, { useProgram: (p: object) => { cur = p; }, drawElements: work, drawElementsInstanced: work, SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({ at: line }), getSyncParameter: (f: { at: number }) => now >= f.at ? 3 : 2 });
+  renderer.shadowMap.enabled = true; const put = (o: THREE.Mesh, z = 12) => { o.position.z = z; o.castShadow = true; scene.add(o); return o; }, box = () => new THREE.BoxGeometry(), pane = new THREE.MeshPhysicalMaterial({ transparent: true, side: THREE.DoubleSide }); pane.forceSinglePass = false;
+  const bones = new THREE.SkinnedMesh(box(), new THREE.MeshPhongMaterial()); for (const [k, n] of [['skinIndex', 4], ['skinWeight', 4]] as const) bones.geometry.setAttribute(k, new THREE.Float32BufferAttribute(24 * n, n)); const bone = new THREE.Bone(); bones.add(bone); bones.bind(new THREE.Skeleton([bone]));
+  const behind = [put(new THREE.Mesh(box(), new THREE.MeshPhongMaterial())), put(new THREE.InstancedMesh(box(), new THREE.MeshToonMaterial(), 3)), put(new THREE.Mesh(box(), pane), 20), put(bones)], hidden = put(new THREE.Mesh(box(), new THREE.MeshMatcapMaterial())); hidden.visible = false; if (never) put(new THREE.Mesh(box(), never));
+  let begun = false; const more = () => { const starts = !begun; begun = true; return stay && (starts || beside.left); }, whole: number[] = [], flags = () => behind.every((o) => o.frustumCulled);
+  const frame = () => {
+    now += 16; first.frame(); if (first.rest()) return false; const was = seen.drawn; first.drawing(scene); if (first.resting) beside.begin(camera); try { renderer.render(scene, camera); } finally { beside.end(); first.drawing(null); }
+    assert.ok(flags(), 'as before after every frame'); whole.push(seen.drawn - was); return first.over(() => {}, () => true, more);
+  };
+  seen.ready = true; begin(first, renderer); if (never) Object.assign(gl, { getProgramParameter: ((own) => (p: object, what: number) => what === 0x91b1 && (never as THREE.Material & { mine?: object }).mine === p ? false : own(p, what))(gl.getProgramParameter as (p: object, what: number) => unknown) });
+  let n = 0; while (!frame() && n < 3000) n++; const cover = now - 1000; fresh = 0; const { linked, held } = seen; line = 0; const still = (() => { seen.drawn = 0; frame(); return seen.drawn; })();
+  camera.position.z = 5; camera.rotation.y = Math.PI; camera.updateMatrixWorld(); seen.drawn = 0; frame(); const out = { cover, fresh, linked: seen.linked - linked, held: seen.held - held, turned: seen.drawn, still, frames: n, hidden: made.size }; first.detach(); clock.mock.restore(); return out;
+}
+void test('what is out of the first picture is drawn once behind the cover, in the form it is always drawn in: when the eye turns round nothing is new to the driver', (t) => {
+  const without = besideVisit(t, { stay: false }), withIt = besideVisit(t);
+  assert.ok(without.fresh >= 4, `${without.fresh}: one plain, one of copies, one with bones, one seen through from both sides`); assert.ok(without.linked >= 4);
+  assert.deepEqual([withIt.fresh, withIt.linked, withIt.held], [0, 0, 0]); assert.equal(withIt.turned, without.turned, 'all of it is drawn'); assert.equal(withIt.still, without.still, 'and the picture itself with no more and no less');
+  assert.ok(withIt.cover - without.cover < 1000, `${withIt.cover} against ${without.cover} ms`);
+});
+void test('a slow driver: the cover stays six seconds longer at most, and then the page opens whatever is still missing', (t) => {
+  const told = t.mock.method(console, 'warn', () => {}), quick = besideVisit(t, { stay: false, driver: 3000 }), slow = besideVisit(t, { driver: 3000 });
+  assert.ok(slow.cover > quick.cover, 'it did stay'); assert.ok(slow.cover <= quick.cover + 6000 + 3100, `${slow.cover} against ${quick.cover} ms: one piece of work that was begun is waited for`); assert.equal(slow.held, 0); assert.equal(told.mock.calls.length, 0, 'nothing is wrong');
+});
+void test('what will be seen coming keeps the cover a little; the light begins behind it; without a look nothing of this is there', (t) => {
+  let now = 1000, coming = true; t.mock.method(performance, 'now', () => now); const early: boolean[] = [], { seen, renderer } = canvas(), { scene, camera } = world(), sun = new THREE.DirectionalLight(); seen.ready = true;
+  registerLookFrame({ id: 'comes' as never, order: 0, frame: ({ early: e }) => { early.push(e); }, coming: () => coming });
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: {} } }), first = (look as unknown as { first: FirstPicture }).first; look.scan(scene); sceneFinish.set(scene, (look as unknown as { passes: ScenePasses }).passes); assert.equal(look.asksItself(), true);
+  const frame = () => { now += 16; look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); if (look.rest()) return; first.drawing(scene); renderer.render(scene, camera); first.drawing(null); look.collect(); };
+  let n = 0; while (!look.resting && n < 99) { frame(); n++; } assert.ok(n < 99); assert.equal(early.at(-1), true, 'behind the cover, before the picture is whole'); const from = now; while (now - from < 2000) frame(); assert.equal(look.waiting, true); assert.equal(early.at(-1), false);
+  coming = false; const since = now; while (look.waiting && now - since < 4000) frame(); assert.ok(now - since >= 200 && now - since < 500, `${now - since} ms after the last of it`); assert.equal(look.resting, false); frame(); assert.equal(early.at(-1), false, 'and the light goes on');
+  coming = true; assert.equal(look.asksItself(), true); const again = now; while (look.waiting && now - again < 20_000) frame(); assert.ok(now - again >= 6000 && now - again < 6600, `${now - again} ms: not for ever`); look.dispose();
 });
 
 // last: it ends the arrival of this file's page

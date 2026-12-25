@@ -150,6 +150,8 @@ export class GroundStones {
   readonly group = new THREE.Group();
   private readonly laid: Laid[] = [];
   private work: Generator<void, void> | null = null;
+  /** All that can lie here lies here. */
+  settled = false;
   /** `sand`: what the ground wears, for the tails. */
   constructor(sand: THREE.Material) {
     this.group.name = 'look ground stones'; this.group.userData.cameraTransparent = true;
@@ -170,7 +172,7 @@ export class GroundStones {
     if (!this.work) {
       const key = `${map.version}|${amount}|${wind}`; let k = -1, most = 0; // by the way gone since, in tenths of its reach: the finest is due again every few steps, and one who runs would never see the larger.
       // Where some are left out, twice as often if there is time: those next in line grow by smaller steps
-      this.laid.forEach((l, i) => { const gone = l.made !== key ? Infinity : Math.hypot(eye.x - l.at.x, eye.z - l.at.y) / (l.spec.reach * 0.1); if (gone > Math.max(most, l.thinned ? 0.5 : 1) && map.knows(eye.x, eye.z, l.spec.reach)) { k = i; most = gone; } }); if (k < 0) return;
+      this.laid.forEach((l, i) => { const gone = l.made !== key ? Infinity : Math.hypot(eye.x - l.at.x, eye.z - l.at.y) / (l.spec.reach * 0.1); if (gone > Math.max(most, l.thinned ? 0.5 : 1) && map.knows(eye.x, eye.z, l.spec.reach)) { k = i; most = gone; } }); this.settled = k < 0; if (k < 0) return;
       const due = this.laid[k]; due.made = key; due.at.set(eye.x, eye.z); this.work = this.lay(due, k, map, eye.clone(), amount, palette, wind);
     }
     do { if (this.work.next().done) { this.work = null; return; } } while (performance.now() < until);
