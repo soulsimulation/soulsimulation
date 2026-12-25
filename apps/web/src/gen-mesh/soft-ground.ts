@@ -116,7 +116,7 @@ const COLOUR = /* glsl */`
   float line = wide * 0.62 + thin * 0.38 + (patches - 0.5) * 0.5, damp = softNoise(vec2(along / 74.0 + 31.0, drawn / 9.0));
   float strong = uSoft.y * (0.3 + 0.7 * much) * (1.0 - smoothstep(110.0, 210.0, away));   // the water that drew them did not come from farther
   vec3 c = uGround * (0.9 + 0.2 * patches) * (1.0 - 0.2 * strong * smoothstep(0.58, 0.8, damp));
-  float salt = strong * smoothstep(0.54, 0.72, line), mud = 0.0;
+  float salt = strong * smoothstep(0.54, 0.72, line), mud = 0.0, dim = 0.0;
   float m = length(fwidth(vSoftAt.xz)) * 0.7;   // metres to a point of the picture
   float grain = mix(softNoise(vSoftAt.xz / 1.3 + 5.0), 0.5, smoothstep(0.3, 1.0, m));
   if (uMore.z > 0.0) {   // crust and mud lie in washes of every size, drawn out the way the water went; what is finer than a point is its own middle
@@ -134,15 +134,20 @@ const COLOUR = /* glsl */`
     float plates = smoothstep(0.4, 0.85, uMore.z) * (1.0 - uWet.w) * (1.0 - 0.8 * smoothstep(70.0, 200.0, far));
     if (plates > 0.0) { vec2 at = vSoftAt.xz, lie = mat2(0.8, 0.6, -0.6, 0.8) * at;
       float high = softNoise(at / 5.3 + vec2(0.0, 71.0)) * 0.4 + softNoise(lie / 1.7 + vec2(43.0, 0.0)) * 0.27 + mix(softNoise(at / 0.47 + vec2(5.0, 0.0)), 0.5, smoothstep(0.25, 0.7, m)) * 0.21 + mix(softNoise(lie / 0.15), 0.5, smoothstep(0.06, 0.2, m)) * 0.12;
+      if (far < 36.0) { vec2 broke = softPlate(at / 0.62 + 0.35 * vec2(softNoise(at * 1.7), softNoise(at * 1.7 + vec2(0.0, 11.0)))); high += (broke.y - 0.5) * 0.17 * smoothstep(0.0, 0.07 + m, broke.x) * (1.0 - smoothstep(16.0, 34.0, far)); }   // dried crust breaks at angles
       float soft = 0.012 + 0.16 * min(m, 0.8), top = smoothstep(0.5 - soft, 0.5 + soft, high), close = 1.0 - smoothstep(14.0, 32.0, far);
       float under = smoothstep(0.478, 0.492, high) * (1.0 - smoothstep(0.492, 0.502, high)) * close * smoothstep(0.3, 0.6, softNoise(at / 2.9 + vec2(0.0, 13.0))), lit = smoothstep(0.5, 0.512, high) * (1.0 - smoothstep(0.52, 0.56, high)) * close;
-      salt = clamp(salt + plates * (0.3 * top - 0.12 + 0.22 * lit), 0.0, 1.0); c *= 1.0 - plates * (0.3 * under + 0.07 * (1.0 - top)); softHigh += plates * 0.026 * top * close; }
+      salt = clamp(salt * (1.0 - 0.25 * plates * (1.0 - top)) + plates * (0.24 * top - 0.08 + 0.22 * lit), 0.0, 1.0); dim = plates * (0.26 * under + 0.05 * (1.0 - top)); softHigh += plates * 0.026 * top * close; }
   }
   if (uMore.x > 0.0) {   // the shores of other years, a bundle of thin pale lines of salt with dark weed between them, no two as wide or as far apart
     float at = (away + (softNoise(vSoftAt.xz / 88.0 + 7.0) - 0.5) * 18.0 + (softNoise(vSoftAt.xz / 23.0 + 3.0) - 0.5) * 3.2 + (softNoise(vSoftAt.xz / 6.0) - 0.5) * 0.9) / uMore.y, blur = px / uMore.y;
     float f = softNoise(vec2(at * 1.25, 5.0)) * 0.55 + mix(softNoise(vec2(at * 3.6, 9.0)), 0.5, smoothstep(0.1, 0.35, blur)) * 0.45, held = smoothstep(0.42, 0.66, softNoise(vec2(vSoftAt.x / 76.0 + at * 0.35, vSoftAt.z / 76.0)) * 0.55 + softNoise(vSoftAt.xz / 27.0 + at * 1.7) * 0.3 + softNoise(vSoftAt.xz / 9.0 + 3.0) * 0.15);
     float broad = 0.5 + 0.09 * softNoise(vSoftAt.xz / 33.0 + 19.0);   // a line is broad here, thin there, and runs out
     float seen = uMore.x * (1.0 - smoothstep(4.5, 10.5, away / uMore.y + (patches - 0.5) * 5.0)) * (1.0 - smoothstep(0.5, 1.2, blur)), crest = smoothstep(broad, broad + 0.13, f) * held, weed = (1.0 - smoothstep(0.33, 0.47, f)) * smoothstep(0.4, 0.68, softNoise(vSoftAt.xz / 19.0) * 0.6 + grain * 0.4);
+    if (uMore.y < 5.0) {   // the last high waters: thin wandering lines of weed and shell, in clumps, with gaps
+      float reach = (softNoise(vSoftAt.xz / 13.0 + vec2(0.0, 3.0)) - 0.5) * 3.4 + (softNoise(vSoftAt.xz / 3.1 + vec2(7.0, 0.0)) - 0.5) * 0.9, lay = 9.0; for (int i = 0; i < 3; i++) lay = min(lay, abs(away - 1.6 - 2.1 * float(i) + reach * (0.6 + 0.3 * float(i))) / (0.34 - 0.07 * float(i)));
+      float clump = smoothstep(0.38, 0.6, softNoise(vSoftAt.xz / 0.31) * 0.55 + softNoise(vSoftAt.xz / 1.9 + vec2(0.0, 47.0)) * 0.45);
+      weed = max(weed, (1.0 - smoothstep(0.4, 1.0 + 2.0 * px, lay)) * mix(clump, 0.5, smoothstep(0.1, 0.4, m))); crest = max(crest * 0.5, (1.0 - smoothstep(1.0, 2.6 + 2.0 * px, lay)) * (1.0 - weed)); softHigh += 0.02 * weed * (1.0 - smoothstep(0.04, 0.2, m)); seen = uMore.x; salt *= 1.0 - 0.8 * weed; }
     salt = mix(salt, max(salt * 0.4, crest * (0.7 + 0.3 * grain)), seen); mud = mix(mud, max(mud * 0.5, weed * 0.9), seen);
     softHigh += crest * 0.045 * seen * (1.0 - smoothstep(0.04, 0.35, m));   // seen as a rise from near by only
   }
@@ -187,7 +192,7 @@ const COLOUR = /* glsl */`
     worn = uWet.z * clamp((0.26 + 0.2 * by) * w.w + mix(0.55, 0.8, by) * w.x + 0.5 * w.y + 0.3 * w.z, 0.0, 1.0);
     c *= (1.0 - 0.5 * w.y / (w.x + w.y + 0.25 * w.w + 1e-4)) * (1.0 - 0.22 * w.z); softHigh -= 0.02 * w.z; }
   c = mix(c, uMud * (0.8 + 0.4 * patches), mud * 0.75 * (1.0 - salt)); c = mix(c, uStreak * (0.85 + 0.1 * patches + 0.1 * grain), salt * (1.0 - 0.6 * softShine)); c = mix(c, uStreak * mix(0.55, 1.12, softShell.y), softShell.x);
-  diffuseColor.rgb = c * (1.0 - 0.26 * softShine);
+  diffuseColor.rgb = c * (1.0 - 0.26 * softShine) * (1.0 - dim);
   if (uWet.x > 0.0) away += uWet.x * ((softNoise(vSoftAt.xz / 2.7 + vec2(0.0, 15.0)) - 0.5) * 2.2 + (softNoise(vSoftAt.xz / 0.7) - 0.5) * 0.7);   // the last wave ran out farther here than there
   diffuseColor.a = smoothstep(0.1, 0.9, away / uSoft.x + (patches - 0.5) * 0.9 + (wide - 0.5) * 0.3) * smoothstep(0.0, 0.15, away / uSoft.x)
     * smoothstep(0.1, 0.9, vColor.g * ${EDGE_M}.0 / 45.0 + (patches - 0.5) * 0.9 * step(vColor.g, 0.9)) * smoothstep(0.0, 7.0, vColor.g * ${EDGE_M}.0) * worn;
