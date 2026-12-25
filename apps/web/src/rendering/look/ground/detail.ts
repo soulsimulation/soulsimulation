@@ -71,8 +71,8 @@ vec2 relief( vec2 uv ) {
   if ( uLayer == ${LAYER.crust + 100} ) { // mud that dried and shrank: plates of a hand to a forearm, split again within, their rims curled up a little
     vec2 bent = uv + 0.020 * vec2( fbm( uv, 11, 3, 4 ) - 0.5, fbm( uv, 11, 13, 4 ) - 0.5 ) + 0.004 * vec2( fbm( uv, 60, 23, 3 ) - 0.5, fbm( uv, 60, 33, 3 ) - 0.5 );
     vec2 slab = plates( bent, 9, 281 ), part = plates( bent, 21, 291 );
-    float gape = 0.012 + 0.030 * noise( uv, 8, 295 ), fine = 0.020 + 0.05 * noise( uv, 13, 297 ), some = smoothstep( 0.42, 0.60, noise( uv, 9, 299 ) + 0.25 * ( hash( ivec2( int( slab.y * 9999.0 ), 3 ), 301 ) - 0.5 ) );
-    float whole = smoothstep( gape, gape + 0.030, slab.x ) * mix( 1.0, smoothstep( fine, fine + 0.05, part.x ), some );
+    float gape = 0.008 + 0.018 * noise( uv, 8, 295 ), fine = 0.010 + 0.026 * noise( uv, 13, 297 ), some = smoothstep( 0.42, 0.60, noise( uv, 9, 299 ) + 0.25 * ( hash( ivec2( int( slab.y * 9999.0 ), 3 ), 301 ) - 0.5 ) );
+    float whole = smoothstep( gape, gape + 0.020, slab.x ) * mix( 1.0, smoothstep( fine, fine + 0.035, part.x ), some );
     float curl = exp( - max( slab.x - gape, 0.0 ) * 14.0 ) * 0.0022 + some * exp( - max( part.x - fine, 0.0 ) * 12.0 ) * 0.0012;
     return vec2( whole * ( 0.0068 + 0.0016 * slab.y + curl ) + 0.0016 * fbm( uv, 40, 303, 4 ), clamp( 0.55 * slab.y + 0.25 * part.y + 0.2 * fbm( uv, 15, 305, 4 ), 0.0, 1.0 ) );
   }

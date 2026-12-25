@@ -117,7 +117,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   vec4 field = vec4( 0.0 ), land = vec4( 0.0 ), bend = vec4( 0.0 ); vec3 gBase = groundOwn; float tended = 0.0;
   if ( gMap > 0.0 ) {
     field = texture2D( uGroundField, gUv ) * gMap; land = texture2D( uGroundLand, gUv ) * gMap; bend = texture2D( uGroundBend, gUv ) * gMap;
-    tended = field.a; vec4 other = texture2D( uGroundColour, gUv ); gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) );
+    tended = field.a; vec4 other = texture2D( uGroundColour, gUv ); gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) * ( 1.0 - uGroundMix.z ) ); // made of its own colour: as sharp as the mesh has it
     if ( tended > 0.01 && tended < 0.99 && uGroundMix.x > 0.0 ) {
       // which way the floor lies, and how many metres off its edge is: the map holds a soft step of known width
       vec2 e = vec2( 0.75 * uGroundRegion.z, 0.0 ), over = vec2( texture2D( uGroundField, gUv + e.xy ).a - texture2D( uGroundField, gUv - e.xy ).a, texture2D( uGroundField, gUv + e.yx ).a - texture2D( uGroundField, gUv - e.yx ).a );
@@ -187,8 +187,8 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   float damp = uGroundDry.y * open * ( 1.0 - dune ) * smoothstep( 0.48, 0.66, land.y + ( fine.x - 0.5 ) * 0.22 + ( lumps2.z - 0.45 ) * 0.16 );
   float crusted = uGroundRelief.y * packed_ * ( 1.0 - steep ) * smoothstep( 0.46 - 0.20 * dry, 0.62 - 0.12 * dry, soft.x * 0.40 + fine.x * 0.40 + lumps2.z * 0.22 ) * SEEN( 0.10 );
   if ( crusted > 0.01 ) { crust = groundAt( gp, ${per(TILE.crust)}, ${f(LAYER.crust)}, vec2( 0.7431, 0.6691 ), vec2( 0.0 ) ); gS += crust.xy * crusted * 0.85; }
-  if ( dry > 0.0 ) { // its plates again seven times as wide, faint: what is left of them from ten metres on
-    float wide_ = dry * packed_ * SEEN( 0.70 ); if ( wide_ > 0.0 ) { broad = mix( broad, groundAt( gp, ${per(TILE.crust * 7.3)}, ${f(LAYER.crust)}, vec2( 0.3420, 0.9397 ), vec2( 0.17, 0.59 ) ), wide_ ); gS += broad.xy * 0.22 * wide_; }
+  if ( dry > 0.0 ) { // its plates again some three times as wide, faint: what is left of them from ten metres on
+    float wide_ = dry * packed_ * SEEN( 0.32 ); if ( wide_ > 0.0 ) { broad = mix( broad, groundAt( gp, ${per(TILE.crust * 3.3)}, ${f(LAYER.crust)}, vec2( 0.3420, 0.9397 ), vec2( 0.17, 0.59 ) ), wide_ ); gS += broad.xy * 0.18 * wide_; }
     split = dry * crusted; crusted *= 1.0 - dry;
   }
   float settled = uGroundRelief.z * ( 1.0 - 0.55 * gather ) * ( 1.0 - 0.45 * dune ) * ( 1.0 - 0.75 * rocky );
@@ -239,8 +239,8 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   if ( dry > 0.0 ) { // plates of slightly different tone, dark in the gaps; blown sand lies in the gaps of some
     float gap = smoothstep( 0.55, 0.12, crust.z ), filled = smoothstep( 0.35, 0.75, gDark + 0.5 * ( fine.z - 0.5 ) );
     gLight *= mix( 1.0, ( 0.93 + 0.16 * crust.w ) * ( 1.0 - 0.62 * gap * ( 1.0 - 0.8 * filled ) ), split );
-    gLight *= mix( 1.0, ( 0.94 + 0.12 * broad.w ) * ( 1.0 - 0.16 * smoothstep( 0.55, 0.12, broad.z ) ), 1.0 - filled );
-    gBase *= mix( vec3( 1.0 ), vec3( 0.70, 0.67, 0.64 ), damp );
+    gLight *= mix( 1.0, ( 0.94 + 0.12 * broad.w ) * ( 1.0 - 0.22 * smoothstep( 0.55, 0.12, broad.z ) ), 1.0 - filled );
+    gBase *= mix( vec3( 1.0 + 0.14 * dry ), vec3( 0.76, 0.73, 0.70 ), damp ); // the dry crust is a little paler than the whole, which keeps its brightness
   }
   gBase *= gLight * mix( 1.0, uGroundOwn.w, tended );
   gBase *= 1.0 - 0.30 * smoothstep( 0.16, 0.50, field.r ); // where a thing stands on it, little of the sky reaches the ground
