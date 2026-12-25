@@ -8,8 +8,8 @@
  *  Pure arithmetic, a slice at a time like VolumeFill: `step(ms)` until it returns true. */
 import type { VolumeBox, VolumeGrid } from './light-volume.ts';
 
-/** Some triangles: `corner(i, out)` writes the world position of corner i (three to a triangle). */
-export type ShellPart = { triangles: number; corner: (i: number, out: Float64Array) => void };
+/** Some triangles: `corner(i)` names the vertex at corner i (three to a triangle), `at(v, out)` writes where vertex v lies in the world. */
+export type ShellPart = { triangles: number; corner: (i: number) => number; vertices: number; at: (v: number, out: Float64Array) => void };
 const OUTSIDE = 0, WALL = 1, INSIDE = 2, FITS = 3;
 
 export class ShellMask {
@@ -57,30 +57,38 @@ export class ShellMask {
     return i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? -1 : (k * ny + j) * nx + i;
   }
   private *run(parts: readonly ShellPart[], radius: number): Generator<void, void> {
-    const { cells, grid: { dx, dy, dz } } = this, half = Math.min(dx, dy, dz) / 2, a = new Float64Array(3), b = new Float64Array(3), c = new Float64Array(3);
-    const longest = () => Math.sqrt(Math.max((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2, (b[0] - c[0]) ** 2 + (b[1] - c[1]) ** 2 + (b[2] - c[2]) ** 2, (c[0] - a[0]) ** 2 + (c[1] - a[1]) ** 2 + (c[2] - a[2]) ** 2));
-    for (const { triangles, corner } of parts) for (let t = 0; t < triangles; t++) {
-      corner(3 * t, a); corner(3 * t + 1, b); corner(3 * t + 2, c);
-      const n = Math.min(400, Math.max(1, Math.ceil(longest() / half))); // points no further apart than half a cell
-      for (let p = 0; p <= n; p++) for (let q = 0; q <= n - p; q++) {
-        const r = n - p - q, i = this.index((a[0] * p + b[0] * q + c[0] * r) / n, (a[1] * p + b[1] * q + c[1] * r) / n, (a[2] * p + b[2] * q + c[2] * r) / n);
-        if (i >= 0) cells[i] = WALL;
+    const { cells, box, pad, grid: { dx, dy, dz }, size: [nx, ny, nz] } = this, half = Math.min(dx, dy, dz) / 2, row = nx * ny, out = new Float64Array(3);
+    const cell = (x: number, y: number, z: number) => { // as `index`, without looking anything up: it is asked millions of times
+      const i = Math.floor((x - box[0]) / dx) + pad, j = Math.floor((y - box[1]) / dy), k = Math.floor((z - box[2]) / dz) + pad; return i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? -1 : k * row + j * nx + i;
+    };
+    for (const { triangles, corner, vertices, at } of parts) {
+      // each vertex once, six triangles share it; one with its corners in one cell, as most of a fine shell, is in that cell as a whole
+      const where = new Float64Array(3 * vertices), cellOf = new Int32Array(vertices); yield;
+      for (let v = 0; v < vertices; v++) { at(v, out); where[3 * v] = out[0]; where[3 * v + 1] = out[1]; where[3 * v + 2] = out[2]; cellOf[v] = cell(out[0], out[1], out[2]); if (v % 1024 === 1023) yield; }
+      for (let t = 0; t < triangles; t++) {
+        const u = corner(3 * t), v = corner(3 * t + 1), w = corner(3 * t + 2), i = cellOf[u], j = cellOf[v], k = cellOf[w]; let n = 1;
+        if (i >= 0) cells[i] = WALL; if (j >= 0) cells[j] = WALL; if (k >= 0) cells[k] = WALL;
+        if (i < 0 || i !== j || i !== k) {
+          const ax = where[3 * u], ay = where[3 * u + 1], az = where[3 * u + 2], bx = where[3 * v], by = where[3 * v + 1], bz = where[3 * v + 2], cx = where[3 * w], cy = where[3 * w + 1], cz = where[3 * w + 2];
+          n = Math.min(400, Math.max(1, Math.ceil(Math.sqrt(Math.max((ax - bx) ** 2 + (ay - by) ** 2 + (az - bz) ** 2, (bx - cx) ** 2 + (by - cy) ** 2 + (bz - cz) ** 2, (cx - ax) ** 2 + (cy - ay) ** 2 + (cz - az) ** 2)) / half))); // points no further apart than half a cell
+          if (n > 1) for (let p = 0; p <= n; p++) for (let q = 0; q <= n - p; q++) { const r = n - p - q, at = cell((ax * p + bx * q + cx * r) / n, (ay * p + by * q + cy * r) / n, (az * p + bz * q + cz * r) / n); if (at >= 0) cells[at] = WALL; }
+        }
+        if (t % 2048 === 2047 || n > 60) yield;
       }
-      if (t % 512 === 511 || n > 60) yield;
     }
     yield;
     const near = new Float32Array(cells.length), r2 = radius * radius;
     for (let i = 0; i < near.length; i++) near[i] = cells[i] === WALL ? 0 : Infinity;
     yield* spread(near, this.size, this.grid, radius);
     // where the ball's middle can be, from every side but below
-    const [nx, ny, nz] = this.size, row = nx * ny, reached = new Float32Array(cells.length).fill(Infinity), todo: number[] = [];
-    const go = (i: number) => { if (reached[i] && near[i] > r2) { reached[i] = 0; todo.push(i); } };
+    const reached = new Float32Array(cells.length).fill(Infinity), todo = new Int32Array(cells.length); let left = 0; // each cell is put there once
+    const go = (i: number) => { if (reached[i] && near[i] > r2) { reached[i] = 0; todo[left++] = i; } };
     for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
       go((k * ny + ny - 1) * nx + i);
       if (k === 0 || k === nz - 1 || i === 0 || i === nx - 1) for (let j = 0; j < ny; j++) go((k * ny + j) * nx + i);
     }
-    for (let n = 0; todo.length;) {
-      const at = todo.pop()!, i = at % nx, j = Math.floor(at / nx) % ny, k = Math.floor(at / row);
+    for (let n = 0; left;) {
+      const at = todo[--left], i = at % nx, j = Math.floor(at / nx) % ny, k = Math.floor(at / row);
       if (i > 0) go(at - 1); if (i < nx - 1) go(at + 1); if (j > 0) go(at - nx); if (j < ny - 1) go(at + nx); if (k > 0) go(at - row); if (k < nz - 1) go(at + row);
       if (++n % 4096 === 0) yield;
     }
@@ -96,10 +104,9 @@ export function* spread(d: Float32Array, [nx, ny, nz]: readonly [number, number,
   let lines = 0;
   for (const [step, n, h] of [[1, nx, dx], [nx, ny, dy], [nx * ny, nz, dz]] as const) {
     const line = new Float32Array(n), most = Math.floor(radius / h);
-    for (let from = 0; from < d.length; from++) {
-      if (Math.floor(from / step) % n) { from += step * (n - 1) - 1; continue; } // on to the next line's first cell
-      for (let i = 0; i < n; i++) line[i] = d[from + i * step];
-      for (let i = 0; i < n; i++) {
+    for (let block = 0; block < d.length; block += step * n) for (let from = block; from < block + step; from++) {
+      let same = true; for (let i = 0; i < n; i++) { line[i] = d[from + i * step]; same &&= line[i] === line[0]; }
+      if (!same) for (let i = 0; i < n; i++) { // a line of one value stays as it is
         let m = line[i];
         for (let k = 1; k <= most; k++) { const s = (k * h) ** 2; if (s >= m) break; if (i >= k && line[i - k] + s < m) m = line[i - k] + s; if (i + k < n && line[i + k] + s < m) m = line[i + k] + s; }
         d[from + i * step] = m;
