@@ -1,0 +1,38 @@
+# Trial, never merged: a lamp beside 45 chairs and 45 tables in rooms (soul #688), in a local world of the published engine kit.
+# Publishes nothing. People are made up, minds are fake, the world is started by its job.
+name: n44-rooms
+on: { push: { branches: ['trial/n44-rooms'] } }
+permissions: { contents: read }
+concurrency: { group: 'trial/n44-rooms', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: bc4eff31efb3b39db3b7f27a1559b6ff6456b077, ENGINE: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a }
+jobs:
+  rooms:
+    name: ${{ matrix.world }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix: { world: [eden-2026, hello-hamlet] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ env.ENGINE }}' }
+      - run: git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD -- .github/trial && git log -1 --format='engine %H'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The engine's programs from the published kit 2.48, built from this commit, and the client
+        run: |
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          mkdir "$RUNNER_TEMP/k248" && gh release download kit-2.48 --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-2.48.tar.gz' --output - | tar xzf - -C "$RUNNER_TEMP/k248"
+          grep -q "$ENGINE" "$RUNNER_TEMP/k248/kit.json"
+          { echo "V2_BIN=$RUNNER_TEMP/k248/bin/linux-x64"; echo "V2_REPLICA_PKG=$RUNNER_TEMP/k248/lib"; echo "SOULS_DIR=$RUNNER_TEMP/client"; echo "V2_WEB=$RUNNER_TEMP/web"; } >> "$GITHUB_ENV"
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/web"; echo '<!doctype html>' > "$RUNNER_TEMP/web/index.html"
+          git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/client"; cd "$RUNNER_TEMP/client"; git fetch -q origin "$SOUL_SHA"; git checkout -q --detach "$SOUL_SHA"; git log -1 --format='client %H'
+          npm ci --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch
+      - name: The trial
+        timeout-minutes: 25
+        run: |
+          cp .github/trial/rooms.mjs tools/playtest/arena/n44-rooms.mjs
+          node --max-old-space-size=6000 tools/playtest/arena/n44-rooms.mjs "worlds/templates/${{ matrix.world }}.json" "$RUNNER_TEMP/out" "$RUNNER_TEMP/w" | sed -e "s#$RUNNER_TEMP#<temp>#g"
