@@ -120,3 +120,12 @@ void test("a stem's curve is three's own to the last bit: places, ways and lengt
     for (let n = 0; n <= 50; n++) { const t = n === 50 ? 1 : n / 50 + 0.003; assert.deepEqual(ours.getPoint(t).toArray(), its.getPoint(t).toArray()); assert.deepEqual(ours.getPointAt(t).toArray(), its.getPointAt(t).toArray()); assert.deepEqual(ours.getTangentAt(t).toArray(), its.getTangentAt(t).toArray()); }
   }
 });
+
+void test("a stem's curve is three's own to the last bit: places, ways and lengths, with points that lie on one another, too", () => {
+  const d = dice('curve');
+  for (let k = 0; k < 40; k++) {
+    const points = Array.from({ length: 2 + (k % 6) }, () => new THREE.Vector3(d.between(-3, 3), d.between(0, 9), d.between(-3, 3))); if (k % 5 === 4) points.splice(1, 0, points[0].clone()); if (k % 7 === 6) points.push(points.at(-1)!.clone());
+    const ours = new Curve(points), its = new THREE.CatmullRomCurve3(points); assert.equal(ours.getLength(), its.getLength());
+    for (let n = 0; n <= 50; n++) { const t = n === 50 ? 1 : n / 50 + 0.003; assert.deepEqual(ours.getPoint(t).toArray(), its.getPoint(t).toArray()); assert.deepEqual(ours.getPointAt(t).toArray(), its.getPointAt(t).toArray()); assert.deepEqual(ours.getTangentAt(t).toArray(), its.getTangentAt(t).toArray()); }
+  }
+});
