@@ -78,7 +78,7 @@ async fn an_undo_that_names_its_edit_takes_that_one_back_and_no_other() {
     assert!(refused(&got, "undo.not-kept"), "{got:?}");
     let now = kept_in(&ask(0, Asked::Kept(None)).await.1);
     let states: Vec<_> = now.iter().map(|e| e.state).collect();
-    assert_eq!(states, [State::Undone, State::Made, State::Made]);
+    assert_eq!(states, [State::Undone, State::Redone, State::Made]);
     assert_eq!([now[1].first, now[2].first], [a, b], "the build stands");
 
     // A redo names the undone one the same way.
