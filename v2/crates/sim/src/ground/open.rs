@@ -27,8 +27,8 @@
 use super::Turn;
 use super::scene::{
     Doorway, F_LINE, F_LINE_WIDTH, F_OUTLINE, F_WHILE_JOINED, FLOOR, Scene, Solid, Surface,
-    TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges, kind_of, looks_about, may_fill, ring_mm,
-    span_of, surfaces_held, um, xform_to,
+    TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges, kind_of, looks_about, may_fill,
+    ring_mm, span_of, surfaces_held, um, xform_to,
 };
 use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
 use replica::ids::Id;
