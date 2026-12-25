@@ -19,6 +19,7 @@ use gatewayd::operator::AGAIN;
 use gatewayd::receipts::Receipts;
 use gatewayd::token::{Grant, REFUSED, Token, Tokens};
 use gatewayd::{Gateway, Log, resume, socket};
+use replica::edit::wire;
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Id, Scope, Version};
@@ -176,12 +177,16 @@ async fn sign_in(base: &str, token: &Token) -> (Ws, String) {
     }
 }
 
+/// An intent of `actor`'s: an act or an order with a body, or an undo.
 fn intent(actor: Actor, sequence: u64, verb: &str, body: Option<Id>) -> Message {
+    let undo = verb == wire::VERB;
     let i = Intent {
         actor,
         verb: Name::new(verb).unwrap(),
         target: None,
-        parameters: BTreeMap::new(),
+        parameters: undo
+            .then(|| wire::parameters_of(&wire::Asked::Undo))
+            .unwrap_or_default(),
         sequence,
         basis: Version {
             lineage: Scope([7; 16]),
@@ -255,17 +260,11 @@ async fn only_this_sites_word_makes_an_operator_and_it_does_nothing_but_edit() {
     assert_eq!(outcome, resume::STARTED);
     // It drives no body, does no act, reads no message, and makes no helper.
     let actor = Actor::Creator(id);
-    ws.send(intent(actor, 1, "souls:walk", Some(maker.1)))
-        .await
-        .unwrap();
-    assert_eq!(refusal(&mut ws).await, gatewayd::operator::EDITS_ONLY);
-    ws.send(intent(actor, 2, "life:wave", None)).await.unwrap();
-    assert_eq!(refusal(&mut ws).await, gatewayd::operator::EDITS_ONLY);
-    let edit = replica::edit::wire::VERB;
-    ws.send(intent(actor, 3, edit, Some(maker.1)))
-        .await
-        .unwrap();
-    assert_eq!(refusal(&mut ws).await, gatewayd::operator::EDITS_ONLY);
+    for (n, verb) in [(1, "souls:hold"), (2, "life:wave")] {
+        let sent = ws.send(intent(actor, n, verb, Some(maker.1))).await;
+        sent.unwrap();
+        assert_eq!(refusal(&mut ws).await, gatewayd::operator::EDITS_ONLY);
+    }
     ws.send(Message::Text(r#"{"mail": true}"#.into()))
         .await
         .unwrap();
@@ -279,7 +278,7 @@ async fn only_this_sites_word_makes_an_operator_and_it_does_nothing_but_edit() {
     assert_eq!(status, 401, "no helper of an operator's");
     // Nor does anybody send in its name, or it in the creator's.
     for (from, name) in [(&mut agent, actor), (&mut ws, Actor::Creator(maker.1))] {
-        from.send(intent(name, 9, edit, None)).await.unwrap();
+        from.send(intent(name, 9, wire::VERB, None)).await.unwrap();
         assert_eq!(refusal(from).await, "intent-not-granted");
     }
 }

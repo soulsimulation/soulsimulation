@@ -1850,6 +1850,14 @@ fn the_creator_and_an_operator_each_undo_and_redo_their_own() {
     let newest = standing(&w)[0];
     w.as_operator(|w| w.undo_of(newest)).expect("by its name");
     assert_eq!(read(&w), are(1, 0));
+    // Whoever is given the world is on the creator's side: the newest of the creator before is next, not an operator's.
+    w.set(cr, 6, None);
+    w.as_operator(|w| w.set(key, 8, None));
+    let before = w.world.creator;
+    w.world.creator = Id::new(before.scope(), before.counter() + 1).unwrap();
+    w.undo(&mut ok()).expect("the creator's before");
+    w.world.creator = before;
+    assert_eq!(read(&w), are(1, 8));
     // One whose edits are all from before the start is told so, whoever edited since.
     w.history = History::default().after(BTreeSet::from_iter(operator));
     w.set(cr, 2, None);
