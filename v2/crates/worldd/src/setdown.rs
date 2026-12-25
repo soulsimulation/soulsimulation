@@ -533,7 +533,7 @@ pub(crate) fn stood(
 }
 
 /// Trial only: a line for the log of the run.
-pub(crate) fn over_line(l: String) {
+fn over_line(l: String) {
     use std::io::Write;
     if let Some(to) = std::env::var_os("TRIAL_OVER") {
         let f = std::fs::OpenOptions::new()
@@ -607,12 +607,13 @@ pub fn check(
     let unseen = |id| closed.hidden_from(&tree, id, a.body);
     // A place where G2's rule refuses it is passed over for the next nearest; the first one's refusal is said only
     // where none is left.
-    let (mut over, mut first): (Vec<(Id, Vec3)>, Option<Refusal>) = (Vec::new(), None);
+    let (mut from, mut first): (usize, Option<Refusal>) = (0, None);
     #[allow(clippy::disallowed_methods)]
-    let began = std::time::Instant::now();
-    #[allow(clippy::disallowed_methods)]
-    let us = || began.elapsed().as_micros();
+    let now = std::time::Instant::now;
+    let (mut n, mut plans, mut checks) = (0, 0, 0);
+    let bad = std::env::var_os("TRIAL_ALL_BAD").is_some();
     let (planned, part, guard) = loop {
+        let t0 = now();
         // #8843: a body of another class out of reach is sent to a point on its own class's ground.
         let planned = town.with_grounds(reach.size, |_, ground, sized| {
             let mut w = e4::World {
@@ -625,12 +626,14 @@ pub fn check(
                 header,
                 mint: &mut *mint,
             };
-            e4::plan_over(&mut w, &ask, a.at, a.clock, &over)
+            e4::plan_from(&mut w, &ask, a.at, a.clock, from)
         });
+        let t1 = now();
+        plans += (t1 - t0).as_micros();
         // #8833: a place out of reach, with where to stand for it as a fact beside the words.
-        let planned = match (planned, first.take()) {
+        let (planned, next) = match (planned, first.take()) {
             (Err(_), Some(r)) => {
-                over_line(format!("OVER none left after {} places, {} us: {r:?}", over.len(), us()));
+                over_line(format!("OVER none left after {n} places, plans {plans} us, checks {checks} us: {r:?}"));
                 return Err(r.into());
             }
             (Err(n), None) => return Err(far_told(n, open)),
@@ -652,21 +655,21 @@ pub fn check(
         // G2's rule as `sim::setdown::judge_on` calls it, its guard kept for the commit's lookups.
         let (guard, v) = safety::check_on(&tree, header, &part, bodies, &Known::of(town))
             .map_err(|e| refusal("setdown.unsafe-check", e))?;
-        let place = planned.chosen.place();
-        // Trial only: every place refused, for the worst case's time.
-        let bad = std::env::var_os("TRIAL_ALL_BAD").is_some();
-        match verdict(&v).and_then(|()| if bad { Err(refusal(BURIES, "trial")) } else { Ok(()) }) {
-            Ok(()) => {
-                if !over.is_empty() {
-                    over_line(format!("OVER {} places passed over, {} us in all, then {place:?}; first {first:?}", over.len(), us()));
+        checks += (now() - t1).as_micros();
+        n += 1;
+        let said = verdict(&v).and_then(|()| if bad { Err(refusal(BURIES, "trial")) } else { Ok(()) });
+        match (said, next) {
+            (Ok(()), _) => {
+                if n > 1 {
+                    over_line(format!("OVER {n}th place taken, plans {plans} us, checks {checks} us; first {first:?}"));
                 }
                 break (planned, part, guard);
             }
-            Err(r) if [BURIES, CUTS_OFF].contains(&r.name) && !over.contains(&place) => {
-                over.push(place);
+            (Err(r), Some(next)) if [BURIES, CUTS_OFF].contains(&r.name) => {
+                from = next;
                 first.get_or_insert(r);
             }
-            Err(r) => return Err(first.unwrap_or(r).into()),
+            (Err(r), _) => return Err(first.unwrap_or(r).into()),
         }
     };
     // Then a thing that would rest inside another thing's solid (#8001), as `sim::setdown::judge_on` refuses it.

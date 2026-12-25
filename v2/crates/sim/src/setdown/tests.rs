@@ -26,7 +26,7 @@ use replica::tree::Tree;
 use replica::world_model::{Audience, parse_kinds, plain, show};
 
 use super::{
-    Ask, Chosen, NoPlan, Reach, SetDown, What, World, judge, judge_on, part, plan_over, rest_on,
+    Ask, Chosen, NoPlan, Reach, SetDown, What, World, judge, judge_on, part, plan_from, rest_on,
     root_of,
 };
 use crate::edit::safety::{Known, Who};
@@ -458,19 +458,20 @@ impl Eden {
         anchor: Option<Id>,
         facing: Facing,
     ) -> Result<(SetDown, Part), Refusal> {
-        self.plan_over(body, what, word, anchor, facing, &[])
+        self.plan_from(body, what, word, anchor, facing, 0)
+            .map(|(sd, p, _)| (sd, p))
     }
 
-    /// [`Eden::plan`], passing over the places `over`.
-    fn plan_over(
+    /// [`Eden::plan`], its search going on from `from`, with where it goes on after this place.
+    fn plan_from(
         &mut self,
         body: Id,
         what: What,
         word: Word,
         anchor: Option<Id>,
         facing: Facing,
-        over: &[(Id, Vec3)],
-    ) -> Result<(SetDown, Part), Refusal> {
+        from: usize,
+    ) -> Result<(SetDown, Part, Option<usize>), Refusal> {
         let (_, at) = self.bodies();
         let soul = self.souls[&body];
         let hd = self.header();
@@ -490,7 +491,7 @@ impl Eden {
         let mint = &mut self.mint;
         let rules = self.town.doors.rules.clone();
         let (at_now, clock) = (self.at, self.at + self.owed);
-        let sd = self.town.with_ground(|tree, g| {
+        let (sd, next) = self.town.with_ground(|tree, g| {
             let mut w = World {
                 tree,
                 rules: &rules,
@@ -501,7 +502,7 @@ impl Eden {
                 header: &hd,
                 mint,
             };
-            plan_over(&mut w, &ask, at_now, clock, over).map_err(NoPlan::said)
+            plan_from(&mut w, &ask, at_now, clock, from).map_err(NoPlan::said)
         })?;
         let p = part(
             &hd,
@@ -511,7 +512,7 @@ impl Eden {
             Cause::World,
             sd.entries.clone(),
         )?;
-        Ok((sd, p))
+        Ok((sd, p, next))
     }
 
     /// Plans a set-down, judges it by G2's rule for the bodies as they stand, and commits it.
@@ -1185,18 +1186,17 @@ fn a_place_passed_over_gives_way_to_the_next_nearest() {
     let mut e = built();
     let maker = e.on_ground(Vec3::new(-39_000_000, 0, 30_000_000));
     let hop = e.names[1].clone();
-    let (mut over, mut rings): (Vec<(Id, Vec3)>, Vec<u16>) = (Vec::new(), Vec::new());
+    let (mut from, mut tried): (usize, Vec<(u16, u16)>) = (0, Vec::new());
     for n in 0..20 {
         let made = What::Make(hop.clone());
-        let (sd, _) = e
-            .plan_over(maker, made, Word::Here, None, Facing::AsItWas, &over)
+        let (sd, _, next) = e
+            .plan_from(maker, made, Word::Here, None, Facing::AsItWas, from)
             .unwrap_or_else(|r| panic!("place {n}: {}: {}", r.name, r.detail));
-        let place = sd.chosen.place();
-        assert!(!over.contains(&place), "{place:?} chosen again");
-        over.push(place);
-        rings.push(sd.chosen.ring);
+        tried.push((sd.chosen.ring, sd.chosen.k));
+        from = next.expect("on the ground the search goes on");
     }
-    assert!(rings.is_sorted(), "the nearest first: {rings:?}");
+    let in_order = tried.windows(2).all(|w| w[0] < w[1]);
+    assert!(in_order, "each once, the nearest first: {tried:?}");
 }
 
 /// #8827: a body in a slot its thing lists no point for is where the entry's point puts it; with none there either, its

@@ -18,9 +18,12 @@ jobs:
           cd v2; channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
           rustup target add wasm32-unknown-unknown
-      - name: The worst case, every place refused
+      - name: Format, the set-down's rows, the stool's, Clippy, and the worst case, every place refused
         run: |
-          cd v2; export TRIAL_OVER=$RUNNER_TEMP/over.txt
-          cargo test --release --locked -p worldd --test edit_served --no-run
-          for k in 1 2 3; do TRIAL_ALL_BAD=1 cargo test --release --locked -p worldd --test edit_served -- --nocapture i10418_a_stool_set_down_where_a_bent 2>&1 | grep -aE "^test |^LIES|panicked" | cut -c1-500; done
+          set +e; cd v2; export TRIAL_OVER=$RUNNER_TEMP/over.txt
+          cargo fmt --all; echo FMT-DIFF-BEGIN; git diff; echo FMT-DIFF-END
+          cargo test --locked -p sim --lib -- setdown 2>&1 | grep -aE "^error|^test .*(FAILED|passed_over)|panicked|^test result" ; echo "RESULT sim ${PIPESTATUS[0]}"
+          cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -aE "^(error|warning)" -A9 | head -80; echo "RESULT clippy ${PIPESTATUS[0]}"
+          cargo test --release --locked -p worldd --test edit_served -- laid_alone 2>&1 | grep -aE "^error|^test |panicked" -A3 | cut -c1-300; echo "RESULT stool ${PIPESTATUS[0]}"
+          for k in 1 2 3; do TRIAL_ALL_BAD=1 cargo test --release --locked -p worldd --test edit_served -- i10418_a_stool_set_down_where_a_bent >/dev/null 2>&1; done
           cut -c1-300 $TRIAL_OVER
