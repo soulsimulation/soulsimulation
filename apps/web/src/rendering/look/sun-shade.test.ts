@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { bakedSunShadowChunk } from '../WorldLook.ts';
 import { resolveLook, type LookRecord } from './record.ts';
+import { plantSurface } from './plant-surface.ts';
 import { sunShadePatch, sunShadeUniforms, tellSunRim } from './sun-shade.ts';
 
 const record = (placedReads: boolean) => { const r = resolveLook('full'); return { ...r, light: { ...r.light, placedReads } } as LookRecord; };
@@ -99,4 +100,14 @@ void test('a thing of one skin asks from the side the sun is on, whichever side 
   const own = text.slice(text.lastIndexOf('#if', at), at); assert.match(own, /defined\( DOUBLE_SIDED \)/, 'a closed body keeps its own'); assert.match(own, /NUM_DIR_LIGHT_SHADOWS == 2/);
   // what the text names is there: three's own names in three's own step
   const chunk = THREE.ShaderChunk.shadowmap_vertex; for (const name of ['vec3 shadowWorldNormal', 'shadowNormalBias', 'vDirectionalShadowCoord[ i ] = directionalShadowMatrix[ i ] * shadowWorldPosition']) assert.ok(chunk.includes(name), name);
+});
+void test('the side of a wall of one skin that is turned from the sun gets none of it, however its relief is bent; what lets light through keeps it', () => {
+  const text = patched(new THREE.MeshStandardMaterial()), at = text.indexOf('#if defined( DOUBLE_SIDED ) && ! defined( LOOK_LIT_THROUGH )'); assert.ok(at > text.indexOf('float lookSunShade()'));
+  const [one, other] = text.slice(at, text.indexOf('#endif', at)).split('#else'); assert.match(one, /#define LOOK_SUN_SHADE lookSunSeen\( dot\( nonPerturbedNormal, directLight\.direction \) \)/); assert.match(other, /#define LOOK_SUN_SHADE lookSunShade\(\)/);
+  const [, from, a, b] = /side > (- [\d.]+) \? smoothstep\( (- [\d.]+), ([\d.]+), side \)/.exec(one)!.map((v) => Number(v.replace(' ', ''))), seen = (side: number) => side > from ? THREE.MathUtils.smoothstep(side, a, b) : 0;
+  assert.equal(seen(-0.41), 0); assert.equal(seen(-0.21), 0); assert.ok(seen(-0.1) > 0.4 && seen(-0.1) < 0.6); for (const side of [0, 0.05, 1]) assert.equal(seen(side), 1, 'a side turned to the sun keeps all of it');
+  // what the text names is there where the page's lights chunk uses it, and grown leaves say that light comes through them before it is read
+  const { fragmentShader } = THREE.ShaderLib.standard; assert.ok(THREE.ShaderChunk.normal_fragment_begin.includes('vec3 nonPerturbedNormal')); for (const lib of ['standard', 'lambert', 'phong', 'toon'] as const) { const f = THREE.ShaderLib[lib].fragmentShader; assert.ok(f.indexOf('#include <normal_fragment_begin>') > 0 && f.indexOf('#include <normal_fragment_begin>') < f.indexOf('#include <lights_fragment_begin>'), lib); }
+  const plant = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader, uniforms: {} }; assert.equal(plantSurface.patch!(plant as never, { material: new THREE.MeshStandardMaterial(), record: record(true), tier: 'full' } as never), true); assert.ok(plant.fragmentShader.includes('#define LOOK_LIT_THROUGH'));
+  assert.ok(fragmentShader.indexOf('#include <lights_physical_pars_fragment>') < fragmentShader.indexOf('#include <shadowmap_pars_fragment>'));
 });

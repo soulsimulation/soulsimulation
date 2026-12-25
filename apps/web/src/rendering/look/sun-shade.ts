@@ -60,7 +60,6 @@ float sunFour( sampler2DShadow map, vec2 size, float bias, float radius, vec3 at
 #define sunMany( map, size, bias, radius, at ) getShadow( map, size, 1.0, bias, radius, vec4( at, 1.0 ) )`;
 const glsl = (placed: boolean) => /* glsl */`
 #if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS == 2 && ! defined( USE_REVERSED_DEPTH_BUFFER )
-#define LOOK_SUN_SHADE lookSunShade()
 #define LOOK_SUN_STILL lookSunStill()
 uniform float uSunRim;${placed ? PLACED : SCATTERED}
 float sunRead( sampler2DShadow map, DirectionalLightShadow s, vec4 at, float far ) {
@@ -77,6 +76,14 @@ float lookSunShade() {
 	vec2 at = min( vDirectionalShadowCoord[ 0 ].xy, 1.0 - vDirectionalShadowCoord[ 0 ].xy ); float held = smoothstep( 0.0, max( uSunRim, 1e-4 ), min( at.x, at.y ) );
 	return lit > 0.0 && held > 0.0 ? min( lit, mix( 1.0, sunRead( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ], vDirectionalShadowCoord[ 0 ], ${placed ? '1.0' : 'sunFar()'} ), held ) ) : lit;
 }
+/* What is drawn from both sides may be a wall of one skin. Its shade is asked on the side the sun is on (SUNNY_SIDE), so where one sees it from the other side it says
+ * nothing about what one sees: that side has no sun, however a map of fine relief bends its normal. Where light comes through, the shade is the other side's, as it should be. */
+#if defined( DOUBLE_SIDED ) && ! defined( LOOK_LIT_THROUGH )
+float lookSunSeen( float side ) { return side > - 0.2 ? smoothstep( - 0.2, 0.0, side ) * lookSunShade() : 0.0; }
+#define LOOK_SUN_SHADE lookSunSeen( dot( nonPerturbedNormal, directLight.direction ) )
+#else
+#define LOOK_SUN_SHADE lookSunShade()
+#endif
 #endif`;
 
 /** After three has worked out the two places (shadowmap_vertex): a map's third row says which way is deeper, away from the sun. */
