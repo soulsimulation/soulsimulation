@@ -23,14 +23,15 @@ const LET_GO_GLSL = `{ vec2 wo = cameraPosition.xz - uBed.xy, wr = vWaterWorld.x
   diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, wd); }`;
 /** How little of its bed a far land's sea lets through (`sea.murk`): 1 none. */
 export const seaMurk = (sea: { murk?: unknown }): number => (typeof sea.murk === 'number' ? Math.max(0.3, Math.min(1, sea.murk)) : 0.86);
-/** #10681: a sea that is shallow and still: `calm` 0 (as ever) to 1; `shallow` its colour where one still sees the bed. */
-export type SeaCalm = { calm: number; shallow: string };
+/** #10681: a sea that is shallow and still: `calm` 0 (as ever) to 1; `shallow` its colour where one still sees the bed.
+ *  `without` (x0, z0, x1, z1): where another surface of the same sea lies, and this one is not drawn: two over each other hid the bed. */
+export type SeaCalm = { calm: number; shallow: string; without?: readonly [number, number, number, number] };
 export const seaCalm = (sea: { calm?: unknown; shallow?: unknown }): SeaCalm | null => (typeof sea.calm === 'number' && sea.calm > 0 ? { calm: Math.min(1, sea.calm), shallow: typeof sea.shallow === 'string' ? sea.shallow : '#6f7a68' } : null);
 export type SeaBed = { x: number; z: number; r: number };
 /** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the view's end). */
 export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: SeaBed | null; still?: SeaCalm | null } = {}): THREE.MeshStandardMaterial {
   const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, bed = opts.letGo ?? null, still = opts.still ?? null;
-  const key = `${flow}|${color}|${opacity}|${bed ? `${bed.x} ${bed.z} ${bed.r}` : ''}${still ? `|${still.calm} ${still.shallow}` : ''}`;
+  const key = `${flow}|${color}|${opacity}|${bed ? `${bed.x} ${bed.z} ${bed.r}` : ''}${still ? `|${still.calm} ${still.shallow} ${still.without ?? ''}` : ''}`;
   const hit = cache.get(key); if (hit) return hit;
   // flowing water: a softer glint (no white glare bands at grazing angles)
   const m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: flow > 0 ? 0.34 : 0.18, metalness: flow > 0 ? 0.06 : 0.12, side: THREE.DoubleSide, depthWrite: false });
@@ -85,10 +86,10 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
 /** What makes it calm: no rolling waves and no white dashes, but breath-fine ripples in patches with smooth water between
  *  them; by the shore one sees the bed through it. Its corners carry how far the shore is (`shoreWater`; far off where none says so). */
 function calmWater(shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }, of: SeaCalm) {
-  shader.uniforms.uCalm = { value: of.calm }; shader.uniforms.uShallow = { value: new THREE.Color(of.shallow) };
+  shader.uniforms.uCalm = { value: of.calm }; shader.uniforms.uShallow = { value: new THREE.Color(of.shallow) }; shader.uniforms.uWithout = { value: new THREE.Vector4(...(of.without ?? [0, 0, 0, 0])) };
   const put = (a: string, b: string) => { if (!shader.fragmentShader.includes(a)) throw new Error(`water: no ${a.slice(0, 40)}`); shader.fragmentShader = shader.fragmentShader.replace(a, b); };
   put('#include <common>', `#include <common>
-uniform float uCalm; uniform vec3 uShallow;
+uniform float uCalm; uniform vec3 uShallow; uniform vec4 uWithout;
 float calmHash(vec2 p){ p = fract(mod(p, 512.0) * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13 + p.y); }
 vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f); float a = calmHash(i), b = calmHash(i + vec2(1, 0)), c = calmHash(i + vec2(0, 1)), d = calmHash(i + vec2(1, 1));
   return vec3(a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y, du * (vec2(b - a, c - a) + (a - b - c + d) * u.yx)); }`);
@@ -100,6 +101,7 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
   // the bed shows through the first metres and tints the next; a wavering line, not a painted one
   put('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, mix(0.2, 0.42, smoothstep(10.0, 400.0, length(vWaterWorld - cameraPosition))), uCalm);');
   put('// soft broken streaks, not a W across the bed', `// soft broken streaks, not a W across the bed
+        if (all(greaterThan(vWaterWorld.xz, uWithout.xy)) && all(lessThan(vWaterWorld.xz, uWithout.zw))) discard;
         { float off = vWaterUv.x + (calmNoise(vWaterWorld.xz / 21.0).x - 0.5) * min(vWaterUv.x, 14.0), film = smoothstep(0.0, 9.0, off), deep = smoothstep(3.0, 58.0, off);
           diffuseColor.rgb = mix(diffuseColor.rgb, uShallow, uCalm * (1.0 - deep)); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm); }`);
   // a glint that grows bright softly: a plate with a hard rim is what a mere limit makes of it
