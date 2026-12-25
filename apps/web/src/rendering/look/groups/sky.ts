@@ -11,7 +11,7 @@ import type { Daylight } from '../../../daylight.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { airNow, airOf, asBrightAs, luma, readAir, type SkyAir, type SkyKind } from '../sky/air.ts';
 import { domeUniforms as drawn, drawAir, isFarLand, isSkyDome, lightFar } from '../sky/dome.ts';
-import { setHigh } from '../sky/high.ts';
+import { setAfter, setHigh } from '../sky/high.ts';
 import { turning, turnSky, type Turning } from '../sky/moons.ts';
 import { heightFor, readWeather, smooth, weatherNow } from '../sky/weather-now.ts';
 import { tiered } from '../tiered.ts';
@@ -27,6 +27,8 @@ export const sky = {
   iceTime: 0.12,
   /** A deeper and browner sky overhead, 0 to 1. The light on things stays. */
   high: 0,
+  /** The glow that stays for more than an hour after sunset, bluish where the sun went down and dusty rose opposite, 0 to 1. The light on things stays. */
+  after: 0,
   /** A few thin bands of ice and veils of dust low over the land, 0 to 1. That other ice makes way. */
   bands: 0,
   /** How plain the banks and the uneven haze of the dust are by day, 0 to 1. */
@@ -109,7 +111,7 @@ registerLookFrame({
     disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open * (1 - k.bands), w.stars);
     // round the sky once in 18 and in 27 hours: nobody sees that move, and no two hours are alike
     const hours = (ms ?? 0) / 3600e3; dust.value.set((hours / 18) % 1 * TURN, (hours / 27) % 1 * TURN, k.dust * open * (1 - w.dust) * smooth(-4, 8, height), 0);
-    setHigh(k.high * open * (1 - w.dust), k.bands * open * (1 - w.dust), height, low, hours, air.horizon, air.near);
+    setHigh(k.high * open * (1 - w.dust), k.bands * open * (1 - w.dust), height, low, hours, air.horizon, air.near); setAfter(k.after * open * (1 - w.dust), dome.uSun.value);
     ice.value.copy(ICE).multiplyScalar(Math.min(1, 1.25 * luma(air.horizon) + 0.02));
     for (const [to, m] of [[m1, h.turning.near], [m2, h.turning.far]] as const) to.value.copy(at.set(m.x, m.y, m.z, sky * smooth(-0.01, 0.05, m.y)));
   },

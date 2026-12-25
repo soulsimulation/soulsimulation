@@ -10,7 +10,7 @@ const { LookNext } = await import('../index.ts');
 const { SKIES, airNow, luma, readAir } = await import('./air.ts');
 const { drawAir, isFarLand, isSkyDome, lightFar } = await import('./dome.ts');
 const { loadTurning, turning, turnSky } = await import('./moons.ts');
-const { BANDS, HIGH_PARS, highUniforms } = await import('./high.ts');
+const { BANDS, HIGH_PARS, afterAt, highUniforms } = await import('./high.ts');
 const { heightFor, readWeather, weatherNow } = await import('./weather-now.ts');
 const { WORLD_LOOKS } = await import('../worlds.ts');
 const { resolveLook } = await import('../record.ts');
@@ -127,7 +127,7 @@ void test('the page\'s dome takes the drawing, and a dome with other text is lef
 });
 
 void test('the high sky is off unless it is asked for, and changes neither the light nor the two colours others read', () => {
-  assert.equal(resolveLook('full').sky.high, 0); assert.equal(resolveLook('full').sky.bands, 0);
+  assert.equal(resolveLook('full').sky.high, 0); assert.equal(resolveLook('full').sky.bands, 0); assert.equal(resolveLook('full').sky.after, 0);
   const h = highUniforms, own = Object.keys(h);
   for (const [clock, ice] of [['2026-12-23T12:00:00', 0.3], ['2026-12-23T22:30:00', 0]] as const) {
     const p = page(clock), read = () => JSON.stringify([p.light.sun.color, p.light.hemi.color, p.light.fill.color, p.light.sun.intensity, p.light.hemi.intensity, Object.entries(p.dome).filter(([k]) => !own.includes(k) && !['uNoise', 'uCloud', 'uBow', 'uStarRot', 'uSun', 'uAirDust'].includes(k)).map(([, u]) => u.value)]);
@@ -144,4 +144,12 @@ void test('the bands of ice lie apart, off the ground and off the zenith, wherev
   assert.equal(HIGH_PARS.match(/clear \*= airBand\(/g)?.length, BANDS.length);
   for (const [, height, , , wide, dense] of BANDS) assert.ok(height > 12 && height < 45 && wide < 5 && dense <= 0.8);
   for (let at = 0; at < 360; at += 5) { const n = BANDS.filter(([round]) => Math.abs(((round - at + 540) % 360) - 180) < 33).length; assert.ok(n >= 1 && n <= 3, `${n} at ${at}`); }
+});
+
+void test('the glow after sunset is there an hour later, gone by night and by day, and never jumps', () => {
+  assert.equal(afterAt(12), 0); assert.equal(afterAt(-58), 0); assert.ok(afterAt(-11) > 0.85 && afterAt(-16) > 0.4 && afterAt(-4.7) > 0.5);
+  for (let sun = 8; sun > -30; sun -= 0.1) assert.ok(Math.abs(afterAt(sun) - afterAt(sun - 0.1)) < 0.03);
+  const p = page('2026-06-21T21:10:00'), read = () => JSON.stringify([p.light.sun.color, p.light.hemi.color, p.light.fill.color, p.dome.uZenith.value, p.dome.uHorizon.value, p.dome.uDusk.value]);
+  p.look.set(true); p.look.values({ sky: { kind: 'mars-held', drawn: true } }); p.frame(3); const was = read(); assert.equal(highUniforms.uAirAfter.value.z, 0);
+  p.look.values({ sky: { kind: 'mars-held', drawn: true, after: 1 } }); p.frame(3); assert.equal(read(), was); assert.ok(highUniforms.uAirAfter.value.z > 0.3, String(p.dome.uSun.value.y)); p.done();
 });

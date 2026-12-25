@@ -10,6 +10,8 @@ export const highUniforms = {
   uAirHigh: { value: new THREE.Vector3() },
   /** How far the ice has gone round, cosine and sine of the angle; z: the evening's warmth away from the sun. */
   uAirHighTurn: { value: new THREE.Vector3(1, 0, 0) },
+  /** After sunset. Where on the horizon the sun went down, x and z; z of it: how much of the glow there is. */
+  uAirAfter: { value: new THREE.Vector3(1, 0, 0) },
   /** The ice's colour away from the sun, and what comes on top toward it. */
   uAirHighLit: { value: new THREE.Vector3() },
   uAirHighSide: { value: new THREE.Vector3() },
@@ -28,11 +30,19 @@ function band([round, height, tilt, long, wide, dense]: (typeof BANDS)[number], 
   return `    clear *= airBand( q, ${v3(c)}, ${v3(along)}, ${v3(across)}, vec2( ${f(long * r)}, ${f(wide * r)} ), ${f(dense)}, ${k.toFixed(1)} );`;
 }
 export const HIGH_PARS = /* glsl */`
-uniform vec3 uAirHigh, uAirHighTurn, uAirHighLit, uAirHighSide;
+uniform vec3 uAirAfter, uAirHigh, uAirHighTurn, uAirHighLit, uAirHighSide;
 // overhead one looks through less dust: darker, and at least as tan as low down; round the sun it stays light, and a low sun's blue has a warm sky opposite
 vec3 airCourse( vec3 col, vec3 d, float off ) {
   col *= 1.0 + vec3( - 0.595, - 0.723, - 0.875 ) * uAirHigh.x * smoothstep( - 0.03, 0.74, d.y ) * ( 1.0 - 0.8 * exp( - off * off * 1.5 ) );
   return col * ( 1.0 + vec3( 0.045, - 0.02, - 0.13 ) * uAirHighTurn.z * smoothstep( 0.45, 1.15, off ) );
+}
+// long after sunset the dust high up is still lit: wide and bluish over the place where the sun went down, dusty rose on the other side
+vec3 airAfter( vec3 col, vec3 d ) {
+  float to = dot( d.xz, uAirAfter.xy ) / max( length( d.xz ), 0.001 ), y = max( d.y, 0.0 ), near = exp( ( to - 1.0 ) * 1.25 ), e = ( y - 0.10 ) / 0.28;
+  col += uAirAfter.z * ( vec3( 0.048, 0.108, 0.168 ) * near * exp( - y / ( 0.16 + 0.16 * near ) ) + vec3( 0.084, 0.036, 0.021 ) * pow( max( 0.0, 0.5 - 0.5 * to ), 1.3 ) * exp( - e * e ) );
+  // so dark and so even a sky shows the steps of the screen's colours as bands: about one step of noise hides them
+  float n = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) - 0.5;
+  return col * ( 1.0 + n * 0.011 / sqrt( max( col.g, 0.004 ) ) );
 }
 // a veil: soft above, firmer below, with a thin shade under it
 vec3 airVeil( float y, float around, float turns, float height, float row ) {
@@ -66,6 +76,12 @@ ${BANDS.map(band).join('\n')}
 `;
 
 const ICE = 0.54, white = new THREE.Vector3(), warm = new THREE.Vector3(), cool = new THREE.Vector3();
+/** How much of the glow after sunset there is at this height of the sun, degrees: it comes as the last daylight goes and stays for more than an hour. */
+export const afterAt = (sun: number) => (1 - smooth(-9, 3, sun)) * smooth(-23, -9, sun);
+/** Sets it for a moment; `sun`: towards it. */
+export function setAfter(amount: number, sun: { x: number; y: number; z: number }): void {
+  const flat = Math.hypot(sun.x, sun.z) || 1; highUniforms.uAirAfter.value.set(sun.x / flat, sun.z / flat, amount * afterAt(Math.asin(Math.max(-1, Math.min(1, sun.y))) * THREE.MathUtils.RAD2DEG));
+}
 /** Sets them for a moment. `deep`: how much of the course, 0 to 1; `amount`: of the ice and the veils; `height`: of the sun, degrees. */
 export function setHigh(deep: number, amount: number, height: number, low: number, hours: number, horizon: THREE.Color, near: THREE.Color): void {
   // the ice goes round once a day, some four hours across a picture; at night there is so little of it that the stars stay

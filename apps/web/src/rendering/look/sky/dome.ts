@@ -82,6 +82,7 @@ ${AIR_BEHIND}${HIGH_PARS}vec3 airSky( vec3 col, vec3 d, float up ) {
   float off = length( d - uSun.xyz ), low = uAirSun.x, pixel = length( fwidth( d ) );
   col = airEven( col, d, off );
   if ( uAirHigh.x > 0.0 ) col = airCourse( col, d, off );
+  if ( uAirAfter.z > 0.0 ) col = airAfter( col, d );
   if ( uAirSun.w > 0.0 && d.y > 0.0 ) {
     vec3 s = uStarRot * d;
     // the Milky Way: a narrow uneven band with a dark lane; whole turns of the noise go round it, so it has no seam.
