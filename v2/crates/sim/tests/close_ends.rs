@@ -139,10 +139,10 @@ fn meet(piece: i64, size: Size, lead: i64, say: bool) -> Met {
                 "tick {tick}: ({}, {}) {:?} | ({}, {}) {:?} | {} mm",
                 now.0.x / 1000,
                 now.0.z / 1000,
-                c.controller.crossing(id(1)).map(|x| x.1 / 10_000),
+                c.controller.crossing(id(1)).map(|x| (format!("{:?}", x.0).chars().rev().take(6).collect::<String>(), x.1 / 10_000)),
                 now.1.x / 1000,
                 now.1.z / 1000,
-                c.controller.crossing(id(2)).map(|x| x.1 / 10_000),
+                c.controller.crossing(id(2)).map(|x| (format!("{:?}", x.0).chars().rev().take(6).collect::<String>(), x.1 / 10_000)),
                 d / 1000
             );
         }
@@ -160,9 +160,12 @@ fn meet(piece: i64, size: Size, lead: i64, say: bool) -> Met {
 #[ignore = "a probe"]
 fn n42_probe_over_every_lead() {
     if let Ok(v) = std::env::var("N42_ONE") {
-        let v: Vec<i64> = v.split(',').map(|x| x.parse().unwrap()).collect();
-        let size = if v[1] == 1 { Size::Medium } else { Size::Standard };
-        println!("PROBE {:?}", meet(v[0], size, v[2] * 1000, true));
+        for one in v.split(';') {
+            let v: Vec<i64> = one.split(',').map(|x| x.parse().unwrap()).collect();
+            let size = [Size::Standard, Size::Medium, Size::Large][v[1] as usize];
+            println!("CASE {one}");
+            println!("PROBE {:?}", meet(v[0], size, v[2] * 1000, true));
+        }
         return;
     }
     for (piece, size) in [
