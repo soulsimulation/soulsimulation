@@ -1,0 +1,228 @@
+{
+  "schema": "library-conformance-supplement/1",
+  "note": "2026-12-25 (#10581). No def revision changed. Painted grounds are cut on the land's own 2 m squares since #10676, so a wide strip or shore of core-beach-strip@1 and core-shore@1 has more triangles. These are all their K=32 findings, 24 points: 15 were over the 6000-triangle gallery budget before and have a new number, 9 are over it for the first time. With #10676 taken out, the same sweep gives the old numbers and nothing else in the library differs. No budget, sample or gap check was relaxed.",
+  "findings": [
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7440 > 6000",
+      "fields": [
+        "params.width.max"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8168 > 6000",
+      "fields": [
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6440 > 6000",
+      "fields": [
+        "random[7]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6312 > 6000",
+      "fields": [
+        "random[9]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7596 > 6000",
+      "fields": [
+        "random[11]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8660 > 6000",
+      "fields": [
+        "random[13]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6224 > 6000",
+      "fields": [
+        "random[14]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7660 > 6000",
+      "fields": [
+        "random[15]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8036 > 6000",
+      "fields": [
+        "random[17]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6356 > 6000",
+      "fields": [
+        "random[19]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6584 > 6000",
+      "fields": [
+        "random[20]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7053 > 6000",
+      "fields": [
+        "random[22]"
+      ]
+    },
+    {
+      "def": "core-beach-strip@1",
+      "hash": "e4c48ae726002ab60915c9ed039fd52b36db3bd79423fb491aaf4fa52e5fe0b0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6972 > 6000",
+      "fields": [
+        "random[29]",
+        "random[30]"
+      ]
+    },
+    {
+      "def": "core-shore@1",
+      "hash": "05a3669276cfa93544ca01d8b0fbaee6238d97a140cf527455e2dada723b6f19",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7324 > 6000",
+      "fields": [
+        "params.width.max"
+      ]
+    },
+    {
+      "def": "core-shore@1",
+      "hash": "05a3669276cfa93544ca01d8b0fbaee6238d97a140cf527455e2dada723b6f19",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6212 > 6000",
+      "fields": [
+        "random[2]"
+      ]
+    },
+    {
+      "def": "core-shore@1",
+      "hash": "05a3669276cfa93544ca01d8b0fbaee6238d97a140cf527455e2dada723b6f19",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6817 > 6000",
+      "fields": [
+        "random[3]"
+      ]
+    },
+    {
+      "def": "core-shore@1",
+      "hash": "05a3669276cfa93544ca01d8b0fbaee6238d97a140cf527455e2dada723b6f19",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6524 > 6000",
+      "fields": [
+        "random[4]"
+      ]
+    },
+    {
+      "def": "core-shore@1",
+      "hash": "05a3669276cfa93544ca01d8b0fbaee6238d97a140cf527455e2dada723b6f19",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "7052 > 6000",
+      "fields": [
+        "random[5]",
+        "random[16]"
+      ]
+    },
+    {
+      "def": "core-shore@1",
+      "hash": "05a3669276cfa93544ca01d8b0fbaee6238d97a140cf527455e2dada723b6f19",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8184 > 6000",
+      "fields": [
+        "random[10]"
+      ]
+    },
+    {
+      "def": "core-shore@1",
+      "hash": "05a3669276cfa93544ca01d8b0fbaee6238d97a140cf527455e2dada723b6f19",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6080 > 6000",
+      "fields": [
+        "random[19]"
+      ]
+    },
+    {
+      "def": "core-shore@1",
+      "hash": "05a3669276cfa93544ca01d8b0fbaee6238d97a140cf527455e2dada723b6f19",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "8684 > 6000",
+      "fields": [
+        "random[20]"
+      ]
+    },
+    {
+      "def": "core-shore@1",
+      "hash": "05a3669276cfa93544ca01d8b0fbaee6238d97a140cf527455e2dada723b6f19",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6236 > 6000",
+      "fields": [
+        "random[21]"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+name: trial-conformance
+on:
+  push:
+    branches: ['trial/r1-conf*']
+permissions:
+  contents: read
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [with]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: take 10676 out
+        if: matrix.side == 'without'
+        run: |
+          git config user.name trial; git config user.email trial@users.noreply.github.com
+          git revert --no-edit 90f21b4adf7f8a3ae01672c6181048bb85a65f32 || true
+          test "$(git diff --name-only --diff-filter=U)" = apps/web/src/rendering/look/ground.test.ts   # only this test conflicts; it is not in the sweep
+          git checkout --ours apps/web/src/rendering/look/ground.test.ts; git add -A; git -c core.editor=true revert --continue; git show --stat HEAD | tail -20
+      - run: pnpm install --frozen-lockfile
+      - name: the test file, whole
+        run: node --test packages/conformance/src/*.test.ts > test.txt 2>&1; echo "TEST EXIT $?"; grep -E "^# (tests|pass|fail)|Undocumented" test.txt | cut -c1-2000
+        shell: bash {0}
+      - name: every definition with 32 random sizes, against the list
+        shell: bash {0}
+        run: |
+          for i in 1 2 3 4; do node packages/conformance/bin/conformance.mjs --k 32 --shard $i/4 --out out$i.json --report-only > /dev/null 2> err$i.txt & done; wait
+          cat > cmp.mjs <<'JS'
+          import { readFileSync, existsSync } from 'node:fs';
+          import { findingSignature, loadConformanceSupplements } from './packages/conformance/src/supplements.ts';
+          const { allowed } = loadConformanceSupplements(); let all = [], defs = 0;
+          for (const i of [1, 2, 3, 4]) { if (!existsSync(`out${i}.json`)) { console.log(`shard ${i} gave nothing`); continue; } const r = JSON.parse(readFileSync(`out${i}.json`, 'utf8')); all.push(...r.findings); defs += r.defs; }
+          const fresh = all.filter((f) => !allowed.has(findingSignature(f)));
+          console.log(`SWEEP definitions ${defs}, findings ${all.length}, not in the list ${fresh.length}`);
+          for (const f of fresh) console.log('NEW ' + JSON.stringify(f));
+          for (const f of all) if (/beach-strip|core-shore/.test(f.def)) console.log(`ALL ${f.def} ${f.field} ${f.detail}`);
+          JS
+          node cmp.mjs; tail -n 3 err*.txt
