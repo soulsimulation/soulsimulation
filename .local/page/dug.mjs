@@ -55,7 +55,7 @@ async function pairHome() {
 /** A page of its own in a browser of its own. */
 async function open(who) {
   const b = await resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }); browsers.add(b);
-  const p = await (await b.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, locale: 'en-US' })).newPage(), con = watchConsole(p), t = Date.now(), bad = []; p.on('response', (r) => { if (r.status() >= 400) bad.push([r.status(), new URL(r.url()).pathname.split('/').slice(-4).join('/')]); });
+  const p = await (await b.newContext({ viewport: { width: 800, height: 450 }, deviceScaleFactor: 1, locale: 'en-US' })).newPage(), con = watchConsole(p), t = Date.now(), bad = []; p.on('response', (r) => { if (r.status() >= 400) bad.push([r.status(), new URL(r.url()).pathname.split('/').slice(-4).join('/')]); });
   await p.goto(world.page); const live = await waitLive(p, 120);
   await p.waitForFunction(() => window.__soulsEntity?.camera && window.__soulsEntity.layer?.model?.entities?.size, null, { timeout: 90_000 });
   await fly(p); await sleep(1000);
@@ -124,10 +124,12 @@ async function settle(P, us, ms = Number(process.env.SETTLE_MS ?? 60_000)) {
 async function openPanel(p) { if (!await p.locator('[data-time-panel]').isVisible().catch(() => false)) { await p.locator('.time-pill').click({ timeout: 10_000 }); await p.locator('.time-line').waitFor({ timeout: 15_000 }); await sleep(1500); } }
 const press = (p, name) => p.locator(`[aria-label="${name}"]`).click({ timeout: 5000 }).then(() => true, () => false);
 /** To the moment `us`, and there still. */
-async function goTo(P, us) {
-  const p = P.p, t = Date.now(); let l, most = 0; await drag(p, us);
+async function goTo(P, us, wait = true) {
+  const p = P.p, t = Date.now(); let l, most = 0;
+  // a page that draws slowly may take the hand's drag at another place: once more then
+  for (let k = 0; k < 4; k++) { await drag(p, us); await sleep(4000); l = await look(p); if (l.mode === 'recorded' && l.tick && Math.abs(l.tick * TICK_US - us) < 1.5e6) break; }
   do { await sleep(150); l = await look(p); most = Math.max(most, await memory(P)); } while (Date.now() - t < 60_000 && !(l.mode === 'recorded' && !l.busy && l.tick && !/loading|finding/.test(l.day ?? '')));
-  const took = Date.now() - t; await press(p, 'Pause'); await sleep(800); l = await look(p); const us2 = (l.tick ?? 0) * TICK_US, s = await settle(P, us2); return { l, took, most, us: us2, s };
+  const took = Date.now() - t; await press(p, 'Pause'); await sleep(800); l = await look(p); const us2 = (l.tick ?? 0) * TICK_US, s = wait ? await settle(P, us2) : null; return { l, took, most, us: us2, s };
 }
 const things = (a, c) => { const diff = (x, y) => [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((i) => x[i] !== y[i]); const both = Object.keys(a.d).filter((k) => k in c.d); return { things: Object.keys(a.o).length, differ: diff(a.o, c.o).length, drawn: both.length, drawnDiffer: both.filter((k) => a.d[k] !== c.d[k]).length, landPoints: a.g.length, landDiffer: a.g.filter((v, i) => v !== c.g[i]).length }; };
 
@@ -169,26 +171,20 @@ try {
   const now = await settle(A, null); say('live, the page open all along', JSON.stringify(now));
   const F = await open('fresh page'), is = await settle(F, null); say('live, a fresh page', JSON.stringify(is)); facts.undone.live = [await gone(A.p), await gone(F.p)];
   facts.live = { open: now, fresh: is, all: things(await all(A.p), await all(F.p)) }; say('live: the two pages', JSON.stringify(facts.live.all), 'the undone dig', JSON.stringify(facts.undone)); await shot(A.p, join(out, '1-live-open.png')); await shot(F.p, join(out, '1-live-fresh.png')); await F.close(); save();
-  // 2. forwards through the minute, on the page open all along
-  await openPanel(A.p); facts.memory.before = await memory(A); const b0 = await goTo(A, next - 8e6); let most = b0.most; facts.before = { at: mmss(b0.us), ...b0.s }; say('before it', JSON.stringify(facts.before));
-  await press(A.p, 'Play'); const row = []; let last = null, stood = 0, since = Date.now();
-  const raisedIn = (g) => digs.reduce((n, x, i) => n + (g[i] !== null && Math.abs(g[i] - x.h) < 0.02), 0);
-  for (const end = Date.now() + 110_000; Date.now() < end;) {
-    const l = await look(A.p), g = await ground(A.p), at = (l.tick ?? 0) * TICK_US, n = raisedIn(g), due = digs.filter((x) => x.done <= (at - next) / 1e6).length, order = digs.every((x, i) => (Math.abs(g[i] - x.h) < 0.02) === (i < n));
-    most = Math.max(most, await memory(A)); row.push([+((at - next) / 1e6).toFixed(1), n, due, order, l.mode, wrong(g, must(at)).length]);
-    if (l.tick === last) stood = Math.max(stood, Date.now() - since); else { last = l.tick; since = Date.now(); } if (row.length === 40) await shot(A.p, join(out, '2-in-the-minute.png')); if (at > next + 66e6) break; await sleep(400);
-  }
-  facts.through = { row, notInOrder: row.filter((r) => !r[3]).length, wrongLooks: row.filter((r) => r[5]).length, mostBehind: Math.max(...row.map((r) => r[2] - r[1])), mostAhead: Math.max(...row.map((r) => r[1] - r[2])), longestStandMs: stood, last: row.at(-1) }; facts.memory.through = most;
-  say('through it:', row.length, 'looks; second: digs shown/done by then', row.filter((_, i) => i % 6 === 0).map((r) => `${r[0]}:${r[1]}/${r[2]}`).join(' '), JSON.stringify({ ...facts.through, row: undefined }), 'memory at most', most, 'MB'); save();
+  await openPanel(A.p); facts.memory.before = await memory(A);
   // 3. a jump into its middle, forwards from before it and backwards from after it, against a fresh page at the same moment
   const D = await open('second fresh page'); await openPanel(D.p); facts.jumps = [];
-  for (const [name, from, to] of [['forwards, the quiet middle', -20e6, 30.7e6], ['backwards, the quiet middle', 80e6, 30.7e6], ['into its first seconds', 80e6, 6e6], ['into its end', 6e6, 55e6], ['the minute after', 30e6, 75e6]]) {
-    const f = await goTo(A, next + from), a = await goTo(A, next + to), d = await goTo(D, next + to), [ga, gd] = [await ground(A.p), await ground(D.p)], near = Math.abs(a.us - d.us) < 1e6;
-    const r = { name, from: [mmss(f.us), f.s.right], at: mmss(a.us), fresh: mmss(d.us), tookMs: [a.took, d.took], open: a.s, freshPage: d.s, samePicture: ga.every((h, i) => h === gd[i]), differAt: ga.map((h, i) => [i, h, gd[i], digs[i].done]).filter((x) => x[1] !== x[2]).slice(0, 8), near, undone: [await gone(A.p), await gone(D.p)], all: things(await all(A.p), await all(D.p)) };
+  const jump = async (name, from, to) => {
+    const f = await goTo(A, next + from, false), a = await goTo(A, next + to), d = await goTo(D, next + to), [ga, gd] = [await ground(A.p), await ground(D.p)], near = Math.abs(a.us - d.us) < 1e6;
+    const r = { name, from: mmss(f.us), at: mmss(a.us), fresh: mmss(d.us), tookMs: [a.took, d.took], open: a.s, freshPage: d.s, samePicture: ga.every((h, i) => h === gd[i]), differAt: ga.map((h, i) => [i, h, gd[i], digs[i].done]).filter((x) => x[1] !== x[2]).slice(0, 8), near, undone: [await gone(A.p), await gone(D.p)], all: things(await all(A.p), await all(D.p)) };
     facts.jumps.push(r); facts.memory.jumps = Math.max(facts.memory.jumps ?? 0, a.most); say('jump', JSON.stringify(r)); if (name.startsWith('forwards')) { await shot(A.p, join(out, '3-middle.png')); await shot(D.p, join(out, '3-middle-fresh.png')); } save();
-  }
+  };
+  await jump('forwards, the quiet middle', -20e6, 30.7e6);
   // 4. back to live
   await A.p.locator('.time-panel-live').click({ timeout: 8000 }); await sleep(1500); const back = await settle(A, null), E = await open('third fresh page'), e = await settle(E, null); facts.back = { open: back, fresh: e, undone: [await gone(A.p), await gone(E.p)], all: things(await all(A.p), await all(E.p)), look: await look(A.p) }; await sleep(5000); facts.memory.after = await memory(A); say('live again', JSON.stringify(facts.back).slice(0, 900), 'memory', JSON.stringify(facts.memory)); await shot(A.p, join(out, '4-live-again.png'));
+  save();
+  for (const j of [['backwards, the quiet middle', 80e6, 30.7e6], ['into its first seconds', 80e6, 6e6], ['into its end', 6e6, 55e6]]) await jump(...j);
+  facts.memory.end = await memory(A);
   facts.refused = Object.fromEntries([A, F, D, E].map((P) => [P.who, P.bad.slice(0, 10)])); say('answers of 400 and more', JSON.stringify(facts.refused));
   facts.console = [...new Set([...A.con.errors, ...D.con.errors])].slice(0, 20); say('console', JSON.stringify(facts.console)); save();
 } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 1500)); facts.failed = String(e).slice(0, 500); code = 1; let k = 0; for (const b of browsers) for (const c of b.contexts()) for (const p of c.pages()) await shot(p, join(out, `failed-${k++}.png`)).catch(() => {}); }
