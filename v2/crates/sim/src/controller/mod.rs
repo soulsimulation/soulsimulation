@@ -1953,6 +1953,26 @@ impl Controller {
             })
     }
 
+    /// Whether a body being carried over another link than `track`'s, or by the world itself, lands within `room` (x and
+    /// z) of where `track` lands: two links whose ends lie close together (the steps on the two sides of a short piece
+    /// of deck) are two tracks to one place, so whoever sets out second waits until the first has landed and gone on.
+    /// One across `track`'s own link is [`Controller::oncoming`]'s and [`Controller::abreast`]'s to tell. One already
+    /// waiting at its end for somebody to leave where it lands is not counted: `body` may be the one it waits for.
+    pub fn landing_met(&self, body: Id, track: &Track, room: i64) -> bool {
+        let lands = |t: &Track| t.arrive.or_else(|| t.line.last().copied());
+        let Some(at) = lands(track) else {
+            return false;
+        };
+        let room = i128::from(room).pow(2);
+        self.bodies
+            .iter()
+            .filter(|(id, s)| **id != body && s.landing == 0)
+            .filter_map(|(_, s)| s.track.as_ref())
+            .filter(|t| t.to == track.to && (t.link.is_none() || t.link != track.link))
+            .filter_map(lands)
+            .any(|p| i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2) < room)
+    }
+
     /// Whether a body other than `body` and those in `leaving`, not carried, stands within `room` (x and z) of where
     /// `track` lands it (#4215): a crossing waits rather than land one body on another.
     pub fn landing_taken(

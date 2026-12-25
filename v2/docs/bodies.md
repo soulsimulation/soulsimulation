@@ -85,7 +85,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    out is the lesser harm than leaving the overlap. The ladder asks the bodies there to make way at 5 s and, at its
    END, carries a walker back where it began if that is free, under the same hold. A body staying by its own order
    on a narrow landing (the narrower of the link's two ends) counts against that end's room, so nobody is let in
-   toward it (#6263). **N10 and N9 (T9c #3127).** The world sets on a walker's body field
+   toward it (#6263). **Two links to one place (#10258).** The ends of two links can lie nearer each other than two
+   bodies' room (the steps on the two sides of a short piece of deck). An ordinary crossing waits while somebody being
+   carried over another link lands within 315 mm of where it would land. Whoever stands in the mouth a body is carried
+   toward keeps out of it until that one has landed: straight back, or, where that leads nowhere (the ground ends, or a
+   body stands there), aside along the edge. **N10 and N9 (T9c #3127).** The world sets on a walker's body field
    44 (the shoulder turn, no body pushes it: an array of the ids of the still bodies within 1.2 m of it when the turn
    began, staying by their own order or with no walk, which it may squeeze past at one radius and slack while they
    stay still and are more than 3 m from its last goal, E16; every other body and every carried load keeps its whole
