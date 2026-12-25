@@ -30,6 +30,13 @@ test('a direction of any length keeps where it points, and none stays none', () 
   assert.ok(THREE.MathUtils.radToDeg(worst) < 0.5, String(THREE.MathUtils.radToDeg(worst)));
 });
 
+test('a material that lays a pattern along the direction gets it in eight bytes, exact to a hundredth of a degree', () => {
+  let worst = 0; for (let i = 0; i < 500; i++) {
+    const v = new THREE.Vector3().setFromSphericalCoords(1, Math.acos(1 - 2 * (i + 0.5) / 500), i * 2.399963), h = shape(v.toArray(), [0, 0, 0]); packCorners(h, true); assert.equal(bytes(h), 24); worst = Math.max(worst, three(h.attributes.normal, 0).distanceTo(v));
+  }
+  assert.ok(worst < 1e-4, String(worst));
+});
+
 test('a colour brighter than 1 keeps its brightness: that shape takes eight bytes', () => {
   const g = shape([0, 1, 0, 0, 1, 0], [0.02, 0.5, 1, 3.5, 0.001, 0]); packCorners(g);
   const a = g.attributes.color as THREE.InterleavedBufferAttribute; assert.equal(bytes(g), 24); assert.equal(a.normalized, false); assert.equal((a.data as unknown as { isFloat16BufferAttribute: boolean }).isFloat16BufferAttribute, true);

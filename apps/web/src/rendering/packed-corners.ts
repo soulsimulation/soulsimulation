@@ -3,12 +3,12 @@ import * as THREE from 'three';
 /** #10663: the direction a corner faces and its colour, in 4 bytes each instead of 12: three small numbers on a grid of four
  * bytes. The attributes still have three numbers, so a shader reads what it read before and no other program is compiled
  * (with four, three.js would compile one that has an alpha). For shapes nobody writes to any more. */
-const grid = (array: Int8Array | Uint8Array | Uint16Array, normalized = true) => new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(array, 4), 3, 0, normalized);
+const grid = (array: Int8Array | Int16Array | Uint8Array | Uint16Array, normalized = true) => new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(array, 4), 3, 0, normalized);
 
-function packedDirections(a: THREE.BufferAttribute) {
-  const from = a.array, n = a.count, to = new Int8Array(n * 4);
+function packedDirections(a: THREE.BufferAttribute, fine: boolean) {
+  const from = a.array, n = a.count, to = fine ? new Int16Array(n * 4) : new Int8Array(n * 4), one = fine ? 32767 : 127;
   for (let i = 0, o = 0, q = 0; i < n; i++, o += 3, q += 4) {
-    const x = from[o], y = from[o + 1], z = from[o + 2], f = 127 / (Math.sqrt(x * x + y * y + z * z) || 1);   // a shader wants the way it points, not its length
+    const x = from[o], y = from[o + 1], z = from[o + 2], f = one / (Math.sqrt(x * x + y * y + z * z) || 1);   // a shader wants the way it points, not its length
     to[q] = Math.round(x * f); to[q + 1] = Math.round(y * f); to[q + 2] = Math.round(z * f);
   }
   return grid(to);
@@ -33,9 +33,11 @@ function halfColours(a: THREE.BufferAttribute) {
 
 const full = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined): a is THREE.BufferAttribute => !!a && !(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && a.itemSize === 3 && a.array instanceof Float32Array;
 
-/** Packs the directions and colours of a finished shape; what is packed already, or has another form, stays as it is. */
-export function packCorners(g: THREE.BufferGeometry): void {
+/** Packs the directions and colours of a finished shape; what is packed already, or has another form, stays as it is.
+ *  `fine`: the material does more with a direction than light it. Bricks are laid along the wall it stands for, and half a degree
+ *  would move them by centimetres when a house is merged: there it takes 8 bytes and is exact to a thousandth of a degree or so. */
+export function packCorners(g: THREE.BufferGeometry, fine = false): void {
   const { normal, color } = g.attributes;
-  if (full(normal)) g.setAttribute('normal', packedDirections(normal));
+  if (full(normal)) g.setAttribute('normal', packedDirections(normal, fine));
   if (full(color)) g.setAttribute('color', packedColours(color));
 }
