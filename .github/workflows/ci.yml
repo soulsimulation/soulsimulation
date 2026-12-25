@@ -1,49 +1,39 @@
-# TRIAL, never merged: the legs of ci.sh that a change to a walk's end reaches, on one commit, and the walks on exported worlds.
+# TRIAL, never merged: the event scene of the crowd gate with one commit's engine and another commit's Eden.
 name: ci
 on:
   workflow_dispatch:
     inputs:
-      commit: { description: "Full commit", required: true }
-      legs: { description: "JSON list of legs", default: '["quick","rules","worldd","worldd-long","worldd-slow","worldd-edit-0","worldd-edit-1","walks","spots"]' }
+      pairs: { description: "JSON list of {code, facts, from}", required: true }
+      seeds: { description: "Seeds a job", default: "18" }
 permissions:
   contents: read
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
-  leg:
-    strategy: { fail-fast: false, matrix: { leg: "${{ fromJSON(inputs.legs) }}" } }
-    name: ${{ matrix.leg }}
+  cross:
+    strategy: { fail-fast: false, matrix: { p: "${{ fromJSON(inputs.pairs) }}" } }
+    name: code ${{ matrix.p.code }} facts ${{ matrix.p.facts }} from ${{ matrix.p.from }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, fetch-depth: 0, ref: "${{ inputs.commit }}" }
+        with: { persist-credentials: false, ref: "${{ matrix.p.facts }}", path: eden }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ matrix.p.code }}", path: code }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: eden/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      - run: git log -1 --format=%H; df -h /
       - run: pnpm install --frozen-lockfile
-      - name: Small file systems for the full-disk tests
-        if: matrix.leg == 'worldd'
+        working-directory: eden
+      - run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+        working-directory: eden
+      - working-directory: code
+        env: { SEEDS: "${{ inputs.seeds }}", CROWD_GATE_SEED_FROM: "${{ matrix.p.from }}", CROWD_GATE_SCENES: event-60, CROWD_GATE_TRACE: rest }
         run: |
-          disks=$RUNNER_TEMP/small-disks
-          for t in o10_a_full_disk_never_freezes_a_world o10_b_a_low_disk_is_said_before_it_is_full w5634_a_full_disk_ends_the_world_whatever_stderr_is; do
-            mkdir -p "$disks/$t"
-            sudo mount -t tmpfs -o "size=64m,mode=700,uid=$(id -u),gid=$(id -g)" tmpfs "$disks/$t"
-          done
-          echo "WORLDD_SMALL_DISKS=$disks" >> "$GITHUB_ENV"
-      - env: { LEG: "${{ matrix.leg }}" }
-        shell: bash
-        run: |
-          case "$LEG" in
-            rules) cd v2 && node tools/arch/check.mjs && node tools/ci/no-dead-paths.mjs ;;
-            spots) cd v2 && cargo test -p sim --locked --test spots ;;
-            walks)
-              node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
-              node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-camp.json --map content/worlds/mars/map.json --out .local/import-eden/mars-camp.facts.json
-              node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json
-              export EDEN_FACTS=$PWD/.local/import-eden/eden-2026.facts.json
-              cd v2 && cargo build --release --locked -p worldd
-              cargo test --release --locked --no-fail-fast -p worldd --test first_walk --test mars -- --ignored --nocapture --skip drill_ ;;
-            *) bash v2/tools/ci.sh "$LEG" ;;
-          esac
+          export EDEN_FACTS=$GITHUB_WORKSPACE/eden/.local/import-eden/eden-2026.facts.json
+          sha256sum "$EDEN_FACTS"; git log -1 --format=%H; git -C ../eden log -1 --format=%H
+          sed -i "s/^seeds=3$/seeds=$SEEDS/" v2/tools/bench/crowd-gate/run.sh; grep "^seeds=$SEEDS$" v2/tools/bench/crowd-gate/run.sh
+          v2/tools/bench/crowd-gate/run.sh > /dev/null || echo "run.sh ended with $?"
+          test -s .local/crowd-gate/crowd-gate.json
+          grep -E '^(crowd-gate|trace|  )' .local/crowd-gate/crowd-gate.log
