@@ -1,0 +1,240 @@
+diff --git a/v2/crates/sim/src/ground/headroom.rs b/v2/crates/sim/src/ground/headroom.rs
+index 2d21ca8d41..7fc5cb3641 100644
+--- a/v2/crates/sim/src/ground/headroom.rs
++++ b/v2/crates/sim/src/ground/headroom.rs
+@@ -214,6 +214,24 @@ impl Headroom {
+         Ok(out)
+     }
+ 
++    /// SIDE: whether two hold the same on a square, in the same order.
++    pub(crate) fn same_at(&self, sq: Square, other: &Self) -> bool {
++        let of = |h: &Self| {
++            format!(
++                "{:?} {:?} {:?}",
++                h.0.get(&sq),
++                h.1.get(&sq),
++                h.2.get(&sq)
++            )
++        };
++        of(self) == of(other)
++    }
++
++    /// SIDE: how many limits a square holds.
++    pub(crate) fn limits_at(&self, sq: Square) -> usize {
++        self.0.get(&sq).map_or(0, |v| v.len())
++    }
++
+     pub(crate) fn update(&mut self, sq: Square, source: &Self) {
+         if let Some(limits) = source.0.get(&sq) {
+             self.0.insert(sq, Arc::clone(limits));
+diff --git a/v2/crates/sim/src/ground/open.rs b/v2/crates/sim/src/ground/open.rs
+index 80f39878f5..922889f8e9 100644
+--- a/v2/crates/sim/src/ground/open.rs
++++ b/v2/crates/sim/src/ground/open.rs
+@@ -352,6 +352,8 @@ impl<'a> Edges<'a> {
+     }
+ }
+ 
++thread_local! { pub static BOX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) } }
++
+ fn bounds(s: &Scene) -> Option<[i64; 4]> {
+     let mut bb = None;
+     for b in &s.solids {
+@@ -378,6 +380,9 @@ fn bounds(s: &Scene) -> Option<[i64; 4]> {
+ /// over its inside ([`along`]), so a long road is cut again where it lies and not over all the ground between its ends
+ /// (#10541); every other thing in its own bounds.
+ fn reaches(s: &Scene) -> Vec<[i64; 4]> {
++    if BOX.get() {
++        return bounds(s).into_iter().collect();
++    }
+     let mut out: Vec<[i64; 4]> = Vec::new();
+     out.extend(s.solids.iter().filter_map(|b| ring_bounds(&b.ring)));
+     for f in s.footprints.iter().chain(&s.covers) {
+@@ -469,7 +474,7 @@ fn along(ring: &[Xz], out: &mut Vec<[i64; 4]>) {
+     let Some(bb) = ring_bounds(ring) else {
+         return;
+     };
+-    if bb[2] - bb[0] <= sq && bb[3] - bb[1] <= sq {
++    if BOX.get() || bb[2] - bb[0] <= sq && bb[3] - bb[1] <= sq {
+         out.push(bb);
+         return;
+     }
+@@ -1061,6 +1066,12 @@ impl Index {
+                 }
+                 met.append(&mut of);
+             }
++            if BOX.get() {
++                let [i0, j0, i1, j1] = group;
++                met = (j0..=j1)
++                    .flat_map(|j| (i0..=i1).map(move |i| (j, i)))
++                    .collect();
++            }
+             groups.push((group, met));
+         }
+         let edges = Edges::of(&index.parts, index.terrain.as_deref());
+diff --git a/v2/crates/sim/src/mover/mod.rs b/v2/crates/sim/src/mover/mod.rs
+index 0aaa08acb2..9c8ab1e1f1 100644
+--- a/v2/crates/sim/src/mover/mod.rs
++++ b/v2/crates/sim/src/mover/mod.rs
+@@ -557,6 +557,8 @@ impl Surface {
+     /// Returns the first new piece's number.
+     pub fn replace(&mut self, drop: &[u32], add: Vec<Piece>, on: Vec<Vec<bool>>) -> u32 {
+         let c = Arc::make_mut(&mut self.cut);
++        let mut was = c.cells.clone();
++        let begun = std::time::Instant::now();
+         for &q in drop {
+             let Some(pc) = c.pieces.get_mut(q as usize) else {
+                 continue;
+@@ -579,6 +581,24 @@ impl Surface {
+                 on: Vec::new(),
+             });
+         }
++        let new = begun.elapsed();
++        let begun = std::time::Instant::now();
++        if !drop.is_empty() {
++            for list in was.values_mut() {
++                if list.iter().any(|q| drop.contains(q)) {
++                    Arc::make_mut(list).retain(|q| !drop.contains(q));
++                }
++            }
++        }
++        let took = begun.elapsed();
++        assert!(was == c.cells, "SIDE: the cells differ");
++        eprintln!(
++            "SIDE cells: {} cells the same, {} pieces dropped, old {} us, new {} us",
++            was.len(),
++            drop.len(),
++            took.as_micros(),
++            new.as_micros()
++        );
+         let first = c.pieces.len() as u32;
+         let mut on = on.into_iter();
+         for (k, piece) in add.into_iter().enumerate() {
+diff --git a/v2/crates/sim/src/routes/mod.rs b/v2/crates/sim/src/routes/mod.rs
+index 203da6d416..ab5fbb9487 100644
+--- a/v2/crates/sim/src/routes/mod.rs
++++ b/v2/crates/sim/src/routes/mod.rs
+@@ -803,6 +803,7 @@ fn stretches(pc: &Piece, sq: (i32, i32), id: u32, lines: &mut BTreeMap<(bool, i6
+ /// numbered. Found by a sweep along the line: a line crosses the whole ground, and comparing all of its stretches took
+ /// the clock's tick longer the larger the ground was (#10541).
+ fn meetings(list: &[Stretch]) -> Vec<(usize, usize, i64, i64)> {
++    let begun = std::time::Instant::now();
+     let mut by_start: Vec<usize> = (0..list.len()).collect();
+     by_start.sort_by_key(|&k| list[k].0);
+     let (mut open, mut out): (Vec<usize>, Vec<_>) = (Vec::new(), Vec::new());
+@@ -820,6 +821,32 @@ fn meetings(list: &[Stretch]) -> Vec<(usize, usize, i64, i64)> {
+         open.push(k);
+     }
+     out.sort_unstable();
++    let new = begun.elapsed();
++    let begun = std::time::Instant::now();
++    let mut old = Vec::new();
++    for (u, s) in list.iter().enumerate() {
++        for (k, t) in list[u + 1..].iter().enumerate() {
++            if s.2 == t.2 {
++                continue;
++            }
++            let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
++            if hi <= lo {
++                continue;
++            }
++            old.push((u, u + 1 + k, lo, hi));
++        }
++    }
++    let took = begun.elapsed();
++    assert!(old == out, "SIDE: the pairs of a line differ");
++    if list.len() > 200 {
++        eprintln!(
++            "SIDE pairs: {} stretches, {} pairs the same, old {} us, new {} us",
++            list.len(),
++            out.len(),
++            took.as_micros(),
++            new.as_micros()
++        );
++    }
+     out
+ }
+ 
+diff --git a/v2/crates/sim/src/walk/town.rs b/v2/crates/sim/src/walk/town.rs
+index 3f65e0706d..a3c21eb31c 100644
+--- a/v2/crates/sim/src/walk/town.rs
++++ b/v2/crates/sim/src/walk/town.rs
+@@ -2167,15 +2167,69 @@ impl Town {
+                     .collect(),
+             )
+         };
+-        let r = basis.index.recut(
+-            before,
+-            beside,
+-            after,
+-            ids,
+-            basis.size.radius_mm(),
+-            terrain,
+-            &cut,
+-        )?;
++        let recut = || {
++            let begun = std::time::Instant::now();
++            let r = basis.index.recut(
++                before,
++                beside,
++                after,
++                ids,
++                basis.size.radius_mm(),
++                terrain,
++                &cut,
++            );
++            (r, begun.elapsed().as_micros())
++        };
++        let (r, new_us) = recut();
++        crate::ground::open::BOX.set(true);
++        let (o, old_us) = recut();
++        crate::ground::open::BOX.set(false);
++        match (&r, &o) {
++            (Ok(r), Ok(o)) => {
++                let now: BTreeMap<_, _> = r.squares.iter().map(|s| (s.0, s)).collect();
++                let (mut both, mut limits) = (0, 0);
++                for (sq, pieces, meets, on, wet) in &o.squares {
++                    limits += o.headroom.limits_at(*sq);
++                    let is = if now.contains_key(sq) {
++                        &r.headroom
++                    } else {
++                        &*open.headroom
++                    };
++                    assert!(
++                        o.headroom.same_at(*sq, is),
++                        "SIDE: the room under roofs of {sq:?} differs"
++                    );
++                    if let Some(n) = now.get(sq) {
++                        both += 1;
++                        assert!(
++                            n.1 == *pieces && n.2 == *meets && n.3 == *on,
++                            "SIDE: square {sq:?} differs"
++                        );
++                        assert_eq!(format!("{:?}", n.4), format!("{wet:?}"), "SIDE: water differs");
++                    } else {
++                        let kept = open.squares.get(sq).is_some_and(|k| **k == *pieces);
++                        assert!(kept, "SIDE: square {sq:?} changed and was not cut again");
++                        assert!(
++                            cut(*sq).unwrap_or_default() == *meets,
++                            "SIDE: a meet of {sq:?} changed and was not cut again"
++                        );
++                    }
++                }
++                assert_eq!(both, r.squares.len(), "SIDE: a square cut only by the new way");
++                assert_eq!(r.near, o.near, "SIDE: near differs");
++                eprintln!(
++                    "SIDE cut: the same, {limits} limits, old {} squares {old_us} us, new {} squares {new_us} us",
++                    o.squares.len(),
++                    r.squares.len()
++                );
++            }
++            (r, o) => eprintln!(
++                "SIDE cut: not alone, new {:?}, old {:?}",
++                r.as_ref().err(),
++                o.as_ref().err()
++            ),
++        }
++        let r = r?;
+         // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
+         // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
+         // standing there would have no ground (#6290). A change that moves it out already builds whole (a square not
