@@ -42,6 +42,10 @@ jobs:
         run: |
           export V2_REPLICA_PKG=$PWD/out/pkg; pnpm build 2>&1 | tail -5; npm ci --prefix v2/web --no-audit --no-fund; (cd v2/web && npx vite build --logLevel warn)
           mkdir -p out/pages; tar cf out/pages/pages.tar apps/web/dist mars/viewer/dist v2/web/dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: programs, path: out, retention-days: 5 }
+      - name: Caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: The camp, the larger world and what it has more
         run: |
           mkdir -p .local/p2/w; export V2_BIN=$PWD/out/bin V2_REPLICA_PKG=$PWD/out/pkg
