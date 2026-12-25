@@ -21,7 +21,7 @@ function copiesOf(m: THREE.Mesh): string[] {
 function rig() {
   const passes: { light: string; cleared: boolean; drawn: string[] }[] = [], names = new Map<THREE.Light, string>();
   const renderer = { capabilities: { maxTextureSize: 8192 }, clear() { passes.at(-1)!.cleared = true; } } as unknown as THREE.WebGLRenderer;
-  const map = { autoUpdate: false, needsUpdate: false, render(lights: THREE.DirectionalLight[], root: THREE.Object3D) {
+  let map = { autoUpdate: false, needsUpdate: false, render(lights: THREE.DirectionalLight[], root: THREE.Object3D) {
     if (!this.autoUpdate && !this.needsUpdate) return;
     for (const l of lights) {
       if (!l.shadow.autoUpdate && !l.shadow.needsUpdate) continue;
@@ -31,7 +31,9 @@ function rig() {
     }
     this.needsUpdate = false;
   } };
-  Object.assign(renderer, { shadowMap: map });
+  const { render } = map; Object.assign(renderer, { shadowMap: map });
+  /** The graphics context is lost and restored: three has a new shadow pass, as it was made, and the maps are empty. */
+  const lose = () => { map = { ...map, render }; Object.assign(renderer, { shadowMap: map }); };
   const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), baked = new THREE.DirectionalLight(); names.set(sun, 'sun'); names.set(baked, 'page'); baked.shadow.autoUpdate = false; baked.shadow.needsUpdate = true;   // as daylight.ts leaves it
   Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48 }); scene.add(sun, sun.target, baked, baked.target);
   const mesh = (name: string, triangles = 2) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9 * triangles), 3)); const m = new THREE.Mesh(g); m.name = name; m.castShadow = true; scene.add(m); return m; };
@@ -45,7 +47,8 @@ function rig() {
     if (shadows) map.needsUpdate = true; cache.prepare(map.needsUpdate, now); map.render([sun, baked], scene); tree.visible = tree.castShadow = true;
     return passes.map((p) => ({ ...p }));
   };
-  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map, sun, renderer };
+  let pebble: THREE.Mesh | null = null; const stir = () => { if (!pebble) still.push(pebble = mesh('pebble')); pebble.position.x++; pebble.updateMatrixWorld(); state.revision++; };   // one still thing moves a little
+  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map, sun, renderer, stir, lose };
 }
 
 void test('the whole box is in the map from every side, and its grid keeps its size as the sun turns', () => {
@@ -92,10 +95,10 @@ const heavy = (mesh: ReturnType<typeof rig>['mesh'], name: string, triangles: nu
 const into = (all: { light: string; drawn: string[] }[], light: string) => all.filter((p) => p.light === light).flatMap((p) => p.drawn);
 
 void test('a change in between begins the round again, in large portions; changes without end do not hold it up', () => {
-  const { frame, keeper, state, still, mesh } = rig(); still.push(heavy(mesh, 'hill', 900_000), heavy(mesh, 'ridge', 900_000)); for (let t = 0; t < 64; t += 16) frame(t); assert.equal(keeper.stats.rounds, 1);
+  const { frame, keeper, state, still, mesh, stir } = rig(); still.push(heavy(mesh, 'hill', 900_000), heavy(mesh, 'ridge', 900_000)); for (let t = 0; t < 64; t += 16) frame(t); assert.equal(keeper.stats.rounds, 1);
   still.push(mesh('stone')); state.revision++; const first = frame(80, false); assert.deepEqual(first.map((p) => p.cleared).indexOf(true), 0); assert.ok(into(first, 'still').length > 1);
-  let t = 80; while (t + 16 <= 80 + 300) { state.revision++; assert.equal(frame(t += 16, false)[0].cleared, true, 'from the start'); }
-  for (let i = 0; i < 3; i++) { state.revision++; frame(t += 16, false); } assert.equal(keeper.stats.rounds, 2, 'then it is finished all the same');
+  let t = 80; while (t + 16 <= 80 + 300) { stir(); assert.equal(frame(t += 16, false)[0].cleared, true, 'from the start'); }
+  for (let i = 0; i < 3; i++) { stir(); frame(t += 16, false); } assert.equal(keeper.stats.rounds, 2, 'then it is finished all the same');
 });
 
 void test('what comes is in the sun\'s own map at once, and leaves it when this map has it', () => {
@@ -137,10 +140,10 @@ void test('a copy that takes the place of another inside a group the page lists 
 
 void test('the shadow of what goes is out of the map a few frames later, also while other things keep changing', () => {
   for (const restless of [false, true]) {
-    const { frame, keeper, state, still, mesh, scene } = rig(), hill = heavy(mesh, 'hill', 900_000), tower = heavy(mesh, 'tower', 900_000); still.push(hill, tower); for (let t = 0; t < 64; t += 16) frame(t); assert.equal(keeper.stats.rounds, 1);
-    let t = 64; if (restless) for (let i = 0; i < 8; i++) { state.revision++; frame(t += 16); }
+    const { frame, keeper, state, still, mesh, scene, stir } = rig(), hill = heavy(mesh, 'hill', 900_000), tower = heavy(mesh, 'tower', 900_000); still.push(hill, tower); for (let t = 0; t < 64; t += 16) frame(t); assert.equal(keeper.stats.rounds, 1);
+    let t = 64; if (restless) for (let i = 0; i < 8; i++) { stir(); frame(t += 16); }
     scene.remove(tower); still.splice(still.indexOf(tower), 1); state.revision++; const went = t; let clean = false;   // a map begun after it went, and shown
-    while (!clean) { const rounds = keeper.stats.rounds, all = frame(t += 16); if (restless) state.revision++; assert.ok(!into(all, 'still').some((n) => n.startsWith('tower')), 'not drawn again'); clean = keeper.stats.rounds > rounds; }
+    while (!clean) { const rounds = keeper.stats.rounds, all = frame(t += 16); if (restless) stir(); assert.ok(!into(all, 'still').some((n) => n.startsWith('tower')), 'not drawn again'); clean = keeper.stats.rounds > rounds; }
     assert.ok(t - went <= (restless ? 350 : 33), `${restless}: ${t - went} ms`);
   }
 });
@@ -172,6 +175,14 @@ void test('until its first map is complete the page goes on with its own; from t
   assert.ok(baked.shadow.matrix.equals(matrix)); assert.equal(cache.stats.bakes, 1);
 });
 
+void test('after a lost and restored graphics context both maps are drawn again, though the sun stands still', () => {
+  const { frame, keeper, still, mesh, lose } = rig(); still.push(heavy(mesh, 'hill', 900_000)); let t = 0; while (t < 500) frame(t += 16);
+  assert.deepEqual(frame(t += 16).map((p) => [p.light, p.drawn]), [['sun', ['Soul']]]); lose();
+  const first = frame(t += 16, false); assert.ok(into(first, 'page').includes('hill'), 'the page\'s own at once, also in a picture without shadows'); assert.deepEqual(into(first, 'sun'), ['Soul']);
+  const again = [...into(first, 'still')]; for (let i = 0; i < 5; i++) { const all = frame(t += 16); again.push(...into(all, 'still')); assert.deepEqual(into(all, 'sun'), ['Soul']); }
+  assert.ok(keeper.ready && ['hill', 'tree'].every((n) => again.some((d) => d.startsWith(n))), again.join()); assert.deepEqual(frame(t += 16).map((p) => [p.light, p.drawn]), [['sun', ['Soul']]]);
+});
+
 void test('complete in the very first frame, it is not drawn over by the pass the page asked for at its start', () => {
   const { frame, keeper, baked } = rig(), first = frame(0); assert.equal(keeper.ready, true); assert.deepEqual(first.filter((p) => p.light === 'page'), []); assert.equal(baked.shadow.needsUpdate, false);
 });
@@ -192,9 +203,15 @@ void test('a large model that begins to move leaves the still ones, and its shad
 
 void test('a large model the page takes out of its still things for a moment keeps its shadow', () => {
   const { frame, state, still, keeper } = rig(); frame(0); const [house] = still.splice(0, 1); state.revision++;
-  const all = [16, 33, 50, 66].flatMap((t) => frame(t)); assert.equal(keeper.stats.rounds, 2);
-  assert.equal(all.filter((p) => p.light === 'still').flatMap((p) => p.drawn).filter((n) => n.startsWith(house.name)).length, 3);
+  const all = [16, 33, 50, 66].flatMap((t) => frame(t)); assert.equal(keeper.stats.rounds, 1, 'the map holds it already');
   assert.ok(all.filter((p) => p.light === 'sun').every((p) => !p.drawn.some((n) => n.startsWith(house.name))), 'and is not drawn into the square as well');
+});
+
+void test('a thing let go and held again, which casts as before, asks for no new map; one that comes or goes asks for one', () => {
+  const { frame, state, still, mesh, keeper, scene } = rig(), stone = mesh('stone'); still.push(stone); frame(0); let t = 0; const rounds = (change: () => void) => { const was = keeper.stats.rounds; change(); state.revision++; for (let i = 0; i < 12; i++) frame(t += 16); return keeper.stats.rounds - was; };
+  assert.equal(rounds(() => {}), 0); assert.equal(rounds(() => { still.pop(); }), 0, 'let go'); assert.equal(rounds(() => { still.push(stone); }), 0, 'held again');
+  assert.equal(rounds(() => { stone.geometry.attributes.position.needsUpdate = true; }), 1, 'another shape'); assert.equal(rounds(() => { stone.castShadow = false; }), 1); assert.equal(rounds(() => { stone.castShadow = true; }), 1);
+  assert.equal(rounds(() => { still.push(mesh('moss')); }), 1); assert.equal(rounds(() => { scene.remove(still.pop()!); }), 1);
 });
 
 void test('given back, the page keeps its own map again', () => {
@@ -221,7 +238,7 @@ void test('copies the page draws together throw their shadow in the whole box to
 
 /** Once the map is shown: which copies stand in it, and which in the page's square, in the same picture. */
 function thrown({ frame, keeper, state }: ReturnType<typeof rig>, from: number) {
-  let t = from, map: string[] = []; const { rounds } = keeper.stats; state.revision++;
+  let t = from, map: string[] = []; const { rounds } = keeper.stats; state.up += SUN_STEP * 1.2;
   while (keeper.stats.rounds === rounds) { const all = frame(t += 16); if (all.some((p) => p.light === 'still' && p.cleared)) map = []; map.push(...all.filter((p) => p.light === 'still').flatMap((p) => copiesIn.get(p.drawn)!)); assert.ok(t < from + 1000); }
   return { map, square: frame(t += 16).filter((p) => p.light === 'sun').flatMap((p) => copiesIn.get(p.drawn)!), t };
 }
@@ -243,9 +260,9 @@ for (const kind of ['one model', 'several models'] as const) void test(`copies d
   const first = thrown(r, 0); assert.deepEqual(only(first.map), names(EDGE.inside, EDGE['just inside'])); assert.deepEqual(only(first.square), names(EDGE['half in, half out'], EDGE['just outside'], EDGE['before the door'], EDGE['far off']));
   assert.ok(stones.visible && stones.castShadow); if (stones === many) for (let i = 0; i < places.length; i++) assert.ok(many.getVisibleAt(i), 'all are seen by the camera again'); assert.ok(!scene.children.some((c) => c !== stones && c.name === 'stones'), 'no stand-in stays in the scene');
   stones.setMatrixAt(4, at([10, 10])); one.instanceMatrix.needsUpdate = true; const now = r.frame(first.t + 16).flatMap((p) => copiesIn.get(p.drawn)!); assert.ok(only(now).includes('stones 10,10'), 'at once');
-  // while it is on its way it has its shadow in the square, and no map is drawn for its steps; a while after it was put down it is in the map
+  // while it is on its way it has its shadow in the square, and no map is drawn for its steps, also when the page's list is made anew at each (another thing changes its level); a while after it was put down it is in the map
   const way = thrown(r, first.t + 32), out = [EDGE['half in, half out'], EDGE['just outside'], EDGE['far off']]; assert.deepEqual(only(way.map), names(EDGE.inside, EDGE['just inside'])); assert.deepEqual(only(way.square), names([10, 10], ...out));
-  const { rounds } = r.keeper.stats; let t = way.t; for (let x = 11; x < 30; x++) { stones.setMatrixAt(4, at([x, 10])); one.instanceMatrix.needsUpdate = true; assert.deepEqual(only(r.frame(t += 16).filter((p) => p.light === 'sun').flatMap((p) => copiesIn.get(p.drawn)!)), names([x, 10], ...out)); }
+  const { rounds } = r.keeper.stats; let t = way.t; for (let x = 11; x < 30; x++) { stones.setMatrixAt(4, at([x, 10])); one.instanceMatrix.needsUpdate = true; r.state.revision++; assert.deepEqual(only(r.frame(t += 16).filter((p) => p.light === 'sun').flatMap((p) => copiesIn.get(p.drawn)!)), names([x, 10], ...out)); }
   assert.equal(r.keeper.stats.rounds, rounds); const then = thrown(r, t + 3100); assert.deepEqual(only(then.map), names(EDGE.inside, EDGE['just inside'], [29, 10])); assert.deepEqual(only(then.square), names(...out));
 });
 

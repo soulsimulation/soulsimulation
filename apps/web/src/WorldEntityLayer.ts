@@ -109,7 +109,7 @@ type Drawn = { cut?: boolean; opening?: OpeningMotion; interior?: Interior; inst
   /** PERF-EVENTLOOP: a steady lamp whose glow was not re-synced at the last level step (hidden or off screen then): synced when seen. */
   glowStale?: boolean;
   /** PERF-PASSES: a motion thing's view sphere (offset from its position, radius; measured once it has settled) for the view test. */
-  mo?: { ox: number; oy: number; oz: number; r: number }; settled?: boolean; frozen?: THREE.Object3D[]; thaw?: boolean; noFreeze?: boolean; sphere?: THREE.Sphere; offscreen?: boolean; shown?: boolean; obj: THREE.Object3D; from: { p: THREE.Vector3; s: number }; to: { p: THREE.Vector3; s: number }; t0: number; dur: number; removing?: boolean; defHash: string; world?: boolean; motion?: { entity: Entity; def: StoredDef; yaw: number; glowOnly: boolean } };
+  mo?: { ox: number; oy: number; oz: number; r: number }; settled?: boolean; frozen?: THREE.Object3D[]; thaw?: boolean; noFreeze?: boolean; levels?: boolean; sphere?: THREE.Sphere; offscreen?: boolean; shown?: boolean; obj: THREE.Object3D; from: { p: THREE.Vector3; s: number }; to: { p: THREE.Vector3; s: number }; t0: number; dur: number; removing?: boolean; defHash: string; world?: boolean; motion?: { entity: Entity; def: StoredDef; yaw: number; glowOnly: boolean } };
 
 let farGround: typeof import('./FarGround.ts') | null = null;
 const EVERY = { has: () => true };
@@ -1418,8 +1418,8 @@ export class WorldEntityLayer {
    *  ~10% of a phone frame). Anything that moves it first takes it out of `settled` (then `thaw`); a child added anywhere in
    *  it (a lazy GLB arriving, a clip hook) thaws it for one frame. Things with skinned or clip-animated parts never freeze. */
   private freeze(d: Drawn) {
-    let live = false;
-    d.obj.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh || o.userData.animates) live = true; });
+    let live = false; d.levels = false;
+    d.obj.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh || o.userData.animates) live = true; if (o.userData.drawsLevels) d.levels = true; });
     if (live) { d.noFreeze = true; return; }
     const list: THREE.Object3D[] = [];
     d.obj.traverse((o) => { if (o.matrixAutoUpdate) { o.updateMatrix(); o.matrixAutoUpdate = false; list.push(o); } o.addEventListener('childadded', this.onFrozenChild); });
@@ -1452,7 +1452,8 @@ export class WorldEntityLayer {
     }
     d.frozen = undefined; d.thaw = false; d.sphere = undefined;
   }
-  private readonly onFrozenChild = (ev: { target: THREE.Object3D }) => {
+  private readonly onFrozenChild = (ev: { target: THREE.Object3D; child?: THREE.Object3D }) => {
+    if (ev.child?.userData.takesPlace) return;   // #9606: a level of detail for another: it brings its matrices, and the shadow stays as it was
     for (let o: THREE.Object3D | null = ev.target; o; o = o.parent) { const d = o.userData.frozenDrawn as Drawn | undefined; if (d) { d.thaw = true; return; } }
   };
   /** P1 phones: render time only (like WorldDistanceDetail): a frozen thing wholly outside the view, or smaller than `cullPx`
@@ -1542,7 +1543,8 @@ export class WorldEntityLayer {
    *  (rendering/StaticBatchOwner.ts) trusts between validations, and what tells LiveWorld to re-prepare its batches. */
   staticRevision = 0;
   /** PERF-BATCH: the frozen, still, non-instanced things the static batcher may merge: whole objects under `thingsGroup`
-   *  that nothing animates (a glowing lamp's emissive changes; a thing kept in a container shows and hides with its lid). */
+   *  that nothing animates (a glowing lamp's emissive changes; a thing kept in a container shows and hides with its lid; one
+   *  with levels of detail changes its meshes without a new revision, look/detail-levels.ts). */
   staticBatchRootScan = { records: 0, truncated: false };
   staticBatchRoots(maxRecords = Infinity): THREE.Object3D[] {
     if (maxRecords !== Infinity && (!Number.isSafeInteger(maxRecords) || maxRecords < 0)) throw Error('static-batches.invalid-record-limit');
@@ -1554,7 +1556,7 @@ export class WorldEntityLayer {
       if (next.done) break;
       const [id, d] = next.value;
       records++;
-      if (d.frozen && !d.inst && (!d.motion || d.motion.glowOnly) && !d.removing && !d.cut && d.obj.visible && d.obj.parent === this.thingsGroup && !this.keptIn.has(id) && !this.held.has(id)) roots.push(d.obj);
+      if (d.frozen && !d.inst && (!d.motion || d.motion.glowOnly) && !d.removing && !d.cut && !d.levels && d.obj.visible && d.obj.parent === this.thingsGroup && !this.keptIn.has(id) && !this.held.has(id)) roots.push(d.obj);
     }
     this.staticBatchRootScan = { records, truncated: records < this.drawn.size };
     return roots;

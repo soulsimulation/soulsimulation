@@ -72,7 +72,8 @@ export class SunShadowCache {
   private readonly sun: THREE.DirectionalLight;
   private readonly baked: THREE.DirectionalLight;
   private readonly source: SunShadowSource;
-  private readonly original: ShadowRender;
+  private original!: ShadowRender;
+  private map: THREE.WebGLRenderer['shadowMap'] | null = null;
   private readonly wrapped: ShadowRender;
   private readonly root = new THREE.Object3D();
   private last: BakeState | null = null;
@@ -84,10 +85,13 @@ export class SunShadowCache {
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sun: THREE.DirectionalLight, baked: THREE.DirectionalLight, source: SunShadowSource) {
     this.renderer = renderer; this.scene = scene; this.sun = sun; this.baked = baked; this.source = source;
     baked.userData.shadowSource = source;
-    const map = renderer.shadowMap, owner = this;
-    this.original = map.render;
-    this.wrapped = function (lights, s, camera) { return owner.render(lights, s, camera); } as ShadowRender;
-    map.render = this.wrapped;
+    const owner = this; this.wrapped = function (lights, s, camera) { return owner.render(lights, s, camera); } as ShadowRender;
+    this.hook();
+  }
+  /** Takes the renderer's shadow pass. True when it is another than before: after a lost and restored graphics context three has a new one, and every map is empty. */
+  private hook(): boolean {
+    const map = this.renderer.shadowMap; if (map === this.map) return false;
+    this.map = map; this.original = map.render; map.render = this.wrapped; return true;
   }
 
   /** The camera to cull still things against on a shadow frame: the cached box (a superset of the sun's). */
@@ -96,6 +100,7 @@ export class SunShadowCache {
   /** Before each draw (before culling), with whether this frame redraws shadows: aims the cached map when it is due. */
   prepare(shadowFrame: boolean, now = performance.now()) {
     this.now = now; this.armed = false; this.due = null;
+    if (this.hook()) { this.last = null; this.cleared = false; this.renderer.shadowMap.needsUpdate = shadowFrame = true; }
     if (!this.source.enabled()) { if (!this.cleared && !this.keeper?.ready) this.clear(); return; }   // a keeper's map and the sun's then hold the same
     if (this.keeper?.ready) { this.armed = true; this.cleared = false; this.last = null; return; }
     if (!shadowFrame) return;

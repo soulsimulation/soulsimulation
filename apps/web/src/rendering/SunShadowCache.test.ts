@@ -67,12 +67,14 @@ test('the lights chunk shadows the sun with the darker of both maps only for two
 /** A renderer with only a shadow map whose render records who was drawn, and with which lights. */
 function rig() {
   const calls: { lights: string[]; drawn: string[] }[] = [];
-  const map = { autoUpdate: false, needsUpdate: false, render(lights: THREE.DirectionalLight[], root: THREE.Object3D) {
+  let map = { autoUpdate: false, needsUpdate: false, render(lights: THREE.DirectionalLight[], root: THREE.Object3D) {
     if (!this.autoUpdate && !this.needsUpdate) return;
     const drawn: string[] = []; const walk = (o: THREE.Object3D) => { if (!o.visible) return; if ((o as THREE.Mesh).isMesh) drawn.push(o.name); for (const c of o.children) walk(c); };
     walk(root); calls.push({ lights: lights.filter((l) => l.shadow.autoUpdate || l.shadow.needsUpdate).map((l) => l.name), drawn }); this.needsUpdate = false;
   } };
-  const renderer = { shadowMap: map } as unknown as THREE.WebGLRenderer;
+  const { render } = map, renderer = { shadowMap: map } as unknown as THREE.WebGLRenderer;
+  /** The graphics context is lost and restored: three has a new shadow pass, as it was made, and the maps are empty. */
+  const lose = () => { map = { ...map, render }; Object.assign(renderer, { shadowMap: map }); };
   const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), baked = new THREE.DirectionalLight();
   sun.name = 'sun'; baked.name = 'baked'; sun.shadow.mapSize.set(2048, 2048); baked.shadow.autoUpdate = false;
   Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48 }); sun.position.set(48, 64, 0); scene.add(sun, sun.target, baked, baked.target);
@@ -81,7 +83,7 @@ function rig() {
   const state = { on: true, revision: 1 };
   const cache = new SunShadowCache(renderer, scene, sun, baked, { enabled: () => state.on, statics: () => [still], revision: () => state.revision });
   const frame = (shadow: boolean, now: number) => { map.needsUpdate = shadow; cache.prepare(shadow, now); map.render([sun, baked], scene); };
-  return { calls, cache, frame, state, still, map, sun, baked };
+  return { calls, cache, frame, state, still, map, sun, baked, lose };
 }
 
 test('a shadow frame bakes still things into the cached map, then draws only the rest into the sun\'s', () => {
@@ -102,6 +104,12 @@ test('later frames reuse the cache until the statics change; frames without shad
   assert.deepEqual(calls.map((c) => c.lights[0]), ['baked', 'sun']);
   calls.length = 0; baked.userData.stillChanged = 1; frame(true, 600); frame(true, 900);
   assert.deepEqual(calls.map((c) => c.lights[0]), ['baked', 'sun', 'sun'], 'a still thing stopped throwing its shadow');
+});
+
+test('a lost and restored graphics context: still things are drawn again at once, once, and the sun\'s map leaves them out as before', () => {
+  const { calls, frame, state, lose } = rig(), both = [{ lights: ['baked'], drawn: ['still'] }, { lights: ['sun'], drawn: ['moving'] }];
+  frame(true, 0); calls.length = 0; lose(); frame(false, 16); assert.deepEqual(calls, both); frame(true, 33); assert.deepEqual(calls.slice(2), both.slice(1));
+  state.on = false; frame(true, 50); calls.length = 0; lose(); frame(true, 66); assert.deepEqual(calls, [{ lights: ['baked'], drawn: [] }, { lights: ['sun'], drawn: ['still', 'moving'] }], 'switched off, the empty map says lit');
 });
 
 test('the sun moving over a degree redraws the cache', () => {

@@ -68,6 +68,16 @@ export class ShadowProxyMesh extends THREE.Mesh {
   override raycast() {}
   override onBeforeRender(_renderer: THREE.WebGLRenderer, scene: THREE.Object3D) { if (this.visible && (scene as THREE.Scene).isScene) trackShadowProxies(this, scene as THREE.Scene); }
 }
+/** The shadow of one mesh without the mesh, for when something else is drawn in its place (rendering/look/detail-levels.ts):
+ *  the same triangles, drawn by the shadow pass alone. `at`: where the mesh stands in the frame of the group that takes it. */
+export function shadowOf(mesh: THREE.Mesh, at: THREE.Matrix4): ShadowProxyMesh {
+  const quiet = (m: THREE.Material) => { const { side, shadowSide, map, alphaMap, alphaTest } = m as THREE.MeshStandardMaterial;
+    return alphaTest > 0 || alphaMap ? Object.assign(new THREE.MeshBasicMaterial({ name: 'shadow-proxy', side, map, alphaMap, alphaTest, colorWrite: false, depthWrite: false }), { shadowSide }) : nullMaterial(side + 3 * (shadowSide ?? 3)); };
+  const { material, geometry, customDepthMaterial } = mesh, proxy = new ShadowProxyMesh(geometry, (Array.isArray(material) ? material.map(quiet) : quiet(material)) as THREE.Material);
+  proxy.name = 'shadow-proxy'; proxy.castShadow = true; proxy.userData.shadowProxy = true; proxy.customDepthMaterial = customDepthMaterial;
+  proxy.matrixAutoUpdate = false; proxy.matrix.copy(at);
+  return proxy;
+}
 /** Make an InstancedMesh built from a proxy part (EntityInstancer, glb-instances) behave as a proxy: no raycast, hidden
  *  from the main pass once drawn. */
 export function markShadowProxy(mesh: THREE.Mesh): void {

@@ -17,7 +17,9 @@
  *  cells of a coarse grid its triangles touch, not to its centre: a large hollow thing is near when one wall of it is.
  *
  *  What does not change: picking, camera and cover rays meet the placed file's triangles whatever is drawn, and the
- *  world's physical shape is the engine's own. The level drawn casts the shadow; the cached sun shadow is redrawn on a switch.
+ *  world's physical shape is the engine's own. The placed file throws the shadow too, whatever is drawn: a kept sun shadow
+ *  stays as it is when the level changes, however often that is while somebody walks. So place the level whose shadow is
+ *  good enough from near by. Its panes throw none.
  *
  *  A level is fetched after the first picture, one at a time, decoded in a worker, given to the GPU a buffer a frame,
  *  linked in the background, and only then drawn. The whole asset switches at once: to have only its near part fine, upload
@@ -28,7 +30,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { transformPoints } from '../../gen-mesh/fast-geometry.ts';
 import { arrivalGate } from '../../gen-mesh/lazy-assets.ts';
 import { drawnInstead, levelSource, placedModels, placedVersion, type PlacedModel } from '../../gen-mesh/placed-models.ts';
-import { trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
+import { shadowOf, trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
@@ -86,7 +88,7 @@ export function distanceTo({ boxes, cell }: AssetShape, { x, y, z }: { x: number
 
 type Level = LevelFile & { edge: number; object: THREE.Object3D | null; state: 'waiting' | 'coming' | 'ready' | 'failed' };
 /** One asset with levels, finest first. It outlives the look being switched off, so switching back on loads nothing again. */
-type Subject = { placed: PlacedModel; key: string; shape: AssetShape; own: number; levels: Level[]; drawn: number; distance: number };
+type Subject = { placed: PlacedModel; shape: AssetShape; own: number; levels: Level[]; drawn: number; distance: number; /** Gives the placed file its shadow back; null: it has it. */ giveBack: (() => void) | null };
 /** Buffers handed to the GPU in one frame, at least one buffer whatever its size. */
 const FEED_BYTES = 3e6;
 /** Frames the look has drawn, past the arrival card, before anything is fetched. */
@@ -100,17 +102,36 @@ function declared(p: PlacedModel, record: readonly AssetLevels[]): readonly Leve
   if (record.length) eachMesh(p.model, (m) => { found ??= record.find((r) => materialsOf(m).some((x) => lookMatches([r.of], x, m))); });
   return found?.levels ?? [];
 }
-/** Draws one level in the asset's place. Its thing is told by three's own event that a child came, so it takes in the new
- *  matrices and has the cached sun shadow redrawn (WorldEntityLayer.freeze). */
+/** Draws one level in the asset's place. Its thing is told that nothing else changed (`takesPlace`), or it would be let go and
+ *  held again, and with it all still things' shadow drawn anew (WorldEntityLayer.freeze). */
 function draw(s: Subject, index: number) {
   if (index === s.drawn) return;
   const { object, model } = s.placed;
   (s.levels[s.drawn].object ?? model).removeFromParent();
   s.drawn = index;
   const next = s.levels[index].object ?? model;
-  object.add(next); next.updateWorldMatrix(true, true);
-  if (next === model) trackShadowProxies(model);   // out of the scene it was forgotten, and would cast nothing
-  drawnInstead(s.placed, index === s.own ? null : () => draw(s, s.own));
+  next.userData.takesPlace = true; object.add(next); delete next.userData.takesPlace; next.updateWorldMatrix(true, true);
+}
+/** From now on the placed file's shadow hangs beside what is drawn, for the shadow pass alone, and no level throws one. The
+ *  thing is told, by three's own event that a child came. */
+function hold(s: Subject) {
+  const { object, model } = s.placed, beside = new THREE.Group(), inverse = new THREE.Matrix4(), own = model.children.filter((o) => o.userData.shadowProxy), quiet: THREE.Mesh[] = [];
+  beside.name = 'shadow of the placed file'; beside.position.copy(model.position); beside.quaternion.copy(model.quaternion); beside.scale.copy(model.scale);
+  model.updateWorldMatrix(true, true); inverse.copy(model.matrixWorld).invert();
+  eachMesh(model, (m) => {
+    if (!m.castShadow) return;
+    m.castShadow = false; m.userData.shadowProxied = true; quiet.push(m);
+    if (!m.geometry.attributes._pane) beside.add(shadowOf(m, inverse.clone().multiply(m.matrixWorld)));
+  });
+  for (const o of own) beside.add(o);
+  object.userData.drawsLevels = true; object.add(beside); beside.updateWorldMatrix(true, true); trackShadowProxies(beside);
+  s.giveBack = () => {
+    s.giveBack = null; drawnInstead(s.placed, null); delete object.userData.drawsLevels;
+    (s.levels[s.drawn].object ?? model).removeFromParent(); s.drawn = s.own; beside.removeFromParent();
+    for (const o of own) model.add(o); for (const m of quiet) { m.castShadow = true; delete m.userData.shadowProxied; }
+    object.add(model); model.updateWorldMatrix(true, true); trackShadowProxies(model);
+  };
+  drawnInstead(s.placed, s.giveBack);
 }
 /** A level's copy for this asset: in the model's place, wearing its materials where it has none, answering rays as it does. */
 function levelObject(gltf: GLTF, { object, model }: PlacedModel): THREE.Object3D {
@@ -121,6 +142,7 @@ function levelObject(gltf: GLTF, { object, model }: PlacedModel): THREE.Object3D
   eachMesh(level, (m) => {
     const [x, ...more] = materialsOf(m), bare = !more.length && !m.geometry.attributes.color && !Object.values(x).some((v) => (v as THREE.Texture | null)?.isTexture);
     if (bare && own.has(x.name)) m.material = own.get(x.name)!;
+    m.castShadow = false;
     m.userData.keepDetail = true;   // WorldMeshLod and WorldDistanceDetail leave it alone
     m.raycast = first ? (ray, hits) => {
       const from = hits.length;
@@ -190,18 +212,18 @@ export function detailLevels(): LookFrame {
   const find = (ctx: LookFrameContext) => {
     const all = placedModels(), copies = new Map<GLTF, number>();
     for (const p of all) if (inScene(p.object, ctx.scene)) copies.set(p.gltf, (copies.get(p.gltf) ?? 0) + 1);
-    for (const [p, s] of subjects) if (!all.includes(p) || !p.object.parent) { draw(s, s.own); subjects.delete(p); asked.delete(p); }
+    for (const [p, s] of subjects) if (!all.includes(p) || !p.object.parent) { s.giveBack?.(); subjects.delete(p); asked.delete(p); }
     for (const p of all) {
       if (!inScene(p.object, ctx.scene)) continue;
       const files = copies.get(p.gltf) === 1 && !p.model.getObjectByName('roof') ? declared(p, ctx.record.detail.levels) : [], key = JSON.stringify(files), had = subjects.get(p);
-      if (asked.get(p) === key) continue;
+      if (asked.get(p) === key) { if (had && !had.giveBack) hold(had); continue; }
       asked.set(p, key);
-      if (had) { draw(had, had.own); subjects.delete(p); }
+      if (had) { had.giveBack?.(); subjects.delete(p); }
       if (!files.length) continue;
       const shape = measureShape(p.model); if (!shape.triangles || !shape.edge) continue;
       const own: Level = { file: '', triangles: shape.triangles, edge: shape.edge, object: null, state: 'ready' };
       const levels = [own, ...files.map((f): Level => ({ ...f, edge: shape.edge * Math.sqrt(shape.triangles / f.triangles), object: null, state: 'waiting' }))].sort((a, b) => a.edge - b.edge);
-      subjects.set(p, { placed: p, key, shape, own: levels.indexOf(own), levels, drawn: levels.indexOf(own), distance: Infinity });
+      const s: Subject = { placed: p, shape, own: levels.indexOf(own), levels, drawn: levels.indexOf(own), distance: Infinity, giveBack: null }; subjects.set(p, s); hold(s);
     }
   };
   const fetch = (level: Level, subject: Subject) => {
@@ -220,7 +242,7 @@ export function detailLevels(): LookFrame {
       const unask = lookProbe('__detailLevels', () => [...subjects.values()].map((s) => ({ name: s.placed.object.parent?.name, drawn: s.drawn, own: s.own, distance: s.distance, edge: s.shape.edge * s.placed.object.matrixWorld.getMaxScaleOnAxis(), levels: s.levels.map(({ file, triangles, state }) => ({ file, triangles, state })) })));
       return () => {
         unask(); life = {}; if (feeding) { feeding.level.state = 'waiting'; feeding.level.object = null; } feeder?.dispose(); feeder = null; feeding = null; busy = null;
-        for (const s of subjects.values()) draw(s, s.own);
+        for (const s of subjects.values()) s.giveBack?.();
       };
     },
     frame(ctx) {
