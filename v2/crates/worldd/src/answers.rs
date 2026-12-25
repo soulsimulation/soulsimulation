@@ -7194,10 +7194,12 @@ sim::laps::lap("rule: frozen");
                             name: r.name,
                             detail: r.detail,
                         };
-                        preview
-                            .apply(&crate::undo::part_on(live, list.to_vec())?)
-                            .map_err(refused)?;
+                        let on = crate::undo::part_on(live, list.to_vec())?;
+                        sim::laps::lap("rule: part on");
+                        preview.apply(&on).map_err(refused)?;
 sim::laps::lap("rule: applied");
+                        drop(on);
+                        sim::laps::lap("rule: part let go");
                         let then = definition_basis(preview.tree());
                         if definition_basis(live.tree()) != then {
                             // The check's reading of them, where they are the same ones still.

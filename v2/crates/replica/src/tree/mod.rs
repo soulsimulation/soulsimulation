@@ -1228,6 +1228,7 @@ impl Tree {
                 break;
             }
         }
+        crate::laps::tree(0);
         if result.is_ok()
             && let Some(rules) = rules
         {
@@ -1249,7 +1250,7 @@ impl Tree {
                 ),
             );
         }
-        crate::laps::lap("tree: entries");
+        crate::laps::tree(1);
         let mut value = None;
         if result.is_ok() {
             match then() {

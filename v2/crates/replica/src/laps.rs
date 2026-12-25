@@ -3,8 +3,22 @@
 use std::cell::RefCell;
 use std::time::Instant;
 type Laps = (Option<Instant>, Option<Instant>, Vec<(&'static str, u64)>);
+thread_local! { static N: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// The nth tree written this tick: `which` of its parts.
+pub fn tree(which: usize) {
+    const E: [[&str; 5]; 2] = [
+        ["entries, 1st tree", "entries, 2nd tree", "entries, 3rd tree", "entries, 4th tree", "entries, later trees"],
+        ["balanced, 1st tree", "balanced, 2nd tree", "balanced, 3rd tree", "balanced, 4th tree", "balanced, later trees"],
+    ];
+    let n = N.get();
+    lap(E[which][n.min(4)]);
+    if which == 1 {
+        N.set(n + 1);
+    }
+}
 thread_local! { static L: RefCell<Laps> = const { RefCell::new((None, None, Vec::new())) }; }
 pub fn start() {
+    N.set(0);
     L.with(|l| {
         let mut l = l.borrow_mut();
         let now = Instant::now();
