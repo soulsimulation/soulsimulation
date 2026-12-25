@@ -538,6 +538,25 @@ fn i10197_a_turn_back_is_said_only_with_its_checkpoint_on_the_disk() {
         }
         if how == "from a store" {
             std::fs::remove_file(t.dir.join(tiles::STEP)).unwrap();
+            // The start says it again from what the log says, and only as far as the disk has it.
+            writes(0o555);
+            let s = serve_by(this_build(), &t, &d.join("s"), None, &[], &[]);
+            let end = Instant::now() + Duration::from_secs(60);
+            while step(&t).is_none() {
+                assert!(Instant::now() < end, "{how}: the start says nothing of it");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let end = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < end {
+                assert!(!may_go_back(&t), "{how}: {:?}", step(&t));
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            drop(s);
+            assert_eq!(step(&t), Some(Is::Turning), "{how}");
+            assert!(newest_in_blocks(&t), "{how}: it took none");
+            writes(0o755);
+            // And once more without it, on a disk that takes one.
+            std::fs::remove_file(t.dir.join(tiles::STEP)).unwrap();
         }
         let s = serve_by(this_build(), &t, &d.join("s"), None, &[], &[]);
         s.line("listening ", 60);

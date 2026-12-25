@@ -195,9 +195,15 @@ What to know before:
   old world, or the turned one if the record was written; it is never tried again by itself, so ask again. If the record
   was written, the next start says `turned` once a checkpoint of the world so is on the disk, and `turning` until then: a
   world that stays there has a disk that takes no checkpoint, and no rollback is allowed before it is put right.
+- **A machine that restarts after the ask**, or a `deploy tiles` that is ended there, leaves the ask in the world's folder,
+  and the world's next start carries it out with nobody watching: no canary, and no second start without the ask if this
+  one is slow. That start tries and compares as any other, and one that is cut off is not tried again. To see how it went:
+  `deploy tiles <world>` says how the world stands, as do `tiles.step` and `health.json` (`tiles`); the start's own lines
+  in the world's journal begin with `tiles: `. `asked` means that no start has taken it up yet, `turned` that it is done.
+  Then look, as after any deploy, that the world serves and answers.
 - **Which builds read it.** After the turn only builds whose `worldd schemas` says `kept-reads turned 1`. A rollback to
-  any other is refused, `rollback.kept-unread`: to the first builds with blocks too, which take such a world for one in
-  one piece.
+  any other is refused, `rollback.kept-unread`, and a deploy of one, `deploy.kept-unread`: the first builds with blocks
+  too, which take such a world for one in one piece and refuse its land edits.
 - **The way back** is `--into-one-piece`, and then the rollback. It loses nothing: what was done since stays, in the world
   and in its public history. It is refused, with nothing changed, once the ground is over 15 MiB or lies on more than 49
   squares of 256 m (`tiles.too-large` says how many tiles have to go first), and in a world that was made in blocks

@@ -2196,8 +2196,9 @@ impl Deploy<'_> {
     /// begins. It reads neither the store nor the pin, restarts nothing and writes only under `rehearsals/`. The copy
     /// of a build that passed is removed, and one that was never whole; a refused build's stays for whoever looks into
     /// it, until that build is rehearsed again, in a release on the next world: so the refusal ends with the last the
-    /// build said there ([`with_last_said`]).
+    /// build said there ([`with_last_said`]). A world turned to blocks is copied only for a build that knows one.
     pub fn rehearse(&self, new: &[u8], probe: &mut Probe) -> Result<Rehearsal, String> {
+        self.knows_turned(new)?;
         // Short, so its socket's path fits (104 bytes on macOS): one rehearsal of a build at a time on a machine.
         let scratch = self.root.join("rehearsals").join(&to_hex(new)[..16]);
         let r = rehearse(
@@ -2216,6 +2217,25 @@ impl Deploy<'_> {
             let _ = std::fs::remove_dir_all(&scratch);
         }
         r
+    }
+
+    /// Whether `new` may be given this world as it keeps its tiles (#10197): one its operator had turned to blocks goes only
+    /// to a build that knows such a world ([`TURNED`]), by a deploy as by a rollback ([`as_kept`]). The first builds with
+    /// blocks would serve it for one in one piece, and pass every rehearsal, and refuse its land edits from then on.
+    fn knows_turned(&self, new: &[u8]) -> Result<(), String> {
+        let state = state_path(self.root, &self.world);
+        let made_so = own_header(&state).is_some_and(|h| h.tiles_in_blocks());
+        if made_so || !crate::tiles::turned(&state) {
+            return Ok(());
+        }
+        if schemas(&self.path(new))?.kept_reads.contains(TURNED) {
+            return Ok(());
+        }
+        Err(format!(
+            "deploy.kept-unread: the world was turned to blocks, and this build does not know such a world (its `worldd \
+             schemas` does not say `kept-reads {TURNED}`): there its land edits would be refused; `deploy tiles <world> \
+             --into-one-piece` first, then this deploy"
+        ))
     }
 
     /// Rehearses `new`, pins it, restarts the world and watches it; rolls back to the build it replaced on a fault. A
@@ -3733,6 +3753,207 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// #10197: a world turned to blocks is not deployed onto a build that does not know one, as no rollback takes it there:
+    /// nothing is copied, pinned or restarted. Any other world, and any build that knows a turned one, goes on to the
+    /// rehearsal (which ends at once here: these worlds have no log).
+    #[test]
+    fn i10197_a_turned_world_is_not_deployed_onto_a_build_that_does_not_know_one() {
+        use crate::tiles::{Form, STEP, State, Step};
+        use directoryd::directory::store::Memory;
+        struct Never;
+        impl Unit for Never {
+            fn restart(&mut self) -> Result<(), String> {
+                panic!("nothing is restarted here")
+            }
+        }
+        let root = std::env::temp_dir().join(format!("kt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let world = World {
+            lineage: [7; 16],
+            zone: Id::new(Scope([8; 16]), 1).unwrap(),
+        };
+        let state = state_path(&root, &world);
+        std::fs::create_dir_all(&state).unwrap();
+        let says = |name: &[u8], kept: &str| {
+            let text = format!("printf 'reads s\\nwrites s\\n{kept}'");
+            scripted(&root, name, &text)
+        };
+        let blocks = "kept-reads checkpoint 1\\nkept-reads checkpoint 2\\n";
+        let before = says(b"before", "");
+        let first = says(b"first", blocks);
+        let knows = says(b"knows", &format!("{blocks}kept-reads turned 1\\n"));
+        let store = Memory::default();
+        let own = crate::build_hash(b"own");
+        set_pin(&store, &world, &own).unwrap();
+        let short = Duration::from_millis(100);
+        let deploy = Deploy {
+            store: &store,
+            root: &root,
+            world,
+            canary: Canary {
+                window: short,
+                start_within: short,
+                answer_within: short,
+                every: short,
+            },
+            window: 2,
+            leave_asleep: false,
+        };
+        let refused = |new: &[u8]| {
+            let alone = deploy.rehearse(new, &mut Probe::Ask(0)).unwrap_err();
+            let (ended, tl, _) = deploy.run(new, &mut Never, &mut Probe::Ask(0));
+            let Ended::NotDeployed { why } = ended else {
+                panic!("{ended:?}: {tl:?}")
+            };
+            assert_eq!(pin(&store, &root, &world).unwrap().0, own, "{why}");
+            let named = |why: &str| why.starts_with("deploy.kept-unread: ");
+            assert_eq!(named(&alone), named(&why), "{alone}; {why}");
+            assert!(named(&why) || why.starts_with("rehearsal."), "{why}");
+            named(&why)
+        };
+        let h = fixture_header();
+        let header = |bytes: Vec<u8>| std::fs::write(state.join("header"), bytes).unwrap();
+        let step = |into, now| {
+            let step = Step::asked(into, "w", "b").now(now, "");
+            step.write(&state).unwrap();
+        };
+        header(h.stored().to_vec());
+        for build in [&before, &first, &knows] {
+            assert!(!refused(build), "never turned");
+        }
+        for (into, now, turned) in [
+            (Form::Blocks, State::Refused, false),
+            (Form::Blocks, State::Turning, true),
+            (Form::Blocks, State::Turned, true),
+            (Form::OnePiece, State::Refused, true),
+            (Form::OnePiece, State::Turned, false),
+        ] {
+            step(into, now);
+            assert_eq!(refused(&before), turned, "{} {}", into.name(), now.name());
+            assert_eq!(refused(&first), turned, "{} {}", into.name(), now.name());
+            assert!(!refused(&knows), "{} {}", into.name(), now.name());
+        }
+        std::fs::write(state.join(STEP), "torn").unwrap();
+        assert!(refused(&first) && !refused(&knows));
+        // One made in blocks is known by its header.
+        step(Form::Blocks, State::Turned);
+        header(h.beginning(1).unwrap().stored().to_vec());
+        assert!(!refused(&first));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #10197: `deploy tiles` judges the world by its own start: a service manager restarts it while the process that
+    /// leaves still answers, and that one's answers count for nothing, nor does the time until the new one has the ask.
+    #[test]
+    fn i10197_deploy_tiles_waits_for_the_start_that_has_the_ask() {
+        use crate::tiles::{Form, State, Step};
+        use directoryd::directory::store::Memory;
+        /// Answers every ask on every connection, from before the restart on.
+        fn leaving(sock: &Path) {
+            let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
+            std::thread::spawn(move || {
+                for mut s in listener.incoming().flatten() {
+                    std::thread::spawn(move || {
+                        while let Ok(frame) = read_or_closed(&mut s, Duration::from_secs(30)) {
+                            let Value::Map(m) = decode(&frame).unwrap().value else {
+                                panic!("a map")
+                            };
+                            let answer = Value::Map(BTreeMap::from([
+                                (1, Value::Uint(1)),
+                                (wire::ASK, m[&wire::ASK].clone()),
+                                (wire::IDS, Value::Array(vec![Value::Bytes(vec![1])])),
+                            ]));
+                            if !send(&mut s, &encode(&answer).unwrap()) {
+                                break;
+                            }
+                        }
+                    });
+                }
+            });
+        }
+        /// Says that it restarted at once; the start takes up the ask a second later, and has done it a while after.
+        struct Later(PathBuf);
+        impl Unit for Later {
+            fn restart(&mut self) -> Result<(), String> {
+                let state = self.0.clone();
+                std::thread::spawn(move || {
+                    for (after, now) in [(1000, State::Begun), (300, State::Turned)] {
+                        std::thread::sleep(Duration::from_millis(after));
+                        let step = Step::read(&state).unwrap().unwrap();
+                        step.now(now, "by the start").write(&state).unwrap();
+                    }
+                });
+                Ok(())
+            }
+        }
+        // Short: the world's socket has the world's whole name, and must fit 104 bytes on macOS.
+        let dir = Path::new("/tmp").join(format!("tu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("w");
+        std::fs::create_dir_all(dir.join("run")).unwrap();
+        let world = World {
+            lineage: [7; 16],
+            zone: Id::new(Scope([8; 16]), 1).unwrap(),
+        };
+        let state = state_path(&root, &world);
+        std::fs::create_dir_all(state.join("entries")).unwrap();
+        std::fs::write(state.join("header"), fixture_header().stored()).unwrap();
+        std::fs::write(state.join("world.json"), "{\"name\":\"a world\"}").unwrap();
+        let (mut log, _) = Log::open(FileStore::open(&log_path(&state)).unwrap(), 1).unwrap();
+        log.append(encode(&Value::Map(BTreeMap::new())).unwrap())
+            .unwrap();
+        log.wait_durable(1).unwrap();
+        drop(log.close());
+        // The build: on the scratch copy it says that it turned it, and answers as the catch-up test's fake.
+        let exe = std::env::current_exe().unwrap();
+        let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
+        let build = scripted(
+            &root,
+            b"turns",
+            &format!(
+                "[ \"$1\" != schemas ] || {{ echo '{}'; exit 0; }}\n\
+                 sed 's/\"asked\"/\"turned\"/' \"$3/tiles.step\" > \"$3/said\" && mv \"$3/said\" \"$3/tiles.step\"\n\
+                 export {CHILD}=\"$5\" SOULS_REHEARSAL_DELAY_MS=0\n\
+                 exec {quoted} --exact {NAME} --nocapture",
+                crate::tiles::SAYS
+            ),
+        );
+        leaving(&served_socket(&root, &world));
+        let store = Memory::default();
+        let deploy = Deploy {
+            store: &store,
+            root: &root,
+            world,
+            canary: Canary {
+                window: Duration::from_millis(300),
+                start_within: Duration::from_secs(20),
+                answer_within: Duration::from_secs(1),
+                every: Duration::from_millis(100),
+            },
+            window: 2,
+            leave_asleep: false,
+        };
+        let mut served = None;
+        let done = deploy.turn(
+            Form::Blocks,
+            &build,
+            1 << 30,
+            &mut Later(state.clone()),
+            &mut Probe::Ask(0),
+            &mut |line| {
+                println!("{line}");
+                if line.starts_with("serving again after ") {
+                    served = Some(Step::read(&state).unwrap().unwrap().state);
+                }
+            },
+        );
+        println!("{done:?}");
+        let served = served.expect("it says when the world serves again");
+        assert_ne!(served, State::Asked, "by the process that leaves");
+        assert!(done.unwrap().starts_with("Turned. "));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #9726: a copy on the world's own disk leaves [`ROOM_LEFT`] free there. On another one, as `worldd entries take`'s
     /// temporary folder may be, the copy alone has to fit: on a small disk in memory that room is never there.
     #[test]
@@ -4219,12 +4440,17 @@ mod tests {
     /// A build at `<root>/builds/<its hash>/worldd`: the shell script `text` after a `schemas` that reads and writes
     /// one schema.
     fn planted(root: &Path, name: &[u8], text: &str) -> Vec<u8> {
+        let schemas = "if [ \"$1\" = schemas ]; then echo 'reads s1'; echo 'writes s1'; exit 0; fi";
+        scripted(root, name, &format!("{schemas}\n{text}"))
+    }
+
+    /// A build named `name` that is the script `text`, which answers `schemas` itself.
+    fn scripted(root: &Path, name: &[u8], text: &str) -> Vec<u8> {
         use std::os::unix::fs::PermissionsExt;
         let hash = crate::build_hash(name);
         let build = build_path(root, &hash);
         std::fs::create_dir_all(build.parent().unwrap()).unwrap();
-        let schemas = "if [ \"$1\" = schemas ]; then echo 'reads s1'; echo 'writes s1'; exit 0; fi";
-        std::fs::write(&build, format!("#!/bin/sh\n{schemas}\n{text}\n")).unwrap();
+        std::fs::write(&build, format!("#!/bin/sh\n{text}\n")).unwrap();
         std::fs::set_permissions(&build, std::fs::Permissions::from_mode(0o755)).unwrap();
         hash
     }
