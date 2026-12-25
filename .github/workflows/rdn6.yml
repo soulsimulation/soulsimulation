@@ -1,0 +1,1031 @@
+# Trial, never merged: a reader's own programs for two edits' changes.
+name: trial-rdn6
+on: { push: { branches: [trial/rdn6] } }
+permissions: { contents: read }
+concurrency: { group: trial-rdn6, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { working-directory: v2, shell: 'bash -eo pipefail {0}' } }
+jobs:
+  sim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2, ref: e399f7114c1d2e8608502b1bd86a8f33ecb3600a }
+      - name: The pinned toolchain
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          git log -1 --format='%H of %P'
+      - name: The programs
+        run: |
+          cat >> crates/sim/src/walk/town_local_tests.rs <<'RD_END'
+          // ------------------------------------------------------------------ a reader's own programs, on a trial branch only
+
+          /// `p` judged and installed as `groups_away_and_back` does: what differs from the ground built whole. False where it is
+          /// refused before there is a ground.
+          fn rd_judged(t: &mut Town, p: &Part, at: &[Vec3], what: &str, wrong: &mut Vec<String>) -> bool {
+              use crate::edit::safety::{Known, guard_for, guard_kept_classes};
+              let classes = [Size::Small, Size::Medium, Size::Large, Size::Giant];
+              let who = standing_about(t, &at[..at.len().min(40)]);
+              let header = t.doors.header.clone();
+              let (standard, mut kept, r) =
+                  match guard_kept_classes(&t.tree, &header, p, &Known::of(t), classes) {
+                      Ok(all) => all,
+                      Err(e) => {
+                          println!("RD {what}: refused: {e:?}");
+                          return false;
+                      }
+                  };
+              let cut = format!("{} squares, {} buildings", r.squares(), r.buildings());
+              kept.insert(Size::Standard, standard);
+              let mut refused = BTreeSet::new();
+              for (&size, guard) in &kept {
+                  let whole = guard_for(&t.tree, &header, Some(t.ground), p, size);
+                  let v = guard.judge(&who);
+                  refused.extend(v.iter().map(|u| u.node));
+                  if v != whole.expect("the whole guard").judge(&who) {
+                      wrong.push(format!("{what}: {size:?}: judged otherwise"));
+                  }
+              }
+              let why = r.why;
+              let stand = stand_on(t, &r, &who);
+              t.install(r, p).expect("the ground is installed");
+              let mut anew = whole_of(t);
+              for (b, stays) in &stand {
+                  let on = b.pose.frame.node;
+                  if !t.surfaces.contains_key(&on) && refused.contains(&on) {
+                      continue;
+                  }
+                  if *stays != anew.relocate(b).is_ok_and(|now| now.pose == b.pose) {
+                      let (at, tall) = (b.pose.position, b.height_mm);
+                      wrong.push(format!("{what}: {tall} mm at {at:?} stays {stays}"));
+                  }
+              }
+              let d = differences(t, &mut anew, 60);
+              println!(
+                  "RD {what}: {cut}, whole: {why:?}, {} of {} can't stand on, {} differences",
+                  stand.iter().filter(|(_, stays)| !stays).count(),
+                  stand.len(),
+                  d.len()
+              );
+              wrong.extend(d.into_iter().take(3).map(|d| format!("{what}: {d:.300}")));
+              true
+          }
+
+          /// One edit that takes some things, moves others, puts new ones down across the squares' borders, a building among them,
+          /// and shapes the land; then its undo, its redo and that one's undo.
+          fn rd_mixed(seed: u64, text: &str, rounds: usize) -> Vec<String> {
+              let mut wrong = Vec::new();
+              let mut t = town_of(text);
+              t.prepare_classes([Size::Small, Size::Medium, Size::Large, Size::Giant])
+                  .unwrap();
+              let mut state = 0x00d6_10789 ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+              let mut next = move |n: usize| {
+                  state = state
+                      .wrapping_mul(6_364_136_223_846_793_005)
+                      .wrapping_add(1_442_695_040_888_963_407);
+                  (state >> 33) as usize % n.max(1)
+              };
+              let mut fresh = 5_000_u64;
+              let mut done = 0;
+              for round in 0..rounds {
+                  let gh = t.tree.handle(t.ground).unwrap();
+                  let terrain = t.basis.open.terrain.clone();
+                  let mut all: Vec<(Id, Vec3)> = Vec::new();
+                  for &c in t.tree.children(gh).unwrap() {
+                      let n = t.tree.node(c).unwrap();
+                      let scene = crate::ground::Scene::of_child(&t.tree, gh, c, terrain.as_deref());
+                      let plain = scene.is_ok_and(|s| s.waters.is_empty() && s.areas.is_empty());
+                      if let Some(p) = n.place().filter(|_| plain && n.slot().is_none()) {
+                          all.push((n.id(), p.position));
+                      }
+                  }
+                  let many = [4, 24, 90][round % 3].min(all.len() * 2 / 3).max(1);
+                  let mut pick: BTreeMap<Id, Vec3> = BTreeMap::new();
+                  while pick.len() < many {
+                      pick.extend([all[next(all.len())]]);
+                  }
+                  let pick: Vec<(Id, Vec3)> = pick.into_iter().collect();
+                  let at: Vec<Vec3> = pick.iter().map(|p| p.1).collect();
+                  let (mut forth, mut gone, mut shifted, mut made) =
+                      (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                  for &(id, _) in &pick {
+                      if next(3) > 0 {
+                          gone.push(id);
+                          forth.push(part_on(&t, id, vec![Change::Remove { node: id }]));
+                      } else {
+                          let dx = [-3, -1, 1, 2, 5][next(5)];
+                          shifted.push((id, dx));
+                          forth.push(nudged(&t, id, dx));
+                      }
+                  }
+                  for _ in 0..next(5) {
+                      // A corner of the squares near one of them, a little off it.
+                      let by = at[next(at.len())];
+                      let near = |v: i64, off: i64| (v / (16 * M)) * 16 * M + (off - 6) * 100_000;
+                      let spot = Vec3::new(near(by.x, next(13) as i64), 0, near(by.z, next(13) as i64));
+                      let half = (100 + next(15) as i64 * 100, 100 + next(15) as i64 * 100);
+                      forth.push(boxes_at(&t, fresh, &[(spot, half.0, half.1)]));
+                      made.push(new_id(&t, fresh));
+                      fresh += 1;
+                  }
+                  if next(3) == 0 {
+                      let by = at[next(at.len())];
+                      forth.push(building_at(
+                          &t,
+                          (by.x / M + next(9) as i64 - 4, by.z / M + next(9) as i64 - 4),
+                          fresh,
+                      ));
+                      made.push(new_id(&t, fresh));
+                      fresh += 4;
+                  }
+                  let mut land = None;
+                  if next(2) == 0 {
+                      let by = at[next(at.len())];
+                      let (r, h) = (4 + next(9) as i64, (next(9) as i64 - 4) * 300);
+                      let rows = tile_rows(&t).1;
+                      let (p, _) = landform(&t, fresh, (by.x / M, by.z / M), r, h, None);
+                      forth.push(p);
+                      land = Some((new_id(&t, fresh), rows));
+                      fresh += 1;
+                  }
+                  let again = all_placed_again(&t, &gone);
+                  let sorts = format!(
+                      "seed {seed} round {round}: {} gone, {} moved, {} new, land {}",
+                      gone.len(),
+                      shifted.len(),
+                      made.len(),
+                      land.is_some()
+                  );
+                  for turn in ["done", "undone", "done again", "undone again"] {
+                      let what = format!("{sorts}: {turn}");
+                      let p = if turn.starts_with("done") {
+                          together(&t, forth.clone())
+                      } else {
+                          let mut back: Vec<Part> = made
+                              .iter()
+                              .map(|&node| part_on(&t, node, vec![Change::Remove { node }]))
+                              .collect();
+                          back.extend(shifted.iter().map(|&(id, dx)| nudged(&t, id, -dx)));
+                          if !again.is_empty() {
+                              back.push(part(&t, again.clone()));
+                          }
+                          if let Some((node, rows)) = &land {
+                              back.push(unlandform(&t, *node, rows.clone()));
+                          }
+                          together(&t, back)
+                      };
+                      if !rd_judged(&mut t, &p, &at, &what, &mut wrong) {
+                          if turn != "done" {
+                              wrong.push(format!("{what}: refused"));
+                          }
+                          break;
+                      }
+                      done += 1;
+                  }
+              }
+              println!("RD seed {seed}: {done} edits installed");
+              assert!(done > rounds, "SETUP: most of them are installed");
+              wrong
+          }
+
+          #[test]
+          fn rd_edits_of_many_sorts_and_their_undos_equal_the_whole() {
+              let number = |name: &str, or: u64| {
+                  let v = std::env::var(name).ok();
+                  v.map_or(or, |v| v.parse().expect("a number"))
+              };
+              let mut wrong = Vec::new();
+              for seed in number("RD_FROM", 1)..number("RD_TO", 4) {
+                  let w = testworld::generate(seed, 100).expect("the test world");
+                  let text = with_terrain(&w.text, &|x, z| 15 * ((x + 2 * z).rem_euclid(5) - 2));
+                  wrong.extend(rd_mixed(seed, &text, number("RD_ROUNDS", 6) as usize));
+              }
+              println!("RD wrong: {wrong:#?}");
+              assert!(wrong.is_empty(), "{} wrong", wrong.len());
+          }
+
+          #[test]
+          fn rd_groups_of_other_worlds_equal_the_whole() {
+              let number = |name: &str, or: u64| {
+                  let v = std::env::var(name).ok();
+                  v.map_or(or, |v| v.parse().expect("a number"))
+              };
+              let mut wrong = Vec::new();
+              for seed in number("RD_FROM", 1)..number("RD_TO", 4) {
+                  let w = testworld::generate(seed, 160).expect("the test world");
+                  let name = format!("world {seed}");
+                  wrong.extend(groups_away_and_back((&name, &w.text), (9, seed), &[5, 40, 150]));
+              }
+              println!("RD wrong: {wrong:#?}");
+              assert!(wrong.is_empty(), "{} wrong", wrong.len());
+          }
+          RD_END
+      - name: Built
+        run: cargo test -p sim --lib --locked --no-run 2>&1 | tail -60
+      - name: Edits of many sorts, other worlds, drawn edits
+        run: |
+          fails=0; pids=()
+          t() { cargo test -p sim --lib --locked -- "$@" --nocapture --test-threads=1; }
+          for k in 1 2 3; do
+            RD_FROM=$k RD_TO=$((k+1)) RD_ROUNDS=9 t rd_ > ../.rd$k.log 2>&1 & pids+=($!)
+          done
+          ( bad=0; for s in 101 102 103 104 105 106 107 108 109 110; do
+              echo "RANDOM_SEED $s"
+              RANDOM_SEED=$s RANDOM_EDITS=120 t random_edits_of_platforms || { bad=1; echo "RD FAILED at seed $s"; }
+            done; exit $bad ) > ../.rd4.log 2>&1 & pids+=($!)
+          for p in "${pids[@]}"; do wait "$p" || fails=$((fails+1)); done
+          for k in 1 2 3 4; do echo "== $k"; grep -v "^RD seed.* round\|^world .*:" ../.rd$k.log | tail -60 | cut -c1-1500; grep -c "^RD seed.* round\|^world .*:" ../.rd$k.log || true; done
+          echo "== some rounds"; grep -h "^RD seed.* round\|^world .*:" ../.rd1.log | head -80 | cut -c1-400
+          exit $fails
+  served:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { of: many, ref: e399f7114c1d2e8608502b1bd86a8f33ecb3600a }
+          - { of: land, ref: 1a7a42dbce241836672958b079417a889f658697 }
+    env: { CARGO_PROFILE_DEV_OPT_LEVEL: '1' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2, ref: "${{ matrix.ref }}" }
+      - name: The pinned toolchain
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          git log -1 --format='%H of %P'
+      - name: The programs
+        run: |
+          cat >> crates/worldd/tests/edit_served/busy_edits.rs <<'RD_END'
+          // ------------------------------------------------------------------ a reader's own programs, on a trial branch only
+
+          /// Chairs in rows of [`ROW`], 1.5 m apart, so a Soul walks between any two: where chair `n` stands, mm.
+          const ROW: i64 = 16;
+          const FIELD: i64 = ROW * ROW;
+          fn rd_spot(n: i64) -> [i64; 2] {
+              [(n % ROW) * 1_500 - 11_250, (n / ROW) * 1_500 - 46_250]
+          }
+
+          /// A field of chairs, as many as one edit may hold.
+          fn rd_field(w: &Seeded, im: &import_eden::Import) -> Vec<Op> {
+              let mut all = chairs(w, im, FIELD as usize);
+              for (n, op) in all.iter_mut().enumerate() {
+                  let Op::Place { at, .. } = op else {
+                      unreachable!()
+                  };
+                  let [x, z] = rd_spot(n as i64);
+                  at.position = v3(x * 1_000, 0, z * 1_000);
+              }
+              all
+          }
+
+          /// `soul` walks to `[x, z]`, mm.
+          fn rd_to(soul: &mut Hand, w: &Seeded, [x, z]: [i64; 2]) -> Got {
+              soul.walk_to(w.ground, v3(x * 1_000, 0, z * 1_000));
+              socket_end(&mut soul.s)
+          }
+
+          /// From the whole log, tick by tick: nobody on the ground stands in a chair that is there, and nobody sits on one that is
+          /// not. Gives how near each body came to a chair, mm, and how many chairs are there at the end.
+          fn rd_nobody_in_a_chair(w: &Seeded, ids: &[Id]) -> (BTreeMap<Id, i64>, usize) {
+              use replica::effects::{Body, Change};
+              let spots: BTreeMap<Id, [i64; 2]> = (ids.iter().enumerate())
+                  .map(|(n, id)| (*id, rd_spot(n as i64)))
+                  .collect();
+              let mut there = std::collections::BTreeSet::new();
+              let mut at: BTreeMap<Id, replica::pose::Pose> = BTreeMap::new();
+              let (mut nearest, mut parts, mut turned) = (BTreeMap::new(), 0, 0);
+              for p in logged_all(w) {
+                  parts += 1;
+                  let before = there.len();
+                  for e in &p.effects {
+                      let Body::Changes(cs) = &e.body else { continue };
+                      for c in cs {
+                          match &c.change {
+                              Change::Create { node, .. } if spots.contains_key(node) => {
+                                  there.insert(*node);
+                              }
+                              Change::Remove { node } => {
+                                  there.remove(node);
+                              }
+                              _ => {}
+                          }
+                      }
+                  }
+                  turned += usize::from(before != there.len());
+                  if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                      for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                          at.insert(b, pose);
+                      }
+                  }
+                  for (b, pose) in &at {
+                      let on = pose.frame.node;
+                      if spots.contains_key(&on) {
+                          assert!(there.contains(&on), "part {parts}: {b:?} sits on no chair");
+                          continue;
+                      }
+                      if on != w.ground {
+                          continue;
+                      }
+                      let [x, z] = [pose.position.x / 1_000, pose.position.z / 1_000];
+                      for c in &there {
+                          let [cx, cz] = spots[c];
+                          let off = [
+                              ((x - cx).abs() - 220).max(0),
+                              ((z - cz).abs() - 209).max(0),
+                          ];
+                          let off = (off[0] * off[0] + off[1] * off[1]).isqrt();
+                          let least = nearest.entry(*b).or_insert(off);
+                          *least = off.min(*least);
+                          assert!(
+                              off > 100,
+                              "part {parts}: {b:?} at {x}, {z} stands in the chair at {cx}, {cz}: {pose:?}"
+                          );
+                      }
+                  }
+              }
+              println!("RD {parts} parts read, the field changed {turned} times");
+              (nearest, there.len())
+          }
+
+          /// The creator's line to the world.
+          struct Maker<'a> {
+              link: UnixStream,
+              w: &'a Seeded,
+              author: Actor,
+              sequence: u64,
+              version: u64,
+              said: BTreeMap<String, usize>,
+              took: Vec<Duration>,
+          }
+
+          impl Maker<'_> {
+              fn sends(&mut self, ops: Option<&[Op]>, asked: &Asked) {
+                  self.sequence += 1;
+                  let (w, author, n, on) = (self.w, self.author, self.sequence, self.version);
+                  let bytes = match ops {
+                      Some(ops) => edit_batch_intent(w, author, n, on, ops.to_vec()),
+                      None => asked_intent(w, author, n, on, asked),
+                  };
+                  let length = u32::try_from(bytes.len()).unwrap().to_be_bytes();
+                  self.link.write_all(&length).unwrap();
+                  self.link.write_all(&bytes).unwrap();
+              }
+
+              /// Asked until it is done.
+              fn does(&mut self, what: &str, ops: Option<&[Op]>, asked: &Asked) -> Got {
+                  let began = Instant::now();
+                  loop {
+                      let sent = Instant::now();
+                      self.sends(ops, asked);
+                      let got = socket_end(&mut self.link);
+                      self.version = self.version.max(got.version);
+                      if got.kind == 1 {
+                          *self.said.entry(format!("{what}: done")).or_default() += 1;
+                          self.took.push(sent.elapsed());
+                          return got;
+                      }
+                      let why: String = got.detail.chars().take(60).collect();
+                      let n = self.said.entry(format!("{what}: {}", got.reason)).or_default();
+                      *n += 1;
+                      if *n <= 3 {
+                          println!("RD {what}: {} ({why}) after {:?}", got.reason, sent.elapsed());
+                      }
+                      let broken = [
+                          "edit.failed",
+                          "edit.unchecked",
+                          "edit.map-unchecked",
+                          "edit.class-unchecked",
+                          "edit.unsafe-check",
+                          "edit.not-the-creator",
+                          "edit.node-missing",
+                      ];
+                      assert!(!broken.contains(&&*got.reason), "{what}: {got:?}");
+                      let within = began.elapsed() < Duration::from_secs(90);
+                      assert!(within, "{what}: never done: {:?}", self.said);
+                      std::thread::sleep(Duration::from_millis(60));
+                  }
+              }
+          }
+
+          fn rd_maker<'a>(w: &'a Seeded, socket: &Path, author: Actor) -> Maker<'a> {
+              let link = connect_socket(socket);
+              link.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+              Maker {
+                  link,
+                  w,
+                  author,
+                  sequence: 0,
+                  version: 0,
+                  said: BTreeMap::new(),
+                  took: Vec::new(),
+              }
+          }
+
+          /// How many of the chairs are there.
+          fn rd_there(w: &Seeded, ids: &[Id]) -> usize {
+              let copy = served_copy(w).0;
+              ids.iter().filter(|id| copy.tree().handle(**id).is_some()).count()
+          }
+
+          /// 256 chairs are taken away and brought back by undo and redo in turn, again and again, while Souls walk between them,
+          /// one sits down and gets up, one carries a stool through, one stands where a chair was, one stands still among them and
+          /// one is gone from its line; then the world is killed in the middle of it, and goes on.
+          #[test]
+          fn rd_a_field_taken_and_brought_back_among_souls() {
+              let (w, im, author, socket, served) = busy("rd-field", 9);
+              let tells = Tells(&w, &served, Instant::now());
+              let mut maker = rd_maker(&w, &socket, author);
+              let field = rd_field(&w, &im);
+              let got = maker.does("the field put down", Some(&field), &Asked::Undo);
+              let ids: Vec<Id> = (1..=FIELD as u64).map(|n| got.names[&n]).collect();
+              let taken: Vec<Op> = (ids.iter())
+                  .map(|id| Op::Remove {
+                      node: Ref::Node(*id),
+                  })
+                  .collect();
+              let (stop, said) = (AtomicBool::new(false), std::sync::Mutex::new(BTreeMap::new()));
+              let ready = AtomicUsize::new(0);
+              let numbers = std::sync::Mutex::new(BTreeMap::new());
+              {
+                  let (w, socket, ids, stop, said, ready) = (&w, &socket, &ids, &stop, &said, &ready);
+                  let (nodes, numbers) = (&im.nodes, &numbers);
+                  std::thread::scope(|s| {
+                      let _stops = Stops(stop);
+                      for k in 0..9_usize {
+                          s.spawn(move || {
+                              let mut soul = Hand::new(socket, w, w.souls[k]);
+                              let says = |what: &str, got: &Got| {
+                                  let name = match got.kind {
+                                      1 => format!("{what}: done"),
+                                      _ => format!("{what}: {}", got.reason),
+                                  };
+                                  *said.lock().unwrap().entry(name).or_insert(0) += 1;
+                                  got.kind == 1
+                              };
+                              let mut state = 77 + k as u64;
+                              let mut next = move |n: i64| {
+                                  state = state
+                                      .wrapping_mul(6_364_136_223_846_793_005)
+                                      .wrapping_add(1_442_695_040_888_963_407);
+                                  (state >> 33) as i64 % n
+                              };
+                              // Between four chairs, as many walks as there are ways.
+                              let mut gap = |n: i64| {
+                                  let [x, z] = rd_spot(next(ROW - 1) + ROW * next(n));
+                                  [x + 750, z + 750]
+                              };
+                              let starts = [-15_000 + 1_000 * k as i64, -21_000];
+                              says("to the field", &rd_to(&mut soul, w, starts));
+                              let me = body_of(w, soul.soul);
+                              ready.fetch_add(1, Relaxed);
+                              let mut rounds = 0_i64;
+                              while !stop.load(Relaxed) {
+                                  rounds += 1;
+                                  match k {
+                                      0 | 1 => {
+                                          let x = if rounds % 2 == 0 { -14_000 } else { 14_000 };
+                                          let z = rd_spot(ROW * (3 + 7 * k as i64))[1] + 750;
+                                          says("a walk across", &rd_to(&mut soul, w, [x, z]));
+                                      }
+                                      2 | 3 => {
+                                          let z = if rounds % 2 == 0 { -49_000 } else { -21_500 };
+                                          let x = rd_spot(4 + 5 * (k as i64 - 2))[0] + 750;
+                                          says("a walk along", &rd_to(&mut soul, w, [x, z]));
+                                      }
+                                      4 => {
+                                          let n = (rounds * 37) % FIELD;
+                                          let [x, z] = rd_spot(n);
+                                          says("to a chair", &rd_to(&mut soul, w, [x, z + 750]));
+                                          soul.send("eden:sit", ids[n as usize], BTreeMap::new());
+                                          let got = socket_end(&mut soul.s);
+                                          if says("a sit", &got) {
+                                              let rests = 100 + (rounds as u64 * 331) % 1_200;
+                                              std::thread::sleep(Duration::from_millis(rests));
+                                              soul.send_to("eden:rise", None, BTreeMap::new());
+                                              let got = socket_end(&mut soul.s);
+                                              says("a rise", &got);
+                                          }
+                                      }
+                                      5 => {
+                                          let stool = nodes["stool1"];
+                                          if rounds == 1 {
+                                              let [x, z] = post(1);
+                                              goes(&mut soul, w, [x, z - 1]);
+                                          }
+                                          let named =
+                                              Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
+                                          let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
+                                          let up = soul.act("eden:pick_up", me, named);
+                                          says("a stool picked up", &up);
+                                          says("a walk with it", &rd_to(&mut soul, w, gap(15)));
+                                          let here = Value::Text(Name::new("place:here").unwrap());
+                                          let here = BTreeMap::from([(1, here)]);
+                                          let down = soul.act("hands:set-down", stool, here);
+                                          says("a stool set down", &down);
+                                      }
+                                      6 => {
+                                          // Onto the spot of a chair, which it reaches only while they are gone.
+                                          let to = rd_spot((rounds * 53) % FIELD);
+                                          if says("onto a chair's spot", &rd_to(&mut soul, w, to)) {
+                                              std::thread::sleep(Duration::from_millis(400));
+                                          }
+                                          says("off it", &rd_to(&mut soul, w, gap(15)));
+                                      }
+                                      _ => {
+                                          if rounds == 1 {
+                                              says("into the field", &rd_to(&mut soul, w, gap(15)));
+                                              if k == 8 {
+                                                  // Its line is closed: nobody moves it from here on.
+                                                  break;
+                                              }
+                                          }
+                                          std::thread::sleep(Duration::from_millis(100));
+                                      }
+                                  }
+                              }
+                              numbers.lock().unwrap().insert(k, soul.sequence);
+                          });
+                      }
+                      all_there(ready, 9);
+                      let began = Instant::now();
+                      for round in 0..20_usize {
+                          if round % 4 == 0 {
+                              maker.does("taken", Some(&taken), &Asked::Undo);
+                          } else {
+                              maker.does("taken again", None, &Asked::Redo);
+                          }
+                          // Now and then somebody has the time to stand where they were.
+                          std::thread::sleep(Duration::from_millis([0, 300, 1_500][round % 3]));
+                          let got = maker.does("brought back", None, &Asked::Undo);
+                          if !got.left.is_empty() {
+                              println!("RD left as it is: {:?}", got.left);
+                          }
+                      }
+                      println!("RD 40 edits in {:?}: {}", began.elapsed(), ticks(w));
+                  });
+              }
+              maker.took.sort();
+              println!(
+                  "RD the creator: {:?}; an edit took {:?} (median), {:?} (longest)",
+                  maker.said,
+                  maker.took[maker.took.len() / 2],
+                  maker.took.last()
+              );
+              println!("RD the Souls: {:#?}", said.lock().unwrap());
+              let (nearest, there) = rd_nobody_in_a_chair(&w, &ids);
+              println!("RD nearest to a chair, mm: {nearest:?}; {there} chairs there");
+              assert_eq!(there, ids.len());
+              assert_eq!(rd_there(&w, &ids), ids.len());
+
+              // Killed in the middle of an edit, with walks under way.
+              let numbers = numbers.into_inner().unwrap();
+              let (mut sequence, mut version) = (maker.sequence, maker.version);
+              drop(maker);
+              drop(tells);
+              drop(served);
+              let mut written = 0;
+              for (n, ms) in [0_u64, 30, 80, 150, 250, 400, 700, 1_200, 2_500].into_iter().enumerate() {
+                  let served = serve_env(&w, &socket, None, &[]);
+                  served.line("listening ", 120);
+                  let tells = Tells(&w, &served, Instant::now());
+                  let before = rd_there(&w, &ids);
+                  // The world's version as it is now, from an answer.
+                  let mut asks = Hand::new(&socket, &w, w.souls[7]);
+                  asks.sequence = numbers[&7] + 100 * (n as u64 + 1);
+                  version = rd_to(&mut asks, &w, [-13_000 + 500 * n as i64, -20_000]).version;
+                  let mut hands: Vec<Hand> = (0..4)
+                      .map(|k| {
+                          let mut soul = Hand::new(&socket, &w, w.souls[k]);
+                          soul.sequence = numbers[&k] + 100 * (n as u64 + 1);
+                          soul
+                      })
+                      .collect();
+                  for (k, soul) in hands.iter_mut().enumerate() {
+                      let x = if n % 2 == 0 { -14_000 } else { 14_000 };
+                      let z = rd_spot(ROW * (2 + 3 * k as i64))[1] + 750;
+                      soul.walk_to(w.ground, v3(x * 1_000, 0, z * 1_000));
+                  }
+                  std::thread::sleep(Duration::from_millis(500));
+                  let mut maker = rd_maker(&w, &socket, author);
+                  (maker.sequence, maker.version) = (sequence, version);
+                  if before == 0 {
+                      maker.sends(None, &Asked::Undo);
+                  } else {
+                      maker.sends(Some(&taken), &Asked::Undo);
+                  }
+                  std::thread::sleep(Duration::from_millis(ms));
+                  drop(tells);
+                  drop(served);
+                  let after = rd_there(&w, &ids);
+                  println!("RD killed {ms} ms after it was asked: {before} chairs, then {after}");
+                  assert!(after == 0 || after == ids.len(), "all of it or none: {after}");
+                  written += usize::from(before != after);
+                  rd_nobody_in_a_chair(&w, &ids);
+                  (sequence, version) = (maker.sequence, maker.version);
+              }
+              assert!(written > 0, "SETUP: some were written before the end");
+              assert!(written < 9, "SETUP: some were not");
+              // And it goes on: what was taken comes back, is taken again, and comes back.
+              let served = serve_env(&w, &socket, None, &[]);
+              served.line("listening ", 120);
+              let _tells = Tells(&w, &served, Instant::now());
+              let mut maker = rd_maker(&w, &socket, author);
+              (maker.sequence, maker.version) = (sequence, version);
+              if rd_there(&w, &ids) > 0 {
+                  maker.does("taken after it", Some(&taken), &Asked::Undo);
+              }
+              maker.does("brought back after it", None, &Asked::Undo);
+              assert_eq!(rd_there(&w, &ids), ids.len());
+              maker.does("taken again after it", None, &Asked::Redo);
+              assert_eq!(rd_there(&w, &ids), 0);
+              maker.does("brought back again after it", None, &Asked::Undo);
+              assert_eq!(rd_there(&w, &ids), ids.len());
+              println!("RD after it: {:?}; {}", maker.said, ticks(&w));
+              rd_nobody_in_a_chair(&w, &ids);
+          }
+
+          /// The world's whole process is held up for a while in the middle of an edit, as on a machine with no time for it: a late
+          /// tick or a stall. The edit is done or refused by name, the world goes on, and nobody stands in anything.
+          #[test]
+          fn rd_a_world_held_up_in_the_middle_of_an_edit_goes_on() {
+              let (w, im, author, socket, served) = busy("rd-held", 4);
+              let _tells = Tells(&w, &served, Instant::now());
+              let mut maker = rd_maker(&w, &socket, author);
+              let field = rd_field(&w, &im);
+              let got = maker.does("the field put down", Some(&field), &Asked::Undo);
+              let ids: Vec<Id> = (1..=FIELD as u64).map(|n| got.names[&n]).collect();
+              let taken: Vec<Op> = (ids.iter())
+                  .map(|id| Op::Remove {
+                      node: Ref::Node(*id),
+                  })
+                  .collect();
+              let mut hands: Vec<Hand> = (0..4).map(|k| Hand::new(&socket, &w, w.souls[k])).collect();
+              for (k, soul) in hands.iter_mut().enumerate() {
+                  rd_to(soul, &w, [-14_000, rd_spot(ROW * (2 + 3 * k as i64))[1] + 750]);
+              }
+              let pid = served.child.id().to_string();
+              let tell = |what: &str| {
+                  let done = Command::new("kill").args([what, &pid]).status().unwrap();
+                  assert!(done.success(), "SETUP: {what}");
+              };
+              let mut said: BTreeMap<String, usize> = BTreeMap::new();
+              let mut there = true;
+              let mut n = 0_usize;
+              for hold in [80_u64, 200, 700, 3_000] {
+                  for after in [0_u64, 60, 150, 300, 600, 1_000] {
+                      n += 1;
+                      for (k, soul) in hands.iter_mut().enumerate() {
+                          let x = if n % 2 == 0 { -14_000 } else { 14_000 };
+                          let z = rd_spot(ROW * (2 + 3 * k as i64))[1] + 750;
+                          soul.walk_to(w.ground, v3(x * 1_000, 0, z * 1_000));
+                      }
+                      let sent = Instant::now();
+                      if there {
+                          maker.sends(Some(&taken), &Asked::Undo);
+                      } else {
+                          maker.sends(None, &Asked::Undo);
+                      }
+                      std::thread::sleep(Duration::from_millis(after));
+                      tell("-STOP");
+                      std::thread::sleep(Duration::from_millis(hold));
+                      tell("-CONT");
+                      let got = socket_end(&mut maker.link);
+                      let took = sent.elapsed();
+                      maker.version = maker.version.max(got.version);
+                      let name = if got.kind == 1 { "done" } else { &got.reason };
+                      println!("RD held up {hold} ms, {after} ms after it was asked: {name} after {took:?}");
+                      *said.entry(format!("{hold}: {name}")).or_default() += 1;
+                      if got.kind == 1 {
+                          there = !there;
+                      }
+                      for soul in &mut hands {
+                          let got = socket_end(&mut soul.s);
+                          let name = if got.kind == 1 { "done" } else { &got.reason };
+                          *said.entry(format!("a walk: {name}")).or_default() += 1;
+                      }
+                      let now = rd_there(&w, &ids);
+                      assert_eq!(now, if there { ids.len() } else { 0 }, "as it was answered");
+                  }
+              }
+              println!("RD held up: {said:#?}; {}", ticks(&w));
+              rd_nobody_in_a_chair(&w, &ids);
+              // Nothing is left behind: the next ones are done.
+              if there {
+                  maker.does("taken after it", Some(&taken), &Asked::Undo);
+              }
+              maker.does("brought back after it", None, &Asked::Undo);
+              assert_eq!(rd_there(&w, &ids), ids.len());
+          }
+          RD_END
+      - name: Built
+        run: cargo test -p worldd --test edit_served --locked --no-run 2>&1 | tail -60
+      - name: A field taken and brought back among Souls, a kill in the middle
+        run: cargo test -p worldd --test edit_served --locked -- rd_a_field --nocapture 2>&1 | cut -c1-900 | tail -200
+      - name: Held up in the middle
+        if: ${{ !cancelled() }}
+        run: cargo test -p worldd --test edit_served --locked -- rd_a_world_held --nocapture 2>&1 | cut -c1-900 | tail -120
+  copies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2, ref: 1a7a42dbce241836672958b079417a889f658697 }
+      - name: The pinned toolchain
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          git log -1 --format='%H of %P'
+      - name: The programs
+        run: |
+          cat >> crates/replica/tests/blocks.rs <<'RD_END'
+          // ------------------------------------------------------------------ a reader's own programs, on a trial branch only
+
+          fn rd_draws(seed: u64) -> impl FnMut(u64) -> u64 {
+              let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x10_790;
+              move |n| {
+                  state = state
+                      .wrapping_mul(6_364_136_223_846_793_005)
+                      .wrapping_add(1_442_695_040_888_963_407);
+                  (state >> 33) % n.max(1)
+              }
+          }
+
+          fn rd_copy(w: &World) -> World {
+              World {
+                  replica: w.replica.frozen(),
+                  header_hash: w.header_hash.clone(),
+                  records: Records::default(),
+                  copy: Copy::default(),
+                  log: Vec::new(),
+                  ..*w
+              }
+          }
+
+          /// One part's changes of the ground, one to seven of them: tiles put in, laid on, taken off, set whole, a small field
+          /// beside them; now and then one that is refused, last.
+          fn rd_changes(w: &World, draw: &mut impl FnMut(u64) -> u64) -> Vec<Change> {
+              let (node, field) = (w.ground, TILES);
+              let mut on = rd_copy(w);
+              let mut out = Vec::new();
+              for _ in 0..1 + draw(7) {
+                  let all = rows(&on.tiles()).to_vec();
+                  let at = |v: &Value| -> (i64, i64) {
+                      let Value::Array(r) = v else { panic!() };
+                      let n = |v: &Value| match v {
+                          Value::Uint(u) => *u as i64,
+                          Value::Nint(n) => -1 - *n as i64,
+                          _ => panic!(),
+                      };
+                      (n(&r[0]), n(&r[1]))
+                  };
+                  let by = draw(4) as i64 * 700;
+                  let height = move |x: i64, z: i64| hills(x, z) + by;
+                  let mut some: BTreeMap<(i64, i64), Value> = BTreeMap::new();
+                  for _ in 0..1 + draw(29) {
+                      let (x, z) = at(&all[draw(all.len() as u64) as usize]);
+                      some.insert((z, x), tile(x, z, &height));
+                  }
+                  let change = match draw(8) {
+                      0..=2 => Change::Rows {
+                          node,
+                          field,
+                          rows: some.into_values().collect(),
+                          len: None,
+                      },
+                      3 | 4 => {
+                          // Some past the end, with those among it.
+                          let more = 1 + draw(5);
+                          let mut free = (0_i64..).filter(|k| !all.iter().any(|r| at(r) == (*k, 40)));
+                          let mut rows: Vec<Value> = some.into_values().collect();
+                          rows.extend((0..more).map(|_| tile(free.next().unwrap(), 40, &height)));
+                          Change::Rows {
+                              node,
+                              field,
+                              rows,
+                              len: Some(all.len() as u64 + more),
+                          }
+                      }
+                      5 if all.len() > 60 => {
+                          let len = all.len() as u64 - 1 - draw(4);
+                          Change::Rows {
+                              node,
+                              field,
+                              rows: Vec::new(),
+                              len: Some(len),
+                          }
+                      }
+                      6 => {
+                          let mut to = all.clone();
+                          let k = draw(all.len() as u64) as usize;
+                          let (x, z) = at(&all[k]);
+                          to[k] = tile(x, z, &height);
+                          Change::Set {
+                              node,
+                              field,
+                              to: Value::Array(to),
+                              by: None,
+                          }
+                      }
+                      _ => Change::Set {
+                          node,
+                          field: 31,
+                          to: Value::Uint(draw(3)),
+                          by: None,
+                      },
+                  };
+                  on.apply(node, w.audience(), vec![change.clone()]).unwrap();
+                  out.push(change);
+              }
+              if draw(6) == 0 {
+                  out.push(Change::Rows {
+                      node,
+                      field,
+                      rows: vec![tile(900, 900, &flat)],
+                      len: None,
+                  });
+              }
+              out
+          }
+
+          /// Seven copies of a world take its parts, late and early, and one another way round each time: each refuses what the
+          /// world refused and is the world, byte for byte, whenever it has caught up; its hashes are those of nothing kept.
+          #[test]
+          fn rd_copies_that_take_random_changes_late_and_early_are_the_world() {
+              for seed in 1..=8 {
+                  let mut draw = rd_draws(seed);
+                  let mut w = World::new(Audience::Everyone, true, ground(8, &hills));
+                  w.seal();
+                  let mut copies: Vec<World> = (0..7).map(|_| rd_copy(&w)).collect();
+                  let mut owed: Vec<std::collections::VecDeque<(Vec<Change>, Result<(), &'static str>)>> =
+                      (0..7).map(|_| Default::default()).collect();
+                  let (mut refused, mut equal, mut shared) = (0, 0, 0);
+                  for n in 0..40 {
+                      let changes = rd_changes(&w, &mut draw);
+                      let (node, audience) = (w.ground, w.audience());
+                      let got = w.apply(node, audience, changes.clone()).map_err(|e| e.name);
+                      refused += usize::from(got.is_err());
+                      for o in &mut owed {
+                          o.push_back((changes.clone(), got));
+                      }
+                      if draw(3) == 0 {
+                          w.seal();
+                      }
+                      let from = draw(7) as usize;
+                      for k in (0..7).map(|k| (k + from) % 7) {
+                          let takes = if n == 39 { 99 } else { draw(4) };
+                          for _ in 0..takes {
+                              let Some((changes, got)) = owed[k].pop_front() else {
+                                  break;
+                              };
+                              let c = &mut copies[k];
+                              let mine = c.apply(node, audience, changes).map_err(|e| e.name);
+                              assert_eq!(mine, got, "seed {seed}, part {n}, copy {k}");
+                              if draw(5) == 0 {
+                                  c.seal();
+                              }
+                          }
+                          if owed[k].is_empty() {
+                              let c = &mut copies[k];
+                              assert_eq!(c.tiles(), w.tiles(), "seed {seed}, part {n}, copy {k}");
+                              assert_eq!(c.seal().hashes(), w.seal().hashes());
+                              equal += 1;
+                              let of = |w: &World| {
+                                  let t = w.replica.tree();
+                                  std::sync::Arc::clone(t.node(t.handle(w.ground).unwrap()).unwrap().shared_fields())
+                              };
+                              shared += usize::from(std::sync::Arc::ptr_eq(&of(c), &of(&w)));
+                          }
+                      }
+                      if draw(6) == 0 {
+                          // One is read back from a checkpoint of the world: it holds a ground of its own that reads the same.
+                          let k = draw(7) as usize;
+                          copies[k] = rd_copy(&w);
+                          owed[k].clear();
+                      }
+                  }
+                  same_when_read_back(&w);
+                  println!("RD seed {seed}: {refused} parts refused, {equal} times equal, {shared} of them one ground");
+                  assert!(refused > 0 && equal > 7);
+              }
+          }
+
+          /// Eight copies on eight threads take one log at once, a second world with the same ground and other changes beside them.
+          #[test]
+          fn rd_copies_on_threads_take_one_log() {
+              for seed in 1..=4 {
+                  let mut worlds = Vec::new();
+                  for other in 0..2 {
+                      let mut draw = rd_draws(100 * seed + other);
+                      let mut w = World::new(Audience::Everyone, true, ground(8, &hills));
+                      w.seal();
+                      let copies: Vec<Replica> = (0..8).map(|_| w.replica.frozen()).collect();
+                      let node = w.ground;
+                      for _ in 0..25 {
+                          let changes = rd_changes(&w, &mut draw);
+                          let _ = w.apply(node, w.audience(), changes);
+                      }
+                      w.log.remove(0);
+                      worlds.push((w, copies));
+                  }
+                  std::thread::scope(|s| {
+                      for (w, copies) in &mut worlds {
+                          let end = w.seal().hashes();
+                          let log = &w.log;
+                          for (k, mut c) in copies.drain(..).enumerate() {
+                              let end = end.clone();
+                              s.spawn(move || {
+                                  for (n, part) in log.iter().enumerate() {
+                                      c.apply_bytes(part).unwrap();
+                                      if (n + k) % 5 == 0 {
+                                          let t = c.tree_for_seal();
+                                          assert_eq!(t.state_hashes().unwrap(), t.state_hashes_whole().unwrap());
+                                      }
+                                      if (n * 7 + k) % 3 == 0 {
+                                          std::thread::yield_now();
+                                      }
+                                  }
+                                  let t = c.tree_for_seal();
+                                  assert_eq!(t.state_hashes().unwrap(), t.state_hashes_whole().unwrap());
+                                  assert_eq!(t.seal().unwrap().hashes(), end);
+                              });
+                          }
+                      }
+                  });
+              }
+          }
+
+          /// What one copy pays on its clock for a change that another made before it, by how much of the ground the change is:
+          /// as the edit writes it, over the most one edit may write, and where the copy is five changes late.
+          #[test]
+          fn rd_what_a_change_made_before_costs_the_next_copy() {
+              let side = 46;
+              let mut w = World::new(Audience::Everyone, true, ground(side, &hills));
+              w.seal();
+              let node = w.ground;
+              let of = |w: &World| {
+                  let t = w.replica.tree();
+                  std::sync::Arc::clone(t.node(t.handle(w.ground).unwrap()).unwrap().shared_fields())
+              };
+              println!("RD the ground: {} tiles, {} MB", side * side, encoded_len(&w.tiles()) >> 20);
+              for many in [1_i64, 40, 400, 700, 800, 2_000] {
+                  let mut copies: Vec<World> = (0..3).map(|_| rd_copy(&w)).collect();
+                  let from = -(side / 2);
+                  let height = move |x: i64, z: i64| hills(x, z) + many;
+                  let some: Vec<Value> = (0..many)
+                      .map(|k| tile(from + k % side, from + k / side, &height))
+                      .collect();
+                  let bytes: usize = some.iter().map(encoded_len).sum();
+                  let change = |rows: &[Value]| Change::Rows {
+                      node,
+                      field: TILES,
+                      rows: rows.to_vec(),
+                      len: None,
+                  };
+                  let mut took = Vec::new();
+                  for c in copies.iter_mut() {
+                      let changes = vec![change(&some)];
+                      let began = std::time::Instant::now();
+                      c.apply(node, Audience::Everyone, changes).unwrap();
+                      let applied = began.elapsed();
+                      c.seal();
+                      took.push(applied);
+                  }
+                  let one = std::sync::Arc::ptr_eq(&of(&copies[0]), &of(&copies[2]));
+                  println!("RD {many} tiles, {} KB: the first, second and third copy after {took:?}; one ground: {one}", bytes >> 10);
+              }
+              // Six changes of the ground in one part, as six copies in a row take it.
+              let six = |by: i64| -> Vec<Change> {
+                  (0..6)
+                      .map(|k| Change::Rows {
+                          node,
+                          field: TILES,
+                          rows: vec![tile(k, k, &move |x, z| hills(x, z) + by)],
+                          len: None,
+                      })
+                      .collect()
+              };
+              let mut copies: Vec<World> = (0..4).map(|_| rd_copy(&w)).collect();
+              for by in [9, 18] {
+                  let mut took = Vec::new();
+                  for c in copies.iter_mut() {
+                      let changes = six(by);
+                      let began = std::time::Instant::now();
+                      c.apply(node, Audience::Everyone, changes).unwrap();
+                      took.push(began.elapsed());
+                  }
+                  let one = (1..4).filter(|k| std::sync::Arc::ptr_eq(&of(&copies[0]), &of(&copies[*k])));
+                  println!("RD six changes of the ground in one part: {took:?}; one ground with the first: {}", one.count());
+              }
+          }
+          RD_END
+      - name: Copies that take random changes
+        run: cargo test -p replica --test blocks --locked -- rd_copies --nocapture 2>&1 | tail -80
+      - name: What it costs
+        if: ${{ !cancelled() }}
+        run: cargo test -p replica --release --test blocks --locked -- rd_what --nocapture --test-threads=1 2>&1 | tail -40
