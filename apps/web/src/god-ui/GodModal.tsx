@@ -7,7 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { closeGod, presenceWord, sendCommand, showSection, ticketStatus, useGod, withdrawCommand, type Ticket } from './god-store.ts';
 import { canFly, flyTo, viewNow } from './camera.ts';
-import { aboutOf, choose, partsOf, useChosen } from './message-about.ts';
+import { ANY_VIEW, aboutOf, choose, chosen, partsOf, roomFor, sendView, useChosen, useViewGoes, type Part } from './message-about.ts';
 import { buildNodes } from '../v2-engine/creator-build.ts';
 import { clockAt } from '../agent-presence.ts';
 import { copyText } from '../clipboard.ts';
@@ -137,16 +137,21 @@ function GodConsole({ paired, tools, prayers }: { paired: boolean; tools: ReactN
   const [text, setText] = useDraft(`god:${worldKey}`), [sending, setSending] = useState(false), [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
   const box = useRef<HTMLTextAreaElement>(null);
-  // what the command is about, as the line under the box shows it: what is chosen in Build, and the view unless left out
-  const v2 = !!inbox?.v2, picked = useChosen(), [noView, setNoView] = useState(false);
-  const about = v2 ? aboutOf(picked, buildNodes()) : null, seen = v2 && !noView && canFly();
+  // what the command is about, as the line under the box shows it: what is chosen in Build, and the view unless left
+  // out; `goes` has room beside the words, `left` has none, and the line says both
+  const v2 = !!inbox?.v2, picked = useChosen(), viewGoes = useViewGoes(), nodes = buildNodes(), flies = v2 && canFly();
+  const all = v2 ? { ...aboutOf(picked, nodes), ...(flies && viewGoes ? { view: ANY_VIEW } : {}) } : null, { about: goes, left } = roomFor(text.trim(), all);
   // phones: no focus on open, so the keyboard does not cover the sheet
   useEffect(() => { if (open && !(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches)) box.current?.focus(); }, [open]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   const send = async () => {
     const t = text.trim(); if (sending || !t) return;
     setSending(true); setError('');
-    try { const view = seen ? viewNow() : null; await sendCommand(t, about || view ? { ...about, ...(view ? { view } : {}) } : null); setText(''); choose(null); }
+    try {
+      const { view: shown, ...rest } = goes ?? {}, view = shown ? viewNow() : null;
+      await sendCommand(t, { ...rest, ...(view ? { view } : {}) }); setText('');
+      if (chosen() === picked) choose(null); // another thing chosen while it was being sent is the next message's
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'That did not reach the world. Try again.'); }
     finally { setSending(false); box.current?.focus(); }
   };
@@ -160,7 +165,7 @@ function GodConsole({ paired, tools, prayers }: { paired: boolean; tools: ReactN
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
       <button type="submit" className="gm-send" disabled={sending || !text.trim()}>{sending ? 'Sending…' : 'Send'}</button>
     </form>
-    <AboutLine parts={[...partsOf(about), ...(seen ? [{ key: 'view' as const, words: 'your view' }] : [])]} leaveOut={(k) => { if (k === 'view') setNoView(true); else { const { [k]: _, ...rest } = picked ?? {}; choose(rest); } }} />
+    <AboutLine parts={partsOf(goes, nodes)} left={partsOf(all, nodes).filter((p) => left.includes(p.key))} viewOff={flies && !viewGoes} leaveOut={(k) => { if (k === 'view') sendView(false); else { const { [k]: _, ...rest } = picked ?? {}; choose(rest); } }} />
     <p className="gm-under" data-direct-chat="1">You can also give instructions directly in your agent’s chat.</p>
     <p className="gm-under">
       {waiting > 0 ? <b data-queued={waiting}>{waiting === 1 ? '1 command' : `${waiting} commands`} {reads ? 'in the queue' : 'waiting for your agent'}</b>
@@ -175,11 +180,14 @@ function GodConsole({ paired, tools, prayers }: { paired: boolean; tools: ReactN
   </div>;
 }
 
-/** What goes with the command, each part removable: nothing goes that is not shown here. */
-function AboutLine({ parts, leaveOut }: { parts: ReturnType<typeof partsOf>; leaveOut: (key: 'selected' | 'box' | 'point' | 'view') => void }) {
-  if (!parts.length) return null;
-  return <p className="gm-under gm-about" data-about={parts.map((p) => p.key).join(' ')}>about: {parts.map((p, i) => <span key={p.key} className="gm-about-part">{i > 0 && ' · '}{p.key === 'selected' ? <b>{p.words}</b> : p.words}
-    <button type="button" className="gm-textbtn" data-about-drop={p.key} aria-label={`Leave out ${p.words}`} title="Leave this out: your agent is not told" onClick={() => leaveOut(p.key)}>×</button></span>)}</p>;
+/** What goes with the command, each part removable: nothing goes that is not shown here, and what is shown and has no
+ *  room beside a long text is said not to go. */
+function AboutLine({ parts, left, viewOff, leaveOut }: { parts: ReturnType<typeof partsOf>; left: ReturnType<typeof partsOf>; viewOff: boolean; leaveOut: (key: Part) => void }) {
+  if (!parts.length && !left.length && !viewOff) return null;
+  return <p className="gm-under gm-about" data-about={parts.map((p) => p.key).join(' ')}>{parts.length > 0 && 'about: '}{parts.map((p, i) => <span key={p.key} className="gm-about-part">{i > 0 && ' · '}{p.key === 'selected' ? <b>{p.words}</b> : p.words}
+    <button type="button" className="gm-textbtn" data-about-drop={p.key} aria-label={`Leave out ${p.words}`} title="Leave this out: your agent is not told" onClick={() => leaveOut(p.key)}>×</button></span>)}
+    {left.length > 0 && <span role="status" data-about-left={left.map((p) => p.key).join(' ')}>{parts.length > 0 && ' · '}Your text is too long to send {left.map((p) => p.words).join(', ')} with it.</span>}
+    {viewOff && <button type="button" className="gm-textbtn" data-about-add="view" title="Tell your agent where you stand and look" onClick={() => sendView(true)}>add your view</button>}</p>;
 }
 
 /** #9886: what a v2 world's command came to when nobody answered it, as far as this page knows; null while it is open. */

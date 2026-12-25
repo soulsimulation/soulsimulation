@@ -62,7 +62,7 @@ const { keepGodHint } = await import('./god-early.ts');
 const { v2Creator } = await import('./god-api.ts');
 const { godState, sendCommand, watchInbox } = await import('./god-store.ts');
 const { CHECKING_MOST_MS } = await import('./god-agent-state.ts');
-const { choose } = await import('./message-about.ts');
+const { choose, chosen, sendView } = await import('./message-about.ts');
 const { setBuildNodes } = await import('../v2-engine/creator-build.ts');
 const { OwnerGod } = await import('./GodModal.tsx');
 const { AGENT_NOW_MS } = await import('../v2-engine/creator-socket.ts');
@@ -193,10 +193,13 @@ async function commanding(account: string, listening = true) {
   const ws = () => Ws.made.at(-1)!;
   const signIn = async () => { ws().opens(); await settle(); ws().signsIn(); ws().says(true, listening); await settle(); };
   await signIn();
-  const box = create('div'), root = createRoot(box as unknown as Element);
-  await act(async () => root.render(<OwnerGod connectUrl="https://soul.example/w/eden/creator.md" grant={GRANT} tools={null} forsake={null} paired ownTools />));
+  const box = create('div'), shown = () => <OwnerGod connectUrl="https://soul.example/w/eden/creator.md" grant={GRANT} tools={null} forsake={null} paired ownTools />;
+  let root = createRoot(box as unknown as Element);
+  await act(async () => root.render(shown()));
   const button = (words: string) => box.buttons().filter((b) => b.textContent === words);
   return { box, ws, signIn, button,
+    /** The panel closed, and opened again. */
+    again: async () => { await act(async () => root.unmount()); root = createRoot(box as unknown as Element); await act(async () => root.render(shown())); await settle(); },
     send: async (text: string) => { await act(async () => { await sendCommand(text); }); await settle(); },
     press: async (b: Node_) => { await act(async () => { (Object.entries(b).find(([k]) => k.startsWith('__reactProps$'))![1] as { onClick(): void }).onClick(); }); await settle(); },
     done: async () => { stop(); await act(async () => root.unmount()); o.done(); } };
@@ -286,16 +289,25 @@ test('#9886: "Agent listening" only when the agent\'s client says that somebody 
   } finally { await g.done(); }
 });
 
+test('the view, once left out, stays out when the panel is opened again, until it is put back', async () => {
+  const w = globalThis.window as unknown as { __soulsEntity?: unknown }, was = w.__soulsEntity; w.__soulsEntity = { camera: {} };
+  const g = await commanding('acct_view'), by = (a: string) => g.box.buttons().find((b) => b.getAttribute(a) === 'view')!;
+  try {
+    assert.match(g.box.textContent, /about: your view/);
+    await g.press(by('data-about-drop')); assert.doesNotMatch(g.box.textContent, /about:/);
+    await g.again(); assert.doesNotMatch(g.box.textContent, /about:/, 'opened again');
+    await g.press(by('data-about-add')); assert.match(g.box.textContent, /about: your view/);
+  } finally { sendView(true); w.__soulsEntity = was; await g.done(); }
+});
+
 test('what is selected in Build goes with the command: shown first, each part can be left out, once only, and the log keeps the owner\'s words', async () => {
   const S = '1a'.repeat(16), g = await commanding('acct_about');
-  setBuildNodes(() => new Map([[`${S}.3`, { id: `${S}.3`, kind: 'eden:park_bench@x', parent: `${S}.2`, texts: { 4: 'green bench' } }]]) as never);
-  const submit = async (words: string) => {
-    const props = (n: Node_) => Object.entries(n).find(([k]) => k.startsWith('__reactProps$'))![1] as Record<string, (e: unknown) => void>;
-    const all = (n: Node_, name: string): Node_[] => [...(n.nodeName === name ? [n] : []), ...n.childNodes.flatMap((c) => all(c, name))];
-    await act(async () => props(all(g.box, 'TEXTAREA')[0]).onChange({ target: { value: words } }));
-    await act(async () => props(all(g.box, 'FORM')[0]).onSubmit({ preventDefault() {} })); await settle();
-  };
-  const line = `about: {"selected":[{"id":"${S}-3","name":"green bench","kind":"eden:park_bench"}]}`, spot = 'about: {"point":[1,0,2]}';
+  setBuildNodes(() => new Map([[`${S}.3`, { id: `${S}.3`, kind: 'eden:park_bench@x', parent: `${S}.2`, texts: { 4: 'green bench' } }], [`${S}.4`, { id: `${S}.4`, kind: 'eden:lamp@x', parent: `${S}.2` }]]) as never);
+  const props = (n: Node_) => Object.entries(n).find(([k]) => k.startsWith('__reactProps$'))![1] as Record<string, (e: unknown) => void>;
+  const all = (n: Node_, name: string): Node_[] => [...(n.nodeName === name ? [n] : []), ...n.childNodes.flatMap((c) => all(c, name))];
+  const write = (words: string) => act(async () => props(all(g.box, 'TEXTAREA')[0]).onChange({ target: { value: words } }));
+  const submit = async (words: string) => { await write(words); await act(async () => props(all(g.box, 'FORM')[0]).onSubmit({ preventDefault() {} })); await settle(); };
+  const line = `about: {"selected":[{"id":"${S}-3"}]}`, spot = 'about: {"point":[1,0,2]}';
   try {
     assert.doesNotMatch(g.box.textContent, /about:/, 'nothing chosen and no world drawn: no line');
     await act(async () => choose({ selected: `${S}.3` })); await settle();
@@ -310,5 +322,16 @@ test('what is selected in Build goes with the command: shown first, each part ca
     await pass(12_000);
     assert.deepEqual(godState().inbox?.log?.map((t) => [t.text, t.about]), [['put a lamp here', 'the spot you clicked'], ['and now the one beside it', undefined], ['make THAT one red', 'green bench']]);
     assert.doesNotMatch(g.box.textContent, /"id"|\{/);
+    // a text with no room beside it: said before it is sent
+    await act(async () => choose({ selected: `${S}.3` })); await settle();
+    const long = 'ж'.repeat(990); await write(long);
+    assert.match(g.box.textContent, /Your text is too long to send green bench with it/); assert.doesNotMatch(g.box.textContent, /about: green bench ×/);
+    await submit(long);
+    assert.equal(g.ws().puts[3], long);
+    // another thing chosen while a command is on its way stays chosen
+    await act(async () => choose({ selected: `${S}.3` })); await settle();
+    await write('and THAT one');
+    await act(async () => { props(all(g.box, 'FORM')[0]).onSubmit({ preventDefault() {} }); choose({ selected: `${S}.4` }); }); await settle();
+    assert.deepEqual([g.ws().puts[4], chosen()], [`and THAT one\n${line}`, { selected: `${S}.4` }]);
   } finally { setBuildNodes(null); choose(null); await g.done(); }
 });

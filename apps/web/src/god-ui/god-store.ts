@@ -8,6 +8,7 @@ import { apiPath } from '../world-path.ts';
 import { userAuthHeaders } from '../auth-session.ts';
 import { v2Creator } from './god-api.ts';
 import { withAbout, wordsOf, type About } from './message-about.ts';
+import { buildNodes } from '../v2-engine/creator-build.ts';
 
 /** G5: one view ('agent'); 'forsake' is the danger zone that takes the modal over (hand the world on, or archive it). */
 export type Section = 'agent' | 'forsake';
@@ -52,7 +53,7 @@ function freshInbox(inbox: GodInbox, now = Date.now()): GodInbox {
 
 /** The log with each command's words as the owner typed them; what it was about beside them. */
 function spoken(inbox: GodInbox): GodInbox {
-  const of = (t: Ticket): Ticket => { const w = wordsOf(t.text); return w.text === t.text ? t : { ...t, ...w, whole: t.text }; };
+  const of = (t: Ticket): Ticket => { const w = wordsOf(t.text, buildNodes()); return w.text === t.text ? t : { ...t, ...w, whole: t.text }; };
   return { ...inbox, latest: inbox.latest && of(inbox.latest), ...(inbox.log ? { log: inbox.log.map(of) } : {}) };
 }
 
