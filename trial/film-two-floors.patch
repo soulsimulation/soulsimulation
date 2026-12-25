@@ -1,0 +1,65 @@
+diff --git a/tools/playtest/rack-bay/input-path.mjs b/tools/playtest/rack-bay/input-path.mjs
+index ba0baacc22..b52dea6b1f 100644
+--- a/tools/playtest/rack-bay/input-path.mjs
++++ b/tools/playtest/rack-bay/input-path.mjs
+@@ -3,6 +3,7 @@ export function inputPath(kind) {
+   const file = new Map([
+     ['mars:deck_single', 'construction/deck_single'],
+     ['mars:shade_site', 'carpentry/shade_site'],
++    ['mars:deck_row_2_storey_2', 'construction/deck_row_2_storey_2'],
+   ]).get(kind);
+   if (!file) throw new Error(`unknown build plan ${kind}`);
+   return new URL(`../../../content/kinds/${file}.json`, import.meta.url);
+diff --git a/tools/playtest/rack-bay/site.mjs b/tools/playtest/rack-bay/site.mjs
+index eeea9eb466..05b738b58e 100644
+--- a/tools/playtest/rack-bay/site.mjs
++++ b/tools/playtest/rack-bay/site.mjs
+@@ -70,6 +70,10 @@ const SITES = {
+     name: 'rack-deck-site', what: 'A deck bay ready to build.',
+     about: 'One deck plan and thirteen loose parts.', footprint_m: [18, 14],
+   },
++  'mars:deck_row_2_storey_2': {
++    name: 'rack-two-floors-site', what: 'A rack of two bays and two floors ready to build.',
++    about: 'One deck plan and forty-three loose parts.', footprint_m: [22, 24],
++  },
+   'mars:shade_site': {
+     name: 'timber-shade-site', what: 'A timber shade ready to build.',
+     about: 'One shade plan and five loose parts.', footprint_m: [4, 6],
+@@ -551,7 +555,7 @@ async function scratchDir() {
+   return mkdtemp(join(local, 'rack-site-'));
+ }
+ 
+-async function simulatedHarness(dir, signal) {
++export async function simulatedHarness(dir, signal, { history = false } = {}) {
+   const { startOldPage } = await import('../arena/new-engine/old-page.mjs');
+   const { creatorGrantOf, newWorld, pairFolder, testOwner } = await import('./staged.mjs');
+   const cleanups = [];
+@@ -559,7 +563,7 @@ async function simulatedHarness(dir, signal) {
+     async start() {
+       const stack = await startOldPage({
+         template: 'worlds/templates/empty/genesis.json', dir: join(dir, 'stack'),
+-        create: true, history: false, pinnedArtifacts: true, signal,
++        create: true, history, pinnedArtifacts: true, signal,
+       });
+       cleanups.push(() => stack.stop());
+       const owner = testOwner(stack.base);
+@@ -615,6 +619,7 @@ async function simulatedHarness(dir, signal) {
+       return {
+         god,
+         page: world,
++        worldDir: join(stack.world.dir, 'world'),
+         async addSeat(label) {
+           const run = await pair(label, false);
+           const cli = async (...words) => (await run(words)).answer;
+diff --git a/tools/playtest/rack-bay/v1-build-plan.mjs b/tools/playtest/rack-bay/v1-build-plan.mjs
+index fe6c4bbf00..e9d04376a2 100644
+--- a/tools/playtest/rack-bay/v1-build-plan.mjs
++++ b/tools/playtest/rack-bay/v1-build-plan.mjs
+@@ -4,6 +4,7 @@ import { inputPath } from './input-path.mjs';
+ 
+ const revisions = new Map([
+   ['mars:deck_single', [13, '596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887']],
++  ['mars:deck_row_2_storey_2', [43, '7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7']],
+   ['mars:shade_site', [5, '0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444']],
+ ]);
+ 
