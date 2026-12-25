@@ -313,14 +313,15 @@ The way back to such a build is `--into-one-piece`, on a build that reads blocks
 ground is no larger than one record may hold.\n\
 For a world that no such build can serve there is a copy: `before-blocks` in the world's folder, the world as it stood \
 at the start that turned it. By going back to it everything since is lost: what Souls did, said and made, every edit, \
-and who joined; and the world's public history, which begins anew in a fresh place in its store, or, where its log was \
-ever cut, does not go on at all.";
+who joined, and the public history. It can be served only where the world's log was never cut (its folder then has no \
+`log.cut`).";
 
 /// What a person reads before a world is turned back.
 pub const BACK: &str = "\
 Nothing of the world is lost by this. Once it is in one piece, a build from before tiles were kept in blocks reads it, \
-and a rollback to one is allowed. Each land edit then writes the whole ground again. While a ground was too large for one \
-piece, the public history of those days plays only on builds that read blocks.";
+and a rollback to one is allowed. Each land edit then writes the whole ground again. A build from \
+before cannot read the land edits made between the two turns: while it serves, the world's archive and public history \
+stand still (`archive`: `stopped`), and a build that reads blocks brings them up to date once it serves again.";
 
 /// How long the world's own word on the step is waited for once it serves: its first checkpoint in the new form.
 const SAID_WITHIN: Duration = Duration::from_secs(60);
@@ -602,11 +603,17 @@ impl Deploy<'_> {
             served: Some(&served),
             under,
         };
+        // Whether the ground fits in one piece is asked of the world as it is now: some records ago it may have held land
+        // that its creator has taken back since.
+        let window = match ask.into {
+            Form::Blocks => self.window,
+            Form::OnePiece => 0,
+        };
         let r = rehearse_after(
             of,
             &state,
             &scratch,
-            self.window,
+            window,
             &self.canary,
             probe,
             &after,

@@ -2842,7 +2842,10 @@ impl Place {
         let aside = self.base.join("aside");
         std::fs::rename(&dir, &aside).unwrap();
         copy_all(&aside, &dir);
-        for gone in ["log", "log.cut", "checkpoints", "views", "tiles.step", "before-blocks"] {
+        for gone in [
+            "log", "log.cut", "checkpoints", "views", "tiles.step", "before-blocks", "history", "history.pending",
+            "stream-backup",
+        ] {
             let at = dir.join(gone);
             let _ = if at.is_dir() { std::fs::remove_dir_all(&at) } else { std::fs::remove_file(&at) };
         }
@@ -2863,6 +2866,17 @@ impl Place {
         self.pin(&old);
         self.w.dir = dir;
         self.moments.clear();
+        if copied.first > 0 {
+            // Its first records are in the store's old place alone, and a claim in a fresh one starts at 0.
+            std::thread::sleep(Duration::from_secs(8));
+            let log = std::fs::read_to_string(self.base.join("unit/log")).unwrap_or_default();
+            let last = log.lines().rev().find(|l| l.starts_with("worldd serve: ")).map(str::to_owned);
+            println!("SEEN {stage}: a copy whose log was cut does not serve in a fresh place: {last:?}");
+            let refused = last.is_some_and(|l| l.contains("restart-gap"));
+            self.ask(&format!("{stage}: of a world whose log was cut it is refused by name, as the runbook says"), refused, "");
+            let _ = self.systemctl(&["stop", &unit]).status();
+            return;
+        }
         self.take_up();
         self.lost.borrow_mut().clear();
         self.answers(stage, &old);
@@ -3028,8 +3042,11 @@ fn turned(tag: &str) {
     p.nothing_else("8 old again", &before.state, &hands);
     p.dig("8 old again", 1300);
     p.walk_and_talk("8 old again", 11, TALK);
+    // Its archive cannot read the land edits between the turns: it waits, and the newer build catches up (10, 12).
+    p.only_seen = true;
     p.history("8 old again");
     p.healthy("8 old again", None);
+    p.only_seen = false;
 
     // The copy: the older build starts on it, by itself, with no store.
     let alone = p.base.join("alone");
@@ -3056,6 +3073,8 @@ fn turned(tag: &str) {
     let before = p.seen_still();
     let ok = p.forward();
     p.arrived("10 new", &new, ok, &before, &hands);
+    p.history("10 new");
+    p.healthy("10 new", Some(0));
     let (ok, said) = p.tiles_command(&["--remove-copy"]);
     let gone = !p.w.dir.join("before-blocks").exists();
     p.ask("10 new: the copy goes when its operator says so", ok && gone, said);
@@ -3131,8 +3150,32 @@ fn a_world_whose_log_was_cut_is_turned() {
     p.nothing_else("3 started again", &before.state, &[]);
     p.history("3 started again");
     p.healthy("3 started again", Some(0));
+    let before = p.seen_still();
+    let ok = p.switched(|p| p.tiles_command(&["--into-one-piece", "--window-s", "10"]).0);
+    p.arrived("4 turned back", &new, ok, &before, &[]);
+    p.nothing_else("4 turned back", &before.state, &[]);
+    p.dig("4 turned back", 1100);
+    p.walk_and_talk("4 turned back", 3, TALK);
+    p.history("4 turned back");
+    p.healthy("4 turned back", Some(0));
+    p.restored("4 turned back, from its store", "THERE_OLD", true, &[]);
+    let before = p.seen_still();
+    let ok = p.back();
+    p.arrived("5 old again", &old, ok, &before, &[]);
+    p.nothing_else("5 old again", &before.state, &[]);
+    p.dig("5 old again", 1300);
+    p.walk_and_talk("5 old again", 3, TALK);
+    p.only_seen = true;
+    p.history("5 old again");
+    p.healthy("5 old again", None);
+    p.only_seen = false;
+    let before = p.seen_still();
+    let ok = p.forward();
+    p.arrived("6 new", &new, ok, &before, &[]);
+    p.history("6 new");
+    p.healthy("6 new", Some(0));
     let now = p.seen_still();
-    p.the_copy_by_the_runbook("4 the copy", &then, &now);
+    p.the_copy_by_the_runbook("7 the copy", &then, &now);
     p.done();
 }
 
