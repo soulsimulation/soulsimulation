@@ -9,7 +9,7 @@ import { KIND_MODELS } from './kind-models.ts';
 export const WALK = 112, CHANGE = 113;
 
 /** What a node's record keeps of them: each field's canonical bytes, and from when the change holds, world µs. `stands`: the
- *  row it stands at, for want of a replica that reads the walk (`ifRead`). */
+ *  row it stands at, for want of a walk, or of a replica that reads it (`ifRead`). */
 export type Roam = { walk: Uint8Array; change?: Uint8Array; since?: number; stands?: readonly number[] };
 
 /** The replica's `roamAt`: `count` rows from `from` on, `step` µs apart, each [`ROW`] whole numbers; throws by name. */
@@ -46,14 +46,14 @@ function placed({ pos: [x, y, z], rot: [w, a, b, c] }: { pos: readonly number[];
   return [x, y, z, fx / f * 1e6, (fz / f || (fx ? 0 : 1)) * 1e6, 0, 0, STANDS, 0, 0];
 }
 /** `rec` as it is, when the replica `roamAt` is of can say where the thing is. The replica is the world's own copy: an older one
- *  has no such reading, or none of this walk. Then a thing whose kind has a look of its own (`models`) is one the world moves all
- *  the same, and stands where it was placed (#10510); any other is no longer one, and is drawn there like a chair or a lamp. */
-export function ifRead<T extends { id?: string; kind?: string; pos?: readonly number[]; rot?: readonly number[]; roam?: Roam }>(rec: T, roamAt: RoamAt | undefined, models: Readonly<Record<string, string>> = KIND_MODELS): T {
+ *  has no such reading, or none of this walk. And a thing may have no walk at all: just placed, or put where there is no ground to
+ *  walk on. Then one whose kind has a look of its own (`models`) is one the world moves all the same, and stands where it was
+ *  placed (#10510, #10178), unless it is in a slot, where what holds it says how it lies; any other is drawn like a chair or a lamp. */
+export function ifRead<T extends { id?: string; kind?: string; slot?: number | null; pos?: readonly number[]; rot?: readonly number[]; roam?: Roam }>(rec: T, roamAt: RoamAt | undefined, models: Readonly<Record<string, string>> = KIND_MODELS): T {
   const r = rec.roam;
-  if (!r) return rec;
-  try { if (roamAt?.(r.walk, r.change ?? none, BigInt(r.since ?? 0), BigInt(STEP_US), 1).length === ROW) return rec; } catch { /* it refuses the walk */ }
-  if (rec.pos && rec.rot && Object.hasOwn(models, rec.kind?.split('@')[0] ?? '')) rec.roam = { walk: r.walk, stands: placed({ pos: rec.pos, rot: rec.rot }) };
-  else delete rec.roam;
+  if (r) try { if (roamAt?.(r.walk, r.change ?? none, BigInt(r.since ?? 0), BigInt(STEP_US), 1).length === ROW) return rec; } catch { /* it refuses the walk */ }
+  if (rec.pos && rec.rot && rec.slot == null && Object.hasOwn(models, rec.kind?.split('@')[0] ?? '')) rec.roam = { walk: r?.walk ?? none, stands: placed({ pos: rec.pos, rot: rec.rot }) };
+  else if (r) delete rec.roam;
   return rec;
 }
 

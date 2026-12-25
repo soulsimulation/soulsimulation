@@ -1043,9 +1043,7 @@ impl Bundler {
         if self.grounds.is_none() && Named::turns(e, self.root) {
             let mut list = told.unwrap_or_else(|| vec![e.clone()]);
             let mut grounds = Named::default();
-            if let Some(turn) = list.iter_mut().find(|e| Named::turns(e, self.root)) {
-                grounds.turned(turn, &self.after)?;
-            }
+            list.extend(grounds.turned(e, &self.after)?);
             self.grounds = Some(grounds);
             return Ok(Some(list));
         }
@@ -1065,9 +1063,9 @@ impl Bundler {
     }
 
     /// Both of the public's states at `sequence`: an entry not told leaves a gap, and what is told instead of one may be
-    /// several. The whole world's state checks that the log itself has none.
-    fn next(&mut self, sequence: u64) {
-        if self.shown.is_some() {
+    /// several (`more`: another after the first). The whole world's state checks that the log itself has none.
+    fn next(&mut self, sequence: u64, more: bool) {
+        if self.shown.is_some() || more {
             self.before.next = sequence;
             self.after.next = sequence;
         }
@@ -1159,8 +1157,9 @@ impl Bundler {
             let mut done = Vec::new();
             for (offset, whole) in part.effects.iter().enumerate() {
                 let told = self.told(header, whole)?;
-                for e in told.as_deref().unwrap_or(std::slice::from_ref(whole)) {
-                    self.next(e.envelope.sequence);
+                let told = told.as_deref().unwrap_or(std::slice::from_ref(whole));
+                for (k, e) in told.iter().enumerate() {
+                    self.next(e.envelope.sequence, k > 0);
                     self.after.apply_entry(header, e)?;
                     let start = match mode.anchor {
                         Some(anchor) => e
@@ -1281,7 +1280,7 @@ impl Bundler {
                     }
                     self.before.apply_entry(header, e)?;
                 }
-                self.next(whole.envelope.sequence + 1);
+                self.next(whole.envelope.sequence + 1, false);
             }
             Ok(done)
         })();
@@ -1310,8 +1309,9 @@ impl Bundler {
         let part = Part::read(bytes)?;
         for whole in &part.effects {
             let told = self.told(header, whole)?;
-            for e in told.as_deref().unwrap_or(std::slice::from_ref(whole)) {
-                self.next(e.envelope.sequence);
+            let told = told.as_deref().unwrap_or(std::slice::from_ref(whole));
+            for (k, e) in told.iter().enumerate() {
+                self.next(e.envelope.sequence, k > 0);
                 let start = e.envelope.at.div_euclid(WINDOW) * WINDOW;
                 let start = not_before(self.open.as_ref().map(|(s, _, _)| *s), start);
                 if self.open.as_ref().is_some_and(|(s, _, _)| *s != start) {
@@ -1333,7 +1333,7 @@ impl Bundler {
                 }
                 self.before.apply_entry(header, e)?;
             }
-            self.next(whole.envelope.sequence + 1);
+            self.next(whole.envelope.sequence + 1, false);
         }
         Ok(done)
     }

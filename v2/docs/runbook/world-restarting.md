@@ -58,6 +58,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   "do":"…"}` with the command to run while the world is stopped. The field is gone at the first start with entries.
   This is decided: a world that stays down is worse than one with a hole. Its things of those kinds keep what the world
   has recorded of them, an act or edit that needs their rules is refused, and they are whole again with the entries.
+- **A world turned to tiles in blocks** (#10197). `health.json` has `"tiles":{"state":"…","said":"…"}` in a world
+  whose operator ever asked for it: `asked`, `begun`, `turning`, `turned` or `refused`, and why. Only an operator's
+  command starts it: [the runbook](deploy-and-roll-back.md#a-worlds-tiles-in-blocks).
 - **An entry file that can't be read** (#10016). The start passes it over, says `worldd: entries.unread: <file>: <why>`
   for each, and `health.json` has `"entries":{"state":"unread","files":<n>,"do":"…"}`. Its kind is as one of a world
   with no entries, above, and every other kind is served. Bring the file back from a backup while the world is stopped;

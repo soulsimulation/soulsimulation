@@ -313,6 +313,7 @@ impl Place {
             std::fs::create_dir_all(base.join(d)).unwrap();
         }
         let base = base.canonicalize().unwrap();
+        std::fs::write(base.join("backup.key"), "a test passphrase, never production's\n").unwrap();
         let ctl = base.join("bin/systemctl");
         std::fs::write(&ctl, SYSTEMCTL).unwrap();
         let mode = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755);
@@ -402,6 +403,9 @@ impl Place {
             .env("WORLDD_MACHINE", "one")
             .env("BRAIN_MODE", "fake")
             .env("SOULS_SLEEP", if self.alarms.is_some() { "1" } else { "0" })
+            .env("SOULS_BACKUP_URL", self.stand_in.url("backups"))
+            .env("SOULS_BACKUP_KEY_FILE", self.base.join("backup.key"))
+            .env("SOULS_BACKUP_SHIP_S", "2")
             .env("UNIT_RAW", &self.raw)
             .env("UNIT_RAW_BUILD", if self.raw.is_empty() { "" } else { "cutter" })
     }
@@ -1104,7 +1108,10 @@ impl Place {
         .unwrap();
         let store = supervisor::bucket::Under {
             store,
-            prefix: format!("h/{}/{}/", self.name, to_hex(&self.w.root.scope().0)),
+            prefix: match std::fs::read_to_string(self.w.dir.join("generation")) {
+                Ok(l) => format!("g/{}/h/{}/{}/", l.trim(), self.name, to_hex(&self.w.root.scope().0)),
+                Err(_) => format!("h/{}/{}/", self.name, to_hex(&self.w.root.scope().0)),
+            },
         };
         for (when, at, stood) in self.moments.clone() {
             let until = Instant::now() + Duration::from_secs(90);
@@ -2703,13 +2710,17 @@ impl Place {
     /// Every field of every thing is what `before` had, but for the word that the tiles are in blocks and what the
     /// running world writes of its hour, light and weather; bodies' rows are asked by [`Place::compare`].
     fn nothing_else(&mut self, stage: &str, before: &State, hands: &[Id]) {
+        let after = self.state();
+        self.the_same(stage, before, &after, hands);
+    }
+
+    fn the_same(&mut self, stage: &str, before: &State, after: &State, hands: &[Id]) {
         use replica::{sky, time};
         let of_time = [
             time::F_CLOCK_WORLD, time::F_CLOCK_REAL, time::F_CLOCK_RATE, sky::F_LIGHT, sky::F_LIGHT_NEXT,
             sky::F_DATE, sky::F_WEEKDAY, sky::F_DAY_NEXT, sky::F_WEATHER, sky::F_CLOUD, sky::F_RAIN, sky::F_WIND,
             sky::F_WEATHER_NEXT, sky::F_STRIKE,
         ];
-        let after = self.state();
         let mut other = Vec::new();
         for (id, b) in &before.nodes {
             if hands.contains(id) {
@@ -2733,6 +2744,124 @@ impl Place {
             other.is_empty(),
             &other,
         );
+    }
+
+    /// The world rebuilt from its store alone, as after a lost machine (`ops world-restore`): its log is the world's own,
+    /// and the build `which` names starts on it by itself, with no store, and has the world as it is; or, where it is not
+    /// to (`reads` not), what it does is only said.
+    fn restored(&mut self, stage: &str, which: &str, reads: bool, hands: &[Id]) {
+        let before = self.seen_still();
+        // What was written last is shipped within seconds.
+        std::thread::sleep(Duration::from_secs(12));
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let to = self.base.join(format!("rs{n}"));
+        let (dir, store) = (to.display().to_string(), self.stand_in.url("souls"));
+        let args = ["world-restore", self.name.as_str(), "--to", &dir, "--store", &store];
+        let (ok, said) = self.run(&given("THERE_BIN").join("ops"), &args);
+        self.ask(&format!("{stage}: it is rebuilt from its store"), ok, said.lines().last());
+        if !ok {
+            return;
+        }
+        self.keep();
+        let found = sim::log::look(&to.join("log")).expect("the rebuilt log reads");
+        let (first, end) = (found.first, found.first + found.records.len() as u64);
+        let same = (first..).zip(&found.records).all(|(n, r)| self.kept.borrow().get(&n).is_none_or(|k| k == r));
+        self.ask(
+            &format!("{stage}: its records are the world's, all of those that were there before"),
+            same && end >= before.records as u64,
+            (first, end, before.records),
+        );
+        let socket = self.base.join(format!("run/rs{n}.sock"));
+        let log = std::fs::File::create(self.base.join(format!("rs{n}.log"))).unwrap();
+        let mut child = Command::new(given(which))
+            .args(["serve", "--dir"])
+            .arg(&to)
+            .arg("--socket")
+            .arg(&socket)
+            .args(["--machine", "other"])
+            .env("BRAIN_MODE", "fake")
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(120);
+        let mut up = false;
+        while !up && Instant::now() < until && child.try_wait().unwrap().is_none() {
+            up = UnixStream::connect(&socket).is_ok();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::thread::sleep(Duration::from_secs(5));
+        let ended = child.try_wait().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        let said = std::fs::read_to_string(self.base.join(format!("rs{n}.log"))).unwrap_or_default();
+        let last: Vec<&str> = said.lines().rev().take(4).collect();
+        let step = std::fs::read_to_string(to.join("tiles.step")).unwrap_or_default();
+        println!("SEEN {stage}: {which} on it: up {up}, ended {ended:?}, tiles.step {step:?}, last words {last:?}");
+        if !reads {
+            return;
+        }
+        self.ask(&format!("{stage}: {which} serves it"), up && ended.is_none(), ended);
+        let found = sim::log::look(&to.join("log")).expect("its log reads");
+        let mut all = self.kept.borrow().clone();
+        let _ = all.split_off(&found.first);
+        all.extend((found.first..).zip(found.records));
+        let parts = all.values().filter(|r| !sim::recorder::is_input(r));
+        let parts: Vec<_> = parts.map(|r| replica::effects::Part::read(r).unwrap()).collect();
+        let is = self.copy(&parts).tree().to_state();
+        self.the_same(&format!("{stage}: rebuilt"), &before.state, &is, hands);
+        let _ = std::fs::remove_dir_all(&to);
+    }
+
+    /// The copy put in place of a world that no build can serve, by the runbook's words; `old` goes on with it. What of
+    /// `now` is not in it is said.
+    fn the_copy_by_the_runbook(&mut self, stage: &str, then: &Seen, now: &Seen) {
+        let unit = format!("worldd@{}.service", self.name);
+        self.let_go();
+        assert!(self.systemctl(&["stop", &unit]).status().unwrap().success());
+        let list = |d: &Path| {
+            let mut all: Vec<_> =
+                std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            all.sort();
+            all
+        };
+        let dir = self.w.dir.clone();
+        println!("SEEN {stage}: the folder has {:?}", list(&dir));
+        println!("SEEN {stage}: the copy has {:?}", list(&dir.join("before-blocks")));
+        let aside = self.base.join("aside");
+        std::fs::rename(&dir, &aside).unwrap();
+        copy_all(&aside, &dir);
+        for gone in ["log", "log.cut", "checkpoints", "views", "tiles.step", "before-blocks"] {
+            let at = dir.join(gone);
+            let _ = if at.is_dir() { std::fs::remove_dir_all(&at) } else { std::fs::remove_file(&at) };
+        }
+        for one in list(&aside.join("before-blocks")).iter().filter(|n| *n != "copy.json") {
+            let (from, to) = (aside.join("before-blocks").join(one), dir.join(one));
+            if from.is_dir() {
+                let _ = std::fs::remove_dir_all(&to);
+                copy_all(&from, &to);
+            } else {
+                std::fs::copy(&from, &to).unwrap();
+            }
+        }
+        std::fs::write(dir.join("generation"), "20261225T000000Z\n").unwrap();
+        self.kept.borrow_mut().clear();
+        let old = self.old.clone();
+        self.pin(&old);
+        self.w.dir = dir;
+        self.moments.clear();
+        self.take_up();
+        self.lost.borrow_mut().clear();
+        self.answers(stage, &old);
+        let is = self.seen_still();
+        self.the_same(&format!("{stage}: as it stood at the turn"), &then.state, &is.state, &[]);
+        let less = now.records.saturating_sub(is.records);
+        let gone: Vec<_> = now.state.nodes.keys().filter(|id| !is.state.nodes.contains_key(id)).collect();
+        println!("SEEN {stage}: {less} records and {} things made since are not in it", gone.len());
+        self.walk_and_talk(stage, 11, TALK);
+        self.history(stage);
+        self.healthy(stage, None);
     }
 
     /// How many tiles the ground of `state` has, their bytes and their hash.
@@ -2762,7 +2891,7 @@ impl Place {
 
 /// A world the older build made, with a creator, Souls that act, a load in a crew's hands and changed land: to the new
 /// build and back with nothing asked, then turned; it is the same world, plays on, takes the land of a town and gives it
-/// back, starts again, and is no older build's any more but by its copy.
+/// back, starts again, and is no older build's any more; turned back it is one again, with all that was done since.
 fn turned(tag: &str) {
     let library = library(tag);
     let mut things = chests_and_bowls();
@@ -2808,10 +2937,13 @@ fn turned(tag: &str) {
     p.history("3 new");
     p.holds_on("3 new", 0, crew, "crate_a");
 
+    p.restored("3 new, from its store", "THERE_OLD", true, &hands);
     let (ok, said) = p.tiles_command(&[]);
     p.ask("3 new: it says one piece", ok && said.contains("in one piece"), said.lines().next());
+    p.restored("3 new, from its store, for the new build", "THERE_NEW", true, &hands);
     let before = p.seen_still();
     println!("SEEN 3 new: ground {:?}, its process at most {}", p.ground(&before.state), p.peak());
+    let then = p.seen_still();
     let (mut said, t0) = (String::new(), Instant::now());
     let ok = p.switched(|p| {
         let (ok, all) = p.tiles_command(&["--into-blocks", "--window-s", "10"]);
@@ -2831,6 +2963,8 @@ fn turned(tag: &str) {
     p.history("4 turned");
     p.healthy("4 turned", Some(0));
     p.dig("4 turned", 1000);
+    p.restored("4 turned, from its store", "THERE_NEW", true, &hands);
+    p.restored("4 turned, from its store, by the older build", "THERE_OLD", false, &hands);
 
     let before = p.seen_still();
     let (edits, no) = p.lay("4 turned", if real { 60 } else { 8 });
@@ -2859,29 +2993,9 @@ fn turned(tag: &str) {
     p.history("7");
     p.healthy("7", Some(0));
 
-    // The copy: the older build starts on it, by itself, with no store.
-    let alone = p.base.join("alone");
-    copy_all(&p.w.dir.join("before-blocks"), &alone);
-    let socket = p.base.join("run/alone.sock");
-    let mut child = Command::new(given("THERE_OLD"))
-        .args(["serve", "--dir"])
-        .arg(&alone)
-        .arg("--socket")
-        .arg(&socket)
-        .args(["--machine", "other"])
-        .env("BRAIN_MODE", "fake")
-        .spawn()
-        .unwrap();
-    let mut s = connect_socket(&socket);
-    let _ = s.flush();
-    std::thread::sleep(Duration::from_secs(2));
-    let runs = child.try_wait().unwrap().is_none();
-    let _ = child.kill();
-    let _ = child.wait();
-    p.ask("8: the older build starts on the copy", runs, "");
-    let (ok, said) = p.tiles_command(&["--remove-copy"]);
-    let gone = !p.w.dir.join("before-blocks").exists();
-    p.ask("8: the copy goes when its operator says so", ok && gone, said);
+    // The copy: the older build goes on with it in the world's place.
+    let now = p.seen_still();
+    p.the_copy_by_the_runbook("8 the copy", &then, &now);
     p.done();
 }
 

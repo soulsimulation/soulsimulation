@@ -7,8 +7,8 @@ old=$RUNNER_TEMP/old; keep=$new/v2/target/older/worldd-$(git -C "$old" rev-parse
 export CARGO_INCREMENTAL=0
 if [ ! -x "$keep" ]; then (cd "$old/v2" && cargo build --release --locked -p worldd --bin worldd) && cp "$old/v2/target/release/worldd" "$keep" || exit 1; rm -rf "$old/v2/target"; fi
 cd "$new/v2"
-cargo build --release --locked -p worldd --bin worldd && cargo build --release --locked -p supervisor --bin supervisor && cargo build --release --locked -p ops --bin deploy || exit 1
-cp target/release/worldd target/release/supervisor target/release/deploy "$out/bin/"
+cargo build --release --locked -p worldd --bin worldd && cargo build --release --locked -p supervisor --bin supervisor && cargo build --release --locked -p ops --bin deploy --bin ops || exit 1
+cp target/release/worldd target/release/supervisor target/release/deploy target/release/ops "$out/bin/"
 echo "older $(git -C "$old" rev-parse HEAD), new $(git rev-parse HEAD)"; sha256sum "$keep" "$out/bin/"*
 cargo test --release --locked -p worldd --test turned_there --no-run || exit 1
 export THERE_OLD="$keep" THERE_NEW="$out/bin/worldd" THERE_BIN="$out/bin" THERE_OUT="$out" THERE_CUTTER="$keep"

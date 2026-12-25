@@ -29,7 +29,8 @@ export function makeAtmosphereNoise(size=128){
    // stretch the fbm (which bunches around .5) back toward 0..1
    data[o+ch]=Math.round(255*Math.max(0,Math.min(1,(s/norm-.5)*1.6+.5)));}}
  const t=new THREE.DataTexture(data,size,size,THREE.RGBAFormat);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;t.needsUpdate=true;
- return t;
+ // three clones the uniforms of every lit material, and a cloned texture is sent to the card again: one for all (#10596)
+ t.clone=()=>t;return t;
 }
 export const NOISE_MAP={value:null as THREE.Texture|null};
 const NOISE=/* glsl */`

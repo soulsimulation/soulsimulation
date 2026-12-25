@@ -3,9 +3,11 @@
 //!
 //! At the start, before the log is opened: [`begin`] copies the world as it stands. When the start has the world as its
 //! log leaves it: [`Found::settle`] tries the ground in blocks on a copy in memory, reads it back and compares every
-//! node. Only then does the clock write the one entry, in its first tick (`answers::Turn`), and take a checkpoint in the
-//! new form at once; [`watch`] says when that is on the disk. Whatever goes wrong before the entry leaves the world as
-//! it was, serving, with the reason in the step and in `health.json` (`tiles`).
+//! node. Only then does the clock write the one entry, in its first tick (`answers::TilesTurn`), and take a checkpoint in
+//! the new form at once; [`watch`] says when that is on the disk. Whatever goes wrong before the entry leaves the world
+//! as it was, serving, with the reason in the step and in `health.json` (`tiles`).
+// At a start, off the clock: how long the copy and the comparison took is wall time (the wall-clock rule, K7).
+#![allow(clippy::disallowed_methods)]
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -15,7 +17,7 @@ use replica::effects::Header;
 use replica::encode::to_hex;
 use replica::tree::{Tree, marked};
 use supervisor::tiles::{self, KEPT, Kept, State, Step};
-use worldd::answers::{Turn, Turned};
+use worldd::answers::{TilesTurn, Turned};
 use worldd::measures;
 
 /// The longest the copy may take before the start says no more to its service manager, which then ends it.
@@ -70,8 +72,7 @@ pub fn this_build() -> Result<String, String> {
         .map_err(|e| format!("this build's own bytes: {e}"))
 }
 
-// Operations, off the clock: when the copy was made is wall time (the wall-clock rule, K7).
-#[allow(clippy::disallowed_methods)]
+/// When the copy was made.
 fn unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -108,7 +109,10 @@ pub fn begin(dir: &Path, name: &str) -> Found {
         found.step = Some(step);
         return found;
     }
-    let step = step.now(State::Begun, "the world is being copied; nothing of it is written yet");
+    let step = step.now(
+        State::Begun,
+        "the world is being copied; nothing of it is written yet",
+    );
     if let Err(e) = step.write(dir) {
         eprintln!("worldd: tiles: {e}; the world starts as it was");
         return found;
@@ -155,7 +159,7 @@ impl Found {
 
     /// With the world as its log leaves it, `tree`: what the clock is to write in its first tick, if anything. The step is
     /// brought up to what the world itself says, whatever a start before left it at.
-    pub fn settle(self, header: &Header, tree: &Tree) -> Option<(Turn, Watch)> {
+    pub fn settle(self, header: &Header, tree: &Tree) -> Option<(TilesTurn, Watch)> {
         let is = tree.node(tree.root()).is_some_and(|n| marked(n.fields()));
         let Some(step) = self.step.clone() else {
             // A world brought back from a store: its folder does not say it, and a rollback asks the folder.
@@ -172,7 +176,9 @@ impl Found {
         if is || header.tiles_in_blocks() {
             if step.state != State::Turned {
                 let said = match is {
-                    true => "the world keeps its tiles in blocks; the start before ended before it said so",
+                    true => {
+                        "the world keeps its tiles in blocks; the start before ended before it said so"
+                    }
                     false => "nothing to do: the world was made with its tiles in blocks",
                 };
                 if self.copy.is_some() || !is {
@@ -237,7 +243,7 @@ impl Found {
             copied,
             tried: t0.elapsed(),
         };
-        Some((Turn { told, point }, watch))
+        Some((TilesTurn { told, point }, watch))
     }
 }
 
@@ -245,7 +251,8 @@ impl Found {
 /// everything there is in the two; how many nodes.
 fn tried(tree: &Tree) -> Result<usize, String> {
     use std::collections::BTreeMap;
-    let bad = |r: replica::effects::Refusal| format!("tiles.not-the-same: {}: {}", r.name, r.detail);
+    let bad =
+        |r: replica::effects::Refusal| format!("tiles.not-the-same: {}: {}", r.name, r.detail);
     let mut to = tree.frozen();
     to.cut_fields(true);
     crate::progress();
@@ -264,10 +271,12 @@ fn tried(tree: &Tree) -> Result<usize, String> {
         .collect();
     let back = Tree::unseal(&tops, &mut |h| {
         crate::progress();
-        of.get(h).map(|b| (*b).clone()).ok_or_else(|| replica::effects::Refusal {
-            name: "checkpoint-missing",
-            detail: "a record it names is not there".into(),
-        })
+        of.get(h)
+            .map(|b| (*b).clone())
+            .ok_or_else(|| replica::effects::Refusal {
+                name: "checkpoint-missing",
+                detail: "a record it names is not there".into(),
+            })
     })
     .map_err(bad)?;
     let (was, is) = (tree.to_state(), back.to_state());
@@ -315,7 +324,8 @@ pub fn watch(w: Watch) {
                 }
                 Turned::OnDisk => {
                     let _ = point("on-disk");
-                    let record = at.map_or_else(String::new, |r| format!(" from record {r} of its log on"));
+                    let record =
+                        at.map_or_else(String::new, |r| format!(" from record {r} of its log on"));
                     let said = format!(
                         "the world keeps its tiles in blocks{record}. Its {nodes} things and every tile were compared, \
                          read back from blocks, and are the same. The start took {:.1} s longer for it ({:.1} s to \
@@ -363,7 +373,10 @@ pub fn run(args: &[String]) -> i32 {
             }
             let meta = std::fs::read_to_string(dir.join("world.json"));
             let meta = parse(&meta.map_err(|e| format!("world.json: {e}"))?)?;
-            let name = meta.get("name").and_then(Json::str).ok_or("world.json: no name")?;
+            let name = meta
+                .get("name")
+                .and_then(Json::str)
+                .ok_or("world.json: no name")?;
             Step::asked(name, &this_build()?).write(&dir)?;
             println!("asked: this world's next start on this build turns it");
             return Ok(());

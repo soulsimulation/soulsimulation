@@ -1305,7 +1305,7 @@ pub struct Config {
     /// and activities of them are made and every copy applies them.
     pub define: Definitions,
     /// #10197: this start turns the world to tiles in blocks, as its operator asked; none for every other start.
-    pub turn: Option<Turn>,
+    pub turn: Option<TilesTurn>,
     /// #7309: where the start wrote the activities it serves (`activities.json`) and the entries it served them from,
     /// so the clock writes them again when a creator defines one.
     pub served_activities: Option<(PathBuf, Vec<(String, replica::rules::json::Value)>)>,
@@ -1731,14 +1731,14 @@ impl Config {
 
 /// #10197: a world made before its tiles were kept in blocks is turned in this start's first tick
 /// ([`Clock::put_blocks`]), and a checkpoint in the new form is taken at once.
-pub struct Turn {
+pub struct TilesTurn {
     /// Told what comes of it: [`Turned::Written`] and then [`Turned::OnDisk`], or [`Turned::Refused`].
     pub told: Sender<Turned>,
     /// A test's end of the process at a named point; nothing in a release.
     pub point: fn(&str) -> Result<(), String>,
 }
 
-/// What the clock says of a [`Turn`].
+/// What the clock says of a [`TilesTurn`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Turned {
     /// The entry is in this record of the log.
@@ -2439,10 +2439,10 @@ struct Clock {
     /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
     family_put: bool,
     /// #10197: what this start's first tick is to do about the world's tiles, once.
-    turn: Option<Turn>,
+    turn: Option<TilesTurn>,
     /// Who waits for the first checkpoint after it, the record it is in, and how many checkpoints were taken before that
     /// one was asked for.
-    turned: Option<(Turn, u64, Option<u64>)>,
+    turned: Option<(TilesTurn, u64, Option<u64>)>,
     /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
     point_put: bool,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
@@ -3184,8 +3184,8 @@ enum Taken {
     Form(Act),
     Move(Asked),
     Edit(Edit),
-    /// An undo (false) or a redo (true).
-    Undo(bool),
+    /// An undo (false) or a redo (true), and the `first` of the edit it means when it names one.
+    Undo(bool, Option<u64>),
     Engine(engine::Act),
     SetDown(crate::setdown::Ask),
 }
@@ -5261,8 +5261,10 @@ impl Clock {
             (None, None, None, Ok(Kind::Edit)) => {
                 match (self.editing, edit::wire::asked(&intent.parameters)) {
                     (false, _) => Err("edit.not-the-creator"),
-                    (true, Ok(edit::wire::Asked::Undo)) => Ok(Taken::Undo(false)),
-                    (true, Ok(edit::wire::Asked::Redo)) => Ok(Taken::Undo(true)),
+                    (true, Ok(edit::wire::Asked::Undo)) => Ok(Taken::Undo(false, None)),
+                    (true, Ok(edit::wire::Asked::Redo)) => Ok(Taken::Undo(true, None)),
+                    (true, Ok(edit::wire::Asked::UndoOf(f))) => Ok(Taken::Undo(false, Some(f))),
+                    (true, Ok(edit::wire::Asked::RedoOf(f))) => Ok(Taken::Undo(true, Some(f))),
                     (true, Ok(edit::wire::Asked::Batch(_, step))) => {
                         match edit::wire::edit_of(&intent, id) {
                             Some(e) => {
@@ -5410,7 +5412,7 @@ impl Clock {
                 Actor::Soul(a) | Actor::Creator(a) => a,
                 Actor::World => self.zone,
             },
-            Taken::Undo(_) => match actor {
+            Taken::Undo(..) => match actor {
                 Actor::Soul(a) | Actor::Creator(a) => a,
                 Actor::World => self.zone,
             },
@@ -5513,7 +5515,7 @@ impl Clock {
         // A creator's edit, undo or redo is answered while its creator still waits (#6285, [`EDIT_ANSWERED_WITHIN`]).
         // A bulk edit (over the agents' frame limit, a landform) is waited for 120 s: it keeps the act's deadline.
         let edit =
-            matches!(&taken, Taken::Edit(_) | Taken::Undo(_)) && bytes.len() as u64 <= INTENT_MOST;
+            matches!(&taken, Taken::Edit(_) | Taken::Undo(..)) && bytes.len() as u64 <= INTENT_MOST;
         let due = intent.expiry.min(
             self.opened(now)
                 .saturating_add(open_for(edit, self.deadline)),
@@ -5612,10 +5614,10 @@ impl Clock {
             }
             Taken::Engine(a) => self.engine_acts.push(a),
             // #10197: who asks is looked at before the line, as for a check-only edit: a creator or a creator's helper.
-            Taken::Edit(_) | Taken::Undo(_) if !matches!(actor, Actor::Creator(_)) => {
+            Taken::Edit(_) | Taken::Undo(..) if !matches!(actor, Actor::Creator(_)) => {
                 // In the checker's words.
                 let detail = match &taken {
-                    Taken::Undo(_) => "only the world's creator undoes",
+                    Taken::Undo(..) => "only the world's creator undoes",
                     _ => "only the world's creator edits it, or a claim's helper under that claim",
                 };
                 let r = Refused {
@@ -5627,7 +5629,9 @@ impl Clock {
             }
             // #5216: the checker's line has its own limit; past it an edit, an undo or a redo is refused by name, never
             // left to wait. Nothing of it is kept, so it is sent again as it was.
-            Taken::Edit(_) | Taken::Undo(_) if self.edits.as_ref().is_some_and(EditQueue::full) => {
+            Taken::Edit(_) | Taken::Undo(..)
+                if self.edits.as_ref().is_some_and(EditQueue::full) =>
+            {
                 measures::EDIT_CHECKS.refused();
                 let r = Refused {
                     op: None,
@@ -5655,7 +5659,7 @@ impl Clock {
                 Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
             },
             // Previewed on the history here (lookups only), judged and mapped off the clock, written at a tick.
-            Taken::Undo(redo) => {
+            Taken::Undo(redo, of) => {
                 let world = edit::World {
                     creator: match actor {
                         Actor::Creator(c) => c,
@@ -5663,10 +5667,8 @@ impl Clock {
                     },
                     kinds: BTreeMap::new(),
                 };
-                match self
-                    .history
-                    .preview(redo, &self.replica, &world, actor, now)
-                {
+                let history = &self.history;
+                match history.preview(redo, of, &self.replica, &world, actor, now) {
                     Ok(would) => {
                         let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
                         self.ask_edit(job, id, None, (actor, sequence));
@@ -7119,6 +7121,7 @@ impl Clock {
                         effects,
                         guard,
                         classes,
+                        land,
                         souls,
                         maps,
                         places,
@@ -7126,7 +7129,7 @@ impl Clock {
                         would,
                     } = k;
                     let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
-                    let rest = (effects, guard, classes, souls, maps, places, found);
+                    let rest = (effects, guard, classes, land, souls, maps, places, found);
                     spent.push(Box::new(rest));
                     if self.asks_in_turn(job, true) {
                         continue;
@@ -7146,14 +7149,16 @@ impl Clock {
                     effects,
                     guard,
                     classes,
+                    land,
                     souls,
                     maps,
                     places,
                     found,
                     would,
                 } = k;
-                let (guard, classes, maps, places, _) =
-                    held.insert((guard, classes, maps, Some(places), would));
+                let of = would.of();
+                let (guard, classes, land, maps, places, _) =
+                    held.insert((guard, classes, land, maps, Some(places), would));
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -7220,6 +7225,9 @@ impl Clock {
                             .check(live.tree(), list)
                             .map_err(refused)?;
                         crate::undo::judge(guard, classes, &sizes, &bodies)?;
+                        if let Some(land) = &*land {
+                            land.judge(&bodies)?;
+                        }
                         if let Some(engine) = self.engine.as_ref() {
                             engine
                                 .clear_of_loads(live.tree(), preview.tree(), list)
@@ -7227,7 +7235,8 @@ impl Clock {
                         }
                         Ok(())
                     };
-                    let r = history.turn(redo, replica, &world, actor, now, &found, &mut rule);
+                    let turn = (redo, of);
+                    let r = history.turn(turn, replica, &world, actor, now, &found, &mut rule);
                     r.map(|r| {
                         let hidden =
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
@@ -7971,7 +7980,7 @@ impl Clock {
                         .all(|c| self.forms.lets_go(tree, c.this, a.body, &c.form))
             }
             // (an engine act that lets go names nothing: [`Clock::crew_step`])
-            Taken::Engine(_) | Taken::Edit(_) | Taken::Undo(_) => false,
+            Taken::Engine(_) | Taken::Edit(_) | Taken::Undo(..) => false,
         }
     }
 
@@ -9907,7 +9916,8 @@ impl Clock {
     /// After [`Clock::put_blocks`]: a checkpoint in the new form is due as soon as its record is on the disk, and is told
     /// when it is there too.
     fn turned(&mut self, durable: u64) {
-        let (Some((turn, record, before)), Some(c)) = (&mut self.turned, &mut self.checkpoints) else {
+        let (Some((turn, record, before)), Some(c)) = (&mut self.turned, &mut self.checkpoints)
+        else {
             return;
         };
         if durable <= *record {

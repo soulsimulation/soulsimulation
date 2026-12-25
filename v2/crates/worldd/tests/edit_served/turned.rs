@@ -33,7 +33,7 @@ fn made_before(w: &Seeded) {
     let (mut new, _) = Log::open(FileStore::open(&log).unwrap(), 1).unwrap();
     for bytes in &found.records {
         let part = Part::of_effects(was.hash().to_bytes(), Part::read(bytes).unwrap().effects);
-        new.append(part.unwrap().to_bytes().unwrap()).unwrap();
+        new.append(part.unwrap().stored().to_vec()).unwrap();
     }
     new.wait_durable(found.records.len() as u64).unwrap();
     drop(new.close());
@@ -105,7 +105,10 @@ fn world(tag: &str) -> (PathBuf, Seeded, Actor) {
     let field = FIELD;
     let laid = Asked::Batch(vec![Op::Set { node, field, to }], None);
     e.done(&mut world, laid);
-    e.done(&mut world, Asked::Batch(vec![wall(&w, -30 * M, 30 * M)], None));
+    e.done(
+        &mut world,
+        Asked::Batch(vec![wall(&w, -30 * M, 30 * M)], None),
+    );
     drop((s, world));
     (d, w, actor)
 }
@@ -167,7 +170,12 @@ fn same(w: &Seeded, what: &str, was: &State, is: &State) {
         assert!(now.is_some(), "{what}: {id:?} is gone");
         let now = now.expect("there");
         let other = |f: &&u64| n.fields.get(f) != now.fields.get(f);
-        let fields: Vec<_> = n.fields.keys().chain(now.fields.keys()).filter(other).collect();
+        let fields: Vec<_> = n
+            .fields
+            .keys()
+            .chain(now.fields.keys())
+            .filter(other)
+            .collect();
         assert!(fields.is_empty(), "{what}: {id:?}: fields {fields:?}");
         assert!(n == now, "{what}: {id:?}: {n:?} is {now:?}");
     }
@@ -231,7 +239,13 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
     println!("{}", done.said);
     assert_eq!(done.state, Is::Turned, "{}", done.said);
     let health = std::fs::read_to_string(w.dir.join("health.json")).unwrap();
-    println!("{}", &health[health.find("\"tiles\"").unwrap_or(0)..].chars().take(300).collect::<String>());
+    println!(
+        "{}",
+        &health[health.find("\"tiles\"").unwrap_or(0)..]
+            .chars()
+            .take(300)
+            .collect::<String>()
+    );
     // Nothing from before the start can be undone, as after any start.
     let mut e = Edits {
         w: &w,
@@ -245,7 +259,10 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
     for to in [Value::Uint(0), mark()] {
         let node = Ref::Node(w.root);
         let field = F_IN_BLOCKS;
-        let got = e.ask(&mut world, Asked::Batch(vec![Op::Set { node, field, to }], None));
+        let got = e.ask(
+            &mut world,
+            Asked::Batch(vec![Op::Set { node, field, to }], None),
+        );
         assert_eq!((got.kind, got.reason.as_str()), (2, "edit.tiles-in-blocks"));
     }
     drop((s, world));
@@ -287,10 +304,12 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
         assert!(copied.unwrap().success());
     }
     std::fs::remove_file(back.dir.join(tiles::STEP)).unwrap();
-    same(&w, "the copy", &was, &state(&back));
+    // It makes its views anew, a moment after it serves.
+    let run = up(&back, &d.join("b"), &[]);
+    let is = state(&back);
+    drop(run);
+    same(&w, "the copy, started", &was, &is);
     assert!(!turned(&back) && may_go_back(&back));
-    drop(up(&back, &d.join("b"), &[]));
-    same(&w, "the copy, started", &was, &state(&back));
     let _ = std::fs::remove_dir_all(&d);
 }
 

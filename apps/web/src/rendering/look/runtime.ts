@@ -1,9 +1,9 @@
 import type * as THREE from 'three';
 import { sceneFinish } from '../WorldLook.ts';
-import { lookNextWanted } from './first-load.ts';
+import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
-import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
+import { entryFor, resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
 import { drawsHalfFloat, ScenePasses } from './scene-passes.ts';
 import type { LookTier } from './tiered.ts';
 import { WORLD_LOOKS } from './worlds.ts';
@@ -38,12 +38,15 @@ export class LookNext {
   /** three's keeper of draw lists, watched while the look is on; and the scene's list of this frame. */
   private lists: { of: THREE.WebGLRenderer['renderLists']; undo: () => void } | null = null;
   private drawn: DrawList | null = null; private told = false;
+  private gathered = false;
   private readonly passes = new ScenePasses();
   private halfFloat: boolean | null = null;
+  /** three makes a new one when a lost graphics context has come back. */
+  private shadowPass: THREE.WebGLRenderer['shadowMap'] | null = null;
 
   constructor(options: LookNextOptions) {
     this.options = options;
-    this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {};
+    this.world = entryFor(options.tier, (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {});
     this.record = resolveLook(options.tier, this.world);
     this.set(lookNextWanted(options.search, this.world.on === true));
   }
@@ -72,6 +75,7 @@ export class LookNext {
     if (root === this.options.scene) this.beforeLink();
     root.traverse((o) => { const m = (o as THREE.Mesh).material; if (Array.isArray(m)) for (const one of m) this.meet(one, o); else if (m) this.meet(m, o); });
   }
+  private readonly dress = (root: THREE.Object3D) => this.scan(root);
   private beforeLink() {
     const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record };
     for (const f of this.features) if (f.beforeLink) try { const undo = f.beforeLink(ctx); if (undo) this.early.set(f.id, undo); } catch (e) { lookWarn(f.id, e); }
@@ -80,26 +84,32 @@ export class LookNext {
    *  error: from then on the scene's list is the next one. So which it is, three says when it asks for it. */
   private watchLists() {
     this.drawn = null; const { renderer: { renderLists: of }, scene } = this.options; if (!this.on || !of || this.lists?.of === of) return;
-    this.lists?.undo(); const get = of.get;
+    this.lists?.undo(); const get = of.get, undo = new Map<DrawList, () => void>();
     const mine: typeof get = (whose, depth) => {
       const list = get.call(of, whose, depth); if (whose !== scene || this.drawn) return list;
       drawnLists.set(scene, this.drawn = list);
+      // three closes the list when it knows what is in view and before it draws any of it: whatever is new there is dressed for this very draw
+      if (!undo.has(list) && list.finish) {
+        const finish = list.finish, end = () => { finish(); this.gathered = true; try { this.gather(list); } catch (e) { lookWarn('list', e); } };
+        list.finish = end; undo.set(list, () => { if (list.finish === end) list.finish = finish; });
+      }
       if (depth > 0 && !this.told) { this.told = true; console.warn(`look: ${depth} render${depth > 1 ? 's' : ''} ended in an error and were never closed, the scene is drawn from three's list ${depth}`); }
       return list;
     };
-    of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; drawnLists.delete(scene); } };
+    of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; for (const one of undo.values()) one(); drawnLists.delete(scene); } };
   }
-  /** After a draw: the renderer's own list of what it just drew names every material in use, whether it was loaded,
-   *  cloned, instanced or merged into a batch. New ones are patched for the next frame. */
-  collect() {
+  /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
+  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; }
+  /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into a batch. */
+  private gather(list: DrawList) {
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
-    const list = this.drawn ?? drawnList(this.options.renderer, this.options.scene);
     let last: THREE.Material | null = null;
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.meet(material, object); }
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
-  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed'>) {
-    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false };
+  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress'>) {
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress };
+    this.startOver();
     this.watchLists();
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
     const changed = this.recordChanged;
@@ -115,6 +125,12 @@ export class LookNext {
     this.recordChanged = false;
     ctx.changed = changed; this.passes.frame(ctx);
   }
+  /** #10675: what the features drew for themselves went with a lost context, and three can't bring back a picture that has no
+   *  source. They let go of all of it and begin as on the first day; every program is linked anew after a loss in any case. */
+  private startOver() {
+    const { shadowMap } = this.options.renderer, lost = this.on && this.shadowPass !== null && this.shadowPass !== shadowMap;
+    this.shadowPass = shadowMap; if (lost) { this.set(false); this.set(true); }
+  }
   dispose() {
     this.set(false);
     for (const ref of this.refs) { const m = ref.deref(); if (m) releaseMaterial(m); }
@@ -123,10 +139,23 @@ export class LookNext {
 
   private stopFeatures() { for (const r of [...this.running.values()].reverse()) undoAll([r.undo]); this.running.clear(); undoAll([...this.early.values()].reverse()); this.early.clear(); }
   private reevaluate() {
-    this.registry = lookRegistryVersion(); this.patches = lookPatches(); this.features = lookFrames(); this.generation++;
+    this.registry = lookRegistryVersion(); this.patches = lookPatches(); this.features = lookFrames(); this.generation++; this.tellBatcher();
     this.choosePasses();
     this.refs = this.refs.filter((ref) => { const m = ref.deref(); if (m) this.meet(m, null); return !!m; });
   }
+  /** The batcher asks (../StaticBatchOwner.ts), in the running page only what is on; phones merge as they always did. */
+  private tellBatcher() {
+    const { scene, tier } = this.options;
+    if (!this.on || tier === 'phone') { if (dressedByName.delete(scene)) dressing.count++; return; }
+    dressedByName.set(scene, this.dresses); dressing.count++;
+  }
+  /** What `dresses` has said. By the thing, for two that share a material may have different names. */
+  private readonly asked = new WeakMap<THREE.Object3D, { material: THREE.Material; generation: number; yes: boolean }>();
+  private readonly dresses = (material: THREE.Material, object: THREE.Object3D): boolean => {
+    const { record, generation } = this, known = this.asked.get(object); if (known && known.material === material && known.generation === generation) return known.yes;
+    const yes = this.patches.some((p) => { try { return p.named === true && p.applies(material, object, record, this.options.tier); } catch { return false; } });
+    this.asked.set(object, { material, generation, yes }); return yes;
+  };
   /** With a pass to run, WorldLook.ts hands the drawn scene over; without one it draws as if there were none. */
   private choosePasses() {
     const { scene, renderer, tier } = this.options;
