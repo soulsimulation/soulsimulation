@@ -9,18 +9,18 @@ import { DISC_RADIUS, DISSOLVE_MS, FRAME_MS, TEXT_MARGIN, fillMs, lightRadius, s
  *  `instant` (a ?shot page) never dissolves, so a
  *  picture is never taken through it. */
 export function ArrivalLight({ title, progress, done, card, instant, onGone }: { title: string; progress: number | null; done: boolean; card: boolean; instant: boolean; onGone: () => void }) {
-  const root = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), disc = useRef<HTMLDivElement>(null), text = useRef<HTMLDivElement>(null), bar = useRef<HTMLProgressElement>(null);
+  const root = useRef<HTMLDivElement>(null), disc = useRef<HTMLDivElement>(null), text = useRef<HTMLDivElement>(null), bar = useRef<HTMLProgressElement>(null);
   const live = useRef({ progress, done, onGone }); live.current = { progress, done, onGone };
   const run = useRef<{ fill(): void; settle(): void } | null>(null);
   // the bar starts where the first paint's boot light left it (the light does too), never back at zero
   const bootValue = useRef(document.querySelector<HTMLProgressElement>('#boot-arrival progress')?.value ?? 0).current;
   useEffect(() => {
-    const frame = root.current, picture = canvas.current, plain = disc.current, words = text.current;
-    if (!frame || !picture || !plain || !words || instant) return;
+    const frame = root.current, plain = disc.current, words = text.current;
+    if (!frame || !plain || !words || instant) return;
     // #1266: from where the first paint's boot light got to, so the light never shrinks back; the clock catches up with the work from there
     let light: Light | null = null, raf = 0, fillTimer = 0, goneTimer = 0, fraction = Math.min(1, (document.querySelector<HTMLProgressElement>('#boot-arrival progress')?.value ?? 0) / 1000), last = 0, drawn = false, filling = false, dissolving = false, fillFrom = 0, fillStart = 0, fillFor = 1;
-    light = startLight(picture, () => { light = null; picture.hidden = true; plain.hidden = false; });
-    if (!light) picture.hidden = true;
+    light = startLight(() => { light?.canvas.remove(); light = null; plain.hidden = false; });
+    if (light) frame.prepend(light.canvas); // the light's own canvas, the same one for every arrival on this page
     const still = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
     const first = performance.now();
     // the page has been loading since navigation: that time counts toward judging how long the whole load takes
@@ -68,7 +68,6 @@ export function ArrivalLight({ title, progress, done, card, instant, onGone }: {
   useLayoutEffect(() => { if ((progress ?? 0) >= 1 || done) run.current?.fill(); if (done) run.current?.settle(); }, [progress, done]);
   useEffect(() => { if (instant && done) onGone(); }, [instant, done, onGone]);
   return <div ref={root} className="viewer-arrival" data-done={!card} role="status" aria-live="polite">
-    <canvas ref={canvas} aria-hidden="true" />
     <div ref={disc} className="arrival-disc" aria-hidden="true" />
     <div ref={text} className="arrival-text">
       <p className="viewer-arrival-title">{title}</p>

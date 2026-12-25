@@ -5,9 +5,6 @@
 export const DISSOLVE_MS = 2000;
 /** The last of the light, as a compositor transition (world-chrome.css `data-fill`). */
 export const FILL_MS = 1200;
-/** So long the light's own small context is kept after it stopped drawing. Giving one back can hold the page while the graphics card is busy, and
- *  just after the cover it is busy with the world's first frames (#10212). */
-export const KEPT_MS = 8000;
 /** The last of the light grows on the compositor (world-chrome.css `data-fill`) on an ease-in-cubic curve, the reference's
  *  flood. It takes FULL_MS for the whole way and its share of that for what is left, never less than FILL_MS, so a world
  *  that loads before the light has grown still blooms instead of jumping. */
@@ -154,42 +151,62 @@ void main() {
   outColor = vec4(col, 1.0);
 }`;
 
-export type Light = { draw(scale: number, seconds: number): void; stop(): void };
+export type Light = { canvas: HTMLCanvasElement; draw(scale: number, seconds: number): void; stop(): void };
+type Made = { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext; draw: Light['draw'] };
 
-/** The light on `canvas`, or null when it can't run; the arrival never depends on it. */
-export function startLight(canvas: HTMLCanvasElement, onLost: () => void): Light | null {
+/** The page's one light: its canvas, context and program stay for a later arrival on the same page, so there is never a second. */
+let made: Made | null = null, drawing = false;
+
+/** Giving the small context back can hold the page for a third of a second, just after the cover as well as much later (#10212), so it goes only
+ *  while the page is hidden. A page that is never hidden keeps it: one canvas of at most MAX_SIDE, without depth or antialiasing. */
+const giveBack = () => {
+  if (!made || drawing || document.visibilityState !== 'hidden') return;
+  document.removeEventListener('visibilitychange', giveBack);
+  made.gl.getExtension('WEBGL_lose_context')?.loseContext(); made = null;
+};
+
+function makeLight(): Made | null {
+  const canvas = document.createElement('canvas'); canvas.setAttribute('aria-hidden', 'true');
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
+  if (!gl) return null;
+  const shader = (type: number, source: string) => {
+    const s = gl.createShader(type); if (!s) throw Error('no shader');
+    gl.shaderSource(s, source); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s) ?? 'shader');
+    return s;
+  };
+  const program = gl.createProgram(); if (!program) return null;
+  gl.attachShader(program, shader(gl.VERTEX_SHADER, VERT)); gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FRAG));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program) ?? 'program');
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const at = gl.getAttribLocation(program, 'a'); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+  const uRes = gl.getUniformLocation(program, 'uRes'), uTime = gl.getUniformLocation(program, 'uTime');
+  const uScale = gl.getUniformLocation(program, 'uScale');
+  return { canvas, gl, draw(scale, seconds) {
+    const css = canvas.getBoundingClientRect(), fit = Math.min(1, MAX_SIDE / Math.max(css.width, css.height, 1));
+    const w = Math.max(1, Math.round(css.width * fit)), h = Math.max(1, Math.round(css.height * fit));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
+    gl.uniform2f(uRes, w, h); gl.uniform1f(uTime, seconds); gl.uniform1f(uScale, scale);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  } };
+}
+
+/** The light, with the canvas to show it on, or null when it can't run (or already draws elsewhere); the arrival never depends on it. */
+export function startLight(onLost: () => void): Light | null {
+  if (drawing) return null;
   try {
-    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
-    if (!gl) return null;
-    const shader = (type: number, source: string) => {
-      const s = gl.createShader(type); if (!s) throw Error('no shader');
-      gl.shaderSource(s, source); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s) ?? 'shader');
-      return s;
-    };
-    const program = gl.createProgram(); if (!program) return null;
-    gl.attachShader(program, shader(gl.VERTEX_SHADER, VERT)); gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FRAG));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program) ?? 'program');
-    gl.useProgram(program);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const at = gl.getAttribLocation(program, 'a'); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-    const uRes = gl.getUniformLocation(program, 'uRes'), uTime = gl.getUniformLocation(program, 'uTime');
-    const uScale = gl.getUniformLocation(program, 'uScale');
-    canvas.addEventListener('webglcontextlost', onLost, { once: true });
-    return {
-      draw(scale, seconds) {
-        const css = canvas.getBoundingClientRect(), fit = Math.min(1, MAX_SIDE / Math.max(css.width, css.height, 1));
-        const w = Math.max(1, Math.round(css.width * fit)), h = Math.max(1, Math.round(css.height * fit));
-        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
-        gl.uniform2f(uRes, w, h); gl.uniform1f(uTime, seconds); gl.uniform1f(uScale, scale);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-      },
-      stop() {
-        canvas.removeEventListener('webglcontextlost', onLost); // by now the page shows its disc in place of the canvas (world-chrome.css, `data-fill`)
-        setTimeout(() => { gl.getExtension('WEBGL_lose_context')?.loseContext(); }, KEPT_MS);
-      },
-    };
+    if (made?.gl.isContextLost()) made = null;
+    const again = made !== null, light = made ??= makeLight(); if (!light) return null;
+    // the last picture of the arrival before must not show until the first one of this
+    if (again) { light.gl.clearColor(0, 0, 0, 1); light.gl.clear(light.gl.COLOR_BUFFER_BIT); }
+    const lost = () => { made = null; drawing = false; onLost(); };
+    light.canvas.addEventListener('webglcontextlost', lost, { once: true }); drawing = true;
+    return { canvas: light.canvas, draw: light.draw, stop() {
+      light.canvas.removeEventListener('webglcontextlost', lost); // by now the page shows its disc in place of the canvas (world-chrome.css, `data-fill`)
+      drawing = false; document.addEventListener('visibilitychange', giveBack); giveBack();
+    } };
   } catch (e) { console.warn('arrival light', e); return null; }
 }
