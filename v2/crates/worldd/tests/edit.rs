@@ -1626,6 +1626,66 @@ fn a3728_a_rows_edit_is_judged_as_a_set_of_its_field() {
     w.close();
 }
 
+/// A link's row never goes into the world's own lists: not into its claims, plans or zones, whoever sends it, from either
+/// end.
+#[test]
+fn a_links_row_never_goes_into_the_worlds_claims_plans_or_zones() {
+    use replica::edit::claims::{F_CLAIMS, F_DISTRICTS, F_ZONES, live};
+    use replica::world_model::End;
+    let mut w = W::new();
+    let room = kind(&w.header, "souls:room");
+    let v = w.live.version();
+    let built = w
+        .edit(
+            w.creator(),
+            v,
+            vec![
+                place(1, &room, Ref::Node(w.root), spot(5_000, None)),
+                place(2, &room, Ref::Node(w.root), spot(50_000, None)),
+            ],
+        )
+        .expect("built");
+    let (inside, outside) = (built.names[&1], built.names[&2]);
+    let root = w.root;
+    let link = |field: u64, first: bool, to: Id| Op::Link {
+        name: 9,
+        ty: Name::new("eden:follows").unwrap(),
+        ends: match first {
+            true => [Ref::Node(root), Ref::Node(to)],
+            false => [Ref::Node(to), Ref::Node(root)],
+        },
+        owner: if first { End::First } else { End::Second },
+        field,
+        row: vec![Value::Uint(1)],
+        door: None,
+        bare: false,
+    };
+    // From either end, under a claim and under none.
+    for (area, under, to) in [
+        ([4, -10, 10, 10], None, outside),
+        ([-10, -10, 10, 10], Some("c:house"), inside),
+    ] {
+        let claims = Value::Array(vec![claim_row("c:house", "part:house", area)]);
+        let v = w.live.version();
+        w.edit(w.creator(), v, vec![set_root(w.root, F_CLAIMS, claims)])
+            .expect("claimed");
+        for field in [F_CLAIMS, F_DISTRICTS, F_ZONES] {
+            for first in [true, false] {
+                let (v, log) = (w.live.version(), w.log_hash());
+                let done = w.edit_under(w.creator(), v, vec![link(field, first, to)], under);
+                let what = format!("field {field}, first {first}, under {under:?}");
+                let Err(r) = done else {
+                    panic!("{what}: written");
+                };
+                assert_eq!((r.op, r.name), (Some(0), "edit.link"), "{what}: {r:?}");
+                assert_eq!(w.log_hash(), log, "refusals write nothing");
+                assert_eq!(live(&w.live).len(), 1, "the claim stands");
+            }
+        }
+    }
+    w.close();
+}
+
 #[test]
 fn a1_a2_plans_and_claims_are_checked_before_they_are_recorded() {
     use replica::edit::claims::{F_CLAIMS, F_DISTRICTS};
