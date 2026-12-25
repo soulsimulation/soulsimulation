@@ -2,6 +2,7 @@
 // on one another (a floor over a plain) draw the same sand, and their border is where the colours mix, not where a mesh ends.
 import * as THREE from 'three';
 import { LAYER, SLOPE, TILE } from './detail.ts';
+import { EARTH_IS, LANDS } from './earth.ts';
 
 export const groundUniforms = {
   uGroundDetail: { value: null as THREE.Texture | null },
@@ -33,6 +34,8 @@ export const groundUniforms = {
   /** How much the mesh's own colour still tints them: open land, tended ground; and how far it takes over again far away;
    *  and how light tended ground is beside open land. */
   uGroundOwn: { value: new THREE.Vector4(1, 1, 1, 1) },
+  /** The colours the land has by itself (./earth.ts). */
+  uGroundEarth: { value: Array.from({ length: LANDS }, () => new THREE.Color(1, 1, 1)) },
 };
 /** Metres: side of the wide land that is laid out coarsely. */
 export const FAR = 4096;
@@ -83,7 +86,7 @@ vec4 groundBend( vec2 gp ) { return vec4( ( groundSoft( gp, 19.0, vec2( 0.37, 0.
 `;
 export const GROUND_PARS = GROUND_READ + /* glsl */`
 uniform sampler2D uGroundColour, uGroundField, uGroundLand, uGroundFar, uGroundBend;
-uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
+uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock, uGroundEarth[ ${LANDS} ]; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
 /** A material tinted by the ground's own colour, as bright as it was. */
 vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ); }
 `;
@@ -93,6 +96,9 @@ export const GROUND_OWN = 'vec3 groundOwn = diffuseColor.rgb;';
  *  pixel is neither read nor drawn: every layer fades by its size on the screen, so far land costs little and is still. */
 export const GROUND_MAIN = /* glsl */`
 float groundSparkle = 0.0, groundTouch = 0.0;
+#ifdef GROUND_EARTH
+${EARTH_IS}vec3 groundWas = normal, groundPaint = diffuseColor.rgb; float groundRough = roughnessFactor;
+#endif
 {
   vec3 gP = vEdenNightWorld; vec2 gp = gP.xz; float gFar = length( vViewPosition );
   groundDx = dFdx( gp ); groundDy = dFdy( gp );
@@ -114,7 +120,11 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   vec2 gUv = ( gp - uGroundRegion.xy ) * uGroundRegion.z + 0.5, gIn = smoothstep( 0.5, 0.46, abs( gUv - 0.5 ) ); float gMap = uGroundRegion.w * gIn.x * gIn.y;
   vec4 field = vec4( 0.0 ), land = vec4( 0.0 ), bend = vec4( 0.0 ); vec3 gBase = groundOwn; float tended = 0.0;
   if ( gMap > 0.0 ) {
-    field = texture2D( uGroundField, gUv ) * gMap; land = texture2D( uGroundLand, gUv ) * gMap; bend = texture2D( uGroundBend, gUv ) * gMap;
+    field = texture2D( uGroundField, gUv ) * gMap;
+    #ifdef GROUND_EARTH
+    field = vec4( 0.0 ); // the map takes it for a thing that stands on the ground; it is ground itself
+    #endif
+    land = texture2D( uGroundLand, gUv ) * gMap; bend = texture2D( uGroundBend, gUv ) * gMap;
     tended = field.a; vec4 other = texture2D( uGroundColour, gUv ); gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) );
     if ( tended > 0.01 && tended < 0.99 && uGroundMix.x > 0.0 ) {
       // which way the floor lies, and how many metres off its edge is: the map holds a soft step of known width
@@ -240,6 +250,9 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     vec3 facet = normalize( vec3( r.x - 0.5, 0.55, r.y - 0.5 ) ), half_ = normalize( uGroundSun + normalize( cameraPosition - gP ) );
     groundSparkle = gNear * step( 0.93, r.z ) * ( 0.3 + 0.7 * fract( r.z * 57.0 ) ) * smoothstep( 0.3, 0.7, soft.x ) * smoothstep( 0.972, 0.996, dot( facet, half_ ) );
   }
-}`;
+}
+#ifdef GROUND_EARTH
+normal = normalize( mix( groundWas, normal, groundEarth ) ); diffuseColor.rgb = mix( groundPaint, diffuseColor.rgb, groundEarth ); roughnessFactor = mix( groundRough, roughnessFactor, groundEarth ); groundSparkle *= groundEarth;
+#endif`;
 /** With the sun's share of light known (shadows and all), the flashing grains. */
 export const GROUND_LIT = 'reflectedLight.directDiffuse *= 1.0 - groundTouch; reflectedLight.directSpecular += groundSparkle * reflectedLight.directDiffuse / max( vec3( 0.02 ), diffuseColor.rgb ) * 2.2;';
