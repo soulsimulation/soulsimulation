@@ -54,7 +54,7 @@ test('a 10 m cliff, up and down: no step in the speed, settled within two second
   const f=rig(y,ground);try{f.down('KeyW');f.run(.5);const v=f.run(5),want=cameraSpeed(y-ground(0,-99)!);assert.ok(jerk(v)<.06,`jump ${jerk(v)}`);assert.ok(Math.abs(v.at(-1)!-want)<want*.01,`${v.at(-1)} ${want}`);}finally{f.done();}}
 });
 /** One frame as the page draws it: your camera, then the clamp that lifts the eye over the ground (LiveWorld's order). */
-const pageFrame=(f:ReturnType<typeof rig>,dt:number)=>{f.rts.update(dt);if(cameraGround.apply(f.camera,new THREE.Scene())>0)f.camera.lookAt(f.controls.target);};
+const pageFrame=(f:ReturnType<typeof rig>,dt:number)=>{f.rts.update(dt);const raised=cameraGround.apply(f.camera,new THREE.Scene());if(raised>0&&!f.rts.raised(raised))f.camera.lookAt(f.controls.target);};
 /** Speed over the map (m/s) of each frame, and where the eye is after each. */
 const pageRun=(f:ReturnType<typeof rig>,seconds:number,dt:number)=>{const v:number[]=[],z:number[]=[];for(let i=0;i<Math.round(seconds/dt);i++){const was=f.camera.position.z;pageFrame(f,dt);v.push((was-f.camera.position.z)/dt);z.push(-f.camera.position.z);}return {v,z};};
 const GEAR_KEYS=[['KeyW'],['KeyW','ShiftLeft']] as const,asked=(keys:readonly string[],h:number)=>keys.length>1?4*cameraSpeed(h)+3:cameraSpeed(h);

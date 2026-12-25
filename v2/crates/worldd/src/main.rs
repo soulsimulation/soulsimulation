@@ -53,7 +53,7 @@ fn main() {
         Some("gateway-link") => std::process::exit(gateway_link::run(&args)),
         Some("fork") => std::process::exit(fork::run(&args)),
         // A real world from its folder, behind the gateway (C1, #3365); `seed` makes the folder.
-        Some("serve") => std::process::exit(serve::run(&args)),
+        Some("serve") => worldd::said::exit(serve::run(&args), Vec::new()),
         Some("seed") => std::process::exit(serve::seed(&args)),
         // Where a world's joining Souls arrive: a place its facts name.
         Some("arrival") => std::process::exit(serve::set_arrival(&args)),
