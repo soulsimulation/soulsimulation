@@ -4617,9 +4617,7 @@ impl Bodies {
         let sent = |k: &(Id, Id)| todo.iter().any(|t| (t.0, t.1) == *k);
         let stand_by = std::mem::take(&mut self.stand_by);
         let looks_on = std::mem::take(&mut self.looks_on);
-        self.retain_place_walks(|a, b, _| {
-            sent(&(a, b)) || looks_on.contains(&(a, b))
-        });
+        self.retain_place_walks(|a, b, _| sent(&(a, b)) || looks_on.contains(&(a, b)));
         self.places_off
             .retain(|k, _| sent(k) || stand_by.contains(k) || looks_on.contains(k));
         self.places_again.retain(|a, _| {

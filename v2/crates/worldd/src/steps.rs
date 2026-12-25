@@ -3217,7 +3217,8 @@ impl Engine {
                     // #9142: with a plan for one of its places still to be made, the build goes on as it is, in this pass,
                     // and so do those on their way to their places.
                     if self.hand_up_plans.put_off() {
-                        b.looks_on.extend(members.iter().map(|m| (activity, m.body)));
+                        b.looks_on
+                            .extend(members.iter().map(|m| (activity, m.body)));
                         continue;
                     }
                     match (&next, hung) {

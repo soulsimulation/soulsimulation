@@ -1002,7 +1002,12 @@ impl Engine {
             };
             let sizes = who.iter().map(|m| body_class(c, *m)).collect();
             let make = || self.taken_over((tree, b), goes, ways, who, near);
-            (self.hand_up_plans).of((plan, slot, alone, sizes), asked, (floors.clone(), now), make)
+            (self.hand_up_plans).of(
+                (plan, slot, alone, sizes),
+                asked,
+                (floors.clone(), now),
+                make,
+            )
         };
         let Some(places) = plan(&near, false) else {
             let places = (!others.is_empty()).then(|| plan(&[], true)).flatten();
