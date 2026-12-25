@@ -83,13 +83,13 @@ export const volumeLamps = { get all() { return lamps; }, get version() { return
 
 const sphere = new THREE.Sphere(), matrix = new THREE.Matrix4(), point = new THREE.Vector3();
 /** Every lamp of the record and every published light in the box that keeps still and steady. A thing made of several
- *  matching meshes is one lamp. `shell`, when given, receives the meshes the record names as the shell. */
+ *  matching meshes is one lamp; one that bobs (gen-mesh/motion.ts) counts at the middle of its way. `shell`, when given, receives the meshes the record names as the shell. */
 export function findLamps(scene: THREE.Scene, { subjects, volume: v }: LookFrameContext['record'], shell?: THREE.Mesh[]): VolumeLamp[] {
   const box = subjects.box, out: VolumeLamp[] = [], parts = new Map<unknown, THREE.Sphere>();
   if (!box) return out;
-  const add = (key: unknown, at: THREE.Matrix4, geometry: THREE.BufferGeometry) => {
+  const add = (key: unknown, at: THREE.Matrix4, geometry: THREE.BufferGeometry, up = 0) => {
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-    sphere.copy(geometry.boundingSphere!).applyMatrix4(at);
+    sphere.copy(geometry.boundingSphere!).applyMatrix4(at); sphere.center.y -= up;
     if (!(sphere.radius > 0.01)) return; // an instance slot nobody uses
     const known = parts.get(key); if (known) known.union(sphere); else parts.set(key, sphere.clone());
   };
@@ -101,7 +101,9 @@ export function findLamps(scene: THREE.Scene, { subjects, volume: v }: LookFrame
     if (!lookMatches(subjects.lamps, material, mesh)) return;
     if (mesh.isInstancedMesh) { for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, matrix); add(`${mesh.id}:${i}`, matrix.premultiply(mesh.matrixWorld), mesh.geometry); } return; }
     let thing: THREE.Object3D = mesh; for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (p.userData.entity !== undefined) { thing = p; break; }
-    add(thing, mesh.matrixWorld, mesh.geometry);
+    // how far it is from its middle in the pose it was drawn in: out of view the layer lets it rest between two moves
+    let up = 0; for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (p.userData.hoverMiddle !== undefined) up += (p.matrix.elements[13] - p.userData.hoverMiddle) * (p.parent?.matrixWorld.elements[5] ?? 1);
+    add(thing, mesh.matrixWorld, mesh.geometry, up);
   });
   const all = [...parts.values()], mean = all.reduce((s, p) => s + p.radius ** 2, 0) / Math.max(1, all.length);
   // a larger body gives more light, by its surface
@@ -163,7 +165,7 @@ export function lampPools(all: readonly VolumeLamp[], { pool, poolSize, color }:
   return pool > 0 ? all.filter((l) => l.from === 'subject').map(({ x, y, z, weight }) => ({ x, y, z, radius: poolSize, halo: poolSize * 1.6, intensity: pool * weight, color })) : [];
 }
 /** Metres. */
-const STILL = 1;
+const STILL = 0.15;
 /** Each lamp where it was `counted`, for as long as it is that near: one that bobs or sways is not added up again and again. The
  *  order may differ (InstanceOrder.ts). A published light goes by its exact place, the one the painted map knows it by. */
 export function atRest(all: readonly VolumeLamp[], counted: readonly VolumeLamp[]): VolumeLamp[] {
