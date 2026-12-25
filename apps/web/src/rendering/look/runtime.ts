@@ -41,6 +41,8 @@ export class LookNext {
   private gathered = false;
   private readonly passes = new ScenePasses();
   private halfFloat: boolean | null = null;
+  /** three makes a new one when a lost graphics context has come back. */
+  private shadowPass: THREE.WebGLRenderer['shadowMap'] | null = null;
 
   constructor(options: LookNextOptions) {
     this.options = options;
@@ -106,6 +108,7 @@ export class LookNext {
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
   frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed'>) {
     const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false };
+    this.startOver();
     this.watchLists();
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
     const changed = this.recordChanged;
@@ -120,6 +123,12 @@ export class LookNext {
     }
     this.recordChanged = false;
     ctx.changed = changed; this.passes.frame(ctx);
+  }
+  /** #10675: what the features drew for themselves went with a lost context, and three can't bring back a picture that has no
+   *  source. They let go of all of it and begin as on the first day; every program is linked anew after a loss in any case. */
+  private startOver() {
+    const { shadowMap } = this.options.renderer, lost = this.on && this.shadowPass !== null && this.shadowPass !== shadowMap;
+    this.shadowPass = shadowMap; if (lost) { this.set(false); this.set(true); }
   }
   dispose() {
     this.set(false);
