@@ -28,7 +28,6 @@ pub mod folder;
 pub mod health;
 pub mod moving;
 pub mod sleep;
-pub mod tiles;
 pub mod wake;
 
 use std::path::{Path, PathBuf};

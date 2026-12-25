@@ -56,10 +56,8 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    old build must read every schema the new one writes and every format it keeps a world in: its checkpoint's, that
    one's seed's (`carry`), its log's and its cut file's (each build prints them: `worldd schemas`; 0.197 and before
    print no such format and read the first of each). Checkpoint format 2, a ground in blocks, is asked of the world's own
-   header and of its step (`tiles.step`): a world made before there were blocks holds none, whatever build it ran on
-   since, and goes back, until its operator has turned it to blocks ([below](#a-worlds-tiles-in-blocks)). A world that
-   was turned goes back only to a build that says `kept-reads turned 1`: the first builds with blocks know those made so
-   and not those turned since. The same holds for stream format 4, a large ground in files, which only a world kept in blocks writes. Else the
+   header: a world made before there were blocks holds none, whatever build it ran on since, and goes back. The
+   same holds for stream format 4, a large ground in files, which only a world kept in blocks writes. Else the
    rollback is refused `rollback.schema-unread` or `rollback.kept-unread` and the world keeps running the new build: a
    person decides then. Otherwise the pin goes back, the world restarts, and the deploy ends when the old build answers
    the probe.
@@ -157,71 +155,6 @@ its body first, as any watch does.
 Agents' sockets are the gateway's (I1): they stay open through every restart, intents sent while the world is away
 are answered `world.restarting`, and those the world had not answered are sent again when it is back. Every act the
 bad build answered is in the log, which the old build reads on its start.
-
-## A world's tiles in blocks
-
-A world made before there were blocks keeps its ground in one piece, and every land edit writes all of it. One edit may write at most
-16 MiB, so on such a world the ground stops growing there: `edit.too-large`. A world made since keeps its ground in blocks,
-and an edit writes only the pieces it changes. No start changes a world from the one to the other (#10197). An operator
-does it for one world, on the machine, with the installed `deploy` program:
-
-- `deploy tiles <world>`: how it stands; changes nothing.
-- `deploy tiles <world> --into-blocks`: turns it.
-- `deploy tiles <world> --into-one-piece`: turns it back.
-- `deploy tiles <world> --remove-copy`: takes away the copy the first turn left.
-
-What to know before:
-
-- **What it does.** The build the world is pinned to does it, so a build that can goes in first
-  (`tiles.build-cannot`). It turns a scratch copy beside the running world, at the lowest priority and within the
-  world's own memory limit; what it took is said. That is the copy's own figure, not what the world's start will hold: a
-  world with 8.4 MB of ground took up to 475 MB there, and the process that served it held 1.4 to 1.6 GiB at most of the
-  2 GiB a world has, before the turn too. So look at what the world holds now, and give it room first where that is
-  close. Only then is the world asked and restarted once. That start tries the
-  new form in memory, reads it back and compares every thing and every tile, and its first tick writes one record: field
-  168 of the world's root. A checkpoint in the new form follows at once. The world is away for one restart and the compare
-  on top; its last line says for how many seconds. Do it before land is laid that needs it, never while an edit is under
-  way: like any restart it ends what could be undone.
-- **What stays.** The world's id, address, Souls, things and every height, its log and its public history. The command
-  compares them; nothing is moved or made anew.
-- **Creators need a client that reads blocks**, one after 0.6.37: an older one is told `land.no-ground` when it shapes or
-  lays land, until its owner runs `upgrade`. Souls on an older client go on as before.
-- **Pages.** A world on at most 49 squares of 256 m gives its pages the stream it gave before, and one left open goes on.
-  A larger one gives its ground in files of their own from the turn on: the client the world serves must be one after
-  0.6.37, whose library every page reads it with, and whoever has the page open loads it again once after the turn, or
-  sees no change of the land from then on.
-- **When it goes wrong.** Before the record is written nothing of the world has changed: it serves as it was, and `deploy
-  tiles <world>`, `tiles.step` in its folder and `health.json` (`tiles`) say why. A start killed on the way leaves the
-  old world, or the turned one if the record was written; it is never tried again by itself, so ask again. If the record
-  was written, the next start says `turned` once a checkpoint of the world so is on the disk, and `turning` until then: a
-  world that stays there has a disk that takes no checkpoint, and no rollback is allowed before it is put right.
-- **A machine that restarts after the ask**, or a `deploy tiles` that is ended there, leaves the ask in the world's folder,
-  and the world's next start carries it out with nobody watching: no canary, and no second start without the ask if this
-  one is slow. That start tries and compares as any other, and one that is cut off is not tried again. To see how it went:
-  `deploy tiles <world>` says how the world stands, as do `tiles.step` and `health.json` (`tiles`); the start's own lines
-  in the world's journal begin with `tiles: `. `asked` means that no start has taken it up yet, `turned` that it is done.
-  Then look, as after any deploy, that the world serves and answers.
-- **Which builds read it.** After the turn only builds whose `worldd schemas` says `kept-reads turned 1`. A rollback to
-  any other is refused, `rollback.kept-unread`, and a deploy of one, `deploy.kept-unread`: the first builds with blocks
-  too, which take such a world for one in one piece and refuse its land edits.
-- **The way back** is `--into-one-piece`, and then the rollback. It loses nothing: what was done since stays, in the world
-  and in its public history. It is refused, with nothing changed, once the ground is over 15 MiB or lies on more than 49
-  squares of 256 m (`tiles.too-large` says how many tiles have to go first), and in a world that was made in blocks
-  (`tiles.made-in-blocks`). An older build serves the world whole,
-  but cannot read the land edits between the two turns: its archive and the public history stand still while it serves
-  (`health.json`: `archive` is `stopped`), the log is kept uncut meanwhile, and a build that reads blocks brings both up
-  to date once it serves again. So go back only for as long as it takes to mend the newer build.
-- **The copy** is for a world that no build can serve after the turn: `before-blocks` in the world's folder holds it as it
-  stood at that start. Nothing ships, serves or counts it; its owner and rights are the folder's. **By going back to it
-  everything since the turn is lost:** what Souls did, said and made, every edit, who joined, and the public history.
-  **It cannot be served where the world's log was ever cut** (the folder has a `log.cut`, as any world that ran for long):
-  the store's log is ahead of the copy, a fresh `generation` begins at record 0, and the start ends with `restart-gap`.
-  Then the copy is only there to read. Where the log was never cut: stop the world and set its folder aside whole; copy
-  it; in the new one put what `before-blocks` holds in place of its own (not `copy.json`), take away `views`, `history`,
-  `history.pending`, `stream-backup`, `tiles.step` and `before-blocks`, write a new `generation`, and pin the older build
-  (`supervisor pin`): a fresh place holds no pin yet. Nobody has done this on a live world.
-- **A copy from a store** is what it was that day: a restore of a day before the turn is a world in one piece, of a day
-  after it one in blocks. The start writes `tiles.step` anew from what the world itself says.
 
 ## Commands
 
