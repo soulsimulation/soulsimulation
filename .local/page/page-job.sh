@@ -19,6 +19,6 @@ T client; [ -d "$D/soul" ] || q git clone -q https://github.com/soulsimulation/s
 PV=$(node -p 'JSON.parse(require("fs").readFileSync("v2/client/release.json","utf8")).version'); ls .local/soul-releases/soul-client-$PV-*.tar > /dev/null 2>&1 || {
   q curl -fsSL --retry 2 -o "$D/soul-client-$PV.tar" "https://github.com/soulsimulation/soul/releases/download/v$PV/soul-client-$PV.tar"; export SOUL_RELEASE_FROM=$D/soul-client-$PV.tar; }
 export SOUL_CLIENT_SRC=$D/soul/src PAGE_LINE=$IN/line.mjs
-T publish-template; q cargo build --release --locked --manifest-path v2/Cargo.toml -p templates; export N54_FORK=$PWD/v2/target/release/templates; [ -x "$N54_FORK" ] || export N54_FORK=$CARGO_TARGET_DIR/release/templates; ls -la "$N54_FORK"
+T publish-template; [ -x v2/target/release/templates ] || q cargo build --release --locked --manifest-path v2/Cargo.toml -p templates; export N54_FORK=$PWD/v2/target/release/templates; [ -x "$N54_FORK" ] || export N54_FORK=$CARGO_TARGET_DIR/release/templates; ls -la "$N54_FORK"
 mkdir -p tools/look-proof "$IN/w"; cp "$IN/dug.mjs" tools/look-proof/dug.mjs; T run; node --max-old-space-size=4000 tools/look-proof/dug.mjs "$OUT" "$IN/w"
 T done
