@@ -2,7 +2,7 @@
 name: trial-rd-minute-big
 on: { push: { branches: [trial/rd-minute-big] } }
 permissions: { contents: read }
-concurrency: { group: trial-rd-minute-big, cancel-in-progress: true }
+concurrency: { group: trial-rd-minute-big-2, cancel-in-progress: false }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
@@ -20,26 +20,13 @@ jobs:
       - name: Build both
         run: |
           (cd head/v2 && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update)
-          mkdir -p t; export CARGO_TARGET_DIR=$PWD/target
+          mkdir -p t
           for b in base head; do
             cp trial/.local/rd/rd_big.rs $b/v2/tools/archive/tests/large_ground/
             printf '#[path = "large_ground/rd_big.rs"]\nmod rd_big;\n' >> $b/v2/tools/archive/tests/large_ground.rs
             (cd $b/v2 && cargo test --release --locked -q -p archive --test large_ground --no-run) 2> build.log || { grep -A14 '^error' build.log | head -120; exit 1; }
-            cp "$(ls -t target/release/deps/large_ground-* | grep -v '\.d$' | head -1)" t/$b; echo "== $b $(git -C $b rev-parse HEAD) $(date +%T)"
+            cp "$(ls -t $b/v2/target/release/deps/large_ground-* | grep -v '\.d$' | head -1)" t/$b; echo "== $b $(git -C $b rev-parse HEAD) $(date +%T)"
           done
           cmp t/base t/head && exit 1 || true
       - name: Both
         run: bash trial/.local/rd/big.sh ${{ matrix.part }}
-  breaks:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { which: [lib, srv] } }
-    env: { CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0 }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: trial }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: head, ref: 78be3cf33928a1086968fc30c6076497dc0d4a91 }
-      - run: |
-          (cd head/v2 && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update)
-          bash trial/.local/rd/breaks2.sh ${{ matrix.which }}
