@@ -1,6 +1,7 @@
 // A still sea's shape knows its distance to the shore (#10681, water.ts `shoreWater`): it covers the same water, and only a real shore counts.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import { seaCalm, shoreWater, waterMaterial } from './water.ts';
@@ -51,11 +52,12 @@ test('the shallow runs out where the shore leaves this water for another surface
 test('a surface that fills both of its water coordinates with one large number, for `far from any shore`, keeps its colour', () => {
   const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
   waterMaterial({ color: '#17527a', opacity: 0.9, still: { calm: 1, shallow: '#6f7f6c' } }).onBeforeCompile(shader as never, undefined as never);
-  assert.ok(shader.fragmentShader.includes('off), clamp(vWaterUv.y, 0.0, 1.0))')); assert.ok(!shader.fragmentShader.includes('off), vWaterUv.y)'));
+  assert.ok(shader.fragmentShader.includes('* (1.0 - clamp(vWaterUv.y, 0.0, 1.0));')); assert.ok(!shader.fragmentShader.includes('1.0 - vWaterUv.y'));
 });
 test('the water\'s edge has its bits of foam inside the sea\'s own drawing, and other water has nothing of it', () => {
   const text = (still: { calm: number; shallow: string } | null) => { const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; waterMaterial({ color: '#17527b', still }).onBeforeCompile(shader as never, undefined as never); return shader.fragmentShader; };
-  const calm = text({ calm: 1, shallow: '#6f7f6c' }); assert.ok(calm.includes('max(vWaterUv.x - 3.3, 0.0)'), 'it begins where the bed goes under, or the ground hides it'); assert.ok(calm.includes('float foam =') && !calm.includes('salt')); assert.ok(!text(null).includes('foam'));
+  const calm = text({ calm: 1, shallow: '#6f7f6c' }); assert.ok(calm.includes('max(vWaterUv.x - 3.3, 0.0)'), 'it begins where the bed goes under, or the ground hides it'); assert.ok(calm.includes('calmFoam = clamp(')); assert.ok(!/calmFoam|calmLine|calmWet/.test(text(null)));
+  const edge = calm.slice(calm.indexOf('if (reach < 7.0) {'), calm.indexOf('float out0 =')); assert.equal(edge.match(/calmNoise\(|calmBit\(0/g)!.length, 6 + 1, 'six sums of noise at the edge (and the macro\'s own), as many as before'); assert.ok(!/texture/.test(edge));
   for (const [a, b] of ['{}', '()']) assert.equal(calm.split(a).length, calm.split(b).length, `${a}${b}`);
 });
 test('a phone keeps the sea it had, letter by letter: a sea that asks for calm has the plain programs there, only its colour is its own', () => {
@@ -66,4 +68,25 @@ test('a phone keeps the sea it had, letter by letter: a sea that asks for calm h
     // the texts of 25 Dec 2026, before a sea could be calm
     assert.deepEqual(text(null), ['l3-water-still', '0bc915c595246f7a', '45789820a949a1b7', '#16507a']); assert.deepEqual(text({ x: 0, z: 0, r: 2400 }), ['l3-water-still-let-go', '0bc915c595246f7a', '4cb9244847cddf8b', '#16507a']);
   } finally { [page.window, page.location] = was; if (was[0] === undefined) delete page.window; if (was[1] === undefined) delete page.location; }
+});
+test('a calm sea has no twinkling points of light, which read as crumbs on it; other water keeps them', async () => {
+  const { patchWaterSurface } = await import('../WorldWaterDetail.ts'), text = (still: { calm: number; shallow: string } | null) => { const m = waterMaterial({ color: '#17527c', still }), shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader }; assert.equal(patchWaterSurface(m), 'standard'); m.onBeforeCompile(shader as never, undefined as never); return shader.fragmentShader; };
+  const calm = text({ calm: 1, shallow: '#6f7f6c' }), off = calm.indexOf('#define waterGlitter(w, n, eye, t) 0.0\n'); assert.ok(off > calm.indexOf('float waterGlitter(vec3 w'), 'after the function itself'); assert.ok(off < calm.indexOf('waterGlitter(vWaterSurfW'), 'before it is asked');
+  const other = text(null); assert.ok(other.includes('waterGlitter(vWaterSurfW')); assert.ok(!other.includes('#define waterGlitter'));
+});
+test('over sand the sea turns blue within some metres and by way of no green: red goes first, then green, blue last (#10681)', () => {
+  const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; waterMaterial({ color: '#17527d', still: { calm: 1, shallow: '#6f7f6c' } }).onBeforeCompile(shader as never, undefined as never);
+  const m = /seen = exp\(-off \/ \(vec3\(([\d.]+), ([\d.]+), ([\d.]+)\)/.exec(shader.fragmentShader)!, [r, g, b] = m.slice(1).map(Number), of = (hex: string) => new THREE.Color(hex), sand = of('#6f7f6c'), deep = of('#17527a');
+  assert.ok(r < g && g < b); const at = (off: number) => ({ g: deep.g + (sand.g - deep.g) * Math.exp(-off / g), b: deep.b + (sand.b - deep.b) * Math.exp(-off / b) });
+  for (const off of [3, 5, 10, 40]) assert.ok(at(off).b > at(off).g, `${off} m out: green ${at(off).g}, blue ${at(off).b}`);
+});
+test('a calm sea mirrors the sun and lamps, not the fill light that stands in no sky; other water is lit as ever', () => {
+  const text = (still: { calm: number; shallow: string } | null) => { const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader }; waterMaterial({ color: '#17527e', still }).onBeforeCompile(shader as never, undefined as never); return shader.fragmentShader; }, calm = text({ calm: 1, shallow: '#6f7f6c' });
+  assert.ok(calm.indexOf('#define RE_Direct calmDirect') > calm.indexOf('#include <lights_physical_pars_fragment>') && calm.indexOf('#define RE_Direct calmDirect') < calm.indexOf('#include <lights_fragment_begin>')); assert.ok(!text(null).includes('calmDirect'));
+  // a high sun seen from above is held down to a tenth; one lower than 26 degrees, or a flat look, keeps its whole path
+  const [, most, s0, s1, v0, v1] = /1\.0 - ([\d.]+) \* uCalm \* smoothstep\(([\d.]+), ([\d.]+), dot\(l\.direction, up\)\) \* smoothstep\(([\d.]+), ([\d.]+), dot\(v, up\)\)/.exec(calm)!.map(Number), step = (lo: number, hi: number, x: number) => { const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo))); return t * t * (3 - 2 * t); }, sin = (deg: number) => Math.sin((deg * Math.PI) / 180), left = (sun: number, look: number) => 1 - most * step(s0, s1, sin(sun)) * step(v0, v1, sin(look));
+  assert.equal(left(20, 60), 1); assert.equal(left(57, 15), 1); assert.ok(left(57, 41) < 0.11);
+  assert.match(THREE.ShaderChunk.lights_physical_pars_fragment, /#define RE_Direct\s+RE_Direct_Physical/, 'three\'s own name for it');
+  // the fill is the last of the directional lights: three puts those that cast shadows first, and the page adds it after the sun
+  const page = readFileSync(new URL('../daylight.ts', import.meta.url), 'utf8'), sun = page.indexOf('scene.add(this.hemi, this.sun'), fill = page.indexOf('scene.add(this.fill'); assert.ok(sun > 0 && fill > sun); assert.ok(!/this\.fill\.castShadow/.test(page));
 });
