@@ -101,6 +101,10 @@ function again(s: Source, k: Kept): Promise<void> {
 export async function picturesBack(textures: Iterable<THREE.Texture>): Promise<void> {
   await Promise.all([...textures].map((t) => { const k = kept.get(t.source); return k && gone(t.source) ? again(t.source, k) : undefined; }));
 }
+/** Of `textures`, the pictures an earlier file brought and the card has only in another way of sampling: decoded again before
+ *  the new file is shown, so that it never appears with an empty picture. */
+export const picturesForRoom = (textures: Iterable<THREE.Texture>): Promise<void> =>
+  picturesBack([...textures].filter((t) => !kept.get(t.source)?.ways.has(wayOf(t))));
 /** Keeps `t`'s decoded copy until the undo: whoever takes it off the card can show it again at once. */
 export async function holdPicture(t: THREE.Texture): Promise<() => void> {
   const k = kept.get(t.source); if (!k) return () => {};

@@ -2,7 +2,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { holdPicture, keepBytes, ModelPicture, pictureStats, picturesBack, shrunkTo } from './model-pictures.ts';
+import { holdPicture, keepBytes, ModelPicture, picturesBack, picturesForRoom, pictureStats, shrunkTo } from './model-pictures.ts';
 
 type Bitmap = { width: number; height: number; closed: boolean; close(): void };
 const bitmap = (width = 1024, height = 1024): Bitmap => ({ width, height, closed: false, close() { this.closed = true; this.width = this.height = 0; } });
@@ -94,4 +94,10 @@ test('a texture without a file keeps its picture', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const image = bitmap(), plain = new ModelPicture(image as unknown as ImageBitmap); plain.needsUpdate = true;
   card().draw(plain); t.mock.timers.tick(5000); assert.equal(image.closed, false);
+});
+
+test('a later file that wears a released picture in another sampling has it before it is shown; in the same one it asks for nothing', async (t) => {
+  const { tex, decoded } = picture(t), a = card(); a.draw(tex); t.mock.timers.tick(2000);
+  const same = tex.clone(); await picturesForRoom([same]); assert.equal(decoded.length, 0); assert.ok(a.draw(same));
+  const other = tex.clone(); other.wrapS = THREE.MirroredRepeatWrapping; await picturesForRoom([other]); assert.equal(decoded.length, 1); assert.ok(a.draw(other), 'at the first draw');
 });
