@@ -62,6 +62,11 @@ export async function compileModel(g: GLTF, owner = captureTexturePreparation())
 }
 /** Same for a loose object (not in the scene; compiled against the scene's lights), e.g. a new InstancedMesh pool whose
  *  USE_INSTANCING variant would otherwise compile on the frame that first draws it (lane PERF2). */
+/** Compile the programs of meshes that stand in no scene yet. Resolves when they are ready, or after 3 s. */
+export function compileMeshes(meshes: readonly THREE.Mesh[]): Promise<void> {
+  const all = new THREE.Object3D(); all.children = [...meshes]; // not add(): they stay nobody's children
+  return compileObject(all);
+}
 export async function compileObject(o: THREE.Object3D): Promise<void> {
   const owner = current, r = owner?.renderer; if (!r || !owner.scene || !owner.camera || beforeLink.ask?.(o) === false) return;
   try { r.compile(o, owner.camera, owner.scene); } catch { return; }
