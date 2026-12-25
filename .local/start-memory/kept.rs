@@ -1130,6 +1130,8 @@ fn a_fork_is_dug_on_one_build() {
                 }
                 assert!(does(&supervisor, &["pin", &name, &build], &envs));
                 does("/usr/bin/systemctl", &["reset-failed", &unit], &[]);
+                // A world killed three times is held until an operator lets it go; world-start.sh does this too.
+                does(&supervisor, &["unhold", &name], &envs);
                 does("/usr/bin/systemctl", &["start", &unit], &[]);
                 p.watched(&unit, 90);
                 p.journal(&unit);
