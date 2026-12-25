@@ -2536,7 +2536,9 @@ fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
 
 /// #10197: whether a world keeps a field of tiles in blocks changes no answer of its history. The same edits, undos,
 /// redos, other writers' changes and saves, drawn at random, on a world made now and on one from before blocks: each
-/// step is taken by both or refused by both by the same name, and leaves the same field and says the same of it. An
+/// step is taken by both or refused by both by the same name, and leaves the same field and says the same of it. But
+/// for one (#10541): rows laid on, or taken off, are undone beside rows that others wrote since, and only in blocks, for
+/// in one record the field is set whole, so there it stays; both worlds then begin again. An
 /// edit writes rows the field holds, adds some, takes the last ones off, or sets the field and writes rows of it or
 /// another field at once; so the field is now in blocks and now one record, on either side of 64 KiB. The last world's
 /// is always one record.
@@ -2544,7 +2546,7 @@ fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
 fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
     const ROWS: u64 = 90;
     let (mut taken, mut crossed) = (0, 0);
-    let mut left = 0;
+    let (mut left, mut apart) = (0, 0);
     for (seed, bytes) in [(1_u64, 4096), (2, 4096), (3, 4096), (4, 4096), (5, 64)] {
         let mut at = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut draw = |n: u64| {
@@ -2553,11 +2555,15 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
             at ^= at << 17;
             at % n
         };
-        let mut worlds = [world_of(true), world_of(false)];
         // The crate itself was placed before the history began: no undo takes it away.
-        for (w, _) in &mut worlds {
-            w.history = History::with_limit(KEPT_MOST);
-        }
+        let begun = || {
+            [true, false].map(|in_blocks| {
+                let (mut w, cr) = world_of(in_blocks);
+                w.history = History::with_limit(KEPT_MOST);
+                (w, cr)
+            })
+        };
+        let (mut worlds, mut new) = (begun(), true);
         let held = |w: &W, cr: Id| {
             let tree = w.live.tree();
             let n = tree.node(tree.handle(cr).expect("the crate"));
@@ -2567,7 +2573,11 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
         };
         let whole = |n: u64, b: u8| Value::Array((0..n).map(|k| tile(k, b, bytes)).collect());
         for step in 0..400 {
-            let what = if step == 0 { 11 } else { draw(17) };
+            let what = if std::mem::take(&mut new) {
+                11
+            } else {
+                draw(17)
+            };
             let (now, cut) = held(&worlds[0].0, worlds[0].1);
             let len = match &now {
                 Some(Value::Array(rows)) => rows.len() as u64,
@@ -2634,6 +2644,18 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
                 };
                 said.push((got.map_err(|e| e.name), w.history.depth(), held(w, *cr).0));
             }
+            let stays_in_one = matches!(
+                (&said[0].0, &said[1].0),
+                (Ok(none), Ok(one)) if none.is_empty() && matches!(
+                    one[..],
+                    [Stays { fact: Fact::Field(ROWS), why: Why::Changed(Some(_)), .. }]
+                )
+            );
+            if (4..=7).contains(&what) && stays_in_one {
+                apart += 1;
+                (worlds, new) = (begun(), true);
+                continue;
+            }
             assert_eq!(said[0].0, said[1].0, "seed {seed}, step {step}");
             assert!(said[0] == said[1], "seed {seed}, step {step}: the field");
             crossed += u32::from(cut != held(&worlds[0].0, worlds[0].1).1);
@@ -2646,7 +2668,7 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
         }
     }
     println!(
-        "{taken} undos and redos taken whole, {left} left a field, {crossed} times across 64 KiB"
+        "{taken} undos and redos taken whole, {left} left a field, {crossed} times across 64 KiB, {apart} times apart"
     );
     assert!(
         taken > 100 && left > 20 && crossed > 100,

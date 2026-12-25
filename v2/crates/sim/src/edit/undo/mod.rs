@@ -1439,7 +1439,7 @@ impl History {
         closes: Closes<'_>,
     ) {
         for b in std::mem::take(&mut self.undone) {
-            self.since.forget(b.ids());
+            self.since.forget(b.told_of());
         }
         let mut told = Told::of(before, live.tree(), part, closes);
         // #8380: an edit that wrote nothing has no effect to say when it was made and by whom: its commit says.
@@ -1457,7 +1457,7 @@ impl History {
         batch.goes_with(before);
         batch.kept += batch.rows_size() + batch.stood.size();
         batch.unshown = unshown(batch.told_of(), before, live.tree(), closes);
-        self.since.watch(batch.ids());
+        self.since.watch(batch.told_of());
         self.done.push_back(Arc::new(batch));
         self.trim();
     }
@@ -1499,7 +1499,7 @@ impl History {
         }
         // Only the things that another edit kept names too are looked for: few, or none, mostly.
         let mut own: BTreeMap<Id, usize> = BTreeMap::new();
-        for id in self.done[i].ids() {
+        for id in self.done[i].told_of() {
             *own.entry(id).or_default() += 1;
         }
         own.retain(|id, times| self.since.edits(*id) > *times);
@@ -1638,13 +1638,13 @@ impl History {
         let b = self.one(redo, i).expect("one it names");
         let of = (&**b, &self.newer(redo, i));
         let (r, next) = self.reverse(of, live, world, actor, at, found, rule, named(redo))?;
-        self.since.watch(next.ids());
+        self.since.watch(next.told_of());
         let was = match redo {
             true => Some(self.undone.remove(i)),
             false => self.done.remove(i),
         };
         if let Some(b) = was {
-            self.since.forget(b.ids());
+            self.since.forget(b.told_of());
         }
         let next = Arc::new(next);
         match redo {
@@ -1910,7 +1910,7 @@ impl History {
             && let Some(b) = self.done.pop_front()
         {
             self.kept -= b.kept;
-            self.since.forget(b.ids());
+            self.since.forget(b.told_of());
         }
     }
 }
