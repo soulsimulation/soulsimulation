@@ -570,14 +570,22 @@ fn again_as(tag: &str, bodies: Option<[&str; 5]>, slope: bool) {
 /// Those above are 2.00 m tall. (Two so tall on the ground never begin it: no place serves them there.)
 #[test]
 fn i9142_tall_bodies_lay_their_sheet_after_a_restart() {
-    again_as("upper-tall", Some(["usual", "usual", "tall", "tall", "tall"]), false);
+    again_as(
+        "upper-tall",
+        Some(["usual", "usual", "tall", "tall", "tall"]),
+        false,
+    );
 }
 
 /// One of those above is wider than most, and alone holds it in the end. (Three so wide never begin it: the floors have no
 /// room for them.)
 #[test]
 fn i9142_wide_bodies_lay_their_sheet_after_a_restart() {
-    again_as("upper-wide", Some(["usual", "usual", "usual", "usual", "wide"]), false);
+    again_as(
+        "upper-wide",
+        Some(["usual", "usual", "usual", "usual", "wide"]),
+        false,
+    );
 }
 
 /// The ground falls away from the row where the sheet comes down.
