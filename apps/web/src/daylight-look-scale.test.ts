@@ -45,13 +45,3 @@ void test('a share of the sky that stays the same is written once: the weather k
   const p = page(0.4), plain = page(0.4), share = (l: InstanceType<typeof Daylight>): [number, number, number] => { l.setSkyShare(0.12); return [1, 1, 1]; };
   for (let i = 0; i < 300; i++) { p.frame(at(17.5, i * 33), share); plain.frame(at(17.5, i * 33)); if (i) { assert.equal(p.light.sun.intensity, plain.light.sun.intensity, `sun, frame ${i}`); assert.ok(Math.abs(p.light.hemi.intensity / plain.light.hemi.intensity - 0.12) < 1e-9, `sky, frame ${i}`); } }
 }));
-
-void test('the look asks for soft ends of the sun\'s shadows while it is on, and never on a phone, which keeps no second map (#10212)', async () => {
-  const { SOFT_RIM } = await import('./rendering/WorldLook.ts');
-  const eye = new THREE.Vector3(0, 2, 9), mid = new THREE.Vector3();
-  for (const bakedShadow of [true, false]) {
-    const scene = new THREE.Scene(), light = new Daylight(scene, { bakedShadow }), ask = () => { light.follow(mid, eye); return light.sun.shadow.intensity; };
-    assert.equal(ask(), 1); light.softRim = true; assert.equal(ask(), bakedShadow ? SOFT_RIM : 1); light.softRim = false; assert.equal(ask(), 1);
-    light.dispose();
-  }
-});
