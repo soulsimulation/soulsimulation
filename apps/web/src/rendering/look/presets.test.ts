@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LookNext, lookMatches } from './index.ts';
 import { DEFAULT_LOOK, lookLayers, PRESETS } from './presets.ts';
-import { resolveLook, type LookValues, type WorldLookEntry } from './record.ts';
+import { entryFor, resolveLook, type LookValues, type WorldLookEntry } from './record.ts';
 import { lookPatches } from './registry.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 
@@ -88,4 +88,11 @@ void test('glass is told by its material: clear and polished; water, haze, solid
   const m = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.38, roughness: 0.06 }), mesh = new THREE.Mesh(new THREE.BoxGeometry(), m);
   assert.equal(lookMatches(['is:glass'], m, mesh), true); m.opacity = 0.9; assert.equal(lookMatches(['is:glass'], m, mesh), true, 'what it was when first seen');
   assert.throws(() => lookMatches(['is:gold'], m, mesh), /is:gold/);
+});
+
+void test('a phone\'s list counts for the shared default and the preset too', () => {
+  const entry: WorldLookEntry = { on: true, preset: 'mars', phone: ['detail'], light: { sun: 1.7 } }, base = DEFAULT_LOOK;
+  const phone = resolveLook('phone', ...lookLayers(entry, base).map((l) => entryFor('phone', { ...l, phone: entry.phone })));
+  assert.deepEqual(phone, resolveLook('phone', NEUTRAL));
+  const look = open('w', '', { w: entry }, 'phone'); assert.equal(look.on, true); assert.deepEqual(look.record, resolveLook('phone', NEUTRAL)); look.dispose();
 });
