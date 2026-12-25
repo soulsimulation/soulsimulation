@@ -10,7 +10,7 @@ import { GroundDetail } from '../ground/detail.ts';
 import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
-import { GroundStones } from '../ground/stones.ts';
+import { GroundStones, landBase } from '../ground/stones.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from '../behind-card.ts';
 import { farBy } from '../ground/far-desk.ts';
@@ -18,6 +18,7 @@ import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUn
 import { Strewn } from '../ground/strewn.ts';
 import { luma } from '../sky/air.ts';
 import { GROUND_LIT, GROUND_MAIN, GROUND_OWN, GROUND_PARS, groundUniforms } from '../ground/surface.ts';
+import type { EntityInstancer } from '../../../EntityInstancer.ts';
 import { lookMatches } from './subjects.ts';
 
 export const ground = {
@@ -32,15 +33,23 @@ export const ground = {
   rocks: [] as string[], instead: [] as string[],
   /** Relief of the wind's ripples, of the broken crust, of trodden lumps and of single grains; 1: as in nature. */
   ripples: 0, crust: 0, lumps: 0, grains: 0,
+  /** How much of it is left while the sun stands at 10 degrees or lower; all of it from 30 degrees on. */
+  lowSun: 1,
   /** Grains that flash against the sun. */
   sparkle: 0,
   /** Flat slabs of rock that the sand leaves bare here and there. */
   bedrock: 0,
   /** Stones up to 30 cm, none higher than a foot steps over; 1: a stony plain. */
   stones: 0,
+  /** How many more of them lie beside buildings and other things, 0 to 1. At 0 the bare gaps between their fields go on up to a wall. */
+  stonesNear: 0.5,
   /** Their colours, the commonest first; none: like the ground, darker. */
   stoneColors: [] as string[],
-  /** Metres: how far two grounds run into one another. */
+  /** How dark it is behind a small stone: 1 as other shade is there, 0 no shade of its own. */
+  stoneShade: 1,
+  /** Rocks throw their shadow with the side the sun sees; false: with the far one, as the page does by itself. */
+  sunSideCasts: true,
+  /** Metres: how far two grounds run into one another; 0: they meet in a line. */
   border: 0,
   /** What the ground is made of: fine bright dust, dark sand, rock; how much sand lies over the dust, and how much the
    *  mesh's own colour still tints both, on open land and on tended ground. */
@@ -81,15 +90,15 @@ registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, appli
 /** Between two looks at what stands there; how long a frame works on sand and stones, on the land, and on what they must
  *  know of the ground, before the first picture of it too. The land far off is wanted soon: what the workers have ready is put up
  *  in the frame before the page's cover goes, and what is ready later comes in softly. */
-const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6;
+const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6, ROCK_MS = 2.5, FIRST_ROCK_MS = 14;
 let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
 let strewn: Strewn | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
-/** For the probe: script time of the last frame, and why the last picture from above was begun. */
 /** How far the land far off has come in (-1: it isn't there), when it began to, and when the look did. */
 let stood = -1, drawn = 0, began = 0, since = 0, came = '';
 const smoothed = (t: number) => t * t * (3 - 2 * t);
+/** For the probe: script time of the last frame, and why the last picture from above was begun. */
 let took = 0, why = '';
 const copies = new Map<THREE.Material, THREE.Material>(), above = new Map<THREE.Material, THREE.Material>();
 let worn: Worn[] = [], lookedAt = -Infinity, standing: MapThing[] = [];
@@ -112,9 +121,12 @@ export function findGround(scene: THREE.Scene, of: readonly string[], plants: re
   };
   visit(scene); return { ground, standing };
 }
-/** Meshes by name. */
-function named(scene: THREE.Scene, of: readonly string[]): THREE.Mesh[] {
-  const out: THREE.Mesh[] = []; if (of.length) scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !o.userData.lookGround && m.geometry.attributes.position && lookMatches(of, null, m)) out.push(m); }); return out;
+/** Meshes by name; and what is drawn for many things of one kind, by the kind's: such a pool has a number for a name, and no thing of its own above it. */
+export function named(scene: THREE.Scene, of: readonly string[]): THREE.Mesh[] {
+  const out: THREE.Mesh[] = []; if (of.length) scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !o.userData.lookGround && m.geometry.attributes.position && lookMatches(of, null, m)) out.push(m); });
+  const pools = of.length ? scene.getObjectByName('entity-instances')?.userData.instancer as EntityInstancer | undefined : undefined;
+  for (const pool of pools?.placed() ?? []) { const kind = (pool.def as { name?: string } | null)?.name; if (kind && pool.slots.size && lookMatches(of, { name: kind } as THREE.Material, null)) for (const m of pool.meshes) if (!m.userData.shadowProxy && !out.includes(m)) out.push(m); }
+  return out;
 }
 /** `groundTint` of ../ground/surface.ts: a share of the page's own hue at the colour's own brightness. */
 const tint = (c: THREE.Color, own: THREE.Color, share: number) => c.lerp(tinted.copy(own).multiplyScalar(luma(c) / Math.max(luma(own), 0.02)), share), tinted = new THREE.Color();
@@ -159,27 +171,36 @@ function readySkyline(renderer: THREE.WebGLRenderer, scene: THREE.Scene, until: 
 const SEEK_MS = 100; let soughtAt = -Infinity, lamp: THREE.DirectionalLight | null = null, behind: (() => void) | null = null;
 
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
- *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
-function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]) {
-  worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now);
+ *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. True: one was given it now.
+ *  Then the page has to hear of it: by now it may have merged that ground, as it was, into a copy, and would go on drawing the copy.
+ *  Dressed ground is not merged again: the patch 'ground' is `named` (../registry.ts). */
+export function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]): boolean {
+  let any = false; worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now);
   for (const mesh of meshes) {
     if (Array.isArray(mesh.material) || grounds.has(mesh.material)) continue;
     const was = mesh.material, over = lookMatches(tended, was, mesh), made = over ? above : copies; let now = made.get(was);
     if (!now) { now = was.clone(); now.name = 'look ground'; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } grounds.add(now); made.set(was, now); }
-    mesh.material = now; worn.push({ mesh, was, now });
+    mesh.material = now; worn.push({ mesh, was, now }); any = true;
   }
+  return any;
 }
-function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
+export function undress(): boolean { const any = worn.length > 0; for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; return any; }
+const newStrewn = () => { told = 0; return new Strewn(); };
+/** The page's merged copies still show the old shapes: said once, when all that is there has been exchanged. */
+const nobody = () => {}; let reshaped = nobody, told = 0;
+function tellExchanged() { if (strewn && strewn.exchanged !== told) { told = strewn.exchanged; reshaped(); } }
 function forget(scene?: THREE.Scene) {
-  strewn?.dispose(scene); strewn = null;
+  if (strewn) { strewn.dispose(scene); tellExchanged(); strewn = null; }
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
-  undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
+  if (undress()) reshaped(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
   detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
 /** The first pictures of the ground come seconds after the page shows the world: laid on over this time, not from one frame to the next. */
 const LAID_MS = 1500; let laidAt = 0;
 export const laidOn = (ms: number, atOnce: boolean) => atOnce ? 1 : THREE.MathUtils.smoothstep(ms, 0, LAID_MS);
+/** How much darker it is behind a small stone than before it: what the sun gives there of all the light, and the sky still lights it. */
+export const stoneShade = (direct: number, rest: number) => direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0;
 const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * k;
 
 registerLookFrame({
@@ -190,22 +211,24 @@ registerLookFrame({
     return () => { behind?.(); behind = lamp = null; soughtAt = -Infinity; forget(scene); };
   },
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
-  frame({ renderer, scene, camera, record, tier, changed, light, target, shot }: LookFrameContext) {
+  frame(ctx: LookFrameContext) {
+    const { renderer, scene, camera, record, tier, changed, light, target, shot } = ctx; reshaped = ctx.reshaped ?? nobody; // made here, it would keep this frame's scene
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
     const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
     if (!detail) { detail = new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer); u.uGroundDetail.value = detail.texture; }
     map ??= new GroundMap();
     if (changed) {
-      u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, 0, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
+      u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, v.lowSun, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); lookedAt = -Infinity; afresh = true;
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
     let anew = false;
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
-      breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
+      breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= newStrewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`, shot ? Infinity : now + (map.version ? ROCK_MS : FIRST_ROCK_MS)) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); if (!breaking) tellExchanged(); anew = true;
+      strewn?.cast(v.sunSideCasts);
       if (now - lookedAt >= LOOK_AGAIN_MS) {
-        lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground, v.tended); paintSkyline(scene, v.skyline > 0);
+        lookedAt = now; const found = findGround(scene, v.of, v.plants); if (dress(found.ground, v.tended)) reshaped(); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }
@@ -224,12 +247,12 @@ registerLookFrame({
     map.step(shot ? Infinity : now + (map.version ? NOTES_MS : FIRST_MS));
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
-      if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); laidAt ||= now; }
+      if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); landBase.value = r.base; laidAt ||= now; }
     }
     if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot);
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
-    const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
-    const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
+    strewn?.sandAt(map, wind, wear, performance.now() + WORK_MS); const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
+    const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity) / (record.environment.on ? Math.max(0.05, record.environment.hemi) : 1); // where the sky's map lights the scene, the page's own sky light is turned down to a part
     if (skyline) {
       const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture
       if (!skyline.ready) { stood = -1; skyline.picture.visible = true; }
@@ -244,8 +267,8 @@ registerLookFrame({
     u.uGroundOwn.value.z = skyline?.plainReady ? 0 : 1;
     if (v.stones > 0) {
       if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
-      stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
-      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until);
+      stones.light(sun, v.stoneShade * stoneShade(direct, rest), u.uGroundDust.value);
+      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until, v.stonesNear);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
     took = performance.now() - now;
   },

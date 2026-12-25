@@ -42,6 +42,9 @@ export type LookFrameContext = {
   dt: number; seconds: number;
   /** What the camera looks at. */
   target: THREE.Vector3;
+  /** Says that things of the world have another shape or material now: the page draws still things as merged copies, and asks
+   *  only then whether they are still true. Once for many things; it makes the copies anew. */
+  reshaped?(): void;
   /** The height of the page's own ground at x, z, or of the water on it; null where it is not known. */
   groundHeight(x: number, z: number): number | null;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */

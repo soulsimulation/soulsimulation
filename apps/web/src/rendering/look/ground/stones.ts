@@ -3,20 +3,27 @@
 // where it was when somebody comes back.
 import * as THREE from 'three';
 import type { GroundMap } from './map.ts';
+import { lumpGeometry } from './rock.ts';
+import { GROUND_TINT, groundUniforms } from './surface.ts';
 
-export type StoneClass = { /** With a tail of sand in its lee. */ tail: boolean; /** Metres: smallest and largest half length. */ least: number; most: number; /** Drawn within this many metres. */ reach: number; /** A square metre holds this many where they lie thickest. */ dense: number; cell: number; shapes: number; /** Chips broken off a shape's corners. */ detail: number; shade: boolean };
+export type StoneClass = { /** With a tail of sand in its lee. */ tail: boolean; /** Metres: smallest and largest half length. */ least: number; most: number; /** Drawn within this many metres. */ reach: number; /** A square metre holds this many where they lie thickest. */ dense: number; cell: number; shapes: number; /** Chips broken off a shape's corners. */ detail: number; /** Near ones are drawn as a rock is, with worn edges and a broken skin. */ worn?: true; shade: boolean };
 export const CLASSES: readonly StoneClass[] = [
   { least: 0.005, most: 0.016, reach: 8, dense: 42, cell: 0.5, shapes: 1, detail: 0, shade: false, tail: false },
   { least: 0.015, most: 0.040, reach: 18, dense: 12, cell: 1, shapes: 3, detail: 2, shade: true, tail: false },
-  { least: 0.035, most: 0.075, reach: 38, dense: 3.8, cell: 3, shapes: 5, detail: 4, shade: true, tail: false },
+  { least: 0.035, most: 0.075, reach: 38, dense: 3.8, cell: 3, shapes: 5, detail: 4, worn: true, shade: true, tail: false },
   // as large as a foot steps over: what is larger is the world's to place, or a body would walk through it
-  { least: 0.075, most: 0.15, reach: 78, dense: 0.80, cell: 5, shapes: 6, detail: 7, shade: true, tail: true },
+  { least: 0.075, most: 0.15, reach: 78, dense: 0.80, cell: 5, shapes: 6, detail: 7, worn: true, shade: true, tail: true },
 ];
 /** The highest a stone stands out of the ground, metres. */
 export const STEP = 0.15;
 /** The most a class ever draws; and beyond how many times its size a stone's worn edges are left out. */
 export const CAP = 6000;
 const PLAIN = 80;
+/** The same for those drawn as rocks, and the share of a class's reach after which it is laid again. */
+const WORN = 45, AGAIN = 0.1;
+/** Beyond how many metres a stone of a class is drawn in its plainer shape. */
+export const plainBeyond = (c: StoneClass) => c.worn ? WORN * c.most + AGAIN * c.reach : PLAIN * c.most;
+const shapeOf = (c: StoneClass, seed: number, plain: boolean) => c.worn ? lumpGeometry(seed, plain ? 4 : 12, plain) : stoneGeometry(seed, c.detail, false, plain);
 
 export function hash(i: number, j: number, s: number): number {
   let h = (Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(s, 1442695041)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; h = Math.imul(h, 2246822519); h ^= h >>> 13;
@@ -25,9 +32,9 @@ export function hash(i: number, j: number, s: number): number {
 export const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 export function noise(x: number, z: number, s: number) { const i = Math.floor(x), j = Math.floor(z), u = smooth(0, 1, x - i), v = smooth(0, 1, z - j); return (hash(i, j, s) * (1 - u) + hash(i + 1, j, s) * u) * (1 - v) + (hash(i, j + 1, s) * (1 - u) + hash(i + 1, j + 1, s) * u) * v; }
 /** How thick stones lie here, 0 to 1: in loose fields with bare places between, and thicker near what stands there. */
-export function thickness(x: number, z: number, near: number): number {
+export function thickness(x: number, z: number, near: number, gather = 0.5): number {
   const wide = noise(x / 23, z / 23, 5) * 0.55 + noise(x / 5.1, z / 5.1, 6) * 0.45;
-  return Math.min(1, 0.05 + smooth(0.46, 0.74, wide) ** 1.4 + smooth(0.12, 0.6, near) * 0.5);
+  return Math.min(1, 0.05 + smooth(0.46, 0.74, wide) ** 1.4 + smooth(0.12, 0.6, near) * gather);
 }
 
 /** A stone: a block broken along flat planes, its edges a little worn. About one unit in half length. Its faces are few and
@@ -74,6 +81,8 @@ export function tailGeometry(): THREE.BufferGeometry {
 }
 
 export const quiet = (mesh: THREE.Mesh, name: string) => { mesh.name = name; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true; mesh.raycast = () => {}; mesh.userData.cameraTransparent = true; mesh.userData.lookGround = true; };
+/** The heights in uGroundColour are over this. */
+export const landBase = { value: 0 };
 const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust: { value: new THREE.Color(1, 1, 1) } };
 
 /** Rock: a skin, dust on what faces up. `reach`: gone at this many metres; 0: a shape that brings its own `stoneOwn` and `stoneKind`.
@@ -81,42 +90,90 @@ const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust
 export function stoneMaterial(reach: number, near?: { eye: { value: THREE.Vector4 }; fine: boolean }): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0 }); m.name = 'look ground stone';
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, shared, near ? { uStoneNear: near.eye } : {});
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${near ? 'uniform vec4 uStoneNear;' : ''}varying vec3 vStoneOwn; varying vec2 vStoneKind;${reach ? '' : ' attribute vec3 stoneOwn; attribute vec2 stoneKind;'}`);
+    const { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMore } = groundUniforms; Object.assign(shader.uniforms, shared, { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMore, uGroundBase: landBase }, near ? { uStoneNear: near.eye } : {});
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${near ? 'uniform vec4 uStoneNear;' : ''}varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec3 vStoneHigh; attribute vec3 stoneOwn; attribute vec4 stoneKind;'}`);
     if (!reach) shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-vStoneOwn = stoneOwn; vStoneKind = stoneKind;
+vStoneOwn = stoneOwn; vStoneKind = stoneKind.xy; vStoneHigh = vec3( stoneKind.zw, 0.0 );
 #ifdef USE_INSTANCING
+vStoneHigh.z = 1.0; // one of a field of them: it lies in the open
+vStoneAt = ( modelMatrix * instanceMatrix * vec4( position, 1.0 ) ).xz;
 vStoneKind = fract( vStoneKind + instanceMatrix[ 3 ].xz * 7.31 );
 ${near ? `if ( distance( uStoneNear.xyz, ( modelMatrix * vec4( instanceMatrix[ 3 ].xyz, 1.0 ) ).xyz ) ${near.fine ? '>=' : '<'} uStoneNear.w ) transformed *= 0.0;` : ''}
+#else
+vStoneAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;
 #endif`)
       .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb = color.rgb;'); // of this stone, not of the drawing it stands for
-    else shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( ${(reach * 0.72).toFixed(2)}, ${reach.toFixed(2)}, distance( cameraPosition, o ) ); transformed *= s; vStoneOwn = position; vStoneKind = fract( o.xz * 7.31 ); }`);
+    else shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( ${(reach * 0.72).toFixed(2)}, ${reach.toFixed(2)}, distance( cameraPosition, o ) ); transformed *= s; vStoneAt = o.xz; vStoneOwn = position; vStoneKind = fract( o.xz * 7.31 ); }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vStoneOwn; varying vec2 vStoneKind; uniform vec3 uStoneDust;
+varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec3 vStoneHigh;'} uniform vec3 uStoneDust;
+uniform sampler2D uGroundColour, uGroundField; uniform vec4 uGroundRegion, uGroundOwn, uGroundMore; uniform float uGroundBase;
+${GROUND_TINT}
+/** The dust here is that of the ground here: red on what lies in red soil, tan out in the open; and how high the ground lies. */
+float stoneLand = -30000.0; // the land's height here
+vec3 stoneDust() {
+  vec2 at = ( vStoneAt - uGroundRegion.xy ) * uGroundRegion.z + 0.5; vec4 own = texture2D( uGroundColour, at ); float tended = texture2D( uGroundField, at ).a;
+  if ( uGroundRegion.w <= 0.0 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust; stoneLand = own.a + uGroundBase;
+  return groundTint( uStoneDust, own.rgb, mix( uGroundOwn.x, uGroundOwn.y, tended ) );
+}
+// noise on a turned lattice: its squares lie with no edge of the stone and no line of the screen
+const mat3 STONE_TURN = mat3( 0.36, 0.48, -0.80, -0.80, 0.60, 0.00, 0.48, 0.64, 0.60 );
 float stoneHash( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
 /** Noise, and how it rises along x, y and z. Differences between neighbouring points of the screen come in blocks of 2 by 2, which show as squares. */
 vec4 stoneNoise( vec3 p ) { vec3 i = floor( p ), t = p - i, d = 6.0 * t * ( 1.0 - t ); t = t * t * ( 3.0 - 2.0 * t ); vec2 e = vec2( 0.0, 1.0 );
   float a = stoneHash( i ), b = stoneHash( i + e.yxx ), c = stoneHash( i + e.xyx ), f = stoneHash( i + e.yyx ), g = stoneHash( i + e.xxy ), h = stoneHash( i + e.yxy ), k = stoneHash( i + e.xyy ), l = stoneHash( i + e.yyy );
   float x0 = mix( a, b, t.x ), x1 = mix( c, f, t.x ), x2 = mix( g, h, t.x ), x3 = mix( k, l, t.x ), y0 = mix( x0, x1, t.y ), y1 = mix( x2, x3, t.y );
   return vec4( mix( y0, y1, t.z ), d * vec3( mix( mix( b - a, f - c, t.y ), mix( h - g, l - k, t.y ), t.z ), mix( x1 - x0, x3 - x2, t.z ), y1 - y0 ) ); }
-vec4 stoneAt( vec3 p, vec3 by, float off ) { vec4 n = stoneNoise( p * by + off ); n.yzw *= by; return n; }
-/** How deep the stone's skin lies here, and its slope: a grain, on a few stones the bubbles of lava, and on what lies as rock the
- *  hollows and beds of its break. Each goes before it is smaller than two points of the screen. */
-vec4 stoneSkin( vec3 p, float px ) {
+vec4 stoneAt( vec3 p, vec3 by, float off ) { vec4 n = stoneNoise( STONE_TURN * ( p * by ) + off ); n.yzw = ( n.yzw * STONE_TURN ) * by; return n; }
+/** How deep the stone's skin lies here, and its slope: a grain of a centimetre at most, on a few stones the bubbles of lava, and on
+ *  what lies as rock the hollows and beds of its break. Each goes before it is smaller than two points of the screen. */
+vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   vec4 skin = 0.55 * stoneAt( p, vec3( 4.0 ), 0.0 ) + 0.22 * smoothstep( 0.050, 0.018, px ) * stoneAt( p, vec3( 11.0 ), 3.0 );
-  if ( vStoneKind.x < 0.22 ) { vec4 n = stoneAt( p, vec3( 9.0 ), 5.0 ); float t = clamp( ( n.x - 0.62 ) / 0.30, 0.0, 1.0 ); skin -= 0.45 * smoothstep( 0.050, 0.018, px ) * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.30 * n.yzw ); }${reach ? '' : `
-  skin += 1.5 * stoneAt( p, vec3( 0.75 ), 9.0 ) - vec4( 0.75, 0.0, 0.0, 0.0 ) + 0.5 * smoothstep( 0.16, 0.05, px ) * stoneAt( p, vec3( 0.9, 5.0, 0.9 ), 7.0 ) - vec4( 0.25, 0.0, 0.0, 0.0 );`}
+  if ( vStoneKind.x < 0.22 ) { vec4 n = stoneAt( p, vec3( 9.0 ), 5.0 ); float t = clamp( ( n.x - 0.62 ) / 0.30, 0.0, 1.0 ); skin -= 0.45 * smoothstep( 0.050, 0.018, px ) * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.30 * n.yzw ); }` : `
+  // the skin of a break: broad unevenness, the stone's own beds, tipped as it lies and strong in one place and worn away in another,
+  // then grain and grit; each ends where the picture could no longer show it, the beds long before, or from far a stone is striped like wood
+  vec4 skin = vec4( 0.30, 0.0, 0.0, 0.0 ); float torn = 0.35 + 0.65 * smoothstep( 0.35, 0.65, stoneNoise( STONE_TURN * p * 0.45 + 17.0 ).x );
+  float show = smoothstep( 0.45, 0.20, px * 2.1 ); vec3 bent = p; if ( show > 0.0 ) { vec4 n = stoneAt( p, vec3( 2.1 ), 0.0 ); bent += 0.02 * n.yzw; skin += 0.22 * show * torn * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
+  float fine = 0.15 + 0.85 * smoothstep( 0.38, 0.66, stoneNoise( STONE_TURN * p * 0.9 + 61.0 ).x ), dip = 6.283 * vStoneKind.y; vec2 tip = 0.45 * vec2( cos( dip ), sin( dip ) ); vec3 bed = vec3( p.x, p.y + dot( tip, p.xz ), p.z );
+  show = smoothstep( 0.16, 0.045, px * 4.2 ); if ( show > 0.0 ) { vec4 n = stoneAt( bed, vec3( 0.8, 4.2, 0.8 ), 71.0 ); float t = clamp( ( n.x - 0.36 ) / 0.28, 0.0, 1.0 ); n.yw += n.z * tip; skin += 0.24 * show * torn * vec4( t * t * ( 3.0 - 2.0 * t ) - 0.5, 4.8 * t * ( 1.0 - t ) / 0.28 * n.yzw ); }
+  show = smoothstep( 0.22, 0.08, px * 12.0 ); if ( show > 0.0 ) { vec4 n = stoneAt( bed, vec3( 2.0, 12.0, 2.0 ), 73.0 ); n.yw += n.z * tip; skin += 0.27 * show * fine * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
+  show = smoothstep( 0.45, 0.20, px * 13.0 ); if ( show > 0.0 ) skin += ( 0.15 - 0.06 * fine ) * show * ( stoneAt( p, vec3( 13.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+  if ( vStoneHigh.z > 0.5 ) skin += 0.35 * ( stoneAt( p, vec3( 4.0 ), 0.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.9 * ( stoneAt( p, vec3( 0.75 ), 9.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.55 * smoothstep( 0.16, 0.05, px ) * ( stoneAt( bent, vec3( 0.9, 5.0, 0.9 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ); // in the open its beds are weathered out
+  show = smoothstep( 0.45, 0.20, px * 29.0 ); if ( show > 0.0 ) skin += 0.12 * show * ( stoneAt( p, vec3( 29.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );`}
   return skin; }`)
+      .replace('#include <lights_fragment_end>', reach ? '#include <lights_fragment_end>' : `#include <lights_fragment_end>
+reflectedLight.indirectDiffuse *= 1.0 + stoneFromSand * ( 0.5 - 0.5 * inverseTransformDirection( normal, viewMatrix ).y ); // the sand before a rock is lit by the same sky, and sends it back in its own colour: most at the foot, and to what faces down
+`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+${reach ? '' : 'vec3 stoneFromSand = vec3( 0.0 );'}
 {
-  vec3 p = vStoneOwn + vStoneKind.xyy * 13.0; float px = length( fwidth( vStoneOwn ) ), near = smoothstep( 0.13, 0.05, px ), face = inverseTransformDirection( normal, viewMatrix ).y; vec4 rise = stoneSkin( p, px ); float skin = rise.x;
+  vec3 p = vStoneOwn + vStoneKind.xyy * 13.0; float px = length( fwidth( vStoneOwn ) ), near = ${reach ? 'smoothstep( 0.13, 0.05, px )' : '1.0'}, face = inverseTransformDirection( normal, viewMatrix ).y; vec4 rise = stoneSkin( p, px ); float skin = rise.x;
   vec3 sx = dFdx( - vViewPosition ), sy = dFdy( - vViewPosition ), r1 = cross( sy, normal ), r2 = cross( normal, sx ); float det = dot( sx, r1 ), size = length( sx ) / max( 1e-5, length( dFdx( vStoneOwn ) ) );
   vec2 dh = vec2( dot( rise.yzw, dFdx( vStoneOwn ) ), dot( rise.yzw, dFdy( vStoneOwn ) ) ) * 0.075 * size * near; vec3 grad = sign( det ) * ( dh.x * r1 + dh.y * r2 );
   normal = normalize( abs( det ) * normal - grad );
   // dark stone with a tone of its own; fine dust lies on what faces up, and rises from the ground
-  float up = mix( face, inverseTransformDirection( normal, viewMatrix ).y, 0.3 ), dusty = smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ).x - 0.5 ) * 0.8 ) * ( 0.62 + 0.38 * vStoneKind.y );
-  dusty = max( dusty, 0.55 * smoothstep( 0.10, -0.30, vStoneOwn.y ) );
-  diffuseColor.rgb *= mix( 1.0, 0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 ), near ); diffuseColor.rgb = mix( diffuseColor.rgb, uStoneDust, dusty * 0.8 );
+  float up = mix( face, inverseTransformDirection( normal, viewMatrix ).y, ${reach ? '0.3' : '0.15'} );${reach ? `
+  float dusty = smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 2.3 ).x - 0.5 ) * 0.35 + ( stoneNoise( p * 9.0 ).x - 0.5 ) * 0.25 * near + 0.45 * ( 0.35 - skin ) ) * ( 0.62 + 0.38 * vStoneKind.y );
+  dusty = max( dusty, 0.55 * smoothstep( 0.10, -0.30, vStoneOwn.y ) );` : `
+  vec3 dust = stoneDust(); float high = stoneLand < -20000.0 ? vStoneHigh.x : cameraPosition.y - ( vec4( vViewPosition, 0.0 ) * viewMatrix ).y - stoneLand; // over the ground that lies here
+  // dust lies where it can: on what faces up, in the cracks and creases, and blown against the foot. Its edge is ragged, as fine as the picture shows it
+  float broad = stoneAt( p, vec3( 0.40 ), 21.0 ).x - 0.5, less = stoneAt( p, vec3( 1.3 ), 23.0 ).x - 0.5, low = 0.30 - skin;
+  float torn = 0.5 * ( stoneNoise( p * 4.3 ).x - 0.5 ) * smoothstep( 0.45, 0.20, px * 4.3 ) + 0.5 * ( stoneNoise( p * 13.0 ).x - 0.5 ) * smoothstep( 0.45, 0.20, px * 13.0 ), much = 0.62 + 0.38 * vStoneKind.y, dusty;
+  if ( vStoneHigh.z > 0.5 ) { // one of a field of them, out in the open: in soft passages too, and between its grains
+    dusty = 0.6 * smoothstep( 0.18, 0.90, 0.9 * up + 0.60 * broad + ( 0.25 + 0.45 * smoothstep( 0.1, 0.6, up ) ) * less + 0.90 * low + 1.10 * vStoneHigh.y );
+    dusty = much * max( dusty, smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ).x - 0.5 ) * 0.8 ) );
+  } else {
+    dusty = smoothstep( 0.50, 0.98, up + 0.20 * less + 0.3 * low + 0.35 * torn ) * ( 0.55 + 0.45 * smoothstep( -0.20, 0.30, broad + less ) ); // a thin coat that lets the stone through, not a cap
+    dusty = much * max( dusty, 0.6 * smoothstep( 0.45, 0.80, vStoneHigh.y + torn ) * smoothstep( -0.35, 0.10, up ) );
+  }
+  // sand blown against it, thinning upwards, in tongues; on one that lies singly only where the wind meets it
+  float met = vStoneHigh.z > 0.5 ? 1.0 : smoothstep( -0.1, 0.8, - dot( inverseTransformDirection( normal, viewMatrix ).xz, uGroundMore.yz ) );
+  float foot = 0.95 * ( 1.0 - smoothstep( 0.04, 0.12 + 0.28 * met, high + ( 0.25 + 0.75 * met ) * ( 0.46 * broad + 0.26 * less - 0.16 * low + ( vStoneHigh.z > 0.5 ? 0.0 : 0.30 * torn ) ) ) );
+  stoneFromSand = 0.8 * exp( - max( 0.0, high ) / 0.7 ) * mix( vec3( 0.75 ), dust / max( 0.02, max( dust.r, max( dust.g, dust.b ) ) ), 0.55 );
+  float field = vStoneHigh.z > 0.5 ? 1.0 : 0.4; // no stone has one colour; one seen from near is all but of one
+  diffuseColor.rgb *= ( 1.0 + 0.45 * field * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), field * smoothstep( -0.1, 0.2, less + 0.6 * broad ) );
+  diffuseColor.rgb *= clamp( 1.0 - 0.25 * max( 0.0, vStoneHigh.y ) - 0.40 * smoothstep( 0.55, 1.0, - vStoneHigh.y ) * ( 0.8 + 1.2 * less ), 0.5, 1.0 ); // worn edges are bare and dark`}
+  diffuseColor.rgb *= mix( 1.0, ${reach ? '0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 )' : 'clamp( 0.92 + 1.25 * ( skin - 0.30 ), 0.35, 1.35 )'}, near ); ${reach ? 'diffuseColor.rgb = mix( diffuseColor.rgb, stoneDust(), dusty * 0.8 );' : 'diffuseColor.rgb = mix( diffuseColor.rgb, dust, max( dusty * 0.8, foot ) );'}${reach ? '' : `
+  diffuseColor.rgb *= 1.0 - 0.28 * ( 1.0 - smoothstep( 0.05, 0.24, high + 0.16 * broad + 0.08 * less ) ); // where it stands little of the sky reaches it, as the ground before it`}
 }`);
   };
   m.customProgramCacheKey = () => `look-ground-stone:${reach}:${near ? near.fine : ''}`; return m;
@@ -149,12 +206,12 @@ type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.Inst
 export class GroundStones {
   readonly group = new THREE.Group();
   private readonly laid: Laid[] = [];
-  private work: Generator<void, void> | null = null;
+  private work: Generator<void, void> | null = null; private near = 0.5;
   /** `sand`: what the ground wears, for the tails. */
   constructor(sand: THREE.Material) {
     this.group.name = 'look ground stones'; this.group.userData.cameraTransparent = true;
     CLASSES.forEach((spec, k) => {
-      const wear = stoneMaterial(spec.reach), meshes = Array.from({ length: spec.shapes * 2 }, (_, s) => { const m = new THREE.InstancedMesh(stoneGeometry(k * 10 + s % spec.shapes + 1, spec.detail, false, s >= spec.shapes), wear, Math.ceil(CAP / spec.shapes)); m.setColorAt(0, new THREE.Color(1, 1, 1)); m.count = 0; quiet(m, `look ground stones ${k}.${s}`); this.group.add(m); return m; });
+      const wear = stoneMaterial(spec.reach), meshes = Array.from({ length: spec.shapes * 2 }, (_, s) => { const m = new THREE.InstancedMesh(shapeOf(spec, k * 10 + s % spec.shapes + 1, s >= spec.shapes), wear, Math.ceil(CAP / spec.shapes)); m.setColorAt(0, new THREE.Color(1, 1, 1)); m.count = 0; quiet(m, `look ground stones ${k}.${s}`); this.group.add(m); return m; });
       let shade: THREE.InstancedMesh | null = null, stone: THREE.InstancedBufferAttribute | null = null;
       if (spec.shade) { const plane = new THREE.PlaneGeometry(2, 1).rotateX(-Math.PI / 2); plane.attributes.position.needsUpdate = true; stone = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 2), 2); plane.setAttribute('stone', stone); shade = new THREE.InstancedMesh(plane, shadeMaterial(spec.reach), CAP); shade.count = 0; quiet(shade, `look ground shade ${k}`); this.group.add(shade); }
       const tails = spec.tail ? new THREE.InstancedMesh(tailGeometry(), sand, CAP) : null; if (tails) { tails.count = 0; quiet(tails, `look ground tails ${k}`); this.group.add(tails); }
@@ -165,10 +222,10 @@ export class GroundStones {
   light(sun: THREE.Vector3, share: number, dust: THREE.Color) { shared.uStoneDust.value.copy(dust); const flat = Math.hypot(sun.x, sun.z) || 1; shared.uStoneSun.value.set(sun.x / flat, sun.z / flat, Math.min(9, flat / Math.max(0.05, sun.y)), share); }
   /** Lay them again when the camera has gone on by a part of a class's reach, or the map or the amount is another one: one
    *  class at a time, and no longer in a frame than `until`. */
-  update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity) {
-    if (!map.ready) return;
+  update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity, near = 0.5) {
+    if (!map.ready) return; this.near = near;
     if (!this.work) {
-      const key = `${map.version}|${amount}|${wind}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * 0.1) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return;
+      const key = `${map.version}|${amount}|${wind}|${near}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * AGAIN) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return;
       const due = this.laid[k]; due.made = key; due.at.set(eye.x, eye.z); this.work = this.lay(due, k, map, eye.clone(), amount, palette, wind);
     }
     do { if (this.work.next().done) { this.work = null; return; } } while (performance.now() < until);
@@ -182,7 +239,7 @@ export class GroundStones {
       if (amount > 0 && flat > 0) for (let j = j0; j <= j1; j++, yield) for (let i = i0; i <= i1; i++) for (let e = 0; e < each; e++) {
         const seed = k * 1000 + e * 11, x = (i + hash(i, j, seed)) * spec.cell, z = (j + hash(i, j, seed + 1)) * spec.cell; if (Math.hypot(x - eye.x, z - eye.z) > flat) continue;
         const contact = map.mark(x, z, 0); if (contact > 0.45) continue;
-        if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1)) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.8 * map.mark(x, z, 3))) continue;
+        if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1), this.near) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.8 * map.mark(x, z, 3))) continue;
         lie.push(x, z, i, j, e);
       }
       const room = 0.8 * CAP * 5 / Math.max(1, lie.length); // too many: fewer everywhere, not none on one side
@@ -190,7 +247,7 @@ export class GroundStones {
         if (a % 160 === 0) yield; const x = lie[a], z = lie[a + 1], i = lie[a + 2], j = lie[a + 3], e = lie[a + 4], seed = k * 1000 + e * 11; if (room < 1 && hash(i, j, seed + 14) > room) continue;
         const y = map.height(x, z); if (y === null) continue;
         const dx = (map.height(x + 0.4, z) ?? y) - (map.height(x - 0.4, z) ?? y), dz = (map.height(x, z + 0.4) ?? y) - (map.height(x, z - 0.4) ?? y); n.set(-dx, 0.8, -dz).normalize(); if (n.y < 0.75) continue;
-        const shape = Math.floor(hash(i, j, seed + 3) * spec.shapes) + (Math.hypot(x - eye.x, y - eye.y, z - eye.z) > PLAIN * spec.most ? spec.shapes : 0), own = counts[shape]; if (own >= most) continue;
+        const shape = Math.floor(hash(i, j, seed + 3) * spec.shapes) + (Math.hypot(x - eye.x, y - eye.y, z - eye.z) > plainBeyond(spec) ? spec.shapes : 0), own = counts[shape]; if (own >= most) continue;
         const size = spec.least + (spec.most - spec.least) * hash(i, j, seed + 4) ** 3, sunk = Math.max(0.06 + 0.4 * hash(i, j, seed + 5), 1.3 - STEP / size);
         q.setFromUnitVectors(up, n); axis.set(hash(i, j, seed + 6) - 0.5, 0, hash(i, j, seed + 7) - 0.5).normalize(); turn.setFromAxisAngle(up, hash(i, j, seed + 8) * 6.2832);
         p.set(x, y, z);
