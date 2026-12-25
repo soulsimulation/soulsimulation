@@ -80,7 +80,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     ground: {
       of: ['entity-terrain *', 'lawn *', 'far land: ground'], tended: ['lawn garden-soil'], plants: ['kit plant foliage', 'grown forms'], // leaves the world draws, and the plants of #9941: what they are, not which
       rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'slab-outcrop', 'scatter*basalt-blocks*', '*garden-boulder-*'], instead: ['scatter*sand-ripples*'],
-      ripples: 1, crust: 0.9, lumps: 1, grains: 1, lowSun: 0.33, sparkle: 0.7, bedrock: 0, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
+      ripples: 1, crust: 1.15, lumps: 1.3, grains: 1.35, lowSun: 0.5, sparkle: 0.7, bedrock: 0, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
       dustColor: '#a17f69', sandColor: '#574a43', rockColor: '#a48c79', sand: 0.85, own: 0.12, ownTended: 0.62, tendedLight: 0.68,
       border: 4, dust: 0.9, drift: 0.42, skyline: 1, wind: 25,
     },
