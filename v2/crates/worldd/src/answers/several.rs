@@ -13,6 +13,10 @@
 //! Two that would each stand alone but not together (they close a way between them) are never both written: the map is
 //! then made for the first half of them, down to one, and the rest stand first in the line again. Who is first is the
 //! line's order, which the acts alone decide, so it is the same in every run of the same acts.
+//!
+//! Acts on two things may still have something in common: both take from one count, or one needs what the other changes.
+//! So as they are written each is asked and worked out on the world as those before it leave it
+//! ([`Clock::writes_after`]), by what asks one that goes alone: together they write what they would one after another.
 use super::*;
 use crate::measures::SHARED_MAPS;
 use replica::effects::Header;
@@ -29,6 +33,16 @@ enum One {
 struct Shared {
     maps: Option<buildsafe::PreparedMaps>,
     guard: Option<(Guard, BTreeMap<Size, Guard>)>,
+}
+
+/// Several that were not written in this tick.
+struct Unwritten {
+    /// Those that stand first in the line again.
+    again: Vec<One>,
+    /// Why; none when one of them stands no longer.
+    why: Option<Refusal>,
+    /// How many of them go together next, at most, when not all do.
+    most: Option<usize>,
 }
 
 /// What came of several jobs looked at together.
@@ -284,7 +298,7 @@ impl Clock {
         if let Some(q) = &self.edits {
             let mut turns = q.turns.borrow_mut();
             turns.out.clear();
-            turns.alone = ones.is_empty() && !left.is_empty();
+            turns.most = (ones.is_empty() && !left.is_empty()).then_some(1);
         }
         self.set_down.extend(set_down);
         self.held_back.extend(held);
@@ -348,17 +362,20 @@ impl Clock {
         };
         match self.write_several((back.ones, back.souls), &mut shared, crews, now) {
             Ok(()) => SHARED_MAPS.written(acts),
-            Err((again, why)) => {
+            Err(Unwritten {
+                again,
+                why: _why,
+                most,
+            }) => {
                 SHARED_MAPS.unwritten();
                 #[cfg(debug_assertions)]
                 if std::env::var_os("WORLDD_TEST_MAP").is_some() {
                     let one = || "one of them stands no longer".to_string();
-                    let why = why.as_ref().map_or_else(one, ToString::to_string);
+                    let why = _why.as_ref().map_or_else(one, ToString::to_string);
                     eprintln!("worldd: test-several: {acts} not written: {why}");
                 }
                 if let Some(q) = &self.edits {
-                    // What does not hold for all may never hold: the next goes alone. Not when the map only went on.
-                    q.turns.borrow_mut().alone = why.is_some_and(|r| r.name != "edit.stale");
+                    q.turns.borrow_mut().most = most;
                 }
                 self.stand_again(again, now);
             }
@@ -369,62 +386,105 @@ impl Clock {
         }
     }
 
-    /// `ones` written as one part through their map. Or those that stand first in the line again, and why the map does
-    /// not hold; no reason when it is that one of them stands no longer.
+    /// What `one` writes as the world is now, asked again as when it goes alone; `None` when it is to be planned again,
+    /// or nobody waits for it any more.
+    fn writes(
+        &mut self,
+        one: &One,
+        landing: &[Vec<crate::setdown::Landing>; 2],
+        now: Micros,
+    ) -> Option<Result<Vec<Effect>, Told>> {
+        match one {
+            One::SetDown(id, c) => self.set_down_writes(*id, c, landing, now),
+            One::Held(id) => Some(self.held_writes(*id, now)?.map_err(Told::from)),
+        }
+    }
+
+    /// The same on the world as `after` has it, where those written before it are written already; `after` then has what
+    /// it writes too.
+    fn writes_after(
+        &mut self,
+        one: &One,
+        after: &mut Replica,
+        landing: &[Vec<crate::setdown::Landing>; 2],
+        now: Micros,
+    ) -> Option<Result<Vec<Effect>, Told>> {
+        std::mem::swap(&mut self.replica, after);
+        let mut writes = self.writes(one, landing, now);
+        if let Some(Ok(effects)) = &mut writes {
+            let part = numbered(self.replica.header(), self.replica.version(), effects);
+            if let Err(r) = part.and_then(|p| self.replica.apply(&p)) {
+                writes = Some(Err(r.into()));
+            }
+        }
+        std::mem::swap(&mut self.replica, after);
+        writes
+    }
+
+    /// `ones` written as one part through their map, or none of them.
     fn write_several(
         &mut self,
         (ones, souls): (Vec<One>, Vec<Who>),
         shared: &mut Shared,
         crews: &[PartChecked],
         now: Micros,
-    ) -> Result<(), (Vec<One>, Option<Refusal>)> {
+    ) -> Result<(), Unwritten> {
+        // What does not hold for all may never hold: the next goes alone. Not when the map only went on.
+        let unwritten = |again, why: Refusal| Unwritten {
+            again,
+            most: (why.name != "edit.stale").then_some(1),
+            why: Some(why),
+        };
         if let (Some(b), Some(maps)) = (&self.bodies, &mut shared.maps)
             && let Err(r) = b.check_map(maps)
         {
-            return Err((ones, Some(plain(r))));
+            return Err(unwritten(ones, plain(r)));
         }
         let (landing, many) = (self.landing(crews), ones.len());
         let (mut stand, mut all, mut lens) = (Vec::new(), Vec::new(), Vec::new());
-        for one in ones {
-            let effects = match one {
-                One::SetDown(id, c) => match self.set_down_writes(id, &c, &landing, now) {
-                    Some(Ok(effects)) => {
-                        stand.push(One::SetDown(id, c));
-                        effects
-                    }
-                    Some(Err(t)) => {
-                        self.set_down.push((id, Err(t)));
-                        continue;
-                    }
-                    None => {
-                        self.set_down.push((id, Ok((*c, None))));
-                        continue;
-                    }
-                },
-                One::Held(id) => match self.held_writes(id, now) {
-                    Some(Ok(effects)) => {
-                        stand.push(One::Held(id));
-                        effects
-                    }
-                    Some(Err(r)) => {
-                        self.held_back.push((id, Err(r)));
-                        continue;
-                    }
-                    None => {
-                        self.held_back.push((id, Ok(None)));
-                        continue;
-                    }
-                },
+        let mut after = self.replica.frozen();
+        let mut ones = ones.into_iter();
+        while let Some(one) = ones.next() {
+            let why = match self.writes_after(&one, &mut after, &landing, now) {
+                Some(Ok(effects)) => {
+                    lens.push(effects.len());
+                    all.extend(effects);
+                    stand.push(one);
+                    continue;
+                }
+                Some(Err(t)) => Some(t.refusal),
+                None => None,
             };
-            lens.push(effects.len());
-            all.extend(effects);
+            // What it comes to without those before it.
+            match (self.writes(&one, &landing, now), one) {
+                // Only what they do is in its way, and they are not written yet: they go first, then it is asked again.
+                (Some(Ok(_)), one) => {
+                    let most = Some(stand.len().max(1));
+                    stand.push(one);
+                    stand.extend(ones);
+                    return Err(Unwritten {
+                        again: stand,
+                        why,
+                        most,
+                    });
+                }
+                (Some(Err(t)), One::SetDown(id, _)) => self.set_down.push((id, Err(t))),
+                (None, One::SetDown(id, c)) => self.set_down.push((id, Ok((*c, None)))),
+                (Some(Err(t)), One::Held(id)) => self.held_back.push((id, Err(t.refusal))),
+                (None, One::Held(id)) => self.held_back.push((id, Ok(None))),
+            }
         }
+        drop(after);
         if stand.len() < many {
-            return Err((stand, None));
+            return Err(Unwritten {
+                again: stand,
+                why: None,
+                most: None,
+            });
         }
         let part = match self.commit_several(all, shared, souls, now) {
             Ok(part) => part,
-            Err(r) => return Err((stand, Some(r))),
+            Err(r) => return Err(unwritten(stand, r)),
         };
         self.unsealed = true;
         if let Some(w) = &self.walkers {
