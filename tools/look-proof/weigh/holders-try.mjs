@@ -1,0 +1,3 @@
+import v8 from 'node:v8'; import { readFileSync } from 'node:fs'; import { holders } from './holders.mjs';
+globalThis.world = { layer: { geoRefs: new Map() }, many: [] }; for (let i = 0; i < 500; i++) world.layer.geoRefs.set('g' + i, { attributes: { position: { array: new Float32Array(5000) }, normal: { array: new Float32Array(5000) } } }); for (let i = 0; i < 2000; i++) world.many.push(new Uint8Array(3000));
+const f = v8.writeHeapSnapshot(process.argv[2]); const h = holders(readFileSync(f, 'utf8')); console.log(h.buffers.MB, h.buffers.n, h.buffers.sizes, h.buffers.listedMB); console.log(h.buffers.groups.slice(0, 6).join('\n'));
