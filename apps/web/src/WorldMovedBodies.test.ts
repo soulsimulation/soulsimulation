@@ -94,7 +94,7 @@ test('#10179: a look that did not load is asked for again later, for all its bod
   } finally { console.warn = said; }
 });
 
-test('#10179: the ground is read in each frame only under what is in the picture, now and then under what is near', () => {
+test('#10179: the ground is read only under what is in the picture', () => {
   let read = 0;
   const { load } = page(), drawn = new WorldMovedBodies(load), s = { ...scenery(), groundAt: () => { read++; return 0; } } as unknown as Scenery;
   const far = body({ id: 'far', look: null, at: (t) => ({ ...at(t), x: 400_000 }) }), behind = body({ id: 'behind', look: null, at: (t) => ({ ...at(t), z: 60_000 }) });
