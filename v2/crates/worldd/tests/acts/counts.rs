@@ -148,3 +148,65 @@ fn i10484_an_act_does_not_count_on_one_that_is_refused() {
         assert_eq!(has, 4, "{order:?}: one was handed out");
     }
 }
+
+/// TRIAL: two racks, each with a place for a cart. Whoever hangs a cart on one takes a ticket for it from the stand:
+/// the acts are on different things and share the stand's count alone. Both wait for the walkers' maps.
+fn racks_kinds() -> Json {
+    let rack = r#"{ "format": "souls-entry/1", "kind": "test:till", "owner": "thing",
+      "slots": { "hook_1": { "admits": "thing", "most": 1, "at_mm": [0, 1200, 0] } },
+      "state": { "left": { "n": 29, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9,
+        "audience": { "rule": "everyone" } } },
+      "geometry": { "bounds_mm": [200, 1400, 200] },
+      "forms": { "hang_for_one": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+          "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:cart", "in": "here",
+              "anchor": "me", "order": "nearest", "rank": 1 } },
+            "from": { "type": "thing", "select": { "of": "things", "kind": "test:ticket_stand", "in": "here",
+              "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "hook_1", "event": "hung" },
+            { "change": "transfer", "field": "left", "from": { "arg": "from" }, "into": "this",
+              "amount": 1, "event": "taken_over" }] } } }"#;
+    let Json::Obj(mut all) = stand_kinds() else { unreachable!() };
+    all.retain(|(kind, _)| kind != "test:till");
+    all.push(("test:till".into(), parse(rack).unwrap()));
+    Json::Obj(all)
+}
+
+#[test]
+fn trial_two_carts_hung_on_two_racks_at_once_each_take_a_ticket() {
+    let g = ground();
+    let cart = |thing, p| {
+        let (on, mut cart) = create(thing, CART, g, p);
+        if let Change::Create { fields, .. } = &mut cart {
+            let row = [0, 0, 300, 300, 0, 0, 400].map(Value::Uint).to_vec();
+            fields.insert(sim::ground::scene::F_SOLIDS, Value::Array(vec![Value::Array(row)]));
+        }
+        (on, cart)
+    };
+    let at = |thing, entry: &str, p| borrowing(create(thing, "test:borrower", g, p), entry, &[]);
+    let args = |item: Id| {
+        let one = |k: &[u8], thing: Id| Value::Array(vec![Value::Bytes(k.to_vec()), thing.to_value()]);
+        p(&[(1, Value::Array(vec![one(b"from", stand()), one(b"item", item)]))])
+    };
+    let mut told = Vec::new();
+    for tick in 18..=23 {
+        let more = vec![
+            cart(id(161), spot(-1_000_000, 3_000_000)),
+            cart(id(172), spot(1_200_000, 3_000_000)),
+            at(stand(), "test:ticket_stand", spot(100_000, 3_000_000)),
+            at(id(173), "test:till", spot(-400_000, 2_900_000)),
+            at(id(174), "test:till", spot(600_000, 2_900_000)),
+        ];
+        let w = Laid::edited(laid_out(false, &[], more), Mem::with(Vec::new()), town, racks_kinds(), None);
+        let one = sent_at(&w, 20, intent_bytes(w1(), 1, "test:hang_for_one", Some(id(173)), args(id(161))));
+        let two = sent_at(&w, tick, intent_bytes(w2(), 1, "test:hang_for_one", Some(id(174)), args(id(172))));
+        ran_to(&w, 80);
+        let said = [&one, &two].map(|rx| last_word(rx).map_err(|e| format!("{e:?}")));
+        let hang = [(id(161), id(173)), (id(172), id(174))].map(|(c, r)| parent(&w.now(), c).0 == Some(r));
+        let has = [(stand(), 5), (id(173), 0), (id(174), 0)].map(|(t, most)| left(&w, t, most));
+        w.run.stop();
+        println!("\nTRIAL at 20 and {tick}: {has:?} on the stand and the racks, hung {hang:?}, {said:?}");
+        told.push((tick, said, hang, has));
+    }
+    let wrong: Vec<_> = told.iter().filter(|(_, _, hang, has)| *hang != [true, true] || *has != [3, 1, 1]).collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
