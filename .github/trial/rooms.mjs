@@ -9,6 +9,7 @@ mkdirSync(out, { recursive: true }); mkdirSync(work, { recursive: true });
 const t0 = Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a);
 const top = join(work, 'A'), home = join(top, '.souls'); mkdirSync(home, { recursive: true });
 let profile = false;
+{ const f = join(process.env.SOULS_DIR, 'src/daemon/client.mjs'), t = readFileSync(f, 'utf8'), w = 'const daemonEnv = (more = {}) => ({ '; if (!t.includes(w)) throw new Error('daemonEnv has another form'); writeFileSync(f, t.replace(w, `${w}...(process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}), `)); } // the trial's own copy: the background process is profiled too
 const run = (src, args, { onText, ms = 240_000 } = {}) => new Promise((ok) => {
   const p = spawn(process.execPath, args.map((a, i) => (i ? String(a) : join(src, a))), { env: { PATH: process.env.PATH, HOME: top, SOULS_HOME: home, SOULS_REPLICA_PKG: PKG, BRAIN_MODE: 'fake', ...(profile ? { NODE_OPTIONS: `--cpu-prof --cpu-prof-interval=2000 --cpu-prof-dir=${join(out, 'prof')}` } : {}), TMPDIR: process.env.TMPDIR ?? '/tmp' }, cwd: work, stdio: ['ignore', 'pipe', 'pipe'] });
   let o = '', e = ''; const t = setTimeout(() => p.kill('SIGKILL'), ms);
@@ -62,9 +63,7 @@ try {
       const again = await god(...words, ...(not ? ['--not', not] : [])); note(`${kind}: the same sentence again`, short(again)); if (again.ok) await god('undo');
       await god('undo'); await sleep(1500); note(`${kind}: after one undo`, { nodes: (await snap()).size, before: s0.size });
     }
-    const near = { asked: 0, in_its_room: 0, outside: 0, refused: 0 };
-    for (const n of some) { const r = await god('check', 'place', 'eden:lamp_post', '--near', n.id), h = r.chose, o = Array.isArray(h?.at) ? { in: h.in, at: (h.at.length === 3 ? h.at : [h.at[0], 0, h.at[1]]).map((v) => v * 1000) } : null; near.asked++; if (!r.ok || !o) { near.refused++; continue; } const ring = s0.get(n.parent).fields[11].map((p) => p.map(Number)); if (String(o.in) === n.parent && inRing(ring, o.at[0], o.at[2])) near.in_its_room++; else near.outside++; }
-    note(`${kind}: the older --near, one at a time, checked only`, near);
+    say('the edits, ms each', JSON.stringify(await god('trace', '45')).slice(0, 6000));
   }
 } catch (e) { facts.failed = String(e.stack ?? e).slice(0, 1200); say('FAILED', facts.failed); }
 await god('quit').catch(() => {}); await sleep(6000);
