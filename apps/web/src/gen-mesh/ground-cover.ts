@@ -214,7 +214,7 @@ export class GroundCover {
   private *newIndex(model: WorldModel): Generator<void, void> {
     const key = model.safetyCacheKey(), all = [...model.entities.values()], sig = yield* signatureOf(model, all);
     if (!this.index || sig !== this.signature) {
-      const index = coverIndex(model, yield* blockCellsSteps(model, 0.6, all, key), BLOCK_CELL);
+      const index = coverIndex(model, yield* blockCellsSteps(model, 0.6, all, key), BLOCK_CELL, all);
       this.signature = sig; this.index = index; this.gen++; this.dirty = true;
     } else this.index.model = model;
   }
