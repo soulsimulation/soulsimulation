@@ -162,14 +162,14 @@ bad build answered is in the log, which the old build reads on its start.
 A world made before there were blocks keeps its ground in one piece, and every land edit writes all of it. One edit may write at most
 16 MiB, so on such a world the ground stops growing there: `edit.too-large`. A world made since keeps its ground in blocks,
 and an edit writes only the pieces it changes. No start changes a world from the one to the other (#10197). An operator
-does it for one world, on the machine:
+does it for one world, on the machine, with the installed `deploy` program:
 
-```sh
-/usr/local/lib/souls/deploy tiles <world>                    # how it stands; changes nothing
-/usr/local/lib/souls/deploy tiles <world> --into-blocks      # turns it
-/usr/local/lib/souls/deploy tiles <world> --into-one-piece   # turns it back
-/usr/local/lib/souls/deploy tiles <world> --remove-copy      # takes away the copy the first turn left
-```
+- `deploy tiles <world>`: how it stands; changes nothing.
+- `deploy tiles <world> --into-blocks`: turns it.
+- `deploy tiles <world> --into-one-piece`: turns it back.
+- `deploy tiles <world> --remove-copy`: takes away the copy the first turn left.
+
+What to know before:
 
 - **What it does.** The build the world is pinned to does it, so a build that can goes in first
   (`tiles.build-cannot`). It turns a scratch copy beside the running world, at the lowest priority and within the
