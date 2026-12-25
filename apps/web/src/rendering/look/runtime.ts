@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
 import { beforeLink } from '../../gen-mesh/texture-budget.ts';
+import { comingModels } from '../../gen-mesh/lazy-assets.ts';
 import type { StillShadow } from '../SunShadowCache.ts';
 import { sceneFinish } from '../WorldLook.ts';
 import { FirstPicture, linkRest, plainly, type Whole } from './first-picture.ts';
@@ -60,7 +61,8 @@ export class LookNext {
   private readonly passes: ScenePasses;
   /** Programs of things beside the first picture are still to come; and which arrival that is about. */
   private behind = false; /** Frames begun since the cover went; 0: it is up. */ private uncovered = 0; private arrival = 0;
-  /** No frame of the world was drawn yet: it is being built, or stands and waits for its first data. What stands is dressed and asked for (ask-ahead.ts). */
+  /** No frame of the world was drawn yet: it is being built, or stands and waits for its first data. What stands is dressed and asked for (ask-ahead.ts),
+   *  and so is what comes until the first picture is whole. */
   private unseen = false; private scans = 0;
   private halfFloat: boolean | null = null; private camera: THREE.Camera | null = null; private light: LookFrameContext['light'] | null = null;
   /** three makes a new one when a lost graphics context has come back. */
@@ -88,7 +90,7 @@ export class LookNext {
   private askAhead() {
     const { renderer, scene, tier, firstView } = this.options; if (!firstView || tier !== 'full' || arrivalOver() || !this.first.attach(renderer)) return;
     this.unseen = true; const mine = this.arrival, instead = (m: THREE.Material, o: THREE.Object3D) => { for (const f of this.features) if (f.ahead) try { const worn = f.ahead(m, o, { record: this.record, tier }); if (worn) return worn; } catch (e) { lookWarn(f.id, e); } return null; };
-    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), instead, round: () => this.scans, going: () => this.unseen && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
+    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), instead, coming: comingModels, forget: this.forget, round: () => this.scans, going: () => (this.unseen || this.first.waiting) && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {
@@ -106,6 +108,8 @@ export class LookNext {
     root.traverse((o) => { const m = (o as THREE.Mesh).material; if (Array.isArray(m)) for (const one of m) this.meet(one, o); else if (m) this.meet(m, o); });
   }
   private readonly askLink = (root: THREE.Object3D) => { if (this.options.tier === 'full' && !arrivalOver()) return false; this.scan(root); return true; };
+  /** It was dressed before it stood in the world: the first draw looks at it as if for the first time. */
+  private readonly forget = (m: THREE.Material) => { const seen = this.seen.get(m); if (seen) { seen.generation = 0; seen.object = null; } };
   private readonly dress = (root: THREE.Object3D) => this.scan(root);
   /** Behind a cover that does not wait yet: a first try, which only asks for the programs. The frames finish it. */
   private readonly ahead: Whole = (draw) => this.first.whole(draw);
@@ -230,6 +234,7 @@ export class LookNext {
       this.refs.push(new WeakRef(material));
     }
     const { tier } = this.options, record = this.record, on = object ?? seen.object?.deref() ?? null, sameRecord = seen.generation === this.generation;
+    if (object) seen.object ??= new WeakRef(object);
     seen.generation = this.generation;
     const mine = !this.on ? [] : this.patches.filter((p) => { try { return p.applies(material, on, record, tier); } catch (e) { lookWarn(p.id, e); return false; } });
     if (!sameRecord) {

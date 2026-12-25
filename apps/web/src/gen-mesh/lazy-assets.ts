@@ -105,7 +105,7 @@ const shasOf = (d: StoredDef | undefined, distance = 0, scale = 1) => { const a 
 /** Choose the eager GLBs for a snapshot: nearest-first to `centre` until EAGER_BYTES. Returns the loading bar's sizes. */
 export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string, number> }, defOf: (ref: string) => StoredDef | undefined, posOf: (e: Entity) => [number, number] | null, centre: [number, number] = [0, 0], eye?: [number, number], seen?: (e: Entity) => boolean): Record<string, number> {
   // Called once by a new entity layer, before its holders are built. Old loader/worker promises do not own its slots.
-  loadQueue.reset(); waiting.clear(); inFlight.clear(); started.clear(); stands.clear(); backgroundReady = false; lateLeft.clear(); lateUntil = Infinity; plannedBytes = 0;
+  loadQueue.reset(); waiting.clear(); inFlight.clear(); started.clear(); stands.clear(); coming.clear(); backgroundReady = false; lateLeft.clear(); lateUntil = Infinity; plannedBytes = 0;
   if (background) { clearTimeout(background); background = null; }
   // lane PERF: with the arrival eye known, rank by how big a thing looks from it: distance from the eye over the thing's
   // size, for things in front (a 60° half-cone towards the centre); things behind the camera come last. Measured on
@@ -154,7 +154,7 @@ const eagerLeft = new Set<string>(); let gateUntil = 0;
  *  the frame that takes the card away). How large their files are nobody has said: each counts as UNKNOWN_BYTES of the plan. */
 const LATE_MS = 1_900, UNKNOWN_BYTES = 1e6, LATE_PX = 50 / 1080;
 const lateLeft = new Set<string>(); let lateUntil = Infinity, plannedBytes = 0, cardGone = false;
-void whenMarked('card-done').then(() => { cardGone = true; });
+void whenMarked('card-done').then(() => { cardGone = true; coming.clear(); });
 const gateListeners = new Set<() => void>();
 function notifyGate() { for (const f of gateListeners) f(); }
 export const arrivalGate = {
@@ -168,7 +168,18 @@ export const arrivalGate = {
 };
 if (typeof window !== 'undefined') (window as unknown as { __arrivalGate?: unknown }).__arrivalGate = arrivalGate;   // probes
 /** A model is in the scene (or its placeholder, when it failed): it no longer holds the arrival card. */
-export function assetShown(sha: string) { stands.add(sha); const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
+export function assetShown(sha: string) { stands.add(sha); coming.delete(sha); const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
+/** #10877: the models of the first view between their file and their place: the file is read, its pictures are still on their way to the graphics card, a
+ *  few a frame, and only then does the model stand in the world. The look asks for their programs meanwhile (rendering/look/ask-ahead.ts). */
+type Coming = { root: THREE.Object3D | null; /** Where the first of them will stand. */ at: THREE.Object3D | null; places: number; shares: boolean };
+const coming = new Map<string, Coming>();
+const comes = (sha: string) => { if (!covered() || !eager?.has(sha) || stands.has(sha)) return null; let c = coming.get(sha); if (!c) coming.set(sha, c = { root: null, at: null, places: 0, shares: true }); return c; };
+/** A thing waits for this file, at this place; `shares`: equal ones are drawn as one pool (glb-instances.ts). */
+export function modelPlace(sha: string, at: THREE.Object3D, shares: boolean) { const c = comes(sha); if (c) { c.at ??= at; c.places++; c.shares &&= shares; } }
+/** Its file is read. */
+export function modelRead(sha: string, root: THREE.Object3D, shares: boolean) { const c = comes(sha); if (c) { c.root = root; c.shares &&= shares; } }
+/** Those of which both are known. `pool`: drawn as one, for it stands in more than one place. */
+export const comingModels = (): { root: THREE.Object3D; at: THREE.Object3D; pool: boolean }[] => covered() ? [...coming.values()].flatMap(({ root, at, places, shares }) => root && at ? [{ root, at, pool: shares && places > 1 }] : []) : [];
 /** Whether the card still covers the world (never longer than it may wait at all, for a page that has none). */
 export const covered = () => LAZY && !cardGone && performance.now() < gateUntil;
 /** Whether it may wait for more (planLate). */

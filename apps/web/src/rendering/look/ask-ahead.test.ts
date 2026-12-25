@@ -1,5 +1,5 @@
 // #10212: while the world is still being built, the programs of what stands already and will be seen are asked for, a few at a time.
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { askAhead } from './ask-ahead.ts';
@@ -7,6 +7,8 @@ import { FirstPicture } from './first-picture.ts';
 import './groups/ground.ts';
 import { lookFrames, registerLookPatch } from './registry.ts';
 import { LookNext } from './runtime.ts';
+import { adoptInstance } from '../../gen-mesh/glb-instances.ts';
+import { assetShown, modelPlace, modelRead, planEager } from '../../gen-mesh/lazy-assets.ts';
 
 const GL = { VERSION: 0x1f02, SHADING_LANGUAGE_VERSION: 0x8b8c, SCISSOR_BOX: 0x0c10, VIEWPORT: 0x0ba2, LINK_STATUS: 0x8b82, FRAMEBUFFER_COMPLETE: 0x8cd5, ACTIVE_UNIFORMS: 0x8b86, ACTIVE_ATTRIBUTES: 0x8b89, TRIANGLES: 4 };
 /** three's own renderer on a canvas that counts. A program is ready once `make` has made it. */
@@ -114,4 +116,32 @@ void test('the ground: a copy as the look will wear it is asked for before the f
   const ground = lookFrames().find((f) => f.id === 'ground')!, ctx = { record: look.record, tier: 'full' as const }, trial = ground.ahead!(m, o, ctx)!; trial.addEventListener('dispose', () => { gone.push('trial'); });
   assert.notEqual(trial, m); assert.equal(trial.name, 'look ground'); assert.equal(ground.ahead!(trial, o, ctx), null, 'nor a copy of a copy'); assert.equal(ground.ahead!(kind(3), thing(kind(3)), ctx), null, 'nor anything else'); assert.equal(ground.ahead!(m, o, { ...ctx, tier: 'phone' }), null);
   look.dispose(); assert.deepEqual(gone, ['trial'], 'the look goes, and the copies with it');
+});
+
+void test('#10877: behind the cover, while the driver is at the last programs and no frame is drawn, a model that comes is dressed and asked for at once; what a frame has asked for is not asked for again; and nothing more once the picture is whole', async (t) => {
+  const { seen, make, line, renderer } = canvas(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), sun = new THREE.DirectionalLight(), dressed: string[] = []; camera.position.z = 20; camera.updateMatrixWorld(); scene.add(sun);
+  const off = registerLookPatch({ id: 'test-model', order: 1, applies: (m) => m.name === 'model', enter: (m) => { dressed.push(m.name); }, patch: (s) => { s.fragmentShader += '//model'; return true; } }); let done = true;
+  Object.assign(renderer.getContext(), { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({}), getSyncParameter: () => done ? 3 : 2 });
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '', renderer, scene, available: true, on: true, worlds: { w: {} }, firstView: () => camera }), first = (look as unknown as { first: FirstPicture }).first; t.after(() => { off(); look.dispose(); });
+  const frame = () => { look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); if (look.rest()) return false; first.drawing(scene); renderer.render(scene, camera); look.collect(); return true; };
+  scene.add(thing(kind(0)), thing(kind(1), 1)); assert.ok(first.start()); frame(); assert.equal(seen.linked, 2, 'the first frame asks'); await pause(160); assert.equal(seen.linked, 2, 'and nobody a second time');
+  make(); done = false; frame(); assert.equal(frame(), false, 'the driver is at them: no frame');
+  const m = kind(2); m.name = 'model'; const model = thing(m, 2); scene.add(model); await until(() => line.length > 0); assert.equal(frame(), false); assert.deepEqual([seen.linked, dressed.length > 0, seen.held], [3, true, 0], 'asked for all the same, dressed'); assert.match(m.customProgramCacheKey(), /test-model/);
+  make(); done = true; for (let i = 0; i < 20 && look.waiting; i++) { frame(); make(); await pause(30); } assert.equal(look.waiting, false); assert.deepEqual([seen.linked, seen.held], [3, 0], 'and that was the right one');
+  scene.add(thing(kind(3), 3)); await pause(160); assert.equal(seen.linked, 3);
+});
+
+void test('#10877: a model of the first view whose pictures are still on their way is asked for as it will stand: under the name of its thing, or as the pool of its equals; when it stands nothing is asked for again, and the look decides anew', async (t) => {
+  const { seen, make, renderer } = canvas(), scene = new THREE.Scene(), world = new THREE.Group(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), sun = new THREE.DirectionalLight(); camera.position.z = 20; camera.updateMatrixWorld(); scene.add(sun, world);
+  const under = (o: THREE.Object3D | null) => { for (; o; o = o.parent) if (o.name === 'mesh tower') return true; return false; }, off = registerLookPatch({ id: 'test-tower', order: 1, applies: (_m, o) => under(o), patch: (s) => { s.fragmentShader += '//tower'; return true; } });
+  const TOWER = 'a'.repeat(64), CUP = 'b'.repeat(64), def = (ref: string) => ({ ref, make: { kind: 'mesh', asset: ref }, size: { box: [1, 1, 1] } }) as never;
+  mock.timers.enable({ apis: ['setTimeout'] }); planEager({ entities: [TOWER, CUP].map((id) => ({ id, def: id })) as never, assetBytes: { [TOWER]: 1, [CUP]: 1 } }, def, () => [0, 0]); mock.timers.reset(); // it is to wait for nobody's half minute
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '', renderer, scene, available: true, on: true, worlds: { w: {} }, firstView: () => camera }), { first } = look as unknown as { first: FirstPicture }; t.after(() => { off(); look.dispose(); mock.timers.enable({ apis: ['setTimeout'] }); planEager({ entities: [] }, () => undefined, () => null); mock.timers.reset(); });
+  const holder = (name: string) => { const g = new THREE.Group(); g.name = `mesh ${name}`; world.add(g); return g; }, file = (m: THREE.Material) => { const g = new THREE.Group(); g.add(thing(m)); return g; }, glaze = kind(1), clay = kind(2);
+  const tower = holder('tower'), cups = [holder('cup'), holder('cup')], ofTower = file(glaze), ofCup = file(clay); modelPlace(TOWER, tower, true); for (const c of cups) modelPlace(CUP, c, true); await pause(120); const own = () => (renderer.info.programs as unknown as { type: string }[]).filter((p) => p.type === 'MeshStandardMaterial').length; assert.equal(own(), 0, 'no file yet');
+  modelRead(TOWER, ofTower, true); modelRead(CUP, ofCup, true); await until(() => own() === 2); await pause(160); assert.deepEqual([own(), seen.held, ofTower.parent, ofCup.parent], [2, 0, null, null], 'each once'); assert.match(glaze.customProgramCacheKey(), /test-tower/); make();
+  tower.add(ofTower); assetShown(TOWER); for (const [i, c] of cups.entries()) { const copy = i ? ofCup.clone() : ofCup; c.add(copy); assetShown(CUP); adoptInstance(CUP, c, copy); } await pause(160);
+  const frame = () => { look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); if (look.rest()) return; first.drawing(scene); renderer.render(scene, camera); look.collect(); };
+  assert.ok(first.start()); for (let i = 0; i < 20 && look.waiting; i++) { frame(); make(); await pause(20); } assert.equal(look.waiting, false); assert.ok(scene.getObjectByProperty('isInstancedMesh', true)); assert.deepEqual([own(), seen.held], [2, 0], 'the picture needs no other program');
+  tower.name = 'mesh well'; look.values({}); frame(); assert.doesNotMatch(glaze.customProgramCacheKey(), /test-tower/, 'by where it stands');
 });

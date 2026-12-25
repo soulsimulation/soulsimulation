@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Entity, StoredDef } from '@souls/world-compiler';
 import { arrivalMark } from '../arrival-marks.ts';
-import { arrivalGate, assetShown, covered, deferLoad, eagerShas, EAGER_BYTES, isEager, planEager, planLate } from './lazy-assets.ts';
+import { arrivalGate, assetShown, comingModels, covered, deferLoad, eagerShas, EAGER_BYTES, isEager, modelPlace, modelRead, planEager, planLate } from './lazy-assets.ts';
 
 const sha = (c: string) => c.repeat(64), EYE = [0, 20, 60], AT = [0, 0, 0];
 const thing = (asset: string, at: [number, number, number], size = 6) => ({ def: { ref: `${asset[0]}@1`, make: { kind: 'mesh', asset }, size: { box: [size, size, size] } } as unknown as StoredDef, at, scale: 1 });
@@ -24,6 +24,14 @@ test('a world of nothing but later things: the card waits until the models of th
   assert.deepEqual(eagerShas(), [sha('b'), sha('a')], 'the largest first; none from behind the camera, no small one');
   assert.ok(isEager(sha('a')) && !isEager(sha('c'))); assert.equal(arrivalGate.pending(), true); assert.ok(told > 0);
   assetShown(sha('a')); assert.equal(arrivalGate.pending(), true); assetShown(sha('b')); assert.equal(arrivalGate.pending(), false);
+});
+test('#10877: a model of the first view is on its way from its file until it stands, as a pool when equal ones are drawn as one', (t) => {
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(sha), file = () => new THREE.Group(), at = () => new THREE.Group(); page(t, [[a, 1e5], [b, 1e5], [c, 1e5]]); const coming = () => comingModels().map((m) => m.pool);
+  const place = at(), read = file(); modelRead(a, read, true); assert.deepEqual(coming(), [], 'nobody has said where'); modelPlace(a, place, true); assert.deepEqual(comingModels(), [{ root: read, at: place, pool: false }]);
+  modelPlace(a, at(), true); assert.deepEqual(comingModels(), [{ root: read, at: place, pool: true }]); assetShown(a); assert.deepEqual(coming(), [], 'it stands'); modelPlace(a, at(), true); modelRead(a, read, true); assert.deepEqual(coming(), []);
+  modelPlace(b, at(), true); modelPlace(b, at(), true); assert.deepEqual(coming(), [], 'its file is not read yet'); modelRead(b, file(), false); assert.deepEqual(coming(), [false], 'one that moves is drawn by itself');
+  modelPlace(d, at(), true); modelRead(d, file(), true); assert.deepEqual(coming(), [false], 'not one of the first view');
+  planEager({ entities: [] }, () => undefined, () => null); assert.deepEqual(coming(), [], 'another world');
 });
 test('things drawn before they are planned: their models load now, as the card waits for them', async (t) => {
   page(t); const asked: string[] = [], holder = new THREE.Group();
