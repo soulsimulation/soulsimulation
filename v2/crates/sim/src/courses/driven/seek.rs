@@ -28,6 +28,8 @@ pub(super) const BLOCKS_A_POSE: usize = 128;
 const ON: i64 = 200;
 /// For how many poses the ground is asked at most.
 const ASKS_MOST: usize = 100_000;
+/// How many poses of a line are read one by one before the rest of it: some four metres of its way.
+const FIRST: usize = 32;
 /// How often a block is quartered at most where the nearest place is looked for: to half a metre.
 const NAMED: u8 = 4;
 /// How far off a place is at most that a way is laid straight to in one step, µm.
@@ -401,6 +403,7 @@ impl Seek {
         let (at, next) = (self.came).map_or((self.from.at, 1), |(_, at, next)| (at, next));
         let far = 2 * self.make.reach() + self.make.turn;
         let points = ahead(line, at, next, (0..=far / 250_000).map(|k| k * 250_000));
+        let points = points.map(|(p, _)| p);
         let most = 4_000_000;
         let (blocks, ground) = (&mut self.blocks, &self.ground);
         let room = points.map(|p| (blocks.room(ground, p, most), p));
@@ -438,7 +441,10 @@ impl Seek {
         let far = |k: usize| len([line.at[k][0] - p[0], line.at[k][1] - p[1]]) + line.left[k];
         let last = line.at.len() - 1;
         let seen = |blocks: &mut Blocks, k: &usize| blocks.sees(&self.ground, p, line.at[*k]);
-        let near = [(next + 1).min(last), next, next.saturating_sub(1).max(1)];
+        // And the point after the piece of the line it is beside: it may have come past several, by a way that sees none of
+        // the next ones any more, as round what stands beside it when it sets off.
+        let beside = self.beside_line(p);
+        let near = [(next + 1).min(last), next, next.saturating_sub(1).max(1), beside];
         if let Some(mut k) = near.into_iter().find(|k| seen(&mut self.blocks, k)) {
             while k < last && k > next && seen(&mut self.blocks, &(k + 1)) {
                 k += 1;
@@ -458,12 +464,12 @@ impl Seek {
         // Straight to the point, turning toward it first; then to places down the line, the farthest first: one that is
         // reached makes the nearer ones needless. None is farther than [`AIM`]: a straight line is read pose by pose.
         let mid = self.make.mid(pose);
-        let mut aims = vec![self.to];
+        let mut aims = vec![(self.to, next)];
         if let Stage::Way(line) = &self.stage {
             let far = [AIM, AIM / 2, AIM / 4, AIM / 8, AIM / 16];
             aims.extend(ahead(line, mid, next, far.into_iter()));
         }
-        for (n, aim) in aims.into_iter().enumerate() {
+        for (n, (aim, next)) in aims.into_iter().enumerate() {
             let far = len([aim[0] - mid[0], aim[1] - mid[1]]) > AIM + SQUARE;
             if far || !self.blocks.sees(&self.ground, mid, aim) {
                 continue;
@@ -476,7 +482,7 @@ impl Seek {
                 if n == 0 {
                     return Some(self.way(k, line));
                 }
-                self.step(k, line, gone, false);
+                self.step((k, next), line, gone, false);
                 break;
             }
         }
@@ -486,7 +492,7 @@ impl Seek {
                 let line = self.piece(pose, side, backward);
                 if self.goes(pose, &line) {
                     let turned = if backward == back { 0 } else { 2_000_000 };
-                    self.step(k, line, gone + turned, backward);
+                    self.step((k, next), line, gone + turned, backward);
                 }
             }
         }
@@ -529,15 +535,18 @@ impl Seek {
         line
     }
 
-    /// Whether the thing has room all along `line` from pose `from`. Every pose is read, those far apart first: a long
-    /// line that is walled is so found out with few of them.
+    /// Whether the thing has room all along `line` from pose `from`. Every pose is read: the [`FIRST`] of them one by one,
+    /// for what stands close beside it is in the way of nearly every line from there, and else a long one would be read
+    /// to its end before that is met; then those far apart first: a long line that is walled is so found out with few.
     fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
         let ends = std::iter::once(&from).chain(line).zip(line);
         let poses: Vec<Pose> = ends.flat_map(|(a, b)| self.make.between(*a, *b)).collect();
-        [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {
-            let mut some = (0..poses.len()).step_by(by);
-            some.all(|k| (by < read && k % read == 0) || self.clear(poses[k]))
-        })
+        let (first, rest) = poses.split_at(poses.len().min(FIRST));
+        first.iter().all(|p| self.clear(*p))
+            && [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {
+                let mut some = (0..rest.len()).step_by(by);
+                some.all(|k| (by < read && k % read == 0) || self.clear(rest[k]))
+            })
     }
 
     /// [`Ground::clear`], asked first of where the ground ends: where no end of it comes to the thing, and its middle is
@@ -574,8 +583,9 @@ impl Seek {
         (ends, open)
     }
 
-    /// Notes a step from pose `k` along `line`, unless its end was come to as cheaply before.
-    fn step(&mut self, k: usize, line: Vec<Pose>, gone: i64, back: bool) {
+    /// Notes a step from pose `k` along `line`, toward the point `next` of the line, unless its end was come to as cheaply
+    /// before.
+    fn step(&mut self, (k, next): (usize, usize), line: Vec<Pose>, gone: i64, back: bool) {
         let Some(&end) = line.last() else {
             return;
         };
@@ -597,7 +607,7 @@ impl Seek {
             return;
         }
         self.been.insert(key, come);
-        let (left, next) = self.left(end, self.tried[k].next);
+        let (left, next) = self.left(end, next);
         if self.came.is_none_or(|(l, ..)| left < l) {
             if self.came.is_none_or(|(l, ..)| left / SQUARE < l / SQUARE) {
                 self.since = 0;
@@ -802,23 +812,24 @@ fn turning(make: &Make, pose: Pose, p: Xz, to: Xz) -> i64 {
     make.turn / 1_000 * more
 }
 
-/// The points of `line` that are each so `far` along it from `p`, which goes toward its point `next`; none past its end.
+/// The points of `line` that are each so `far` along it from `p`, which goes toward its point `next`, each with the point
+/// of the line that comes after it; none past its end.
 fn ahead(
     line: &Line,
     p: Xz,
     next: usize,
     far: impl Iterator<Item = i64>,
-) -> impl Iterator<Item = Xz> {
+) -> impl Iterator<Item = (Xz, usize)> {
     let mut at = vec![p];
     at.extend(&line.at[next..]);
     let on = move |mut far: i64| {
-        for w in at.windows(2) {
+        for (k, w) in at.windows(2).enumerate() {
             let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
             let l = len(d);
             if far <= l {
                 let on =
                     |k: usize| (i128::from(d[k]) * i128::from(far) / i128::from(l.max(1))) as i64;
-                return Some([w[0][0] + on(0), w[0][1] + on(1)]);
+                return Some(([w[0][0] + on(0), w[0][1] + on(1)], next + k));
             }
             far -= l;
         }

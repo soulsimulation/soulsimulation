@@ -1189,3 +1189,42 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
         long[0], long[1]
     );
 }
+
+/// Stopped on its way, whoever rode in it beside it where they stepped off, it drives on to a place far off: whichever way it
+/// faces, and whether or not the walkers' ground is cut round it by now.
+#[test]
+fn it_drives_on_past_those_who_stand_beside_it() {
+    let stands = vec![[1_200, 150], [-1_200, 150], [1_200, -750], [-1_200, -750]];
+    let stands = stands.into_iter().map(|s: Xz| s.map(|v| v * 1_000));
+    let half = [850_000, 1_850_000];
+    let make = Make::new(
+        &[solid(0, 0, half[0], half[1])],
+        stands.collect(),
+        Some(4_500_000),
+        9 * M,
+    )
+    .unwrap();
+    for yaw in (0..360).step_by(15) {
+        let p = at(0, 0, yaw * 1_000);
+        let own = beside(p, [0, 0], half, 0);
+        let cut = Ground {
+            own: vec![own.ring],
+            ..cut_square(170 * M, &[own], None)
+        };
+        for (free, which) in [(cut_square(170 * M, &[], None), "no"), (cut, "its own")] {
+            for out in [&[1][..], &[0, 1, 2, 3]] {
+                let beside = out.iter().map(|k| put(p.at, axes(p.yaw), make.stands[*k]));
+                let ground = Ground {
+                    from: Some((p.at, make.reach() + M)),
+                    about: beside.map(|q| (q, 300_000)).collect(),
+                    ..free.clone()
+                };
+                let found = seek(&ground, &make, p, [150 * M, -60 * M]);
+                let Found::Way(way) = found else {
+                    panic!("facing {yaw}, {which} cut, {out:?} beside it: {found:?}")
+                };
+                drives(&ground, &make, &way);
+            }
+        }
+    }
+}
