@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "mars-bombay-beach",
-  "totals": {"things": 2136, "roots": 1622, "seats": 759, "unreachable": 6, "oneWay": 0, "noRoom": 0, "goalless": 4, "float": 50, "unusable": 0},
+  "totals": {"things": 2072, "roots": 1582, "seats": 723, "unreachable": 6, "oneWay": 0, "noRoom": 0, "goalless": 4, "float": 50, "unusable": 0},
   "places": {
     "boat-2": {"float": 1},
     "classroom-folding-table": {"float": 1},
