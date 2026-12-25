@@ -1,6 +1,7 @@
 //! #9142: six Souls each send one join and the world builds the row of two bays and two storeys
 //! ([`PLAN`], 43 places on three 6.1 m frames) from loose parts beside it. No one sends anything after its join. The run
-//! says every place as it is filled and every wait as it is said, and where it stops. Once from the first part on, once on a lower storey that the creator has set.
+//! says every place as it is filled and every wait as it is said, and where it stops. Once from the first part on, once
+//! on a lower storey that the creator has set.
 use super::member_bay::{field, place, slot_kind};
 use super::member_unloaded::flat;
 use super::*;
@@ -212,6 +213,8 @@ fn six_joins_build(tag: &str, pre: usize) {
         v => format!("{v:?}"),
     };
     let mut feet: BTreeMap<Id, Vec3> = BTreeMap::new();
+    // Those who stand on a floor of the row, or are on its ladders.
+    let mut up = std::collections::BTreeSet::new();
     let (mut why, mut last) = (String::new(), String::from("the joins"));
     let (mut progress, mut shown) = (from, from);
     let stands = |feet: &BTreeMap<Id, Vec3>| {
@@ -247,6 +250,10 @@ fn six_joins_build(tag: &str, pre: usize) {
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                     feet.insert(body, pose.position);
+                    match pose.frame.node == w.ground && pose.position.y < 100_000 {
+                        true => up.remove(&body),
+                        false => up.insert(body),
+                    };
                 }
             }
             if part.effects.is_empty() {
@@ -306,7 +313,8 @@ fn six_joins_build(tag: &str, pre: usize) {
             shown = now;
             eprintln!("tick {at} feet {}", stands(&feet));
         }
-        if placed.len() == n {
+        // The last part in its place, they come down from the row.
+        if placed.len() == n && up.is_empty() {
             break None;
         }
         if world_since(&w, progress) > STOPPED {
@@ -329,9 +337,10 @@ fn six_joins_build(tag: &str, pre: usize) {
         .map(|k| slots[k as usize - 1].0.as_str())
         .collect();
     eprintln!(
-        "RESULT {} of {n} (of them {pre} by the creator), last place at tick {}, {:?}: last {last}; waits {why:?}; feet {}; open {open:?}",
+        "RESULT {} of {n} (of them {pre} by the creator), last place at tick {}, all down {} ticks later, {:?}: last {last}; waits {why:?}; feet {}; open {open:?}",
         placed.len(),
         progress - from,
+        world_tick(&w) - progress,
         stopped,
         stands(&feet),
     );
@@ -345,4 +354,5 @@ fn six_joins_build(tag: &str, pre: usize) {
     eprintln!("{near} of 6 within 15 m of the site");
     let stand = placed.len();
     assert_eq!(stand, n, "places filled of {n}");
+    assert!(up.is_empty(), "{up:?} are still up there");
 }

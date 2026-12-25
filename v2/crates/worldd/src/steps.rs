@@ -2585,6 +2585,7 @@ impl Engine {
         walking: &BTreeSet<(Id, Id)>,
     ) {
         b.stand_by.clear();
+        self.hand_up_plans.next_pass();
         self.step_clear_places(live, queued, b, now, todo, joins);
         let candidates: Vec<_> = self
             .activities
@@ -3084,6 +3085,10 @@ impl Engine {
                         {
                             (next, free) = (Ok(work), turn);
                         }
+                    }
+                    // #9142: with a plan for one of its places still to be made, the build goes on as it is, in this pass.
+                    if self.hand_up_plans.put_off() {
+                        continue;
                     }
                     match (&next, hung) {
                         (Ok((Some(job), places)), Some((lies, _))) => {
@@ -4911,6 +4916,11 @@ impl Engine {
             (members, &free),
             all,
         );
+        // With a plan for one of its places still to be made, the next pass looks again (#9142).
+        if self.hand_up_plans.put_off() {
+            self.counted.remove(&activity);
+            return;
+        }
         let wait = next
             .err()
             .filter(|s| matches!(s.tested, Some(sim::activity::Tested::Members { .. })))
@@ -5404,7 +5414,7 @@ impl Engine {
                     who.truncate(carry + hand_up::MOST_ABOVE);
                     let ends = (carry, [front, back]);
                     let above = |n, g: &hand_up::Goes| {
-                        self.hand_up((tree, b), (plan, n), g, ends, (&who, members))
+                        self.hand_up((tree, b), (plan, n), g, ends, (&who, members), now)
                     };
                     // The outer ones of a row go first, while there is a way into them: past the others there is none.
                     let outer = self.outer_of(tree, plan, &ready, slot).into_iter();
@@ -6290,6 +6300,12 @@ fn placement_selection_rechecks_prerequisites_and_preserves_the_first_refusal() 
         });
         assert!(said(reached).starts_with("2 "), "{why}");
     }
+    // One passed over since its part was out of reach keeps its reason before one with no part.
+    let over = Engine::select_candidate(&ready, |n, yields| match n {
+        1 => Err(refusal("part.out-of-reach", "place 1 is passed over".to_owned()).into()),
+        _ => none(n, yields),
+    });
+    assert_eq!(said(over), "place 1 is passed over");
     // Too few to go on from place 1: said while the others wait for hands too, not over what else keeps one waiting.
     let short = |others: &'static str| {
         said(Engine::select_candidate(&ready, |n, yields| {
@@ -6397,7 +6413,7 @@ fn step_crew(load: &Load, raise: Option<&Raise>) -> u64 {
 /// The name of a refusal for want of free members.
 const CREW_MISSING: &str = "member.crew-missing";
 /// Nobody of a build reaches a part into its place, nor takes it over on the way (#9142).
-const NOBODY_REACHES: &str = "part.out-of-reach";
+const NOBODY_REACHES: &str = "member.nobody-reaches";
 /// A place waits until another is filled.
 const WAITS_FOR: &str = "member.support-missing";
 
@@ -9243,6 +9259,74 @@ fn an_activity_nodes_fields_each_take_their_own_number_with_the_worlds_own() {
     assert_eq!(twice, Vec::<u64>::new(), "{all:?}");
 }
 
+/// #9142: the inner places of a row that parts are handed up to wait for its outer ones, so an outer one that was passed
+/// over is one that others wait for, and is tried again in time. Where nothing is handed up, nobody waits for it.
+#[test]
+fn i9142_an_outer_place_of_an_upper_row_is_waited_for() {
+    use super::turning::support_tests::{fixture, part};
+    use replica::effects::{Body, Change, ChangeRec, Envelope, Rest};
+    let (mut e, mut tree, c, _) = fixture(None, 400_000);
+    let first = c.ids().next().and_then(|b| c.body(b));
+    let ground = first.unwrap().pose.frame.node;
+    let kind = tree.handle(ground).and_then(|h| tree.node(h));
+    let kind = plain(kind.unwrap().kind().as_str()).to_owned();
+    // Five in a row that rest on the same part, and one beyond them that rests on another.
+    let place = |n: u64, z: i64, to: &str| {
+        format!(r#""p{n}":{{"admits":"a:part","at_mm":[0,2000,{z}],"joins":[{{"to":"{to}"}}]}}"#)
+    };
+    let row = (1..).zip([-800, -400, 0, 400, 800]);
+    let mut places: Vec<String> = row.map(|(n, z)| place(n, z, "side")).collect();
+    places.push(place(6, 1_600, "other"));
+    let entries = format!(r#"{{"{kind}":{{"slots":{{{}}}}}}}"#, places.join(","));
+    let entries = replica::rules::json::parse(&entries).unwrap();
+    let rows = replica::kinds::defined::slots_of(entries.get(&kind).unwrap()).unwrap();
+    e.entries = std::sync::Arc::new(entries);
+    let slots = (1..=6).map(|n| (n, BTreeSet::from(["a:part".to_owned()])));
+    let rule = e.rules.kinds.iter_mut().find(|(k, _)| plain(k) == kind);
+    rule.unwrap().1.slots = slots.collect();
+    let set = Effect {
+        envelope: Envelope {
+            sequence: tree.next(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: replica::world_model::Audience::Everyone,
+            node: ground,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node: ground,
+                field: sim::ground::scene::F_SLOTS,
+                to: rows,
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let set = part(&e.header, &[set]);
+    tree.commit(&e.header, &set, &e.rules).unwrap();
+    let mut ready: BTreeMap<u64, Vec<u64>> = (1..=6).map(|n| (n, Vec::new())).collect();
+    let outer = |e: &Engine, n| e.outer_of(&tree, ground, &ready, n);
+    assert_eq!(outer(&e, 3), [1, 5, 2, 4], "the outermost first");
+    assert_eq!(outer(&e, 2), [1, 5]);
+    assert_eq!(outer(&e, 6), [0; 0], "no other rests on that part");
+    let awaited = |e: &Engine, ready: &_| -> Vec<u64> {
+        let all = 1..=6;
+        all.filter(|n| e.awaited(&tree, ground, ready, *n))
+            .collect()
+    };
+    assert_eq!(awaited(&e, &ready), [0; 0], "nothing is handed up");
+    for n in 1..=6 {
+        e.hand_up_plans.next_pass();
+        assert!(e.hand_up_plans.made((ground, n), (1, 0)));
+    }
+    assert_eq!(awaited(&e, &ready), [1, 2, 4, 5]);
+    ready.remove(&3);
+    assert_eq!(awaited(&e, &ready), [1, 5], "the middle one is in");
+}
+
 #[cfg(test)]
 mod kept_lift_tests {
     use super::*;
@@ -9727,11 +9811,14 @@ impl Engine {
         row().unwrap_or_default()
     }
 
-    /// Whether another open place of `ready` waits for place `slot` of `plan` ([`Self::inner_first`]).
+    /// Whether another open place of `ready` waits for place `slot` of `plan`: one behind it ([`Self::inner_first`]), or
+    /// one nearer the middle of its row where its part is handed up ([`Self::outer_of`]).
     fn awaited(&self, tree: &Tree, plan: Id, ready: &BTreeMap<u64, Vec<u64>>, slot: u64) -> bool {
-        ready
-            .keys()
-            .any(|&other| self.inner_first(tree, plan, ready, other) == Some(slot))
+        let handed = self.hand_up_plans.handed(plan, slot);
+        ready.keys().any(|&other| {
+            self.inner_first(tree, plan, ready, other) == Some(slot)
+                || handed && self.outer_of(tree, plan, ready, other).contains(&slot)
+        })
     }
 
     fn member_raise_lay(
@@ -10728,6 +10815,12 @@ impl Engine {
             Some(k) => match self.beside.get(&crew) {
                 Some(to) => *to,
                 None => {
+                    // Its look round is one of those that a pass makes one of ([`super::hand_up::Plans`]).
+                    let up =
+                        (self.activities.everyone(crew)).is_some_and(|m| m.len() > hands.len());
+                    if up && given_up.is_none() && !self.hand_up_plans.turn(plan) {
+                        return Ok(None);
+                    }
                     let lies = k.node_at(front, back)?.1.then(k.load.turn);
                     let lies = lies.map_err(|_| invalid_station())?;
                     let to = self.raises_beside(tree, b, crew, (plan, slot), (stock, k, lies));

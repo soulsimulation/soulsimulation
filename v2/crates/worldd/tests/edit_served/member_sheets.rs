@@ -213,6 +213,93 @@ impl Floor {
     }
 }
 
+impl Floor {
+    /// Whether the one sheet is in its place.
+    fn in_place(&self) -> bool {
+        self.row.lies(self.sheets[0]).0 == Some(self.row.row)
+    }
+
+    /// The crew that has the one sheet, once that is on its way up past `high` mm.
+    fn rises(&self, high: i64) -> Id {
+        loop {
+            let crew = self.row.lies(self.sheets[0]).0;
+            let up = |c: &Id| {
+                let way = super::deck::node_samples(&self.row.w, *c);
+                way.last().is_some_and(|p| p.y > high * 1_000)
+            };
+            assert!(!self.in_place(), "never seen above {high} mm");
+            if let Some(crew) = crew.filter(up) {
+                return crew;
+            }
+            let since = world_since(&self.row.w, self.from);
+            let told = || self.told().join("\n");
+            assert!(since < Duration::from_secs(400), "never up:\n{}", told());
+            pass(&self.row.w, Duration::from_millis(200));
+        }
+    }
+}
+
+/// One of the two who raise a sheet asks to leave the build as it goes up. Until those who are left can do without that
+/// one it holds on, and it is out in the end. The sheet hangs from too few at no moment, and the five left lay it.
+#[test]
+fn i9142_one_below_leaves_a_joined_build_as_the_sheet_goes_up() {
+    let mut one = floor("upper-sheet-left", 6, 1);
+    let crew = one.rises(2_000);
+    let at = *super::deck::node_samples(&one.row.w, crew).last().unwrap();
+    let far = |k: &usize| {
+        let (on, p) = super::deck::body_on(&one.row.w, one.row.bodies[*k]);
+        let off = (p.x - at.x).abs().max((p.z - at.z).abs());
+        (on != one.row.w.ground, off)
+    };
+    let who = (0..6).min_by_key(far).unwrap();
+    println!(
+        "Soul {who} leaves with the sheet at {at:?}, {:?}",
+        far(&who)
+    );
+    let build = one.build;
+    one.row.hands[who].send("activity:leave", build, BTreeMap::new());
+    let got = socket_end(&mut one.row.hands[who].s);
+    println!("LEFT: {} {} {}", got.kind, got.reason, got.detail);
+    println!("told:\n{}", one.told().join("\n"));
+    assert_eq!(got.kind, 1, "{got:?}");
+    assert_eq!(tree_members(&one.row.w, build), Some(5));
+    if !one.in_place() {
+        let (start, had) = one.set_off(one.sheets[0]);
+        (one.row).judge(start, had, one.sheets[0], &one.names[0], false);
+    }
+    one.lay(1, Duration::from_secs(1_200));
+}
+
+/// Three are too few for a sheet. The build says once how many it takes, and says that still while its four places are
+/// looked at one after another, a look round in a pass.
+#[test]
+fn i9142_three_hear_once_how_many_a_sheet_takes() {
+    let few = floor("upper-sheets-few", 3, LIE.len());
+    pass(&few.row.w, Duration::from_secs(60));
+    let mut said: Vec<String> = Vec::new();
+    for part in logged(&few.row.w) {
+        for ev in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if ev.name.as_str() == "souls:member-waiting"
+                && ev.fields.get(&1) == Some(&few.build.to_value())
+            {
+                said.push(format!("{:?}", ev.fields));
+            }
+        }
+    }
+    println!(
+        "told:\n{}\nas said:\n{}",
+        few.told().join("\n"),
+        said.join("\n")
+    );
+    let told = few.told();
+    assert!(
+        told.last()
+            .is_some_and(|t| t.contains(" together; this build has 3")),
+        "{told:?}"
+    );
+    assert!(said.len() <= 3, "said {} times in a minute", said.len());
+}
+
 /// Six lay the upper floor, one sheet after another.
 #[test]
 fn i9142_a_joined_build_lays_its_upper_floor() {

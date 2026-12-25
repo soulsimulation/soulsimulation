@@ -31,8 +31,8 @@ pub(super) struct Deck {
     server: Served,
     socket: PathBuf,
     author: (Id, Actor),
-    hands: Vec<Hand>,
-    bodies: Vec<Id>,
+    pub(super) hands: Vec<Hand>,
+    pub(super) bodies: Vec<Id>,
     slots: Vec<(String, J)>,
     pub(super) row: Id,
     loose: BTreeMap<u64, Id>,
@@ -821,7 +821,7 @@ impl Deck {
     }
 
     /// What `part` is under, and where it is, mm from the row's middle.
-    fn lies(&self, part: Id) -> (Option<Id>, [i64; 3]) {
+    pub(super) fn lies(&self, part: Id) -> (Option<Id>, [i64; 3]) {
         let (parent, _, p) = where_is(&self.w, part);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         (parent, [p.x / 1000 - x, p.y / 1000, p.z / 1000 - z])
