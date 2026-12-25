@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+// Trial (#9942): pairs of stills on a Linux machine with NVIDIA cards, headless. Built pages are laid over the real world's
+// address (serve.mjs), as on any other machine: no engine and no local world. One browser on one allowed card, a time limit,
+// then everything down.
+//
+//   node tools/look-proof/card-pairs.mjs --job cu17 --pages <dir with one built page a name> --out <dir> [--cards 0]
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { browsersPath, resolvePlaywright } from '../playtest/lib/platform.mjs';
+import { shotUrl } from './plan.mjs';
+import { serveBuild } from './serve.mjs';
+
+const { values: o } = parseArgs({ options: { job: { type: 'string' }, pages: { type: 'string' }, out: { type: 'string' }, cards: { type: 'string', default: '0' }, limit: { type: 'string', default: '600' } } });
+const here = (p) => fileURLToPath(new URL(p, import.meta.url)), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a);
+const job = JSON.parse(readFileSync(here('./card-pairs.json'), 'utf8'))[o.job], out = resolve(o.out, o.job), allowed = o.cards.split(',').map(Number); mkdirSync(out, { recursive: true });
+browsersPath(); const { chromium } = resolvePlaywright();
+
+function ours() {
+  const rows = execFileSync('ps', ['-eo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)), mine = new Set([process.pid]);
+  for (let grew = true; grew;) { grew = false; for (const [pid, ppid] of rows) if (!mine.has(pid) && mine.has(ppid)) { mine.add(pid); grew = true; } }
+  return mine;
+}
+function guard(where) {
+  const mine = ours(), all = execFileSync('nvidia-smi', ['-q', '-x'], { encoding: 'utf8' }).split('<gpu id=').slice(1).map((g, card) => ({ card, usedMB: Number(/<fb_memory_usage>[\s\S]*?<used>(\d+)/.exec(g)?.[1]), mine: [...g.matchAll(/<process_info>[\s\S]*?<pid>(\d+)<\/pid>/g)].filter((m) => mine.has(+m[1])).length }));
+  say('cards', where, JSON.stringify(all)); const wrong = all.filter((c) => c.mine && !allowed.includes(c.card)); if (wrong.length) throw new Error(`our browser is on card ${wrong.map((c) => c.card)}: closed`);
+}
+let browser = null, code = 0; const down = async () => { const b = browser; browser = null; await b?.close().catch(() => {}); };
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await down(); process.exit(143); });
+const stop = setTimeout(async () => { say('time is up'); await down(); process.exit(2); }, Number(o.limit) * 1000);
+try {
+  guard('before'); browser = await chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'] });
+  for (const [label, name] of Object.entries(job.arms)) {
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: 'light', reducedMotion: 'no-preference' }), page = { address: 'https://soul.game/w/verdelis-eden/', hour: job.hour, views: job.views };
+    await ctx.addInitScript({ path: here('./inpage.js') }); const from = await serveBuild(ctx, { world: page.address, dist: join(resolve(o.pages), name) }), tab = await ctx.newPage(); tab.setDefaultTimeout(240_000);
+    tab.on('pageerror', (e) => say('PAGEERROR', String(e).slice(0, 500))); tab.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning' && /look|shader/i.test(m.text())) say(m.type(), m.text().slice(0, 1500)); });
+    await tab.goto(shotUrl(page, { weather: 'clear', tier: 'full', query: '&merged' }, 'next'), { waitUntil: 'commit', timeout: 60_000 }); await tab.waitForFunction(() => window.__shotReady === true, null, { timeout: 240_000 });
+    if (label === Object.keys(job.arms)[0]) { say('drawn by', await tab.evaluate(() => { const gl = window.__soulsEntity.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); return gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER); })); guard('page open'); }
+    await tab.waitForTimeout(1500); await tab.evaluate(async () => { const P = window.__lookProof; P.scene(); P.gap = 8; await P.waitFrames(5); return P.align(600000, 60); }); say('open', label, job.hour);
+    let warm = false;
+    for (const view of job.views) {
+      const v = structuredClone(view); if (v.over) { const g = await tab.evaluate(([x, z]) => window.__soulsEntity.layer.groundAt(x, z), [v.at[0], v.at[2]]); v.eye[1] += g; v.at[1] += g; }
+      await tab.evaluate(async (v) => { const P = window.__lookProof, f = v.fov ?? 45, C = P.camera ?? window.__soulsEntity?.camera; P.pin = { eye: v.eye, at: v.at, fov: f }; if (C) { Object.defineProperty(C, 'fov', { get: () => f, set() {}, configurable: true }); C.updateProjectionMatrix(); } window.__shotCamera = { eye: v.eye, at: v.at, lifted: 0, closer: 0, raised: 0 }; await P.step(20, 50); await P.waitFrames(12); }, v);
+      await tab.waitForTimeout(warm ? 5000 : 45_000); warm = true; // the bounced light and the sun's map of still things
+      await tab.evaluate(() => window.__lookProof.waitFrames(30)); const png = await tab.evaluate(async () => (await window.__lookProof.shot()).png); writeFileSync(join(out, `${v.name}-${label}.png`), Buffer.from(png.split(',')[1], 'base64')); say('STILL', v.name, label);
+    }
+    say('from the build', from.fromBuild, 'from the site, though the build should hold it:', from.fromSite.length, 'load', loadavg()[0].toFixed(0)); await ctx.close();
+  }
+} catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 1500)); code = 1; } finally { clearTimeout(stop); await down(); say('everything down'); guard('after'); }
+process.exit(code);
