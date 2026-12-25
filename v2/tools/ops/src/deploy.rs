@@ -9,7 +9,7 @@
 //! deploy archived <world>
 //! deploy logged <world>
 //! deploy reads <world> <build hash> --wrote <hash>[,<hash> ...]
-//! deploy tiles <world> [--into-blocks | --remove-copy]
+//! deploy tiles <world> [--into-blocks | --into-one-piece | --remove-copy]
 //! ```
 //!
 //! The release probe has its own unpaired operator identity (O18d #3575). It joins through K10/C3, commits an
@@ -51,7 +51,8 @@
 //! `tiles` (#10197, `supervisor::tiles`) says how the world keeps its tiles, and only reads. `--into-blocks` turns one made
 //! before they were kept in blocks: the build it is pinned to does it on a scratch copy, then the world is asked and
 //! restarted once, and watched as a deploy's. It says before and after which builds read the world and what the way back
-//! costs. `--remove-copy` takes away the copy that turn left, and says what went.
+//! costs. `--into-one-piece` is that way: it turns the world back, and a rollback to a build from before is allowed again.
+//! `--remove-copy` takes away the copy the first turn left, and says what went.
 // Operations, not the engine: the rollback's timeline is wall-clock time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
 
@@ -69,6 +70,7 @@ use supervisor::deploy::{
     schemas, state_path,
 };
 use supervisor::folder::Folder;
+use supervisor::tiles::Form;
 use supervisor::{World, build_path};
 
 fn fail(msg: impl std::fmt::Display) -> ! {
@@ -106,8 +108,14 @@ fn main() {
         return;
     }
     let asked = |n: &str| tiles && a.iter().any(|x| x == n);
-    let (into_blocks, remove_copy) = (asked("--into-blocks"), asked("--remove-copy"));
-    if tiles && !into_blocks && !remove_copy {
+    let remove_copy = asked("--remove-copy");
+    let into = match (asked("--into-blocks"), asked("--into-one-piece")) {
+        (true, false) => Some(Form::Blocks),
+        (false, true) => Some(Form::OnePiece),
+        (true, true) => fail("into blocks or into one piece, not both"),
+        (false, false) => None,
+    };
+    if tiles && into.is_none() && !remove_copy {
         match supervisor::tiles::tell(&state_path(&root, &world)) {
             Ok(said) => println!("{}", said.join("\n")),
             Err(e) => fail(e),
@@ -236,11 +244,11 @@ fn main() {
     let mut unit = Systemd::new(world.name());
     if tiles {
         let t0 = std::time::Instant::now();
-        let r = if into_blocks {
+        let r = if let Some(into) = into {
             let memory = supervisor::tiles::memory_max(limits.as_deref());
             // Said as it happens: what is read before the world is asked must be there to read.
             let mut note = |s: String| println!("{:>7} ms  {s}", t0.elapsed().as_millis());
-            d.into_blocks(&build, memory, &mut unit, &mut probe, &mut note)
+            d.turn(into, &build, memory, &mut unit, &mut probe, &mut note)
         } else {
             supervisor::tiles::remove_copy(&state_path(&root, &world))
         };

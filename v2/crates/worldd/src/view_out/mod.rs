@@ -4935,7 +4935,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         };
         self.inside = Inside::new(&self.closed_kinds);
         self.inside.seed(self.canonical.tree());
-        self.grounds = Grounds::named(self.player.state());
+        self.grounds = Grounds::named(&self.header, self.player.state());
         self.cursor = record;
         self.chunk_start = record;
         if let Some(Value::Bytes(old_header)) = seed.get(&8)

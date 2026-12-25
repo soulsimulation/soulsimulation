@@ -47,9 +47,9 @@ const FIELDS: u64 = 1 << 16;
 const PLACES: i64 = 1 << 21;
 
 /// The world's root's field that says its fields of tiles are cut into blocks, in a world whose header doesn't: one made
-/// before there were any, turned since ([`mark`]). The world alone writes it, once, as an entry of its log, so every
-/// copy of it turns at that entry ([`super::Tree::tiles_in_blocks`]) and its header, which its whole log names, stays
-/// as it is. An edit that names it is refused [`IN_BLOCKS_REFUSED`].
+/// before there were any, turned since ([`mark`]). The world alone writes it, as an entry of its log, so every copy of it
+/// turns at that entry ([`super::Tree::tiles_in_blocks`]) and its header, which its whole log names, stays as it is.
+/// [`unmark`] turns it back, for a build that reads no blocks. An edit that names it is refused [`IN_BLOCKS_REFUSED`].
 pub const F_IN_BLOCKS: u64 = 168;
 /// The refusal of an edit that writes [`F_IN_BLOCKS`].
 pub const IN_BLOCKS_REFUSED: &str = "edit.tiles-in-blocks";
@@ -59,7 +59,12 @@ pub fn mark() -> Value {
     Value::Uint(1)
 }
 
-/// Whether the fields of a world's root say that it was turned.
+/// What it holds in a world that was turned back: its tiles are in one piece, as when it was made.
+pub fn unmark() -> Value {
+    Value::Uint(0)
+}
+
+/// Whether the fields of a world's root say that it was turned, and not back since.
 pub fn marked(root: &BTreeMap<u64, Value>) -> bool {
     matches!(root.get(&F_IN_BLOCKS), Some(Value::Uint(1)))
 }

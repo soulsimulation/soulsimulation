@@ -160,7 +160,7 @@ impl World {
     /// One part with an effect for each.
     fn apply_all(&mut self, all: Vec<(Id, Audience, Vec<Change>)>) -> Result<(), Refusal> {
         let (at, many) = (self.seq as i64 * 50_000, all.len() as u64);
-        let effect = |(sequence, (node, audience, changes))| Effect {
+        let effect = |sequence, (node, audience, changes): (Id, Audience, Vec<Change>)| Effect {
             envelope: Envelope {
                 sequence,
                 at,
@@ -181,9 +181,12 @@ impl World {
             events: None,
             rest: Rest::new(),
         };
+        let effects = (self.seq..)
+            .zip(all)
+            .map(|(sequence, one)| effect(sequence, one).to_value());
         let v = Value::Map(BTreeMap::from([
             (1, Value::Bytes(self.header_hash.clone())),
-            (2, Value::Array((self.seq..).zip(all).map(|e| effect(e).to_value()).collect())),
+            (2, Value::Array(effects.collect())),
         ]));
         self.replica.apply_bytes(&encode(&v).unwrap())?;
         self.seq += many;
