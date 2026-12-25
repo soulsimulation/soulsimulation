@@ -211,7 +211,8 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   // two roads that meet agree. Its edge is ragged: `rim` metres are gone from it here
   const wear = mat in GROUT || mat === 'wood' ? 0 : Math.max(0, Math.min(1, num(p.wear, 0))), ramp = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v * v * (3 - 2 * v));
   // #10723: old asphalt without lines is drawn a pixel at a time (worn-road.ts): its corners carry the ground's colour alone
-  const old = mat === 'asphalt' && wear > 0 && !lines && !spans.length;
+  // and so is a worn way over sand or earth, its ruts with it
+  const way = (mat === 'sand' || mat === 'dirt') && wear > 0 && !spans.length, old = way || mat === 'asphalt' && wear > 0 && !lines && !spans.length;
   const groundColor = terrainColorFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), gc = new THREE.Color(), level = ctx.model.constants?.base ?? 0;
   const worn = (x: number, z: number, e: number): RGB => {
     groundColor(gc, level, 0, level, x, z); if (old) return [gc.r, gc.g, gc.b];
@@ -224,7 +225,7 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   const rim = (q: number, side: number) => { const [x, z] = at(L, q, (side * w) / 2); return old || inside(x, z, 0) > 0 ? 0 : Math.min(w / 8, wear * 1.1 * fbm(x, z, 9, 2, 74)); };
   // 1) base ribbon (grout for setts, the surface itself otherwise), in 1 m stations, 3 lanes across; a worn one in 2 m stations,
   // its corners close together at its edges
-  const qs = stations(wear ? 2 : kind === 'road' ? 1 : 0.8), across = wear ? [1, 1 - Math.min(0.5, 2 / w), 0.35, -0.35, Math.min(0.5, 2 / w) - 1, -1] : null, cols = across ? across.length - 1 : mat === 'asphalt' || mat === 'gravel' ? 4 : 2;
+  const qs = stations(wear ? 2 : kind === 'road' ? 1 : 0.8), across = way ? [1, 0.44, 0, -0.44, -1] : wear ? [1, 1 - Math.min(0.5, 2 / w), 0.35, -0.35, Math.min(0.5, 2 / w) - 1, -1] : null, cols = across ? across.length - 1 : mat === 'asphalt' || mat === 'gravel' ? 4 : 2;
   const lane = (q: number, c: number) => (!across ? w / 2 - (w * c) / cols : (across[c] * w) / 2 - (c < 2 ? rim(q, 1) : c > cols - 2 ? -rim(q, -1) : 0));   // the sand's inner side wanders with the edge
   const baseCol = mat in GROUT ? rgb(GROUT[mat]) : base, edge = scale(base, 0.95); // `edge`: beside another road, where a flag may be left out
   for (let k = 0; k < qs.length - 1; k++) {
@@ -239,7 +240,7 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
       soup.topQuad(A, B, C, D, tint);
     }
     // wheel ruts on dirt / sand tracks
-    if (mat === 'dirt' || mat === 'sand') for (const t of [w * 0.22, -w * 0.22]) { const m = at(L, (q0 + q1) / 2, t); if (giveWay(m[0], m[1])) continue; const a = at(L, q0, t + 0.25), b = at(L, q1, t + 0.25), c = at(L, q1, t - 0.25), d = at(L, q0, t - 0.25); soup.topQuad(G(a[0], a[1], 0.06), G(b[0], b[1], 0.06), G(c[0], c[1], 0.06), G(d[0], d[1], 0.06), scale(base, 0.8)); }
+    if ((mat === 'dirt' || mat === 'sand') && !way) for (const t of [w * 0.22, -w * 0.22]) { const m = at(L, (q0 + q1) / 2, t); if (giveWay(m[0], m[1])) continue; const a = at(L, q0, t + 0.25), b = at(L, q1, t + 0.25), c = at(L, q1, t - 0.25), d = at(L, q0, t - 0.25); soup.topQuad(G(a[0], a[1], 0.06), G(b[0], b[1], 0.06), G(c[0], c[1], 0.06), G(d[0], d[1], 0.06), scale(base, 0.8)); }
   }
   // 2) setts: running bond along the road (cobble 0.45 × 0.3, stone flags 0.9 × 0.6, wood boards)
   if (mat === 'cobble' || mat === 'stone' || mat === 'wood') {
@@ -330,7 +331,7 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   for (const sp of spans) bridgeDeck(soup, L, sp, w + (kerb ? 0.3 : 0), style, ground, water);
   const mesh = soupMesh(soup, `road ${e.name ?? e.id}`, { shadow: spans.length > 0 });
   if (mesh) { mesh.userData.tris = soup.tris; void dirAt; }
-  if (mesh && old) { mesh.material = wornRoad(base, wear); roadIn(mesh.geometry, (x, z) => inside(x, z, w / 2 - nearestOn(L, x, z).d)); }
+  if (mesh && old) { mesh.material = wornRoad(base, wear, way ? w * 0.28 : 0); roadIn(mesh.geometry, (x, z) => inside(x, z, w / 2 - nearestOn(L, x, z).d)); }
   return mesh;
 }
 function insidePoly(px: number, pz: number, poly: [number, number][]) { let inside = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > pz) !== (zj > pz) && px < ((xj - xi) * (pz - zi)) / (zj - zi) + xi) inside = !inside; } return inside; }

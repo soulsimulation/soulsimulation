@@ -1,11 +1,12 @@
 // #10723: old asphalt, worked out a pixel at a time: bleached, mended in squares, cracked, with the ground beside it blown over its
-// broken edge. A road whose `wear` is over 0 is drawn so. Its corners carry the ground's colour and how many metres in from
+// broken edge; and ways driven into sand or earth. A road whose `wear` is over 0 is drawn so. Its corners carry the ground's colour and how many metres in from
 // the nearest edge they are (`roadIn`); all else follows the place in the world, so two roads that meet agree, a joined
 // batch draws as its pieces do, and the road needs no picture and no corner more.
 import * as THREE from 'three';
 
 const HEAD = /* glsl */`
 uniform vec4 uOldRoad;   // its colour, how worn it is
+uniform float uRut;      // a way: metres in from its edge at which wheels go
 varying vec3 vRoadAt; varying float vRoadIn;
 float roadHigh = 0.0, roadSand = 0.0, roadTar = 0.0;
 float roadHash(vec2 p){ p = fract(mod(p, 512.0) * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13 + p.y); }
@@ -49,6 +50,24 @@ const COLOUR = /* glsl */`
   c = mix(c, land * (0.88 + 0.16 * small + 0.12 * (grit - 0.5) * near), roadSand * 0.92); roadHigh = mix(roadHigh, (small - 0.5) * 0.02, roadSand * 0.7) * near;
   diffuseColor.rgb = c;
 }`;
+/** A worn way over sand or earth: no surface of its own but the ground driven bare, with two ruts that wander, fill with
+ *  blown sand here and there and have a low bank, and the fainter trace of others who kept a little more to the side. */
+const WAY = /* glsl */`
+{
+  vec2 at = vRoadAt.xz; float m = length(fwidth(at)) * 0.7, near = 1.0 - smoothstep(0.03, 0.16, m), relief = 1.0 - smoothstep(0.08, 0.4, m); vec3 land = diffuseColor.rgb;
+  float broad = roadNoise(at, 13.0, m), mid = roadNoise(at + 40.0, 2.9, m), small = roadNoise(at + 9.0, 0.62, m), fine = roadNoise(at + 60.0, 0.17, m), grit = roadNoise(at, 0.05, m) * 0.5 + roadNoise(at + 3.0, 0.017, m) * 0.5;
+  float bare = smoothstep(0.05, 0.7 + 0.9 * roadNoise(at + 3.0, 5.3, m), vRoadIn + (small - 0.5) * 0.5) * (0.7 + 0.3 * mid);
+  float sway = 0.5 * (roadNoise(at + 21.0, 7.7, m) - 0.5) + 0.12 * (small - 0.5) + 0.05 * (fine - 0.5), off = abs(vRoadIn - uRut + sway), blown = smoothstep(0.52, 0.76, roadNoise(at + 31.0, 4.7, m)), left = bare * (1.0 - 0.8 * blown);
+  float rut = (1.0 - smoothstep(0.09, 0.21 + m, off)) * left, bank = smoothstep(0.16, 0.26, off) * (1.0 - smoothstep(0.26, 0.5, off)) * left;
+  float other = (1.0 - smoothstep(0.05, 0.2 + m, abs(vRoadIn - uRut + 0.34 + 1.1 * (roadNoise(at + 77.0, 11.0, m) - 0.5)))) * bare * smoothstep(0.35, 0.6, roadNoise(at + 13.0, 8.3, m));
+  vec3 c = mix(land, uOldRoad.rgb * (0.9 + 0.2 * broad), bare * (0.45 + 0.4 * uOldRoad.w));
+  c *= (1.0 - 0.17 * rut * (0.75 + 0.5 * fine)) * (1.0 - 0.07 * other) * (1.0 + 0.05 * bank);
+  // small stones lie where no wheel goes
+  float stone = smoothstep(0.7, 0.86, roadNoise(at + 8.0, 0.075, m)) * smoothstep(0.35, 0.7, mid) * bare * (1.0 - rut) * near;
+  c *= 1.0 + (grit - 0.5) * 0.4 * near * bare; c = mix(c, c * (0.62 + 0.5 * fine), stone);
+  roadHigh = (0.014 * bank - 0.028 * rut - 0.008 * other + 0.006 * (small - 0.5) * bare) * relief + ((grit - 0.5) * 0.003 * bare + 0.008 * stone) * near; roadSand = 1.0;
+  diffuseColor.rgb = c;
+}`;
 /** What stands up from it takes the light: from its height at the points beside this one, as a bump map does. */
 const LIGHT = /* glsl */`
 {
@@ -58,19 +77,19 @@ const LIGHT = /* glsl */`
 /** The patch is the class's own and reads nothing per thing, so its roads may be joined (StaticBatchOwner.ts, `batchSafeShader`). */
 class WornRoadMaterial extends THREE.MeshStandardMaterial {
   override onBeforeCompile(shader: Parameters<THREE.Material['onBeforeCompile']>[0]) {
-    const [r, g, b, wear] = this.userData.oldRoad as number[]; shader.uniforms.uOldRoad = { value: new THREE.Vector4(r, g, b, wear) };
+    const [r, g, b, wear, rut] = this.userData.oldRoad as number[]; shader.uniforms.uOldRoad = { value: new THREE.Vector4(r, g, b, wear) }; shader.uniforms.uRut = { value: rut };
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float roadIn; varying vec3 vRoadAt; varying float vRoadIn;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadAt = (modelMatrix * vec4(transformed, 1.0)).xyz; vRoadIn = roadIn;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${HEAD}`).replace('#include <color_fragment>', `#include <color_fragment>${COLOUR}`)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${HEAD}`).replace('#include <color_fragment>', `#include <color_fragment>${rut ? WAY : COLOUR}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(0.9, 0.45, roadTar), 1.0, roadSand);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${LIGHT}`);
   }
-  override customProgramCacheKey() { return 'worn-road/1'; }
+  override customProgramCacheKey() { return this.userData.oldRoad[4] ? 'worn-way/1' : 'worn-road/1'; }
 }
 const made = new Map<string, WornRoadMaterial>();
-/** `color`: the asphalt's own, as light (linear); `wear`: 0 to 1. */
-export function wornRoad(color: readonly [number, number, number], wear: number): THREE.MeshStandardMaterial {
-  const key = [...color, wear].join(); let m = made.get(key);
-  if (!m) { m = new WornRoadMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }); m.name = 'worn road'; m.userData.oldRoad = [...color, wear]; m.userData.batchSafeShader = true; made.set(key, m); }
+/** `color`: the surface's own, as light (linear); `wear`: 0 to 1; `rut`: over 0 for a way over sand or earth, where its wheels go. */
+export function wornRoad(color: readonly [number, number, number], wear: number, rut = 0): THREE.MeshStandardMaterial {
+  const key = [...color, wear, rut].join(); let m = made.get(key);
+  if (!m) { m = new WornRoadMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }); m.name = rut ? 'worn way' : 'worn road'; m.userData.oldRoad = [...color, wear, rut]; m.userData.batchSafeShader = true; made.set(key, m); }
   return m;
 }
 /** Every corner's distance from the nearest edge, as `inside` says it. */

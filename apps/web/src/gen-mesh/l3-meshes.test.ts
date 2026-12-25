@@ -281,6 +281,15 @@ test('a highway has its middle line in its own colour (#10526), and old asphalt 
   assert.equal(only(made('core/road@1', { wear: 0.4 })).material, old.material, 'two of one look share it'); assert.ok(tris(draw(worn, 'way')) <= tris(draw(fresh, 'way')));
 });
 
+test('a worn way over sand has its ruts in its surface, not on it: fewer triangles, the way in from its edge at every corner, up to the middle (#10723)', () => {
+  const made = (look: Record<string, unknown>) => { const w = world(); placeP(w, 'core/track@1', 'way', { path: [[-60, 0], [60, 0]] }, { width: 4, material: 'sand', color: '#b5aca2', shoulder: 0, maxGrade: 0, ...look }); return w; };
+  const all: THREE.Mesh[] = [], worn = made({ wear: 0.5 }); draw(worn, 'way')!.traverse((o) => { if ((o as THREE.Mesh).isMesh) all.push(o as THREE.Mesh); }); assert.equal(all.length, 1);
+  const m = all[0].material as THREE.Material, p = all[0].geometry.attributes.position, into = all[0].geometry.attributes.roadIn; let most = 0;
+  assert.equal(m.name, 'worn way'); assert.equal(m.customProgramCacheKey(), 'worn-way/1'); assert.ok(Math.abs(m.userData.oldRoad[4] - 1.12) < 1e-9);
+  for (let i = 0; i < p.count; i++) { most = Math.max(most, into.getX(i)); assert.ok(Math.abs(into.getX(i) - (2 - Math.abs(p.getZ(i)))) < 1e-4); }
+  assert.ok(Math.abs(most - 2) < 1e-4, `${most}`); assert.ok(tris(draw(worn, 'way')) < tris(draw(made({}), 'way')));
+});
+
 test('two wide painted grounds that overlap are the same triangles there, so the same one is on top at every point (#10526)', () => {
   // each from its own corner, over ground that is flat to some millimetres
   const w = world(), uneven = (x: number, z: number) => 3 + 0.004 * Math.sin(x / 2.3) * Math.cos(z / 1.9), flat = Object.create(w, { terrain: { value: Object.create(w.terrain, { sample: { value: uneven } }) } }) as WorldModel;
