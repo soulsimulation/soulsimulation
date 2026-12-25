@@ -1,18 +1,15 @@
 // TRIAL, never merged (#9142): six real clients with fake minds build the rack of two bays and two floors, one join each,
 // with no browser at all; the world keeps its own record. Afterwards the page plays pieces of that record at real speed
 // and they are filmed uncut: a beam handed up, a 2x4 slid in above, a sheet onto the second floor, the finished rack.
-//   node film-two-floors.mjs --repo <checkout, film-two-floors.patch applied> --out <folder> [--stub]
-//        [--turns <folder of two-turns.mjs>] [--window <owner-window.mjs>] [--lapse]
-// --stub: no browser and no turn: the build runs, the pieces are chosen, and each is read back from the record.
-// --lapse: after the pieces a second turn, the whole build at eight times the speed (then six times more by ffmpeg).
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { spawnSync } from 'node:child_process';
+//   node trial/film-two-floors.mjs --repo . --out <folder> [--until <minutes>]
+// N32's way: the world stands on after the build, and asks laid into <out>/asks are filmed out of its record.
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rename, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-const { values: o } = parseArgs({ options: { repo: { type: 'string' }, out: { type: 'string' }, turns: { type: 'string' }, window: { type: 'string' }, stub: { type: 'boolean', default: false }, lapse: { type: 'boolean', default: false } } });
+const { values: o } = parseArgs({ options: { repo: { type: 'string' }, out: { type: 'string' }, turns: { type: 'string' }, window: { type: 'string' }, stub: { type: 'boolean', default: false }, until: { type: 'string', default: '80' } } });
 const repo = resolve(o.repo), from = file => import(pathToFileURL(join(repo, file)).href);
 const { placeSite, simulatedHarness } = await from('tools/playtest/rack-bay/site.mjs');
 const { readPlan } = await from('tools/playtest/rack-bay/v1-build-plan.mjs');
@@ -33,12 +30,30 @@ const slots = readPlan(PLAN).slots, names = Object.keys(slots);
 const list = names.map((place, i) => { const [x, z, yaw] = lies(place); return { place, op: { op: 'place', name: i + 2, kind: slots[place].kinds[0], in: 'fixture-ground', at: [AT.x + x, 0, AT.z + z], ...(yaw ? { yaw } : {}), title: place.replaceAll('_', ' ') } }; });
 const ok = (a, what) => { if (a?.ok !== true) throw Error(`${what}: ${a?.code ?? a?.receipt?.reason ?? 'failed'}`); return a; };
 
-await mkdir(join(repo, '.local'), { recursive: true }); await mkdir(o.out, { recursive: true });
-const dir = await mkdtemp(join(repo, '.local', 'two-floors-')), harness = await simulatedHarness(dir, undefined, { history: true });
-let release = () => {}, code = 1;
+await mkdir(o.out, { recursive: true });
+const dir = await mkdtemp(join(resolve(o.out), 'w-')), harness = await simulatedHarness(dir, undefined, { history: true });
+let code = 1, seen = false, busy = false; const lines = [];
+/** While the world stands: every file <out>/asks/<name>.json is a list of takes (n32-take.mjs), done in turn, one browser. */
+function asks({ page, worldDir }) {
+  const url = new URL(page); url.searchParams.set('weather', 'clear');
+  const folder = join(resolve(o.out), 'asks');
+  void (async () => {
+    await mkdir(folder, { recursive: true });
+    for (;; await sleep(1000)) {
+      const name = (await readdir(folder)).filter(f => f.endsWith('.json')).sort()[0]; if (!name) continue;
+      busy = true;
+      try {
+        const ask = JSON.parse(await readFile(join(folder, name), 'utf8')); await rename(join(folder, name), join(folder, `${name}.done`)); say('ask', { name, takes: ask.takes?.length ?? 0 });
+        if (ask.read) { const { placesIn } = await from('tools/launch-video/v2-history.mjs'); const got = await placesIn({ history: join(worldDir, 'history'), fromUs: ask.read.from * 1000, toUs: ask.read.to * 1000 }); await writeFile(join(o.out, `${name}.places`), JSON.stringify(got, (k, v) => (typeof v === 'bigint' ? Number(v) : v instanceof Map ? [...v] : v))); say('read', { places: got.places.length }); }
+        if (ask.takes?.length) { const { takes } = await import('./n32-take.mjs'); await takes(ask.takes, { url: url.href, out: resolve(o.out), say, ...ask.options }); }
+      } catch (e) { say('ask failed', { name, why: String(e.message ?? e).split('\n')[0] }); await rename(join(folder, name), join(folder, `${name}.bad`)).catch(() => {}); }
+      busy = false;
+    }
+  })();
+}
 try {
   const { god, addSeat, page, worldDir } = await harness.start();
-  const site = await placeSite({ list, plan: PLAN, at: AT, god, dir }); say('the parts lie');
+  seen = true; const site = await placeSite({ list, plan: PLAN, at: AT, god, dir }); say('the parts lie');
   // Bodies of the released catalogue, all of the standard size; one the world does not know leaves the body as it is.
   const SOULS = [['Foreman', null], ['Ada', 'ada'], ['Bo', 'kweku'], ['Cy', 'verdelis'], ['Di', 'nyx'], ['Eli', 'pip'], ['Fay', 'kalama']];
   const seats = [];
@@ -57,7 +72,9 @@ try {
     if (!build && Date.now() > end) throw Error('no build opened'); if (!build) await sleep(500);
   }
   for (const seat of seats.slice(1)) { ok(await seat.cli('look'), 'look'); ok(await seat.cli('join', id(build.id)), 'join'); }
-  const opened = Date.now(); say('six have joined');
+  const opened = Date.now(); say('six have joined', { opened });
+  const marks = extra => writeFile(join(o.out, 'marks.json'), JSON.stringify({ at: AT, opened, filled, bodies: seats.map(x => id(x.body)), ...extra }, null, 1));
+  asks({ page, worldDir });
   // Every place as it is filled; for each part when it last lay still before that, and on which side it went up.
   const stock = new Map(Object.entries(site.stock).map(([place, n]) => [n, { place, at: null, still: Date.now(), side: 0 }])), filled = [];
   for (let last = Date.now(); filled.length < names.length;) {
@@ -67,12 +84,14 @@ try {
       const moved = part.at && Math.hypot(...n.at.map((v, k) => v - part.at[k])) > 0.02;
       if (id(n.parent) === site.planId && n.slot != null) {
         part.done = true; const place = names[n.slot - 1]; filled.push({ place, stock: part.place, lifted: part.still, filled: now, side: part.side || 1 }); last = now;
-        say('filled', { n: filled.length, place, took: +((now - part.still) / 1000).toFixed(1) });
+        void marks({}); say('filled', { n: filled.length, place, took: +((now - part.still) / 1000).toFixed(1) });
       } else if (!moved) part.still = now;
       else if (n.at[1] > 1.2) part.side = Math.sign(n.at[0] - AT.x);
+      if (moved) lines.push(JSON.stringify([now, part.place, ...n.at, n.parent === undefined ? null : id(n.parent)]));
       part.at = n.at;
     }
-    if (now - last > 240_000) throw Error(`stopped at ${filled.length} of ${names.length}`);
+    if (lines.length) await appendFile(join(o.out, 'moves.jsonl'), lines.splice(0).join('\n') + '\n');
+    if (now - last > 240_000) { say('stopped', { at: filled.length, of: names.length }); break; }
     await sleep(1000);
   }
   const done = Date.now(); say('all parts are in', { minutes: +((done - opened) / 60_000).toFixed(1) });
@@ -88,8 +107,7 @@ try {
   const wide = k => ({ position: [AT.x + 10.5 - k, 3.6, AT.z + 9.5], target: [AT.x, 2.9, AT.z], fov: 42 });
   const TAKES = [piece('1-beam', best(p => p.startsWith('beam') && upper(p))), piece('2-two-by-four', best(p => p.startsWith('joist') && upper(p))), piece('3-sheet', best(p => p.startsWith('sheet') && upper(p))),
     { name: '4-finished', from: done + 14_000, to: done + 26_000, camera: { path: [{ at: 0, ...wide(0) }, { at: 12, ...wide(1.5) }] } }];
-  const lapse = { name: '5-lapse', from: opened - 5000, to: done + 10_000, speed: 8, camera: { fixed: wide(0) } };
-  await writeFile(join(o.out, 'marks.json'), JSON.stringify({ opened, done, filled, TAKES }, null, 1));
+  await marks({ done, TAKES });
   for (const t of TAKES) say('piece', { name: t.name, place: t.place, seconds: (t.to - t.from) / 1000, fromMinute: +((t.from - opened) / 60_000).toFixed(1) });
 
   // The record is written a stretch at a time: wait until it reaches past the last piece, reading it as the page does.
@@ -107,24 +125,12 @@ try {
   say('read back from the record', { back });
   if (back.some(b => b.bodies < 6 || b.places < 20)) throw Error('a piece is not in the record');
 
-  if (!o.stub) {
-    const { capture } = await from('tools/launch-video/capture.mjs'), { rangeShot } = await from('tools/launch-video/scene.mjs'), { launchArgs } = await from('tools/playtest/lib/platform.mjs');
-    process.env.LV_CHROME_ARGS ??= launchArgs().args.join(' ');
-    const url = new URL(page); url.searchParams.set('weather', 'clear');
-    const take = async t => { const began = Date.now(), fromUs = t.from * 1000, toUs = t.to * 1000;
-      const clip = await capture({ url: url.href, out: resolve(o.out, `${t.name}.mp4`), size: `${W}x${H}`, hour: '15:00', fps: 60, mbps: 40, preset: 'veryfast', speed: t.speed ?? 1, shot: rangeShot(t.camera, { fromUs, toUs, aspect: W / H }) });
-      say('taken', { name: t.name, wall: (Date.now() - began) / 1000, fps: clip.pacing?.fps, over25ms: clip.pacing?.over25ms, black: clip.blackFrames, gpu: clip.gpu, pageErrors: clip.pageErrors?.length }); };
-    const turn = async work => {
-      if (o.window) await (await import(pathToFileURL(resolve(o.window)).href)).untilClosed(text => say(text));
-      if (!o.turns) throw Error('--turns: no browser without its turn');
-      release = await (await import(pathToFileURL(join(resolve(o.turns), 'two-turns.mjs')).href)).alone({ say: text => say(String(text)) });
-      const began = Date.now(); try { for (const t of work) { if (Date.now() - began + (t.to - t.from) / (t.speed ?? 1) + 25_000 > 290_000) { say('left out, the turn would be too long', { name: t.name }); continue; } await take(t); } } finally { release(); release = () => {}; }
-    };
-    await turn(TAKES);
-    if (o.lapse) { await turn([lapse]); const f = n => resolve(o.out, n);
-      const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', f('5-lapse.mp4'), '-an', '-vf', 'setpts=PTS/6,fps=60', '-c:v', 'libx264', '-crf', '16', '-pix_fmt', 'yuv420p', f('5-lapse-short.mp4')]); say('time-lapse', { ok: r.status === 0 }); }
-  }
+  say('the record is whole');
   code = 0; say('ok');
 } catch (e) { say('failed', { why: String(e.message ?? e).split('\n')[0].replaceAll(repo, '.') }); }
-finally { release(); await harness.close().catch(() => say('something of the world could not be stopped')); if (code === 0) await rm(dir, { recursive: true, force: true }); }
+finally {
+  // the world stands for more takes until <out>/end or --until (minutes after the start)
+  const there = async () => (await readdir(resolve(o.out))).includes('end');
+  while (seen && (busy || !(await there()) && Date.now() - t0 < Number(o.until) * 60_000)) await sleep(1000);
+  say('closing'); await harness.close().catch(() => say('something of the world could not be stopped')); }
 process.exit(code);

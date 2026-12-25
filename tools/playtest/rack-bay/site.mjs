@@ -70,6 +70,10 @@ const SITES = {
     name: 'rack-deck-site', what: 'A deck bay ready to build.',
     about: 'One deck plan and thirteen loose parts.', footprint_m: [18, 14],
   },
+  'mars:deck_row_2_storey_2': {
+    name: 'rack-two-floors-site', what: 'A rack of two bays and two floors ready to build.',
+    about: 'One deck plan and forty-three loose parts.', footprint_m: [22, 24],
+  },
   'mars:shade_site': {
     name: 'timber-shade-site', what: 'A timber shade ready to build.',
     about: 'One shade plan and five loose parts.', footprint_m: [4, 6],
@@ -551,7 +555,7 @@ async function scratchDir() {
   return mkdtemp(join(local, 'rack-site-'));
 }
 
-async function simulatedHarness(dir, signal) {
+export async function simulatedHarness(dir, signal, { history = false } = {}) {
   const { startOldPage } = await import('../arena/new-engine/old-page.mjs');
   const { creatorGrantOf, newWorld, pairFolder, testOwner } = await import('./staged.mjs');
   const cleanups = [];
@@ -559,7 +563,7 @@ async function simulatedHarness(dir, signal) {
     async start() {
       const stack = await startOldPage({
         template: 'worlds/templates/empty/genesis.json', dir: join(dir, 'stack'),
-        create: true, history: false, pinnedArtifacts: true, signal,
+        create: true, history, pinnedArtifacts: true, signal,
       });
       cleanups.push(() => stack.stop());
       const owner = testOwner(stack.base);
@@ -615,6 +619,7 @@ async function simulatedHarness(dir, signal) {
       return {
         god,
         page: world,
+        worldDir: join(stack.world.dir, 'world'),
         async addSeat(label) {
           const run = await pair(label, false);
           const cli = async (...words) => (await run(words)).answer;
