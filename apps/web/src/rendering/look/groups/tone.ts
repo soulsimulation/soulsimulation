@@ -18,13 +18,15 @@ export const tone = {
   /** Takes off up to this much of the light every colour channel shares (linear, 0 to about 0.1): dark parts get deeper
    *  and colours fuller. Neutral has 0.04 of it built in. */
   veil: 0,
+  /** How much of its own 0.04 'neutral' takes off, 0 to 1. All of it leaves a dim room next to no blue: pale wood turns orange. */
+  toe: 1,
 };
 
 /** The page's exposure under the look, and what the look last wrote: any other number there is the page's. */
 type Held = { page: number; written: number | null };
 const held = new WeakMap<THREE.WebGLRenderer, Held>();
 const readPage = (renderer: THREE.WebGLRenderer, h: Held) => { if (renderer.toneMappingExposure !== h.written) h.page = renderer.toneMappingExposure; };
-const veil = { value: 0 };
+const veil = { value: 0 }, toe = { value: 1 };
 
 registerLookFrame({
   id: 'tone',
@@ -35,7 +37,7 @@ registerLookFrame({
   },
   frame: ({ renderer, daylight, changed, record: { tone: k } }) => {
     const h = held.get(renderer)!, day = lookExposure(daylight, 0);
-    if (changed) veil.value = k.veil;
+    if (changed) { veil.value = k.veil; toe.value = k.toe; }
     readPage(renderer, h);
     renderer.toneMappingExposure = h.written = h.page * (k.nightExposure + (k.exposure - k.nightExposure) * day);
   },
@@ -48,8 +50,13 @@ const VEIL = /* glsl */`{ // the toe of Khronos PBR Neutral, by any amount
 		float toneLeast = max( min( gl_FragColor.r, min( gl_FragColor.g, gl_FragColor.b ) ) * toneMappingExposure, 0.0 );
 		gl_FragColor.rgb -= ( toneLeast < 2.0 * uToneVeil ? toneLeast - toneLeast * toneLeast / ( 4.0 * uToneVeil ) : uToneVeil ) / toneMappingExposure;
 	}`;
+const TOE = /* glsl */`{ // before Neutral, what makes it take off only this share: its toe is 6.25 x x up to 0.04, and x - 0.04 above
+		float toeLeast = max( min( gl_FragColor.r, min( gl_FragColor.g, gl_FragColor.b ) ) * toneMappingExposure, 0.0 );
+		float toeKept = toeLeast - uToneToe * ( toeLeast < 0.08 ? toeLeast - 6.25 * toeLeast * toeLeast : 0.04 );
+		gl_FragColor.rgb += ( ( toeKept < 0.04 ? 0.4 * sqrt( toeKept ) : toeKept + 0.04 ) - toeLeast ) / toneMappingExposure;
+	}`;
 const CHUNK = '#include <tonemapping_fragment>', ENCODE = '#include <colorspace_fragment>';
-const asks = ({ tone: k }: LookRecord) => [CURVES[k.curve] ?? '', k.veil > 0 ? 'veil' : ''];
+const asks = ({ tone: k }: LookRecord) => [CURVES[k.curve] ?? '', k.veil > 0 ? 'veil' : '', k.curve === 'neutral' && k.toe < 1 ? 'toe' : ''];
 /** Where the curve goes in a material's text: three's own place; in a hand-written shader that stands in the scene's fog
  *  but has no curve (far land), before its display encoding, or it would part from the ground it continues. */
 function place(material: THREE.Material): string | null {
@@ -59,14 +66,15 @@ function place(material: THREE.Material): string | null {
   return own.fog && !own.transparent && own.fragmentShader.includes(ENCODE) ? ENCODE : null;
 }
 registerLookPatch({
-  id: 'tone', order: 900, uniforms: { uToneVeil: veil }, // last: what the others add goes through the same curve
+  id: 'tone', order: 900, uniforms: { uToneVeil: veil, uToneToe: toe }, // last: what the others add goes through the same curve
   variant: (record) => asks(record).join('+'),
   applies: (material, _object, record) => asks(record).some(Boolean) && place(material) !== null,
   patch: (shader, { material, record }) => {
-    const [curve, veiled] = asks(record), at = place(material)!, before = veiled && VEIL;
+    const [curve, veiled, toed] = asks(record), at = place(material)!, before = (veiled && VEIL) + (toed && TOE);
     const text = at === CHUNK ? curve && `#define toneMapping ${curve}` : `gl_FragColor.rgb = ${curve || 'toneMapping'}( gl_FragColor.rgb );`;
     if (!insertShaderText(shader, 'fragmentShader', at, `#ifdef TONE_MAPPING\n${before}\n${text}\n#endif`, 'before')) return false;
     if (curve && at === CHUNK) insertShaderText(shader, 'fragmentShader', CHUNK, '#undef toneMapping');
     if (veiled) shader.fragmentShader = `uniform float uToneVeil;\n${shader.fragmentShader}`;
+    if (toed) shader.fragmentShader = `uniform float uToneToe;\n${shader.fragmentShader}`;
   },
 });
