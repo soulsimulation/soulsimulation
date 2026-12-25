@@ -2995,10 +2995,10 @@ impl Town {
         !self.recut.is_empty()
     }
 
+    /// `part`, one that was read from its bytes ([`Part::read`]), and the ground made ready for it put in place.
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
     /// `ground` is taken by a success alone: a refusal leaves it with the caller, who may let go of it off its clock.
-    /// `part` is one that was read from its bytes ([`Part::read`]).
     pub fn install_then<T>(
         &mut self,
         ground: &mut Option<Rebuilt>,
