@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { regionFor } from './ground/map.ts';
+import { EARTH_IS, landColour, likeLand, ofEarth } from './ground/earth.ts';
 import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
@@ -60,6 +61,17 @@ void test('ground is what the record names; glass, bodies that walk and its own 
   own.userData.lookGround = true; gone.visible = false; const body = new THREE.SkinnedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); scene.add(plain, wall, fern, pane, own, gone, body);
   const found = findGround(scene, ['lawn *'], ['fern']);
   assert.deepEqual(found.ground, [plain]); assert.deepEqual(found.standing.map((t) => [t.object.name, t.plant]), [['wall', false], ['fern', true]]);
+});
+
+void test('a mound in the colour of the land is told as earth, by no name; a slab, a pipe, a brick and glass are not', () => {
+  const land = new THREE.Color('#a8703a'), painted = (...colours: string[]) => { const g = new THREE.SphereGeometry(1, 24, 16), n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) new THREE.Color(colours[Math.floor(i / n * colours.length)]).toArray(c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
+  const kind = (over: object = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, ...over }), made = (g: THREE.BufferGeometry, m = kind()) => new THREE.Mesh(g, m);
+  assert.ok(ofEarth(made(painted('#a8703a', '#26282a', '#26282a')), land), 'with a dark slab on top it is a mound all the same'); assert.ok(ofEarth(made(painted('#b57b42')), land), 'a little lighter');
+  for (const colour of ['#26282a', '#8b8f92', '#7a2f22', '#4f6b3a', '#f1e4cf']) assert.equal(ofEarth(made(painted(colour)), land), false, colour);
+  for (const over of [{ roughness: 0.3 }, { metalness: 0.5 }, { transparent: true }, { map: new THREE.Texture() }, { name: 'look ground strewn' }]) assert.equal(ofEarth(made(painted('#a8703a'), kind(over)), land), false, JSON.stringify(over).slice(0, 40));
+  assert.equal(likeLand(land, land), 1); assert.equal(landColour(made(painted('#a8703a')), new THREE.Color()).getHexString(), 'a8703a');
+  // the shader asks the same, and only where a thing of earth wears the ground: all other ground keeps its text
+  assert.ok(GROUND_MAIN.includes(`#ifdef GROUND_EARTH\n${EARTH_IS}`)); assert.equal(GROUND_MAIN.split('#ifdef GROUND_EARTH').length, GROUND_MAIN.split('#endif').length - (GROUND_MAIN.split('#ifdef GROUND_TAIL').length - 1));
 });
 
 void test('nothing is drawn by default, nor on phones; the shader text it edits is there', () => {
