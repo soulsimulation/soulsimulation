@@ -46,7 +46,7 @@ export const screenShade = {
   /** At night: how much of its lamp's light a thing near a lamp takes from what lies behind it (lamp-cast.ts): 1 all of it,
    *  0 none. Asks for the light volume. */
   cast: 0,
-  /** So many things at once, those that look largest. */
+  /** So many things at once, those that would throw most shade into the picture. */
   castMost: 48,
 };
 

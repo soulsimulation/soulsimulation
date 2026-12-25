@@ -124,3 +124,17 @@ void test('the plants of a batch throw a shade, each copy its own; what is marke
   assert.deepEqual([one[0], two[0], three[0]], [0, 3, 6]); assert.ok(Math.abs(one[1] - 0.113) < 0.01 && Math.abs(one[2] - 0.226) < 0.01, `a box: ${one}`); assert.ok(Math.abs(two[1] - 0.2) < 0.03 && Math.abs(two[2] - 0.2) < 0.03, `a ball: ${two}`); assert.ok(Math.abs(three[2] / one[2] - 2) < 0.05, 'twice as large');
   batch.deleteInstance(b); assert.deepEqual(seen().map((h) => h[0]), [0, 6], 'gone before the next search');
 });
+
+void test('walking and turning past far more things than may throw a shade at once, none jumps on or off', () => {
+  const things = Array.from({ length: 90 }, (_, i) => thing(0.3 + 0.1 * (i % 4), 0.3 + 0.1 * (i % 3), 0.3, [i * 0.45, 0.2, (i % 5) * 0.8 - 1.6])), scene = sceneOf(...things), lamps = [2, 9, 15, 22, 30, 37].map((x, i) => lamp(x, 1, i % 2 ? 2.5 : -2.5, 0.8 + 0.1 * i));
+  const cast = new LampCast('', {}), camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 100), most = 12, seen = new Map<string, number>(); let step = 0, worst = 0, crowded = 0;
+  for (let k = 0; k < 900; k++) {
+    camera.position.set(k * 0.03, 1.5, 5); camera.lookAt(camera.position.x + 6 * Math.sin(k / 90), 0.3, -1); camera.updateMatrixWorld(true); camera.updateProjectionMatrix();
+    cast.bodies.look(scene, camera.position, () => false, k * 16.7, true); const now = new Map<string, number>();
+    assert.ok(cast.plan({ camera, dt: 0.0167, shot: false, groundHeight: () => 0 }, lamps, law, most) < 2 * (most + 16) - 2, 'none is cut off for want of room');
+    for (const { at, here, lit } of cast.bodies.now(0)) for (const { lamp: l, much } of lit!.pairs) now.set(`${at.x.toFixed(2)},${at.z.toFixed(2)},${l}`, much * here * lit!.rank * lit!.far);
+    if (k > 60) for (const key of new Set([...seen.keys(), ...now.keys()])) { step = Math.abs((now.get(key) ?? 0) - (seen.get(key) ?? 0)); if (step > worst) worst = step; }
+    seen.clear(); for (const [key, v] of now) seen.set(key, v); crowded = Math.max(crowded, cast.stats.bodies);
+  }
+  assert.ok(crowded <= most + 16 && crowded >= most - 2, `${crowded} at once`); assert.ok(worst < 0.05, `a shade changed by ${worst.toFixed(3)} from one picture to the next`);
+});
