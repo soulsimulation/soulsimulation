@@ -5,7 +5,7 @@
 import type * as THREE from 'three';
 import type { LookRecord, LookValues } from './record.ts';
 import type { LookNext, LookNextOptions } from './runtime.ts';
-import { holdOwn, letOwn, lookHere, manyIn, ownMayWait, ownModels } from './first-names.ts';
+import { LOOK_WORLDS, holdOwn, letOwn, lookHere, manyIn, ownMayWait, ownModels } from './first-names.ts';
 import { siteLook } from '../../inline-config.ts';
 export { lookNextWanted } from './first-names.ts';
 
@@ -17,7 +17,7 @@ export class LookSwitch {
   private readonly options: LookNextOptions;
   private readonly load: () => Promise<{ LookNext: typeof LookNext }>;
   constructor(options: LookNextOptions, load: () => Promise<{ LookNext: typeof LookNext }> = () => import('./runtime.ts'), site = siteLook) {
-    const tier = options.available ? lookHere(options.worldId, options.tier, options.search, site) : null, wanted = tier !== null;
+    const tier = options.available ? lookHere(options.worldId, options.tier, options.search, site, LOOK_WORLDS, !options.noCard) : null, wanted = tier !== null;
     this.options = { ...options, tier: tier ?? options.tier, on: wanted }; this.load = load;
     manyIn(options.worldId, wanted && ownMayWait(tier, options.search));
     if (wanted) void this.fetch();

@@ -9,9 +9,9 @@ import type { LookTier } from './tiered.ts';
  *  the two together. `on`: for everyone who opens it without `?look=`. `phone`: phones take a part of it, the groups in the
  *  entry's own list; false: they fetch nothing of the look. */
 export const LOOK_WORLDS: ReadonlyMap<string, { readonly on: boolean; readonly phone: boolean }> = new Map([
-  ['verdelis-eden-1', { on: false, phone: false }],
-  ['eden-2026-1', { on: false, phone: false }],
-  ['mars-2027-1', { on: false, phone: false }],
+  ['verdelis-eden-1', { on: true, phone: false }],
+  ['eden-2026-1', { on: true, phone: false }],
+  ['mars-2027-1', { on: true, phone: false }],
 ]);
 
 /** `?look=next` on, `?look=off` (or `flat`, which also drops today's look pass) off, whatever the world says; else its default. */
@@ -23,9 +23,9 @@ export function lookNextWanted(search: string, worldDefault: boolean): boolean {
 /** Is the look wanted here, and with whose values? null: no, and nothing of it is fetched. The address comes first, then the
  *  site's word, then the world's own. A world that the site switches off gives a computer what its phones have, by the same
  *  path: a part a phone has may belong to the world as it stands, such as a building's new model, and without it the old one
- *  would stand there. */
-export function lookHere(world: string, tier: LookTier, search: string, site = siteLook, worlds = LOOK_WORLDS): LookTier | null {
-  const entry = worlds.get(world), on = !!entry && (entry.on || site === 'on'), own = site === 'off' ? 'phone' : tier;
+ *  would stand there. A computer without a graphics card (`card` false) takes the same path, unless its address asks for the look. */
+export function lookHere(world: string, tier: LookTier, search: string, site = siteLook, worlds = LOOK_WORLDS, card = true): LookTier | null {
+  const entry = worlds.get(world), on = !!entry && (entry.on || site === 'on'), asked = lookNextWanted(search, false), own = site === 'off' || (!card && !asked) ? 'phone' : tier;
   const here = on && (own === 'full' || entry.phone);
   return lookNextWanted(search, here) ? here ? own : tier : null;
 }
