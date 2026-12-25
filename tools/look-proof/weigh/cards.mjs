@@ -46,6 +46,9 @@ try {
     note({ arm, added, before: await p.evaluate(() => { const c = window.__cards(); window.__a = c.all; return c.facts; }), state: await state(p) });
     await lose(p); await tour(p, `${arm}-after`); await sleep(3500);
     note({ arm, after: await p.evaluate(() => { const c = window.__cards(); window.__b = c.all; return { ...c.facts, ...window.__compare(window.__a, c.all) }; }), state: await state(p) });
+    // what left the view before its picture was decoded has an empty room until it is drawn again: draw everything, wherever it stands
+    await p.evaluate(() => window.__soulsEntity.scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; o.__was = true; } })); await sleep(6000); await p.evaluate(() => window.__soulsEntity.scene.traverse((o) => { if (o.__was) o.frustumCulled = true; })); await sleep(3500);
+    note({ arm, everythingDrawnOnce: await p.evaluate(() => { const c = window.__cards(); return { ...c.facts, ...window.__compare(window.__a, c.all) }; }), state: await state(p) });
     if (!opts.includes('slow') || arm !== arms.at(-1)[0]) { await close(); continue; }
     sums = await p.evaluate(() => [...window.__a.values()].filter((x) => !x.added).map((x) => x.sum)); await close();
     const q = await open(cams, dist, true); let s; for (let i = 0; i < 400; i++) { s = await state(q.p); if (s.sources >= 60) break; await sleep(150); } note({ arm, slow: 'lost while loading', slowed, held, state: s }); await lose(q.p); await still(q.p); await tour(q.p, `${arm}-slow`); await sleep(3500);
