@@ -301,6 +301,8 @@ test('the live world is asked once it is Live, again while a name stands, and al
   const still = await at({ ask: () => named });
   assert.deepEqual([still.names, still.asked.at(-1), still.closed], [named, 30000, 1], 'a name that stands: 30 s of asking');
   assert.deepEqual(await at({ opens: 100000, liveAt: Infinity, ask: () => free }), { names: null, asked: [], closed: 1 }, 'never Live');
+  let n = 0;
+  assert.deepEqual((await at({ ask: () => (n++ ? null : named) })).names, named, 'a question without an answer: the last answer counts');
   const late = await at({ opens: 100000, liveAt: 160000, ask: () => named });
   assert.deepEqual([late.names, late.asked.at(-1), late.closed], [named, 170000, 1], 'Live just before the end: no asking past the limit');
 });
@@ -311,6 +313,11 @@ test('a live page that hangs, or fails, is given up at the limit and closed', as
   for (const hung of [{ open: never }, { live: never }, { ask: never }]) assert.equal(await askLive({ ...page, ...hung }, [f], clock), null);
   await assert.rejects(askLive({ ...page, open: async () => { throw new Error('no such page'); } }, [f], clock), /no such page/);
   assert.equal(closed, 4);
+  // it opens only after the limit, and then fails: it is closed all the same
+  let there = false, left = 0, opened;
+  const slow = { ...page, open: () => new Promise((_, no) => { opened = () => { there = true; no(new Error('too late')); }; }), close: async () => { if (there) left++; } };
+  assert.equal(await askLive(slow, [f], clock), null); assert.equal(left, 0);
+  opened(); await new Promise((yes) => setTimeout(yes, 5)); assert.equal(left, 1);
 });
 
 test('within: the answer, or null at the limit; its timer goes with the answer', async () => {

@@ -110,18 +110,18 @@ export const ASK_MS = 170_000;
 
 /** Who names `files` in the world as it is now (walk.mjs namesOf), or null when nobody could be asked within `limit`. The page
  *  opens from the world's last base state and is then told what changed since: it is asked once it is Live, and while a name
- *  stands, again for 30 s. `open(ms)`, `live()`, `ask()` and `close()` are the page's; `now` and `wait`: a test's own clock. */
+ *  stands, again for 30 s; the last answer counts. `open(ms)`, `live()`, `ask()` and `close()` are the page's; `now` and `wait`: a test's own clock. */
 export async function askLive({ open, live, ask, close }, files, { limit = ASK_MS, now = Date.now, wait = sleep } = {}) {
-  const end = now() + limit, left = (most) => Math.max(1, Math.min(most, end - now())); let names = null;
+  const end = now() + limit, left = (most) => Math.max(1, Math.min(most, end - now())); let names = null, over = false;
   const talk = async () => {
-    await open(left(limit));
+    try { await open(left(limit)); } finally { if (over) await close().catch(() => {}); }   // it opened after all: `close` below came too early
     while (!await live()) { if (now() >= end) return; await wait(250); }
     for (const till = Math.min(end, now() + 30000); now() < till;) {
-      await wait(left(5000)); names = await within(ask().catch(() => null), left(20000));
+      await wait(left(5000)); names = await within(ask().catch(() => null), left(20000)) ?? names;
       if (names && files.every((f) => !names[f].length)) return;
     }
   };
-  try { await within(talk(), limit); return names; } finally { await within(close().catch(() => {}), 10000); }
+  try { await within(talk(), limit); return names; } finally { over = true; await within(close().catch(() => {}), 10000); }
 }
 
 /** Waits for a moment of the past on a page: `soft` ms, then on only while the page itself still says Loading, `hard` ms at

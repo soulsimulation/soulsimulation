@@ -24,7 +24,8 @@ export function uploadOf(url, page) {
 }
 /** In the page, before its own scripts: keeps what the world's reader last said of each node, for `namesOf`. While a page
  *  opens, its early reader holds what its worker posts unread, for reading a whole world takes a phone hundreds of ms
- *  (apps/web/src/v2-engine/early-stream.ts): so does this, until the page has read it (its marks say so) or is asked. */
+ *  (apps/web/src/v2-engine/early-stream.ts): so does this, with every worker's, until the page has read
+ *  its own (its marks say so) or is asked. */
 export function keepNodes(host = globalThis) {
   const W = host.Worker, held = [], kept = host.__walkNodes = { snapshots: 0, nodes: new Map(), read }; let open = false;
   if (!W) return;
