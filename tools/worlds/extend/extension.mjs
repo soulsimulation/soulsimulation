@@ -20,7 +20,7 @@ import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
 export const FORMAT = 'souls-extension/1';
 /** The importer's fields (`v2/tools/import-eden/src/lib.rs`), and a thing's words: aliases and what it is. */
-export const F = { ORIGIN: 1, DEF: 2, NAME: 4, OUTLINE: 11, SOLIDS: 12, SLOTS: 13, LINE: 16, LINE_WIDTH: 17, WATER: 18, PARAMS: 19, PLACE_OF: 20, SCALE: 23, TILE_SIZE: 24, TILES: 25, BORROWS: 27, COURSE: 80, ALIASES: 101, LOOKS: 102, PALETTE: 103, WHAT: 106, CALLS: 114 };
+export const F = { ORIGIN: 1, DEF: 2, NAME: 4, OUTLINE: 11, SOLIDS: 12, SLOTS: 13, LINE: 16, LINE_WIDTH: 17, WATER: 18, PARAMS: 19, PLACE_OF: 20, SCALE: 23, TILE_SIZE: 24, TILES: 25, BORROWS: 27, COURSE: 80, ALIASES: 101, LOOKS: 102, PALETTE: 103, WHAT: 106, CALLS: 114, TINT: 145 };
 /** The class of a cell beyond the world's extent (packages/ground `MEDIUM.outside`). */
 export const OUTSIDE = 4;
 /** The most bytes of tiles one edit carries: about 96 tiles. A creator's edit may have 8 MiB, but the world commits an edit
@@ -28,6 +28,8 @@ export const OUTSIDE = 4;
 export const LAND_BYTES = 2 << 20;
 /** Fields the world writes itself, as a bus sets out: where it is on its way, and when it calls at its stops. */
 const WORLDS_OWN = [F.COURSE, F.CALLS];
+/** What a creator makes a thing of, whether it was sent with it or given later: a change of any other field is its use (a door opened, a lamp lit). */
+const MADE = [F.DEF, F.NAME, F.OUTLINE, F.SOLIDS, F.LINE, F.LINE_WIDTH, F.WATER, F.PARAMS, F.PLACE_OF, F.SCALE, F.BORROWS, F.ALIASES, F.WHAT, F.TINT];
 /** The most operations an edit carries (`replica::edit::OPS_MOST`). */
 export const OPS_MOST = 256;
 /** How far a height difference at the old edge eases out: 6 m for each metre of it, at least 24 m, so a Soul walks it. */
@@ -75,13 +77,18 @@ function extentOf(land) {
   return r;
 }
 
-/** How the running ground goes on into the plan's: `height(i, j)` of every sample in mm, and the plan's own (`planned`). */
-function joined(live, plan) {
-  const { n } = live, cell = live.side / n / 1000, b = live.box.map((v) => v * n);
+/** The height at sample (i, j) of a tile that is there, undefined where there is none: two tiles share the samples of their edge. */
+const sampleOf = ({ at, n }, i, j) => {
+  for (const tz of j % n ? [Math.floor(j / n)] : [j / n, j / n - 1]) for (const tx of i % n ? [Math.floor(i / n)] : [i / n, i / n - 1]) { const t = at.get(`${tx},${tz}`); if (t) return t.h[(j - tz * n) * (n + 1) + (i - tx * n)]; }
+};
+/** How the running ground goes on into the plan's: `height(i, j)` of every sample in mm, and the plan's own (`planned`). It eases out from the edge of
+ *  `core`, the box of tiles that was there before any of the new land; new land that is there already is as it is. */
+function joined(live, plan, core) {
+  const { n } = live, cell = live.side / n / 1000, b = core.map((v) => v * n);
   const planned = (i, j) => heightOf(plan, i, j);
   const height = (i, j) => {
+    const there = sampleOf(live, i, j); if (there !== undefined) return there;
     const qi = clamp(i, b[0], b[2]), qj = clamp(j, b[1], b[3]), here = heightOf(live, qi, qj);
-    if (qi === i && qj === j) return here;
     const off = here - planned(qi, qj);
     if (!off) return planned(i, j);
     const far = Math.hypot(i - qi, j - qj) * cell / Math.max(EASE_LEAST_M, (Math.abs(off) / 1000) * EASE_PER_M);
@@ -109,16 +116,16 @@ function reachOf(ext) {
   return r;
 }
 
-/** The new tiles for the running world, and the lift of a thing at (x, z) µm from the plan's ground to the real one. */
-export function landOf(ext, live) {
+/** The new tiles for the running world, and the lift of a thing at (x, z) µm from the plan's ground to the real one. The world says how large its ground
+ *  is: whatever of the larger template it has not is new, also land that the smaller template had. `core`: its ground before a part of the new land came. */
+export function landOf(ext, live, core = null) {
   const now = tilesOf(groundOf(live)), plan = planLand(ext);
   if (now.side !== plan.side || now.n !== plan.n) throw no('extend.ground', `the world's tiles are ${now.side} mm with ${now.n} cells a side, the extension's ${plan.side} and ${plan.n}`);
-  const [x0, z0, x1, z1] = now.box, n = now.n;
-  if (now.at.size !== (x1 - x0) * (z1 - z0)) throw no('extend.ground', 'the world\'s ground is not one whole square of tiles');
+  const [x0, z0, x1, z1] = wholeGround(now, core), n = now.n;
   const reach = reachOf(ext).map((v, k) => (Number.isFinite(v) ? Math[k < 2 ? 'floor' : 'ceil'](v / now.side) : [x0, z0, x1, z1][k]));
-  const box = [x0, z0, x1, z1].map((v, k) => Math[k < 2 ? 'min' : 'max'](v, plan.box[k], reach[k]));
+  const box = now.box.map((v, k) => Math[k < 2 ? 'min' : 'max'](v, plan.box[k], reach[k]));
   const mine = extentOf(now), e = mine[0] < mine[2] ? [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(mine[k], ext.extent[k])) : ext.extent;
-  const { planned, height } = joined(now, plan), rows = [];
+  const { planned, height } = joined(now, plan, [x0, z0, x1, z1]), rows = [];
   for (let tz = box[1]; tz < box[3]; tz++) for (let tx = box[0]; tx < box[2]; tx++) {
     if (now.at.has(`${tx},${tz}`)) continue;
     const h = new Int32Array((n + 1) ** 2), c = new Uint8Array(n * n);
@@ -133,7 +140,14 @@ export function landOf(ext, live) {
   const away = ([x, z]) => Math.max(x0 - x, 0, x - x1 + 1) + Math.max(z0 - z, 0, z - z1 + 1);
   rows.sort((a, b) => away(a) - away(b) || a[1] - b[1] || a[0] - b[0]);
   const cellUm = (now.side * 1000) / n;
-  return { rows, box, tileM: now.side / 1000, was: now.box, lift: (x, z) => under(height, cellUm, x, z) - under(planned, cellUm, x, z), height: (x, z) => under(height, cellUm, x, z) };
+  return { rows, box, tileM: now.side / 1000, was: [x0, z0, x1, z1], lift: (x, z) => under(height, cellUm, x, z) - under(planned, cellUm, x, z), height: (x, z) => under(height, cellUm, x, z) };
+}
+/** `core`, or the box of all of `now`'s tiles, when every tile in it is there; throws when one is not. */
+function wholeGround(now, core) {
+  const box = core ?? now.box, [x0, z0, x1, z1] = box; let there = 0;
+  for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) if (now.at.has(`${x},${z}`)) there++;
+  if (there !== (x1 - x0) * (z1 - z0) || (!core && now.at.size !== there)) throw no('extend.ground', 'the world\'s ground is not one whole square of tiles');
+  return box;
 }
 export const pack = (b) => deflateRawSync(Buffer.from(b.buffer, b.byteOffset, b.byteLength)).toString('base64');
 const planLand = (ext) => landIn(ext.tile.side, new Map(ext.tiles.map(([tx, tz, h, c]) => {
@@ -369,14 +383,16 @@ export function underWay(ext, live) {
   return { to_go: ext.goes?.length ?? 0, go: all.length - stand.length, stand: stand.map((n) => ({ id: n.id, kind: plain(n.kind), why: textOf(n.fields[F.CALLS]?.map?.find(([k]) => k === 6)?.[1]) ?? 'the world has laid no course for it' })) };
 }
 
-/** The old things that change: `[{ id, kind, field, from, to }]`; what somebody changed by hand is `kept`, one that is there already `done`. */
-/** Throws unless `live` came from the smaller template: its ground reaches as far, and one of the old things that change
- *  (its backdrop) is there, as it was or as somebody made it since. */
+/** Throws unless `live` came from the smaller template: its ground is of the same tiles round the same middle, larger or smaller, and one of the old
+ *  things that change (its backdrop) is there, as it was or as somebody made it since. */
 export function cameFrom(ext, live) {
-  const { at } = tilesOf(groundOf(live)), [x0, z0, x1, z1] = ext.old_box ?? (() => { throw no('extend.file', 'this file was made before it said what the old ground was: make it again'); })();
-  for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) if (!at.has(`${x},${z}`)) throw no('extend.other-template', `the world ${live.world ?? ''} did not come from the smaller template: its ground does not reach as far`);
-  if (ext.changed.length && !ext.changed.some((c) => live.nodes.some((n) => plain(n.kind) === c.kind && same(textOf(n.fields[F.DEF]) ?? null, c.def)))) throw no('extend.other-template', `the world ${live.world ?? ''} did not come from the smaller template: it has none of ${[...new Set(ext.changed.map((c) => c.kind))].join(', ')}`);
+  const { side, n, box: [x0, z0, x1, z1] } = tilesOf(groundOf(live)), [a0, b0, a1, b1] = ext.old_box ?? (() => { throw no('extend.file', 'this file was made before it said what the old ground was: make it again'); })();
+  const other = (what) => no('extend.other-template', `the world ${live.world ?? ''} did not come from the smaller template: ${what}`), mid = [Math.floor((a0 + a1) / 2), Math.floor((b0 + b1) / 2)];
+  if (side !== ext.tile.side || n !== ext.tile.n) throw other(`its tiles are ${side} mm with ${n} cells a side, the template's ${ext.tile.side} and ${ext.tile.n}`);
+  if (mid[0] < x0 || mid[0] >= x1 || mid[1] < z0 || mid[1] >= z1) throw other('its ground lies elsewhere');
+  if (ext.changed.length && !ext.changed.some((c) => live.nodes.some((n) => plain(n.kind) === c.kind && same(textOf(n.fields[F.DEF]) ?? null, c.def)))) throw other(`it has none of ${[...new Set(ext.changed.map((c) => c.kind))].join(', ')}`);
 }
+/** The old things that change: `[{ id, kind, field, from, to }]`; what somebody changed by hand is `kept`, one that is there already `done`. */
 export function changesOf(ext, live) {
   const changes = [], kept = [];
   for (const c of ext.changed) {
@@ -392,13 +408,73 @@ export const looksFor = (ext, live) => { const there = new Set((groundOf(live).f
 
 /** What the extension's own kinds are named by: `<this>:road`. */
 const ownOf = (ext) => ext.name.replaceAll('-', '');
-/** How much of the extension stands in `live`: its things, its new tiles, the old things that are as it changed them, its
- *  definitions and the records of its own kinds. Each of its edits brings something of these, so each undone takes it away. */
-export function standing(ext, live) {
-  const { at } = tilesOf(groundOf(live)), is = (c, n) => plain(n.kind) === c.kind && same(textOf(n.fields[F.DEF]) ?? null, c.def) && same(n.fields[c.field] ?? null, c.to);
-  return broughtBy(ext, live).length + ext.tiles.filter(([x, z]) => at.has(`${x},${z}`)).length - (ext.old_tiles ?? 0) + ext.changed.filter((c) => live.nodes.some((n) => is(c, n))).length + (ext.looks ?? []).length - looksFor(ext, live).length
-    + live.nodes.filter((n) => plain(n.kind) === 'souls:kind' && textOf(n.fields[1])?.startsWith(`${ownOf(ext)}:`)).length;
+
+/** Whether the edit `ops` is in `live`, as an answer that never came leaves it open: `{ number: id }` of what it places when all of it is there, 'none'
+ *  when nothing is, null when a part is, which no edit leaves (somebody has changed it since). */
+export function landed(ops, live) {
+  const at = new Map(live.nodes.map((n) => [JSON.stringify(textOf(n.fields?.[F.ORIGIN])), n.id])), by = new Map(live.nodes.map((n) => [n.id, n])), names = {}, is = [];
+  const kinds = new Set(live.nodes.filter((n) => plain(n.kind) === 'souls:kind').map((n) => plain(textOf(n.fields[1])))), rows = new Map();
+  const has = (o) => { const k = `${o.node} ${o.field}`; if (!rows.has(k)) rows.set(k, new Set((by.get(o.node)?.fields[o.field] ?? []).map((r) => JSON.stringify(rowKey(o.field, r))))); return rows.get(k); };
+  for (const o of ops) {
+    if (o.op === 'place') { const id = textOf(o.fields?.[F.ORIGIN]) === null ? undefined : at.get(JSON.stringify(textOf(o.fields[F.ORIGIN]))); if (id) names[o.name] = id; is.push(!!id); }
+    else if (o.op === 'rows') { const there = has(o); is.push(...o.rows.map((r) => there.has(JSON.stringify(rowKey(o.field, r))))); }
+    else if (o.op === 'define') is.push(kinds.has(JSON.parse(o.entry).kind));
+    else if (o.op === 'set' && typeof o.node !== 'number') is.push(same(by.get(o.node)?.fields[o.field] ?? null, o.value));
+  }
+  return is.length && is.every(Boolean) ? names : is.some(Boolean) ? null : 'none';
 }
+const rowKey = (field, r) => (field === F.TILES ? r.slice(0, 2).map(Number) : textOf(r[0]));
+
+/** The things on the ground of `live` that stand on land it has beyond `core`: `[{ id, kind, name, tiles }]`, `tiles` those beyond it that they stand on. One of
+ *  `had`, that was there before the land came, may reach over the old edge as it did; it counts when its own place is beyond it. */
+export function onNewLand(live, core, library, had = new Set()) {
+  const ground = groundOf(live), side = Number(ground.fields[F.TILE_SIZE]) / 1000, out = [];
+  for (const n of live.nodes) {
+    if (n.parent !== ground.id || (n.pose === undefined && !n.fields[F.LINE] && !n.fields[F.OUTLINE])) continue;
+    const tiles = new Set(), on = (x, z) => { const [a, b] = [x, z].map((v) => Math.floor(v / side)); if (a < core[0] || a >= core[2] || b < core[1] || b >= core[3]) tiles.add(`${a},${b}`); };
+    const line = n.fields[F.LINE], outline = n.fields[F.OUTLINE], reaches = !had.has(n.id);
+    for (const p of [line, outline].filter(Array.isArray).flat()) on(Number(p[0]) / 1000, Number(p[1]) / 1000);
+    if (n.pose && !line && !outline) on(Number(n.pose.at[0]) / 1e6, Number(n.pose.at[2]) / 1e6);
+    if (reaches) for (const [x, z, hx, hz, yaw] of covers(n, library)) { // its boxes, walked through in steps shorter than a tile
+      const [i, j] = [hx, hz].map((h) => Math.max(1, Math.ceil((4 * h) / side)));
+      for (let a = -i; a <= i; a++) for (let b = -j; b <= j; b++) { const u = (a / i) * hx, v = (b / j) * hz; on(x + u * Math.cos(yaw) + v * Math.sin(yaw), z + v * Math.cos(yaw) - u * Math.sin(yaw)); }
+    }
+    if (reaches && Array.isArray(outline)) { // the tiles in the middle of an area
+      const o = outline.map((p) => p.map(Number)), box = [0, 1].flatMap((k) => [Math.min(...o.map((p) => p[k])), Math.max(...o.map((p) => p[k]))].map((v) => Math.floor(v / 1000 / side)));
+      for (let a = box[0]; a <= box[1]; a++) for (let b = box[2]; b <= box[3]; b++) if (within(o, (a + 0.5) * side * 1000, (b + 0.5) * side * 1000)) on((a + 0.5) * side, (b + 0.5) * side);
+    }
+    if (tiles.size) out.push({ id: n.id, kind: plain(n.kind), ...nameOf(live, n), tiles: [...tiles] });
+  }
+  return out;
+}
+/** How each thing that the extension brought stands in `live`, by its id: `[where, what it is made of]`, each in a few letters. Where a thing on a course is changes by itself. */
+export function sealsOf(ext, live) {
+  const at = byOrigin(live), goes = new Set(ext.goes ?? []), short = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 12), out = {};
+  for (const n of ext.nodes) {
+    const origin = textOf(n.fields[F.ORIGIN]), keys = [...new Set([...Object.keys(n.fields).map(Number), ...MADE])].filter((k) => !WORLDS_OWN.includes(k)).sort((a, b) => a - b);
+    for (const m of at.get(origin) ?? []) out[m.id] = [short([m.parent, goes.has(origin) ? null : m.pose ?? null]), short(keys.map((k) => m.fields[k] ?? null))];
+  }
+  return out;
+}
+/**
+ * What of the extension stands in `live` and why it stays: `{ free, stays }`. `free`: the things that nobody has changed since (`seals`, as `sealsOf` gave
+ * them when it was whole; null where that is not known) and that nothing of anybody else's is in, on or joined to. `stays`: the others, `[{ id, kind, name,
+ * why, with }]`, `with` what else is in or on it.
+ */
+export function heldIn(ext, live, seals = null) {
+  const mine = broughtBy(ext, live), own = new Set(mine.map((n) => n.id)), by = new Map(live.nodes.map((n) => [n.id, n])), now = seals && sealsOf(ext, live), why = new Map();
+  const say = (n) => ({ id: n.id, kind: plain(n.kind), ...nameOf(live, n) });
+  for (const n of mine) { const a = seals?.[n.id], b = now?.[n.id]; if (a && b && (a[0] !== b[0] || a[1] !== b[1])) why.set(n.id, { why: a[0] !== b[0] ? 'somebody moved it' : 'somebody changed it' }); }
+  const holds = (id, what) => { for (let at = id; own.has(at); at = by.get(at).parent) { const w = why.get(at) ?? { why: 'something else is in or on it' }; (w.with ??= []).push(say(what)); why.set(at, w); } };
+  for (const n of live.nodes) {
+    if (own.has(n.id)) { if (why.get(n.id)?.why.startsWith('somebody') && own.has(n.parent)) holds(n.parent, n); }
+    else for (const at of new Set([n.parent, n.pose?.support?.node])) if (own.has(at)) holds(at, n);
+    for (const l of n.links ?? []) if (l.ends.some((e) => own.has(e)) && l.ends.some((e) => !own.has(e) && by.get(e) !== undefined && e !== groundOf(live).id)) for (const e of l.ends) if (own.has(e)) holds(e, by.get(l.ends.find((x) => !own.has(x))));
+  }
+  return { free: mine.filter((n) => !why.has(n.id)), stays: mine.filter((n) => why.has(n.id)).map((n) => ({ ...say(n), ...why.get(n.id) })) };
+}
+/** `{ name }` that a thing of the export goes by, when it has one. */
+export const nameOf = (live, n) => { const w = live.names?.[n.id] ?? live.words?.[n.fields?.[F.NAME]?.map?.[0]?.[1]?.id]; return typeof w === 'string' ? { name: w } : {}; };
 
 /** The new things as a file the client's import takes (`creator/genesis.mjs` importOf), for `live`; `lift` from `landOf`.
  *  What has its geometry in the world's own frame (a road, an area) stands at the origin and is not lifted. */
