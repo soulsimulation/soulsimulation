@@ -349,6 +349,13 @@ fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_in() {
     started_again("upper-sheet-in", FIRST, |p| p.y > high && p.x > x);
 }
 
+/// Farther in, one alone of those who take it over holds it, who reaches no place where it can be taken up again.
+#[test]
+fn i9142_a_joined_build_lays_its_sheet_after_a_restart_as_one_alone_holds_it() {
+    let (x, high) = (testworld::SITE_X * 1000 - 700_000, 3_000_000);
+    started_again("upper-sheet-alone", FIRST, |p| p.y > high && p.x > x);
+}
+
 /// A 2x4 on its way up to the same floor.
 #[test]
 fn i9142_a_joined_build_lays_its_joist_after_a_restart_on_its_way_up() {

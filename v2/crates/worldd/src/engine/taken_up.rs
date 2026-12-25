@@ -5,7 +5,8 @@
 //! below stand still: straight down from there it lies with an end too near the build for anybody to stand at, or, once
 //! it is over the build, up on it, where nobody on the ground reaches it. No ground ever leads to those places. So the
 //! place comes first where both who take it up by its ends have room and that is no higher than they carry it, straight
-//! down or beside, as far as brings it out from over anything. Where there is none, the load goes down as any other does
+//! down or beside, as far as brings it out from over anything, past where the last to hold it would reach: a restart
+//! takes it out of everybody's hands. Where there is none, the load goes down as any other does
 //! ([`Engine::place_beside`]).
 use super::*;
 
@@ -105,21 +106,24 @@ mod tests {
         build: bool,
         boxes: &[[i64; 2]],
     ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
-        let_down_as(build, None, boxes)
+        let_down_as(build, None, false, boxes)
     }
 
-    /// As [`let_down`], for a build and with the rail found `high` µm over the ground by a restart.
+    /// As [`let_down`], for a build and with the rail found `high` µm over the ground by a restart, one of the two
+    /// holding it `alone`.
     fn let_down_from(
         high: i64,
+        alone: bool,
         boxes: &[[i64; 2]],
     ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
         let at = (Vec3::new(0, high, 0), replica::pose::Quat::IDENTITY);
-        let_down_as(true, Some((at, Some(0))), boxes)
+        let_down_as(true, Some((at, Some(0))), alone, boxes)
     }
 
     fn let_down_as(
         build: bool,
         here: Option<Here>,
+        alone: bool,
         boxes: &[[i64; 2]],
     ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
         let rail = r#"{"format": "souls-entry/1", "kind": "souls:board", "owner": "thing",
@@ -138,6 +142,13 @@ mod tests {
         }
         let at = |p: &[i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
         boxes_at(&e, &mut tree, &carry, boxes.iter().map(at).collect());
+        let world = (6_000_000, Actor::World, Cause::World);
+        if alone {
+            let mut h = holds_on(&tree, crew).unwrap();
+            h.holds.truncate(1);
+            e.activities.next = tree.next();
+            (e.activities.carry_grips(&mut tree, crew, &h, world)).unwrap();
+        }
         let mut built = tree.frozen();
         let of = vec![(steps::F_MEMBER_ACTIVITY, carry.ground.to_value())];
         e.activities.next = tree.next();
@@ -149,8 +160,7 @@ mod tests {
         e.activities.next = tree.next();
         let fixed = Fixed::of(&tree, carry.ground).unwrap();
         let said = e.activities.stream.len();
-        let by = (6_000_000, Actor::World, Cause::World);
-        let down = e.kept_over(&c, &mut tree, carry, here, RESTARTED, by);
+        let down = e.kept_over(&c, &mut tree, carry, here, RESTARTED, world);
         let said = (e.activities.stream[said..].iter())
             .flat_map(|e| e.events.iter().flatten())
             .map(|v| match v.fields.get(&3) {
@@ -190,11 +200,15 @@ mod tests {
     /// from over both, farther than its own length if it must.
     #[test]
     fn i9142_a_builds_rail_does_not_stay_up_on_what_it_is_carried_over() {
-        let (aside, up, fixed, said) = let_down_from(3_000_000, &[[-500, 0], [500, 0]]);
-        assert!(!up.reached(1_200_000), "nobody lowers it to carry it");
-        let d = aside.expect("beside");
-        assert!(up.room(&fixed, d), "{d:?}");
-        assert_eq!(said, [NO_ROOM_TO_TAKE]);
+        let boxes = [[-500, 0], [500, 0]];
+        // Also where one alone has it, who reaches no such place from where they stand.
+        for alone in [false, true] {
+            let (aside, up, fixed, said) = let_down_from(3_000_000, alone, &boxes);
+            assert!(!up.reached(1_200_000), "nobody lowers it to carry it");
+            let d = aside.expect("beside");
+            assert!(up.room(&fixed, d), "{d:?}");
+            assert_eq!(said, [NO_ROOM_TO_TAKE]);
+        }
     }
 
     /// As it was after a restart in the served world: the sheet's node 1.96 m west of the row's middle, the row's low
