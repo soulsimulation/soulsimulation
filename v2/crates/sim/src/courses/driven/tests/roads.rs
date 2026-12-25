@@ -252,3 +252,26 @@ fn it_takes_no_road_that_does_not_help() {
         goes(&without, &car(), WEST, to)
     );
 }
+
+/// TRIAL, never merged: where it comes into its lane, trip by trip: a pose every 2 m or so.
+#[test]
+fn look_where_it_comes_into_its_lane() {
+    let ground = land(three(), &[]);
+    let beside = Pose { at: [35 * M, -79 * M], yaw: 90_000 };
+    let own = Pose { at: [110 * M, 52 * M], yaw: 90_000 };
+    for (name, from, to) in [("corner", beside, [43 * M, 80 * M]), ("west", WEST, [40 * M, -20 * M]), ("about", own, [60 * M, -40 * M])] {
+        let way = comes(&ground, &car(), from, to);
+        let all: i64 = way.windows(2).map(|w| len([w[1].at[0] - w[0].at[0], w[1].at[1] - w[0].at[1]])).sum();
+        println!("LOOK {name}: {} poses, {} m", way.len(), all / M);
+        let mut gone = 0;
+        let mut next = 0;
+        for w in way.windows(2) {
+            gone += len([w[1].at[0] - w[0].at[0], w[1].at[1] - w[0].at[1]]);
+            if gone >= next && gone < 130 * M {
+                next = gone + 2 * M;
+                let p = w[1];
+                println!("LOOK {name} {} m: ({:.2}, {:.2}) yaw {:.1} {:?}", gone / M, p.at[0] as f64 / 1e6, p.at[1] as f64 / 1e6, p.yaw as f64 / 1e3, on_road(&three(), p).map(|(k, r, o)| (k, r / 10_000, o / 1_000)));
+            }
+        }
+    }
+}
