@@ -7497,7 +7497,10 @@ impl Clock {
                             structure,
                             current_classes.as_ref().unwrap_or(&classes),
                             &self.timed,
-                            |live, effects| outside_carries(self.engine.as_ref(), live, effects),
+                            |live, effects| {
+                                self.closed.open_to_operator(actor, live.tree(), effects)?;
+                                outside_carries(self.engine.as_ref(), live, effects)
+                            },
                         )
                     };
                     match (&mut self.bodies, maps) {
@@ -7556,7 +7559,10 @@ impl Clock {
                         structure,
                         current_classes.as_ref().unwrap_or(&classes),
                         &self.timed,
-                        |live, effects| outside_carries(self.engine.as_ref(), live, effects),
+                        |live, effects| {
+                            self.closed.open_to_operator(actor, live.tree(), effects)?;
+                            outside_carries(self.engine.as_ref(), live, effects)
+                        },
                     )
                 };
                 let done = match (&mut self.bodies, maps) {

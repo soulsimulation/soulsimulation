@@ -10,27 +10,70 @@
 //!   another in its place, which nothing has, and refuses it by its own rule and in its own words. So no refusal tells
 //!   the two apart.
 //! - **The world's claims** say who may build where, the creator and its helpers alike: they are the creator's to set.
+//! - **Who may** stays as it is ([`Rights`]): an operator ties nobody to a thing (its looker, keeper, organizer, player),
+//!   unlocks and locks nothing, and changes no mark of whose a thing is. Each would let a Soul into what is closed.
+//! - **By what is written, not by the operation's name.** A field is judged wherever it is written: by a set, by rows, by
+//!   the row of a link. The operations are judged as they are asked, for the refusal's sake; every effect of the edit,
+//!   the undo or the redo is judged again as it is about to be written ([`Closed::open_to_operator`]).
 
-use super::Closed;
+use super::{Closed, MOST_ABOVE, OWNS, Rule, learn_tree};
+use replica::audience::AUDIENCE_KIND;
 use replica::edit::claims::F_CLAIMS;
 use replica::edit::{Op, Ref, Refused};
 use replica::effects::{Actor, Body, Change, Effect};
+use replica::encode::Value;
 use replica::ids::{COUNTER_LIMIT, Id};
+use replica::kinds::defined;
 use replica::operator;
-use replica::tree::Tree;
-use replica::world_model::{Audience, plain};
-use std::collections::BTreeSet;
+use replica::rules::json::Value as Json;
+use replica::tree::{F_BORROWS, Tree};
+use replica::who_may::{F_ACCESS, F_OWNER};
+use replica::world_model::{Audience, End, plain};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The refusal of an operator's change of what not everybody may see.
 pub(crate) const NOT_OPEN: &str = "operator.not-in-the-open";
 /// The refusal of an operator's change of the world's claims.
 pub(crate) const CLAIMS: &str = "operator.claims";
+/// The refusal of an operator's change of who may use a thing.
+pub(crate) const RIGHTS: &str = "operator.rights";
+
+/// What the kinds' entries say of who may: read once, with the closed kinds.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Rights {
+    /// The plain types of the links between a thing and a person (`from` a body or a Soul).
+    ties: BTreeSet<String>,
+    /// By plain kind, the number of its state field `locked`.
+    locks: BTreeMap<String, u64>,
+}
+
+impl Rights {
+    /// Those of kind `kind`, by its `entry`.
+    pub(super) fn learn(&mut self, kind: &str, entry: &Json) {
+        let namespace = kind.split(':').next().unwrap_or(kind);
+        for (name, link) in entry.get("links").and_then(Json::obj).unwrap_or(&[]) {
+            if let Some("body" | "soul") = link.get("from").and_then(Json::str) {
+                self.ties.insert(format!("{namespace}:{name}"));
+            }
+        }
+        let locked = entry.get("state").and_then(|s| s.get("locked"));
+        if let Some(Json::Int(n)) = locked.and_then(|f| f.get("n"))
+            && let Ok(n) = u64::try_from(*n)
+        {
+            self.locks.insert(plain(kind).to_owned(), n);
+        }
+    }
+}
 
 fn no(op: Option<usize>, name: &'static str) -> Refused {
     let detail = match name {
         CLAIMS => {
             "who may build where is the world's creator's to say, and no operator's: nothing was changed; next: leave \
              the claims out"
+        }
+        RIGHTS => {
+            "what is locked, whose a thing is, who may use it and who is tied to it is for the world's creator and its \
+             Souls to say, and no operator's: nothing was changed; next: leave that out"
         }
         _ => {
             "what is in a closed container, or shown to some alone, is the world's creator's to change, and no \
@@ -102,6 +145,7 @@ impl Closed {
         tree: &Tree,
         ops: &mut [Op],
     ) -> Result<Unseen, Refused> {
+        let by = self.with_defined(tree);
         let mut unseen = Unseen::default();
         for id in ops.iter_mut().flat_map(ids) {
             if !self.hidden_from_all(tree, *id) {
@@ -118,8 +162,21 @@ impl Closed {
             unseen.0.push((*id, never));
             *id = never;
         }
-        // The containers it places itself, by the names it gives them.
+        // The containers it places itself, and the kind of each thing it places, by the names it gives them.
         let mut shut = BTreeSet::new();
+        let mut placed: BTreeMap<u64, &str> = BTreeMap::new();
+        for op in ops.iter() {
+            if let Op::Place { name, kind, .. } = op {
+                placed.insert(*name, kind.as_str());
+            }
+        }
+        // Why it may not write `field` of `of`. A thing of its own it locks and marks as it likes.
+        let writes = |of: &Ref, field: u64| match of {
+            Ref::Node(id) => by.operator_field(tree, *id, field),
+            Ref::New(n) => (placed.get(n).copied())
+                .is_some_and(|kind| by.keeps(kind, field))
+                .then_some(NOT_OPEN),
+        };
         for (i, op) in ops.iter().enumerate() {
             let refused = match op {
                 Op::Place {
@@ -127,6 +184,7 @@ impl Closed {
                     kind,
                     parent,
                     audience,
+                    fields,
                     ..
                 } => {
                     if self.kinds.contains_key(plain(kind.as_str())) {
@@ -136,24 +194,26 @@ impl Closed {
                         Ref::Node(id) => self.holds(tree, *id),
                         Ref::New(n) => shut.contains(n),
                     };
-                    (within || *audience != Audience::Everyone).then_some(NOT_OPEN)
+                    let kept = fields.keys().any(|f| by.keeps(kind.as_str(), *f));
+                    let group = plain(kind.as_str()) == AUDIENCE_KIND;
+                    (within || kept || group || *audience != Audience::Everyone).then_some(NOT_OPEN)
                 }
-                Op::Set {
-                    node: Ref::Node(id),
+                Op::Set { node, field, .. }
+                | Op::Rows { node, field, .. }
+                | Op::RowsOut { node, field, .. } => writes(node, *field),
+                Op::Link {
+                    ty,
+                    ends,
+                    owner,
                     field,
+                    bare,
                     ..
+                } => {
+                    let row = (!bare).then(|| writes(&ends[usize::from(*owner == End::Second)], *field));
+                    row.flatten().or_else(|| by.tie(ty.as_str()))
                 }
-                | Op::Rows {
-                    node: Ref::Node(id),
-                    field,
-                    ..
-                }
-                | Op::RowsOut {
-                    node: Ref::Node(id),
-                    field,
-                    ..
-                } => self.operator_field(tree, *id, *field),
-                _ => None,
+                // Neither a spot nor a removal writes a field; what a doorway writes is judged by its effects.
+                Op::Move { .. } | Op::Remove { .. } | Op::Doorway { .. } => None,
             };
             if let Some(name) = refused {
                 return Err(no(Some(i), name));
@@ -177,17 +237,70 @@ impl Closed {
         }
     }
 
-    /// Why an operator may not write `field` of node `id`, if it may not.
-    fn operator_field(&self, tree: &Tree, id: Id, field: u64) -> Option<&'static str> {
-        if field == F_CLAIMS && tree.handle(id) == Some(tree.root()) {
-            return Some(CLAIMS);
+    /// This, with what the kinds say that a creator defined in `tree`.
+    fn with_defined(&self, tree: &Tree) -> Closed {
+        let mut all = self.clone();
+        learn_tree(&mut all.kept, None, tree);
+        for (_, full, bytes) in defined::nodes(tree) {
+            if let Some(d) = defined::stored(&full, &bytes) {
+                all.rights.learn(plain(&d.full), &d.entry);
+            }
         }
-        let kept = self.kept_from(tree, None, id).contains(&field);
-        kept.then_some(NOT_OPEN)
+        all
     }
 
-    /// Refuses `effects`, what an undo or a redo of `actor`'s is about to write on `tree`, when `actor` is an operator and
-    /// they change anything that is not in the open. What a container brought back or taken away holds goes with it.
+    /// Whether a thing of kind `kind` keeps `field` to some.
+    fn keeps(&self, kind: &str, field: u64) -> bool {
+        self.kept_of(kind).is_some_and(|f| f.contains_key(&field))
+    }
+
+    /// Why an operator may not write `field` of node `id`, if it may not.
+    fn operator_field(&self, tree: &Tree, id: Id, field: u64) -> Option<&'static str> {
+        let h = tree.handle(id)?;
+        if field == F_CLAIMS && h == tree.root() {
+            return Some(CLAIMS);
+        }
+        let node = tree.node(h)?;
+        let kind = node.kind().as_str();
+        if self.keeps(kind, field) || plain(kind) == AUDIENCE_KIND {
+            return Some(NOT_OPEN);
+        }
+        // A thing goes by the entry it borrows, else by its own kind's: another entry may have no lock.
+        let entry = match node.fields().get(&F_BORROWS) {
+            Some(Value::Text(t)) => t.as_str(),
+            _ => kind,
+        };
+        let shuts = |k: &str| {
+            let k = plain(k);
+            self.kinds.contains_key(k)
+                || self.kept.contains_key(k)
+                || self.rights.locks.contains_key(k)
+        };
+        let right = [F_OWNER, F_ACCESS].contains(&field)
+            || self.rights.locks.get(plain(entry)) == Some(&field)
+            || field == F_BORROWS && (shuts(kind) || shuts(entry));
+        right.then_some(RIGHTS)
+    }
+
+    /// Why an operator may not make or end a link of type `ty`, if it may not: an audience is read by it, or it ties
+    /// somebody to a thing.
+    fn tie(&self, ty: &str) -> Option<&'static str> {
+        let ty = plain(ty);
+        let reads = |r: &Rule| match r {
+            Rule::Creator => false,
+            Rule::Owner => ty == OWNS,
+            Rule::Linked(l) => ty == l,
+        };
+        let kept = self.kept.values().flat_map(BTreeMap::values);
+        if self.kinds.values().chain(kept).any(reads) {
+            return Some(NOT_OPEN);
+        }
+        (ty.starts_with("souls:") || self.rights.ties.contains(ty)).then_some(RIGHTS)
+    }
+
+    /// Refuses `effects`, what an edit, an undo or a redo of `actor`'s is about to write on `tree`, when `actor` is an
+    /// operator and they change anything that is not in the open, or who may use a thing. What a thing brought back or
+    /// taken away holds goes with it, and so do its ties.
     pub(crate) fn open_to_operator(
         &self,
         actor: Actor,
@@ -197,12 +310,21 @@ impl Closed {
         if !operator::acts(actor) {
             return Ok(());
         }
-        let made: BTreeSet<Id> = changes(effects)
-            .filter_map(|c| match c {
-                Change::Create { node, .. } => Some(*node),
-                _ => None,
-            })
-            .collect();
+        let by = self.with_defined(tree);
+        let (mut made, mut gone) = (BTreeSet::new(), BTreeSet::new());
+        for c in changes(effects) {
+            match c {
+                Change::Create { node, .. } => made.insert(*node),
+                Change::Remove { node } => gone.insert(*node),
+                _ => false,
+            };
+        }
+        let above = |id: Id| tree.node(tree.handle(id)?)?.parent();
+        let goes = |id: &Id| {
+            std::iter::successors(Some(*id), |id| above(*id))
+                .take(MOST_ABOVE)
+                .any(|id| gone.contains(&id))
+        };
         let hidden = |id: &Id| !made.contains(id) && self.hidden_from_all(tree, *id);
         let joins =
             |ends: &[Id; 2]| !ends.iter().any(|e| made.contains(e)) && ends.iter().any(hidden);
@@ -219,7 +341,7 @@ impl Closed {
                 Change::Set { node, field, .. } | Change::Rows { node, field, .. }
                     if !hidden(node) =>
                 {
-                    self.operator_field(tree, *node, *field)
+                    by.operator_field(tree, *node, *field)
                 }
                 Change::Reparent { node, pose, .. } => {
                     let to = pose.frame.node;
@@ -230,11 +352,18 @@ impl Closed {
                     hidden(node).then_some(NOT_OPEN)
                 }
                 Change::Motion(m) => hidden(&m.node).then_some(NOT_OPEN),
-                Change::Link { ends, .. } => joins(ends).then_some(NOT_OPEN),
-                Change::Unlink { link } => tree
-                    .link(*link)
-                    .is_some_and(|(_, ends, ..)| joins(&ends))
-                    .then_some(NOT_OPEN),
+                Change::Link { ty, ends, .. } => match joins(ends) {
+                    true => Some(NOT_OPEN),
+                    false if ends.iter().any(|e| made.contains(e)) => None,
+                    false => by.tie(ty.as_str()),
+                },
+                Change::Unlink { link } => tree.link(*link).and_then(|(ty, ends, ..)| {
+                    match joins(&ends) {
+                        true => Some(NOT_OPEN),
+                        false if ends.iter().any(goes) => None,
+                        false => by.tie(ty.as_str()),
+                    }
+                }),
             };
             if let Some(name) = refused {
                 return Err(no(None, name));
