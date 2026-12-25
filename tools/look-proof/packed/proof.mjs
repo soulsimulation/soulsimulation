@@ -1,12 +1,11 @@
 // The smallest proof of gen-mesh/pack-on-card.ts (#10595): the same file in an empty page, on public model files' pictures.
 // Asks: does it stay on the card, are the colours equal, how close is each picture and its worst place, what does it cost.
-//   node tools/look-proof/packed/proof.mjs --out <folder> [--only name,name] [--angle metal] [--times]
+//   node tools/look-proof/packed/proof.mjs --out <folder> [--from <checkout that has the media>] [--only name,name] [--angle metal] [--times]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-const { values: o } = parseArgs({ options: { out: { type: 'string' }, only: { type: 'string' }, times: { type: 'boolean', default: false }, files: { type: 'string' }, tries: { type: 'string', default: '' } } });   // --tries 0,1,4: the same with so many groupings tried
+const { values: o } = parseArgs({ options: { out: { type: 'string' }, only: { type: 'string' }, times: { type: 'boolean', default: false }, files: { type: 'string' }, tries: { type: 'string', default: '' }, from: { type: 'string' } } });   // --tries 0,1,4: the same with so many groupings tried
 const root = join(import.meta.dirname, '../../..'), out = resolve(o.out); mkdirSync(out, { recursive: true });
 const { browsersPath, resolvePlaywright, launchArgs } = await import(join(root, 'tools/playtest/lib/platform.mjs'));
 const LM = 'worlds/littlemartians-two/assets/', CORE = 'worlds/core-assets/';
@@ -14,7 +13,7 @@ const FILES = o.files ? JSON.parse(readFileSync(o.files, 'utf8')) : { geode: LM 
 const CAP = { color: 1024, normal: 512, mr: 512, ao: 512 }, jobs = [], data = new Map();
 for (const [name, path] of Object.entries(FILES)) {
   if (o.only && !o.only.split(',').includes(name)) continue;
-  const b = readFileSync(join(root, path)), jl = b.readUInt32LE(12), j = JSON.parse(b.toString('utf8', 20, 20 + jl)), use = new Map();
+  const b = readFileSync(join(o.from ?? root, path)), jl = b.readUInt32LE(12), j = JSON.parse(b.toString('utf8', 20, 20 + jl)), use = new Map();
   const add = (r, k) => { if (!r) return; const t = j.textures[r.index], x = t.extensions ?? {}, i = (x.EXT_texture_webp ?? x.EXT_texture_avif ?? t).source; use.set(i, k); };
   for (const m of j.materials ?? []) { const p = m.pbrMetallicRoughness ?? {}; add(p.metallicRoughnessTexture, 'mr'); add(m.normalTexture, 'normal'); add(m.occlusionTexture, 'ao'); add(p.baseColorTexture, 'color'); add(m.emissiveTexture, 'color'); }
   const bytesOf = (i) => { const v = j.bufferViews[j.images[i].bufferView], s = 28 + jl + (v.byteOffset ?? 0); return b.subarray(s, s + v.byteLength); };
@@ -70,15 +69,21 @@ const inPage = async (jobs, times, tries) => {
   }
   err('end'); return said;
 };
-const server = createServer((q, r) => { const u = q.url.slice(1), hit = data.get(decodeURIComponent(u)); if (hit) { r.setHeader('content-type', hit[1]); r.end(hit[0]); } else if (u.startsWith('pack.js')) { r.setHeader('content-type', 'text/javascript'); const n = u.split('?')[1]; r.end(n ? code.replace(/#define TRIES \d+/, `#define TRIES ${Math.max(1, +n)}`).replace(/#define ENOUGH [\d.]+/, (x) => (n === '0' ? '#define ENOUGH 1e30' : x)) : code); } else { r.setHeader('content-type', 'text/html'); r.end('<!doctype html><title>proof</title>'); } });
-await new Promise((ok) => server.listen(0, '127.0.0.1', ok)); browsersPath(); let browser; const end = setTimeout(() => { console.log('ended after 170 s'); process.exit(3); }, 170_000);
+// no server: the browser's requests to this made-up address are answered here
+const HERE = 'https://proof.test/', html = '<!doctype html><title>proof</title>';
+function answer(u) {
+  const hit = data.get(decodeURIComponent(u)); if (hit) return { contentType: hit[1], body: hit[0] };
+  if (!u.startsWith('pack.js')) return { contentType: 'text/html', body: html };
+  const n = u.split('?')[1]; return { contentType: 'text/javascript', body: n ? code.replace(/#define TRIES \d+/, `#define TRIES ${Math.max(1, +n)}`).replace(/#define ENOUGH [\d.]+/, (x) => (n === '0' ? '#define ENOUGH 1e30' : x)) : code };
+}
+browsersPath(); let browser; const end = setTimeout(() => { console.log('ended after 170 s'); process.exit(3); }, 170_000);
 try {
   browser = await resolvePlaywright().chromium.launch({ args: [...launchArgs().args, ...(o.times ? ['--enable-webgl-developer-extensions'] : [])] });
   const page = await browser.newPage(); page.on('console', (m) => console.log('page:', m.text().slice(0, 400))); page.on('pageerror', (e) => console.log('page error', String(e).slice(0, 400)));
-  await page.goto(`http://127.0.0.1:${server.address().port}/`); const said = await page.evaluate(`(${inPage})(${JSON.stringify(jobs)}, ${o.times}, ${JSON.stringify(o.tries.split(',').filter(Boolean))})`);
+  await page.route((u) => u.origin === new URL(HERE).origin, (r) => r.fulfill({ status: 200, ...answer(r.request().url().slice(HERE.length)) })); await page.goto(HERE); const said = await page.evaluate(`(${inPage})(${JSON.stringify(jobs)}, ${o.times}, ${JSON.stringify(o.tries.split(',').filter(Boolean))})`);
   for (const r of said.rows) for (const [p, x] of Object.entries(r.ways)) { x.crop.forEach((c, i) => writeFileSync(join(out, `${r.id}-${p.replace('/', '-')}-${i ? 'packed' : 'plain'}.png`), Buffer.from(c, 'base64'))); delete x.crop; }
   writeFileSync(join(out, 'proof.json'), JSON.stringify(said, null, 1)); console.log('card', said.card, JSON.stringify(said.reads)); console.log('errors', JSON.stringify(said.errors.slice(0, 12)));
   for (const r of said.rows) console.log(r.id.padEnd(22), `${r.w}x${r.h}`, r.left ?? '', ...Object.entries(r.ways).map(([p, x]) => p + ' ' + JSON.stringify(x.levels[0]) + ' steps ' + x.levels.map((l) => l.dB ?? l.degrees).join(' ') + (x.cardSays ? ' card itself ' + JSON.stringify(x.cardSays) : '')));
   console.log('slow thing', said.slowMs, 'ms'); for (const x of said.waits) console.log(JSON.stringify(x)); if (said.times) { const by = {}; for (const x of said.times.rows) (by[x.p] ??= []).push(x); for (const [p, l] of Object.entries(by)) { const mid = (k) => l.map((x) => x[k] ?? NaN).sort((a, b) => a - b)[l.length >> 1]?.toFixed(2); console.log('time', p, 'card', mid('cardMs'), 'start to end', mid('allMs'), 'calls', mid('callsMs')); } }
-} finally { clearTimeout(end); server.close(); await Promise.race([browser?.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]); }
+} finally { clearTimeout(end); await Promise.race([browser?.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]); }
 process.exit();
