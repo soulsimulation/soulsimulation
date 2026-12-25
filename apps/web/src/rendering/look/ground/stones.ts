@@ -85,20 +85,18 @@ export const quiet = (mesh: THREE.Mesh, name: string) => { mesh.name = name; mes
 export const landBase = { value: 0 };
 const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust: { value: new THREE.Color(1, 1, 1) } };
 
-/** Rock: a skin, dust on what faces up. `reach`: gone at this many metres; 0: a shape that brings its own `stoneOwn` and `stoneKind`.
- *  `near`: copies within `eye.w` metres of `eye` are drawn by the finer of two such materials, the others by the coarser. */
-export function stoneMaterial(reach: number, near?: { eye: { value: THREE.Vector4 }; fine: boolean }): THREE.MeshStandardMaterial {
+/** Rock: a skin, dust on what faces up. `reach`: gone at this many metres; 0: a shape that brings its own `stoneOwn` and `stoneKind`. */
+export function stoneMaterial(reach: number): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0 }); m.name = 'look ground stone';
   m.onBeforeCompile = (shader) => {
-    const { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMore } = groundUniforms; Object.assign(shader.uniforms, shared, { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMore, uGroundBase: landBase }, near ? { uStoneNear: near.eye } : {});
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${near ? 'uniform vec4 uStoneNear;' : ''}varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec3 vStoneHigh; attribute vec3 stoneOwn; attribute vec4 stoneKind;'}`);
+    const { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMore } = groundUniforms; Object.assign(shader.uniforms, shared, { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMore, uGroundBase: landBase });
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec3 vStoneHigh; attribute vec3 stoneOwn; attribute vec4 stoneKind;'}`);
     if (!reach) shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
 vStoneOwn = stoneOwn; vStoneKind = stoneKind.xy; vStoneHigh = vec3( stoneKind.zw, 0.0 );
 #ifdef USE_INSTANCING
 vStoneHigh.z = 1.0; // one of a field of them: it lies in the open
 vStoneAt = ( modelMatrix * instanceMatrix * vec4( position, 1.0 ) ).xz;
 vStoneKind = fract( vStoneKind + instanceMatrix[ 3 ].xz * 7.31 );
-${near ? `if ( distance( uStoneNear.xyz, ( modelMatrix * vec4( instanceMatrix[ 3 ].xyz, 1.0 ) ).xyz ) ${near.fine ? '>=' : '<'} uStoneNear.w ) transformed *= 0.0;` : ''}
 #else
 vStoneAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;
 #endif`)
@@ -176,7 +174,7 @@ ${reach ? '' : 'vec3 stoneFromSand = vec3( 0.0 );'}
   diffuseColor.rgb *= 1.0 - 0.28 * ( 1.0 - smoothstep( 0.05, 0.24, high + 0.16 * broad + 0.08 * less ) ); // where it stands little of the sky reaches it, as the ground before it`}
 }`);
   };
-  m.customProgramCacheKey = () => `look-ground-stone:${reach}:${near ? near.fine : ''}`; return m;
+  m.customProgramCacheKey = () => `look-ground-stone:${reach}`; return m;
 }
 /** The shade a stone throws: dark where it touches, then a streak away from the sun that softens with its length. */
 function shadeMaterial(reach: number): THREE.ShadowMaterial {
