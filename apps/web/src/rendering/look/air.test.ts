@@ -47,6 +47,14 @@ void test('light from the side comes with the sun\'s height and only where a wor
   const were = panesNow.meshes; try { panesNow.meshes = [new THREE.Mesh()]; readAirLight(day(sun), thick); assert.equal(airLight.uAirSide.value.x, 3, 'and with them'); } finally { panesNow.meshes = were; }
 });
 
+void test('beams from the side need the dust of a hall: outside all is as without them, in the middle whole, through the wall without a step', () => {
+  const hall = { at: (x: number) => x < 0 ? 1 : 0 }, k = { ...LOOK_DEFAULTS.air, side: 3.6, sideMost: 2 }, sun = day(shadowed(3)), side = (x: number) => { readAirLight(sun, k, null, insideShell(hall, new THREE.Vector3(x, 2, 0))); return airLight.uAirSide.value.toArray(); };
+  readAirLight(sun, k); const whole = airLight.uAirSide.value.toArray();
+  assert.equal(side(10)[1], 0); assert.equal(side(10)[0], 0, 'to the last bit what it is with `side` at 0'); assert.deepEqual(side(-10), whole);
+  for (let x = -5; x < 5; x += 0.25) assert.ok(side(x)[1] >= side(x + 0.25)[1] && side(x)[1] - side(x + 0.25)[1] < 0.3);
+  assert.ok(side(-1)[1] > 0 && side(1)[1] < 1, 'spread over some metres');
+});
+
 void test('an eye goes into a shell without a step, and is outside where there is none', () => {
   const shell = { at: (x: number) => x < 0 ? 1 : 0 }, at = (x: number) => insideShell(shell, new THREE.Vector3(x, 2, 0));
   assert.equal(at(-10), 1); assert.equal(at(10), 0); assert.equal(insideShell(null, new THREE.Vector3()), 0);

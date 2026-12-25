@@ -23,7 +23,7 @@ export const airLight = {
   /** x: how fast it falls from towards the sun to aside (Henyey and Greenstein's g), y: what is left aside, z: metres up at
    *  which a third of the air's dust is left. */
   uAirShape: { value: new THREE.Vector3(0.6, 0.1, 60) },
-  /** Light from the side, x: how much, y: how far there is any at the sun's height, 0 to 1, z: how clearly shade cuts into it,
+  /** Light from the side, x: how much, y: how far there is any at the sun's height and where the eye is, 0 to 1, z: how clearly shade cuts into it,
    *  w: one over the most it sends. */
   uAirSide: { value: new THREE.Vector4(0, 0, 1, 0) },
   /** Where there is air that shows light: least and most corner, metres. */
@@ -63,14 +63,15 @@ float airTowardsSun( vec3 dir ) {
 `;
 /** How much of the light from the side there is with the sun that high (the sine): 0 up to `from` degrees, 1 from half as high again. */
 export const sideAt = (high: number, from: number) => { const d = THREE.MathUtils.radToDeg(Math.asin(Math.min(Math.max(high, 0), 1))); return from > 0 ? THREE.MathUtils.smoothstep(d, from, 1.5 * from) : 1; };
-/** The two maps, their matrices and the sun, as this frame draws them. False: no sun or no shadow map. */
-export function readAirLight(light: Daylight, k: LookRecord['air'], box: LookRecord['subjects']['box'] = null): boolean {
+/** The two maps, their matrices and the sun, as this frame draws them; `inside`: how far the eye is in the hall whose dust makes
+ *  beams from the side, 0 to 1. False: no sun or no shadow map. */
+export function readAirLight(light: Daylight, k: LookRecord['air'], box: LookRecord['subjects']['box'] = null, inside = 1): boolean {
   const u = airLight, { sun, baked } = light, map = sun.shadow.map?.depthTexture ?? null, still = baked?.shadow.map?.depthTexture ?? null;
   u.uAirShape.value.set(k.forward, k.aside, k.height);
   if (box) { u.uAirMin.value.set(box[0], box[1], box[2]); u.uAirMax.value.set(box[3], box[4], box[5]); } else { u.uAirMin.value.setScalar(-1e5); u.uAirMax.value.setScalar(1e5); }
   u.uAirToSun.value.copy(sun.position).sub(sun.target.position).normalize();
-  const side = k.sidePanes && !panesNow.meshes.length ? 0 : k.side;
-  u.uAirSide.value.set(side, side > 0 ? sideAt(u.uAirToSun.value.y, k.sideFrom) : 0, k.sideShaft, k.sideMost > 0 ? 1 / k.sideMost : 0);
+  const side = inside > 0 && !(k.sidePanes && !panesNow.meshes.length) ? k.side : 0;
+  u.uAirSide.value.set(side, side > 0 ? sideAt(u.uAirToSun.value.y, k.sideFrom) * inside : 0, k.sideShaft, k.sideMost > 0 ? 1 / k.sideMost : 0);
   u.uAirSun.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
   // the page keeps still things in a map of their own (SunShadowCache.ts); without it the one map holds everything
   u.tAirSunMoving.value = map; u.tAirSunStill.value = still ?? map;
