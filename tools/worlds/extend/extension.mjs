@@ -555,6 +555,55 @@ export function guard(ops, { ground, tiles, looks = new Set(), changes, made }) 
   return ops;
 }
 
+/** What a value is as the world keeps it: its one byte form (`v2/docs/encoding.md`), for the whole numbers, names, bytes and lists that rows are made of. */
+function encoded(v) {
+  const head = (kind, n) => { const k = kind << 5; if (n < 24) return Buffer.from([k | n]); const [mark, size] = n < 0x100 ? [24, 1] : n < 0x10000 ? [25, 2] : [26, 4], b = Buffer.alloc(1 + size); b[0] = k | mark; b.writeUIntBE(n, 1, size); return b; };
+  if (Array.isArray(v)) return Buffer.concat([head(4, v.length), ...v.map(encoded)]);
+  if (typeof v?.hex === 'string') { const b = Buffer.from(v.hex, 'hex'); return Buffer.concat([head(2, b.length), b]); }
+  if (typeof v === 'string') { const b = Buffer.from(v, 'latin1'); return Buffer.concat([head(3, b.length), b]); }
+  const n = Number(v); if (!Number.isInteger(n) || n >= 2 ** 32 || n < -(2 ** 32)) throw no('extend.row', `${JSON.stringify(v)} is in no row`);
+  return n < 0 ? head(1, -1 - n) : head(0, n);
+}
+/** The hash that a whole row is known by (`replica::edit::row_hash`). */
+export const rowHash = (row) => createHash('sha256').update(encoded(row)).digest('hex');
+/** What a row of the ground's tiles or looks goes by: its place, or its name. */
+export const rowName = (field, r) => (field === F.TILES ? `${r[0]},${r[1]}` : textOf(r[0]));
+/** The rows that `ops` put into the ground's tiles and looks, by name with their hashes: what `back` knows them by. */
+export function laidBy(ops) {
+  const rows = ops.filter((o) => [F.TILES, F.LOOKS].includes(o.field) && ['rows', 'set'].includes(o.op)).flatMap((o) => (o.op === 'rows' ? o.rows : o.value).map((r) => [rowName(o.field, r), rowHash(r)]));
+  return Object.fromEntries(rows);
+}
+/** The operation that takes `rows` out of a field of the ground: each only while it is exactly this row. */
+export const rowsOut = (ground, field, rows) => ({ op: 'rows-out', node: ground, field, rows: rows.map((r) => [r[0], r[1], { hex: rowHash(r) }]) });
+
+/**
+ * What of the land that `rec` holds goes from `live`, and what stays: `{ pieces, stays }`. `pieces`: the land's edits, the last that was laid first, each
+ * `{ step, rows }` with its tiles as they are. They go down to the first with a tile that something stands on, that somebody has shaped since, or that somebody's own
+ * land lies against; that one stays with all within it, so nothing is left on an island. `stays`: `{ tiles, under, shaped, beside }`, null when all goes.
+ */
+export function landToGo(live, rec, library) {
+  const ground = groundOf(live), at = new Map(ground.fields[F.TILES].map((r) => [rowName(F.TILES, r), r])), [x0, z0, x1, z1] = rec.core;
+  const laid = rec.edits.filter((e) => e.tiles?.length && e.state !== 'undone').toReversed().map((e) => ({ ...e, tiles: e.tiles.filter((t) => at.has(t)) })).filter((e) => e.tiles.length), mine = new Set(laid.flatMap((e) => e.tiles));
+  const theirs = new Set([...at.keys()].filter((t) => { const [x, z] = t.split(',').map(Number); return !mine.has(t) && (x < x0 || x >= x1 || z < z0 || z >= z1); }));
+  const under = onNewLand(live, rec.core, library, new Set(rec.had)), held = new Set(under.flatMap((n) => n.tiles)), shaped = (e, t) => rowHash(at.get(t)) !== e.laid?.[t];
+  const beside = (t) => { const [x, z] = t.split(',').map(Number); return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => theirs.has(`${x + a},${z + b}`)); };
+  const k = laid.findIndex((e) => e.tiles.some((t) => held.has(t) || shaped(e, t) || beside(t))), stay = k < 0 ? [] : laid.slice(k), tiles = stay.flatMap((e) => e.tiles), some = new Set(tiles);
+  return {
+    pieces: (k < 0 ? laid : laid.slice(0, k)).map((e) => ({ step: e.step, rows: e.tiles.map((t) => at.get(t)) })),
+    stays: stay.length ? { tiles: tiles.length, under: under.filter((n) => n.tiles.some((t) => some.has(t))).map(({ tiles: _, ...n }) => n), shaped: stay.flatMap((e) => (e.laid ? e.tiles.filter((t) => shaped(e, t)) : [])), beside: tiles.filter(beside), ...(stay.some((e) => !e.laid) ? { not_known: 'what was laid there: the record is of an earlier version of this tool' } : {}) } : null,
+  };
+}
+/** The definitions that `rec` holds, as they were laid, and that no thing of `live` is drawn by. */
+export function looksToGo(live, rec) {
+  const laid = Object.assign({}, ...rec.edits.filter((e) => e.state !== 'undone').map((e) => e.laid ?? {})), used = new Set(live.nodes.map((n) => textOf(n.fields?.[F.DEF])));
+  return (groundOf(live).fields[F.LOOKS] ?? []).filter((r) => laid[textOf(r[0])] === rowHash(r) && !used.has(textOf(r[0])));
+}
+/** The records of the extension's own kinds that no thing of `live` is of. */
+export function kindsToGo(ext, live) {
+  const used = new Set(live.nodes.map((n) => plain(n.kind)));
+  return live.nodes.filter((n) => plain(n.kind) === 'souls:kind' && ((k) => k.startsWith(`${ownOf(ext)}:`) && !used.has(k))(plain(textOf(n.fields[1]) ?? '')));
+}
+
 /** The land's edits: whole rows, as many as fit. */
 export function landEdits(ground, rows, most = LAND_BYTES) {
   const edits = []; let now = [], bytes = 0;

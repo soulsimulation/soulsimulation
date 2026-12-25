@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { arrived, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, THINGS_MOST, textOf, tilesOf, underWay } from './extension.mjs';
+import { arrived, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, rowHash, THINGS_MOST, textOf, tilesOf, underWay } from './extension.mjs';
 import { back, groundRefuses, planOf, send, unchanged, undo } from './extend.mjs';
 import { inMemory, onDisk } from './record.mjs';
 
@@ -40,14 +40,22 @@ const PINNED = { 'eden:world@1': { admits: [] }, 'eden:floor@1': { admits: ['thi
 
 /** The creator's client over a world held here: its edits and its undos by name as the world takes them, and the list of those it keeps, two a page.
  *  `by.edit(ops)` is an edit of the creator's own from another window, `by.act(id, change)` what a Soul does to a thing, `by.put(node)` what one puts down. */
-function client(w, { refuse = () => null, names = true, asks = true, inOnePiece = false } = {}) {
+function client(w, { refuse = () => null, names = true, asks = true, inOnePiece = false, out = true } = {}) {
   let k = 100, first = 1, kept = []; const kinds = { ...PINNED }, log = [], undos = [], by = (id) => w.nodes.find((n) => n.id === id), touched = new Set();
   const within = (id) => { const all = new Set([id]); for (const n of w.nodes) if (all.has(n.parent)) all.add(n.id); return all; };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), standsOn = (tiles) => w.nodes.find((n) => n.parent === w.nodes[1].id && n.pose && !n.fields[F.LINE] && tiles.has(JSON.stringify([0, 2].map((i) => Math.floor(n.pose.at[i] / 1000 / SIDE)))));
   const edit = (ops, more = {}) => {
+    // rows go out all or none: each as it was laid, and no tile from under what stands on it
+    for (const o of ops.filter((x) => x.op === 'rows-out')) {
+      if (!out) return { ok: false, code: 'edit.batch', detail: 'op is place, move, set, remove, doorway, link or rows' };
+      const rows = by(o.node).fields[o.field] ?? [], bad = o.rows.find(([a, b, hash]) => !rows.some((r) => same(r.slice(0, 2), [a, b]) && rowHash(r) === hash.hex)); if (bad) return { ok: false, code: 'edit.rows-changed', detail: `the row (${bad[0]}, ${bad[1]}) is another by now than the one named` };
+      const on = o.field === F.TILES && standsOn(new Set(o.rows.map(([a, b]) => JSON.stringify([a, b])))); if (on) return { ok: false, code: 'edit.terrain-stands-on', detail: `${on.id} stands on ground that is taken out` };
+    }
     const names_ = {}, ref = (r) => names_[r] ?? r, e = { first: first++, state: 'made', ...more, placed: [], sets: [], rows: [], gone: [] };
     for (const o of ops) {
       if (o.op === 'define') { const x = JSON.parse(o.entry), id = `a-${k++}`; kinds[`${x.kind}@1`] = { admits: Object.values(x.children).map((c) => c.kind) }; w.nodes.push({ id, kind: 'souls:kind@1', parent: w.nodes[0].id, fields: { 1: `${x.kind}@1` } }); e.placed.push(id); }
       else if (o.op === 'rows') { const f = by(o.node).fields; if (!f[o.field]) return { ok: false, code: 'edit.rows', detail: 'rows go into a field of rows' }; f[o.field].push(...structuredClone(o.rows)); e.rows.push({ node: o.node, field: o.field, rows: o.rows }); }
+      else if (o.op === 'rows-out') { const f = by(o.node).fields, gone = new Set(o.rows.map((r) => JSON.stringify(r.slice(0, 2)))); f[o.field] = f[o.field].filter((r) => !gone.has(JSON.stringify(r.slice(0, 2)))); }
       else if (o.op === 'set') { const f = by(ref(o.node)).fields; e.sets.push({ node: ref(o.node), field: o.field, was: structuredClone(f[o.field]) }); f[o.field] = structuredClone(o.value); }
       else if (o.op === 'move') { const n = by(o.node); e.sets.push({ node: o.node, field: 'pose', was: n.pose }); n.pose = { ...n.pose, at: o.at }; }
       else if (o.op === 'place' && o.fields[F.SCALE] !== undefined) return { ok: false, code: 'intent.words-not-bytes' };
@@ -66,7 +74,7 @@ function client(w, { refuse = () => null, names = true, asks = true, inOnePiece 
     for (const c of e.sets.filter((x) => !e.placed.includes(x.node) && by(x.node)).toReversed()) { if (wrote(c.node, c.field)) { stays.push({ thing: c.node, why: 'changed' }); continue; } took++; const f = by(c.node).fields; if (c.field === 'pose') by(c.node).pose = c.was; else if (c.was === undefined) f[c.field] = []; else f[c.field] = c.was; }
     for (const x of e.rows) {
       const key = (q) => JSON.stringify(x.field === F.TILES ? q.slice(0, 2) : q[0]), mine = new Set(x.rows.map(key)), g = by(x.node), land = x.field === F.TILES;
-      const on = land && w.nodes.find((n) => n.parent === g.id && n.pose && !n.fields[F.LINE] && mine.has(JSON.stringify([0, 2].map((i) => Math.floor(n.pose.at[i] / 1000 / SIDE)))));
+      const on = land && standsOn(mine);
       if (on || later.some((y) => y.rows.some((z) => z.field === x.field && land))) { stays.push({ thing: g.id, why: on ? 'taken' : 'changed', ...(on ? { other: on.id } : {}) }); continue; }
       g.fields[x.field] = g.fields[x.field].filter((q) => !mine.has(key(q))); took++;
     }
@@ -81,6 +89,7 @@ function client(w, { refuse = () => null, names = true, asks = true, inOnePiece 
     if (req.op === 'export') { writeFileSync(req.file, JSON.stringify(w)); return { ok: true }; }
     if (req.op === 'describe') return { ok: true, kinds };
     if (req.op === 'status') return { ok: true, connected: true };
+    if (req.op === 'check' && req.ops[0].op === 'rows-out') return out ? { ok: true, local: true } : { ok: false, code: 'edit.batch' };
     if (req.op === 'check') return inOnePiece ? { ok: false, code: 'edit.too-large' } : { ok: true, local: true };
     if (req.op === 'kept') {
       if (!asks) return { ok: false, code: 'unknown-op' };
@@ -262,6 +271,7 @@ test('what goes on a course in the larger world is told: whether it goes here, a
   node.fields[F.COURSE] = {}; assert.deepEqual(underWay(x, now), { to_go: 1, go: 1, stand: [] });
 });
 /** Whether `r` is the edit that brings the hut's floor, the second of the things here. */
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const bringsFloor = (r) => r.op === 'edit' && r.ops.some((o) => o.kind === 'eden:floor' && !String(o.in).startsWith('@'));
 test('an edit whose answer is late is looked for in the world: made, it is not sent again; not made, it is', async () => {
   for (const made of [true, false]) {
@@ -308,19 +318,80 @@ test('nothing is sent where the world can\'t name the edit an undo means, or kee
   assert.equal(await groundRefuses(live, plan, call({ ok: true, local: true })), null); assert.deepEqual(asked.map((r) => [r.op, r.ops[0].rows.length]), [['check', 8], ['check', 8]], 'asked of the copy, no more than it takes to know');
   assert.equal(await groundRefuses(small(), planOf(ext(), small(), new Map(Object.entries(PINNED).map(([k, v]) => [plain(k), v.admits])), library), call(null)), null, 'a small ground needs no asking');
 });
-test('back takes away what the extension brought and nothing else; what somebody put in it stays with it, by name', async () => {
-  const c = client(small()), before = structuredClone(c.world); await send(ext(), go(c)); c.restart();
-  assert.equal((await undo(ext(), go(c))).code, 'undo.before-start');
-  const listed = await back(ext(), go(c)); assert.deepEqual([listed.sent, listed.takes_away, listed.stays], [false, 2, []]);
-  const hutNow = c.find('bigtown:hut'), mine = c.by.put({ kind: 'eden:chair@1', parent: hutNow.id });
-  let stale = 1; const call = async (r) => (r.op === 'edit' && stale-- > 0 ? { ok: false, code: 'edit.stale', detail: 'the train changed its course' } : c.call(r)); // as its rails went
-  const some = await back(ext(), go(c, { call, send: true })); assert.deepEqual([some.ok, some.stays.map((x) => [x.kind, x.with.map((w) => w.id)]), some.differ], [true, [['bigtown:hut', [mine]]], []], JSON.stringify(some));
-  assert.ok(c.find('bigtown:hut') && !c.find('bigtown:road')); c.by.edit([{ op: 'remove', node: mine }]);
-  const done = await back(ext(), go(c, { send: true })); assert.deepEqual([done.ok, done.edits, done.differ], [true, 1, []]);
-  assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ, []);
-  assert.equal(c.world.nodes.length, before.nodes.length + 2, 'the records of its own two kinds stay');
-  assert.equal((await back(ext(), go(c))).code, 'extend.not-there');
-  assert.equal(planOf(ext(), c.world, new Map(Object.entries(PINNED).map(([k, v]) => [plain(k), v.admits])), library).land.rows.length, 0, 'the land stays');
+test('a row\'s hash is the engine\'s own', () => {
+  // the same row and hash as in `v2/crates/replica/src/edit/mod.rs`
+  assert.equal(rowHash([-10, 300, { hex: '00010000' }, { hex: '04' }]), '3d241dd36871d4e5bc0aa9d8835f748255e707f04a3880a06b47820ba84a6138'); assert.equal(rowHash([hex('yard@1'), hex('x'.repeat(300))]).length, 64);
+});
+/** A town whose looks came with it, in a world that has been asked for them, and the world as it was before. */
+const townIn = async (more = {}, opts = {}) => {
+  const from = small(), to = large(), look = (ref) => [hex(ref), hex(`{"ref":"${ref}"}`)]; for (const [w, all] of [[from, ['core-chair@1']], [to, ['core-chair@1', 'core-hut@1', 'core-road@1']]]) groundOf(w).fields[F.LOOKS] = all.map(look);
+  const e = ext({ from, to }), c = client(structuredClone(from), opts), pieces = { landBytes: 300 }; c.by.edit([{ op: 'set', node: 'a-3', field: F.NAME, value: hex('my chair') }]);
+  const said = await send(e, go(c, { ...pieces, ...more })); assert.equal(said.ok, true, JSON.stringify(said)); const before = structuredClone(from); before.nodes[2].fields[F.NAME] = hex('my chair'); return { c, e, before, sent: said.edits };
+};
+const asBefore = (c, before) => { assert.deepEqual(c.world.nodes, before.nodes, 'the world as it was, to the bit'); };
+test('after the world has started again, back takes all of it out, and what was there is the same to the bit', async () => {
+  const { c, e, before } = await townIn(); c.restart(); assert.equal((await undo(e, go(c))).code, 'undo.before-start');
+  const sent = c.log.length, listed = await back(e, go(c)); assert.deepEqual([listed.sent, listed.takes_away, listed.takes_land, listed.stays, listed.land_stays, c.log.length], [false, 2, 6, [], undefined, sent], JSON.stringify(listed));
+  const asks = await back(e, go(c, { yes: null, send: true })); assert.deepEqual([asks.code, c.log.length], ['extend.say-the-world', sent]);
+  const done = await back(e, go(c, { send: true })); assert.deepEqual([done.ok, done.things_left, done.stays, done.land_stays, done.not_as_it_was, done.changed_that_should_not], [true, 0, undefined, undefined, undefined, []], JSON.stringify(done)); asBefore(c, before);
+  const steps = c.log.slice(sent).map((r) => r.step.split('-')[0]); assert.deepEqual(steps, ['back', 'land', 'land', 'land', 'backdrop', 'kinds', 'ground'], 'the things, the land from outside in, then the rest');
+  assert.equal((await back(e, go(c, { send: true }))).code, 'extend.not-there'); assert.equal((await send(e, go(c))).ok, true, 'and it can come once more'); c.restart(); assert.equal((await back(e, go(c, { send: true }))).ok, true); asBefore(c, before);
+});
+test('cut short after any edit, or halfway through an undo when the world starts again, back goes on from there; a late answer is not asked twice', async () => {
+  const all = await (async () => { const { c, e } = await townIn(); c.restart(); return (await back(e, go(c, { send: true }))).edits; })(); assert.equal(all, 7);
+  for (let k = 1; k < all; k++) {
+    const { c, e, before } = await townIn(); c.restart(); let n = 0; const cut = await back(e, go(c, { send: true, after: () => { n++; }, stop: () => n >= k })); assert.deepEqual([cut.ok, cut.code, cut.edits], [false, 'extend.stopped', k]);
+    const rest = await back(e, go(c, { send: true })); assert.deepEqual([rest.ok, rest.edits], [true, all - k], `${k}: ${JSON.stringify(rest)}`); asBefore(c, before);
+  }
+  const { sent } = await townIn();
+  for (let k = 1; k < sent; k++) {
+    const { c, e, before } = await townIn(); let n = 0; await undo(e, go(c, { after: () => { n++; }, stop: () => n >= k })); c.restart();
+    const rest = await back(e, go(c, { send: true })); assert.equal(rest.ok, true, `${k}: ${JSON.stringify(rest)}`); asBefore(c, before);
+  }
+  for (const made of [true, false]) for (let k = 0; k < all; k++) {
+    const { c, e, before } = await townIn(); c.restart(); let n = 0; const call = async (r) => { if (r.op !== 'edit' || n++ !== k) return c.call(r); if (made) await c.call(r); return { ok: false, code: 'act.timed-out' }; };
+    const done = await back(e, go(c, { call, send: true })); assert.deepEqual([done.ok, done.edits], [true, all], `${k} ${made}: ${JSON.stringify(done)}`); asBefore(c, before);
+  }
+});
+test('back leaves what somebody changed, shaped, built or put there since, with the land that leads to it, and names it; once that is gone the rest goes', async () => {
+  const tile = (c, x) => groundOf(c.world).fields[F.TILES].find((t) => t[0] === x), shape = (c, x) => { const t = tile(c, x), was = t[2]; t[2] = bytes(new Int32Array((N + 1) ** 2).fill(700)); return () => { t[2] = was; }; };
+  const cases = {
+    'a chair on the land': [(c) => { const id = c.by.put(chairAt(c, -100, -20)); return () => c.by.edit([{ op: 'remove', node: id }]); }, (s) => s.land_stays.under.length === 1],
+    'a tile shaped': [(c) => shape(c, -3), (s) => s.land_stays.shaped[0].startsWith('-3,') && !s.land_stays.under.length],
+    'somebody\'s own land beside it': [(c) => { const g = groundOf(c.world).fields, t = structuredClone(tile(c, -4)); t[0] = -5; g[F.TILES].push(t); return () => { g[F.TILES] = g[F.TILES].filter((x) => x !== t); }; }, (s) => s.land_stays.beside.length === 1 && s.land_stays.tiles === 6],
+    'a chair in the hut': [(c) => { const id = c.by.put({ kind: 'eden:chair@1', parent: c.find('bigtown:hut').id }); return () => c.by.edit([{ op: 'remove', node: id }]); }, (s) => s.things_left === 1 && s.stays[0].with.length === 1 && s.land_stays.under.length === 1],
+  };
+  for (const [what, [does, is]] of Object.entries(cases)) {
+    const { c, e, before } = await townIn(); c.restart(); const undoes = does(c), was = structuredClone(c.world.nodes.filter((n) => !before.nodes.some((b) => b.id === n.id))), far_ = c.world.nodes[3].fields[F.PARAMS];
+    const listed = await back(e, go(c)); assert.ok(listed.land_stays, what);
+    const some = await back(e, go(c, { send: true })); assert.deepEqual([some.ok, some.changed_that_should_not], [true, []], `${what}: ${JSON.stringify(some)}`); assert.ok(is(some), `${what}: ${JSON.stringify(some)}`);
+    assert.deepEqual([c.world.nodes[3].fields[F.PARAMS], some.not_as_it_was.length > 0], [far_, true], `${what}: the backdrop stands beyond the land that stays`);
+    if (what.includes('chair')) assert.ok(c.world.nodes.some((n) => n.kind === 'eden:chair@1' && same(n, was.find((x) => x.id === n.id))), `${what}: just as they left it`);
+    undoes(); const rest = await back(e, go(c, { send: true })); assert.deepEqual([rest.ok, rest.things_left, rest.land_stays], [true, 0, undefined], `${what}: ${JSON.stringify(rest)}`); asBefore(c, before);
+  }
+  // the creator's own backdrop and look, chosen since, stay theirs; a thing of somebody's that is drawn by a look or is of a kind of the town keeps those
+  const { c, e, before } = await townIn(); c.restart(); c.by.edit([{ op: 'set', node: before.nodes[3].id, field: F.PARAMS, value: hex('{"mine":1}') }]); const mine = c.by.put({ ...chairAt(c, 4, 4), kind: c.find('bigtown:hut').kind, fields: { [F.DEF]: hex('core-hut@1') } });
+  const done = await back(e, go(c, { send: true })); assert.deepEqual([done.ok, done.not_as_it_was.map((x) => x.kind), textOf(c.world.nodes[3].fields[F.PARAMS])], [true, ['eden:far_land'], '{"mine":1}'], JSON.stringify(done));
+  assert.deepEqual([groundOf(c.world).fields[F.LOOKS].map(([ref]) => textOf(ref)), c.world.nodes.filter((n) => n.kind === 'souls:kind@1').map((n) => n.fields[1]), c.world.nodes.some((n) => n.id === mine)], [['core-chair@1', 'core-hut@1'], ['bigtown:hut@1'], true]);
+});
+test('back waits for a Soul on the land, says who is in the way, and goes on when they have left', async () => {
+  let asked = 0; const { c, e, before } = await townIn({}, { refuse: (r) => (r.ops?.some((o) => o.op === 'rows-out' && o.field === F.TILES) && asked++ < 3 ? { code: 'edit.terrain-under-soul', detail: 'Birch stands at (-100000, 0) mm, where the ground changes' } : null) }); c.restart();
+  assert.equal((await back(e, go(c, { send: true }))).ok, true); assert.equal(asked, 6); asBefore(c, before);
+  let there = true; const held = await townIn({}, { refuse: (r) => (there && r.ops?.some((o) => o.op === 'rows-out') ? { code: 'edit.terrain-under-soul', detail: 'Birch stands there' } : null) }); held.c.restart();
+  const stuck = await back(held.e, go(held.c, { send: true })); assert.deepEqual([stuck.ok, stuck.code, stuck.things_left, stuck.land_stays.tiles], [false, 'edit.terrain-under-soul', 0, 6]); assert.match(stuck.detail, /^Birch stands there; 1 edits are made, 0 things of big-town still stand/);
+  there = false; assert.equal((await back(held.e, go(held.c, { send: true }))).ok, true); asBefore(held.c, held.before);
+});
+test('back takes only the things where the record is missing or the world can\'t take rows out, and says so; what somebody put in one stays with it, by name', async () => {
+  for (const [opts, lost] of [[{ out: false }, false], [{}, true]]) {
+    const { c, e, before } = await townIn({}, opts); c.restart(); const more = lost ? { records: inMemory() } : {}, land = structuredClone(groundOf(c.world).fields[F.TILES]);
+    const listed = await back(e, go(c, more)); assert.deepEqual([listed.sent, listed.takes_away, listed.takes_land, listed.stays], [false, 2, undefined, []]); assert.match(listed.and, lost ? /not written down/ : /later release/);
+    const hutNow = c.find('bigtown:hut'), mine = c.by.put({ kind: 'eden:chair@1', parent: hutNow.id });
+    let stale = 1; const call = async (r) => (r.op === 'edit' && stale-- > 0 ? { ok: false, code: 'edit.stale', detail: 'the train changed its course' } : c.call(r)); // as its rails went
+    const some = await back(e, go(c, { ...more, call, send: true })); assert.deepEqual([some.ok, some.stays.map((x) => [x.kind, x.with.map((w) => w.id)]), some.changed_that_should_not], [true, [['bigtown:hut', [mine]]], []], JSON.stringify(some));
+    assert.ok(c.find('bigtown:hut') && !c.find('bigtown:road')); c.by.edit([{ op: 'remove', node: mine }]);
+    const done = await back(e, go(c, { ...more, send: true })); assert.deepEqual([done.ok, done.edits, done.changed_that_should_not], [true, 1, []], JSON.stringify(done)); assert.match(done.and, /its backdrop stay/);
+    assert.deepEqual(groundOf(c.world).fields[F.TILES], land); assert.equal(c.world.nodes.length, before.nodes.length + 2, 'the records of its own two kinds stay');
+  }
 });
 test('undo asks again while a Soul is in the way or the client still works on it, and says what stops it', async () => {
   const answers = ['daemon-not-answering', 'edit.body-stale', 'act.timed-out', 'edit.stale'], c = client(small(), { refuse: (r) => (r.op === 'undo' && answers.length ? { code: answers.shift() } : null) }); await send(ext(), go(c));
