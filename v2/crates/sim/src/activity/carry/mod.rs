@@ -1224,6 +1224,7 @@ impl Load {
             let edge = [grip[0] + sign * n[0], grip[1] + sign * n[1]];
             let off = len([at[0] - edge[0], at[1] - edge[1]]);
             if off > GRIP_REACH {
+                eprintln!("n27probe reach front {front:?} back {back:?} middle {middle:?} axis {a:?} sides {sides:?} own {own:?} paired {paired:?} stood {stood:?} off {off}");
                 let to = Load::stand_at(middle, a, [along, sign * (self.half_width + SIDE_REACH)]);
                 return Err(NoLift::OffGrip(OffGrip {
                     name: "carry-grip-out-of-reach",

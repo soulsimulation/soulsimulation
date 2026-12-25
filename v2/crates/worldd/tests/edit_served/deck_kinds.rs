@@ -519,7 +519,7 @@ fn deck_two_carry_a_plywood_sheet_and_a_crew_seats_a_two_by_four_across_two_seat
 }
 
 /// A thing a pair of hands carries, with a floor at its top `top_mm` up: `atelier:<name>`.
-pub(super) fn hand_panel(name: &str, top_mm: i64) -> String {
+fn hand_panel(name: &str, top_mm: i64) -> String {
     format!(
         r#"{{"format":"souls-entry/1","kind":"atelier:{name}","owner":"thing","geometry":{{"bounds_mm":[1600,{top_mm},1200],"floors":[{{"top_mm":{top_mm},"size_mm":[1600,1200]}}]}},"motion":{{"how":"two_hands"}},"loose":{{"ever":true}}}}"#
     )

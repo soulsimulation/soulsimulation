@@ -37,8 +37,7 @@ impl Times {
     }
 }
 
-/// The step's name in the log, for the checks of a carried load and of a part one holder lays down by itself: `None` for
-/// a joined build's other steps.
+/// The step's name in the log, for the checks of a carried load: `None` for a joined build's own steps.
 fn step(step: crate::assembly::Step) -> Option<&'static str> {
     use crate::assembly::Step;
     match step {
@@ -47,7 +46,6 @@ fn step(step: crate::assembly::Step) -> Option<&'static str> {
         Step::Together => Some("lifts"),
         Step::GenericLanding => Some("landing"),
         Step::LetDown => Some("let-down"),
-        Step::Laid => Some("lay-down"),
         _ => None,
     }
 }
@@ -109,7 +107,6 @@ mod tests {
     fn a_joined_builds_own_steps_are_not_said() {
         use crate::assembly::Step;
         assert_eq!(step(Step::GenericLanding), Some("landing"));
-        assert_eq!(step(Step::Laid), Some("lay-down"));
         assert_eq!(step(Step::Seated), None);
         assert_eq!(step(Step::Taken), None);
     }
