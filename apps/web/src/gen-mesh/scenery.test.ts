@@ -5,12 +5,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { SKY_DEPTH } from '../atmosphere/sky-depth.ts';
+import { BEFORE_SKY, SKY_DEPTH, seeTo, skyDepth } from '../atmosphere/sky-depth.ts';
 import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
-import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, roundPast, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
+import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, roundPast, STACK, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
 import { openSea, withinBox } from './scenery.mesh.ts';
 import { seaMurk, waterMaterial } from './water.ts';
 import { patchWaterSurface } from '../WorldWaterDetail.ts';
@@ -239,4 +239,17 @@ test('past what is given a way goes straight on, and only a stream bed in bends 
     const p = ways({ ...plain, strips: [{ pts: [[-2600, 700], [2600, 700]], w: 40, m }] }).geometry.attributes.position; let far = 0; for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getZ(i)) > 3000) far = Math.max(far, Math.abs(p.getZ(i) - 700)); return far;
   };
   assert.ok(off('scrub') <= 21, `${off('scrub')}`); assert.ok(off('wash') > 60, `${off('wash')}`);
+});
+
+test('sky, foot of the mountains, land, ways and ranges stand apart in steps of the depth buffer, rounding included (#10677)', () => {
+  const step = 2 / 2 ** 24, f = Math.fround;
+  for (const end of [2400, 6000]) {
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2400); seeTo(camera, end);
+    try {
+      // as the shader counts it (FAR_DEPTH), in 32 bits
+      const e = camera.projectionMatrix.elements, m22 = f(e[10]), m32 = f(e[14]), m = f(f(m32 / f(m22 + 1)) * f(0.88)), sky = f(SKY_DEPTH.value), before = SKY_DEPTH.value > 0.999995 ? f(sky - f(BEFORE_SKY)) : f(f(f(m22 * -m) + m32) / m);
+      const at = (o: number) => (sky - f(before + f(o))) / step, [foot, ground, over, ranges] = [at(STACK.foot), at(STACK.ground), at(STACK.over), at(STACK.ranges)];
+      assert.ok(foot >= 10, `the foot ${foot} steps before the sky`); assert.ok(ground - foot >= 2, `the land ${ground - foot} before the foot`); assert.ok(over - ground >= 2, `ways and sea ${over - ground} before the land`); assert.ok(ranges - over >= 2, `the ranges ${ranges - over} before them`);
+    } finally { SKY_DEPTH.value = skyDepth(2400); }
+  }
 });

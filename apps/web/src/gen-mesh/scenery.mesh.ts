@@ -21,7 +21,7 @@ import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
-import { BEHIND, beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, landGoesOn, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, roundPast, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
+import { beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, landGoesOn, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, roundPast, STACK, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
 
 type V2 = [number, number];
 type RGB = [number, number, number];
@@ -533,7 +533,7 @@ void main(){
   vec4 p = projectionMatrix * viewMatrix * vec4(wp, 1.0);
   // a fixed depth just in front of the sky dome (sky-depth.ts), nearer ranges a hair in front of farther ones, the foot below
   // the horizon behind the land that goes on past the view (beyond.ts)
-  float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${BEHIND.foot.toExponential()} : -far.z * ${RANGE_STEP.toExponential()});
+  float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${STACK.foot.toExponential()} : ${STACK.ranges.toExponential()} - far.z * ${RANGE_STEP.toExponential()});
   p.z = zn * p.w;
   gl_Position = p;
   vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vGoes = far.z > 0.0 ? 0.0 : D; vRises = e + 2.0 * sqrt(camH * uK); vFarTo = wp - cameraPosition;${sea ? ' vWater = water;' : ''}
