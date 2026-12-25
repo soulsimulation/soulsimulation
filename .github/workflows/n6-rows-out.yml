@@ -45,4 +45,4 @@ jobs:
             if cargo test --locked $3 > /tmp/without.log 2>&1; then tail -8 /tmp/without.log; echo "it passes without it"; exit 1; fi
             grep "panicked\|test result\|FAILED\|^error" -A2 /tmp/without.log | cut -c1-400 | head -20; cp /tmp/kept.rs "$1"; }
           red crates/replica/src/edit/mod.rs 's/if row_hash(row).is_some_and(|h| h\[..\] == hash\[..\])/if hash.len() == 32/' '-p replica --lib -- rows_go_out_by_their_hash'
-          red crates/sim/src/edit/terrain/mod.rs 's/    let on = match gone.is_empty() {/    let on = match !gone.is_empty() || gone.is_empty() {/' '-p worldd --test edit_served -- land_is_taken'
+          red crates/sim/src/edit/terrain/mod.rs 's/    let mut on = match gone.is_empty() {/    let mut on = match !gone.is_empty() || gone.is_empty() {/' '-p worldd --test edit_served -- land_is_taken'

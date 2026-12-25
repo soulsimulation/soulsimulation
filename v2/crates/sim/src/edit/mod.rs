@@ -42,7 +42,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Support};
 use replica::time::Micros;
 use replica::tree::Tree;
-use replica::world_model::{Audience, show};
+use replica::world_model::{Audience, plain, show};
 use safety::{Guard, Known, Who, guard, guard_kept_classes, guard_on};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -517,6 +517,12 @@ pub fn check_guarded_classes_with(
     let (_, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
     judge(live, &effects)?;
     crate::commit::check_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))
+}
+
+/// Whether `node` is somebody's body.
+fn is_body(tree: &Tree, node: Id) -> bool {
+    let mut links = tree.links_at(node).iter();
+    links.any(|e| plain(tree.ty(e).as_str()) == "souls:body-of")
 }
 
 /// An edit that says it was planned on a version the world has not reached.

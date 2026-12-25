@@ -40,7 +40,7 @@ use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
 use replica::tree::{F_BORROWS, Place, Tree};
 use replica::who_may::{F_ACCESS, F_OWNER};
-use replica::world_model::{Audience, named, plain, show};
+use replica::world_model::{Audience, named, show};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A fact of a thing.
@@ -642,12 +642,6 @@ fn alone<'a>(
     (out, again)
 }
 
-/// Whether `node` is somebody's body.
-fn is_body(tree: &Tree, node: Id) -> bool {
-    let mut links = tree.links_at(node).iter();
-    links.any(|e| plain(tree.ty(e).as_str()) == "souls:body-of")
-}
-
 /// Who is in `node` now, at any depth, and what is there that was not among `within`: with `deep` at any depth too, else
 /// in it directly. A game begun on it since is no thing: it ends with what it is played on, as it does when that is
 /// removed by hand.
@@ -658,7 +652,7 @@ fn others(tree: &Tree, node: Id, within: &BTreeSet<Id>, deep: bool) -> (Option<I
     while let Some(h) = stack.pop() {
         for &c in tree.children(h).unwrap_or(&[]) {
             let Some(n) = tree.node(c) else { continue };
-            if is_body(tree, n.id()) {
+            if super::super::is_body(tree, n.id()) {
                 who.get_or_insert(n.id());
             } else if within.contains(&n.id()) || !(deep || Some(h) == top) {
                 stack.push(c);
