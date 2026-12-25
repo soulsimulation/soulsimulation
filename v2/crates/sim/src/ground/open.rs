@@ -896,6 +896,7 @@ impl Index {
             }
             kids.extend(self.child_of(after, n));
         }
+        let lp = crate::laps::on("index: kids read");
         let mut parts = (*self.parts).clone();
         // Each changed child's bounds, before and after, and each changed gate's: each is cut again about itself
         // (#5216), never all that lies between two changes far apart.
@@ -950,6 +951,8 @@ impl Index {
         // on the terrain under it.
         // What stands on a child's floors is in no part of the scene, and a tread keeps clear of it all the same: who
         // may see the change is asked by how far it may reach, not by its part's bounds alone (#9451).
+        drop(lp);
+        let lp = crate::laps::on("index: near read");
         let reach = 2 * TREAD_DEPTH;
         // One read again may hold a floor that is one only while joined, and that floor may have come or gone: who
         // stands about it is asked in turn.
@@ -970,6 +973,7 @@ impl Index {
             let known = fills.len();
             for k in near {
                 asked.insert(k);
+                crate::laps::n("near read", 1);
                 let new = (beside.part(after, gh, k, now.as_deref()))
                     .ok_or("a child that cannot be read")?;
                 let old = &parts[&k];
@@ -994,6 +998,8 @@ impl Index {
             }
         }
         changed_bbs.append(&mut again);
+        drop(lp);
+        let lp = crate::laps::on("index: covers");
         // Ground cover, a water or terrain that changed makes a stretch of a neighbouring cover's edge high, or no
         // longer high (#9743): the ground is cut again along each such stretch. So too of a cover whose own thing the
         // edit is of, where that reads as it did.
@@ -1047,6 +1053,8 @@ impl Index {
         }
         // The ground's doorways are placed by the buildings they lead into (`Scene::ground_doorways`): read again, and
         // where one changed, the squares about it before and after are cut again with the change (S13).
+        drop(lp);
+        let lp = crate::laps::on("index: gates and waters");
         let gates = Scene::ground_doorways(after, gh).map_err(|_| "the ground's doorways")?;
         let gates_moved = gates != *self.gates;
         let gates = if gates_moved {
@@ -1107,6 +1115,8 @@ impl Index {
         // (least i, least j, most i, most j). Changes whose squares meet are cut together, from one scene of the box
         // about them; changes apart are cut apart. The squares that no change meets are left as they are, between two
         // changes (#5216) and beside a long one (#10541).
+        drop(lp);
+        let lp = crate::laps::on("index: groups");
         let doors = index.doorways(gh, after);
         let sq = SQUARE * 1000;
         type Group = ([i64; 4], BTreeSet<(i64, i64)>);
@@ -1135,11 +1145,15 @@ impl Index {
             }
             groups.push((group, met));
         }
+        drop(lp);
+        let _lp = crate::laps::on("index: cut");
+        crate::laps::n("groups", groups.len());
         let edges = Edges::of(&index.parts, index.terrain.as_deref());
         let mut out = Vec::new();
         let mut headroom = super::Headroom::default();
         for (_, met) in groups {
             let mut squares = Vec::new();
+            let lp = crate::laps::on("cut: terrain");
             let mut window: Option<[i64; 4]> = None;
             for (j, i) in met {
                 let s = (i as i32, j as i32);
@@ -1153,6 +1167,8 @@ impl Index {
                 terrain: Terrain::within(after, self.ground, window).map_err(|_| "the terrain")?,
                 ..Scene::default()
             };
+            drop(lp);
+            let lp = crate::laps::on("cut: scene");
             // Each water of this scene's index in the whole scene's waters, which lists every child's in order.
             let (mut all_waters, mut water_at) = (0u32, Vec::new());
             for &c in after.children(gh).ok_or("no ground")? {
@@ -1176,6 +1192,8 @@ impl Index {
                     .filter(|d| meets(&door_bb(d), &window))
                     .cloned(),
             );
+            drop(lp);
+            let lp = crate::laps::on("cut: prepare");
             let terrain = scene.terrain.clone();
             let only = squares.iter().copied().collect();
             let mut open = OpenGround(
@@ -1189,6 +1207,9 @@ impl Index {
                 None,
             );
             open.1 = terrain;
+            drop(lp);
+            let _lp = crate::laps::on("cut: squares");
+            crate::laps::n("squares", squares.len());
             for (i, j) in squares {
                 let p = open.cut_square(i, j);
                 headroom.update((i, j), open.headroom());

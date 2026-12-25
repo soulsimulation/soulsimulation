@@ -255,6 +255,8 @@ fn eden_many_things_taken_away_and_brought_back() {
                 })
                 .collect(),
         };
+        sim::laps::say();
+        println!("--");
         let copy = w.live.frozen();
         let t = Instant::now();
         let checked = check(e, &copy, &w.world).expect("the edit is checked");
@@ -273,6 +275,7 @@ fn eden_many_things_taken_away_and_brought_back() {
         let plan_ms = ms(t);
         drop(known);
         println!("take {n}: check {check_ms:.0} ms, plan {plan_ms:.0} ms");
+        sim::laps::say();
         let kept = planned.take_map().expect("the ground is kept");
         if whole {
             let guard = planned.guard();
@@ -301,6 +304,8 @@ fn eden_many_things_taken_away_and_brought_back() {
         };
         history.record(&before, &w.live, &done.part, None, when);
         println!("  ground {}", digest(&w.town));
+        sim::laps::say();
+        println!("--");
 
         let copy = w.live.frozen();
         let t = Instant::now();
@@ -316,6 +321,7 @@ fn eden_many_things_taken_away_and_brought_back() {
             .expect("the undo's guard");
         let guard_ms = ms(t);
         drop((known, stood));
+        sim::laps::say();
         println!("undo {n}: found {find_ms:.0} ms, guard {guard_ms:.0} ms; {}", said(&r));
         if whole {
             let found = guards_alike(

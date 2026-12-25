@@ -1920,6 +1920,7 @@ impl Town {
         part: &Part,
     ) -> Result<Rebuilt, String> {
         crate::commit::off_clock();
+        let lp = crate::laps::on("rebuild: before");
         // What the part changes is read in the tree before it is applied to it in place: no second copy (G3b).
         let prerequisites = Arc::new(Self::prerequisites(base, part));
         let words = Arc::new(Self::word_sets(base, part));
@@ -1981,8 +1982,12 @@ impl Town {
             .filter_map(|&f| Some((f, parent(base, f)?)))
             .collect();
         let (floors, looked) = (touched.clone(), looking(base, ground, &touched));
+        drop(lp);
+        let lp = crate::laps::on("rebuild: apply");
         base.apply(header, part)
             .map_err(|e| format!("{}: {}", e.name, e.detail))?;
+        drop(lp);
+        let lp = crate::laps::on("rebuild: after");
         // A floor whose last room went may have treads now, and depends on what stands about it from here on (#9584): its
         // child of the ground is read again even where nothing shows yet, so that the next change beside it is seen.
         let bared = !looking(base, ground, &floors).is_subset(&looked);
@@ -2006,9 +2011,13 @@ impl Town {
         // The open ground's scene as the part leaves it, read at most once for every class, and only when a class's cut
         // reaches the open ground's edge (#6290, [`Town::recut`]).
         let edge_scene = EdgeScene::new();
+        drop(lp);
+        let _lp = crate::laps::on("rebuild: classes");
         // One class's ground on its own basis: the standard class's, and each prepared class's with the same cut of
         // its own squares and the same read of its buildings (S13b), each built whole only when it must be.
         let class = |basis: &Basis| -> Result<(Fresh, Basis, Option<&'static str>), String> {
+            crate::laps::who(format!("{:?}", basis.size));
+            let _lw = crate::laps::on("class");
             let (mut why, mut joined) = (None, None);
             let fresh = if ways {
                 why = Some("a part that holds a floor, a stair or a ladder moved");
@@ -2060,6 +2069,7 @@ impl Town {
                     }
                 }
             };
+            let _lp = crate::laps::on("class: basis after");
             let mut after = match &fresh {
                 Fresh::Whole(g) => g.3.clone(),
                 Fresh::Squares(_, next, _) => next.clone(),
@@ -2214,6 +2224,7 @@ impl Town {
                     .collect(),
             )
         };
+        let lp = crate::laps::on("recut: index");
         let r = basis.index.recut(
             before,
             beside,
@@ -2236,6 +2247,8 @@ impl Town {
             .fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |e, &(i, j)| {
                 [e[0].min(i), e[1].min(j), e[2].max(i), e[3].max(j)]
             });
+        drop(lp);
+        let lp = crate::laps::on("recut: edge");
         let mut reached = [false; 4];
         for ((i, j), ..) in &r.squares {
             for (k, v) in [*i, *j, *i, *j].into_iter().enumerate() {
@@ -2275,6 +2288,8 @@ impl Town {
                 return Err("a change that moves the open ground's edge");
             }
         }
+        drop(lp);
+        let lp = crate::laps::on("recut: tops");
         let mut cut_open = (**open).clone();
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
         // open ground new ones; otherwise the terrain stays the one shared. Where they differ is kept (#6815).
@@ -2298,6 +2313,8 @@ impl Town {
         cut_open.doors =
             ground_doors(after, basis.index.ground()).map_err(|_| "the ground's doors")?;
         let gates_moved = r.gates_moved || cut_open.doors != open.doors;
+        drop(lp);
+        let lp = crate::laps::on("recut: squares put");
         let mut squares = Vec::new();
         // The links whose meets on a square cut again changed, and every link that meets a square whose pieces changed:
         // a meet joins the ground only where its middle lies on a piece, so the same meet may gain the ground or lose
@@ -2347,6 +2364,8 @@ impl Town {
             ..basis.clone()
         };
         let ground = basis.index.ground();
+        drop(lp);
+        let lp = crate::laps::on("recut: things");
         let mut things = things.clone();
         things.extend(crossed_at(after, &basis, filled));
         // A building near the change whose treads read otherwise for it: its floors are read again (#8213).
@@ -2392,6 +2411,9 @@ impl Town {
             }
         }
         let mut basis = basis;
+        drop(lp);
+        let lp = crate::laps::on("recut: read again");
+        crate::laps::n("things to read", things.len());
         let mut buildings = if things.is_empty() {
             Vec::new()
         } else {
@@ -2399,6 +2421,8 @@ impl Town {
             basis.joined = Arc::new(joined);
             bs
         };
+        drop(lp);
+        let _lp = crate::laps::on("recut: gates");
         // A link whose meets changed, or the pieces of a square it meets (#8213: a gate, as a step, has an end only
         // where its meet's middle lies on them), that no building holds, before the change or as read now, is the open
         // ground's own: a gate. The gates are read again, as a whole build reads them (without the links the buildings
@@ -2536,6 +2560,7 @@ impl Town {
                 terrain: open.tops.as_deref(),
                 about: about.as_ref(),
             };
+            let _l = crate::laps::on("again: one read");
             Building::read_checked(after, thing, Some(o), basis.size.radius_mm(), basis.room).ok()
         };
         // Each building of the group as read now, none for one gone.
@@ -2602,7 +2627,10 @@ impl Town {
         // buildings in.
         let mut others: BTreeMap<Id, Building> = BTreeMap::new();
         let mut close_of: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+        let lp = crate::laps::on("again: tree order");
         let order = tree_order(after, gh);
+        drop(lp);
+        let lp = crate::laps::on("again: group found");
         let in_order = |ids: &mut Vec<Id>| ids.sort_by_key(|id| order.get(id).copied());
         let mut queue: Vec<Id> = group.keys().copied().collect();
         while let Some(m) = queue.pop() {
@@ -2680,6 +2708,10 @@ impl Town {
                 queue.push(o);
             }
         }
+        drop(lp);
+        crate::laps::n("group", group.len());
+        crate::laps::n("others", others.len());
+        let _lp = crate::laps::on("again: joined");
         // Each one's steps, found among it, the buildings within its reach and those of the group whose reach meets
         // its own as they are now, in a whole build's order.
         let reaches: BTreeMap<Id, Vec<[i64; 4]>> = group

@@ -528,9 +528,14 @@ pub fn guard_kept_classes(
     crate::commit::off_clock();
     let g = known.ground;
     let mut after = before.frozen();
+    let lp = crate::laps::on("guard: cut");
     let r = cut(&mut after, header, g, known.versions, &known.basis, part)?;
+    drop(lp);
+    let _lp = crate::laps::on("guard: sides");
     let side = |map: &Map, links: &BTreeMap<Id, &Link>, fresh: &Fresh| -> Result<Guard, String> {
+        let lp = crate::laps::on("guard: map after");
         let a = map_after(g, &r.versions, map, links, fresh)?;
+        drop(lp);
         let b = (map.clone(), known.basis.tops());
         let sides = Sides::of((before, &after), part, header.zone, g, b, (a, r.tops()));
         Ok(Guard::of(before, part, Some(sides)))
@@ -587,9 +592,15 @@ impl Sides {
         (mut a, a_tops): (Map, Tops),
     ) -> Sides {
         a.shut_newly_kept(&b);
+        let lp = crate::laps::on("sides: one side");
         let b = Side::of(b, b_tops);
+        drop(lp);
+        let lp = crate::laps::on("sides: places");
         let places = places(before, zone, ground, &b.map);
+        drop(lp);
+        let lp = crate::laps::on("sides: filled");
         let (filled, near, unlisted) = filled_near(before, after, part, ground, &places, true);
+        drop(lp);
         Sides {
             filled,
             unlisted,

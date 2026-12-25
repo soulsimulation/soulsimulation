@@ -287,6 +287,7 @@ fn plan_with(
         0,
         &Defaults::default(),
     )?;
+    let lp = crate::laps::on("plan: part made");
     let bytes = encode(&Value::Map(BTreeMap::from([
         (1, Value::Bytes(copy.header().hash().to_bytes())),
         (
@@ -296,18 +297,27 @@ fn plan_with(
     ])))
     .map_err(|e| refused("encoding", e.to_string()))?;
     let part = Part::read(&bytes).map_err(|r| refused(r.name, r.detail))?;
+    drop(lp);
     if let Some(g) = ground {
+        let _l = crate::laps::on("plan: on_ground");
         on_ground(copy, g, &part)?;
     }
     // A solid through another thing's solid (#8001): found here, off the clock; refused on the commit tick, where the
     // world's joint types set joined parts aside, after the bodies the guard judges there.
+    let lp = crate::laps::on("plan: overlaps");
     let overlaps = match ground {
         Some(g) => safety::overlaps(copy.tree(), copy.header(), g, &part)
             .map_err(|e| refused("edit.unchecked", e))?,
         None => Vec::new(),
     };
+    drop(lp);
+    let lp = crate::laps::on("plan: stood");
     let stood = ground.map(|g| safety::stood(copy.tree(), g, &part));
+    drop(lp);
+    let lp = crate::laps::on("plan: terrain");
     let terrain = terrain::guard(copy.tree(), copy.header(), ground, &checked, &part)?;
+    drop(lp);
+    let _lp = crate::laps::on("plan: guard");
     let (guard, map) = guard(&part).map_err(|e| refused("edit.unchecked", e))?;
     Ok(Planned {
         checked,
