@@ -6,16 +6,32 @@
 #   gh workflow run install-v2.yml --ref main                      (the dry run: the plan)
 #   gh workflow run install-v2.yml --ref main -f action=apply
 #   gh workflow run install-v2.yml --ref main -f action=uninstall
+# On a machine that has worlds an apply refuses unless it also gets `-f machine_has_worlds=true`: a release is how such
+# a machine moves. The launcher and the three unit files no release lays go there on their own (#9982), as the release
+# the machine runs built them, with no build here and no service started, stopped or restarted:
+#   gh workflow run install-v2.yml --ref main -f action=launcher-plan -f commit=<the release's commit>
+#   gh workflow run install-v2.yml --ref main -f action=launcher-apply -f commit=<the same> -f list=<the hash of its files.json>
+#   gh workflow run install-v2.yml --ref main -f action=launcher-undo
 # Runbook: v2/docs/runbook/install.md.
 name: install-v2
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: plan (the dry run, changes nothing), apply, or uninstall
+        description: plan (the dry run, changes nothing), apply, uninstall, or the launcher alone
         type: choice
-        options: [plan, apply, uninstall]
+        options: [plan, apply, uninstall, launcher-plan, launcher-apply, launcher-undo]
         default: plan
+      machine_has_worlds:
+        description: apply only - install over the release of a machine that has worlds
+        type: boolean
+        default: false
+      commit:
+        description: launcher-plan, launcher-apply - the commit of the release the machine runs
+        default: ''
+      list:
+        description: launcher-apply - the hash of files.json, from the summary of that release's own run
+        default: ''
 permissions:
   contents: read
 # release.yml's group: an install never runs beside a release on the same machine
@@ -40,10 +56,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !startsWith(inputs.action, 'launcher-') }}
         with: { node-version: 22 }
       - name: The test (nothing it writes is today's system's)
+        if: ${{ !startsWith(inputs.action, 'launcher-') }}
         run: bash v2/tools/ops/install.sh check
       - name: Build the programs and the page's WASM
+        if: ${{ !startsWith(inputs.action, 'launcher-') }}
         working-directory: v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
@@ -56,6 +75,7 @@ jobs:
           cargo build -p replica --release --target wasm32-unknown-unknown --locked
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
       - name: The pinned body assets
+        if: ${{ !startsWith(inputs.action, 'launcher-') }}
         # X2: the page folder holds only the body files; the pairing card is the old page's (soul-game.caddy). The new
         # page is not built: its packages are installed for the preparation's renderer closure (three, zod) alone.
         run: |
@@ -63,12 +83,14 @@ jobs:
           node v2/tools/import-body/prepare.mjs --out "$RUNNER_TEMP/body-assets"
           node v2/tools/ops/release/bodies.ts --from "$RUNNER_TEMP/body-assets" --out "$RUNNER_TEMP/page"
       - name: The served client
+        if: ${{ !startsWith(inputs.action, 'launcher-') }}
         # The `soul` release v2/client/release.json pins, fetched and checked by hash (#7362), as release-v2 serves it;
         # never built from a copy of the client. While soulsimulation/soul is internal, SOUL_READ_TOKEN reads it.
         env:
           GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
         run: node v2/client/pin.mjs served --out "$RUNNER_TEMP/client"
       - name: Bundle
+        if: ${{ !startsWith(inputs.action, 'launcher-') }}
         run: bash v2/tools/ops/install.sh bundle "$RUNNER_TEMP/bundle" v2/target/release "$RUNNER_TEMP/page" "" "$RUNNER_TEMP/client"
       - name: SSH
         env:
@@ -86,9 +108,18 @@ jobs:
         env:
           INSTALL_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           ACTION: ${{ inputs.action }}
+          HAS_WORLDS: ${{ inputs.machine_has_worlds }}
+          COMMIT: ${{ inputs.commit }}
+          LIST: ${{ inputs.list }}
         run: |
+          case $ACTION in
+            launcher-plan) what=(launcher plan "$COMMIT") ;;
+            launcher-apply) what=(launcher apply "$COMMIT" "$LIST") ;;
+            launcher-undo) what=(launcher undo) ;;
+            *) what=("$ACTION" "$RUNNER_TEMP/bundle"); [ "$HAS_WORLDS" != true ] || what+=(--machine-has-worlds) ;;
+          esac
           set +e
-          bash v2/tools/ops/install.sh remote "$ACTION" "$RUNNER_TEMP/bundle" 2>&1 | sed -u -E -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' -e 's/\[[0-9a-fA-F:]*:[0-9a-fA-F:]+\]/<ip6>/g' | tee "$RUNNER_TEMP/install.txt"
+          bash v2/tools/ops/install.sh remote "${what[@]}" 2>&1 | sed -u -E -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' -e 's/\[[0-9a-fA-F:]*:[0-9a-fA-F:]+\]/<ip6>/g' | tee "$RUNNER_TEMP/install.txt"
           status=${PIPESTATUS[0]}
           { echo "install.sh $ACTION exit $status"; echo '```'; cat "$RUNNER_TEMP/install.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status

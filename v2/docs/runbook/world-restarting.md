@@ -314,7 +314,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   `worldd serve --dir $WORLDS_ROOT/worlds/<world>`, the world folder `worldd seed` made and `place-world.sh` placed (C1).
 - **Limits per world** go in `/etc/systemd/system/worldd@<world>.service.d/limits.conf`. Never write it by hand: to
   set a world's cap, add its slug to `v2/tools/ops/units/world-limits.json` (`"eden": { "memory_max": "4G",
-  "memory_low": "2G", "start_within_s": 600 }`) and install a build (`install.sh apply`), which writes the file for each listed world placed
+  "memory_low": "2G", "start_within_s": 600 }`) and install a build (`install.sh apply`, on a machine with worlds `--machine-has-worlds`, [install.md](install.md#running-it)), which writes the file for each listed world placed
   on the machine (`world-limits.mjs`, slug to instance through the world-authority map) and runs `systemctl
   daemon-reload`; the cap applies at the world's next start, or at once with `memory-bounds.sh apply` (below). A
   world not listed keeps the unit's `MemoryMax=2G`. Each world's own `MemoryMax` is what ends a world that overruns, so

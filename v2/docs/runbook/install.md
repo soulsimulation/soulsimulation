@@ -140,6 +140,50 @@ bash <bundle>/install.sh apply --from <bundle>
 bash <bundle>/install.sh uninstall
 ```
 
+**On a machine that has worlds** (a folder under `/var/lib/souls/worlds/worlds`) an apply refuses, changing nothing,
+unless it is told so by name: `--machine-has-worlds`, in the workflow `-f machine_has_worlds=true` (#9982). It would
+put its own programs, origin and scripts over those the last release laid, and new worlds are then refused
+(`placement-build-mismatch`) until the next release. Such a machine moves by a release ([release.md](../release.md)).
+
+## The launcher alone
+
+A release lays neither the launcher (`supervisor`, which is also the alarm daemon's program) nor the units
+`worldd@.service`, `souls-gateway@.service` and `souls-agents.service`. It builds the launcher and stages the four
+files, with `files.json` naming each by its SHA-256, under `/var/lib/souls/releases/<commit>/launcher/` (#9982). One
+step lays those bytes on a machine that runs that release; nothing is built again:
+
+```sh
+gh workflow run install-v2.yml --ref main -f action=launcher-plan -f commit=<commit>
+gh workflow run install-v2.yml --ref main -f action=launcher-apply -f commit=<commit> -f list=<the hash of files.json>
+gh workflow run install-v2.yml --ref main -f action=launcher-undo
+```
+
+- **plan** names each file with its hash now and then, the unit settings that change (of a setting that goes, only the
+  name), and what runs, by number. It changes nothing.
+- **apply** wants the hash of `files.json` as that release's own run printed it (its summary, `files.json <hash>`), so
+  what it lays is what that run built. It works on root's own copies, checked after the copy. It refuses, changing
+  nothing, when the machine's `gatewayd` or `directoryd` is not that release's, when a file is not what the list names,
+  when the release carries no launcher, or when the launcher does not start. Run again, it changes nothing.
+- **Nothing is started, stopped or restarted.** Each world, gateway, the relay and the alarm daemon keep their process.
+  A world starts by the new launcher when it next starts; the alarm daemon stays the old program until
+  `systemctl restart souls-alarms` or the next boot. systemd reads the units again at once, so a changed limit, or what
+  a unit does when its service ends, holds from then on.
+- **undo** puts back the files that stood there before the last apply, kept in `/etc/souls/launcher-before` (root's
+  alone). It refuses when another hand laid one of them since. If systemd refuses a unit, apply puts all back itself; an
+  apply that was killed half way leaves a mark, the next apply refuses, and undo puts everything back.
+
+**How old is a machine's launcher?** One command, read only, from a checkout with the full history:
+
+```sh
+INSTALL_TARGET=<ssh target> bash v2/tools/ops/install.sh remote launcher which
+```
+
+It names the commit the installed launcher was built from (by its hash, when a release on the machine names it; else by
+the install run that was under way when the file was laid), the changes to it and its unit files since, and whether the
+alarm daemon still runs an older one. The workflow does not offer it: its log is public.
+
+`v2/tools/ops/tests/launcher-step.sh` runs all of this under a real systemd (`sleep-linux.yml`).
+
 ## Installed migration commands
 
 The workflow builds the world importer from the same checked-out head and locked release build as the serving
