@@ -23,7 +23,10 @@ import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
 import { plainly, programsThere, type Whole } from './first-picture.ts';
+import { lookWarn } from './material-hooks.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
+import { arrivalMark } from '../../arrival-marks.ts';
+import { AsPage } from './as-page.ts';
 import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
 
@@ -207,6 +210,8 @@ export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene
   shell: { mask: ShellMask; is: (mesh: THREE.Mesh) => boolean } | null;
   /** How the scene is drawn: what was left out for want of a program is drawn again in the next frame. */
   whole?: Whole;
+  /** The first map from above, while the rest of the programs is still being linked: without what has none. `renew` once they are there. */
+  roughly?: Whole | null;
   /** No closed hall is to come here: the record names none, or it was looked for and is not there. */
   noHall: boolean;
   /** The height of the ground, null where there is none. */
@@ -223,6 +228,8 @@ const PLAN_MS = 1.5;
 const SETTLE = 30;
 /** How far a layer goes towards its new value each time it is worked out. */
 const EASE = 0.3;
+/** So many seconds the first map waits for the programs of its roofs; then it is made without those that are missing, and the light comes. */
+const ROOFS_AT_MOST = 10;
 /** Seconds in which the light comes up after a page has opened. */
 const COMES_UP = 1.5;
 /** Frames between two times the hall's light is worked out, and how far it goes towards the new value each time. */
@@ -252,6 +259,7 @@ export class GroundLight {
   drawings = 0;
   private readonly lit = map(LIT, true, THREE.HalfFloatType, 2);
   private readonly roof = map(LIT, false);
+  private readonly asPage = new AsPage(DRAWN / 2);
   private readonly flat = map(LIT / 2, false);
   private readonly wide = map(LIT / 2, false);
   private readonly house = map(LIT, false);
@@ -316,8 +324,24 @@ export class GroundLight {
 
   /** Are the programs of its own passes there? Asks for all of them the first time. */
   there(renderer: THREE.WebGLRenderer): boolean {
-    return this.made ||= programsThere(renderer, [[this.smooth, this.flat], [this.closed, this.wide], [this.together, this.house], [this.strip, this.next.ground], [this.carry, this.other.target],
-      [this.shine, this.lit], [this.rays, this.grid.target], [this.asks, this.facts], [this.notes, this.grid.target], [this.sums, this.shell], [this.sends, this.sent]]);
+    return this.made ||= programsThere(renderer, this.passes());
+  }
+  /** Draws each of them once, a few in a frame, before there is anything to see: in the first frame with the light the driver would finish all of
+   *  them in one go. True once that is done, and what they left in the targets that are only ever blended into is gone. Nothing of it is seen, so an
+   *  error in one costs nothing: it is said, and the next follows. */
+  tried(renderer: THREE.WebGLRenderer, whole: Whole): boolean {
+    if (this.clean) return true;
+    const all = this.passes(), was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
+    try { while (this.tries < all.length) { const [using, to] = all[this.tries]; try { if (!whole(() => this.fill(renderer, using, to as THREE.WebGLRenderTarget))) return false; } catch (e) { lookWarn("a draw of the ground's light beforehand", e); } this.tries++; } this.wipe(renderer); return this.clean = true; } finally { renderer.setRenderTarget(was, face, level); }
+  }
+  private tries = 0; private clean = false;
+  private wipe(renderer: THREE.WebGLRenderer) {
+    const colour = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha(); renderer.setClearColor(0, 0);
+    try { for (const t of [this.sent, this.grid.target, this.other.target]) { renderer.setRenderTarget(t as THREE.WebGLRenderTarget, 0); renderer.clear(true, false, false); } } finally { renderer.setClearColor(colour, alpha); }
+  }
+  private passes(): (readonly [THREE.ShaderMaterial, THREE.RenderTarget])[] {
+    return [[this.smooth, this.flat], [this.closed, this.wide], [this.together, this.house], [this.strip, this.next.ground], [this.carry, this.other.target],
+      [this.shine, this.lit], [this.rays, this.grid.target], [this.asks, this.facts], [this.notes, this.grid.target], [this.sums, this.shell], [this.sends, this.sent], [this.asPage.copying, this.next.colour]];
   }
   private made = false;
   /** Once a frame, before the page draws. */
@@ -345,7 +369,7 @@ export class GroundLight {
       if (this.going && this.walled <= 0) this.leave();
       const u = groundLight; u.uGroundLight.value = this.grid.target.texture as THREE.Data3DTexture; u.uGroundLightMin.value.copy(this.grid.min); u.uGroundLightSize.value.copy(this.grid.size);
       const around = groundAhead(now.eye, now.target, tuning.across); u.uGroundLightAround.value.set(around.x, 0, around.z, FADED * tuning.across);
-      this.here = shot ? 1 : Math.min(1, this.here + now.dt / COMES_UP); u.uGroundLightOn.value = this.here;
+      this.here = shot ? 1 : Math.min(1, this.here + now.dt / COMES_UP); u.uGroundLightOn.value = this.here; arrivalMark('ground-light');
     } finally { renderer.setRenderTarget(was, face, level); }
   }
   private nextLayer(now: GroundLightNow, ease: number) { this.gather(now, this.layer, ease); this.layer = (this.layer + 1) % LAYERS; }
@@ -367,6 +391,8 @@ export class GroundLight {
   /** Draw it all anew: the values changed. */
   forget() { this.leave(); this.planning = null; this.noHall = null; this.ready = this.filled = false; this.work = null; this.frames = this.here = 0; this.lookedAt = this.drawnAt = -Infinity; groundLight.uGroundLightOn.value = 0; }
 
+  /** Draw the map from above anew when it is next looked at: the light goes over to it as it does when things change. */
+  renew() { this.key = NaN; this.work = null; this.lookedAt = this.drawnAt = -Infinity; }
   private movedOn({ eye, target, tuning }: GroundLightNow) { const at = this.seen.place; return this.ready && groundMiddle(eye, target, tuning.across, at) !== at; }
   private plan(now: GroundLightNow) {
     const { scene, eye, target, seconds, tuning, shot } = now, was = this.ready ? this.seen.place : null, middle = groundMiddle(eye, target, tuning.across, was);
@@ -381,15 +407,15 @@ export class GroundLight {
   }
 
   private step(now: GroundLightNow) {
-    const w = this.work!, { renderer, tuning, whole = plainly } = now, half = tuning.across / 2;
-    // a quarter at a time: first what lies on the ground, then the roofs over it
+    const w = this.work!, { renderer, tuning, seconds } = now, whole = now.whole ?? plainly, half = tuning.across / 2;
+    // a quarter at a time: first what lies on the ground, then the roofs over it. Only the first may be rough: no one but this map asks for the roofs' programs, and without them every room is open ground
     const quarter = w.part % 4, px = (w.part < 4 ? DRAWN : LIT) / 2, i = quarter % 2, j = quarter >> 1, top = w.level + tuning.cut;
     const left = -half + i * half, bottom = -half + j * half, part = [i * px, j * px, px, px] as const;
-    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!whole(() => this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked))) return; }
-    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!whole(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked))) return; }
+    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!(now.roughly ?? whole)(() => this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked))) return; }
+    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); const up = seconds - this.drawnAt > ROOFS_AT_MOST; if (!whole(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked), false, up) && !up) return; }
     if (++w.part < 8) return;
     this.understand(renderer, tuning);
-    this.work = null; this.drawings++; this.ready = true;
+    this.work = null; this.drawings++; this.ready = true; if (!now.roughly) arrivalMark('ground-light-whole');
     [this.seen, this.next] = [this.next, this.seen];
     this.move(renderer, tuning);
   }
@@ -421,7 +447,8 @@ export class GroundLight {
       shadowMap.autoUpdate = shadowMap.needsUpdate = false;
       renderer.toneMappingExposure = DIMMED; renderer.autoClear = true; renderer.setClearColor(0, 0); if (over) depth.setClear(0);
       to.viewport.set(...(part ?? [0, 0, to.width, to.height])); to.scissor.copy(to.viewport); to.scissorTest = part !== null;
-      renderer.setRenderTarget(to); renderer.render(scene, by);
+      if (over) { renderer.setRenderTarget(to); renderer.render(scene, by); }
+      else { renderer.setRenderTarget(this.asPage.target(renderer, scene, to.viewport.z, to.viewport.w)); renderer.render(scene, by); this.asPage.copy(renderer, to); }
     } finally {
       left.forEach((o, i) => { o.layers.mask = masks[i]; });
       hooked.forEach((o, i) => { const had = hooks[i]; if (had) Object.defineProperty(o, 'onBeforeRender', had); else delete (o as Partial<THREE.Object3D>).onBeforeRender; });
@@ -527,7 +554,7 @@ export class GroundLight {
     this.eye.up.set(...upFor(n)); this.eye.lookAt(new THREE.Vector3(...LOOKS[n]).add(this.eye.position)); this.eye.updateMatrixWorld(true);
     if (!(now.whole ?? plainly)(() => this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye))) return;
     if (++h.next < 12) return;
-    h.thick = thickPanes(glass, now.glass ?? {}); h.seen = true;
+    h.thick = thickPanes(glass, now.glass ?? {}); h.seen = true; arrivalMark('ground-light-walls');
     const u = this.sums.uniforms; u.uSeen.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.sums, this.shell); this.frames = 0;
     if (h !== this.coming) return;
     h.lit = this.hall!.lit; this.drop(this.hall); this.hall = h; this.coming = null; this.changing = GOES_OVER; // what the last one sent is still there, and changes from that
@@ -577,7 +604,7 @@ export class GroundLight {
   private readonly asks = screen({
     uOpen: { value: null }, uUnder: { value: null }, uMin: { value: new THREE.Vector2() }, uAcross: { value: 1 }, uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 },
     uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) },
-    uHall: { value: null }, uHallMin: { value: null }, uHallSize: { value: null }, uHallFoot: { value: 0 },
+    uHall: { value: null }, uHallMin: { value: new THREE.Vector2() }, uHallSize: { value: new THREE.Vector2() }, uHallFoot: { value: 0 },
   }, /* glsl */`
     uniform sampler2D uOpen, uUnder, uHall; uniform vec2 uMin, uHallMin, uHallSize; uniform float uAcross, uSkyLod, uSkyPower, uHallFoot; uniform samplerCube uSky;
     uniform highp sampler3D uVolume; uniform vec3 uVolumeMin, uVolumeSize, uVolumeLight;
@@ -713,7 +740,7 @@ export class GroundLight {
   }
 
   dispose() {
-    if (this.over) return; this.over = true; this.forget(); groundLight.uGroundLight.value = null;
+    if (this.over) return; this.over = true; this.forget(); this.asPage.dispose(); groundLight.uGroundLight.value = null;
     for (const s of [this.seen, this.next]) { s.colour.depthTexture?.dispose(); s.colour.dispose(); s.ground.dispose(); }
     for (const t of [this.lit, this.roof, this.flat, this.wide, this.house, this.facts, this.shell, this.sent, this.grid.target, this.other.target]) t.dispose();
     for (const m of [this.fromUnder, this.smooth, this.closed, this.together, this.strip, this.carry, this.shine, this.rays, this.asks, this.sums, this.sends, this.notes]) m.dispose();
