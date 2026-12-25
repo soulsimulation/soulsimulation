@@ -24,8 +24,7 @@ export const volume = {
   limit: 0.3,
   /** Metres per cell. */
   cell: 2.2,
-  /** Cells to push a sample out along the surface's normal, so a wall does not read what is behind it. Where houses
-   *  stand (light-volume.ts, `houses`) at least `PAST_A_WALL`. */
+  /** Cells to push a sample out along the surface's normal, so a wall does not read what is behind it. */
   push: 0.5,
   /** The walls that keep the light in (patterns as in `subjects`); none: it fades out at the sides of the box. */
   shell: [] as string[],
@@ -73,7 +72,7 @@ const FILL_MS = 2;
 const FADE_IN_S = 1.5;
 /** Seconds, at least: from the light of the lamps as they were to that of the lamps as they are. */
 const GOES_OVER_S = 2;
-let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling: { fill: VolumeFill; lamps: VolumeLamp[]; outside: VolumeLamp[]; push: number } | null = null, fade = 0, version = 0;
+let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling: { fill: VolumeFill; lamps: VolumeLamp[]; outside: VolumeLamp[] } | null = null, fade = 0, version = 0;
 let over: VolumeFade | null = null, atOnce = true;
 let walls: ShellMask | null = null, building: ShellMask | null = null, shellFound = '', handed: string | null = null;
 /** The shell the light stays in, for the light its walls send back (groups/bounce.ts), which needs it by day too: `wanted`. */
@@ -83,8 +82,6 @@ export const volumeShell = { wanted: false, get now(): ShellMask | null { return
 export const volumeLamps = { get all() { return lamps; }, get version() { return version; }, clusters: (size: number): LampCluster[] => lampClusters(lamps, size) };
 
 const sphere = new THREE.Sphere(), matrix = new THREE.Matrix4(), point = new THREE.Vector3();
-/** From here on a cell on the wall's other side has no say: one cell does for a wall along the cells, a wall across them needs a little more. */
-const PAST_A_WALL = 1.25;
 /** The space inside a house that publishes it (`userData.innerBox`, in that group's own measure), as it stands in the world. */
 export function houseOf(o: THREE.Object3D): House | null {
   const b = o.userData.innerBox as readonly number[] | undefined; if (!b) return null;
@@ -231,7 +228,7 @@ registerLookFrame({
     if (building?.step(until - performance.now())) { walls = building.closed ? building : null; building = null; found = ''; if (!day) { const houses: House[] = []; refill(standing(findLamps(scene, record, undefined, houses)), houses, record, box); } }
     if (day) return;
     if (filling?.fill.step(until - performance.now())) {
-      show(filling.fill, box, filling.push, atOnce || shot); atOnce = false; lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
+      show(filling.fill, box, v.push, atOnce || shot); atOnce = false; lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
     }
     if (!uniforms.uVolume.value) return;
     if (over) goOver(renderer, dt);
@@ -244,5 +241,5 @@ function refill(all: readonly VolumeLamp[], houses: readonly House[], { volume: 
   const shell = walls, out = (l: VolumeLamp) => !!shell?.outside(l.x, l.y, l.z), next = all.filter((l) => !out(l)), key = `${lampsKey(all)}|${shell ? shellFound : ''}|${housesKey(houses)}`;
   if (key === found) return;
   found = key;
-  filling = { lamps: next, outside: all.filter(out), push: houses.length > 1 ? Math.max(PAST_A_WALL, v.push) : v.push, fill: new VolumeFill(box, next, { ...v, houses, ...(shell && { mask: (x: number, y: number, z: number) => shell.share(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
+  filling = { lamps: next, outside: all.filter(out), fill: new VolumeFill(box, next, { ...v, houses, ...(shell && { mask: (x: number, y: number, z: number) => shell.share(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
 }

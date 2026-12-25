@@ -18,7 +18,10 @@ export type VolumeLamp = {
 /** The space inside a house's outer walls, upright, in world metres: its middle, its half widths along its own two axes, the
  *  cosine and sine of its turn, and from where to where it stands. */
 export type House = { x: number; z: number; halfX: number; halfZ: number; cos: number; sin: number; low: number; high: number };
-const inPlan = (h: House, x: number, z: number) => { const dx = x - h.x, dz = z - h.z; return Math.abs(dx * h.cos - dz * h.sin) <= h.halfX && Math.abs(dx * h.sin + dz * h.cos) <= h.halfZ; };
+/** Metres from a house's inside to a place on the ground; 0 within. */
+const beside = (h: House, x: number, z: number) => { const dx = x - h.x, dz = z - h.z; return Math.hypot(Math.max(0, Math.abs(dx * h.cos - dz * h.sin) - h.halfX), Math.max(0, Math.abs(dx * h.sin + dz * h.cos) - h.halfZ)); };
+/** Cells: so far behind a wall's face it still reads, half a cell off the wall and between eight cells. */
+const BEHIND = 0.75;
 export type VolumeOptions = {
   /** Metres per cell, about: the box is cut into whole cells. */
   cell: number;
@@ -30,8 +33,8 @@ export type VolumeOptions = {
   limit: number;
   /** 0 (dark) to 1 at a cell's centre, for light that must stay on one side of a wall. */
   mask?: (x: number, y: number, z: number) => number;
-  /** A lamp in one of them gives nothing inside another (#10564); the open ground it lights as before. A lamp that stands in none
-   *  lights them all. */
+  /** A lamp in one of them gives nothing inside another, nor in the other's walls and right outside them, where its rooms still
+   *  read (#10564); the open ground it lights as before. A lamp that stands in none lights them all. */
   houses?: readonly House[];
 };
 /** Writes the finished numbers for the card (three's half floats), a slice at a time with the rest. */
@@ -63,7 +66,7 @@ export class VolumeFill {
   private readonly fall = new Float32Array(LUT + 1);
   private readonly pull = new Float32Array(LUT + 1);
   private readonly houses: readonly House[];
-  /** Which house a cell lies in, from 1; 0: none. */
+  /** Which house a cell lies in, or is right behind the walls of, from 1; 0: none. */
   private readonly houseOf: Uint16Array | null;
   private lamp = 0;
   private slice = 0;
@@ -89,18 +92,21 @@ export class VolumeFill {
     return true;
   }
   private where(): Uint16Array {
-    const { box, houses } = this, { nx, ny, nz, dx, dy, dz } = this.grid, of = new Uint16Array(nx * ny * nz);
+    const { box, houses } = this, { nx, ny, nz, dx, dy, dz } = this.grid, of = new Uint16Array(nx * ny * nz), behind = BEHIND * Math.max(dx, dz), near = new Float32Array(nx * nz).fill(Infinity);
     const cells = (from: number, to: number, min: number, d: number, n: number) => [Math.max(0, Math.ceil((from - min) / d - 0.5)), Math.min(n - 1, Math.floor((to - min) / d - 0.5))];
     for (const [n, h] of houses.entries()) {
-      const c = Math.abs(h.cos), s = Math.abs(h.sin), wide = h.halfX * c + h.halfZ * s, deep = h.halfX * s + h.halfZ * c;
+      const c = Math.abs(h.cos), s = Math.abs(h.sin), wide = h.halfX * c + h.halfZ * s + behind, deep = h.halfX * s + h.halfZ * c + behind;
       // its floor is read from the cell the floor lies in, whose middle may be under it
       const [i0, i1] = cells(h.x - wide, h.x + wide, box[0], dx, nx), [j0, j1] = cells(h.low - dy / 2, h.high, box[1], dy, ny), [k0, k1] = cells(h.z - deep, h.z + deep, box[2], dz, nz);
-      for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) if (inPlan(h, box[0] + (i + 0.5) * dx, box[2] + (k + 0.5) * dz)) for (let j = j0; j <= j1; j++) of[(k * ny + j) * nx + i] = n + 1;
+      for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) {
+        const q = k * nx + i, far = beside(h, box[0] + (i + 0.5) * dx, box[2] + (k + 0.5) * dz); if (far > behind || far > near[q]) continue; // behind two walls the nearer one's house counts
+        near[q] = far; for (let j = j0; j <= j1; j++) of[(k * ny + j) * nx + i] = n + 1;
+      }
     }
     return of;
   }
   /** The house a lamp is in, by its place on the ground: a published one's height is that of its kind, not of its room. */
-  private home(x: number, z: number): number { let n = this.houseOf ? this.houses.length : 0; while (n > 0 && !inPlan(this.houses[n - 1], x, z)) n--; return n; }
+  private home(x: number, z: number): number { let n = this.houseOf ? this.houses.length : 0; while (n > 0 && beside(this.houses[n - 1], x, z) > 0) n--; return n; }
   private add({ x, y, z, weight }: VolumeLamp) {
     const home = this.home(x, z), of = home ? this.houseOf : null;
     const { cells, fall, pull, box } = this, { nx, ny, nz, dx, dy, dz } = this.grid, { reach } = this.options, r2 = reach * reach, scale = LUT / r2;
