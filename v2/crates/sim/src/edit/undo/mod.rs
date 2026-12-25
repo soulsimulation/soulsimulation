@@ -56,8 +56,11 @@
 //!   when none was made since is told so by a name of its own, [`BEFORE_START`] (#10099).
 //! - **The one that is meant (#10541).** An undo or a redo may name its edit by its number in that list. That one is
 //!   turned, wherever it is among those kept, and no other: what newer edits wrote stays as they left it, fact by fact, as
-//!   what a Soul changed does; a thing that this one placed and a newer one changed stays with it. When it is not there to turn, for it was turned already, it is refused [`NOT_KEPT`]. So one
-//!   that is sent twice, or after an edit from the creator's other window, never reaches an edit that was not meant.
+//!   what a Soul changed does; a thing that this one placed and a newer one changed stays with it. When it is not there
+//!   to turn, for it was turned already, it is refused [`NOT_KEPT`]. So one that is sent twice, or after an edit from the
+//!   creator's other window, never reaches an edit that was not meant. Where all of it stays, by what somebody put or
+//!   changed there since, it is not turned: it stands as before and can be named again. The newest, when none is named, is
+//!   turned all the same, or it would shut the older ones.
 //!   A newer edit that took away what the older one had put there gives it back when it is undone in its turn, though
 //!   the older one is undone: each is taken back by itself.
 //! - **Bound.** The history keeps at most [`KEPT_MOST`] bytes of inverse effects (64 MiB, an eighth of today's 512 MB
@@ -1485,7 +1488,7 @@ impl History {
             detail: match redo {
                 true => "nothing was redone: that edit is not among those undone; ask which edits are kept".to_owned(),
                 false => "nothing was undone: that edit was undone already, or is older than what the world keeps; \
-                          ask which edits are kept"
+                          what its undo said stays is changed by hand; ask which edits are kept"
                     .to_owned(),
             },
         })
@@ -1636,9 +1639,15 @@ impl History {
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
         let i = self.which(redo, of, actor)?;
+        let named_one = of.is_some();
         let b = self.one(redo, i).expect("one it names");
         let of = (&**b, &self.newer(redo, i));
         let (r, next) = self.reverse(of, live, world, actor, at, found, rule, named(redo))?;
+        // One that is named and of which all stays is not turned: it can be named again, once what holds it is gone.
+        let held = |s: &Stays| !matches!(s.why, Why::Gone | Why::Never);
+        if named_one && r.part.effects.is_empty() && r.stays.iter().any(held) {
+            return Ok(r);
+        }
         self.since.watch(next.told_of());
         let was = match redo {
             true => Some(self.undone.remove(i)),

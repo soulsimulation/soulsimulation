@@ -1963,11 +1963,9 @@ fn i10541_land_laid_on_goes_though_other_land_was_shaped_since() {
     let r = w.undo_of(near).expect("undone");
     assert_eq!(facts(&r), [(cr, Fact::Field(ROWS))]);
     assert_eq!(field(&w, cr, ROWS), made(Some((64, 3)), 66));
-    // The hill taken back, the land's undo is done again and then it goes.
+    // All of it stayed, so it was not turned: the hill taken back, it is named once more and goes.
+    assert!(standing(&w).contains(&near));
     w.undo_of(hill).expect("undone");
-    let near = w.history.undone[0].first;
-    w.redo_of(near).expect("redone");
-    let near = standing(&w)[0];
     let r = w.undo_of(near).expect("undone");
     assert!(r.stays.is_empty(), "{:?}", r.stays);
     assert_eq!(field(&w, cr, ROWS), made(None, 64));
