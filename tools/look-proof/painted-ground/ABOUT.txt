@@ -1,0 +1,10 @@
+Trial for #10581, NOT for main: painted ground joined on the land's own grid, with shared corners.
+The prototype is apps/web/src/gen-mesh/soup.ts of this branch; areas.mesh.ts reads ?sheets=facets|facets32|smooth|smooth32 from the page address.
+The benches ran from the worktree's .local/ (their paths are relative to it: ../ is the repository, soup in ../.local/soup, a tree of #10587 in t10587/).
+WORLD_COPY = the file with a world's snapshot. In areas.mesh.ts drapeAreaSteps got `globalThis.SHEETS?.(ctx, poly)` as its last argument.
+world-bench <bio|bombay> - [generators]   env SUM, DUMP=<file>, PREBAKE, CELLS=8|32, FLAT=<m>, SMOOTH
+batch-bench <bio|bombay@main> -           pieces, bytes and draws of the laid ground, with two versions of StaticBatchOwner
+paint-compare A B x0,z0,x1,z1 step        which paint is on top, where two dumps differ, holes, height
+hidden-count <dump>                       corners wholly under a smaller sheet; land covered by sheets
+arms.mjs                                  are the triangles of ?sheets=facets those of main?
+pictures.mjs                              pictures of a public world with this page laid over it, arm after arm
