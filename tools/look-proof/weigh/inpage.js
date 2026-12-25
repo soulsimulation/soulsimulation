@@ -74,6 +74,8 @@
         x.MB += c.bytes / 1e6; x.n++; x.slots[slot + ' ' + c.w] = (x.slots[slot + ' ' + c.w] ?? 0) + 1; if (own && !x.far) { x.far = +own.obj.getWorldPosition(eye.clone()).distanceTo(eye).toFixed(1); x.name = own.obj.name || own.obj.userData?.ref || own.obj.userData?.kind || ''; } }
       for (const c of o.children) visit(c, own, shown); };
     visit(e.scene, null, true); const levels = {}; for (const l of level.values()) { const k = `${l.lod} ${l.on ? 'on' : 'switched off'}`, x = (levels[k] ??= { n: 0, MB: 0 }); x.n++; x.MB += l.MB; } return { all, levels, things: [...by].map(([id, x]) => ({ id, ...x, MB: +x.MB.toFixed(1) })).sort((a, b) => b.MB - a.MB).slice(0, 150) }; };
+  // forget what was drawn so far: from here on "seen" means seen from now
+  W.fresh = () => { for (const s of GLs.values()) for (const m of [s.tex, s.buf]) for (const o of m.values()) o.seen = false; W.seen = true; };
   W.report = () => { const out = []; for (const [gl, s] of GLs) {
     const tex = [...s.tex.values()].filter((o) => o.bytes), pics = tex.filter((o) => !o.surface), buf = [...s.buf.values()].filter((o) => o.bytes), r = { canvas: `${gl.canvas?.width}x${gl.canvas?.height}`, pictures: {}, surfaces: {}, shapes: {}, bySize: {}, formats: {} };
     if (!tex.length && !buf.length) continue;
