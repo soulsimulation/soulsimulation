@@ -33,8 +33,8 @@ import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
-/** `file`: a stored asset's sha, or an address. */
-export type LevelFile = { file: string; triangles: number };
+/** `file`: a stored asset's sha, or an address. `edge`: its usual triangle edge, in the file's units, where that is known. */
+export type LevelFile = { file: string; triangles: number; edge?: number };
 export type AssetLevels = { of: string; levels: readonly LevelFile[] };
 type Rule = { edgePx: number; hysteresis: number };
 
@@ -92,10 +92,11 @@ const FEED_BYTES = 3e6;
 /** Frames the look has drawn, past the arrival card, before anything is fetched. */
 const FIRST_FRAMES = 60;
 
-const eachMesh = (root: THREE.Object3D, f: (m: THREE.Mesh) => void) => root.traverse((o) => { if ((o as THREE.Mesh).isMesh && !o.userData.shadowProxy) f(o as THREE.Mesh); });
+export const eachMesh = (root: THREE.Object3D, f: (m: THREE.Mesh) => void) => root.traverse((o) => { if ((o as THREE.Mesh).isMesh && !o.userData.shadowProxy) f(o as THREE.Mesh); });
 const materialsOf = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[];
 
 function declared(p: PlacedModel, record: readonly AssetLevels[]): readonly LevelFile[] {
+  if (p.levels) return p.levels.files;
   let found: AssetLevels | undefined;
   if (record.length) eachMesh(p.model, (m) => { found ??= record.find((r) => materialsOf(m).some((x) => lookMatches([r.of], x, m))); });
   return found?.levels ?? [];
@@ -133,9 +134,17 @@ function levelObject(gltf: GLTF, { object, model }: PlacedModel): THREE.Object3D
   return level;
 }
 
+/** Empty groups named as `wearer` and all it is in, up to its entity: what stands in `inner` is to the look's patterns
+ *  (lookMatches) as if it stood in `wearer`. */
+export function namedAs(wearer: THREE.Object3D): { top: THREE.Object3D; inner: THREE.Object3D } {
+  const inner = new THREE.Group(); let top = inner;
+  for (let o: THREE.Object3D | null = wearer; o; o = o.parent) { const g = new THREE.Group(); g.name = o.name; g.add(top); top = g; if (o.userData.entity !== undefined) { g.userData.entity = o.userData.entity; break; } }
+  return { top, inner };
+}
+
 /** Gives a level's buffers to the GPU a few a frame, then shows its materials to the look for one frame, on nothing, so that
- *  they are patched before they are linked. */
-class Feeder {
+ *  they are patched before they are linked; the last not without a `wearer`. */
+export class Feeder {
   /** three uploads whatever a drawn geometry carries: this one is a dot in a scene of its own, and carries the buffers. */
   private readonly carrier = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
   private readonly scene = new THREE.Scene();
@@ -146,15 +155,12 @@ class Feeder {
   private guises: THREE.Object3D | null = null;
   private geometries = new Set<THREE.BufferGeometry>();
   constructor() { this.carrier.setDrawRange(0, 0); const dot = new THREE.Mesh(this.carrier, this.material); dot.frustumCulled = false; this.scene.add(dot); }
-  start(level: THREE.Object3D, wearer: THREE.Object3D) {
-    // the look's patterns ask for names up to the entity (lookMatches): the guises stand in groups of the same names
-    const inner = new THREE.Group(); let top = inner;
-    for (let o: THREE.Object3D | null = wearer; o; o = o.parent) { const g = new THREE.Group(); g.name = o.name; g.add(top); top = g; if (o.userData.entity !== undefined) { g.userData.entity = o.userData.entity; break; } }
-    this.guises = top;
+  start(level: THREE.Object3D, wearer: THREE.Object3D | null) {
+    const as = wearer && namedAs(wearer); this.guises = as && as.top;
     const seen = new Set<unknown>(), add = (buffer: THREE.BufferAttribute, index: boolean) => { const store = (buffer as unknown as THREE.InterleavedBufferAttribute).data ?? buffer; if (!seen.has(store)) { seen.add(store); this.queue.push({ buffer, index }); } };
-    eachMesh(level, (m) => {
-      const guise = new THREE.Mesh(m.geometry, m.material); guise.name = m.name; guise.frustumCulled = false; guise.raycast = () => {}; inner.add(guise);
-      this.geometries.add(m.geometry);
+    level.traverse((o) => {
+      const m = o as THREE.Mesh; if (!m.isMesh) return;
+      if (as) { const guise = new THREE.Mesh(m.geometry, m.material); guise.name = m.name; guise.frustumCulled = false; guise.raycast = () => {}; as.inner.add(guise); this.geometries.add(m.geometry); }
       for (const a of Object.values(m.geometry.attributes)) add(a as THREE.BufferAttribute, false);
       if (m.geometry.index) add(m.geometry.index, true);
     });
@@ -171,7 +177,7 @@ class Feeder {
     const was = renderer.getRenderTarget();
     renderer.setRenderTarget(this.target); renderer.render(this.scene, this.camera); renderer.setRenderTarget(was);
     this.empty();
-    if (!this.queue.length) { for (const g of this.geometries) g.setDrawRange(0, 0); scene.add(this.guises!); }
+    if (!this.queue.length && this.guises) { for (const g of this.geometries) g.setDrawRange(0, 0); scene.add(this.guises); }
     return false;
   }
   /** Before the carrier is disposed of, too: that would take its buffers off the GPU. */
@@ -198,9 +204,9 @@ export function detailLevels(): LookFrame {
       asked.set(p, key);
       if (had) { draw(had, had.own); subjects.delete(p); }
       if (!files.length) continue;
-      const shape = measureShape(p.model); if (!shape.triangles || !shape.edge) continue;
+      const shape = p.levels?.shape ?? measureShape(p.model); if (!shape.triangles || !shape.edge) continue;
       const own: Level = { file: '', triangles: shape.triangles, edge: shape.edge, object: null, state: 'ready' };
-      const levels = [own, ...files.map((f): Level => ({ ...f, edge: shape.edge * Math.sqrt(shape.triangles / f.triangles), object: null, state: 'waiting' }))].sort((a, b) => a.edge - b.edge);
+      const levels = [own, ...files.map((f): Level => ({ ...f, edge: f.edge ?? shape.edge * Math.sqrt(shape.triangles / f.triangles), object: null, state: 'waiting' }))].sort((a, b) => a.edge - b.edge);
       subjects.set(p, { placed: p, key, shape, own: levels.indexOf(own), levels, drawn: levels.indexOf(own), distance: Infinity });
     }
   };
@@ -238,16 +244,23 @@ export function detailLevels(): LookFrame {
         const { object, model } = s.placed; if (!object.parent) continue;
         // in the model's own units, where its cells are; the scale drops out of edge over distance
         inverse.multiplyMatrices(object.matrixWorld, model.matrix).invert();
-        const d = Math.max(distanceTo(s.shape, eye.copy(camera.position).applyMatrix4(inverse)), s.shape.edge), edges = s.levels.map((l) => l.edge * ppu / d), first = detail.finer ? 0 : s.own;
+        const d = Math.max(distanceTo(s.shape, eye.copy(camera.position).applyMatrix4(inverse)), s.shape.edge), edges = s.levels.map((l) => l.edge * ppu / d), first = detail.finer || s.placed.levels ? 0 : s.own;
         s.distance = d * object.matrixWorld.getMaxScaleOnAxis();
         const want = Math.max(first, pickLevel(edges, s.drawn, detail)), soon = Math.max(first, pickLevel(edges.map((e) => e * detail.ahead), s.drawn, detail));
         // the nearest to the wanted one that is ready, the finer of two
         let best = s.own; for (let i = first; i < s.levels.length; i++) if (s.levels[i].state === 'ready' && Math.abs(i - want) < Math.abs(best - want)) best = i;
         draw(s, best);
-        for (const i of [want, soon]) if (s.levels[i].state === 'waiting' && (!next || edges[s.own] > next.px)) { next = { level: s.levels[i], subject: s, px: edges[s.own] }; break; }
+        // what is in view goes before what is not, then the one whose edges look longest
+        if (!busy) for (const i of [want, soon]) if (s.levels[i].state === 'waiting') { const px = edges[s.own] + (inView(s, camera) ? 1e6 : 0); if (!next || px > next.px) next = { level: s.levels[i], subject: s, px }; break; }
       }
       if (next && !busy && frames > FIRST_FRAMES) fetch(next.level, next.subject);
     },
   };
 }
-function inScene(o: THREE.Object3D, scene: THREE.Scene): boolean { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === scene) return true; return false; }
+const _box = new THREE.Box3(), _frustum = new THREE.Frustum(), _at = new THREE.Matrix4();
+/** Does the camera see where the asset is? */
+function inView({ placed: { object, model }, shape: { boxes, cell } }: Subject, camera: THREE.Camera): boolean {
+  _box.setFromArray(boxes); _box.max.addScalar(cell); _box.applyMatrix4(_at.multiplyMatrices(object.matrixWorld, model.matrix));
+  return _frustum.setFromProjectionMatrix(_at.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)).intersectsBox(_box);
+}
+export function inScene(o: THREE.Object3D, scene: THREE.Scene): boolean { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === scene) return true; return false; }

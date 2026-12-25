@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js';
 import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFrame, registerLookPatch, tiered, hourOfDay, type LookFrameContext } from './index.ts';
 import { variantOf } from '../../gen-mesh/material-variants.ts';
-import { compileUnderLook, dressing, keyValueUnderLook, LOOK_ON, versionUnderLook } from './first-load.ts';
+import { compileUnderLook, dressing, keyValueUnderLook, LOOK_MANY, LOOK_ON, versionUnderLook } from './first-load.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { findBodies } from './groups/halos.ts';
@@ -27,6 +27,7 @@ const comment = (id: string, order: number) => registerLookPatch({ id, order, ap
 void test('the switch: next is on, off and flat beat a world whose default is on, and no world turns it on', () => {
   assert.deepEqual([lookNextWanted('?look=next', false), lookNextWanted('', false), lookNextWanted('', true)], [true, false, true]);
   assert.deepEqual([lookNextWanted('?look=off', true), lookNextWanted('?look=flat', true)], [false, false]);
+  for (const [id, world] of Object.entries(WORLD_LOOKS)) assert.deepEqual([...LOOK_MANY.get(id) ?? []].sort(), [...new Set((['full', 'phone'] as const).flatMap((tier) => resolveLook(tier, world).detail.many.flatMap((m) => m.things)))].sort(), `${id}: \`detail.many\` in worlds.ts and LOOK_MANY in first-load.ts name the same things`);
   for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); assert.equal(LOOK_ON.has(id), world.on === true, `${id}: \`on\` in worlds.ts and LOOK_ON in first-load.ts say the same`); resolveLook('phone', world); }
 });
 

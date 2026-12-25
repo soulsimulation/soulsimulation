@@ -44,6 +44,8 @@ export type LookFrameContext = {
   target: THREE.Vector3;
   /** The height of the page's own ground at x, z, or of the water on it; null where it is not known. */
   groundHeight(x: number, z: number): number | null;
+  /** Patches the materials under it now, so that its programs can be linked before it is drawn. */
+  dress(root: THREE.Object3D): void;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };
