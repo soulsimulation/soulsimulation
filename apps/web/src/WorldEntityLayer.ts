@@ -55,7 +55,7 @@ import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
 import { eagerShas, planEager } from './gen-mesh/lazy-assets.ts';
-import { waitingThings } from './rendering/look/first-load.ts';
+import { waitingThings } from './rendering/look/first-names.ts';
 import { progressiveNearM } from './quality-tier.ts';
 import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';

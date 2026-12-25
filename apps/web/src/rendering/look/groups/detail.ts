@@ -8,7 +8,7 @@ export const detail = {
   /** Which assets have levels: `[{ of: 'dome-clay', levels: [{ file: '<sha or address>', triangles: 600000 }] }]`. */
   levels: [] as readonly AssetLevels[],
   /** Things drawn from many files, each with its own levels, while their record says so (../many-files.ts). Name the things in LOOK_MANY
-   *  (../first-load.ts) too. */
+   *  (../first-names.ts) too. */
   many: [] as readonly ManyFiles[],
   /** The coarsest level whose usual triangle edge is at most this many CSS pixels long, at the nearest part of the asset, is drawn. */
   edgePx: 8,

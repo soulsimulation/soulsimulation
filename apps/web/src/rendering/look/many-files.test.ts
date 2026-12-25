@@ -7,8 +7,9 @@ import type { MeshCtx } from '../../gen-mesh/registry.ts';
 import { setHeldKindResolver } from '../../v2-engine/held-kind.ts';
 import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import { StaticBatchOwner } from '../StaticBatchOwner.ts';
-import { addOwn, holdOwn, letOwn, LOOK_MANY, LookSwitch, manyIn, ownModels, waitingThings, type OwnModel } from './first-load.ts';
-import { detailLevels, measureShape } from './detail-levels.ts';
+import { LookSwitch } from './first-load.ts';
+import { addOwn, holdOwn, letOwn, LOOK_MANY, manyIn, ownModels, waitingThings, type OwnModel } from './first-names.ts';
+import { detailLevels, Feeder, measureShape } from './detail-levels.ts';
 import { manyFiles, printOf, type ManyFiles } from './many-files.ts';
 import type { LookFrameContext } from './registry.ts';
 
@@ -143,4 +144,14 @@ void test('a coarse edge chosen long does not keep the finest level away', async
   const feature = detailLevels(), ctx = { renderer, scene, camera, record: { detail: { levels: [], edgePx: 80, hysteresis: 0, ahead: 1.6, finer: true } }, changed: true } as unknown as LookFrameContext; t.after(feature.start!(ctx) as () => void);
   const drawn = async (z: number) => { camera.position.z = z; for (let i = 0; i < 200; i++) { feature.frame!(ctx); ctx.changed = false; await tick(); } const seen: string[] = []; object.traverse((o) => { if ((o as THREE.Mesh).isMesh && !o.userData.shadowProxy) seen.push(o.name); }); return seen[0]; };
   assert.deepEqual([await drawn(2), await drawn(40), await drawn(400)], ['near', 'middle', '']);
+});
+
+void test('many small meshes go to the graphics card in a few frames, and no more than so many bytes in one', () => {
+  const turns: string[][] = [], feed = (count: number, size: number) => {
+    const root = new THREE.Group(), left = new Set<unknown>(); turns.length = 0;
+    for (let i = 0; i < count; i++) { const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(size), 3)).setIndex(new THREE.BufferAttribute(new Uint16Array(3), 1)); root.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial())); left.add(g.attributes.position).add(g.index); }
+    let frame: string[] = []; const renderer = { getRenderTarget: () => null, setRenderTarget: () => {}, render: (s: THREE.Scene) => { const g = (s.children[0] as THREE.Mesh).geometry; for (const [n, a] of Object.entries(g.attributes)) if (n !== 'position') { left.delete(a); frame.push(n); } if (g.index) { left.delete(g.index); frame.push('index'); } } } as unknown as THREE.WebGLRenderer;
+    const f = new Feeder(); f.start(root, null); while (!f.step({ renderer, scene: new THREE.Scene() } as unknown as LookFrameContext)) { turns.push(frame); frame = []; } f.dispose(); assert.equal(left.size, 0); return turns.length;
+  };
+  assert.equal(feed(100, 300), 7); assert.equal(feed(4, 600_000), 4, 'big ones one a frame');
 });

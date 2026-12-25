@@ -1,7 +1,7 @@
 /** One thing of the world drawn from many files, each part of it with its own levels of detail, in place of its own model (#10653).
  *
  *  The world keeps its one thing. Which files, where they stand and when they are worn is said in the world's look record
- *  (worlds.ts), and the things are named once more in LOOK_MANY (first-load.ts), which the page has before that record:
+ *  (worlds.ts), and the things are named once more in LOOK_MANY (first-names.ts), which the page has before that record:
  *    detail: { many: [{ things: ['tower', 'tower-panes'], when: { value: 'solids', is: '<print>' }, parts: [
  *      { at: [0, 2, 0], box: [-4, 0, -4, 4, 9, 4], levels: [{ file: '<sha or address>', triangles: 9000, edge: 0.4 }, ...] }, ...] }] }
  *   - `things`: definition names, one thing of each in the world. The parts are drawn as part of the first; all change together.
@@ -19,7 +19,7 @@
  *  here, which nothing waits for; then the coarsest of the rest; other levels as anywhere, after the arrival card. What was drawn stays until all of these are loaded, on the GPU and linked; then all change between two frames.
  *  Where nothing was drawn yet, those in view are enough, and the rest joins them. A file that does not come leaves the thing
  *  its own model, and the console says so. While the look is on, a thing's own file is not asked for before its record has been
- *  heard (first-load.ts, HOLD_MS): whoever arrives when the files are worn never loads it. Pictures (`?shot`) load both,
+ *  heard (first-names.ts, HOLD_MS): whoever arrives when the files are worn never loads it. Pictures (`?shot`) load both,
  *  and show the own model until the files are ready. Rays meet the level that is drawn. */
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
@@ -32,7 +32,7 @@ import { captureTexturePreparation, compileObject } from '../../gen-mesh/texture
 import { streamRecords } from '../../v2-engine/held-kind.ts';
 import { behindCard } from './behind-card.ts';
 import { apart, distanceTo, eachMesh, Feeder, inScene, measureShape, namedAs, pickLevel, pixelsAtOne, type LevelFile } from './detail-levels.ts';
-import { askOwn, holdOwn, letOwn, ownModels, type OwnModel } from './first-load.ts';
+import { askOwn, holdOwn, letOwn, ownModels, type OwnModel } from './first-names.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
 type Box = readonly [number, number, number, number, number, number];
