@@ -38,6 +38,8 @@ case "$1" in
   room) say room cargo test -p worldd --test driven --locked --no-fail-fast -- has_room cannot_come_to --nocapture --test-threads=3 ;;
   yards-*) IFS=- read -r _ FROM YARDS <<< "$1"; export FROM YARDS; say yards cargo test --release -p sim --lib --locked -- it_says_no_way_only --nocapture ;;
   look) say look cargo test --release -p sim --lib --locked --no-fail-fast -- roads --nocapture ;;
+  named) export ALL=1; say named cargo test --release -p sim --lib --locked --no-fail-fast -- it_is_told_no_worse a_point_on_a_road_that --nocapture ;;
+  holds) say holds cargo test -p worldd --lib --locked --no-fail-fast -- holds_it_no_longer waits_ten_seconds --nocapture ;;
   *) echo "no leg $1"; bad=1 ;;
 esac
 exit $bad
