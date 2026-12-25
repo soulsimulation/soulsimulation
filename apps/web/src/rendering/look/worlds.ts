@@ -118,7 +118,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
     tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
     subjects: { box: [18, -3, -48, 166, 24, 96] },
-    volume: { strength: 24, reach: 12, limit: 0.22, soft: 1.2, cell: 1.2, color: '#ffdcae' },
+    // at 24 the house fronts behind a street lamp are a third brighter by night than the page has them, and flat
+    volume: { strength: 17, reach: 12, limit: 0.22, soft: 1.2, cell: 1.2, color: '#ffdcae' },
   },
 
   // Mars College: pale desert on Earth, so the Mars preset without its sky and its ground. Its sand is nearly white: the sky
