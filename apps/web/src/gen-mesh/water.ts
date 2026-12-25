@@ -76,7 +76,9 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
     shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: new THREE.Vector3(bed.x, bed.z, bed.r) };
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;')
       .replace('#include <opaque_fragment>', LET_GO_GLSL + '\n#include <opaque_fragment>')
-      .replace('#include <fog_fragment>', `#ifdef USE_FOG\n  { float air = fogDensity * min(vFogDepth, ${AIR_CAP_M}.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-air * air)); }\n#endif`);
+      // the scene's own air, only never thicker than AIR_CAP_M. It keeps three's line: the page's colour grade is in it and the look
+      // hangs its distance air on it, and without them this sea met the lake inside the world in a straight edge
+      .replace('#include <fog_fragment>', `#define vFogDepth min( vFogDepth, ${AIR_CAP_M}.0 )\n#include <fog_fragment>\n#undef vFogDepth`);
   };
   m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${still ? '-calm' : ''}${bed ? '-let-go' : ''}`;
   cache.set(key, m);
@@ -90,25 +92,44 @@ function calmWater(shader: { uniforms: Record<string, THREE.IUniform>; fragmentS
   const put = (a: string, b: string) => { if (!shader.fragmentShader.includes(a)) throw new Error(`water: no ${a.slice(0, 40)}`); shader.fragmentShader = shader.fragmentShader.replace(a, b); };
   put('#include <common>', `#include <common>
 uniform float uCalm; uniform vec3 uShallow; uniform vec4 uWithout;
+float calmRough = 0.0, calmWet = 0.0, calmShore = 1.0;
 float calmHash(vec2 p){ p = fract(mod(p, 512.0) * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13 + p.y); }
 vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f); float a = calmHash(i), b = calmHash(i + vec2(1, 0)), c = calmHash(i + vec2(0, 1)), d = calmHash(i + vec2(1, 1));
   return vec3(a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y, du * (vec2(b - a, c - a) + (a - b - c + d) * u.yx)); }`);
   put('vec3 wn = normalize(', `float ruffled = smoothstep(0.35, 0.7, calmNoise(p / vec2(90.0, 34.0) + uTime * 0.006).x), a1 = length(fwidth(p));
         vec2 r1 = calmNoise(p * vec2(1.1, 1.9) + vec2(uTime * 0.35, uTime * 0.21)).yz * (1.0 - smoothstep(0.25, 0.9, a1)) + calmNoise(p * vec2(2.9, 4.6) - vec2(uTime * 0.5, uTime * 0.33)).yz * 0.6 * (1.0 - smoothstep(0.08, 0.3, a1));
-        g = mix(g, r1 * (0.012 + 0.05 * ruffled), uCalm);
+        g = mix(g, r1 * (0.012 + 0.05 * ruffled), uCalm); calmRough = ruffled;
         vec3 wn = normalize(`);
   put('sparkle * (uFlow > 0.0 ? 0.12 : 0.2)', 'sparkle * (uFlow > 0.0 ? 0.12 : 0.2 * (1.0 - uCalm))');
   // the bed shows through the first metres and tints the next; a wavering line, not a painted one
-  put('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, mix(0.2, 0.42, smoothstep(10.0, 400.0, length(vWaterWorld - cameraPosition))), uCalm);');
+  put('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, mix(0.2, 0.31, smoothstep(10.0, 400.0, length(vWaterWorld - cameraPosition))), uCalm);');
   put('// soft broken streaks, not a W across the bed', `// soft broken streaks, not a W across the bed
         if (all(greaterThan(vWaterWorld.xz, uWithout.xy)) && all(lessThan(vWaterWorld.xz, uWithout.zw))) discard;
-        { float off = vWaterUv.x + (calmNoise(vWaterWorld.xz / 21.0).x - 0.5) * min(vWaterUv.x, 14.0), film = smoothstep(0.0, 9.0, off), deep = smoothstep(3.0, 58.0, off);
-          diffuseColor.rgb = mix(diffuseColor.rgb, uShallow, uCalm * (1.0 - deep)); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm); }`);
+        { float reach = vWaterUv.x, off = reach + (calmNoise(vWaterWorld.xz / vec2(71.0, 47.0)).x - 0.5) * min(reach * 0.7, 34.0) + (calmNoise(vWaterWorld.xz / 19.0 + 7.0).x - 0.5) * min(reach * 0.5, 9.0);
+          float film = smoothstep(0.0, 4.2, off), deep = max(smoothstep(3.0, 88.0, off), clamp(vWaterUv.y, 0.0, 1.0)), lanes = calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x * 0.65 + calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x * 0.35;
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(uShallow, diffuseColor.rgb * (0.86 + 0.28 * lanes), sqrt(deep)), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm);
+          // where water becomes land: a metre or two of dark wet sand that it comes over and leaves again, now and then with a thin pale line
+          if (reach < 6.0) {
+            float beat = uTime * 0.33 + 6.3 * calmNoise(vWaterWorld.xz / 27.0).x, rim = 0.95 + 0.4 * sin(beat) + 0.9 * (calmNoise(vWaterWorld.xz / 5.3 + 2.0).x - 0.5), px = length(fwidth(vWaterWorld.xz)), edge = smoothstep(0.0, 0.8, reach);
+            calmShore = smoothstep(rim - 1.0, rim + 1.6, reach);
+            calmWet = (1.0 - smoothstep(rim - 0.3, rim + 1.1, reach)) * uCalm;
+            float line = (1.0 - smoothstep(0.04, 0.12 + px, abs(reach - rim))) * min(1.0, 0.16 / (px + 0.01)) * smoothstep(0.42, 0.7, calmNoise(vWaterWorld.xz / 8.7 + uTime * 0.03).x) * (0.5 + 0.5 * cos(beat)) * uCalm;
+            diffuseColor.rgb = mix(mix(diffuseColor.rgb, uShallow * 0.36, calmWet), vec3(0.72, 0.74, 0.72), line);
+            diffuseColor.a = max(mix(diffuseColor.a, 0.5, calmWet) * mix(1.0, edge, uCalm), 0.6 * line);
+          } }`);
   // a glint that grows bright softly: a plate with a hard rim is what a mere limit makes of it
-  put('gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow', 'float shine = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), over = max(shine - 0.6, 0.0); vec3 soft = gl_FragColor.rgb * (min(shine, 0.6) + over / (1.0 + over * 2.0)) / max(shine, 1e-4); gl_FragColor.rgb = uCalm > 0.0 ? mix(min(gl_FragColor.rgb, vec3(0.7, 0.8, 0.87)), soft, uCalm) : min(gl_FragColor.rgb, uFlow');
+  put('gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow', 'float shine = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), over = max(shine - 0.6, 0.0); vec3 soft = gl_FragColor.rgb * (min(shine, 0.6) + over / (1.0 + over * 3.4)) / max(shine, 1e-4); gl_FragColor.rgb = uCalm > 0.0 ? mix(min(gl_FragColor.rgb, vec3(0.7, 0.8, 0.87)), soft, uCalm) : min(gl_FragColor.rgb, uFlow');
+  // the sky lies on it: seen flat it is nearly all sky, from above hardly any. The sky by the horizon has the colour of the scene's
+  // haze, whatever the hour; a ruffled patch turns to the darker sky higher up, so wind shows as lanes
+  put('#include <fog_fragment>', `#ifdef USE_FOG
+  { float low = max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0) + 0.02 + 0.05 * calmRough, sky = (0.02 + 0.9 * pow(1.0 - min(low, 1.0), 5.0)) * uCalm * (1.0 - 0.72 * calmWet) * calmShore;   // wet sand shines too, but less
+    vec3 sun = reflectedLight.directSpecular; sun *= mix(0.55, 1.2, calmRough) / (1.0 + mix(1.4, 2.4, smoothstep(0.04, 0.2, low)) * max(sun.r, max(sun.g, sun.b)));   // the sun's path stays on it, broken by smooth water
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, min(fogColor * mix(vec3(1.0), vec3(0.66, 0.8, 0.93), smoothstep(0.03, 0.5, low)) + sun, 1.0), sky); gl_FragColor.a = mix(gl_FragColor.a, 1.0, sky); }
+#endif
+#include <fog_fragment>`);
 }
 type V2 = readonly [number, number];
-const SHORE_AT = [0, 3, 9, 24, 60];
+const SHORE_AT = [0, 3, 9, 30, 110];
 /** Flat water in an outline whose corners say how far the shore is: strips along it, one surface beyond them. A side whose two
  *  ends lie outside `world` (x0, z0, x1, z1) is no shore: the water goes on there. */
 export function shoreWater(area: readonly V2[], world: readonly [number, number, number, number]): THREE.BufferGeometry {
@@ -119,12 +140,19 @@ export function shoreWater(area: readonly V2[], world: readonly [number, number,
     const was = shore[(i + n - 1) % n], is = shore[i]; if (!was || !is) return [0, 0];
     const a = side(i - 1), b = side(i), x = a[0] + b[0], z = a[1] + b[1], l = Math.hypot(x, z) || 1, k = Math.min(1.5, 2 / l); return [(x / l) * k, (z / l) * k];
   });
-  const at = (i: number, m: number): [number, number] => [poly[i][0] + inward[i][0] * m, poly[i][1] + inward[i][1] * m], pos: number[] = [], uv: number[] = [], idx: number[] = [];
-  const put = (p: V2, m: number) => { pos.push(p[0], 0, p[1]); uv.push(m, 0); return pos.length / 3 - 1; };
-  const rows = SHORE_AT.map((m) => poly.map((_, i) => put(at(i, m), shore[i] || shore[(i + n - 1) % n] ? m : 999)));
+  // far in, the strips follow the shore's sweep and not its small points, or they would fold over each other in every little bay
+  const swept = inward.map((v, i): V2 => { if (!v[0] && !v[1]) return v; let x = 0, z = 0; for (let k = -4; k <= 4; k++) { const o = inward[(i + k + n) % n]; x += o[0]; z += o[1]; } const l = Math.hypot(x, z) || 1; return [x / l, z / l]; });
+  const at = (i: number, m: number): [number, number] => { const way = m > 24 ? swept : inward; return [poly[i][0] + way[i][0] * m, poly[i][1] + way[i][1] * m]; }, pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  // where the shore leaves this water for another surface, its shallow runs out over the last 200 m: the other one has none
+  const side = poly.map((a, i) => { const b = poly[(i + 1) % n]; return Math.hypot(b[0] - a[0], b[1] - a[1]); }), toEnd = poly.map((_, i) => {
+    const go = (step: 1 | -1) => { let m = 0; for (let k = 0, j = i; k < n && m < 200; k++) { const s = step > 0 ? j : (j + n - 1) % n; if (!shore[s]) return m; m += side[s]; j = (j + step + n) % n; } return 200; };
+    return Math.min(go(1), go(-1));
+  });
+  const put = (p: V2, m: number, end = 0) => { pos.push(p[0], 0, p[1]); uv.push(m, end); return pos.length / 3 - 1; };
+  const rows = SHORE_AT.map((m) => poly.map((_, i) => put(at(i, m), shore[i] || shore[(i + n - 1) % n] ? m : 999, 1 - toEnd[i] / 200)));
   for (let k = 1; k < rows.length; k++) for (let i = 0; i < n; i++) if (shore[i]) { const j = (i + 1) % n; idx.push(rows[k - 1][i], rows[k][i], rows[k - 1][j], rows[k - 1][j], rows[k][i], rows[k][j]); }
   const last = rows.at(-1)!, flat = last.map((v) => new THREE.Vector2(pos[v * 3], pos[v * 3 + 2]));
-  const rest = last.map((v) => put([pos[v * 3], pos[v * 3 + 2]], uv[v * 2]));
+  const rest = last.map((v) => put([pos[v * 3], pos[v * 3 + 2]], uv[v * 2], uv[v * 2 + 1]));
   for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(flat, [])) idx.push(rest[a], rest[c], rest[b]);
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); setWaterUv(geo, uv); geo.setIndex(idx); return geo;
 }
