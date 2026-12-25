@@ -1857,6 +1857,39 @@ fn tint_of(live: &Replica, id: Id) -> Option<Value> {
     fields.get(&replica::tint::F_TINT).cloned()
 }
 
+/// #4932: a creator makes a thing a road and takes that back; what does not read is refused by name, set whole or as a
+/// row, with nothing written.
+#[test]
+fn i4932_how_a_road_is_driven_is_set_whole_and_checked() {
+    use replica::road::{F_ROAD, read};
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let says = |n: &[u64]| Value::Array(n.iter().map(|n| Value::Uint(*n)).collect());
+    let set = |to: Value| {
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: F_ROAD,
+            to,
+        }]
+    };
+    for ok in [says(&[2]), says(&[1, 1]), says(&[])] {
+        let v = w.live.version();
+        w.edit(w.creator(), v, set(ok.clone())).expect("it reads");
+        assert!(read(&ok).is_ok());
+    }
+    let (log, v) = (w.log_hash(), w.live.version());
+    let row = vec![Op::Rows {
+        node: Ref::Node(cr),
+        field: F_ROAD,
+        rows: vec![says(&[2, 1])],
+    }];
+    for bad in [set(Value::Uint(2)), set(says(&[3])), set(says(&[2, 2])), row] {
+        let r = w.edit(w.creator(), v, bad).expect_err("malformed");
+        assert_eq!((r.op, r.name), (Some(0), "edit.road-malformed"));
+    }
+    assert_eq!(w.log_hash(), log, "nothing refused reached the log");
+}
+
 /// #5006 review: the world's arrival is set whole and checked as a place; rows into it, or a link's row, would skip
 /// that check, so each is refused `edit.arrival-unknown` by name, with nothing written.
 #[test]
