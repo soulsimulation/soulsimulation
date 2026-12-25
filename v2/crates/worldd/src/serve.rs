@@ -11725,7 +11725,7 @@ mod tests {
         let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
         let mut world = Staged::new("archiver-too-large", false);
         let last = replica::effects::Part::read(world.parts.last().unwrap()).unwrap();
-        let last = last.effects.last().unwrap().envelope.clone();
+        let last = last.effects.last().unwrap().envelope;
         let (minute, began) = (60_000_000, 20 * 60_000_000);
         assert!(last.at < began);
         let mut at = vec![began];
@@ -11733,7 +11733,7 @@ mod tests {
         at.extend([began + minute, began + 2 * minute]);
         for (i, at) in at.into_iter().enumerate() {
             let bytes = if (1..=6).contains(&i) { 26 << 20 } else { 1 };
-            let mut envelope = last.clone();
+            let mut envelope = last;
             envelope.sequence += 1 + i as u64;
             envelope.at = at;
             envelope.node = world.root;
