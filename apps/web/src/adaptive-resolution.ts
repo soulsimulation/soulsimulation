@@ -8,8 +8,8 @@
 //   - a step that does not make frames faster (CPU-bound) is undone, and no step down is tried for 2 min. Below 30 frames a
 //     second a second step is tried before that is concluded: on a 60 Hz display a frame lasts 33.3 or 50 ms and nothing
 //     between, so one step can save real time and show none. A view that holds 30 keeps its sharpness;
-//   - with the new look on, a view that holds 30 pictures a second gets no softer than SHARP, and once there it stays for a
-//     minute. One below 30 still goes down to 0.5; a phone or a screen of 1.5 pixels a point or fewer is judged as before;
+//   - with the new look on, a view that holds 38 pictures a second at SHARP gets no softer, and stays there for a minute at
+//     least. One below that goes on down as before, and so does a phone or a screen of 1.5 pixels a point or fewer;
 //   - two good windows bring it back up to twice the pixels, so from 0.5 to 2 takes four steps, about 16 s;
 //   - a step up that makes it slow is undone at once. For a minute it then tries only sizes between the two, and each
 //     further minute's wait is twice as long (8 min at most), so a slow machine settles and does not swing.
@@ -26,10 +26,11 @@ const MODE = q.get('dpr');
 export const MIN_PIXEL_RATIO = 0.5;
 
 /** The pace the page steers for, ms a frame: steady 60 a second is good enough on any display. */
-const GOAL = 1000 / 60, SLOW = GOAL * 1.3, GOOD = GOAL * 1.15, HOLDS_30 = 1000 / 30 * 1.1;
+const GOAL = 1000 / 60, SLOW = GOAL * 1.3, GOOD = GOAL * 1.15, HOLDS_30 = 1000 / 30 * 1.1, HOLDS_38 = 1000 / 38;
 const UP = Math.SQRT2, HOLD = 60_000, HOLD_MOST = 480_000;
 
-/** With the new look on: the pixel ratio (two steps down from 2) a view keeps that holds 30 pictures a second. */
+/** With the new look on: the pixel ratio (two steps down from 2) a view keeps that holds 38 pictures a second with it.
+ *  On an M1 Pro Eden does (25.5 ms a picture), Little Martians does not (26.9). */
 export const SHARP = 1.44;
 
 /** A WebGL renderer string that names a software rasterizer (no GPU): SwiftShader, llvmpipe, softpipe. */
@@ -117,7 +118,7 @@ export class AdaptiveResolution {
         this.set(up!.from, now, median);
       } else if (++this.slowRuns >= 2) {
         this.slowRuns = 0;
-        const holds = floor && median < HOLDS_30, least = holds ? SHARP : MIN_PIXEL_RATIO;   // one already softer than SHARP stays as it is
+        const least = floor && this.ratio >= SHARP && median < HOLDS_38 ? SHARP : MIN_PIXEL_RATIO;
         if (now > this.noDownUntil && this.ratio > least) { this.lastDown = { from: this.ratio, median }; this.set(Math.max(least, this.ratio * 0.85), now, median); }
       }
       return;

@@ -132,37 +132,32 @@ function settles(look: boolean, full: number, ratio = 2, hz = 60) {
   for (const end = t + 600_000; t < end; t += vsync(hz, 4 + full * (a.pixelRatio / ratio) ** 2)) a.frame(t, look);
   return { low: Math.min(ratio, ...a.log.map((e) => e.ratio)), log: a.log };
 }
-/** The middle picture times the page saw in a large world on a slower laptop: 36 ms at 2, 30 at 1.7, 25 at 1.44, 19 at 1.04. */
-const laptop = (a: AdaptiveResolution, add = 0) => () => 12.6 + 5.9 * a.pixelRatio ** 2 + add;
+/** The middle picture times the page saw on an M1 Pro, by pixel ratio, in two large worlds with the new look. */
+const EDEN = [[1.04, 19], [1.22, 21.9], [1.44, 25.5], [1.7, 30], [2, 36.4]], MARTIANS = [[1.04, 20.4], [1.22, 23.4], [1.44, 26.9], [1.7, 32.4], [2, 39.9]];
+const laptop = (a: AdaptiveResolution, world: number[][], add = 0) => () => { const i = Math.max(1, world.findIndex(([r]) => r >= a.pixelRatio)), [r0, m0] = world[i - 1], [r1, m1] = world[i]; return m0 + (m1 - m0) * (a.pixelRatio - r0) / (r1 - r0) + add; };
+const stands = (look: boolean, world: number[][]) => { const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now(); for (const end = t + 300_000, ms = laptop(a, world); t < end; t += ms()) a.frame(t, look); return a.log.map((e) => e.ratio); };
 
-test('with the new look a view that holds 30 pictures a second gets no softer than SHARP', () => {
-  for (const full of [40, 32, 26]) for (const hz of [60, 120]) {
-    const { low, log } = settles(true, full, 2, hz); assert.ok(low >= SHARP, `${full} ms at ${hz} Hz: ${JSON.stringify(log)}`);
-  }
+test('with the new look a view that holds 38 pictures a second at SHARP gets no softer', () => {
+  for (const full of [40, 32, 26]) { const { low, log } = settles(true, full, 2, 120); assert.ok(low >= SHARP, `${full} ms: ${JSON.stringify(log)}`); }
   assert.ok(settles(false, 40, 2, 120).low < SHARP, 'without the look it goes on down');
 });
 
-test('a slower laptop in a large world goes to SHARP in two steps and moves no more', () => {
-  const run5 = (look: boolean) => { const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now(); for (const end = t + 300_000, ms = laptop(a); t < end; t += ms()) a.frame(t, look); return a.log; };
-  assert.deepEqual(run5(true).map((e) => e.ratio), [1.7, SHARP]);
-  assert.ok(run5(false).some((e) => e.ratio < SHARP), 'without the look it goes on down');
+test('a laptop that holds 38 a second at SHARP goes there in two steps and moves no more; one that does not goes on as without the look', () => {
+  assert.deepEqual(stands(true, EDEN), [1.7, SHARP]);
+  assert.ok(stands(false, EDEN).some((r) => r < SHARP), 'without the look it goes on down');
+  assert.deepEqual(stands(true, MARTIANS), stands(false, MARTIANS)); assert.ok(stands(true, MARTIANS).includes(1.04));
 });
 
-test('a machine that does not hold 30 a second at SHARP goes lower, with the look as without it', () => {
-  for (const full of [150, 400, 1000]) {
-    const on = settles(true, full), off = settles(false, full);
-    assert.ok(on.low <= 1.22, `${full} ms: ${JSON.stringify(on.log)}`);
-    assert.ok(4 + full * (on.low / 2) ** 2 < 36.7 || on.low === MIN_PIXEL_RATIO, `${full} ms: 30 a second at ${on.low}`);
-    assert.ok(off.low <= on.low);
-  }
+test('a machine far too slow for SHARP goes as low with the look as without it', () => {
+  for (const full of [60, 150, 400, 1000]) { const on = settles(true, full), off = settles(false, full); assert.ok(on.low < SHARP, `${full} ms: ${JSON.stringify(on.log)}`); assert.deepEqual(on.log.map((e) => e.ratio), off.log.map((e) => e.ratio), `${full} ms`); }
   const later = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now();
-  for (const [seconds, add] of [[60, 0], [30, 30]]) for (const end = t + seconds * 1000, ms = laptop(later, add); t < end; t += ms()) later.frame(t, true);
+  for (const [seconds, add] of [[60, 0], [30, 30]]) for (const end = t + seconds * 1000, ms = laptop(later, EDEN, add); t < end; t += ms()) later.frame(t, true);
   assert.ok(later.pixelRatio < SHARP, `slower while it stands at SHARP: ${JSON.stringify(later.log)}`);
 });
 
 test('once at SHARP it stays for a minute, however quick the pictures get', () => {
   const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now();
-  for (const ms = laptop(a); a.pixelRatio !== SHARP; t += ms()) a.frame(t, true);
+  for (const ms = laptop(a, EDEN); a.pixelRatio !== SHARP; t += ms()) a.frame(t, true);
   const there = t; for (const end = t + 58_000; t < end; t += 16.6) a.frame(t, true);
   assert.equal(a.pixelRatio, SHARP, JSON.stringify(a.log));
   for (const end = t + 12_000; t < end; t += 16.6) a.frame(t, true);
