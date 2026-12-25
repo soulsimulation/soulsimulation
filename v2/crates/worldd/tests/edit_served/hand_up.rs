@@ -28,11 +28,11 @@ const BODY: (i64, i64) = (280_000, 1_750_000);
 
 pub(super) struct Deck {
     pub(super) w: Seeded,
-    server: Served,
+    pub(super) server: Served,
     socket: PathBuf,
     author: (Id, Actor),
-    hands: Vec<Hand>,
-    bodies: Vec<Id>,
+    pub(super) hands: Vec<Hand>,
+    pub(super) bodies: Vec<Id>,
     slots: Vec<(String, J)>,
     pub(super) row: Id,
     loose: BTreeMap<u64, Id>,
@@ -821,7 +821,7 @@ impl Deck {
     }
 
     /// What `part` is under, and where it is, mm from the row's middle.
-    fn lies(&self, part: Id) -> (Option<Id>, [i64; 3]) {
+    pub(super) fn lies(&self, part: Id) -> (Option<Id>, [i64; 3]) {
         let (parent, _, p) = where_is(&self.w, part);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         (parent, [p.x / 1000 - x, p.y / 1000, p.z / 1000 - z])
@@ -829,7 +829,7 @@ impl Deck {
 
     /// Crew `crew`'s part from its node's sample `from` on: it went at most a walk's step a tick, and hung nowhere for
     /// longer than `most` ticks. The way it went, mm.
-    fn came_down(&self, crew: Id, from: usize, most: usize) -> Vec<[i64; 2]> {
+    pub(super) fn came_down(&self, crew: Id, from: usize, most: usize) -> Vec<[i64; 2]> {
         let way = super::deck::node_samples(&self.w, crew).split_off(from);
         let far = |a: &Vec3, b: &Vec3| {
             (a.x - b.x)

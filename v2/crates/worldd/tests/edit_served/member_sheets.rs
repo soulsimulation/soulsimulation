@@ -213,6 +213,101 @@ impl Floor {
     }
 }
 
+impl Floor {
+    /// Whether the one sheet is in its place.
+    fn in_place(&self) -> bool {
+        self.row.lies(self.sheets[0]).0 == Some(self.row.row)
+    }
+
+    /// The crew that has the one sheet, once that is on its way up past `high` mm.
+    fn rises(&self, high: i64) -> Id {
+        loop {
+            let crew = self.row.lies(self.sheets[0]).0;
+            let up = |c: &Id| {
+                let way = super::deck::node_samples(&self.row.w, *c);
+                way.last().is_some_and(|p| p.y > high * 1_000)
+            };
+            assert!(!self.in_place(), "never seen above {high} mm");
+            if let Some(crew) = crew.filter(up) {
+                return crew;
+            }
+            let since = world_since(&self.row.w, self.from);
+            let told = || self.told().join("\n");
+            assert!(since < Duration::from_secs(400), "never up:\n{}", told());
+            pass(&self.row.w, Duration::from_millis(200));
+        }
+    }
+}
+
+/// One of the two who raise a sheet asks to leave the build as it goes up. Until those who are left can do without that
+/// one it holds on, and it is out in the end. The sheet hangs from too few at no moment, and the five left lay it.
+#[test]
+fn i9142_one_below_leaves_a_joined_build_as_the_sheet_goes_up() {
+    let mut one = floor("upper-sheet-left", 6, 1);
+    let crew = one.rises(2_000);
+    let at = *super::deck::node_samples(&one.row.w, crew).last().unwrap();
+    let far = |k: &usize| {
+        let (on, p) = super::deck::body_on(&one.row.w, one.row.bodies[*k]);
+        let off = (p.x - at.x).abs().max((p.z - at.z).abs());
+        (on != one.row.w.ground, off)
+    };
+    let who = (0..6).min_by_key(far).unwrap();
+    println!("Soul {who} leaves with the sheet at {at:?}, {:?}", far(&who));
+    let build = one.build;
+    one.row.hands[who].send("activity:leave", build, BTreeMap::new());
+    let got = socket_end(&mut one.row.hands[who].s);
+    println!("LEFT: {} {} {}", got.kind, got.reason, got.detail);
+    println!("told:\n{}", one.told().join("\n"));
+    assert_eq!(got.kind, 1, "{got:?}");
+    assert_eq!(tree_members(&one.row.w, build), Some(5));
+    if !one.in_place() {
+        let (start, had) = one.set_off(one.sheets[0]);
+        (one.row).judge(start, had, one.sheets[0], &one.names[0], false);
+    }
+    one.lay(1, Duration::from_secs(1_200));
+}
+
+/// The world is started again with the sheet on its way up: it comes down from there, and the same five, whose joins
+/// stand, lay it.
+#[test]
+fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
+    let mut one = floor("upper-sheet-restart", 5, 1);
+    let crew = one.rises(3_000);
+    let w = &one.row.w;
+    let tick = world_tick(w);
+    one.row.hands.clear();
+    let _ = one.row.server.child.kill();
+    let _ = one.row.server.child.wait();
+    let old = super::deck::node_samples(w, crew);
+    println!("RESTARTED with the sheet at {:?}", old.last());
+    CLOCKS.lock().unwrap().remove(&w.dir);
+    one.row.server = super::deck_kinds::member_part::restart_on_time(w, tick);
+    one.row.server.line("listening ", 120);
+    let served = std::time::Instant::now();
+    let mut down = false;
+    while !one.in_place() {
+        if !down && one.row.lies(one.sheets[0]).0 != Some(crew) {
+            println!("down after {:?}", served.elapsed());
+            down = true;
+        }
+        assert!(
+            served.elapsed() < Duration::from_secs(400),
+            "down {down}; the build told:\n{}",
+            one.told().join("\n")
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    println!("in its place after {:?}", served.elapsed());
+    assert!(down, "it came down first");
+    let (start, had) = one.set_off(one.sheets[0]);
+    let place = served_copy(&one.row.w).0;
+    let place = (FIRST as u64..FIRST as u64 + 4)
+        .find(|k| in_slot(place.tree(), one.row.row, *k).is_some())
+        .unwrap();
+    let name = &one.names[place as usize - FIRST];
+    (one.row).judge(start, had, one.sheets[0], name, true);
+}
+
 /// Six lay the upper floor, one sheet after another.
 #[test]
 fn i9142_a_joined_build_lays_its_upper_floor() {

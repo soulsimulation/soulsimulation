@@ -11,6 +11,7 @@ use replica::activity::Member;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
+use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::plain;
 use sim::activity::carry::{Carry, GRIP_REACH, Load, node_bears, node_way, yaw_toward};
@@ -339,58 +340,175 @@ fn one_behind_another(who: &[Result<i128, i128>], depths: &[i128]) -> Vec<usize>
     out.into_iter().map(|(_, k)| k).collect()
 }
 
+/// A place of a build that a part is handed up to, whether as if no stranger stood there, and the sizes of those who
+/// would do it.
+type Place = (Id, u64, bool, Vec<Size>);
+
 /// What a plan was made for. The same again gives the same plan.
 #[derive(PartialEq, Eq)]
 struct Asked {
     /// The part's kind and turn in its place.
     part: (String, Quat),
-    /// The ground there, and how many parts stand in the build.
-    built: (u64, usize),
-    /// The sizes of those who would do it.
-    sizes: Vec<Size>,
+    /// How many parts stand in the build.
+    built: usize,
     /// Where others stand on the floors there: nobody is sent to stand in them.
     others: Vec<Vec3>,
 }
 
-/// Where those above stand to hand a part up to a place, if anywhere, and what that was asked for.
+/// Where those above stand to hand a part up to a place, if anywhere, and what that was asked for: when, and on which
+/// version of the ground there.
 struct Plan {
     asked: Asked,
+    ground: u64,
+    made: Micros,
     stands: Option<Stations>,
 }
 
-/// The [`Plan`] for each place of a build that a part is handed up to, kept while nothing changes there, and with it the
-/// one as if nobody else stood there (true).
+/// Once something else has moved on its ground, a plan is made anew this long after it was made: what is moved elsewhere
+/// voids none, and what is in the way of the part is seen as it is raised.
+const MADE_AGAIN: Micros = 10_000_000;
+
+/// The [`Plan`] for each [`Place`]. At most one look round a place is made in a pass, in the whole world: it takes long.
 #[derive(Default)]
-pub(super) struct Plans(std::sync::Mutex<BTreeMap<(Id, u64, bool), Plan>>);
+pub(super) struct Plans(std::sync::Mutex<Kept>);
+
+#[derive(Default)]
+struct Kept {
+    plans: BTreeMap<Place, Plan>,
+    /// One look round was made in this pass.
+    looked: bool,
+    /// The build whose turn it is next: it had to wait for one.
+    next: Option<Id>,
+    /// A plan that was asked for is still to be made.
+    put_off: bool,
+}
+
+impl Kept {
+    fn turn(&mut self, build: Id) -> bool {
+        let turn = !self.looked && self.next.is_none_or(|n| n == build);
+        if turn {
+            (self.looked, self.next) = (true, None);
+        } else {
+            self.next.get_or_insert(build);
+        }
+        turn
+    }
+}
 
 impl Plans {
-    /// The plan for place `at`, made by `make` when nothing is kept for `asked`.
+    /// A new pass begins, with one more look round. A build whose turn it was and that asked for none has had it.
+    pub(super) fn next_pass(&mut self) {
+        if let Ok(kept) = self.0.get_mut() {
+            if !kept.looked {
+                kept.next = None;
+            }
+            kept.looked = false;
+        }
+    }
+
+    /// Whether `build` has this pass's look round, which is taken then. Else it has the next one, or whoever waited first.
+    pub(super) fn turn(&self, build: Id) -> bool {
+        self.0.lock().map_or(true, |mut kept| kept.turn(build))
+    }
+
+    /// Whether a plan that was asked for since this was last read is still to be made: what was chosen without it is
+    /// not to be gone by.
+    pub(super) fn put_off(&self) -> bool {
+        (self.0.lock()).is_ok_and(|mut kept| std::mem::take(&mut kept.put_off))
+    }
+
+    /// Whether place `slot` of `plan` is one that parts are handed up to.
+    pub(super) fn handed(&self, plan: Id, slot: u64) -> bool {
+        let there = |k: &Place| (k.0, k.1) == (plan, slot);
+        (self.0.lock()).is_ok_and(|kept| kept.plans.keys().any(there))
+    }
+
+    /// The plan for `at`, made by `make` when none is kept for `asked`, or when that one is old ([`MADE_AGAIN`]) and its
+    /// `ground` is not in the version it was then. None as well while it is still to be made ([`Plans::put_off`]).
     fn of(
         &self,
-        at: (Id, u64, bool),
+        at: Place,
         asked: Asked,
+        (ground, now): (u64, Micros),
         make: impl FnOnce() -> Option<Stations>,
     ) -> Option<Stations> {
         let Ok(mut kept) = self.0.lock() else {
             return make();
         };
-        if let Some(plan) = kept.get(&at).filter(|p| p.asked == asked) {
-            return plan.stands.clone();
+        let old = kept.plans.get(&at).filter(|p| p.asked == asked);
+        let holds = old.is_some_and(|p| p.ground == ground || now - p.made < MADE_AGAIN);
+        let old = old.map(|p| p.stands.clone());
+        if holds || !kept.turn(at.0) {
+            kept.put_off |= old.is_none();
+            return old.flatten();
         }
         let stands = make();
         let plan = Plan {
             asked,
+            ground,
+            made: now,
             stands: stands.clone(),
         };
-        kept.insert(at, plan);
+        kept.plans.insert(at, plan);
         stands
     }
 
     pub(super) fn retain(&mut self, keep: impl Fn(&Id) -> bool) {
         if let Ok(kept) = self.0.get_mut() {
-            kept.retain(|(plan, ..), _| keep(plan));
+            kept.plans.retain(|(plan, ..), _| keep(plan));
         }
     }
+
+    /// Asks for a plan for place `slot` of `plan`, which finds nobody a place. Whether it was made.
+    #[cfg(test)]
+    pub(super) fn made(&self, (plan, slot): (Id, u64), when: (u64, Micros)) -> bool {
+        let asked = Asked {
+            part: (String::new(), Quat::IDENTITY),
+            built: 0,
+            others: Vec::new(),
+        };
+        let made = std::cell::Cell::new(false);
+        self.of((plan, slot, false, Vec::new()), asked, when, || {
+            made.set(true);
+            None
+        });
+        made.get()
+    }
+}
+
+/// One look round a pass in the whole world, each build in its turn. What is kept is not made again for what moves
+/// elsewhere, until it is old.
+#[test]
+fn i9142_one_plan_is_made_in_a_pass_and_no_build_shuts_another_out() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let (a, b) = (id(1), id(2));
+    let mut plans = Plans::default();
+    assert!(plans.made((a, 1), (1, 0)) && !plans.put_off());
+    assert!(!plans.made((a, 2), (1, 0)), "one was made");
+    assert!(!plans.made((b, 1), (1, 0)), "in the whole world");
+    assert!(!plans.turn(b), "nor a crew's own");
+    assert!(plans.put_off() && !plans.put_off(), "said once");
+    assert!(plans.handed(a, 1) && !plans.handed(b, 1));
+    // The one that waited first has the next turn, then the other.
+    plans.next_pass();
+    assert!(!plans.turn(b));
+    assert!(plans.made((a, 2), (1, 0)), "it waited first");
+    assert!(!plans.turn(b));
+    plans.next_pass();
+    assert!(!plans.made((a, 3), (1, 0)), "the other's turn");
+    assert!(plans.turn(b) && !plans.made((b, 1), (1, 0)));
+    // A turn that is not taken is over with its pass.
+    plans.next_pass();
+    plans.next_pass();
+    assert!(plans.put_off() && plans.made((a, 3), (1, 0)));
+    // The ground has changed: a plan stands until it is old, and then until there is a turn for it.
+    plans.next_pass();
+    assert!(!plans.made((a, 1), (2, MADE_AGAIN - 1)));
+    assert!(plans.made((a, 1), (2, MADE_AGAIN)));
+    assert!(!plans.made((a, 2), (2, MADE_AGAIN)));
+    assert!(!plans.put_off(), "the old one serves");
+    plans.next_pass();
+    assert!(plans.made((a, 2), (2, MADE_AGAIN)));
 }
 
 impl Engine {
@@ -627,7 +745,8 @@ impl Engine {
     /// Where members go to take the part over on the floors of the build: as many as it takes to hold it from where it
     /// comes level with its place to the place itself. `crew` carry it, the first two of `who` its front and back, who
     /// stand `ends` along it from its middle; the rest of `who` go up. Nobody is sent to where one who is none of the
-    /// build's `members` stands. Where no such place is, whoever of those stands where one would be otherwise.
+    /// build's `members` stands. Where no such place is, whoever of those stands where one would be otherwise. Not to be
+    /// gone by while a plan is still to be made ([`Plans::put_off`]).
     pub(super) fn hand_up(
         &self,
         (tree, b): (&Tree, &Bodies),
@@ -635,12 +754,13 @@ impl Engine {
         goes: &Goes,
         (crew, ends): (usize, [i64; 2]),
         (who, members): (&[Id], &[Member]),
+        now: Micros,
     ) -> Result<Stations, Option<Id>> {
         let c = &b.runner.controller;
         let parts = (tree.handle(plan)).and_then(|h| tree.children(h));
         let parts = parts.unwrap_or(&[]).iter();
         let parts = parts.filter(|p| tree.node(**p).is_some_and(|n| n.slot().is_some()));
-        let built = (b.town.versions.of(goes.ground), parts.count());
+        let (built, ground) = (parts.count(), b.town.versions.of(goes.ground));
         let others: Vec<(Id, Vec3)> = c
             .bodies()
             .filter(|m| m.linear == Vec3::ZERO && !members.iter().any(|k| k.body == m.id))
@@ -656,11 +776,11 @@ impl Engine {
             let asked = Asked {
                 part: (goes.kind.clone(), goes.at.1),
                 built,
-                sizes: who.iter().map(|m| body_class(c, *m)).collect(),
                 others: near.to_vec(),
             };
+            let sizes = who.iter().map(|m| body_class(c, *m)).collect();
             let make = || self.taken_over((tree, b), goes, ways, who, near);
-            self.hand_up_plans.of((plan, slot, alone), asked, make)
+            (self.hand_up_plans).of((plan, slot, alone, sizes), asked, (ground, now), make)
         };
         let Some(places) = plan(&near, false) else {
             let places = (!others.is_empty()).then(|| plan(&[], true)).flatten();
