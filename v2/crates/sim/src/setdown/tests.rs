@@ -1268,6 +1268,75 @@ fn here_is_in_front_of_the_body_then_beside_it_then_behind_it() {
     }
 }
 
+/// `here` stays on the near side of what stands close before the body (a wall, a fence, a railing, a counter) while there
+/// is room there, beside it or behind it; with no room on the near side it goes past all the same, never refused. What a
+/// body steps over (a rug), what hangs over its head and the thing it is in itself are nothing between.
+#[test]
+fn here_stays_on_the_near_side_of_what_stands_before_the_body() {
+    // Where a thing goes, mm from the body it faces +x with, among boxes: each its middle on the plan from the body, its
+    // half sizes, and its height span.
+    let goes = |small: bool, round: &[([i64; 2], [u64; 4])]| {
+        let mut e = built();
+        e.reach = true;
+        let spot = far_from(&e, lawn());
+        let body = e.on_ground(spot);
+        let g = e.ground;
+        let solid = |row: [u64; 7]| {
+            let row = Value::Array(row.map(Value::Uint).to_vec());
+            BTreeMap::from([(crate::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
+        };
+        for ([x, z], [half_x, half_z, y0, y1]) in round {
+            let at = Vec3::new(spot.x + x * 1_000, 0, spot.z + z * 1_000);
+            let row = [0, 0, *half_x, *half_z, 0, *y0, *y1];
+            e.create_with(e.names[3].clone(), g, at, g, solid(row));
+        }
+        let w = if small {
+            let row = solid([0, 0, 45, 42, 0, 0, 90]);
+            let w = e.create_with(e.names[4].clone(), g, spot, g, row);
+            e.take(body, w);
+            w
+        } else {
+            e.weight_for(body)
+        };
+        let (sd, _) = e
+            .plan(body, What::Held(w), Word::Here, None, Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("{round:?}: {}: {}", r.name, r.detail));
+        let at = e.pos(sd.chosen.parent);
+        let at = at.plus(sd.chosen.pose.position).unwrap();
+        [(at.x - spot.x) / 1_000, (at.z - spot.z) / 1_000]
+    };
+    let ahead = |[x, z]: [i64; 2]| x > 0 && z.abs() <= x;
+    // One 8 m wide across the way it faces, its near face `face` mm off.
+    let before = |face: i64, [half, y0, y1]: [u64; 3]| ([face + half as i64, 0], [half, 4_000, y0, y1]);
+    let (wall, fence) = ([50, 0, 2_500], [20, 0, 1_000]);
+    let (railing, counter) = ([20, 150, 1_000], [300, 0, 900]);
+    for small in [true, false] {
+        for what in [wall, fence, railing, counter] {
+            for face in [300, 400, 500, 600, 700] {
+                let at = goes(small, &[before(face, what)]);
+                assert!(at[0] < face, "{what:?} at {face}, small {small}: {at:?}");
+            }
+            let at = goes(small, &[before(1_200, what)]);
+            assert!(ahead(at) && at[0] < 1_200, "room before {what:?}: {at:?}");
+        }
+        // Fenced in on all four sides: past the one in front.
+        let all = [[320, 0], [-320, 0], [0, 320], [0, -320]].map(|at: [i64; 2]| {
+            let long = |on: bool| if on { 340 } else { 20 };
+            (at, [long(at[0] == 0), long(at[1] == 0), 0, 1_000])
+        });
+        let at = goes(small, &all);
+        assert!(ahead(at) && at[0] > 340, "fenced in, small {small}: {at:?}");
+        let at = goes(small, &[before(300, [300, 0, 10])]);
+        assert!(ahead(at) && at[0] > 900, "past a rug: {at:?}");
+        let at = goes(small, &[before(300, [300, 2_000, 2_100])]);
+        assert!(ahead(at) && at[0] < 900, "under a board: {at:?}");
+    }
+    // On a chair, whose own box holds the body, with a wall close before it.
+    let chair = ([0, 0], [250, 250, 0, 900]);
+    let at = goes(true, &[chair, before(500, wall)]);
+    assert!(at[0] < 500, "on a chair: {at:?}");
+}
+
 /// #8827: a body in a slot its thing lists no point for is where the entry's point puts it; with none there either, its
 /// place is not known and it is told to stand up first, never taken to be at the thing's origin.
 #[test]
