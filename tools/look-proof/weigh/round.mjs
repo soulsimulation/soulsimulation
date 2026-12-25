@@ -12,7 +12,7 @@ const aim = async (p, v) => { await p.evaluate((v) => { const P = window.__lookP
 const take = async (p, name, s) => { const r = await p.evaluate(() => window.__lookProof.still()); writeFileSync(join(out, `${name}.png`), Buffer.from(r.png.split(',')[1], 'base64')); facts.stills.push({ name, ...s, ...await state(p), settled: s.settled, held: r.still, lens: r.lens }); save(); say('still', name, s.settled ? '' : 'NOT SETTLED', r.still ? '' : 'STILL MOVES'); };
 const open = async (own) => {
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, locale: 'en-US', serviceWorkers: 'block' }); await ctx.addInitScript({ path: new URL('../inpage.js', import.meta.url).pathname }); const p = await ctx.newPage(), con = watchConsole(p);
-  await p.goto(`${world.page}?shot=1&hour=${own[0].hour}&weather=clear&dpr=1&eye=${own[0].eye}&at=${own[0].at}`); await waitLive(p, 90); await p.waitForFunction(() => window.__soulsEntity?.camera && window.__shotReady === true, null, { timeout: 90_000 }); await settle(p, 45_000);
+  await p.goto(`${world.page}?shot=1&hour=${own[0].hour}&weather=clear&dpr=1${process.env.ROUND_QUERY ? `&${process.env.ROUND_QUERY}` : ""}&eye=${own[0].eye}&at=${own[0].at}`); await waitLive(p, 90); await p.waitForFunction(() => window.__soulsEntity?.camera && window.__shotReady === true, null, { timeout: 90_000 }); await settle(p, 45_000);
   facts.clock.push(await p.evaluate(async () => { const P = window.__lookProof; P.scene(); P.gap = 8; await P.waitFrames(5); return P.align(600_000, 60); })); return { p, close: async () => { facts.errors.push(...con.errors.slice(0, 20)); await ctx.close(); } };
 };
 try {
