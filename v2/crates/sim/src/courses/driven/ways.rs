@@ -586,8 +586,15 @@ enum Step {
 
 impl ByRoad {
     fn new(seek: &Seek, from: Pose, to: Xz) -> Option<ByRoad> {
-        let (line, stands) = plan(&seek.ground.roads, &seek.make, from, to)?;
-        let track = Track::new(seek, &line)?;
+        let Some((line, stands)) = plan(&seek.ground.roads, &seek.make, from, to) else {
+            println!("DIAG no plan {from:?} {to:?}");
+            return None;
+        };
+        println!("DIAG plan {from:?} {to:?} stands {stands}: {:?}", line.iter().map(|p| p.map(|v| v / 100_000)).collect::<Vec<_>>());
+        let Some(track) = Track::new(seek, &line) else {
+            println!("DIAG no track");
+            return None;
+        };
         Some(ByRoad {
             leaves: track.all() - if stands { 0 } else { seek.make.turn },
             stands,
@@ -611,6 +618,7 @@ impl ByRoad {
                     self.way.extend(line);
                     self.does = Does::Drives(by);
                 } else if asked {
+                    println!("DIAG NOT: does not join from {:?}, lane {from} is {:?}", self.last(), self.track.pose(from));
                     return Step::Not;
                 } else {
                     let aim = self.toward_it(&seek.make);
@@ -625,7 +633,10 @@ impl ByRoad {
                     self.way.extend(way.into_iter().skip(1));
                     self.does = Does::Joins(by, true);
                 }
-                Some(_) => return Step::Not,
+                Some(f) => {
+                    println!("DIAG NOT: over the ground from {:?} to {by}: {f:?}, lane {:?}", self.last(), self.track.pose(*by));
+                    return Step::Not;
+                }
             },
             Does::Drives(by) => {
                 let by = *by;
@@ -646,7 +657,10 @@ impl ByRoad {
     /// The way found, once it is whole. Each part of it stops at its end where the whole goes on: it goes into other poses.
     fn whole(&mut self, seek: &mut Seek) -> Step {
         match seek.slips(&self.way) {
-            Some(_) => Step::Not,
+            Some(k) => {
+                println!("DIAG NOT: slips at {k:?} of {}", self.way.len());
+                Step::Not
+            }
             None => Step::Found(Found::Way(std::mem::take(&mut self.way))),
         }
     }
@@ -826,7 +840,9 @@ impl ByRoad {
             return Step::On;
         }
         self.rounds += 1;
+        println!("DIAG lane not free at {free}: {:?}", self.track.pose(free));
         if self.rounds > ROUNDS {
+            println!("DIAG NOT: rounds");
             return Step::Not;
         }
         if let Some((line, on)) = self.passes(seek, stop, free) {
@@ -834,6 +850,7 @@ impl ByRoad {
             self.does = Does::Drives(on);
             return Step::On;
         }
+        println!("DIAG no room beside the lane");
         // No room beside the lane: over the ground to the first place past it where the lane has room again, for some metres.
         let most = (free + ROUND).min(self.leaves);
         let mut on = (free + SQUARE..most).step_by(SQUARE as usize);
@@ -845,7 +862,10 @@ impl ByRoad {
                 Does::Goes(Box::new(over), on)
             }
             None if most == self.leaves => leaves(self, seek),
-            None => return Step::Not,
+            None => {
+                println!("DIAG NOT: no room again past {free}");
+                return Step::Not;
+            }
         };
         Step::On
     }
