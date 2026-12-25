@@ -1298,6 +1298,60 @@ fn c6911_a_turn_held_by_a_walled_in_walker_is_taken_back() {
     assert!(both >= 1, "the direction changes while both ends wait");
 }
 
+/// #10258: two wait at one end of a wide link and one at the other, and none comes any nearer. At a step between two
+/// floors the turn passes on every `STEP_HELD`, its walkers read its turns from then on, and since nobody goes in the queue
+/// has not moved after the first was let in; anywhere else the first keeps its turn for `HELD`, as before.
+#[test]
+fn i10258_a_turn_not_used_at_a_step_passes_on() {
+    use sim::links::turns::{HELD, STEP_HELD, narrow};
+    let (t, _) = town();
+    let mut l = t
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .find(|l| l.kind == Kind::Doorway)
+        .expect("a doorway")
+        .clone();
+    l.width = 3_200_000;
+    assert!(!narrow(&l), "two pass on it");
+    let f = Facts {
+        waiting: [vec![(300_000, id(1)), (600_000, id(2))], vec![(300_000, id(3))]],
+        inside: Vec::new(),
+        room: [true, true],
+    };
+    for (kind, held) in [(Kind::Step, STEP_HELD), (Kind::Doorway, HELD)] {
+        l.kind = kind;
+        let mut turns = Turns::new();
+        for k in 0..=3 * held / TICK {
+            turns.write(l.owner, &l, &f, k * TICK).unwrap();
+            let s = turns.state(&l).unwrap();
+            let step = kind == Kind::Step;
+            assert_eq!(s.stood, step && k * TICK >= held, "{kind:?} at {k}");
+            assert!(!step || s.moved == Some(0), "{kind:?} at {k}: {:?}", s.moved);
+        }
+        let s = turns.state(&l).unwrap();
+        let taken: Vec<Micros> = s
+            .timeline
+            .iter()
+            .filter_map(|e| match *e {
+                Turn::TakenBack { at, .. } => Some(at),
+                _ => None,
+            })
+            .collect();
+        let let_in: std::collections::BTreeSet<Id> = s
+            .timeline
+            .iter()
+            .filter_map(|e| match *e {
+                Turn::Grant { who, .. } => Some(who),
+                _ => None,
+            })
+            .collect();
+        println!("{kind:?}: turns taken back at {taken:?} us, let in {let_in:?}");
+        assert_eq!(taken, [held, 2 * held, 3 * held], "{kind:?}");
+        assert!(let_in.len() > 1, "{kind:?}: another has the turn next");
+    }
+}
+
 /// #6911 (review of #6919): every walker let in at one end is walled in, and more such walkers keep coming there, one
 /// every 15 s; walkers come to the other end too. A turn taken back counts against its run, so the other end, waiting,
 /// is let in within `RUN_TIME` + `HELD` each time, and every walker there that came in time crosses.

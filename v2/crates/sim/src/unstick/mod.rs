@@ -19,7 +19,7 @@
 //!   so one routed again and again still ends.
 //! - **The rungs** (the declared timings, [`REROUTE`], [`MAKE_WAY`], [`SHOULDER`], [`END`]): at 3 s it is routed
 //!   again once from where it stands; at 5 s each still body in its way (within [`NEAR`] of it, or within [`ROOM`]
-//!   of the far end of the link it waits for) that has no order to stay there is sent `make-way`, and the world steps
+//!   of the far end of the link it waits for or stands at the end of) that has no order to stay there is sent `make-way`, and the world steps
 //!   it aside ([`Rung::StepAside`]); at 9 s it passes with a shoulder turn (no neighbour pushes it, and it may squeeze
 //!   past the still bodies within [`NEAR`] of it then, named in `F_SHOULDER`: `skills::route`, E16); at 15 s its
 //!   order ends by name, `goal-unreachable`, naming what it
@@ -1944,11 +1944,15 @@ impl Ladder {
             } else if idle >= MAKE_WAY && c.rung < 2 {
                 c.rung = 2;
                 let node = node_of(&body);
-                // A held carry: where it lands is what it waits at (#6263).
+                // A held carry: where it lands is what it waits at (#6263). One at its link's end is held by whoever
+                // stands beyond it, waiting its turn or not (#10258).
                 let far = if held {
                     runner.controller.lands_at(who)
                 } else {
-                    waits.and_then(|(l, _)| town.far_end(l, node, p))
+                    waits
+                        .map(|(l, _)| l)
+                        .or(leg.link.filter(|_| gap <= skills::route::NEAR_LINK))
+                        .and_then(|l| town.far_end(l, node, p))
                 };
                 let way = Way {
                     walker: (who, order, speed),
@@ -2037,7 +2041,7 @@ impl Ladder {
 
     /// The one make-way (0.132 A2-3, #6188): each still body in `way`'s way is asked to step aside, and is carried
     /// there by the world by [`way_aside`]'s way, at the walker's speed. A body is in the way within [`NEAR`] of the
-    /// walker on its node, or (a walker waiting at a link, or a held carry) within [`ROOM`] of the far end it waits at.
+    /// walker on its node, or (a walker waiting at a link or at its end, or a held carry) within [`ROOM`] of the far end.
     /// A still body has no walk, no move (none the host keeps in place, [`Runner::in_place`]), no seat, no order to stay,
     /// is not carried and is not walking out. One that holds a running claim (#6940: a hand on what it holds) is never
     /// stepped aside for a walker that does not share that claim, which would take it off its hold; a walk whose
