@@ -92,6 +92,12 @@ function download(l: GLTFLoader, url: string): Promise<GLTF> {
     (buffer) => parseWithImages(l, buffer, THREE.LoaderUtils.extractUrlBase(url)).then((g) => { l.manager.itemEnd(url); return g; }, (e: unknown) => { l.manager.itemError(url); l.manager.itemEnd(url); throw e; }),
     (e: { unavailable?: boolean }) => { l.manager.itemEnd(url); if (e?.unavailable) return l.loadAsync(url); l.manager.itemError(url); throw e; });
 }
+/** `l` for whoever loads whole models by address and keeps them itself (Souls' characters and bodies, #10667): `loadAsync`
+ *  brings a model's pictures the way `loadAsset` does, shrunk, equal ones once, and not kept decoded. */
+export function pictureLoader(l: GLTFLoader): GLTFLoader {
+  const loadAsync = async (url: string) => { const g = await download(l, url); await fitTextures(g); await picturesForRoom(texturesOf(g)); return g; };
+  return Object.create(l, { loadAsync: { value: loadAsync } }) as GLTFLoader;
+}
 // Phone arrival round 2 (lane L3): images the download worker already decoded (asset-fetch.ts) become the parser's image
 // sources, as GLTFLoader's own ImageBitmapLoader path would make them (Texture(bitmap), needsUpdate, the source's extras
 // and mimeType; one source shared as clones). Anything else, or a non-ImageBitmap loader, takes three's path.

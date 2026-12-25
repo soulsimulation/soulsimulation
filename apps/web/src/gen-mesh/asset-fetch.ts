@@ -206,7 +206,7 @@ function start(): Worker | null {
     w.onmessage = (ev: MessageEvent<{ id: number; total?: number | null; loaded?: number; buffer?: ArrayBuffer; images?: WorkerPicture[]; error?: string; status?: number; cdn?: boolean }>) => {
       const m = ev.data, job = jobs.get(m.id);
       if (!job || worker !== w) { for (const [, bitmap] of m.images ?? []) bitmap?.close(); return; }
-      if (m.error !== undefined) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, false); job.reject(Object.assign(new Error(`asset fetch failed: ${m.error} (${job.url})`), m.status ? { status: m.status } : {})); return; }
+      if (m.error !== undefined) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, false); const why = `asset fetch failed: ${m.error} (${job.url})`; job.reject(m.status ? Object.assign(new Error(why), { status: m.status }) : new TypeError(why)); return; }   // no answer at all is a TypeError, as fetch has it: worth another try (retry.ts)
       if (m.total !== undefined) assetBytes.headers(job.url, m.total);
       if (m.loaded !== undefined) assetBytes.progress(job.url, m.loaded);
       if (m.buffer) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, true); stats.delivered++; if (m.cdn) stats.cdn++; stats.images += m.images?.length ?? 0; if (m.images?.length) decoded.set(m.buffer, m.images); job.resolve(m.buffer); }

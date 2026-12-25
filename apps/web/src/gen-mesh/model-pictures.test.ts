@@ -156,3 +156,9 @@ test('two files hold the same picture; after a lost context only the later file 
   await frames(t, [a], [one, two]); a.lose(); a.draw(one); a.draw(two); await settle();
   await frames(t, [a], [two]); assert.ok(a.draw(two));
 });
+
+test('all who wore a picture are removed and its file comes again, as Souls do when the page mounts its world anew: there at the first draw (#10667)', async (t) => {
+  const { tex, decoded } = picture(t), a = card(), again = tex.clone(); a.draw(tex); t.mock.timers.tick(2000);
+  tex.dispose(); await picturesForRoom([again]); assert.equal(decoded.length, 1); assert.ok(a.draw(again), 'at the first draw');
+  t.mock.timers.tick(2000); assert.equal((again.image as Bitmap).closed, undefined, 'and its copy goes again');
+});

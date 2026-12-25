@@ -77,3 +77,16 @@ test('settled failures keep the existing retry delay after releasing their loade
   t.mock.timers.tick(30_000); assert.equal(assetFailed(sha), false);
   assert.equal(await loadAsset(sha), gltf); assert.equal(calls, 2);
 });
+
+test('a loader for whole models by address brings pictures as loadAsset does and is otherwise the same loader (#10667)', async t => {
+  fixtureLocation(t);
+  const { pictureLoader } = await import('./gltf-assets.ts');
+  const G = globalThis as { createImageBitmap?: unknown; ImageBitmap?: unknown }, real = { createImageBitmap: G.createImageBitmap, ImageBitmap: G.ImageBitmap }; t.after(() => { G.createImageBitmap = real.createImageBitmap; G.ImageBitmap = real.ImageBitmap; }); G.ImageBitmap = class {};
+  G.createImageBitmap = async (_: unknown, to: { resizeWidth: number; resizeHeight: number }) => ({ width: to.resizeWidth, height: to.resizeHeight, close() {} });
+  const loader = new GLTFLoader(), gltf = assetModel(), map = new THREE.Texture({ width: 2048, height: 2048, close() {} } as never), asked: string[] = [];
+  ((gltf.scene.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).map = map;
+  loader.loadAsync = async (url) => { asked.push(url); return gltf; };
+  const souls = pictureLoader(loader); assert.ok(souls instanceof GLTFLoader); assert.equal(souls.manager, loader.manager);
+  assert.equal(await souls.loadAsync('/body.glb'), gltf); assert.deepEqual(asked, ['/body.glb']); assert.equal((map.image as { width: number }).width, 1024);
+  loader.loadAsync = async () => { throw new TypeError('Failed to fetch'); }; await assert.rejects(souls.loadAsync('/body.glb'), TypeError, 'left to who asks (retry.ts)');
+});

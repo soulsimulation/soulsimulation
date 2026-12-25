@@ -22,7 +22,7 @@ export const pictureStats = { closed: 0, bytes: 0, again: 0 };
 
 /** A model's picture. A clone shares its source and is one too. */
 export class ModelPicture extends THREE.Texture {
-  constructor(image?: TexImageSource) { super(image as never); this.onUpdate = uploaded; }
+  constructor(image?: TexImageSource) { super(image as never); this.onUpdate = uploaded; this.addEventListener('dispose', left); }
   override copy(from: THREE.Texture): this { super.copy(from); kept.get(this.source)?.worn.add(new WeakRef<THREE.Texture>(this)); return this; }
   /** Once the decoded copy is gone, an update alone does not ask for it: the card has the picture. Another way of sampling
    *  needs it in new room, and then it is decoded first, while the card goes on showing what it has. */
@@ -81,6 +81,9 @@ function uploaded(t: THREE.Texture): void {
   if (k.held) return;
   drawn.add(s); clearTimeout(timer); timer = setTimeout(sweep, AFTER_MS);
 }
+/** A texture given back may have been the last to wear its picture this way, and then the card's room is gone too: whoever
+ *  brings the picture next has it decoded before it is shown (#10667). */
+const left = ({ target: t }: { target: THREE.Texture }): void => { kept.get(t.source)?.ways.delete(wayOf(t)); };
 function sweep(): void { timer = undefined; for (const s of drawn) close(s); drawn.clear(); }
 function close(s: Source): void {
   const k = kept.get(s), image = s.data as ImageBitmap | null;
