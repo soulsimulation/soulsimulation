@@ -603,7 +603,7 @@ struct Kept {
     next: Option<Id>,
     /// A plan that was asked for is still to be made.
     put_off: bool,
-    /// One was asked for that finds those who were to do it no place.
+    /// One was asked for that finds those who were to do it no place, or takes more than they are.
     none: bool,
     /// When all of a build's members were last asked for in every order ([`orders`]) and none was better.
     asked: BTreeMap<Id, Micros>,
@@ -648,7 +648,15 @@ impl Plans {
         self.0.lock().is_ok_and(|kept| kept.put_off)
     }
 
-    /// Whether since this was last read a plan was asked for that finds those who were to do it no place.
+    /// The plan that was asked for takes more than the build has.
+    pub(super) fn takes_more(&self) {
+        if let Ok(mut kept) = self.0.lock() {
+            kept.none = true;
+        }
+    }
+
+    /// Whether since this was last read a plan was asked for that finds those who were to do it no place, or takes more
+    /// than they are.
     pub(super) fn found_none(&self) -> bool {
         (self.0.lock()).is_ok_and(|mut kept| std::mem::take(&mut kept.none))
     }

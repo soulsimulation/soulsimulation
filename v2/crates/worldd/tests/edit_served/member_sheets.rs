@@ -776,7 +776,7 @@ fn i9142_those_who_all_find_no_room_are_told_before_they_lift() {
 }
 
 /// A stage 1.83 m wide and 2.01 m high that is open below and stands by itself, with a flight of steps to it, and a long
-/// chest that goes across it on four posts, 2 m over its floor: the two on the ground do not reach its place. No rack.
+/// chest that goes across it on a post, 2 m over its floor: the two on the ground do not reach its place. No rack.
 fn stage() -> [(&'static str, String); 4] {
     let looks = |size: [i64; 3]| {
         let [x, y, z] = size;
@@ -787,16 +787,12 @@ fn stage() -> [(&'static str, String); 4] {
             y / 2
         )
     };
-    let posts: String = [(-880, -1_800), (880, -1_800), (-880, -1_200), (880, -1_200)]
-        .iter()
-        .map(|(x, z)| format!(",[{x},{z},20,20,0,2010,4010]"))
-        .collect();
     let block = format!(
         r#"{{"format":"souls-entry/1","kind":"mars:stage_block","owner":"thing","motion":{{"how":"fixed"}},
           "state":{{"brace_levels":{{"n":31,"type":"int","unit":"count","default":0,"audience":{{"rule":"everyone"}}}}}},
           "points":{{"rest":{{"role":"joint","brace":"top","connector":"stage_top","mates":"chest_foot","at_mm":[0,4010,-1500]}}}},
           "geometry":{{"under":"open","bounds_mm":[1828,4010,6000],
-            "solids_mm":[[0,0,914,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910]{posts}],
+            "solids_mm":[[0,0,914,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910],[0,-1500,100,100,0,2010,4010]],
             "floors":[{{"top_mm":2010,"size_mm":[1828,6000]}}]}},{}}}"#,
         looks([1_828, 2_010, 6_000])
     );

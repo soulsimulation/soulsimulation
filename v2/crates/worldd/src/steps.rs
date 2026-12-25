@@ -3146,8 +3146,9 @@ impl Engine {
                     };
                     self.hand_up_plans.found_none();
                     let mut next = work(&free);
-                    // #9142: a part that those who come first find no way to hand up is asked for with others of them in
-                    // their stead: who fits where it is raised, and who above, is not alike for a wide or a tall one.
+                    // #9142: a part that those who come first find no way to hand up, or one that takes more than they are,
+                    // is asked for with others of them in their stead: who fits where it is raised, and who above, is not
+                    // alike for a wide or a tall one.
                     if self.hand_up_plans.found_none() && self.hand_up_plans.asks_others(plan, now)
                     {
                         let all: Vec<_> =
@@ -5619,6 +5620,9 @@ impl Engine {
                 }
                 if members.iter().any(|m| private(tree, plan, part, m.soul)) {
                     return Err(refusal("object.private", "").into());
+                }
+                if !up.is_empty() {
+                    self.hand_up_plans.takes_more();
                 }
                 return Err(crew_short(part, takes, (members.len(), held)));
             };
