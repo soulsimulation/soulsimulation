@@ -102,6 +102,7 @@ export function addShadowProxy(root: THREE.Object3D, opts: ShadowProxyOptions = 
     let list = bySide.get(side); if (!list) bySide.set(side, (list = []));
     list.push({ mesh: m, rel: new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld) });
   });
+  if (!opts.generated) for (const [side, list] of bySide) if (list.length < 2) bySide.delete(side);   // a copy of one mesh saves no draw: it casts itself
   const total = [...bySide.values()].reduce((a, l) => a + l.length, 0);
   if (!ok || total < 2) return 0;
   let merged = 0;
