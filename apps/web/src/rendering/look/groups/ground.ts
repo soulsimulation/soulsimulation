@@ -115,6 +115,10 @@ export function findGround(scene: THREE.Scene, of: readonly string[], plants: re
   };
   visit(scene); return { ground, standing };
 }
+/** Paths, squares and the like, as gen-mesh names them. People laid them: never the land's own earth, though a world with pale
+ *  ground tiles has a land in just the colour of stone flags, and they went under the ground with only their joints left. */
+const LAID = ['road *', 'plaza *', 'pitch *', 'parking *', 'railway *', 'bridge *', 'deck *', 'pier *'];
+export const laidByHand = (mesh: THREE.Mesh) => lookMatches(LAID, null, mesh);
 /** Meshes by name. */
 function named(scene: THREE.Scene, of: readonly string[]): THREE.Mesh[] {
   const out: THREE.Mesh[] = []; if (of.length) scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !o.userData.lookGround && m.geometry.attributes.position && lookMatches(of, null, m)) out.push(m); }); return out;
@@ -235,7 +239,7 @@ registerLookFrame({
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
       if (now - lookedAt >= LOOK_AGAIN_MS) {
         lookedAt = now; const found = findGround(scene, v.of, v.plants); const lands = v.earth ? landColours(found.ground.filter((m) => !Array.isArray(m.material) && !lookMatches(v.tended, m.material, m)), u.uGroundEarth.value) : [];
-        dress(found.ground, v.tended, lands.length ? found.standing.map((t) => t.object as THREE.Mesh).filter((m) => ofEarth(m, lands)) : []); paintSkyline(scene, v.skyline > 0);
+        dress(found.ground, v.tended, lands.length ? found.standing.map((t) => t.object as THREE.Mesh).filter((m) => !laidByHand(m) && ofEarth(m, lands)) : []); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }
