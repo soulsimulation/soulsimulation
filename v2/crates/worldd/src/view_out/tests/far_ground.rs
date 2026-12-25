@@ -474,6 +474,17 @@ fn a_large_ground_of_a_turned_world_begins_a_generation() {
     let of = &ran.gens[&ran.began[0]];
     assert_eq!(format_of(&of["baseline"]), Value::Uint(FORMAT));
     assert!(of.keys().all(|n| !n.starts_with("f/")));
+
+    // Turned back, it begins the next, which holds none of the records between for a build that reads no blocks: also
+    // where the writer that finds it turned back was opened after the turn, in the generation the turn stands in.
+    let back = |seq| {
+        let change = set(h.zone, replica::tree::F_IN_BLOCKS, replica::tree::unmark());
+        wrote(seq, h.zone, change)
+    };
+    let ran = run("back", &h, &small, &[turn(1), back(2)], &[]);
+    assert_eq!(ran.began.len(), 2);
+    let again = run("back-again", &h, &small, &[turn(1), back(2)], &[0]);
+    assert_eq!(again.began, ran.began);
 }
 
 /// One that shrinks below the line goes on in sheets to its generation's end, and the next gives it whole again.

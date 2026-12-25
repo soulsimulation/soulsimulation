@@ -13,13 +13,18 @@
 //!   world itself is not written. A start that finds this was preceded by one that ended meanwhile: it is not tried
 //!   again by itself, so no ask can keep a world from starting.
 //! - `turning`: the entry may be in the log. The world itself says ([`replica::tree::marked`]).
-//! - `turned`: it is, for good.
+//! - `turned`: it is, for good, and the newest checkpoint on the disk holds the world so.
 //! - `refused`: it was not done, and why; the world is as it was.
 //!
 //! [`KEPT`] holds the world as it stood before: all that a start reads, its log and checkpoints with it, so the build
 //! from before starts on it. It is the only way back to that build: what the world wrote since is not in it. It is made
 //! under another name and has its own only when it is whole, with the folder's own rights. No backup, archive or view
 //! reads it. Nobody takes it away but the operator (`deploy tiles <world> --remove-copy`).
+//!
+//! **The way back that loses nothing** is the same step the other way (`--into-one-piece`, [`Form::OnePiece`]): one more
+//! entry, on the build that reads blocks, and the world is again one that the build from before reads, so a rollback to
+//! it is allowed. It needs no copy. A ground that has grown past what one record may hold is refused, with how much of it
+//! has to go first. [`KEPT`] is for a world that the new build cannot serve at all.
 // Operations, not the engine: how long the world was away is wall-clock time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
 
@@ -46,6 +51,22 @@ const OF: &str = "copy.json";
 const FORMAT: &str = "souls/tiles/1";
 /// The line of a build's `worldd schemas` that says it can turn a world.
 pub const SAYS: &str = "turns tiles-in-blocks";
+
+/// How a world keeps its tiles, and so what a step turns it into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    Blocks,
+    OnePiece,
+}
+
+impl Form {
+    pub fn name(self) -> &'static str {
+        match self {
+            Form::Blocks => "blocks",
+            Form::OnePiece => "one-piece",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -74,6 +95,7 @@ impl State {
 /// What [`STEP`] holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
+    pub into: Form,
     pub state: State,
     /// The world's name (its `world.json`'s) and the build asked, by the hash its pin has.
     pub world: String,
@@ -83,8 +105,9 @@ pub struct Step {
 }
 
 impl Step {
-    pub fn asked(world: &str, build: &str) -> Step {
+    pub fn asked(into: Form, world: &str, build: &str) -> Step {
         Step {
+            into,
             state: State::Asked,
             world: world.into(),
             build: build.into(),
@@ -108,7 +131,13 @@ impl Step {
         }
         let name = of("state")?;
         let known = State::ALL.iter().find(|(_, n)| *n == name);
+        let into = of("into")?;
+        let forms = [Form::Blocks, Form::OnePiece];
         Ok(Some(Step {
+            into: forms
+                .into_iter()
+                .find(|f| f.name() == into)
+                .ok_or_else(bad)?,
             state: known.ok_or_else(bad)?.0,
             world: of("world")?.into(),
             build: of("build")?.into(),
@@ -120,6 +149,7 @@ impl Step {
     pub fn write(&self, state: &Path) -> Result<(), String> {
         let text = Json::object([
             ("format", Json::s(FORMAT)),
+            ("into", Json::s(self.into.name())),
             ("state", Json::s(self.state.name())),
             ("world", Json::s(&self.world)),
             ("build", Json::s(&self.build)),
@@ -139,11 +169,15 @@ impl Step {
     }
 }
 
-/// Whether the world in `state` was turned, as far as its folder says: the word a rollback asks, which reads no world.
-/// A step that does not read counts as one: a build from before must not be started on a world it may not read.
+/// Whether the world in `state` was turned to blocks, as far as its folder says, and is not known to be back in one
+/// piece: the word a rollback asks, which reads no world. A step that does not read counts as one: a build from before
+/// must not be started on a world it may not read.
 pub fn turned(state: &Path) -> bool {
     match Step::read(state) {
-        Ok(step) => step.is_some_and(|s| matches!(s.state, State::Turning | State::Turned)),
+        Ok(step) => step.is_some_and(|s| match s.into {
+            Form::Blocks => matches!(s.state, State::Turning | State::Turned),
+            Form::OnePiece => s.state != State::Turned,
+        }),
         Err(_) => true,
     }
 }
@@ -196,6 +230,18 @@ fn synced(dir: &Path) -> Result<u64, String> {
     Ok(bytes)
 }
 
+/// Refused where an earlier step's copy lies in `state`: whoever left it has not looked at it yet, and it is not another
+/// step's to write over or to take away.
+pub fn no_copy(state: &Path) -> Result<(), String> {
+    match state.join(KEPT).exists() {
+        false => Ok(()),
+        true => Err(format!(
+            "tiles.copy-there: {KEPT} holds a copy from an earlier step; look at it, then take it away (deploy tiles \
+             <world> --remove-copy) and ask again"
+        )),
+    }
+}
+
 /// Copies the world in `state`, which nobody serves, into its [`KEPT`]: all that a start reads. Whole and on the disk, or
 /// not at all; `at` is now, seconds since 1970. Refused with nothing copied where there is no room, and where a copy is
 /// there already: whoever left it has not looked at it yet. `half` is called when its last file is written and it has no
@@ -206,12 +252,7 @@ pub fn keep(
     half: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Kept, String> {
     let (to, making) = (state.join(KEPT), state.join(MAKING));
-    if to.exists() {
-        return Err(format!(
-            "tiles.copy-there: {KEPT} holds a copy from an earlier step; look at it, then take it away (deploy tiles \
-             <world> --remove-copy) and ask again"
-        ));
-    }
+    no_copy(state)?;
     let _ = std::fs::remove_dir_all(&making);
     let r = (|| {
         std::fs::create_dir(&making).map_err(io(&making))?;
@@ -275,9 +316,19 @@ pub const WAY_BACK: &str = "\
 Until it is turned, a build from before tiles were kept in blocks still reads it, and a rollback to one is allowed. From \
 the turn on only builds that read blocks do (their `worldd schemas` says `kept-reads checkpoint 2`), and a rollback to \
 another is refused.\n\
-The way back to such a build is one copy: `before-blocks` in the world's folder, the world as it stood at the start that \
-turned it. By going back to it everything since is lost: what Souls did, said and made, every edit, and who joined. \
-What was said is not in the copy but in the world's own store of words, so a word removed since stays removed.";
+The way back to such a build is `--into-one-piece`, on a build that reads blocks: it loses nothing, as long as the \
+ground is no larger than one record may hold.\n\
+For a world that no such build can serve there is a copy: `before-blocks` in the world's folder, the world as it stood \
+at the start that turned it. By going back to it everything since is lost: what Souls did, said and made, every edit, \
+who joined, and the public history. It can be served only where the world's log was never cut (its folder then has no \
+`log.cut`).";
+
+/// What a person reads before a world is turned back.
+pub const BACK: &str = "\
+Nothing of the world is lost by this. Once it is in one piece, a build from before tiles were kept in blocks reads it, \
+and a rollback to one is allowed. Each land edit then writes the whole ground again. A build from \
+before cannot read the land edits made between the two turns: while it serves, the world's archive and public history \
+stand still (`archive`: `stopped`), and a build that reads blocks brings them up to date once it serves again.";
 
 /// How long the world's own word on the step is waited for once it serves: its first checkpoint in the new form.
 const SAID_WITHIN: Duration = Duration::from_secs(60);
@@ -389,11 +440,13 @@ pub fn remove_copy(state: &Path) -> Result<String, String> {
 }
 
 impl Deploy<'_> {
-    /// `deploy tiles <world> --into-blocks`: the build the world is pinned to, `build`, turns it on a scratch copy first;
-    /// then the world is asked and restarted once, and watched as a deploy's. The last sentence says what was done; an
-    /// error, why it was not, and how the world stands. `memory` is the world's own limit ([`memory_max`]).
-    pub fn turn_into_blocks(
+    /// `deploy tiles <world> --into-blocks`, or `--into-one-piece`: the build the world is pinned to, `build`, turns it on
+    /// a scratch copy first; then the world is asked and restarted once, and watched as a deploy's. The last sentence
+    /// says what was done; an error, why it was not, and how the world stands. `memory` is the world's own limit
+    /// ([`memory_max`]).
+    pub fn turn(
         &self,
+        into: Form,
         build: &[u8],
         memory: u64,
         unit: &mut dyn Unit,
@@ -402,8 +455,16 @@ impl Deploy<'_> {
     ) -> Result<String, String> {
         let state = state_path(self.root, &self.world);
         let of = crate::build_path(self.root, build);
-        if in_blocks(&state)? {
-            return Err("tiles.in-blocks: the world keeps its tiles in blocks already".into());
+        match (in_blocks(&state)?, into) {
+            (true, Form::Blocks) => {
+                return Err("tiles.in-blocks: the world keeps its tiles in blocks already".into());
+            }
+            (false, Form::OnePiece) => {
+                return Err(
+                    "tiles.in-one-piece: the world keeps its tiles in one piece already".into(),
+                );
+            }
+            _ => {}
         }
         let said = Command::new(&of).arg("schemas").output();
         let said = said.map_err(|e| format!("tiles.build-unknown: {e}"))?;
@@ -416,11 +477,8 @@ impl Deploy<'_> {
                     .into(),
             );
         }
-        if state.join(KEPT).exists() {
-            return Err(format!(
-                "tiles.copy-there: {KEPT} holds a copy from an earlier step; look at it, then take it away \
-                 (--remove-copy) and ask again"
-            ));
+        if into == Form::Blocks {
+            no_copy(&state)?;
         }
         if unit.asleep() {
             return Err("tiles.asleep: the world sleeps; wake it first, then ask again".into());
@@ -431,7 +489,11 @@ impl Deploy<'_> {
             .get("name")
             .and_then(Json::str)
             .ok_or("world.json: no name")?;
-        for line in WAY_BACK.lines() {
+        let words = match into {
+            Form::Blocks => WAY_BACK,
+            Form::OnePiece => BACK,
+        };
+        for line in words.lines() {
             note(line.to_owned());
         }
         let free = free_memory().map_or(u64::MAX, |f| f.saturating_sub(FREE_LEFT));
@@ -451,7 +513,8 @@ impl Deploy<'_> {
             ),
             false => "no service manager here holds the rehearsal to a limit of memory".into(),
         });
-        let ask = Step::asked(name, &to_hex(build));
+        let had = Step::read(&state)?;
+        let ask = Step::asked(into, name, &to_hex(build));
         let r = self.rehearse_turn(&of, build, &ask, under, probe)?;
         note(format!(
             "rehearsed on a scratch copy, its log's records replayed: {} intents fed, {} named ends{}",
@@ -463,7 +526,12 @@ impl Deploy<'_> {
         ask.write(&state)?;
         let t0 = Instant::now();
         if let Err(why) = unit.restart() {
-            let _ = std::fs::remove_file(state.join(STEP));
+            match had {
+                Some(step) => step.write(&state)?,
+                None => {
+                    std::fs::remove_file(state.join(STEP)).map_err(|e| format!("{why}; {e}"))?
+                }
+            }
             return Err(format!("{why}; the world was not asked and is as it was"));
         }
         note("asked and restarted".into());
@@ -485,26 +553,81 @@ impl Deploy<'_> {
                 self.canary.window.as_secs(),
                 s.said
             )),
+            (Ok(()), Ok(Some(s))) if s.state == State::Turning => Err(format!(
+                "tiles.not-on-disk: the world serves, and {} s on no checkpoint of it turned is on the disk: look at the \
+                 disk and the world's checkpoints; no build from before can be gone back to until `deploy tiles` says \
+                 turned",
+                SAID_WITHIN.as_secs()
+            )),
             (Ok(()), Ok(Some(s))) => Err(format!("not turned: {}", s.said)),
             (Ok(()), Ok(None)) => Err("tiles.unsaid: the world's folder holds no step".into()),
             (Ok(()), Err(why)) => Err(why),
-            (Err(fault), _) if turned(&state) => Err(format!(
-                "{fault}. The world is turned, so no build from before can be gone back to: mend it forward, or go back \
-                 to the copy in {KEPT} (the runbook says how, and what is lost)"
-            )),
-            (Err(fault), _) => {
-                // Not turned, whatever kept it from serving: it starts once more without the ask.
-                ask.now(State::Refused, format!("{fault}; the world is as it was"))
-                    .write(&state)?;
-                unit.restart()?;
-                watch_unit(&socket, &self.canary, probe, true, &mut || unit.exited())
-                    .map_err(|e| format!("{fault}; not turned; and without the ask: {e}"))?;
-                // The start that was given up may have written it as it ended.
-                Err(match turned(&state) {
-                    true => format!("{fault}; yet the world is turned, and serves"),
-                    false => format!("{fault}; not turned: the world serves again as it was"),
+            (Err(fault), _) => Err(self.gave_up(&state, ask, &fault, unit, probe)),
+        }
+    }
+
+    /// The world did not serve, or not well, after `ask`, by `fault`: what is done about it, and how it stands. Where it
+    /// may be turned it is left to its start; else it starts once more without the ask.
+    fn gave_up(
+        &self,
+        state: &Path,
+        ask: Step,
+        fault: &str,
+        unit: &mut dyn Unit,
+        probe: &mut Probe,
+    ) -> String {
+        let into = ask.into;
+        let may_be = || {
+            Step::read(state).is_ok_and(|s| {
+                s.is_some_and(|s| {
+                    s.into == into && matches!(s.state, State::Turning | State::Turned)
                 })
+            })
+        };
+        let said = |fault: &str| match into {
+            Form::Blocks => format!(
+                "{fault}. The world may be turned, so no build from before can be gone back to as it is: \
+                 --into-one-piece turns it back and loses nothing; if this build cannot serve it at all, mend it \
+                 forward, or go back to the copy in {KEPT} (the runbook says how, and what is lost)"
+            ),
+            Form::OnePiece => format!(
+                "{fault}. The world may be in one piece by now: `deploy tiles` says so once it has started"
+            ),
+        };
+        if may_be() {
+            return said(fault);
+        }
+        // Its start is ended first: one that is only slow could write the entry after the refusal, and a rollback asks the
+        // step. One that cannot be ended keeps the step as it stands: no start tries it again by itself.
+        if let Err(e) = unit.stop() {
+            return format!(
+                "{fault}; and its start could not be ended ({e}): `deploy tiles` says how the world stands"
+            );
+        }
+        // It may have come that far as it ended.
+        let late = may_be();
+        let again = (|| {
+            if !late {
+                ask.now(State::Refused, format!("{fault}; the world is as it was"))
+                    .write(state)?;
             }
+            unit.restart()?;
+            let socket = served_socket(self.root, &self.world);
+            watch_unit(&socket, &self.canary, probe, true, &mut || unit.exited())
+        })();
+        match (again, late) {
+            (Err(e), true) => said(&format!("{fault}; and started again: {e}")),
+            (Err(e), false) => format!("{fault}; not turned; and without the ask: {e}"),
+            // Its start has read the log by now, and says what is so.
+            (Ok(()), _) => match ended(state, true) {
+                Ok(Some(s)) if s.into == into && s.state == State::Turned => {
+                    format!("{fault}; yet the world is turned, and serves")
+                }
+                Ok(Some(s)) if s.state == State::Refused => {
+                    format!("{fault}; not turned: the world serves again as it was")
+                }
+                _ => said(fault),
+            },
         }
     }
 
@@ -532,15 +655,13 @@ impl Deploy<'_> {
             served: Some(&served),
             under,
         };
-        let r = rehearse_after(
-            of,
-            &state,
-            &scratch,
-            self.window,
-            &self.canary,
-            probe,
-            &after,
-        );
+        // Whether the ground fits in one piece is asked of the world as it is now: some records ago it may have held land
+        // that its creator has taken back since.
+        let window = match ask.into {
+            Form::Blocks => self.window,
+            Form::OnePiece => 0,
+        };
+        let r = rehearse_after(of, &state, &scratch, window, &self.canary, probe, &after);
         if r.is_ok() {
             let _ = std::fs::remove_dir_all(&scratch);
         }
@@ -588,12 +709,17 @@ mod tests {
         let d = dir("step");
         assert_eq!(Step::read(&d), Ok(None));
         assert!(!turned(&d), "nothing was ever asked here");
-        for (state, name) in State::ALL {
-            let step = Step::asked("a world", "ab12").now(state, "said \"so\"\n");
+        let all = |into| State::ALL.map(|(state, name)| (into, state, name));
+        let forms = [Form::Blocks, Form::OnePiece];
+        for (into, state, name) in forms.into_iter().flat_map(all) {
+            let step = Step::asked(into, "a world", "ab12").now(state, "said \"so\"\n");
             step.write(&d).unwrap();
             assert_eq!(Step::read(&d), Ok(Some(step)));
-            let holds = matches!(state, State::Turning | State::Turned);
-            assert_eq!(turned(&d), holds, "{name}");
+            let holds = match into {
+                Form::Blocks => matches!(state, State::Turning | State::Turned),
+                Form::OnePiece => state != State::Turned,
+            };
+            assert_eq!(turned(&d), holds, "{} {name}", into.name());
         }
         for bad in [
             "",
@@ -605,5 +731,94 @@ mod tests {
             assert!(turned(&d));
         }
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A start that is given up is ended before the refusal is written, so that it cannot write the entry after it; what it
+    /// wrote as it ended stands, and one that cannot be ended keeps its step.
+    #[test]
+    fn a_start_given_up_is_ended_before_the_refusal_is_written() {
+        use directoryd::directory::store::Memory;
+        use replica::ids::{Id, Scope};
+
+        /// What a stop finds and does; a restart says what it finds, and fails, so nothing is watched here.
+        struct Stand {
+            state: std::path::PathBuf,
+            ends: Result<Option<State>, String>,
+            saw: Vec<(&'static str, State)>,
+        }
+        impl Stand {
+            fn see(&mut self, what: &'static str) -> Step {
+                let step = Step::read(&self.state).unwrap().unwrap();
+                self.saw.push((what, step.state));
+                step
+            }
+        }
+        impl Unit for Stand {
+            fn restart(&mut self) -> Result<(), String> {
+                self.see("restart");
+                Err("stand-in: restarted".into())
+            }
+            fn stop(&mut self) -> Result<(), String> {
+                let step = self.see("stop");
+                if let Some(as_it_ends) = self.ends.clone()? {
+                    step.now(as_it_ends, "as it ended").write(&self.state)?;
+                }
+                Ok(())
+            }
+        }
+        let root = dir("given-up");
+        let world = crate::World {
+            lineage: [7; 16],
+            zone: Id::new(Scope([8; 16]), 1).unwrap(),
+        };
+        let state = state_path(&root, &world);
+        std::fs::create_dir_all(&state).unwrap();
+        let store = Memory::default();
+        let second = Duration::from_secs(1);
+        let deploy = Deploy {
+            store: &store,
+            root: &root,
+            world,
+            canary: crate::deploy::Canary {
+                window: second,
+                start_within: second,
+                answer_within: second,
+                every: second,
+            },
+            window: 0,
+            leave_asleep: false,
+        };
+        use State::{Begun, Refused, Turned, Turning};
+        for into in [Form::Blocks, Form::OnePiece] {
+            let given_up = |left: State, ends: Result<Option<State>, String>| {
+                let ask = Step::asked(into, "a world", "ab12");
+                ask.clone().now(left, "").write(&state).unwrap();
+                let mut unit = Stand {
+                    state: state.clone(),
+                    ends,
+                    saw: Vec::new(),
+                };
+                let said = deploy.gave_up(&state, ask, "slow", &mut unit, &mut Probe::Ask(0));
+                println!("{}: {left:?}: {said}", into.name());
+                (unit.saw, Step::read(&state).unwrap().unwrap().state, said)
+            };
+            let (saw, is, said) = given_up(Begun, Ok(None));
+            assert_eq!(saw, [("stop", Begun), ("restart", Refused)]);
+            assert!(is == Refused && said.contains("not turned"), "{said}");
+            for late in [Turning, Turned] {
+                let (saw, is, said) = given_up(Begun, Ok(Some(late)));
+                assert_eq!(saw, [("stop", Begun), ("restart", late)]);
+                assert!(is == late && said.contains(". The world may be"), "{said}");
+            }
+            let (saw, is, said) = given_up(Begun, Err("it hangs".into()));
+            assert_eq!(saw, [("stop", Begun)]);
+            assert!(is == Begun && said.contains("it hangs"), "{said}");
+            for done in [Turning, Turned] {
+                let (saw, is, said) = given_up(done, Ok(None));
+                assert!(saw.is_empty() && is == done, "{said}");
+                assert!(said.contains(". The world may be"), "{said}");
+            }
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
