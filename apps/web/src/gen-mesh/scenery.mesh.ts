@@ -338,8 +338,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     const shore: V2[] = []; if (first >= 0) for (let i = first; i < first + poly.length && seen(poly[i % poly.length]); i++) shore.push(poly[i % poly.length]);
     if (shore.length > 1) {
       const [[ax, az], [bx, bz]] = shore, l = Math.hypot(bx - ax, bz - az) || 1, land = inPoly((ax + bx) / 2 - (bz - az) / l, (az + bz) / 2 + (bx - ax) / l, poly) ? -1 : 1;   // on which side of its line; under water the sea nearby lies too close over it to hide it, so it ends a step in
-      const at = [-Math.min(1, under), up, up * 2.5].map((o) => o * land).sort((a, b) => a - b), col = (x: number, z: number, o: number) => (Math.abs(o) > up * 2 && o * land > 0 ? colourAt(x, z, 0, farSea, [], 1) : c);
-      const b = new Buf(); ribbon(b, shore, at.slice(1).map((o1, i) => ({ o0: at[i], o1, col })), 0.05, up, seed + 171, rect, 36);
+      // no softer edge towards the land: there lies what the world paints past its own edge
+      const b = new Buf(), [o0, o1] = land > 0 ? [-Math.min(1, under), up] : [-up, Math.min(1, under)]; ribbon(b, shore, [{ o0, o1, col: () => c }], 0.05, up / 2, seed + 171, rect, 36);
       over.add(b, cx, cz, OVER_M); b.within(cx, cz, R);
       if (b.tris) { const mesh = new THREE.Mesh(b.geometry(), landMat(2 + strips.length)); mesh.name = 'far land: wet strip'; group.add(mesh); stats.tris += b.tris; stats.draws++; }
     }
