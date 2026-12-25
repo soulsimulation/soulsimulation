@@ -6,6 +6,8 @@
 //! it is back in the index and no crosser. A crosser taken out of the world is no crosser.
 mod common;
 
+use std::collections::BTreeSet;
+
 use common::{humanoid, id, stand, walk};
 use replica::bodies::{Class, SkillShape, Want};
 use replica::encode::Name;
@@ -301,73 +303,119 @@ fn i6719_two_through_one_doorway_from_its_two_sides_never_meet_on_it() {
     );
 }
 
-/// #10258: two who come to a doorway side by side, going the same way, cross it one behind the other. A link's line is
-/// one track, so before, two who reached it from its two sides within a tick or two were carried along it, and set down,
-/// as one: 0 mm between their middles. The second waits until the first is a body's room ahead; both arrive, and neither
-/// is long behind. At the nearest one waits by the end while the other is carried past it.
-#[test]
-fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
+/// The town's doorway into the building's ground floor, from the ground: the link, its end outside, the same point further
+/// out, its end inside, and a point inside.
+struct Doorway {
+    ground: Id,
+    floor: Id,
+    link: Id,
+    outer: Vec3,
+    away: Vec3,
+    inner: Vec3,
+    inside: Vec3,
+}
+
+/// `m` from `from` toward `to`, and `side` to the side of that line.
+fn beside(from: Vec3, to: Vec3, m: i64, side: i64) -> Vec3 {
+    let p = toward(from, to, m);
+    let (dx, dz) = (to.x - from.x, to.z - from.z);
+    let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
+    Vec3::new(p.x - dz * side / len, p.y, p.z + dx * side / len)
+}
+
+fn doorway() -> Doorway {
     let (mut t, nodes) = common::town(b"souls/crossers-test/1");
     let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
     let inside = Vec3::new(0, 0, -3_000_000);
     let west_at = Vec3::new(-40_000_000, 0, 30_000_000);
     let west = stand(&t, id(99), ground, west_at);
     let legs = t.plan(&west, floor, inside).expect("a way in");
-    let k = legs
-        .iter()
-        .position(|l| l.link.is_some())
-        .expect("a doorway");
-    let (link, outer) = (legs[k].link, legs[k].to);
+    let leg = legs.iter().find(|l| l.link.is_some()).expect("a doorway");
+    let (link, outer) = (leg.link.expect("its link"), leg.to);
     let back = stand(&t, id(99), floor, inside);
     let legs = t.plan(&back, ground, west_at).expect("a way out");
     let inner = legs
         .iter()
-        .find(|l| l.link == link)
+        .find(|l| l.link == Some(link))
         .expect("out through the same doorway")
         .to;
     let inner_up = up_to(&t.tree, ground, floor, inner);
-    // `m` out from the doorway and `side` to the side of its line; the same in from it, in the floor's frame.
-    let beside = |from: Vec3, to: Vec3, m: i64, side: i64| {
-        let p = toward(from, to, m);
-        let (dx, dz) = (to.x - from.x, to.z - from.z);
-        let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
-        Vec3::new(p.x - dz * side / len, p.y, p.z + dx * side / len)
-    };
     let away = Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z);
+    Doorway {
+        ground,
+        floor,
+        link,
+        outer,
+        away,
+        inner,
+        inside,
+    }
+}
+
+/// Two who walk in through `d`: each `(m, side)` from its end outside, on toward its own side inside.
+fn two_walk_in(d: &Doorway, from: [(i64, i64); 2]) -> (Town, Runner) {
+    let (mut t, _) = common::town(b"souls/crossers-test/1");
+    let mut c = Runner::new(TICK);
+    for (k, (m, side)) in from.into_iter().enumerate() {
+        let body = stand(
+            &t,
+            id(k as u64 + 1),
+            d.ground,
+            beside(d.outer, d.away, m, side),
+        );
+        let aside = if side > 0 {
+            -side.max(400_000)
+        } else {
+            (-side).max(400_000)
+        };
+        let to = beside(d.inner, d.inside, 3_000_000, aside);
+        walk(&mut c, &mut t, body, SPEED, d.floor, to).expect("the walk in");
+    }
+    (t, c)
+}
+
+/// How far apart the first two walkers are, in the ground's frame.
+fn apart(t: &Town, c: &Runner, d: &Doorway) -> i64 {
+    let [p, q] = [id(1), id(2)].map(|who| {
+        let m = c.controller.body(who).expect("a walker");
+        up_to(&t.tree, d.ground, m.pose.frame.node, m.pose.position)
+    });
+    (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64
+}
+
+/// #10258: two who come to a doorway side by side, going the same way, cross it one behind the other. A link's line is
+/// one track, so before, two who reached it from its two sides within a tick or two were carried along it, and set down,
+/// as one: 0 mm between their middles. The second waits until the first is a body's room ahead; both arrive, and neither
+/// is long behind. At the nearest one waits by the end while the other is carried past it.
+#[test]
+fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
+    let d = doorway();
     let mut worst = (i64::MAX, 0, 0, 0);
-    let mut last = 0;
+    let (mut last, mut waited) = (0, 0);
     let sides = [160_000, 200_000, 250_000, 400_000];
     // They begin by the end of the line itself, and 2 m before it.
     let outs = [30_000, 60_000, 150_000, 2_000_000];
     for (out, side) in outs.iter().flat_map(|o| sides.map(|s| (*o, s))) {
         for lead in [0, 40_000, 80_000, 150_000, 250_000] {
-            let (mut t, _) = common::town(b"souls/crossers-test/1");
-            let mut c = Runner::new(TICK);
-            let a = stand(&t, id(1), ground, beside(outer, away, out, side));
-            let b = stand(&t, id(2), ground, beside(outer, away, out + lead, -side));
-            let to = |side: i64| beside(inner, inside, 3_000_000, side);
-            walk(&mut c, &mut t, a, SPEED, floor, to(-side.max(400_000))).expect("the walk in");
-            walk(&mut c, &mut t, b, SPEED, floor, to(side.max(400_000))).expect("the walk in");
+            let (mut t, mut c) = two_walk_in(&d, [(out, side), (out + lead, -side)]);
             let (mut met, mut there) = (false, 0);
             for tick in 0..600 {
                 c.tick(&mut t)
                     .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
-                let [p, q] = [id(1), id(2)].map(|who| {
-                    let m = c.controller.body(who).expect("a walker");
-                    up_to(&t.tree, ground, m.pose.frame.node, m.pose.position)
-                });
                 let on = [id(1), id(2)].map(|w| c.controller.carrying(w).is_some());
-                met |= on[0] && on[1];
-                let d = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
-                worst = worst.min((d as i64, side, lead, tick));
+                let by_the_end = |who: Id| {
+                    let m = c.controller.body(who).expect("a walker").pose;
+                    let (x, z) = (m.position.x - d.outer.x, m.position.z - d.outer.z);
+                    m.frame.node == d.ground && x.abs().max(z.abs()) <= 500_000
+                };
+                // One is on the line and the other by its end: without the rule it would set out too.
+                met |= on[0] && by_the_end(id(2)) || on[1] && by_the_end(id(1));
+                worst = worst.min((apart(&t, &c, &d), side, lead, tick));
                 if [id(1), id(2)].iter().all(|w| c.ended.contains_key(w)) {
                     there = tick;
                     break;
                 }
             }
-            println!(
-                "#10258 {out} out, side {side}, lead {lead}: both there at tick {there}, both carried at once: {met}"
-            );
             assert!(
                 there > 0,
                 "side {side} lead {lead}: both arrive within 30 s"
@@ -379,14 +427,76 @@ fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
                     c.ended[&w].1
                 );
             }
+            waited += usize::from(met);
             last = last.max(there);
         }
     }
-    println!("#10258 nearest (µm, side, lead, tick) {worst:?}; the last there at tick {last}");
+    println!(
+        "#10258 nearest (µm, side, lead, tick) {worst:?}; in {waited} of 80 one is by the end while the other is carried; \
+         the last there at tick {last}"
+    );
+    assert!(waited >= 20, "they met by the end in {waited} of 80 only");
+    // 5 m at a walk is 72 ticks, and the one wait.
+    assert!(last <= 200, "the last there after {last} ticks");
     assert!(
         worst.0 >= 200_000,
         "two side by side through a doorway came into each other: {worst:?}"
     );
+}
+
+/// #10258: two ask to cross one wide doorway in the same tick, from its two sides, as far from its end or not: one is
+/// carried. The other stands, is let in later, and arrives.
+#[test]
+fn i10258_of_two_who_ask_for_one_doorway_in_one_tick_one_is_carried() {
+    let d = doorway();
+    for from in [
+        [(30_000, 200_000), (30_000, -200_000)],
+        [(30_000, 115_000), (30_000, -200_000)],
+        [(30_000, 200_000), (30_000, -115_000)],
+    ] {
+        let (mut t, mut c) = two_walk_in(&d, from);
+        let mut staged = sim::host::Staged::default();
+        for who in [id(1), id(2)] {
+            let run = c.runs.iter().find(|r| r.body == who).expect("a run");
+            staged.crossings.push((who, run.driver, d.link, SPEED));
+        }
+        let now = c.now;
+        let refused =
+            sim::host::carry_past(&staged, &mut c.controller, &mut t, now, &BTreeSet::new());
+        assert!(refused.is_empty(), "{refused:?}");
+        let on = [id(1), id(2)].map(|w| c.controller.carrying(w) == Some(d.link));
+        assert!(
+            on[0] != on[1],
+            "{from:?}: one of them alone is carried, {on:?}"
+        );
+        // By their own walks from the same places: the other is let in later, and both arrive.
+        let (mut t, mut c) = two_walk_in(&d, from);
+        let (mut least, mut let_in) = (i64::MAX, [None::<i64>; 2]);
+        for tick in 0..600 {
+            c.tick(&mut t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            least = least.min(apart(&t, &c, &d));
+            for (since, who) in let_in.iter_mut().zip([id(1), id(2)]) {
+                if since.is_none() && c.controller.carrying(who).is_some() {
+                    *since = Some(tick);
+                }
+            }
+            if [id(1), id(2)].iter().all(|w| c.ended.contains_key(w)) {
+                break;
+            }
+        }
+        println!("#10258 {from:?}: let in at ticks {let_in:?}, nearest {least} µm");
+        for w in [id(1), id(2)] {
+            let end = c.ended.get(&w).map(|e| &e.1);
+            assert!(matches!(end, Some(Progress::Done)), "{from:?}: {end:?}");
+        }
+        let [Some(a), Some(b)] = let_in else {
+            panic!("{from:?}: {let_in:?}");
+        };
+        // It goes a step aside, waits until the first is across (15 ticks) and has left its landing (10), and comes back.
+        assert!((1..=40).contains(&(b - a).abs()), "{from:?}: {let_in:?}");
+        assert!(least >= 100_000, "{least} µm");
+    }
 }
 
 /// #6719 review: a wide doorway is taken in turns while anyone is inside it, so a crossing let in under its turns is
