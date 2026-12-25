@@ -1,7 +1,7 @@
 //! #9142: six Souls each send one join and the world builds the row of two bays and two storeys
 //! (`construction/deck_row_2_storey_2`, 43 places on three 6.1 m frames) from loose parts beside it. No one sends
 //! anything after its join. The run says every place as it is filled and every wait as it is said, and where it stops.
-//! The creator sets the lower storey ([`LOWER`]); the four sheets of the upper deck are still missing ([`STAND`]).
+//! Unless a run says otherwise the creator sets the lower storey ([`LOWER`]) and the six build the upper one.
 use super::member_bay::{field, place, slot_kind};
 use super::member_unloaded::flat;
 use super::*;
@@ -14,9 +14,6 @@ use worldd::assembly::in_slot;
 const STOPPED: Duration = Duration::from_secs(240);
 /// How many places the creator fills beforehand, unless a run says otherwise: the lower storey and its deck.
 const LOWER: usize = 25;
-/// How many of the 43 stand in the end today: all but the four sheets of the upper deck, which are not handed up by a
-/// joined build yet.
-const STAND: usize = 39;
 /// The run takes no more real time than this.
 const REAL_MOST: Duration = Duration::from_secs(75 * 60);
 
@@ -85,7 +82,8 @@ fn lies(label: &str, away: bool) -> (i64, i64, i64) {
     }
 }
 
-/// The upper storey, on a lower one that the creator has set: its beams and the timbers of its floor go in.
+/// The upper storey, on a lower one that the creator has set: its beams, the timbers of its floor and the
+/// sheets on them.
 /// `STOREYS_PRE` first places of the plan are filled by the creator before anybody joins, [`LOWER`] unless it says so;
 /// `STOREYS_LAY=away` lets the two outer frames lie with their heads away from the row beforehand; `STOREYS_PLAN` names
 /// another plan.
@@ -372,5 +370,5 @@ fn i9142_six_joins_build_the_upper_storey_of_two_bays() {
         .count();
     eprintln!("{near} of 6 within 15 m of the site");
     let stand = placed.len();
-    assert!(stand >= STAND.min(n), "{stand} of {n} places filled");
+    assert_eq!(stand, n, "places filled of {n}");
 }
