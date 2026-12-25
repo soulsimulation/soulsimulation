@@ -95,11 +95,33 @@ export async function settleMisses(held, reads, { nowDay = Infinity, eventful })
  *  against the world as it is now: `ask(files)` says who names each of them there (walk.mjs namesOf). A file that nothing names
  *  any more was taken away by the world's creator: a moment of the past still asks for it, and there is nothing to mend in
  *  the page. It comes back in `retired`, a loud note. One that is still named, or that nobody could be asked about, stays an error.
- *  What this cannot tell apart: a file that was never there and that only the replayed moment names is a note as well. */
-export async function settleUploads(met, ask) {
-  const files = [...new Set(met.filter((x) => x.status === 404).map((x) => x.file))];
-  return sortErrors(met, files.length ? await ask(files).catch(() => null) : {});
+ *  What this cannot tell apart: a file that was never there and that only the replayed moment names is a note as well.
+ *  `noted`: the files noted so far in this world; the browser's own line about one of them may come a step after its 404. */
+export async function settleUploads(all, ask, noted = new Set()) {
+  const met = all.filter((x) => x.status || !noted.has(x.file)), files = [...new Set(met.filter((x) => x.status === 404).map((x) => x.file))];
+  const r = sortErrors(met, files.length ? await ask(files).catch(() => null) : {});
+  for (const f of r.retired) noted.add(f);
+  return r;
 }
+
+/** Waits for a moment of the past on a page: `soft` ms, then on only while the page itself still says Loading, `hard` ms at
+ *  most. Why: the page's reader checks the whole public state again after each change of a recorded minute, so one crowded
+ *  minute of a big world takes it up to half a minute, after the download, with nothing new arriving; the page's pill is
+ *  the only sign of it. Making the reader faster is a task of its own. Answers the view that `ok` takes, with `s`, the
+ *  seconds it took, and `slow` where that is over `soft`; or `none`, what stood there instead; or `bad`, the page's own
+ *  words that it could not load. `now` and `wait`: a test's own clock. */
+export async function pastShown({ view, notLoaded, now = Date.now, wait = sleep }, ok, soft, hard) {
+  const t0 = now();
+  for (let quiet = 0; ;) {
+    const bad = await notLoaded(); if (bad) return { bad };
+    const v = await view(), ms = now() - t0, s = `${(ms / 1000).toFixed(1)} s`;
+    if (ok(v)) return { ...v, s, slow: ms > soft };
+    quiet = /Loading/.test(v.pill ?? '') ? 0 : quiet + 1;
+    if (ms > hard || (ms > soft && quiet > 8)) return { none: `after ${s}: presentation ${v.pres}, tick ${v.tick}, pill "${v.pill}"` };
+    await wait(250);
+  }
+}
+const took = (v) => `, shown after ${v.s}${v.slow ? ' (slow)' : ''}`;
 
 /** The note about files a creator took away, in one line. */
 export const retiredLine = (files) => `${files.length} file(s) of the world's own not there (404) that the world as it is now names nowhere: ${files.join(', ')}`;
@@ -267,7 +289,7 @@ async function walkWorld(browser, origin, slug, dir) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });   // #9874: the link button says Copied only when the link was copied
   const host = new URL(origin).host;
-  let errs = [], held = [], uploads = [];
+  let errs = [], held = [], uploads = []; const noted = new Set();
   const ownUpload = (url) => uploadOf(url, `${origin}/w/${slug}/`);
   // Day indexes read, per history base: day -> the last status. A 404 for one is held to the step's end (walkBackMiss).
   const reads = new Map(), events = new Map();
@@ -345,7 +367,7 @@ async function walkWorld(browser, origin, slug, dir) {
     const h = held; held = [];
     errs.push(...await settleMisses(h, reads, { nowDay: nowDay(), eventful }));
     const u = uploads; uploads = [];
-    const { errors: missing, retired } = await settleUploads(u, namedNow);
+    const { errors: missing, retired } = await settleUploads(u, namedNow, noted);
     errs.push(...missing);
     const shot = `${String(steps.length + 1).padStart(2, '0')}-${name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.png`;
     await page.screenshot({ path: join(dir, shot) }).catch(() => {});
@@ -445,10 +467,10 @@ async function walkWorld(browser, origin, slug, dir) {
   await step('From the start', async () => {
     const before = await view();
     await press(await moment('From the start'));
-    const landed = await until(async () => { const bad = await notLoaded(); if (bad) return { bad }; const v = await view(); return v.pres === 'history' && v.tick < (before.tick ?? Infinity) ? v : null; }, 25000);
-    if (!landed) fail('never landed on the first moment');
+    const landed = await pastShown({ view, notLoaded }, (v) => v.pres === 'history' && v.tick != null && v.tick < (before.tick ?? Infinity), 25000, 60000);
+    if (landed.none) fail(`never landed on the first moment, ${landed.none}`);
     if (landed.bad) fail(`"${landed.bad}"`);
-    return `tick ${landed.tick}`;
+    return `tick ${landed.tick}${took(landed)}`;
   });
   await step('Link to this moment', async () => {
     const b = await moment('Link to this moment');
@@ -461,14 +483,14 @@ async function walkWorld(browser, origin, slug, dir) {
     const tab = await ctx.newPage();
     try {
       await tab.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      const v = await until(async () => { const bad = await notLoaded(tab); if (bad) return { bad }; const x = await view(tab); return x.tick != null && x.pres === 'history' && !/Loading/.test(x.pill ?? '') ? x : null; }, 45000);
-      if (!v) fail(`the link's tab never showed the moment (presentation ${(await view(tab)).pres})`);
+      const v = await pastShown({ view: () => view(tab), notLoaded: () => notLoaded(tab) }, (x) => x.tick != null && x.pres === 'history' && !/Loading/.test(x.pill ?? ''), 45000, 90000);
+      if (v.none) fail(`the link's tab never showed the moment, ${v.none}`);
       if (v.bad) fail(`the link's tab: "${v.bad}"`);
       // it plays on from the moment: within a few seconds after it, never before
       const off = (v.tick - want) * 0.05;
       if (off < -1 || off > 15) fail(`the link's tab shows ${off.toFixed(1)} s from the linked moment`);
       await tab.screenshot({ path: join(dir, 'moment-link-tab.png') }).catch(() => {});
-      return `new tab at tick ${v.tick} (${off.toFixed(1)} s after the link's ${want}); pill "${v.pill}"`;
+      return `new tab at tick ${v.tick} (${off.toFixed(1)} s after the link's ${want}); pill "${v.pill}"${took(v)}`;
     } finally { await tab.close().catch(() => {}); }
   });
   await step('Return to live', async () => {

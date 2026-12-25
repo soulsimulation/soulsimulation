@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, settleMisses, settleUploads, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, pastShown, settleMisses, settleUploads, siteProbes, verdict, walkBackMiss } from './controls.mjs';
 import { keepNodes, namesOf, uploadOf } from '../../world-launcher/deploy/ship/walk.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
@@ -229,6 +229,9 @@ function liveNow() {
 
 test('a moment of the past asks for a file its creator took away: a note, with the browser\'s own line about it', async () => {
   assert.deepEqual(await settleUploads([asked('a'), lineOf('a')], liveNow()), { errors: [], retired: [fileOf('a')] });
+  const noted = new Set(); await settleUploads([asked('a')], liveNow(), noted);
+  const late = await settleUploads([lineOf('a'), lineOf('b')], liveNow(), noted);
+  assert.deepEqual(late.errors.length, 1, 'the line that comes a step late is not an error; one about a file never noted is');
 });
 
 test('a file the world still names now fails the step, and says who names it', async () => {
@@ -250,4 +253,27 @@ test('a world that cannot be asked, another status and another world\'s file: ea
   assert.deepEqual((await settleUploads([asked('a', 503)], liveNow())).retired, []);
   assert.equal(asked('a', 404, 'https://sim.stub/w/eden/').file, null, 'not this world\'s: never held back, it fails as every other 404');
   assert.deepEqual(await settleUploads([], () => assert.fail('nothing to ask')), { errors: [], retired: [] });
+});
+
+/** A page that asks for a moment of the past, on a clock of its own: `at(ms)` is what it shows then. */
+function pastPage(at, notice = () => null) {
+  let t = 0;
+  return { view: async () => at(t), notLoaded: async () => notice(t), now: () => t, wait: async (ms) => { t += ms; } };
+}
+const LOADING = { pres: 'live', tick: 900, pill: 'Loading…' }, SHOWN = { pres: 'history', tick: 10, pill: 'Recorded · 1:12:00 AM' }, past = (v) => v.pres === 'history';
+
+test('a moment of the past is waited for past the old limit while the page says Loading', async () => {
+  assert.deepEqual(await pastShown(pastPage((t) => (t < 3000 ? LOADING : SHOWN)), past, 25000, 60000), { ...SHOWN, s: '3.0 s', slow: false });
+  assert.deepEqual(await pastShown(pastPage((t) => (t < 40000 ? LOADING : SHOWN)), past, 25000, 60000), { ...SHOWN, s: '40.0 s', slow: true });
+});
+
+test('a page that is not loading fails at the old limit, and one that stops loading without the moment soon after', async () => {
+  const live = { ...LOADING, pill: 'Live' };
+  assert.equal((await pastShown(pastPage(() => live), past, 25000, 60000)).none, 'after 25.3 s: presentation live, tick 900, pill "Live"');
+  assert.equal((await pastShown(pastPage((t) => (t < 30000 ? LOADING : live)), past, 25000, 60000)).none, 'after 32.0 s: presentation live, tick 900, pill "Live"');
+});
+
+test('a page that loads for ever fails at the upper end, and one that says it could not load fails at once', async () => {
+  assert.equal((await pastShown(pastPage(() => LOADING), past, 25000, 60000)).none, 'after 60.3 s: presentation live, tick 900, pill "Loading…"');
+  assert.deepEqual(await pastShown(pastPage(() => LOADING, (t) => (t < 30000 ? null : 'This moment could not be loaded')), past, 25000, 60000), { bad: 'This moment could not be loaded' });
 });
