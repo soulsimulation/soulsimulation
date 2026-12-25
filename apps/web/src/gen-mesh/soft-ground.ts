@@ -256,7 +256,7 @@ const COLOUR = /* glsl */`
   salt = max(salt, tide * air);
   c = mix(c, uMud * (0.8 + 0.4 * patches), mud * 0.75 * (1.0 - salt)); c = mix(c, uStreak * (0.85 + 0.1 * patches + 0.1 * grain), salt * (1.0 - 0.6 * softShine)); c = mix(c, uStreak * mix(0.55, 1.12, softShell.y), softShell.x);
   diffuseColor.rgb = c * (1.0 - 0.26 * softShine) * (1.0 - dim);
-  if (uWet.x > 0.0) away += uWet.x * ((softNoise(vSoftAt.xz / 2.7 + vec2(0.0, 15.0)) - 0.5) * 2.2 + (softNoise(vSoftAt.xz / 0.7) - 0.5) * 0.7);   // the last wave ran out farther here than there
+  if (uWet.x > 0.0) away += uWet.x * ((softNoise(vSoftAt.xz / 16.0 + vec2(0.0, 15.0)) - 0.5) * 1.7 + (softNoise(vSoftAt.xz / 5.3) - 0.5) * 0.8);   // the last wave ran out farther here than there
   diffuseColor.a = smoothstep(0.1, 0.9, away / uSoft.x + (patches - 0.5) * 0.9 + (wide - 0.5) * 0.3) * smoothstep(0.0, 0.15, away / uSoft.x)
     * smoothstep(0.1, 0.9, vColor.g * ${EDGE_M}.0 / 45.0 + (patches - 0.5) * 0.9 * step(vColor.g, 0.9)) * smoothstep(0.0, 7.0, vColor.g * ${EDGE_M}.0) * worn;
   if (uWet.w > 0.0) diffuseColor.a = mix(diffuseColor.a, edge, uWet.w * step(uSoft.x, 10.0));   // where it begins over many metres there is no heap's edge

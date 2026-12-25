@@ -60,7 +60,7 @@ const BANK_EDGE = 4;
 const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
 /** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
  *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
-const TONE = { dark: '#6f6a58', flat: '#9d9b96', beach: '#afb4b8', salt: '#c8ccce', wet: '#7d776b', mud: '#7e766b', weed: '#6d6b5b', worn: '#b4b2af', shell: '#d1d7de', yard: '#9e9b98', stone: '#b9bbbd', open: '#a09f9d', burnt: '#554c43', ash: '#b4aea4' };
+const TONE = { dark: '#6f6a58', flat: '#9d9b96', beach: '#afb4b8', salt: '#c8ccce', wet: '#7d776b', mud: '#7e766b', weed: '#6d6b5b', worn: '#b4b2af', shell: '#d1d7de', yard: '#9e9b98', stone: '#b9bbbd', open: '#a09f9d', bed: '#aeaaa2', damp: '#867e72', burnt: '#554c43', ash: '#b4aea4' };
 /** The sea: a muted blue, dark from above; nothing of its bed shows. Far out it is as pale as the haze over it. */
 const SEA = '#17527a', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6f7f6c';
 /** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
@@ -120,8 +120,8 @@ const land = [
   // burnt ground: a ragged dark rim, pale ash within
   ...paint('burnt', L.together(T.BURNT.map(([at, r], i) => ragged(at, r * 1.15, i))), 'burnt', 0.8, 0, undefined, '', undefined, { fine: true, close: 0.6, mosaic: 0.5, mud: '#3a342e', streak: '#8f8a83' }), ...paint('ash', L.together(T.BURNT.map(([at, r], i) => ragged([at[0] + 0.15, at[1] - 0.1], r * 0.72, i + 4))), 'ash', 0.45, 0, undefined, '', undefined, { fine: true, close: 0.6 }),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
-  ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark', 12)),
-  ...paint('basin-ground', L.BASIN, 'dark', 40),
+  ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'bed', 12)),
+  ...paint('basin-ground', L.BASIN, 'bed', 40),
   ...area('core/desert-scrub@1', 'old-shore-bushes', L.OLD_BUSHES, { density: 0.04, ...thick, cluster: 0.85 },
     { title: 'The Old Shore', what: 'A long curve of dark bushes where the water once stood, from the town round to the green basin.', aliases: ['old shore line', 'line of bushes'], kind: 'scrub', role: 'minor', salience: 1 }),
   ...L.WASHES.flatMap(([line, w], i) => area('core/desert-scrub@1', i ? `wash-strand-${i + 1}` : 'scrub-toward-the-wash', band(line, w), { density: 0.012, ...thick },
@@ -144,12 +144,18 @@ const HIGHWAY = { color: '#474c53', middle: '#c79a1e' };
 // What is seen past the bounds: mars-two's own far land, with this file's highway, flats, wash and shore.
 const FAR_SHELL = '#acb2ba';   // the white beach as it looks from above at the world's edge
 const far = was('core/far-land@1'), rel = (l) => l.map(([x, z]) => [r3(x - far.p[0]), r3(z - far.p[1])]);
+// Dry stream beds and the basin they end in. Low bushes stand singly along the banks; the pale sand laid over their ground leaves only them to be seen.
+const within = (poly) => { const m = [0, 1].map((k) => poly.reduce((s, p) => s + p[k], 0) / poly.length); return poly.map((p) => p.map((v, k) => r3(m[k] + (v - m[k]) * 0.75))); };
+const DRY = [
+  ...L.WASH_BANKS.map((pts) => ({ pts: rel(pts), m: 'wash', edge: 1, shrubs: 45 })), { pts: rel(within(L.BASIN)), m: 'wash', edge: 1, shrubs: 18 }, { pts: rel(within(L.FAN)), m: 'wash', edge: 1, shrubs: 7 },
+  ...L.WASHES.map(([line, w]) => ({ pts: rel(band(line, w * 1.3 + 84)), m: 'mud', c: TONE.open, edge: 24 })), { pts: rel(L.FAN), m: 'mud', c: TONE.flat, edge: 80 }, { pts: rel(L.BASIN), m: 'mud', c: TONE.bed, edge: 60 },
+];
 far.params = {
   radius: 2400,
-  areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.FAR_BEACH), m: 'beach', c: FAR_SHELL, edge: 200 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
-  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'wash', shrubs: 60 })), ...L.OLD_SHORE_PIECES.map(({ line, w }) => ({ pts: rel(line), w, edge: 6, m: 'delta', c: TONE.dark, shrubs: 60 }))],
+  areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.FAR_BEACH), m: 'beach', c: FAR_SHELL, edge: 200 }, ...DRY],
+  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', c: TONE.bed })), ...L.DAMP.map((line, i) => ({ pts: rel(line), w: 9 - i, edge: 4, m: 'mud', c: TONE.damp })), ...L.OLD_SHORE_PIECES.map(({ line, w }) => ({ pts: rel(line), w, edge: 6, m: 'scrub', c: TONE.dark, shrubs: 40 }))],
   roads: [{ pts: rel(L.HIGHWAY), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
-  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 4, under: 8 }, beach: L.CRUST, pts: rel([...L.COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
+  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: r3(L.RIM + L.WATER_FROM), under: 8 }, beach: L.CRUST, pts: rel([...L.FAR_COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
 
 const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: SEA_FAR };
