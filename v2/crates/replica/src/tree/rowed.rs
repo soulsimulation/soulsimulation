@@ -77,12 +77,15 @@ pub(super) fn fields_with(
     if let Some(m) = last().iter().find(same) {
         return Ok(Some(Arc::clone(&m.to)));
     }
+    crate::laps::lap("rowed: looked");
     let to = Arc::new(but(
         fields,
         field,
         crate::effects::rows_into(Some(now), rows, len)?,
     ));
+    crate::laps::lap("rowed: MADE");
     forget();
+    crate::laps::lap("rowed: forgot");
     let mut kept = last();
     let oldest = (kept.len() == KEPT).then(|| kept.pop_front());
     kept.push_back(Made {
@@ -94,6 +97,7 @@ pub(super) fn fields_with(
     });
     drop(kept);
     drop(oldest);
+    crate::laps::lap("rowed: kept");
     Ok(Some(to))
 }
 

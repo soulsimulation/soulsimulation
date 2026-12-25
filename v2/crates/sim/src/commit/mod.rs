@@ -181,6 +181,7 @@ pub fn write_guarded(
     structure: &Structure,
 ) -> Result<Arc<Part>, Refusal> {
     let (part, len) = part_guarded(live, effects, structure)?;
+    crate::laps::lap("live: part made");
     let room = ROOM.get();
     take_room(len)?;
     if let Err(r) = live.apply(&part) {

@@ -7508,6 +7508,7 @@ let before = sim::edit::undo::Before::of(
                     self.closed.holds(t, parent)
                 })
                 .through(c.stood.clone());
+                sim::laps::lap("before read");
                 sim::laps::lap("undo before");
 let mut commit = || {
                     sim::edit::commit_guarded_classes_with(
@@ -13448,7 +13449,9 @@ let oldest = self.listed.values().map(|(.., l)| l.blocked).min();
                 .iter()
                 .filter_map(|id| self.opened.get(id).map(Reopened::to_value))
                 .collect();
+            sim::laps::lap("record: before");
             let state = self.state_of(&poses);
+            sim::laps::lap("record: state");
             let mut fields = BTreeMap::from([
                 (1, Value::Bytes(self.replica.header().hash().to_bytes())),
                 (
@@ -13485,6 +13488,7 @@ let oldest = self.listed.values().map(|(.., l)| l.blocked).min();
             if !opened.is_empty() {
                 fields.insert(OPENED, Value::Array(opened));
             }
+            sim::laps::lap("record: values");
             encode(&Value::Map(fields)).unwrap_or_default()
         });
         // The next tick's writes start with a whole record's room.
