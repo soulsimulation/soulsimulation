@@ -29,6 +29,8 @@ export type MovedBody = MovedLook & {
   seed: number;
   /** It is on a floor of its own, a building's or a deck, not on the open ground: the world's height is that floor's. */
   floor?: boolean;
+  /** It has no walk and stands where it was put, which may be a table or a roof: clearly over the ground, it stays up there. */
+  placed?: boolean;
   /** How it is at world time `t`, ms. Past the newest word of the world: as if nobody comes along; past the last row, and
    *  before the first, as at that row. */
   at(t: number): MovedState;
@@ -46,11 +48,11 @@ const MDEG = 180_000 / Math.PI;
 
 /** What a body's rows are placed by: how it looks, what it is `in` and the frame of that, also when that is under way (`ride`, by
  *  world time µs). */
-export type MovedOn = { look: MovedLook; in?: string | null; frame: Frame; floor?: boolean; ride?: (us: number) => Frame | null };
+export type MovedOn = { look: MovedLook; in?: string | null; frame: Frame; floor?: boolean; placed?: boolean; ride?: (us: number) => Frame | null };
 
 /** `on`: the frames a live world's rows are in, each from its moment on, newest last, and where one under way was `seen` last; the rows of
  *  the past are placed as they come. */
-type Held = { look: MovedLook; floor: boolean; seed: number; from: number; rows: Float64Array; gone: number; on: ({ from: number; seen?: Frame } & MovedOn)[] };
+type Held = { look: MovedLook; floor: boolean; placed: boolean; seed: number; from: number; rows: Float64Array; gone: number; on: ({ from: number; seen?: Frame } & MovedOn)[] };
 
 /** A whole number from an id (FNV-1a, 32 bits). */
 export function seedOf(id: string): number {
@@ -92,7 +94,7 @@ export class MovedBodies {
         first = from - (keep.length / ROW) * STEP_US;
         on = had.on.filter((o, i) => !(had.on[i + 1]?.from <= first));
       }
-      this.held.set(id, { look: is.look, floor: !!is.floor, seed: seedOf(id), from: first, rows: all, gone: Infinity, on: this.most < Infinity ? since(on, from, is) : on });
+      this.held.set(id, { look: is.look, floor: !!is.floor, placed: !!is.placed, seed: seedOf(id), from: first, rows: all, gone: Infinity, on: this.most < Infinity ? since(on, from, is) : on });
     }
   }
 
@@ -101,7 +103,7 @@ export class MovedBodies {
   carried(id: string, at: number, is: MovedOn): void {
     const h = this.held.get(id), was = h?.on.at(-1);
     if (!h || was && was.in !== is.in) return; // it was itself put on another: its next rows are in the frame of that
-    h.on = since(h.on, at, is); h.floor = !!is.floor;
+    h.on = since(h.on, at, is); h.floor = !!is.floor; h.placed = !!is.placed;
   }
   ids(): Iterable<string> { return this.held.keys(); }
 
@@ -120,7 +122,7 @@ export class MovedBodies {
       if (us >= h.gone + 60_000_000 && this.most < Infinity) { this.held.delete(id); continue; }
       if (us >= h.gone || us < h.from - comes || Number.isNaN(h.rows[rowAt(h, us) * ROW])) continue;
       const on = under(h, us); if (on?.ride) on.seen = on.ride(us) ?? on.seen;
-      out.push({ id, seed: h.seed, ...h.look, floor: h.floor, at: (when) => read(this.held.get(id) ?? h, when * 1000) });
+      out.push({ id, seed: h.seed, ...h.look, floor: h.floor, ...(h.placed ? { placed: true } : {}), at: (when) => read(this.held.get(id) ?? h, when * 1000) });
     }
     return out;
   }

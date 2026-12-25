@@ -73,6 +73,7 @@ mod contact;
 pub mod driven;
 mod fit_return;
 mod fit_room;
+mod hand_up;
 mod handed;
 mod holder_there;
 mod holding_stance;
@@ -1177,6 +1178,8 @@ pub struct Engine {
     departures: steps::Departures,
     /// Each crew's ways aside in this lift (#9242).
     asides: BTreeMap<Id, steps::Aside>,
+    /// What lies in the way where each crew's part is to be laid down to be raised, and would tip (#6503).
+    lies: BTreeMap<Id, steps::Lies>,
     no_asides: bool,
     /// How many of a lift's ways aside are given up at their first step: none but in a test of a debug build.
     asides_up: usize,
@@ -1216,6 +1219,13 @@ pub struct Engine {
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
     /// The part each joined build's crew is on its way to lift (#9142).
     choices: steps::Choices,
+    /// The part each joined build's crew is on its way to hand up, and who stands where for it (#9142).
+    hand_ups: BTreeMap<Id, hand_up::Planned>,
+    /// #9142: where those above stand for each place a part is handed up to ([`hand_up::Plans`]).
+    hand_up_plans: hand_up::Plans,
+    /// Where each crew raises its part beside its place for those above (#9142): None once it was led there, and where
+    /// there is no such place. From then on the put says where it goes.
+    beside: BTreeMap<Id, Option<(Vec3, replica::pose::Quat)>>,
     /// #9983: the builds in which what a leaving member holds could not be laid down, and what each goes on to bring
     /// instead ([`Engine::decide_bracing`]).
     bracing: BTreeMap<Id, steps::Bracing>,
@@ -4690,6 +4700,7 @@ impl Engine {
             held: BTreeMap::new(),
             departures: steps::Departures::default(),
             asides: BTreeMap::new(),
+            lies: BTreeMap::new(),
             // A debug build's switch, so that a test can hold a crew where it finds no place aside.
             no_asides: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
             asides_up: (std::env::var("WORLDD_TEST_ASIDES_UP").ok())
@@ -4714,6 +4725,9 @@ impl Engine {
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
             choices: steps::Choices::default(),
+            hand_ups: BTreeMap::new(),
+            hand_up_plans: Default::default(),
+            beside: BTreeMap::new(),
             bracing: BTreeMap::new(),
             turns: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),

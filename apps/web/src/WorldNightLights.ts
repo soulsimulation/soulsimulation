@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {installGroundOcclusion} from './WorldGroundOcclusion.ts';
+import {installGroundOcclusion,WorldMapTexture} from './WorldGroundOcclusion.ts';
 /** Night lighting as a world-space light map, not as many real point lights.
  *
  * Every lit built-in material (lambert/phong/standard/physical/toon) samples
@@ -155,8 +155,6 @@ export const EDEN_NIGHT_PATHS:readonly (readonly [number,number])[][]=Object.fre
  [[9,-12],[9,-28],[9,-40]],
 ]);
 const SIZE=[1536,1024] as const;
-/** A DataTexture that uniform cloning shares rather than copies, so one repaint reaches every compiled material. */
-class SharedDataTexture extends THREE.DataTexture{override clone(){return this as this;}}
 /** Paint sources into a float RGB map, then soft-saturate so clusters glow
  * brighter without blowing out (diffuse pooling rather than spotlights). Alpha
  * carries the light-weighted ground height under the pools. */
@@ -189,8 +187,7 @@ function paintInto(data:Uint8Array,sources:readonly NightSource[],paths:readonly
   const base=wt>1e-4?acc[k+3]/wt:0;data[k+3]=Math.round(255*Math.min(1,Math.max(0,(base-BASE_MIN)/BASE_RANGE)));}
 }
 export function paintNightMap(sources:readonly NightSource[],paths:readonly (readonly [number,number])[][],bounds:NightBounds=NIGHT_MAP_BOUNDS){
- const [w,h]=SIZE,data=new Uint8Array(w*h*4);if(sources.length||paths.length)paintInto(data,sources,paths,bounds);
- const texture=new SharedDataTexture(data,w,h,THREE.RGBAFormat);texture.magFilter=THREE.LinearFilter;texture.minFilter=THREE.LinearMipmapLinearFilter;texture.generateMipmaps=true;texture.wrapS=texture.wrapT=THREE.ClampToEdgeWrapping;texture.needsUpdate=true;
+ const texture=new WorldMapTexture(SIZE);if(sources.length||paths.length)paintInto(texture.points(),sources,paths,bounds);
  return texture;
 }
 // Shared uniform objects: plain {x,y,z,w} so three's per-material uniform
@@ -202,7 +199,7 @@ const NIGHT_MAP={map:null as THREE.Texture|null,bounds:{x:0,y:0,z:1,w:1},raw:0,l
 function useMap(map:THREE.Texture,bounds:NightBounds,raw=0,layers=1){NIGHT_MAP.map=map;Object.assign(NIGHT_MAP.bounds,{x:bounds.x0,y:bounds.z0,z:bounds.x1-bounds.x0,w:bounds.z1-bounds.z0});NIGHT_MAP.raw=raw;NIGHT_MAP.layers=layers;}
 /** Lit windows (eden-window-interiors): x fraction of rooms lit now, y time (s) for the slow silhouettes. */
 const WINDOW_PARAMS={x:.75,y:0,z:0,w:0};
-let installed=false,installedTexture:THREE.DataTexture|null=null;
+let installed=false,installedTexture:WorldMapTexture|null=null;
 /** Patch three's shared shader chunks once, before any lit program compiles. The map starts dark; the Eden expansion
  * paints it once when it is built (paintNightSources), since the lights only show there. */
 export function installNightLighting(texture=paintNightMap([],[])){
@@ -309,14 +306,14 @@ export function shareNightLights(share:NightShare|null){nightShare=share;}
 export function sharedNightLights(){return nightShare;}
 /** R4-LIVE: a god (new) world paints only its own lights (none of Eden's static layout). */
 export function paintOnlySources(sources:readonly NightSource[],bounds:NightBounds=NIGHT_MAP_BOUNDS){
- if(installedTexture){const data=installedTexture.image.data as Uint8Array;data.fill(0);if(sources.length)paintInto(data,sources,[],bounds);installedTexture.needsUpdate=true;useMap(installedTexture,bounds);}
+ if(installedTexture){if(sources.length||!installedTexture.empty){const data=installedTexture.points();data.fill(0);if(sources.length)paintInto(data,sources,[],bounds);installedTexture.needsUpdate=true;}useMap(installedTexture,bounds);}
  return sources.length;
 }
 /** Repaint the installed map with the static sources plus these (sources within 1 m of a static one are dropped). */
 export function paintNightSources(extra:readonly NightSource[]){
  const sources=[...EDEN_NIGHT_SOURCES];
  for(const s of extra)if(!EDEN_NIGHT_SOURCES.some(o=>Math.hypot(o.x-s.x,o.z-s.z)<1&&o.color===s.color))sources.push(s);
- if(installedTexture){paintInto(installedTexture.image.data as Uint8Array,sources,EDEN_NIGHT_PATHS);installedTexture.needsUpdate=true;useMap(installedTexture,NIGHT_MAP_BOUNDS);}
+ if(installedTexture){paintInto(installedTexture.points(),sources,EDEN_NIGHT_PATHS);installedTexture.needsUpdate=true;useMap(installedTexture,NIGHT_MAP_BOUNDS);}
  return sources.length;
 }
 

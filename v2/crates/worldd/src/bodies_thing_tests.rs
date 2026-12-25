@@ -797,6 +797,96 @@ fn place_at(thing: Id, floor: Id, at: (i64, i64)) -> PlaceAt {
     }
 }
 
+/// #10586: a seat whose only landing is a board with room for one (a boat's at its steps), and another body standing
+/// on it: the rise is answered with who keeps it there and what to do next, a body its Soul may not be told of as
+/// "somebody". Once that one is gone, asked again, it stands on the board.
+#[test]
+fn a_rise_kept_by_another_body_is_answered_with_who_and_what_to_do() {
+    for hidden in [false, true] {
+        // The holder stands 100 mm past the seat's stand point.
+        let (mut b, live, closed) = bench();
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let (walker, holder, moved) = (n("walker"), n("holder"), n("moved"));
+        let (boxed, ground) = (n("box"), n("ground"));
+        b.add_place(place_at(moved, ground, (10_000, 19_600)))
+            .expect("its place");
+        let seated = Pose {
+            frame: Frame {
+                node: moved,
+                slot: None,
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Slot,
+        };
+        let now = b.runner.now;
+        let seated = Placed::from([(walker, (seated, Some(Stance::Sit)))]);
+        let refused = b.seat_placed(&seated, &HeldFrom::default(), now);
+        assert!(refused.is_empty(), "{refused:?}");
+        // The board: 400 mm square, the holder in the middle of it.
+        let y = b.pose(holder).expect("the holder").1.y / 1_000;
+        let y = i32::try_from(y).expect("a height");
+        let corners = vec![
+            [9_800, y, 19_800],
+            [10_200, y, 19_800],
+            [10_200, y, 20_200],
+            [9_800, y, 20_200],
+        ];
+        let board = sim::ground::Piece {
+            outline: vec![corners.clone()],
+            vertices: corners,
+            triangles: vec![[0, 2, 1], [0, 3, 2]],
+            ground: sim::gaits::Ground::Dry,
+        };
+        let board = sim::mover::Surface::new(ground, vec![board]);
+        b.town.surfaces.insert(ground, board);
+        let world = after(live, |header| match hidden {
+            true => put_into(header, holder, boxed),
+            false => Vec::new(),
+        });
+        // A rise, asked and stepped until it ends: how, and its words.
+        let rise = |b: &mut Bodies, k: u64| {
+            let id = Id::new(Scope([0x88; 16]), k).unwrap();
+            let asked = Asked {
+                body: walker,
+                actor: Actor::Soul(walker),
+                ask: Ask::Rise,
+                fallbacks: Vec::new(),
+            };
+            let mut asked = vec![(id, asked)];
+            for _ in 0..2_000 {
+                let said = b.start_committed_in(world.tree(), std::mem::take(&mut asked));
+                assert!(said.iter().all(|(_, r)| r.is_ok()), "{said:?}");
+                if let Some((ended, how)) = until_ended(b, world.tree(), 1) {
+                    assert_eq!(ended, id);
+                    return (how, b.no_spot.remove(&id));
+                }
+            }
+            panic!("the rise never ended")
+        };
+        let (how, said) = rise(&mut b, 18);
+        let who = match hidden {
+            true => "somebody".to_owned(),
+            false => replica::world_model::show(holder),
+        };
+        println!("hidden {hidden}: {how:?}, {said:?}");
+        assert_eq!(how, Err("off-surface".to_owned()));
+        let said = said.expect("its words");
+        assert_eq!(said.name, "off-surface");
+        let words = format!(
+            "{}: {who} stands where it would rise, and no floor within 3000000 µm of the slot by a way out; next: ask \
+             again once they step aside",
+            replica::world_model::show(moved)
+        );
+        assert_eq!(said.detail, words);
+        assert_eq!(b.slots.held_by(walker), Some(moved), "seated still");
+        assert!(b.runner.controller.remove(holder), "gone");
+        assert_eq!(rise(&mut b, 19), (Ok(()), None));
+        assert_eq!(b.slots.held_by(walker), None, "it stands");
+    }
+}
+
 /// `body`'s queue to sit on `thing`.
 fn queue_for(body: Id, thing: Id) -> Intent {
     Intent {
