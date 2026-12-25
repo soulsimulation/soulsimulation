@@ -388,6 +388,9 @@ fn i10197_a_turn_that_cannot_be_done_is_refused_and_the_world_serves_as_it_was()
         std::fs::remove_dir_all(&t.dir).unwrap();
     }
     let asked = Step::read(&w.dir).unwrap().unwrap();
+    // A build with no launcher names itself as a pin does: a deploy's rehearsal is asked by the pin and has no launcher.
+    let pin = supervisor::build_hash(&std::fs::read(this_build()).unwrap());
+    assert_eq!(asked.build, replica::encode::to_hex(&pin));
     let others = [
         ("another world's", Step::asked("0-0-1", &asked.build)),
         ("another build's", Step::asked(&asked.world, "00")),
