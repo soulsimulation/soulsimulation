@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
-import { Soup, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
+import { Soup, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type Together, type V3 } from './soup.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const areaOf = (ctx: MeshCtx) => (ctx.entity.shape && 'area' in ctx.entity.shape ? (ctx.entity.shape.area as [number, number][]) : null);
@@ -72,6 +72,16 @@ registerMesh({
 });
 
 // ---------- lawn / ground paint ----------
+// TRIAL (#10581), not for main: `?sheets=facets|facets32|smooth|smooth32` in the page's address, else as main draws them
+let trialOf: object | null = null, trialList: { poly: [number, number][]; edge: number; never: boolean }[] = [];
+function trialSheets(ctx: Parameters<typeof areaOf>[0], poly: [number, number][]): Together | undefined {
+  const arm = (globalThis as { SHEETS_ARM?: string }).SHEETS_ARM ?? (typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('sheets') ?? ''); if (!/^(facets|smooth)(32)?$/.test(arm)) return undefined;
+  const corners = arm.startsWith('facets') ? 'facets' as const : 'smooth' as const; if (!arm.endsWith('32')) return { cells: 1, corners };
+  if (trialOf !== ctx.model) { trialOf = ctx.model; trialList = [...ctx.model.entities.values()].flatMap((e) => {
+    const def = ctx.model.resolvedDef(e.def); if (def?.make.kind !== 'gen' || def.make.gen !== 'lawn/1' || !e.shape || !('area' in e.shape)) return []; const p = { edge: 1, ...Object.fromEntries(Object.entries(def.params ?? {}).map(([k, f]) => [k, (f as { default?: unknown }).default]).filter(([, v]) => v !== undefined)), ...(e.params ?? {}) } as { edge: number; stripes?: boolean; material?: string };
+    const area = e.shape.area as [number, number][], f = areaFrame(area); return [{ poly: area, edge: p.edge / 0.7, never: !(f.hl * f.hw > 5000 && p.stripes !== true && p.material !== 'rock') }]; }); }
+  return { cells: trialList.find((x) => x.poly === poly)?.never === false ? 32 : 1, flat: 0.005, sheets: trialList, even: true, corners };
+}
 const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
 registerMesh({
   gen: 'lawn/1', world: true,
@@ -87,7 +97,7 @@ registerMesh({
       if (stripes) { const a = (x - fr.c[0]) * fr.u[0] + (z - fr.c[1]) * fr.u[1]; c = scale(c, Math.floor(a / 3.5) % 2 === 0 ? 1.2 : 0.9); }
       if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, d / edge * (0.7 + hf(x, z, 2) * 0.6)));
       return c;
-    });   // every square, none joined (`far`): sheets that overlap lie at the same height only while their triangles are the same
+    }, trialSheets(ctx, poly));
     const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false });
     // On Eden's meadow, unstriped turf lawns take the same realism ground shader as the terrain around them. W2b: a grass
     // lawn is mown like old Eden's commons (the shader's 3.2 m bands along its long side). Authored stripes keep their own

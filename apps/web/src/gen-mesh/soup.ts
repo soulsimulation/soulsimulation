@@ -46,6 +46,15 @@ class SharedCorners {
       if (this.n * 2 > this.table.length) { this.table = new Int32Array(this.table.length * 2).fill(-1); for (let q = 0; q < this.n; q++) { o = q * 9; this.table[this.find(o)] = q; } }
     }
   }
+  /** A corner nobody looks for again but by the number it gets. */
+  corner(p: V3, nor: V3, c: RGB): number {
+    const o = this.n * 9; if (o === this.data.length) { const to = new Float32Array(o * 2); to.set(this.data); this.data = to; this.bits = new Uint32Array(to.buffer); }
+    const d = this.data; d[o] = p[0]; d[o + 1] = p[1]; d[o + 2] = p[2]; d[o + 3] = nor[0]; d[o + 4] = nor[1]; d[o + 5] = nor[2]; d[o + 6] = c[0]; d[o + 7] = c[1]; d[o + 8] = c[2]; return this.n++;
+  }
+  face(a: number, b: number, c: number) {
+    if (this.count + 3 > this.index.length) { const to = new Uint32Array(this.index.length * 2); to.set(this.index); this.index = to; }
+    this.index[this.count++] = a; this.index[this.count++] = b; this.index[this.count++] = c;
+  }
   geometry(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry(), { n, data } = this;
     ['position', 'normal', 'color'].forEach((name, a) => { const to = new Float32Array(n * 3); for (let i = 0, o = a * 3; i < to.length; i += 3, o += 9) { to[i] = data[o]; to[i + 1] = data[o + 1]; to[i + 2] = data[o + 2]; } g.setAttribute(name, new THREE.BufferAttribute(to, 3)); });
@@ -55,7 +64,11 @@ class SharedCorners {
 
 export class Soup {
   pos: number[] = []; nor: number[] = []; col: number[] = [];
+  /** Its facets' normals come from the picture itself; those of the corners only move the shadow's question off the ground. */
+  facets = false;
   private shared: SharedCorners | null = null;
+  /** For a net that names its own corners: nothing is looked up. */
+  net(): SharedCorners { return this.shared ??= new SharedCorners(); }
   get tris() { return ((this.shared?.count ?? 0) + this.pos.length / 3) / 3; }
   /** Called now and then while a large mesh is made: once it has `SHARE_FROM` corners more, equal ones are put together. */
   settle(last = false) {
@@ -179,7 +192,7 @@ export class Soup {
   /** Merge another soup in. */
   add(o: Soup) { if (o.shared) throw new Error('a soup whose corners are shared already cannot be added to another'); this.pos.push(...o.pos); this.nor.push(...o.nor); this.col.push(...o.col); }
   geometry(): THREE.BufferGeometry {
-    this.settle(true); const g = this.shared?.geometry() ?? new THREE.BufferGeometry();
+    if (this.shared && this.pos.length) this.settle(true); const g = this.shared?.geometry() ?? new THREE.BufferGeometry();
     if (!this.shared) {
       g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
@@ -195,9 +208,12 @@ let vcMat: THREE.MeshStandardMaterial | null = null;
 export function vertexMaterial(): THREE.MeshStandardMaterial {
   return (vcMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
 }
+let facetMat: THREE.MeshStandardMaterial | null = null;
+/** `vertexMaterial` with each triangle's own normal worked out in the shader, so that triangles can share their corners. */
+export function facetMaterial(): THREE.MeshStandardMaterial { if (!facetMat) { facetMat = vertexMaterial().clone(); facetMat.flatShading = true; } return facetMat; }
 export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receive?: boolean } = {}): THREE.Mesh | null {
   if (!s.tris) return null;
-  const m = new THREE.Mesh(s.geometry(), vertexMaterial());
+  const m = new THREE.Mesh(s.geometry(), s.facets ? facetMaterial() : vertexMaterial());
   m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.userData.cameraTransparent = true;
   if (m.geometry.index) m.userData.keepDetail = true;   // drawn whole at every distance, as without shared corners
   return m;
@@ -223,6 +239,16 @@ function clipSide(inp: Outline, axis: 0 | 1, at: number, up: boolean): Outline {
   }
   return out;
 }
+/**
+ * How far a drape puts its cells together (#10526, #10581): squares of `cells` (a power of two) by as many, else of half as many,
+ * down to `LEAST`, each only where the ground lies within `flat` metres of the two triangles that are drawn. The squares are the
+ * land's own, counted from the world's middle and not from the outline, so that sheets that lie on one another are cut alike:
+ * they are equally high, and the smallest difference would show as stripes of the one in the other. For the same reason no
+ * square is put together that an outline of `sheets` (all that lie here, this one too) runs through or comes nearer than its `edge`,
+ * nor under one that is `never` put together. `even`: such a square has one colour, the middle of what its cells would have.
+ */
+export type Together = { cells: number; edge?: number; flat?: number; sheets?: { poly: [number, number][]; edge: number; never?: boolean }[]; even?: boolean; corners?: 'facets' | 'smooth' };
+const LEAST = 4;
 /** How many cells of a drape share one short list of the outline's pieces that can be nearest. */
 const NEAR_CELLS = 16;
 /**
@@ -237,10 +263,9 @@ export function drapeArea(s: Soup, poly: [number, number][], cell: number, sampl
  * #7047: drapeArea a row of cells per step (a wide lawn at 1.5 m cells was seconds of a slowed phone in one task).
  * #10191: a grid point's height and colour are asked for once, not once per cell round it; a cell the outline's strip does
  * not reach costs one comparison; and a point is measured against the pieces of the outline that can be nearest to it only.
- * #10526: with `far`, `far.cells` by `far.cells` of them are one, where the ground under them is flat and the outline is
- * farther away than `far.edge` (nearer to it `color` may still ask how far). A flat of a square kilometre has no more to show.
+ * #10526: with `far`, many of them are one where the ground under them is flat. A flat of a square kilometre has no more to show.
  */
-export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number, sample: Sample, lift: number, color: (x: number, z: number, edge: number) => RGB, far?: { cells: number; edge: number }): Generator<void> {
+export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number, sample: Sample, lift: number, color: (x: number, z: number, edge: number) => RGB, far?: Together): Generator<void> {
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const [x, z] of poly) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
   const xs: number[] = [], n = poly.length; for (let gx = Math.floor(x0 / cell) * cell; gx < x1; gx += cell) xs.push(gx);
@@ -262,39 +287,57 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
     let b = Infinity; for (let m = 0; m < list.length; m += 2) b = Math.min(b, pieceAway(x, z, list[m], list[m + 1])); return b;
   };
   /** One line of grid points: inside or not, and what was asked about them. */
-  type Points = { z: number; inside: Uint8Array; at: (V3 | undefined)[]; col: (RGB | undefined)[] };
+  type Points = { z: number; inside: Uint8Array; at: (V3 | undefined)[]; col: (RGB | undefined)[]; id: number[]; wide: number[] };
   const points = (z: number): Points => {
     const inside = new Uint8Array(nx + 1), cross: number[] = [];   // inPoly for the whole line: where the outline crosses it
     for (let i = 0, j = n - 1; i < n; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > z) !== (zj > z)) cross.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); }
     cross.sort((a, b) => a - b); for (let i = 0, k = 0; i <= nx; i++) { while (k < cross.length && cross[k] <= xs[i]) k++; inside[i] = (cross.length - k) & 1; }
-    return { z, inside, at: [], col: [] };
+    return { z, inside, at: [], col: [], id: [], wide: [] };
   };
   const V = (x: number, z: number): V3 => [x, sample(x, z) + lift, z];
   const P = (l: Points, i: number) => (l.at[i] ??= V(xs[i], l.z)), K = (l: Points, i: number) => (l.col[i] ??= color(xs[i], l.z, edgeAt(xs[i], l.z, i)));
-  const W = far?.cells ?? 1, one = new Uint8Array(nx); let ahead: Points[] = [];
-  /** The next `W` lines, and which of their squares are drawn as one. */
-  const together = (gz: number, first: Points) => {
-    ahead = [first]; for (let k = 1; k <= W; k++) ahead.push(points(gz + k * cell));
-    one.fill(0);
-    for (let i = 0; i + W <= nx; i += W) {
-      let all = true; for (let k = 0; all && k <= W; k++) for (let u = 0; u <= W; u++) if (!ahead[k].inside[i + u]) { all = false; break; }
-      if (!all || edgeAt(xs[i] + (W * cell) / 2, gz + (W * cell) / 2, i) < Math.max(W * cell, far!.edge) + W * cell * 0.72) continue;
-      const a = P(ahead[0], i), b = P(ahead[W], i), c = P(ahead[W], i + W), d = P(ahead[0], i + W);
-      let flat = true; for (let k = 0; flat && k <= W; k++) for (let u = 0; u <= W; u++) { const p = u / W, q = k / W, y = (a[1] * (1 - p) + d[1] * p) * (1 - q) + (b[1] * (1 - p) + c[1] * p) * q; if (Math.abs(P(ahead[k], i + u)[1] - y) > 0.005) { flat = false; break; } }
-      if (!flat) continue;
-      s.topQuad(a, b, c, d, [K(ahead[0], i), K(ahead[W], i), K(ahead[W], i + W), K(ahead[0], i + W)]); one.fill(1, i, i + W);
+  // the land's own squares: `W` cells wide, the first at a column and a line that are whole multiples of W from the world's middle
+  const W = far?.cells ?? 1, flat = far?.flat ?? 0.005, col0 = ((-Math.round(xs[0] / cell)) % W + W) % W, one = new Uint8Array(nx * W); let ahead: Points[] = [];
+  const outlines = (far?.sheets ?? [{ poly, edge: far?.edge ?? 0 }]).map((o) => { const b = [Infinity, Infinity, -Infinity, -Infinity]; for (const [x, z] of o.poly) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], z); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], z); } return { ...o, b }; });
+  const clear = (x: number, z: number, half: number) => outlines.every(({ poly: o, edge, never, b }) => { const need = half * 1.45 + edge; return x < b[0] - need || x > b[2] + need || z < b[1] - need || z > b[3] + need || (distEdge(x, z, o) >= need && !(never && inPoly(x, z, o))); });
+  /** Draws the square of `size` cells at column `i` of line `k` in `ahead` as one, or its quarters, or leaves it to the cells. */
+  const square = (i: number, k: number, size: number) => {
+    const half = (size * cell) / 2, A = ahead[k], B = ahead[k + size];
+    if (i >= 0 && i + size <= nx && A.inside[i] && A.inside[i + size] && B.inside[i] && B.inside[i + size] && clear(xs[i] + half, A.z + half, half)) {
+      const a = P(A, i), b = P(B, i), c = P(B, i + size), d = P(A, i + size); let level = true;
+      for (let v = 0; level && v <= size; v++) for (let u = 0, l = ahead[k + v]; u <= size; u++) {
+        const p = u / size, q = v / size, y = p <= q ? a[1] * (1 - q) + b[1] * (q - p) + c[1] * p : a[1] * (1 - p) + d[1] * (p - q) + c[1] * q;
+        if (Math.abs(P(l, i + u)[1] - y) > flat) { level = false; break; }
+      }
+      if (level) {
+        if (net) { const p = J(A, i), q = J(B, i), t = J(B, i + size), w = J(A, i + size); net.face(p, q, t); net.face(p, t, w); for (let v = k; v < k + size; v++) one.fill(1, v * nx + i, v * nx + i + size); return; }
+        let cs: RGB | [RGB, RGB, RGB, RGB] = [K(A, i), K(B, i), K(B, i + size), K(A, i + size)];
+        if (far!.even) { let m = 0; const sum: RGB = [0, 0, 0]; for (let v = 0; v <= size; v++) for (let u = 0; u <= size; u++, m++) { const c = K(ahead[k + v], i + u); sum[0] += c[0]; sum[1] += c[1]; sum[2] += c[2]; } cs = [sum[0] / m, sum[1] / m, sum[2] / m]; }
+        s.topQuad(a, b, c, d, cs); for (let v = k; v < k + size; v++) one.fill(1, v * nx + i, v * nx + i + size); return;
+      }
     }
+    if (size > LEAST) for (const v of [0, size / 2]) for (const u of [0, size / 2]) if (i + u < nx && i + u + size / 2 > 0) square(i + u, k + v, size / 2);
   };
-  const start = Math.floor(z0 / cell) * cell; let below = points(start), rows = 0;
+  // a net of its own corners, each once, with the land's slope there: the cells round a point share it
+  if (far?.corners === 'facets') s.facets = true;
+  const net = far?.corners ? s.net() : null, N = (x: number, z: number): V3 => { const dx = (sample(x + 1, z) - sample(x - 1, z)) / 2, dz = (sample(x, z + 1) - sample(x, z - 1)) / 2, k = 1 / Math.sqrt(dx * dx + dz * dz + 1); return [-dx * k, k, -dz * k]; };
+  const I = (l: Points, i: number) => (l.id[i] ??= net!.corner(P(l, i), N(xs[i], l.z), K(l, i)));
+  /** The corner of a square put together: the middle colour of the cells round it. */
+  const J = (l: Points, i: number) => { if (l.wide[i] !== undefined) return l.wide[i]; const m: RGB = [0, 0, 0]; for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) { const c = color(xs[i] + u * cell, l.z + v * cell, Infinity); m[0] += c[0] / 25; m[1] += c[1] / 25; m[2] += c[2] / 25; } return (l.wide[i] = net!.corner(P(l, i), N(xs[i], l.z), m)); };
+  const start = Math.floor(Math.floor(z0 / cell) / W) * W * cell; let below = points(start), rows = 0, line = -1;
   for (let gz = start; gz < z1; gz += cell) {
     if (gz !== start) { s.settle(); yield; }
     if (rows++ % NEAR_CELLS === 0) { row = gz; near = []; }
-    if (W > 1 && (rows - 1) % W === 0) together(gz, below);
-    const top = gz + cell, a = below, b = below = W > 1 ? ahead[((rows - 1) % W) + 1] : points(top), cz = gz + cell / 2;
+    if (W > 1) {
+      line = (line + 1) % W;
+      if (!line) { ahead = [below]; for (let k = 1; k <= W; k++) ahead.push(points(gz + k * cell)); one.fill(0); for (let i = col0 - W; i < nx; i += W) if (i + W > 0) square(i, 0, W); }
+    }
+    const top = gz + cell, a = below, b = below = line >= 0 ? ahead[line + 1] : points(top), cz = gz + cell / 2;
     for (let i = 0; i < nx; i++) {
-      if (one[i]) continue;
+      if (line >= 0 && one[line * nx + i]) continue;
       if (hi[i] < gz || lo[i] > top) continue;
       if (a.inside[i] && a.inside[i + 1] && b.inside[i] && b.inside[i + 1] && edgeAt(xs[i] + cell / 2, cz, i) > cell * 0.72) {
+        if (net) { const p = I(a, i), q = I(b, i), t = I(b, i + 1), w = I(a, i + 1); net.face(p, q, t); net.face(p, t, w); continue; }
         s.topQuad(P(a, i), P(b, i), P(b, i + 1), P(a, i + 1), [K(a, i), K(b, i), K(b, i + 1), K(a, i + 1)]); continue;
       }
       const piece = clipSide(clipSide(strips[i], 1, gz, true), 1, top, false);
@@ -303,6 +346,7 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
       for (let k = 1; k < piece.length - 1; k++) {
         const pa = piece[0], pb = piece[k], pc = piece[k + 1], A = V(pa[0], pa[1]), B = V(pb[0], pb[1]), Cc = V(pc[0], pc[1]);
         const ny = (B[2] - A[2]) * (Cc[0] - A[0]) - (B[0] - A[0]) * (Cc[2] - A[2]);
+        if (net) { const [p, q, t] = [[A, pa], [B, pb], [Cc, pc]].map(([v, o]) => net.corner(v as V3, N(o[0], o[1]), C(o as [number, number]))); if (ny >= 0) net.face(p, q, t); else net.face(p, t, q); continue; }
         if (ny >= 0) s.tri(A, B, Cc, [C(pa), C(pb), C(pc)]); else s.tri(A, Cc, B, [C(pa), C(pc), C(pb)]);
       }
     }
