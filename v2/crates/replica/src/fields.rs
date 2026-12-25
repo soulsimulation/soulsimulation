@@ -137,6 +137,8 @@ const RESERVED: &[Reserved] = &[
         "schedule::calls::F_CALLS",
         On::Thing,
     ),
+    // #4932: a way that is a road, and how it is driven.
+    r(crate::road::F_ROAD, "road::F_ROAD", On::Thing),
     r(140, "edit::claims F_DISTRICTS (#3879)", On::Place),
     r(141, "edit::claims F_CLAIMS (#3879)", On::Place),
     r(142, "F_ZONES (#3913)", On::Place),
