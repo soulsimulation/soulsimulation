@@ -68,12 +68,13 @@ export class WorldIdleLife{
   *  date for it; so what hangs on them all follows once, when the body is done, not after each of up to nine turns. */
  private turned:THREE.Object3D[]=[];
  private settle(){
+  if((globalThis as any).__old){this.turned.length=0;return;}
   for(const o of this.turned){let up=o.parent;while(up&&!this.turned.includes(up))up=up.parent;if(!up)o.updateMatrixWorld(true);}
   this.turned.length=0;
  }
  /** Call once per frame after people are posed and before renderer.render. */
  apply(souls:readonly IdleSoul[],seconds:number,dt:number,reducedMotion=false){
-  const turn=(o:THREE.Object3D,axis:THREE.Vector3,angle:number)=>turnBone(o,axis,angle,false);
+  const turn=(o:THREE.Object3D,axis:THREE.Vector3,angle:number)=>turnBone(o,axis,angle,!!(globalThis as any).__old);
   const k=1-Math.exp(-3*Math.max(0,Math.min(.1,dt)));
   const fade=Math.max(0,Math.min(.1,dt))/CONTACT_FADE;
   for(const s of souls){if(!s.root||s.offscreen||s.contactOwned)continue;const b=this.find(s.root),ph=phaseOf(s.id),rigid=RIGID.test(s.activity),amp=reducedMotion?.4:1;

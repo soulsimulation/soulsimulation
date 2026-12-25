@@ -4,7 +4,7 @@ import {walkTotals} from './take-walk.ts';
 type Chunk={fromTick:number;toTick:number;take:Take};
 type Offsets=Record<string,number>;
 const keys=new WeakMap<Take,string>();
-const key=(t:Take)=>{let k=keys.get(t);if(!k)keys.set(t,k=JSON.stringify([t.id,t.startTick,t.ticks,t.baselineStateHash,t.finalStateHash,t.rulesVersion,t.dt]));return k;};
+const key=(t:Take)=>{let k=(globalThis as any).__old?undefined:keys.get(t);if(!k)keys.set(t,k=JSON.stringify([t.id,t.startTick,t.ticks,t.baselineStateHash,t.finalStateHash,t.rulesVersion,t.dt]));return k;};
 /** Metres walked in a take, worked out once: the page asks for every part it keeps each time a new one is shown, and a
  *  take is never changed after it is made (a part made again is a new take). */
 const walked=new WeakMap<Take,Offsets>();
@@ -26,7 +26,7 @@ export class RecordedGaitContinuity {
   let anchor=lo;for(let i=lo;i<=hi;i++)if(this.cache.has(key(chunks[i].take))){anchor=i;break;}
   const offsets:Offsets[]=[];offsets[anchor]=this.cache.get(key(chunks[anchor].take))??{};
   for(let i=anchor-1;i>=lo;i--){const a=chunks[i].take,b=chunks[i+1].take,total=walkedIn(a),out:Offsets={};for(const id of Object.keys(total))out[id]=carries(a,b,id)?(offsets[i+1][id]??0)-total[id]:this.cache.get(key(a))?.[id]??0;offsets[i]=out;}
-  for(let i=anchor+1;i<=hi;i++){const a=chunks[i-1].take,b=chunks[i].take,had=this.counted.get(b);if(had&&had.a.deref()===a&&had.from.deref()===offsets[i-1]){offsets[i]=had.out;continue;}
+  for(let i=anchor+1;i<=hi;i++){const a=chunks[i-1].take,b=chunks[i].take,had=this.counted.get(b);if(!(globalThis as any).__old&&had&&had.a.deref()===a&&had.from.deref()===offsets[i-1]){offsets[i]=had.out;continue;}
    const total=walkedIn(a),out:Offsets={};this.counted.set(b,{a:new WeakRef(a),from:new WeakRef(offsets[i-1]),out});for(const id of Object.keys(walkedIn(b)))out[id]=carries(a,b,id)?(offsets[i-1][id]??0)+(total[id]??0):0;offsets[i]=out;}
   for(let i=lo;i<=hi;i++){const k=key(chunks[i].take);this.cache.delete(k);this.cache.set(k,offsets[i]);}
   while(this.cache.size>256)this.cache.delete(this.cache.keys().next().value!);

@@ -1228,7 +1228,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         // world's point only while no body is drawn: a hovering body's tag sat on the ground metres under it
         // #8116: a tag that draws nothing (out of reach, no bubble, nobody talking) is hung anew in every 8th picture, in turn, and
         // in the very picture in which it shows again; every other one in each picture.
-        const rests = tagCull && l.live && !l.obj.visible && !l.bubble.visible && !newLine && !anchorsWanted.ids.has(soul.id) && !cardSpeakers.has(soul.id) && !mayShowLine(soul.id, now) && ((tagTurn + turn) & 7) !== 0; turn++;
+        const rests = !(globalThis as any).__old && tagCull && l.live && !l.obj.visible && !l.bubble.visible && !newLine && !anchorsWanted.ids.has(soul.id) && !cardSpeakers.has(soul.id) && !mayShowLine(soul.id, now) && ((tagTurn + turn) & 7) !== 0; turn++;
         const hang = () => {
           const tag = tagPlace(drawnHeads.place(fb ? floaters.object(soul.entityId) : people?.bodyObject(soul.entityId), fb ? fb.radius : null, now), pos,
             { bubble: fb ? lift : bubbleLift(at.entities[soul.entityId]?.activity), seated: sat }, !!fb);
@@ -1241,6 +1241,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           if (bubbleEl.style.translate !== lifted) bubbleEl.style.translate = lifted;
         };
         if (!rests) hang();
+        (l as any).__hang = hang;
         l.live = true;
         if (cards) {
           const activity = at.entities[soul.entityId]?.activity;
@@ -1485,10 +1486,18 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       // pass) for the batch, two points per body (chest, top of the head).
       if(!holdDraw)try{
         const cut=viewCut.next(eye,cardForward),ids=new Map<Label,string>();if(cut||now-cardsCheckedAt>=500)for(const [id,l] of labels)if(alive.has(id)&&l.live)ids.set(l,id);
-        const due=ids.size?sightsDue(ids.keys(),cut,now-cardsCheckedAt):null;
+        const A=(globalThis as any).__audit;if(A){if(cut)A.k=0;else A.k++;}
+        const old=(globalThis as any).__old;let due=old?null:ids.size?sightsDue(ids.keys(),cut,now-cardsCheckedAt):null;
+        if(old&&refresh&&((globalThis as any).__cc=((globalThis as any).__cc??0)+1)%2===0){ids.clear();due=[];for(const [id,l] of labels)if(alive.has(id)&&l.live&&l.obj.position&&(at.entities[s.conn.replica.souls.get(id)?.entityId??'']?.p?new THREE.Vector3(...at.entities[s.conn.replica.souls.get(id)!.entityId]!.p as [number,number,number]).sub(eye).dot(cardForward)>0:false)){due.push(l);ids.set(l,id);}
+          due.sort((a,b)=>a.checkedAt-b.checkedAt);due.length=Math.min(due.length,8);if(!due.length)due=null;}
+        const T0=performance.now();
         if(due){cardsCheckedAt=now;cardVisibility.prepareFresh(visualObstructionRoots());const pose={position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov};
-          cardVisibility.drawn(()=>{for(const l of due){l.sight='kept';const e=at.entities[s.conn.replica.souls.get(ids.get(l)!)?.entityId??''];if(!e)continue;const p=e.p;
-            l.occluded=cardVisibility.seen(pose,['soul'],{soul:{p:[p[0],p[1],p[2]],yaw:0,points:[[p[0],p[1]+1.1,p[2]],[p[0],p[1]+1.8,p[2]]]}})===0;l.checkedAt=now;}});}
+          (old?cardVisibility.evaluate.bind(cardVisibility):cardVisibility.drawn.bind(cardVisibility))(()=>{for(const l of due!){l.sight='kept';const e=at.entities[s.conn.replica.souls.get(ids.get(l)!)?.entityId??''];if(!e)continue;const p=e.p;
+            l.occluded=cardVisibility.seen(pose,['soul'],{soul:{p:[p[0],p[1],p[2]],yaw:0,points:[[p[0],p[1]+1.1,p[2]],[p[0],p[1]+1.8,p[2]]]}})===0;l.checkedAt=now;}});((globalThis as any).__sights??=[]).push([!!old,due.length,performance.now()-T0]);}
+        if(A&&A.on&&A.k<12){const pose={position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov};let at_=0,wrong=0,shownWrong=0,off=0;cardVisibility.prepareFresh(visualObstructionRoots());
+          cardVisibility.drawn(()=>{for(const [id,l] of labels){if(!alive.has(id)||!l.live)continue;if(l.obj.visible){const p=l.obj.position.clone(),h=l.head.clone();(l as any).__hang();off=Math.max(off,p.distanceTo(l.obj.position),h.distanceTo(l.head));}if(l.sight==='none')continue;const e=at.entities[s.conn.replica.souls.get(id)?.entityId??''];if(!e)continue;const p=e.p;at_++;
+            const hid=cardVisibility.seen(pose,['soul'],{soul:{p:[p[0],p[1],p[2]],yaw:0,points:[[p[0],p[1]+1.1,p[2]],[p[0],p[1]+1.8,p[2]]]}})===0;if(hid!==l.occluded){wrong++;if(l.shown>=TAG_SHOWN_MIN)shownWrong++;}}});
+          A.rows.push([!!old,A.k,at_,wrong,shownWrong,+off.toFixed(6),[...labels.values()].filter(l=>l.live&&l.obj.visible).length]);}
       }catch{cardVisibility.reset();}
       // P1: a new world prepares its first frame once its layer is built (layerStarted): before, a gate whose takes and
       // assets were in hand finished while the layer still loaded its snapshot, so the card went, showed bare ground, and came back
@@ -1507,8 +1516,8 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       const firstShown = drawnTick.current !== null && latestViewerState.current?.shownTick == null;
       if (refresh || pausedFrameChanged || firstShown || anchorsSeen !== anchorsWanted.version) {
         anchorsSeen = anchorsWanted.version;
-        const points:SpeechAnchorPoint[]=context.current.publishSpeechAnchors&&anchorsWanted.ids.size?souls.flatMap(soul=>{
-          if(!anchorsWanted.ids.has(soul.id))return [];
+        const points:SpeechAnchorPoint[]=context.current.publishSpeechAnchors&&(anchorsWanted.ids.size||(globalThis as any).__old)?souls.flatMap(soul=>{
+          if(!anchorsWanted.ids.has(soul.id)&&!(globalThis as any).__old)return [];
           const label=labels.get(soul.id),rec=records[soul.entityId];
           if(!at.take||!at.entities[soul.entityId]||!label?.live||rec?.kind!=='human')return [];
           const rendered=!!floaters.object(soul.entityId)||!!people?.bodyObject(soul.entityId)||!!standIns.getObjectByName(soul.entityId);
@@ -1520,7 +1529,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
           speechVisibility.prepareFresh(visualObstructionRoots());
           // PERF-PASSES: one evaluation for the whole batch: every anchor's score shares one bounds pass over the ~6,000
           // occluders (each score took its own: ~40 ms per refresh on Eden 2026, the p95 frame while orbiting)
-          speechAnchors=speechVisibility.drawn(()=>projectSpeechAnchors(points,camera,host.clientWidth,host.clientHeight,area,p=>speechVisibility.score({position:camera.position.toArray(),target:[...p],fov:camera.fov},['anchor'],{anchor:{p:[...p],yaw:0,points:[[...p]]}})===1));
+          speechAnchors=((globalThis as any).__old?speechVisibility.evaluate.bind(speechVisibility):speechVisibility.drawn.bind(speechVisibility))(()=>projectSpeechAnchors(points,camera,host.clientWidth,host.clientHeight,area,p=>speechVisibility.score({position:camera.position.toArray(),target:[...p],fov:camera.fov},['anchor'],{anchor:{p:[...p],yaw:0,points:[[...p]]}})===1));
         }catch{speechAnchors=[];speechVisibility.reset();}
         else speechVisibility.reset();
         emitState(viewerPresentation({room:context.current.edenExpansion?exploreRoom(camera.position.toArray(),EDEN_VIEWER_PLACES,s.conn.replica.souls,at.entities):null,assetDownloads:downloads.snapshot(),soulIds:[...groupSelection],
