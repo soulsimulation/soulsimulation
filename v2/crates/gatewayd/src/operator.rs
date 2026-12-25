@@ -74,7 +74,9 @@ async fn asked(directory: &str, ask: Ask<'_>) -> Result<(Id, u64), Refused> {
                 crate::creator::principal_text(p)
             ),
         ),
-        Ask::Connection(c) if c.starts_with("sacct_") && c.bytes().all(|b| b.is_ascii_graphic()) => {
+        Ask::Connection(c)
+            if c.starts_with("sacct_") && c.bytes().all(|b| b.is_ascii_graphic()) =>
+        {
             (format!("authorization: Bearer {c}\r\n"), "{}".to_owned())
         }
         Ask::Connection(_) => return Err(refused),
@@ -109,7 +111,7 @@ fn no((status, name): Refused) -> Response {
         NOT_ONE => "this account is no operator of this site",
         "session-refused" => {
             "this is no operator's connection of this site, or it has ended: connect this computer as an operator again"
-        },
+        }
         EDITS_ONLY => "an operator edits the world and nothing else",
         _ => {
             "whether this account is an operator could not be asked just now, so nothing was allowed: try again in a \
