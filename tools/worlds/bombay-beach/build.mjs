@@ -120,6 +120,8 @@ const land = [
   ...paint('trodden', L.together(T.TRODDEN.map((line) => band(line, 1.3))), 'worn', 0.5, 0, undefined, '', undefined, { fine: true, close: 0.5 }),
   // burnt ground: a ragged dark rim, pale ash within
   ...paint('burnt', L.together(T.BURNT.map(([at, r], i) => ragged(at, r * 1.15, i))), 'burnt', 0.8, 0, undefined, '', undefined, { fine: true, close: 0.6, mosaic: 0.5, mud: '#3a342e', streak: '#8f8a83' }), ...paint('ash', L.together(T.BURNT.map(([at, r], i) => ragged([at[0] + 0.15, at[1] - 0.1], r * 0.72, i + 4))), 'ash', 0.45, 0, undefined, '', undefined, { fine: true, close: 0.6 }),
+  // the bed of the welcome sign: darker earth with small stones
+  ...paint('welcome-bed', T.WELCOME.bed, 'mud', 0.7, 0, undefined, '', undefined, { fine: true, gravel: 0.8, close: 0.8, mosaic: 0.2, streak: TONE.stone }),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
   ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark', 12)),
   ...paint('basin-ground', L.BASIN, 'dark', 40),
