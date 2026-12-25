@@ -31,7 +31,7 @@ export class StreamPlayer {
     this.n++;
     return JSON.stringify({ number: k, from: to - ${PERIOD_US}, to, version: k + 1, hash: true });
   }
-  playDeferred(b) { return this.play(b); }
+  playDeferred(b) { for (const e = performance.now() + (globalThis.__slow ?? 0); performance.now() < e;); return this.play(b); }
   verify() {}
   query() { return new Uint8Array([0x80]); }
   snapshot() { return globalThis.__copy(this.n); }
@@ -122,6 +122,18 @@ test('a part that does not come holds the first picture up for two seconds, no l
   assert.deepEqual(r.pictures.map((m) => m.kinds), [['world', 'old'], ['world']]);
   assert.ok(r.pictures[0]!.at >= 1900 && r.pictures[0]!.at < 2900, `the baseline is shown after two seconds (${Math.round(r.pictures[0]!.at)} ms)`);
   assert.deepEqual(r.parts, [2]);
+});
+
+test('a slow device with every part at hand: the first picture comes after two seconds all the same', async () => {
+  const g = globalThis as { __slow?: number };
+  g.__slow = 40;
+  try {
+    const r = await open(Array.from({ length: 120 }, (_, i) => (i + 1) * HOUR / 60), 8 * HOUR, played(119));
+    assert.deepEqual(r.errors, []);
+    assert.ok(r.pictures[0]!.at < 2900, `${Math.round(r.pictures[0]!.at)} ms`);
+    assert.deepEqual(r.pictures[0]!.kinds, ['world'], 'the world as far as its parts are played');
+    assert.deepEqual(r.parts.at(-1), 119);
+  } finally { g.__slow = 0; }
 });
 
 test('a part that is refused on the way: what was played is shown, and no change is left out', async () => {

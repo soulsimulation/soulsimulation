@@ -604,7 +604,7 @@ async function run(stream: URL) {
     } catch (error) { nextPlayer.free(); throw error; }
     const previous = player;
     // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
-    if (active !== p.generation) { shownTo = -1; if (unshown) unshown.to = -1; }
+    if (active !== p.generation) shownTo = -1;
     player = nextPlayer; version = nextVersion; active = p.generation; cold = true; retake = stuck = anewNext = false; joinedTo = -1;
     for (const file of fetching.keys()) if (!file.startsWith(path(p, ''))) fetching.delete(file); // an older generation's
     previous?.free();
@@ -614,13 +614,20 @@ async function run(stream: URL) {
     if (open) await Promise.race([ground.named(open.id, open.far!), new Promise((go) => setTimeout(go, GROUND_FIRST_MS))]);
     resolveWords(nodes);
     if (known.size || p.newest === null) return showAll(nodes);
-    unshown = { nodes, to: -1 };
+    [unshown, dueBy] = [nodes, performance.now() + SINCE_MS];
     (setTimeout(showBase, SINCE_MS) as unknown as { unref?: () => void }).unref?.();
   };
-  /** A page's first picture while it waits for the parts since its baseline (SINCE_MS): the baseline, or (null) the page's copy
-   *  as far as it is played; `to`: the last part in it. */
-  let unshown: { nodes: NodeRec[] | null; to: number } | null = null;
-  const showBase = () => { if (!unshown) return; const { nodes, to } = unshown; showAll(nodes ?? whole()); shownTo = Math.max(shownTo, to); };
+  /** The baseline of a page that has shown nothing yet and waits for the parts since, and until when (SINCE_MS). */
+  let unshown: NodeRec[] | null = null, dueBy = Infinity;
+  /** Its first picture: the copy as far as it is played, or the baseline where no part is, or those played make a state that
+   *  is not the claimed one. */
+  const showBase = () => {
+    if (!unshown) return;
+    let to = Number(player.next()) - 1;
+    try { player.verify(); } catch { to = -1; }
+    showAll(to < 0 ? unshown : whole());
+    shownTo = Math.max(shownTo, to);
+  };
   const whole = (): NodeRec[] => { const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec); resolveWords(nodes); return nodes; };
   // The whole public copy as one snapshot: what a baseline or a catch-up shows.
   const showAll = (nodes: NodeRec[]) => {
@@ -638,31 +645,29 @@ async function run(stream: URL) {
   // `until`: and those after `last` that end before this time of the world, but the newest: it is played as a part.
   const catchUp = async (p: StreamPointer, last: number, until = -Infinity): Promise<boolean> => {
     const end = until > -Infinity ? Math.max(last, p.newest! - 1) : last;
-    let any = false, recent = false, lost: { e: unknown } | null = null;
+    let any = false, recent = false;
     while (Number(player.next()) <= end) {
       const n = Number(player.next());
       const early = n > last ? null : partFile(p, n, '.text', last).catch(() => null);
-      // a read that fails is said once what was played before it is shown: the next part says only its own changes
-      const bytes = await partFile(p, n, '').catch((e) => { lost = { e }; return null; });
+      const bytes = await partFile(p, n, '');
       if (!bytes) break;
       if (n > last && !(endOf(bytes) < until)) { recent = true; fetching.set(path(p, String(n)), Promise.resolve(bytes)); break; }
-      const said = early ?? partFile(p, n, '.text', n).catch(() => null);
+      const said = early ?? partFile(p, n, '.text', Math.min(end, n + 7)).catch(() => null);
       await checkHead(p);
       version = JSON.parse(apply(n, () => player.playDeferred(bytes))).version;
       addWords(await wordsFile(path(p, `${n}.text`), said, 1));
       any = true;
       playedAt = performance.now();
       if (performance.now() - saidAt >= CATCHING_MS) { saidAt = performance.now(); post({ t: 'catching', behind: (p.newest ?? n) - n }); }
+      if (unshown && performance.now() >= dueBy) break; // parts that are here are played with no pause for the timer
     }
-    const failed = lost as { e: unknown } | null;
     if (!any && recent) { showBase(); return true; }
-    if (!any || Number(player.next()) <= shownTo) { if (failed) throw failed.e; return false; }
+    if (!any || Number(player.next()) <= shownTo) return false;
     apply(Number(player.next()) - 1, () => player.verify());
     const to = Number(player.next()) - 1;
-    if (unshown && !failed && to + 1 === p.newest) { unshown = { nodes: null, to }; return true; } // the newest may be as old: playOne sees
+    if (unshown && to + 1 === p.newest) return true; // the newest may be as old: playOne sees
     showAll(whole());
     shownTo = to;
-    if (failed) throw failed.e;
     return true;
   };
   // #7986: the nodes whose words came since they were last said, but those the part itself says, as they are now.
