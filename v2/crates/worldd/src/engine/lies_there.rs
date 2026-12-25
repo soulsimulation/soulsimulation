@@ -4,7 +4,7 @@
 //! thing lay then. So whatever is moved from there, on that walk too, has the place tried again once the part is down
 //! ([`crate::assembly::Assembly::skip_lying`]).
 use super::*;
-use crate::assembly::{Rested, Stated, all_met_at_rest, rested};
+use crate::assembly::{Stated, Watched, all_met_at_rest, rested};
 use sim::activity::Tested;
 use sim::activity::carry::UNBALANCED;
 
@@ -16,7 +16,7 @@ pub(in crate::engine) struct Lies {
     part: Id,
     read: Micros,
     /// All that lies in either way to lay the part down there, with where it lay: moving any of it may do.
-    watch: Vec<(Id, Option<Rested>)>,
+    watch: Watched,
     /// What the build names of that, with whether it can be carried away. Only what everybody may know of.
     named: Vec<(Id, bool)>,
     /// The same in words, with what can be done about it.

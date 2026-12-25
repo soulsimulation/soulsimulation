@@ -1405,6 +1405,9 @@ impl Stalls {
 /// Where a thing was when a place was passed over for it: its parent, its slot and its pose there.
 pub(crate) type Rested = (Option<Id>, Option<u64>, Vec3, Quat);
 
+/// Things that lie in the way of something, each with where it lay as that was read.
+pub(crate) type Watched = Vec<(Id, Option<Rested>)>;
+
 /// A place passed over (#8717 part 1b): what the build says of it, the thing its fact names with where that was at the
 /// refusing pass, and the joins of the build's members then. Kept in memory only.
 struct Skipped {
@@ -1415,7 +1418,7 @@ struct Skipped {
     thing: Option<(Id, Option<Rested>)>,
     /// #6503: all that lay in the way, where each lay as that was read: the place is tried again once any one of them is
     /// not there.
-    also: Vec<(Id, Option<Rested>)>,
+    also: Watched,
     joins: std::collections::BTreeSet<Id>,
     /// #8717 part 2: the body in the way, with where it stood on the pass the part's lowering began, as the body
     /// controller has it.
@@ -7564,7 +7567,7 @@ impl Assembly {
         place: (Id, u64),
         reason: Stated,
         joins: std::collections::BTreeSet<Id>,
-        (named, watch, tried): (&[Id], Vec<(Id, Option<Rested>)>, Option<Id>),
+        (named, watch, tried): (&[Id], Watched, Option<Id>),
         now: Micros,
     ) -> Refusal {
         let when = (now, named.is_empty());
@@ -7590,7 +7593,7 @@ impl Assembly {
         joins: std::collections::BTreeSet<Id>,
         stood: Option<Vec3>,
         (now, timed): (Micros, bool),
-        (named, also): (&[Id], Vec<(Id, Option<Rested>)>),
+        (named, also): (&[Id], Watched),
     ) -> Refusal {
         let thing = match reason.tested {
             Some(Tested::AtRest { thing: Some(t), .. }) => {
