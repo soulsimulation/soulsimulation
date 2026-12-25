@@ -42,7 +42,7 @@ function vn(x: number, z: number, seed: number): number {
 function vn1(x: number, seed: number): number { const xi = Math.floor(x), f = x - xi, u = f * f * (3 - 2 * f); return h01(xi, seed) * (1 - u) + h01(xi + 1, seed) * u; }
 
 // ---------------------------------------------------------------- finishes
-type Finish = { c: string; m: string[]; shrub?: string; sh?: number; d?: string; da?: number; bed?: true };   // bed: water made it, so past what is given it goes on in bends
+type Finish = { c: string; m: string[]; shrub?: string; sh?: number; d?: string; da?: number; bed?: true };   // bed: water made it, so past what is given it goes on in bends; a strip may say it itself
 /** Ground finishes (drone-frame colours, Salton basin): base colour, mottle colours (patches), shrub colour, shrubs/ha. */
 const FINISH: Record<string, Finish> = {
   playa: { c: '#d3c4a4', m: ['#c2b292', '#ddd2bb', '#c9b48e'], d: '#b2a283', da: 0.25 },
@@ -61,10 +61,10 @@ const FINISH: Record<string, Finish> = {
   dirt: { c: '#a99276', m: ['#957f63', '#b9a386'] },
 };
 type Paint = { base: RGB; mott: RGB[]; shrub: RGB | null; sh: number; seed: number; det: RGB; da: number; bed: boolean };
-function paintOf(f: { m?: unknown; c?: unknown; shrubs?: unknown }, seed: number): Paint {
+function paintOf(f: { m?: unknown; c?: unknown; shrubs?: unknown; bed?: unknown }, seed: number): Paint {
   const fin = FINISH[String(f.m ?? '')] ?? FINISH.playa;
   const base = typeof f.c === 'string' && /^#[0-9a-f]{6}$/i.test(f.c) ? rgb(f.c) : rgb(fin.c);
-  return { base, mott: fin.m.map(rgb), shrub: fin.shrub ? rgb(fin.shrub) : null, sh: num(f.shrubs, fin.sh ?? 0), seed, det: rgb(fin.d ?? fin.c), da: fin.da ?? 0, bed: fin.bed ?? false };
+  return { base, mott: fin.m.map(rgb), shrub: fin.shrub ? rgb(fin.shrub) : null, sh: num(f.shrubs, fin.sh ?? 0), seed, det: rgb(fin.d ?? fin.c), da: fin.da ?? 0, bed: typeof f.bed === 'boolean' ? f.bed : fin.bed ?? false };
 }
 /** A finish's colour at a point: base, broken into soft patches of its mottle colours, plus a little grain. */
 function paintAt(p: Paint, x: number, z: number, amount: number): RGB {

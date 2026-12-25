@@ -38,7 +38,7 @@ const ease = (a: number, b: number, x: number) => { const t = Math.max(0, Math.m
 export function reliefOf(r: Rising, body: (bearing: number) => number, mean: number): Relief {
   const columns = Math.max(8, Math.ceil((r.to - r.from) / STEP_DEG)) + 1, rows = r.front ? 6 : 10, along = ((r.to - r.from) * DEG * r.d) / (columns - 1);
   const DEEP = r.front ? 14 : 28, wide = r.h * (r.front ? 5 : 3.6), into = wide / (DEEP - 1), size = Math.max(1100, r.h * 1.35);   // `size`: metres from one great spur to the next
-  const H = new Float32Array(columns * DEEP), R = new Float32Array(columns * DEEP), eye = r.h * 0.2;   // looked at from a little above the plain
+  const H = new Float32Array(columns * DEEP), R = new Float32Array(columns * DEEP), S = new Float32Array(columns * DEEP), crest = new Float32Array(columns), eye = r.h * 0.2;   // looked at from a little above the plain
   const cut = Math.min(0.9, 0.36 + r.rough * 1.1);
   for (let c = 0; c < columns; c++) {
     const tall = body(r.from + ((r.to - r.from) * c) / (columns - 1)), X = (c * along) / size;
@@ -48,23 +48,21 @@ export function reliefOf(r: Rising, body: (bearing: number) => number, mean: num
       const great = crested(x, z * 0.5, r.seed + 11), less = crested(x * 2.3 + great * 0.5, z * 1.5, r.seed + 12), fine = crested(x * 5.3 + less * 0.4, z * 3.7, r.seed + 13), least = crested(x * 10.7, z * 7.3, r.seed + 14);
       const ridge = 0.34 * great * great + 0.36 * less * less * (0.35 + 0.65 * great) + 0.20 * fine * (0.35 + 0.65 * less) + 0.08 * least;
       const t = Math.max(0, Math.min(1, (s + 0.42 * (great - 0.5) * ease(0, 0.2, s) + 0.14 * (less - 0.5) * ease(0, 0.3, s)) / 0.78)), rise = 0.35 * t + 0.65 * t * t * (1.6 - 0.6 * t);   // where a spur is, the slope begins nearer; it grows steeper upward
-      R[c * DEEP + k] = ridge; H[c * DEEP + k] = k ? tall * rise * (1 - cut + cut * 1.7 * ridge) : 0;
+      const o = c * DEEP + k, y = k ? tall * rise * (1 - cut + cut * 1.7 * ridge) : 0; R[o] = ridge; H[o] = y;
+      if (k) crest[c] = Math.max(crest[c], S[o] = (y - eye) / (1 + (k * into) / r.d) + eye);   // S: how high it stands in the picture
     }
   }
-  const seen = new Float32Array(DEEP), crest = new Float32Array(columns); let sum = 0;
-  const look = (c: number, k: number) => { const far = 1 + (k * into) / r.d; return (H[c * DEEP + k] - eye) / far + eye; };
-  for (let c = 0; c < columns; c++) { let top = 0; for (let k = 1; k < DEEP; k++) top = Math.max(top, look(c, k)); crest[c] = top; sum += top; }
+  let sum = 0; for (let c = 0; c < columns; c++) sum += crest[c];
   const grow = sum > 0 ? (mean * columns) / sum : 1;   // as high as the world says
   const n = columns * rows, out: Relief = { columns, rows, up: new Float32Array(n), along: new Float32Array(n), into: new Float32Array(n), deep: new Float32Array(n), high: new Float32Array(n), ridge: new Float32Array(n) };
   for (let c = 0; c < columns; c++) {
-    const left = Math.max(0, c - 1), right = Math.min(columns - 1, c + 1), o = c * DEEP;
-    for (let k = 0; k < DEEP; k++) seen[k] = k ? look(c, k) : 0;
-    const slopes = (k: number): [number, number] => { const a = Math.max(0, k - 1), b = Math.min(DEEP - 1, k + 1); return [(grow * (H[right * DEEP + k] - H[left * DEEP + k])) / ((right - left) * along), (grow * (H[o + b] - H[o + a])) / ((b - a) * into)]; };
+    const o = c * DEEP, left = Math.max(0, c - 1) * DEEP, right = Math.min(columns - 1, c + 1) * DEEP, across = grow / (((right - left) / DEEP) * along);
     for (let j = 0, k = 1; j < rows; j++) {
-      const want = (crest[c] * j) / (rows - 1); while (k < DEEP - 1 && seen[k] < want) k++;   // the first ground that reaches so high is what the eye meets
-      const t = seen[k] > seen[k - 1] ? Math.max(0, Math.min(1, (want - seen[k - 1]) / (seen[k] - seen[k - 1]))) : 1, a = slopes(k - 1), b = slopes(k), i = c * rows + j, m = (p: number, q: number) => p + (q - p) * t;
-      out.up[i] = want * grow; out.along[i] = m(a[0], b[0]); out.into[i] = m(a[1], b[1]); out.deep[i] = (k - 1 + t) / (DEEP - 1);
-      out.high[i] = (m(H[o + k - 1], H[o + k]) * grow) / r.h; out.ridge[i] = m(R[o + k - 1], R[o + k]);
+      const want = (crest[c] * j) / (rows - 1); while (k < DEEP - 1 && S[o + k] < want) k++;   // the first ground that reaches so high is what the eye meets
+      const p = k - 1, low = S[o + p], t = S[o + k] > low ? Math.max(0, Math.min(1, (want - low) / (S[o + k] - low))) : 1, u = 1 - t, i = c * rows + j, a = Math.max(0, p - 1), b = Math.min(DEEP - 1, k + 1);
+      out.up[i] = want * grow; out.deep[i] = (p + t) / (DEEP - 1); out.high[i] = ((H[o + p] * u + H[o + k] * t) * grow) / r.h; out.ridge[i] = R[o + p] * u + R[o + k] * t;
+      out.along[i] = across * ((H[right + p] - H[left + p]) * u + (H[right + k] - H[left + k]) * t);
+      out.into[i] = (grow / into) * (((H[o + k] - H[o + a]) / (k - a)) * u + ((H[o + b] - H[o + p]) / (b - p)) * t);
     }
   }
   return out;
