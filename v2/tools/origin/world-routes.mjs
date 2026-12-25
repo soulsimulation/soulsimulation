@@ -106,7 +106,7 @@ export function worldRoutes(file = process.env.SOULS_WORLD_ROUTES || WORLD_ROUTE
     if (req.headers.origin && req.headers.origin !== origin) return { status: 403, refused: 'origin-refused' };
     let host;
     try { host = new URL(origin).hostname; } catch { return { status: 400, refused: 'world-route-host' }; }
-    if (/^Bearer (operator:)?test:/i.test(req.headers.authorization ?? '') && (protocol !== 'http:' || !local(host))) return { status: 403, refused: 'test-sign-in-public-address' };
+    if (/^Bearer test:/i.test(req.headers.authorization ?? '') && (protocol !== 'http:' || !local(host))) return { status: 403, refused: 'test-sign-in-public-address' };
     return { entry, world, path, base, free, ...(helper ? { search: url.search } : {}) };
   };
   const headers = (req) => {

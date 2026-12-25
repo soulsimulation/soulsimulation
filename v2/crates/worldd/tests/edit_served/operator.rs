@@ -1,10 +1,12 @@
 //! An operator of the site at a served world ([`replica::operator`]): the real directory's word, the real gateway's
 //! exchange and `worldd serve`, all on one folder store. The operator edits beside the world's creator, each under its
-//! own name; it is told and synced nothing of what is in a closed container; the rule that nobody is buried binds it; and
-//! its edits end the moment the role is taken, or cannot be read, while the creator's go on.
+//! own name; it changes, is told and is synced nothing of what is in a closed container; the rule that nobody is buried
+//! binds it; and its edits end the moment the role is taken, or cannot be read, while the creator's go on.
 
 use super::*;
-use directoryd::accounts::{operators, principal_from_text, serve as accounts_served};
+use directoryd::accounts::{
+    b64url, operators, principal_from_text, random, serve as accounts_served,
+};
 use directoryd::directory::{Directory, folder::Folder};
 use gatewayd::creator::{self as creators, Exchange};
 use replica::edit::kept::{Edit, State};
@@ -53,7 +55,14 @@ impl Site {
             view_key: None,
             origin: None,
             mailbox_key: None,
-            pairing: None,
+            pairing: Some(
+                directoryd::pairing::Pairing::open(
+                    Path::new(":memory:"),
+                    None,
+                    "https://example.invalid",
+                )
+                .unwrap(),
+            ),
             log: std::sync::Mutex::new(Box::new(std::io::sink())),
             worlds: Some(directoryd::worlds::list::Worlds::new(
                 Directory::new(store, Name::new("m1").unwrap()),
@@ -74,6 +83,27 @@ impl Site {
         assert_eq!(status, 200, "{said}");
         let principal = principal_from_text(&word(&said, "principal")).unwrap();
         (word(&said, "account"), principal)
+    }
+
+    /// What a computer that the test person `name` connects as an operator, and approves as one, asks for a token by.
+    fn connect(&self, name: &str) -> String {
+        let secret = b64url(&random::<32>());
+        let asked = format!(
+            r#"{{"agentLabel":"an agent","pollSecret":"{secret}","idempotencyKey":"{}","operator":true,"device":{{"id":"dev_{:0<32}","name":"a computer"}}}}"#,
+            b64url(&random::<16>()),
+            1,
+        );
+        let (status, said) = post(&self.at, "/v1/agent/account/login", None, &asked);
+        assert_eq!(status, 200, "{said}");
+        let id = word(&said, "id");
+        let approve = format!("/v1/account/requests/{id}/approve");
+        let yes = format!(r#"{{"confirm":true,"operator":true,"test_person":"{name}"}}"#);
+        let (status, said) = post(&self.at, &approve, None, &yes);
+        assert_eq!(status, 200, "{said}");
+        let poll = format!(r#"{{"requestId":"{id}","pollSecret":"{secret}"}}"#);
+        let (status, said) = post(&self.at, "/v1/agent/account/requests/poll", None, &poll);
+        assert_eq!(status, 200, "{said}");
+        format!("operator:{}", word(&said, "token"))
     }
 
     /// What the operations command does ([`operators::command`]).
@@ -211,7 +241,10 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
     let operator = Actor::Creator(id);
 
     // Without the role: refused in words. With it, a token under an id of its own.
-    let (status, said) = exchanged(&base, "operator:test:Ada").await;
+    site.give(&ada);
+    let computer = site.connect("Ada");
+    site.take(&ada);
+    let (status, said) = exchanged(&base, &computer).await;
     assert_eq!(
         (status, word(&said, "refused").as_str()),
         (403, "not-an-operator")
@@ -221,7 +254,8 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
         "this account is no operator of this site"
     );
     site.give(&ada);
-    let (status, said) = exchanged(&base, "operator:test:Ada").await;
+    let computer = site.connect("Ada");
+    let (status, said) = exchanged(&base, &computer).await;
     assert_eq!(status, 200, "{said}");
     assert_eq!(word(&said, "as"), "operator");
     assert_eq!(word(&said, "grant"), Grant::Actor(operator).to_text());
@@ -233,7 +267,7 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
     );
 
     let mut theirs = signed(&url, &base, "test:Maker").await;
-    let mut ops = signed(&url, &base, "operator:test:Ada").await;
+    let mut ops = signed(&url, &base, &computer).await;
     let (_, rules) = served_copy(&w);
     let pinned = |plain: &str| {
         let full = |k: &&String| replica::world_model::plain(k) == plain;
@@ -348,12 +382,12 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
     let op = away(-20 * M);
     let (got, _) = send(&mut theirs, edit_intent(&w, creator, 9, got.version, op)).await;
     assert_eq!(got.kind, 1, "the creator's wall: {got:?}");
-    let (status, _) = exchanged(&base, "operator:test:Ada").await;
+    let (status, _) = exchanged(&base, &computer).await;
     assert_eq!(status, 403);
 
     // The store out of reach (a file where its folder was): never allowed because unknown, and said so.
     site.give(&ada);
-    let mut ops = signed(&url, &base, "operator:test:Ada").await;
+    let mut ops = signed(&url, &base, &computer).await;
     std::fs::rename(&bucket, d.join("bucket.away")).unwrap();
     std::fs::write(&bucket, b"").unwrap();
     let op = away(-16 * M);
@@ -363,9 +397,247 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
         (2, "operator.not-confirmed")
     );
     assert!(got.detail.contains("could not be read"), "{got:?}");
-    let (status, said) = exchanged(&base, "operator:test:Ada").await;
+    let (status, said) = exchanged(&base, &computer).await;
     assert_eq!(status, 503, "{said}");
     assert!(word(&said, "detail").contains("nothing was allowed"));
+}
+
+/// The creator put a mug in a chest, and a Soul hides in a wardrobe. An operator is told that somebody or something is
+/// in its way and not what; it gets for the mug's id what an id that never was gets; it puts nothing in, undoes and
+/// redoes nothing there, and sets no claims. The chest whole it takes away and brings back. The creator does and is told all
+/// of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operator_neither_changes_nor_learns_what_is_in_a_closed_container() {
+    use replica::edit::claims::F_CLAIMS;
+    use replica::who_may::F_ACCESS;
+    use replica::world_model::show;
+    let d = scratch("operator-closed");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    for (folder, file) in [
+        ("storage", "chest.json"),
+        ("storage", "wardrobe.json"),
+        ("food", "coffee_mug.json"),
+    ] {
+        let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        std::fs::copy(kinds.join(folder).join(file), entries.join(file)).unwrap();
+    }
+    let facts = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &facts, 1, (-40, 30), Some(&entries));
+    let bucket = d.join("bucket");
+    let site = Site::open(&bucket);
+    let (maker, ada) = (site.person("Maker"), site.person("Ada"));
+    record(&bucket, &w, maker.1);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let (url, base) = exchanging(&socket, &site, maker.1).await;
+    site.give(&ada);
+    let mut theirs = signed(&url, &base, "test:Maker").await;
+    let mut ops = signed(&url, &base, &site.connect("Ada")).await;
+    let creator = Actor::Creator(maker.1);
+    let operator = Actor::Creator(of_site::of_principal(ada.1).unwrap());
+
+    let (_, rules) = served_copy(&w);
+    let pinned = |plain: &str| {
+        let full = |k: &&String| replica::world_model::plain(k) == plain;
+        Name::new(rules.kinds.keys().find(full).expect("pinned")).unwrap()
+    };
+    let (chest, mug) = (pinned("eden:chest"), pinned("eden:coffee_mug"));
+    let slot = Spot {
+        slot: Some(*rules.kinds[chest.as_str()].slots.keys().next().unwrap()),
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: Support::Slot,
+    };
+    let ground = |x: i64| Spot {
+        slot: None,
+        position: Vec3::new(x * M, 0, 24 * M),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: w.ground,
+            height: 0,
+        },
+    };
+    let place = |kind: &Name, parent: Id, at: Spot| Op::Place {
+        name: 1,
+        kind: kind.clone(),
+        parent: Ref::Node(parent),
+        at,
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let remove = |id: Id| Op::Remove {
+        node: Ref::Node(id),
+    };
+    let set = |id: Id, field: u64, to: Value| Op::Set {
+        node: Ref::Node(id),
+        field,
+        to,
+    };
+    let latest = || served_copy(&w).0.version();
+    // Each asks under a sequence of its own.
+    let sequences = [std::cell::Cell::new(0), std::cell::Cell::new(0)];
+    let count = |a: Actor| {
+        let of = &sequences[usize::from(a == operator)];
+        of.set(of.get() + 1);
+        of.get()
+    };
+    let edited = |op: Op| Asked::Batch(vec![op], None);
+    let ask =
+        |a: Actor, planned: u64, asked: Asked| asked_intent(&w, a, count(a), planned, &asked);
+
+    let op = edited(place(&chest, w.ground, ground(-20)));
+    let (got, _) = send(&mut theirs, ask(creator, 0, op)).await;
+    assert_eq!(got.kind, 1, "the chest: {got:?}");
+    let the_chest = got.names[&1];
+    let op = edited(place(&pinned("eden:wardrobe"), w.ground, ground(-30)));
+    let (got, _) = send(&mut theirs, ask(creator, got.version, op)).await;
+    assert_eq!(got.kind, 1, "the wardrobe: {got:?}");
+    let wardrobe = got.names[&1];
+    let op = edited(place(&mug, the_chest, slot));
+    let (got, _) = send(&mut theirs, ask(creator, got.version, op)).await;
+    assert_eq!(got.kind, 1, "the mug in the chest: {got:?}");
+    let hidden = got.names[&1];
+
+    // Who hides in the wardrobe, asked for by a check alone, which writes nothing.
+    let mut hand = Hand::new(&socket, &w, w.souls[0]);
+    hand.walk_to(w.ground, v3(-30 * M, 0, 26 * M));
+    assert_eq!(socket_end(&mut hand.s).kind, 1, "it walks there");
+    for verb in ["eden:open", "eden:hide_in"] {
+        let got = hand.act(verb, wardrobe, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{verb}: {got:?}");
+    }
+    let hider = show(body_of(&w, w.souls[0]));
+    let checked = |actor: Actor| {
+        let parameters = parameters(&[remove(wardrobe)]);
+        let i = Intent {
+            actor,
+            verb: Name::new(VERB).unwrap(),
+            target: None,
+            parameters: replica::edit::wire::with_check(parameters, true),
+            sequence: count(actor),
+            basis: basis(w.root.scope(), latest()),
+            expiry: i64::MAX,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        encode(&i.to_value()).unwrap()
+    };
+    let (told, _) = send(&mut theirs, checked(creator)).await;
+    let (kept_from, _) = send(&mut ops, checked(operator)).await;
+    for got in [&told, &kept_from] {
+        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"));
+    }
+    assert!(told.detail.contains(&format!("Soul {hider} is in ")), "{told:?}");
+    assert_eq!(
+        kept_from.detail,
+        told.detail.replace(&format!("Soul {hider}"), "somebody you cannot see"),
+        "somebody, and not who"
+    );
+
+    // The mug by its id: word for word what an id that never was gets, whatever is asked of it.
+    let never = Id::new(hidden.scope(), 1 << 40).unwrap();
+    let asked = |id: Id| {
+        [
+            remove(id),
+            set(id, F_ACCESS, Value::Uint(1)),
+            Op::Move {
+                node: Ref::Node(id),
+                at: slot,
+            },
+            place(&mug, id, slot),
+        ]
+    };
+    for (of_it, of_none) in asked(hidden).into_iter().zip(asked(never)) {
+        let what = format!("{of_it:?}");
+        let (got, _) = send(&mut ops, ask(operator, latest(), edited(of_it))).await;
+        let (none, _) = send(&mut ops, ask(operator, latest(), edited(of_none))).await;
+        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.node-missing"));
+        assert_eq!(got.reason, none.reason, "{what}");
+        assert_eq!(got.detail, none.detail.replace(&show(never), &show(hidden)));
+    }
+    // Nothing goes in beside it, nothing is kept to somebody, and the claims are the creator's.
+    let mut kept_to_one = place(&mug, w.ground, ground(-16));
+    if let Op::Place { audience, .. } = &mut kept_to_one {
+        *audience = Audience::Of(w.souls[0]);
+    }
+    let claims = |to: Vec<Value>| set(w.root, F_CLAIMS, Value::Array(to));
+    for (op, name) in [
+        (place(&mug, the_chest, slot), "operator.not-in-the-open"),
+        (kept_to_one, "operator.not-in-the-open"),
+        (claims(Vec::new()), "operator.claims"),
+    ] {
+        let (got, _) = send(&mut ops, ask(operator, latest(), edited(op))).await;
+        assert_eq!((got.kind, got.reason.as_str()), (2, name), "{got:?}");
+        assert!(got.detail.contains("nothing was changed"), "{got:?}");
+    }
+
+    // By an edit's number: neither an undo nor a redo of what the creator did in there, nor of its claims.
+    let row = vec![
+        Value::Text(Name::new("c:part").unwrap()),
+        Value::Text(Name::new("part:one").unwrap()),
+        int(200_000),
+        int(200_000),
+        int(210_000),
+        int(210_000),
+    ];
+    let op = edited(claims(vec![Value::Array(row)]));
+    let (got, _) = send(&mut theirs, ask(creator, latest(), op)).await;
+    assert_eq!(got.kind, 1, "the creator's claim: {got:?}");
+    let list = kept(&mut theirs, ask(creator, latest(), Asked::Kept(None))).await;
+    let first_of = |id: Id| {
+        let of = |e: &&Edit| e.things.iter().any(|t| t.node == id);
+        list.iter().find(of).expect("kept").first
+    };
+    for (first, name) in [
+        (first_of(hidden), "operator.not-in-the-open"),
+        (first_of(w.root), "operator.claims"),
+    ] {
+        for undo in [true, false] {
+            let turn = match undo {
+                true => Asked::UndoOf(first),
+                false => Asked::RedoOf(first),
+            };
+            let bytes = ask(operator, latest(), turn.clone());
+            let (got, _) = send(&mut ops, bytes).await;
+            assert_eq!((got.kind, got.reason.as_str()), (2, name), "{turn:?}: {got:?}");
+            let (got, _) = send(&mut theirs, ask(creator, latest(), turn)).await;
+            assert_eq!(got.kind, 1, "the creator's own: {got:?}");
+        }
+    }
+    assert!(synced(&mut theirs).await.contains(&hidden));
+    let of_operator = |p: &replica::effects::Part| {
+        let by = |e: &replica::effects::Effect| e.envelope.actor == operator;
+        p.effects.iter().any(by)
+    };
+    assert!(!logged(&w).iter().any(of_operator), "it changed nothing");
+
+    // An older plan names what changed since, to the creator alone.
+    let before = latest();
+    let op = edited(set(hidden, F_ACCESS, Value::Uint(2)));
+    let (got, _) = send(&mut theirs, ask(creator, before, op)).await;
+    assert_eq!(got.kind, 1, "the creator's mark on the mug: {got:?}");
+    let away = || edited(remove(the_chest));
+    let (told, _) = send(&mut theirs, ask(creator, before, away())).await;
+    let (kept_from, _) = send(&mut ops, ask(operator, before, away())).await;
+    for (got, named) in [(told, true), (kept_from, false)] {
+        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.stale"));
+        assert_eq!(got.detail.contains(&show(hidden)), named, "{got:?}");
+    }
+
+    // The chest is in the open: away with all it holds, and back with it.
+    let (got, _) = send(&mut ops, ask(operator, latest(), away())).await;
+    assert_eq!(got.kind, 1, "the chest away: {got:?}");
+    assert!(!synced(&mut theirs).await.contains(&hidden));
+    let (got, _) = send(&mut ops, ask(operator, latest(), Asked::Undo)).await;
+    assert_eq!(got.kind, 1, "and back: {got:?}");
+    let (whole, strangers) = (synced(&mut theirs).await, synced(&mut ops).await);
+    assert!(whole.contains(&hidden) && strangers.contains(&the_chest));
+    assert!(!strangers.contains(&hidden));
 }
 
 /// A world with an operator's edits in its log goes back to an engine that knows no operators: the rollback's check lets

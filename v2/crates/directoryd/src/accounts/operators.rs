@@ -12,10 +12,11 @@
 //! **What the running directory answers** ([`route`]), only to a program on its own machine or, for the first, a listed
 //! machine's gateway; anybody else is refused `operator.direct-only`:
 //!
-//! - `POST /v1/account/operator`: `{"principal", "role"}` of a signed-in operator, or `not-an-operator` (403). Asked
-//!   with the person's session, with a computer's operator connection ([`crate::pairing`], `login --operator`), or, to ask
-//!   again while a token lives, with `{"principal"}`. `role` is the number of the giving: a role taken and given again is
-//!   another, and what was made under the first is not revived by it.
+//! - `POST /v1/account/operator`: `{"principal", "role"}` of an operator, or `not-an-operator` (403). Asked with a
+//!   computer's operator connection ([`crate::pairing`], `login --operator`), which a page that said so approved and which
+//!   ends by itself, or, to ask again while a token lives, with `{"principal"}`. A web sign-in is none, whoever's it is.
+//!   `role` is the number of the giving: a role taken and given again is another, and what was made under the first is
+//!   not revived by it.
 //! - `POST /v1/account/operator/find` `{"account"}`: `{"principal"}`, for the command alone.
 
 use super::serve::{App, now};
@@ -219,8 +220,8 @@ pub fn route(
             Some(p) => operator_of(store, p),
             None => return Some(no(400, "request")),
         },
-        // The computer's own connection, good only for the giving it was approved under.
-        (None, Some(t)) if t.starts_with("sacct_") => {
+        // A computer's own connection, good only for the giving it was approved under.
+        (None, t) => {
             let login = match &app.pairing {
                 Some(p) => p.operator_login(t, now()),
                 None => Err("account.unknown"),
@@ -233,12 +234,6 @@ pub fn route(
                 Err(e) => return Some(no(fault(e).unwrap_or(401), e)),
             }
         }
-        (None, _) => match crate::pairing::route::signed_in(app, bearer, &b) {
-            Ok(account) => {
-                operators(store).map(|all| all.into_iter().find(|o| o.account == account))
-            }
-            Err(e) => return Some(no(fault(e).unwrap_or(401), e)),
-        },
     };
     Some(match found {
         Ok(Some(o)) => answer(
@@ -529,7 +524,8 @@ mod tests {
         );
         let refused = |(status, name, _): (u16, String, Value)| (status, name);
         let none = (403, NOT_ONE.to_owned());
-        assert_eq!(refused(operator(None, ada.clone())), none);
+        let hers = json!({"principal": principal});
+        assert_eq!(refused(operator(None, hers.clone())), none);
 
         // No request gives it, whatever it says.
         for path in ["", "/give", "/find", "/take"] {
@@ -604,19 +600,20 @@ mod tests {
         let early = connect("a", true);
         assert_eq!(approve(&early.0, "Ada", true), NOT_ONE);
 
-        // Given: her session is an operator's at once, and her principal while a token lives.
+        // Given: her principal is an operator's at once. Her web sign-in is no way to the role, nor is a session.
         let give = ["give", &account, "--by", "the owner", "--directory", &at];
         assert!(run(&give).unwrap().contains("is an operator now (role 1)"));
         assert!(run(&give).unwrap().contains("already"));
-        for (bearer, body) in [(None, ada.clone()), (None, json!({"principal": principal}))] {
-            let (status, _, v) = operator(bearer, body);
-            assert_eq!(
-                (status, &v),
-                (200, &json!({"principal": principal, "role": 1}))
-            );
+        let (status, _, v) = operator(None, hers.clone());
+        assert_eq!(
+            (status, &v),
+            (200, &json!({"principal": principal, "role": 1}))
+        );
+        for (bearer, body) in [(None, ada.clone()), (Some("a-session"), json!({}))] {
+            let unknown = (401, "account.unknown".to_owned());
+            assert_eq!(refused(operator(bearer, body)), unknown, "{bearer:?}");
         }
-        // Another account is none, and a caller from outside is told nothing.
-        assert_eq!(refused(operator(None, json!({"test_person": "Bea"}))), none);
+        // A caller from outside is told nothing.
         for path in ["/v1/account/operator", "/v1/account/operator/find"] {
             let (status, v) = ask(&at, path, None, true, ada.clone());
             assert_eq!(
@@ -648,14 +645,10 @@ mod tests {
 
         // Taken: nobody is one, at once. Given again it is another role: the connection approved before stays without.
         run(&["take", &account, "--by", "the owner"]).unwrap();
-        assert_eq!(refused(operator(None, ada.clone())), none);
-        assert_eq!(
-            refused(operator(None, json!({"principal": principal}))),
-            none
-        );
+        assert_eq!(refused(operator(None, hers.clone())), none);
         assert_eq!(refused(operator(Some(&conn), json!({}))), none);
         run(&give).unwrap();
-        assert_eq!(operator(None, ada).2["role"], 3);
+        assert_eq!(operator(None, hers).2["role"], 3);
         assert_eq!(refused(operator(Some(&conn), json!({}))), none);
         let listed = run(&["list"]).unwrap();
         assert!(listed.starts_with("1 operators in the folder"), "{listed}");
