@@ -290,7 +290,10 @@ fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
     let mut down = false;
     while !one.in_place() {
         if !down && one.row.lies(one.sheets[0]).0 != Some(crew) {
-            println!("down after {:?}", served.elapsed());
+            let feet = |b: &Id| super::deck::body_on(&one.row.w, *b).1;
+            let feet: Vec<Vec3> = one.row.bodies.iter().map(feet).collect();
+            let at = one.row.lies(one.sheets[0]);
+            println!("down after {:?}: {at:?}, {feet:?}", served.elapsed());
             down = true;
         }
         if served.elapsed() >= Duration::from_secs(300) {
@@ -299,7 +302,8 @@ fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
             let feet: Vec<_> = feet.collect();
             let said: Vec<String> = one.row.server.lines.try_iter().collect();
             panic!(
-                "down {down}, {:?} in the build at {feet:?}; it told:\n{}\nthe world said:\n{}",
+                "{:?}, {:?} in the build at {feet:?}; it told:\n{}\nthe world said:\n{}",
+                one.row.lies(one.sheets[0]),
                 tree_members(w, one.build),
                 one.told().join("\n"),
                 said.join("\n")
