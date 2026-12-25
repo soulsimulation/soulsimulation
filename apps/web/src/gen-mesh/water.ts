@@ -127,8 +127,10 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
   put('// soft broken streaks, not a W across the bed', `// soft broken streaks, not a W across the bed
         if (all(greaterThan(vWaterWorld.xz, uWithout.xy)) && all(lessThan(vWaterWorld.xz, uWithout.zw))) discard;
         { float reach = max(vWaterUv.x - ${BED_ABOVE_M}, 0.0), off = reach + (calmNoise(vWaterWorld.xz / vec2(71.0, 47.0)).x - 0.5) * min(reach * 0.7, 34.0) + (calmNoise(vWaterWorld.xz / 19.0 + 7.0).x - 0.5) * min(reach * 0.5, 9.0);
-          float film = smoothstep(0.0, 4.2, off), deep = max(smoothstep(3.0, 88.0, off), clamp(vWaterUv.y, 0.0, 1.0)), lanes = calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x * 0.65 + calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x * 0.35;
-          diffuseColor.rgb = mix(diffuseColor.rgb, mix(uShallow, diffuseColor.rgb * (0.86 + 0.28 * lanes), sqrt(deep)), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm);
+          // from high above the shallows are a narrow brown seam, in the wet sand's tone: at eye height's green and width they would glow around the lake
+          float up = smoothstep(25.0, 220.0, cameraPosition.y - vWaterWorld.y); vec3 shoal = mix(uShallow, vec3(0.175, 0.155, 0.11), 0.85 * up);
+          float film = smoothstep(0.0, 4.2, off), deep = max(smoothstep(3.0, mix(88.0, 30.0, up), off), clamp(vWaterUv.y, 0.0, 1.0)), lanes = calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x * 0.65 + calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x * 0.35;
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(shoal, diffuseColor.rgb * (0.86 + 0.28 * lanes), sqrt(deep)), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm);
           // where water becomes land: a metre or two of dark wet sand whose edge wanders, moving in and out by a hand's width
           if (reach < 7.0) {
             float bits = calmNoise(vWaterWorld.xz / 5.3 + 2.0).x, beat = uTime * 0.33 + 6.3 * calmNoise(vWaterWorld.xz / 27.0).x, rim = 1.55 + 0.11 * sin(beat) + 1.7 * (calmNoise(vWaterWorld.xz / 16.0 + 5.0).x - 0.5) + 0.8 * (bits - 0.5), px = length(fwidth(vWaterWorld.xz)), edge = smoothstep(0.0, 0.8, reach);
