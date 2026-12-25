@@ -133,7 +133,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     light: { calmLand: 0.5 },
     // caravans up to 3 m high stand here: their tops are ground seen from above, not roofs of rooms, or a pale island lies round their wheels at 17:10
     bounce: { cut: 3 },
-    tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35, roomColour: 1 },
+    tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35, roomColour: 1, nightColour: 0.5 },
     sky: { kind: 'page' },
     air: { tint: '#fff1de' },
     ground: { of: [] },
