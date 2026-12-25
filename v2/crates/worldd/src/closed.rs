@@ -3660,8 +3660,21 @@ mod tests {
             ),
             (
                 "a Soul's body back",
+                vec![make(made, BODY, pose(zone, None))],
+                rights,
+            ),
+            (
+                "a Soul's body back, in what it was in",
                 vec![
-                    make(made, BODY, pose(zone, None)),
+                    make(made, THING, pose(zone, None)),
+                    make(id(32), BODY, pose(made, None)),
+                ],
+                rights,
+            ),
+            (
+                "a thing back as a Soul's",
+                vec![
+                    make(made, THING, pose(zone, None)),
                     link(id(31), BODY_OF, [made, soul]),
                 ],
                 rights,
