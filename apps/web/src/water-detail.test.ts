@@ -44,6 +44,22 @@ void test('W5 fog: the still-water glint cap comes before the fog, so a far lake
   assert.equal(f.slice(f.indexOf('#include <dithering_fragment>')).includes('min(gl_FragColor'),false,'nothing clamps the fogged colour');}
 });
 
+void test('#10836: the glint is limited by its brightness and keeps its hue under a low sun',()=>{
+ // the material's own text, run as script: sameHue and the two limits of still water and the one of a river
+ const line=(flow:number)=>compile(waterMaterial({flow}),'physical').fragmentShader,f=line(0),body=/vec3 sameHue\(vec3 c, vec3 most\)\{ const vec3 eye = vec3\(([^)]+)\); return ([^;]+); \}/.exec(f);
+ assert.ok(body,'the limit takes one factor for all channels');assert.equal(line(0.7).includes(body[0]),true);
+ type C=readonly number[];const eye=body[1].split(',').map(Number),dot=(a:C,b:C)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],factor=new Function('c','most','eye','dot','min','max',`return ${body[2].replace(/^c \* /,'')}`) as (...a:unknown[])=>number;
+ const held=(c:C,most:C)=>{const k=factor(c,most,eye,dot,Math.min,Math.max);return c.map(v=>Math.min(v,v*k));};
+ const cut=f.slice(f.indexOf('gl_FragColor.rgb = min('),f.indexOf('#include <fog_fragment>')),limits=[...cut.matchAll(/vec3\(([\d., ]+)\)/g)].map(m=>m[1].split(',').map(Number));
+ assert.equal(limits.length,3);assert.equal(cut.split('sameHue(gl_FragColor.rgb, ').length,3,'rivers and still water');
+ // sunlight through the air at this height (Kasten and Young's air mass, Rayleigh's thickness at 610, 550 and 465 nm): red, orange, nearly white
+ for(const deg of [3,7,20]){const air=1/(Math.sin(deg*Math.PI/180)+0.50572*(deg+6.07995)**-1.6364),sun=[0.063,0.097,0.194].map(t=>Math.exp(-t*air)),top=Math.max(...sun);
+  for(const most of limits)for(const light of [0.1,0.3,0.6,0.9,1]){const c=sun.map(v=>v/top*light),got=held(c,most),bright=dot(c,eye),limit=dot(most,eye);
+   if(bright<=limit)assert.deepEqual(got,c,'below the limit nothing changes');
+   else{assert.ok(Math.abs(dot(got,eye)-limit)<1e-9,'as bright as the limit');for(const k of [1,2])assert.ok(Math.abs(got[k]/got[0]-c[k]/c[0])<1e-9,`${deg} degrees keeps its hue`);}}
+  const c=sun.map(v=>v/top);assert.ok(limits.some(most=>dot(c,eye)>dot(most,eye)),`${deg} degrees reaches a limit`);}
+});
+
 void test('#10314: water that goes on past the view is let go before the camera\'s far end, measured on the camera that draws it; other water is as it was',()=>{
  const m=waterMaterial({letGo:{x:-700,z:576,r:2400}}),plain=waterMaterial();assert.ok(m!==plain);assert.notEqual(m.customProgramCacheKey(),plain.customProgramCacheKey());
  const s=compile(m,'physical'),f=s.fragmentShader,gone=f.indexOf('smoothstep(clamp(bedEnd, 0.84 * uViewEnd, 0.97 * uViewEnd), 0.99 * uViewEnd, wd)');

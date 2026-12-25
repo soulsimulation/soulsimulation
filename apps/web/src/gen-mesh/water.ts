@@ -18,6 +18,9 @@ export const LET_GO = [0.84, 0.99] as const;
 /** #10526: how far the scene's air greys such water: as far as it greys the panorama that goes on behind it
  *  (scenery.mesh.ts, uNearCap), or a pale band of its own lay across the sea before the horizon. */
 export const AIR_CAP_M = 2100;
+/** #10836: a colour made no brighter than `most`, all three channels by one factor. Limited channel by channel, an orange glint lost
+ *  its red first, then its green, and drew as stripes of other hues. */
+export const SAME_HUE_GLSL = `vec3 sameHue(vec3 c, vec3 most){ const vec3 eye = vec3(0.2126, 0.7152, 0.0722); return c * min(1.0, dot(most, eye) / max(dot(c, eye), 1e-4)); }`;
 const LET_GO_GLSL = `{ vec2 wo = cameraPosition.xz - uBed.xy, wr = vWaterWorld.xz - cameraPosition.xz; float wa = max(dot(wr, wr), 1.0), wb = dot(wo, wr), wd = length(vWaterWorld - cameraPosition);
   float bedEnd = (sqrt(max(wb * wb - wa * (dot(wo, wo) - uBed.z * uBed.z), 0.0)) - wb) / wa * wd;
   diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, wd); }`;
@@ -38,7 +41,7 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
       .replace('#include <common>', '#include <common>\nvarying vec2 vWaterUv;\nvarying vec3 vWaterWorld;\nattribute vec2 waterUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWaterUv = waterUv;\nvWaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uFlow;\nvarying vec2 vWaterUv;\nvarying vec3 vWaterWorld;\nvec2 wv(vec2 p, vec2 d, float f, float s){ float ph = dot(p, d) * f + uTime * s; return d * cos(ph) * f; }')
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uFlow;\nvarying vec2 vWaterUv;\nvarying vec3 vWaterWorld;\nvec2 wv(vec2 p, vec2 d, float f, float s){ float ph = dot(p, d) * f + uTime * s; return d * cos(ph) * f; }\n' + SAME_HUE_GLSL)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       {
         vec2 p = uFlow > 0.0 ? vec2(vWaterUv.x - uTime * uFlow, vWaterUv.y) : vWaterWorld.xz;
@@ -66,7 +69,7 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
       // the glint is capped at a bright sky blue there (it still reads as sun on water, never as a white tiled patch)
       // W5: the cap comes before the fog, so it caps the glint, not the fog: after it, a far lake in rain or fog was
       // clamped back to blue-grey and drew as a flat unfogged quad while the land around it faded into the fog
-      .replace('#include <fog_fragment>', '  gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow > 0.0 ? vec3(0.58, 0.74, 0.84) : mix(vec3(0.7, 0.8, 0.87), vec3(0.42, 0.56, 0.66), smoothstep(45.0, 150.0, length(vWaterWorld - cameraPosition))));\n#include <fog_fragment>');
+      .replace('#include <fog_fragment>', '  gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow > 0.0 ? sameHue(gl_FragColor.rgb, vec3(0.58, 0.74, 0.84)) : sameHue(gl_FragColor.rgb, mix(vec3(0.7, 0.8, 0.87), vec3(0.42, 0.56, 0.66), smoothstep(45.0, 150.0, length(vWaterWorld - cameraPosition)))));\n#include <fog_fragment>');
     if (!bed) return;
     shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: new THREE.Vector3(bed.x, bed.z, bed.r) };
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;')
