@@ -1,0 +1,5 @@
+// Builds many.ts into a folder, for frames.mjs --models:  node tools/look-proof/packed/many.mjs <folder>
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'; import { createRequire } from 'node:module'; import { join, resolve } from 'node:path'; import { pathToFileURL } from 'node:url';
+const root = join(import.meta.dirname, '../../..'), web = join(root, 'apps/web'), out = resolve(process.argv[2]), { build } = await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite')).href);
+await build({ configFile: false, root: web, publicDir: false, logLevel: 'warn', resolve: { dedupe: ['three'] }, build: { outDir: out, emptyOutDir: true, target: 'esnext', modulePreload: false, rollupOptions: { input: join(import.meta.dirname, 'many.ts'), output: { entryFileNames: 'many.js', chunkFileNames: '[name].js' } } } });
+writeFileSync(join(out, 'index.html'), '<!doctype html><meta charset="utf-8"><title>many</title><style>body{margin:0}</style><script type="module" src="/many.js"></script>');
