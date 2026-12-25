@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WebGLTextures } from 'three/src/renderers/webgl/WebGLTextures.js';
 import { WebGLProperties } from 'three/src/renderers/webgl/WebGLProperties.js';
-import { holdPicture, keepBytes, ModelPicture, picturesBack, picturesForRoom, pictureStats, shrunkTo } from './model-pictures.ts';
+import { holdPicture, keepBytes, ModelPicture, picturesBack, picturesForRoom, pictureStats, shrunkTo, takePicture, wear } from './model-pictures.ts';
 
 type Bitmap = { width: number; height: number; closed: boolean; close(): void };
 const bitmap = (width = 1024, height = 1024): Bitmap => ({ width, height, closed: false, close() { this.closed = true; this.width = this.height = 0; } });
@@ -146,4 +146,13 @@ test('a later file that wears a released picture in another sampling has it befo
   const { tex, decoded } = picture(t), a = card(); a.draw(tex); t.mock.timers.tick(2000);
   const same = tex.clone(); await picturesForRoom([same]); assert.equal(decoded.length, 0); assert.ok(a.draw(same));
   const other = tex.clone(); other.wrapS = THREE.MirroredRepeatWrapping; await picturesForRoom([other]); assert.equal(decoded.length, 1); assert.ok(a.draw(other), 'at the first draw');
+});
+
+test('two files hold the same picture; after a lost context only the later file is drawn: it gets the picture', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] }); t.after(() => { t.mock.timers.tick(5000); });
+  const again = async () => bitmap() as unknown as ImageBitmap, bytes = () => new Blob(['the file']), a = card();
+  const one = wear(takePicture(bitmap() as unknown as ImageBitmap, 'two-files')!); keepBytes(one, bytes, again);
+  const two = wear(takePicture(null, 'two-files')!); keepBytes(two, bytes, again); assert.equal(one.source, two.source);
+  await frames(t, [a], [one, two]); a.lose(); a.draw(one); a.draw(two); await settle();
+  await frames(t, [a], [two]); assert.ok(a.draw(two));
 });
