@@ -16,6 +16,8 @@ import { drawOrder } from '../draw-order.ts';
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('copies') === 'all';
 /** Kinds with fewer triangles than this in all copies cost less than sorting them out. */
 const MIN_TRIANGLES = 10_000, MIN_COPIES = 4;
+/** In a world whose copies come to fewer triangles than this in all, no lists are kept: there is next to nothing to spare. */
+const WORTH = 300_000;
 /** How often the scene is searched for new kinds, frames. */
 const SEARCH = 120;
 /** A list serves until the camera has gone this far (m) or turned this far (radians); what the camera may so come to see is on it. */
@@ -62,8 +64,11 @@ export class ViewCopies {
   /** Counts up when the camera has gone far enough for new lists. */
   private view = 0;
   private frame = 0;
+  private few = false;
+  private readonly worth: number;
   private camera: THREE.Camera | null = null;
-  constructor() { this.group.name = 'copies in view'; this.group.userData.cameraTransparent = true; }
+  /** `worth`: another limit than WORTH (tests). */
+  constructor(worth = WORTH) { this.worth = worth; this.group.name = 'copies in view'; this.group.userData.cameraTransparent = true; }
 
   /** Right before the picture is drawn. */
   apply(scene: THREE.Object3D, camera: THREE.PerspectiveCamera) {
@@ -72,9 +77,8 @@ export class ViewCopies {
   }
   private prepare(scene: THREE.Object3D, camera: THREE.PerspectiveCamera) {
     if (this.frame++ % SEARCH === 0) this.search(scene);
-    if (!this.kinds.size) return;
+    const s = this.stats; s.kinds = s.copies = s.drawn = s.spared = 0; if (!this.kinds.size || this.few) return;
     camera.updateMatrixWorld(); this.look(camera); this.camera = camera;
-    const s = this.stats; s.kinds = s.copies = s.drawn = s.spared = 0;
     for (const k of this.kinds.values()) {
       const m = k.mesh; if (!m.visible || !m.parent) continue;
       this.sort(k); s.kinds++; s.copies += k.count; s.drawn += k.kept; s.spared += (k.count - k.kept) * k.triangles;
@@ -87,6 +91,8 @@ export class ViewCopies {
   private search(scene: THREE.Object3D) {
     for (const k of [...this.kinds.values()]) { let top: THREE.Object3D = k.mesh; while (top.parent) top = top.parent; if (top !== scene || drawOrder.materials.has(k.mesh.material as THREE.Material)) this.drop(k); }
     scene.traverse((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && o.parent !== this.group && !this.kinds.has(m) && sortable(m)) this.add(m); });
+    let all = 0; for (const { mesh: m } of this.kinds.values()) all += m.count * trianglesOf(m.geometry);
+    this.few = all < this.worth;
   }
   private add(m: THREE.InstancedMesh) {
     const room = m.instanceMatrix.count, carrier = new THREE.InstancedMesh(m.geometry, this.unseen, 0);

@@ -9,8 +9,8 @@ const field = (places: readonly THREE.Vector3[], colour = false): THREE.Instance
   m.count = places.length; m.computeBoundingSphere(); return m as THREE.InstancedMesh;
 };
 const ahead = new THREE.Vector3(0, 0, -20), behind = new THREE.Vector3(0, 0, 20), aside = new THREE.Vector3(80, 0, -10), near = new THREE.Vector3(3, 0, -10);
-function world(m: THREE.InstancedMesh) {
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1.6, 0.1, 500), copies = new ViewCopies(); scene.add(m, copies.group, camera); scene.updateMatrixWorld(true);
+function world(m: THREE.InstancedMesh, worth = 0) {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1.6, 0.1, 500), copies = new ViewCopies(worth); scene.add(m, copies.group, camera); scene.updateMatrixWorld(true);
   const hook = (which: 'onBeforeRender' | 'onAfterRender', by: THREE.Camera = camera) => (m[which] as unknown as (...a: unknown[]) => void).call(m, null, scene, by, m.geometry, m.material, null);
   /** What the picture draws of it: the x and z of each copy. */
   const drawn = (by: THREE.Camera = camera) => { hook('onBeforeRender', by); const at = new THREE.Matrix4(), out = Array.from({ length: m.count }, (_, i) => { m.getMatrixAt(i, at); return [at.elements[12], at.elements[14]].join(); }); hook('onAfterRender', by); return out; };
@@ -68,4 +68,10 @@ test('left alone: few triangles, copies with more than a place, a drawing with a
   assert.equal(copies.group.children.length, 1); assert.equal(hooked.onBeforeRender, hook);
   m.removeFromParent(); for (let i = 0; i < 121; i++) { copies.apply(scene, camera); copies.restore(); }
   assert.equal(copies.group.children.length, 0); assert.equal(Object.hasOwn(m, 'onBeforeRender'), false); assert.equal(drawn().length, 8);
+});
+test('a world with next to nothing to spare keeps no lists, until more copies come', () => {
+  const m = field(many), { scene, camera, copies, drawn } = world(m, 20_000);   // 8 copies of 1,620 triangles
+  copies.apply(scene, camera); assert.equal(drawn().length, 8); assert.equal(copies.stats.kinds, 0); copies.restore();
+  scene.add(field(many)); for (let i = 0; i < 120; i++) { copies.apply(scene, camera); copies.restore(); }
+  copies.apply(scene, camera); assert.equal(drawn().length, 3); assert.equal(copies.stats.kinds, 2); copies.restore();
 });
