@@ -60,7 +60,7 @@ void test('without a graphics card the look\'s code is never asked for, the addr
   const run = async (noCard: boolean | undefined, search = '', site: 'on' | 'off' | null = null) => { const got: unknown[] = [], s = new LookSwitch({ worldId: 'none', tier: 'full', search, renderer: {} as THREE.WebGLRenderer, scene: new THREE.Scene(), available: true, noCard }, async () => ({ LookNext: class { constructor(o: { tier: string; on: boolean }) { got.push([o.tier, o.on]); } scan() {} dispose() {} } }) as never, site), coming = s.coming; await s.scan(new THREE.Scene()); s.dispose(); return [coming, ...got]; };
   assert.deepEqual([await run(true), await run(true, '', 'on')], [[false], [false]]); assert.deepEqual(await run(true, '?look=next'), [true, ['full', true]]);
   assert.deepEqual([await run(false), await run(undefined)], [[true, ['full', true]], [true, ['full', true]]]);
-  assert.match(readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8'), /new LookSwitch\(\{[^}]*noCard:softGl\}/, 'the page says so');
+  assert.match(readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8'), /new LookSwitch\(\{[^}]*noCard:softwareRenderer\(rendererName\(renderer\)\)\}/, 'the page says so, in a picture page too: softGl is false there');
 });
 
 void test('page code takes values from first-load.ts only, so the rest of the look stays out of the first load', () => {
