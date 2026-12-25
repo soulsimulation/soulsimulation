@@ -144,7 +144,7 @@ const gateListeners = new Set<() => void>();
 function notifyGate() { for (const f of gateListeners) f(); }
 export const arrivalGate = {
   pending: (): boolean => !arrivalGate.complete() || arrivalGate.unseen(),
-  /** Whether no model of the first view is waited for any more. */
+  /** Whether no model of the first view is waited for any more: from here on the rest of the files may come. */
   complete: (): boolean => !(LAZY && eagerLeft.size > 0 && performance.now() < gateUntil) && !arrivalGate.late(),
   /** #10212: whether models stand in the scene that the graphics card has not put into a picture yet (LiveWorld, rendering/picture-through.ts). */
   unseen: (): boolean => LAZY && watched && !cardGone && through < standing && performance.now() < unseenUntil,
@@ -215,7 +215,7 @@ export function deferLoad(sha: string, start: () => unknown | Promise<unknown>, 
   const entry = { start: go, at };
   const list = waiting.get(sha) ?? []; list.push(entry); waiting.set(sha, list);
   const cancel = QUEUED ? loadQueue.add(sha, { start: go, priority: () => {
-    if (done || arrivalGate.pending()) return null;
+    if (done || !arrivalGate.complete()) return null;
     if (!sampled) {
       // Hidden interiors never draw their hooks. They still join the background corpus, using their current anchor.
       if (!backgroundReady) return null;
@@ -233,7 +233,7 @@ export function deferLoad(sha: string, start: () => unknown | Promise<unknown>, 
       projected.copy(at).project(cam);
       visible = projected.z >= -1 && projected.z <= 1 && Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1;
       loadQueue.pump();
-    } else if (started.has(sha) || (at.distanceTo(cam.position) < NEAR_M && !arrivalGate.pending())) void go();
+    } else if (started.has(sha) || (at.distanceTo(cam.position) < NEAR_M && arrivalGate.complete())) void go();
   });
   const remove = () => {
     done = true; cancel?.();
@@ -250,7 +250,7 @@ function scheduleBackground() {
   if (background) clearTimeout(background);
   background = setTimeout(function tick() {
     background = null;
-    if (arrivalGate.pending()) { background = setTimeout(tick, 500); return; }
+    if (!arrivalGate.complete()) { background = setTimeout(tick, 500); return; }
     if (QUEUED) { backgroundReady = true; loadQueue.pump(); return; }
     while (running < BACKGROUND_PARALLEL && waiting.size) {
       let best: string | null = null, bd = Infinity;
