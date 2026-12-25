@@ -182,7 +182,7 @@ class Kind {
     const plants = LEVELS.map(() => 0), triangles = LEVELS.map(() => 0), { mesh } = this;
     if (mesh && this.ready) for (const p of this.placed.values()) p.ids.forEach((_, k) => { if (!view.intersectsSphere(p.spheres[k])) return; const l = p.level[k]; plants[l]++; triangles[l] += mesh.getGeometryRangeAt(this.grown[p.variant][k].levels[l])!.count / 3; });
     const g = mesh?.geometry;
-    return { kind: this.rule.of, ready: this.ready, placed: this.placed.size, groups: plants, triangles, stored: (g?.index?.count ?? 0) / 3, bytes: g?.index ? Object.values(g.attributes).reduce((n, a) => n + (a as THREE.BufferAttribute).array.byteLength, g.index.array.byteLength) : 0, took: this.took, longest: this.longest };
+    return { kind: this.rule.of, ready: this.ready && !!mesh?.visible, placed: this.placed.size, groups: plants, triangles, stored: (g?.index?.count ?? 0) / 3, bytes: g?.index ? Object.values(g.attributes).reduce((n, a) => n + (a as THREE.BufferAttribute).array.byteLength, g.index.array.byteLength) : 0, took: this.took, longest: this.longest };
   }
   dispose() {
     for (const undo of this.hidden.values()) undo(); this.hidden.clear(); for (const m of [...this.rounded.keys()]) this.square(m);
