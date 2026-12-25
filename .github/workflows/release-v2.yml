@@ -27,6 +27,8 @@ on:
       part: { type: string, required: true }
       # Why a real run releases on a nightly that is not green (#6397); empty: such a run stops at preflight
       nightly_red_reason: { type: string, required: false }
+      # Why it goes on although a unit could not start again (release.sh reads); empty: it stops there
+      reads_anyway_reason: { type: string, required: false }
       # #6558: compare (the live front door against the release's, and the one root command when they differ) or install
       front_door: { type: string, default: compare }
   workflow_dispatch:
@@ -57,6 +59,9 @@ on:
         required: false
       nightly_red_reason:
         description: Why this release goes out although the last scheduled ci run on main is not green or is over 36 h old (the first line of the summary). Empty = a real run stops there
+        required: false
+      reads_anyway_reason:
+        description: Why this release goes on although a world or the directory could not start again (release.unreadable, v2/docs/release.md, What a start reads); printed in the log. Empty = it stops there
         required: false
       front_door:
         description: 'The front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
@@ -283,12 +288,13 @@ jobs:
         if: ${{ inputs.part != 'stage' }}
         env:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          RELEASE_READS_ANYWAY: ${{ inputs.reads_anyway_reason }}
         run: |
           set -o pipefail
           if ! grep -q '^reads()' v2/tools/ops/release/release.sh; then
             echo "::warning::what a start reads is not asked: this commit's release.sh is older than the question"; exit 0
           fi
-          bash v2/tools/ops/release/release.sh remote reads 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          bash v2/tools/ops/release/release.sh remote reads "$SHA" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" | sed -E 's/^warn: release\.(unreadable|reads): /::warning title=What a start reads::/'
       # #6558: whether the live front door is this release's (release.sh front-door plan, from the proxy.tar it staged),
       # read only: `same`, or `differs` with the path families the live file lacks and how many world lines differ; never
       # a line of either file (the live one holds the machine's port and proxy ranges). First in the move's summary: with
@@ -390,6 +396,7 @@ jobs:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           # #6558: the front door, last of the move: compared, or installed (release.sh front_door_move)
           RELEASE_FRONT_DOOR: ${{ inputs.front_door || 'compare' }}
+          RELEASE_READS_ANYWAY: ${{ inputs.reads_anyway_reason }}
           # a reseed moves Eden first: it is the world the reseed changed (release.sh move resolves @eden)
           CANARY: ${{ inputs.reseed != '' && '@eden' || inputs.canary }}
         run: |

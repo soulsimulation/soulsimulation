@@ -68,10 +68,11 @@
 #                                  and not started (`MovedAsleep`, counted apart); its next wake runs the build. With no
 #                                  canary named, the canary is the first awake world. The checks after the worlds (the
 #                                  mailbox's, the origin's) ask awake worlds
-#   reads                          whether every world that runs or sleeps, and the directory, could start again: asked in
+#   reads [<sha>]                  whether every world that runs or sleeps, and the directory, could start again: asked in
 #                                  a unit made for it with that unit's own user, settings files and credentials, whether
 #                                  what a start reads is readable. Read only; the move asks the same before it restarts anything, and
-#                                  refuses `release.unreadable`. Which and what: $ETC/reads-check.txt (the log is public)
+#                                  refuses `release.unreadable`. Which and what: $ETC/reads-check.txt (the log is public).
+#                                  With RELEASE_READS_ANYWAY=<a reason, one line> it says so with the reason and goes on
 #   entries plan|stage <sha> [<world>...]   each world's library entries (<world>/entries, which worldd reads at
 #                                  start and a seed wrote once) brought up to this release's (reseed/kinds: content/kinds
 #                                  at its commit) by this release's `worldd entries`, every world when none is named:
@@ -551,17 +552,23 @@ key_file() {
 # and all: never by what a settings file says alone. systemd reads the files, so no value is in a command line. Units
 # alike are asked once. One that cannot be asked is only a warning: this never holds a release on its own fault.
 can_read() {
-  local u i s line f shown with creds key odd last='' heard='' said asked=0 unasked=0 cannot=0 note=$ETC/reads-check.txt bad=''
+  local u i s line f shown with creds key odd last='' heard='' said masked=0 asked=0 unasked=0 cannot=0 note=$ETC/reads-check.txt bad=''
   # a machine without systemd (a rehearsal's)
   command -v systemctl > /dev/null || set --
   for u; do
     said=
-    shown=$(systemctl show "$u" -p LoadState -p User -p Group -p SupplementaryGroups -p ProtectHome -p ProtectSystem \
+    shown=$(systemctl show "$u" -p LoadState -p ActiveState -p User -p Group -p SupplementaryGroups -p ProtectHome -p ProtectSystem \
       -p PrivateTmp -p Environment -p EnvironmentFiles -p ExecStart 2> /dev/null < /dev/null) || true
     # Only a unit systemd does not know is passed over (a scratch machine, the tests' stand-ins). One it holds as broken
     # does not start again: two start lines from a drop-in, say, are `bad-setting`.
     line=$(sed -n 's/^LoadState=//p' <<< "$shown")
     [ "$line" != not-found ] || continue
+    # A world an operator masked and that does not run: nothing starts it, a release neither (it only pins a sleeper).
+    # One that is masked and runs would not come back from its restart: that is a `cannot` below.
+    if [ "$line" = masked ] && [[ $u = worldd@* ]] && grep -qE '^ActiveState=(inactive|failed)$' <<< "$shown"; then
+      masked=$((masked + 1))
+      continue
+    fi
     asked=$((asked + 1)) with=() key= odd=
     case $line in
       loaded) ;;
@@ -630,6 +637,7 @@ can_read() {
       *) unasked=$((unasked + 1)) bad+="$u could not be asked: ${said:-no answer}"$'\n' ;;
     esac
   done
+  [ "$masked" = 0 ] || echo "reads: $masked masked and not running: not asked, for nothing starts them"
   if [ -z "$bad" ]; then
     rm -f "$note"
     if [ "$asked" = 0 ]; then echo "reads: no unit here to ask"; else echo "reads: all $asked can read the backup's key, where one is set"; fi
@@ -637,7 +645,9 @@ can_read() {
   fi
   (umask 077; printf %s "$bad" > "$note.new" && mv -f "$note.new" "$note") || true
   [ "$unasked" = 0 ] || echo "warn: release.reads: $unasked of $asked could not be asked whether they can start again (${note##*/} on the machine names each and why)"
-  [ "$cannot" = 0 ] || refuse "release.unreadable: $cannot of $asked could not start again: nothing was restarted (${note##*/} on the machine names each and why)"
+  [ "$cannot" != 0 ] || return 0
+  [[ ${RELEASE_READS_ANYWAY:-} = *[![:space:]]* ]] || refuse "release.unreadable: $cannot of $asked could not start again: nothing was restarted (${note##*/} on the machine names each and why; if that is wrong, v2/docs/release.md, What a start reads)"
+  echo "warn: release.unreadable: $cannot of $asked could not start again (${note##*/} on the machine names each and why), and the release goes on: $RELEASE_READS_ANYWAY"
 }
 # The units a move restarts whose start reads the backup's settings: these worlds', and the directory's.
 reading_units() {
@@ -647,8 +657,14 @@ reading_units() {
 }
 reads() {
   local w up=()
-  # one that does not run is not started by a release, so it holds none (#7527)
-  for w in $(worlds); do if asleep "$w" || systemctl is-active --quiet "worldd@$w.service"; then up+=("$w"); fi; done
+  # with a release's sha its deploy says which rows are archived, as in the move
+  [ $# = 0 ] || RELEASE_DEPLOY=$DATA/releases/$1/bin/deploy
+  directory_env
+  # The worlds the move takes: one that does not run is not started by a release, so it holds none (#7527), and one whose
+  # row is archived or that restarts in a loop is left as it is.
+  for w in $(worlds); do
+    if { asleep "$w" || systemctl is-active --quiet "worldd@$w.service"; } && ! archived_row "$w" && ! looping "$w" > /dev/null; then up+=("$w"); fi
+  done
   # shellcheck disable=SC2046 # a unit's name is one word
   can_read $(reading_units ${up[@]+"${up[@]}"})
 }
@@ -765,6 +781,26 @@ supported() {
   if [ -n "$known" ]; then echo "warn: release.support-missing: going on without $(reasons "$known"), each named in support-missing"
   elif [ ${#only[@]} != 0 ]; then echo "support: every world made since has a support in the bucket that fits it"
   else echo "support: every world has a support in the bucket that fits it"; fi
+}
+# supports_ahead <rel>: for `placement check`, whether a run would wait for a world's support. It only asks the bucket. What
+# is not there the run ships itself; a copy that does not fit it replaces where the world stands still, and a world that
+# runs ships its own when it starts on this release. Which would hold it: $ETC/support-check.txt.
+supports_ahead() {
+  local out s=0 left note=$ETC/support-check.txt would="and new worlds would be made as before"
+  if no_support "$1" > /dev/null; then return 0; fi
+  out=$(support_ops "$1" --check 2> /dev/null) || s=$?
+  # as `supported` takes it: a `missing` line it cannot read is no answer
+  if grep '^missing' <<< "$out" | grep -qvE '^missing [0-9A-Za-z._-]+: ' || { [ "$s" != 0 ] && { [ "$s" != 1 ] || [ -z "$(missing_of "$out")" ]; }; }; then
+    echo "warn: release.placement-waits: a run now would wait, $would: the bucket could not be asked which worlds have their support (ops support-ship --check exited $s)"
+    return 0
+  fi
+  left=$(but "$(missing_of "$out" | awk '{ why = $0; sub(/^[^ ]* /, "", why) }
+    why ~ /^not in the bucket:/ { next }
+    why ~ /^there but does not fit:/ && (why ~ /; running[;)]/ || (why ~ /; (archived|asleep|held|stopped)[;)]/ && why !~ /; not replaced, for /)) { next }
+    { print }')" "$(named)")
+  if [ -z "$left" ]; then rm -f "$note"; echo "placement: a run would wait for no world's support"; return 0; fi
+  (umask 077; sed 's/^/a run would wait for /' <<< "$left" > "$note.new" && mv -f "$note.new" "$note") || true
+  echo "warn: release.placement-waits: a run now would wait, $would: a release cannot ship the support of $(reasons "$left"), named in support-check.txt (mend it, or name it in support-missing)"
 }
 # reasons <`<instance> <why>` lines>: how many worlds and why, never which: `3 worlds (2 not in the bucket, 1 there but
 # does not fit)`. The command's why begins with one of its fixed ones and goes on about the world, which is left out
@@ -2139,7 +2175,10 @@ placement() {
   for t in $names; do plan+=("$t"); done
   if [ "$act" = check ]; then
     if [ -n "$hold" ]; then echo "placement: run would wait: $hold; check only, nothing changed"
-    else echo "placement: run would rename into place: ${plan[*]:-nothing}; check only, nothing changed"; fi
+    else
+      supports_ahead "$rel"
+      echo "placement: run would rename into place: ${plan[*]:-nothing}; check only, nothing changed"
+    fi
     return 0
   fi
   if [ -n "$hold" ]; then
@@ -2447,6 +2486,10 @@ remote() {
           ;;
       esac
     fi
+    # why the release goes on although a unit could not start again (can_read)
+    local why
+    why=$(tr -s '[:space:]' ' ' <<< "${RELEASE_READS_ANYWAY:-}" | sed 's/^ //; s/ $//')
+    [ -z "$why" ] || with+="RELEASE_READS_ANYWAY=$(printf %q "$why") "
     # shellcheck disable=SC2086
     $ssh "$target" "RELEASE_LOG=public ${with}bash -s -- $(printf '%q ' "$@")" < "$0" 2>&1 | public
   fi
