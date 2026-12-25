@@ -37,6 +37,7 @@ const WEATHER = /* glsl */`
    float h=pane?L.y+1.4:L.y,lying=smoothstep(.55,.8,abs(n.y));
 #ifdef OLD_NIGHT
    oldRoof=1.-.94*lying*step(0.,n.y)*smoothstep(1.9,2.3,L.y);
+   oldRoof*=1.-.94*step(kind,.5)*smoothstep(2.4,2.5,L.y); // painted steel that high is a cooler or a box standing on the roof: all its sides
 #endif
    vec2 s=mix(vec2(dot(vEdenW.xz,vec2(.8,.6)),vEdenW.y),vEdenW.xz,step(.5,lying));
    // the middle size lies askew and bent, so that the noise's squares do not stand in rows

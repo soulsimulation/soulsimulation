@@ -227,8 +227,8 @@ const signs = {}, sign = (name, lines, board = '#efe2c0') => {
 /** What stands on the lots. Few shapes in few colours: the page draws all things of one kind and colour together, so a hundred
  *  trailers in eight colours cost eight, and a colour more costs as much as a hundred trailers. Most are pale, few are loud. */
 const COLORS = {
-  trailer: [['#e8e6df', '#d9d8d2', '#8d9a98'], ['#e8e6df', '#d9d8d2', '#8d9a98'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#cdbfa6', '#bfa58a', '#7d5a44'], ['#a3b8b0', '#d9d8d2', '#e8e6df'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#c2a68c', '#cfcdc6', '#8a6a54']],
-  house: [['#e4dccb', '#a9a59b', '#8a7a66'], ['#d8cdb8', '#9d9a92', '#6b5a48'], ['#a9bcc4', '#b5b2a9', '#e8e6df'], ['#e4dccb', '#a9a59b', '#8a7a66'], ['#cbab98', '#b5a99b', '#e4dccb']],
+  trailer: [['#e8e6df', '#d9d8d2', '#8d9a98'], ['#e8e6df', '#d9d8d2', '#8d9a98'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#cdbfa6', '#bfa58a', '#7d5a44'], ['#85b5af', '#d9d8d2', '#e8e6df'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#c7926f', '#cfcdc6', '#8a6a54']],
+  house: [['#e4dccb', '#a9a59b', '#8a7a66'], ['#d8cdb8', '#9d9a92', '#6b5a48'], ['#a9bcc4', '#b5b2a9', '#e8e6df'], ['#e4dccb', '#a9a59b', '#8a7a66'], ['#d28c76', '#b5a99b', '#e4dccb']],
 };
 /** Which colour goes with which front: a set list, so that the looks stay countable. */
 const LOOKS = {
@@ -308,7 +308,7 @@ const driveIn = [
       : { op: 'place', p: p.map(r3), r: r3(-Math.PI / 2 + ((k * 5) % 7 - 3) * 0.05), ...(k % 5 === 2 ? SEATED : k % 3 ? WRECKS[k % WRECKS.length] : CARS[k % CARS.length]) })),
 ];
 const places = [
-  { op: 'place', def: 'core/bar@1', name: 'the-inn', p: T.INN.at, r: r3(yawOf[T.INN.front]), params: { ...PLAIN, roofPitch: 5, floorHeight: 2.8, windows: 0.3, wear: 0.4, porch: 2, wall: '#cc8562', trim: '#8a5a44', roofColor: '#b3a390', material: 'plaster' },
+  { op: 'place', def: 'core/bar@1', name: 'the-inn', p: T.INN.at, r: r3(yawOf[T.INN.front]), params: { ...PLAIN, roof: 'hip', roofPitch: 5, floorHeight: 2.8, windows: 0.3, wear: 0.4, porch: 2, wall: '#cc8562', trim: '#8a5a44', roofColor: '#b3a390', material: 'plaster' },
     about: { title: 'The Inn', what: 'The town’s low roadside bar and kitchen, on Avenue A near 2nd Street, where people sit at the counter.', aliases: ['inn', 'the bar'], kind: 'inn', role: 'landmark', salience: 3 } },
   { op: 'place', def: 'core/cafe@1', name: 'the-cafe', p: T.CAFE.at, r: r3(yawOf[T.CAFE.front]), params: { ...PLAIN, roofPitch: 8, wear: 0.3, wall: '#ece6d8', trim: '#8a7a66', roofColor: '#b5a893' },
     about: { title: 'The Café', what: 'The town’s small café on 2nd Street, with tables inside and a porch.', aliases: ['cafe', 'the cafe', 'coffee'], kind: 'cafe', role: 'landmark', salience: 3 } },
