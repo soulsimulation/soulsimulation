@@ -45,7 +45,7 @@ use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
 use replica::tree::{F_BORROWS, Place, Tree};
 use replica::who_may::{F_ACCESS, F_OWNER};
-use replica::world_model::{Audience, named, show};
+use replica::world_model::{Audience, named, plain, show};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A fact of a thing.

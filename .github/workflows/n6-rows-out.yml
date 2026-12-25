@@ -55,8 +55,8 @@ jobs:
             echo "RED $what"; git diff -U0 -- crates | grep "^[-+] "
             if $tests > /tmp/red.log 2>&1; then tail -8 /tmp/red.log; echo "RED $what: it passes without it"; bad=1
             elif ! grep -q "test result: FAILED" /tmp/red.log; then tail -30 /tmp/red.log; echo "RED $what: it did not run"; bad=1; fi
-            grep "\.\.\. FAILED\|panicked\|test result: FAILED" -A1 /tmp/red.log | cut -c1-300 | head -24
-            n=$(grep -c "\.\.\. FAILED" /tmp/red.log); if [ "$n" -lt "$most" ]; then echo "RED $what: only $n fail"; bad=1; fi
+            grep "\.\.\. FAILED\|panicked\|test result: FAILED" -A1 /tmp/red.log | cut -c1-300 | head -24 || true
+            n=$(grep -c "\.\.\. FAILED" /tmp/red.log || true); if [ "$n" -lt "$most" ]; then echo "RED $what: only $n fail"; bad=1; fi
           }
           H=crates/replica/src/edit/mod.rs T=crates/sim/src/edit/terrain/mod.rs
           hash() { cargo test -p replica --lib --locked -- rows_go_out_by_their_hash; }
