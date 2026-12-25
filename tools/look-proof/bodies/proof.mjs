@@ -35,7 +35,7 @@ for (const arm of ['today', 'new', 'large']) {
   for (let i = 0; i < who.length; i++) for (const far of [1.5, 6]) await shot(i, far, arm);
   await sleep(5000); s.later = await p.evaluate(() => window.__bodies.weights()); await shot(2, 1.5, arm + '-again');
   if (arm !== 'large') {
-    await p.evaluate(() => window.__bodies.lose()); await sleep(6000); for (const i of [0, 2, 6]) await shot(i, 1.5, arm + '-after-lost'); s.afterLost = await p.evaluate(() => window.__bodies.weights());
+    await p.evaluate(() => window.__bodies.lose()); await sleep(6000); for (const i of [0, 2, 6]) { await shot(i, 1.5, arm + '-after-lost'); s['shown' + i] = await p.evaluate(() => window.__bodies.until()); await sleep(1500); await shot(i, 1.5, arm + '-after-lost-later'); } s.afterLost = await p.evaluate(() => window.__bodies.weights());
     keep(`${who[2]}-1.5m-${arm}-remount`, await p.evaluate(() => window.__bodies.remount(2, 1.5))); await sleep(5000); s.afterRemount = await p.evaluate(() => window.__bodies.weights());
   }
   console.log(arm, JSON.stringify(s)); writeFileSync(join(out, 'said.json'), JSON.stringify({ said, errors }, null, 1)); await ctx.close();
