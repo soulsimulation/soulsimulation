@@ -164,11 +164,12 @@ export class GroundStones {
   /** `sun`: towards it; `share`: how much of the light on level ground is the sun's, 0 to 1. */
   light(sun: THREE.Vector3, share: number, dust: THREE.Color) { shared.uStoneDust.value.copy(dust); const flat = Math.hypot(sun.x, sun.z) || 1; shared.uStoneSun.value.set(sun.x / flat, sun.z / flat, Math.min(9, flat / Math.max(0.05, sun.y)), share); }
   /** Lay them again when the camera has gone on by a part of a class's reach, or the map or the amount is another one: one
-   *  class at a time, and no longer in a frame than `until`. */
+   *  class at a time, the one that waits longest for its reach first, and no longer in a frame than `until`. */
   update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity) {
     if (!map.ready) return;
     if (!this.work) {
-      const key = `${map.version}|${amount}|${wind}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * 0.1) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return;
+      const key = `${map.version}|${amount}|${wind}`; let k = -1, most = 1; // by the way gone since, in tenths of its reach: the finest is due again every few steps, and one who runs would never see the larger
+      this.laid.forEach((l, i) => { const gone = l.made !== key ? Infinity : Math.hypot(eye.x - l.at.x, eye.z - l.at.y) / (l.spec.reach * 0.1); if (gone > most && map.knows(eye.x, eye.z, l.spec.reach)) { k = i; most = gone; } }); if (k < 0) return;
       const due = this.laid[k]; due.made = key; due.at.set(eye.x, eye.z); this.work = this.lay(due, k, map, eye.clone(), amount, palette, wind);
     }
     do { if (this.work.next().done) { this.work = null; return; } } while (performance.now() < until);
@@ -185,9 +186,11 @@ export class GroundStones {
         if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1)) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.8 * map.mark(x, z, 3))) continue;
         lie.push(x, z, i, j, e);
       }
-      const room = 0.8 * CAP * 5 / Math.max(1, lie.length); // too many: fewer everywhere, not none on one side
+      // too many: those that look smallest from here are left out, so that each comes back when it is small and none stands up before one's feet
+      const looks = (a: number) => (spec.least + (spec.most - spec.least) * hash(lie[a + 2], lie[a + 3], k * 1000 + lie[a + 4] * 11 + 4) ** 3) / Math.hypot(lie[a] - eye.x, lie[a + 1] - eye.z, high), room = Math.floor(0.8 * CAP); let least = 0;
+      if (lie.length > room * 5) { const all = new Float32Array(lie.length / 5); for (let a = 0; a < all.length; a++) { if (a % 200 === 0) yield; all[a] = looks(a * 5); } yield; least = all.sort()[all.length - room]; yield; }
       for (let a = 0; a < lie.length; a += 5) {
-        if (a % 160 === 0) yield; const x = lie[a], z = lie[a + 1], i = lie[a + 2], j = lie[a + 3], e = lie[a + 4], seed = k * 1000 + e * 11; if (room < 1 && hash(i, j, seed + 14) > room) continue;
+        if (a % 160 === 0) yield; const x = lie[a], z = lie[a + 1], i = lie[a + 2], j = lie[a + 3], e = lie[a + 4], seed = k * 1000 + e * 11; if (least > 0 && looks(a) < least) continue;
         const y = map.height(x, z); if (y === null) continue;
         const dx = (map.height(x + 0.4, z) ?? y) - (map.height(x - 0.4, z) ?? y), dz = (map.height(x, z + 0.4) ?? y) - (map.height(x, z - 0.4) ?? y); n.set(-dx, 0.8, -dz).normalize(); if (n.y < 0.75) continue;
         const shape = Math.floor(hash(i, j, seed + 3) * spec.shapes) + (Math.hypot(x - eye.x, y - eye.y, z - eye.z) > PLAIN * spec.most ? spec.shapes : 0), own = counts[shape]; if (own >= most) continue;
