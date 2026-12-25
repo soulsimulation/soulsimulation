@@ -8,7 +8,7 @@ import { fallingWaterMaterial, fallingWaterSheets, isSprayShape, rippleMaterial,
 import { flameClusters, flameHint, isFlameShape, isSmokeShape, mountFlames, smokeSources } from '../fx/flames.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { shapeFaceMeshes } from './faces.ts'; // XP8 hook
-import { kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix } from './kit-surfaces.ts'; // Y1 / XP7 hook
+import { isWeathered, kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix, weatheredAttribute, WEATHERED_CLASS } from './kit-surfaces.ts'; // Y1 / XP7 hook
 import { addShadowProxy } from './shadow-proxy.ts';
 import { recolourOf } from './vocab-look.ts';
 
@@ -107,7 +107,7 @@ function loft(sh: KitShape): THREE.BufferGeometry {
 /** Transform a primitive by scale, rotation (YXZ: yaw, pitch, roll) and position; returns non-indexed geometry with vertex colours. */
 function placed(sh: KitShape, round: number, v: number, color: THREE.Color, offset?: THREE.Vector3, surface = false): THREE.BufferGeometry {
   const g0 = primitive(sh, round, v); const g = g0.index ? g0.toNonIndexed() : g0; if (g !== g0) g0.dispose();
-  if (surface) g.setAttribute('edenSurf', kitSurfaceAttribute(sh, g)); // Y1: shape-local metres, before placement
+  if (surface && !isWeathered(sh)) g.setAttribute('edenSurf', kitSurfaceAttribute(sh, g)); // Y1: shape-local metres, before placement
   const m = new THREE.Matrix4().compose(
     new THREE.Vector3(sh.at[0], sh.at[1], sh.at[2]).sub(offset ?? new THREE.Vector3()),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(sh.pitch ?? 0, sh.yaw ?? 0, sh.roll ?? 0, 'YXZ')),
@@ -122,6 +122,7 @@ function placed(sh: KitShape, round: number, v: number, color: THREE.Color, offs
       const v = a.array[j]; a.array[j] = a.array[l]; a.array[l] = v;
     }
   }
+  if (surface && isWeathered(sh)) g.setAttribute('edenSurf', weatheredAttribute(sh, g, offset)); // #10723: the kit's own metres
   if (!g.attributes.normal) g.computeVertexNormals();
   const n = g.attributes.position.count, cols = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { cols[i * 3] = color.r; cols[i * 3 + 1] = color.g; cols[i * 3 + 2] = color.b; }
@@ -159,7 +160,7 @@ export function isPlantDef(def: { tags: readonly string[]; components?: Record<s
 /** Material class of a shape: shapes of one class merge into one draw. */
 // Four bounded emissive classes, so glow does not add one draw per numerical value.
 const glowLevel = (value: number | undefined) => value ? Math.min(4, Math.ceil(value * 4)) : 0;
-const classOf = (sh: KitShape, v: number, surfaces = false) => v === 2 ? `${sh.material ?? 'paint'}:${glowLevel(sh.glow ?? (sh.material === 'emissive' ? 1 : 0))}${kitSurfaceSuffix(sh, surfaces)}` : (sh.material === 'glass' ? 'glass' : sh.material === 'water' ? 'water' : sh.glow ? 'glow' : 'solid');
+const classOf = (sh: KitShape, v: number, surfaces = false) => v === 2 ? isWeathered(sh) ? WEATHERED_CLASS : `${sh.material ?? 'paint'}:${glowLevel(sh.glow ?? (sh.material === 'emissive' ? 1 : 0))}${kitSurfaceSuffix(sh, surfaces)}` : (sh.material === 'glass' ? 'glass' : sh.material === 'water' ? 'water' : sh.glow ? 'glow' : 'solid');
 
 /** VOCAB-MECH: which `when` shapes are on for these params/state (a cache key part; '' when the kit has none). */
 export function kitWhenKey(args: KitArgs | KitProgramArgs, params: Record<string, unknown> = {}, state?: Record<string, unknown>): string {

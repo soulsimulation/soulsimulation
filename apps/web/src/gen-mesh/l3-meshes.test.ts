@@ -251,7 +251,7 @@ test('where two roads of the same look cross, the rim of the round patch lies on
 
 test('a worn road is ragged at its edges and as the ground is there, whole where roads meet, and no heavier than a new one', () => {
   const made = (more: Record<string, unknown>) => {
-    const w = world(), look = { width: 8, material: 'asphalt', color: '#7d7871', kerb: false, lines: false, shoulder: 0, maxGrade: 0, ...more };
+    const w = world(), look = { width: 8, material: 'gravel', color: '#7d7871', kerb: false, lines: false, shoulder: 0, maxGrade: 0, ...more };
     placeP(w, 'core/road@1', 'one', { path: [[-60, 0], [60, 0]] }, look); placeP(w, 'core/road@1', 'cross', { path: [[-30, -40], [-30, 40]] }, look); placeP(w, 'core/road@1', 'tee', { path: [[30, 0], [30, 40]] }, look);
     return w;
   };
@@ -267,16 +267,17 @@ test('a worn road is ragged at its edges and as the ground is there, whole where
   assert.ok(names.reduce((s, n) => s + tris(draw(worn, n)), 0) <= names.reduce((s, n) => s + tris(draw(fresh, n)), 0));
 });
 
-test('a highway has its middle line in its own colour, and old asphalt has cracks and mended squares on it (#10526)', () => {
+test('a highway has its middle line in its own colour (#10526), and old asphalt a surface of its own: the ground’s colour and the way in from its edge at every corner (#10723)', () => {
   const plain = { kerb: false, shoulder: 0, maxGrade: 0, width: 12, material: 'asphalt', color: '#6b7078' };
   const made = (def: string, look: Record<string, unknown>) => { const w = world(); placeP(w, def, 'way', { path: [[-60, 0], [60, 0]] }, { ...plain, ...look }); return w; };
   const count = (w: WorldModel, is: (r: number, g: number, b: number, z: number, y: number) => boolean) => { let n = 0; draw(w, 'way')!.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (!g) return; const p = g.attributes.position, c = g.attributes.color; for (let i = 0; i < p.count; i++) if (is(c.getX(i), c.getY(i), c.getZ(i), Math.abs(p.getZ(i)), p.getY(i))) n++; }); return n; };
   const yellow = (r: number, g: number, b: number, z: number) => b < g * 0.5 && z < 0.1, white = (r: number, g: number, b: number, z: number) => b > 0.6 && z > 5;
   const highway = made('core/street@1', { middle: '#c79a1e' }), street = made('core/street@1', {});
   assert.ok(count(highway, yellow) > 40 && count(highway, white) > 100); assert.equal(count(street, yellow), 0);
-  const dark = (r: number, g: number, b: number) => g < 0.09, worn = made('core/road@1', { wear: 0.4 }), fresh = made('core/road@1', {});
-  assert.equal(count(fresh, dark), 0); assert.ok(count(worn, dark) > 20, `${count(worn, dark)}`);
-  const at = (w: WorldModel) => tris(draw(w, 'way')); assert.ok(at(worn) < 2 * at(fresh), `${at(worn)} of ${at(fresh)}`);
+  const worn = made('core/road@1', { wear: 0.4 }), fresh = made('core/road@1', {}), only = (w: WorldModel) => { const all: THREE.Mesh[] = []; draw(w, 'way')!.traverse((o) => { if ((o as THREE.Mesh).isMesh) all.push(o as THREE.Mesh); }); assert.equal(all.length, 1); return all[0]; };
+  const old = only(worn), g = old.geometry, p = g.attributes.position, into = g.attributes.roadIn; assert.equal((old.material as THREE.Material).name, 'worn road'); assert.equal(only(fresh).geometry.attributes.roadIn, undefined);
+  for (let i = 0; i < p.count; i++) assert.ok(Math.abs(into.getX(i) - (6 - Math.abs(p.getZ(i)))) < 1e-4, `${into.getX(i)} m in at ${p.getZ(i)}`);
+  assert.equal(only(made('core/road@1', { wear: 0.4 })).material, old.material, 'two of one look share it'); assert.ok(tris(draw(worn, 'way')) <= tris(draw(fresh, 'way')));
 });
 
 test('two wide painted grounds that overlap are the same triangles there, so the same one is on top at every point (#10526)', () => {
