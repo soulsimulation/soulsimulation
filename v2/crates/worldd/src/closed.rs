@@ -3328,7 +3328,7 @@ mod tests {
         let zone = b.h.zone;
         let id = |n: u64| Id::new(zone.scope(), 9_980_000 + n).unwrap();
         let (chest, post, other, purse) = (id(1), id(2), id(3), id(4));
-        let (looks, keeps, plain_tie) = (id(5), id(6), id(7));
+        let (looks, keeps, plain_tie, body) = (id(5), id(6), id(7), id(8));
         // A creator's kind: its coins are its treasurer's to see, and it has a lock and a keeper.
         let record = |coins: &str, more: &str| {
             format!(
@@ -3370,6 +3370,8 @@ mod tests {
                 link(looks, "souls:opener", [chest, post]),
                 link(keeps, "garden:keeper", [purse, post]),
                 link(plain_tie, "garden:beside", [post, other]),
+                make(body, BODY, pose(zone, None)),
+                link(id(9), BODY_OF, [body, Id::new(Scope([9; 16]), 2).unwrap()]),
             ],
         )]);
         let person = Id::new(Scope([9; 16]), 1).unwrap();
@@ -3396,16 +3398,17 @@ mod tests {
             door: None,
             bare: field.is_none(),
         };
+        let here = Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        };
         let place = |kind: &str, fields: &[(u64, Value)]| Op::Place {
             name: 1,
             kind: Name::new(kind).unwrap(),
             parent: node(zone),
-            at: Spot {
-                slot: None,
-                position: Vec3::ZERO,
-                orientation: Quat::IDENTITY,
-                support: Support::None,
-            },
+            at: here,
             audience: Audience::Everyone,
             fields: fields.iter().cloned().collect(),
         };
@@ -3531,6 +3534,24 @@ mod tests {
                     &[(LOCKED, Value::Bool(true)), (F_ACCESS, one.clone())],
                 )],
                 Ok(()),
+            ),
+            (
+                "a Soul's body away",
+                vec![Op::Remove { node: node(body) }],
+                rights,
+            ),
+            (
+                "a Soul's body elsewhere",
+                vec![Op::Move {
+                    node: node(body),
+                    at: here,
+                }],
+                rights,
+            ),
+            (
+                "a field of a Soul's body",
+                vec![set(body, OPEN, one.clone())],
+                rights,
             ),
             (
                 "a list of who is told",

@@ -834,6 +834,16 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
             "operator.rights",
         ),
         (
+            "a keeper's body away",
+            Asked::Batch(
+                vec![Op::Remove {
+                    node: Ref::Node(body),
+                }],
+                None,
+            ),
+            "operator.rights",
+        ),
+        (
             "another entry's",
             chest_as("eden:coffee_mug"),
             "operator.rights",
