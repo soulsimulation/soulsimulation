@@ -772,7 +772,10 @@ fn a_car_steered_close_before_a_wall_is_told_where_it_has_room() {
     let ride = place.stands(Duration::from_secs(90));
     ride.check(&[]);
     let end = ride.now().at;
-    assert!(beside(end, near.map(|v| v * 1_000), 300), "{end:?} {near:?}");
+    assert!(
+        beside(end, near.map(|v| v * 1_000), 300),
+        "{end:?} {near:?}"
+    );
     drop(served);
     place.end();
 }

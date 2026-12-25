@@ -230,9 +230,8 @@ impl DriveAsk {
         {
             let near = stand.go(SLICE)?;
             self.stand = None;
-            let Some(near) = near else {
-                return None;
-            };
+            // Room there, or none known near it: the search has its turn.
+            let near = near?;
             self.seek = None;
             return Some(Found::Full(near));
         }

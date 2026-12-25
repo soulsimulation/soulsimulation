@@ -1143,6 +1143,7 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
     let of = |name: &str, n: u64| std::env::var(name).map_or(n, |n| n.parse().expect("a number"));
     let mut count: std::collections::BTreeMap<(&str, &str), usize> = Default::default();
     let (mut quick, mut slow, mut longest) = (0, 0, 0);
+    let mut rooms = 0;
     // Of the ways that both find: how long they are in all, mm, and the most one is longer now, in hundredths.
     let (mut long, mut more) = ([0, 0], 0);
     // `PARKED`: only the yards it stands in with its own boxes cut out of the ground and others beside them, or none.
@@ -1179,7 +1180,15 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
                 Found::Way(_) => "a way",
                 Found::None(_) => "no way",
                 Found::Unsure(_) => "none in time",
+                Found::Full(_) => "no room there",
             };
+            // Where either comes to, it has room: that is never told to have none.
+            if matches!(new, Found::Way(_)) || matches!(old, Found::Way(_)) {
+                let mut s = Stand::new(ground.clone(), make.clone(), to);
+                let full = (0..1_000).find_map(|_| s.go(8)).expect("it ends");
+                assert_eq!(full, None, "{to:?} has room");
+                rooms += 1;
+            }
             let goes = |f: &Found| match f {
                 Found::Way(w) => {
                     let w = w.windows(2);
@@ -1216,6 +1225,7 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
         "driven: before and now {count:?}; {slow} us before, {quick} us now, the longest {longest} us; the ways both find are {} mm in all before and {} now, one at most {more} per cent longer",
         long[0], long[1]
     );
+    println!("driven: a way there was found {rooms} times, and it had room there each time");
 }
 
 /// Where the car of the served test (`v2/crates/worldd/tests/driven.rs`) stood when it was stopped on its first way, how it
