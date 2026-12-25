@@ -223,26 +223,29 @@ registerMesh({
     const gauge = num(ctx.params.gauge, 1.6), w = num(ctx.params.lineWidth, 0.24) / 2, col = rgb(str(ctx.params.color, '#b3a080'));
     const palette = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette, groundCol = terrainColorFor(palette), c = new THREE.Color();
     const base = ctx.model.constants.base, g = (x: number, z: number) => ctx.model.terrain.sample(x, z);
-    const s = new Soup();
+    const s = new Soup(), track: number[] = [];   // across the wheel's mark (-1 to 1), metres along it, how plain it is: for the look, which presses it into the ground (#10808)
     lines.forEach((line, li) => {
       for (const side of [-gauge / 2, gauge / 2]) {
         const wheel = offsetAlong(line, side) as [number, number][], lo = offsetAlong(wheel, -w) as [number, number][], hi = offsetAlong(wheel, w) as [number, number][];
+        const fadeAt = (i: number) => Math.min(1, i / 6, (wheel.length - 1 - i) / 6) * (0.3 + 0.6 * h01(li, Math.floor(i / 7)));   // tracks fade in and out
         const colAt = (i: number): RGB => {
-          const [x, z] = wheel[i]; groundCol(c, g(x, z), 0, base, x, z);
-          const fadeEnds = Math.min(1, i / 6, (wheel.length - 1 - i) / 6), fade = fadeEnds * (0.3 + 0.6 * h01(li, Math.floor(i / 7)));   // tracks fade in and out
+          const [x, z] = wheel[i], fade = fadeAt(i); groundCol(c, g(x, z), 0, base, x, z);
           return mix([c.r, c.g, c.b], [c.r * (col[0] / REF[0]), c.g * (col[1] / REF[1]), c.b * (col[2] / REF[2])], Math.max(0, Math.min(1, fade)));
         };
+        let along = 0;
         for (let i = 1; i < wheel.length; i++) {
+          const from = along, first = s.pos.length; along += Math.hypot(wheel[i][0] - wheel[i - 1][0], wheel[i][1] - wheel[i - 1][1]);
           const A: V3 = [lo[i - 1][0], g(lo[i - 1][0], lo[i - 1][1]) + 0.025, lo[i - 1][1]], B: V3 = [hi[i - 1][0], g(hi[i - 1][0], hi[i - 1][1]) + 0.025, hi[i - 1][1]];
           const C: V3 = [hi[i][0], g(hi[i][0], hi[i][1]) + 0.025, hi[i][1]], D: V3 = [lo[i][0], g(lo[i][0], lo[i][1]) + 0.025, lo[i][1]];
           const c0 = colAt(i - 1), c1 = colAt(i);
           s.topQuad(A, B, C, D, [c0, c0, c1, c1]);
+          for (let k = first; k < s.pos.length; k += 3) { const at = (p: V3) => p[0] === s.pos[k] && p[2] === s.pos[k + 2], end = at(C) || at(D); track.push(at(B) || at(C) ? 1 : -1, end ? along : from, fadeAt(end ? i : i - 1)); }
         }
       }
     });
     if (!s.pos.length) return null;
     trackMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    const mesh = new THREE.Mesh(s.geometry(), trackMat);
+    const mesh = new THREE.Mesh(s.geometry(), trackMat); mesh.geometry.setAttribute('track', new THREE.Float32BufferAttribute(track, 3));
     mesh.name = `tire-tracks ${e.name ?? e.id}`; mesh.receiveShadow = true; mesh.castShadow = false;
     return mesh;
   },

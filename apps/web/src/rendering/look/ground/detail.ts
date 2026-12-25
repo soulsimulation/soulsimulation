@@ -11,11 +11,8 @@ export const LAYER = { grains: 0, lumps: 1, crust: 2, ripples: 3, bedrock: 4, so
 /** Slope that the ends of the 8-bit range stand for. */
 export const SLOPE = 1.6;
 
-const VERTEX = 'out vec2 at; void main() { at = position.xy * 0.5 + 0.5; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
-const FRAGMENT = /* glsl */`
-precision highp float; precision highp int;
-in vec2 at; out vec4 result; uniform int uLayer; uniform float uTexel;
-float hash( ivec2 p, int s ) { uint h = uint( p.x ) * 374761393u + uint( p.y ) * 668265263u + uint( s ) * 1442695041u; h = ( h ^ ( h >> 13u ) ) * 1274126177u; h ^= h >> 16u; h *= 2246822519u; h ^= h >> 13u; return float( h & 0xffffffu ) / 16777215.0; }
+/** Noise, strewn bodies and plates that all close into a tile. */
+export const TILE_NOISE = /* glsl */`float hash( ivec2 p, int s ) { uint h = uint( p.x ) * 374761393u + uint( p.y ) * 668265263u + uint( s ) * 1442695041u; h = ( h ^ ( h >> 13u ) ) * 1274126177u; h ^= h >> 16u; h *= 2246822519u; h ^= h >> 13u; return float( h & 0xffffffu ) / 16777215.0; }
 ivec2 wrap( ivec2 p, int n ) { return ( p % n + n ) % n; }
 /** Smooth noise that repeats after n cells. */
 float noise( vec2 uv, int n, int s ) {
@@ -42,7 +39,12 @@ vec2 plates( vec2 uv, int n, int s ) {
   for ( int y = -2; y <= 2; y ++ ) for ( int x = -2; x <= 2; x ++ ) { ivec2 c = cell + ivec2( x, y ), w = wrap( c, n ); vec2 d = vec2( c ) + 0.1 + 0.8 * vec2( hash( w, s ), hash( w, s + 1 ) ) - p; if ( dot( d - mine, d - mine ) > 1e-5 ) edge = min( edge, dot( 0.5 * ( d + mine ), normalize( d - mine ) ) ); }
   return vec2( edge, hash( wrap( cell, n ), s + 2 ) );
 }
-/** Where a crest line ends and its neighbours close the gap: pairs of turning points, so that the tile still closes. */
+`;
+export const VERTEX = 'out vec2 at; void main() { at = position.xy * 0.5 + 0.5; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
+const FRAGMENT = /* glsl */`
+precision highp float; precision highp int;
+in vec2 at; out vec4 result; uniform int uLayer; uniform float uTexel;
+${TILE_NOISE}/** Where a crest line ends and its neighbours close the gap: pairs of turning points, so that the tile still closes. */
 float forks( vec2 uv ) {
   float v = 0.0;
   for ( int k = 0; k < 12; k ++ ) {
