@@ -3274,7 +3274,7 @@ impl Engine {
         let on_stock = on_floor_of(tree, stock, foot(on).into_iter());
         let refusal = match on_stock {
             Some(_) => sim::structure::on_part(tree, stock, on, false),
-            None => part_blocked(tree, &self.closed, on, stock),
+            None => part_blocked(tree, &self.closed, on, stock, "lifted"),
         };
         if !up {
             return Err(refusal);
@@ -8471,7 +8471,8 @@ impl Engine {
     ) -> Vec<u64> {
         let row = || {
             let ph = tree.handle(plan)?;
-            let kind = tree.node(ph)?.kind().as_str();
+            let site = tree.node(ph)?;
+            let kind = site.kind().as_str();
             let admits = &self.rules.kinds.get(kind)?.slots;
             let joins = |n| -> Option<BTreeSet<&str>> {
                 let to = self.place_entry(kind, n)?.get("joins")?.arr()?.iter();
