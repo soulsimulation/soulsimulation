@@ -4,6 +4,7 @@
 // hook is needed; motion is a pure function of wall time (every viewer sees the same thing).
 // Owner: L3. The entity layer can use `waterMaterial()` for lakes and the sea (patch 02).
 import * as THREE from 'three';
+import { shownTo } from '../atmosphere/sky-depth.ts';
 
 const shared = { uTime: { value: 0 }, uViewEnd: { value: 1e9 } };
 let last = -1;
@@ -11,7 +12,7 @@ let last = -1;
 export function tickWater(nowMs = performance.now()) { if (nowMs !== last) { last = nowMs; shared.uTime.value = nowMs / 1000; } }
 
 const cache = new Map<string, THREE.MeshStandardMaterial>();
-/** Where water that goes on past the view's end is let go (#10314), in parts of the camera's far end: whole up to the
+/** Where water that goes on past the view's end is let go (#10314, #10677), in parts of the distance to which things are shown: whole up to the
  *  first, gone at the second, short of where the camera cuts it off in a line. Never before the line of sight has left the
  *  sea bed drawn under it (`letGo`, a disc: middle and radius), whose round end would show through. */
 export const LET_GO = [0.84, 0.99] as const;
@@ -20,7 +21,8 @@ export const LET_GO = [0.84, 0.99] as const;
 export const AIR_CAP_M = 2100;
 const LET_GO_GLSL = `{ vec2 wo = cameraPosition.xz - uBed.xy, wr = vWaterWorld.xz - cameraPosition.xz; float wa = max(dot(wr, wr), 1.0), wb = dot(wo, wr), wd = length(vWaterWorld - cameraPosition);
   float bedEnd = (sqrt(max(wb * wb - wa * (dot(wo, wo) - uBed.z * uBed.z), 0.0)) - wb) / wa * wd;
-  diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, wd); }`;
+  float wz = vViewPosition.z; bedEnd *= wz / wd;
+  diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, wz); }`;
 /** How little of its bed a far land's sea lets through (`sea.murk`): 1 none. */
 export const seaMurk = (sea: { murk?: unknown }): number => (typeof sea.murk === 'number' ? Math.max(0.3, Math.min(1, sea.murk)) : 0.86);
 export type SeaBed = { x: number; z: number; r: number };
@@ -87,6 +89,6 @@ export function setWaterUv(g: THREE.BufferGeometry, uv?: number[]) {
 export function waterMesh(g: THREE.BufferGeometry, m: THREE.Material, name: string): THREE.Mesh {
   if (!g.attributes.waterUv) setWaterUv(g);
   const mesh = new THREE.Mesh(g, m); mesh.name = name; mesh.userData.cameraTransparent = true; mesh.renderOrder = 2;
-  mesh.onBeforeRender = (_r, _s, camera) => { tickWater(); shared.uViewEnd.value = (camera as THREE.PerspectiveCamera).far; };
+  mesh.onBeforeRender = (_r, _s, camera) => { tickWater(); shared.uViewEnd.value = shownTo((camera as THREE.PerspectiveCamera).far); };
   return mesh;
 }

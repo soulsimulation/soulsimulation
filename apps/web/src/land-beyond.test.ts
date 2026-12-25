@@ -16,9 +16,9 @@ function over(list: number[][][], x: number, z: number): number | null {
   return top;
 }
 
-for (const [name, land] of [['a square world', [-512, -512, 512, 512]], ['a small one', [-64, -64, 64, 64]], ['one that has grown to three sides', [-640, -1024, 576, 768]], ['a long one', [-64, -1024, 128, 1024]]] as const)
-  test(`the land beyond meets the land all along its edge, at its heights: ${name}`, () => {
-    const [x0, z0, x1, z1] = land, list = triangles(landBeyond(land, hilly, { base: 0, seed: 7, under: 0.5 })), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+for (const [name, land] of [['a square world', [-512, -512, 512, 512]], ['a small one', [-64, -64, 64, 64]], ['one that has grown to three sides', [-640, -1024, 576, 768]], ['a long one', [-64, -1024, 128, 1024]]] as const) for (const goesOn of [false, true])
+  test(`the land beyond meets the land all along its edge, at its heights: ${name}${goesOn ? ', land behind it' : ''}`, () => {
+    const [x0, z0, x1, z1] = land, list = triangles(landBeyond(land, hilly, { base: 0, seed: 7, under: 0.5, goesOn })), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     const near = list.filter((t) => t.some(([x, , z]) => x > x0 - 60 && x < x1 + 60 && z > z0 - 60 && z < z1 + 60));
     for (let k = 0; k < 160; k++) { // places along the edge, off the points the strip is made of
       const u = (k + 0.37) / 160 * 4, i = Math.floor(u), t = u - i, [x, z] = [[x1, z0 + (z1 - z0) * t], [x1 + (x0 - x1) * t, z1], [x0, z1 + (z0 - z1) * t], [x0 + (x1 - x0) * t, z0]][i];
@@ -32,7 +32,7 @@ for (const [name, land] of [['a square world', [-512, -512, 512, 512]], ['a smal
   });
 
 test('every face of the land beyond looks up', () => {
-  for (const [a, b, c] of triangles(landBeyond([-640, -1024, 576, 768], hilly, { base: 0, seed: 3, under: 0.5 }))) {
+  for (const goesOn of [false, true]) for (const [a, b, c] of triangles(landBeyond([-640, -1024, 576, 768], hilly, { base: 0, seed: 3, under: 0.5, goesOn }))) {
     const up = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]); assert.ok(up >= -1e-6, `${a} ${b} ${c}: ${up}`);
   }
 });
