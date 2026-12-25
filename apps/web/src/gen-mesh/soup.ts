@@ -195,10 +195,19 @@ let vcMat: THREE.MeshStandardMaterial | null = null;
 export function vertexMaterial(): THREE.MeshStandardMaterial {
   return (vcMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
 }
-export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receive?: boolean } = {}): THREE.Mesh | null {
+/**
+ * The drawing order of a ground painted on the land: between 0 and 1, a smaller one after (so over) a wider one. Where two
+ * overlap they are at one height, and the one drawn last is seen; without this, distance and chance would say which. It hangs on
+ * nothing but the ground itself, so laying, moving or taking away one changes no other. `id` settles two of one size.
+ */
+export function layerOf(poly: [number, number][], id: string): number {
+  let hash = 0; for (let i = 0; i < id.length; i++) hash = (Math.imul(hash, 31) + id.charCodeAt(i)) >>> 0;
+  return (1 - hash / 2 ** 32 * 1e-6) / (1 + Math.sqrt(wideOf(poly)));
+}
+export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receive?: boolean; layer?: number } = {}): THREE.Mesh | null {
   if (!s.tris) return null;
   const m = new THREE.Mesh(s.geometry(), vertexMaterial());
-  m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.userData.cameraTransparent = true;
+  m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.renderOrder = opts.layer ?? 0; m.userData.cameraTransparent = true;
   if (m.geometry.index) m.userData.keepDetail = true;   // drawn whole at every distance, as without shared corners
   return m;
 }
@@ -223,6 +232,17 @@ function clipSide(inp: Outline, axis: 0 | 1, at: number, up: boolean): Outline {
   }
   return out;
 }
+/** What of `inp` lies on one side of the line through (x, z) an eighth of a turn round: where z grows no slower than x, or the rest. */
+function clipSlant(inp: Outline, x: number, z: number, upper: boolean): Outline {
+  const out: Outline = [], over = ([px, pz]: [number, number]) => (upper ? pz - z - (px - x) : px - x - (pz - z));
+  for (let i = 0; i < inp.length; i++) {
+    const cur = inp[i], prev = inp[(i + inp.length - 1) % inp.length], c = over(cur), p = over(prev);
+    if ((c >= 0) !== (p >= 0)) { const t = p / (p - c); out.push([prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t]); }
+    if (c >= 0) out.push(cur);
+  }
+  return out;
+}
+const wideOf = (p: Outline) => { let sum = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) sum += (p[j][0] - p[0][0]) * (p[i][1] - p[0][1]) - (p[i][0] - p[0][0]) * (p[j][1] - p[0][1]); return Math.abs(sum / 2); };
 /** How many cells of a drape share one short list of the outline's pieces that can be nearest. */
 const NEAR_CELLS = 16;
 /**
@@ -299,11 +319,17 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
       }
       const piece = clipSide(clipSide(strips[i], 1, gz, true), 1, top, false);
       if (piece.length < 3) continue;
-      const C = (p: [number, number]) => color(p[0], p[1], edgeAt(p[0], p[1], i));
-      for (let k = 1; k < piece.length - 1; k++) {
-        const pa = piece[0], pb = piece[k], pc = piece[k + 1], A = V(pa[0], pa[1]), B = V(pb[0], pb[1]), Cc = V(pc[0], pc[1]);
-        const ny = (B[2] - A[2]) * (Cc[0] - A[0]) - (B[0] - A[0]) * (Cc[2] - A[2]);
-        if (ny >= 0) s.tri(A, B, Cc, [C(pa), C(pb), C(pc)]); else s.tri(A, Cc, B, [C(pa), C(pc), C(pb)]);
+      // Where the outline cuts a cell, the piece keeps to the two triangles whole cells have. So two grounds that lie one over the
+      // other are at the same height everywhere, and the one drawn last (`layerOf`) is the one seen.
+      const pa = P(a, i), pb = P(b, i), pc = P(b, i + 1), pd = P(a, i + 1);
+      if (wideOf(piece) > cell * cell * 0.99999) { s.topQuad(pa, pb, pc, pd, [K(a, i), K(b, i), K(b, i + 1), K(a, i + 1)]); continue; }
+      for (const upper of [true, false]) {
+        const part = clipSlant(piece, xs[i], gz, upper); if (part.length < 3 || wideOf(part) < 1e-6) continue;
+        const at = part.map(([x, z]): V3 => { const u = (x - xs[i]) / cell, v = (z - gz) / cell; return [x, upper ? pa[1] + (pb[1] - pa[1]) * v + (pc[1] - pb[1]) * u : pa[1] + (pd[1] - pa[1]) * u + (pc[1] - pd[1]) * v, z]; }), col = part.map(([x, z]) => color(x, z, edgeAt(x, z, i)));
+        for (let k = 1; k < part.length - 1; k++) {
+          const A = at[0], B = at[k], C = at[k + 1];
+          if ((B[2] - A[2]) * (C[0] - A[0]) >= (B[0] - A[0]) * (C[2] - A[2])) s.tri(A, B, C, [col[0], col[k], col[k + 1]]); else s.tri(A, C, B, [col[0], col[k + 1], col[k]]);
+        }
       }
     }
   }

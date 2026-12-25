@@ -159,6 +159,9 @@ function plainCopy(s:Source,copy:THREE.BufferGeometry,indexed:boolean){
 // lane PERF-MATERIALS: a mesh whose shadow a generated shadow proxy draws (`userData.shadowProxied`, castShadow off) casts
 // from its batch instead: the cell batch is the cheaper caster, and the proxy stands down while its casters are batched.
 const casts=(m:THREE.Mesh)=>m.castShadow||m.userData.shadowProxied===true;
+/** A drawing order between 0 and 1 says which of the things painted on the ground lies on which (gen-mesh/soup.ts, `layerOf`).
+ * They merge all the same: a piece draws its things one after the other, so they go into it in that order. */
+const layered=(order:number)=>order>0&&order<1;
 /** One macrotask's pause: a posted message, not a clamped timer. */
 const yieldMain=()=>new Promise<void>(resolve=>{if(typeof MessageChannel==='undefined'){setTimeout(resolve,0);return;}const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();c.port2.close();resolve();};c.port2.postMessage(0);});
 
@@ -211,12 +214,13 @@ export class StaticBatchOwner{
      if(!(o as THREE.Mesh).isMesh||!stamp.path||!eligible(o as THREE.Mesh,undefined,false,false,shaderMerge,window.derived,window.sources))continue;
      if(meshes>=options.maxMeshes){exceeded=true;break;}meshes++;
      const m=o as THREE.Mesh,g=m.geometry,material=materialOf(m,shaderMerge,window.sources),program=materialProgram(material,window.programs);if(!program)continue;
-     const signature=sharePlainMaterials?plainSignature(material,signatures):null,plain=signature!==null,attributes=plain?'plain':Object.entries(g.attributes).map(([name,a])=>`${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`).sort().join(','),p=new THREE.Vector3().setFromMatrixPosition(m.matrixWorld),key=[signature??(mergedMaterial(material,shaderMerge,window.derived)||material).uuid,Math.floor(p.x/options.cellSize),Math.floor(p.z/options.cellSize),attributes,plain||!!g.index,m.layers.mask,casts(m),m.receiveShadow,m.renderOrder,m.frustumCulled].join('|');
+     const signature=sharePlainMaterials?plainSignature(material,signatures):null,plain=signature!==null,attributes=plain?'plain':Object.entries(g.attributes).map(([name,a])=>`${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`).sort().join(','),p=new THREE.Vector3().setFromMatrixPosition(m.matrixWorld),key=[signature??(mergedMaterial(material,shaderMerge,window.derived)||material).uuid,Math.floor(p.x/options.cellSize),Math.floor(p.z/options.cellSize),attributes,plain||!!g.index,m.layers.mask,casts(m),m.receiveShadow,layered(m.renderOrder)?'layered':m.renderOrder,m.frustumCulled].join('|');
      staged.push({key,source:source(m,root,signature,material,program)});
     }
     if(exceeded){captured.discard();if(sourcePolicy==='complete-roots/1'){sourceTruncated=true;break;}throw Error('static-batches.mesh-budget');}
     nextRoots.push(root);for(const item of staged){materials.add(item.source.material);const bucket=buckets.get(item.key)??[];bucket.push(item.source);buckets.set(item.key,bucket);}
    }
+   for(const sources of buckets.values())if(layered(sources[0].order))sources.sort((a,b)=>a.order-b.order);
    // A single bounded refresh after enumeration also supplies cached parent proofs for incremental reuse.
    snapshot.finishCapture();window.paths=snapshot.refresh();
    const inverseScene=this.scene.matrixWorld.clone().invert(),candidates:{part:Source[];estimate:number;order:number;key:string}[]=[];

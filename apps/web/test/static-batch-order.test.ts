@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js';
-import { drapeArea, Soup, soupMesh, type RGB } from '../src/gen-mesh/soup.ts';
+import { drapeArea, layerOf, Soup, soupMesh, type RGB } from '../src/gen-mesh/soup.ts';
 import { StaticBatchOwner } from '../src/rendering/StaticBatchOwner.ts';
 
 // Painted grounds lie at one height, so where two overlap the one drawn last is the one that is seen. A wide one shares its
@@ -56,6 +56,27 @@ test('grounds with and without an index merge into one piece, and the last made 
   assert.equal(g.index!.count, corner); assert.ok(g.index!.array instanceof Uint32Array); assert.ok(g.attributes.position.count > 65535);
   assert.ok(owner.inspection().mergedBytes <= made.reduce((n, { mesh: { geometry: o } }) => n + o.attributes.position.count * 36 + (o.index?.count ?? o.attributes.position.count) * 4, 0));
   owner.dispose();
+});
+
+/** A ground whose layer comes from its size. */
+function layer(id: string, x: number, z: number, wide: number, deep: number, color: RGB): Ground & { over: (x: number, z: number) => boolean } {
+  const soup = new Soup(), poly: [number, number][] = [[x - wide, z - deep], [x + wide * 0.8, z - deep * 0.9], [x + wide, z + deep], [x - wide * 0.7, z + deep * 0.8]]; drapeArea(soup, poly, 1.5, (a, b) => land(a, b) + Math.sin(a * 2.1) * Math.cos(b * 1.7) * 0.05, 0.02, () => color);
+  const inside = (px: number, pz: number) => { let c = false; for (let i = 0, k = 3; i < 4; k = i++) if ((poly[i][1] > pz) !== (poly[k][1] > pz) && px < (poly[k][0] - poly[i][0]) * (pz - poly[i][1]) / (poly[k][1] - poly[i][1]) + poly[i][0]) c = !c; return c; };
+  return { mesh: soupMesh(soup, id, { shadow: false, layer: layerOf(poly, id) })!, at: [x, z], half: wide, color, over: inside };
+}
+test('grounds whose outlines cross: the smaller lies on the wider, drawn alone or as one piece, whatever is laid, moved or taken away', async () => {
+  const wide = layer('wide', 0, 0, 130, 90, [1, 0, 0]), middle = layer('middle', 95, 60, 70, 60, [0, 1, 0]), small = (x: number) => layer('small', x, 20, 22, 95, [0, 0, 1]), twin = layer('twin', -60, 20, 70, 60, [1, 1, 0]);
+  // laid small first, so the order they were made in is the wrong one; then the small one is moved (made anew), then taken away
+  for (const now of [[small(70), middle, wide], [middle, small(40), wide], [middle, wide], [twin, wide, small(-20), middle]]) {
+    const scene = new THREE.Scene(), roots = now.map((g) => { const r = new THREE.Group(); r.add(g.mesh); scene.add(r); return r; }), size = (g: Ground) => (g === wide ? 3 : g === middle || g === twin ? 2 : 1), points: [number, number][] = [], top: RGB[] = [];
+    for (let i = 0; i < 400; i++) { const x = -150 + (i * 137.31) % 320, z = -110 + (i * 61.77) % 240, on = now.filter((g) => g.over(x, z)).sort((a, b) => size(a) - size(b)); if (on.length < 2 || size(on[0]) === size(on[1])) continue; points.push([x, z]); top.push(on[0].color); }
+    assert.ok(points.length > 20, `${points.length} places with two or more`);
+    for (const [side, eye] of Object.entries(EYES)) assert.deepEqual(seen(scene, eye, points), top, `each drawn alone, from the ${side}`);
+    const owner = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: 64 * 1024 * 1024, maxWorkingBytes: 128 * 1024 * 1024 }); await owner.prepare(roots, { generation: 1, sharePlainMaterials: true, incremental: true, hideWholeRoots: true });
+    assert.equal(owner.inspection().batches, 1); assert.equal(owner.inspection().batchedMeshes, now.length); for (const [side, eye] of Object.entries(EYES)) owner.withRender(() => assert.deepEqual(seen(scene, eye, points), top, `as one piece, from the ${side}`)); owner.dispose();
+  }
+  const a = layer('a', 0, 0, 30, 30, [1, 0, 0]).mesh.renderOrder, b = layer('b', 0, 0, 30, 30, [1, 0, 0]).mesh.renderOrder, c = layer('a', 0, 0, 30.01, 30, [1, 0, 0]).mesh.renderOrder;
+  assert.ok(a !== b && c < Math.min(a, b) && a < 1 && c > 0, 'two of one size have a fixed order too, a hair wider lies under both');
 });
 
 test('plain things without any index stay without one, and a few small ones with and without share a 16-bit one', async () => {

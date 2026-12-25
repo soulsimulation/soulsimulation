@@ -1,4 +1,4 @@
-// drapeArea (#10191): the same triangles, number for number, as the plain routine it replaced, over awkward outlines.
+// drapeArea (#10191): away from the outline the same triangles, number for number, as the plain routine it replaced, over awkward outlines.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Soup, distEdge, drapeArea, drapeAreaSteps, hf, inPoly, soupMesh, type RGB, type V3 } from './soup.ts';
@@ -40,11 +40,20 @@ function plain(s: Soup, poly: Outline, cell: number, sample: (x: number, z: numb
 }
 const hills = (x: number, z: number) => Math.sin(x * 0.13) * 1.7 + Math.cos(z * 0.21) * 0.9;
 const paint = (x: number, z: number, d: number): RGB => [hf(x, z), d < 4 ? d / 4 : 1, Math.min(1, d / 40)];
+/** The triangles of a laid ground, each three corners of x, y, z, r, g, b. */
+const facesOf = (s: Soup) => { const out: number[][] = []; for (let i = 0; i < s.pos.length; i += 9) { const f: number[] = []; for (let k = 0; k < 9; k += 3) f.push(...s.pos.slice(i + k, i + k + 3), ...s.col.slice(i + k, i + k + 3)); out.push(f); } return out; };
+const flatArea = (f: number[]) => Math.abs((f[6] - f[0]) * (f[14] - f[2]) - (f[12] - f[0]) * (f[8] - f[2])) / 2;
+/** Away from the outline every triangle is the plain routine's, number for number; along it the ground is as wide as the outline
+ *  says and lies in the triangles whole cells have. */
 function same(name: string, poly: Outline, cell: number) {
-  const a = new Soup(), b = new Soup(); plain(a, poly, cell, hills, 0.02, paint); drapeArea(b, poly, cell, hills, 0.02, paint);
-  for (const k of ['pos', 'nor', 'col'] as const) {
-    assert.equal(b[k].length, a[k].length, `${name}, ${cell} m: how many`);
-    const at = a[k].findIndex((v, i) => !Object.is(v, b[k][i])); assert.equal(at, -1, `${name}, ${cell} m: ${k}[${at}] was ${a[k][at]}, is ${b[k][at]}`);
+  const a = new Soup(), b = new Soup(); plain(a, poly, cell, hills, 0.02, paint); drapeArea(b, poly, cell, hills, 0.02, paint); const old = facesOf(a), now = facesOf(b), have = new Set(now.map((f) => f.join()));
+  for (const f of old) if (flatArea(f) > 1e-6 && !have.has(f.join())) assert.ok([0, 6, 12].some((k) => distEdge(f[k], f[k + 2], poly) < cell * 1.45), `${name}, ${cell} m: ${f}`);
+  const all = Math.abs(poly.reduce((n, p, k) => { const q = poly[(k + 1) % poly.length]; return n + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2, wide = now.reduce((n, f) => n + flatArea(f), 0);
+  // (a cell whose piece is hollow is filled a little beyond it, as ever)
+  if (!/crosses|closes|empty middle|uneven/.test(name)) assert.ok(Math.abs(wide - all) <= all * 1e-5 + 1e-4, `${name}, ${cell} m: ${wide} of ${all} m2`);
+  for (const f of now) for (const k of [0, 6, 12]) {
+    const gx = Math.floor((f[0] + f[6] + f[12]) / 3 / cell) * cell, gz = Math.floor((f[2] + f[8] + f[14]) / 3 / cell) * cell, u = (f[k] - gx) / cell, v = (f[k + 2] - gz) / cell, h = (i: number, j: number) => hills(gx + i * cell, gz + j * cell) + 0.02;
+    const y = v >= u ? h(0, 0) + (h(0, 1) - h(0, 0)) * v + (h(1, 1) - h(0, 1)) * u : h(0, 0) + (h(1, 0) - h(0, 0)) * u + (h(1, 1) - h(1, 0)) * v; assert.ok(Math.abs(f[k + 1] - y) < 1e-6, `${name}, ${cell} m: ${f[k]} ${f[k + 2]} is ${f[k + 1] - y} m off the grid's own triangles`);
   }
   return a.tris;
 }
@@ -80,6 +89,17 @@ test('a long strip asks for the ground once a grid point, not once a cell, and n
   assert.ok(steps > 200, `${steps} steps: still a row at a time`);
 });
 
+test('two grounds whose outlines cross are at one height wherever both lie, also after one is laid, moved and taken away', () => {
+  const rough = (x: number, z: number) => hills(x, z) + hf(x * 1.7, z * 1.3) * 0.08, wide: Outline = [[-60, -41], [70, -52], [64, 47], [-31, 58]], small = (dx: number, dz: number): Outline => [[21.3 + dx, -70.2 + dz], [47.7 + dx, -63 + dz], [39 + dx, 12.4 + dz], [30.1 + dx, 80 + dz], [12 + dx, 5 + dz]];
+  const lay = (poly: Outline) => { const s = new Soup(); drapeArea(s, poly, 1.5, rough, 0.02, paint); const at = new Map<string, number[][]>(); for (const f of facesOf(s)) { const k = `${Math.floor((f[0] + f[6] + f[12]) / 4.5)} ${Math.floor((f[2] + f[8] + f[14]) / 4.5)}`; (at.get(k) ?? at.set(k, []).get(k)!).push(f); } return at; };
+  const high = (at: Map<string, number[][]>, x: number, z: number) => { for (const f of at.get(`${Math.floor(x / 1.5)} ${Math.floor(z / 1.5)}`) ?? []) { const d = (f[8] - f[14]) * (f[0] - f[12]) + (f[12] - f[6]) * (f[2] - f[14]), u = ((f[8] - f[14]) * (x - f[12]) + (f[12] - f[6]) * (z - f[14])) / d, v = ((f[14] - f[2]) * (x - f[12]) + (f[0] - f[12]) * (z - f[14])) / d; if (d && u >= 0 && v >= 0 && u + v <= 1) return u * f[1] + v * f[7] + (1 - u - v) * f[13]; } return undefined; };
+  const under = lay(wide), before = JSON.stringify([...under]); let last = 0;
+  for (const [dx, dz] of [[0, 0], [0.7, 0.4], [-31.2, 3.9]]) {
+    const over = lay(small(dx, dz)); let both = 0, most = 0; for (let i = 0; i < 40000; i++) { const x = -60 + rnd() * 130, z = -60 + rnd() * 120, a = high(under, x, z), b = high(over, x, z); if (a === undefined || b === undefined) continue; both++; most = Math.max(most, Math.abs(a - b)); }
+    assert.ok(both > 3000, `${both} places with both`); assert.notEqual(both, last); last = both; assert.ok(most < 2e-5, `moved by ${dx}, ${dz}: ${most} m apart`);
+  }
+  assert.equal(JSON.stringify([...lay(wide)]), before, 'the wide one never changes: laying, moving or taking away the other asks nothing of it');
+});
 test('a large mesh keeps equal corners once, and its triangles are the same, bit for bit', () => {
   // flat in the west, hilly in the east; 300 by 400 m at 1 m: 720,000 corners
   const height = (x: number, z: number) => (x < 0 ? 2 : 2 + Math.sin(x / 9) * Math.cos(z / 7)), colour = (x: number, z: number): RGB => [0.5 + hf(x, z) * 0.1, 0.4, x < -100 ? -0 : 0];
