@@ -92,6 +92,10 @@ async function undoesByName(call, waitMs) {
   try { await keptBy(call, waitMs); } catch (e) { if (e.code === 'extend.old-client') return false; throw e; }
   return (await call({ op: 'undo', of: 0 })).code !== 'undo.cannot-name';
 }
+/** Whether the client can say which look at the world an edit was made of (`at`). One from before drops the word without a sign, and what somebody puts into a house in the
+ *  moment before it goes would go with it. Asked by the check of an edit of nothing, made of a look there never was: a client that knows the word refuses it by itself. */
+const saysWhichLook = async (call) => (await call({ op: 'edit', check: true, at: -1, ops: [] })).code === 'edit.at-unknown';
+const OLD_LOOK = ['extend.old-client', 'this creator\'s client can\'t tell the world which look at it an edit was made of, so what somebody puts into a house just before it goes would go with it: update the client. Nothing is taken away'];
 /** Waits until the creator's client is with the world again, and then for what it held back meanwhile: it sends that on when it is. */
 async function settled(call, lateMs, waitMs) {
   for (let tries = 1; tries < TRIES && !(await call({ op: 'status' })).connected; tries++) await sleep(waitMs);
@@ -161,7 +165,7 @@ export async function send(ext, { call, importOf, yes = null, library = libraryK
   const cant = await groundRefuses(live, plan, call, waitMs); if (cant) return not(cant.code, cant.detail, { world: live.world });
   const other = meant(live, yes); if (other) return { ...other, extension: ext.name, ...(on ? { goes_on: `${was.edits.length} edits of it were sent before` } : {}), edits: countOf(ext, live, plan, importOf), brings: ext.nodes.length, on_the_ground: plan.tops.length, changes: plan.changes.map((c) => c.kind), in_the_way: plan.inTheWay.length };
   if (plan.inTheWay.length && !anyway) return not('extend.in-the-way', `${plan.inTheWay.length} things stand where it would build: move them, or --anyway`, { in_the_way: plan.inTheWay });
-  if (!anyway && !await undoesByName(call, waitMs)) return not('extend.no-way-back', 'this creator\'s client or world can\'t name the edit an undo means, so taking this back could take somebody\'s own edits: both need a later release, or --anyway');
+  if (!anyway && !(await undoesByName(call, waitMs) && await saysWhichLook(call))) return not('extend.no-way-back', 'this creator\'s client or world can\'t name the edit an undo means, or which look at the world an edit was made of, so taking this back could take what is somebody\'s own: both need a later release, or --anyway');
   const had = { world: live.world, extension: ext.name, ground: plan.ground, core: plan.land.was, looks: (groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref)), had: live.nodes.map((n) => n.id), old: plan.changes.map(({ id, kind, field, from, to }) => ({ id, kind, field, from, to })) };
   const rec = was ? { ...was, run: runName(), whole: false, taken_back: null, old: [...was.old, ...had.old.filter((c) => !was.old.some((o) => o.id === c.id && o.field === c.field))], copies: [...new Set([...(was.copies ?? []), ...(live.copies ?? [])])] } : begun(had);
   const seen = async () => ownSeen(ext, await exported(call), rec);
@@ -299,6 +303,7 @@ export async function undo(ext, { call, yes = null, library = libraryKinds(), af
   const there = broughtBy(ext, live), had = new Set(rec.had), own = (w) => { const ids = new Set(broughtBy(ext, w).map((n) => n.id)); return (n) => ids.has(n.id); }, mineNow = own(live);
   const since = { stays_since_somebody_changed_it: heldIn(ext, live, rec.seals).stays, others_on_the_new_land: onNewLand(live, rec.core, library, had).filter((n) => !mineNow(n)).map(({ tiles, ...n }) => n) };
   if (!todo.length) return there.length ? not('undo.before-start', `the world has started again since ${ext.name} came, or keeps none of its edits any more: back takes it out`) : not('extend.not-there', `nothing of ${ext.name} is left to take back in this world`);
+  if (!await saysWhichLook(call)) return not(...OLD_LOOK);
   const other = meant(live, yes); if (other) return { ...other, extension: ext.name, takes_back: { edits: todo.length, things: there.length, and_its: 'land, looks, kinds and backdrop' }, ...since, ...(unkept.length ? { from_before_the_world_started_again: unkept.length } : {}) };
   let edits = 0, over = null; const waits = [], refused = [], said = new Map();
   /** One edit by its name, asked `most` times: the answer once it is taken back, the last refusal, or null when nothing further can be (`over`). */
@@ -371,6 +376,7 @@ export async function back(ext, { call, yes = null, library = libraryKinds(), se
   if (can === null) return { ok: false, code: 'extend.no-answer', detail: 'the world did not say whether it can take rows out of its ground; nothing is sent, ask again' };
   if (!mine.length && !(rec && anyOf(ext, live, rec))) return { ok: false, code: 'extend.not-there', detail: `nothing of ${ext.name} is in this world` };
   if (!sending) return { ok: true, sent: false, ...said };
+  if (!await saysWhichLook(call)) return { ok: false, code: OLD_LOOK[0], detail: OLD_LOOK[1] };
   const other = meant(live, yes); if (other) return { ...said, ...other, edits: Math.ceil(tops.length / THINGS_MOST) + (land?.pieces.length ?? 0) };
   const way = waysBack(ext, { call, seen, after, stop, waitMs, lateMs }), ground = groundOf(live).id;
   let bad = await takeAway(way, (w) => heldIn(ext, w, rec?.seals).free), now = await seen(), bare = false;

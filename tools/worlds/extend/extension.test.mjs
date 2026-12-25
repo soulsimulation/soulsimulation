@@ -40,12 +40,13 @@ const PINNED = { 'eden:world@1': { admits: [] }, 'eden:floor@1': { admits: ['thi
 
 /** The creator's client over a world held here: its edits and its undos by name as the world takes them, and the list of those it keeps, two a page.
  *  `by.edit(ops)` is an edit of the creator's own from another window, `by.act(id, change)` what a Soul does to a thing, `by.put(node)` what one puts down. */
-function client(w, { refuse = () => null, names = true, asks = true, out = true } = {}) {
+function client(w, { refuse = () => null, names = true, asks = true, out = true, looks = true } = {}) {
   let k = 100, first = 1, kept = []; const kinds = { ...PINNED }, log = [], undos = [], by = (id) => w.nodes.find((n) => n.id === id), touched = new Set(), stamps = new Map(); let version = 1;
   const stamp = (...ids) => { version++; for (const id of ids) stamps.set(id, version); };
   const within = (id) => { const all = new Set([id]); for (const n of w.nodes) if (all.has(n.parent)) all.add(n.id); return all; };
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), standsOn = (tiles) => w.nodes.find((n) => n.parent === w.nodes[1].id && n.pose && !n.fields[F.LINE] && tiles.has(JSON.stringify([0, 2].map((i) => Math.floor(n.pose.at[i] / 1000 / SIDE)))));
-  const edit = (ops, { at, ...more } = {}) => {
+  const edit = (ops, { at: said, ...more } = {}) => {
+    const at = looks ? said : undefined; // a client from before drops the word without a sign
     // made of an export: refused where what it touches, or anything in what it takes away, is another since
     const later = at !== undefined && ops.flatMap((o) => (o.op === 'remove' ? [...within(o.node)] : o.op === 'set' ? [o.node] : [])).find((id) => (stamps.get(id) ?? 0) > at); if (later) return { ok: false, code: 'edit.stale', detail: `${later} is another since` };
     // rows go out all or none: each as it was laid, and no tile from under what stands on it
@@ -93,6 +94,8 @@ function client(w, { refuse = () => null, names = true, asks = true, out = true 
     if (req.op === 'describe') return { ok: true, kinds };
     if (req.op === 'status') return { ok: true, connected: true };
     if (req.op === 'check' && req.ops[0].op === 'rows-out') return out === false ? { ok: false, code: 'edit.batch' } : { ok: true, local: true };
+    if (req.op === 'edit' && looks && req.at !== undefined && !(req.at > 0 && req.at <= version)) return { ok: false, code: 'edit.at-unknown' };
+    if (req.op === 'edit' && !req.ops.length) return { ok: false, code: 'edit.batch' };
     if (req.op === 'edit' && req.check && req.ops[0].op === 'rows') return { ok: true, sent: false };
     if (req.op === 'edit' && req.check) return out === 'late' ? { ok: false, code: 'edit.unanswered' } : out === 'old world' ? { ok: false, code: 'edit.cannot-take-out' } : { ok: false, code: 'edit.terrain-stands-on' };
     if (req.op === 'check') return { ok: true, local: true }; // the copy can't tell
@@ -551,6 +554,12 @@ test('what is put into a house a moment before it goes keeps the house, and is n
     const call = async (r) => { if (held && r.op === 'kept') { const all = c.standing(); if (!all.some((x) => x.step?.startsWith('things'))) { held = null; } } if (r.op === 'edit' && !r.check && r.ops.some((o) => o.op === 'remove') && !id) id = c.by.put({ kind: 'eden:basket@1', parent: c.find('bigtown:hut').id }); return c.call(r); };
     const a = await way(e, go(c, { call, send: true })); if (id) { assert.ok(has(c, id), 'the basket'); assert.ok(a.stays.some((s) => s.kind === 'bigtown:hut' && s.with.some((w) => w.id === id)), JSON.stringify(a.stays)); } else assert.equal(wake, false);
   }
+});
+test('a client that can\'t say which look an edit was made of is asked first: nothing goes in or out', async () => {
+  const c = client(small(), { looks: false }), e = ext(), n = () => c.world.nodes.length, was = n(); assert.deepEqual([(await send(e, go(c))).code, c.log.length, n()], ['extend.no-way-back', 0, was]);
+  assert.equal((await send(e, go(c, { anyway: true }))).ok, true); const full = n(), sent = c.log.length;
+  for (const [f, wake] of [[undo, false], [back, true]]) { if (wake) c.restart(); const a = await f(e, go(c, { send: true })); assert.deepEqual([a.ok, a.code, c.log.length, c.undos.length, n()], [false, 'extend.old-client', sent, 0, full]); }
+  assert.deepEqual([(await back(e, go(c))).ok, n()], [true, full], 'what would go is said all the same');
 });
 test('a thing of the town that somebody has joined to their own stays with what it is joined to, whichever of them owns the link', async () => {
   for (const owner of [0, 1]) {
