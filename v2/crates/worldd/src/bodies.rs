@@ -1035,7 +1035,7 @@ impl Bodies {
                 name: r.name,
                 detail: r.detail,
             }),
-            (None, Ok(())) => unreachable!("the check's transaction always rolls back"),
+            (None, Ok(_)) => unreachable!("the check's transaction always rolls back"),
         }
     }
 
