@@ -523,7 +523,8 @@ async fn a6471_an_upload_an_edit_named_is_not_removed_before_that_edit_s_expiry(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_micros() as i64;
-    // Long enough that a slow machine still delivers it before then: past its expiry it would count for an hour.
+    // How long this test's own edit lasts, no limit of the gateway's: 5 s, so that a slow hosted machine still delivers
+    // it in time. One that comes after its expiry keeps the file for an hour, and the last removal here would fail.
     let left = 5_000_000;
     // Under a parent the world does not hold: it passes the gateway, and the world refuses it.
     let nowhere = Id::new(Scope([0x77; 16]), 9).unwrap();
