@@ -14,7 +14,7 @@ import { StaticBatchOwner } from '../StaticBatchOwner.ts';
 /** A renderer as far as the look reads one: the list of what was drawn. */
 function view(search: string, worlds = {}, tier: 'full' | 'phone' = 'full') {
   const scene = new THREE.Scene(), drawn = { opaque: [] as unknown[], transmissive: [], transparent: [] };
-  const renderer = { renderLists: { get: () => drawn } } as unknown as THREE.WebGLRenderer;
+  const renderer = { renderLists: { get: () => drawn }, extensions: { has: () => false } } as unknown as THREE.WebGLRenderer;
   const look = new LookNext({ worldId: 'w', tier, search, renderer, scene, available: true, worlds });
   const draw = (...meshes: THREE.Mesh[]) => { drawn.opaque = meshes.map((object) => ({ object, material: object.material })); if (look.on) look.collect(); };
   return { look, scene, draw, renderer };
