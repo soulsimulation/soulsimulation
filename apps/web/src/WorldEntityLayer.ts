@@ -865,11 +865,12 @@ export class WorldEntityLayer {
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
       if (planning) planLate(d.diff.upserts.flatMap((e) => { const def = this.model!.resolvedDef(e.def); if (def?.make.kind !== 'mesh') return []; try { const p = this.model!.worldPose(e); return [{ def, at: [p.x, p.y, p.z] as const, scale: p.s }]; } catch { return []; } }), this.opening!.eye, this.opening!.target, innerWidth / Math.max(1, innerHeight));   // #10759: before they are drawn
       this.dropping = alone; if (d.glides?.length) this.gliding = new Set(d.glides.flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
-      try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.dropping = NONE; }
-      // children ride with a moved parent: refresh their targets without easing
       const upserted = new Set(d.diff.upserts.map(e => e.id));
-      for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.draw(c, this.gliding.has(cid)); }
-      this.gliding = NONE;
+      try {
+        try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.dropping = NONE; }
+        // children ride with a moved parent: refresh their targets without easing
+        for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.draw(c, this.gliding.has(cid)); }
+      } finally { this.gliding = NONE; }
       // a deck's rail opens where another thing's stair lands on it (gen-mesh deck/1): redraw decks when such a thing came or went
       const links = (e: Entity) => { const def = this.model!.resolvedDef(e.def); try { return !!def && !!this.model!.bake(def, e.params ?? {}, e.seed ?? 0, e.shape).links?.length; } catch { return false; } };
       if (d.diff.removes.length || d.diff.upserts.some(links)) for (const e of this.model.entities.values()) { const def = this.model.resolvedDef(e.def); if (!upserted.has(e.id) && def?.make.kind === 'gen' && def.make.gen === 'deck/1') this.draw(e, false, true); }
