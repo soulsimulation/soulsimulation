@@ -367,19 +367,9 @@ impl Deck {
         self.carry_once(crew, away);
         // One above is too few from everywhere: every place is asked for, and it takes this long.
         self.join_apart(crew, 1);
-        let to = BTreeMap::from([
-            (1, self.row.to_value()),
-            (2, Value::Uint(self.number(name))),
-        ]);
-        let real = Instant::now();
-        let got = self.hands[0].act("part:put", crew, to);
-        println!(
-            "TOLD {name}, one above, after {} ms: {} {}",
-            real.elapsed().as_millis(),
-            got.kind,
-            got.reason
-        );
-        assert_eq!(got.kind, 2, "{name}: one above: {got:?}");
+        let first = self.told_to_stand(crew, name);
+        let near = above.iter().filter(|a| reaches(a.1, first)).count();
+        assert!(near > 0, "{name}: {first:?} is by nobody of {above:?}");
         self.join_apart_from(crew, 3..2 + up);
         let place = self.told_place(crew, name);
         self.carry_once(crew, place);
@@ -396,6 +386,39 @@ impl Deck {
         way.iter()
             .map(|p| [p.x / 1000 - testworld::SITE_X, p.y / 1000])
             .collect()
+    }
+
+    /// Asked where no place holds `crew`'s part on its way into `name`, with those above where they stand: the world
+    /// names no place to carry it to and says where those above are to stand, the first of those, mm from the row's middle.
+    fn told_to_stand(&mut self, crew: Id, name: &str) -> (i64, i64) {
+        let to = BTreeMap::from([
+            (1, self.row.to_value()),
+            (2, Value::Uint(self.number(name))),
+        ]);
+        let real = Instant::now();
+        let got = self.hands[0].act("part:put", crew, to);
+        println!(
+            "TOLD {name}, too few above, after {} ms: {} {} {}",
+            real.elapsed().as_millis(),
+            got.kind,
+            got.reason,
+            got.detail
+        );
+        assert_eq!(got.kind, 2, "{name}: too few above: {got:?}");
+        assert!(
+            got.detail.starts_with(worldd::assembly::UNHELD_FROM)
+                && !got.detail.contains(worldd::assembly::FED_FROM),
+            "{name}: a place named that does not hold it: {got:?}"
+        );
+        let (_, next) = got.detail.split_once("; next: those apart stand ").unwrap();
+        let number = |axis: &str| -> i64 {
+            let v = next.split_once(axis).unwrap().1;
+            v.split(' ').next().unwrap().parse().unwrap()
+        };
+        (
+            number("x=") - testworld::SITE_X,
+            number("z=") - testworld::YARD_Z,
+        )
     }
 
     /// Where the world says `crew`'s part would go into `name` from, mm from the row's middle, asked where it is now.
@@ -717,11 +740,6 @@ const SHEET_WEST: Stands<5> = [
     (2, (-572, -1_350)),
     (2, (-572, -1_700)),
 ];
-/// The inner of a sheet's two carriers as near the row as one stands, 1,200 mm from its middle (938 mm + 1,200 mm).
-/// From 2,165 mm out those at the deck's edge do not reach its end: 26 mm in all, so this place is found by hand. Slid
-/// across to its line, so that each of them is before its own hold.
-const SHEET_FROM: (i64, i64) = (-2_145, -2_005);
-
 #[test]
 fn i9142_a_beam_is_handed_up_to_the_second_storey() {
     let lies = [(-2_600, -1_448), (2_600, -1_448)];
@@ -847,9 +865,41 @@ fn found_on_the_first_try(tag: &str, n: i64) {
     assert!(in_steps(&way), "the 2x4 goes in steps");
     k.fill(&["joist_1_1_upper", "joist_1_2_upper"]);
     k.climb_down();
-    let lies = ends(1_200, (-4_500, -2_060));
+    let lies = ends(1_264, (-4_500, -2_060));
     let way = k.found_up(2, "sheet_1_1_upper", lies, away(-1, -2_060, n), &SHEET_WEST);
     assert!(in_steps(&way), "the sheet goes in steps");
+    k.nobody_jumped();
+}
+
+/// Whether one who stands at `p` reaches a grip over `at`, on the plan, both mm from the row's middle.
+fn reaches(p: (i64, i64), at: (i64, i64)) -> bool {
+    (p.0 - at.0).pow(2) + (p.1 - at.1).pow(2) <= 700 * 700
+}
+
+/// Those above stand by the deck's far edge: from no place do they get the beam. They are told where to stand, not the
+/// crew where to go; once they stand there, the crew is told a place.
+#[test]
+fn i9142_those_above_who_stand_back_are_told_where_to_stand() {
+    let lies = (-2_600, -1_448);
+    let mut k = Deck::serve("9142-up-back", &[("mars:deck_beam", lies.0, lies.1)]);
+    k.walk(&WAIT[..2], "outside the end frame");
+    let by = beside(lies);
+    let (crew, beam) = k.lifted(0, UPPER, [(0, by[0]), (1, by[1])], &BEAM_EAST);
+    k.carry_once(crew, away(-1, -1_448, 0));
+    k.join_apart(crew, 2);
+    let first = k.told_to_stand(crew, UPPER);
+    println!("BACK: told {first:?}");
+    assert!(!BEAM_EAST.iter().any(|a| reaches(a.1, first)), "{first:?}");
+    assert!(BEAM_WEST.iter().any(|a| reaches(a.1, first)), "{first:?}");
+    for (n, to) in BEAM_WEST {
+        let got = k.hands[n].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "Soul {n} leaves: {got:?}");
+        k.deck_walk(n, to);
+    }
+    k.join_apart(crew, 2);
+    let place = k.told_place(crew, UPPER);
+    k.carry_once(crew, place);
+    k.goes_up(crew, beam, UPPER, &BEAM_WEST);
     k.nobody_jumped();
 }
 
@@ -933,7 +983,7 @@ fn i9142_a_sheet_stepped_in_over_a_head_comes_down_on_nobody() {
         "joist_1_3_upper",
     ]);
     k.walk(&WAIT, "outside the end frame");
-    let (name, by) = ("sheet_1_1_upper", ends(1_200, (-4_500, -2_060)));
+    let (name, by) = ("sheet_1_1_upper", ends(1_264, (-4_500, -2_060)));
     let (crew, sheet) = k.lifted(0, name, [(0, by[0]), (1, by[1])], &SHEET_WEST);
     k.carry_once(crew, (-3_000, -2_060));
     k.join_apart(crew, 3);
@@ -1127,15 +1177,14 @@ fn i9142_a_joist_beside_a_frame_is_handed_up() {
     k.nobody_jumped();
 }
 
-/// One after the other in one world, each on what the ones before made: a beam, a 2x4 and a sheet.
+/// One after the other in one world, the 2x4 on what the beam made.
 #[test]
-fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
+fn i9142_a_beam_and_then_a_joist_go_up() {
     let mut k = Deck::serve(
         "9142-up-all",
         &[
             ("mars:deck_beam", -2_600, -1_448),
             ("mars:two_by_four", 4_200, -1_450),
-            ("mars:plywood_sheet", -4_500, -2_060),
         ],
     );
     k.walk(&WAIT, "outside the end frame");
@@ -1146,9 +1195,5 @@ fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
     k.climb_down();
     let lies = ends(1_082, (4_200, -1_450));
     k.hand_up(1, "joist_1_3_upper", lies, JOIST_FROM, &JOIST_EAST);
-    k.fill(&["joist_1_1_upper", "joist_1_2_upper"]);
-    k.climb_down();
-    let lies = ends(1_200, (-4_500, -2_060));
-    k.hand_up(2, "sheet_1_1_upper", lies, SHEET_FROM, &SHEET_WEST);
     k.nobody_jumped();
 }

@@ -66,6 +66,28 @@ fn farthest(far: i64, good: &dyn Fn(i64) -> bool) -> Option<i64> {
     Some(in_)
 }
 
+/// The node `d` µm in from over `from` toward `to`, at `to`'s height.
+fn level(from: Pose, to: Pose, d: i64) -> Pose {
+    let via = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
+    let far = i64::try_from(on_plan(via.0, to.0)).unwrap_or(i64::MAX);
+    between(via, to, (0, far), d).unwrap_or(to)
+}
+
+/// How high its carriers take a part they hold at `from` over their heads, and how far in from there every one of them
+/// reaches it, by their reach alone. None where they take it over no head, or that is no lower than its place.
+fn over_heads<T>(carriers: &[Carrier], from: Pose, to: Pose, feed: &Feed<T>) -> Option<(i64, i64)> {
+    let high = (feed.over)(carriers, from.1)?.max(from.0.y);
+    if high >= to.0.y || out_of_reach(carriers, from).is_err() {
+        return None;
+    }
+    let far = i64::try_from(on_plan(from.0, to.0)).unwrap_or(i64::MAX);
+    let reached = |d: i64| {
+        let p = level(from, to, d);
+        out_of_reach(carriers, (Vec3::new(p.0.x, high, p.0.z), p.1)).is_ok()
+    };
+    Some((high, farthest(far, &reached).map_or(0, |d| d - SPARE)))
+}
+
 /// The legs of a way up in steps (the module's 1 to 3) for a part whose crew holds it at `from`, to where it goes level
 /// into its place `to`. Swept, that last way too. Refused with none where the carriers cannot step it in or nobody apart
 /// reaches it there; with a reason and the leg it is of where its way in from there is blocked.
@@ -78,19 +100,12 @@ pub(super) fn up_in_steps<T>(
     feed: &Feed<T>,
 ) -> Result<Vec<Leg>, Option<(Refusal, [Pose; 2])>> {
     let clear = |a: Pose, b: Pose| (feed.clear)(t, a, b);
-    let Some(high) = (feed.over)(carriers, from.1).map(|h| h.max(from.0.y)) else {
+    let Some((high, step)) = over_heads(carriers, from, to, feed) else {
         return Err(None);
     };
-    if high >= to.0.y || out_of_reach(carriers, from).is_err() {
-        return Err(None);
-    }
-    let via = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
-    let far = i64::try_from(on_plan(via.0, to.0)).unwrap_or(i64::MAX);
-    let on = |d: i64| between(via, to, (0, far), d).unwrap_or(to);
+    let on = |d: i64| level(from, to, d);
     let low = |p: Pose| (Vec3::new(p.0.x, high, p.0.z), p.1);
-    let up = low(via);
-    let reached = |d: i64| out_of_reach(carriers, low(on(d))).is_ok();
-    let step = farthest(far, &reached).map_or(0, |d| d - SPARE);
+    let up = (Vec3::new(from.0.x, high, from.0.z), from.1);
     // Members apart have to reach it where the step can end: asked before anything is swept.
     if step < LEAST || !taken_over(feed, on(step)) || clear(from, up).is_err() {
         return Err(None);
@@ -177,6 +192,106 @@ pub(super) fn judged_from<T>(
         asked(p, feed)
     };
     held(at).then(|| room && off.iter().all(|p| held(*p)))
+}
+
+/// What a refused put says where members apart are there to take the part over and no place holds it with them where
+/// they stand. [`where_to_stand`] is its next step.
+pub const UNHELD_FROM: &str = "it is held the whole way from no place beside it";
+
+/// A place beside a slot that is clear to put the part in from, whoever holds it on the way: straight or cornerwise off
+/// the slot as it is turned (a skew sends a part through what stands beside its slot), on the side nearest the crew that
+/// is not blocked, and as near the slot as the crew can stand there. None where every side is blocked. It sweeps each
+/// side once, from as far out as a feed goes, then one side's places inward.
+pub(super) fn clear_place<T>(
+    t: &T,
+    carriers: &[Carrier],
+    (from, to): (Pose, Pose),
+    feed: &Feed<T>,
+) -> Option<Vec3> {
+    let axis = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
+    let (ax, az) = (i128::from(axis.x), i128::from(axis.z));
+    let (x, z) = (i128::from(from.0.x - to.0.x), i128::from(from.0.z - to.0.z));
+    // Each side: how far out on its way the crew is, that way on the plan, and its length.
+    let mut sides: Vec<(i128, [i128; 2], i128)> = [-1, 0, 1]
+        .into_iter()
+        .flat_map(|c| [-1, 0, 1].map(|s| [c * ax - s * az, s * ax + c * az]))
+        .filter_map(|[u, v]| {
+            let long = (u * u + v * v).isqrt();
+            (long > 0).then(|| ((u * x + v * z) / long, [u, v], long))
+        })
+        .collect();
+    sides.sort_by_key(|side| std::cmp::Reverse(side.0));
+    let spot = |(_, [u, v], long): (i128, [i128; 2], i128), d: i64| {
+        let k = |a: i128| i64::try_from(a * i128::from(d) / long).unwrap_or(0);
+        Vec3::new(to.0.x + k(u), from.0.y, to.0.z + k(v))
+    };
+    let clear = |p: Vec3| legs_clear(t, p, to, feed);
+    let good = |p: Vec3| {
+        let crew = carriers_at(carriers, from, (p, to.1));
+        let stands = |c: &Carrier| (feed.walk)(t, c.body, c.feet, c.feet);
+        crew.is_ok_and(|crew| crew.iter().all(stands)) && clear(p)
+    };
+    sides
+        .into_iter()
+        .filter(|side| clear(spot(*side, feed.most)))
+        .find_map(|side| {
+            let inward = (1..=feed.most / ABOUT_STEP).rev();
+            inward
+                .map(|n| spot(side, n * ABOUT_STEP))
+                .skip_while(|p| !good(*p))
+                .take_while(|p| good(*p))
+                .last()
+        })
+}
+
+/// What those apart from the crew are told to do where no place holds the part with them where they stand: as many as
+/// its crew within reach of its grips from where it comes up on their level, set off from about `at`, to its slot. Where
+/// it comes up its grips are named: those nearest the slot, one no carrier holds before another. The next step of the
+/// put's refusal.
+pub(super) fn where_to_stand<T>(
+    carriers: &[Carrier],
+    (from, at, to): (Pose, Vec3, Pose),
+    feed: &Feed<T>,
+) -> String {
+    let named = first_grips(carriers, (from, at, to), feed)
+        .iter()
+        .map(|p| format!("x={} z={}", p.x / 1000, p.z / 1000))
+        .collect::<Vec<_>>();
+    let first = match named.is_empty() {
+        true => "from where it comes up".to_owned(),
+        false => format!("by {} mm, then on", named.join(" and ")),
+    };
+    format!(
+        "; next: those apart stand on its slot's level, hands free, {} at a time (1 once it rests) within {} mm of its \
+         grips: {first} to its slot",
+        carriers.len(),
+        GRIP_REACH / 1000,
+    )
+}
+
+/// Where the grips are that those on the level a part comes to take first ([`where_to_stand`]), as many as its crew.
+fn first_grips<T>(
+    carriers: &[Carrier],
+    (from, at, to): (Pose, Vec3, Pose),
+    feed: &Feed<T>,
+) -> Vec<Vec3> {
+    let at = (at, to.1);
+    let Ok(crew) = carriers_at(carriers, from, at) else {
+        return Vec::new();
+    };
+    let step = over_heads(&crew, at, to, feed).map_or(0, |(_, step)| step.max(0));
+    let node = level(at, to, step);
+    let mut grips: Vec<(bool, i128, Vec3)> = feed
+        .grips
+        .iter()
+        .filter_map(|g| {
+            let p = node.0.plus(node.1.rotate(g.at).ok()?).ok()?;
+            Some((!g.by.is_empty(), on_plan(p, to.0), p))
+        })
+        .collect();
+    grips.sort_by_key(|g| (g.0, g.1));
+    grips.truncate(carriers.len());
+    grips.into_iter().map(|g| g.2).collect()
 }
 
 #[cfg(test)]
@@ -294,6 +409,50 @@ mod tests {
         assert_eq!(f.takes.len(), 2);
         let last_let = f.lets.iter().map(|l| l.1).min().unwrap();
         assert!(f.takes.iter().all(|t| t.2 < last_let && t.3.is_none()));
+    }
+
+    /// Those apart are told to stand where the crate comes up at the stage: its far side's grips, which nobody below
+    /// holds, as far in as those below reach. Those who stand there now are near enough, those 1.5 m farther back are not.
+    #[test]
+    fn those_apart_are_told_where_it_comes_up() {
+        let from = hands(-1_900 * MM);
+        let crew = below(-1_900 * MM);
+        put(true, i64::MAX, |f, to| {
+            let at = clear_place(&(), &crew, (from, to), f).expect("a clear side");
+            assert_eq!(at.x, 0, "on the side the crew is on: {at:?}");
+            let ask = (from, at, to);
+            let first = first_grips(&crew, ask, f);
+            println!("{first:?} {}", where_to_stand(&crew, ask, f));
+            assert_eq!(first.len(), 2, "as many as carry it");
+            for p in &first {
+                let near = |a: &Stands| on_plan(a.feet, *p) <= i128::from(GRIP_REACH);
+                assert!(f.apart.iter().any(near), "{p:?}");
+                let back = |a: &Stands| Stands {
+                    feet: Vec3::new(a.feet.x, a.feet.y, a.feet.z + 1_500 * MM),
+                    ..*a
+                };
+                assert!(!f.apart.iter().map(back).any(|a| near(&a)), "{p:?}");
+            }
+            let words = where_to_stand(&crew, ask, f);
+            let named = format!("x={} z={}", first[0].x / MM, first[0].z / MM);
+            assert!(
+                words.starts_with("; next: ") && words.contains(&named),
+                "{words}"
+            );
+            let whole = format!("{UNHELD_FROM}{words}");
+            assert!(whole.len() <= replica::intents::DETAIL_MOST, "{whole}");
+        });
+    }
+
+    /// Where the opening is too shallow, no side is clear: nobody is told to stand elsewhere for it.
+    #[test]
+    fn a_blocked_opening_has_no_clear_place() {
+        let from = hands(-1_900 * MM);
+        let crew = below(-1_900 * MM);
+        let p = put(true, 700 * MM, |f, to| {
+            clear_place(&(), &crew, (from, to), f)
+        });
+        assert_eq!(p, None);
     }
 
     /// Where the opening over the stage is too shallow for it, the part is refused by that name, however it goes up.

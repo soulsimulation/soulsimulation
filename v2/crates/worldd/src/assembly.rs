@@ -2966,6 +2966,7 @@ pub struct OnTrack<'a> {
 /// The words a put's refusal starts with, then `x=<mm> z=<mm> mm` and which of its crew is toward the slot, when the
 /// part would be admitted fed from there ([`Feed`]).
 pub const FED_FROM: &str = "it would be fed with the crew's node at";
+pub use over::UNHELD_FROM;
 
 /// What a put needs to feed its part over what it rests on (FOR-FABLE 6; the engine's, from the crew's carry and its
 /// ground's fixed geometry). Each check is given `T`, what it reads (the engine's tree as the put has it, so no copy
@@ -5625,14 +5626,16 @@ impl Assembly {
                                 .get(&activity)
                                 .is_some_and(|s| s.tried.deferred.get() && s.sought == sought());
                         let place = std::cell::OnceCell::new();
+                        // #9142: a clear place it is not held from the whole way, with those apart where they stand.
+                        let unheld = std::cell::Cell::new(None);
                         let mut whence = || {
                             let reads = || Some((feed.reads)(tree));
                             // #9142: with members of it above, a build's crew looks as a Soul's own does.
                             if !brought || !feed.apart.is_empty() {
-                                let fed =
-                                    || *place.get_or_init(|| fed_from(&*tree, end, from.0, feed));
                                 if feed.apart.is_empty() {
-                                    return Some(fed());
+                                    return Some(
+                                        *place.get_or_init(|| fed_from(&*tree, end, from.0, feed)),
+                                    );
                                 }
                                 // #9142: with members apart to take it over, a place it is held from the whole way.
                                 let spots = |s: &Sought| over::places(s.from.0, s.end, feed);
@@ -5669,7 +5672,11 @@ impl Assembly {
                                     &reads,
                                     asks,
                                 )?;
-                                return Some(found.map(|p| (p, front_toward(p, end))).or_else(fed));
+                                if found.is_none() {
+                                    let ask = (from, end);
+                                    unheld.set(over::clear_place(&*tree, &judged, ask, feed));
+                                }
+                                return Some(found.map(|p| (p, front_toward(p, end))));
                             }
                             let along: Vec<_> = spots_along(from.0, end, feed).collect();
                             let arrived = along.first().is_some_and(|&[x, z]| {
@@ -5820,6 +5827,7 @@ impl Assembly {
                                     if front { "front" } else { "back" }
                                 )
                             }
+                            None if unheld.get().is_some() => over::UNHELD_FROM.to_owned(),
                             None => "no place beside it is clear to feed it from".to_owned(),
                         };
                         // What a straight way would pass through is short and comes before the feed's own reason.
@@ -5833,6 +5841,9 @@ impl Assembly {
                                 why.name, why.detail, r.detail
                             ),
                         };
+                        if let Some(p) = unheld.get() {
+                            r.detail += &over::where_to_stand(&judged, (from, p, end), feed);
+                        }
                         // The fact is kept with this refusal as it is returned; its name and words stay.
                         let tested = unfed.map(|why| {
                             let met = met(why);
