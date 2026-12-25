@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { solarPosition } from '../../../mars/viewer/engine/env/sun.ts';
 import { siteNorthOffset } from './site-north.ts';
 import { sunSite } from './sun-site.ts';
+import { glintUnder } from './glint-hue.ts';
 import {createEdenDaylight} from './atmosphere/visual-transitions.ts';
 import {shadowFollowBox,installStableShadowFilter,installBakedSunShadow} from './rendering/WorldLook.ts';
 import { daylightFactors } from '../../../mars/viewer/engine/env/daylight.ts';
@@ -164,7 +165,7 @@ export class Daylight {
       this.sun.intensity = 2 * this.lookScale.sun; this.hemi.intensity = 1.6 * this.hemiScale; this.hemi.color.set(0xffffff); this.sun.color.copy(SUN_WHITE);
       this.fill.intensity = 0.2 * this.lookScale.fill;
       (this.scene.background as THREE.Color).copy(DAY_SKY);
-      this.elevation = null;
+      this.elevation = null; glintUnder(90);
       return;
     }
     let pos;
@@ -184,7 +185,7 @@ export class Daylight {
     this.hemi.color.set(0x9fb3d9).lerp(SUN_WHITE,f.daylight);
 
     (this.scene.background as THREE.Color).copy(NIGHT_SKY).lerp(DUSK_SKY, Math.max(f.warmth * f.daylight, f.blueHour * 0.4)).lerp(DAY_SKY, f.daylight * (1 - f.warmth * 0.6));
-    this.elevation = pos.elevationDeg;
+    this.elevation = pos.elevationDeg; glintUnder(pos.elevationDeg);
   }
 
   dispose() {
