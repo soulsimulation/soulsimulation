@@ -191,3 +191,16 @@ test('P5e D5 (review): the lift follows only the Soul the head turns to, and a p
   }
   assert(run({activity:'listen',attention:['speaker']},[speaker])-run({activity:'listen',attention:['speaker']},[])>.25,'a conversation peer in front still lifts the head');
 });
+
+test('#8116: what hangs on the turned bones follows once a body, and to where every bone says', () => {
+  const life=new WorldIdleLife(),a=body(),b=body(),hand=new THREE.Bone();b.root.position.set(2,0,1);a.root.position.set(.3,0,-.2);a.head.add(hand);hand.position.set(.1,.2,.3);
+  let brought=0;const walk=hand.updateMatrixWorld;hand.updateMatrixWorld=function(force?:boolean){brought++;walk.call(this,force);};
+  const {hips,torso,head}=a,scene=new THREE.Group();scene.add(a.root,b.root);scene.updateMatrixWorld(true);
+  for(const activity of ['idle','talk','sit','walk'])for(const attention of [undefined,['b']]){
+    brought=0;life.apply([{...soul('a',[.3,0,-.2],.4,activity,a.root),speaking:true,attention},soul('b',[2,0,1],Math.PI,'talk',b.root)],3.3,1/20);
+    assert.equal(brought,1,`${activity}: once`);
+    const drawn=[hips,torso,head,hand].map(o=>o.matrixWorld.clone());scene.updateMatrixWorld(true);
+    [hips,torso,head,hand].forEach((o,i)=>assert.deepEqual(drawn[i].elements,o.matrixWorld.elements,`${activity}: bone ${i}`));
+    life.restore();scene.updateMatrixWorld(true);
+  }
+});

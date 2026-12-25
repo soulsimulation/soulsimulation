@@ -132,29 +132,40 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
  function moveLights(){for(const p of lightPublishers){const v=p.node.userData.edenLightMoveVersion;if(v===p.moveVersion)continue;p.moveVersion=v;
   for(const move of (p.node.userData.edenLightMoves??[]) as {index:number;at:HaloSource}[]){const a=move.at;lv.set(a[0],a[1],a[2]).applyMatrix4(p.node.matrixWorld);halos.moveSource(p.offset+move.index,lv.x,lv.y,lv.z);}
  }}
+ /** What a scan goes through the scene for, each a walk of its own. #8116: the first scan does them all at once; a later one, which
+  *  only finds what has come since, one in each picture: together they held a picture back for a tenth of a second and more. */
+ const scanSteps:readonly(()=>void)[]=[()=>wind.scan(scene,scans,scans===0?0:1,own),()=>motion.scan(scene,own),scanAnchors,scanPublished,()=>collectLights(),()=>rainbowThings.scan(scene),scanLighthouses];
+ let step=scanSteps.length;
+ /** The steps that are left: the next one, or on the first scan all. */
+ function goOn(){do scanSteps[step++]!();while(scans===0&&step<scanSteps.length);if(step===scanSteps.length)scans++;}
  function scan(seconds:number){
-  wind.scan(scene,scans,scans===0?0:1,own);motion.scan(scene,own);
+  step=0;const since=seconds-expansionSeen;nextScan=expansionSeen+(scans+1<SCAN_AT.length?SCAN_AT[scans+1]:since+RESCAN_EVERY);goOn();
+ }
+ function scanAnchors(){
   const f=findAnchors(scene,own,!fauna.ducksPlaced);covers=f.covers;
   if(f.sun&&f.sun!==lights.sunLight){lights.sun?.restore();const sun=f.sun;lights.sun=new ScaledNumber(()=>sun.intensity,v=>{sun.intensity=v;});lights.sunLight=sun;}
   if(f.hemi&&!lights.hemi){const hemi=f.hemi;lights.hemi=new ScaledNumber(()=>hemi.intensity,v=>{hemi.intensity=v;});}
   if(f.flowers.length)fauna.setFlowers(f.flowers);if(f.water.length)fauna.setWater(f.water);if(f.harbour)fauna.setGulls(f.harbour.x,f.harbour.z);if(f.roofs.length)fauna.setPerches(f.roofs);if(f.meadow.length)fireflies.setSites(f.meadow);if(f.lamps.length)fireflies.setLamps(f.lamps);smoke.setSources(f.smoke);
   lastFound={flowers:f.flowers.length,meadow:f.meadow.length,roofs:f.roofs.length,water:f.water.length,harbour:!!f.harbour};
-  let landing:readonly number[]|null=null;
-  scene.traverse(o=>{const p=o.userData?.edenBalloonLanding;if(!landing&&Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)){o.updateWorldMatrix(true,false);const w=new THREE.Vector3(...p as [number,number,number]).applyMatrix4(o.matrixWorld);landing=w.toArray();}});
+ }
+ /** What a world's builders publish on their groups: the balloons' landing, the sky palette (MARSLAND-FAR), and (W2b) a god
+  *  world's drifting balloons and its sea fog band (GodWorldLiving publishes them): the first of each in scene order. */
+ function scanPublished(){
+  let landing:readonly number[]|null=null,pal:unknown=null,tracks:unknown=null,band:unknown=null;
+  scene.traverse(o=>{const u=o.userData;if(!u)return;const p=u.edenBalloonLanding;
+   if(!landing&&Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)){o.updateWorldMatrix(true,false);landing=new THREE.Vector3(...p as [number,number,number]).applyMatrix4(o.matrixWorld).toArray();}
+   if(pal===null&&typeof u.edenSkyPalette==='string')pal=u.edenSkyPalette;
+   if(o===root)return;if(tracks===null&&Array.isArray(u.edenBalloonTracks))tracks=u.edenBalloonTracks;if(band===null&&Array.isArray(u.edenFogBand))band=u.edenFogBand;});
   balloons.setLanding(landing);
-  // MARSLAND-FAR: a god world's sky palette (GodWorldLiving publishes state.sky.palette on its group)
-  let pal:unknown=null;scene.traverse(o=>{if(pal===null&&typeof o.userData?.edenSkyPalette==='string')pal=o.userData.edenSkyPalette;});
-  // W2b: a god world's drifting balloons and its sea fog band (GodWorldLiving publishes both on its group)
-  let tracks:unknown=null,band:unknown=null;scene.traverse(o=>{if(o===root)return;if(tracks===null&&Array.isArray(o.userData?.edenBalloonTracks))tracks=o.userData.edenBalloonTracks;if(band===null&&Array.isArray(o.userData?.edenFogBand))band=o.userData.edenFogBand;});
   worldBalloons=Array.isArray(tracks)&&tracks.length>0;worldFog=Array.isArray(band)&&band.length>=4;
   if(worldBalloons)balloons.setTracks(tracks as number[][]);else balloons.setTracks(null);
   fogBanks.setBand(worldFog?(band as number[]).slice(0,4):null,worldFog?Number((band as number[])[4]??0):0);palLook=skyLook(pal);desert=pal==='mars-desert';
-  collectLights();rainbowThings.scan(scene);
+ }
+ function scanLighthouses(){
   // W2: a god world's lighthouses (GodWorldLiving publishes their lanterns); at most four beam pairs
   const lanterns:THREE.Vector3[]=[];scene.traverse(o=>{const l=o.userData?.edenLighthouses;if(o===root||!Array.isArray(l))return;o.updateWorldMatrix(true,false);for(const a of l)if(Array.isArray(a)&&a.length===3&&a.every(Number.isFinite)&&lanterns.length<4)lanterns.push(new THREE.Vector3(a[0],a[1],a[2]).applyMatrix4(o.matrixWorld));});
   const lkey=lanterns.map(v=>v.toArray().map(n=>n.toFixed(1)).join(',')).join(';');
   if(lkey!==lanternKey){lanternKey=lkey;for(const b of beacons)b.dispose();beacons.length=0;for(const v of lanterns){const b=new Lighthouse(v);beacons.push(b);root.add(b.group);}}
-  scans++;const since=seconds-expansionSeen;nextScan=expansionSeen+(scans<SCAN_AT.length?SCAN_AT[scans]:since+RESCAN_EVERY);
  }
  function deactivate(){disposeRainCover();rainbowThings.apply(0);
   if(!active)return;active=false;WIND.value.y=0;root.visible=false;
@@ -289,10 +300,10 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    profile=frame.profile??'eden';setWeather=frame.weather??null;indoorsOf=frame.indoors;
    // `eden` means the expansion is in the scene this frame: scan now so wind patches compile with its pre-warm.
    if(expansionSeen<0){expansionSeen=seconds;nextScan=seconds;}
-   if(seconds>=nextScan)scan(seconds);
+   if(step<scanSteps.length)goOn();else if(seconds>=nextScan)scan(seconds);
    // Lamp switches publish a new source array. Refresh just the halos immediately;
    // unchanged frames compare a few publisher references, not every world entity.
-   else if(lightPublishers.some(p=>p.node!==scene&&!p.node.parent))collectLights();
+   if(lightPublishers.some(p=>p.node!==scene&&!p.node.parent))collectLights();
    else if(lightPublishers.some(p=>p.node.userData.edenLightSources!==p.list))refreshLights();
    moveLights();
    // Any world can opt in using its admitted sky palette; no Mars identity special case.
