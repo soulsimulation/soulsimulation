@@ -77,7 +77,8 @@ impl Around {
 
 impl Engine {
     /// Check the return of an explicit fit and a level offset with
-    /// one remaining carrier, including the live pose at commit.
+    /// one remaining carrier, or with everybody's hands off it however
+    /// many held it (#9142), including the live pose at commit.
     pub(super) fn release_descent_clear(
         &self,
         live: &Tree,
@@ -111,8 +112,8 @@ impl Engine {
             && matches!(h.at.1.parts(), [_, 0, _, 0])
             && holds_on(live, carry.activity).is_some_and(|v| {
                 v.load == carry.board
-                    && matches!(v.phase.as_str(), grips::CARRY | grips::RELEASED)
-                    && v.holds.len() == 1
+                    && (v.phase == grips::RELEASED
+                        || v.phase == grips::CARRY && v.holds.len() == 1)
             })
         {
             let blocked = || {

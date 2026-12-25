@@ -141,7 +141,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::super::kept_reads_tests::boxes_at;
-    use super::super::turning::support_tests::crews_fixture;
+    use super::super::turning::support_tests::{crews_fixture, humanoid};
     use super::*;
     use replica::rules::json::parse;
 
@@ -170,12 +170,24 @@ mod tests {
         boxes: &[[i64; 2]],
         why: &'static str,
     ) -> (Down, bool) {
+        let_down_then(build, here, alone, boxes, why, |_, _, _, _| ())
+    }
+
+    /// [`let_down_as`], and `then` with the world as it sets off.
+    fn let_down_then(
+        build: bool,
+        here: Option<Here>,
+        alone: bool,
+        boxes: &[[i64; 2]],
+        why: &'static str,
+        then: impl FnOnce(&Engine, &Tree, &mut Controller, &Carry),
+    ) -> (Down, bool) {
         let rail = r#"{"format": "souls-entry/1", "kind": "souls:board", "owner": "thing",
             "points": {"a": {"role": "grip", "at_mm": [-1200, 50, 0]},
                        "b": {"role": "grip", "at_mm": [1200, 50, 0]}},
             "geometry": {"bounds_mm": [2500, 100, 100]}}"#;
         let rail = parse(rail).unwrap();
-        let (mut e, mut tree, c, mut acts) =
+        let (mut e, mut tree, mut c, mut acts) =
             crews_fixture(None, 300_000, 0, &[0], false, false, Some(&rail), None);
         let crew = acts.remove(0).target.unwrap();
         let mut carry = e.carries.remove(&crew).unwrap();
@@ -217,6 +229,7 @@ mod tests {
         (e.broke_off(&c, &mut down, &mut tree, 6_000_000, here, why, None)).unwrap();
         assert!(down.lowering());
         let held = holds_on(&tree, crew).unwrap().phase == grips::CARRY;
+        then(&e, &tree, &mut c, &down);
         ((aside, up, fixed, said), held)
     }
 
@@ -274,6 +287,37 @@ mod tests {
             assert!(!held, "{why}: said to be held {d:?} off");
             let ((aside, ..), held) = let_down_as(true, None, true, &[], why);
             assert_eq!((aside, held), (None, true), "{why}");
+        }
+    }
+
+    /// Out of the hands of two, it stops for somebody who has come under it, as one that a single holder has let go does.
+    #[test]
+    fn i9142_a_rail_in_nobodys_hands_stops_for_a_body_under_it() {
+        let boxes = [[-500, 0], [500, 0]];
+        let high = (
+            Vec3::new(0, 3_000_000, 0),
+            replica::pose::Quat::IDENTITY,
+        );
+        for alone in [false, true] {
+            let stops = |e: &Engine, tree: &Tree, c: &mut Controller, carry: &Carry| {
+                let holds = holds_on(tree, carry.activity).unwrap();
+                assert_eq!(holds.phase, grips::RELEASED);
+                assert_eq!(holds.holds.len(), if alone { 1 } else { 2 });
+                let clear = |c: &Controller| {
+                    e.release_descent_clear(tree, carry, Some(c), 6_050_000, 0)
+                };
+                clear(c).unwrap();
+                let who = c.ids().find(|b| holds.of(*b).is_none()).unwrap();
+                let (mut body, build) = (*c.body(who).unwrap(), c.build(who).unwrap());
+                let to = carry.hoist.unwrap().to.0;
+                body.pose.position = Vec3::new(to.x, 0, to.z);
+                assert!(c.remove(who));
+                c.add_built(humanoid(), body, build).unwrap();
+                assert!(clear(c).is_err(), "somebody is under it");
+            };
+            let ((aside, ..), held) =
+                let_down_then(true, Some((high, Some(0))), alone, &boxes, RESTARTED, stops);
+            assert!(aside.is_some() && !held);
         }
     }
 
