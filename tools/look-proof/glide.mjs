@@ -33,10 +33,10 @@ try {
   const settle = async (ms) => { const t = Date.now(); let was = '', since = t; while (Date.now() - t < ms) { const now = await page.evaluate(() => { const s = window.__soulsEntity, i = s.renderer.info; return `${s.layer?.drawn?.size} ${i.memory.geometries} ${i.memory.textures} ${s.layer?.freezeSettled}`; }); if (now !== was) { was = now; since = Date.now(); } if (Date.now() - since > 4000) return now; await new Promise((r) => setTimeout(r, 250)); } return `not settled: ${was}`; };
   if (o.ride) {   // --ride 0,0.075,0.05: ten seconds of a walk (3 m/s) and of a flight (16 m/s), 30 pictures a second, once for each width of the shadows' soft end
     const rims = o.ride.split(',').map(Number), L = Object.fromEntries(LINES[o.world].map((l) => [l.name, l]));
-    for (const [name, speed] of [['walk', 3], ['flight', 16]]) { const l = L[name], len = Math.hypot(...l.to.map((v, i) => v - l.from[i])), k = Math.min(1, speed * 10 / len), line = { ...l, to: l.from.map((v, i) => v + (l.to[i] - v) * k) };
-      await page.evaluate((l) => window.__glide.place(l), line); say('RIDE', name, await settle(40_000)); let light = null; for (const r of rims) mkdirSync(join(out, `${name}-${r}`), { recursive: true });
-      for (let f = 0; f < 300; f += 20) { const got = await page.evaluate((a) => window.__glide.ride(a.line, a), { line, from: f, n: 20, all: 300, rims }); light = got.light; for (const p of got.out) save(`${name}-${p.r}/${String(p.i).padStart(4, '0')}.jpg`, p.u); }
-      say('RIDDEN', name, `${(len * k).toFixed(0)} m`, light); }
+    for (const [name, speed] of [['walk', 3], ['flight', 16]].filter(([n]) => !o.lines || o.lines.split(',').includes(n))) { const l = L[name], len = Math.hypot(...l.to.map((v, i) => v - l.from[i])), k = Math.min(1, speed * 10 / len), line = { ...l, to: l.from.map((v, i) => v + (l.to[i] - v) * k) };
+      await page.evaluate((l) => window.__glide.place(l), line); say('RIDE', name, await settle(40_000)); let light = null, stood = null; for (const r of rims) mkdirSync(join(out, `${name}-${r}`), { recursive: true });
+      for (let f = 0; f < 300; f += 20) { const got = await page.evaluate((a) => window.__glide.ride(a.line, a), { line, from: f, n: 20, all: 300, rims }); light = got.light; stood = got.stood; for (const p of got.out) save(`${name}-${p.r}/${String(p.i).padStart(4, '0')}.jpg`, p.u); }
+      say('RIDDEN', name, `${(len * k).toFixed(0)} m`, light, 'pictures the page stood still at (picture, width, tries):', stood ?? []); }
     await page.close(); continue;
   }
   if (o.pairs) {   // --pairs 17:00,12:00: at each place the page as it was, with the soft ends, and with both mends; same page, same camera
