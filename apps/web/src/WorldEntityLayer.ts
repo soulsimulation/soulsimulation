@@ -1059,14 +1059,15 @@ export class WorldEntityLayer {
   }
   /** Draw the god thing named `name` where its native twin is (`p`: the recorded engine position), or at its own pose (null).
    *  A thing moored aloft keeps its own height above the ground (drawn y = recorded y + its lift); one standing on the ground
-   *  (lift < 0.5 m) draws at the recorded y, so the cabin floor is where Core stands the riders. */
+   *  (lift < 0.5 m) draws at the recorded y, so the cabin floor is where Core stands the riders. A driven thing always does:
+   *  what is under a boat is the bed of its water (#10758). */
   poseOverride(name: string, p: readonly [number, number, number] | null, yaw?: number) {
     const e = this.entityNamed(name);
     if (!e) return;
     if (!p) { this.overrideYaw.delete(e.id); if (this.overrides.delete(e.id)) { const d = this.drawn.get(e.id); if (d) d.settled = false; } return; }
     const d = this.drawn.get(e.id); if (!d) return;
     const g = this.groundAt(d.to.p.x, d.to.p.z) ?? 0;
-    const v = this.overrides.get(e.id) ?? new THREE.Vector3(); const lift = d.to.p.y - g; v.set(p[0], (lift < 0.5 ? 0 : lift) + p[1], p[2]); this.overrides.set(e.id, v); this.live.add(e.id);  // BALLOON-BODY: a basket standing on the ground draws its floor at the twin's floor (its riders' feet)
+    const v = this.overrides.get(e.id) ?? new THREE.Vector3(); const lift = d.to.p.y - g; v.set(p[0], (lift < 0.5 || drivenThings().has(e.id) ? 0 : lift) + p[1], p[2]); this.overrides.set(e.id, v); this.live.add(e.id);  // BALLOON-BODY: a basket standing on the ground draws its floor at the twin's floor (its riders' feet)
     if (yaw === undefined) this.overrideYaw.delete(e.id); else this.overrideYaw.set(e.id, yaw);
   }
 

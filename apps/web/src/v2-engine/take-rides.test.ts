@@ -400,3 +400,23 @@ test('#4932: the hands of whoever sits where a thing is driven from are on what 
   const bench = drawn('eden:piano_bench@1', 'music/piano_bench.json', 1)(0.8);
   assert.deepEqual([bench.hands, bench.feet], [undefined, null], 'a bench is driven by nobody');
 });
+
+// #10758: a boat floats where it is moored, on a course that stands; steered off, on one that goes, and neither says a heading.
+test('#10758: a rowed boat is drawn where the world has it, once it leaves its mooring, and who is in it sits; a balloon\'s rider stands', async () => {
+  const { coursePlaces } = await import('./course-samples.ts');
+  const start = T0 + 2_000_000, home = [16_000_000, -550_000, 166_000_000] as [number, number, number];
+  const goes: CourseAt = (_f, t) => [BigInt(home[0]), BigInt(home[1]), BigInt(home[2] + Math.max(0, Math.round((Number(t) - start) * 1.5))), 0n, 0n, 0n];
+  const boat = { id: 'w.5', kind: 'eden:rowing_boat@1', parent: 'w.0', slot: null, pos: home, rot, at: null, origin: 'e_boat', course: new Uint8Array([4]) };
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, said('eden:rowing_boat@1', 'vehicles/rowing_boat.json'), boat, { ...body, parent: 'w.5', slot: 1 }], removed: [] } } as never);
+  const play = (from: number, to: number) => { for (let n = from; n < to; n++) { const p = part(n).p; b.receive({ t: 'part', p: { ...p, courses: coursePlaces(goes, [boat], p.from, p.to) } }); } };
+  play(0, 4); assert.equal(drivenThings().has('e_boat'), false, 'moored: the layer draws it as it lies');
+  play(4, 12); assert.equal(drivenThings().has('e_boat'), true, 'rowed out: where the takes have it');
+  for (const [s, gone] of [[1, 0], [4, 3], [5, 4.5]] as const) {
+    const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!, f = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities;
+    assert.deepEqual(f.e_boat.p.map((x) => +x.toFixed(2)), [16, -.55, 166 + gone], `the boat at ${s} s`);
+    const who = f[E], high = (who.state as { seatHeight?: number }).seatHeight;
+    assert.equal(who.activity, 'sit', `seated at ${s} s`); assert.ok(high, 'on a seat');
+    assert.deepEqual([who.p[0], who.p[1] + high!, who.p[2]].map((x) => +x.toFixed(2)), [16, -.16, +(166.1 + gone).toFixed(2)], `at the oars at ${s} s`);
+  }
+});
