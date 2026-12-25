@@ -2823,8 +2823,8 @@ fn feed_out(
     let Some((middle, axis)) = pose else {
         return Ok(None);
     };
-    let seat = || tree.node(tree.handle(part)?)?.parent();
-    let Some(bay) = lies_in.or_else(seat) else {
+    let stands_in = || tree.node(tree.handle(part)?)?.parent();
+    let Some(bay) = lies_in.or_else(stands_in) else {
         return Ok(None);
     };
     let [lo, hi] = load.places();
