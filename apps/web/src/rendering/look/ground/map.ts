@@ -29,6 +29,8 @@ export function regionFor(eye: THREE.Vector3, forward: THREE.Vector3, ground: nu
   return { x: Math.round(x / step) * step, z: Math.round(z / step) * step, size, base: Math.round(ground) };
 }
 
+/** Of grounds painted on the land the picture shows the one drawn last (gen-mesh/soup.ts, `layerOf`), and so does this map. */
+const layer = (mesh: THREE.Object3D) => (mesh.renderOrder > 0 && mesh.renderOrder < 1 ? mesh.renderOrder : 0);
 const WORLD = /* glsl */`
 out vec3 vAt; out vec3 vTint; uniform vec3 uTint;
 void main() {
@@ -172,7 +174,7 @@ export class GroundMap {
         if (!scenes.length || corners > left) { const s = new THREE.Scene(); s.matrixWorldAutoUpdate = false; scenes.push(s); left = CORNERS; } left -= corners;
         const own = wear(mesh, i); let proxy: THREE.Mesh;
         if (many.isInstancedMesh) { const p = proxy = new THREE.InstancedMesh(g, own, 0); p.instanceMatrix = many.instanceMatrix; p.count = many.count; } else proxy = new THREE.Mesh(g, own);
-        proxy.frustumCulled = false; proxy.matrixAutoUpdate = proxy.matrixWorldAutoUpdate = false; proxy.matrixWorld.copy(mesh.matrixWorld); scenes[scenes.length - 1].add(proxy);
+        proxy.renderOrder = layer(mesh); proxy.frustumCulled = false; proxy.matrixAutoUpdate = proxy.matrixWorldAutoUpdate = false; proxy.matrixWorld.copy(mesh.matrixWorld); scenes[scenes.length - 1].add(proxy);
       });
       return scenes;
     };
@@ -189,7 +191,7 @@ export class GroundMap {
       for (let k = 0; k < strips; k++) { quad.material = material; target.scissorTest = strips > 1; target.scissor.set(0, Math.floor(height * k / strips), width, Math.ceil(height / strips)); yield* drawn(() => { renderer.setRenderTarget(target); renderer.render(stage, eye); }); yield; }
       target.scissorTest = false; target.scissor.set(0, 0, width, height);
     };
-    yield* draw(to.colour, NONE, proxies(grounds.map((g) => g.mesh), (mesh) => {
+    yield* draw(to.colour, NONE, proxies(grounds.map((g) => g.mesh).sort((a, b) => layer(a) - layer(b)), (mesh) => {
       const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial, colours = m.vertexColors && !!mesh.geometry.attributes.color, key = `${colours}${m.color?.getHex() ?? 0}`;
       let own = this.paints.get(key); if (!own) this.paints.set(key, own = paint(GROUND, { uBase: this.uBase, uTint: { value: m.color?.clone() ?? new THREE.Color(1, 1, 1) } }, colours)); return own;
     }));
