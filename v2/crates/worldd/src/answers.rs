@@ -7223,6 +7223,8 @@ impl Clock {
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
                         left =
                             crate::undo::said::said(replica.tree(), &self.boot, &hidden, &r, redo);
+                        let whose = crate::undo::said::whose(&r.made, actor, now);
+                        left = crate::undo::said::and(left, whose);
                         sim::edit::Committed {
                             part: r.part,
                             names: BTreeMap::new(),

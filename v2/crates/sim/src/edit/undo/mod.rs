@@ -63,8 +63,14 @@
 //!   turned all the same, or it would shut the older ones.
 //!   A newer edit that took away what the older one had put there gives it back when it is undone in its turn, though
 //!   the older one is undone: each is taken back by itself.
+//! - **Each side by itself.** An operator of the site may edit a world beside its creator ([`replica::operator`]). An
+//!   undo or a redo that names no edit is of the newest one of the asker's own side: the creator's (with a creator's
+//!   before a hand-over, and a helper's), or that operator's. One of another side is turned only by its name. Newer
+//!   edits of another side stand and keep what they wrote, for a redo too, and where all of such an edit stays by them it is
+//!   not turned, as one that is named is not. A new edit clears the redo of its own side alone.
 //! - **Bound.** The history keeps at most [`KEPT_MOST`] bytes of inverse effects (64 MiB, an eighth of today's 512 MB
-//!   journal cap), measured as their encoded size; the oldest batches leave first and can no longer be undone.
+//!   journal cap), measured as their encoded size; the oldest batches leave first, whichever side's they are, and can no
+//!   longer be undone.
 
 mod left;
 #[cfg(test)]
@@ -108,6 +114,10 @@ pub const NOT_KEPT: &str = "undo.not-kept";
 const BEFORE_START_SAYS: &str = "the world has started again since: undo and redo reach only edits made after its last \
      start. What was edited before stands: change it by hand, naming the thing to move, set or remove";
 
+/// Said when only another side has any (the module's notes).
+const OTHERS_SAYS: &str = "none of your own edits is left to turn; the ones kept were made by somebody else who may edit \
+     this world: ask which edits are kept, and name the one to turn";
+
 /// What a refused undo says to do. Never to change something first and to ask again: that change is the creator's newest
 /// edit then, so the next undo takes it back, and the one after is refused as before.
 pub const BY_HAND: &str = "change by hand what should be otherwise";
@@ -145,6 +155,9 @@ struct Write {
 struct Batch {
     /// The sequence of its first effect: how an undo or redo names it.
     first: u64,
+    /// Whose undo and redo it is of, and its number among the edits made: its undo and its redo keep both.
+    side: Side,
+    made: u64,
     /// What it left of the fact that each change of its inverse writes, in their order.
     left: Vec<Left>,
     /// The sky's facts before and after it, of each timer whose facts it set itself.
@@ -154,6 +167,8 @@ struct Batch {
     /// What of it they do not reverse, and what an undo or a redo of it did not reverse before it.
     never: Vec<Stays>,
     turned_never: Vec<Stays>,
+    /// Both ends of each link that its inverse takes away or brings back.
+    joined: BTreeSet<Id>,
     /// The things that were in motion and that its inverse brings back at rest.
     stopped: BTreeSet<Id>,
     /// The timers that were pending on each thing its inverse brings back, or gives the entry back that it borrowed.
@@ -231,6 +246,13 @@ fn by(actor: Actor) -> Option<Id> {
         Actor::Creator(c) => Some(c),
         _ => None,
     }
+}
+
+/// Whose edits an undo with no name reaches (the module's notes): the creator's side, or one operator's, by its id.
+type Side = Option<Id>;
+
+fn side(actor: Actor) -> Side {
+    by(actor).filter(|id| replica::operator::is(*id))
 }
 
 impl Told {
@@ -895,26 +917,29 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Inverse {
             // #8380: a field the batch wrote as rows goes back as the rows it changed.
             let rows = here
                 .filter(|_| rowed.contains_key(&at))
-                .and_then(|h| tree.changed_to(*field, h, was));
-            let change = match rows {
-                Some((rows, len)) => Change::Rows {
-                    node: *id,
-                    field: *field,
-                    rows,
-                    len,
-                },
-                None => Change::Set {
+                .and_then(|h| tree.rows_to(*field, h, was));
+            let changes = match rows {
+                Some(all) => all
+                    .into_iter()
+                    .map(|(rows, len)| Change::Rows {
+                        node: *id,
+                        field: *field,
+                        rows,
+                        len,
+                    })
+                    .collect(),
+                None => vec![Change::Set {
                     node: *id,
                     field: *field,
                     to: to.clone(),
                     by: None,
-                },
+                }],
             };
-            out.push(Write {
+            out.extend(changes.into_iter().map(|change| Write {
                 node: *id,
                 audience: n.audience(),
                 change,
-            });
+            }));
         }
     }
     Inverse {
@@ -1073,6 +1098,15 @@ pub struct Reversed {
     pub stopped: Vec<Id>,
     /// Those of the batch's things that not everybody may be told of, as they were when it was made.
     pub unshown: BTreeSet<Id>,
+    /// Who made the batch, and when.
+    pub made: Made,
+}
+
+/// Who made an edit (none: no creator did), and when.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Made {
+    pub by: Option<Id>,
+    pub at: Micros,
 }
 
 /// What an undo or a redo would write ([`History::preview`]).
@@ -1303,7 +1337,7 @@ pub struct Rewound {
     pub stopped: Option<Refused>,
 }
 
-/// One creator's history in one world: the batches that can be undone and the undos that can be redone.
+/// The history of one world's edits: the batches that can be undone and the undos that can be redone.
 #[derive(Debug)]
 pub struct History {
     done: VecDeque<Arc<Batch>>,
@@ -1320,6 +1354,8 @@ pub struct History {
     /// The `first` the next edit that writes nothing is told by (#8380): counted down from 2^53 - 1, the largest whole
     /// number a JavaScript reader holds exactly, so it is never an effect's sequence nor another kept edit's.
     nothing: u64,
+    /// How many edits were made ([`Batch::made`]).
+    made: u64,
     /// The creators an earlier run of the world took an edit of (#10099).
     earlier: BTreeSet<Id>,
 }
@@ -1353,6 +1389,7 @@ impl History {
             since: Since::default(),
             beside: Beside::new(),
             nothing: NOTHING_TOP,
+            made: 0,
             earlier: BTreeSet::new(),
         }
     }
@@ -1365,15 +1402,19 @@ impl History {
         }
     }
 
-    /// The refusal of an undo (or, with `redo`, a redo) that `actor` asks for when there is none.
+    /// The refusal of an undo (or, with `redo`, a redo) that `actor` asks for when its side has none.
     fn none(&self, redo: bool, actor: Actor) -> Refused {
-        let since = !self.done.is_empty() || !self.undone.is_empty();
+        let own = side(actor);
+        let mut kept = self.done.iter().chain(&self.undone);
+        let since = kept.any(|b| b.side == own);
         let earlier = by(actor).is_some_and(|id| self.earlier.contains(&id));
         let (name, detail) = match redo {
             // Undone since the start or not: what an undo would go on to is from before it.
             false if earlier => (BEFORE_START, BEFORE_START_SAYS),
             true if earlier && !since => (BEFORE_START, BEFORE_START_SAYS),
+            false if !self.done.is_empty() => ("undo.nothing", OTHERS_SAYS),
             false => ("undo.nothing", "no batch to undo"),
+            true if !self.undone.is_empty() => ("undo.nothing-to-redo", OTHERS_SAYS),
             true => ("undo.nothing-to-redo", "no undo to redo"),
         };
         Refused {
@@ -1441,7 +1482,11 @@ impl History {
         when: When,
         closes: Closes<'_>,
     ) {
-        for b in std::mem::take(&mut self.undone) {
+        let own = side(when.actor);
+        let undone = std::mem::take(&mut self.undone).into_iter();
+        let (cleared, others): (Vec<_>, Vec<_>) = undone.partition(|b| b.side == own);
+        self.undone = others;
+        for b in cleared {
             self.since.forget(b.told_of());
         }
         let mut told = Told::of(before, live.tree(), part, closes);
@@ -1455,9 +1500,12 @@ impl History {
         if part.effects.is_empty() {
             self.nothing -= 1;
         }
-        let own: (&Part, &[Write]) = (part, &[]);
-        let mut batch = self.batch(before, live, own, step, told, nothing, &self.beside);
+        let written: (&Part, &[Write]) = (part, &[]);
+        let mut batch = self.batch(before, live, written, step, told, nothing, &self.beside);
+        self.made += 1;
+        (batch.side, batch.made) = (own, self.made);
         batch.goes_with(before);
+        left::lies(live.tree(), &batch.inverse, &mut batch.left);
         batch.kept += batch.rows_size() + batch.stood.size();
         batch.unshown = unshown(batch.told_of(), before, live.tree(), closes);
         self.since.watch(batch.told_of());
@@ -1472,14 +1520,21 @@ impl History {
     }
 
     /// The place among the edits done (or, with `redo`, among those undone) of the one that `actor` asks to turn: the
-    /// newest, or the one of this `first` ([`History::told`]) wherever it is; the refusal when there is none.
+    /// newest of its own side, or the one of this `first` ([`History::told`]) wherever it is; the refusal when there is
+    /// none.
     fn which(&self, redo: bool, of: Option<u64>, actor: Actor) -> Result<usize, Refused> {
         let all = match redo {
             true => self.undone.len(),
             false => self.done.len(),
         };
-        let newest = all.checked_sub(1).ok_or_else(|| self.none(redo, actor))?;
-        let Some(first) = of else { return Ok(newest) };
+        let Some(first) = of else {
+            let own = |i: &usize| self.one(redo, *i).is_some_and(|b| b.side == side(actor));
+            let newest = (0..all).rev().find(own);
+            return newest.ok_or_else(|| self.none(redo, actor));
+        };
+        if all == 0 {
+            return Err(self.none(redo, actor));
+        }
         // From the newest on, where the one that is named mostly is.
         let is = |i: &usize| self.one(redo, *i).is_some_and(|b| b.first == first);
         (0..all).rev().find(is).ok_or_else(|| Refused {
@@ -1495,20 +1550,34 @@ impl History {
     }
 
     /// The facts of the things of the `i`th edit done that newer ones which stand wrote: an undo leaves them, for they are
-    /// those edits' by now, also where one wrote again what this one had. None for the newest, nor for a redo.
+    /// those edits' by now, also where one wrote again what this one had. None for the newest. With `redo`, of the things
+    /// of the `i`th one undone, and only those that another side wrote since it was made: that side's edits cleared no redo.
     fn newer(&self, redo: bool, i: usize) -> Newer {
         let mut newer = Newer::new();
-        if redo || i + 1 >= self.done.len() {
+        let of = self.one(redo, i).expect("one it names");
+        let since: Vec<&Arc<Batch>> = match redo {
+            false => self.done.range(i + 1..).collect(),
+            true => {
+                let others = |b: &&Arc<Batch>| b.side != of.side && b.made > of.made;
+                self.done.iter().filter(others).collect()
+            }
+        };
+        if since.is_empty() {
             return newer;
         }
         // Only the things that another edit kept names too are looked for: few, or none, mostly.
         let mut own: BTreeMap<Id, usize> = BTreeMap::new();
-        for id in self.done[i].told_of() {
+        for id in of.told_of() {
             *own.entry(id).or_default() += 1;
+        }
+        // Both ends of a link are its edit's, whichever of them has it.
+        for b in &since {
+            let ends = b.joined.iter().filter(|id| own.contains_key(id));
+            newer.extend(ends.map(|id| (*id, Fact::Join)));
         }
         own.retain(|id, times| self.since.edits(*id) > *times);
         if !own.is_empty() {
-            for b in self.done.range(i + 1..) {
+            for b in &since {
                 let never = b.never.iter().map(|s| (s.thing, s.fact));
                 let wrote = b.inverse.iter().map(left::fact_of).chain(never);
                 newer.extend(wrote.filter(|(id, _)| own.contains_key(id)));
@@ -1639,9 +1708,27 @@ impl History {
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
         let i = self.which(redo, of, actor)?;
-        let named_one = of.is_some();
+        self.turn_at((redo, i, of.is_some()), live, world, actor, at, found, rule)
+    }
+
+    /// [`History::turn`] of the `i`th edit done, or with `redo` undone, `named_one` when it was asked for by its `first`.
+    #[allow(clippy::too_many_arguments)]
+    fn turn_at(
+        &mut self,
+        (redo, i, named_one): (bool, usize, bool),
+        live: &mut Replica,
+        world: &World,
+        actor: Actor,
+        at: Micros,
+        found: &Found,
+        rule: Rule<'_>,
+    ) -> Result<Reversed, Refused> {
         let b = self.one(redo, i).expect("one it names");
-        let of = (&**b, &self.newer(redo, i));
+        let all = if redo { self.undone.len() } else { self.done.len() };
+        let newer = self.newer(redo, i);
+        // One that another side's edits came after is asked as one that is named.
+        let named_one = named_one || i + 1 < all || !newer.is_empty();
+        let of = (&**b, &newer);
         let (r, next) = self.reverse(of, live, world, actor, at, found, rule, named(redo))?;
         // One that is named and of which all stays is not turned: it can be named again, once what holds it is gone.
         let held = |s: &Stays| !matches!(s.why, Why::Gone | Why::Never);
@@ -1668,7 +1755,8 @@ impl History {
         Ok(r)
     }
 
-    /// Undoes the batches after the newest one named `step` of `build`, newest first, stopping at the first refusal.
+    /// Undoes the asker's own side's batches after the newest one named `step` of `build`, newest first, stopping at the
+    /// first refusal.
     pub fn rewind(
         &mut self,
         live: &mut Replica,
@@ -1690,8 +1778,14 @@ impl History {
             });
         };
         let mut parts = Vec::new();
-        for _ in i + 1..self.done.len() {
-            match self.undo(live, world, actor, at, rule) {
+        let own = self.done.range(i + 1..).filter(|b| b.side == side(actor));
+        let own: Vec<u64> = own.map(|b| b.first).collect();
+        for first in own.into_iter().rev() {
+            let Some(i) = self.done.iter().rposition(|b| b.first == first) else {
+                continue;
+            };
+            let turn = (false, i, false);
+            match self.turn_at(turn, live, world, actor, at, &Found::default(), rule) {
                 Ok(r) => parts.push(r),
                 Err(e) => {
                     return Ok(Rewound {
@@ -1766,12 +1860,14 @@ impl History {
         stand.extend(stands_for(&beside));
         let own: (&Part, &[Write]) = (&part, &again);
         let mut next = self.batch(&before, live, own, b.step.clone(), told, b.first, &stand);
+        (next.side, next.made) = (b.side, b.made);
         // One that stands beside its place, and that `b` found there, goes back to where it found it.
         let found_there = |id: Id, at: Vec3, place: Vec3| {
             let stands = || left::along(&self.beside, id, at);
             !b.put_beside.contains(&id) && at != place && stands().contains(&place)
         };
         left::where_it_was_put(&mut next.inverse, &b.inverse, &b.left, found_there);
+        left::lies(live.tree(), &next.inverse, &mut next.left);
         // What the first undo could not take back the next one cannot either, and says so too.
         for s in &b.turned_never {
             let said = |n: &Stays| (n.thing, n.fact) == (s.thing, s.fact);
@@ -1800,6 +1896,10 @@ impl History {
                 beside,
                 stopped,
                 unshown: b.unshown.clone(),
+                made: Made {
+                    by: b.told.by,
+                    at: b.told.at,
+                },
             },
             next,
         ))
@@ -1874,12 +1974,22 @@ impl History {
             Some((id, before.nodes.get(&id)?.timers.clone()))
         });
         let timers: BTreeMap<_, _> = pending.filter(|(_, t)| !t.is_empty()).collect();
+        let ends = writes.iter().filter_map(|w| match &w.change {
+            Change::Link { ends, .. } => Some(*ends),
+            Change::Unlink { link } => tree.link(*link).map(|(_, ends, ..)| ends),
+            _ => None,
+        });
+        let joined: BTreeSet<Id> = ends.flatten().collect();
         // An id in each batch that names it, and what the history sees of it; and each timer.
         let ids: usize = left.iter().map(|l| l.within().count()).sum();
-        let ids = ids + never.len() + stopped.len();
+        let ids = ids + never.len() + stopped.len() + joined.len();
         let set: usize = timers.values().map(Vec::len).sum();
         let kept = kept + ids * 32 + set * 64;
         let mut b = Batch {
+            // Its maker's: set where it is kept.
+            side: None,
+            made: 0,
+            joined,
             // `nothing` when it wrote nothing: its own number, or that of the batch it undoes or redoes.
             first: part
                 .effects

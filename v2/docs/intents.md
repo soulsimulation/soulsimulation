@@ -124,13 +124,14 @@ prove interrupted pending operations or crash replay.
    with no ground to stand on near enough). With those of #10401, #10422 and #10415,
    `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
    at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why
-   `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it since), `in-use` (things are of the
-   kind it defines), `gone`, `nowhere` (what it was in or joined to is gone), `with` (it only makes sense with 5,
-   which stays: 1 itself where that is another fact of it), `gone-on` (it went behind 5; of a `place` it stays
-   where it is, of `there` it is back) or `behind` (it goes behind 5 on a line again); with `souls:no-undo`, `no-undo`,
-   with `souls:at-rest`, `stopped` of a `place`, and with `souls:put-beside`, `beside` of a `place` (5 stands there by
-   now); and `taken` (5 stands there by now, and there is no other spot for it: it stays where it is, in its shape, or
-   away). 5 is left out where it is not for everyone. Each fact that stays is said
+   `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it or on it since), `in-use` (things are
+   of the kind it defines), `gone`, `nowhere` (what it was in or joined to is gone), `with` (it only makes sense with
+   5, which stays: 1 itself where that is another fact of it; where 5 is the ground, its tiles there were shaped
+   since, or stay), `gone-on` (it went behind 5; of a `place` it stays where it is, of `there` it is back) or `behind`
+   (it goes behind 5 on a line again); with `souls:no-undo`, `no-undo`, with `souls:at-rest`, `stopped` of a `place`,
+   and with `souls:put-beside`, `beside` of a `place` (5 stands there by now); and `taken` (5 stands there by now, and
+   there is no other spot for it: it stays where it is, in its shape, or away). 5 is left out where it is not for
+   everyone. Each fact that stays is said
    once, and again by the undo after a redo for as long as it stays; one of a thing that is not for everyone is
    only counted in the words. A refusal is `{.., 3: 2, 4: reason, 5: version now, 6: [node, ...], 7: operation, 8:
    detail}`, naming what changed since its basis (6 left out when empty), for an
@@ -381,7 +382,14 @@ where it stepped off.
     most 16 values) to the owner's `field` and, with `8`, has that door name it in field 7 (8 left out when none).
     It cuts no wall. A `souls:` type, field 7 or 100, or equal ends are refused `edit.link`; so is a doorway link
     owned by its second end, or one whose row is not in field 22 with at least 5 values. The claim check judges
-    both ends and the door. A node is an id, or the
+    both ends and the door. Rows `{1: 7, 2: node, 3: field, 4: [row, ...]}` (#3728) puts each row in place of the one
+    whose first two values are its own, or after the last. Rows out `{1: 8, 2: node, 3: field, 4: [[first, second,
+    hash], ...]}` (#10541) takes rows out, each named by its first two values and by the SHA-256 of the whole row's
+    encoding as it was put in; the rows that stay keep their order. It needs no history, so it takes back what was laid
+    before the world's last start. All of them go or none: `edit.rows-changed` names one that is another by now or not
+    there. Of the open ground's tiles none goes from under what is on it: `edit.terrain-stands-on` names each thing and
+    the tiles it stands on, a line for each, `edit.terrain-under-soul` each Soul. In the JSON batch its `op` is
+    `rows-out`. A node is an id, or the
     temporary name of one placed earlier in the batch (an integer). A spot is
     `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them (4 left out when none). The kind is
     split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its
@@ -402,7 +410,11 @@ where it stepped off.
     which thing, in what, whether that is a closed container, whether it was undone or redone since, and by whom; at
     most 64, the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the
     public event index keeps silent on a closed container. Who that is the world reads each 30 s, so a hand-over counts
-    within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
+    within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An operator of
+    the site (`replica::operator`, `docs/architecture/godmode.md`) edits, undoes and redoes beside the creator, as an
+    actor of its own, `1: 2` with an id whose counter is 2^45 or more. The world asks the site's directory for each such
+    edit: `not-an-operator` when it says no, `operator.not-confirmed` when it cannot be asked. It is told the kept edits
+    too, but of what is in a closed container only that there is more. An undo's or
     redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
     An undo takes back what its edit wrote and still reads as the edit left it; what has changed since stays and is
     named (rule 8, #10401). A removed thing comes back with its pending timers, due when they were. An undo is in the
@@ -418,9 +430,16 @@ where it stepped off.
     on it by now: the ground's tiles stay and are named with that thing (`taken`), but for what stood there before that
     ground was laid. Nor does it make the ground higher or lower where a building stands by now or a thing rests that it
     doesn't move: the tiles stay, named so, and with them what the edit had lifted or lowered and the places it had laid
-    on them (`with`). While a Soul stands where it would do so, it is refused `edit.terrain-under-soul`, as an edit is. One that is not there to turn, for it was turned already, is refused `undo.not-kept`. So one sent a second
-    time after a late answer, or after an edit from the creator's other window, never reaches an edit that was not
-    meant. A world before it refuses `9` unread, as above.
+    on them (`with`). Nor does it put a thing back into ground that was shaped since, or over it in the air: that
+    thing stays where it is, or away (`with` the ground); and what something was set on since is not taken from under
+    it (`holds`), nor what a newer edit joined from where it was joined. While a Soul stands where it would do so, it
+    is refused `edit.terrain-under-soul`, as an edit is. One that is not there to turn, for it was turned already, is
+    refused `undo.not-kept`. So one sent a second time after a late answer, or after an edit from the creator's other
+    window, never reaches an edit that was not meant. A world before it refuses `9` unread, as above.
+    An undo or a redo with no name is of the newest edit of the asker's own side: the creator's, or that operator's of
+    the site. One of the other side is turned by its name alone, and the receipt says then whose edit it was and how long
+    ago it was made (rule 8: `souls:operators-edit`, to an operator `souls:creators-edit`). What the other side wrote
+    since stays, for a redo too, and a new edit clears the redo of its own side alone.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
