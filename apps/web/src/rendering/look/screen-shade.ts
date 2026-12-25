@@ -55,6 +55,10 @@ export const screenShade = {
   underBodies: 0,
 };
 
+/** The lamps' shade comes with the dark: none while the sun is up, all of it from 3 degrees below. The walk takes the light around
+ *  for a night's; at dusk the sky still gives more, and the shade would be too dark. */
+export const shadeByNight = (height: number | null | undefined) => Math.min(1, Math.max(0, -(height ?? 0) / 3));
+
 // A texel of the small maps stands for one pixel of the scene. Its middle falls just between pixels, where rounding would
 // choose now one, now the other: the hair added makes it the same one everywhere.
 const PIXEL = /* glsl */`
@@ -229,12 +233,12 @@ export class ScreenShade {
     const make = (text: string) => passMaterial(text, { ...uniforms, ...this.own });
     this.near = make(NEAR); this.walk = make(WALK); this.even = make(EVEN(false)); this.last = make(EVEN(true));
   }
-  /** `lit`: the light volume shows something now. */
-  draw({ record: { occlusion: v }, renderer, map, fill, shot }: LookPassContext, lit = false): THREE.Texture {
+  /** `lit`: how far the lamps' shade is there, 0 to 1. */
+  draw({ record: { occlusion: v }, renderer, map, fill, shot }: LookPassContext, lit = 0): THREE.Texture {
     const u = this.own, ratio = renderer.getPixelRatio(), scale = shadeScale(ratio, v.fine), lean = shadeLean(v.quality, ratio, shot);
     u.uReach.value.set(v.contactReach, v.contact, v.wideReach, v.wide); u.uThick.value = v.thickness; u.uStrength.value = v.strength; u.uLeast.value = v.least;
     u.uLines.value = lean ? 1 : 2; u.uSteps.value = lean ? Math.min(7, v.steps) : v.steps;
-    u.uLampWalk.value.set(lit ? v.lamps : 0, v.lampReach, v.lampWide, v.lampClose); u.uLampRise.value = v.lampRise; u.uLampSteps.value = lean ? 4 : 5;
+    u.uLampWalk.value.set(lit * v.lamps, v.lampReach, v.lampWide, v.lampClose); u.uLampRise.value = v.lampRise; u.uLampSteps.value = lean ? 4 : 5;
     const near = map('shade-near', scale, { ...EXACT, count: 2 }), [away, side] = near.textures; side.format = THREE.RGBAFormat; side.type = THREE.HalfFloatType;
     const a = map('shade-a', scale, ONE), b = map('shade-b', scale, ONE), last = map('shade', scale);
     this.cells.value.set(near.width, near.height);

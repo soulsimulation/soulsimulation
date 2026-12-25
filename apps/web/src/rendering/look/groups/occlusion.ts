@@ -1,7 +1,7 @@
 // #9943: soft darkening where things meet, from what is on the screen. The values, and what they do, are in ../screen-shade.ts.
 import type * as THREE from 'three';
 import { registerLookPass } from '../registry.ts';
-import { ScreenShade, screenShade } from '../screen-shade.ts';
+import { ScreenShade, screenShade, shadeByNight } from '../screen-shade.ts';
 import { restUniforms } from '../body-rest.ts';
 import { volumeUniforms } from './volume.ts';
 
@@ -11,5 +11,5 @@ const shades = new WeakMap<THREE.WebGLRenderer, ScreenShade>();
 registerLookPass({
   id: 'occlusion', order: 0, gives: 'shade', ownContact: true, wants: (record) => record.occlusion.strength > 0,
   start: (ctx) => { const { renderer } = ctx, shade = new ScreenShade({ ...ctx, uniforms: { ...ctx.uniforms, ...volumeUniforms, ...restUniforms } }); shades.set(renderer, shade); return () => { shades.delete(renderer); shade.dispose(); }; },
-  draw: (ctx) => shades.get(ctx.renderer)!.draw(ctx, !!volumeUniforms.uVolume.value && Math.max(...volumeUniforms.uVolumeLight.value.toArray()) > 0),
+  draw: (ctx) => shades.get(ctx.renderer)!.draw(ctx, volumeUniforms.uVolume.value && Math.max(...volumeUniforms.uVolumeLight.value.toArray()) > 0 ? shadeByNight(ctx.light.elevation) : 0),
 });
