@@ -173,7 +173,10 @@ What to know before:
 
 - **What it does.** The build the world is pinned to does it, so a build that can goes in first
   (`tiles.build-cannot`). It turns a scratch copy beside the running world, at the lowest priority and within the
-  world's own memory limit; what it took is said. Only then is the world asked and restarted once. That start tries the
+  world's own memory limit; what it took is said. That is the copy's own figure, not what the world's start will hold: a
+  world with 8.4 MB of ground took up to 475 MB there, and the process that served it held 1.4 to 1.6 GiB at most of the
+  2 GiB a world has, before the turn too. So look at what the world holds now, and give it room first where that is
+  close. Only then is the world asked and restarted once. That start tries the
   new form in memory, reads it back and compares every thing and every tile, and its first tick writes one record: field
   168 of the world's root. A checkpoint in the new form follows at once. The world is away for one restart and the compare
   on top; its last line says for how many seconds. Do it before land is laid that needs it, never while an edit is under
@@ -184,7 +187,9 @@ What to know before:
   lays land, until its owner runs `upgrade`. Souls on an older client go on as before.
 - **When it goes wrong.** Before the record is written nothing of the world has changed: it serves as it was, and `deploy
   tiles <world>`, `tiles.step` in its folder and `health.json` (`tiles`) say why. A start killed on the way leaves the
-  old world, or the turned one if the record was written; it is never tried again by itself, so ask again.
+  old world, or the turned one if the record was written; it is never tried again by itself, so ask again. If the record
+  was written, the next start says `turned` once a checkpoint of the world so is on the disk, and `turning` until then: a
+  world that stays there has a disk that takes no checkpoint, and no rollback is allowed before it is put right.
 - **Which builds read it.** After the turn only builds that read blocks. A rollback to one from before is refused,
   `rollback.kept-unread`.
 - **The way back** is `--into-one-piece`, and then the rollback. It loses nothing: what was done since stays, in the world

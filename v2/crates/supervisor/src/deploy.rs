@@ -2029,6 +2029,12 @@ pub fn public_view_after_rollback(old: &Schemas, new: &Schemas) -> Option<String
 pub trait Unit {
     fn restart(&mut self) -> Result<(), String>;
 
+    /// Ends the world's process, for good until [`Unit::restart`]: it has ended when this returns. Asked only by a step
+    /// that must know its start writes nothing more (`crate::tiles`).
+    fn stop(&mut self) -> Result<(), String> {
+        Err("stop: this unit cannot be stopped".into())
+    }
+
     /// `canary.exited` with what it saw once the world's process has ended since [`Unit::restart`], so the canary
     /// waiting for a slow start fails at once on an exit (R17); `None` while it runs, or where it cannot tell.
     fn exited(&mut self) -> Option<String> {
@@ -2076,6 +2082,17 @@ impl Unit for Systemd {
         st.success()
             .then_some(())
             .ok_or_else(|| format!("restart: systemctl restart {unit}: {st}"))
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        let unit = self.unit();
+        let st = Command::new("systemctl")
+            .args(["stop", &unit])
+            .status()
+            .map_err(|e| format!("stop: {e}"))?;
+        st.success()
+            .then_some(())
+            .ok_or_else(|| format!("stop: systemctl stop {unit}: {st}"))
     }
 
     fn exited(&mut self) -> Option<String> {
