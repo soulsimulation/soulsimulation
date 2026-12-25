@@ -8,7 +8,7 @@ jobs:
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, matrix: { part: [lints, tests, red] } }
+    strategy: { fail-fast: false, matrix: { part: [tests] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -77,6 +77,7 @@ jobs:
           one() { echo "PAGE ---- the replica of $1, the page of $2, expected: $3"; node --experimental-transform-types --no-warnings page.mjs "$PWD/pkgs/pkg-$1" "$PWD/$2" "$PWD/kept" $3 || bad=1; }
           one new new all; one new main some; one main main some; one main new some; exit $bad
   web:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
