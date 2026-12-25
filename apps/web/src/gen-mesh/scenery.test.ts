@@ -119,7 +119,7 @@ test('far-land/1: land, strips, roads and sea go on past the horizon, drawn afte
       assert.ok(m.renderOrder > 1e5 && m.renderOrder < 1e6 - 1); assert.equal(m.material.transparent, false, 'among the solid ones, under the mountains'); assert.equal(m.frustumCulled, false); assert.ok(m.userData.cameraTransparent);
       assert.equal(m.material.depthWrite, m.name === 'far land: ground beyond');
       const s = { ...THREE.ShaderLib.standard, uniforms: { ...THREE.ShaderLib.standard.uniforms } as Record<string, unknown> }; m.material.onBeforeCompile(s as never, null as never);
-      for (const text of ['uSkyDepth', 'slope * farAway', 'min(vFogDepth, viewReach)', 'attribute vec']) assert.ok(s.vertexShader.includes(text), `${m.name}: ${text}`); for (const text of ['uFarHaze * uFarLight', 'farGone(vPastView)']) assert.ok(s.fragmentShader.includes(text), text); assert.equal(s.uniforms.uFarSky, FAR_SKY.uFarSky); assert.equal(s.uniforms.uSkyDepth, SKY_DEPTH);
+      for (const text of ['uSkyDepth', 'slope * farAway', 'vFogDepth = min(vFogDepth, viewReach)', 'attribute vec']) assert.ok(s.vertexShader.includes(text), `${m.name}: ${text}`); for (const text of ['uFarHaze * uFarLight', 'farGone(vPastView)']) assert.ok(s.fragmentShader.includes(text), text); assert.equal(s.uniforms.uFarSky, FAR_SKY.uFarSky); assert.equal(s.uniforms.uSkyDepth, SKY_DEPTH);
       assert.ok(!m.geometry.attributes.position.array.some(Number.isNaN) && m.geometry.attributes.normal);
     }
     assert.ok(spread(past.find((m) => /ground/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /sea/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /ways/.test(m.name))!) > 25_000);

@@ -13,7 +13,7 @@ import {GRADE_A,GRADE_B,GRADE_PARS,GRADE_GLSL} from './grade.ts';
 export const ATMOS={value:{x:0,y:.5,z:0,w:0}}; // x cloud-shadow strength, y coverage threshold, zw drift
 export const MIST={value:{x:0,y:0,z:-1.5,w:0}}; // x mist amount, y time (s, wrapped), z base y, w wetness
 export const SHEEN={value:{x:.6,y:.65,z:.7,w:0}}; // xyz sky colour reflected by puddles (linear), w rain intensity
-/** Desert dust: x amount (0..0.5), yz world-clock drift, w reserved. Zero costs no noise fetch. */
+/** Desert dust: x amount (0..0.5), yz world-clock drift, w 1 in a long view (AIR_EASE). Zero costs no noise fetch. */
 export const DUST={value:{x:0,y:0,z:0,w:0}};
 /** Tileable fbm value noise, one texture for all weather patterns (R clouds, G mist, B puddles, A spare):
  * one filtered fetch replaces several procedural noise evaluations per pixel. */
@@ -32,6 +32,9 @@ export function makeAtmosphereNoise(size=128){
  // three clones the uniforms of every lit material, and a cloned texture is sent to the card again: one for all (#10596)
  t.clone=()=>t;return t;
 }
+/** In a long view (sky-depth.ts) the scene's own air eases off between these metres and counts as much as 2,100 m after them, which is
+ *  what the sea and the mountains take of it (gen-mesh/water.ts, AIR_CAP_M). */
+export const AIR_EASE=[1500,2700] as const;
 export const NOISE_MAP={value:null as THREE.Texture|null};
 /** How much of the ground lies in cloud shadow on average, by the coverage threshold (uEdenAtmos.y, .32 to .74): the tile's own mean. */
 export const cloudMean=(y:number)=>.205+(.74-y)*(1.72-.85*(.74-y));
@@ -61,6 +64,11 @@ export function installAtmosphereChunks(){
  // Known interiors stay dry (static rectangles compiled in; evaluated only while the ground is wet).
  const f=(n:number)=>n.toFixed(2),dry='bool edenIndoor(vec3 w){'+INDOOR_RECTS.map(r=>`if(w.x>${f(r[1])}&&w.x<${f(r[3])}&&w.z>${f(r[2])}&&w.z<${f(r[4])}&&w.y<${f(r[5])})return true;`).join('')+'return false;}\n';
  C.fog_pars_fragment+='\n#ifdef USE_FOG\n'+dry+'varying vec3 vEdenAtmosW;\nuniform vec4 uEdenAtmos;\nuniform vec4 uEdenMist;\nuniform vec4 uEdenSheen;\nuniform vec4 uEdenDust;\nuniform sampler2D uEdenNoise;\n'+GRADE_PARS+NOISE+COVER+'#endif\n';
+ // The scene's air (exp² fog) greys the more the farther, without end: in a view of several kilometres a white wall stood before the
+ // mountains. There it eases off (AIR_EASE), and sea, far land and mountains go on with a haze of their own (#10677). In every other
+ // view (uEdenDust.w is 0) nothing is touched.
+ C.fog_fragment=C.fog_fragment.replace('\tfloat fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );',`\tfloat edenAir=vFogDepth;if(uEdenDust.w>0.0){float x=clamp((vFogDepth-${AIR_EASE[0]}.0)/${AIR_EASE[1]-AIR_EASE[0]}.0,0.0,1.0);edenAir=min(vFogDepth,${AIR_EASE[0]}.0)+${AIR_EASE[1]-AIR_EASE[0]}.0*(x-.5*x*x);}
+\tfloat fogFactor = 1.0 - exp( - fogDensity * fogDensity * edenAir * edenAir );`);
  const mix='gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );';
  if(C.fog_fragment.includes(mix))C.fog_fragment=C.fog_fragment.replace(mix,`if(uEdenMist.x>0.0){
   float edenH=max(vEdenAtmosW.y-uEdenMist.z,0.0);

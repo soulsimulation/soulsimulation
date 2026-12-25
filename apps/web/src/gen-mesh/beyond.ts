@@ -42,10 +42,9 @@ vec3 farSky(vec3 d) {
 }
 float farGone(float metres) { return uFarReach > 0.0 ? 1.0 - exp(-pow(max(metres, 0.0) / uFarReach, 1.5)) : 0.0; }`;
 
-/** A copy of `near` that is drawn beyond the view. `over`: laid over the ground there. `capped`: the scene's own air greys it
- *  only as far as it greys such water nearby (water.ts, AIR_CAP_M); else as far as the view goes. `wide`: how much darker the
- *  ground is where its broad patches are. */
-export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: number, over: boolean, capped = false, wide = 0.2): M {
+/** A copy of `near` that is drawn beyond the view. `over`: laid over the ground there. `wide`: how much darker the ground is where its
+ *  broad patches are. */
+export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: number, over: boolean, wide = 0.2): M {
   const m = near.clone(), own = near.onBeforeCompile, key = near.customProgramCacheKey();
   // see-through things are drawn after everything solid; this has to lie under the mountains, so it mixes among the solid ones
   if (near.transparent) { m.transparent = false; m.blending = THREE.CustomBlending; m.blendSrc = THREE.SrcAlphaFactor; m.blendDst = m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor; m.blendSrcAlpha = THREE.OneFactor; }
@@ -59,8 +58,8 @@ export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: numb
   transformed.y = cameraPosition.y + slope * farAway;
   #include <project_vertex>
   gl_Position = projectionMatrix[2][3] == 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(gl_Position.xy, (${FAR_DEPTH} + ${(over ? BEHIND.over : BEHIND.ground).toExponential()}) * gl_Position.w, gl_Position.w); // a map shows no horizon
-  float viewReach = ${capped ? `${AIR_CAP_M}.0` : `max(farP * 0.88, ${AIR_CAP_M}.0)`}; vPastView = max(farAway - viewReach, 0.0); vFarTo = transformed - cameraPosition;`)
-      .replace('#include <fog_vertex>', '#include <fog_vertex>\n#ifdef USE_FOG\nvFogDepth = min(vFogDepth, viewReach);\n#endif');
+  float viewReach = max(farP * 0.88, ${AIR_CAP_M}.0); vPastView = max(farAway - viewReach, 0.0); vFarTo = transformed - cameraPosition;`)
+      .replace('#include <fog_vertex>', `#include <fog_vertex>\n#ifdef USE_FOG\nif (uSkyDepth < 0.999995) vFogDepth = min(vFogDepth, viewReach); // in a long view the air ends by itself (chunks.ts)\n#endif`);
     // the page's sky ends with its grade as everything in the fog does: so does the sky that comes in here
     const graded = THREE.ShaderChunk.fog_pars_fragment.includes('uEdenGradeA') ? GRADE_GLSL : '';
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', () => `#include <common>\nuniform vec3 uFarHaze;\nuniform float uFarVis, uFarLight;\nvarying float vPastView;\nvarying vec3 vFarTo;\n${over ? '' : 'uniform sampler2D uWide;\n'}${FAR_SKY_GLSL}`)
@@ -71,7 +70,7 @@ export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: numb
   { vec2 at = vFarTo.xz + cameraPosition.xz; float lies = texture2D(uWide, at / 3170.0).r * 0.55 + texture2D(uWide, mat2(0.8, 0.6, -0.6, 0.8) * at / 7430.0 + 0.4).b * 0.45;
     diffuseColor.rgb *= 1.0 - ${wide.toFixed(2)} * vec3(1.0, 0.8, 1.1) * smoothstep(0.38, 0.68, lies) * smoothstep(0.0, 900.0, vPastView); }`);
   };
-  m.customProgramCacheKey = () => `${key} beyond${over ? ' over' : ` ${wide}`}${capped ? ' capped' : ''}`;
+  m.customProgramCacheKey = () => `${key} beyond${over ? ' over' : ` ${wide}`}`;
   return m;
 }
 /** Puts a mesh of it there. `order`: the later, the more it lies over the others (all of them before the mountains and the sky). */
@@ -167,5 +166,5 @@ export function plainBeyond(near: THREE.MeshStandardMaterial, cx: number, cz: nu
     if (r < rings && s < spokes) { const i = r * row + s; idx.push(i, i + 1, i + row, i + 1, i + row + 1, i + row); }
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
-  return putBeyond(new THREE.Mesh(g, beyond(near, level, false, false, wide)), 0, 'far land: ground beyond');
+  return putBeyond(new THREE.Mesh(g, beyond(near, level, false, wide)), 0, 'far land: ground beyond');
 }

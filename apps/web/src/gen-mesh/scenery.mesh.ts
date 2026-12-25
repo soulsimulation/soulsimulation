@@ -243,13 +243,13 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         const step = (span * (q - 1) * Math.pow(q, k)) / (qK - 1);
         const join = Math.exp(-out / 45);
         const y = k === 0 ? hEdge : heightAt(x, z) + (hEdge - base) * join;
-        const c = k === 0 ? cEdge : mix(colourAt(x, z, step * 0.6), cEdge, join * 0.85);
+        const c = k === 0 ? cEdge : mix(colourAt(x, z, step * 0.6, sea, strips, sstep(R * 0.55, R, r)), cEdge, join * 0.85);
         const dd = detailAt(x, z, step * 0.6), det: Det = k === 0 ? NO_DET : [dd[0], dd[1], dd[2], dd[3] * (1 - join)];
         b.v(x, y, z, c, det); if (k >= FIRST || k % 4 === 0) far.v(x, y, z, c, det);
       }
       for (let k = K + 1; k < ROWS; k++) {
-        const r = R * Math.pow(WIDER, k - K), x = cx + ca * r, z = cz + sa * r, wide = r * (WIDER - 1), soft = Math.min(wide * 0.3, 400), even = sstep(R, R * 1.8, r); let c: RGB = [0, 0, 0];
-        for (let i = 0; i < 4; i++) { const at = colourAt(x + (h01(s % SEG, k, i) - 0.5) * wide, z + (h01(s % SEG, k, i + 4) - 0.5) * wide, soft, farSea, [], even); c = [c[0] + at[0] / 4, c[1] + at[1] / 4, c[2] + at[2] / 4]; }
+        const r = R * Math.pow(WIDER, k - K), x = cx + ca * r, z = cz + sa * r, wide = r * (WIDER - 1), soft = Math.min(wide * 0.3, 400); let c: RGB = [0, 0, 0];
+        for (let i = 0; i < 4; i++) { const at = colourAt(x + (h01(s % SEG, k, i) - 0.5) * wide, z + (h01(s % SEG, k, i + 4) - 0.5) * wide, soft, farSea, [], 1); c = [c[0] + at[0] / 4, c[1] + at[1] / 4, c[2] + at[2] / 4]; }
         far.v(x, heightAt(x, z, farSea), z, c, detailAt(x, z, soft, farSea, []));
       }
     }
@@ -273,7 +273,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
           const [px, pz] = piece[i], [nx, nz] = nrm[i];
           const j0 = band.o0 === bands[0].o0 ? (vn1(sAt[i] / 37, jseed) - 0.5) * jag : 0, j1 = band.o1 === bands[bands.length - 1].o1 ? (vn1(sAt[i] / 41, jseed + 5) - 0.5) * jag : 0;
           const ids: number[] = [];
-          const thin = narrow(px, pz); for (const o of [(band.o0 + j0) * thin, (band.o1 + j1) * thin]) { const x = px + nx * o, z = pz + nz * o; ids.push(b.v(x, heightAt(x, z) + lift, z, band.col(x, z, o), band.det ?? NO_DET)); }
+          const thin = narrow(px, pz); for (const o of [band.o0 + j0, band.o1 + j1]) { const x = px + nx * o * thin, z = pz + nz * o * thin; ids.push(b.v(x, heightAt(x, z) + lift, z, band.col(x, z, o), band.det ?? NO_DET)); }
           row.push(ids);
         }
         for (let i = 1; i < row.length; i++) {
@@ -300,7 +300,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       // past what is given: on in bends, narrower and more and more as the land it crosses, and gone after a few kilometres
       for (const run of s.ends) {
         const [x0, z0] = run[0], gone = (x: number, z: number, to: number) => sstep(0, to, Math.hypot(x - x0, z - z0)), plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3);
-        ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: hw, col: (x, z) => mix(plain(x, z), colourAt(x, z, 0, farSea, [], 1), gone(x, z, 3000)) }], 0.05, 0, 0, rect, Infinity, (x, z) => 1 - 0.75 * gone(x, z, 3500));
+        const col = (x: number, z: number, o: number) => mix(colourAt(x, z, 0, farSea, [], 1), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
+        ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col }, { o0: 0, o1: hw, col }], 0.05, 0, 0, rect, Infinity, (x, z) => 1 - 0.75 * gone(x, z, 3500));
       }
       b.within(cx, cz, R); if (!b.tris) return;
       const mesh = new THREE.Mesh(b.geometry(), landMat(1 + i)); mesh.name = `far land: strip ${i + 1}`; group.add(mesh); stats.tris += b.tris; stats.draws++;
@@ -379,7 +380,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     const geo = new THREE.ShapeGeometry(shape); geo.rotateX(Math.PI / 2); geo.translate(0, sea.level, 0);
     const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, letGo: { x: cx, z: cz, r: R } }), sea.one ? 'far land: sea water' : 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
-    const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk }), base, true, true); group.addEventListener('removed', () => mat.dispose());
+    const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk * 0.99999 }), base, true);   // of a material that nothing nearby wears: the page works on those (WorldWaterDetail.ts), and a copy would be worked on twice
+    group.addEventListener('removed', () => mat.dispose());
     past.add(putBeyond(waterMesh(on, mat, ''), 2, sea.one ? 'far land: sea water beyond' : 'far land: sea beyond')); stats.tris += on.attributes.position.count / 3; stats.draws++;
   }
   if (over.tris) { past.add(putBeyond(new THREE.Mesh(over.geometry(), beyondMat(base, true)), 1, 'far land: ways beyond')); stats.tris += over.tris; stats.draws++; }
@@ -519,7 +521,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   });
   // foothills: a lower, nearer front range under each range (`foothills` 0 = none), darker, its own ridges
   const ranges: (Range & { front?: boolean })[] = [...given];
-  for (const r of given) if (r.foot > 0) ranges.push({ ...r, d: r.d * 0.72, h: r.h * 0.42 * r.foot * 0.72, c: mul(r.c, 0.86), c2: r.c2 ? mul(r.c2, 0.86) : null, seed: r.seed + 999, profile: null, rough: Math.min(1, r.rough + 0.2), front: true });
+  for (const r of given) if (r.foot > 0) ranges.push({ ...r, d: r.d * 0.9, h: r.h * 0.42 * r.foot * 0.9, c: mul(r.c, 0.86), c2: r.c2 ? mul(r.c2, 0.86) : null, seed: r.seed + 999, profile: null, rough: Math.min(1, r.rough + 0.2), front: true });
   ranges.sort((a, b) => b.d - a.d);   // far first; each nearer range a depth layer in front
   const wo = P.water as Record<string, unknown> | null | undefined;
   const water = wo ? { from: num(wo.from, 135), to: num(wo.to, 225), c: rgb(isHex(wo.c) ? wo.c : '#5d93b8'), far: rgb(isHex(wo.far) ? wo.far : '#a9c7dc') } : null;
