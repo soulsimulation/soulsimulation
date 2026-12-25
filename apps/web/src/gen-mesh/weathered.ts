@@ -39,7 +39,8 @@ const WEATHER = /* glsl */`
    oldRoof=1.-.94*lying*step(0.,n.y)*smoothstep(1.9,2.3,L.y);
 #endif
    vec2 s=mix(vec2(dot(vEdenW.xz,vec2(.8,.6)),vEdenW.y),vEdenW.xz,step(.5,lying));
-   float broad=oldNoise(s,vec2(2.3),px),mid=oldNoise(s+31.,vec2(.55),px),fine=oldNoise(s+7.,vec2(.09),px),grit=oldNoise(s+3.,vec2(.018),px);
+   // the middle size lies askew and bent, or a plain wall shows the noise's squares in rows
+   float broad=oldNoise(s,vec2(2.3),px),mid=oldNoise(mat2(.8,.6,-.6,.8)*s+broad*vec2(1.1,-.8)+31.,vec2(.55),px),fine=oldNoise(s+7.,vec2(.09),px),grit=oldNoise(s+3.,vec2(.018),px);
    float runs=oldNoise(s+13.,mix(vec2(.07,1.3),vec2(.3),lying),px); // what the rain drew down a wall
    // along: metres the way its longest side goes; over: metres across it on this face
    vec3 a=abs(n);float along=axis<.5?L.x:axis<1.5?L.y:L.z,over=axis<.5?(a.y>a.z?L.z:L.y):axis<1.5?(a.x>a.z?L.z:L.x):(a.y>a.x?L.x:L.y),wide=a.x>a.z?L.z:L.x;
