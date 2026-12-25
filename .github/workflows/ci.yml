@@ -22,5 +22,5 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: git log -1 --format=%H
-      - env: { RUN: "${{ matrix.p.run }}" }
+      - env: { RUN: "${{ matrix.p.run }}", GH_TOKEN: "${{ github.token }}" } # as ci.yml gives the client leg; contents: read
         run: bash -o pipefail -c "$RUN"
