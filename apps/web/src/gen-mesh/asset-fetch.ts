@@ -34,8 +34,8 @@ async function decodeImages(buf, n) {
 }
 // Header waits include the native connection queue shared with page asset downloads; allow a finite minute.
 // The second request starts after 4 s: to the world's own copy when the first went to the CDN, else to the same address.
-// #10596: to the same address only once the world has been silent that long (while it sends anything, a file is waiting its
-// turn on a slow line), or after QUEUE_MS in any case. Chromium's cache holds a second request for the same address back
+// #10596: to the same address only once nothing has come from anywhere for that long (while anything comes, a file is waiting
+// its turn on a slow line), or after QUEUE_MS in any case. Chromium's cache holds a second request for the same address back
 // for up to 20 s, and cutting that one off throws away the copy the first is writing. So it goes past the cache (no-store).
 // Body deadlines measure twelve seconds of inactivity,
 // not total transfer time, so a slow connection that keeps delivering bytes can finish without a size/quality change.
@@ -43,7 +43,7 @@ const HEDGE_MS = 4000, QUEUE_MS = 20000, HEADER_WAIT_MS = 60000, STALL_MS = 1200
 // #10314: a CDN that sends heads and then no bytes. Until it has sent the first byte of any file of this page, a body
 // waits only as long as a head does; after that a file may wait its turn on a slow line, and only STALL_MS holds.
 let cdnSends = false;
-let heard = 0;   // when the world itself, not the CDN, last sent this worker anything
+let heard = 0;   // when anything last came to this worker, from either host
 const running = new Map();
 const abortError = () => new DOMException('asset request aborted', 'AbortError');
 function cancelResponse(r) { try { if (r.body) void r.body.cancel().catch(() => {}); } catch (_) {} }
@@ -64,7 +64,7 @@ function headers(run, job) {
     Promise.resolve().then(() => { ctl.signal.throwIfAborted(); return run(ctl.signal); }).then((r) => {
       // A failed hedge must not beat a successful sibling that is still waiting for its headers.
       if (!r.ok) { const e = Object.assign(new Error('HTTP ' + r.status), { status: r.status }); cancelResponse(r); finish(e); ctl.abort(e); }
-      else { if (!run.cdn) heard = Date.now(); finish(null, r); }
+      else { heard = Date.now(); finish(null, r); }
     }, (e) => finish(e));
   });
   return { ctl, promise };
@@ -110,7 +110,7 @@ async function body(id, got, max, job) {
       const { done, value } = await Promise.race([reader.read(), stopped]); if (done) break;
       if (!value.byteLength) continue;
       if (got.cdn) cdnSends = true;
-      else heard = Date.now();
+      heard = Date.now();
       arm(); loaded += value.byteLength;
       if (loaded > max) { stop(new Error('asset length mismatch')); return null; }
       parts.push(value);

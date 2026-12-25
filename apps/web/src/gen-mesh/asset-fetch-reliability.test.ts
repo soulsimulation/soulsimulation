@@ -277,3 +277,12 @@ test('two hosts: the own copy is asked for after 4 s, though the shared host sen
   for (const end = Date.now() + 5000; terminal(w).length < 2 && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 1));
   assert.ok(terminal(w).every((m) => !m.error)); clean(w);
 });
+test('two hosts: a file the shared host sent wrong is asked for once from the world, while the line is busy with other files', async () => {
+  const w = runtime((url, _init, clock) => url === cdnUrl ? Promise.resolve(new Response(new Uint8Array([9, 9, 9, 9]))) : url === cdnOther.url ? Promise.resolve(flowing(clock, 15_000)) : new Promise(() => {}), undefined, { crypto: slowDigest });
+  void w.send({ id: 2, url: other, cdn: { ...cdnOther, bytes: 100 } }); void w.send({ id: 1, url: origin, cdn });
+  const own = () => asked(w).filter((u) => u === origin).length;
+  for (const end = Date.now() + 5000; own() < 1 && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 1));
+  await w.clock.tick(14_000); assert.equal(own(), 1, 'the world is silent, the line is not');
+  await w.clock.tick(6000); assert.equal(own(), 2, 'after 20 s in any case'); assert.equal(w.requests.at(-1)!.cache, 'no-store');
+  void w.send({ id: 1, cancel: true }); void w.send({ id: 2, cancel: true }); await flush();
+});
