@@ -86,6 +86,9 @@ vec4 groundBend( vec2 gp ) { return vec4( ( groundSoft( gp, 19.0, vec2( 0.37, 0.
 export const GROUND_PARS = GROUND_READ + /* glsl */`
 uniform sampler2D uGroundColour, uGroundField, uGroundLand, uGroundFar, uGroundBend;
 uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse; uniform vec4 uGroundDry;
+#ifdef GROUND_TRACK
+varying vec3 vGroundAcross;
+#endif
 /** A material tinted by the ground's own colour, as bright as it was. */
 vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ), own * what, uGroundMix.z ); }
 `;
@@ -118,6 +121,9 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   if ( gMap > 0.0 ) {
     field = texture2D( uGroundField, gUv ) * gMap; land = texture2D( uGroundLand, gUv ) * gMap; bend = texture2D( uGroundBend, gUv ) * gMap;
     tended = field.a; vec4 other = texture2D( uGroundColour, gUv ); gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) * ( 1.0 - uGroundMix.z ) ); // made of its own colour: as sharp as the mesh has it
+    #ifdef GROUND_TRACK
+    gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) ); // of the ground under it
+    #endif
     if ( tended > 0.01 && tended < 0.99 && uGroundMix.x > 0.0 ) {
       // which way the floor lies, and how many metres off its edge is: the map holds a soft step of known width
       vec2 e = vec2( 0.75 * uGroundRegion.z, 0.0 ), over = vec2( texture2D( uGroundField, gUv + e.xy ).a - texture2D( uGroundField, gUv - e.xy ).a, texture2D( uGroundField, gUv + e.yx ).a - texture2D( uGroundField, gUv - e.yx ).a );
@@ -182,22 +188,35 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   }
 
   // thin crust, broken into flakes and clods
-  float dry = uGroundDry.x, split = 0.0, trod = uGroundDry.z * open * smoothstep( 0.30, 0.72, land.w + ( fine.x - 0.5 ) * 0.30 + ( soft.y - 0.5 ) * 0.35 );
+  float dry = uGroundDry.x, split = 0.0, pressed = 0.0, rim = 0.0, trod = uGroundDry.z * open * smoothstep( 0.30, 0.72, land.w + ( fine.x - 0.5 ) * 0.30 + ( soft.y - 0.5 ) * 0.35 );
   #ifdef GROUND_TRACK
-  { // worn away in places, down to the grain; far off, where no grain can be seen, whole again
-    float worn_ = ( lumps.z - 0.45 ) * 0.9 + ( lumps2.z - 0.45 ) * 1.2 + ( fine.y - 0.5 ) * 1.1 + ( grains.w - 0.4 ) * 0.25; if ( worn_ > 0.20 ) discard;
-    trod = max( trod, 0.85 ); }
+  { // a wheel has pressed it flat and pushed a low rim up on both sides; its edge runs out in crumbs, and in places it is worn away
+    const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); float across = abs( vGroundAcross.x ) + ( lumps.z - 0.45 ) * 0.42 + ( fine.y - 0.5 ) * 0.20 + ( grains.w - 0.4 ) * 0.10;
+    pressed = mix( 1.0, smoothstep( 0.02, 0.10, 1.0 - dot( groundOwn, k ) / max( dot( gBase, k ), 0.02 ) ), gMap ) * smoothstep( 0.34, 0.20, ( lumps2.z - 0.45 ) * 0.9 + ( fine.x - 0.5 ) * 0.9 + 0.20 );
+    if ( across > 0.97 || pressed < 0.04 + 0.5 * grains.w * SEEN( 0.02 ) ) discard;
+    float up = clamp( ( across - 0.52 ) / 0.26, 0.0, 1.0 ), down = clamp( ( across - 0.78 ) / 0.19, 0.0, 1.0 ); rim = smoothstep( 0.0, 1.0, up ) * ( 1.0 - smoothstep( 0.0, 1.0, down ) ) * pressed;
+    gS += vGroundAcross.yz * sign( vGroundAcross.x ) * ( up * ( 1.0 - up ) * 1.5 - down * ( 1.0 - down ) * 1.7 ) * pressed * SEEN( 0.05 );
+    trod = 1.0; }
   #endif
   vec4 crust = vec4( 0.0 ), broad = vec4( 0.0, 0.0, 0.8, 0.5 );
   // a lake bed dries out in some places before others: there it stays dark, smooth and whole for longer
   float damp = uGroundDry.y * open * ( 1.0 - dune ) * ( 1.0 - trod ) * smoothstep( 0.48, 0.66, land.y + ( fine.x - 0.5 ) * 0.22 + ( lumps2.z - 0.45 ) * 0.16 );
-  float crusted = uGroundRelief.y * packed_ * ( 1.0 - steep ) * smoothstep( 0.46 - 0.20 * dry, 0.62 - 0.12 * dry, soft.x * 0.40 + fine.x * 0.40 + lumps2.z * 0.22 ) * ( 1.0 - trod ) * SEEN( 0.10 );
-  if ( crusted > 0.01 ) { crust = groundAt( gp, ${per(TILE.crust)}, ${f(LAYER.crust)}, vec2( 0.7431, 0.6691 ), vec2( 0.0 ) ); gS += crust.xy * crusted * 0.85; }
+  // and it splits in fields tens of metres wide, into large plates here and small ones there; between them it is smooth, or sand has blown over it
+  float cracked = 1.0, plate = 1.0; vec4 vast = vec4( 0.5 );
+  if ( dry > 0.0 ) {
+    vast = groundRaw( gp, 1.0 / 310.0, vec2( 0.4540, 0.8910 ) ); float field_ = vast.x * 0.55 + soft.x * 0.28 + fine.x * 0.17 - 0.5; plate = field_ > 0.0 ? 1.0 : 1.9;
+    cracked = mix( 1.0, smoothstep( 0.012, 0.045, abs( field_ ) + ( lumps2.z - 0.45 ) * 0.03 ) * smoothstep( 0.60, 0.52, vast.y * 0.68 + soft.y * 0.20 + fine.w * 0.12 ), dry );
+  }
+  float crusted = uGroundRelief.y * packed_ * ( 1.0 - steep ) * mix( smoothstep( 0.46, 0.62, soft.x * 0.40 + fine.x * 0.40 + lumps2.z * 0.22 ), cracked, dry ) * ( 1.0 - trod ) * SEEN( 0.10 * plate );
+  #ifdef GROUND_TRACK
+  crusted = 0.55 * dry * pressed * ( 1.0 - rim ) * smoothstep( 0.35, 0.60, fine.z ) * SEEN( 0.05 ); plate = 0.42; // what is left of the plates under a wheel
+  #endif
+  if ( crusted > 0.01 ) { crust = groundAt( gp, ${per(TILE.crust)} / plate, ${f(LAYER.crust)}, vec2( 0.7431, 0.6691 ), vec2( 0.0 ) ); gS += crust.xy * crusted * 0.85; }
   if ( dry > 0.0 ) { // its plates again some three times as wide, faint, from some eight metres on: what is left of them there
-    float wide_ = dry * packed_ * ( 1.0 - trod ) * SEEN( 0.32 ) * smoothstep( 0.006, 0.020, gPixel ); if ( wide_ > 0.0 ) { broad = mix( broad, groundAt( gp, ${per(TILE.crust * 3.3)}, ${f(LAYER.crust)}, vec2( 0.3420, 0.9397 ), vec2( 0.17, 0.59 ) ), wide_ ); gS += broad.xy * 0.18 * wide_; }
+    float wide_ = dry * packed_ * cracked * ( 1.0 - trod ) * SEEN( 0.32 ) * smoothstep( 0.006, 0.020, gPixel ); if ( wide_ > 0.0 ) { broad = mix( broad, groundAt( gp, ${per(TILE.crust * 3.3)}, ${f(LAYER.crust)}, vec2( 0.3420, 0.9397 ), vec2( 0.17, 0.59 ) ), wide_ ); gS += broad.xy * 0.18 * wide_; }
     split = dry * crusted; crusted *= 1.0 - dry;
   }
-  float settled = uGroundRelief.z * ( 1.0 - 0.55 * gather ) * ( 1.0 - 0.45 * dune ) * ( 1.0 - 0.75 * rocky );
+  float settled = ( 1.0 + 1.3 * rim ) * uGroundRelief.z * ( 1.0 - 0.55 * gather ) * ( 1.0 - 0.45 * dune ) * ( 1.0 - 0.75 * rocky );
   gS += lumps.xy * 0.58 * settled + lumps2.xy * 0.62 * settled + grains.xy * 0.55 * uGroundRelief.w * ( 1.0 - 0.7 * rocky );
 
   // rubble: stones of a hand to a forearm, as a pattern where real ones (stones.ts) are no longer drawn; in loose fields
@@ -220,7 +239,8 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   float share = 0.20 + 0.50 * wild * smoothstep( 0.05, 0.95, land.z + ( wisp - 0.5 ) * 0.7 + ( fine.x - 0.5 ) * 0.35 + ( lumps2.z - 0.45 ) * 0.25 ) + 0.26 * dune + ( wisp - 0.5 ) * 0.40 - facing * 0.10
     + ( large.z - 0.45 ) * 0.45 * swell + ( ripple.z - 0.45 ) * 0.42 * rippled - ( lumps2.z < 0.45 ? 0.08 : 0.0 ) * settled;
   share = mix( share, 0.44 + ( soft.x - 0.5 ) * 0.55 + ( fine.x - 0.5 ) * 0.35 + ( lumps.z - 0.5 ) * 0.35, tended );
-  share += trod * ( 0.22 + ( fine.z - 0.5 ) * 0.5 ); // where feet go the crust is broken to dust
+  share += trod * ( 0.22 + ( fine.z - 0.5 ) * 0.5 ) * ( 1.0 - 0.8 * rim ); // where feet go the crust is broken to dust
+  share += dry * open * ( ( 1.0 - cracked ) * 0.42 + ( vast.z - 0.5 ) * 0.9 ); // blown sand, in sheets of its own
   share -= 0.60 * gather * uGroundMix.y + 0.10 * crusted * crust.w;
   #ifdef GROUND_TAIL
   share -= 0.30;
@@ -245,11 +265,11 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   gBase = mix( gBase, gSand * 0.80, strewn * 0.62 );
   if ( dry > 0.0 ) { // plates of slightly different tone, dark in the gaps; blown sand lies in the gaps of some
     float gap = smoothstep( 0.55, 0.12, crust.z ), filled = smoothstep( 0.30, 0.70, 0.6 * gDark + 0.9 * ( fine.z - 0.5 ) + 0.7 * ( soft.z - 0.5 ) + 0.18 );
-    gLight *= mix( 1.0, ( 0.93 + 0.16 * crust.w ) * ( 1.0 - 0.56 * gap * ( 1.0 - 0.8 * filled ) ), split );
+    gLight *= mix( 1.0, ( 0.93 + 0.16 * crust.w ) * ( 1.0 - 0.50 * gap * ( 1.0 - 0.8 * filled ) ), split );
     gLight *= mix( 1.0, ( 0.94 + 0.12 * broad.w ) * ( 1.0 - 0.22 * smoothstep( 0.55, 0.12, broad.z ) ), 1.0 - filled );
     gBase *= mix( vec3( 1.0 + 0.14 * dry ), vec3( 0.82, 0.79, 0.76 ), damp ); // the dry crust is a little paler than the whole, which keeps its brightness
   }
-  gBase *= gLight * mix( 1.0, uGroundOwn.w, tended );
+  gBase *= gLight * mix( 1.0, uGroundOwn.w, tended ) * ( 1.0 - 0.10 * pressed * ( 1.0 - rim ) + 0.05 * rim );
   gBase *= 1.0 - 0.30 * smoothstep( 0.16, 0.50, field.r ); // where a thing stands on it, little of the sky reaches the ground
   // the land goes on in a mesh and a picture that this does not reach: far off it is the page's own colour again
   diffuseColor.rgb = mix( gBase, groundOwn, uGroundOwn.z * smoothstep( 350.0, 1500.0, gFar ) );
@@ -265,3 +285,6 @@ float groundSparkle = 0.0, groundTouch = 0.0;
 }`;
 /** With the sun's share of light known (shadows and all), the flashing grains. */
 export const GROUND_LIT = 'reflectedLight.directDiffuse *= 1.0 - groundTouch; reflectedLight.directSpecular += groundSparkle * reflectedLight.directDiffuse / max( vec3( 0.02 ), diffuseColor.rgb ) * 2.2;';
+/** A track's strip says of each point how far across it lies, -1 to 1, and which way that is (groups/ground.ts, `across`). */
+export const TRACK_VERTEX_PARS = '#ifdef GROUND_TRACK\nattribute vec3 lookAcross;\nvarying vec3 vGroundAcross;\n#endif';
+export const TRACK_VERTEX = '#ifdef GROUND_TRACK\nvGroundAcross = vec3( lookAcross.x, ( mat3( modelMatrix ) * vec3( lookAcross.y, 0.0, lookAcross.z ) ).xz );\n#endif';

@@ -69,13 +69,16 @@ vec2 relief( vec2 uv ) {
     float lump = clod.x * ${(TILE.crust).toFixed(3)} / 40.0 * ( 0.35 + 0.7 * noise( uv, 90, 97 ) );
     return vec2( max( high, lump ) + 0.007 * fbm( uv, 18, 31, 5 ), clamp( max( lie, 0.5 * smoothstep( 0.05, 0.25, clod.x ) ), 0.0, 1.0 ) );
   }
-  if ( uLayer == ${LAYER.crust + 100} ) { // mud that dried and shrank: plates of a hand to a forearm, split again within, their rims curled up a little
-    vec2 bent = uv + 0.020 * vec2( fbm( uv, 11, 3, 4 ) - 0.5, fbm( uv, 11, 13, 4 ) - 0.5 ) + 0.004 * vec2( fbm( uv, 60, 23, 3 ) - 0.5, fbm( uv, 60, 33, 3 ) - 0.5 );
-    vec2 slab = plates( bent, 9, 281 ), part = plates( bent, 21, 291 );
-    float gape = 0.008 + 0.018 * noise( uv, 8, 295 ), fine = 0.010 + 0.026 * noise( uv, 13, 297 ), some = smoothstep( 0.42, 0.60, noise( uv, 9, 299 ) + 0.25 * ( hash( ivec2( int( slab.y * 9999.0 ), 3 ), 301 ) - 0.5 ) );
-    float whole = smoothstep( gape, gape + 0.020, slab.x ) * mix( 1.0, smoothstep( fine, fine + 0.035, part.x ), some );
-    float curl = exp( - max( slab.x - gape, 0.0 ) * 14.0 ) * 0.0022 + some * exp( - max( part.x - fine, 0.0 ) * 12.0 ) * 0.0012;
-    return vec2( whole * ( 0.0068 + 0.0016 * slab.y + curl ) + 0.0016 * fbm( uv, 40, 303, 4 ), clamp( 0.55 * slab.y + 0.25 * part.y + 0.2 * fbm( uv, 15, 305, 4 ), 0.0, 1.0 ) );
+  if ( uLayer == ${LAYER.crust + 100} ) { // mud that dried and shrank: plates of a forearm; some of them split into hands, some of those into fingers. A split ends at its plate's own border
+    vec2 bent = uv + 0.024 * vec2( fbm( uv, 9, 3, 4 ) - 0.5, fbm( uv, 9, 13, 4 ) - 0.5 ) + 0.005 * vec2( fbm( uv, 48, 23, 3 ) - 0.5, fbm( uv, 48, 33, 3 ) - 0.5 );
+    vec2 slab = plates( bent, 9, 281 ), part = plates( bent, 21, 291 ), bit = plates( bent, 40, 311 );
+    float cut = step( 0.42, fract( slab.y * 7.31 ) ), again = cut * step( 0.66, fract( slab.y * 23.7 ) * 0.6 + fract( part.y * 5.3 ) * 0.4 );
+    // most cracks are a hair, a few gape
+    float gape = 0.002 + 0.034 * pow( noise( uv, 7, 295 ), 4.0 ), fine = 0.002 + 0.020 * pow( noise( uv, 11, 297 ), 3.0 );
+    float whole = mix( 0.40 * ( 1.0 - smoothstep( 0.003, 0.012, gape ) ), 1.0, smoothstep( gape, gape + 0.011, slab.x ) );
+    whole *= mix( 1.0, mix( 0.35, 1.0, smoothstep( fine, fine + 0.024, part.x ) ), cut ) * mix( 1.0, mix( 0.50, 1.0, smoothstep( 0.004, 0.045, bit.x ) ), again );
+    float curl = exp( - max( slab.x - gape, 0.0 ) * 14.0 ) * 0.0018 * smoothstep( 0.004, 0.020, gape ) + cut * exp( - max( part.x - fine, 0.0 ) * 12.0 ) * 0.0007;
+    return vec2( whole * ( 0.0068 + 0.0014 * slab.y + curl ) + 0.0016 * fbm( uv, 40, 303, 4 ), clamp( 0.55 * slab.y + 0.25 * part.y + 0.2 * fbm( uv, 15, 305, 4 ), 0.0, 1.0 ) );
   }
   if ( uLayer == ${LAYER.bedrock} ) { // flat slabs of layered stone, split along straight joints, worn and pitted
     vec2 bent = uv + 0.16 * vec2( fbm( uv, 4, 3, 6 ) - 0.5, fbm( uv, 4, 13, 6 ) - 0.5 ) + 0.02 * vec2( fbm( uv, 27, 23, 4 ) - 0.5, fbm( uv, 27, 33, 4 ) - 0.5 ); vec2 slab = plates( bent, 4, 181 ), part = plates( bent, 11, 191 );

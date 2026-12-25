@@ -17,7 +17,7 @@ import { farBy } from '../ground/far-desk.ts';
 import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUniforms, Skyline } from '../ground/skyline.ts';
 import { Strewn } from '../ground/strewn.ts';
 import { luma } from '../sky/air.ts';
-import { GROUND_LIT, GROUND_MAIN, GROUND_OWN, GROUND_PARS, groundUniforms } from '../ground/surface.ts';
+import { GROUND_LIT, GROUND_MAIN, GROUND_OWN, GROUND_PARS, groundUniforms, TRACK_VERTEX, TRACK_VERTEX_PARS } from '../ground/surface.ts';
 import { lookMatches } from './subjects.ts';
 
 export const ground = {
@@ -76,6 +76,7 @@ registerLookPatch({
   id: 'ground', order: 60, uniforms: groundUniforms,
   applies: (material, _object, _record, tier) => tier === 'full' && grounds.has(material),
   patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')
+    && insertShaderText(shader, 'vertexShader', '#include <common>', TRACK_VERTEX_PARS) && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', TRACK_VERTEX)
     && insertShaderText(shader, 'fragmentShader', '#include <common>', GROUND_PARS)
     && insertShaderText(shader, 'fragmentShader', '#include <color_fragment>', GROUND_OWN)
     && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', GROUND_MAIN)
@@ -167,6 +168,18 @@ function readySkyline(renderer: THREE.WebGLRenderer, scene: THREE.Scene, until: 
 }
 const SEEK_MS = 100; let soughtAt = -Infinity, lamp: THREE.DirectionalLight | null = null, behind: (() => void) | null = null;
 
+/** Of a strip of triangles, how far across it each corner lies, -1 or 1, and the way across: the shortest side of a triangle goes from
+ *  edge to edge, and its third corner is on the edge it is nearer to. Which edge is which may differ from one triangle to the next:
+ *  a track is the same on both. */
+export function across(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): Float32Array {
+  const out = new Float32Array(position.count * 3), far = (a: number, b: number) => Math.hypot(position.getX(a) - position.getX(b), position.getZ(a) - position.getZ(b));
+  for (let i = 0; i + 2 < position.count; i += 3) {
+    const [a, b, c] = ([[i, i + 1, i + 2], [i + 1, i + 2, i], [i + 2, i, i + 1]] as const).reduce((s, t) => far(t[0], t[1]) < far(s[0], s[1]) ? t : s), wide = far(a, b) || 1;
+    const x = (position.getX(b) - position.getX(a)) / wide, z = (position.getZ(b) - position.getZ(a)) / wide;
+    for (const [corner, side] of [[a, -1], [b, 1], [c, far(c, a) < far(c, b) ? -1 : 1]]) out.set([side, x, z], corner * 3);
+  }
+  return out;
+}
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
  *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
 function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], tracks: readonly string[]) {
@@ -175,6 +188,7 @@ function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], tracks:
     if (Array.isArray(mesh.material) || grounds.has(mesh.material)) continue;
     const was = mesh.material, track = lookMatches(tracks, was, mesh), over = !track && lookMatches(tended, was, mesh), made = track ? pressed : over ? above : copies; let now = made.get(was);
     if (!now) { now = was.clone(); now.name = 'look ground'; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } if (track) now.defines = { ...now.defines, GROUND_TRACK: '' }; grounds.add(now); made.set(was, now); }
+    if (track && !mesh.geometry.attributes.lookAcross && !mesh.geometry.index) mesh.geometry.setAttribute('lookAcross', new THREE.BufferAttribute(across(mesh.geometry.attributes.position), 3));
     mesh.material = now; worn.push({ mesh, was, now });
   }
 }
@@ -225,7 +239,7 @@ registerLookFrame({
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
       if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
         why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
-        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind, trodden: v.trodden > 0 }, detail.texture, changes, camera.position);
+        map.start(renderer, region, worn.filter((w) => !w.now.defines?.GROUND_TRACK).map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind, trodden: v.trodden > 0 }, detail.texture, changes, camera.position);
         if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); }
         if (!drift) { drift = new Drift(wear); scene.add(drift.group); }
         drift.touch(changes); still.drew(); changes = [];
