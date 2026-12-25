@@ -3144,7 +3144,32 @@ impl Engine {
                             !(fresh && low(&was)) && comes_to(b, m.body, *node, *at)
                         })
                     };
+                    self.hand_up_plans.found_none();
                     let mut next = work(&free);
+                    // #9142: a part that those who come first find no way to hand up is asked for with others of them in
+                    // their stead: who fits where it is raised, and who above, is not alike for a wide or a tall one.
+                    if self.hand_up_plans.found_none() {
+                        let all: Vec<_> =
+                            free.iter().map(|m| hand_up::frame_of(c, m.body)).collect();
+                        let mut other = None;
+                        for order in hand_up::orders(&all) {
+                            if self.hand_up_plans.waits() {
+                                break;
+                            }
+                            let order: Vec<_> = order.into_iter().map(|k| free[k]).collect();
+                            let work = work(&order);
+                            let none = self.hand_up_plans.found_none();
+                            if work.is_ok() && (!none || next.is_err() && other.is_none()) {
+                                other = Some((work, order));
+                            }
+                            if other.is_some() && !none {
+                                break;
+                            }
+                        }
+                        if let Some(other) = other {
+                            (next, free) = other;
+                        }
+                    }
                     // #8145: where all that is left needs a place that one was kept off for its head alone, another goes
                     // there in its stead: one with nothing to do, the lowest head first, else the one whose place is
                     // nearest to it, for that.
@@ -5531,8 +5556,10 @@ impl Engine {
                     let crew = crew_of(self.entries.get(plain(g.kind())))?;
                     let [[back, _], [front, _]] = carry_places(load, crew.as_ref())?;
                     // With too few to do it, as if one of them were as many as it takes: how many that is gets said.
+                    // The least of them, for whoever is still to come may be no larger.
                     let mut who: Vec<Id> = free.iter().map(|m| m.body).collect();
-                    let first = members.first().map(|m| m.body);
+                    let first = members.iter().map(|m| m.body);
+                    let first = first.min_by_key(|m| hand_up::frame_of(c, *m));
                     let more = std::iter::repeat_n(first, carry + hand_up::MOST_ABOVE).flatten();
                     who.extend(more);
                     who.truncate(carry + hand_up::MOST_ABOVE);
@@ -5554,11 +5581,20 @@ impl Engine {
                     above(slot, g).map_err(|in_way| match in_way {
                         Some(who) => part_blocked(tree, &self.closed, who, part, "taken over"),
                         None => {
-                            let said = format!(
+                            let mut said = format!(
                                 "nobody on the ground reaches {} into its place, and no place on the floors here \
                                  serves to take it over from there",
                                 show(part)
                             );
+                            // Whoever of them does what, for each order of them is asked for: it takes somebody else.
+                            let large = free.iter().map(|m| m.body);
+                            let large = large.filter(|m| hand_up::is_large(hand_up::frame_of(c, *m)));
+                            let large = large.map(|m| seen_as(tree, &self.closed, m));
+                            let large: Vec<String> = large.take(2).collect();
+                            if !large.is_empty() {
+                                said += "; next: one no wider or taller than most joins, or takes the place of ";
+                                said += &large.join(" or ");
+                            }
                             refusal(NOBODY_REACHES, said)
                         }
                     })?
@@ -6608,15 +6644,20 @@ fn invalid_station() -> Refusal {
     )
 }
 
-/// `who` stands where `part` would be lifted from, or taken over from those who raise it (`what`): named as it may be
-/// shown ([`super::shown_as`], never a body in a closed container), and only when everyone may see it.
-fn part_blocked(tree: &Tree, closed: &BTreeSet<String>, who: Id, part: Id, what: &str) -> Refusal {
+/// Body `who` as a reason names it: as it may be shown ([`super::shown_as`]), and only when everyone may see it.
+fn seen_as(tree: &Tree, closed: &BTreeSet<String>, who: Id) -> String {
     let who = shown_as(tree, Some(closed), who);
     let seen = tree
         .handle(who)
         .and_then(|h| tree.node(h))
         .is_some_and(|n| n.audience() == replica::world_model::Audience::Everyone);
-    let who = if seen { show(who) } else { "a body".into() };
+    if seen { show(who) } else { "a body".into() }
+}
+
+/// `who` stands where `part` would be lifted from, or taken over from those who raise it (`what`): named as it may be
+/// shown ([`super::shown_as`], never a body in a closed container), and only when everyone may see it.
+fn part_blocked(tree: &Tree, closed: &BTreeSet<String>, who: Id, part: Id, what: &str) -> Refusal {
+    let who = seen_as(tree, closed, who);
     let part = show(part);
     refusal(
         "member.part-blocked",
