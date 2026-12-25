@@ -148,6 +148,12 @@ pub struct Turns {
     pub wide_in_turns: BTreeSet<Id>,
 }
 
+/// TRIAL: which rules are on (N42T, bits).
+pub fn arm() -> u32 {
+    static A: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *A.get_or_init(|| std::env::var("N42T").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
 impl Turns {
     pub fn new() -> Turns {
         Turns::default()
@@ -237,8 +243,10 @@ impl Turns {
         });
         let waits = [!waiting[0].is_empty(), !waiting[1].is_empty()];
         let empty = f.inside.is_empty() && s.granted.is_none();
+        let shut = arm() & 8 != 0 && step && s.granted.is_none();
         let spent = |s: &State, d: u8| {
-            waits[usize::from(1 - d)] && (s.entered >= RUN || at - s.since >= RUN_TIME)
+            waits[usize::from(1 - d)] && (s.entered >= RUN || at - s.since >= RUN_TIME
+                || (shut && !f.room[usize::from(1 - d)] && f.room[usize::from(d)] && at - s.since.max(s.nearer.0) >= STEP_HELD))
         };
         if empty {
             let to = match s.dir {
@@ -253,9 +261,11 @@ impl Turns {
             if to != s.dir {
                 s.dir = to;
                 s.since = at;
+                let went = s.entered > 0;
                 s.entered = 0;
                 if let Some(to) = to {
-                    if !s.unused {
+                    let counts = match arm() & 3 { 1 => !step, 2 => !s.unused && (!step || went), 3 => !s.unused && went, _ => !s.unused };
+                    if counts {
                         s.moved = Some(at);
                     }
                     s.timeline.push(Turn::Change {
