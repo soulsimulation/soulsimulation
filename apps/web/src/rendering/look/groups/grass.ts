@@ -29,7 +29,7 @@ const COLOUR = /* glsl */`{
   vec2 gw = vEdenW.xz; float field = grassField( gw ), mown = step( 4.5, edenStyle.x ) * step( edenStyle.x, 5.5 );
   grassGreen = smoothstep( 0.0, 0.05, diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) ) * smoothstep( 0.72, 0.90, normalize( vEdenN ).y ) * ( 1.0 - 0.75 * mown );
   grassTall = grassStands( field ); float parched = uGrass.y * ( 1.0 - grassTall ) * smoothstep( 0.44, 0.66, edenNoise( gw * 0.075 + 53.0 ) * 0.62 + edenNoise( gw * 0.41 + 7.0 ) * 0.24 + edenNoise( gw * 2.3 ) * 0.14 );
-  vec3 kind = mix( mix( vec3( 1.14, 1.10, 0.94 ), vec3( 1.85, 1.40, 0.86 ), parched ), vec3( 0.56, 0.72, 0.58 ), grassTall );
+  vec3 kind = mix( mix( vec3( 1.04, 1.10, 1.00 ), vec3( 1.70, 1.42, 0.94 ), parched ), vec3( 0.56, 0.72, 0.58 ), grassTall );
   kind *= 1.0 + ( 0.25 + 0.75 * grassTall ) * ( ( edenNoise( gw * 2.1 + 41.0 ) - 0.5 ) * 0.55 + ( edenNoise( gw * 7.3 + 13.0 ) - 0.5 ) * 0.50 ); // tufts, dark between them
   diffuseColor.rgb *= mix( vec3( 1.0 ), kind, uGrass.x * grassGreen );
   // taller towards the sun: this place lies in its shade; taller here than there: its side is lit
