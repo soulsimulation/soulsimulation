@@ -2122,6 +2122,12 @@ fn i10541_a_newer_edits_link_holds_both_its_ends() {
     };
     for owner in [End::First, End::Second] {
         let (post, placed) = put(&mut w, 4);
+        let to = Op::Move {
+            node: Ref::Node(post),
+            at: spot(5, None),
+        };
+        w.edit(vec![to], None);
+        let moved = standing(&w)[0];
         let link = Op::Link {
             name: 0,
             ty: Name::new("test:near").expect("a name"),
@@ -2137,7 +2143,11 @@ fn i10541_a_newer_edits_link_holds_both_its_ends() {
         let r = w.undo_of(placed).expect("asked");
         assert_eq!(facts(&r), [(post, Fact::There)], "{owner:?}");
         assert_eq!(w.live.tree().links_at(cr).len(), 1, "it is joined");
+        let r = w.undo_of(moved).expect("asked");
+        assert_eq!(facts(&r), [(post, Fact::Place)], "{owner:?}");
         w.undo_of(joined).expect("undone");
+        let r = w.undo_of(moved).expect("undone");
+        assert!(r.stays.is_empty(), "{:?}", r.stays);
         let r = w.undo_of(placed).expect("undone");
         assert!(r.stays.is_empty(), "{:?}", r.stays);
         assert!(w.live.tree().handle(post).is_none());
