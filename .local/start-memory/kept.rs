@@ -1028,6 +1028,7 @@ fn a_fork_is_dug_on_one_build() {
     let far: Vec<_> = (-half..half).flat_map(|x| (-half..half).map(move |z| (x, z))).filter(|(x, z)| x.abs() >= 4 || z.abs() >= 4).collect();
     let wider: Vec<_> = (half..half + 60).flat_map(|x| (-half..half).map(move |z| (x, z))).map(|(x, z)| tile(x, z, 0)).collect();
     let mut dug = 0_i64;
+    let mut digs: Vec<(i64, i64, i64)> = Vec::new();
     for part in 1..=2 {
         p.kept_now();
         let first = i64::try_from(p.a_minute().unwrap_or(0)).unwrap();
@@ -1043,6 +1044,7 @@ fn a_fork_is_dug_on_one_build() {
             let asked = if pieces.is_empty() {
                 let (x, z) = far[usize::try_from(dug).unwrap() % far.len()];
                 dug += 1;
+                digs.push((x, z, 300 + dug));
                 p.land(vec![tile(x, z, 300 + dug)])
             } else {
                 p.land(pieces[n].to_vec())
@@ -1095,6 +1097,36 @@ fn a_fork_is_dug_on_one_build() {
             println!("STEP IT IS DOWN: {}", unit_says(&unit));
             break;
         }
+        if of("DIGS") > 0 && of("TURN") == 0 {
+            p.minutes_stand("PART 1", &digs);
+        }
+        // A build of before over the store that has such a minute, and this one again.
+        if let Some(back) = std::env::var_os("THERE_BACK") {
+            let bytes = std::fs::read(&back).unwrap();
+            let hash = supervisor::build_hash(&bytes);
+            let at = supervisor::build_path(&p.base.join("m"), &hash);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::copy(&back, &at).unwrap();
+            for (stage, build) in [("the build before", to_hex(&hash)), ("this build again", new.clone())] {
+                println!("STEP ---- {stage}");
+                does("/usr/bin/systemctl", &["stop", &unit], &[]);
+                assert!(does(&supervisor, &["pin", &name, &build], &envs));
+                does("/usr/bin/systemctl", &["start", &unit], &[]);
+                p.watched(&unit, 90);
+                p.journal(&unit);
+                p.machine_told(&envs);
+                peaks.told(stage);
+                if !stands(&unit) {
+                    println!("STEP IT IS DOWN on {stage}: {}", unit_says(&unit));
+                    break;
+                }
+                p.minutes_stand(stage, &digs);
+                p.a_fork_lives();
+                p.kept_for(75);
+                p.minutes_stand(&format!("{stage}, a minute after an edit there"), &digs);
+            }
+            break;
+        }
     }
     let all = unit_says(&unit);
     println!("STEP at the end: {all}");
@@ -1104,4 +1136,72 @@ fn a_fork_is_dug_on_one_build() {
     println!("STEP lost {:?}", p.lost.borrow());
     does("/usr/bin/systemctl", &["stop", &unit], &[]);
     let _ = std::fs::remove_dir_all(&over);
+}
+
+impl Place {
+    /// The saved history against the digs that were made: the ground's heights after every fifth dig, forwards and
+    /// backwards, and the file of the fullest minute.
+    fn minutes_stand(&self, stage: &str, digs: &[(i64, i64, i64)]) {
+        self.kept_now();
+        let kept = self.kept.borrow();
+        let parts: Vec<_> = kept.values().filter(|r| !sim::recorder::is_input(r)).map(|r| replica::effects::Part::read(r).unwrap()).collect();
+        let of_tiles = |c: &replica::effects::ChangeRec| matches!(&c.change, replica::effects::Change::Rows { field, .. } | replica::effects::Change::Set { field, .. } if *field == F_TILES);
+        let lands = |e: &&replica::effects::Effect| e.envelope.node == self.w.ground && matches!(&e.body, replica::effects::Body::Changes(c) if c.iter().any(of_tiles));
+        let times: Vec<i64> = parts.iter().flat_map(|p| p.effects.iter()).filter(lands).map(|e| e.envelope.at).collect();
+        fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+            std::fs::read_dir(dir).ok()?.find_map(|e| {
+                let p = e.ok()?.path();
+                match p.is_dir() {
+                    true => find(&p, name),
+                    false => (p.file_name()?.to_str()? == name).then_some(p),
+                }
+            })
+        }
+        let Some(file) = parts.last().and_then(|p| find(&self.w.dir.join("views"), &to_hex(&p.header))) else {
+            println!("STEP   {stage}: no header to read the history with");
+            return;
+        };
+        let header = replica::effects::Header::read(&std::fs::read(file).unwrap()).unwrap();
+        let store = supervisor::bucket::Under {
+            store: self.folder(),
+            prefix: match std::fs::read_to_string(self.w.dir.join("generation")) {
+                Ok(l) => format!("g/{}/h/{}/{}/", l.trim(), self.name, to_hex(&self.w.root.scope().0)),
+                Err(_) => format!("h/{}/{}/", self.name, to_hex(&self.w.root.scope().0)),
+            },
+        };
+        let days = std::fs::read_dir(self.w.dir.join("history/bundles")).into_iter().flatten().flatten();
+        let files = days.flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten());
+        let mut files: Vec<_> = files.filter_map(|f| Some((f.metadata().ok()?.len(), f.file_name().to_string_lossy().chars().take(33).collect::<String>()))).collect();
+        files.sort();
+        println!("STEP   {stage}: {} changes of the ground in the log, {} digs made; the largest saved minutes, bytes stored: {:?}", times.len(), digs.len(), &files[files.len().saturating_sub(3)..]);
+        let n = digs.len().min(times.len());
+        let some: Vec<usize> = (0..n).filter(|i| i % 5 == 0 || i + 1 == n).collect();
+        let (mut same, mut other) = (0, Vec::new());
+        for i in some.iter().chain(some.iter().rev()) {
+            let mut own: BTreeMap<(i64, i64), i64> = BTreeMap::new();
+            own.extend(digs[..=*i].iter().map(|(x, z, up)| ((*x, *z), *up)));
+            let got = archive::seek(&store, "", &header, times[*i] + 1_000);
+            let differs = match &got {
+                Err(e) => Some(format!("{}: {}", e.name, e.detail)),
+                Ok(got) => match got.state.nodes[&self.w.ground].fields.get(&F_TILES) {
+                    Some(Value::Array(rows)) => {
+                        let off = rows.iter().filter(|r| {
+                            let Value::Array(r) = r else { return true };
+                            let n = |v: &Value| match v { Value::Uint(n) => *n as i64, Value::Nint(n) => -1 - *n as i64, _ => i64::MIN };
+                            let (x, z) = (n(&r[0]), n(&r[1]));
+                            r[2] != Value::Bytes(heights(x, z, own.get(&(x, z)).copied().unwrap_or(0)))
+                        });
+                        let off = off.count();
+                        (off > 0 || rows.len() != 256).then(|| format!("{off} of {} tiles", rows.len()))
+                    }
+                    _ => Some("no tiles".into()),
+                },
+            };
+            match differs {
+                None => same += 1,
+                Some(d) => other.push(format!("dig {i}: {d}")),
+            }
+        }
+        println!("STEP   {stage}: the saved history gives the ground as it was dug at {same} moments, not at {}: {:?}", other.len(), &other[..other.len().min(6)]);
+    }
 }
