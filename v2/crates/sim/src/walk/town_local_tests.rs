@@ -2664,7 +2664,7 @@ fn a_box_set_before_a_front_door_reads_its_building_and_the_gates_again_and_equa
             n += 1;
             let (r, _) = rebuilt(&t, &p);
             let read_gates = |f: &Fresh| match f {
-                Fresh::Buildings(bs) | Fresh::Squares(_, _, bs) => {
+                Fresh::Buildings(bs) | Fresh::Squares(_, _, bs, _) => {
                     bs.iter().any(|(b, _)| b.thing == t.ground)
                 }
                 Fresh::Whole(_) => false,

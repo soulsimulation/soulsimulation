@@ -392,7 +392,7 @@ pub fn edit(t: &mut Town, part: &Part) -> Option<usize> {
     let rebuilt = rebuilt(t, part);
     let read = match &rebuilt.fresh {
         Fresh::Whole(_) => None,
-        Fresh::Squares(_, _, bs) | Fresh::Buildings(bs) => Some(bs.len()),
+        Fresh::Squares(_, _, bs, _) | Fresh::Buildings(bs) => Some(bs.len()),
     };
     t.install(rebuilt, part)
         .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));

@@ -202,6 +202,12 @@ impl Index {
             .collect()
     }
 
+    /// The boxes the ground's waters lie in (µm), each by a metre more: a square none of them meets has no wet piece.
+    pub(crate) fn wet(&self) -> Vec<[i64; 4]> {
+        let waters = self.parts.values().flat_map(|p| &p.scene.waters);
+        waters.filter_map(water_bb).map(|b| grow(b, 1_000_000)).collect()
+    }
+
     /// Each child's part of the open ground's scene, in no set order (#6290: the box what stands on it covers).
     pub fn scenes(&self) -> impl Iterator<Item = &Scene> {
         self.parts.values().map(|p| &*p.scene)
@@ -390,17 +396,20 @@ fn reaches(s: &Scene) -> Vec<[i64; 4]> {
         along(&f.ring, &mut out);
     }
     out.extend(s.doorways.iter().map(door_bb));
-    for w in &s.waters {
-        let mut bb = ring_bounds(&w.ring);
-        ring_bb(&mut bb, &w.line);
-        out.extend(bb.map(|b| grow(b, w.width / 2)));
-    }
+    out.extend(s.waters.iter().filter_map(water_bb));
     // A place's outline says only how far the ground is cut (`OpenGround::squares`), never how: whether that moves is
     // seen at the two corners of its bounds, the least and the most, and no square between them comes out otherwise.
     for b in s.areas.iter().filter_map(|a| ring_bounds(a)) {
         out.extend([[b[0], b[1], b[0], b[1]], [b[2], b[3], b[2], b[3]]]);
     }
     out
+}
+
+/// The box a water lies in (µm).
+fn water_bb(w: &Water) -> Option<[i64; 4]> {
+    let mut bb = ring_bounds(&w.ring);
+    ring_bb(&mut bb, &w.line);
+    bb.map(|b| grow(b, w.width / 2))
 }
 
 /// What a child gives the scene of the squares within `window` (µm): of its boxes those that come into it, in their
@@ -948,9 +957,9 @@ impl Index {
                 }
                 _ => None,
             };
-            // Its part of the open ground is as it was: only what stands beside it reads otherwise (below).
-            if beside.only
-                && let (Some(old), Some(new)) = (&old, &new)
+            // Its part of the open ground is as it was: only what stands beside it reads otherwise (below). So of a
+            // house whose room lost a doorway's other end, with the thing taken from beside it (#10130).
+            if let (Some(old), Some(new)) = (&old, &new)
                 && new.reads_as(old)
             {
                 parts.insert(k, new.clone());
