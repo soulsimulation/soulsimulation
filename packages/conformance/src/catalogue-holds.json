@@ -343,6 +343,9 @@
   "core-minaret-temple@1": {
    "why": "lod1 3102 tris (cap 400): smaller versions did not match at the switch distance (Z2, 2026-10-20)"
   },
+  "core-open-car@1": {
+   "why": "each of its four wheels turns by itself while it drives, so each is its own draw; with the body, its glass and its lamps (three materials) 7 draws over the 4 of its class (#4932, 2026-12-24)"
+  },
   "core-orchard@1": {
    "why": "area/scatter generator: the bake estimate grows with the area and is held against a per-object class cap; not a wrong estimate (Z2, 2026-10-20)"
   },
