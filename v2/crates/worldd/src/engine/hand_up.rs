@@ -1185,7 +1185,7 @@ impl Engine {
     }
 
     /// `places` for those of `above` who go there, each its own ([`one_behind_another`]). None, and they stay as they are,
-    /// for people of more than one size, each of whose places is for them, and where no way onto that floor is known.
+    /// for people of more than one size or height, each of whose places is for them, and where no way onto that floor is known.
     fn in_turn_above(
         &self,
         tree: &Tree,
@@ -1196,8 +1196,9 @@ impl Engine {
     ) -> Option<Stations> {
         let c = &b.runner.controller;
         let who = above.get(..places.len())?;
-        let size = body_class(c, *who.first()?);
-        if who.iter().any(|m| body_class(c, *m) != size) {
+        let first = *who.first()?;
+        let size = body_class(c, first);
+        if who.iter().any(|m| frame_of(c, *m) != frame_of(c, first)) {
             return None;
         }
         let gh = tree.handle(goes.ground)?;
