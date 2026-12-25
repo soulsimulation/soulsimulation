@@ -1,0 +1,26 @@
+name: trial facing
+on:
+  push:
+    branches: ["trial/n15-here6"]
+permissions:
+  contents: read
+concurrency: { group: trial-n15-here6, cancel-in-progress: true }
+env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0", BRAIN_MODE: fake }
+jobs:
+  quick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: { what: [quick, test] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 4 }
+      - name: Tools
+        run: |
+          cd v2; channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: Run
+        run: |
+          cd v2; git log --oneline -3
+          if [ "${{ matrix.what }}" = quick ]; then V2_QUICK_BASE=HEAD~2 bash tools/ci.sh quick; else cargo test --locked -p worldd --lib -- setdown; fi
