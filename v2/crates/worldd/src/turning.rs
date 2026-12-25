@@ -1,21 +1,20 @@
-//! `worldd`'s half of a world's turn to tiles in blocks, and back into one piece (#10197): what a start does with the ask
-//! in its folder (`supervisor::tiles`, which says what each state means).
+//! `worldd`'s half of a world's one turn to tiles in blocks (#10197): what a start does with the ask in its folder
+//! (`supervisor::tiles`, which says what each state means).
 //!
-//! At the start, before the log is opened: [`begin`] copies the world as it stands, if it is to be in blocks. When the
-//! start has the world as its log leaves it: [`Found::settle`] tries the new form on a copy in memory, reads it back and
-//! compares every node. Only then does the clock write the one entry, in its first tick (`answers::TilesTurn`), and take a
-//! checkpoint in the new form at once; [`watch`] says when that is on the disk. Whatever goes wrong before the entry
-//! leaves the world as it was, serving, with the reason in the step and in `health.json` (`tiles`).
+//! At the start, before the log is opened: [`begin`] copies the world as it stands. When the start has the world as its
+//! log leaves it: [`Found::settle`] tries the ground in blocks on a copy in memory, reads it back and compares every
+//! node. Only then does the clock write the one entry, in its first tick (`answers::TilesTurn`), and take a checkpoint in
+//! the new form at once; [`watch`] says when that is on the disk. Whatever goes wrong before the entry leaves the world
+//! as it was, serving, with the reason in the step and in `health.json` (`tiles`).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use replica::effects::Header;
-use replica::encode::{Value, to_hex};
-use replica::rules::json::{Value as Json, parse};
+use replica::encode::to_hex;
 use replica::tree::{Tree, marked};
-use supervisor::tiles::{self, Form, KEPT, Kept, State, Step};
+use supervisor::tiles::{self, KEPT, Kept, State, Step};
 use worldd::answers::{TilesTurn, Turned};
 use worldd::measures;
 
@@ -43,8 +42,6 @@ pub struct Found {
     dir: PathBuf,
     /// The step as it stands; none where nothing was ever asked.
     step: Option<Step>,
-    /// Whether this start is the one that does it.
-    ours: bool,
     /// The copy this start made, with the time that took.
     copy: Option<(Kept, Duration)>,
 }
@@ -55,6 +52,7 @@ fn say(step: &Step) {
 }
 
 fn tell(step: &Step) {
+    use replica::rules::json::Value as Json;
     let of = Json::object([
         ("state", Json::s(step.state.name())),
         ("said", Json::s(&step.said)),
@@ -86,7 +84,6 @@ pub fn begin(dir: &Path, name: &str) -> Found {
     let mut found = Found {
         dir: dir.to_path_buf(),
         step: None,
-        ours: false,
         copy: None,
     };
     let step = match Step::read(dir) {
@@ -111,20 +108,15 @@ pub fn begin(dir: &Path, name: &str) -> Found {
         found.step = Some(step);
         return found;
     }
-    let step = step.now(State::Begun, "begun; nothing of the world is written yet");
+    let step = step.now(
+        State::Begun,
+        "the world is being copied; nothing of it is written yet",
+    );
     if let Err(e) = step.write(dir) {
         eprintln!("worldd: tiles: {e}; the world starts as it was");
         return found;
     }
     say(&step);
-    if step.into == Form::OnePiece {
-        // Nothing is lost by it, so nothing is kept.
-        match point("begun") {
-            Ok(()) => (found.step, found.ours) = (Some(step), true),
-            Err(why) => found.step = Some(found.refuse(step, &why)),
-        }
-        return found;
-    }
     let t0 = Instant::now();
     let of = dir.to_path_buf();
     let making = std::thread::spawn(move || {
@@ -141,7 +133,7 @@ pub fn begin(dir: &Path, name: &str) -> Found {
     match made.unwrap_or_else(|_| Err("tiles.copy: it panicked".into())) {
         Ok(kept) => {
             found.copy = Some((kept, t0.elapsed()));
-            (found.step, found.ours) = (Some(step), true);
+            found.step = Some(step);
         }
         Err(why) => found.step = Some(found.refuse(step, &why)),
     }
@@ -151,8 +143,7 @@ pub fn begin(dir: &Path, name: &str) -> Found {
 impl Found {
     fn refuse(&self, step: Step, why: &str) -> Step {
         // A copy an earlier step left is not this one's to take away.
-        if step.into == Form::Blocks
-            && !why.starts_with("tiles.copy-there")
+        if !why.starts_with("tiles.copy-there")
             && let Err(e) = tiles::let_go(&self.dir)
         {
             eprintln!("worldd: tiles: the copy stays: {e}");
@@ -165,78 +156,68 @@ impl Found {
         step
     }
 
-    fn now(&self, step: Step, state: State, said: &str) {
-        let step = step.now(state, said);
-        if let Err(e) = step.write(&self.dir) {
-            eprintln!("worldd: tiles: {e}");
-        }
-        say(&step);
-    }
-
     /// With the world as its log leaves it, `tree`: what the clock is to write in its first tick, if anything. The step is
     /// brought up to what the world itself says, whatever a start before left it at.
     pub fn settle(self, header: &Header, tree: &Tree) -> Option<(TilesTurn, Watch)> {
-        let made = header.tiles_in_blocks();
-        let is = made || tree.node(tree.root()).is_some_and(|n| marked(n.fields()));
-        let turned = |into| Step::asked(into, "", &this_build().unwrap_or_default());
-        let own = "the world says so itself";
+        let is = tree.node(tree.root()).is_some_and(|n| marked(n.fields()));
         let Some(step) = self.step.clone() else {
             // A world brought back from a store: its folder does not say it, and a rollback asks the folder.
-            if is && !made {
-                self.now(turned(Form::Blocks), State::Turned, own);
+            if is {
+                let build = this_build().unwrap_or_default();
+                let step = Step::asked("", &build).now(State::Turned, "the world says so itself");
+                if let Err(e) = step.write(&self.dir) {
+                    eprintln!("worldd: tiles: {e}");
+                }
+                say(&step);
             }
             return None;
         };
-        if made {
-            let said = "nothing to do: the world was made with its tiles in blocks";
-            match step.into {
-                Form::Blocks if step.state != State::Turned => {
+        if is || header.tiles_in_blocks() {
+            if step.state != State::Turned {
+                let said = match is {
+                    true => {
+                        "the world keeps its tiles in blocks; the start before ended before it said so"
+                    }
+                    false => "nothing to do: the world was made with its tiles in blocks",
+                };
+                if self.copy.is_some() || !is {
                     let _ = tiles::let_go(&self.dir);
-                    self.now(step, State::Turned, said);
                 }
-                Form::OnePiece if step.state != State::Refused => {
-                    let said = "tiles.made-in-blocks: the world was made so, and no build from before ever read it";
-                    self.now(step, State::Refused, said);
+                let step = step.now(State::Turned, said);
+                if let Err(e) = step.write(&self.dir) {
+                    eprintln!("worldd: tiles: {e}");
                 }
-                _ => tell(&step),
-            }
-            return None;
-        }
-        if is == (step.into == Form::Blocks) {
-            // As it was asked.
-            if step.state == State::Turned {
-                tell(&step);
+                say(&step);
             } else {
-                if self.copy.is_some() {
-                    let _ = tiles::let_go(&self.dir);
-                }
-                let said = "it is done, and the start before ended before it said so";
-                self.now(step, State::Turned, said);
+                tell(&step);
             }
             return None;
         }
-        if !self.ours {
+        let Some((kept, copied)) = self.copy else {
             match step.state {
                 // A start before this one ended while it was at it. It is not tried again by itself.
                 State::Begun | State::Turning => {
-                    let why = "tiles.cut-off: the start that was to do it ended before it was done; ask again";
+                    let why = "tiles.cut-off: the start that was to do it ended before the world was turned; ask again";
                     self.refuse(step, why);
                 }
-                // The world is from another day than its folder's word: brought back from a store, or from the copy.
-                State::Turned if is => self.now(turned(Form::Blocks), State::Turned, own),
                 State::Turned => {
-                    let said = "the world is one from before it was turned: its tiles are in one piece";
-                    self.now(step, State::Refused, said);
+                    // The world from the copy, put back by hand.
+                    let step = step.now(
+                        State::Refused,
+                        "the world is one from before it was turned: its tiles are in one piece",
+                    );
+                    if let Err(e) = step.write(&self.dir) {
+                        eprintln!("worldd: tiles: {e}");
+                    }
+                    say(&step);
                 }
                 State::Asked | State::Refused => tell(&step),
             }
             return None;
-        }
+        };
         let t0 = Instant::now();
-        let blocks = step.into == Form::Blocks;
         let tried = point("copied")
-            .and_then(|()| if blocks { Ok(()) } else { fits(tree) })
-            .and_then(|()| tried(tree, blocks))
+            .and_then(|()| tried(tree))
             .and_then(|n| point("tried").map(|()| n));
         let nodes = match tried {
             Ok(n) => n,
@@ -256,68 +237,23 @@ impl Found {
             dir: self.dir,
             step,
             hears,
-            copy: self.copy,
+            kept,
             nodes,
+            copied,
             tried: t0.elapsed(),
         };
-        Some((
-            TilesTurn {
-                blocks,
-                told,
-                point,
-            },
-            watch,
-        ))
+        Some((TilesTurn { told, point }, watch))
     }
 }
 
-/// The most one field of tiles may hold to be one record: a land edit writes the whole field, its own rows beside it.
-const ONE_MOST: usize = replica::edit::WRITTEN_MOST - (1 << 20);
-
-/// Whether every ground of `tree` can be one record; else how much of it has to go first.
-fn fits(tree: &Tree) -> Result<(), String> {
-    use replica::stream::far;
-    let mut todo = vec![tree.root()];
-    while let Some(h) = todo.pop() {
-        let Some(n) = tree.node(h) else { continue };
-        todo.extend_from_slice(tree.children(h).unwrap_or_default());
-        for (k, v) in n.fields() {
-            let Value::Array(rows) = v else { continue };
-            if !replica::tree::in_blocks(*k, v) {
-                continue;
-            }
-            let (bytes, squares) = (replica::encode::encoded_len(v), far::large(n.shared_fields()));
-            if bytes <= ONE_MOST && !squares {
-                continue;
-            }
-            let over = (bytes.saturating_sub(ONE_MOST) * rows.len()).div_ceil(bytes.max(1));
-            return Err(format!(
-                "tiles.too-large: the ground has {} tiles, {:.1} MB; in one piece it may hold {:.1} MB, on {} squares \
-                 of {} by {} tiles. Land has to go first, the last laid by its undo, or by an edit that takes its tiles away: \
-                 {over} tiles at least{}",
-                rows.len(),
-                bytes as f64 / 1e6,
-                ONE_MOST as f64 / 1e6,
-                far::SQUARES_MOST,
-                far::SQUARE_TILES,
-                far::SQUARE_TILES,
-                match squares {
-                    true => ", and as many as lie on squares past those",
-                    false => "",
-                }
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Keeps `tree`'s ground in blocks, or not, on a copy in memory, reads that back as a start from a checkpoint does, and
-/// compares everything there is in the two; how many nodes.
-fn tried(tree: &Tree, blocks: bool) -> Result<usize, String> {
+/// Keeps `tree`'s ground in blocks on a copy in memory, reads that back as a start from a checkpoint does, and compares
+/// everything there is in the two; how many nodes.
+fn tried(tree: &Tree) -> Result<usize, String> {
     use std::collections::BTreeMap;
-    let bad = |r: replica::effects::Refusal| format!("tiles.not-the-same: {}: {}", r.name, r.detail);
+    let bad =
+        |r: replica::effects::Refusal| format!("tiles.not-the-same: {}: {}", r.name, r.detail);
     let mut to = tree.frozen();
-    to.cut_fields(blocks);
+    to.cut_fields(true);
     crate::progress();
     let sealed = to.seal_whole().map_err(bad)?;
     crate::progress();
@@ -334,15 +270,17 @@ fn tried(tree: &Tree, blocks: bool) -> Result<usize, String> {
         .collect();
     let back = Tree::unseal(&tops, &mut |h| {
         crate::progress();
-        of.get(h).map(|b| (*b).clone()).ok_or_else(|| replica::effects::Refusal {
-            name: "checkpoint-missing",
-            detail: "a record it names is not there".into(),
-        })
+        of.get(h)
+            .map(|b| (*b).clone())
+            .ok_or_else(|| replica::effects::Refusal {
+                name: "checkpoint-missing",
+                detail: "a record it names is not there".into(),
+            })
     })
     .map_err(bad)?;
     let (was, is) = (tree.to_state(), back.to_state());
     if was != is {
-        return Err("tiles.not-the-same: read back in its new form, the world is another".into());
+        return Err("tiles.not-the-same: read back from blocks, the world is another".into());
     }
     Ok(was.nodes.len())
 }
@@ -352,8 +290,9 @@ pub struct Watch {
     dir: PathBuf,
     step: Step,
     hears: Receiver<Turned>,
-    copy: Option<(Kept, Duration)>,
+    kept: Kept,
     nodes: usize,
+    copied: Duration,
     tried: Duration,
 }
 
@@ -364,8 +303,9 @@ pub fn watch(w: Watch) {
             dir,
             step,
             hears,
-            copy,
+            kept,
             nodes,
+            copied,
             tried,
         } = w;
         let mut at = None;
@@ -376,7 +316,6 @@ pub fn watch(w: Watch) {
                     let of = Found {
                         dir,
                         step: None,
-                        ours: true,
                         copy: None,
                     };
                     of.refuse(step, &why);
@@ -384,28 +323,20 @@ pub fn watch(w: Watch) {
                 }
                 Turned::OnDisk => {
                     let _ = point("on-disk");
-                    let record = at.map_or_else(String::new, |r| format!(" from record {r} of its log on"));
-                    let copied = copy.map_or(Duration::ZERO, |(_, took)| took);
-                    let same = format!(
-                        "Its {nodes} things and every tile were compared, read back in the new form, and are the same. \
-                         The start took {:.1} s longer for it ({:.1} s to copy the world, {:.1} s to compare)",
+                    let record =
+                        at.map_or_else(String::new, |r| format!(" from record {r} of its log on"));
+                    let said = format!(
+                        "the world keeps its tiles in blocks{record}. Its {nodes} things and every tile were compared, \
+                         read back from blocks, and are the same. The start took {:.1} s longer for it ({:.1} s to \
+                         copy the world, {:.1} s to compare). A build from before cannot read the world any more: \
+                         the way back is the copy in {KEPT}, {} bytes, taken at record {}; what the world wrote \
+                         since is not in it",
                         (copied + tried).as_secs_f64(),
                         copied.as_secs_f64(),
                         tried.as_secs_f64(),
+                        kept.bytes,
+                        kept.record,
                     );
-                    let said = match copy {
-                        Some((kept, _)) => format!(
-                            "the world keeps its tiles in blocks{record}. {same}. A build from before cannot read the \
-                             world any more: `deploy tiles <world> --into-one-piece` turns it back and loses nothing. \
-                             For a world no build can serve, the copy in {KEPT}, {} bytes, is the world as it stood at \
-                             record {}: what it wrote since is not in it",
-                            kept.bytes, kept.record,
-                        ),
-                        None => format!(
-                            "the world keeps its tiles in one piece{record}. {same}. A build from before reads it again, \
-                             and nothing of it is lost"
-                        ),
-                    };
                     let step = step.now(State::Turned, said);
                     if let Err(e) = step.write(&dir) {
                         eprintln!("worldd: tiles: {e}");
@@ -422,41 +353,46 @@ pub fn watch(w: Watch) {
     }
 }
 
-/// `worldd tiles --dir <world folder> [--into-blocks | --into-one-piece]`: how the world in the folder keeps its tiles, and
-/// what was asked; with one of the two, asks this build to turn it at its next start. `deploy tiles` runs it with the build
-/// a world is pinned to.
+/// `worldd tiles --dir <world folder> [--into-blocks]`: how the world in the folder keeps its tiles, and what was asked;
+/// with `--into-blocks`, asks this build to turn it at its next start. `deploy tiles` runs it with the build a world is
+/// pinned to.
 pub fn run(args: &[String]) -> i32 {
     let r = (|| -> Result<(), String> {
-        let usage = "usage: worldd tiles --dir <world folder> [--into-blocks | --into-one-piece]";
+        let usage = "usage: worldd tiles --dir <world folder> [--into-blocks]";
         let at = args.iter().position(|a| a == "--dir");
         let dir = PathBuf::from(at.and_then(|k| args.get(k + 1)).ok_or(usage)?);
-        let asked = |n: &str| args.iter().any(|a| a == n);
-        let into = match (asked("--into-blocks"), asked("--into-one-piece")) {
-            (true, false) => Form::Blocks,
-            (false, true) => Form::OnePiece,
-            (true, true) => return Err(usage.into()),
-            (false, false) => {
-                for line in tiles::tell(&dir)? {
-                    println!("{line}");
-                }
-                return Ok(());
+        let header = std::fs::read(dir.join("header")).map_err(|e| format!("its header: {e}"))?;
+        let header = Header::read(&header).map_err(|r| format!("its header: {r}"))?;
+        let step = Step::read(&dir)?;
+        let made = header.tiles_in_blocks();
+        if args.iter().any(|a| a == "--into-blocks") {
+            use replica::rules::json::{Value as Json, parse};
+            if made || tiles::turned(&dir) {
+                return Err("tiles.in-blocks: the world keeps its tiles in blocks already".into());
             }
-        };
-        if tiles::in_blocks(&dir)? == (into == Form::Blocks) {
-            return Err(match into {
-                Form::Blocks => "tiles.in-blocks: the world keeps its tiles in blocks already",
-                Form::OnePiece => "tiles.in-one-piece: the world keeps its tiles in one piece already",
-            }
-            .into());
+            let meta = std::fs::read_to_string(dir.join("world.json"));
+            let meta = parse(&meta.map_err(|e| format!("world.json: {e}"))?)?;
+            let name = meta
+                .get("name")
+                .and_then(Json::str)
+                .ok_or("world.json: no name")?;
+            Step::asked(name, &this_build()?).write(&dir)?;
+            println!("asked: this world's next start on this build turns it");
+            return Ok(());
         }
-        let meta = std::fs::read_to_string(dir.join("world.json"));
-        let meta = parse(&meta.map_err(|e| format!("world.json: {e}"))?)?;
-        let name = meta
-            .get("name")
-            .and_then(Json::str)
-            .ok_or("world.json: no name")?;
-        Step::asked(into, name, &this_build()?).write(&dir)?;
-        println!("asked: this world's next start on this build turns it");
+        println!(
+            "tiles in {}",
+            match made || tiles::turned(&dir) {
+                true => "blocks",
+                false => "one piece",
+            }
+        );
+        if let Some(s) = step {
+            println!("{}: {}", s.state.name(), s.said);
+        }
+        if let Some(k) = tiles::kept(&dir) {
+            println!("{KEPT}: {} bytes, taken at record {}", k.bytes, k.record);
+        }
         Ok(())
     })();
     match r {

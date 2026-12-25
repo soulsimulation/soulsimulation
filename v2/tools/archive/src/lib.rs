@@ -1039,13 +1039,12 @@ impl Bundler {
             Some(shown) => shown.follow(header, e, &self.after)?,
             None => None,
         };
-        // A world made before there were blocks is turned by this entry, or back, in the middle of what is being told.
-        if let Some(on) = Named::turns(e, self.root)
-            && !header.tiles_in_blocks()
-        {
+        // A world made before there were blocks is turned by this entry, in the middle of what is being told.
+        if self.grounds.is_none() && Named::turns(e, self.root) {
             let mut list = told.unwrap_or_else(|| vec![e.clone()]);
-            let grounds = self.grounds.get_or_insert_default();
-            list.extend(grounds.turned(e, &self.after, on)?);
+            let mut grounds = Named::default();
+            list.extend(grounds.turned(e, &self.after)?);
+            self.grounds = Some(grounds);
             return Ok(Some(list));
         }
         let Some(grounds) = &mut self.grounds else {
@@ -1311,7 +1310,7 @@ impl Bundler {
         for whole in &part.effects {
             let told = self.told(header, whole)?;
             let told = told.as_deref().unwrap_or(std::slice::from_ref(whole));
-                for (k, e) in told.iter().enumerate() {
+            for (k, e) in told.iter().enumerate() {
                 self.next(e.envelope.sequence, k > 0);
                 let start = e.envelope.at.div_euclid(WINDOW) * WINDOW;
                 let start = not_before(self.open.as_ref().map(|(s, _, _)| *s), start);

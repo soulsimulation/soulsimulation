@@ -181,12 +181,17 @@ impl World {
             events: None,
             rest: Rest::new(),
         };
-        let effects = (self.seq..)
-            .zip(all)
-            .map(|(sequence, one)| effect(sequence, one).to_value());
         let v = Value::Map(BTreeMap::from([
             (1, Value::Bytes(self.header_hash.clone())),
-            (2, Value::Array(effects.collect())),
+            (
+                2,
+                Value::Array(
+                    (self.seq..)
+                        .zip(all)
+                        .map(|(sequence, one)| effect(sequence, one).to_value())
+                        .collect(),
+                ),
+            ),
         ]));
         self.replica.apply_bytes(&encode(&v).unwrap())?;
         self.seq += many;

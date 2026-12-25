@@ -3026,26 +3026,16 @@ mod tests {
             assert!(e.contains("[\"checkpoint 2\"]"), "{name}: {e}");
         }
         // One from before, once its operator had it turned; and one whose word of that does not read.
-        use crate::tiles::{Form, STEP, State, Step};
+        use crate::tiles::{STEP, State, Step};
         let before = root.join("before");
-        let (into, back_again) = (Form::Blocks, Form::OnePiece);
-        for (into, state, may) in [
-            (into, State::Asked, true),
-            (into, State::Begun, true),
-            (into, State::Refused, true),
-            (into, State::Turning, false),
-            (into, State::Turned, false),
-            // Turned back: in blocks until its folder says that it is done.
-            (back_again, State::Asked, false),
-            (back_again, State::Begun, false),
-            (back_again, State::Turning, false),
-            (back_again, State::Refused, false),
-            (back_again, State::Turned, true),
+        for (state, may) in [
+            (State::Asked, true),
+            (State::Begun, true),
+            (State::Refused, true),
+            (State::Turning, false),
+            (State::Turned, false),
         ] {
-            Step::asked(into, "w", "b")
-                .now(state, "")
-                .write(&before)
-                .unwrap();
+            Step::asked("w", "b").now(state, "").write(&before).unwrap();
             assert_eq!(back("before").is_ok(), may, "{}", state.name());
             let far = streams("before").contains(&4);
             assert_eq!(far, !may, "{}", state.name());

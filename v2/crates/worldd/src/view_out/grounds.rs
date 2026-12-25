@@ -7,8 +7,7 @@
 //!
 //! A ground is given so for a whole generation or not at all. One that grows past the line in the middle of a generation
 //! begins the next ([`Grounds::grown`]), as a new world's does, whose log starts with it, and so does one that is large
-//! already when its world, made before tiles were kept in blocks, is turned ([`Tree::tiles_in_blocks`]). A world turned
-//! back begins the next too, which a build that reads no blocks goes on in.
+//! already when its world, made before tiles were kept in blocks, is turned ([`Tree::tiles_in_blocks`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,17 +61,14 @@ pub(super) struct Grounds {
     /// Whether the grounds that stood when the world was known to keep its tiles in blocks were looked at, once
     /// ([`Grounds::grown`]).
     looked: Cell<bool>,
-    /// Whether the world kept its tiles in blocks as the generation began, or was turned in it.
-    blocks: Cell<bool>,
 }
 
 impl Grounds {
-    fn from(ids: BTreeSet<Id>, blocks: bool) -> Grounds {
+    fn from(ids: BTreeSet<Id>) -> Grounds {
         Grounds {
             of: ids.into_iter().map(|id| (id, Far::default())).collect(),
             there: BTreeSet::new(),
             looked: Cell::new(false),
-            blocks: Cell::new(blocks),
         }
     }
 
@@ -94,13 +90,12 @@ impl Grounds {
     }
 
     pub(super) fn begin(header: &Header, rules: Rules<'_>, tree: &Tree) -> RefCell<Grounds> {
-        let blocks = tree.tiles_in_blocks(header);
-        RefCell::new(Grounds::from(Grounds::large(header, rules, tree), blocks))
+        RefCell::new(Grounds::from(Grounds::large(header, rules, tree)))
     }
 
     /// Those that a generation begun before gives so, as its `state` says.
-    pub(super) fn named(header: &Header, state: &Value) -> RefCell<Grounds> {
-        let (mut ids, mut blocks) = (BTreeSet::new(), header.tiles_in_blocks());
+    pub(super) fn named(state: &Value) -> RefCell<Grounds> {
+        let mut ids = BTreeSet::new();
         if let Value::Map(m) = state
             && let Some(Value::Array(rows)) = m.get(&2)
         {
@@ -108,21 +103,19 @@ impl Grounds {
                 if let Value::Array(row) = row
                     && let [id, Value::Map(node)] = row.as_slice()
                     && let Some(Value::Map(fields)) = node.get(&5)
+                    && let Some(Value::Map(_)) = fields.get(&TILES)
                     && let Ok(id) = replica::effects::read_id(id)
                 {
-                    if let Some(Value::Map(_)) = fields.get(&TILES) {
-                        ids.insert(id);
-                    }
-                    blocks |= id == header.zone && replica::tree::marked(fields);
+                    ids.insert(id);
                 }
             }
         }
-        RefCell::new(Grounds::from(ids, blocks))
+        RefCell::new(Grounds::from(ids))
     }
 
-    /// Whether the next generation begins here: this one gives a ground whole that one begun now would not, one of
-    /// `touched`, or, the first time this is asked of a world that keeps its tiles in blocks, any there is, for the entry
-    /// that turned the world touched none of them; or the world was turned back in it.
+    /// Whether this generation gives a ground whole that one begun now would not: one of `touched`, or, the first time
+    /// this is asked of a world that keeps its tiles in blocks, any there is, for the entry that turned the world touched
+    /// none of them.
     pub(super) fn grown<'a>(
         &self,
         header: &Header,
@@ -131,9 +124,8 @@ impl Grounds {
         mut touched: impl Iterator<Item = &'a Id>,
     ) -> bool {
         if !tree.tiles_in_blocks(header) {
-            return self.blocks.get();
+            return false;
         }
-        self.blocks.set(true);
         if !self.looked.replace(true) {
             let now = Grounds::large(header, rules, tree);
             return now.iter().any(|id| !self.of.contains_key(id));

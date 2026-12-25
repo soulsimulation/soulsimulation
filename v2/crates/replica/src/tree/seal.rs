@@ -620,14 +620,7 @@ impl Tree {
             return;
         }
         self.cut = on;
-        let (mut nodes, mut ids) = (Vec::new(), Vec::new());
-        for kept in self.cuts.drain().flat_map(|(_, c)| c.into_values()) {
-            kept.end(&mut blocks::Giving {
-                nodes: &mut nodes,
-                ids: &mut ids,
-                gone: &mut self.gone,
-            });
-        }
+        self.cuts.clear();
         let holds = |rec: &NodeRec| rec.fields.iter().any(|(n, v)| blocks::in_blocks(*n, v));
         let with: Vec<u32> = (0..)
             .zip(&self.nodes)
