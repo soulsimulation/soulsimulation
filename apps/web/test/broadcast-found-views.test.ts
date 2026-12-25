@@ -99,3 +99,11 @@ test('#10665: once warmed, the first ray cuts nothing into cells, small meshes i
   const cold = cuts(false), warm = cuts(true);
   assert.ok(cold.n > 100, `${cold.n}`); assert.equal(warm.n, 0); assert.equal(warm.reach, cold.reach);
 });
+
+test('#10665: the scene is listed once a search, however many frames it takes, and again when something is built meanwhile', async () => {
+  const seen = WorldRenderedVisibility.prototype, own = seen.prepare; let n = 0; seen.prepare = function (roots) { n++; own.call(this, roots); };
+  try {
+    const w = await world(0); do w.step(); while (!(w.b.search && w.b.search.done > 0)); const first = n;
+    w.step(); w.step(); assert.equal(n, first); w.build(houses); do w.step(); while (!(w.b.search && w.b.search.done > 0)); assert.equal(n, first + 1);
+  } finally { seen.prepare = own; }
+});

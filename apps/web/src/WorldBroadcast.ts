@@ -230,8 +230,8 @@ export class WorldBroadcast {
   private foundTour: WorldTour | null = null;
   private readonly lookMs: number;
   /** #10665: the found views being looked for: when it began and last went on, what it began from, the views to check (null: not listed yet), how
-   *  many of them are done with and which passed. */
-  private search: { at: number; last: number; base: string; bodies: { p: readonly number[] }[]; changes: number; all: readonly FoundView[] | null; done: number; step: number; ok: FoundView[] } | null = null;
+   *  many of them are done with, which passed, and whether the scene was listed for the checks. */
+  private search: { at: number; last: number; base: string; bodies: { p: readonly number[] }[]; changes: number; all: readonly FoundView[] | null; done: number; step: number; ok: FoundView[]; ready?: boolean } | null = null;
   /** #6511: a bridge films its one view (the tour would draw its own two times in three). */
   /** #6511: a tour of each view the director chose, kept, so a view shown again opens on another move (the tour never
    *  makes the same move type twice running) from a side drawn again; remade, between shots only, when the view has
@@ -352,7 +352,7 @@ export class WorldBroadcast {
     const until = performance.now() + this.lookMs, over = () => performance.now() >= until, client = this.space, changes = client?.stats?.changes ?? 0;
     if (d.now - s.last > 2) { this.search = null; return; }  // (Broadcast was off meanwhile: whoever asks next begins anew)
     s.last = d.now;
-    if (s.changes !== changes && d.now - s.at < 1) { s.changes = changes; s.all = null; s.done = s.step = 0; s.ok = []; }
+    if (s.changes !== changes && d.now - s.at < 1) { s.changes = changes; s.ready = false; s.all = null; s.done = s.step = 0; s.ok = []; }
     if (!s.all) {
       const built = m.builtOf(d.scene);
       // (where things are built: the drawn scene's obstacles, else the space map's; only a world with nothing named asks)
@@ -367,10 +367,11 @@ export class WorldBroadcast {
     const all = s.all, found = all.filter(v => v.kind !== 'named'), r = this.rendered;
     if (!d.roots.length) s.ok = found;
     else if (s.done < found.length) {
-      r.prepare(d.roots);
+      // (once a search and after each change, not once a frame: it walks the whole scene)
+      if (!s.ready) { r.prepare(d.roots); s.ready = true; }
       const ends = found.map(v => openingMove(v).at(1).position);
       if (this.lookMs < Infinity && !r.warm(found.slice(s.done).map((v, i) => ({ near: [v.p, ends[s.done + i]], eye: v.p, target: v.target })), .8, until)) return;
-      // (one check at least, so it always gets on; the matrices are those `prepare` has just brought up to date)
+      // (one check at least, so it always gets on; the matrices are those `prepare` brought up to date, then those of the frame last drawn)
       r.drawn(() => { do { const v = found[s.done];
         const ok = s.step === 0 ? r.clear(v.p, .8) : s.step === 1 ? r.clear(ends[s.done], .8) : r.reach(v.p, v.target) >= Math.min(Math.hypot(v.p[0] - v.target[0], v.p[1] - v.target[1], v.p[2] - v.target[2]) * .6, 25);
         if (ok && ++s.step < 3) continue;
