@@ -1,0 +1,58 @@
+name: trial-rdt2
+on: { push: { branches: ["trial/rdt2-10823"] } }
+permissions: { contents: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix: { part: [two798, scenes798, leaves823, leaves794] }
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env: { CARGO_INCREMENTAL: "0", CARGO_PROFILE_RELEASE_DEBUG: "0" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - run: |
+          cp -r rdt "$RUNNER_TEMP/rdt"; R="$RUNNER_TEMP/rdt"
+          rustup toolchain install 1.94.0 --profile minimal --no-self-update
+          on() { git checkout -q -f "$1"; echo "TREE $1"; cat "$R/two.rs" "$R/taken.rs" "$R/leaves.rs" "$R/add.rs" >> v2/crates/sim/tests/turns.rs; cp "$R/scenes.rs" v2/crates/sim/tests/rdt_10784.rs; }
+          t() { (cd v2; cargo test --release --locked -p sim --test "$1" $2 -- --nocapture --test-threads 1 2>&1 | grep -E 'RDT|^error|^  *-->|test result|panicked' | cut -c1-900 || true); }
+          A=d1ae0d9ce8533bafbdb873c8a7be0b9464b41659 N=c1f060198383189d4507121ad9e90a448d275004 B=1e54b7112e05fa09a99aef5e9d89a59c1a327c40 C=5c70b5d8da62f5f25cf170b77036b7513e27579a
+          git fetch -q origin $A $N $B $C
+          case ${{ matrix.part }} in
+            two798) on $A; t turns rdt_two; t turns rdt_hundred; on $C; t turns rdt_two ;;
+            scenes798) on $A; t rdt_10784 "" ;;
+            leaves823) on $N; t turns rdt_both; t turns rdt_stayers; on $C; t turns rdt_both; t turns rdt_stayers ;;
+            leaves794) on $B; t turns rdt_both; t turns rdt_stayers ;;
+          esac
+  event:
+    strategy: { fail-fast: false, matrix: { from: [0, 9] } }
+    name: event ${{ matrix.from }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "c7f7b99278082d60aee9846757d05314fd97054d", path: eden }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "5c70b5d8da62f5f25cf170b77036b7513e27579a", path: code }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: eden/package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+        working-directory: eden
+      - run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+        working-directory: eden
+      - working-directory: code
+        env: { SEEDS: "9", CROWD_GATE_SEED_FROM: "${{ matrix.from }}", CROWD_GATE_SCENES: "event-60", CROWD_GATE_TRACE: rest }
+        run: |
+          export EDEN_FACTS=$GITHUB_WORKSPACE/eden/.local/import-eden/eden-2026.facts.json
+          sha256sum "$EDEN_FACTS"; git log -1 --format=%H; git -C ../eden log -1 --format=%H
+          sed -i "s/^seeds=3$/seeds=$SEEDS/" v2/tools/bench/crowd-gate/run.sh; grep "^seeds=$SEEDS$" v2/tools/bench/crowd-gate/run.sh
+          v2/tools/bench/crowd-gate/run.sh > /dev/null || echo "run.sh ended with $?"
+          test -s .local/crowd-gate/crowd-gate.json
+          grep -E '^(crowd-gate|trace|  )' .local/crowd-gate/crowd-gate.log
+          echo; echo -n 'N42JSON '; cat .local/crowd-gate/crowd-gate.json
