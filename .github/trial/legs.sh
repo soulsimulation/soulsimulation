@@ -23,6 +23,12 @@ case "$1" in
   roads) say roads cargo test -p worldd --test driven --locked --no-fail-fast -- a_car_and_a_bicycle_keep --nocapture ;;
   lines) say lines cargo test -p worldd --test edit_served --locked --no-fail-fast -- lines i10182 i4932 --nocapture --test-threads=4 ;;
   way) cd ..; WORK=$root/.local/roads say way bash v2/tools/standing-sweep/tests/roads/run.sh; cp -r .local/roads/out .local/out/drives || true ;;
+  redfield)
+    say edit cargo test -p worldd --test edit --locked --no-fail-fast -- i4932
+    say import cargo test -p import-eden --locked --no-fail-fast --test eden -- a_way_that_says; cd ..
+    say export node --test v2/tools/import-eden/export/road.test.ts ;;
+  redright) say sim cargo test --release -p sim --lib --locked --no-fail-fast -- roads
+    say roads cargo test -p worldd --test driven --locked --no-fail-fast -- a_car_and_a_bicycle_keep --nocapture ;;
   *) echo "no leg $1"; bad=1 ;;
 esac
 exit $bad
