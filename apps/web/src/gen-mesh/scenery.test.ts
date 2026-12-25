@@ -10,7 +10,7 @@ import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
-import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, STACK, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
+import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, roundPast, STACK, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
 import { openSea, withinBox } from './scenery.mesh.ts';
 import { seaMurk, waterMaterial } from './water.ts';
 import { patchWaterSurface } from '../WorldWaterDetail.ts';
@@ -207,16 +207,40 @@ test('of a sea only what lies near is cut out, and its bays stay as they are (#1
   assert.deepEqual(withinBox(sea, 0, -9000, 5000), []);
 });
 
+test('past the world\'s edge a shore has no corners, and inside it keeps its place (#10677)', () => {
+  const sea: [number, number][] = [[-2889, 1420], [-2469, 1550], [-2039, 1710], [-1849, 1798], [-300, 1750], [900, 1700], [3600, 2150], [3600, 30_000], [-30_000, 30_000], [-30_000, 1420]], rect = [-1950, -1500, 1000, 1900] as const, out = roundPast(sea, rect);
+  for (const p of [sea[3], sea[4], sea[5], sea[7], sea[8], sea[9]]) assert.ok(out.some((q) => q[0] === p[0] && q[1] === p[1]), `${p} keeps its place`);
+  const n = out.length, outside = out.map((_, i) => i).filter((i) => out[i][0] < -2000 && out[i][0] > -3700 && out[i][1] < 3000); assert.ok(outside.length > 30, `${outside.length}`);
+  for (const i of outside) {
+    const a = out[(i + n - 1) % n], b = out[i], c = out[(i + 1) % n], turn = Math.abs(Math.atan2((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]), (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1])));
+    assert.ok(turn < 0.06, `${b}: ${turn.toFixed(3)}`);
+  }
+});
+test('a road given in straight pieces bends past the world\'s edge, and its ends stay (#10677)', () => {
+  const road: [number, number][] = [[-3419, 490], [-3119, 595], [-2859, 645], [-2669, 660], [-1700, 395], [-700, -365]], out = roundPast(road, [-1950, -1500, 1000, 1900], false);
+  assert.deepEqual([out[0], out.at(-1), out.at(-2)], [road[0], road[5], road[4]]); assert.ok(out.length > 40 && out.length < 70, `${out.length}`);
+  for (let i = 1; out[i + 1][0] < -2100; i++) { const [a, b, c] = out.slice(i - 1, i + 2), turn = Math.abs(Math.atan2((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]), (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]))); assert.ok(turn < 0.06, `${b}: ${turn.toFixed(3)}`); }
+});
+test('the wet strip that a world states goes on past its edge, in its colour; a world that states none has no such thing (#10677)', () => {
+  const land = (wet?: object) => ({ ...(MARS_FAR_LAND as object), sea: { pts: [[-3000, 1400], [-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1400]], level: -0.3, beach: 16, ...(wet && { wet }) } });
+  const strip = (wet?: object) => { const found: THREE.Mesh[] = []; build(world(1200, land(wet)), 'far-land/1').obj.traverse((o) => { if (o.name === 'far land: wet strip') found.push(o as THREE.Mesh); }); return found; };
+  assert.equal(strip().length, 0); const [mesh] = strip({ c: '#7d776b', up: 4, under: 8 }); assert.ok(mesh);
+  const p = mesh.geometry.attributes.position, c = mesh.geometry.attributes.color; let own = 0; const wet = new THREE.Color('#7d776b');
+  for (let i = 0; i < p.count; i++) if (Math.abs(c.getX(i) - wet.r) < 0.01) own++;
+  assert.ok(own > p.count * 0.4, `${own} of ${p.count}`);
+});
+
 test('past what is given a way goes straight on, and only a stream bed in bends (#10677)', () => {
   const run: [number, number][] = [[0, 0], [250, 0], [40_000, 0]], side = (p: [number, number][]) => Math.max(...p.map(([, z]) => Math.abs(z)));
   assert.equal(side(straightBeyond(run)), 0); assert.ok(straightBeyond(run).at(-1)![0] > 2400); assert.ok(side(strayBeyond(run, 7)) > 100);
   // in a world: what lies past the ring keeps the strip's line, or leaves it
-  const off = (m: string) => {
+  const off = (m: string, bed?: boolean) => {
     const plain = { ...(MARS_FAR_LAND as object), strips: [], roads: [], sea: null }, ways = (land: object) => { const found: THREE.Mesh[] = []; build(world(1200, land), 'far-land/1').obj.traverse((o) => { if (/strips and roads|ways/.test(o.name)) found.push(o as THREE.Mesh); }); return found[0]; };
-    const p = ways({ ...plain, strips: [{ pts: [[-2600, 700], [0, 700], [2600, 700]], w: 40, m }] }).geometry.attributes.position; let far = 0, n = 0; for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getZ(i)) > 3000) { n++; far = Math.max(far, Math.abs(p.getZ(i) - 700)); }
+    const p = ways({ ...plain, strips: [{ pts: [[-2600, 700], [0, 700], [2600, 700]], w: 40, m, ...(bed === undefined ? {} : { bed }) }] }).geometry.attributes.position; let far = 0, n = 0; for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getZ(i)) > 3000) { n++; far = Math.max(far, Math.abs(p.getZ(i) - 700)); }
     assert.ok(n > 0, 'nothing goes on past the ring'); return far;
   };
   assert.ok(off('scrub') <= 21, `${off('scrub')}`); assert.ok(off('wash') > 60, `${off('wash')}`);
+  assert.ok(off('mud', true) > 60); assert.ok(off('mud') <= 21); assert.ok(off('wash', false) <= 21);   // a strip's own word goes before its finish
 });
 
 test('sky, foot of the mountains, land, ways and ranges stand apart in steps of the depth buffer, rounding included (#10677)', () => {
