@@ -193,8 +193,11 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const rect: [number, number, number, number] = [bx0, bz0, bx1, bz1];
 
   /** The far ground's colour and height at a point (the painted features in order, then the sea). */
-  const colourAt = (x: number, z: number, soft: number, water = sea, ribbons = strips): RGB => {
-    let c = paintAt(groundP, x, z, mottle); if (bare) c = bareGround(x, z);
+  const groundAt = (x: number, z: number) => (bare ? bareGround(x, z) : paintAt(groundP, x, z, mottle));
+  // patches smaller than the steps in which the far land is painted would come out as streaks: there the ground has its mean colour
+  let mean: RGB | null = null; const meanGround = (): RGB => (mean ??= Array.from({ length: 64 }, (_, i) => groundAt(cx + (h01(i, 1) - 0.5) * 2 * R, cz + (h01(i, 2) - 0.5) * 2 * R)).reduce<RGB>((a, c) => [a[0] + c[0] / 64, a[1] + c[1] / 64, a[2] + c[2] / 64], [0, 0, 0]));
+  const colourAt = (x: number, z: number, soft: number, water = sea, ribbons = strips, even = 0): RGB => {
+    let c = even < 1 ? groundAt(x, z) : meanGround(); if (even > 0 && even < 1) c = mix(c, meanGround(), even);
     for (const a of areas) { if (!inBox(x, z, a.bb)) continue; const e = Math.max(a.edge, soft), d = lineDist(x, z, a.poly, true), s = inPoly(x, z, a.poly) ? d : -d, t = sstep(-e, e, s); if (t > 0) c = mix(c, paintAt(a.p, x, z, mottle), t); }
     for (const s of ribbons) { if (!inBox(x, z, s.bb)) continue; const e = Math.max(s.edge, soft), d = lineDist(x, z, s.path, false), t = sstep(s.w / 2 + e, s.w / 2 - e * 0.5, d); if (t > 0) c = mix(c, paintAt(s.p, x, z, mottle), t); }
     if (water && inBox(x, z, water.bb)) {
@@ -243,8 +246,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         b.v(x, y, z, c, det); if (k >= FIRST || k % 4 === 0) far.v(x, y, z, c, det);
       }
       for (let k = K + 1; k < ROWS; k++) {
-        const r = R * Math.pow(WIDER, k - K), x = cx + ca * r, z = cz + sa * r, wide = r * (WIDER - 1), soft = Math.min(wide * 0.3, 400); let c: RGB = [0, 0, 0];
-        for (let i = 0; i < 4; i++) { const at = colourAt(x + (h01(s % SEG, k, i) - 0.5) * wide, z + (h01(s % SEG, k, i + 4) - 0.5) * wide, soft, farSea, []); c = [c[0] + at[0] / 4, c[1] + at[1] / 4, c[2] + at[2] / 4]; }
+        const r = R * Math.pow(WIDER, k - K), x = cx + ca * r, z = cz + sa * r, wide = r * (WIDER - 1), soft = Math.min(wide * 0.3, 400), even = sstep(R, R * 1.8, r); let c: RGB = [0, 0, 0];
+        for (let i = 0; i < 4; i++) { const at = colourAt(x + (h01(s % SEG, k, i) - 0.5) * wide, z + (h01(s % SEG, k, i + 4) - 0.5) * wide, soft, farSea, [], even); c = [c[0] + at[0] / 4, c[1] + at[1] / 4, c[2] + at[2] / 4]; }
         far.v(x, heightAt(x, z, farSea), z, c, detailAt(x, z, soft, farSea, []));
       }
     }
@@ -293,7 +296,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       ribbon(b, s.path, bands, 0.05, s.w * 0.3, seed + 101 + i);
       over.add(b, cx, cz, OVER_M);
       // past what is given: straight on, more and more as the land it crosses
-      for (const run of s.ends) { const [x0, z0] = run[0], plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3); ribbon(over, run, [{ o0: -hw, o1: hw, col: (x, z) => mix(plain(x, z), colourAt(x, z, 0, farSea, []), sstep(0, 12_000, Math.hypot(x - x0, z - z0))) }], 0.05, 0, 0, rect, Infinity); }
+      for (const run of s.ends) { const [x0, z0] = run[0], plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3); ribbon(over, run, [{ o0: -hw, o1: hw, col: (x, z) => mix(plain(x, z), colourAt(x, z, 0, farSea, [], 1), sstep(0, 3000, Math.hypot(x - x0, z - z0))) }], 0.05, 0, 0, rect, Infinity); }
       b.within(cx, cz, R); if (!b.tris) return;
       const mesh = new THREE.Mesh(b.geometry(), landMat(1 + i)); mesh.name = `far land: strip ${i + 1}`; group.add(mesh); stats.tris += b.tris; stats.draws++;
     });
