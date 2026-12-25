@@ -1,0 +1,4 @@
+{"world":"mars","hours":{"noon":720,"low":1030},
+ "places":[["close",[-14,1.65,2],[-12.4,0,-0.6]],["low",[-24,1.7,8],[-6,0.9,-14]],["outside",[-32,6,6],[4,2,-26]],["tables",[-4.5,1.9,-3],[-11.5,1.1,-13]]],
+ "ask":"(()=>{let s=window.__soulsEntity.layer?.group??window.__soulsEntity.scene;while(s.parent)s=s.parent;const n={};s.traverse(o=>{if(o.isMesh&&o.name&&/terrain|land|track|lawn|path|ground|pad|floor/i.test(o.name+(o.material?.name??''))){const k=o.name.replace(/[-\\d,. ]+$/,' #')+'|'+(o.material?.name??'');n[k]=(n[k]??0)+1}});return n})()",
+ "sets":{"now":null,"a":{"ground":{"of":["entity-terrain *","far land: ground"],"self":1,"own":0,"ownTended":0,"dustColor":"#ffffff","sandColor":"#eaddc6","rockColor":"#cfc4b4","sand":0.7,"dust":0.3,"ripples":0.5,"crust":1,"mud":1,"damp":1,"lumps":0.55,"grains":0.7,"sparkle":0,"bedrock":0,"stones":0,"drift":0,"border":0,"skyline":0,"wind":25}}}}
