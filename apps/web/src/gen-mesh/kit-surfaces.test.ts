@@ -244,8 +244,12 @@ test('#10723: a weathered kit has programs of its own, and no other surface prog
     assert.equal(m.material.userData.batchSafeShader, true); assert.equal(m.geometry.attributes.edenSurf.itemSize, 4);
   }
   assert.doesNotMatch(compile(worn.material).fragmentShader, /hole<mix/); assert.match(compile(leaves.material).fragmentShader, /discard/);
+  // Where the page has its night, a pane may be lit; elsewhere it reads nothing of it.
+  assert.doesNotMatch(compile(worn.material).fragmentShader, /#define OLD_NIGHT/);
+  const lib = THREE.ShaderLib.standard, dusk = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: { ...THREE.UniformsUtils.clone(lib.uniforms), uEdenNight: { value: new THREE.Vector4() }, uEdenWindows: { value: new THREE.Vector4() } } } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  worn.material.onBeforeCompile(dusk, {} as THREE.WebGLRenderer); assert.match(dusk.fragmentShader, /#define OLD_NIGHT\nuniform vec4 uEdenWindows;/); assert.match(dusk.fragmentShader, /totalEmissiveRadiance\+=oldGlow;/);
   // A pane carries metres from its own middle and its half size in centimetres; the rest the kit's metres.
   const S = worn.geometry.attributes.edenSurf, P = worn.geometry.attributes.position; let panes = 0;
-  for (let i = 0; i < S.count; i++) if (S.getW(i) === 10) { panes++; assert.equal(S.getZ(i), 70 + 1000 * 40); assert.ok(Math.abs(Math.abs(S.getX(i)) - 0.7) < 1e-6); } else assert.ok(Math.abs(S.getY(i) - P.getY(i)) < 1e-6);
+  for (let i = 0; i < S.count; i++) if (Math.floor(S.getW(i)) === 10) { panes++; assert.equal(S.getZ(i), 70 + 1000 * 40); assert.ok(Math.abs(Math.abs(S.getX(i)) - 0.7) < 1e-6); } else assert.ok(Math.abs(S.getY(i) - P.getY(i)) < 1e-6);
   assert.equal(panes, 36);
 });

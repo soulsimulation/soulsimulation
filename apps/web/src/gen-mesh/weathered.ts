@@ -63,12 +63,21 @@ const WEATHER = /* glsl */`
    }else if(kind<4.5){ // cloth: faded, with folds
     c=mix(c,vec3(lum)*1.15,.3)*(.82+.3*oldNoise(vec2(along,over*.3),vec2(.22),px));
    }else if(kind<5.5){ // glass: the sky in it, dust on it, something pale behind it here and there
-    float back=step(.62,oldHash(floor(vEdenW.xz/2.7)+floor(vEdenW.y/3.)));c=mix(c*.55,mix(vec3(.2,.27,.33),c,.35),smoothstep(-.4,.5,(mid-.5)+(h-1.35)*.8));
+    // one window is one throw of the dice: its middle in the world
+    vec2 mid2=pane?vEdenW.xz-normalize(vec2(vEdenN.z,-vEdenN.x)+1e-5)*L.x:floor(vEdenW.xz/2.7);float one=oldHash(floor(mid2*2.+.63)+vEdenKS.y*61.),two=oldHash(floor(mid2*2.+.63)+17.+vEdenKS.y*23.),back=step(.62,one);c=mix(c*.55,mix(vec3(.2,.27,.33),c,.35),smoothstep(-.4,.5,(mid-.5)+(h-1.35)*.8));
     c=mix(c,vec3(.42,.38,.31)*(.75+.35*oldNoise(vec2(wide,1.),vec2(.07),px)),back*.7);dusty=.6;shine=.55+.5*mid;
     if(pane){ // its frame, a bar down the middle of a wide one, dirt in the corners
      vec2 in2=half2-abs(L.xy);float e=min(in2.x,in2.y);if(half2.x>.55)e=min(e,abs(L.x)+.032);
      float frame=1.-smoothstep(.055,.056+px*1.5,e);c*=1.-.45*(1.-smoothstep(.055,.1+px,e))*(1.-smoothstep(.05,.2,px));
-     c=mix(c,mix(vec3(.5,.47,.41),vec3(.26,.2,.15),step(.6,broad))*(.7+.45*mid),frame);shine=mix(shine,1.6,frame);}
+     c=mix(c,mix(vec3(.5,.47,.41),vec3(.26,.2,.15),step(.6,two))*(.7+.45*mid),frame);shine=mix(shine,1.6,frame);
+#ifdef OLD_NIGHT
+     // a light behind it in the evening, in the homes that are lived in: lamps, now and then a screen; a curtain or a blind before most
+     float lit=uEdenNight.x*step(two,uEdenWindows.x*.5);
+     if(lit>.001){float fold=oldNoise(vec2(L.x,1.),vec2(.09),px),blind=step(.75,fract(two*13.)),slat=mix(1.,.55+.45*step(.35,fract(L.y/.05)),blind*(1.-smoothstep(.01,.03,px)));
+      vec3 lamp=mix(vec3(1.,.56,.22),vec3(1.,.74,.45),fract(one*7.));if(fract(one*31.)>.86)lamp=vec3(.32,.48,.8);
+      oldGlow=lamp*lit*(1.-frame)*(.42+.4*fold)*slat*(.65+.5*smoothstep(-half2.y,half2.y,L.y))*(.6+.6*fract(one*17.));c*=1.-.8*lit*(1.-frame);}
+#endif
+    }
    }else if(kind<6.5){ // rubber
     c=mix(c,vec3(.06,.055,.05),.5*mid);dusty=.9;
    }else{ // a slab or a floor of earth
@@ -94,10 +103,13 @@ const LEAVES = /* glsl */`
    diffuseColor.rgb=mix(c,vec3(.46,.37,.265)*.8,.1+.14*clamp(n.y,0.,1.));edenRough=1.7;
 `;
 /** Put the weather where the patterns are, in a surface program that has just been patched (patchGodSurface). */
-export function weatherShader(shader: { fragmentShader: string }, leaves = false): void {
+export function weatherShader(shader: { fragmentShader: string; uniforms?: Record<string, unknown> }, leaves = false): void {
   const f = shader.fragmentShader, from = f.indexOf('  if(pat<1.5){'), to = f.indexOf('\n }else\n #endif', from), main = f.indexOf('void main()');
   if (from < 0 || to < 0 || main < 0 || main > from) throw new Error('weathered: the surface program has no patterns to stand in for');
-  shader.fragmentShader = `${f.slice(0, main)}${NOISE}${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
+  // the evening's strength and how many rooms are lit at this hour, where the page has its night (WorldNightLights.ts), as building-windows.ts reads them
+  const night = !leaves && !!shader.uniforms?.uEdenNight && !!shader.uniforms.uEdenWindows;
+  shader.fragmentShader = `${f.slice(0, main)}${NOISE}${night ? '#define OLD_NIGHT\nuniform vec4 uEdenWindows;\n' : ''}vec3 oldGlow=vec3(0.);\n${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
+  if (night) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=oldGlow;');
 }
 
 /** The surface attribute of a weathered shape, once it is placed: metres in the kit's own frame, so that y is the height over its
@@ -105,8 +117,9 @@ export function weatherShader(shader: { fragmentShader: string }, leaves = false
 export function weatheredAttribute(sh: KitShape, g: THREE.BufferGeometry, offset?: THREE.Vector3): THREE.BufferAttribute {
   const p = g.attributes.position, n = p.count, out = new Float32Array(n * 4), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], from = offset ? offset.toArray() : [0, 0, 0];
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const v = p.array[i * 3 + k] + from[k]; out[i * 4 + k] = v; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
-  const reach = hi.map((v, k) => v - lo[k]), axis = reach.indexOf(Math.max(...reach)), pane = isPane(sh), word = pane ? PANE : axis * 16 + (WEATHERED_AS[(sh.material ?? 'paint') as Material] ?? 0);
-  if (pane) { const u = reach[0] > reach[2] ? 0 : 2, size = Math.round(reach[u] * 50) + 1000 * Math.round(reach[1] * 50); for (let i = 0; i < n; i++) { const x = out[i * 4 + u] - (lo[u] + hi[u]) / 2, y = out[i * 4 + 1] - (lo[1] + hi[1]) / 2; out.set([x, y, size], i * 4); } }
+  const reach = hi.map((v, k) => v - lo[k]), axis = reach.indexOf(Math.max(...reach)), pane = isPane(sh), word = pane ? PANE + (Math.round(Math.abs(sh.at[0] * 7 + sh.at[1] * 13 + sh.at[2] * 29)) % 97) / 100 : axis * 16 + (WEATHERED_AS[(sh.material ?? 'paint') as Material] ?? 0);
+  // `turn`: x runs to the right of one who looks out of it, so that the shader finds the window's middle in the world
+  if (pane) { const u = reach[0] > reach[2] ? 0 : 2, turn = (u === 0 ? sh.at[2] < 0 : sh.at[0] > 0) ? -1 : 1, size = Math.round(reach[u] * 50) + 1000 * Math.round(reach[1] * 50); for (let i = 0; i < n; i++) { const x = (out[i * 4 + u] - (lo[u] + hi[u]) / 2) * turn, y = out[i * 4 + 1] - (lo[1] + hi[1]) / 2; out.set([x, y, size], i * 4); } }
   for (let i = 0; i < n; i++) out[i * 4 + 3] = word;
   return new THREE.BufferAttribute(out, 4);
 }
