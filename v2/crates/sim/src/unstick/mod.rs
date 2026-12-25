@@ -712,6 +712,11 @@ pub enum Rest {
 pub trait Unstick: World {
     /// When the owner of link `link` last let someone in or turned it, µs, if it takes it in turns.
     fn moved(&self, link: Id) -> Option<Micros>;
+    /// What link `link` is, in plain words, for what a Soul is told.
+    fn called(&self, link: Id) -> &'static str {
+        let _ = link;
+        "way through"
+    }
     /// The far end of `link` for a body on `node` at `at`: its node and middle (µm, that node's frame).
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)>;
     /// The nearest legal point on `node` to `at` (µm): `at` itself when it is legal.
@@ -1920,18 +1925,21 @@ impl Ladder {
             let idle = c.idle;
             if idle >= END {
                 // E16: the ending names a next step, as every refusal does.
-                let detail = match waits {
-                    Some((l, _)) => format!(
-                        "no progress for {} ms, waiting for {}; {UNREACHABLE_NEXT}",
-                        idle / 1000,
-                        replica::world_model::show(l)
-                    ),
-                    None => format!(
-                        "no progress for {} ms, {} um from its leg's end; {UNREACHABLE_NEXT}",
-                        idle / 1000,
-                        gap
+                let way =
+                    |l: Id| format!("the {} ({})", town.called(l), replica::world_model::show(l));
+                let place = match (waits, leg.link) {
+                    (Some((l, _)), _) => format!("waiting for your turn at {}", way(l)),
+                    (None, link) => format!(
+                        "{}.{} m short of {}",
+                        gap / 1_000_000,
+                        gap % 1_000_000 / 100_000,
+                        link.map_or("where you were going".to_owned(), way)
                     ),
                 };
+                let detail = format!(
+                    "you came no nearer for {} seconds, {place}; {UNREACHABLE_NEXT}",
+                    idle / SECOND
+                );
                 // #5711: read before the ending drops its ask.
                 let thing = runner.thing_of(who);
                 if self.served
