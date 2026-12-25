@@ -527,20 +527,33 @@ export class GroundLight {
       }
       gl_FragColor = c;
     }`);
-  /** The top of what covers a place, by itself and not by a chimney or a rim; along the outside of the walls the lowest of theirs. Where it
-   *  is ragged a tree stands over the house: then no top is known (`uCut`, less than any roof's), and the lowest ceiling counts alone. */
-  private readonly tops = screen({ uFlat: { value: null }, uRoof: { value: null }, uStep: { value: 0 }, uTexel: { value: 0 }, uCut: { value: 0 } }, /* glsl */`
-    uniform sampler2D uFlat, uRoof; uniform float uStep, uTexel, uCut;
+  /** The top of what covers a place, by itself and not by a chimney or a rim; along the outside of the walls the lowest of theirs. No top is
+   *  known (`uCut`, less than any roof's), and the lowest ceiling counts alone, where it is ragged, for there a tree stands over the house;
+   *  over what sticks out of a house, an awning, a balcony or an outer stair: no wide roof of about that height is near; and between two
+   *  houses up to some 2.5 m apart and a metre into them, or a wall there, which asks 2 m in front of itself, is in the other's rooms. */
+  private readonly tops = screen({ uFlat: { value: null }, uWide: { value: null }, uRoof: { value: null }, uStep: { value: 0 }, uTexel: { value: 0 }, uCut: { value: 0 } }, /* glsl */`
+    uniform sampler2D uFlat, uWide, uRoof; uniform float uStep, uTexel, uCut;
     float topAt( vec2 at ) {
       vec4 c = texture2D( uRoof, at ); if ( c.g < 0.5 ) return - 1.0;
-      float there = 0.0, evenly = 0.0, top = c.b;
-      for ( int j = -2; j <= 2; j ++ ) for ( int i = -2; i <= 2; i ++ ) { vec4 f = texture2D( uFlat, at + vec2( i, j ) * 1.25 * uStep ); if ( f.g > 0.5 ) { there ++; evenly += f.a; } }
-      if ( evenly < 0.55 * there ) return 0.0;
+      float there = 0.0, evenly = 0.0, house = 0.0, top = c.b;
+      for ( int j = -2; j <= 2; j ++ ) for ( int i = -2; i <= 2; i ++ ) {
+        vec2 by = at + vec2( i, j ) * 1.25 * uStep; vec4 f = texture2D( uFlat, by ); if ( f.g < 0.5 ) continue;
+        there ++; evenly += f.a; if ( texture2D( uWide, by ).r > 0.5 && abs( texture2D( uRoof, by ).b - c.b ) < 1.5 ) house = 1.0;
+      }
+      if ( evenly < 0.55 * there || house < 0.5 ) return 0.0;
       for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) { vec4 n = texture2D( uRoof, at + vec2( i, j ) * uTexel ); if ( n.g > 0.5 ) top = min( top, n.b ); }
       return top;
     }
+    bool between( vec2 at, vec2 way ) {
+      float one = 0.0, other = 0.0;
+      for ( int k = 1; k <= 4; k ++ ) { vec2 by = way * float( k ) * 0.5 * uStep; one = max( one, texture2D( uRoof, at + by ).g ); other = max( other, texture2D( uRoof, at - by ).g ); }
+      return min( one, other ) > 0.5;
+    }
+    // open, and a house within 2 m on two sides facing each other; on all four it is a hole in one roof, over a stair
+    bool gap( vec2 at ) { return texture2D( uRoof, at ).g < 0.5 && between( at, vec2( 1.0, 0.0 ) ) != between( at, vec2( 0.0, 1.0 ) ); }
     void main() {
       vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float top = topAt( at );
+      for ( int i = 0; i < 5; i ++ ) if ( gap( at + uStep * vec2( i == 1 ? 1.0 : i == 2 ? - 1.0 : 0.0, i == 3 ? 1.0 : i == 4 ? - 1.0 : 0.0 ) ) ) top = 0.0;
       if ( top < 0.0 ) { float least = 1e3; for ( int j = -2; j <= 2; j ++ ) for ( int i = -2; i <= 2; i ++ ) { float n = topAt( at + vec2( i, j ) * 1.25 * uStep ); if ( n >= 0.0 ) least = min( least, n ); } top = least < 1e3 ? least : 0.0; }
       gl_FragColor = vec4( uCut + top, 0.0, 0.0, 1.0 );
     }`);
@@ -551,7 +564,7 @@ export class GroundLight {
     const u = this.together.uniforms; u.uDepth.value = this.next.colour.depthTexture; u.uWide.value = this.wide.texture; u.uRoof.value = this.roof.texture;
     u.uReach.value = 2.5 / across; u.uTop.value = level + cut; u.uFar.value = cut + DEEP; u.uLevel.value = level; u.uHighest.value = level + cut + roof; this.fill(renderer, this.together, this.house);
     this.strip.uniforms.uHouse.value = this.house.texture; this.strip.uniforms.uReach.value = 2.5 / across; this.fill(renderer, this.strip, this.next.ground);
-    const t = this.tops.uniforms; t.uFlat.value = this.flat.texture; t.uRoof.value = this.roof.texture; t.uStep.value = 1 / across; t.uTexel.value = 1 / LIT; t.uCut.value = level + cut; this.fill(renderer, this.tops, this.next.tops);
+    const t = this.tops.uniforms; t.uFlat.value = this.flat.texture; t.uWide.value = this.wide.texture; t.uRoof.value = this.roof.texture; t.uStep.value = 1 / across; t.uTexel.value = 1 / LIT; t.uCut.value = level + cut; this.fill(renderer, this.tops, this.next.tops);
   }
 
   /** The shell of the hall has come, gone or changed. */
