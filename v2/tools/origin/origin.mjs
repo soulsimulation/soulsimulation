@@ -480,6 +480,8 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
       }
     } catch {
       const stream = PART.exec(served)?.[1];
+      // nothing changed just now, in a stream that is there: an answer, not a fault (a browser writes each 404 in its console)
+      if (kind === 'now' && await stat(join(dirname(file), 'pointer')).then(() => true, () => false)) return res.writeHead(204, { 'cache-control': MISS }).end();
       if (stream === undefined) return miss();
       // #9657: a stream's part that is not there: the answer carries the stream's pointer. The part is looked for once
       // more after the pointer is read: the writer puts the part first, so the pointer never names one said not to be there
