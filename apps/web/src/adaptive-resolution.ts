@@ -8,6 +8,8 @@
 //   - a step that does not make frames faster (CPU-bound) is undone, and no step down is tried for 2 min. Below 30 frames a
 //     second a second step is tried before that is concluded: on a 60 Hz display a frame lasts 33.3 or 50 ms and nothing
 //     between, so one step can save real time and show none. A view that holds 30 keeps its sharpness;
+//   - with the new look on, a view that holds 30 pictures a second gets no softer than SHARP; one below 30 still goes down
+//     to 0.5, and a phone or a screen of 1.5 pixels a point or fewer is judged as before;
 //   - two good windows bring it back up to twice the pixels, so from 0.5 to 2 takes four steps, about 16 s;
 //   - a step up that makes it slow is undone at once. For a minute it then tries only sizes between the two, and each
 //     further minute's wait is twice as long (8 min at most), so a slow machine settles and does not swing.
@@ -28,6 +30,9 @@ export const MIN_PIXEL_RATIO = 0.5;
 /** The pace the page steers for, ms a frame: steady 60 a second is good enough on any display. */
 const GOAL = 1000 / 60, SLOW = GOAL * 1.3, GOOD = GOAL * 1.15, HOLDS_30 = 1000 / 30 * 1.1;
 const UP = Math.SQRT2, HOLD = 60_000, HOLD_MOST = 480_000;
+
+/** With the new look: the pixel ratio (two steps down from 2) below which 60 pictures a second are not worth the blur. */
+export const SHARP = 1.44;
 
 /** A WebGL renderer string that names a software rasterizer (no GPU): SwiftShader, llvmpipe, softpipe. */
 export function softwareRenderer(name: string | null | undefined) {
@@ -120,7 +125,8 @@ export class AdaptiveResolution {
         this.set(up!.from, now, median);
       } else if (++this.slowRuns >= 2) {
         this.slowRuns = 0;
-        if (now > this.noDownUntil && this.ratio > MIN_PIXEL_RATIO) { this.lastDown = { from: this.ratio, median }; this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median); }
+        const next = this.lower(median, look);
+        if (now > this.noDownUntil && next < this.ratio - 0.01) { this.lastDown = { from: this.ratio, median }; this.set(next, now, median); }
       }
       return;
     }
@@ -133,6 +139,11 @@ export class AdaptiveResolution {
     let next = Math.min(this.max, this.ratio * UP);
     if (next > this.tooMuch * 0.97) { next = Math.sqrt(this.ratio * this.tooMuch); if (next < this.ratio * 1.08) return; }
     this.raised = { from: this.ratio, at: now }; this.set(next, now, median);
+  }
+  /** The next size down: `ratio` itself when it should stay. */
+  private lower(median: number, look: boolean) {
+    const next = Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85);
+    return look && this.max > 1.5 && median < HOLDS_30 ? Math.max(next, Math.min(this.ratio, SHARP)) : next;
   }
   private set(r: number, now: number, median: number) {
     r = Math.round(r * 100) / 100;
