@@ -8949,17 +8949,26 @@ impl Engine {
         // Prepared, its step is not yet done: what was said stands until its commit ([`Engine::kept_step_done`]).
         // #9983: a part that cannot be laid down is held on to while the others brace it, and nothing is begun while
         // that is still judged.
+        // #7794: one lay-down of a crew at a time: the last is still to be written or refused.
+        if verb == Verb::Unseat && self.laying.contains(&activity) {
+            return Ok(());
+        }
+        let close = self.nobody_takes_over(live, activity);
         let mut done = self.act(live, c, slots, town, &act, now);
         let mut braced = None;
         if verb == Verb::Unseat && done.is_err() {
             braced = self.braced_instead(live, activity, a.id, now);
-            // #7794: with nobody to take it over it is asked once more, by what really lies in the way.
-            if braced.is_none() && self.nobody_takes_over(live, activity) {
+            // #7794: with nobody to take it over it is asked once more, by what really lies in the way, unless it was so
+            // already.
+            if braced.is_none() && !close && self.nobody_takes_over(live, activity) {
                 done = self.act(live, c, slots, town, &act, now);
             }
         }
         if let Err(why) = done {
-            let why = braced.unwrap_or(why);
+            let mut why = braced.unwrap_or(why);
+            if why.name == "support.none" && self.nobody_takes_over(live, activity) {
+                why.detail += "; next: somebody joins, for two with free hands take that out first";
+            }
             self.say_leave_wait(&mut tree, activity, a.id, Some(&why), now);
             self.collect(None);
         } else if let Some(parent) = member_parent(live, activity)

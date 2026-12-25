@@ -191,9 +191,11 @@ join it steps clear of where that part comes down, of where the others take hold
 of where any held part would be laid down by one alone, and its leave's answer says so; with no such ground it is out all
 the same.
 Where nobody can take the part over, for the others are too few or got nowhere for a minute, the member lays it down
-alone beside the assembly, and goes. Only then what stands and lies around is read by its own outline there, not as a
-square as wide as it is long; no body and no other part may be in the way of it. This lay-down is one step, from
-standing to lying, with no motion between.
+alone beside the assembly once nothing hangs in it any more, and goes. While parts still hang in it and fewer than two
+others have their hands free, the leave waits until somebody joins, and says so. Only for this last lay-down what stands
+and lies around is read by its own outline, not as a square as wide as it is long; no body and no other part may be in
+the way of it. It is one step, from standing to lying, with no motion between. One lay-down of a crew is prepared at a
+time.
 One who is no carrier and holds a load up on its way between two levels waits as well where too few would hold the load
 without it (`member.leave-holding`, #9142): the load goes back with it still holding, and it is out once the crew has
 its load again. Where those who hold it up there are gone another way, or the way back stays blocked, the load comes
