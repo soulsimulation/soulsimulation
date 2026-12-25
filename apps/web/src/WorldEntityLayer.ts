@@ -54,13 +54,14 @@ import { seaMurk, waterMaterial, waterMesh } from './gen-mesh/water.ts';
 import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
-import { eagerShas, planEager } from './gen-mesh/lazy-assets.ts';
+import { eagerShas, lateModels, planEager, planLate } from './gen-mesh/lazy-assets.ts';
 import { waitingThings } from './rendering/look/first-names.ts';
 import { progressiveNearM } from './quality-tier.ts';
 import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
+import { worldArrivalPose } from './arrival-shot.ts';
 import { keySeen, shapeWedgeDistance, viewFirst, viewWedge, type ViewWedge } from './arrival-view.ts';
 import type { PublicSite } from './WorldBuildSites.ts';
 import { LateBuildSites, SITE_REFINEMENT } from './build-sites-late.ts';
@@ -123,6 +124,8 @@ export async function loadFarGround() { return farGround ??= await import('./Far
 export class WorldEntityLayer {
   readonly group = new THREE.Group();
   active = false;
+  /** The view the page opens on: the address's own, else worked out when things placed since the world began come (#10759). */
+  private opening: { eye: readonly number[]; target: readonly number[] } | null = null;
   /** The first build is under way (start): nothing to draw or diff yet. */
   building = false;
   /** P1 phones: the first build drew what is near the arrival and start() returned; the rest is drawn now, nearest first,
@@ -679,6 +682,7 @@ export class WorldEntityLayer {
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
     const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : entityArrivalPose(this.viewBounds(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
+    this.opening = pose.target === at ? pose : null;
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view
     const view = progressiveNearM() === null ? null : arrivalViewWedge(pose), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
     // the poster waits for the models whose bodies it shows; the first build also draws what casts a shadow into view
@@ -829,6 +833,8 @@ export class WorldEntityLayer {
       this.sites.apply(d);
       if(contextChanged&&(d as DiffMsg&{by?:string}).by!=='engine')this.onContextChanged?.();
       for (const def of [...(d.defs ?? []), ...d.diff.defs]) { this.model.defs.set('sha:' + def.hash, def); this.model.defs.set(def.ref, def); if (def.ref.startsWith('core-')) this.model.defs.set('core/' + def.ref.slice(5), def); }
+      const planning = lateModels() && d.diff.upserts.some((e) => this.model!.resolvedDef(e.def)?.make.kind === 'mesh');
+      if (planning) this.opening ??= worldArrivalPose(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
       for (const id of d.diff.removes) { this.touched.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
@@ -844,6 +850,7 @@ export class WorldEntityLayer {
       if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.rebuildTerrain(); this.buildHorizon(); } }   // #8148: a creator's palette, live
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
       this.arriving = [];
+      if (planning) planLate(d.diff.upserts.flatMap((e) => { const def = this.model!.resolvedDef(e.def); if (def?.make.kind !== 'mesh') return []; try { const p = this.model!.worldPose(e); return [{ def, at: [p.x, p.y, p.z] as const, scale: p.s }]; } catch { return []; } }), this.opening!.eye, this.opening!.target, innerWidth / Math.max(1, innerHeight));   // #10759: before they are drawn
       try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.stagger(this.arriving); this.arriving = null; }
       // children ride with a moved parent: refresh their targets without easing
       const upserted = new Set(d.diff.upserts.map(e => e.id));
