@@ -179,6 +179,7 @@ jobs:
           tools/first-day/first-day.test.mjs
           tools/first-day/break.test.mjs
           tools/worlds/purpose.test.mjs
+          tools/worlds/extend/extension.test.mjs
           tools/test-harness/e2e-controls/controls.test.mjs
           v2/tools/ops/runbook-check.test.mjs
           .github/scripts/tool-tests.test.mjs
