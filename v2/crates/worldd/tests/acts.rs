@@ -4479,6 +4479,14 @@ fn a_refusals_next_step_has_its_own_field() {
     let none = BTreeMap::new;
     let own = "It rings already; next: stand by the old door";
     let of = |a: &Client| a.parts().map(|p| p.map(Option::unwrap_or_default));
+    a.act("test:ring_later", Some(rack()), none())
+        .expect("it will ring in 1 s");
+    let late = a.act("test:strike_told_round", Some(rack()), none());
+    assert_eq!(late, Err("field_differs".to_owned()));
+    let [what, says, _, step] = of(&a).expect("its parts, after the walk too");
+    assert!(what.starts_with("it changed "), "{what}");
+    assert_eq!((says.as_str(), step.as_str()), (own, "hush"));
+    a.act("test:hush", Some(rack()), none()).expect("hushed");
     a.act("test:ring", Some(rack()), none()).expect("it rings");
     let again = a.act("test:strike_told", Some(rack()), none());
     assert_eq!(again, Err("field_differs".to_owned()));
@@ -4496,14 +4504,6 @@ fn a_refusals_next_step_has_its_own_field() {
         a.detail(),
         Some(format!("{what}: {own}{then}; next: {step}"))
     );
-    a.act("test:hush", Some(rack()), none()).expect("hushed");
-    a.act("test:ring_later", Some(rack()), none())
-        .expect("it will ring in 1 s");
-    let late = a.act("test:strike_told_round", Some(rack()), none());
-    assert_eq!(late, Err("field_differs".to_owned()));
-    let [what, says, _, step] = of(&a).expect("its parts, after the walk too");
-    assert!(what.starts_with("it changed "), "{what}");
-    assert_eq!((says.as_str(), step.as_str()), (own, "hush"));
     // One refused for no need of the kind gives no parts.
     let missing = a.act("test:strike", Some(id(9_999)), none());
     assert!(missing.is_err() && a.parts().is_none(), "{missing:?}");
