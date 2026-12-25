@@ -1189,3 +1189,102 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
         long[0], long[1]
     );
 }
+
+/// The library's open car, as its entry has it.
+fn open_car() -> Make {
+    let stands = [[1_200, 150], [-1_200, 150], [1_200, -750], [-1_200, -750]];
+    let stands = stands.map(|s: [i64; 2]| s.map(|v| v * 1_000)).to_vec();
+    Make::new(&[solid(0, 0, 850_000, 1_850_000)], stands, Some(4_500_000), 9 * M).unwrap()
+}
+
+/// MEASURE ONLY: a car stopped at each quarter of a second of its way, with nobody, one or all four of its riders out beside
+/// it, and at `DICE` places and headings beside: can it drive on to a far place?
+#[test]
+#[ignore = "a measurement"]
+#[allow(clippy::disallowed_methods)]
+fn stopped_anywhere() {
+    let of = |name: &str, n: u64| std::env::var(name).map_or(n, |n| n.parse().expect("a number"));
+    let mm = |x: i64, z: i64, a: i64, b: i64| solid(x * 1_000, z * 1_000, a * 1_000, b * 1_000);
+    let walls = vec![
+        mm(45_000, -300_000, 100, 100),
+        mm(25_000, -100_000, 30_000, 200),
+        mm(-20_000, -60_000, 4_000, 100),
+        mm(-20_000, -68_000, 4_000, 100),
+        mm(-24_000, -64_000, 100, 4_000),
+        mm(-16_000, -64_000, 100, 4_000),
+        mm(-2_100, -50_000, 1_000, 5_000),
+        mm(2_100, -50_000, 1_000, 5_000),
+    ];
+    let make = open_car();
+    let open = cut_square(345 * M, &walls, None);
+    let start = Pose { at: [20 * M, 22 * M], yaw: 0 };
+    let Found::Way(way) = seek(&open, &make, start, [20 * M, -330 * M]) else {
+        panic!("a first way")
+    };
+    let c = course(&way, &make, |_| 0, 0).unwrap();
+    let table = c.load().unwrap();
+    let mut stops: Vec<Pose> = (4..)
+        .map(|k| k * 250_000)
+        .take_while(|t| *t < c.within)
+        .map(|t| pose_of(&table, way[0].yaw, t))
+        .collect();
+    let on_way = stops.len();
+    let mut d = Dice(5);
+    while stops.len() < on_way + of("DICE", 200) as usize {
+        let p = Pose {
+            at: [d.roll(-40_000, 70_000) * 1_000, d.roll(-330_000, 30_000) * 1_000],
+            yaw: d.roll(0, 359_999),
+        };
+        if open.clear(&make, p) {
+            stops.push(p);
+        }
+    }
+    let mut count: std::collections::BTreeMap<String, usize> = Default::default();
+    let outs: [&[usize]; 6] = [&[], &[0], &[1], &[2], &[3], &[0, 1, 2, 3]];
+    let mut longest = 0;
+    for (k, p) in stops.iter().enumerate() {
+        let from = if k < on_way { "on its way" } else { "anywhere" };
+        // Its own boxes cut out of the walkers' ground, as once that is read with it standing there; and not yet.
+        for cut in [false, true] {
+            let ground = if cut {
+                let own = beside(*p, [0, 0], [850_000, 1_850_000], 0);
+                let mut all = walls.clone();
+                all.push(own.clone());
+                Ground {
+                    from: Some((p.at, make.reach() + M)),
+                    own: vec![own.ring],
+                    ..cut_square(345 * M, &all, None)
+                }
+            } else {
+                Ground { from: Some((p.at, make.reach() + M)), ..open.clone() }
+            };
+            for out in outs {
+                let mut ground = ground.clone();
+                ground.about = out.iter().map(|i| (put(p.at, axes(p.yaw), make.stands[*i]), 300_000)).collect();
+                for to in [[330 * M, -330 * M], [-300 * M, 300 * M]] {
+                    let begun = std::time::Instant::now();
+                    let mut s = Seek::new(ground.clone(), make.clone(), *p, to);
+                    let found = (0..200_000).find_map(|_| s.go(8)).expect("it ends");
+                    let ms = begun.elapsed().as_millis();
+                    longest = longest.max(ms);
+                    let is = match &found {
+                        Found::Way(w) => {
+                            drives(&ground, &make, w);
+                            "a way"
+                        }
+                        Found::None(_) => "NO WAY",
+                        Found::Unsure(_) => "NONE IN TIME",
+                    };
+                    *count.entry(format!("{from}, cut {cut}, out {}: {is}", out.len())).or_default() += 1;
+                    if is != "a way" {
+                        println!("STOPS {from} {p:?} cut {cut} out {out:?} to {:?}: {found:?} {ms} ms; {}", to.map(|v| v / M), s.why());
+                    }
+                }
+            }
+        }
+    }
+    for (k, n) in count {
+        println!("COUNT {n:6} {k}");
+    }
+    println!("COUNT stops {} longest {longest} ms", stops.len());
+}
