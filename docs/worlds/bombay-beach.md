@@ -53,7 +53,7 @@ Everything else is a thing of the core library, but for the signs, the mast and 
   edge, and toward the sides in `whole` it does not fade, because it ends there under water or goes on as its other half.
   The page works all of it out a pixel at a time (`apps/web/src/gen-mesh/soft-ground.ts`), so a flat of a square kilometre is a few thousand triangles.
   Its other values are each 0 unless given: `lines` (old waterlines, `every` so many metres), `mosaic` (washes of crust and mud), `close` (cracks, grit and shells
-  from a few steps away), `wet`, `tracks` (single tyre marks), and `web` with `way`: only what wheels and feet wore along a line, faint tracks that cross, part and fade.
+  from a few steps away), `wet`, `tracks` (single tyre marks), `gravel` (small stones and no cracks: the lots, `YARDS` in `layout.mjs`), and `web` with `way`: only what wheels and feet wore along a line, faint tracks that cross, part and fade.
 - The sea is one: `far-land`'s `sea` gives the lake inside the world its colour and `murk` (1: nothing of its bed shows), and the
   panorama's `water` goes on in the same tone. `calm` makes it still, and near the shore, where one sees the bed, it takes the colour `shallow`.
 - Every street, avenue and the highway is counted as a road for two: both halves free for a car, 1.6 m free beside both edges (`car-way.test.mjs`).

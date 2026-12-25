@@ -60,9 +60,9 @@ const BANK_EDGE = 4;
 const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
 /** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
  *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
-const TONE = { dark: '#6f6a58', flat: '#aba79d', beach: '#b3b2ac', salt: '#d6dad9', wet: '#7d776b', mud: '#877c6d', weed: '#6d6b5b', worn: '#bfb6aa' };
+const TONE = { dark: '#6f6a58', flat: '#aba79d', beach: '#bcc0c2', salt: '#d6dad9', wet: '#7d776b', mud: '#877c6d', weed: '#6d6b5b', worn: '#bfb6aa', shell: '#e0e6ea', yard: '#a59d92', stone: '#c2beb6' };
 /** The sea: a muted blue, dark from above; nothing of its bed shows. Far out it is as pale as the haze over it. */
-const SEA = '#1f4152', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6d705a';
+const SEA = '#17527a', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6f7f6c';
 /** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
 const SOFT = (() => {
   const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/terrain.json`, 'utf8')).find((d) => d.name === 'core-ground-paint' && d.version === 1);
@@ -75,10 +75,11 @@ const SOFT = (() => {
       close: { type: 'number', min: 0, max: 1, default: 0, doc: 'plates with cracks between them, lumps, grit and broken shells, seen from a few steps away' },
       wet: { type: 'number', min: 0, max: 1, default: 0, doc: 'how dark and shining it is, inward from its edge' }, tracks: { type: 'number', min: 0, max: 1, default: 0, doc: 'how clear the tyre marks are that cross it' },
       web: { type: 'number', min: 0, max: 1, default: 0, doc: 'it is only what many feet or wheels wore into the ground along `way`: faint tracks that cross, part and fade' },
+      gravel: { type: 'number', min: 0, max: 1, default: 0, doc: 'small stones thrown over it, and no plates' },
       way: { type: 'json', doc: '[[x, z, half its width], ...], 2 to 24 points: along where it was worn' } } };
 })();
 const past = (poly, m) => { const xs = poly.map(([x]) => x); return `${Math.max(...xs) > BOX[2] + m ? 'e' : ''}${Math.min(...xs) < BOX[0] - m ? 'w' : ''}`; };
-const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
+const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' || tone === 'yard' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
 const land = [
   { op: 'define', def: SOFT },
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
@@ -86,8 +87,8 @@ const land = [
     { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
     // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
     wide(100)),
-  ...paint('salt-flats', L.FLATS, 'flat', 60, 0.35, { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }, 's', undefined, { mosaic: 0.9, close: 0.8, tracks: 0.6 }),
-  ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.4, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's', undefined, { lines: 0.75, every: 17, mosaic: 0.7, close: 1, tracks: 0.8 }),
+  ...paint('salt-flats', L.FLATS, 'flat', 60, 0.15, { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }, 's', undefined, { mosaic: 0.9, close: 0.8, tracks: 0.6 }),
+  ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.4, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's', undefined, { lines: 0.75, every: 17, mosaic: 0.7, close: 1, tracks: 0.8, streak: TONE.shell }),
   // wet mud, then a film of water: the land goes on under the sea
   ...paint('wet-rim', L.WET_RIM, 'wet', 11, 0, undefined, 's', undefined, { close: 0.7, wet: 1 }),
   ...L.BANK.lines.flatMap((line, i) => area('core/plateau@1', i ? `bank-${i + 1}` : 'the-bank', band(line, L.BANK.width - 2 * BANK_EDGE), { height: L.BANK.height, edge: BANK_EDGE },
@@ -96,6 +97,8 @@ const land = [
   ...paint('old-salt', L.OLD_SALT, 'flat', 42, 0.2, undefined, '', 'es', { lines: 1, every: 14, mosaic: 0.6, close: 0.8, mud: TONE.weed }),
   // no road was ever built from the camp to the town, nor down to the beach
   ...L.TRACKS.flatMap(({ name, area: a, way, web }) => paint(name, a, 'worn', 5, 0, undefined, '', undefined, { web, way, close: 0.5 })),
+  // gravel on the lots, block by block; it runs out before the street
+  ...L.YARDS.flatMap((block, i) => paint(`yards-${i + 1}`, block, 'yard', 5, 0, undefined, '', undefined, { gravel: 1, close: 1, mosaic: 0.35, tracks: 0.5, streak: TONE.stone })),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
   ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark', 12)),
   ...paint('basin-ground', L.BASIN, 'dark', 40),
@@ -142,6 +145,12 @@ const lanes = T.LANES.flatMap(([[, z]], i) => L.AVENUES.slice(1).flatMap(([to], 
 const poles = T.POLES.flatMap(({ line, spacing }, i) => path('core/power-line@1', `town-poles-${i + 1}`, line, { spacing, height: 9, wires: 2 }));
 /** Only a line to go along, over open ground: what is seen of it are the worn tracks of the land (`L.TRACKS`). */
 const OPEN = { surface: false, shoulder: 0, maxGrade: 0 };
+/** The ways on foot to the train's halts. Laid a step before the highway they cross, so that they lie under it: what is laid later is seen. */
+const haltPaths = [
+  ...L.HALT_PATHS.flatMap(([id, line]) => path('core/track@1', `halt-path-${id}`, line, { width: 2.5, material: 'gravel', color: DIRT, shoulder: 0, maxGrade: 0 },
+    id === 'town' ? { title: 'Halt Path', what: 'The short path from the highway, at the top of Avenue A, to the train’s halt.', aliases: ['way to the train'], kind: 'path', role: 'minor', salience: 1 }
+      : { title: 'Halt Track', what: 'The straight track from the tyre ring over the flats and the highway to the train’s halt.', aliases: ['way to the train', 'way to the camp halt'], kind: 'path', role: 'minor', salience: 1 })),
+];
 const roads = [
   ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true, ...HIGHWAY },
     { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }, TILES),
@@ -163,9 +172,6 @@ const roads = [
   // rails, sleepers and bed in one: the way the train goes along
   ...path('core/railway@1', 'railway-bed', L.RAILWAY, { width: 4, maxGrade: 0.02 },
     { title: 'Railway', what: 'The railway line that runs beside the highway on its far side. A small train goes there and back on it.', aliases: ['railroad', 'train tracks', 'rails'], kind: 'railway', role: 'landmark', salience: 2 }),
-  ...L.HALT_PATHS.flatMap(([id, line]) => path('core/track@1', `halt-path-${id}`, line, { width: 2.5, material: 'gravel', color: DIRT, shoulder: 0, maxGrade: 0 },
-    id === 'town' ? { title: 'Halt Path', what: 'The short path from the highway, at the top of Avenue A, to the train’s halt.', aliases: ['way to the train'], kind: 'path', role: 'minor', salience: 1 }
-      : { title: 'Halt Track', what: 'The straight track from the tyre ring over the flats and the highway to the train’s halt.', aliases: ['way to the train', 'way to the camp halt'], kind: 'path', role: 'minor', salience: 1 })),
   ...path('core/power-line@1', 'power-line', L.POWER, { spacing: 60, height: 11, wires: 3 },
     { title: 'Power Line', what: 'A line of wooden poles with wires, beside the railway.', aliases: ['power poles', 'electric line'], kind: 'line', role: 'minor', salience: 1 }),
   ...poles, ...lanes, ...campingTrack,
@@ -198,8 +204,8 @@ const signs = {}, sign = (name, lines, board = '#efe2c0') => {
 /** What stands on the lots. Few shapes in few colours: the page draws all things of one kind and colour together, so a hundred
  *  trailers in eight colours cost eight, and a colour more costs as much as a hundred trailers. Most are pale, few are loud. */
 const COLORS = {
-  trailer: [['#e8e6df', '#d9d8d2', '#8d9a98'], ['#e8e6df', '#d9d8d2', '#8d9a98'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#cdbfa6', '#bfa58a', '#7d5a44'], ['#7fb6b0', '#d9d8d2', '#e8e6df'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#c98f6a', '#cfcdc6', '#8a5236']],
-  house: [['#e4dccb', '#a9a59b', '#8a7a66'], ['#d8cdb8', '#9d9a92', '#6b5a48'], ['#a9bcc4', '#b5b2a9', '#e8e6df'], ['#e4dccb', '#a9a59b', '#8a7a66'], ['#d88a72', '#b5a99b', '#e4dccb']],
+  trailer: [['#e8e6df', '#d9d8d2', '#8d9a98'], ['#e8e6df', '#d9d8d2', '#8d9a98'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#cdbfa6', '#bfa58a', '#7d5a44'], ['#a3b8b0', '#d9d8d2', '#e8e6df'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#c2a68c', '#cfcdc6', '#8a6a54']],
+  house: [['#e4dccb', '#a9a59b', '#8a7a66'], ['#d8cdb8', '#9d9a92', '#6b5a48'], ['#a9bcc4', '#b5b2a9', '#e8e6df'], ['#e4dccb', '#a9a59b', '#8a7a66'], ['#cbab98', '#b5a99b', '#e4dccb']],
 };
 /** Which colour goes with which front: a set list, so that the looks stay countable. */
 const LOOKS = {
@@ -326,6 +332,7 @@ const template = {
   batches: [
     ...(centred ? [] : [{ note: 'the world’s bounds', group: 'land', ops: [{ op: 'expand', bounds: BOX }] }]),
     ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, panorama] } : b)),
+    { note: 'the ways on foot to the train’s halts, under the highway', group: 'roads', ops: haltPaths },
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     { note: 'the train and its two halts', group: 'rails', ops: [...halts, ...train] },
     { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops', group: 'town', ops: [...KINDS, MAST, ...Object.values(signs)].map((def) => ({ op: 'define', def })).concat(places, inn, driveIn, stops, bus) },

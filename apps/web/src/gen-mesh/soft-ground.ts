@@ -122,7 +122,8 @@ const COLOUR = /* glsl */`
     salt = max(salt, uMore.z * smoothstep(0.47, 0.66, here) * (0.62 + 0.38 * grain)); mud = uMore.z * (1.0 - smoothstep(0.36, 0.52, here)) * (0.35 + 0.65 * smoothstep(0.25, 0.7, grain * 0.6 + fine * 0.4));
     // broken white shell over it, thick in drifts, thin between them, washed out of the hollows
     float strewn = smoothstep(0.25, 0.7, softNoise(q / 11.0 + 83.0) * 0.6 + mix(softNoise(vSoftAt.xz / vec2(2.7, 5.3) + vec2(57.0, 0.0)), 0.5, smoothstep(1.0, 3.0, m)) * 0.4);
-    float sown = smoothstep(0.3, 0.7, softNoise(vSoftAt.xz / 27.0 + vec2(47.0, 0.0)) * 0.55 + softNoise(vSoftAt.xz / 9.0 + vec2(0.0, 53.0)) * 0.45);   // much of it here, hardly any there
+    float sown = smoothstep(0.3, 0.7, softNoise(vSoftAt.xz / 27.0 + vec2(47.0, 0.0)) * 0.55 + softNoise(vSoftAt.xz / 9.0 + vec2(0.0, 53.0)) * 0.45);   // much of it here, hardly any there: paler and darker places some 5 to 30 m wide
+    c *= 1.0 + uMore.z * (0.36 * sown - 0.21);
     salt = max(salt * (0.7 + 0.45 * sown), uMore.z * uMore.w * (0.06 + 0.3 * strewn + 0.62 * sown) * (1.0 - 0.6 * mud)); mud *= 1.0 - 0.4 * strewn;
   }
   if (uMore.x > 0.0) {   // the shores of other years, a bundle of thin pale lines of salt with dark weed between them, no two as wide or as far apart
@@ -144,11 +145,12 @@ const COLOUR = /* glsl */`
     float lump = softNoise(at * 5.0) * 0.55 + softNoise(lie * 13.0) * 0.45, sand = mix(softNoise(lie * 95.0) * 0.55 + softNoise(lie * 41.0) * 0.45, 0.5, smoothstep(0.008, 0.03, m)), mid = softNoise(at * 1.3 + vec2(3.0, 0.0));
     // shells lie in drifts; from farther away a drift is a paler patch
     float drift = smoothstep(0.42, 0.72, softNoise(at / vec2(2.7, 5.3) + vec2(57.0, 0.0)) * 0.6 + softNoise(at * vec2(1.9, 1.1) + vec2(7.0, 0.0)) * 0.4) * (1.0 - 0.75 * mud);
-    vec2 a = softGrit(at, 24.0, m, 0.05 + 0.5 * drift * drift + uWet.w * (0.12 + 0.3 * mid)), b = softGrit(at + vec2(3.1, 0.0), 61.0, m, 0.07 + 0.2 * drift + 0.7 * drift * drift + uWet.w * (0.3 + 0.4 * mid)); float up = smoothstep(0.15, 0.6, salt), shell = near * (0.75 - 0.2 * uWet.w) * max(a.x, b.x * 0.8);
+    vec2 a = softGrit(at, 24.0, m, 0.09 + 0.6 * drift * drift + uWet.w * (0.12 + 0.3 * mid)), b = softGrit(at + vec2(3.1, 0.0), 61.0, m, 0.07 + 0.2 * drift + 0.7 * drift * drift + uWet.w * (0.3 + 0.4 * mid)); float up = smoothstep(0.15, 0.6, salt), shell = near * (0.75 - 0.2 * uWet.w) * max(a.x, b.x * 0.8);
     c *= 1.0 + near * ((big.y - 0.5) * 0.1 * dried + (sand - 0.5) * 0.4 + (lump - 0.5) * 0.2 + (mid - 0.5) * 0.22 - 0.12 * dried - (rim * 0.34 + crack * 0.22));
     salt = max(salt * (1.0 - near * (0.3 * (1.0 - lump) + 0.22 * (1.0 - sand) + 0.25 * (1.0 - mid) + 0.3 * rim)), near * drift * 0.3);
     softShell = vec2(shell, a.x > 0.1 ? a.y : b.y);
-    softHigh += near * ((lump - 0.5) * 0.03 + (mid - 0.5) * 0.05 + (sand - 0.5) * 0.0025 - rim * (1.0 - smoothstep(0.012, 0.045, m)) * mix(0.012, 0.002, up) - crack * 0.006 * (1.0 - up) + a.x * 0.0022 + b.x * 0.0009);
+    float calm = smoothstep(0.35, 0.65, softNoise(at / 7.3 + vec2(0.0, 67.0)) * 0.7 + softNoise(at / 2.9 + vec2(19.0, 0.0)) * 0.3) * (1.0 - smoothstep(0.03, 0.11, m));   // smooth here, uneven there; from farther a flat view would make furrows of it
+    softHigh += near * (calm * ((lump - 0.5) * 0.011 + (mid - 0.5) * 0.012) + (sand - 0.5) * 0.002 - rim * (1.0 - smoothstep(0.012, 0.045, m)) * mix(0.012, 0.002, up) - crack * 0.006 * (1.0 - up) + a.x * 0.0022 + b.x * 0.0009);
   }
   if (uWet.y > 0.0 && m < 0.5) {   // tyre marks press the crust in and turn up the damp ground under it
     vec2 a = softTrack(vSoftAt.xz, vec2(0.94, 0.34), 3.0, m), b = softTrack(vSoftAt.xz, vec2(-0.5, 0.866), 11.0, m); if (b.x > a.x) a = b;
@@ -179,7 +181,7 @@ export function softGround(of: SoftGround): THREE.MeshStandardMaterial {
     Object.assign(shader.uniforms, { uMud: { value: new THREE.Color(more.mud) }, uMore: { value: new THREE.Vector4(more.lines, more.every, more.mosaic, more.close) }, uWet: { value: new THREE.Vector4(more.wet, more.tracks, more.web, more.gravel) }, uWay: { value: Array.from({ length: WAY }, (_, i) => new THREE.Vector3(...(more.way[i] ?? [0, 0, 1]))) }, uWays: { value: more.way.length }, uGround: { value: new THREE.Color(of.color) }, uStreak: { value: new THREE.Color(of.streak) }, uSoft: { value: new THREE.Vector4(of.fade, of.streaks, ...of.along) } });
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSoftAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSoftAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${HEAD}`).replace('#include <color_fragment>', COLOUR)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.7, softShine);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${LIGHT}`);
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.82, softShine);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${LIGHT}`);
   };
   m.customProgramCacheKey = () => 'soft-ground';
   made.set(key, m); return m;
