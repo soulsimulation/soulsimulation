@@ -10,6 +10,7 @@ import { pageTarget, WorldPost, sceneFinish } from '../WorldLook.ts';
 import { resolveLook } from './record.ts';
 import { LookNext } from './runtime.ts';
 import { GroundLight, type GroundLightNow } from './ground-light.ts';
+import { quiet } from './ground/stones.ts';
 import { registerLookFrame } from './registry.ts';
 import { arrivalMark } from '../../arrival-marks.ts';
 import './index.ts';
@@ -241,6 +242,18 @@ void test('trial light: the map from above is drawn into the page\'s own kind of
     for (n = 0; !light.drawings && n < 200; n++) { first.frame(); light.frame(now); first.over(); } assert.equal(light.drawings, 1, names); assert.equal(seen.held, 0); took.push(n); light.dispose(); first.detach();
   }
   assert.ok(took[1] < took[0], `${took}`);
+});
+
+void test('trial later: what the look lays on the ground after the cover appears when its program is there, and never goes again', (t) => {
+  t.after(() => firstTrial(''));
+  for (const names of ['', 'later']) {
+    firstTrial(names); const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), wear = new THREE.MeshPhongMaterial(), drift = new THREE.Mesh(new THREE.BoxGeometry(), wear), other = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()); quiet(drift, 'drift');
+    seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; const { linked, held } = seen; seen.drawn = 0; frame(); const all = seen.drawn;
+    seen.ready = false; scene.add(drift); for (let i = 0; i < 3; i++) { seen.drawn = 0; frame(); if (names) assert.equal(seen.drawn, all, 'the rest of the picture is there'); } assert.deepEqual([seen.linked - linked, seen.held - held], [1, names ? 0 : 1], names);
+    seen.ready = true; for (let i = 0; i < 3; i++) { seen.drawn = 0; frame(); } assert.equal(seen.drawn, all + 1, 'there');
+    seen.ready = false; wear.defines = { A: 1 }; wear.needsUpdate = true; seen.drawn = 0; frame(); assert.equal(seen.drawn, all + 1, 'a new program for it later: waited for, it does not blink');
+    const was = seen.held; scene.add(other); frame(); assert.equal(seen.held, was + 1, 'a thing of the world is waited for, as ever'); first.detach();
+  }
 });
 
 // last: it ends the arrival of this file's page

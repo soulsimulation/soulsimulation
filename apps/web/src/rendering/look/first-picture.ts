@@ -25,7 +25,8 @@ const SHADE_MS = 200, SETTLES_MS = 600;
  *  more: a frame begins with as many first draws as the driver does in MORE_MS.
  *  light: the light from the ground and the mirror begin when the cover is gone, not after the rest of the programs (runtime.ts); that light first
  *    with what has its program, asking for no other, and in full once the rest is linked; both drawn into the page's own kind of target, for
- *    which the driver has nothing to finish (as-page.ts). */
+ *    which the driver has nothing to finish (as-page.ts).
+ *  later: what the look itself lays on the ground after the cover (`userData.lookLater`: drifts, stones) appears when its program is there. */
 const trial = (() => { try { return new Set((new URLSearchParams(location.search).get('lookfirst') ?? '').split(',')); } catch { return new Set<string>(); } })();
 const FEW = 8, MORE_MS = 900;
 export const tries = (name: string) => trial.has(name);
@@ -61,6 +62,8 @@ export class FirstPicture {
   private undo: (() => void) | null = null;
   private busy = () => false; private mark = () => {};
   private readonly drawnInto = new WeakMap<Program, Set<string>>(); private readonly askedIn = new WeakMap<Program, number>();
+  /** What was laid out later and has been drawn once: from then on it is never left out. */
+  private readonly shown = new WeakSet<THREE.Material>();
   private kindOf: THREE.WebGLRenderTarget | null = null; private kind = '';
 
   /** False: this renderer cannot tell whether a program is ready, and everything stays three's own. */
@@ -78,12 +81,13 @@ export class FirstPicture {
       if ((object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return; // none of it is there: nothing would be drawn, and three asks for the program all the same
       // a picture three itself makes in the middle of a draw (a material's surroundings, in three's own form) is kept: it waits
       if (this.inside) { this.inside = false; try { draw.call(renderer, camera, scene, geometry, material, object, group); } finally { this.inside = true; } return; }
+      const later = !this.waiting && !this.kept && !!scene && !!object.userData.lookLater && trial.has('later') && !this.shown.has(material);
       const shade = !scene; // three draws the map of a shadow without a scene
-      if (this.out || (shade ? !this.waiting : !this.kept && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; return; }
+      if (this.out || (shade ? !this.waiting : !this.kept && !later && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; return; }
       if (trial.has('few') && this.making.size >= FEW && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) { if (shade) this.shade.missed++; else this.missed++; return; }
       if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
       this.inside = true; this.lacks = false;
-      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; } catch (e) { if (e !== NOT_YET) throw e; if (this.rough && this.lacks) return; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
+      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; if (later) this.shown.add(material); } catch (e) { if (e !== NOT_YET) throw e; if (this.rough && this.lacks) return; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
     };
     renderer.renderBufferDirect = patient; this.renderer = renderer;
     const gl = renderer.getContext() as WebGL2RenderingContext; let fence: WebGLSync | null = null;
