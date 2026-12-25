@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Entity, StoredDef } from '@souls/world-compiler';
-import { VARIANT_CAP, variantCount, variantOf } from './material-variants.ts';
+import { oneOfEqual, VARIANT_CAP, variantCount, variantOf } from './material-variants.ts';
 import { quantizeGlow, setClockNight, STEADY_WOBBLE_HZ, steadyGlowAt, syncLightGlow } from './motion.ts';
 import { mergedMaterialCount, mergeStatic } from './static-merge.ts';
 
@@ -119,4 +119,14 @@ test('#1588: the shared steady glow level steps at most ~4 times a second (day, 
     if (night === 0) assert.ok(steps / 60 < 4.5, `by day ${steps / 60} steps/s`);
   }
   setClockNight(null);
+});
+
+test('equal materials of different files are one: equal in every number, in their maps and in their name', () => {
+  const make = (name = 'clay', edit: (m: THREE.MeshPhysicalMaterial) => void = () => {}) => { const m = new THREE.MeshPhysicalMaterial({ name, color: '#aa5533', roughness: 0.4, clearcoat: 0.3 }); m.userData.edenAsset = true; edit(m); return m; }, first = make();
+  assert.equal(oneOfEqual(first), first); assert.equal(oneOfEqual(make()), first); assert.equal(oneOfEqual(first), first);
+  const other: ((m: THREE.MeshPhysicalMaterial) => void)[] = [(m) => { m.roughness = 0.41; }, (m) => { m.color.r += 1e-4; }, (m) => { m.side = THREE.DoubleSide; }, (m) => { m.clearcoat = 0; }, (m) => { m.transparent = true; }, (m) => { m.normalScale.x = 2; }, (m) => { m.map = new THREE.Texture(); }, (m) => { m.userData.glow = 1; }, (m) => { m.attenuationColor.g = 0.5; }, (m) => { m.onBeforeCompile = () => {}; }];
+  for (const edit of other) { const m = make('clay', edit); assert.equal(oneOfEqual(m), m, String(edit)); }
+  const glass = make('glass'); assert.equal(oneOfEqual(glass), glass);
+  const none = make(''); assert.equal(oneOfEqual(none), none); const again = make(''); assert.equal(oneOfEqual(again), again, 'without a name a look finds it by its mesh: never shared');
+  const map = new THREE.Texture(), a = make('panel', (m) => { m.map = map; }); oneOfEqual(a); assert.equal(oneOfEqual(make('panel', (m) => { m.map = map; })), a);
 });
