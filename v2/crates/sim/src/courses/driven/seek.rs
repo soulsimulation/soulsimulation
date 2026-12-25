@@ -122,6 +122,20 @@ pub struct Seek {
 }
 
 impl Seek {
+    /// TRIAL: what it is at.
+    pub fn what(&self) -> String {
+        let at = match &self.stage {
+            Stage::Joined(_) => "joined",
+            Stage::Near(_) => "near",
+            Stage::Way(_) => "way",
+        };
+        format!("{at}{}{}", self.lines, if self.short { " short" } else { "" })
+    }
+    /// TRIAL: poses tried from, poses asked, blocks read.
+    pub fn counts(&self) -> [usize; 3] {
+        [self.tried.len(), self.asked, self.blocks.read]
+    }
+
     pub fn new(ground: Ground, make: Make, from: Pose, to: Xz) -> Seek {
         let mut blocks = Blocks::new(&make);
         let stage = Stage::Joined(Joined::new(&mut blocks, &ground, &make, from, to));

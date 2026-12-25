@@ -989,6 +989,20 @@ pub struct Search {
 }
 
 impl Search {
+    /// TRIAL: what it is at, and what that has counted.
+    pub fn what(&self) -> (String, [usize; 3]) {
+        match &self.road {
+            Some(r) => match &r.does {
+                Does::Joins(_, t) => (format!("road joins {t}"), self.seek.counts()),
+                Does::Goes(o, _, t) => (format!("road goes {t} {}", o.what()), o.counts()),
+                Does::Drives(_) => ("road drives".into(), self.seek.counts()),
+                Does::Leaves(o) => (format!("road leaves {}", o.what()), o.counts()),
+            },
+            None if self.way.is_some() => (format!("beside {}", self.seek.what()), self.seek.counts()),
+            None => (format!("ground {}", self.seek.what()), self.seek.counts()),
+        }
+    }
+
     pub fn new(ground: Ground, make: Make, from: Pose, to: Xz) -> Search {
         Search {
             over: ground.roads.is_empty(),
