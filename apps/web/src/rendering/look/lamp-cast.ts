@@ -12,7 +12,8 @@
  *  darkest shade counts and not the sum: two bodies before one lamp take its light once. What different lamps lose adds up.
  *  screen-shade.ts takes the result into its own shade.
  *
- *  Bodies are all things that throw a shadow of the sun and are small enough, whatever they are. Nothing by day or on phones. */
+ *  Bodies are all things that throw a shadow of the sun, whatever they are. One too large for an egg, a tree say, has several:
+ *  its lowest metres cut into upright columns. Nothing by day or on phones. */
 import * as THREE from 'three';
 import type { LampLaw, VolumeLamp } from './light-volume.ts';
 import type { LookPassContext } from './registry.ts';
@@ -23,6 +24,8 @@ const LOOK = 28, AGAIN_MS = 1500;
 const WIDEST = 1.3, HIGHEST = 1.6, LEAST = 0.05;
 /** Cells each way in which it is seen how much of its box a thing fills, triangles looked at, and how long a search may do that, ms. */
 const GRID = 14, LOOKED = 1500, COVER_MS = 2;
+/** Of a larger thing: as far up as it throws a shade, how wide its columns are, and how wide it may be itself, metres; more is a building. */
+const TALL = 3, COLUMN = 1, LARGEST = 26;
 /** Metres a shade reaches at most; over the last part it fades. */
 export const CAST_REACH = 6;
 /** Seconds in which the shade of a thing that came grows to its own. */
@@ -33,6 +36,7 @@ const CHANNELS = 4;
 const SMALL = 0.2;
 
 export type CastBody = { at: THREE.Vector3; /** Half its width and height, metres. */ wide: number; high: number; /** 0 to 1: how far its shade has come. */ here: number };
+type Column = { at: THREE.Vector3; wide: number; high: number };
 type Held = CastBody & { mesh: THREE.Mesh; copy: number; /** Its middle, in the mesh's own measure. */ inside: THREE.Vector3; seen: number; /** Half the box round it, and how much of that the egg takes: now, and in the end. */ half: number; up: number; fills: number; own: number };
 const box = new THREE.Box3(), one = new THREE.Box3(), size = new THREE.Vector3(), scale = new THREE.Vector3(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), back = new THREE.Matrix4();
 const placeOf = (mesh: THREE.Mesh, copy: number) => { if (copy < 0) return mesh.matrixWorld; (mesh as THREE.InstancedMesh).getMatrixAt(copy, matrix); return matrix.premultiply(mesh.matrixWorld); };
@@ -54,6 +58,23 @@ export function coverOf(parts: readonly { shape: THREE.BufferGeometry; at: THREE
   let n = 0; for (const one of seen) n += one;
   return Math.min(1.13, Math.sqrt(n / seen.length * 4 / Math.PI));
 }
+/** The lowest metres of a thing too large for one egg, cut into columns: where each has its middle, in the shape's own measure, and half its width and height in the world. */
+export function columnsOf(shape: THREE.BufferGeometry, place: THREE.Matrix4): Column[] {
+  const { index, attributes: { position } } = shape, n = (index ?? position).count, cells = new Map<number, { of: number[]; round: THREE.Box3 }>(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), whole = one.copy(shape.boundingBox!).applyMatrix4(place), low = whole.min.y, x0 = whole.min.x, z0 = whole.min.z;
+  for (let i = 0; i + 2 < n; i += 3) {
+    const ia = index ? index.getX(i) : i, ib = index ? index.getX(i + 1) : i + 1, ic = index ? index.getX(i + 2) : i + 2;
+    a.fromBufferAttribute(position, ia).applyMatrix4(place); if (a.y > low + TALL) continue;
+    b.fromBufferAttribute(position, ib).applyMatrix4(place); c.fromBufferAttribute(position, ic).applyMatrix4(place);
+    const key = Math.floor(((a.x + b.x + c.x) / 3 - x0) / COLUMN) * 1000 + Math.floor(((a.z + b.z + c.z) / 3 - z0) / COLUMN); let cell = cells.get(key); if (!cell) cells.set(key, cell = { of: [], round: new THREE.Box3() });
+    cell.of.push(ia, ib, ic); cell.round.expandByPoint(a).expandByPoint(b).expandByPoint(c);
+  }
+  const out: Column[] = [], home = place.clone().invert(), part = new THREE.BufferGeometry(); part.setAttribute('position', position);
+  for (const { of, round } of cells.values()) {
+    round.getSize(size); part.setIndex(of); const fills = coverOf([{ shape: part, at: place }], round), wide = Math.max(size.x, size.z) / 2 * fills, high = size.y / 2 * fills;
+    if (wide >= LEAST && high >= LEAST) out.push({ at: round.getCenter(new THREE.Vector3()).applyMatrix4(home), wide: Math.min(wide, COLUMN), high });
+  }
+  return out;
+}
 const fits = (long: number, wide: number, high: number) => wide >= LEAST && long <= WIDEST && high <= HIGHEST && high >= LEAST / 2;
 
 /** The things near the eye that throw a shade, found anew now and then, and where they are now. */
@@ -62,6 +83,7 @@ export class CastBodies {
   private lookedAt = -Infinity; private round = 0; private until = 0;
   /** How much each shape, or thing of several parts, keeps off: worked out once, a few in a search. */
   private readonly covers = new WeakMap<object, number>();
+  private readonly columns = new WeakMap<object, Map<string, Column[]>>();
   /** How long the last search took, ms. */
   took = 0;
   get count() { return this.held.size; }
@@ -95,10 +117,21 @@ export class CastBodies {
     (all ? box.copy(all) : box.copy(own).applyMatrix4(place)).getSize(size); const high = size.y / 2; if (!(high > 0)) return;
     // turned about its height a box is no wider for it: its own sides say what it holds, and so how wide it is
     let wide = Math.sqrt(size.x * size.z) / 2, long = Math.max(size.x, size.z) / 2; if (!all) { own.getSize(size).multiply(scale.setFromMatrixScale(place)); wide = Math.min(wide, Math.sqrt(size.x * size.y * size.z / (8 * high))); long = Math.min(long, Math.max(size.x, size.y, size.z) / 2); }
-    if (!fits(long, wide, high)) return;
-    const key = `${mesh.id}:${copy}`; let h = this.held.get(key); if (!h) this.held.set(key, h = { mesh, copy, inside: new THREE.Vector3(), at: new THREE.Vector3(), wide: 0, high: 0, here: 0, seen: 0, half: 0, up: 0, fills: 0, own: 1 });
+    if (!fits(long, wide, high)) { if (!all && wide >= LEAST && long <= LARGEST / 2) this.cut(mesh, copy, place); return; }
+    const h = this.one(`${mesh.id}:${copy}`, mesh, copy);
     h.half = wide; h.up = high; h.own = all ? this.cover(thingOf(mesh), () => coverOf(parts.map((m) => ({ shape: m.geometry, at: m.matrixWorld })), all)) : this.cover(mesh.geometry, () => coverOf([{ shape: mesh.geometry, at: null }], own));
-    h.fills ||= h.own; h.seen = this.round; h.inside.copy(box.getCenter(h.at)).applyMatrix4(back.copy(place).invert());
+    h.fills ||= h.own; h.inside.copy(box.getCenter(h.at)).applyMatrix4(back.copy(place).invert());
+  }
+  private one(key: string, mesh: THREE.Mesh, copy: number): Held {
+    let h = this.held.get(key); if (!h) this.held.set(key, h = { mesh, copy, inside: new THREE.Vector3(), at: new THREE.Vector3(), wide: 0, high: 0, here: 0, seen: 0, half: 0, up: 0, fills: 0, own: 1 });
+    h.seen = this.round; return h;
+  }
+  /** A large thing's columns: worked out once for a shape and size, one in a search. */
+  private cut(mesh: THREE.Mesh, copy: number, place: THREE.Matrix4) {
+    let known = this.columns.get(mesh.geometry); if (!known) this.columns.set(mesh.geometry, known = new Map());
+    const large = scale.setFromMatrixScale(place).toArray().map((v) => v.toFixed(1)).join(); let all = known.get(large);
+    if (!all) { if (performance.now() > this.until) return; known.set(large, all = columnsOf(mesh.geometry, place.clone())); }
+    all.forEach(({ at, wide, high }, i) => { const h = this.one(`${mesh.id}:${copy}:${i}`, mesh, copy); h.inside.copy(at); h.half = wide; h.up = high; h.fills = h.own = 1; });
   }
   /** Where they are in this frame. */
   now(dt: number): Iterable<CastBody> {

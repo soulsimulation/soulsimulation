@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CastBodies, castRect, coverOf, LampCast, lampChannels, lampsFor } from './lamp-cast.ts';
+import { CastBodies, castRect, columnsOf, coverOf, LampCast, lampChannels, lampsFor } from './lamp-cast.ts';
 import type { VolumeLamp } from './light-volume.ts';
 import type { LookPassContext } from './registry.ts';
 import { ScreenShade, screenShade } from './screen-shade.ts';
@@ -48,7 +48,7 @@ void test('the part of the picture holds the whole shade, also of one that goes 
 });
 
 void test('bodies are the small things that throw a shadow: the whole of one with parts, each copy, and none of a lamp or a wall', () => {
-  const eye = new THREE.Vector3(), stone = thing(0.4, 0.4, 0.4, [2, 0.2, 0]), wall = thing(9, 3, 0.2, [0, 1.5, -6]), quiet = thing(0.4, 0.4, 0.4, [3, 0.2, 0], false), glows = thing(0.4, 0.4, 0.4, [4, 0.2, 0]), far = thing(0.4, 0.4, 0.4, [60, 0.2, 0]);
+  const eye = new THREE.Vector3(), stone = thing(0.4, 0.4, 0.4, [2, 0.2, 0]), wall = thing(40, 3, 0.2, [0, 1.5, -6]), quiet = thing(0.4, 0.4, 0.4, [3, 0.2, 0], false), glows = thing(0.4, 0.4, 0.4, [4, 0.2, 0]), far = thing(0.4, 0.4, 0.4, [60, 0.2, 0]);
   const table = new THREE.Group(); table.userData.entity = 'table'; table.add(thing(1, 0.1, 1, [0, 0.7, 0]), thing(0.1, 0.7, 0.1, [0, 0.35, 0])); table.position.set(-3, 0, 0);
   const many = new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshStandardMaterial(), 3); many.castShadow = true; for (let i = 0; i < 3; i++) many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i === 2 ? 70 : i, 0, 4));
   const scene = sceneOf(stone, wall, quiet, glows, far, table, many), all = new CastBodies(); all.look(scene, eye, (m) => m === glows, 0, true);
@@ -63,6 +63,14 @@ void test('a body keeps off as much light as what is there of it', () => {
   assert.ok(Math.abs(of(new THREE.SphereGeometry(0.3, 48, 32)) - 1) < 0.08, 'a ball is itself'); assert.ok(Math.abs(of(new THREE.BoxGeometry(1, 2, 0.5)) - 1.128) < 0.01, 'a box is a little more');
   const legs = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, z]) => ({ shape: new THREE.BoxGeometry(0.05, 1, 0.05), at: new THREE.Matrix4().makeTranslation(x, 0.5, z) }));
   assert.ok(coverOf(legs, new THREE.Box3(new THREE.Vector3(-0.025, 0, -0.025), new THREE.Vector3(1.025, 1, 1.025))) < 0.5, 'four thin legs are little');
+});
+
+void test('a tree throws the shade of its trunk: the lowest metres in columns, and of a building nothing', () => {
+  const trunk = new THREE.CylinderGeometry(0.4, 0.4, 8, 32, 40), place = new THREE.Matrix4().makeTranslation(5, 4, 0); trunk.computeBoundingBox(); const all = columnsOf(trunk, place); assert.ok(all.length >= 1 && all.length <= 4, `${all.length} columns`);
+  for (const c of all) { const at = c.at.clone().applyMatrix4(place); assert.ok(Math.hypot(at.x - 5, at.z) < 0.4 && at.y > 1.4 && at.y < 1.7 && c.high > 1 && c.high < 1.9 && c.wide > 0.1 && c.wide < 0.5); }
+  const tree = new THREE.Mesh(trunk, new THREE.MeshStandardMaterial()), hall = thing(80, 30, 60, [0, 15, 0]), bodies = new CastBodies(); tree.position.set(5, 4, 0); tree.castShadow = true;
+  bodies.look(sceneOf(tree, hall), new THREE.Vector3(), () => false, 0, true); assert.equal(bodies.count, all.length);
+  tree.position.x = 9; tree.updateMatrixWorld(); for (const b of bodies.now(0)) assert.ok(Math.abs(b.at.x - 9) < 0.4, 'they stand where it stands');
 });
 
 void test('a box that is turned about its height is no wider for it', () => {
