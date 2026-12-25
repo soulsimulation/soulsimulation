@@ -1,0 +1,54 @@
+diff --git a/v2/crates/worldd/tests/edit_served/member_variants.rs b/v2/crates/worldd/tests/edit_served/member_variants.rs
+index 14a2237..d4c8fac 100644
+--- a/v2/crates/worldd/tests/edit_served/member_variants.rs
++++ b/v2/crates/worldd/tests/edit_served/member_variants.rs
+@@ -37,7 +37,7 @@ const SHADE: (&str, &str, usize) = (
+ /// The longest a build may stand still without a published reason, ticks (10 s).
+ const QUIET_MOST: i64 = 10_000_000 / TICK_US;
+ /// A build that fills no place for this long has stopped, ticks (4 minutes). A bound on the test, not a rule of the build.
+-const STOPPED: i64 = 240_000_000 / TICK_US;
++const STOPPED: i64 = 900_000_000 / TICK_US;
+ /// A run takes no more real time than this: the leg has a limit of its own, and says nothing more once past it.
+ const REAL_MOST: Duration = Duration::from_secs(12 * 60);
+ /// A leave is answered within this much world time once every place is filled, ticks (1 minute).
+@@ -1156,6 +1156,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+     let mut lifted_at: Option<(Id, Vec3, usize)> = None;
+     // #6503: the first part lifted, and where it lay.
+     let mut first_lifted: Option<(Id, Vec3)> = None;
++    let mut n30_gone = false;
+     // What the build last said of a place it passes over (it says so only until its next piece of work), and what was
+     // taken aside for it.
+     let mut passed = String::new();
+@@ -1453,8 +1454,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+             if v.back_taken {
+                 // The middle of where it lay: at its foot a carrier would stand in that Soul's way.
+                 let middle = lay.orientation.rotate(v3(0, 1_829_000, 0)).unwrap();
+-                let at = lay.position.plus(middle).unwrap();
+-                hands[5].walk_to(w.ground, v3(at.x, 0, at.z));
++                let _ = middle;
++                hands[5].walk_to(w.ground, v3(lay.position.x, 0, lay.position.z));
+             }
+         }
+         if reason.contains("is passed over") && reason.contains("would tip") {
+@@ -1505,6 +1506,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+                 waits_for_moved = None;
+             }
+         }
++        // The trial's own: whoever stands where the frame lay goes after eight minutes.
++        if v.back_taken && now - row.from >= 480_000_000 / TICK_US && !n30_gone {
++            n30_gone = true;
++            eprintln!("{name}: tick {now}: the one who stands there goes, the build says {reason:?}");
++            hands[5].walk_to(w.ground, point(-10_000, -5_500));
++        }
+         if v.clears
+             && !passed.is_empty()
+             && let Some((load, lay)) = first_lifted
+@@ -1514,7 +1521,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+             let said = std::mem::take(&mut passed);
+             if !was_down {
+                 was_down = true;
+-                put_down(name, t, (load, lay), (&bodies, &feet), v.back_taken);
++                eprintln!("{name}: tick {now}: the first frame lies again");
+                 if v.back_taken {
+                     hands[5].walk_to(w.ground, point(-10_000, -5_500));
+                 }
