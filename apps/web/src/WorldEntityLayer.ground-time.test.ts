@@ -101,7 +101,7 @@ test('a large world made larger within its outermost squares: the simple ground 
   try {
     for (const x of [24, 25, 26]) { // 64 m each time: the first needs new squares, the others lie in them
       const more = new Map(land); for (let z = -24; z < 24; z++) more.set(`${x},${z}`, high); groundTime.now = land = more; groundTime.bounds = [-1536, -1536, (x + 1) * 64, 1536]; await settle(null);
-      assert.equal(layer.groundExtent()[2], (x + 1) * 64); assert.ok(past(x * 64) > 0, `drawn from ${x * 64} to ${(x + 1) * 64} m`);
+      assert.equal(layer.groundExtent()?.[2], (x + 1) * 64); assert.ok(past(x * 64) > 0, `drawn from ${x * 64} to ${(x + 1) * 64} m`);
     }
   } finally { groundTime.bounds = null; layer.dispose(); }
 });
