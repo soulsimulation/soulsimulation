@@ -571,12 +571,21 @@ impl Said {
     /// The parts in one: `<what>: <own><then>; next: <step>`.
     pub fn words(&self) -> String {
         let step = self.step.as_deref();
-        format!("{}{}", self.before(), step.map_or_else(String::new, |s| format!("{NEXT_STEP}{s}")))
+        format!(
+            "{}{}",
+            self.before(),
+            step.map_or_else(String::new, |s| format!("{NEXT_STEP}{s}"))
+        )
     }
 
     fn before(&self) -> String {
         let own = self.own.as_deref();
-        format!("{}{}{}", self.what, own.map_or_else(String::new, |s| format!(": {s}")), self.then)
+        format!(
+            "{}{}{}",
+            self.what,
+            own.map_or_else(String::new, |s| format!(": {s}")),
+            self.then
+        )
     }
 
     /// The parts in one as an answer carries them ([`answer_detail`]): over [`DETAIL_MOST`] bytes, what is before the
@@ -592,7 +601,10 @@ impl Said {
             return Some(format!("{before}{step}"));
         }
         if step.len() + CUT_MARK.len() <= DETAIL_MOST {
-            return Some(format!("{}{step}", cut_at_word(&before, DETAIL_MOST - step.len())));
+            return Some(format!(
+                "{}{step}",
+                cut_at_word(&before, DETAIL_MOST - step.len())
+            ));
         }
         Some(fitted(step.trim_start_matches([';', ' '])))
     }
@@ -604,7 +616,9 @@ impl Said {
             (3, Some(&self.then)),
             (4, self.step.as_ref()),
         ];
-        let parts = parts.into_iter().filter_map(|(n, s)| Some((n, fitted(&printable(s?)))));
+        let parts = parts
+            .into_iter()
+            .filter_map(|(n, s)| Some((n, fitted(&printable(s?)))));
         map(parts
             .filter(|(_, s)| !s.is_empty())
             .map(|(n, s)| (n, Value::Bytes(s.into_bytes())))

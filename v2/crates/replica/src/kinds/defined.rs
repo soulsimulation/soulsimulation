@@ -1044,9 +1044,7 @@ fn acts_spelled(entry: &Json) -> Result<(), Why> {
         if !spelled(&form) {
             return no("the form", &form);
         }
-        let takes = entry
-            .get("forms")
-            .and_then(|f| f.get(&form)?.get("takes"));
+        let takes = entry.get("forms").and_then(|f| f.get(&form)?.get("takes"));
         if let Some(arg) = names(takes).iter().find(|a| !spelled(a)) {
             return no(&format!("{form}'s argument"), arg);
         }
@@ -2226,13 +2224,20 @@ mod tests {
             ("Light", "how", "the form \"Light\" is no name"),
             ("2_light", "how", "the form \"2_light\" is no name"),
             ("", "how", "the form \"\" is no name"),
-            ("light", "how much", "light's argument \"how much\" is no name"),
+            (
+                "light",
+                "how much",
+                "light's argument \"how much\" is no name",
+            ),
             ("light", "how=", "light's argument \"how=\" is no name"),
         ] {
             let (name, detail) = read_new(sent(form, arg).as_bytes(), &|_| false).unwrap_err();
             assert_eq!(name, "kind.invalid", "{form} {arg}");
             assert!(detail.starts_with(says), "{detail}");
-            assert!(read(sent(form, arg).as_bytes(), &|_| false).is_ok(), "a stored one");
+            assert!(
+                read(sent(form, arg).as_bytes(), &|_| false).is_ok(),
+                "a stored one"
+            );
         }
     }
 

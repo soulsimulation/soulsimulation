@@ -3482,7 +3482,10 @@ mod tests {
         assert_eq!(waits.own, own().own, "not split at its own words");
         assert_eq!(waits.step.as_deref(), Some("wait 2 s, then ask again"));
         // One whose need no longer holds as it lands says what to do next, though the author's words hold a "next:".
-        let now = changed(told_in("field_differs", own(), None), "before you were done");
+        let now = changed(
+            told_in("field_differs", own(), None),
+            "before you were done",
+        );
         assert_eq!(
             now.refusal.detail,
             "it changed before you were done: it is wet: Wait; next: dry it; next: look at it again and ask for what \

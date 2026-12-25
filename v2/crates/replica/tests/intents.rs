@@ -620,9 +620,15 @@ fn a_refusals_own_step_and_the_kinds_words_are_apart() {
     // Cut: the step is the world's own or none, never the one in the kind's words.
     let long = format!("{}{own}", "worn and old, ".repeat(20));
     let cut = said(long.clone(), Some("stop")).detail().unwrap();
-    assert!(cut.len() <= DETAIL_MOST && cut.ends_with(&format!("{CUT_MARK}; next: stop")), "{cut}");
+    assert!(
+        cut.len() <= DETAIL_MOST && cut.ends_with(&format!("{CUT_MARK}; next: stop")),
+        "{cut}"
+    );
     let none = said(long.clone(), None).detail().unwrap();
-    assert!(none.len() <= DETAIL_MOST && none.ends_with(CUT_MARK), "{none}");
+    assert!(
+        none.len() <= DETAIL_MOST && none.ends_with(CUT_MARK),
+        "{none}"
+    );
     assert!(!none.contains("next:"), "{none}");
     // Field 13: each part at most the detail's most, on one line, an empty one left out.
     let Value::Map(m) = said(long, Some("stop\nnow")).to_value() else {

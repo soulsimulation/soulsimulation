@@ -4483,10 +4483,19 @@ fn a_refusals_next_step_has_its_own_field() {
     let again = a.act("test:strike_told", Some(rack()), none());
     assert_eq!(again, Err("field_differs".to_owned()));
     let [what, says, then, step] = of(&a).expect("its parts");
-    assert_eq!((what.as_str(), says.as_str()), ("it is ringing; it must not be", own));
+    assert_eq!(
+        (what.as_str(), says.as_str()),
+        ("it is ringing; it must not be", own)
+    );
     assert!(then.ends_with(", by the world's fade"), "{then}");
-    assert!(step.starts_with("hush, or wait ") && !step.contains("door"), "{step}");
-    assert_eq!(a.detail(), Some(format!("{what}: {own}{then}; next: {step}")));
+    assert!(
+        step.starts_with("hush, or wait ") && !step.contains("door"),
+        "{step}"
+    );
+    assert_eq!(
+        a.detail(),
+        Some(format!("{what}: {own}{then}; next: {step}"))
+    );
     a.act("test:hush", Some(rack()), none()).expect("hushed");
     a.act("test:ring_later", Some(rack()), none())
         .expect("it will ring in 1 s");
