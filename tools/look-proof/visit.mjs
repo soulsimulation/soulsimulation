@@ -32,7 +32,9 @@ const flicker = () => new Promise((res) => {
 const loaded = () => { const now = performance.now(), n = performance.getEntriesByType('resource').filter((x) => !x.name.includes('/s/w/')).length /* not the world's own stream */, l = window.__soulsEntity.layer, was = window.__visitFiles; if (was?.n !== n) window.__visitFiles = { n, at: now };
   return !/Art loading/.test(document.body.innerText) && !l.streamQueue?.length && !l.streamPending?.size && now - window.__visitFiles.at > 1500; };
 const place = (p) => { const w = window.__soulsEntity; w.camera.position.set(...p.eye); w.controls.target.set(...p.at); w.controls.update?.(); };
-const W = WALKS[o.world], notes = [];
+/** Where everything stands that the world says anything of, so that two pages can be told to show one state of the world. */
+const stands = () => Object.fromEntries([...window.__soulsEntity.layer.model.entities.values()].filter((e) => !e.in?.parent).map((e) => { const p = window.__soulsEntity.layer.model.worldPose(e); return [e.id, [p.x, p.y, p.z].map((v) => +v.toFixed(2))]; }));
+const W = WALKS[o.world], notes = []; let before = null;
 try {
   browser = await chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'] });
   let first = true;
@@ -52,6 +54,8 @@ try {
     row.placed = await open({ eye: shown[0].eye.join(','), at: shown[0].at.join(',') }); await tab.waitForTimeout(3000);
     for (const p of shown) { await tab.evaluate(place, p); await tab.waitForTimeout(700); const full = await tab.waitForFunction(loaded, null, { timeout: 5000, polling: 250 }).then(() => true, () => false); await pic(p.name); const { pair, ...seen } = await tab.evaluate(flicker); row.places[p.name] = seen; pair?.forEach((u, k) => writeFileSync(join(out, `flicker-${o.world}-${o.form}-${hour.replace(':', '')}-${p.name}-${arm}-${k + 1}.jpg`), Buffer.from(u.split(',')[1], 'base64'))); if (!full) row.places[p.name].loading = true; const off = await tab.evaluate((p) => Math.hypot(...window.__soulsEntity.camera.position.toArray().map((v, i) => v - p.eye[i])), p); if (off > 1) row.places[p.name].off = +off.toFixed(1); }
     Object.assign(row, await tab.evaluate(() => { const files = performance.getEntriesByType('resource').map((x) => x.name.split('/').at(-1)); return { look: files.some((n) => /^runtime-[\w-]+\.js$/.test(n)), page: files.find((n) => /^app-shared-.*\.js$/.test(n)) ?? null }; }));
+    // the page beside it, of the same hour: a thing that stands elsewhere or in one of the two only makes the pair no pair
+    const now = await tab.evaluate(stands), ids = Object.keys(now); if (before?.hour === hour) { const gone = Object.keys(before.now).filter((i) => !now[i]).length, fresh = ids.filter((i) => !before.now[i]).length, moved = ids.filter((i) => before.now[i] && Math.hypot(...now[i].map((v, k) => v - before.now[i][k])) > 0.5).length; row.beside = { things: ids.length, gone, fresh, moved }; } before = { hour, now };
     if (arm === 'here' && row.look === phone) { row.wrong = phone ? 'a phone fetched the look' : 'the look was not there'; process.exitCode = 4; }
     row.errors = [...new Set(errors)].slice(0, 6); if (served?.fromSite.length) row.fromSite = [...new Set(served.fromSite)].slice(0, 5); notes.push(row); writeFileSync(join(out, `${o.world}-${o.form}-${o.hours.replaceAll(/[:,]/g, '')}.json`), JSON.stringify(notes, null, 1)); say('VISIT', row, 'load', loadavg()[0].toFixed(0)); await ctx.close(); if (arm === o.arms.split(',').at(-1)) first = false;
   }
