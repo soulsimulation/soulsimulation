@@ -1,0 +1,82 @@
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index ab679c5..0e99410 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -2261,6 +2261,7 @@ impl Engine {
+             let work = match child {
+                 Some(a) => self
+                     .member_landing_clearance(&tree, b, a, &mut free, now)
++                    .inspect(|p| if !p.is_empty() { eprintln!("N30B {} landing {p:?}", now / 1000) })
+                     .and_then(|p| match p.is_empty() {
+                         true => self.member_stock_clearance(
+                             &mut tree,
+@@ -2274,6 +2275,7 @@ impl Engine {
+                     })
+                     .and_then(|p| {
+                         if !p.is_empty() {
++                            eprintln!("N30B {} stock {p:?}", now / 1000);
+                             return Ok((None, p));
+                         }
+                         // The first clear sample during a walk does not end the
+@@ -2293,9 +2295,17 @@ impl Engine {
+                                 now,
+                             )?
+                         {
++                            eprintln!("N30B {} continue {place:?}", now / 1000);
+                             return Ok((None, vec![place]));
+                         }
+                         let next = self.member_part(&tree, b, a, now, &busy, walking);
++                        eprintln!("N30B {} part {} working {} judging {} moving {} kept {} parked {}", now / 1000, match &next {
++                            Ok(None) => "none".to_owned(),
++                            Ok(Some(ApproachWalk::Lead(m, _, at, _))) => format!("lead {} to {at:?}", show(m.body)),
++                            Ok(Some(ApproachWalk::Leg(m, _, at, _))) => format!("leg {} to {at:?}", show(m.body)),
++                            Ok(Some(ApproachWalk::Passage(..))) => "passage".to_owned(),
++                            Err(r) => format!("err {}: {}", r.name, r.detail),
++                        }, self.working(&b.runner.controller, a, now), self.judging(a, now), self.moving_work(&b.runner.controller, a), self.kept.contains_key(&a), self.raise_parked(a));
+                         tree = self.member_tree(live)?;
+                         let next = match next {
+                             Ok(next) => next,
+@@ -2328,6 +2338,7 @@ impl Engine {
+                                 now,
+                             )?;
+                             if let Some(place) = request {
++                                eprintln!("N30B {} request {place:?}", now / 1000);
+                                 return Ok((None, vec![place]));
+                             }
+                             let (m, ground, at, face) = match next {
+@@ -8260,6 +8271,35 @@ impl Engine {
+         {
+             self.led_near.remove(&crew);
+         }
++
++        // N30 probe
++        if carry.is_some() {
++            let mm = |v: Vec3| (v.x / 1000, v.z / 1000);
++            let rows: Vec<String> = hands.iter().skip(1).map(|h| {
++                let here = c.body(h.body).map(|p| p.pose.position).unwrap_or(Vec3::ZERO);
++                let v = c.body(h.body).map(|p| p.linear).unwrap_or(Vec3::ZERO);
++                let open = b.orders.open(h.body).map(|o| {
++                    let all = match &o.what {
++                        sim::orders::What::Follow { leader, at, turn, .. } => format!("follow lead={} at={at:?} turn={turn:?}", *leader == m.body),
++                        other => format!("{other:?}").chars().take(60).collect::<String>(),
++                    };
++                    let gap = follow_gap(&o.what, m.body, front, here, false).map(|g| (g.0, mm(g.1)));
++                    format!("order {} {all} gap {gap:?}", o.intent.counter())
++                });
++                format!("{} at ({},{}) v ({},{}) open {open:?} ended {:?} last {:?}", show(h.body), here.x, here.z, v.x, v.z,
++                    b.orders.ended(h.body).map(|e| (e.0.counter(), e.1.to_string())),
++                    self.asm.as_ref().and_then(|a| a.last_follow(crew, h.body)).map(|l| (l.0.counter(), l.1)))
++            }).collect();
++            eprintln!("N30 {} ms {} walks {} lead ({},{}) goal {:?} given_up {} {rows:?}", now / 1000, show(crew), walking.contains(&(crew, m.body)), front.x, front.z,
++                self.led.get(&crew).and_then(|l| l.goal).map(mm), given_up.is_some());
++            if now.rem_euclid(1_000_000) < 50_000 && let Some(g) = tree.handle(ground) {
++                for h in tree.children(g).unwrap_or(&[]) {
++                    if let Some(n) = tree.node(*h) && let Some(p) = n.place() {
++                        eprintln!("N30 {} ms lies {} {} {:?} {:?}", now / 1000, show(n.id()), plain(n.kind().as_str()), p.position, p.orientation);
++                    }
++                }
++            }
++        }
+         if given_up.is_none()
+             && walking.contains(&(crew, m.body))
+             && let Some(led) = self
