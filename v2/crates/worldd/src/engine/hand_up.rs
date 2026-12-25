@@ -14,9 +14,7 @@ use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::plain;
-use sim::activity::carry::{
-    Carry, GRIP_REACH, Load, node_bears, node_way, outline_at, yaw_toward,
-};
+use sim::activity::carry::{Carry, GRIP_REACH, Load, node_bears, node_way, outline_at, yaw_toward};
 use sim::controller::Controller;
 use sim::ground::scene::{FLOOR, Surface, Xform, floors_held, slot_point, stood_on, xform_to};
 use std::cell::RefCell;
