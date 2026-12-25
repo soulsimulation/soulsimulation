@@ -103,3 +103,13 @@ test('shared corners: what shares a place but not its normal or colour stays apa
   s.tri(a, c, [1, -1, 0], grey); assert.equal(corners(), 10, 'another slope: three of its own'); assert.equal(s.geometry().index!.count, 34_003 * 3);
   assert.throws(() => new Soup().add(s), /shared already/, 'its corners are no longer in the lists that `add` copies');
 });
+test('a wide flat (#10526): its middle in larger squares, no hole, the same height, and nothing changed at the edge or on hills', () => {
+  const flat = uneven(20, -30, 160, 24, 0.3), draw = (sample: (x: number, z: number) => number, far?: { cells: number; edge: number }) => { const s = new Soup(); s.settle = () => {}; for (const _ of drapeAreaSteps(s, flat, 1.5, sample, 0.02, paint, far)); return s; };
+  const area = (s: Soup) => { let sum = 0; for (let i = 0; i < s.tris * 9; i += 9) { const p = s.pos; sum += Math.abs((p[i + 3] - p[i]) * (p[i + 8] - p[i + 2]) - (p[i + 6] - p[i]) * (p[i + 5] - p[i + 2])) / 2; } return sum; };
+  const slope = (x: number, z: number) => x * 0.01 - z * 0.004, a = draw(slope), b = draw(slope, { cells: 4, edge: 10 });
+  assert.ok(b.tris < a.tris / 3, `${b.tris} triangles, ${a.tris} before`); assert.ok(Math.abs(area(a) - area(b)) < area(a) * 1e-4, `${area(b)} m², ${area(a)} before`);
+  for (let i = 0; i < b.tris * 9; i += 3) assert.ok(Math.abs(b.pos[i + 1] - slope(b.pos[i], b.pos[i + 2]) - 0.02) < 1e-3);
+  const at = (s: Soup) => { const out = new Set<string>(); for (let i = 0; i < s.tris * 9; i += 9) { const x = (s.pos[i] + s.pos[i + 3] + s.pos[i + 6]) / 3, z = (s.pos[i + 2] + s.pos[i + 5] + s.pos[i + 8]) / 3; if (distEdge(x, z, flat) < 9) out.add(`${x.toFixed(3)},${z.toFixed(3)}`); } return out; };
+  assert.deepEqual([...at(b)].sort(), [...at(a)].sort());
+  const c = draw(hills), d = draw(hills, { cells: 4, edge: 10 }); assert.ok(d.tris > c.tris * 0.97, `${d.tris} of ${c.tris} on hills`);
+});
