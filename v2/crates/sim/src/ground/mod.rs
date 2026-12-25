@@ -1424,11 +1424,27 @@ impl OpenGround {
             let on: Vec<Vec<P>> = on.into_iter().flatten().collect();
             open = shapes_op(&open, &on, OverlayRule::Union);
         }
+        let t0 = std::time::Instant::now();
+        let np = open.iter().flatten().map(|r| r.len()).sum::<usize>();
+        let lp = crate::laps::on("square: headroom");
         let (open, whole) = g.headroom.cut((i, j), self.1.as_ref(), open);
+        drop(lp);
+        let nq = open.iter().flatten().map(|r| r.len()).sum::<usize>();
+        let lp = crate::laps::on("square: level");
+        let t1 = std::time::Instant::now();
         let shapes = cut_level(g, open, 0, Some(w), self.1.is_some().then_some(whole));
+        let t2 = std::time::Instant::now();
+        drop(lp);
+        let lp = crate::laps::on("square: meets");
         let mut meets_out = Vec::new();
         meets(&self.0, &shapes, 0, 0, Some(w), &mut meets_out);
-        let pieces = shapes.iter().map(|sh| piece(sh, 0, Ground::Dry)).collect();
+        drop(lp);
+        let lp = crate::laps::on("square: pieces");
+        let pieces: Vec<Piece> = shapes.iter().map(|sh| piece(sh, 0, Ground::Dry)).collect();
+        drop(lp);
+        if t0.elapsed().as_millis() > 100 {
+            println!("SLOW square {i} {j}: headroom {:?} level {:?} rest {:?}; points {np} then {nq} then {}, {} shapes, {} triangles", t1 - t0, t2 - t1, t2.elapsed(), shapes.iter().flatten().map(|r| r.len()).sum::<usize>(), shapes.len(), pieces.iter().map(|p| p.triangles.len()).sum::<usize>());
+        }
         Patch {
             radius: self.0.d - MARGIN - 1,
             pieces,
