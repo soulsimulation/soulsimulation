@@ -127,3 +127,16 @@ test('a record named again with nothing other in it redraws nothing, nor what st
   map.apply(part(inIt));
   assert.equal(map.sight(25, 1.5, 0, 25, 1.5, 10), BLOCKED, 'gone and come back the same: drawn again');
 });
+
+test('a new clock in the world\'s record redraws nothing that stands in the world; its frame and slots do (#10639)', () => {
+  const place = (o: Partial<MapNode> = {}) => node('place', 'souls:place', [0, 0, 0], { fields: { 60: 86400 } as never, slots: [[1, 0, 0, 0, 0, 1]] as never, ...o }), house = (x: number, h = 2500) => node('house', 'eden:room', [x, 0, 0], { parent: 'place', outline: [[0, 0], [9000, 0], [9000, 9000], [0, 9000]], fields: { 9: h } });
+  const inIt = { ...wall, id: 'in', parent: 'house' }, held = node('shelf', 'eden:shelf', [30, 0, 0], { parent: 'place', slot: 1, solids: [[0, 0, 1000, 1000, 0, 0, 3000, 1, 0]] });
+  const { st, map } = mapOf(place(), house(0), inIt, held), part = (...nodes: MapNode[]) => st.receive({ t: 'part', p: { nodes, removed: [] } })!, drawn = (u: { tiles: unknown[]; gone: unknown[] }) => u.tiles.length + u.gone.length;
+  assert.equal(drawn(part(place({ fields: { 60: 86400, 71: 5 } as never }))), 0, 'a clock');
+  const taller = part(house(0, 4000)); map.apply(taller);
+  assert.ok(drawn(taller) > 0, 'a room\'s own record draws it anew'); assert.ok(map.roomAt(4, 3.5, 4), 'up to its new ceiling');
+  map.apply(part(place({ slots: [[1, 3000, 0, 0, 0, 1]] as never })));
+  assert.equal(map.sight(33, 1.5, -5, 33, 1.5, 5), BLOCKED, 'the slot moved, and the shelf in it'); assert.equal(map.sight(30, 1.5, -5, 30, 1.5, 5), CLEAR);
+  map.apply(part(place({ pos: [40e6, 0, 0] })));
+  assert.equal(map.sight(45, 1.5, 0, 45, 1.5, 10), BLOCKED, 'the frame moved, and with it what stands two below'); assert.equal(map.sight(5, 1.5, 0, 5, 1.5, 10), CLEAR);
+});

@@ -64,7 +64,7 @@ export const ground = {
 
 const grounds = new WeakSet<THREE.Material>();
 registerLookPatch({
-  id: 'ground', order: 60, uniforms: groundUniforms,
+  id: 'ground', order: 60, named: true, uniforms: groundUniforms,
   applies: (material, _object, _record, tier) => tier === 'full' && grounds.has(material),
   patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')
     && insertShaderText(shader, 'fragmentShader', '#include <common>', GROUND_PARS)
