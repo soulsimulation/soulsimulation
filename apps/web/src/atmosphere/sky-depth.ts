@@ -14,6 +14,9 @@ export const BEFORE_SKY = 1.5e-6, RANGE_STEP = 4e-7;
 /** Where a long view ends whose land ends at `land` metres. */
 export const viewPast = (land: number): number => land * 1.3;
 export const skyDepth = (viewEnd: number): number => (viewEnd > LONG_VIEW_M ? LONG : USUAL);
+/** How far a view that ends at `viewEnd` shows things at their own depth: what stands just before the sky (the mountains, the land that
+ *  goes on: gen-mesh/beyond.ts) covers the rest. */
+export const shownTo = (viewEnd: number): number => (viewEnd > LONG_VIEW_M ? viewEnd : viewEnd * 0.88);
 export const SKY_DEPTH = { value: USUAL };
 
 /** The page's camera sees to `end` metres, if it doesn't yet, and the sky stands where its view needs it: also back where it
