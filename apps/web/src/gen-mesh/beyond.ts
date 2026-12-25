@@ -32,7 +32,9 @@ export function readSky(scene: THREE.Object3D) {
   const sky = (scene.userData.skyNow as (() => SkyNow | null) | undefined)?.() ?? null; FAR_SKY.uFarReach.value = sky ? (LONG_AIR.uFarVis.value || SEEN_M) * 0.9 : 0; if (!sky) return;
   FAR_SKY.uFarSky.value.copy(sky.uHorizon.value); FAR_SKY.uFarDusk.value.copy(sky.uDusk.value); FAR_SKY.uFarSun.value.copy(sky.uSun.value); FAR_SKY.uFarSunColor.value.copy(sky.uSunColor.value);
 }
-/** `farSky(direction)`: its colour there; `farGone(metres)`: how much of what lies so far off has gone over into it. */
+/** `farSky(direction)`: its colour there; `farGone(metres)`: how much of what lies so far off has gone over into the end of the view,
+ *  and `farEnd` that end's colour: the haze that the world states, as far as it lies before the sky there; the sky in a world that
+ *  states none. So the ground under red walls ends in their dust, and no blue slit parts the two (#10677). */
 export const FAR_SKY_GLSL = /* glsl */`uniform vec3 uFarSky, uFarSunColor;
 uniform vec4 uFarDusk, uFarSun;
 uniform float uFarReach;
@@ -41,7 +43,8 @@ vec3 farSky(vec3 d) {
   c += uFarDusk.rgb * uFarDusk.w * 0.887 * (0.2 + 0.8 * side * side);
   return c + uFarSunColor * pow(max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-5), uFarSun.xyz), 0.0), 24.0) * 0.12 * uFarSun.w;
 }
-float farGone(float metres) { return uFarReach > 0.0 ? 1.0 - exp(-pow(max(metres, 0.0) / uFarReach, 1.5)) : 0.0; }`;
+float farGone(float metres) { return uFarReach > 0.0 ? 1.0 - exp(-pow(max(metres, 0.0) / uFarReach, 1.5)) : 0.0; }
+vec3 farEnd(vec3 d, vec3 haze, float seen, float metres) { return mix(farSky(d), haze, seen > 0.0 ? 1.0 - exp(-max(metres, 0.0) / seen) : 0.0); }`;
 
 /** A copy of `near` that is drawn beyond the view. `over`: laid over the ground there. */
 export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: number, over: boolean): M {
@@ -64,7 +67,7 @@ export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: numb
     const graded = THREE.ShaderChunk.fog_pars_fragment.includes('uEdenGradeA') ? GRADE_GLSL : '';
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', () => `#include <common>\nuniform vec3 uFarHaze;\nuniform float uFarVis, uFarLight;\nvarying float vPastView;\nvarying vec3 vFarTo;\n${FAR_SKY_GLSL}`)
       .replace('#include <opaque_fragment>', 'if (uFarVis > 0.0) outgoingLight = mix(outgoingLight, uFarHaze * uFarLight, min(1.0 - exp(-vPastView / uFarVis), 0.94));\n#include <opaque_fragment>')
-      .replace('#include <fog_fragment>', () => `#include <fog_fragment>\n#ifdef USE_FOG\n  { vec4 land = gl_FragColor; gl_FragColor = linearToOutputTexel(vec4(farSky(vFarTo), 1.0)); ${graded} gl_FragColor = vec4(mix(land.rgb, gl_FragColor.rgb, farGone(vPastView)), land.a); }\n#endif`);
+      .replace('#include <fog_fragment>', () => `#include <fog_fragment>\n#ifdef USE_FOG\n  { vec4 land = gl_FragColor; gl_FragColor = linearToOutputTexel(vec4(farEnd(vFarTo, uFarHaze * uFarLight, uFarVis, vPastView), 1.0)); ${graded} gl_FragColor = vec4(mix(land.rgb, gl_FragColor.rgb, farGone(vPastView)), land.a); }\n#endif`);
   };
   m.customProgramCacheKey = () => `${key} beyond${over ? ' over' : ''}`;
   return m;

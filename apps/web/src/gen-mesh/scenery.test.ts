@@ -152,9 +152,15 @@ test('panorama/1: a range thins out over the plain before its foot, and the page
   assert.ok(clear > 500 && thin > clear, `${clear} ${thin}`);
 });
 
-test('a mountain that the world sets past the sight it states keeps its own colour before the sky (#10677)', () => {
-  const wall = (visibility: number, d: number) => { const m = ((build(world(1000, MARS_FAR_LAND, { ranges: [{ from: 40, to: 90, d, h: 8000 }], visibility }), 'panorama/1').obj.children[0] as THREE.Mesh).material as THREE.ShaderMaterial); return 1 - Math.exp(-(((d * (m.uniforms.uStands.value as number)) / (visibility * 0.9)) ** 1.5)); };
-  for (const [seen, d] of [[45_000, 42_600], [45_000, 113_600], [90_000, 40_000], [9_000, 60_000]]) assert.ok(wall(seen, d) < 0.31, `${d} m under ${seen} m of sight: ${wall(seen, d).toFixed(2)} of it is sky`);
+test('what a world states of its air counts, for its mountains and for the end of its land; the page\'s own sky only where it states nothing (#10677)', () => {
+  const real = [{ name: 'red canyon', panorama: { visibility: 45_000, haze: '#c49a72', ranges: [[42_600, 8088], [43_800, 8293], [63_400, 10_255], [113_600, 9225]] } }, { name: 'desert basin and beach town', panorama: { visibility: 90_000, haze: '#9fbdd8', ranges: [[11_000, 800], [22_000, 1150], [40_000, 1900], [60_000, 700], [90_000, 1500]] } }];
+  for (const { name, panorama: { ranges, ...air } } of real) {
+    const obj = build(world(1000, MARS_FAR_LAND, { ...air, ranges: ranges.map(([d, h], i) => ({ from: i * 40, to: i * 40 + 30, d, h })) }), 'panorama/1').obj, m = (obj.children[0] as THREE.Mesh).material as THREE.ShaderMaterial;
+    assert.match(m.vertexShader, /vGoes = far\.z > 0\.0 \? 0\.0 : D;/, `${name}: nothing of a mountain goes over into the sky`); assert.match(m.fragmentShader, /farEnd\(vFarTo, uHaze \* uLight, uVis, vGoes\)[^;]*farGone\(vGoes\)/);
+    assert.equal(m.uniforms.uVis.value, air.visibility); assert.equal(LONG_AIR.uFarVis.value, air.visibility, `${name}: the land has the same sight`); assert.equal(`#${LONG_AIR.uFarHaze.value.getHexString()}`, air.haze);
+    obj.dispatchEvent({ type: 'removed' } as never); assert.equal(LONG_AIR.uFarVis.value, 0, 'a green world without a panorama states nothing: farEnd is the sky itself');
+  }
+  assert.match(FAR_SKY_GLSL, /vec3 farEnd\([^{]*\{ return mix\(farSky\(d\), haze, seen > 0\.0 \? 1\.0 - exp\(-max\(metres, 0\.0\) \/ seen\) : 0\.0\); \}/);
 });
 
 test('far-land/1: the sea nearby is let go where the ring under it ends, in a world of any size (#10314, #10677)', () => {
