@@ -3,7 +3,7 @@
 // (../ground/surface.ts); a picture from above (../ground/map.ts) tells it what stands where; stones and gathered sand are
 // real shapes (../ground/stones.ts). Nothing of it is on phones. What anybody walks on is not touched.
 import * as THREE from 'three';
-import { compileUnderLook, keyUnderLook } from '../first-load.ts';
+import { compileUnderLook, dressing, keyUnderLook } from '../first-load.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { lookProbe, registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import { GroundDetail } from '../ground/detail.ts';
@@ -162,18 +162,25 @@ function readySkyline(renderer: THREE.WebGLRenderer, scene: THREE.Scene, until: 
 const SEEK_MS = 100; let soughtAt = -Infinity, lamp: THREE.DirectionalLight | null = null, behind: (() => void) | null = null;
 
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
- *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
-function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], things: readonly THREE.Mesh[]) {
-  worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now); let thing = false;
+ *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. What was merged before it was
+ *  dressed is drawn in its old colour until the page merges again: `dressing.count` tells it to, once, and only when something changed. */
+export function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], things: readonly THREE.Mesh[]) {
+  worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now); let thing = false, put = false;
   for (const mesh of [...meshes, null, ...things]) {
     if (!mesh) { thing = true; continue; }
     if (Array.isArray(mesh.material) || grounds.has(mesh.material)) continue;
     const was = mesh.material, over = !thing && lookMatches(tended, was, mesh), made = thing ? earthen : over ? above : copies; let now = made.get(was);
     if (!now) { now = was.clone(); now.name = 'look ground'; if (thing) now.defines = { ...now.defines, GROUND_EARTH: '' }; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } grounds.add(now); made.set(was, now); }
-    mesh.material = now; worn.push({ mesh, was, now, thing });
+    mesh.material = now; worn.push({ mesh, was, now, thing }); put = true;
   }
+  if (put) dressing.count++;
 }
-function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above, earthen]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
+/** Gives back what was worn: all of it, or only what things of earth wear. */
+export function undress(things = false) {
+  let back = false; worn = worn.filter((w) => { if (things && !w.thing) return true; if (w.mesh.material === w.now) { w.mesh.material = w.was; back = true; } return false; });
+  if (!things) for (const made of [copies, above, earthen]) { for (const m of made.values()) m.dispose(); made.clear(); }
+  if (back) dressing.count++;
+}
 function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null;
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
@@ -205,7 +212,7 @@ registerLookFrame({
     if (changed) {
       u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, 0, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); lookedAt = -Infinity; afresh = true;
-      if (!v.earth) worn = worn.filter((w) => { if (w.thing && w.mesh.material === w.now) w.mesh.material = w.was; return !w.thing; });
+      if (!v.earth) undress(true);
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
     let anew = false;
