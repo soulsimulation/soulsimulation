@@ -76,6 +76,7 @@ What it holds to:
   makes of one (`clone`) is theirs, though it says that it came from the same place. Without the record, the first made of
   two counts as the town's. Each edit that takes something away says which look at the world it was made from, and the
   world refuses it whole if somebody has changed the thing, or put something in it, since; the tool then looks again.
+  A client that can't say it yet is found out first, and nothing goes (`extend.old-client`); `send` then sends nothing in.
 - **An answer that does not come** says nothing of what became of an edit. The tool waits until the client is with the
   world again, looks, and asks once more only if the edit was not made: 20 times at most. An edit is made whole or not
   at all; what stands then are the edits before it, and it says how many.
