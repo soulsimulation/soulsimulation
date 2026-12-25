@@ -12,7 +12,9 @@
 //! - **The way** ([`Search`]). Over the ground to the road, and from it to the point, it is searched as anywhere
 //!   ([`Seek`]). On the road each pose of the lane is judged as any other; past something that stands in it the thing goes
 //!   aside, no farther and no longer than it has to, and back into its lane. Where there is no room beside it, it goes round
-//!   as over open ground; where that does not come through either, the whole way is searched as if there were no road.
+//!   as over open ground; where that does not come through either, or not soon ([`SPENDS`]), the whole way is searched as
+//!   if there were no road. So a road never takes a way from anybody.
+//! - **No long way about.** One by the roads that takes more than [`OFF`] times as long as over the ground is not gone.
 //!
 //! Without a road on the ground it is [`Seek`] alone.
 
@@ -41,9 +43,10 @@ const HOLDS: i64 = 20_000_000;
 const SHIFTS: [i64; 4] = [15_000_000, 12_000_000, 9_000_000, 6_000_000];
 const ASIDE: i64 = 500_000;
 const ASIDES: i64 = 4_000_000;
-/// How long the piece of the lane may be that something takes up, µm, and how often it goes round something.
+/// How long the piece of the lane may be that something takes up, µm.
 const ROUND: i64 = 80_000_000;
-const ROUNDS: usize = 16;
+/// What the search by the roads may spend ([`Seek::spent`]): so there is time left for the one as if there were none.
+const SPENDS: usize = 20_000;
 /// How far down the lane it aims to come into it, µm.
 const INTO: [i64; 8] = [
     8_000_000, 12_000_000, 16_000_000, 24_000_000, 32_000_000, 48_000_000, 64_000_000, 96_000_000,
@@ -53,8 +56,10 @@ const PAST: i64 = 300_000;
 /// How often it is tried to come into its lane over the ground, each time from the same place to a point twice as far down
 /// it: turned about to one close by, it faces too far off the lane to bend into it.
 const TRIES: usize = 4;
-/// Turned by less than this it faces down its lane, millidegrees.
+/// Turned by less than this it faces down its lane, millidegrees; and by how much more it may be turned as it comes into it:
+/// so much the lane itself bends over a few metres.
 const FACES: i64 = 2_000;
+const RESTS: i64 = 10_000;
 
 /// A way that is a road.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,18 +227,28 @@ fn joints(roads: &[Road]) -> Vec<(usize, usize, Xz)> {
                     at.push(p);
                 }
             };
-            for v in a.line.windows(2) {
-                for w in b.line.windows(2) {
+            // Of a long road only the pieces that come by the other: most of them do not.
+            let by = |n: usize, p: Xz, q: Xz| {
+                let on = |k: usize| (all[n][k].0 - near, all[n][k].1 + near);
+                (0..2).all(|k| p[k].min(q[k]) <= on(k).1 && p[k].max(q[k]) >= on(k).0)
+            };
+            for v in a.line.windows(2).filter(|v| by(j, v[0], v[1])) {
+                for w in b.line.windows(2).filter(|w| by(i, w[0], w[1])) {
                     crossing([v[0], v[1]], [w[0], w[1]]).map(&mut take);
                 }
             }
-            for (x, y) in [(a, b), (b, a)] {
+            for (x, n, y) in [(a, j, b), (b, i, a)] {
+                let ends = [x.line.first(), x.line.last()].into_iter().flatten();
+                let ends: Vec<Xz> = ends.copied().filter(|p| by(n, *p, *p)).collect();
+                if ends.is_empty() {
+                    continue;
+                }
                 let Some(y) = Lane::new(0, y.line.clone()) else {
                     continue;
                 };
-                for end in [x.line.first(), x.line.last()].into_iter().flatten() {
-                    let p = y.on(y.nearest(*end)).0;
-                    if apart(p, *end) <= near {
+                for end in ends {
+                    let p = y.on(y.nearest(end)).0;
+                    if apart(p, end) <= near {
                         take(p);
                     }
                 }
@@ -266,7 +281,8 @@ enum By {
 fn legs(roads: &[Road], lanes: &[Lane], make: &Make, from: Pose, to: Xz) -> Option<Vec<Leg>> {
     // Each lane's corners in their order, twice: as it is come to along the lane, and as it is turned into there.
     let mut stops: Vec<(usize, i64, usize)> = Vec::new();
-    for (n, (a, b, at)) in joints(roads).into_iter().enumerate() {
+    let joints = joints(roads);
+    for (n, &(a, b, at)) in joints.iter().enumerate() {
         for (k, l) in lanes.iter().enumerate() {
             if l.road == a || l.road == b {
                 stops.push((k, l.nearest(at), n));
@@ -274,54 +290,67 @@ fn legs(roads: &[Road], lanes: &[Lane], make: &Make, from: Pose, to: Xz) -> Opti
         }
     }
     stops.sort_unstable();
+    // The stops at each crossing.
+    let mut meet = vec![Vec::new(); joints.len()];
+    for (m, s) in stops.iter().enumerate() {
+        meet[s.2].push(m);
+    }
     let front = axes(from.yaw)[1].map(|v| v * 1_000_000 / ONE);
     let mut best = vec![(i64::MAX, By::Ground(0)); 2 * stops.len()];
     let mut open = BinaryHeap::new();
-    let onto = |k: usize| {
-        let l: &Lane = &lanes[k];
-        l.beside(from.at, SLANT).map(move |by| {
+    // Where it may come onto each lane, and where leave it, and what that counts.
+    let onto = lanes.iter().map(|l| {
+        let all = l.beside(from.at, SLANT).map(|by| {
             let (p, way) = l.on(by);
             // Facing the other way it has to turn about first.
             let about = make.turn / 1_000 * (1_000_000 - cosine(front, way)) / 1_000;
             (by, OFF * (apart(from.at, p) + about))
-        })
-    };
+        });
+        all.collect()
+    });
+    let onto: Vec<Vec<(i64, i64)>> = onto.collect();
+    let offs = lanes.iter().map(|l| {
+        let all = l.beside(to, -SLANT);
+        all.map(|off| (off, OFF * apart(l.on(off).0, to))).collect()
+    });
+    let offs: Vec<Vec<(i64, i64)>> = offs.collect();
     for (s, &(lane, by, _)) in stops.iter().enumerate() {
-        let come = onto(lane).filter(|o| o.0 <= by);
-        if let Some((cost, at)) = come.map(|(at, c)| (c + by - at, at)).min() {
+        let come = onto[lane].iter().filter(|o| o.0 <= by);
+        if let Some((cost, at)) = come.map(|(at, c)| (c + by - at, *at)).min() {
             best[2 * s] = (cost, By::Ground(at));
             open.push(Reverse((cost, 2 * s)));
         }
     }
     let mut end: Option<(i64, Leg, By)> = None;
-    let mut ends = |cost: i64, lane: usize, at: i64, by: By| {
-        let l = &lanes[lane];
-        for off in l.beside(to, -SLANT).filter(|off| *off >= at) {
-            let all = cost + (off - at) + OFF * apart(l.on(off).0, to);
+    let ends = |end: &mut Option<(i64, Leg, By)>, cost: i64, lane: usize, at: i64, by: By| {
+        for (off, more) in offs[lane].iter().filter(|o| o.0 >= at) {
+            let all = cost + (off - at) + more;
             if end.as_ref().is_none_or(|e| all < e.0) {
-                end = Some((
-                    all,
-                    Leg {
-                        lane,
-                        from: at,
-                        to: off,
-                    },
-                    by,
-                ));
+                let leg = Leg {
+                    lane,
+                    from: at,
+                    to: *off,
+                };
+                *end = Some((all, leg, by));
             }
         }
     };
-    for k in 0..lanes.len() {
-        for (at, cost) in onto(k) {
-            ends(cost, k, at, By::Ground(at));
+    for (k, all) in onto.iter().enumerate() {
+        for &(at, cost) in all {
+            ends(&mut end, cost, k, at, By::Ground(at));
         }
     }
+    // What counts no less than straight on over the ground, or than what is found, is not gone after.
+    let straight = OFF * apart(from.at, to);
     while let Some(Reverse((cost, n))) = open.pop() {
+        if cost >= end.map_or(straight, |e| e.0.min(straight)) {
+            break;
+        }
         if cost > best[n].0 {
             continue;
         }
         let (lane, at, joint) = stops[n / 2];
-        ends(cost, lane, at, By::Stop(n));
+        ends(&mut end, cost, lane, at, By::Stop(n));
         let mut take = |m: usize, cost: i64| {
             if cost < best[m].0 {
                 best[m] = (cost, By::Stop(n));
@@ -335,16 +364,17 @@ fn legs(roads: &[Road], lanes: &[Lane], make: &Make, from: Pose, to: Xz) -> Opti
             continue;
         }
         let way = lanes[lane].on(at).1;
-        for (m, s) in stops.iter().enumerate() {
+        for &m in &meet[joint] {
+            let s = stops[m];
             let turn = cosine(way, lanes[s.0].on(s.1).1);
             // No sharper than by 135 degrees.
-            if s.2 == joint && lanes[s.0].road != lanes[lane].road && turn > -707_000 {
+            if lanes[s.0].road != lanes[lane].road && turn > -707_000 {
                 take(2 * m + 1, cost + if turn < 866_000 { CORNER } else { 0 });
             }
         }
     }
     let (cost, mut leg, mut by) = end?;
-    if cost >= OFF * apart(from.at, to) {
+    if cost >= straight {
         return None;
     }
     let mut out = Vec::new();
@@ -373,10 +403,32 @@ fn legs(roads: &[Road], lanes: &[Lane], make: &Make, from: Pose, to: Xz) -> Opti
     Some(out)
 }
 
-/// Whether `p` is on the road.
-fn is_on(road: &Road, p: Xz) -> bool {
-    let line = Lane::new(0, road.line.clone());
-    line.is_some_and(|l| apart(l.on(l.nearest(p)).0, p) <= road.wide / 2)
+/// The point of the road's middle beside `p`, if that is on the road.
+fn middle_of(road: &Road, p: Xz) -> Option<Xz> {
+    let line = Lane::new(0, road.line.clone())?;
+    let middle = line.on(line.nearest(p)).0;
+    (apart(middle, p) <= road.wide / 2).then_some(middle)
+}
+
+/// To which side a thing at `p` in its lane has the middle of its road: 1 its own +x, -1 the other. In the middle itself, that
+/// on which the others drive.
+fn inward(roads: &[Road], p: Pose) -> i64 {
+    let on = roads
+        .iter()
+        .filter_map(|r| Some((middle_of(r, p.at)?, r.left)));
+    let near = on.min_by_key(|(m, _)| apart(*m, p.at));
+    let Some((middle, left)) = near else {
+        return 1;
+    };
+    let d = [middle[0] - p.at[0], middle[1] - p.at[1]];
+    let own = axes(p.yaw)[0];
+    let by = (i128::from(own[0]) * i128::from(d[0]) + i128::from(own[1]) * i128::from(d[1])) >> 20;
+    match by {
+        ..=-100_000 => -1,
+        100_000.. => 1,
+        _ if left => -1,
+        _ => 1,
+    }
 }
 
 /// The line of the lanes a thing drives from `from` to `to`, corner by corner, and whether it stands at the end of it, `to`
@@ -386,7 +438,7 @@ fn plan(roads: &[Road], make: &Make, from: Pose, to: Xz) -> Option<(Vec<Xz>, boo
     let mut legs = legs(roads, &lanes, make, from, to)?;
     let last = legs.last_mut()?;
     let l = &lanes[last.lane];
-    let stands = is_on(&roads[l.road], to);
+    let stands = middle_of(&roads[l.road], to).is_some();
     if stands {
         last.to = l.nearest(to).max(last.from);
     }
@@ -593,13 +645,14 @@ struct ByRoad {
     way: Vec<Pose>,
     kept: usize,
     does: Does,
-    rounds: usize,
+    /// What the searches over the ground spent that are over.
+    spent: usize,
 }
 
 /// What a step of that search came to.
 enum Step {
     On,
-    Found(Found),
+    Way(Vec<Pose>),
     /// It does not come through by the roads.
     Not,
 }
@@ -623,7 +676,7 @@ impl ByRoad {
             way: vec![from],
             kept: 1,
             does: Does::Joins(0, 0),
-            rounds: 0,
+            spent: 0,
         })
     }
 
@@ -631,7 +684,21 @@ impl ByRoad {
         self.way[self.way.len() - 1]
     }
 
+    /// What it may still spend.
+    fn left(&self, seek: &Seek) -> usize {
+        SPENDS.saturating_sub(self.spent + seek.spent())
+    }
+
+    /// The search over the ground from where it is to `aim`.
+    fn seeks(&self, seek: &Seek, aim: Xz) -> Box<Seek> {
+        let over = Seek::new(seek.ground.clone(), seek.make.clone(), self.last(), aim);
+        Box::new(over.within(self.left(seek)))
+    }
+
     fn step(&mut self, seek: &mut Seek, slice: usize) -> Step {
+        if self.left(seek) == 0 {
+            return Step::Not;
+        }
         match &mut self.does {
             Does::Joins(from, tried) => {
                 let (from, tried) = (*from, *tried);
@@ -666,6 +733,7 @@ impl ByRoad {
                 None => {}
                 Some(Found::Way(way)) => {
                     let (by, tried) = (*by, *tried);
+                    self.spent += over.spent();
                     self.way.extend(way.into_iter().skip(1));
                     self.does = Does::Joins(by, tried);
                 }
@@ -681,7 +749,7 @@ impl ByRoad {
                     self.way.extend(way.into_iter().skip(1));
                     return self.whole(seek);
                 }
-                Some(found) => return Step::Found(found),
+                Some(_) => return Step::Not,
             },
         }
         Step::On
@@ -694,15 +762,14 @@ impl ByRoad {
                 println!("DIAG NOT: slips at {k:?} of {}", self.way.len());
                 Step::Not
             }
-            None => Step::Found(Found::Way(std::mem::take(&mut self.way))),
+            None => Step::Way(std::mem::take(&mut self.way)),
         }
     }
 
     /// Over the ground from where it is to `aim`, and there into its lane from `by` along it on.
     fn over(&mut self, seek: &Seek, aim: Xz, by: i64, tried: usize) -> Does {
         self.kept = self.way.len();
-        let over = Seek::new(seek.ground.clone(), seek.make.clone(), self.last(), aim);
-        Does::Goes(Box::new(over), by, tried)
+        Does::Goes(self.seeks(seek, aim), by, tried)
     }
 
     /// The point from which a thing that comes over the ground bends into its lane; the lane itself, when it is beside it.
@@ -773,7 +840,22 @@ impl ByRoad {
                     (at, last) = (next, on.last().map_or(last, |p| *p));
                     line.extend(on);
                 }
-                return Some((line, at));
+                // What is left of that it turns along the lane, not in a jump: as wide as it goes at full speed, or as there
+                // is lane for.
+                let rest = turn(last.yaw, self.track.pose(at).yaw).abs();
+                let over = |wide: i64| (i128::from(wide) * i128::from(rest) / 57_296) as i64;
+                let by = (at + over(full)).min(self.leaves);
+                if rest > RESTS || by - at < over(turns) {
+                    continue;
+                }
+                if by > at {
+                    let on = self.track.pose(by);
+                    if !seek.goes(last, &[on]) {
+                        continue;
+                    }
+                    line.push(on);
+                }
+                return Some((line, by));
             }
         }
         None
@@ -800,13 +882,19 @@ impl ByRoad {
     }
 
     /// Past what stands in its lane where that is free no farther than `free`: aside of it as late and as little as there is
-    /// room for, first to its own +x, along there, and back into the lane as soon as that has room again. Its way from its
-    /// lane at `by`, and how far along the lane it is back in it.
+    /// room for, first toward the middle of its road, along there, and back into the lane as soon as that has room again. Its
+    /// way from its lane at `by`, and how far along the lane it is back in it.
     fn passes(&self, seek: &mut Seek, by: i64, free: i64) -> Option<(Vec<Pose>, i64)> {
         let turns = seek.make.turn;
         let most = (free + ROUND).min(self.leaves);
         let far = (2 * seek.make.half[0] + ASIDES) / ASIDE;
-        for off in (1..=far).flat_map(|k| [k * ASIDE, -k * ASIDE]) {
+        let first = inward(&seek.ground.roads, self.track.pose(free)) * ASIDE;
+        for off in (1..=far).flat_map(|k| [k * first, -k * first]) {
+            // Beside what stands there it has room, or it is not worth a look.
+            let there = self.track.pose((free + SQUARE).min(most));
+            if !seek.clear(aside(there, off, 0)) {
+                continue;
+            }
             let shapes = |off: i64| {
                 let all = SHIFTS.map(|long| shift(off, long, turns).map(|by| (long, by)));
                 all.into_iter().flatten().collect::<Vec<_>>()
@@ -865,25 +953,16 @@ impl ByRoad {
             let on: Vec<Pose> = self.track.over(by, stop).map(|p| p.1).collect();
             self.way.extend(on);
         }
-        let leaves = |s: &ByRoad, seek: &Seek| {
-            let over = Seek::new(seek.ground.clone(), seek.make.clone(), s.last(), s.to);
-            Does::Leaves(Box::new(over))
-        };
         if stop == self.leaves {
             if self.stands {
                 return self.whole(seek);
             }
-            self.does = leaves(self, seek);
+            self.does = Does::Leaves(self.seeks(seek, self.to));
             return Step::On;
         }
         if free == to {
             self.does = Does::Drives(stop);
             return Step::On;
-        }
-        self.rounds += 1;
-        if self.rounds > ROUNDS {
-            println!("DIAG NOT: rounds");
-            return Step::Not;
         }
         if let Some((line, on)) = self.passes(seek, stop, free) {
             self.way.extend(line);
@@ -899,7 +978,7 @@ impl ByRoad {
                 let aim = self.track.pose((on + 4 * SQUARE).min(self.leaves)).at;
                 self.over(seek, aim, on, 1)
             }
-            None if most == self.leaves => leaves(self, seek),
+            None if most == self.leaves => Does::Leaves(self.seeks(seek, self.to)),
             None => return Step::Not,
         };
         Step::On
@@ -915,6 +994,8 @@ pub struct Search {
     /// The way by the roads, once that is begun; and whether that is over.
     road: Option<Box<ByRoad>>,
     over: bool,
+    /// The way found by the roads and how long it takes, while one over the ground is looked for beside it.
+    way: Option<(Vec<Pose>, Micros)>,
 }
 
 impl Search {
@@ -925,29 +1006,74 @@ impl Search {
             from,
             to,
             road: None,
+            way: None,
         }
     }
 
     /// Goes on by `slice` poses at most: what it came to, once that is known.
     pub fn go(&mut self, slice: usize) -> Option<Found> {
         if self.over {
-            return self.seek.go(slice);
+            let found = self.seek.go(slice)?;
+            return Some(self.better(found));
         }
         if self.road.is_none() {
             self.road = ByRoad::new(&self.seek, self.from, self.to).map(Box::new);
             self.over = self.road.is_none();
             return None;
         }
-        let by = self.road.as_mut()?;
-        match by.step(&mut self.seek, slice) {
+        let step = self.road.as_mut()?.step(&mut self.seek, slice);
+        if let Some(by) = self.road.as_ref().filter(|_| !matches!(step, Step::On)) {
+            let over = match &by.does {
+                Does::Goes(o, ..) | Does::Leaves(o) => o.spent(),
+                _ => 0,
+            };
+            println!("DIAG by road {}: spent {}", !matches!(step, Step::Not), over + by.spent + self.seek.spent());
+        }
+        if !matches!(step, Step::On) {
+            self.road = None;
+            self.over = true;
+        }
+        match step {
             Step::On => None,
-            Step::Found(found) => Some(found),
+            Step::Way(way) => self.judges(way),
             Step::Not => {
-                self.road = None;
-                self.over = true;
                 self.seek.afresh();
                 None
             }
+        }
+    }
+
+    /// The way found by the roads; or nothing yet, if it may be a long way about: then one over the ground to where it ends
+    /// is looked for too.
+    fn judges(&mut self, way: Vec<Pose>) -> Option<Found> {
+        let end = way.last().map_or(self.to, |p| p.at);
+        let Some(takes) = self.seek.takes(&way) else {
+            return Some(Found::Way(way));
+        };
+        // Over the ground it is there no sooner than straight on at its full speed.
+        let make = self.seek.make.clone();
+        let straight = i128::from(apart(self.from.at, end)) * 1_000_000 / i128::from(make.speed);
+        if i128::from(takes) <= i128::from(OFF) * straight {
+            return Some(Found::Way(way));
+        }
+        let ground = self.seek.ground.clone();
+        self.seek = Seek::new(ground, make, self.from, end).within(SPENDS);
+        println!("DIAG beside: {} s by road, {} s straight on", takes / 1_000_000, straight / 1_000_000);
+        self.way = Some((way, takes));
+        None
+    }
+
+    /// Of the way by the roads and what was found beside it, that to go.
+    fn better(&mut self, found: Found) -> Found {
+        let Some((way, takes)) = self.way.take() else {
+            return found;
+        };
+        println!("DIAG beside: found {}", matches!(found, Found::Way(_)));
+        match found {
+            Found::Way(over) if self.seek.takes(&over).is_some_and(|t| OFF * t < takes) => {
+                Found::Way(over)
+            }
+            _ => Found::Way(way),
         }
     }
 }

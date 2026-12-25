@@ -2,6 +2,8 @@
 //! North is -z, east +x.
 use super::*;
 
+mod lanes;
+
 fn road(line: &[[i64; 2]], wide: i64) -> Road {
     Road {
         line: line.iter().map(|p| p.map(|v| v * M)).collect(),
@@ -37,13 +39,19 @@ fn goes(ground: &Ground, make: &Make, from: Pose, to: Xz) -> Vec<Pose> {
 
 /// The same, wherever it ends.
 fn comes(ground: &Ground, make: &Make, from: Pose, to: Xz) -> Vec<Pose> {
+    let way = found(ground, make, from, to);
+    let table = drives(ground, make, &way);
+    passing(&table, make, from.yaw, 0).map(|p| p.1).collect()
+}
+
+/// The way found.
+fn found(ground: &Ground, make: &Make, from: Pose, to: Xz) -> Vec<Pose> {
     let mut s = Search::new(ground.clone(), make.clone(), from, to);
     let found = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
     let Found::Way(way) = found else {
         panic!("no way from {from:?} to {to:?}: {found:?}")
     };
-    let table = drives(ground, make, &way);
-    passing(&table, make, from.yaw, 0).map(|p| p.1).collect()
+    way
 }
 
 /// How a pose is on a road: which, how far right of its middle as the thing faces, and the sine of how far it
@@ -177,6 +185,66 @@ fn it_goes_round_what_stands_in_its_lane() {
     // 15 m to come aside, the 4 m of the parked one and its own length, 15 m to come back.
     let short = out.iter().all(|n| *n < 36);
     assert!(all > 130 && out.len() == 3 && short, "{all}, {out:?}");
+}
+
+/// Past one parked beside it, it comes into its lane just before the lane turns down the next road: it is turned as the lane is
+/// there before it goes on in it, and not in a jump.
+#[test]
+fn it_turns_into_its_lane_where_that_bends() {
+    let walls = [
+        solid(2_798_000, -83_500_000, 2_100_000, 900_000),
+        solid(20_065_000, -65_785_000, 2_833_000, 3_204_000),
+        solid(18_451_000, -107_290_000, 5_514_000, 4_544_000),
+    ];
+    let mut ground = land(three(), &walls);
+    ground.about = vec![([47_963_000, -82_982_000], 300_000)];
+    let from = Pose {
+        at: [-2_406_000, -86_334_000],
+        yaw: 135_000,
+    };
+    goes(&ground, &car(), from, [40_354_000, 77_919_000]);
+}
+
+/// One that is parked in its lane is passed over the middle of the road, not over its edge, on whichever side one drives.
+#[test]
+fn it_goes_round_toward_the_middle_of_the_road() {
+    for left in [false, true] {
+        let lane = if left { -2 * M } else { 2 * M };
+        let straight = Road {
+            left,
+            ..road(&[[-140, 0], [140, 0]], 8)
+        };
+        let ground = land(vec![straight], &[solid(0, lane, 2_100_000, 900_000)]);
+        let from = Pose {
+            at: [-120 * M, lane],
+            yaw: 90_000,
+        };
+        let way = goes(&ground, &car(), from, [120 * M, lane]);
+        let by = way.iter().map(|p| p.at[1]);
+        let (least, most) = (by.clone().min().unwrap(), by.max().unwrap());
+        println!("left {left}: its middle is from {least} to {most} beside that of the road");
+        // Its middle stays that far from the road's edge that its side does not come over it.
+        assert!(least >= -3_100_000 && most <= 3_100_000, "{least}, {most}");
+    }
+}
+
+/// A road that is shut: it goes round by the others, and on the same road again.
+#[test]
+fn it_goes_round_a_road_that_is_shut() {
+    let roads = vec![
+        road(&[[-140, 0], [140, 0]], 8),
+        road(&[[-140, 70], [140, 70]], 8),
+        road(&[[-60, 0], [-60, 70]], 8),
+        road(&[[60, 0], [60, 70]], 8),
+    ];
+    let from = Pose {
+        at: [-120 * M, 2 * M],
+        yaw: 90_000,
+    };
+    for half in [8, 60] {
+        let ground = land(roads.clone(), &[solid(0, 0, 200_000, half * M)]);
+        goes(&ground, &car(), from, [120 * M, 2 * M]);
+    }
 }
 
 /// A point on a road is come to in the lane beside it, facing down it, from either end: not in the middle of the road.
