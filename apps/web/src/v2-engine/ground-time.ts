@@ -34,5 +34,6 @@ export function tileHeights(ground: GroundField | undefined): Map<string, Float3
  *  the past's (`GroundPast`), once asked for. `waters`: the open waters there are now (waters.ts); the same array is the same waters. `watersThen`: those of
  *  the moment of the past that is shown (things-then.ts), null in the present. `sheets`: how
  *  the ground has come since the first picture: by these sheets once the world has grown large, by its tiles again (null), undefined while
- *  that has not changed. `box`: the bounds a large world's ground has been given since, m. */
-export const groundTime: { waters: Water[] | null; watersThen: Water[] | null; now: Heights | null; named: GroundField | null; sheets: SheetGround | null | undefined; box: number[] | null; past: { at(us: number): Heights | null } | null } = { waters: null, watersThen: null, now: null, named: null, sheets: undefined, box: null, past: null };
+ *  that has not changed. `box`: the bounds a large world's ground has been given since, m. `bounds`: the
+ *  world's own bounds, m, where it says them (land a creator added); null: as far as its tiles go. */
+export const groundTime: { waters: Water[] | null; watersThen: Water[] | null; now: Heights | null; named: GroundField | null; sheets: SheetGround | null | undefined; box: number[] | null; bounds: [number, number, number, number] | null; past: { at(us: number): Heights | null } | null } = { waters: null, watersThen: null, now: null, named: null, sheets: undefined, box: null, bounds: null, past: null };

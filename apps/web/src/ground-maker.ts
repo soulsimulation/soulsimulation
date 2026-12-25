@@ -56,7 +56,7 @@ export class GroundMaker {
   private *steps(to: Heights): Generator<void> {
     const { host, owed } = this, m = host.model!;
     // the land is as large as its tiles: a creator made it larger, or the page looks back to when it was not yet
-    const had = landOfTiles(host.groundShown!.keys()), has = landOfTiles(to.keys()), land = had && has && String(had) !== String(has) ? has : null;
+    const has = landOfTiles(to.keys(), to === groundTime.now ? groundTime.bounds : null), land = has && String(m.ground().extent) !== String(has) ? has : null;
     const ground = land ? { ...m.ground(), extent: land } : m.ground(), range = host.tileRange(ground.extent), [tx0, tz0, tx1, tz1] = land ? around(host.tileRange(), range) : range;
     const inside = (k: string) => { const [x, z] = k.split(',').map((v) => Number(v) * SQUARE_TILES); return x <= range[2] && x + SQUARE_TILES > range[0] && z <= range[3] && z + SQUARE_TILES > range[1]; };
     for (const [k] of differs(host.groundShown!, to)) owed.add(k);
