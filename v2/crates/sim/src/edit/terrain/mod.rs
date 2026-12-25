@@ -90,7 +90,8 @@ pub struct Guard {
     ground: Id,
     cell: i64,
     cells: BTreeSet<(i64, i64)>,
-    /// What stands on tiles that are taken out, bodies too, each with those tiles.
+    /// The things that stand on tiles that are taken out, each with those tiles. Who stands there is the tick's to say
+    /// ([`UNDER_SOUL`]): an edit is tried out before it with nobody named.
     on: Vec<(Id, BTreeSet<(i64, i64)>)>,
     unsettled: Vec<(Id, i64)>,
 }
@@ -267,11 +268,9 @@ impl Guard {
                 .collect();
             return Err(refused(UNDER_SOUL, text.join("\n")));
         }
-        let things = self
+        let stands: Vec<String> = self
             .on
             .iter()
-            .filter(|(t, _)| !bodies.iter().any(|w| w.body == *t));
-        let stands: Vec<String> = things
             .map(|(t, tiles)| {
                 let tiles = tiles.iter().map(|(x, z)| format!("({x}, {z})"));
                 let tiles = tiles.collect::<Vec<_>>().join(" ");
@@ -447,10 +446,11 @@ pub fn guard(
     for (tx, tz) in &gone {
         cells.extend((0..n * n).map(|c| (tx * n + c % n, tz * n + c / n)));
     }
-    let on = match gone.is_empty() {
+    let mut on = match gone.is_empty() {
         true => Vec::new(),
         false => stands_where(&after, ground, (size * 1000, &gone)).map_err(bad)?,
     };
+    on.retain(|(id, _)| !super::is_body(&after, *id));
     let guard = Guard {
         ground,
         cell: size * 1000 / n,
