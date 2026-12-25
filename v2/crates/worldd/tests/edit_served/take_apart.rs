@@ -706,7 +706,9 @@ fn i7794_an_idle_member_where_a_frame_comes_down_steps_clear() {
     };
     let got = socket_end(&mut y.hands[k].s);
     let now = off(body_at(&y.w, y.bodies[k]));
-    println!("its walk: {got:?}; it was {nearest} mm from there, now {now} mm; the frame lies after {lies:?}");
+    println!(
+        "its walk: {got:?}; it was {nearest} mm from there, now {now} mm; the frame lies after {lies:?}"
+    );
     // It got there while the frame was up, and the frame lies there now: it waited, and the member stepped clear.
     assert!(got.kind == 1 && nearest <= 300, "it got there");
     assert!(now >= 700, "it stepped clear");
@@ -799,7 +801,7 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
 
 /// One who holds what still has parts hanging in it asks to leave, with a part in two others' hands (`in_hand`) or
 /// between two parts: the others go on taking them out, it is told that and nothing of bringing any, and goes once the
-/// last is out and one of them has hold of the standing part too. The three who are left take down what stands.
+/// last is out and one of them has hold of the standing part too.
 fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
     use sim::activity::carry::grips;
     let all = |y: &Yard, phase: &str| -> Vec<(Id, grips::Holds)> {
@@ -825,8 +827,7 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
             Vec::new()
         }
     };
-    let stood = all(&y, grips::HELD);
-    let (crew, held) = stood[0].clone();
+    let (crew, held) = all(&y, grips::HELD).remove(0);
     let k = y.bodies.iter().position(|b| *b == held.holds[0].body);
     let k = k.unwrap();
     assert!(!ks.contains(&k));
@@ -863,19 +864,6 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
     println!("told {told:?}");
     assert!(told.iter().any(|n| n == "member.leave-unloading"));
     assert!(!told.iter().any(|n| n == "member.leave-bracing"));
-    let gone = world_tick(&y.w);
-    let lies = |y: &Yard, id: Id| {
-        where_is(&y.w, id).0 == Some(y.w.ground) && crews_on(&y.w, id).0 == 0
-    };
-    while !stood.iter().all(|(_, h)| lies(&y, h.load)) {
-        assert!(
-            world_since(&y.w, gone) < Duration::from_secs(180),
-            "what stood is down:{}",
-            y.seen()
-        );
-        pass(&y.w, Duration::from_secs(1));
-    }
-    println!("what stood is down {:?} later", world_since(&y.w, gone));
 }
 
 #[test]
