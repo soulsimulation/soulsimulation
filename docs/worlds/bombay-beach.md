@@ -56,8 +56,8 @@ Open Database License (ODbL). 24 features of one small extract gave the places o
 and the café, rounded to 5 m; a few more were only read to check the table below. The extract is not in the repository. Taking more from the map, or taking it again, can
 bring the licence's share-alike rule with it: read it first.
 
-How full the parts of the town are, where its halls, shops and other places stand, the shore's line, the bank and the pier follow, by eye, what is seen from the air and from
-the town's streets. No such picture is in the repository, and nothing was traced from one.
+How full the parts of the town are (in round figures), roughly where its named places stand, the shore's line, the bank and the pier, and single details such as
+a row of trees, the palms and the lines of poles follow, by eye, what is seen from the air and from the town's streets. Nothing was traced, and no such picture is in the repository.
 
 Every house is invented, and so is where it stands. The power line's place, the camp road, the north road, the flats, the bus's round
 and the train's halts with their paths are not from map data. The tyre ring and the middle strand of the wash are those of `mars-two`.
