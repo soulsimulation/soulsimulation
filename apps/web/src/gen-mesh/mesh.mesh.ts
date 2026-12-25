@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { frameHook, instantiate, loadAsset, loadLevel, type ModelInstance } from './gltf-assets.ts';
 import { levelSource } from './placed-models.ts';
-import { assetShown, deferLoad, isEager, noteDeferred, plannedArrivalEye } from './lazy-assets.ts';
+import { assetShown, deferLoad, isEager, LIGHT_FIRST, noteDeferred, plannedArrivalEye } from './lazy-assets.ts';
 import { registerMesh, type MeshBuilder } from './registry.ts';
 import { assetHidden } from '../moderation-hidden.ts';
 import { bindMotionModel, makeRig, type Gait } from './motion.ts';
@@ -25,6 +25,9 @@ import { addOwn, mayBeMany } from '../rendering/look/first-names.ts';
 const HIDE_ROOFS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hideRoofs') && new URLSearchParams(location.search).get('hideRoofs') !== '0';
 const MOVING = new Set(['wander', 'graze', 'fly', 'swim', 'follow']);
 const hashPhase = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return ((h >>> 0) % 10000) / 1000; };
+
+/** #10212: files that loaded in this page and stay in memory: such a one stands at once, with nothing lighter first. */
+const kept = new Set<string>();
 
 const meshBuilder: MeshBuilder = {
   gen: 'mesh',
@@ -60,13 +63,15 @@ const meshBuilder: MeshBuilder = {
     const variants = new Map<string, { root: THREE.Object3D; inst?: ModelInstance; failed?: boolean }>();
     let wanted = make.asset, clipHooked = false, share: (() => void) | undefined;
     const show = () => {
-      const v = variants.get(wanted); if (!v || (!v.inst && !v.failed)) return;   // keep the shown one until this one is in
+      let sha = wanted, v = variants.get(sha);
+      if (!v?.inst) { for (const [other, x] of variants) if (x.inst) { sha = other; v = x; } if (!v?.inst && !v?.failed) return; }   // the other version until this one is in, or for good when it failed
       if (v.inst) inst = v.inst;
-      for (const [sha, x] of variants) x.root.visible = sha === wanted;
-      holder.userData.lodAsset = wanted;
+      for (const [other, x] of variants) x.root.visible = other === sha;
+      holder.userData.lodAsset = sha;
     };
     // VOCAB-MECH: GLBs outside the eager set load when the thing comes near the camera or in the background (lazy-assets.ts)
     const load = (sha: string = make.asset, target: THREE.Object3D = holder) => { return loadAsset(sha).then((gltf) => {
+      kept.add(sha);
       if (gone) return;
       const loaded = instantiate(gltf, { box: ctx.def.size.box as [number, number, number] });
       const v = variants.get(sha); if (v) v.inst = loaded; else inst = loaded;
@@ -101,13 +106,15 @@ const meshBuilder: MeshBuilder = {
     }); };
     // G8: a file hidden by moderation is not drawn at all (no request, no placeholder)
     if (assetHidden(make.asset)) return holder;
-    const start = (sha: string, target?: THREE.Object3D): Promise<void> => { if (isEager(sha)) return load(sha, target); return new Promise((done) => { holder.add(deferLoad(sha, () => load(sha, target).then(done), frameHook, holder)); noteDeferred(); }); };
+    const size = Math.max(...ctx.def.size.box) * (ctx.entity.s ?? 1), stands = (sha: string) => sha === make.asset ? variants.has(make.lod1!) && !variants.get(make.lod1!)!.failed : !!variants.get(make.asset)?.inst;
+    const start = (sha: string, target?: THREE.Object3D): Promise<void> => { if (isEager(sha)) return load(sha, target); return new Promise((done) => { holder.add(deferLoad(sha, () => load(sha, target).then(done), frameHook, holder, size, () => stands(sha))); noteDeferred(); }); };
     if (make.lod1 && !assetHidden(make.lod1)) {
       const at = new THREE.Vector3(); let tick = Math.floor(phase * 7) % 8;
       const want = (sha: string) => {
         wanted = sha;
-        if (!variants.has(sha)) { const root = new THREE.Group(); root.name = sha === make.asset ? 'lod0' : 'lod1'; root.visible = false; variants.set(sha, { root }); holder.add(root); void start(sha, root); }
-        show();
+        const ask = (one: string) => { if (variants.has(one)) return; const root = new THREE.Group(); root.name = one === make.asset ? 'lod0' : 'lod1'; root.visible = false; variants.set(one, { root }); holder.add(root); void start(one, root); };
+        if (LIGHT_FIRST && !variants.size && sha === make.asset && !isEager(sha) && !kept.has(sha)) ask(make.lod1!);   // #10212: nothing stands here yet: the lighter one is there sooner
+        ask(sha); show();
       };
       // t4-phone-new: with an arrival plan, the model the plan chose from the arrival eye starts now (lazy-assets.ts
       // plannedArrivalEye); the frame check below then follows the camera as before
