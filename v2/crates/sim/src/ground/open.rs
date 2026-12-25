@@ -26,10 +26,10 @@
 
 use super::Turn;
 use super::scene::{
-    Doorway, F_WHILE_JOINED, FLOOR, Scene, Surface, TREAD_DEPTH, Terrain, Water, Xz, drawn_box,
-    high_edges, kind_of, looks_about, may_fill, span_of, surfaces_held, xform_to,
+    Doorway, F_WHILE_JOINED, FLOOR, Scene, Solid, Surface, TREAD_DEPTH, Terrain, Water, Xz,
+    drawn_box, high_edges, kind_of, looks_about, may_fill, span_of, surfaces_held, xform_to,
 };
-use super::{Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
+use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
 use replica::ids::Id;
 use replica::pose::Vec3;
 use replica::tree::{Handle, Tree};
@@ -393,8 +393,76 @@ fn reaches(s: &Scene) -> Vec<[i64; 4]> {
     out
 }
 
-/// Boxes that hold the outline `ring`, none much larger than a square: its bounds when a square would hold them, else
-/// each of its edges in stretches of at most a square, and every square that no edge comes into and that lies inside.
+/// What a child gives the scene of the squares within `window` (µm): of its boxes those that come into it, in their
+/// order, as of the children only those that do. One child may hold hundreds far apart, and each group of squares is
+/// cut from a scene of its own (#10541).
+fn within(s: &Scene, window: &[i64; 4]) -> Scene {
+    let near = |b: &&Solid| ring_bounds(&b.ring).is_some_and(|b| meets(&b, window));
+    Scene {
+        open: s.open,
+        surfaces: s.surfaces.clone(),
+        solids: s.solids.iter().filter(near).cloned().collect(),
+        footprints: s.footprints.clone(),
+        covers: s.covers.clone(),
+        tops: s.tops.clone(),
+        doorways: s.doorways.clone(),
+        waters: s.waters.clone(),
+        areas: s.areas.clone(),
+        terrain: None,
+        seams: Vec::new(),
+    }
+}
+
+/// Where the ground cover of the children that `of` takes lies under a box that a body may stand under: the room there
+/// is entered on every square of the box about the two ([`super::Headroom::prepare`]), also where the cover's outline
+/// does not come (#10541). `reach`: how far past its outline a box is grown, at most.
+fn roofed(
+    parts: &BTreeMap<Id, Part>,
+    terrain: Option<&Terrain>,
+    of: &dyn Fn(&Id) -> bool,
+    reach: i64,
+) -> Vec<[i64; 4]> {
+    let mut out = Vec::new();
+    // On a ground with no terrain nothing is entered by the cover under a box.
+    let Some(terrain) = terrain else {
+        return out;
+    };
+    let covers = parts.iter().filter(|(k, _)| of(k));
+    for c in covers.flat_map(|(_, p)| &p.scene.covers) {
+        let mut own = Vec::new();
+        along(&c.ring, &mut own);
+        let Some(bb) = ring_bounds(&c.ring).map(|b| grow(b, reach)) else {
+            continue;
+        };
+        // A small one is one box: it is cut again over all of that already.
+        if own.len() < 2 {
+            continue;
+        }
+        let near = |p: &&Part| p.bb.is_some_and(|b| meets(&grow(b, reach), &bb));
+        for s in parts.values().filter(near).flat_map(|p| &p.scene.solids) {
+            let Some(b) = ring_bounds(&s.ring).map(|b| grow(b, reach)) else {
+                continue;
+            };
+            // Where the ground lies nowhere far enough under it no body stands under it.
+            if s.y1 > c.y
+                && meets(&b, &bb)
+                && own.iter().any(|o| meets(&grow(*o, SQUARE * 1000), &b))
+                && terrain.lowest(b) <= s.y0 - BODY_HIGH * 1000
+            {
+                out.push([
+                    b[0].max(bb[0]),
+                    b[1].max(bb[1]),
+                    b[2].min(bb[2]),
+                    b[3].min(bb[3]),
+                ]);
+            }
+        }
+    }
+    out
+}
+
+/// Boxes that hold the outline `ring`: its bounds when a square would hold them, else each of its edges in stretches of
+/// at most a square, and the squares that no edge comes into and that lie inside, one box for each run of them in a row.
 /// So all it encloses lies in the squares that they come into, and none of it a square's side from one of them.
 fn along(ring: &[Xz], out: &mut Vec<[i64; 4]>) {
     let sq = SQUARE * 1000;
@@ -426,16 +494,16 @@ fn along(ring: &[Xz], out: &mut Vec<[i64; 4]>) {
     let [i0, j0, i1, j1] = bb.map(|v| v.div_euclid(sq));
     for j in j0..=j1 {
         // Along a row, squares that no edge comes into are all inside or all outside until the next that one does.
-        let mut within = None;
-        for i in i0..=i1 {
-            if edges.contains(&(i, j)) {
-                within = None;
-                continue;
+        let mut i = i0;
+        while i <= i1 {
+            let from = i;
+            while i <= i1 && !edges.contains(&(i, j)) {
+                i += 1;
             }
-            let at = [i * sq + sq / 2, j * sq + sq / 2];
-            if *within.get_or_insert_with(|| wound(ring, at)) {
-                out.push([i * sq, j * sq, (i + 1) * sq - 1, (j + 1) * sq - 1]);
+            if i > from && wound(ring, [from * sq + sq / 2, j * sq + sq / 2]) {
+                out.push([from * sq, j * sq, i * sq - 1, (j + 1) * sq - 1]);
             }
+            i += 1;
         }
     }
 }
@@ -901,6 +969,10 @@ impl Index {
                 changed_bbs.extend(one(&is, &was));
             }
         }
+        // The room over ground cover that changed, under a roof or a branch, is entered beside its outline too.
+        for (of, t) in [(&*self.parts, &self.terrain), (&parts, &now)] {
+            changed_bbs.extend(roofed(of, t.as_deref(), &touched, affect(radius)));
+        }
         // The ground's doorways are placed by the buildings they lead into (`Scene::ground_doorways`): read again, and
         // where one changed, the squares about it before and after are cut again with the change (S13).
         let gates = Scene::ground_doorways(after, gh).map_err(|_| "the ground's doorways")?;
@@ -1021,7 +1093,7 @@ impl Index {
                 let n = p.scene.waters.len() as u32;
                 if p.bb.is_some_and(|b| meets(&b, &window)) {
                     water_at.extend(all_waters..all_waters + n);
-                    scene.add((*p.scene).clone());
+                    scene.add(within(&p.scene, &window));
                 }
                 all_waters += n;
             }

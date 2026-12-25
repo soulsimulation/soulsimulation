@@ -9,7 +9,7 @@ env:
 jobs:
   tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -30,3 +30,9 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: v2
         run: cargo clippy -p sim --all-targets --locked -- -D warnings 2>&1 | tail -40
+      - name: Without the room under roofs the long road's test fails
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          grep -c "changed_bbs.extend(roofed" crates/sim/src/ground/open.rs; sed -i 's/changed_bbs.extend(roofed(\(.*\)));/let _ = roofed(\1);/' crates/sim/src/ground/open.rs; git diff -- crates/sim | grep "^[-+]"
+          if cargo test -p sim --lib --locked -- a_long_road_removed > /tmp/without.log 2>&1; then tail -8 /tmp/without.log; echo "it passes without the mend"; exit 1; fi; grep "panicked\|headroom\|test result" -A3 /tmp/without.log | cut -c1-600 | head -30
