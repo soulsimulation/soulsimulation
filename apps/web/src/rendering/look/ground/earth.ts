@@ -14,10 +14,15 @@ export function likeLand(c: THREE.Color, land: THREE.Color): number {
   return (1 - step(...HUE, Math.hypot(c.r / a - land.r / b, c.g / a - land.g / b, c.b / a - land.b / b))) * (1 - step(...LIGHT, Math.abs(Math.log2(a / b))));
 }
 const n = (v: number) => v.toFixed(3), K = 'vec3( 0.2126, 0.7152, 0.0722 )';
+/** A world lays grounds of several colours over one another: so many of them count. */
+export const LANDS = 6;
 /** `groundEarth`: how much of the ground this point wears. */
 export const EARTH_IS = /* glsl */`
-float gEa = max( dot( groundOwn, ${K} ), 0.002 ), gEb = max( dot( uGroundEarth, ${K} ), 0.002 );
-float groundEarth = ( 1.0 - smoothstep( ${n(HUE[0])}, ${n(HUE[1])}, length( groundOwn / gEa - uGroundEarth / gEb ) ) ) * ( 1.0 - smoothstep( ${n(LIGHT[0])}, ${n(LIGHT[1])}, abs( log2( gEa / gEb ) ) ) );
+float groundEarth = 0.0;
+for ( int i = 0; i < ${LANDS}; i ++ ) {
+  float a = max( dot( groundOwn, ${K} ), 0.002 ), b = max( dot( uGroundEarth[ i ], ${K} ), 0.002 );
+  groundEarth = max( groundEarth, ( 1.0 - smoothstep( ${n(HUE[0])}, ${n(HUE[1])}, length( groundOwn / a - uGroundEarth[ i ] / b ) ) ) * ( 1.0 - smoothstep( ${n(LIGHT[0])}, ${n(LIGHT[1])}, abs( log2( a / b ) ) ) ) );
+}
 `;
 
 const SAMPLES = 400, one = new THREE.Color();
@@ -35,12 +40,18 @@ export function landColour(mesh: THREE.Mesh, into: THREE.Color): THREE.Color {
 }
 /** Matt, solid and plain: neither a picture nor metal nor anything that shines by itself. */
 const plain = (m: THREE.MeshStandardMaterial) => m.isMeshStandardMaterial === true && !m.transparent && m.roughness >= 0.8 && m.metalness < 0.1 && !m.map && !m.normalMap && !m.name.startsWith('look ');
+/** The colours of these stretches of land, each once; what is left of `into` repeats the first. */
+export function landColours(meshes: readonly THREE.Mesh[], into: readonly THREE.Color[]): THREE.Color[] {
+  const found: THREE.Color[] = [];
+  for (const mesh of meshes) { if (found.length === into.length) break; const c = landColour(mesh, new THREE.Color()); if (!found.some((f) => likeLand(c, f) > 0.95)) found.push(c); }
+  into.forEach((c, i) => c.copy(found[i] ?? found[0] ?? c)); return found;
+}
 const known = new WeakMap<THREE.BufferGeometry, Map<string, boolean>>();
 /** Is a good part of this thing of the land's earth? Asked once for each shape, colour and land. */
-export function ofEarth(mesh: THREE.Mesh, land: THREE.Color): boolean {
+export function ofEarth(mesh: THREE.Mesh, lands: readonly THREE.Color[]): boolean {
   const m = mesh.material as THREE.MeshStandardMaterial; if (Array.isArray(m) || !plain(m)) return false;
   let had = known.get(mesh.geometry); if (!had) known.set(mesh.geometry, had = new Map());
-  const key = `${m.vertexColors}${m.color.getHex()}/${land.getHex()}`; let is = had.get(key);
-  if (is === undefined) { let like = 0; const count = corners(mesh, (c) => { if (likeLand(c, land) > 0.5) like++; }); had.set(key, is = like >= count * 0.1); }
+  const key = `${m.vertexColors}${m.color.getHex()}/${lands.map((l) => l.getHex())}`; let is = had.get(key);
+  if (is === undefined) { let like = 0; const count = corners(mesh, (c) => { if (lands.some((land) => likeLand(c, land) > 0.5)) like++; }); had.set(key, is = like >= count * 0.1); }
   return is;
 }

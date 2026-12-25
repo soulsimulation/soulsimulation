@@ -2,7 +2,7 @@
 // on one another (a floor over a plain) draw the same sand, and their border is where the colours mix, not where a mesh ends.
 import * as THREE from 'three';
 import { LAYER, SLOPE, TILE } from './detail.ts';
-import { EARTH_IS } from './earth.ts';
+import { EARTH_IS, LANDS } from './earth.ts';
 
 export const groundUniforms = {
   uGroundDetail: { value: null as THREE.Texture | null },
@@ -34,8 +34,8 @@ export const groundUniforms = {
   /** How much the mesh's own colour still tints them: open land, tended ground; and how far it takes over again far away;
    *  and how light tended ground is beside open land. */
   uGroundOwn: { value: new THREE.Vector4(1, 1, 1, 1) },
-  /** The colour the land has by itself (./earth.ts). */
-  uGroundEarth: { value: new THREE.Color(1, 1, 1) },
+  /** The colours the land has by itself (./earth.ts). */
+  uGroundEarth: { value: Array.from({ length: LANDS }, () => new THREE.Color(1, 1, 1)) },
 };
 /** Metres: side of the wide land that is laid out coarsely. */
 export const FAR = 4096;
@@ -86,7 +86,7 @@ vec4 groundBend( vec2 gp ) { return vec4( ( groundSoft( gp, 19.0, vec2( 0.37, 0.
 `;
 export const GROUND_PARS = GROUND_READ + /* glsl */`
 uniform sampler2D uGroundColour, uGroundField, uGroundLand, uGroundFar, uGroundBend;
-uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock, uGroundEarth; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
+uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock, uGroundEarth[ ${LANDS} ]; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
 /** A material tinted by the ground's own colour, as bright as it was. */
 vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ); }
 `;
