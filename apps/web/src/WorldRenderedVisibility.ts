@@ -27,11 +27,11 @@ export class WorldRenderedVisibility {
    * deterministic measure of camera work for time-slicing decisions. */
   work=0;
   private clearDecisions(){this.crowds.length=0;this.cleared.length=0;this.seenSets.length=0;this.rooms.length=0;this.preparations=0;}
-  reset(){this.clearDecisions();this.warmed=new WeakSet();this.gridded=-1;this.roots.length=0;this.objects.length=0;this.hits.length=0;this.instances.reset();}
+  reset(){this.clearDecisions();this.warmed=new WeakSet();this.gridded=false;this.roots.length=0;this.objects.length=0;this.hits.length=0;this.instances.reset();}
   private visible(object:THREE.Object3D,requireRoot=false){let attached=!requireRoot;for(let p:THREE.Object3D|null=object;p;p=p.parent){if(!p.visible)return false;if(requireRoot&&this.roots.includes(p))attached=true;}return attached;}
   private opaque(hit:THREE.Intersection){
     if(!this.visible(hit.object,true)||hit.object.userData.cameraTransparent===true)return false;const materials=(hit.object as THREE.Mesh).material;const material=Array.isArray(materials)?materials[hit.face?.materialIndex??0]:materials;return !!material&&material.visible&&(!material.transparent||material.opacity>=.5);}
-  prepare(roots:readonly THREE.Object3D[]){
+  prepare(roots:readonly THREE.Object3D[]){this.gridded=false;
     // Validated instance caches survive decisions; reset() still clears them.
     // Clearance/sightline proofs expire after ~1 s of decisions (10 Hz), room
     // samples (architecture) after ~3 s; all at once if the root set changes.
@@ -60,7 +60,7 @@ export class WorldRenderedVisibility {
   /** #7924: as evaluate, on the matrices of the frame last drawn (no walk of the scene): one bounds pass for every ray
    * of `run`, the dear part of a query over a whole town. For a coarse check a few times a second. */
   drawn<T>(run:()=>T):T{return this.instances.withQuery(this.objects,run);}
-  private warmed=new WeakSet<THREE.Object3D>();private lone=new THREE.Mesh();private gridded=-1;
+  private warmed=new WeakSet<THREE.Object3D>();private lone=new THREE.Mesh();private gridded=false;
   /** #10665: does beforehand, until `until` (performance.now()), what the first rays of these checks (`clear` within
    * `radius` of `near`, `reach` along `eye` to `target`) would each do in one go: list an instanced mesh's copies, cut a
    * mesh into cells, lay the objects into their grid. At least one piece of it a call; true: nothing is left. No answer changes: a ray makes what is not made yet, as ever. */
@@ -79,9 +79,9 @@ export class WorldRenderedVisibility {
         const made=this.instances.ready([this.lone],this.ray,until-performance.now());if(made)this.instances.intersect(this.lone,this.ray,this.hits);this.hits.length=0;this.lone.geometry=NOTHING;if(!made)return false;}
       this.warmed.add(o);if(performance.now()>=until)return false;
     }
-    if(this.gridded===this.objects.length)return true;
-    // the grid the rays go by, made by the first ray along a segment after the list changed its length
-    this.gridded=this.objects.length;this.ray.near=0;this.ray.far=1;this.drawn(()=>this.instances.along(this.ray,this.along));return performance.now()<until;
+    // the grid the rays go by, else made by the first ray after the scene was listed
+    if(!this.gridded){this.gridded=this.instances.layGrid(this.objects,until);return this.gridded&&performance.now()<until;}
+    return true;
   }
   score(pose:CameraPose,ids:readonly string[],subjects:Record<string,SubjectPose>){
     if(!ids.length)return 1;return this.instances.withQuery(this.objects,()=>{this.eye.fromArray(pose.position);let clear=0,total=0;
