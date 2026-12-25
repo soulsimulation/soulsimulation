@@ -1948,7 +1948,10 @@ impl Ladder {
                 let far = if held {
                     runner.controller.lands_at(who)
                 } else {
-                    waits.and_then(|(l, _)| town.far_end(l, node, p))
+                    waits
+                        .map(|(l, _)| l)
+                        .or(leg.link.filter(|_| gap <= skills::route::NEAR_LINK && skills::route::n42r(4)))
+                        .and_then(|l| town.far_end(l, node, p))
                 };
                 let way = Way {
                     walker: (who, order, speed),

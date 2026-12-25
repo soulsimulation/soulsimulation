@@ -657,6 +657,18 @@ fn reaches(host: &mut dyn Host, s: Vec3) -> bool {
     matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
 }
 
+/// TRIAL: which parts of the mend are on.
+pub fn n42r(bit: u32) -> bool {
+    static R: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    R.get_or_init(|| std::env::var("N42R").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) & bit != 0
+}
+
+/// TRIAL: how long a step stands still before its turns are seen, µs.
+pub fn n42w() -> i64 {
+    static W: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *W.get_or_init(|| std::env::var("N42W").ok().and_then(|v| v.parse().ok()).unwrap_or(3_000)) * 1000
+}
+
 fn walking(v: [i64; 2]) -> ControllerInput {
     ControllerInput {
         velocity: Vec3::new(v[0], 0, v[1]),
@@ -1034,8 +1046,17 @@ impl Skill for Route {
             // Out of the mouth: away from the end; standing on it (a gap of 0, the closest case, #7664: it reached
             // the end in the tick another was let in from the far one), back the way it came, else away from the
             // nearest body, so the one let in never lands on it.
-            let out = if gap > 0 {
-                Some(([p.x - leg.to.x, p.z - leg.to.z], gap))
+            let queued = gap <= QUEUE || (gap <= MARK && behind);
+            let came = self.landed.filter(|_| queued && n42r(1));
+            let from = |q: [i64; 2]| {
+                let own = (len([q[0] - leg.to.x, q[1] - leg.to.z]), leg.to);
+                came.map(|m| (len([q[0] - m.x, q[1] - m.z]), m))
+                    .filter(|c| c.0 < own.0)
+                    .unwrap_or(own)
+            };
+            let (off, end) = from([p.x, p.z]);
+            let out = if off > 0 {
+                Some(([p.x - end.x, p.z - end.z], off))
             } else {
                 self.last
                     .map(|(_, s, _)| ([-s[0], -s[1]], len(s)))
@@ -1048,7 +1069,7 @@ impl Skill for Route {
                             .map(|(o, d, _)| (o, d))
                     })
             };
-            if gap < KEEP
+            if off < KEEP
                 && let Some((o, norm)) = out
             {
                 // In the mouth without leave (a grant it lost, or a push): it steps back out of it, so the walker
@@ -1059,7 +1080,7 @@ impl Skill for Route {
                 // How far from the end a step takes it, as the ground lets it go.
                 let gains = |step| {
                     host.step_position(walking(step), self.tick)
-                        .map(|q| len([leg.to.x - q.x, leg.to.z - q.z]) - gap)
+                        .map(|q| from([q.x, q.z]).0 - off)
                 };
                 // Straight back is no way out where the ground ends behind it (a short piece of a deck, a landing) or
                 // a body stands there: then square to it, along the edge, to the side that leads farther out.
@@ -1087,6 +1108,35 @@ impl Skill for Route {
                 // A walker not waiting that it touches (within two spaces and two steps): it stands aside from that
                 // one too, so a queue never walls a walker in (#4215).
                 let touch = 2 * self.room + SLACK + 2 * self.speed * self.tick / 1_000_000;
+                // One who waits too and stands in a mouth has to come out: it makes room, straight away from it.
+                let comes = |n: &&Near| {
+                    let Some((l, _)) = mark_of(host, n.id) else {
+                        return false;
+                    };
+                    let let_in = host
+                        .read(l)
+                        .and_then(|s| s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok()))
+                        == Some(n.id);
+                    let theirs = from([n.position.x, n.position.z]).0;
+                    !let_in && dist(n) <= touch && theirs < off && (theirs < KEEP || n42r(8))
+                };
+                if n42r(2)
+                    && let Some(n) = near.iter().filter(comes).min_by_key(|n| (dist(n), n.id))
+                    && dist(n) > 0
+                {
+                    let (o, l) = ([p.x - n.position.x, p.z - n.position.z], dist(n));
+                    let half = self.speed / 2;
+                    let kept = |want| guard([p.x, p.z], want, self.tick, &near, room, None);
+                    let gains = |step| {
+                        host.step_position(walking(step), self.tick)
+                            .map(|q| len([n.position.x - q.x, n.position.z - q.z]) - l)
+                    };
+                    let step = kept([o[0] * half / l, o[1] * half / l]);
+                    if gains(step).is_some_and(|g| g > 0) {
+                        walk(host, step);
+                        return Progress::Going;
+                    }
+                }
                 let by =
                     near.iter()
                         .filter(|n| dist(n) <= reach)
