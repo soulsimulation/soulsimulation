@@ -210,6 +210,7 @@ const GATHER_MAX_TICKS: i64 = 200 * TPS;
 fn sizes_of(scene: &str, n: usize) -> Vec<Size> {
     (0..n)
         .map(|k| match (scene, k % 11, k % 10) {
+            ("tight", ..) => if k == 5 { Size::Large } else if k < 6 && k % 2 == 1 { Size::Medium } else { Size::Standard },
             ("gather-50", _, 0 | 1) => Size::Standard,
             ("gather-50", _, 9) => Size::Large,
             ("gather-50", ..) => Size::Medium,
@@ -600,7 +601,7 @@ fn serve_eden(e: &Eden, scene: &str, n: usize, seed: u64, tag: &str) -> Served {
             Some(town.tree.node(h)?.place()?.position)
         })
         .expect("the bandstand");
-    let at = starts(&town, e.ground, centre, scene, &sizes, seed);
+    let at = if scene == "tight" { tight_places(e, &town, &sizes) } else { starts(&town, e.ground, centre, scene, &sizes, seed) };
     println!(
         "crowd-gate {tag}: Eden built in {:.1} s: {} things to walk to, {} meetups, {} seats in the named rooms, {} places to sit",
         t0.elapsed().as_secs_f64(),
@@ -818,6 +819,7 @@ impl Sender<'_> {
                 continue;
             }
             for f in o.rx.try_iter() {
+                note_frame(o.body, t, &f);
                 if answers::progress_of(&f).is_some() {
                     if o.expected_us.is_none() {
                         o.expected_us = expected_in(&f);
@@ -2576,4 +2578,391 @@ fn place_classes_after_a_building_moves() {
         .to_json()
         .to_json();
     assert_eq!(fact.to_json().to_json(), fresh, "as a start would judge it");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// TRIAL, never merged (N42): twenty scripted bodies in Eden's tight places for ten minutes of world time: the canal
+// bridge, a cottage's stair, a jetty and a boat, each with two groups that change places at the same moment. Every
+// line it prints begins with TT.
+
+thread_local! {
+    static SAID: std::cell::RefCell<BTreeMap<String, (usize, String)>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+fn words_in(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Text(t) => out.push(t.as_str().to_owned()),
+        Value::Bytes(b) => {
+            if let Ok(s) = std::str::from_utf8(b)
+                && s.len() > 3
+                && s.chars().all(|c| !c.is_control())
+            {
+                out.push(s.to_owned());
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|v| words_in(v, out)),
+        Value::Map(m) => m.values().for_each(|v| words_in(v, out)),
+        _ => {}
+    }
+}
+
+fn masked(s: &str) -> String {
+    let mut out = String::new();
+    for w in s.split(' ') {
+        let id = w.len() > 20 && w.chars().filter(|c| c.is_ascii_hexdigit()).count() * 10 > w.len() * 8;
+        let m: String = if id { "<id>".into() } else { w.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect() };
+        if !out.is_empty() { out.push(' '); }
+        out.push_str(&m);
+    }
+    while out.contains("##") { out = out.replace("##", "#"); }
+    out
+}
+
+fn note_frame(body: usize, t: i64, f: &[u8]) {
+    let Ok(d) = decode(f) else { return };
+    let mut w = Vec::new();
+    words_in(&d.value, &mut w);
+    if w.is_empty() { return; }
+    let all = w.join(" | ");
+    SAID.with(|s| {
+        let mut s = s.borrow_mut();
+        let e = s.entry(masked(&all)).or_insert((0, format!("body {body} tick {t}: {all}")));
+        e.0 += 1;
+    });
+}
+
+/// The point nearest `at` a body of `size` may stand on, on the open ground, within `most` µm and 0.95 m from `taken`.
+fn near_free(town: &Town, ground: Id, size: Size, at: Vec3, most: i64, taken: &[Vec3]) -> Option<Vec3> {
+    let s = town.surfaces_for(size)?.get(&ground)?;
+    let frame = Frame { node: ground, slot: None };
+    let n = most / 250_000;
+    let mut c: Vec<(i64, i64)> = (-n..=n).flat_map(|i| (-n..=n).map(move |j| (i * 250_000, j * 250_000))).collect();
+    c.sort_by_key(|(x, z)| x * x + z * z);
+    c.into_iter().filter(|(x, z)| x * x + z * z <= most * most).find_map(|(x, z)| {
+        let p = Vec3::new(at.x + x, 0, at.z + z);
+        if taken.iter().any(|q| dist(*q, p) < 950_000) { return None; }
+        s.place_built(body_id(9_999), frame, p, Quat::IDENTITY, build_of(size)).ok().map(|b| b.pose.position)
+    })
+}
+
+fn floor_free(town: &Town, floor: Id, size: Size, taken: &[Vec3]) -> Option<Vec3> {
+    let s = town.surfaces_for(size)?.get(&floor)?;
+    let frame = Frame { node: floor, slot: None };
+    let mut c: Vec<(i64, i64)> = (-40..=40i64).flat_map(|i| (-40..=40i64).map(move |j| (i * 200_000, j * 200_000))).collect();
+    c.sort_by_key(|(x, z)| x * x + z * z);
+    c.into_iter().find_map(|(x, z)| {
+        let p = Vec3::new(x, 0, z);
+        if taken.iter().any(|q| dist(*q, p) < 950_000) { return None; }
+        s.place_built(body_id(9_999), frame, p, Quat::IDENTITY, build_of(size)).ok().map(|b| b.pose.position)
+    })
+}
+
+fn line_of(town: &Town, place: Id) -> Vec<Vec3> {
+    let Some(n) = town.tree.handle(place).and_then(|h| town.tree.node(h)) else { return Vec::new() };
+    let f = n.fields();
+    let Some(Value::Array(a)) = f.get(&sim::ground::scene::F_LINE).or_else(|| f.get(&sim::ground::scene::F_OUTLINE)) else { return Vec::new() };
+    let n = |v: &Value| match v { Value::Uint(u) => *u as i64 * 1000, Value::Nint(n) => (-1 - *n as i64) * 1000, _ => 0 };
+    a.iter().filter_map(|p| match p { Value::Array(q) if q.len() >= 2 => Some(Vec3::new(n(&q[0]), 0, n(&q[1]))), _ => None }).collect()
+}
+
+/// A place to change sides at: who, and each one's two targets (node, point there).
+#[derive(Clone, Debug)]
+struct Spot2 { name: &'static str, who: Vec<usize>, to: Vec<[(Id, Vec3); 2]> }
+
+#[derive(Clone, Debug, Default)]
+struct Tight { swaps: Vec<Spot2>, boat: Option<(Id, Vec<usize>, Vec<Vec3>)>, starts: Vec<Vec3> }
+
+const BRIDGE: usize = 6;
+const STAIR: usize = 4;
+const JETTY: usize = 4;
+const BOAT: usize = 6;
+const TIGHT_N: usize = BRIDGE + STAIR + JETTY + BOAT;
+
+thread_local! { static TIGHT: std::cell::RefCell<Tight> = std::cell::RefCell::new(Tight::default()); }
+
+fn tight_places(e: &Eden, town: &Town, sizes: &[Size]) -> Vec<Vec3> {
+    let g = e.ground;
+    let m = |x: f64| (x * 1e6) as i64;
+    let mut starts = vec![Vec3::ZERO; TIGHT_N];
+    let mut swaps = Vec::new();
+    // The canal bridge: three each side.
+    let mut taken = [Vec::new(), Vec::new()];
+    let ends = [Vec3::new(m(126.0), 0, m(29.0)), Vec3::new(m(147.5), 0, m(29.0))];
+    let mut to = Vec::new();
+    for k in 0..BRIDGE {
+        let p = [0, 1].map(|s| {
+            let p = near_free(town, g, sizes[k], ends[s], 8_000_000, &taken[s]).expect("by the bridge");
+            taken[s].push(p);
+            p
+        });
+        starts[k] = p[k % 2];
+        to.push([(g, p[0]), (g, p[1])]);
+    }
+    println!("TT bridge: {to:?}");
+    swaps.push(Spot2 { name: "bridge", who: (0..BRIDGE).collect(), to });
+    // A cottage's stair: two up, two down.
+    let tree = &town.tree;
+    let mut cot: Vec<(String, Id, Vec3)> = Vec::new();
+    for t in e.facts.get("things").and_then(|t| t.arr()).unwrap_or(&[]) {
+        let (Some(id), Some(def)) = (t.get("id").and_then(|v| v.str()), t.get("def").and_then(|v| v.str())) else { continue };
+        let Some(&node) = e.nodes.get(id) else { continue };
+        let Some(p) = tree.handle(node).and_then(|h| tree.node(h)).and_then(|n| n.place().map(|p| p.position)) else { continue };
+        if def.starts_with("core-cottage@") { cot.push((id.to_owned(), node, p)); }
+        if ["core-rowing-boat@", "core-motorboat@", "core-pier@", "core-bridge@", "core-narrowboat@"].iter().any(|d| def.starts_with(d)) {
+            println!("TT found {def} {id} at ({:.1}, {:.1}, {:.1}) m", p.x as f64 / 1e6, p.y as f64 / 1e6, p.z as f64 / 1e6);
+        }
+    }
+    let base = BRIDGE;
+    let stair = cot.iter().find_map(|(id, node, p)| {
+        let mut by = BTreeMap::new();
+        for &c in tree.children(tree.handle(*node)?)? {
+            let f = tree.node(c)?;
+            if plain(f.kind().as_str()) == import_eden::FLOOR
+                && let Some(Value::Uint(l)) = f.fields().get(&import_eden::F_LEVEL) { by.insert(*l, f.id()); }
+        }
+        let (down, up) = (*by.get(&0)?, *by.get(&1)?);
+        let (mut a, mut b, mut out) = (Vec::new(), Vec::new(), Vec::new());
+        for k in 0..STAIR {
+            a.push(floor_free(town, down, sizes[base + k], &a)?);
+            b.push(floor_free(town, up, sizes[base + k], &b)?);
+            out.push(near_free(town, g, sizes[base + k], *p, 14_000_000, &out)?);
+        }
+        Some((id.clone(), down, up, a, b, out))
+    });
+    let (id, down, up, a, b, out) = stair.expect("a cottage with a stair");
+    println!("TT stair: cottage {id}, down {a:?}, up {b:?}, starts {out:?}");
+    for k in 0..STAIR { starts[base + k] = out[k]; }
+    swaps.push(Spot2 { name: "stair", who: (base..base + STAIR).collect(), to: (0..STAIR).map(|k| [(down, a[k]), (up, b[k])]).collect() });
+    // The jetty: two at its foot, two at its head.
+    let base = BRIDGE + STAIR;
+    let line = line_of(town, e.nodes["e_7cfcac89.pier"]);
+    println!("TT jetty: line {line:?}");
+    let (f, l) = (line[0], line[line.len() - 1]);
+    let len = dist(f, l).max(1);
+    let along = |d: i64| Vec3::new(f.x + ((l.x - f.x) as i128 * d as i128 / len as i128) as i64, 0, f.z + ((l.z - f.z) as i128 * d as i128 / len as i128) as i64);
+    let ends = [along(-1_500_000), along(len - 1_200_000)];
+    let mut taken = [Vec::new(), Vec::new()];
+    let mut to = Vec::new();
+    for k in 0..JETTY {
+        let p = [0, 1].map(|s| {
+            let p = near_free(town, g, sizes[base + k], ends[s], 8_000_000, &taken[s]).expect("by the jetty");
+            taken[s].push(p);
+            p
+        });
+        starts[base + k] = p[k % 2];
+        to.push([(g, p[0]), (g, p[1])]);
+    }
+    println!("TT jetty: {} mm long, {to:?}", len / 1000);
+    swaps.push(Spot2 { name: "jetty", who: (base..base + JETTY).collect(), to });
+    // A boat of three seats: three aboard, three ashore.
+    let base = BRIDGE + STAIR + JETTY;
+    let mut boat = None;
+    for t in e.facts.get("things").and_then(|t| t.arr()).unwrap_or(&[]) {
+        let (Some(id), Some(def)) = (t.get("id").and_then(|v| v.str()), t.get("def").and_then(|v| v.str())) else { continue };
+        if !def.starts_with("core-rowing-boat@") { continue; }
+        let Some(&node) = e.nodes.get(id) else { continue };
+        let Some(pl) = tree.handle(node).and_then(|h| tree.node(h)).and_then(|n| n.place()) else { continue };
+        let r = pl.orientation.rotate(Vec3::new(0, 0, 2_400_000)).unwrap_or(Vec3::ZERO);
+        let land = Vec3::new(pl.position.x + r.x, 0, pl.position.z + r.z);
+        let mut on = Vec::new();
+        for k in 0..BOAT {
+            if let Some(p) = near_free(town, g, sizes[base + k], land, 6_000_000, &on) { on.push(p); }
+        }
+        let far = on.iter().map(|p| dist(*p, land) / 1000).collect::<Vec<_>>();
+        println!("TT boat {id}: landing ({:.1}, {:.1}) m, free points {} at mm {far:?}", land.x as f64 / 1e6, land.z as f64 / 1e6, on.len());
+        let near = far.iter().max().copied().unwrap_or(i64::MAX);
+        if on.len() == BOAT && boat.as_ref().is_none_or(|(_, _, _, n)| near < *n) { boat = Some((id.to_owned(), node, on, near)); }
+    }
+    let (id, node, on, _) = boat.expect("a boat one can stand by");
+    println!("TT boat taken: {id}");
+    for k in 0..BOAT { starts[base + k] = on[k]; }
+    TIGHT.with(|t| *t.borrow_mut() = Tight { swaps, boat: Some((node, (base..base + BOAT).collect(), on)), starts: starts.clone() });
+    starts
+}
+
+#[test]
+#[ignore = "trial"]
+fn tight() {
+    let seed: u64 = std::env::var("TT_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let secs: i64 = std::env::var("TT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(600);
+    let e = eden();
+    let s = serve_eden(&e, "tight", TIGHT_N, seed, &format!("tight-{seed}"));
+    let plan = TIGHT.with(|t| t.borrow().clone());
+    let mut rng = Mix(seed.wrapping_mul(0x4242) + 7);
+    let mut tx = Sender { s: &s, seq: vec![0; TIGHT_N], orders: Vec::new() };
+    let mut open: Vec<Option<usize>> = vec![None; TIGHT_N];
+    // Which of its two targets each stands at (the boat's: 1 aboard, 0 ashore).
+    let mut side: Vec<usize> = (0..TIGHT_N).map(|k| k % 2).collect();
+    let boat = plan.boat.clone().expect("the boat");
+    for &k in &boat.1 { side[k] = 0; }
+    let mut rounds: BTreeMap<&'static str, Vec<i64>> = BTreeMap::new();
+    let mut began: BTreeMap<&'static str, i64> = BTreeMap::new();
+    let mut next: BTreeMap<&'static str, i64> = BTreeMap::new();
+    let mut want: BTreeMap<usize, bool> = BTreeMap::new(); // the boat's: who wants to be aboard
+    let mut again: BTreeMap<usize, i64> = BTreeMap::new();
+    let mut last = None;
+    let mut ns: Vec<u128> = Vec::new();
+    let end = secs * TPS;
+    for t in 1..=end + 60 * TPS {
+        let ordering = t <= end;
+        for sp in &plan.swaps {
+            if !ordering || sp.who.iter().any(|&k| open[k].is_some()) || next.get(sp.name).is_some_and(|n| t < *n) { continue; }
+            if let Some(b) = began.insert(sp.name, t) { rounds.entry(sp.name).or_default().push(next[sp.name] - 2 * TPS - b); }
+            for (i, &k) in sp.who.iter().enumerate() {
+                let (node, p) = sp.to[i][1 - side[k]];
+                // A few ticks apart at most, as people set off.
+                let at = t + rng.below(12) as i64;
+                open[k] = Some(tx.send(at, k, Verb::Walk, sp.name.into(), Some(node), point(p), None));
+            }
+        }
+        // The boat: all aboard rise and all ashore sit down in it at the same moment.
+        if ordering && boat.1.iter().all(|k| open[*k].is_none() && !again.contains_key(k)) && next.get("boat").is_none_or(|n| t >= *n) {
+            if let Some(b) = began.insert("boat", t) { rounds.entry("boat").or_default().push(next["boat"] - 8 * TPS - b); }
+            let first = !boat.1.iter().any(|&k| side[k] == 1);
+            for (i, &k) in boat.1.iter().enumerate() {
+                let aboard = if first { i < BOAT / 2 } else { side[k] == 0 };
+                want.insert(k, aboard);
+                if aboard == (side[k] == 1) { continue; }
+                let at = t + rng.below(6) as i64;
+                open[k] = Some(if aboard {
+                    tx.send(at, k, Verb::Sit, "boat, on".into(), Some(boat.0), BTreeMap::new(), Some(boat.0))
+                } else {
+                    tx.send(at, k, Verb::Rise, "boat, off".into(), None, BTreeMap::new(), Some(boat.0))
+                });
+            }
+        }
+        for (k, at) in again.clone() {
+            if at <= t {
+                again.remove(&k);
+                open[k] = Some(tx.send(t, k, Verb::Sit, "boat, on again".into(), Some(boat.0), BTreeMap::new(), Some(boat.0)));
+            }
+        }
+        let w = std::time::Instant::now();
+        last = Some(run_to(&s.run, t));
+        ns.push(w.elapsed().as_nanos());
+        for o in tx.read(t) {
+            let (k, verb) = (tx.orders[o].body, tx.orders[o].verb);
+            if open[k] != Some(o) { continue; }
+            open[k] = None;
+            let ok = matches!(tx.orders[o].answered, Some((_, Ok(()))));
+            if boat.1.contains(&k) {
+                match (verb, ok) {
+                    (Verb::Sit, true) => side[k] = 1,
+                    (Verb::Sit, false) => { if ordering { again.insert(k, t + 2 * TPS); } }
+                    (Verb::Rise, true) => {
+                        side[k] = 0;
+                        let p = boat.2[boat.1.iter().position(|x| *x == k).unwrap()];
+                        open[k] = Some(tx.send(t + 1, k, Verb::Walk, "boat, ashore".into(), Some(s.ground), point(p), None));
+                    }
+                    _ => {}
+                }
+                if boat.1.iter().all(|k| open[*k].is_none() && !again.contains_key(k)) { next.insert("boat", t + 8 * TPS); }
+                continue;
+            }
+            if ok { side[k] = 1 - side[k]; }
+            for sp in &plan.swaps {
+                if sp.who.contains(&k) && sp.who.iter().all(|&j| open[j].is_none()) { next.insert(sp.name, t + 2 * TPS); }
+            }
+        }
+    }
+    let groups: [(&str, std::ops::Range<usize>); 4] = [("bridge", 0..6), ("stair", 6..10), ("jetty", 10..14), ("boat", 14..20)];
+    let tr = tracks(&s);
+    let stop_all = end + 60 * TPS;
+    for (name, who) in &groups {
+        let mut ends: BTreeMap<String, usize> = BTreeMap::new();
+        let mut stalls: Vec<(i64, usize, String, i64)> = Vec::new();
+        let mut took: Vec<i64> = Vec::new();
+        for o in tx.orders.iter().filter(|o| who.contains(&o.body)) {
+            let how = match &o.answered { Some((_, Ok(()))) => "done".to_owned(), Some((_, Err(w))) => w.clone(), None => "NO ANSWER".into() };
+            *ends.entry(format!("{} {how}", o.place)).or_default() += 1;
+            let stop = o.answered.as_ref().map_or(stop_all, |a| a.0);
+            took.push(stop - o.sent);
+            let rows = &tr[o.body];
+            let i = rows.partition_point(|r| r.tick <= o.sent);
+            let (mut a, mut at, mut worst, mut when) = (if i == 0 { s.at[o.body] } else { rows[i - 1].at }, o.sent, 0, o.sent);
+            for r in rows[i..].iter().take_while(|r| r.tick <= stop) {
+                if dist(r.at, a) >= PROGRESS_UM { if r.tick - at > worst { (worst, when) = (r.tick - at, at); } (a, at) = (r.at, r.tick); }
+            }
+            if stop - at > worst { (worst, when) = (stop - at, at); }
+            stalls.push((worst, o.body, o.place.clone(), when));
+        }
+        stalls.sort_by_key(|s| -s.0);
+        took.sort_unstable();
+        println!("TT {name}: ends {ends:?}");
+        println!("TT {name}: rounds {} ticks {:?}", rounds.get(name).map_or(0, Vec::len), rounds.get(name));
+        println!("TT {name}: longest standing under an order, ticks: {:?}; over 5 s: {}; orders {}; order's time median {} longest {}", stalls.iter().take(6).collect::<Vec<_>>(), stalls.iter().filter(|s| s.0 > 100).count(), took.len(), took.get(took.len() / 2).unwrap_or(&0), took.last().unwrap_or(&0));
+        // The page's stream: how far a body goes in a tick, by whether it walks by its own order or is moved by the world.
+        let (mut own, mut moved) = (Vec::new(), Vec::new());
+        let mut asides: Vec<(usize, i64, i64)> = Vec::new();
+        let mut gaps: BTreeMap<i64, usize> = BTreeMap::new();
+        for k in who.clone() {
+            let mut mine: Vec<(i64, i64)> = tx.orders.iter().filter(|o| o.body == k).map(|o| (o.sent, o.answered.as_ref().map_or(stop_all, |a| a.0))).collect();
+            mine.sort_unstable();
+            for w in tr[k].windows(2) {
+                if w[0].seated || w[1].seated { continue; }
+                let d = dist(w[0].at, w[1].at) / 1000;
+                if d == 0 { continue; }
+                *gaps.entry((w[1].tick - w[0].tick).min(5)).or_default() += 1;
+                let under = mine.iter().any(|(a, b)| *a < w[1].tick && w[1].tick <= *b + 1);
+                let row = (d, k, w[1].tick, w[1].tick - w[0].tick);
+                if under { own.push(row); } else {
+                    moved.push(row);
+                    match asides.last_mut() { Some(x) if x.0 == k && w[1].tick - x.2 <= 3 => { x.1 += d; x.2 = w[1].tick; } _ => asides.push((k, d, w[1].tick)) }
+                }
+            }
+        }
+        own.sort_unstable();
+        moved.sort_unstable();
+        let q = |v: &Vec<(i64, usize, i64, i64)>, p: usize| v.get(v.len() * p / 100).map_or(0, |r| r.0);
+        println!("TT {name}: page, mm a tick under its own order: rows {} median {} 99th {} largest {:?}; over 75 mm {}", own.len(), q(&own, 50), q(&own, 99), own.iter().rev().take(4).collect::<Vec<_>>(), own.iter().filter(|r| r.0 > 75).count());
+        println!("TT {name}: page, mm a tick moved without an order: rows {} median {} 99th {} largest {:?}; times moved {} farthest mm {:?}; ticks between rows {gaps:?}", moved.len(), q(&moved, 50), q(&moved, 99), moved.iter().rev().take(4).collect::<Vec<_>>(), asides.len(), asides.iter().map(|a| a.1).max());
+        // Turning back and forth: a walker's step against its last one.
+        let mut back = 0;
+        for k in who.clone() {
+            for w in tr[k].windows(3) {
+                if w.iter().any(|r| r.seated) || w[2].tick - w[0].tick > 2 { continue; }
+                let (a, b) = ((w[1].at.x - w[0].at.x, w[1].at.z - w[0].at.z), (w[2].at.x - w[1].at.x, w[2].at.z - w[1].at.z));
+                if i128::from(a.0) * i128::from(b.0) + i128::from(a.1) * i128::from(b.1) < 0 { back += 1; }
+            }
+        }
+        // Nearest two of the group while one of them moves, both standing or walking.
+        let mut close: (i64, usize, usize, i64) = (i64::MAX, 0, 0, 0);
+        let (mut u200, mut u300) = (0, 0);
+        let at = |k: usize, t: i64| { let r = &tr[k]; match r.partition_point(|r| r.tick <= t) { 0 => (s.at[k], false, 0), i => (r[i - 1].at, r[i - 1].seated, r[i - 1].tick) } };
+        for t in 1..=stop_all {
+            for a in who.clone() { for b in a + 1..who.end {
+                let (p, q) = (at(a, t), at(b, t));
+                if p.1 || q.1 || (p.2 != t && q.2 != t) || (p.0.y - q.0.y).abs() > LEVEL_APART_UM { continue; }
+                let d = dist(p.0, q.0) / 1000;
+                u200 += usize::from(d < 200); u300 += usize::from(d < 300);
+                if d < close.0 { close = (d, a, b, t); }
+            } }
+        }
+        println!("TT {name}: steps straight back {back}; pair-ticks under 200 mm {u200}, under 300 mm {u300}, nearest {close:?}");
+    }
+    // Every word a Soul was sent.
+    SAID.with(|w| for (m, (n, eg)) in w.borrow().iter() { println!("TT word x{n}: {m}   e.g. {eg}"); });
+    // Every entry of the world on these bodies that is no move's start or end.
+    let mut ev: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut per: BTreeMap<(String, &str), usize> = BTreeMap::new();
+    let log = s.run.store.0.lock().unwrap().bytes.clone();
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) { continue; }
+        for ef in Part::read(&rec).unwrap().effects {
+            for v in ef.events.iter().flatten() {
+                let mut w = Vec::new();
+                for f in v.fields.values() { words_in(f, &mut w); }
+                let body = v.fields.get(&1).and_then(|x| replica::effects::read_id(x).ok()).unwrap_or(ef.envelope.node);
+                let g = (0..TIGHT_N).find(|k| body_id(*k) == body).and_then(|k| groups.iter().find(|g| g.1.contains(&k))).map_or("else", |g| g.0);
+                let x = ev.entry(v.name.as_str().to_owned()).or_insert((0, format!("{g} tick {}: {} fields {:?} words {w:?}", ef.envelope.at / TICK_US, v.fields.len(), v.fields.keys().collect::<Vec<_>>())));
+                x.0 += 1;
+                *per.entry((v.name.as_str().to_owned(), g)).or_default() += 1;
+            }
+        }
+    }
+    for (n, (c, eg)) in &ev { println!("TT entry x{c} {n}: {eg}"); }
+    println!("TT entries by group {per:?}");
+    ns.sort_unstable();
+    println!("TT end: digest {}, tick wall 99th {} us, faults {}", &to_hex(&Hash::of(Purpose::Fixture, &log).to_bytes())[..16], ns[ns.len() * 99 / 100] / 1000, last.expect("ran").faults);
+    s.run.world.stop();
 }
