@@ -2591,7 +2591,30 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
     assert_eq!(held(&w), Some(whole(&after)), "as it was before the row");
     let r = w.redo().expect("redone");
     assert_eq!(rows_of(&r.part), vec![(cr, ROWS, vec![row(64, 9)])]);
-    assert_eq!(held(&w), Some(longer));
+    assert_eq!(held(&w), Some(longer.clone()));
+    // One changed and one added together (#10541): each way the part carries those alone.
+    let (five, last) = (row(5, 8), row(65, 4));
+    let c = w.edit(
+        vec![Op::Rows {
+            node: Ref::Node(cr),
+            field: ROWS,
+            rows: vec![last.clone(), five.clone()],
+        }],
+        None,
+    );
+    let both = held(&w);
+    let written = vec![(cr, ROWS, vec![five, last])];
+    assert_eq!(
+        (rows_of(&c.part), len_of(&c.part)),
+        (written.clone(), Some(66))
+    );
+    let r = w.undo(&mut ok()).expect("undone");
+    let back = vec![(cr, ROWS, vec![row(5, 2)])];
+    assert_eq!((rows_of(&r.part), len_of(&r.part)), (back, Some(65)));
+    assert_eq!(held(&w), Some(longer), "as it was before both");
+    let r = w.redo().expect("redone");
+    assert_eq!((rows_of(&r.part), len_of(&r.part)), (written, Some(66)));
+    assert_eq!(held(&w), both);
 }
 
 /// #10197: a world made before a field of tiles was kept in blocks writes nothing a build from then does not read: a row
