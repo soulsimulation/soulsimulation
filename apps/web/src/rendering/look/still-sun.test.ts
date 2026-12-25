@@ -197,6 +197,33 @@ void test('a large model the page takes out of its still things for a moment kee
   assert.ok(all.filter((p) => p.light === 'sun').every((p) => !p.drawn.some((n) => n.startsWith(house.name))), 'and is not drawn into the square as well');
 });
 
+/** The look as the page runs it: its frame, then its own pictures of the scene, then the page's. `aside` is one of those: another camera, the page's shadows switched off. */
+function looked() {
+  const r = rig(), { keeper, state, scene, baked, passes, cache, map, sun, renderer } = r, look = stillSun(), camera = new THREE.PerspectiveCamera(), above = new THREE.OrthographicCamera(); keeper.dispose();
+  const render = map.render as unknown as (lights: THREE.Light[], root: THREE.Object3D, camera: THREE.Camera) => void, draw = (by: THREE.Camera) => { passes.length = 0; render.call(map, [sun, baked], scene, by); return passes.map((p) => ({ ...p })); };
+  const aside = (hidden?: THREE.Object3D) => { const { needsUpdate } = map; map.needsUpdate = false; if (hidden) hidden.visible = false; try { return draw(above); } finally { map.needsUpdate = needsUpdate; if (hidden) hidden.visible = true; } };
+  const frame = (now: number, shadows: boolean, between?: () => void) => {
+    sun.position.set(...sunAt(state.up)).multiplyScalar(80); sun.intensity = 2;
+    look.frame!({ renderer, scene, camera, light: { sun, baked }, daylight: 1, tier: 'full', shot: false, record: { light: { wholeShadows: true }, subjects: { box: BOX } } } as unknown as LookFrameContext);
+    between?.(); if (shadows) map.needsUpdate = true; cache.prepare(map.needsUpdate, now); return draw(camera);
+  };
+  return { ...r, frame, aside };
+}
+
+void test('the look\'s own pictures of the scene, made before the page\'s, begin no map: a round begun where depth is cleared to 0 would hold the whole box in shade', () => {
+  const { frame, aside, state, baked } = looked(); for (let t = 0; t < 160; t += 16) frame(t, true);
+  assert.equal(baked.shadow.mapSize.x, WIDE); assert.deepEqual(frame(200, false), [], 'the page draws no shadows in this picture');
+  state.up += 2 * SUN_STEP; let above: unknown;
+  assert.deepEqual(frame(216, false, () => { above = aside(); }), [{ light: 'still', cleared: true, drawn: ['house 0+450000'] }]); assert.deepEqual(above, []);
+});
+
+void test('in the middle of a round they draw nothing into it either: what they hide would be without a shadow until the next', () => {
+  const { frame, aside, state, still, baked } = looked(), [house] = still; for (let t = 0; t < 160; t += 16) frame(t, true); frame(180, false);
+  const shown = baked.shadow.map; state.up += 1.2 * SUN_STEP; const drawn: string[] = [], above: unknown[] = [];
+  for (let t = 200; baked.shadow.map === shown; t += 16) { assert.ok(t < 400); drawn.push(...into(frame(t, false, () => above.push(...aside(house))), 'still')); }
+  assert.deepEqual(drawn, ['house 0+450000', 'house 450000+450000', 'house 900000+300000', 'tree']); assert.deepEqual(above, []);
+});
+
 void test('given back, the page keeps its own map again', () => {
   const { frame, keeper, baked, was, map } = rig(); frame(0); keeper.dispose();
   assert.equal(baked.shadow.map, was); assert.equal(baked.userData.stillShadow, undefined);
