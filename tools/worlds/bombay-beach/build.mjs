@@ -107,7 +107,7 @@ const land = [
   // no road was ever built from the camp to the town, nor down to the beach
   ...L.TRACKS.flatMap(({ name, area: a, way, web }) => paint(name, a, 'worn', 5, 0, undefined, '', undefined, { web, way, close: 0.5 })),
   // gravel on the lots, block by block; it runs out before the street
-  ...L.YARDS.flatMap((block, i) => paint(`yards-${i + 1}`, block, 'yard', 5, 0, undefined, '', undefined, { fine: true, gravel: 1, close: 1, mosaic: 0.35, tracks: 0.5, streak: TONE.stone })),
+  ...[...L.YARDS, L.VERGE].flatMap((block, i) => paint(`yards-${i + 1}`, block, 'yard', 5, 0, undefined, '', undefined, { fine: true, gravel: 1, close: 1, mosaic: 0.35, tracks: 0.5, streak: TONE.stone })),
   // what is left on a few lots, and the ways trodden to a few doors
   ...T.TRODDEN.flatMap((line, i) => paint(`trodden-${i + 1}`, band(line, 1.3), 'worn', 0.5, 0, undefined, '', undefined, { fine: true, close: 0.5 })),
   // burnt ground: a ragged dark rim, pale ash within
