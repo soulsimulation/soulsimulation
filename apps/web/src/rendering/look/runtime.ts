@@ -26,6 +26,8 @@ type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean }
 /** So many frames after the cover belong to what comes into view in them: the light, which begins then too, would ask for a dozen programs in the
  *  same moment, and the page would wait behind all of them. */
 const FIRST_FRAMES = 3;
+/** The rest of the programs is linked once that light has begun, and after so long in any case. */
+const LIGHT_FIRST_MS = 3_000;
 
 /** The look of one live view. While `on` is false the page asks nothing else of it. */
 export class LookNext {
@@ -136,7 +138,10 @@ export class LookNext {
   get waiting(): boolean { return this.first.waiting; }
   private linkRest() {
     const mine = ++this.arrival, { renderer, scene } = this.options, current = () => this.on && mine === this.arrival, done = () => { if (current()) this.behind = false; };
-    void whenMarked('card-done').then(() => { this.uncovered = 1; if (current() && this.camera) return linkRest(renderer, scene, this.camera, (m, o) => this.meet(m, o), current); }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
+    void whenMarked('card-done').then(async () => {
+      this.uncovered = 1; if (tries('light') && this.record.bounce.strength > 0) await Promise.race([whenMarked('ground-light'), new Promise((r) => { setTimeout(r, LIGHT_FIRST_MS); })]); // each of its first draws would wait behind these
+      if (current() && this.camera) return linkRest(renderer, scene, this.camera, (m, o) => this.meet(m, o), current);
+    }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
   }
   /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into a batch. */
   private gather(list: DrawList) {

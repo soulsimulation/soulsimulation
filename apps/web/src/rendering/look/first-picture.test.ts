@@ -264,6 +264,7 @@ void test('trial light: what waits for the end of the arrival begins when the co
     firstTrial(names); const { seen, renderer } = canvas(), { scene, camera } = world(), sun = new THREE.DirectionalLight(); seen.ready = true;
     const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: {} } }), at = look as unknown as { behind: boolean; camera: THREE.Camera; linkRest(): void }; at.behind = true; at.camera = camera; at.linkRest();
     const frame = () => { look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); return told.at(-1); };
-    if (!marked) { assert.equal(frame(), true, 'the cover is up'); marked = true; arrivalMark('card-done'); } seen.ready = false; await Promise.resolve(); await Promise.resolve(); for (let i = 0; i < 3; i++) assert.equal(frame(), true, 'the first frames are for what comes into view'); assert.equal(frame(), !names, names); look.dispose();
+    if (!marked) { assert.equal(frame(), true, 'the cover is up'); marked = true; arrivalMark('card-done'); } seen.ready = false; await Promise.resolve(); await Promise.resolve(); for (let i = 0; i < 3; i++) assert.equal(frame(), true, 'the first frames are for what comes into view'); assert.equal(frame(), !names, names);
+    const soon = () => new Promise((r) => { setTimeout(r, 5); }); await soon(); assert.equal(seen.linked > 0, !names, 'the rest of the programs comes after that light'); if (names) { arrivalMark('ground-light'); await soon(); assert.ok(seen.linked > 0); } look.dispose();
   }
 });
