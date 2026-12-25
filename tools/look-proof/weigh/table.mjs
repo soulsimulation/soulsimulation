@@ -1,0 +1,14 @@
+// table.mjs dir...  one column per <dir>/<world>/<world>.json, visits 1 and 2
+import { readFileSync, existsSync } from 'node:fs';
+const cols = []; for (const d of process.argv.slice(2)) for (const n of ['bombay', 'lm', 'eden', 'college']) { const f = `.local/${d}/${n}/${n}.json`; if (existsSync(f)) cols.push([`${d}/${n}`, JSON.parse(readFileSync(f))]); }
+const M = (x) => (x === undefined ? '-' : x >= 100 ? Math.round(x) : Number(x).toFixed(1)); const row = (name, fn) => console.log(name.padEnd(40), cols.map(([, r]) => { let s; try { s = fn(r.visits[0], r.visits[1]); } catch (e) { s = '?'; } return String(s ?? '-').padStart(16); }).join(''));
+const c = (v) => v.report.contexts.reduce((a, b) => ((b.pictures.all?.MB ?? 0) + (b.shapes.all?.MB ?? 0) > (a.pictures.all?.MB ?? 0) + (a.shapes.all?.MB ?? 0) ? b : a));
+console.log(''.padEnd(40), cols.map(([n]) => n.padStart(16)).join(''));
+row('requests 1st | 2nd', (a, b) => `${a.requests?.length ?? a.requests} | ${b.requests?.length ?? b.requests}`);
+const kinds = new Set(cols.flatMap(([, r]) => Object.keys(r.visits[0].net ?? {}))); for (const k of kinds) row('net MB ' + k, (a, b) => { const g = (v) => { const x = v.net?.[k]; return x === undefined ? 0 : typeof x === 'number' ? x : x.MB ?? x.netMB ?? JSON.stringify(x); }; return `${M(g(a))} | ${M(g(b))}`; });
+row('pictures on card n', (a) => c(a).pictures.all.n); row('pictures on card MB', (a) => M(c(a).pictures.all.MB)); row('  not used in view MB', (a) => M(c(a).pictures['not used in this view']?.MB ?? 0)); row('  equal ones twice: MB', (a) => M(c(a).equalPictures.extraMB));
+row('surfaces MB', (a) => M(Object.values(c(a).surfaces).reduce((s, x) => s + x.MB, 0)));
+row('shapes on card MB', (a) => M(c(a).shapes.all.MB)); row('  not used in view MB', (a) => M(c(a).shapes['not used in this view']?.MB ?? 0)); row('  equal ones twice: MB', (a) => M(c(a).equalShapes.extraMB)); row('  32-bit corners that fit 16: MB', (a) => M(c(a).shapes['-> index 32 that fits 16']?.MB ?? 0));
+row('page keeps decoded pictures MB', (a) => M(c(a).kept.bitmapsMB)); row('page keeps shapes MB', (a) => M(c(a).kept.ofShapesOnCardMB)); row('all contexts', (a) => a.report.contexts.length);
+row('JS heap MB', (a) => M(a.heap.usedSize / 1e6)); row('page process private MB', (a) => a.memoryMB.renderer); row('card process private MB', (a) => a.memoryMB['gpu-process']); row('card memory by the driver MB', (a) => a.nvidiaMB.map((x) => x.MB).join('+'));
+row('calls', (a) => a.scene.calls); row('triangles', (a) => a.scene.triangles); row('card gone s', (a, b) => `${(a.cardGoneMs / 1000).toFixed(1)} | ${(b.cardGoneMs / 1000).toFixed(1)}`); row('when card goes: net MB', (a) => M(a.atCard.netMB)); row('when card goes: sent to card MB', (a) => M(a.atCard.uploadMB)); row('errors', (a) => a.errors?.length);
