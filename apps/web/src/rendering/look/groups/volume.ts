@@ -8,6 +8,7 @@ import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../
 import { lampClusters, VolumeFill, volumeGrid, type LampCluster, type VolumeLamp } from '../light-volume.ts';
 import { placedFiles, placedOver } from '../placed-files.ts';
 import { ShellMask, type ShellPart } from '../shell-mask.ts';
+import { VolumeFade } from '../volume-fade.ts';
 import { lightKey, publishedLights, shareNightLights, type NightShare } from '../../../WorldNightLights.ts';
 import { lookMatches } from './subjects.ts';
 
@@ -69,7 +70,10 @@ const LOOK_AGAIN_MS = 2000;
 /** What a frame spends on filling, so dusk does not hold one. A `?shot` page fills at once. */
 const FILL_MS = 2;
 const FADE_IN_S = 1.5;
+/** Seconds, at least: from the light of the lamps as they were to that of the lamps as they are. */
+const GOES_OVER_S = 2;
 let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling: { fill: VolumeFill; lamps: VolumeLamp[]; outside: VolumeLamp[] } | null = null, fade = 0, version = 0;
+let over: VolumeFade | null = null, atOnce = true;
 let walls: ShellMask | null = null, building: ShellMask | null = null, shellFound = '', handed: string | null = null;
 /** The shell the light stays in, for the light its walls send back (groups/bounce.ts), which needs it by day too: `wanted`. */
 export const volumeShell = { wanted: false, get now(): ShellMask | null { return walls; } };
@@ -125,12 +129,27 @@ export function shellKey(meshes: readonly THREE.Mesh[]): string {
   return [...new Set(meshes.map((m) => { const over = placedOver(files, m); return over ? `${files.get(over)!.uuid}:${(Array.isArray(m.material) ? m.material : [m.material]).map((x) => x.name)}:${where(over)}` : `${m.geometry.uuid}:${(m as THREE.InstancedMesh).count ?? 1}:${where(m)}`; }))].sort().join(' ');
 }
 
-function show(fill: VolumeFill, box: NonNullable<LookFrameContext['record']['subjects']['box']>, push: number) {
-  const { nx, ny, nz, dx, dy, dz } = fill.grid, texture = new THREE.Data3DTexture(fill.half as Uint16Array<ArrayBuffer>, nx, ny, nz);
-  texture.format = THREE.RGBAFormat; texture.type = THREE.HalfFloatType; texture.minFilter = texture.magFilter = THREE.LinearFilter; texture.needsUpdate = true;
-  uniforms.uVolume.value?.dispose(); uniforms.uVolume.value = texture;
-  uniforms.uVolumeMin.value.set(box[0], box[1], box[2]); uniforms.uVolumeSize.value.set(box[3] - box[0], box[4] - box[1], box[5] - box[2]);
-  uniforms.uVolumePush.value.set(dx, dy, dz).multiplyScalar(push);
+type Box = NonNullable<LookFrameContext['record']['subjects']['box']>;
+function show(fill: VolumeFill, box: Box, push: number, now: boolean) {
+  const { nx, ny, nz, dx, dy, dz } = fill.grid, half = fill.half as Uint16Array<ArrayBuffer>, was = uniforms.uVolume.value?.image, min = uniforms.uVolumeMin.value, size = uniforms.uVolumeSize.value;
+  over = null;
+  if (!now && was?.width === nx && was.height === ny && was.depth === nz && min.equals(corner.set(box[0], box[1], box[2])) && size.equals(corner.set(box[3], box[4], box[5]).sub(min))) {
+    over = new VolumeFade(fill.grid, was.data as unknown as Uint16Array, fill.cells, half, GOES_OVER_S, THREE.DataUtils.toHalfFloat, THREE.DataUtils.fromHalfFloat); return;
+  }
+  uniforms.uVolume.value?.dispose(); uniforms.uVolume.value = gridTexture(half, nx, ny, nz); uniforms.uVolume.value.needsUpdate = true;
+  min.set(box[0], box[1], box[2]); size.set(box[3], box[4], box[5]).sub(min); uniforms.uVolumePush.value.set(dx, dy, dz).multiplyScalar(push);
+}
+const corner = new THREE.Vector3(), cells = new THREE.Box3();
+function gridTexture(half: Uint16Array<ArrayBuffer>, nx: number, ny: number, nz: number) {
+  const texture = new THREE.Data3DTexture(half, nx, ny, nz);
+  texture.format = THREE.RGBAFormat; texture.type = THREE.HalfFloatType; texture.minFilter = texture.magFilter = THREE.LinearFilter; return texture;
+}
+/** A picture further from the lamps that were to those that are. three sends part of a texture from another one that the card has never
+ *  seen: here one over the same numbers. */
+function goOver(renderer: THREE.WebGLRenderer, dt: number) {
+  const texture = uniforms.uVolume.value!, { width, height, depth } = texture.image, from = gridTexture(texture.image.data as unknown as Uint16Array<ArrayBuffer>, width, height, depth);
+  over!.step(dt, FILL_MS, ({ x, y, z, nx, ny }) => { cells.min.set(x, y, z); cells.max.set(x + nx, y + ny, z + 1); renderer.copyTextureToTexture(from, texture, cells, cells.min); });
+  if (over!.done) over = null;
 }
 /** Tell the painted map which lights the volume shows, and which lamps nobody publishes it has to paint, when that
  *  changed: it is painted again each time. */
@@ -144,7 +163,7 @@ export function lampPools(all: readonly VolumeLamp[], { pool, poolSize, color }:
   return pool > 0 ? all.filter((l) => l.from === 'subject').map(({ x, y, z, weight }) => ({ x, y, z, radius: poolSize, halo: poolSize * 1.6, intensity: pool * weight, color })) : [];
 }
 /** Metres. */
-const STILL = 0.5;
+const STILL = 1;
 /** Each lamp where it was `counted`, for as long as it is that near: one that bobs or sways is not added up again and again. The
  *  order may differ (InstanceOrder.ts). A published light goes by its exact place, the one the painted map knows it by. */
 export function atRest(all: readonly VolumeLamp[], counted: readonly VolumeLamp[]): VolumeLamp[] {
@@ -158,20 +177,20 @@ const lampsKey = (of: readonly VolumeLamp[]) => of.map((l) => `${lightKey(l)},${
 function forget() {
   uniforms.uVolume.value?.dispose(); uniforms.uVolume.value = null; uniforms.uVolumeLight.value.setRGB(0, 0, 0);
   if (lamps.length) version++;
-  lamps = []; counted = []; found = shellFound = ''; lookedAt = -Infinity; filling = walls = building = null; fade = 0;
+  lamps = []; counted = []; found = shellFound = ''; lookedAt = -Infinity; filling = walls = building = over = null; fade = 0; atOnce = true;
   handed = null; shareNightLights(null);
 }
 
 registerLookFrame({
   id: 'volume',
   start: () => forget,
-  frame({ scene, record, tier, night, changed, dt, shot }) {
+  frame({ renderer, scene, record, tier, night, changed, dt, shot }) {
     const { volume: v, subjects: { box } } = record, light = uniforms.uVolumeLight.value;
-    if (changed) { counted = []; found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = null; }
+    if (changed) { atOnce = true; counted = []; found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = null; }
     if (!box || !(v.strength > 0)) { if (uniforms.uVolume.value || lamps.length || handed !== null) forget(); return; }
     const day = !(night > 0); if (day) light.setRGB(0, 0, 0);
     if (day && !(volumeShell.wanted && v.shell.length && tier === 'full')) return; // by day nothing is walked, filled or looked up, but for the shell
-    const now = performance.now(), look = !filling && !building && now - lookedAt >= LOOK_AGAIN_MS;
+    const now = performance.now(), look = !filling && !building && !over && now - lookedAt >= LOOK_AGAIN_MS;
     if (look) lookedAt = now;
     if (tier !== 'full') {
       if (!look) return;
@@ -188,9 +207,10 @@ registerLookFrame({
     if (building?.step(until - performance.now())) { walls = building.closed ? building : null; building = null; found = ''; if (!day) refill(standing(findLamps(scene, record)), record, box); }
     if (day) return;
     if (filling?.fill.step(until - performance.now())) {
-      show(filling.fill, box, v.push); lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
+      show(filling.fill, box, v.push, atOnce || shot); atOnce = false; lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
     }
     if (!uniforms.uVolume.value) return;
+    if (over) goOver(renderer, dt);
     fade = shot ? 1 : Math.min(1, fade + dt / FADE_IN_S);
     light.set(v.color).multiplyScalar(v.strength * night * fade * Math.PI);
   },

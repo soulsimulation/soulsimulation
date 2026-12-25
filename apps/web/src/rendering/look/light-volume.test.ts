@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LookNext, type LookValues } from './index.ts';
 import { lampClusters, VolumeFill, volumeGrid, type VolumeBox, type VolumeLamp } from './light-volume.ts';
+import { volumeUniforms } from './air-light.ts';
 import { atRest, findLamps, volumeLamps } from './groups/volume.ts';
 import { resolveLook } from './record.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
@@ -69,9 +70,9 @@ void test('lamps: one per thing whatever its parts, one per placed instance, and
 void test('a lamp that bobs stays where it was counted, across any line and in any order; one that goes away is counted where it is', () => {
   const at = (x: number, y: number, weight = 1): VolumeLamp => ({ x, y, z: 0, weight, from: 'subject' }), counted = [at(0, 1.24), at(9, 2), { ...at(5, 1), from: 'published' as const }];
   for (let i = 0; i < 40; i++) { const bob = 0.4 * Math.sin(i), now = [at(9, 2 + bob, 1.04), at(0, 1.24 - bob), counted[2]]; assert.deepEqual(atRest(now, counted), [counted[1], counted[0], counted[2]]); }
-  let kept = counted, moves = 0; // 3 m in steps of 1 cm: never more than half a metre behind, and told apart from standing
-  for (let i = 0; i <= 300; i++) { const [l] = atRest([at(i / 100, 1.24)], kept); if (l !== kept[0]) moves++; kept = [l]; assert.ok(Math.abs(l.x - i / 100) <= 0.5); }
-  assert.equal(moves, 5);
+  let kept = counted, moves = 0; // 3 m in steps of 1 cm: never more than a metre behind, and told apart from standing
+  for (let i = 0; i <= 300; i++) { const [l] = atRest([at(i / 100, 1.24)], kept); if (l !== kept[0]) moves++; kept = [l]; assert.ok(Math.abs(l.x - i / 100) <= 1); }
+  assert.equal(moves, 2);
   assert.equal(atRest([{ ...counted[2], x: 5.1 }], counted)[0].x, 5.1, 'a published light by its exact place');
   assert.equal(atRest([at(0, 1.24, 2)], counted)[0].weight, 2, 'a larger body is another lamp');
   assert.equal(atRest([at(0, 1.24), at(0, 1.3)], counted).filter((l) => l === counted[0]).length, 1, 'each place once');
@@ -105,6 +106,20 @@ void test('the feature: nothing by day, no lookup on phones; at night one lookup
     look.set(false); assert.equal(uVolume.value, null); assert.equal(volumeLamps.all.length, 0);
     look.dispose();
   }
+});
+
+void test('a lamp that has moved on takes its light along by and by, in the texture there is', (t) => {
+  installNightLighting();
+  const sent: number[] = [], { scene, thing } = place(), renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) }, copyTextureToTexture: (from: THREE.Data3DTexture, to: THREE.Data3DTexture, box: THREE.Box3, at: THREE.Vector3) => { assert.ok(from !== to && from.image.data === to.image.data && box.min.equals(at)); sent.push(box.max.clone().sub(box.min).x); } } as unknown as THREE.WebGLRenderer;
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: VALUES } }); let clock = 1e6; t.mock.method(performance, 'now', () => clock += 0.01);
+  const frame = () => look.frame({ camera: null as never, light: { setLookScale() {} } as never, daylight: 0, night: 1, hour: 22, dt: 1 / 60, seconds: 0, target: null as never, shot: false, groundHeight: () => 0 });
+  look.scan(scene); let n = 0; while (!volumeLamps.all.length && n++ < 5000) frame();
+  const texture = volumeUniforms()!.uVolume.value!, before = (texture.image.data as unknown as Uint16Array).slice(), { version } = volumeLamps; assert.equal(sent.length, 0, 'the first comes whole');
+  thing.position.x += 3; scene.updateMatrixWorld(true); clock += 5000; n = 0; while (volumeLamps.version === version && n++ < 5000) frame();
+  for (let i = 0; i < 400; i++) frame();
+  assert.equal(volumeUniforms()!.uVolume.value, texture, 'nothing that keeps the texture has to look for another'); assert.ok(sent.length > 100); assert.notDeepEqual(texture.image.data, before);
+  const done = sent.length; for (let i = 0; i < 50; i++) frame(); assert.equal(sent.length, done, 'and then it rests');
+  look.dispose();
 });
 
 void test('976 lamps over a hall fill in well under 0.3 s', () => {
