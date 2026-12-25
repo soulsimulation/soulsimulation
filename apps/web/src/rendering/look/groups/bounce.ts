@@ -5,6 +5,7 @@ import { GROUND_LIGHT_GLSL, GroundLight, groundLight } from '../ground-light.ts'
 import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
+import { insidePicture } from './reflections.ts';
 import { volumeShell } from './volume.ts';
 
 export const bounce = {
@@ -60,7 +61,7 @@ if ( uGroundLightOn > 0.0 ) {
 let mine: GroundLight | null = null;
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
-  start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
+  start: () => { (globalThis as Record<string, unknown>).__lookHall = () => ({ known: !!volumeShell.now?.plan, walled: (mine as unknown as { walled?: number } | null)?.walled ?? 0, mirror: !!insidePicture() }); return () => { mine?.dispose(); mine = null; volumeShell.wanted = false; }; },
   frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, groundHeight, record: { bounce: k, tone, volume: v, glass } }) {
     if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; volumeShell.wanted = false; return; }
     volumeShell.wanted = k.walls > 0;
