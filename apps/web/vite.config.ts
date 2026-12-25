@@ -335,7 +335,10 @@ function vendorGroups() {
     while (out.length) { const m = out.pop()!; if (shared.delete(m)) out.push(...ctx.getModuleInfo(m)!.importers.filter((i) => shared.has(i))); }
     return (graph = { vendor: inVendor, shared });
   };
+  // the reader of model files and its decoders: main has them at once, phase one asks for them with a world's first model
+  const reads = (id: string) => pkg(id) === 'three' && /\/examples\/jsm\/(?:loaders\/(?:GLTF|DRACO)Loader|libs\/meshopt_decoder\.module)\.js$/.test(id);
   return [
+    { name: (id: string) => (reads(id) ? 'model-reader' : null), priority: 4 },
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).vendor(id) ? 'vendor' : null), priority: 3 },
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).shared.has(id) || isReact(id) ? 'app-shared' : null), priority: 1, includeDependenciesRecursively: false },
   ];
