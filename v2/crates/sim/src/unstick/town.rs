@@ -1,7 +1,6 @@
 //! The ladder's reads of the engine as it stands ([`Town`]): N8's turn states, N4's links and N6's surfaces.
 
 use super::Unstick;
-use crate::links::turns::Turn;
 use crate::mover::Floors;
 use crate::walk::town::Town;
 use replica::ids::Id;
@@ -21,12 +20,7 @@ fn dist2(a: Vec3, b: Vec3) -> i128 {
 impl Unstick for Town {
     fn moved(&self, link: Id) -> Option<Micros> {
         let l = self.buildings.iter().find_map(|b| b.link(link))?;
-        let s = self.turns.as_ref()?.state(l)?;
-        // A turn taken back (#6911) is no move of the queue.
-        s.timeline.iter().rev().find_map(|t| match *t {
-            Turn::Change { at, .. } | Turn::Grant { at, .. } => Some(at),
-            Turn::TakenBack { .. } => None,
-        })
+        self.turns.as_ref()?.state(l)?.moved
     }
 
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
