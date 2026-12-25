@@ -44,6 +44,18 @@ function plainCells(at:ArrayLike<number>,ix:ArrayLike<number>|null,start:number,
   each(cell:(box:THREE.Box3,list:Uint32Array|Uint16Array)=>void){lists.forEach((list,slot)=>{const e=slot*6;cell(new THREE.Box3(new THREE.Vector3(ends[e],ends[e+1],ends[e+2]),new THREE.Vector3(ends[e+3],ends[e+4],ends[e+5])),list);});},
  };
 }
+/** Places as plain numbers, three in a row: the attribute's own array, or a packed one's (whole numbers for -1 to 1, others
+ *  between them) written out once, for the time the cells are made. Read one by one they took as long as all the rest. */
+function plainPlaces(p:THREE.BufferAttribute|THREE.InterleavedBufferAttribute):ArrayLike<number>{
+ const own=p as THREE.BufferAttribute&{isFloat16BufferAttribute?:boolean},inter=p instanceof THREE.InterleavedBufferAttribute;
+ if(!inter&&!p.normalized&&p.itemSize===3&&!own.isFloat16BufferAttribute)return p.array;
+ const out=new Float32Array(p.count*3);
+ if(own.isFloat16BufferAttribute){for(let i=0,k=0;i<p.count;i++){out[k++]=p.getX(i);out[k++]=p.getY(i);out[k++]=p.getZ(i);}return out;}
+ const from=p.array,step=inter?p.data.stride:p.itemSize,first=inter?p.offset:0,one=p.normalized?ONE.get(from.constructor)??1:1,low=one===1?-Infinity:-1;
+ for(let i=0,k=0,j=first;i<p.count;i++,j+=step){out[k++]=Math.max(from[j]/one,low);out[k++]=Math.max(from[j+1]/one,low);out[k++]=Math.max(from[j+2]/one,low);}
+ return out;
+}
+const ONE=new Map<unknown,number>([[Int8Array,127],[Uint8Array,255],[Uint8ClampedArray,255],[Int16Array,32767],[Uint16Array,65535],[Int32Array,2147483647],[Uint32Array,4294967295]]);
 /** Cells begun and not done, gone with the geometry. */
 const making=new WeakMap<THREE.BufferGeometry,{of:Cells;work:ReturnType<typeof plainCells>}>();
 function planOf(cells:readonly Cell[]):CellPlan{
@@ -126,19 +138,14 @@ export class WorldVisibilityInstances {
    g.setIndex(new THREE.BufferAttribute(list,1));g.boundingSphere=geometry.boundingSphere;g.boundingBox=geometry.boundingBox;cells.push({box,geometry:g});};// shared bounds: stock tests stay whole-mesh
   let begun=making.get(geometry);if(begun&&!good(begun.of))begun=undefined;
   if(!begun){
-   const box=new THREE.Box3().setFromBufferAttribute(position as THREE.BufferAttribute),size=box.getSize(new THREE.Vector3());
+   const at=plainPlaces(position),box=new THREE.Box3();{const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];for(let i=0;i<position.count*3;i+=3)for(let d=0;d<3;d++){const x=at[i+d];if(x<lo[d])lo[d]=x;if(x>hi[d])hi[d]=x;}box.min.fromArray(lo);box.max.fromArray(hi);}
+   const size=box.getSize(new THREE.Vector3());
    const per=Math.max(1,Math.cbrt(count/3/CELL_TRIANGLES)),n=[0,1,2].map(k=>Math.max(1,Math.min(32,Math.round(per*size.getComponent(k)/Math.max(size.x,size.y,size.z,1e-9)*3))));
    // Phone arrival (lane L3): plain float positions read straight from the array (the same numbers fromBufferAttribute
    // returns, the same arithmetic order), no per-triangle arrays; ~0.15 s of a 4x-throttled phone's first tour shot.
-   const plain=position instanceof THREE.BufferAttribute&&!(position as THREE.BufferAttribute).normalized&&position.itemSize===3&&(!index||index instanceof THREE.BufferAttribute)?(position as THREE.BufferAttribute).array as ArrayLike<number>:null;
-   if(plain)making.set(geometry,begun={of:{...facts,cells},work:plainCells(plain,index?index.array as ArrayLike<number>:null,start,end,box,size,n,Ids)});
-   else{const v=(i:number)=>index?index.getX(i):i,a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),centre=new THREE.Vector3(),buckets=new Map<number,number[]>();
-    for(let t=start;t+2<end;t+=3){a.fromBufferAttribute(position,v(t));b.fromBufferAttribute(position,v(t+1));c.fromBufferAttribute(position,v(t+2));centre.copy(a).add(b).add(c).multiplyScalar(1/3);
-     const k=[0,1,2].map(d=>Math.min(n[d]-1,Math.max(0,Math.floor((centre.getComponent(d)-box.min.getComponent(d))/Math.max(size.getComponent(d),1e-9)*n[d])))),key=(k[0]*n[1]+k[1])*n[2]+k[2];
-     let list=buckets.get(key);if(!list)buckets.set(key,list=[]);list.push(v(t),v(t+1),v(t+2));}
-    for(const list of buckets.values()){const cellBox=new THREE.Box3();for(const i of list)cellBox.expandByPoint(a.fromBufferAttribute(position,i));cell(cellBox,new Ids(list));}}
+   making.set(geometry,begun={of:{...facts,cells},work:plainCells(at,index?index.array as ArrayLike<number>:null,start,end,box,size,n,Ids)});
   }
-  if(begun){if(!begun.work.run(until))return undefined;making.delete(geometry);begun.work.each(cell);}
+  if(!begun.work.run(until))return undefined;making.delete(geometry);begun.work.each(cell);
   const result:Cells={...facts,cells};this.meshCells.set(mesh,result);BUILT.set(geometry,result);return result;
  }
  private intersectCells(mesh:THREE.Mesh,cells:Cells,raycaster:THREE.Raycaster,target:THREE.Intersection[]){
@@ -313,7 +320,7 @@ export class WorldVisibilityInstances {
  intersect(object:THREE.Object3D,raycaster:THREE.Raycaster,target:THREE.Intersection[],index?:number){
   if(index!==undefined&&this.bounds&&this.boundsObjects===this.queryObjects&&this.queryObjects?.[index]===object&&segmentMisses(this.bounds,index,raycaster))return;
   if(!(object instanceof THREE.InstancedMesh)){if(!object.layers.test(raycaster.layers))return;
-   const by=raysBy(object);if(by){const from=target.length;for(const mesh of by())if(!this.passes(mesh,raycaster))this.intersect(mesh,raycaster,target);for(let k=from;k<target.length;k++)target[k]!.object=object;return;}
+   const by=raysBy(object);if(by){const from=target.length;for(const mesh of by())if(mesh.raycast!==meshRaycast||!this.passes(mesh,raycaster))this.intersect(mesh,raycaster,target);for(let k=from;k<target.length;k++)target[k]!.object=object;return;}
    const cells=(object as THREE.Mesh).isMesh?this.cellsOf(object as THREE.Mesh):null;if(cells&&(object as THREE.Mesh).material!==undefined)this.intersectCells(object as THREE.Mesh,cells,raycaster,target);else object.raycast(raycaster,target);return;}
   const c=this.query?this.queried(object):this.prepare(object);if(!c){if(object.layers.test(raycaster.layers))object.raycast(raycaster,target);return;}
   if(!object.layers.test(raycaster.layers)||object.material===undefined)return;
