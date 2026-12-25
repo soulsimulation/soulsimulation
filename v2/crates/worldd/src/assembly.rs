@@ -6803,6 +6803,12 @@ impl Assembly {
         self.returning.get(&activity).is_some_and(|r| r.0.handed())
     }
 
+    /// #9142: the part of crew `activity` on its way back, or out of its place, and where the crew's node is now.
+    pub(crate) fn on_way_back(&self, activity: Id) -> Option<(Id, (Vec3, Quat))> {
+        let (s, ..) = self.returning.get(&activity)?;
+        Some((s.part, s.checked.1))
+    }
+
     /// #9142: ends crew `activity`'s way back where its part is now, its node handed over there, at rest: what the
     /// caller does with the part is its own. None when it is on no way back, or that could not be written.
     pub(crate) fn end_return(

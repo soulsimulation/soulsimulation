@@ -10,6 +10,7 @@ use crate::bodies::Bodies;
 use crate::engine::{feed_out, for_ends, reach_more};
 use sim::activity::carry::{Holder, NoLift, yaw_toward};
 use sim::ground::scene::{FLOOR, floors_held, stood_on, xform_to};
+use std::slice::from_ref;
 
 /// How long the places found for two who fetch a part down serve, µs.
 const FOUND_AGAIN: Micros = 10_000_000;
@@ -18,6 +19,11 @@ const REFUSED_FOR: Micros = 10_000_000;
 /// How high over the ground of its plan a part lies that lies on a floor of the build, at the least, µm: what is lower is
 /// lifted from the ground.
 const ABOVE: i64 = 500_000;
+
+/// How long a part on its way off a floor may stand still before it is let down there, µs.
+const STOPPED: Micros = 10_000_000;
+/// How long two who stopped with a part on its way off a floor are not asked for it again, µs.
+const LEFT_FOR: Micros = 600_000_000;
 
 /// What a build can do next about a part that stays up there.
 const ANOTHER: &str = "; next: another such part is brought, or its sides are cleared";
@@ -58,6 +64,25 @@ pub(crate) fn lies_above(tree: &Tree, part: Id, (plan, ground): (Id, Id)) -> boo
     }
 }
 
+/// The middle, on the plan of `ground`, of the floor of the build at `plan` that what lies at `at` there lies on.
+pub(in crate::engine) fn middle_of_floor(
+    tree: &Tree,
+    (plan, ground): (Id, Id),
+    at: Vec3,
+) -> Option<[i64; 2]> {
+    let seated = tree.children(tree.handle(plan)?)?.iter();
+    let mut seated = (seated.filter_map(|h| tree.node(*h))).filter(|n| n.slot().is_some());
+    seated.find_map(|n| {
+        let mut floors = floors_held(tree, n.id(), ground).into_iter();
+        let floor = floors.find(|f| stood_on(from_ref(f), at, 0))?;
+        let middle = |k: usize| {
+            let of = || floor.ring.iter().map(|p| p[k]);
+            Some((of().min()? + of().max()?) / 2)
+        };
+        Some([middle(0)?, middle(1)?])
+    })
+}
+
 /// Where two stand to fetch a part down, found while it lay at `pose` in a build of `built` parts, or why nowhere.
 struct Found {
     pose: (Vec3, Quat),
@@ -77,6 +102,10 @@ pub(in crate::engine) struct Fetches {
     refused: BTreeMap<Id, (Micros, Refusal)>,
     /// Whom the build sent down from its floors for a part that lies there.
     down: BTreeSet<(Id, Id)>,
+    /// Where the part of each crew on its way off a floor is, and since when it is there.
+    way: BTreeMap<Id, ((Vec3, Quat), Micros)>,
+    /// The two who stopped with a part on that way, and when.
+    left: BTreeMap<(Id, [Id; 2]), Micros>,
 }
 
 impl Fetches {
@@ -84,6 +113,7 @@ impl Fetches {
     pub(super) fn retain(&mut self, are: impl Fn(&Id) -> bool, now: Micros) {
         self.took.retain(|crew| are(crew));
         self.refused.retain(|crew, _| are(crew));
+        self.left.retain(|_, at| now - *at < LEFT_FOR);
         if let Ok(found) = self.found.get_mut() {
             found.retain(|_, f| now - f.made < 6 * FOUND_AGAIN);
             self.down
@@ -136,6 +166,13 @@ impl Engine {
         let pose = (x.pos, x.rot);
         let built = (tree.handle(plan).and_then(|h| tree.children(h))).map_or(0, <[_]>::len);
         let who = [front.body, back.body];
+        // Those two had it on its way and it stood still: others of the build may bring it out.
+        if self.fetches.left.contains_key(&(part, in_order(who))) {
+            self.hand_up_plans.takes_more();
+            let [a, b] = who.map(show);
+            let why = format!("{a} and {b} came to a stop with it on its way out");
+            return Err(stays_up(part, &why));
+        }
         let mut found = self.fetches.found.lock().map_err(|_| unread())?;
         let old = found.get(&(part, who));
         let old = old.filter(|f| f.pose == pose && f.built == built);
@@ -291,6 +328,41 @@ impl Engine {
         Err(why)
     }
 
+    /// A part on its way off a floor whose crew is no longer whole, or that stands still for [`STOPPED`], comes down
+    /// where it is, and nobody holds it any more.
+    pub(in crate::engine) fn fetches_end(&mut self, tree: &mut Tree, c: &Controller, now: Micros) {
+        let Some(asm) = self.asm.as_ref() else {
+            return;
+        };
+        let on = (self.fetches.took.iter())
+            .filter_map(|crew| asm.on_way_back(*crew).map(|(part, at)| (*crew, part, at)))
+            .collect::<Vec<_>>();
+        self.fetches
+            .way
+            .retain(|crew, _| on.iter().any(|o| o.0 == *crew));
+        for (crew, part, at) in on {
+            let seen = self.fetches.way.entry(crew).or_insert((at, now));
+            if seen.0 != at {
+                *seen = (at, now);
+            }
+            let stopped = now - seen.1 >= STOPPED;
+            let hands = self.activities.members(crew).unwrap_or_default();
+            let whole = match hands {
+                [a, b] => Some([a.body, b.body]).filter(|w| w.iter().all(|h| c.body(*h).is_some())),
+                _ => None,
+            };
+            match whole {
+                Some(_) if !stopped => continue,
+                Some(who) => {
+                    self.fetches.left.insert((part, in_order(who)), now);
+                }
+                None => {}
+            }
+            self.fetches.way.remove(&crew);
+            self.way_let_down(tree, c, crew, now);
+        }
+    }
+
     /// `crew` has in its hands what it took off a floor, and sets it down where it came out.
     pub(super) fn lays_fetched(
         &mut self,
@@ -317,6 +389,11 @@ impl Engine {
         }
         done
     }
+}
+
+/// Two bodies, whoever of them is in front.
+fn in_order([a, b]: [Id; 2]) -> [Id; 2] {
+    if b < a { [b, a] } else { [a, b] }
 }
 
 /// Why a part stays where it lies on a floor of a build.
