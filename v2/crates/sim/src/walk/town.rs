@@ -1143,9 +1143,12 @@ impl Installing<'_> {
                     .collect();
                 let (link_at, buildings) = (&*self.link_at, &*self.buildings);
                 let link_of = |id: Id| find_link(link_at, buildings, id).cloned();
+                let lp = crate::laps::on("put: squares");
                 self.map
                     .replace_squares(ground, versions.of(ground), cut, &link_of)
                     .expect("the same map and links passed check_install before the paired write");
+                drop(lp);
+                let lp = crate::laps::on("put: surface");
                 let (mut drop, mut add, mut on) = (Vec::new(), Vec::new(), Vec::new());
                 for (sq, pieces, flags, _) in &squares {
                     drop.extend(self.square_pieces.get(sq).into_iter().flatten().copied());
@@ -1165,6 +1168,8 @@ impl Installing<'_> {
                         next += n;
                     }
                 }
+                std::mem::drop(lp);
+                let _lp = crate::laps::on("put: buildings");
                 put_buildings(
                     self.map,
                     self.surfaces,
@@ -1183,8 +1188,13 @@ impl Installing<'_> {
                 versions,
             ),
         }
+        let lp = crate::laps::on("put: basis");
         *self.basis = after;
+        drop(lp);
+        let lp = crate::laps::on("put: link index");
         *self.link_at = link_index(self.buildings);
+        drop(lp);
+        let _lp = crate::laps::on("put: passages");
         *self.passages = passages_of(self.buildings, ground);
     }
 }
@@ -3047,8 +3057,10 @@ impl Town {
             return Err(refusal("edit.stale", "the prepared ground is taken"));
         };
         // What the threads' route searches found joins the map before it changes (N17b): no scratch outlives its map.
+        let lp = crate::laps::on("put: check");
         self.keep_scratches();
         self.check_install(r)?;
+        drop(lp);
         let mut p = part.clone();
         let mut effects: Vec<_> = r
             .prerequisites
@@ -3107,6 +3119,7 @@ impl Town {
         let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
         // #7607: the nodes copied in are the world's, as it admitted them: applied, not judged again; the part's own
         // effects are committed with the map's rules.
+        let lp = crate::laps::on("put: commit");
         let committed = self.tree.commit_copied_then(
             &self.doors.header,
             &Part::read(&bytes)?,
@@ -3114,6 +3127,7 @@ impl Town {
             &self.doors.rules,
             commit,
         )?;
+        drop(lp);
         self.doors.next += p.effects.len() as u64;
         let Some(Rebuilt {
             mut touched,
@@ -3129,7 +3143,9 @@ impl Town {
         for scratch in &mut self.scratches {
             scratch.other.clear();
         }
+        let lp = crate::laps::on("put: spots");
         self.spots.invalidate_geometry();
+        drop(lp);
         // A change that cuts squares again changes the open ground there only (and the buildings read again): the
         // squares any class cut again (S13b: a larger body's cut reaches further); all of it when a class was built whole.
         // The floors of every building read again are changed ground, those read again only with one that shares a step
@@ -3177,7 +3193,9 @@ impl Town {
             square_pieces: &mut self.square_pieces,
         }
         .put(&self.tree, ground, fresh, after, &versions);
+        let lp = crate::laps::on("put: versions");
         self.versions = versions;
+        drop(lp);
         // The wet surfaces follow the map's wet pieces (#3225).
         if self.water.built {
             self.water
