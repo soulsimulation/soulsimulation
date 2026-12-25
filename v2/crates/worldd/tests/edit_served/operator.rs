@@ -870,13 +870,14 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
     }
 
     // What the creator did so, by its number: neither taken back nor done again by an operator.
-    for (what, does, says) in [
-        ("locked", locks(true), "operator.rights"),
-        ("a looker", looks_in(), "operator.not-in-the-open"),
+    // (A link that was taken back is done again for nobody.)
+    for (what, does, says, turns) in [
+        ("locked", locks(true), "operator.rights", &[true, false][..]),
+        ("a looker", looks_in(), "operator.not-in-the-open", &[true]),
     ] {
         let got = asks!(theirs, creator, does);
         assert_eq!(got.kind, 1, "the creator's, {what}: {got:?}");
-        for undo in [true, false] {
+        for undo in turns.iter().copied() {
             // Turned, an edit has another number: the newest is the one just done.
             let list = kept(&mut theirs, ask(creator, &Asked::Kept(None))).await;
             let first = list.iter().map(|e| e.first).max().expect("kept");
