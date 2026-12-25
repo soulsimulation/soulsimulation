@@ -3,17 +3,19 @@ name: trial-rd-minute-breaks
 on: { push: { branches: [trial/rd-minute-breaks] } }
 permissions: { contents: read, actions: read }
 concurrency: { group: trial-rd-minute-breaks, cancel-in-progress: true }
-env: { BRAIN_MODE: fake, HEAD: 78bdc165e61507499be89e8d22a76798a18b184c, BASE: dfeb235fb9faeba3868caaf097835714a7720bd2 }
+env: { BRAIN_MODE: fake, HEAD: 4f3ddc163404c763e7b95d5b141ea3e9345e88fd, BASE: dfeb235fb9faeba3868caaf097835714a7720bd2 }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   breaks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { which: [lib, srv] } }
+    env: { CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: trial }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: head, ref: 78bdc165e61507499be89e8d22a76798a18b184c }
+        with: { persist-credentials: false, path: head, ref: 4f3ddc163404c763e7b95d5b141ea3e9345e88fd }
       - run: |
           (cd head/v2 && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update)
-          bash trial/.local/rd/breaks.sh
+          df -h . | tail -1; bash trial/.local/rd/breaks.sh ${{ matrix.which }}
