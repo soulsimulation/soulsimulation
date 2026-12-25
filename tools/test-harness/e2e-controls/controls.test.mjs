@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, settleMisses, settleUploads, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { keepNodes, namesOf, uploadOf } from '../../world-launcher/deploy/ship/walk.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -211,4 +212,42 @@ test('#8042: the load waits for Live within the arrival bound and records the la
   const behind = (now - 95_000) / 50;
   assert.equal(arrivalLine({ pill: 'Catching up', tick: behind }, 65_000, now), `not Live 65.0 s after the first moment: the pill reads "Catching up" (last drawn tick ${behind}, 95.0 s behind)`);
   assert.equal(arrivalLine({ pill: null, tick: null }, 65_000, now), 'not Live 65.0 s after the first moment: the pill reads "" (no tick drawn)');
+});
+
+// A moment of the past asks for the models it was made of. The world's creator may have taken some of them away since.
+const WORLD = 'https://sim.stub/w/camp/', fileOf = (c) => `1220${c.repeat(64)}`, asked = (c, status = 404, page = WORLD) => { const url = `${page}v2/uploads/${fileOf(c)}`; return { say: `${status} GET ${new URL(url).pathname}`, status, file: uploadOf(url, WORLD) }; };
+const lineOf = (c) => { const console = 'Failed to load resource: the server responded with a status of 404 ()'; return { say: `console: ${console}`, console, file: fileOf(c) }; };
+/** The world as it is now, on a page opened live: it opens from the last base state (`tent`, `couch`), and `tent` was taken away since. */
+function liveNow() {
+  const kind = (id, c) => ({ id, kind: 'souls:kind', defines: `camp:${id}@1`, entry: new TextEncoder().encode(JSON.stringify({ kind: `camp:${id}`, looks: { model: `upload:${fileOf(c)}` } })) });
+  const host = { Worker: class extends EventTarget {}, __simConfig: {}, __soulsEntity: { layer: { model: { entities: new Map([['t', { id: 't', def: 'tree@1' }]]), resolvedDef: () => undefined } } } };
+  keepNodes(host);
+  const reader = new host.Worker('reader.js');
+  for (const data of [{ t: 'snapshot', s: { nodes: [kind('tent', 'a'), kind('couch', 'b')], removed: [] } }, { t: 'part', p: { nodes: [], removed: ['tent'] } }]) reader.dispatchEvent(Object.assign(new Event('message'), { data }));
+  return (files) => namesOf(files, host);
+}
+
+test('a moment of the past asks for a file its creator took away: a note, with the browser\'s own line about it', async () => {
+  assert.deepEqual(await settleUploads([asked('a'), lineOf('a')], liveNow()), { errors: [], retired: [fileOf('a')] });
+});
+
+test('a file the world still names now fails the step, and says who names it', async () => {
+  const r = await settleUploads([asked('a'), lineOf('a'), asked('b'), lineOf('b')], liveNow());
+  assert.deepEqual(r.retired, [fileOf('a')]);
+  assert.deepEqual(r.errors.map((e) => e.slice(0, 40)), [`404 GET /w/camp/v2/uploads/${fileOf('b')}`.slice(0, 40), lineOf('b').say.slice(0, 40)]);
+  assert.match(r.errors[0], /still named by camp:couch@1/);
+});
+
+test('a file that was never there and that only the replayed moment names is a note too: the live world cannot tell it from one taken away', async () => {
+  assert.deepEqual(await settleUploads([asked('c')], liveNow()), { errors: [], retired: [fileOf('c')] });
+});
+
+test('a world that cannot be asked, another status and another world\'s file: each stays an error', async () => {
+  for (const ask of [async () => null, async () => { throw new Error('the page closed'); }]) {
+    const r = await settleUploads([asked('a')], ask);
+    assert.deepEqual(r.retired, []); assert.match(r.errors[0], /could not be asked/);
+  }
+  assert.deepEqual((await settleUploads([asked('a', 503)], liveNow())).retired, []);
+  assert.equal(asked('a', 404, 'https://sim.stub/w/eden/').file, null, 'not this world\'s: never held back, it fails as every other 404');
+  assert.deepEqual(await settleUploads([], () => assert.fail('nothing to ask')), { errors: [], retired: [] });
 });
