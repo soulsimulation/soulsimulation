@@ -82,8 +82,8 @@ case $PART in
     IN="-p worldd --test edit_served an_operator_neither"
     WAYS="-p worldd --test edit_served an_operator_lets_nobody"
     UNIT="-p worldd --lib an_operator_changes_who_may"
-    for c in rowlink tie unlinked locks bodymoved bodyback bodyaway locknumbers bodyend hand entrywritten; do without $c $WAYS; done
-    for c in rowlink tielink turned locks defined newkept unlinked bodymoved bodyback locknumbers bodyend hand entrywritten; do without $c $UNIT; done
+    for c in rowlink tie unlinked locks bodymoved bodyback bodykind bodyaway locknumbers bodyend hand entrywritten; do without $c $WAYS; done
+    for c in rowlink tielink turned locks defined newkept unlinked bodymoved bodyback bodywhole bodyof locknumbers bodyend hand entrywritten; do without $c $UNIT; done
     without written $WAYS
     without refusal $IN
     without edit $IN

@@ -23,7 +23,10 @@ cases = {
   'written': judge(),
   # V's three of the third reading, and its first should
   'bodymoved': [lit(C, 'out.extend([Write::Itself(at(*node)), Write::Into(at(pose.frame.node))]);', 'out.extend([Write::Into(at(pose.frame.node))]);')],
-  'bodyback': [(C, spaced('Write::Tie(ty, _) if plain(ty) == BODY_OF'), 'Write::Tie(ty, _) if false && plain(ty) == BODY_OF', 1)],
+  'bodyback': [(C, spaced('Write::Comes(kind, _) if plain(kind) == BODY =>'), 'Write::Comes(kind, _) if false && plain(kind) == BODY =>', 1)],
+  'bodywhole': [(C, spaced('|| plain(kind) == BODY {'), '{', 1)],
+  'bodyof': [(C, spaced('Write::Tie(ty, _) if plain(ty) == BODY_OF'), 'Write::Tie(ty, _) if false && plain(ty) == BODY_OF', 1)],
+  'bodykind': [(C, spaced('kind.is_some_and(|k| plain(k.as_str()) == BODY) || soul_of(tree, id) != id'), 'let _ = kind; soul_of(tree, id) != id', 1)],
   'bodyaway': [lit(C, 'Change::Remove { node } => out.push(Write::Itself(at(*node))),', 'Change::Remove { .. } => {}')],
   'locknumbers': [(C, spaced('self.locks .entry(plain(kind).to_owned()) .or_default() .insert(n);'), 'self.locks.insert(plain(kind).to_owned(), BTreeSet::from([n]));', 1)],
   'bodyend': [(C, spaced('.or_else(|| ends.iter().any(body).then_some(RIGHTS))'), '', 1)],
