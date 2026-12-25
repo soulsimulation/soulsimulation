@@ -83,6 +83,13 @@ void test('a lamp that bobs stays where it was counted, across any line and in a
   assert.equal(atRest([at(0, 1.24), at(0, 1.3)], counted).filter((l) => l === counted[0]).length, 1, 'each place once');
 });
 
+void test('hundreds of lamps in another order each find their own place again, next to one another and on both sides of zero', () => {
+  const lamps = Array.from({ length: 900 }, (_, i): VolumeLamp => ({ x: (i % 30 - 15) * 0.4, y: 1, z: (Math.floor(i / 30) - 15) * 0.4, weight: 1, from: 'subject' }));
+  const now = lamps.map((l, i) => ({ ...l, x: l.x + 0.1 * Math.sin(i), z: l.z + 0.1 * Math.cos(i) })), order = now.map((_, i) => (i * 7 + 3) % 900);
+  assert.deepEqual(atRest(order.map((i) => now[i]), lamps), order.map((i) => lamps[i]));
+  assert.ok(atRest(now.map((l) => ({ ...l, x: l.x + 0.2, y: 1.2 })), lamps).every((l) => l.y === 1.2), 'and none another lamp\'s');
+});
+
 void test('the feature: nothing by day, no lookup on phones; at night one lookup lit by strength; a moved lamp fills it again; off lets go', (t) => {
   installNightLighting();
   for (const tier of ['full', 'phone'] as const) {

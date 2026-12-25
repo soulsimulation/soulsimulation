@@ -170,8 +170,17 @@ const STILL = 0.15;
  *  order may differ (InstanceOrder.ts). A published light goes by its exact place, the one the painted map knows it by. */
 export function atRest(all: readonly VolumeLamp[], counted: readonly VolumeLamp[]): VolumeLamp[] {
   const left: (VolumeLamp | null)[] = [...counted], near = (a: VolumeLamp, b: VolumeLamp | null | undefined) => !!b && a.from === 'subject' && b.from === 'subject' && Math.abs(a.weight - b.weight) <= 0.005 && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= STILL;
-  const take = (i: number) => { const l = left[i]!; left[i] = null; return l; }, out = all.map((l, i) => near(l, left[i]) ? take(i) : l);
-  return out.map((l, i) => { if (l !== all[i] || l.from !== 'subject') return l; const k = left.findIndex((c) => near(l, c)); return k < 0 ? l : take(k); });
+  const take = (i: number) => { const l = left[i]!; left[i] = null; return l; }, lost: number[] = [], out = all.map((l, i) => near(l, left[i]) ? take(i) : (lost.push(i), l));
+  if (!lost.length) return out;
+  // the others are looked up by their place, in squares as wide as that: hundreds against hundreds would hold a picture up
+  const places = new Map<number, number[]>(), square = (v: number) => Math.floor(v / STILL), key = (x: number, z: number) => x * 73856093 + z * 19349663;
+  left.forEach((l, i) => { if (l?.from !== 'subject') return; const k = key(square(l.x), square(l.z)), here = places.get(k); if (here) here.push(i); else places.set(k, [i]); });
+  for (const i of lost) if (all[i].from === 'subject') {
+    const l = all[i], x = square(l.x), z = square(l.z); let k: number | undefined;
+    for (let dx = -1; dx <= 1 && k === undefined; dx++) for (let dz = -1; dz <= 1 && k === undefined; dz++) k = places.get(key(x + dx, z + dz))?.find((c) => near(l, left[c]));
+    if (k !== undefined) out[i] = take(k);
+  }
+  return out;
 }
 let counted: VolumeLamp[] = [];
 const standing = (all: readonly VolumeLamp[]) => (counted = atRest(all, counted));
