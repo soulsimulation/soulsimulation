@@ -26,11 +26,18 @@
 //!   crowd its mouth) or is carried across it, to the tick none waits for it and none is inside; then its state is
 //!   dropped. Its line is one track whatever its width, so a walker coming to its other end waits outside the mouth
 //!   while another crosses. Its grants wait for [`WIDE_SPACING`].
+//! - **Steps** (#10258). A step between two floors is a wide link most walk over without waiting, and its walkers do
+//!   not go by its turns, until it has stood still [`STEP_HELD`] ([`State::stood`]): from then to the tick nobody waits
+//!   for it they do. A turn not used there passes on after [`STEP_HELD`], for the one let in may be shut in by those
+//!   the next one's turn sets free: on a deck of short pieces the mouths of two steps lie together. Nor does a
+//!   direction last there that lets nobody in: where the far end has had no room for [`STEP_HELD`] and the near end
+//!   has, the other side goes first. A turn or a direction that only passed on is no move of the queue
+//!   ([`State::moved`]), so where nobody gets by the ladder still tells everyone.
 //!
 //! Integers only: µm and µs. Not here: crowds in the open, rides (N12), the order to stay (E3), a walker that waits
 //! too long (N10, whose rungs come before [`HELD`]).
 
-use super::Link;
+use super::{Kind, Link};
 use replica::effects::Refusal;
 use replica::ids::Id;
 use replica::time::Micros;
@@ -58,6 +65,8 @@ pub const RUN_TIME: Micros = 10_000_000;
 /// A grant whose walker has not come [`NEARER`] nearer its end within this is taken back, µs. Longer than the never-stuck
 /// ladder's last rung (N10, `crate::unstick::END`), so where the ladder runs its rungs come first.
 pub const HELD: Micros = 20_000_000;
+/// [`HELD`] at a step between two floors, µs: shorter than the ladder's first rung, so the next one is let in before it.
+pub const STEP_HELD: Micros = 2_000_000;
 /// How much nearer its end a walker let in must come to count as progress, µm.
 pub const NEARER: i64 = 100_000;
 
@@ -97,7 +106,7 @@ pub enum Turn {
     },
     /// `who`, waiting at end `end`, was let in.
     Grant { at: Micros, who: Id, end: u8 },
-    /// `who`'s grant at end `end` was taken back: it came no [`NEARER`] its end within [`HELD`].
+    /// `who`'s grant at end `end` was taken back: it came no [`NEARER`] its end within [`HELD`] ([`STEP_HELD`]).
     TakenBack { at: Micros, who: Id, end: u8 },
 }
 
@@ -122,6 +131,14 @@ pub struct State {
     pub timeline: Vec<Turn>,
     /// Each walker waiting: since when, µs, and how many times one that came to wait after it was let in first.
     pub waits: BTreeMap<Id, (Micros, u32)>,
+    /// A step two can pass on has stood still: somebody waited [`STEP_HELD`] while nobody was let in and the one let in
+    /// came no [`NEARER`]. Its walkers go by its turns from then on (`walk::town`'s `link_seen`).
+    pub stood: bool,
+    /// When the queue last moved, µs: a walker was let in, or the direction changed; at a step (#10258) only the first,
+    /// and not in place of one whose turn was taken back. The never-stuck ladder's clocks start again then (N10).
+    pub moved: Option<Micros>,
+    /// The last turn at a step was taken back, and nobody has been let in since.
+    unused: bool,
 }
 
 /// The turn states of the narrow links, by owning node and link.
@@ -176,7 +193,9 @@ impl Turns {
         {
             s.granted = None;
         }
-        // A grant whose walker comes no nearer its end is taken back (#6911).
+        // A grant whose walker comes no nearer its end is taken back (#6911), sooner at a step (#10258).
+        let step = link.kind == Kind::Step;
+        let held = if step { STEP_HELD } else { HELD };
         if let Some(g) = s.granted
             && let Some((end, gap)) = (0..2u8).find_map(|e| {
                 f.waiting[usize::from(e)]
@@ -187,10 +206,11 @@ impl Turns {
         {
             if gap + NEARER <= s.nearer.1 {
                 s.nearer = (at, gap);
-            } else if at - s.nearer.0 >= HELD {
+            } else if at - s.nearer.0 >= held {
                 s.granted = None;
                 s.taken.insert(g);
                 s.timeline.push(Turn::TakenBack { at, who: g, end });
+                s.unused = step;
             }
         }
         // Who waits, and since when: one no longer waiting is dropped.
@@ -201,6 +221,13 @@ impl Turns {
         }
         s.taken
             .retain(|w| f.waiting.iter().flatten().any(|x| x.1 == *w));
+        s.stood |= step
+            && !narrow(link)
+            && s.waits
+                .values()
+                .map(|w| w.0)
+                .min()
+                .is_some_and(|first| at - s.nearer.0.max(first) >= STEP_HELD);
         // Those whose turn was taken back wait behind every other at their end.
         let waiting: [Vec<(i64, Id)>; 2] = f.waiting.clone().map(|v| {
             let rest: Vec<(i64, Id)> = v
@@ -212,8 +239,16 @@ impl Turns {
         });
         let waits = [!waiting[0].is_empty(), !waiting[1].is_empty()];
         let empty = f.inside.is_empty() && s.granted.is_none();
+        // At a step, one direction shut by who stands where it lands, while the other is not, does not last either.
+        let shut = |s: &State, d: u8| {
+            step && s.granted.is_none()
+                && !f.room[usize::from(1 - d)]
+                && f.room[usize::from(d)]
+                && at - s.since.max(s.nearer.0) >= STEP_HELD
+        };
         let spent = |s: &State, d: u8| {
-            waits[usize::from(1 - d)] && (s.entered >= RUN || at - s.since >= RUN_TIME)
+            waits[usize::from(1 - d)]
+                && (s.entered >= RUN || at - s.since >= RUN_TIME || shut(s, d))
         };
         if empty {
             let to = match s.dir {
@@ -230,6 +265,11 @@ impl Turns {
                 s.since = at;
                 s.entered = 0;
                 if let Some(to) = to {
+                    // Nobody has gone by it yet: at a step the turn may pass to and fro between two mouths full of
+                    // people with nowhere to go, and those who wait are still told.
+                    if !step {
+                        s.moved = Some(at);
+                    }
                     s.timeline.push(Turn::Change {
                         at,
                         to,
@@ -259,6 +299,9 @@ impl Turns {
             s.nearer = (at, gap);
             s.entered += 1;
             s.timeline.push(Turn::Grant { at, who, end: d });
+            if !std::mem::take(&mut s.unused) {
+                s.moved = Some(at);
+            }
             // Each waiting longer at that end is passed over once more.
             let since = s.waits.get(&who).map_or(at, |w| w.0);
             for &(_, w) in &waiting[usize::from(d)] {
