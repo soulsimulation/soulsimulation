@@ -74,7 +74,7 @@ void test('a body keeps off as much light as what is there of it', () => {
 });
 
 void test('a tree throws the shade of its trunk: the lowest metres in columns, and of a building nothing', () => {
-  const trunk = new THREE.CylinderGeometry(0.4, 0.4, 8, 32, 40), place = new THREE.Matrix4().makeTranslation(5, 4, 0); trunk.computeBoundingBox(); const all = columnsOf(trunk, place); assert.ok(all.length >= 1 && all.length <= 4, `${all.length} columns`);
+  const trunk = new THREE.CylinderGeometry(0.4, 0.4, 8, 32, 40), place = new THREE.Matrix4().makeTranslation(5, 4, 0); trunk.computeBoundingBox(); const all = columnsOf(trunk, place); assert.ok(all.length >= 1 && all.length <= 4, `${all.length} columns`); assert.ok(all.every((c) => c.on), 'it goes on above them'); const low = new THREE.CylinderGeometry(2, 2, 2.4, 32, 12); low.computeBoundingBox(); assert.ok(columnsOf(low, place).every((c) => !c.on), 'this one ends there');
   for (const c of all) { const at = c.at.clone().applyMatrix4(place); assert.ok(Math.hypot(at.x - 5, at.z) < 0.4 && at.y > 1.4 && at.y < 1.7 && c.high > 1 && c.high < 1.9 && c.wide > 0.1 && c.wide < 0.5); }
   const tree = new THREE.Mesh(trunk, new THREE.MeshStandardMaterial()), hall = thing(80, 30, 60, [0, 15, 0]), bodies = new CastBodies(); tree.position.set(5, 4, 0); tree.castShadow = true;
   bodies.look(sceneOf(tree, hall), new THREE.Vector3(), () => false, 0, true); assert.equal(bodies.count, all.length);

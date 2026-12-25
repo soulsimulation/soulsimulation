@@ -13,7 +13,8 @@
  *  screen-shade.ts takes the result into its own shade.
  *
  *  Bodies are all things that throw a shadow of the sun, whatever they are. One too large for an egg, a tree say, has several:
- *  its lowest metres cut into upright columns. Nothing by day or on phones. */
+ *  its lowest metres cut into upright columns. One that goes on above that has no round top: what it throws gets fainter upwards
+ *  instead, or a trunk's shade on the next trunk would end in an arch. Nothing by day or on phones. */
 import * as THREE from 'three';
 import { lampGives, type LampLaw, type VolumeLamp } from './light-volume.ts';
 import type { LookPassContext } from './registry.ts';
@@ -47,10 +48,10 @@ const CHANNELS = 4;
 /** How large a lamp is whose size nobody knows: its radius, metres. */
 const SMALL = 0.2;
 
-export type CastBody = { at: THREE.Vector3; /** Half its width and height, metres. */ wide: number; high: number; /** 0 to 1: how far its shade has come. */ here: number;
+export type CastBody = { at: THREE.Vector3; /** Half its width and height, metres. */ wide: number; high: number; /** It goes on above that. */ on: boolean; /** 0 to 1: how far its shade has come. */ here: number;
   /** The lamps its shade comes from, kept until it moves or the lamps change, and the most that one of them would take of the light. */ lit: CastLit | null };
 export type CastLit = { by: unknown; at: THREE.Vector3; pairs: CastPair[]; most: number; /** It has moved since it was first seen: it keeps its place while it rests. */ alive: boolean; /** 0 to 1: how far it is among those that are drawn, and what is left of it at this distance. */ rank: number; far: number };
-type Column = { at: THREE.Vector3; wide: number; high: number };
+type Column = { at: THREE.Vector3; wide: number; high: number; on: boolean };
 type Held = CastBody & { mesh: THREE.Mesh; copy: number; /** Its middle, in the mesh's own measure. */ inside: THREE.Vector3; seen: number; /** Half the width and height it goes over to. */ half: number; up: number };
 /** What a batch knows of its copies; three keeps it to itself (still-things.ts reads it too). */
 type Batch = THREE.BatchedMesh & { _instanceInfo: { active: boolean; visible: boolean; geometryIndex: number }[] };
@@ -88,7 +89,7 @@ export function columnsOf(shape: THREE.BufferGeometry, place: THREE.Matrix4): Co
   const out: Column[] = [], home = place.clone().invert(), part = new THREE.BufferGeometry(); part.setAttribute('position', position);
   for (const { of, round } of cells.values()) {
     round.getSize(size); part.setIndex(of); const fills = coverOf([{ shape: part, at: place }], round), wide = Math.max(size.x, size.z) / 2 * fills, high = size.y / 2 * fills;
-    if (wide >= LEAST && high >= LEAST) out.push({ at: round.getCenter(new THREE.Vector3()).applyMatrix4(home), wide: Math.min(wide, COLUMN), high });
+    if (wide >= LEAST && high >= LEAST) out.push({ at: round.getCenter(new THREE.Vector3()).applyMatrix4(home), wide: Math.min(wide, COLUMN), high, on: round.max.y > low + TALL });
   }
   return out;
 }
@@ -159,12 +160,12 @@ export class CastBodies {
     let known = this.columns.get(shape); if (!known) this.columns.set(shape, known = new Map());
     const large = scale.setFromMatrixScale(place).toArray().map((v) => v.toPrecision(2)).join(); let all = known.get(large);
     if (!all) { if (performance.now() > this.until) return; known.set(large, all = columnsOf(shape, place.clone())); }
-    all.forEach(({ at, wide, high }, i) => this.one(`${mesh.id}:${copy}:${i}`, mesh, copy, at, wide, high));
+    all.forEach(({ at, wide, high, on }, i) => this.one(`${mesh.id}:${copy}:${i}`, mesh, copy, at, wide, high, on));
   }
   /** `middle`: in the mesh's own measure. */
-  private one(key: string, mesh: THREE.Mesh, copy: number, middle: THREE.Vector3, wide: number, high: number) {
-    let h = this.held.get(key); if (!h) this.held.set(key, h = { mesh, copy, inside: new THREE.Vector3(), at: new THREE.Vector3(), wide, high, here: 0, seen: 0, half: 0, up: 0, lit: null });
-    h.inside.copy(middle); h.half = wide; h.up = high; h.seen = this.round;
+  private one(key: string, mesh: THREE.Mesh, copy: number, middle: THREE.Vector3, wide: number, high: number, on = false) {
+    let h = this.held.get(key); if (!h) this.held.set(key, h = { mesh, copy, inside: new THREE.Vector3(), at: new THREE.Vector3(), wide, high, on, here: 0, seen: 0, half: 0, up: 0, lit: null });
+    h.inside.copy(middle); h.half = wide; h.up = high; h.on = on; h.seen = this.round;
   }
   /** Where they are in this frame. */
   now(dt: number): Iterable<CastBody> {
@@ -232,19 +233,21 @@ flat varying vec4 vBall, vLamp, vMore, vTo; varying vec2 vUv;
 void main() { vBall = aBall; vLamp = aLamp; vMore = aMore; vTo = aTo; vec2 at = mix( aRect.xy, aRect.zw, position.xy ); vUv = at * 0.5 + 0.5; gl_Position = vec4( at, 0.0, 1.0 ); }`;
 /** Behind the text that knows the small maps (CELLS in screen-shade.ts). */
 const FRAG = /* glsl */`
-// the body's middle and half its width; the lamp and its weight; width for height, the lamp's radius, how far the shade goes, how much; the channel
+// the body's middle and half its width; the lamp and its weight; width for height (below 0: it goes on above), the lamp's radius, how far the shade goes, how much; the channel
 flat varying vec4 vBall, vLamp, vMore, vTo;
 uniform sampler2D tSide; uniform sampler3D uVolume;
 uniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight, uLampFalls[ 2 ]; uniform float uLampLimit; // how a lamp's light falls off, in up to two parts: strength, metres it reaches, how blunt
 void main() {
 	ivec2 cell = ivec2( gl_FragCoord.xy ); float away = shadeAway( cell ); gl_FragColor = vec4( 0.0 ); if ( away > 1e5 ) return;
 	// measured in half widths of the body, and squeezed until it is as high as it is wide
-	vec3 here = lookWorld( shadeAt( cell, away ) ), v = vLamp.xyz - here, own = vec3( 1.0, vMore.x, 1.0 ) / vBall.w, to = v * own, q = ( here - vBall.xyz ) * own;
-	float t = - dot( q, to ) / dot( to, to ); if ( t <= 0.0 || t >= 1.0 ) return; // the body is behind the point, or behind the lamp
+	vec3 here = lookWorld( shadeAt( cell, away ) ), v = vLamp.xyz - here, own = vec3( 1.0, abs( vMore.x ), 1.0 ) / vBall.w, to = v * own, q = ( here - vBall.xyz ) * own;
+	float t = - dot( q, to ) / dot( to, to ), faint = 1.0;
+	if ( vMore.x < 0.0 && q.y + to.y * t > 0.0 ) { t = - dot( q.xz, to.xz ) / max( dot( to.xz, to.xz ), 1e-6 ); faint = 1.0 - smoothstep( 0.0, 1.0, q.y + to.y * t ); q.y = - to.y * t; } // past its upper half: only how far to the side
+	if ( t <= 0.0 || t >= 1.0 || faint <= 0.0 ) return; // the body is behind the point, or behind the lamp
 	float d = length( v ), gone = t * d; if ( gone > vMore.z ) return;
 	float w = max( vMore.y * t, 1.5 * away * shadeTexel() ) / vBall.w, past = length( q + to * t ); if ( past >= 1.0 + w ) return;
 	float hidden = ( 1.0 - smoothstep( abs( 1.0 - w ), 1.0 + w, past ) ) * min( 1.0, 1.0 / ( w * w ) );
-	hidden *= smoothstep( 0.0, 0.4, t * length( to ) ) * ( 1.0 - smoothstep( 0.6, 1.0, gone / vMore.z ) ); // not on the body's own bright side
+	hidden *= faint * smoothstep( 0.0, 0.4, t * length( to ) ) * ( 1.0 - smoothstep( 0.6, 1.0, gone / vMore.z ) ); // not on the body's own bright side
 	vec3 side = mat3( uLookToWorld ) * texelFetch( tSide, cell, 0 ).xyz, p = ( here + side * uVolumePush - uVolumeMin ) / uVolumeSize;
 	if ( any( notEqual( p, clamp( p, 0.0, 1.0 ) ) ) ) return;
 	// this lamp's part of the light the volume gives here, by the law it is filled with
@@ -314,7 +317,7 @@ export class LampCast {
     near.sort((a, b) => b.score - a.score);
     // the shade of the last ones has run out where the first stands that is left out, and goes there in time: none comes or goes at once
     const out = near[most]?.score ?? 0; let k = 0;
-    for (const { body: { at, wide, high, here }, lit, score } of near) {
+    for (const { body: { at, wide, high, on, here }, lit, score } of near) {
       const goal = k++ < most && score > out ? out > 0 ? smooth(1, 1.3, score / out) : 1 : 0; lit.rank += (goal - lit.rank) * ease; if (goal === 0 && lit.rank < 0.02) lit.rank = 0;
       if (!(lit.rank > 0) || !(score > 0) || n > LAMPS * (most + SPARE - 1)) continue;
       const rank = lit.rank * lit.far, large = Math.max(wide, high), before = n;
@@ -325,7 +328,7 @@ export class LampCast {
         end.set(at.x - l.x, at.y - l.y, at.z - l.z).multiplyScalar(long / d).add(at);
         if (!castRect(at, large, end, large + (large + own) * long / d, this.toScreen, rect)) continue;
         const c = this.channels[lamp]; rects.setXYZW(n, rect.x, rect.y, rect.z, rect.w); balls.setXYZW(n, at.x, at.y, at.z, wide); from.setXYZW(n, l.x, l.y, l.z, l.weight);
-        more.setXYZW(n, wide / high, own, long, much * here * rank); to.setXYZW(n, +(c === 0), +(c === 1), +(c === 2), +(c === 3)); n++;
+        more.setXYZW(n, (on ? -wide : wide) / high, own, long, much * here * rank); to.setXYZW(n, +(c === 0), +(c === 1), +(c === 2), +(c === 3)); n++;
       }
       if (n > before) bodies++;
     }
