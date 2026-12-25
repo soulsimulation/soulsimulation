@@ -140,8 +140,8 @@ const COLOUR = /* glsl */`
 /** What stands up from it takes the light: from its height at the points beside this one, as a bump map does. */
 const LIGHT = /* glsl */`
 {
-  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), a = cross(sy, normal), b = cross(normal, sx); float det = dot(sx, a);
-  normal = normalize(abs(det) * normal - sign(det) * (dFdx(softHigh) * a + dFdy(softHigh) * b));
+  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition); float hx = dFdx(softHigh), hy = dFdy(softHigh);
+  if (uMore.x + uMore.w + uWet.y + uWet.z > 0.0) { vec3 a = cross(sy, normal), b = cross(normal, sx); float det = dot(sx, a); normal = normalize(max(abs(det), 1e-9) * normal - sign(det) * (hx * a + hy * b)); }
 }`;
 const made = new Map<string, THREE.MeshStandardMaterial>();
 export function softGround(of: SoftGround): THREE.MeshStandardMaterial {

@@ -23,11 +23,14 @@ const LET_GO_GLSL = `{ vec2 wo = cameraPosition.xz - uBed.xy, wr = vWaterWorld.x
   diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, wd); }`;
 /** How little of its bed a far land's sea lets through (`sea.murk`): 1 none. */
 export const seaMurk = (sea: { murk?: unknown }): number => (typeof sea.murk === 'number' ? Math.max(0.3, Math.min(1, sea.murk)) : 0.86);
+/** #10681: a sea that is shallow and still: `calm` 0 (as ever) to 1; `shallow` its colour where one still sees the bed. */
+export type SeaCalm = { calm: number; shallow: string };
+export const seaCalm = (sea: { calm?: unknown; shallow?: unknown }): SeaCalm | null => (typeof sea.calm === 'number' && sea.calm > 0 ? { calm: Math.min(1, sea.calm), shallow: typeof sea.shallow === 'string' ? sea.shallow : '#6f7a68' } : null);
 export type SeaBed = { x: number; z: number; r: number };
 /** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the view's end). */
-export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: SeaBed | null } = {}): THREE.MeshStandardMaterial {
-  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, bed = opts.letGo ?? null;
-  const key = `${flow}|${color}|${opacity}|${bed ? `${bed.x} ${bed.z} ${bed.r}` : ''}`;
+export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: SeaBed | null; still?: SeaCalm | null } = {}): THREE.MeshStandardMaterial {
+  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, bed = opts.letGo ?? null, still = opts.still ?? null;
+  const key = `${flow}|${color}|${opacity}|${bed ? `${bed.x} ${bed.z} ${bed.r}` : ''}${still ? `|${still.calm} ${still.shallow}` : ''}`;
   const hit = cache.get(key); if (hit) return hit;
   // flowing water: a softer glint (no white glare bands at grazing angles)
   const m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: flow > 0 ? 0.34 : 0.18, metalness: flow > 0 ? 0.06 : 0.12, side: THREE.DoubleSide, depthWrite: false });
@@ -67,15 +70,61 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
       // W5: the cap comes before the fog, so it caps the glint, not the fog: after it, a far lake in rain or fog was
       // clamped back to blue-grey and drew as a flat unfogged quad while the land around it faded into the fog
       .replace('#include <fog_fragment>', '  gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow > 0.0 ? vec3(0.58, 0.74, 0.84) : mix(vec3(0.7, 0.8, 0.87), vec3(0.42, 0.56, 0.66), smoothstep(45.0, 150.0, length(vWaterWorld - cameraPosition))));\n#include <fog_fragment>');
+    if (still) calmWater(shader, still);
     if (!bed) return;
     shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: new THREE.Vector3(bed.x, bed.z, bed.r) };
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;')
       .replace('#include <opaque_fragment>', LET_GO_GLSL + '\n#include <opaque_fragment>')
       .replace('#include <fog_fragment>', `#ifdef USE_FOG\n  { float air = fogDensity * min(vFogDepth, ${AIR_CAP_M}.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-air * air)); }\n#endif`);
   };
-  m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${bed ? '-let-go' : ''}`;
+  m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${still ? '-calm' : ''}${bed ? '-let-go' : ''}`;
   cache.set(key, m);
   return m;
+}
+
+/** What makes it calm: no rolling waves and no white dashes, but breath-fine ripples in patches with smooth water between
+ *  them; by the shore one sees the bed through it. Its corners carry how far the shore is (`shoreWater`; far off where none says so). */
+function calmWater(shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }, of: SeaCalm) {
+  shader.uniforms.uCalm = { value: of.calm }; shader.uniforms.uShallow = { value: new THREE.Color(of.shallow) };
+  const put = (a: string, b: string) => { if (!shader.fragmentShader.includes(a)) throw new Error(`water: no ${a.slice(0, 40)}`); shader.fragmentShader = shader.fragmentShader.replace(a, b); };
+  put('#include <common>', `#include <common>
+uniform float uCalm; uniform vec3 uShallow;
+float calmHash(vec2 p){ p = fract(mod(p, 512.0) * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13 + p.y); }
+vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f); float a = calmHash(i), b = calmHash(i + vec2(1, 0)), c = calmHash(i + vec2(0, 1)), d = calmHash(i + vec2(1, 1));
+  return vec3(a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y, du * (vec2(b - a, c - a) + (a - b - c + d) * u.yx)); }`);
+  put('vec3 wn = normalize(', `float ruffled = smoothstep(0.35, 0.7, calmNoise(p / vec2(90.0, 34.0) + uTime * 0.006).x), a1 = length(fwidth(p));
+        vec2 r1 = calmNoise(p * vec2(1.1, 1.9) + vec2(uTime * 0.35, uTime * 0.21)).yz * (1.0 - smoothstep(0.25, 0.9, a1)) + calmNoise(p * vec2(2.9, 4.6) - vec2(uTime * 0.5, uTime * 0.33)).yz * 0.6 * (1.0 - smoothstep(0.08, 0.3, a1));
+        g = mix(g, r1 * (0.012 + 0.05 * ruffled), uCalm);
+        vec3 wn = normalize(`);
+  put('sparkle * (uFlow > 0.0 ? 0.12 : 0.2)', 'sparkle * (uFlow > 0.0 ? 0.12 : 0.2 * (1.0 - uCalm))');
+  // the bed shows through the first metres and tints the next; a wavering line, not a painted one
+  put('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, mix(0.2, 0.42, smoothstep(10.0, 400.0, length(vWaterWorld - cameraPosition))), uCalm);');
+  put('// soft broken streaks, not a W across the bed', `// soft broken streaks, not a W across the bed
+        { float off = vWaterUv.x + (calmNoise(vWaterWorld.xz / 21.0).x - 0.5) * min(vWaterUv.x, 14.0), film = smoothstep(0.0, 9.0, off), deep = smoothstep(3.0, 58.0, off);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uShallow, uCalm * (1.0 - deep)); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm); }`);
+  // a glint that grows bright softly: a plate with a hard rim is what a mere limit makes of it
+  put('gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow', 'float shine = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), over = max(shine - 0.6, 0.0); vec3 soft = gl_FragColor.rgb * (min(shine, 0.6) + over / (1.0 + over * 2.0)) / max(shine, 1e-4); gl_FragColor.rgb = uCalm > 0.0 ? mix(min(gl_FragColor.rgb, vec3(0.7, 0.8, 0.87)), soft, uCalm) : min(gl_FragColor.rgb, uFlow');
+}
+type V2 = readonly [number, number];
+const SHORE_AT = [0, 3, 9, 24, 60];
+/** Flat water in an outline whose corners say how far the shore is: strips along it, one surface beyond them. A side whose two
+ *  ends lie outside `world` (x0, z0, x1, z1) is no shore: the water goes on there. */
+export function shoreWater(area: readonly V2[], world: readonly [number, number, number, number]): THREE.BufferGeometry {
+  let turn = 0; area.forEach((a, i) => { const b = area[(i + 1) % area.length]; turn += a[0] * b[1] - b[0] * a[1]; }); const poly = turn > 0 ? [...area] : [...area].reverse(), n = poly.length;
+  const out = ([x, z]: V2) => x < world[0] || z < world[1] || x > world[2] || z > world[3], shore = poly.map((a, i) => !(out(a) && out(poly[(i + 1) % n])));
+  const inward = poly.map((p, i): V2 => {   // to the middle between its two sides; where the shore ends, the strips end in a point
+    const side = (k: number): V2 => { const a = poly[(k + n) % n], b = poly[(k + 1 + n) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; };
+    const was = shore[(i + n - 1) % n], is = shore[i]; if (!was || !is) return [0, 0];
+    const a = side(i - 1), b = side(i), x = a[0] + b[0], z = a[1] + b[1], l = Math.hypot(x, z) || 1, k = Math.min(1.5, 2 / l); return [(x / l) * k, (z / l) * k];
+  });
+  const at = (i: number, m: number): [number, number] => [poly[i][0] + inward[i][0] * m, poly[i][1] + inward[i][1] * m], pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const put = (p: V2, m: number) => { pos.push(p[0], 0, p[1]); uv.push(m, 0); return pos.length / 3 - 1; };
+  const rows = SHORE_AT.map((m) => poly.map((_, i) => put(at(i, m), shore[i] || shore[(i + n - 1) % n] ? m : 999)));
+  for (let k = 1; k < rows.length; k++) for (let i = 0; i < n; i++) if (shore[i]) { const j = (i + 1) % n; idx.push(rows[k - 1][i], rows[k][i], rows[k - 1][j], rows[k - 1][j], rows[k][i], rows[k][j]); }
+  const last = rows.at(-1)!, flat = last.map((v) => new THREE.Vector2(pos[v * 3], pos[v * 3 + 2]));
+  const rest = last.map((v) => put([pos[v * 3], pos[v * 3 + 2]], uv[v * 2]));
+  for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(flat, [])) idx.push(rest[a], rest[c], rest[b]);
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); setWaterUv(geo, uv); geo.setIndex(idx); return geo;
 }
 
 /** Give a geometry the attribute the water shader reads (world xz for still water when none is set). */

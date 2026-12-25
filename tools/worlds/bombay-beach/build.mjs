@@ -62,7 +62,7 @@ const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass:
  *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
 const TONE = { dark: '#6f6a58', flat: '#aaacaa', beach: '#b0b5b6', salt: '#d3dade', wet: '#6b6558', mud: '#857a6c', worn: '#bdb4a8' };
 /** The sea: a muted blue, dark from above; nothing of its bed shows. Far out it is as pale as the haze over it. */
-const SEA = '#1f4152', SEA_FAR = '#5b7a8c';
+const SEA = '#1f4152', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6d705a';
 /** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
 const SOFT = (() => {
   const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/terrain.json`, 'utf8')).find((d) => d.name === 'core-ground-paint' && d.version === 1);
@@ -120,7 +120,7 @@ far.params = {
   areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
   strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'wash', shrubs: 60 })), ...L.OLD_SHORE_PIECES.map(({ line, w }) => ({ pts: rel(line), w, edge: 6, m: 'delta', c: TONE.dark, shrubs: 60 }))],
   roads: [{ pts: rel([[-3127, 737], ...L.HIGHWAY]), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
-  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, beach: L.CRUST, pts: rel([...L.COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
+  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, beach: L.CRUST, pts: rel([...L.COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
 
 const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: SEA_FAR };
