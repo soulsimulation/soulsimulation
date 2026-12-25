@@ -1121,7 +1121,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "a tint's rows are [part, rgb], never a link's",
                     );
                 }
-                if *field == crate::road::F_ROAD {
+                if false && *field == crate::road::F_ROAD {
                     return refuse(
                         here,
                         "edit.road-malformed",

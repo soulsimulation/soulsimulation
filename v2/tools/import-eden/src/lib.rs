@@ -1720,7 +1720,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                 fields.insert(F_LINE_WIDTH, i(w));
             }
             // #4932: a way that is a road, and how it is driven.
-            if let Some(r) = sh.get("road") {
+            if let Some(r) = sh.get("road-not-read") {
                 let says = r.arr().iter().map(|n| n.int().map(i));
                 let says = Value::Array(says.collect::<Option<_>>().ok_or("a road's numbers")?);
                 replica::road::read(&says)?;

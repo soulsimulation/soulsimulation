@@ -201,7 +201,7 @@ for (const e of m.entities.values()) {
   const captured = Object.fromEntries(Object.entries({ ...Object.fromEntries(Object.entries((d.state ?? {}) as Record<string, { default?: unknown }>).map(([k, f]) => [k, f?.default])), ...(e.state ?? {}) })
     .filter(([k, v]) => typeof v === 'boolean' || (typeof v === 'number' && Number.isSafeInteger(v)) || (typeof v === 'string' && listed(k, v))));
   if (Object.keys(captured).length) rec.state = captured;
-  if (e.shape) rec.shape = { ...(e.shape.path ? { path: e.shape.path.map(pt) } : {}), ...(e.shape.area ? { area: e.shape.area.map(pt) } : {}), ...(lineWidth(e) !== undefined ? { width: mm(lineWidth(e)!) } : {}), ...(roadOf(e) ? { road: roadOf(e) } : {}) };
+  if (e.shape) rec.shape = { ...(e.shape.path ? { path: e.shape.path.map(pt) } : {}), ...(e.shape.area ? { area: e.shape.area.map(pt) } : {}), ...(lineWidth(e) !== undefined ? { width: mm(lineWidth(e)!) } : {}), ...(false && roadOf(e) ? { road: roadOf(e) } : {}) };
   const geo = isWorldShape ? ((v: number) => mm(v)) : S, G = isWorldShape ? pt : P;
   // Only a solid or surface thing's colliders block, as today's engine bridge takes them (engine-bridge.ts): scenery
   // (decor) is walked through, so a decor mesh's bounds (verdelis-eden's dome glass) never fill the ground under it.
