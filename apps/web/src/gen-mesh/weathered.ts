@@ -18,6 +18,10 @@ export const isLeaves = (material: string | undefined): boolean => material === 
 /** A thin upright pane: its frame is drawn on it. Its corners carry metres from its middle and its half size, not the kit's metres. */
 const PANE = 10, isPane = (sh: KitShape) => sh.material === 'ceramic' && sh.kind === 'box' && !!sh.size && Math.min(sh.size[0], sh.size[2]) <= 0.05 && Math.max(sh.size[0], sh.size[2]) >= 0.8 && sh.size[1] >= 0.4;
 
+/** A flat square of leaves: a cone of four sides and hardly any height. It is cut out as a round spray whose rim runs out in single
+ *  leaves, and lit as a part of a round bush. Its corners carry metres from its middle, in its own plane, and how far it reaches. */
+const SPRAY = 11, isSpray = (sh: KitShape) => isLeaves(sh.material) && sh.kind === 'cone' && sh.segments === 4 && (sh.h ?? 1) <= 0.06;
+
 const NOISE = /* glsl */`
 // The noise of what the weather did (#10723): by place, which may be kilometres from the middle, so its cells repeat after
 // 512 to stay exact; cell is its size in metres and px a pixel's: what is finer than a pixel is its own mean.
@@ -98,6 +102,11 @@ const LEAVES = /* glsl */`
    if(kind<8.5){
     if(hole<mix(.53,.33,smoothstep(0.,.6,facing)))discard;
     c*=(.42+.8*smoothstep(.34,.6,hole))*(.8+.4*tuft);edenBump=hole*.05;edenBumpAmt=near;
+   }else if(kind>10.5){
+    vec2 q=L.xy+fract(ring)*97.;float body=oldNoise(q+9.,vec2(.34),px),leaf2=.5*oldNoise(q,vec2(.07,.055),px)+.5*oldNoise(mat2(.8,.6,-.6,.8)*q+3.,vec2(.05,.09),px);
+    float out1=length(L.xy)/L.z+(body-.5)*.6;hole=.55*leaf2+.45*oldNoise(q+31.,vec2(.19),px);
+    if(out1>1.||hole<mix(.33,.68,smoothstep(.4,1.,out1)))discard;
+    c*=(.42+.8*smoothstep(.34,.6,hole))*(.8+.4*body)*mix(.72,1.05,smoothstep(.2,.9,out1));tuft=body;
    }else{float pleat=oldNoise(vec2(L.x+L.z,L.y*.2),vec2(.05,.4),px);c*=(.6+.55*pleat)*(.82+.3*tuft);}
    float lum=dot(c,vec3(.3,.59,.11));c=mix(c,vec3(lum)*vec3(1.1,1.04,.86),.25);
    diffuseColor.rgb=mix(c,vec3(.46,.37,.265)*.8,.1+.14*clamp(n.y,0.,1.));edenRough=1.7;
@@ -117,9 +126,14 @@ export function weatherShader(shader: { fragmentShader: string; uniforms?: Recor
 export function weatheredAttribute(sh: KitShape, g: THREE.BufferGeometry, offset?: THREE.Vector3): THREE.BufferAttribute {
   const p = g.attributes.position, n = p.count, out = new Float32Array(n * 4), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], from = offset ? offset.toArray() : [0, 0, 0];
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const v = p.array[i * 3 + k] + from[k]; out[i * 4 + k] = v; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
-  const reach = hi.map((v, k) => v - lo[k]), axis = reach.indexOf(Math.max(...reach)), pane = isPane(sh), word = pane ? PANE + (Math.round(Math.abs(sh.at[0] * 7 + sh.at[1] * 13 + sh.at[2] * 29)) % 97) / 100 : axis * 16 + (WEATHERED_AS[(sh.material ?? 'paint') as Material] ?? 0);
+  const reach = hi.map((v, k) => v - lo[k]), axis = reach.indexOf(Math.max(...reach)), pane = isPane(sh), word = pane ? PANE + (Math.round(Math.abs(sh.at[0] * 7 + sh.at[1] * 13 + sh.at[2] * 29)) % 97) / 100 : isSpray(sh) ? SPRAY + (Math.round(Math.abs(sh.at[0] * 7 + sh.at[1] * 13 + sh.at[2] * 29)) % 97) / 100 : axis * 16 + (WEATHERED_AS[(sh.material ?? 'paint') as Material] ?? 0);
   // `turn`: x runs to the right of one who looks out of it, so that the shader finds the window's middle in the world
   if (pane) { const u = reach[0] > reach[2] ? 0 : 2, turn = (u === 0 ? sh.at[2] < 0 : sh.at[0] > 0) ? -1 : 1, size = Math.round(reach[u] * 50) + 1000 * Math.round(reach[1] * 50); for (let i = 0; i < n; i++) { const x = (out[i * 4 + u] - (lo[u] + hi[u]) / 2) * turn, y = out[i * 4 + 1] - (lo[1] + hi[1]) / 2; out.set([x, y, size], i * 4); } }
+  if (isSpray(sh)) {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(sh.pitch ?? 0, sh.yaw ?? 0, sh.roll ?? 0, 'YXZ')), e = [new THREE.Vector3(1, 0, 0).applyQuaternion(q), new THREE.Vector3(0, 0, 1).applyQuaternion(q)], size = sh.r ?? 0.5, at = new THREE.Vector3(...sh.at), v = new THREE.Vector3(), normal = g.attributes.normal ?? new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+    for (let i = 0; i < n; i++) { v.fromArray(out, i * 4).sub(at); const x = v.dot(e[0]), y = v.dot(e[1]); out.set([x, y, size * Math.SQRT1_2], i * 4); v.multiplyScalar(0.8 / size); v.y += 0.55; v.z += Math.sign(sh.at[2]) * 0.3; v.normalize(); normal.setXYZ(i, v.x, v.y, v.z); }
+    g.setAttribute('normal', normal);
+  }
   for (let i = 0; i < n; i++) out[i * 4 + 3] = word;
   return new THREE.BufferAttribute(out, 4);
 }

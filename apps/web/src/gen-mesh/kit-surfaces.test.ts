@@ -253,3 +253,11 @@ test('#10723: a weathered kit has programs of its own, and no other surface prog
   for (let i = 0; i < S.count; i++) if (Math.floor(S.getW(i)) === 10) { panes++; assert.equal(S.getZ(i), 70 + 1000 * 40); assert.ok(Math.abs(Math.abs(S.getX(i)) - 0.7) < 1e-6); } else assert.ok(Math.abs(S.getY(i) - P.getY(i)) < 1e-6);
   assert.equal(panes, 36);
 });
+
+test('#10723: a flat spray of leaves carries its own plane and reach, and is lit as a part of a round bush', async () => {
+  const { weatheredAttribute } = await import('./weathered.ts'), sh = { kind: 'cone', material: 'leaf', pattern: 'weathered', at: [2.25, 1, -0.1], r: 1.55, h: 0.03, segments: 4, yaw: -0.3, pitch: 1.77 } as never as Parameters<typeof weatheredAttribute>[0];
+  const g = new THREE.ConeGeometry(1.55, 0.03, 4, 1).toNonIndexed(); g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(2.25, 1, -0.1), new THREE.Quaternion().setFromEuler(new THREE.Euler(1.77, -0.3, 0, 'YXZ')), new THREE.Vector3(1, 1, 1)));
+  const a = weatheredAttribute(sh, g), normal = g.attributes.normal; let most = 0; assert.ok(a.count / 3 <= 12, `${a.count / 3} triangles`);
+  for (let i = 0; i < a.count; i++) { most = Math.max(most, Math.hypot(a.getX(i), a.getY(i))); assert.ok(Math.abs(a.getZ(i) - 1.55 * Math.SQRT1_2) < 1e-5); assert.equal(Math.floor(a.getW(i)), 11); assert.ok(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 1e-5); }
+  assert.ok(Math.abs(most - 1.55) < 1e-3, 'its corners lie outside the round it is cut to'); assert.ok(normal.getY(0) !== normal.getY(1), 'not lit as a flat plate');
+});
