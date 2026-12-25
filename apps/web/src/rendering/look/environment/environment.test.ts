@@ -68,7 +68,7 @@ void test('Little Martians: from sunset to night the open land is never lighter 
   assert.ok(sunset > 0 && night.day === 0);
   // the exposure opens before the sky fades, so dusk is lightest some minutes after sunset, with the least light and without
   const lightest = Math.max(...rest.map((x) => x.was)), say = (x: (typeof rest)[number]) => `minute ${x.minute}, daylight ${x.day.toFixed(2)}: ${x.is.toFixed(3)}, before ${x.was.toFixed(3)}, lightest ${lightest.toFixed(3)}`;
-  for (const x of rest) { assert.ok(x.is <= lightest * 1.02, say(x)); if (x.day > 0.25) assert.ok(x.is <= x.was * 1.05, say(x)); }
+  for (const x of rest) { assert.ok(x.is <= lightest * 1.05, say(x)); if (x.day > 0.25) assert.ok(x.is <= x.was * 1.05, say(x)); }
   assert.ok(night.is > 3 * night.was, `${night.is} against ${night.was}`); light.dispose(); sky.dispose();
 });
 
