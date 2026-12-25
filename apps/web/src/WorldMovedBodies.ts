@@ -73,7 +73,7 @@ export class WorldMovedBodies {
       // In the picture or not by where it is drawn: the world's height may be metres off that (a sand patch lying high over
       // the flat, a thing put into a hill). By how much is read now and then, not in every frame for all of them.
       const near = this.ball.center.set(x, s.y / 1000, z).distanceTo(this.eye) < FAR;
-      if (near && (now - d.offAt >= LAID_AGAIN || Math.abs(s.y / 1000 - d.offY) > UP)) { d.offAt = now; d.offY = s.y / 1000; d.off = d.ground(x, z, d.offY) - d.offY; }
+      if (near && (jumped || now - d.offAt >= LAID_AGAIN || Math.abs(s.y / 1000 - d.offY) > UP)) { d.offAt = now; d.offY = s.y / 1000; d.off = d.ground(x, z, d.offY) - d.offY; }
       this.ball.center.y += d.off + tall / 2; this.ball.radius = tall + UNEVEN;
       const visible = near && this.view.intersectsSphere(this.ball);
       d.root.visible = visible;

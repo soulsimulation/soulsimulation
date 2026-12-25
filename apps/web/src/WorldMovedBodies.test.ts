@@ -126,10 +126,18 @@ test('#10179: on a floor of its own a body and its feet stand at the floor\'s he
 test('#10179: a body mirrors the scene where no space has a picture of its own', () => assert.equal(mirrorAt(0, 0, 0), null));
 
 test('#10178: a walk the world has metres over the drawn ground is in the picture where it is drawn', () => {
-  const drawn = new WorldMovedBodies(page().load), flat = { ...scenery(), groundAt: () => -2.2 } as Scenery, c = camera();
-  c.position.set(1, -0.7, 5); c.lookAt(1, -3.7, 2); c.updateMatrixWorld(); // close, from above: 2.2 m over it is out of the picture
-  drawn.update([body({ look: null, at: (t) => ({ ...at(t), y: 15 }) })], 0, { camera: c, scenery: flat }, 0);
-  assert.deepEqual([drawn.group.children[0].visible, drawn.group.children[0].children[0].position.y], [true, -2.2]);
+  const drawn = new WorldMovedBodies(page().load), flat = { ...scenery(), groundAt: (x: number) => x < 50 ? -2.2 : 0 } as Scenery, c = camera();
+  const above = (x: number, y: number) => { c.position.set(x, y + 1.5, 5); c.lookAt(x, y - 1.5, 2); c.updateMatrixWorld(); };
+  const seen = (x: number, y: number, t: number, now: number) => {
+    drawn.update([body({ look: null, at: (t) => ({ ...at(t), x: x * 1000, y }) })], t, { camera: c, scenery: flat }, now);
+    return [drawn.group.children[0].visible, drawn.group.children[0].children[0].position.y];
+  };
+  above(1, -2.2); // close, from above: 2.2 m over it is out of the picture
+  assert.deepEqual(seen(1, 15, 0, 0), [true, -2.2]);
+  above(101, 0); // where both agree
+  assert.deepEqual(seen(101, 0, 60_000, 2100), [true, 0]);
+  above(1, -2.2); // the picture's time jumps back: how far off it is drawn is read at once
+  assert.deepEqual(seen(1, 15, 0, 2116), [true, -2.2]);
   drawn.dispose();
 });
 
