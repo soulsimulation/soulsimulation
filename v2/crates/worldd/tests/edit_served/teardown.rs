@@ -1359,7 +1359,7 @@ fn teardown_wrong_a_two_by_four_under_a_sheet_is_refused_naming_the_sheet() {
 /// it would leave hanging, not by the Soul on the deck: `support.none`: "10:75 would hang by its joint to 10:65; it
 /// needs 2 joined to parts that stand" (the brief's `part.stood-on` is checked after support). Its lowering is gap 6.
 #[test]
-#[ignore = "gap: refused support.none before part.stood-on"]
+#[ignore = "gap #10485: refused support.none before part.stood-on"]
 fn gap_a_frame_under_a_soul_on_the_deck_is_refused_support_none_not_part_stood_on() {
     let mut k = Bay::built("tdw2");
     k.walk(

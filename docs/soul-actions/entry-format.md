@@ -594,7 +594,7 @@ engine binds the take as the make, then the stock's count by -1, [#6369](https:/
 so each take leaves one fewer and nothing is made from nothing. A world's stock file starts each copy at its row's `count`.
 A stock fills again only by a form, never by a key (a `refill` key is refused): its take arms a world form by the `timer`
 change, and that form sets the count; arming it again moves its time, so it comes a fixed time after the last take (the
-market stall's `restock`, 600 s). A take from an empty stock is refused by its need. So a copy may start at 0 only when something other than its own take refills it (a Soul's act, a world form another form arms, or another kind's act that moves some in): a restock only the take arms never starts from empty (`refillFromEmpty`, checked over every kind and world stock file by `tools/entry/stock.test.mjs`, #8421). The check gate's `makes` rule counts the stock as what pays for it. Stock is free to
+market stall's `restock`, 600 s). A take from an empty stock is refused by its need. A stock at 0 whose take arms such a restock is filled by the world itself, as late as if one had just been taken ([#10483](https://github.com/soulsimulation/soulsimulation/issues/10483), under "A form"); one begun low but not at 0 stays as it was set until somebody takes from it. The library's own kinds and world stock files still start a copy at 0 only when something other than its own take refills it (a Soul's act, a world form another form arms, or another kind's act that moves some in), so that nobody finds it empty at first (`refillFromEmpty`, checked by `tools/entry/stock.test.mjs`, #8421). The check gate's `makes` rule counts the stock as what pays for it. Stock is free to
 take; buying, lending and debts are not here. A kind whose contents are
 closed lists `count` in `closed.fields` and shows its stock only once opened (`stockOf` answers `null` until then; a shelf
 or a stall is always open). The cases are `packages/form-rules/cases/stock/stock.json`. On the new engine
@@ -1236,6 +1236,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   it sets one. Watering a planter arms its growth steps this way, so watering again never moves the next step later
   ([#6372](https://github.com/soulsimulation/soulsimulation/issues/6372)). Its event is written either way. The
   timer's form still checks its own needs when it fires.
+  A stock's refill needs no act to begin ([#10483](https://github.com/soulsimulation/soulsimulation/issues/10483)): where
+  an act takes from a whole number and sets the timer of a world form that fills it again (no steps, no need but counts
+  `at_most` so many, `set` to a number or `by` more), the world sets that timer itself where the count is no more than
+  the form's `at_most` needs say, or, for a form with no need, at its `min`, and none is pending: after an edit or an undo
+  as after the act, and in a world that starts so. It is due after the least `after_us` its acts say, one second at least.
+  A count with no such need that is above its `min` stays as it was set until an act takes from it.
 - **effects**, each a generic change plus a named event (contract T6): `set`, `reparent` (the actor, this thing or a
   `thing` argument, into a slot, the actor's hand or `here`, loose in the actor's place: holding is a change of
   parent), `link` (`from`: `actor`, or `{"next": <role>}`, #6485: the holder of that role who joined next after the
