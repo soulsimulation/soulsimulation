@@ -1,0 +1,31 @@
+# Trial, never merged: two builds archive the same worlds, call by call; served worlds go from one to the other and back.
+name: trial-rd-minute-fork
+on: { push: { branches: [trial/rd-minute-fork] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: trial-rd-minute-fork, cancel-in-progress: true }
+env: { BRAIN_MODE: fake, HEAD: 4f3ddc163404c763e7b95d5b141ea3e9345e88fd, BASE: dfeb235fb9faeba3868caaf097835714a7720bd2 }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  fork:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: trial }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: head, ref: 4f3ddc163404c763e7b95d5b141ea3e9345e88fd }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bin-new, path: a/new, run-id: '51776062713', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: same, path: t, run-id: '51794827415', github-token: '${{ github.token }}' }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm', package_json_file: head/package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: This build
+        run: |
+          tar xzf a/new/bin.tgz -C a/new; ls a/new/bin; (cd head && pnpm install --frozen-lockfile | tail -1); cd head/v2
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          cargo build --release --locked -q -p worldd --bin worldd 2>&1 | tail -1; cargo build --release --locked -q -p templates --bin templates 2>&1 | tail -1; ls -la target/release/worldd target/release/templates
+      - name: Served by one and the other
+        run: bash trial/.local/rd/fork.sh
