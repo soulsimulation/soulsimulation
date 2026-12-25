@@ -2327,6 +2327,9 @@ fn groups_of_things_taken_away_and_brought_back_equal_the_whole() {
                     if spread { "all over" } else { "about one place" },
                     d.len()
                 );
+                for d in d.iter().take(3) {
+                    println!("  {d:.600}");
+                }
                 assert_ne!(why, Some(ALONE), "{world} {round}: {what}");
                 wrong.extend(d.into_iter().take(3).map(|d| format!("{world} {round} {what}: {d:.300}")));
             }
