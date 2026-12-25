@@ -35,7 +35,7 @@ const CLOUDS = /* glsl */` if(d.y>0.0&&uCloud.x>0.0){
   thick=1.15*(1.0-exp(-1.7*thick));
   // the page's two cloud colours: between open sky its sunlit one is whiter under a high sun, and its shade takes some of the blue
   vec3 bright=mix(uCloudLit,vec3(dot(uCloudLit,vec3(.2126,.7152,.0722))),.7*day*(1.0-low)*(1.0-closed));
-  vec3 dark=mix(mix(uCloudShade,bright,.2*(1.0-low)),uZenith,(.3+.25*low)*(1.0-.8*closed));bright*=1.07;
+  vec3 dark=mix(mix(uCloudShade,bright,.2*(1.0-low)),uZenith,(.28+.1*low)*(1.0-.8*closed));bright*=1.07;
   vec3 below=mix(bright*.97,dark,min(thick+low*.25,1.05));
   vec3 side=mix(mix(dark,bright,.5-.35*low),bright,lit),top=mix(mix(dark,bright,.72-.4*low),bright*1.04,lit);
   // the foot is nearest; where it is open one sees the side, and behind that the top
