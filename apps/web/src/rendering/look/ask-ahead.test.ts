@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { askAhead } from './ask-ahead.ts';
 import { FirstPicture } from './first-picture.ts';
-import { registerLookPatch } from './registry.ts';
+import './groups/ground.ts';
+import { lookFrames, registerLookPatch } from './registry.ts';
 import { LookNext } from './runtime.ts';
 
 const GL = { VERSION: 0x1f02, SHADING_LANGUAGE_VERSION: 0x8b8c, SCISSOR_BOX: 0x0c10, VIEWPORT: 0x0ba2, LINK_STATUS: 0x8b82, FRAMEBUFFER_COMPLETE: 0x8cd5, ACTIVE_UNIFORMS: 0x8b86, ACTIVE_ATTRIBUTES: 0x8b89, TRIANGLES: 4 };
@@ -29,9 +30,9 @@ const thing = (m: THREE.Material, x = 0, y = 0, z = 0) => { const o = new THREE.
 const pause = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
 const until = async (done: () => boolean) => { for (let i = 0; i < 60 && !done(); i++) await pause(20); };
 function begin(t: { after(fn: () => void): void }) {
-  const all = canvas(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), sun = new THREE.DirectionalLight(), state = { going: true, view: camera as THREE.Camera | null, dressed: [] as string[] };
+  const all = canvas(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), sun = new THREE.DirectionalLight(), state = { going: true, view: camera as THREE.Camera | null, dressed: [] as string[], round: 0, instead: (_m: THREE.Material): THREE.Material | null => null };
   camera.position.z = 20; camera.updateMatrixWorld(); scene.add(sun);
-  const run = askAhead({ renderer: all.renderer, scene, view: () => state.view, dress: (m) => { state.dressed.push(m.name); if (m.userData.dressed) return; m.userData.dressed = true; m.defines = { ...m.defines, LOOK: '' }; m.needsUpdate = true; }, going: () => state.going });
+  const run = askAhead({ renderer: all.renderer, scene, view: () => state.view, dress: (m) => { state.dressed.push(m.name); if (m.userData.dressed) return; m.userData.dressed = true; m.defines = { ...m.defines, LOOK: '' }; m.needsUpdate = true; }, going: () => state.going, round: () => state.round, instead: (m) => state.instead(m) });
   t.after(() => { state.going = false; });
   return { ...all, scene, camera, sun, state, end: async () => { state.going = false; await run; } };
 }
@@ -91,4 +92,26 @@ void test('the look asks ahead until the first frame begins, also while a world 
       const { linked } = seen; assert.equal(linked, 3, 'the one that was dressed too early is asked for once more, by the draw'); scene.add(thing(kind(6))); await pause(160); assert.equal(seen.linked, linked, 'from here on the frames ask'); look.dispose();
     }
   } finally { off(); }
+});
+
+void test('a pool that got its places later is looked at again, and when the world stands everything that was out of the picture; what only throws a shadow is never asked for', async (t) => {
+  const w = begin(t), { seen, scene, state, make } = w, at = new THREE.Matrix4(), pool = new THREE.InstancedMesh(box, kind(0), 8), late = thing(kind(1)), proxy = thing(kind(2)); proxy.userData.shadowProxy = true;
+  pool.count = 1; pool.setMatrixAt(0, at.makeScale(0, 0, 0)); late.scale.setScalar(0); scene.add(pool, late, proxy); await pause(200); assert.equal(seen.linked, 0, 'nothing has a size yet');
+  pool.setMatrixAt(0, at.makeTranslation(1, 0, 0)); pool.instanceMatrix.needsUpdate = true; late.scale.setScalar(1); await until(() => seen.linked > 0); await pause(120); assert.equal(seen.linked, 1, 'the pool, at the same count'); make();
+  state.round++; await until(() => seen.linked > 1); await pause(120); assert.equal(seen.linked, 2, 'and what grew to its size'); make(); await w.end();
+});
+
+void test('where the look will put its own material on a thing, that one is asked for and not the page\'s; the copy made later finds the program', async (t) => {
+  const w = begin(t), { seen, scene, state, make } = w, page = kind(0), copy = () => { const m = page.clone(); m.defines = { ...m.defines, OWN: '' }; return m; }, o = thing(page); let copies = 0; state.instead = (m) => m === page ? (copies++, copy()) : null;
+  scene.add(o); await until(() => seen.linked > 0); await pause(150); make(); assert.deepEqual([seen.linked, copies], [1, 1], 'once'); await w.end();
+  o.material = copy(); o.material.defines = { ...o.material.defines, LOOK: '' }; firstPicture(w); assert.deepEqual([seen.linked, seen.held], [1, 0], 'no other program');
+});
+
+void test('the ground: a copy as the look will wear it is asked for before the first frame, the page\'s own stays as it is and may still get its picture', async (t) => {
+  const { seen, make, renderer } = canvas(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), m = new THREE.MeshStandardMaterial(), o = thing(m), sun = new THREE.DirectionalLight(); m.name = 'x:ground'; camera.position.z = 20; camera.updateMatrixWorld(); scene.add(sun, o);
+  const gone: string[] = [], look = new LookNext({ worldId: 'w', tier: 'full', search: '', renderer, scene, available: true, on: true, worlds: { w: { ground: { of: ['x:ground'] } } }, firstView: () => camera }); t.after(() => look.dispose());
+  const own = () => (renderer.info.programs as unknown as { type: string; cacheKey: string }[]).filter((p) => p.type === 'MeshStandardMaterial'); await until(() => own().length > 0); make(); await pause(150); make(); assert.equal(own().length, 1, 'once'); assert.match(own()[0].cacheKey, /ground/); assert.equal(seen.held, 0); assert.equal(o.material, m, 'not swapped'); assert.doesNotMatch(m.customProgramCacheKey(), /ground/, 'and not dressed');
+  const ground = lookFrames().find((f) => f.id === 'ground')!, ctx = { record: look.record, tier: 'full' as const }, trial = ground.ahead!(m, o, ctx)!; trial.addEventListener('dispose', () => { gone.push('trial'); });
+  assert.notEqual(trial, m); assert.equal(trial.name, 'look ground'); assert.equal(ground.ahead!(trial, o, ctx), null, 'nor a copy of a copy'); assert.equal(ground.ahead!(kind(3), thing(kind(3)), ctx), null, 'nor anything else'); assert.equal(ground.ahead!(m, o, { ...ctx, tier: 'phone' }), null);
+  look.dispose(); assert.deepEqual(gone, ['trial'], 'the look goes, and the copies with it');
 });

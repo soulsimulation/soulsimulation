@@ -59,7 +59,7 @@ export class LookNext {
   /** Programs of things beside the first picture are still to come; and which arrival that is about. */
   private behind = false; /** Frames begun since the cover went; 0: it is up. */ private uncovered = 0; private arrival = 0;
   /** No frame of the world was drawn yet: it is being built, or stands and waits for its first data. What stands is dressed and asked for (ask-ahead.ts). */
-  private unseen = false;
+  private unseen = false; private scans = 0;
   private halfFloat: boolean | null = null; private camera: THREE.Camera | null = null; private light: LookFrameContext['light'] | null = null;
   /** three makes a new one when a lost graphics context has come back. */
   private shadowPass: THREE.WebGLRenderer['shadowMap'] | null = null;
@@ -85,8 +85,8 @@ export class LookNext {
   }
   private askAhead() {
     const { renderer, scene, tier, firstView } = this.options; if (!firstView || tier !== 'full' || arrivalOver() || !this.first.attach(renderer)) return;
-    this.unseen = true; const mine = this.arrival;
-    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), going: () => this.unseen && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
+    this.unseen = true; const mine = this.arrival, instead = (m: THREE.Material, o: THREE.Object3D) => { for (const f of this.features) if (f.ahead) try { const worn = f.ahead(m, o, { record: this.record, tier }); if (worn) return worn; } catch (e) { lookWarn(f.id, e); } return null; };
+    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), instead, round: () => this.scans, going: () => this.unseen && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {
@@ -100,7 +100,7 @@ export class LookNext {
    *  features go first: what they put there is among them. */
   scan(root: THREE.Object3D) {
     if (!this.on) return;
-    if (root === this.options.scene) this.beforeLink();
+    if (root === this.options.scene) { this.scans++; this.beforeLink(); }
     root.traverse((o) => { const m = (o as THREE.Mesh).material; if (Array.isArray(m)) for (const one of m) this.meet(one, o); else if (m) this.meet(m, o); });
   }
   private readonly askLink = (root: THREE.Object3D) => { if (this.options.tier === 'full' && !arrivalOver()) return false; this.scan(root); return true; };

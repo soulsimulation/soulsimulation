@@ -20,24 +20,29 @@ export type Ahead = { renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   /** Where the first picture will be seen from; null: nobody knows yet, and nothing is asked for. */
   view: () => THREE.Camera | null;
   dress: (m: THREE.Material, o: THREE.Object3D) => void;
+  /** What the look will put on this thing in place of its own material with the first frame; null: nothing. */
+  instead?: (m: THREE.Material, o: THREE.Object3D) => THREE.Material | null;
+  /** Another number: the world has come to stand, and what was out of the picture before is looked at once more. */
+  round?: () => number;
   /** False once the first frame begins: from then on the frames ask for themselves. */
   going: () => boolean };
 
-export async function askAhead({ renderer, scene, view, dress, going }: Ahead): Promise<void> {
+export async function askAhead({ renderer, scene, view, dress, going, instead = () => null, round = () => 0 }: Ahead): Promise<void> {
   const programs = renderer.info.programs as unknown as Program[] | null; if (!programs) return;
-  let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [];
+  let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [], stood = round();
   for (;;) {
     await new Promise((r) => { setTimeout(r, EVERY_MS); }); if (!going()) return;
     making = making.filter((p) => programs.includes(p) && p.isReady?.() === false); if (making.length >= AT_ONCE) continue;
     const from = view(); if (!from) continue;
+    if (stood !== round()) { stood = round(); known = new WeakMap(); }
     const seen = picture(from), todo: { material: THREE.Material; object: THREE.Object3D; kind: string; away: number }[] = [];
     let now = `${renderer.toneMapping} ${renderer.shadowMap.enabled} ${renderer.shadowMap.type} ${!!scene.fog} ${scene.environment?.id} `;
     const look = (object: THREE.Object3D) => {
       if (!object.visible) return;
       if ((object as THREE.Light).isLight) now += object.type + (object.castShadow ? '! ' : ' ');
-      const { material, count = 0 } = object as THREE.InstancedMesh;
-      if (material) {
-        let k = known.get(object); if (!k || k.material !== material || k.count !== count) known.set(object, k = { material, count, kind: kindOf(object), away: awayFrom(object, seen) });
+      const { material, count = 0, instanceMatrix } = object as THREE.InstancedMesh, { version = 0 } = instanceMatrix ?? {};
+      if (material && !object.userData.shadowProxy) {
+        let k = known.get(object); if (!k || k.material !== material || k.count !== count || k.away === null && k.version !== version) known.set(object, k = { material, count, version, kind: kindOf(object), away: awayFrom(object, seen) });
         if (k.away !== null) for (const m of Array.isArray(material) ? material : [material]) { const had = asked.get(m); if (had?.version !== m.version || !had.kinds.has(k.kind)) todo.push({ material: m, object, kind: k.kind, away: k.away }); }
       }
       for (const c of object.children) look(c);
@@ -49,8 +54,8 @@ export async function askAhead({ renderer, scene, view, dress, going }: Ahead): 
     for (const { material, object, kind } of todo) {
       if (making.length >= AT_ONCE || performance.now() >= until) break;
       let had = asked.get(material); if (had?.version === material.version && had.kinds.has(kind)) continue; // by the thing before it
-      const { length } = programs; dress(material, object);
-      try { renderer.compile(Object.create(object, { children: { value: [] } }) as THREE.Object3D, from, scene); } catch { /* the draw asks */ }
+      const { length } = programs, worn = instead(material, object) ?? material; dress(worn, object);
+      try { renderer.compile(Object.create(object, { children: { value: [] }, material: { value: worn } }) as THREE.Object3D, from, scene); } catch { /* the draw asks */ }
       if (had?.version !== material.version) asked.set(material, had = { version: 0, kinds: new Set() });
       had.kinds.add(kind); had.version = material.version; // dressing it and three itself count it up
       making.push(...programs.slice(length));
@@ -58,8 +63,8 @@ export async function askAhead({ renderer, scene, view, dress, going }: Ahead): 
   }
 }
 
-/** A thing as it was looked at; and how far from the eye, null: not in the picture. */
-type Known = { material: THREE.Material | THREE.Material[]; count: number; kind: string; away: number | null };
+/** A thing as it was looked at; and how far from the eye, null: not in the picture. A pool of equal things is there before their places are. */
+type Known = { material: THREE.Material | THREE.Material[]; count: number; version: number; kind: string; away: number | null };
 type Picture = { sides: THREE.Plane[]; eye: THREE.Vector3 };
 function picture(camera: THREE.Camera): Picture {
   const f = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);

@@ -160,16 +160,23 @@ const SEEK_MS = 100; let soughtAt = -Infinity, lamp: THREE.DirectionalLight | nu
 
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
  *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
+const copyOf = (was: THREE.Material, over: boolean): THREE.Material => {
+  const now = was.clone(), own = compileUnderLook(was), key = keyUnderLook(was); now.name = 'look ground'; grounds.add(now);
+  if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; }
+  if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } return now;
+};
+/** Copies nobody wears: their programs were asked for before the first frame, and are kept until the ground that is worn has them. */
+let trials: THREE.Material[] = []; const endTrials = () => { for (const m of trials) m.dispose(); trials = []; };
 function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]) {
   worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now);
   for (const mesh of meshes) {
     if (Array.isArray(mesh.material) || grounds.has(mesh.material)) continue;
     const was = mesh.material, over = lookMatches(tended, was, mesh), made = over ? above : copies; let now = made.get(was);
-    if (!now) { now = was.clone(); now.name = 'look ground'; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } grounds.add(now); made.set(was, now); }
+    if (!now) made.set(was, now = copyOf(was, over));
     mesh.material = now; worn.push({ mesh, was, now });
   }
 }
-function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
+function undress() { endTrials(); for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
 function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null;
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
@@ -191,11 +198,15 @@ registerLookFrame({
     if (behind) { soughtAt = -Infinity; readySkyline(renderer, scene, performance.now() + BEHIND_MS); skyline?.linked(); } else behind = behindCard('start', (until) => readySkyline(renderer, scene, until));
     return () => { behind?.(); behind = lamp = null; soughtAt = -Infinity; forget(scene); };
   },
+  ahead(material, object, { record: { ground: v }, tier }) {
+    if (tier !== 'full' || !v.of.length || grounds.has(material) || !lookMatches(v.of, material, object)) return null;
+    const m = copyOf(material, lookMatches(v.tended, material, object)); trials.push(m); return m;
+  },
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot, whole }: LookFrameContext) {
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
-    const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
+    const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180; if (trials.length && arrivalOver()) endTrials();
     detail ??= new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); const grained = detail.draw(renderer, whole); u.uGroundDetail.value = detail.texture;
     map ??= new GroundMap();
     if (changed) {
