@@ -123,7 +123,7 @@ test('after an edit the cover is made again a few things a picture, the old one 
   } finally { performance.now = real; cover.dispose(); }
 });
 
-test('one thing moved there, on, and back again while the cover is being made: the cover is the one a page opened later has', () => {
+for (const thing of ['table', 'meadow']) test(`a ${thing} moved there, on, and back again while the cover is being made: the cover is the one a page opened later has`, () => {
   const real = performance.now, camera = new THREE.PerspectiveCamera(); camera.position.set(-12, 5.7, 0); camera.updateMatrixWorld();
   const page = (model: WorldModel, seq: () => number) => {
     const cover = new GroundCover(() => model, { enabled: true, reason: 'test' }, seq), scene = new THREE.Scene(); cover.bindScene(scene);
@@ -133,13 +133,20 @@ test('one thing moved there, on, and back again while the cover is being made: t
   };
   const [there, on] = [[-17, 9], [-9, 5]];
   try {
-    for (const between of [1, 3, 5]) {
+    for (const between of [1, 3, 5, 7]) {
       const model = fixture(); let seq = 0, ms = 0;
       const edit = (ops: object[]) => { const r = applyBatch(model, { ops } as never, 'god', 1); assert.equal(r.result.accepted, true, JSON.stringify(r.result)); seq++; };
       for (let n = 0; n < 1500; n += 100) edit(Array.from({ length: 100 }, (_, i) => ({ op: 'place', def: 'core/chair@2', name: `far${n + i}`, p: [30 + ((n + i) % 48), 30 + Math.floor((n + i) / 48)] })));
-      edit([{ op: 'place', def: 'core/table@1', name: 'table', p: [-15, 6] }]); const id = model.get('table')!.id;
+      if (thing === 'table') edit([{ op: 'place', def: 'core/table@1', name: 'table', p: [-15, 6] }]);
+      // ground over an outline has no place of its own: the page puts another record under the same id
+      const put = ([x, z]: number[]) => {
+        if (thing === 'table') return edit([{ op: 'move', id: model.get('table')!.id, p: [x, z] }]);
+        model.delete('w.meadow'); seq++;
+        model.insert({ id: 'w.meadow', def: 'core/meadow@1', in: { parent: 'world' }, shape: { area: [[x - 5, z - 5], [x + 5, z - 5], [x + 5, z + 5], [x - 5, z + 5]] } } as never);
+      };
+      if (thing === 'meadow') put([-15, 6]);
       const open = page(model, () => seq); performance.now = () => (ms += 0.5); open.pictures(600);
-      edit([{ op: 'move', id, p: there }]); open.pictures(1); edit([{ op: 'move', id, p: on }]); open.pictures(between); edit([{ op: 'move', id, p: there }]); open.pictures(600);
+      put(there); open.pictures(1); put(on); open.pictures(between); put(there); open.pictures(600);
       performance.now = real; const later = page(model, () => 1); do later.pictures(5); while (later.cover.stats.pending);
       assert.ok(open.drawn() === later.drawn(), `with ${between} pictures between`);
       open.cover.dispose(); later.cover.dispose();
