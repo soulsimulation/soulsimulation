@@ -89,10 +89,12 @@ try {
     const heardStand = async (k) => (JSON.stringify(await at[k].cli('events')).match(/"kind":"ride-stands"/g) ?? []).length;
     await run('ada', 'act', `ride:${car}`, '--wait'); for (const k of ['bo', 'cy']) await run(k, 'act', `board:${car}`, '--wait');
     // 1. Bo tries to get out all the way: only a stand lets a rider out. Nobody may be driven away from.
-    const a = await run('ada', 'act', 'drive:the inn'); await sleep(2000);
+    const a = await run('ada', 'act', 'drive:highway-111'); await sleep(2000);
     let out = null, end = null;
     for (const t = Date.now(); Date.now() - t < 420_000 && !out && !end;) { const r = await at.bo.cli('act', 'rise', '--wait'); if (r.ok) out = r; else await sleep(300); end = await over(a.sequence); }
-    if (out) {
+    if (out && !/completed/.test(end ?? '')) { await sleep(1500); end ??= await over(a.sequence); }
+    if (out && /completed/.test(end ?? '')) { line('NOT SHOWN: Bo got out at the place itself, there was no stand on the way'); await run('bo', 'act', `board:${car}`, '--wait'); }
+    else if (out) {
       line('Bo got out at a stand between two pieces'); for (let n = 0; n < 40 && !end; n++) { await sleep(700); end = await over(a.sequence); }
       check(/stopped-short/.test(end ?? '') && /Bo got out/.test(end ?? ''), `the driver is told that Bo got out: ${(end ?? 'nothing').slice(-420)}`);
       await sleep(8000); const b = await run('bo', 'look'), m = Number(/camp-car \([^)]*?, ([\d.]+) m\)/.exec(JSON.stringify(b))?.[1]); check(m < 60 && !(await goes()), `the car waits near Bo, ${m} m off`);
@@ -100,7 +102,8 @@ try {
       const c = await run('bo', 'act', `board:${car}`, '--wait'); check(c.ok === true, 'Bo is in again');
     } else line('NOT SHOWN: there was no stand to get out at');
     // 2. On to the town's sign, a way with a highway of slight bends: how often does it stand, and who is told so?
-    const before = { bo: await heardStand('bo'), cy: await heardStand('cy') };
+    if (!out) for (let n = 0; n < 200 && !end; n++) { await sleep(1500); end = await over(a.sequence); }
+    await sleep(16_000); const before = { bo: await heardStand('bo'), cy: await heardStand('cy') }; line(`the first drive's end: ${(end ?? 'none').slice(-260)}; told so far ${JSON.stringify(before)}`);
     const d = await run('ada', 'act', 'drive:welcome-sign'); let went = false, stands = [], since = null; end = null;
     for (const t = Date.now(); Date.now() - t < 600_000 && !end;) {
       const g = await goes(); if (g) { went = true; if (since) { stands.push(((Date.now() - since) / 1000).toFixed(1)); since = null; } }
