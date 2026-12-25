@@ -67,12 +67,14 @@ impl Early {
         }
     }
 
+    #[allow(clippy::disallowed_methods)] // How long the file lies there is real time, off the world's clock.
     pub(super) fn write(&mut self, bytes: Vec<u8>) {
         self.since = Some(Instant::now());
         self.hand(Step::Write(bytes));
     }
 
     /// Takes it away once it is [`KEPT_FOR`] old; asked at each turn of the stream's thread.
+    #[allow(clippy::disallowed_methods)] // Real time, as in `write`.
     pub(super) fn let_go(&mut self) {
         if self.since.is_some_and(|at| at.elapsed() >= KEPT_FOR) {
             self.since = None;
