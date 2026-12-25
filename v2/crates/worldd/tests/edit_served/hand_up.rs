@@ -610,7 +610,9 @@ impl Deck {
                 }
                 if gap < BODY.0 && head >= 0 {
                     over = over.min(head);
-                } else if pose.pos.y < f.y + BODY.1 && pose.pos.y + bounds[1] > f.y && !carry.contains(b)
+                } else if pose.pos.y < f.y + BODY.1
+                    && pose.pos.y + bounds[1] > f.y
+                    && !carry.contains(b)
                 {
                     beside = beside.min(gap - BODY.0);
                     if gap < BODY.0 {

@@ -1,7 +1,6 @@
 //! #9142: six Souls each send one join and the world builds the row of two bays and two storeys
-//! (`construction/deck_row_2_storey_2`, 43 places on three 6.1 m frames) from loose parts beside it. No one sends
-//! anything after its join. The run says every place as it is filled and every wait as it is said, and where it stops.
-//! Unless a run says otherwise the creator sets the lower storey ([`LOWER`]) and the six build the upper one.
+//! ([`PLAN`], 43 places on three 6.1 m frames) from loose parts beside it. No one sends anything after its join. The run
+//! says every place as it is filled and every wait as it is said, and where it stops. Once from the first part on, once on a lower storey that the creator has set.
 use super::member_bay::{field, place, slot_kind};
 use super::member_unloaded::flat;
 use super::*;
@@ -10,43 +9,18 @@ use replica::rules::json::Value as J;
 use replica::world_model::{plain, show};
 use worldd::assembly::in_slot;
 
+const PLAN: &str = "construction/deck_row_2_storey_2.json";
 /// A build that fills no place for this long has stopped. A bound on the test, not a rule of the build.
 const STOPPED: Duration = Duration::from_secs(240);
-/// How many places the creator fills beforehand, unless a run says otherwise: the lower storey and its deck.
+/// How many of the plan's first places are the lower storey with its deck.
 const LOWER: usize = 25;
 /// The run takes no more real time than this.
 const REAL_MOST: Duration = Duration::from_secs(75 * 60);
 
-fn set_field(v: &mut J, key: &str, to: J) {
-    let J::Obj(o) = v else { panic!("an object") };
-    match o.iter_mut().find(|(k, _)| k == key) {
-        Some(slot) => slot.1 = to,
-        None => o.push((key.to_owned(), to)),
-    }
-}
-
-fn write(v: &J) -> String {
-    match v {
-        J::Null => "null".into(),
-        J::Bool(b) => b.to_string(),
-        J::Int(i) => i.to_string(),
-        J::Str(s) => format!("{s:?}"),
-        J::Arr(a) => format!("[{}]", a.iter().map(write).collect::<Vec<_>>().join(",")),
-        J::Obj(o) => format!(
-            "{{{}}}",
-            o.iter()
-                .map(|(k, v)| format!("{k:?}:{}", write(v)))
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-        J::Num(n) => n.clone(),
-    }
-}
-
 /// Where each place's loose part lies, mm from the site, and its turn: the frames beside and before the row, the beams
-/// on either side of it, the joists beyond its far end, the sheets beyond its near one. `away`: the outer frames lie
-/// with their heads away from the row, else as the plan's own turn has them.
-fn lies(label: &str, away: bool) -> (i64, i64, i64) {
+/// on either side of it, the joists beyond its far end, the sheets beyond its near one. The outer frames
+/// lie as the plan's own turn has them.
+fn lies(label: &str) -> (i64, i64, i64) {
     if label == "stair" {
         return (-6_500, -6_000, 0);
     }
@@ -58,9 +32,9 @@ fn lies(label: &str, away: bool) -> (i64, i64, i64) {
     let out = if bay == 1 { -1 } else { 1 };
     match what {
         "frame" => match bay {
-            1 => (2900, -3048, if away { 90_000 } else { 270_000 }),
+            1 => (2900, -3048, 270_000),
             2 => (-2900, -3048, 90_000),
-            _ => (0, 6500, if away { 270_000 } else { 90_000 }),
+            _ => (0, 6500, 90_000),
         },
         "beam" => {
             let side = if label.ends_with("_l") { -1 } else { 1 };
@@ -82,20 +56,24 @@ fn lies(label: &str, away: bool) -> (i64, i64, i64) {
     }
 }
 
-/// The upper storey, on a lower one that the creator has set: its beams, the timbers of its floor and the
-/// sheets on them.
-/// `STOREYS_PRE` first places of the plan are filled by the creator before anybody joins, [`LOWER`] unless it says so;
-/// `STOREYS_LAY=away` lets the two outer frames lie with their heads away from the row beforehand; `STOREYS_PLAN` names
-/// another plan.
 #[test]
-#[ignore = "nightly: a whole upper storey over two bays, one part after another"]
+#[ignore = "nightly: a whole row of two bays and two storeys, 43 parts one after another"]
+fn i9142_six_joins_build_two_bays_of_two_storeys() {
+    six_joins_build("9142-row", 0);
+}
+
+/// The upper storey alone, on a lower one that the creator has set.
+#[test]
+#[ignore = "nightly: a whole upper storey over two bays, 18 parts one after another"]
 fn i9142_six_joins_build_the_upper_storey_of_two_bays() {
-    let d = scratch("9142-row");
+    six_joins_build("9142-upper", LOWER);
+}
+
+/// The creator fills the plan's first `pre` places before anybody joins; the other parts lie beside the row.
+fn six_joins_build(tag: &str, pre: usize) {
+    let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
-    let read = |p: &Path| json::parse(&std::fs::read_to_string(p).unwrap()).unwrap();
-    let pre: usize = std::env::var("STOREYS_PRE").map_or(LOWER, |n| n.parse().unwrap());
-    let away = std::env::var("STOREYS_LAY").is_ok_and(|v| v == "away");
     let entries = d.join("entries");
     std::fs::create_dir(&entries).unwrap();
     for group in ["construction", "carpentry"] {
@@ -112,15 +90,11 @@ fn i9142_six_joins_build_the_upper_storey_of_two_bays() {
     ] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
-    // The library's plan opens no joined build yet: this world's copy does.
-    let name = std::env::var("STOREYS_PLAN").unwrap_or("deck_row_2_storey_2".into());
-    let mut plan = read(&kinds.join(format!("construction/{name}.json")));
-    let build = r#"{"build": {"kind": "mars:carry_activity", "most": 1}}"#;
-    set_field(&mut plan, "children", json::parse(build).unwrap());
-    std::fs::write(entries.join(format!("{name}.json")), write(&plan)).unwrap();
+    let plan = std::fs::read_to_string(kinds.join(PLAN)).unwrap();
+    let plan = json::parse(&plan).unwrap();
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let n = slots.len();
-    assert_eq!(n, if name == "deck_row_2" { 26 } else { 43 });
+    assert_eq!(n, 43);
 
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
@@ -143,7 +117,7 @@ fn i9142_six_joins_build_the_upper_storey_of_two_bays() {
     let mut ops = vec![ground(field(&plan, "kind"), 0, 0)];
     let mut labels = BTreeMap::new();
     for (label, slot) in &slots[pre..] {
-        let (dx, dz, yaw) = lies(label, away);
+        let (dx, dz, yaw) = lies(label);
         let mut op = ground(slot_kind(slot), dx, dz);
         let Op::Place { name, at, .. } = &mut op else {
             unreachable!()
