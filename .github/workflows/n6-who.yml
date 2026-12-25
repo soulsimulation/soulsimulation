@@ -1,0 +1,36 @@
+# Trial, never merged: an undo that a Soul stands in the way of says who.
+name: trial-n6-who
+on: { push: { branches: [trial/n6-who] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-who, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { working-directory: v2, shell: 'bash -eo pipefail {0}' } }
+jobs:
+  who:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: The pinned toolchain
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -c rustfmt -c clippy
+      - name: Format
+        run: git log -1 --format='%H of %P'; cargo fmt --all --check
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p worldd --lib --test edit_served --locked -- -D warnings 2>&1 | tail -20
+      - name: The rows of the undo
+        if: ${{ !cancelled() }}
+        run: cargo test -p worldd --test edit_served --locked -- undo 2>&1 | grep -E "^test |test result|panicked|^error"
+      - name: Without the mend
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'P'
+          p='crates/worldd/src/undo.rs'; s=open(p).read()
+          o="v.first().map_or(Ok(()), |u| Err(u.refused()))"; assert s.count(o)==1
+          open(p,'w').write(s.replace(o,'v.first().map_or(Ok(()), |u| Err(refused(u.name, format!("{:?} at {:?}", u.soul, u.node))))'))
+          P
+          if cargo test -p worldd --test edit_served --locked -- an_undo_by_name_takes_no_land_from_under_a_wall_or_a_soul > /tmp/red.log 2>&1; then echo "GREEN without the mend"; tail -5 /tmp/red.log; exit 1; fi
+          grep -E "FAILED|panicked|it says who|test result|^error" /tmp/red.log
