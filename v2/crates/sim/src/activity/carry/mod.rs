@@ -4684,6 +4684,13 @@ impl Carry {
         from.map(|p| self.outline(p)).transpose()
     }
 
+    /// The load's outline on the plan where a lift that goes back rests it: straight under its track, where it was taken up
+    /// (#9242). None for any other carry, which [`Carry::release_landing`] tells of.
+    pub fn back_landing(&self) -> R<Option<Quad>> {
+        let back = (self.hoist).filter(|h| h.phase == Phase::Lift && self.back);
+        back.map(|h| self.outline(h.at)).transpose()
+    }
+
     /// Where breaking the carry off now would set its load down, before any step aside ([`Carry::release`]): the point
     /// on its carriers' floor under the node, and the node's turn. Under its last sample, at the carry's height above
     /// that floor; with none, under `here` (the frame's pose, its second the carriers' floor when known); on a lift's
