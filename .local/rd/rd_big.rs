@@ -15,6 +15,27 @@ fn most_mb() -> u64 {
     l.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() / 1024
 }
 
+/// A store in which a start writes over what the one before it left, as a bucket lets it.
+#[derive(Clone, Copy)]
+struct Over<'a>(&'a Memory);
+impl Store for Over<'_> {
+    fn get(&self, key: &str) -> Result<Option<Object>, Refusal> {
+        self.0.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
+        match (when, self.0.get(key)?) {
+            (When::Absent, Some(old)) => self.0.put(key, bytes, When::Is(&old.etag)),
+            _ => self.0.put(key, bytes, when),
+        }
+    }
+    fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
+        self.0.list(prefix)
+    }
+    fn delete(&self, key: &str) -> Result<(), Refusal> {
+        self.0.delete(key)
+    }
+}
+
 /// How a world's archiver opens.
 struct How {
     header: Header,
@@ -23,7 +44,8 @@ struct How {
     base: Option<Base>,
 }
 impl How {
-    fn open<'a>(&self, store: &'a Memory) -> Archiver<&'a Memory> {
+    fn open<'a>(&self, store: &'a Memory) -> Archiver<Over<'a>> {
+        let store = Over(store);
         match &self.base {
             Some(base) => Archiver::open_based(store, PREFIX, base),
             None => Archiver::open(store, PREFIX, &self.header, self.root, self.kind.clone()),
@@ -222,7 +244,7 @@ fn around() {
         let (how, parts, cuts) = moving(fork);
         println!("RD {name}: {} parts, cuts {cuts:?}", parts.len());
         let mut out = Vec::new();
-        let mut say = |what: String, a: &mut Archiver<&Memory>, store: &Memory, t: Instant, mut left: Vec<i64>| {
+        let mut say = |what: String, a: &mut Archiver<Over>, store: &Memory, t: Instant, mut left: Vec<i64>| {
             left.extend(a.left_out());
             let left: Vec<i64> = left.iter().map(|s| s / WINDOW).collect();
             println!("RD {name} {what}: left out {left:?}, {} s", t.elapsed().as_secs());
@@ -281,7 +303,7 @@ fn near() {
         let store = Memory::default();
         let mut a = how.open(&store);
         let mut n = 0u64;
-        let mut push = |a: &mut Archiver<&Memory>, p: Vec<u8>| {
+        let mut push = |a: &mut Archiver<Over>, p: Vec<u8>| {
             a.push(n, p).expect("archives");
             n += 1;
         };
@@ -343,7 +365,7 @@ fn takes() {
     let mut a = how.open(&store);
     let mut n = 0u64;
     let mut fed = 0;
-    let mut push = |a: &mut Archiver<&Memory>, p: Vec<u8>| {
+    let mut push = |a: &mut Archiver<Over>, p: Vec<u8>| {
         fed += p.len();
         a.push(n, p).expect("archives");
         n += 1;
