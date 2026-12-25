@@ -1118,6 +1118,22 @@ fn i10541_a_tile_goes_from_under_nothing_that_came_while_the_edit_was_looked_at(
     println!("{}: {}", r.name, r.detail);
     assert_eq!(r.name, STANDS_ON);
     assert!(r.detail.contains(&show(box_id)) && r.detail.contains("(3, 0)"));
+    // What stood there all along and is another by now did not come to stand there: it stands there.
+    let edit = Edit {
+        claim: None,
+        intent: e.intents.mint().unwrap(),
+        actor: Actor::Creator(e.world.creator),
+        planned: e.live.version(),
+        ops: out.clone(),
+    };
+    let copy = e.live.frozen();
+    let checked = check(edit, &copy, &e.world).expect("the tile as it was laid");
+    let planned = plan(checked, &copy, Some(e.ground)).expect("the box is judged at the tick");
+    let near = to(&e, TILES * N + 9, 8);
+    e.run(near, &[], 1_000).expect("the box is moved a little");
+    let r = commit(&mut e.live, &mut e.minter, &planned, &[], 1_000).expect_err("it stands there");
+    println!("{}: {}", r.name, r.detail);
+    assert_eq!(r.name, STANDS_ON);
     let away = to(&e, BOX[0], BOX[1]);
     e.run(away, &[], 1_000).expect("the box goes back");
     e.run(out, &[], 1_000).expect("and the tile goes");

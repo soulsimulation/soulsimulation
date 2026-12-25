@@ -256,10 +256,11 @@ impl Guard {
     }
 
     /// On the commit tick: nothing was put on a tile that is taken out since the edit was looked at, at `version`; else
-    /// it is `edit.stale`, and asked again it names that thing. Only the things that changed since are looked at.
+    /// it is `edit.stale`, and asked again it names that thing. Only the things that changed since are looked at, and none
+    /// where something stood there already: [`Guard::judge`] refuses that, with its name.
     pub fn still(&self, live: &Replica, version: u64) -> Result<(), Refused> {
         let (side, gone) = &self.gone;
-        if gone.is_empty() {
+        if gone.is_empty() || !self.on.is_empty() {
             return Ok(());
         }
         let tree = live.tree();
