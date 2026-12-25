@@ -14,7 +14,7 @@ const o = [];
 o.push(`<rect width="${w}" height="${h}" fill="#c9a883"/>`);
 o.push(area(L.FAR_FLATS, '#d5cec3'));
 o.push(area(L.FAN, '#8a9a66', 'opacity="0.4"'), area(L.BASIN, '#6f8050'), ...L.WASHES.map(([l, w]) => line(l, '#6f8050', w * K)));
-o.push(line(L.OLD_SHORE, '#6f8050', 5, 'stroke-dasharray="9 5"'), ...L.BANDS.filter((b) => b[2] === 'salt').map((b) => area(L.band(b), '#ffffff')), ...L.SHORE_BANDS.filter((b) => b[2] !== 'flat').map((b) => area(L.shoreBand(b), b[2] === 'mud' ? '#a08f7c' : '#ffffff')));
+o.push(line(L.OLD_SHORE, '#6f8050', 5, 'stroke-dasharray="9 5"'), area(L.OLD_SALT, '#efece6'), area(L.BEACH_GROUND, '#ffffff'));
 o.push(area([...L.SHORE, [2700, 2300], [-2900, 2300]], '#33473b'));
 for (const r of [500, 1000, 1500, 2000]) o.push(`<circle cx="${X(0)}" cy="${Y(0)}" r="${r * K}" fill="none" stroke="#2b2a27" stroke-opacity=".28" stroke-dasharray="3 6"/>`, text(r * 0.9848 + 8, r * 0.1736, `${r} m`, { size: 12, c: '#6a655c' }));
 o.push(line(L.POWER, '#7a4b2b', 1.4, 'stroke-dasharray="1 6"'), line(L.RAILWAY, '#4b4744', 4), line(L.RAILWAY, '#dccdb4', 2, 'stroke-dasharray="5 5"'));

@@ -81,6 +81,13 @@ one that takes an assembly apart (#7793): it holds, and the activity names who s
 is moved. A member of it who stands beneath with empty hands is walked off, also under a carry that was broken off; when
 an assembly is taken apart, not under one that was broken off.
 
+A part that would tip where it is laid down to be raised, because something lies there, is not held that long (#6503):
+half a minute on, a crew of two carries it back to where it lay, or aside as above where it cannot. The build names what
+lies there from the first, and who can carry it. The place is tried again once any of that is not where it was, also if
+it was moved while the crew was still on its way back, or a member has joined; with nothing to name, a minute on too.
+Where what lies there is another part that would do for that place, the crew takes that one next. Each is brought once:
+that the build's own crew has one in its hands does not have the others tried again.
+
 A part being raised over somebody stays leaning, held, and is lowered once they have gone. While they stay, its crew
 stands it up again when its place allows it, at most three times. A crew that is refused the turn or the lowering at the
 spot where it lays such a part down waits with the same end as a refused put: a minute, then the part is set down and

@@ -47,7 +47,14 @@ crosses neither the railway nor the wash; the foot track to the camp's halt cros
 - `node tools/worlds/bombay-beach/build.mjs` writes the template. `STAGE` in the layout picks its size: `whole` is 4 km
   square, `first` is 2.45 km from west to east and 2.7 km from north to south, with the camp, the road, the town and its beach. `--stage` tries the other one.
 
-Everything else is a thing of the core library, but for the signs and the mast, which `build.mjs` makes for this template.
+Everything else is a thing of the core library, but for the signs, the mast and `soft-ground`, which `build.mjs` makes for this template.
+
+- `soft-ground` is painted ground without an outline to be seen: it begins over `fade` metres, broken `streaks` run along its
+  edge, and toward the sides in `whole` it does not fade, because it ends there under water or goes on as its other half.
+  The page works all of it out a pixel at a time (`apps/web/src/gen-mesh/soft-ground.ts`), so a flat of a square kilometre is a few thousand triangles.
+- The sea is one: `far-land`'s `sea` gives the lake inside the world its colour and `murk` (1: nothing of its bed shows), and the
+  panorama's `water` goes on in the same tone.
+- Every street, avenue and the highway is counted as a road for two: both halves free for a car, 1.6 m free beside both edges (`car-way.test.mjs`).
 
 ## Where the measurements come from
 

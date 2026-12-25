@@ -165,7 +165,7 @@ function vault(turn: number) {
   for (let i = 1; i < outline.length; i++) { const [a, b] = [outline[i - 1], outline[i]]; four(place(...a, -40), place(...b, -40), place(...a, 40), place(...b, 40)); }
   for (const end of [-40, 40]) for (let i = 0; i < outline.length / 2 - 1; i++) { const m = outline.length - 1 - i; four(place(...outline[i], end), place(...outline[i + 1], end), place(...outline[m], end), place(...outline[m - 1], end)); }
   four(place(27, -2, 4), place(27, 18, 4), place(27, -2, 9), place(27, 18, 9));
-  return { part: { triangles: corners.length / 3, corner: (i: number, out: Float64Array) => { out.set(corners[i]); } } satisfies ShellPart, place, way: (u: number, y: number) => [u * c, y, u * s] };
+  return { part: { triangles: corners.length / 3, corner: (i) => i, vertices: corners.length, at: (v, out) => { out.set(corners[v]); } } satisfies ShellPart, place, way: (u: number, y: number) => [u * c, y, u * s] };
 }
 // up to its full height, under what hangs over it and behind a pillar, and never over in a line
 void test('the outer side of a hall\'s wall is outside down to its foot, wherever the grid\'s cells fall, and its inner side inside', () => {
