@@ -84,6 +84,14 @@ test('a low sun: a body whose shadow reaches the view does not rest, however far
   assert.equal(count(new THREE.Vector3(1,.06,0).normalize()),2,'as low, but the shadow falls away from the view');
 }));
 
+test('on a roof: a shadow falls further from there, and into the view',ground(()=>{
+  const count=(y:number)=>{const views=new HumanViews();views.setBodyTemplates(new Map([['woman',woman]]));views.viewer=seeing(0,new THREE.Vector3(-Math.sqrt(3),1,0).normalize());let n=0;
+    for(let k=0;k<=128;k++){views.setFrame([{...person('w',-22),p:[-22,y,0]}],1000+k/60);views.render(1);if(k&&views.posedOnLastDraw('w'))n++;}return n;};
+  assert.equal(count(0),2,'on the ground: a shadow of 4 m, seen from 22 m');
+  assert.equal(count(12),128,'12 m up: a shadow of 25 m');
+  setHumanGround(()=>12);assert.equal(count(12),2,'on a hill as high: 4 m again');
+}));
+
 test('at night: a body that holds something, which may be a lamp, does not rest as long',ground(()=>{
   const c=crowd({empty:-300,lamp:-300},{lamp:{prop:'lantern'}});c.views.viewer=seeing(0);c.draw();
   assert.deepEqual(c.times(128),{empty:2,lamp:16});

@@ -737,7 +737,8 @@ const BODY_R = 1.3;
 const NEAR_VIEW_M = 12;
 /** #8118: one draw in how many poses a body that far out (off screen but nearer: 8). */
 const FAR_OUT_EVERY = 64;
-/** Height of a body with its arms up, metres, and how much further its shadow may fall on falling ground than on flat. */
+/** Height of a body with its arms up, metres (on a roof or a bridge its height over the ground comes on top), and how
+ *  much further its shadow may fall on falling ground than on flat. */
 const SHADE_H = 2.4, SHADE_SLOPE = 2;
 type Out = { out: number; shade: number };
 const contacts = (v: View) => !!(v.cur.hands.left || v.cur.hands.right || v.grip);
@@ -781,10 +782,10 @@ export class HumanViews {
   /** How far outside the view a body at `p` is, metres (0 or less inside), or where it is drawn now if that is nearer; and
    *  the same for what is nearest of it and its shadow. */
   private outOf(v: View, p: readonly number[]): Out {
-    const at = v.rig.holder.position, sun = this.viewer!.sun; let out = Infinity, shade = Infinity;
+    const at = v.rig.holder.position, sun = this.viewer!.sun, high = SHADE_H + Math.max(0, p[1] - (humanGroundAt(p[0], p[2]) ?? 0)); let out = Infinity, shade = Infinity;
     for (const q of [p, [at.x, at.y, at.z]]) {
       _bodyAt.set(q[0], q[1] + 0.9, q[2]);
-      if (sun) _shadeAt.set(q[0], q[1] + SHADE_H, q[2]).addScaledVector(sun, -SHADE_SLOPE * SHADE_H / Math.max(sun.y, 0.05)); else _shadeAt.copy(_bodyAt);
+      if (sun) _shadeAt.set(q[0], q[1] + SHADE_H, q[2]).addScaledVector(sun, -SHADE_SLOPE * high / Math.max(sun.y, 0.05)); else _shadeAt.copy(_bodyAt);
       let body = -Infinity, both = -Infinity;
       for (const plane of this.viewer!.frustum.planes) {
         const d = plane.distanceToPoint(_bodyAt);
