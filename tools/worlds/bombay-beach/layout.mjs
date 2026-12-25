@@ -8,7 +8,8 @@
 // Palms and 1st to 4th Street, the 7 ways of 5th Street, Route 111, two railway ways, the café's point), rounded to
 // 5 m. No building outline is used: every house here is invented, on this file's own spacing.
 //
-// The tyre ring, the middle strand of the wash and the shore are mars-two's own.
+// The tyre ring and the middle strand of the wash are mars-two's own. The shore, the bank, the beach and the pier are this file's:
+// set by eye after what is seen from the air and from the town, not off the map and not traced from a picture.
 
 /** The town's centre (the coordinates in mars/viewer/engine/env/sun.ts) from the camp, m. */
 export const TOWN = [-1460, 1230];
@@ -156,8 +157,8 @@ const behind = ({ at, dir }) => [r1(at[0] - dir[1] * 1.4), r1(at[1] + dir[0] * 1
 export const HALT_PATHS = [['town', [behind(HALTS[0]), [-1876, 444]]], ['camp', [behind(HALTS[1]), [-300, -330], [-185, -212]]]];
 
 // --- the sea and the land above it ----------------------------------------------------------------------------------
-/** The shore: a rough line of this file's own, not taken off any map. It is set by a few distances only: it comes down from the
- *  north-west, lies farthest south below the town, 380 m from 5th Street, and goes on unevenly to the east with small points. */
+/** The shore: a rough line of this file's own, by eye after what is seen from the air, not taken off any map and not traced. It
+ *  comes down from the north-west, lies farthest south below the town, 380 m from 5th Street, and goes on unevenly to the east with small points. */
 export const SHORE = [[-2900, 1390], [-2480, 1520], [-2050, 1680], [-1860, 1768], [-1620, 1808], [-1480, 1798], [-1340, 1820], [-1180, 1826], [-930, 1842], [-710, 1772], [-450, 1712],
   [-230, 1738], [0, 1750], [270, 1690], [500, 1704], [740, 1680], [930, 1740], [1120, 1790], [1580, 1890], [2020, 1920], [2600, 2000]];
 /** Where the shore lies at `x`, metres south of the camp. */

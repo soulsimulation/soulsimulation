@@ -22,7 +22,7 @@ is −z, east is +x, metres, the camp at 0, 0.
 | The Veterans’ Hall | 1.4 km | north of 1st Street, long, low and white, with a flagpole |
 | The Café | 1.8 km | 2nd Street: a counter and tables |
 | The Beach, the Pier | 2.2 km | the shore of the Salton Sea, 380 m south of 5th Street, past a long low bank of earth; the pier stands between Avenues G and H |
-| On the beach | 2.1 to 2.4 km | from the path at Avenue E down to the water: The Ribs, The Ring of Posts, The Tyre Tower, The Tin Sails, The Figures, a row of old stumps, and The Swing in the Sea, all invented for this world |
+| On the beach | 2.1 to 2.4 km | from the path at Avenue E down to the water: The Ribs, The Ring of Posts, The Tyre Tower, The Tin Sails, The Figures, a row of old stumps, and The Swing in the Sea: in the manner of what stands on that beach, none a copy of a real one |
 | Highway 111, the railway, the power line | 0.9 km north-west | side by side, from south-west to north-east |
 | The Bushy Wash, the Green Basin | 1.0 to 2 km east | green strands of bushes that meet above the flats (whole size only) |
 
@@ -39,15 +39,15 @@ crosses neither the railway nor the wash; the foot track to the camp's halt cros
 
 ## How it is made
 
-- `tools/worlds/bombay-beach/layout.mjs` holds the numbers of the land and the streets, `town.mjs` those of the town: how many lots of
-  each block side are lived on, what stands on a lot, the lanes, the named places. A rule fills the lots, the same way every time.
+- `tools/worlds/bombay-beach/layout.mjs` holds the numbers of the land and the streets, `town.mjs` those of the town: how full each part
+  of it is, what stands on a lot, the lanes, the named places. A rule fills the lots, the same way every time.
 - `kinds.mjs` holds the town's own small kinds. They are lists of plain boxes, so that the page draws all of one colour together:
   a hundred trailers cost what one does. A new colour or front costs as much as the first; `LOOKS` in `build.mjs` keeps their number small.
 - `node tools/worlds/bombay-beach/plan.mjs <out.svg>` draws the plan from it; with `--town` the town alone, lot by lot.
 - `node tools/worlds/bombay-beach/build.mjs` writes the template. `STAGE` in the layout picks its size: `whole` is 4 km
-  square, `first` is 2.45 km square with the camp, the road and the town. `--stage` tries the other one.
+  square, `first` is 2.45 km from west to east and 2.7 km from north to south, with the camp, the road, the town and its beach. `--stage` tries the other one.
 
-Every other thing in it is a thing of the core library, but for a few signs of the template's own.
+Everything else is a thing of the core library, but for the signs and the mast, which `build.mjs` makes for this template.
 
 ## Where the measurements come from
 
@@ -56,8 +56,11 @@ Open Database License (ODbL). 24 features of one small extract gave the places o
 and the café, rounded to 5 m; a few more were only read to check the table below. The extract is not in the repository. Taking more from the map, or taking it again, can
 bring the licence's share-alike rule with it: read it first.
 
-Every house is invented, and so is where it stands: only how full a block is follows the real pattern. The power line's place, the camp road, the north road, the flats, the bus's round
-and the train's halts with their paths are not from map data. The tyre ring, the middle strand of the wash and the shore are those of `mars-two`.
+How full the parts of the town are, where its halls, shops and other places stand, the shore's line, the bank and the pier follow, by eye, what is seen from the air and from
+the town's streets. No such picture is in the repository, and nothing was traced from one.
+
+Every house is invented, and so is where it stands. The power line's place, the camp road, the north road, the flats, the bus's round
+and the train's halts with their paths are not from map data. The tyre ring and the middle strand of the wash are those of `mars-two`.
 
 ## Distances, real and here
 
@@ -74,7 +77,7 @@ and the train's halts with their paths are not from map data. The tyre ring, the
 | The inn from the corner of Avenue A and 1st Street | 83 | 78 | the map. 5 m: its lot has room for a terrace |
 | The drive-in from the same corner | 465 | 463 | the map |
 | The café from the same corner | 352 | 347 | the map |
-| 5th Street to the water | 380 to 405 | 343 to 413 | read by eye off a picture from space, to about 15 m. The map's own line lies 370 to 450 below the street |
+| 5th Street to the water | 380 to 405 | 343 to 413 | read by eye from the air, to about 15 m. The map's own line lies 370 to 450 below the street |
 | 5th Street to the bank | about 60 | 30 to 64 | read by eye |
 | The bank's height | 3 to 4 | 1.1 | read by eye. Lower here on purpose: over the real one nobody in the town would see the sea |
 | 5th Street to the pier's middle | 425 | 445 | read by eye |

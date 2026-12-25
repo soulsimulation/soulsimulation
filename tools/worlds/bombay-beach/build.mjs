@@ -4,9 +4,8 @@
 //
 //   node tools/worlds/bombay-beach/build.mjs [--stage first|whole] [--out <file>]
 //
-// Every thing is a def of the core library or a kind of this template's own made from one (the roofless house, the
-// signs): nothing here needs a new model. The camp's batches are taken from
-// mars-two.json as they are; only its `land` batch is replaced, keeping the names later batches speak of.
+// Every thing is a def of the core library or one of this template's own kinds: the signs and the mast made here, and the
+// plain boxes and posts of kinds.mjs. No model file is added. The camp's batches are taken from mars-two.json as they are; only its `land` batch is replaced, keeping the names later batches speak of.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as L from './layout.mjs';
@@ -255,7 +254,8 @@ const places = [
     about: { title: 'The Inn', what: 'The town’s low roadside bar and kitchen, on Avenue A near 2nd Street, where people sit at the counter.', aliases: ['inn', 'the bar'], kind: 'inn', role: 'landmark', salience: 3 } },
   { op: 'place', def: 'core/cafe@1', name: 'the-cafe', p: T.CAFE.at, r: r3(yawOf[T.CAFE.front]), params: { roofPitch: 16 },
     about: { title: 'The Café', what: 'The town’s small café on 2nd Street, with tables inside and a porch.', aliases: ['cafe', 'the cafe', 'coffee'], kind: 'cafe', role: 'landmark', salience: 3 } },
-  place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: 0.9, rails: false, platform: 6 },
+  // the height counts from the water: 0.2 m above the beach, a step a walker takes from the sand
+  place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: r3(0.2 - L.SEA_LEVEL), rails: false, platform: 6 },
     { title: 'The Pier', what: 'A wooden pier out over the Salton Sea, south of the town.', aliases: ['pier', 'jetty'], kind: 'pier', role: 'landmark', salience: 3 }),
   { op: 'place', def: 'core/corner-shop@1', name: 'the-market', p: T.MARKET.at, r: r3(yawOf[T.MARKET.front]), params: { roof: 'flat', roofPitch: 0, wall: '#d2583a', trim: '#8a3a28', roofColor: '#a98a78', porch: 1.2 },
     about: { title: 'The Market', what: 'The town’s one shop, a low orange-red box on Avenue A at 3rd Street with a wide bare forecourt.', aliases: ['market', 'shop', 'store', 'the shop'], kind: 'shop', role: 'landmark', salience: 3 } },
@@ -274,7 +274,7 @@ const places = [
   { op: 'place', def: 'fire-hall@1', name: 'the-fire-house', p: T.FIRE_HOUSE.at, r: r3(yawOf[T.FIRE_HOUSE.front]),
     about: { title: 'The Fire House', what: 'The pale hall of the town’s volunteer fire crew, on 3rd Street near Avenue B.', aliases: ['fire house', 'fire station', 'fire department'], kind: 'fire station', role: 'landmark', salience: 2 } },
   { op: 'place', def: 'core/hall@1', name: 'the-north-hall', p: T.NORTH_HALL.at, r: r3(yawOf[T.NORTH_HALL.front]), params: { w: 24, d: 9, floorHeight: 3, roof: 'gable', roofPitch: 5, wall: '#eeece6', trim: '#8f9a98', roofColor: '#d5d4ce' },
-    about: { title: 'The Veterans’ Hall', what: 'A long low white hall on the open ground north of 1st Street, with a flagpole.', aliases: ['north hall', 'veterans hall', 'the legion'], kind: 'hall', role: 'landmark', salience: 2 } },
+    about: { title: 'The Veterans’ Hall', what: 'A long low white hall on the open ground north of 1st Street, with a flagpole.', aliases: ['north hall', 'veterans hall'], kind: 'hall', role: 'landmark', salience: 2 } },
   { op: 'place', def: 'core/flagpole@1', p: [T.NORTH_HALL.at[0] + 17, T.NORTH_HALL.at[1] + 9], params: { flag: '#8a9aa0' } },
   { op: 'place', def: 'old-mast@1', name: 'the-mast', p: T.MAST, params: { condition: 'worn' }, about: { title: 'The Mast', what: 'The tall lattice mast on 2nd Street that one sees from every end of town.', aliases: ['mast', 'antenna', 'radio mast'], kind: 'mast', role: 'minor', salience: 1 } },
   // a sign, not a drawn zone: a named zone is a thing and a place of one name, and a Soul that asks for it has to choose
