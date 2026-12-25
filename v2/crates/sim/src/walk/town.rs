@@ -1097,6 +1097,11 @@ impl Geometry {
     }
 }
 
+/// What an install has no more use for ([`Town::install_then`]): the bases the ground was read from until now. The last
+/// to hold them takes milliseconds to let go of a whole world's, so a clock hands them to another thread (#10130).
+#[derive(Default)]
+pub struct Left(Vec<Basis>);
+
 /// One class's geometry as an install writes it: a prepared class's own, or the standard class's (the town's fields).
 struct Installing<'a> {
     map: &'a mut Map,
@@ -1142,7 +1147,13 @@ impl Installing<'_> {
     /// The ground `fresh` built put in place: the whole swapped in, or its squares cut again replaced on the route map
     /// and the open ground's surface and each building read again replaced; `after` its basis, `tree` the tree as the
     /// part left it.
-    fn put(self, tree: &Tree, ground: Id, fresh: Fresh, after: Basis, versions: &Versions) {
+    fn put(
+        self,
+        (tree, ground): (&Tree, Id),
+        (fresh, after): (Fresh, Basis),
+        versions: &Versions,
+        left: &mut Left,
+    ) {
         match fresh {
             Fresh::Whole(g) => {
                 let (map, surfaces, buildings, _, square_pieces) = *g;
@@ -1151,7 +1162,8 @@ impl Installing<'_> {
                 *self.buildings = buildings;
                 *self.square_pieces = square_pieces;
             }
-            Fresh::Squares(squares, _, bs, _) => {
+            Fresh::Squares(squares, basis, bs, _) => {
+                left.0.push(basis);
                 let (mut gone, mut add, mut numbers) = (Vec::new(), Vec::new(), Vec::new());
                 let mut cut = Vec::with_capacity(squares.len());
                 for s in squares {
@@ -1195,7 +1207,7 @@ impl Installing<'_> {
                 versions,
             ),
         }
-        *self.basis = after;
+        left.0.push(std::mem::replace(self.basis, after));
         *self.link_at = link_index(self.buildings);
         *self.passages = passages_of(self.buildings, ground);
     }
@@ -1214,15 +1226,22 @@ fn put_buildings(
     // The basis's `known` and `reach` for them are the rebuild's (`Rebuilt::after`), installed with it. They are put
     // on the map together: a step from one's floor may end on another's (#7076).
     map.replace_all(bs.iter().map(|(b, _)| b), &|n| versions.of(n));
+    // Where each is in the list, looked for once, not through the whole list for each (#10130).
+    let mut list: BTreeMap<Id, usize> = BTreeMap::new();
+    for (i, b) in buildings.iter().enumerate() {
+        list.entry(b.thing).or_insert(i);
+    }
     for (b, floors) in bs {
         surfaces.extend(floors);
-        let at = buildings.iter().position(|o| o.thing == b.thing);
+        let at = list.get(&b.thing).copied();
         // A building removed (S13), or left with no floor (#5216): it leaves the list, with its floors' surfaces.
         if b.thing != ground && !is_building(tree, b.thing) {
             if let Some(i) = at {
                 for f in buildings.remove(i).floors.keys() {
                     surfaces.remove(f);
                 }
+                list.remove(&b.thing);
+                list.values_mut().filter(|k| **k > i).for_each(|k| *k -= 1);
             }
             continue;
         }
@@ -1235,7 +1254,10 @@ fn put_buildings(
                     }
                 }
             }
-            None => buildings.push(b),
+            None => {
+                list.insert(b.thing, buildings.len());
+                buildings.push(b);
+            }
         }
     }
 }
@@ -3014,7 +3036,7 @@ impl Town {
     /// changed ground are listed in [`Town::stale`], and the lines of corners on it are dropped. A refused part
     /// installs nothing.
     pub fn install(&mut self, r: Rebuilt, part: &Part) -> Result<(), Refusal> {
-        self.install_then(&mut Some(r), part, || Ok(()))
+        self.install_then(&mut Some(r), part, || Ok(())).map(drop)
     }
 
     /// The ground the installs cut again since the last call (#8794).
@@ -3029,13 +3051,14 @@ impl Town {
 
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
-    /// `ground` is taken by a success alone: a refusal leaves it with the caller, who may let go of it off its clock.
+    /// `ground` is taken by a success alone: a refusal leaves it with the caller, who may let go of it off its clock. A
+    /// success gives back what the ground was read from until now, for the same (#10130).
     pub fn install_then<T>(
         &mut self,
         ground: &mut Option<Rebuilt>,
         part: &Part,
         commit: impl FnOnce() -> Result<T, Refusal>,
-    ) -> Result<T, Refusal> {
+    ) -> Result<(T, Left), Refusal> {
         let Some(r) = ground.as_ref() else {
             return Err(refusal("edit.stale", "the prepared ground is taken"));
         };
@@ -3149,11 +3172,12 @@ impl Town {
             Some(cut) => self.recut.squares.extend(cut),
             None => self.recut.whole |= touched.contains(&ground),
         }
+        let mut left = Left::default();
         for (size, (f, _)) in classes {
             let (Some(g), Some(b)) = (self.classes.get_mut(&size), after.classes.get(&size)) else {
                 unreachable!("check_install matched the prepared classes");
             };
-            Installing::of(g).put(&self.tree, ground, f, b.clone(), &versions);
+            Installing::of(g).put((&self.tree, ground), (f, b.clone()), &versions, &mut left);
         }
         Installing {
             map: &mut self.map,
@@ -3164,7 +3188,7 @@ impl Town {
             passages: &mut self.passages,
             square_pieces: &mut self.square_pieces,
         }
-        .put(&self.tree, ground, fresh, after, &versions);
+        .put((&self.tree, ground), (fresh, after), &versions, &mut left);
         self.versions = versions;
         // The wet surfaces follow the map's wet pieces (#3225).
         if self.water.built {
@@ -3233,7 +3257,7 @@ impl Town {
         self.lines.retain(|(_, l)| {
             !(changed(&l.node) || (l.node == ground && touched.contains(&ground) && crosses(l)))
         });
-        Ok(committed)
+        Ok((committed, left))
     }
 
     /// The route map, each node's surface, the buildings and the basis for a rebuild, read from `tree` at `versions`.

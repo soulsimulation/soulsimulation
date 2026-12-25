@@ -1058,7 +1058,7 @@ impl Bodies {
             })?;
         let mut refused = None;
         let town = &mut self.town;
-        let done = self
+        let (done, left) = self
             .runner
             .controller
             .commit_rebinds(&rebinds, || {
@@ -1084,7 +1084,7 @@ impl Bodies {
             unreachable!("taken with the live town's")
         };
         self.planner
-            .install(Arc::clone(&maps.before), worker, Arc::clone(&done.part));
+            .install(Arc::clone(&maps.before), worker, Arc::clone(&done.part), left);
         self.runner.prepared_ground(&rebinds, &self.town);
         self.runner.controller.renumber_moving(&maps.rebinds);
         self.form_map = Arc::clone(&maps.after);

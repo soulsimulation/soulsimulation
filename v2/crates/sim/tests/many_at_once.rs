@@ -299,8 +299,10 @@ fn eden_many_things_taken_away_and_brought_back() {
         drop(known);
         println!("  {}", said(&r));
         let t = Instant::now();
-        w.town.install(r, &done.part).expect("the ground is installed");
+        let (_, left) = (w.town.install_then(&mut Some(r), &done.part, || Ok(())))
+            .expect("the ground is installed");
         println!("  put on in {:.1} ms", ms(t));
+        drop(left);
         let when = When {
             at: 1_000 + k as i64,
             actor,
@@ -340,8 +342,10 @@ fn eden_many_things_taken_away_and_brought_back() {
             println!("  stays as it is: {:?}", back.stays);
         }
         let t = Instant::now();
-        w.town.install(r, &back.part).expect("the ground is installed");
+        let (_, left) = (w.town.install_then(&mut Some(r), &back.part, || Ok(())))
+            .expect("the ground is installed");
         println!("  put on in {:.1} ms", ms(t));
+        drop(left);
         let now = digest(&w.town);
         println!("  ground {now}, as it was: {}", now == as_it_was);
     }

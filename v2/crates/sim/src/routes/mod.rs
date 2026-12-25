@@ -1255,10 +1255,11 @@ impl Map {
             let pieces = pieces.into_iter().map(|body| PieceRec::new(at, body));
             self.pieces.extend(pieces);
         }
-        // The pieces of the squares beside them, kept.
+        // The pieces of the squares beside them, kept: each once, also one between two of them.
+        let mut beside = BTreeSet::new();
         for &(i, j) in &set {
             for n in [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)] {
-                if set.contains(&n) {
+                if set.contains(&n) || !beside.insert(n) {
                     continue;
                 }
                 for q in dry_of(self, n) {
@@ -1279,14 +1280,20 @@ impl Map {
         // The new pieces' shores and wet portals: across the edges each shares with a piece of its square or the four
         // beside, where one of the two is wet, each pair once, joined as a whole build joins them (`Map::join_wet`).
         let new: BTreeSet<u32> = fresh.iter().map(|&(_, q)| q).collect();
-        for &(sq, x) in &fresh {
-            for (di, dj) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let near = self
-                    .by_patch
-                    .get(&(ground, Some((sq.0 + di, sq.1 + dj))))
-                    .cloned()
-                    .unwrap_or_default();
-                for y in near {
+        for of in fresh.chunk_by(|a, b| a.0 == b.0) {
+            // Most squares have no water in them or beside them, and nothing to join (#10130).
+            let sq = of[0].0;
+            let near: Vec<u32> = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .filter_map(|(di, dj)| self.by_patch.get(&(ground, Some((sq.0 + di, sq.1 + dj)))))
+                .flatten()
+                .copied()
+                .collect();
+            if near.iter().all(|&q| self.pieces[q as usize].water.is_none()) {
+                continue;
+            }
+            for &(_, x) in of {
+                for &y in &near {
                     if y == x || (new.contains(&y) && y < x) {
                         continue;
                     }

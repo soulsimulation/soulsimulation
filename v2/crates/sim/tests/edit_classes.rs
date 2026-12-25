@@ -228,6 +228,29 @@ fn each_class_kept_guard_judges_as_the_whole_rebuild() {
     );
 }
 
+/// #10130: every small thing changed in one edit, three times, then all of them taken away: every class's kept guard
+/// judges as the whole rebuild does, however many the edit names.
+#[test]
+fn many_things_in_one_edit_are_judged_as_on_the_whole_rebuild() {
+    let (mut t, _) = common::town(b"souls/edit-classes-test/1");
+    t.prepare_classes(CLASSES).unwrap();
+    let who = bodies(&t, 64);
+    let things = things(&t);
+    assert!(things.len() >= 6, "things to change: {}", things.len());
+    let gone = |t: &Town, node: Id, _: usize| part(t, node, Change::Remove { node });
+    let ways: [&dyn Fn(&Town, Id, usize) -> Part; 4] = [&change, &change, &change, &gone];
+    for (round, way) in ways.into_iter().enumerate() {
+        let mut parts = things.iter().enumerate();
+        let of = |(k, &node): (usize, &Id)| way(&t, node, k + round);
+        let mut p = of(parts.next().unwrap());
+        p.effects.extend(parts.flat_map(|x| of(x).effects));
+        for (k, e) in p.effects.iter_mut().enumerate() {
+            e.envelope.sequence = t.doors.next + k as u64;
+        }
+        judged_alike(&mut t, &p, &who);
+    }
+}
+
 /// #6290: the ring (22 m across, the open ground's east edge) set to a 1 m crate moves the edge in from x 96 m to 80 m.
 /// A whole build cuts no squares past it, so the bodies standing there have no ground after the change; every class's
 /// kept guard judges as its whole rebuild and names them.
