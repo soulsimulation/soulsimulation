@@ -15,3 +15,8 @@ export function firstRigs(missing: readonly Missing[], viewer: RigViewer, n: num
   };
   return new Set(missing.map(rank).sort((a, b) => a.group - b.group || a.d - b.d).slice(0, Math.max(0, n)).map((m) => m.id));
 }
+
+/** #8117: how many new bodies the page may make in this picture, given how long the last one took, seconds. One; and where
+ * pictures are long already (a crowd arriving), as many as add about a tenth to it, at about 5 ms each, six at most: with 200
+ * Souls and seven pictures a second one each time left the last of them a plain figure for more than a minute. */
+export const rigsAPicture = (seconds: number) => Math.max(1, Math.min(6, Math.round(seconds * 1000 / 50)));

@@ -70,6 +70,7 @@ installLookToneCurve();installMaterialDetail();  // look pass (rendering/WorldLo
 import {arrivalMark,arrivalOver,whenArrivalCardGone,whenMarked} from './arrival-marks.ts';import {earlyArrival,earlyArrivalWanted} from './early-arrival.ts';import {connectionLost} from './viewer-arrival.ts';import {doingText} from './place-names.ts';import { pastDoing } from './past-doing.ts';
 import {worldDepictionBeat,type WorldBeatSampler} from './WorldDepiction.ts';
 import {RecordedGaitContinuity} from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
+import {rigsAPicture} from '../../../mars/viewer/app/engine-view/rig-order.ts';
 import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'; import { flushSync } from 'react-dom';
 import { startWakeLock } from './wake-lock.ts';
 import * as THREE from 'three';
@@ -993,7 +994,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(eyes&&!eyes.wake(performance.now()))return;  // VF1b: a slow frame leaves room for socket messages
       const now = performance.now(), real = (now - last) / 1000, step = Math.min(0.1, real);
       last = now;
-      const rigBudget={remaining:1};  // one shared cap for this animate, including any repeated people updates
+      const rigBudget={remaining:rigsAPicture(real)};  // one shared cap for this animate, including any repeated people updates
       const s = context.current.sim, dt = dtOf(s), liveList = liveChunks();
       let chunks: Chunk[], tick: number;
       const p = past.current;
