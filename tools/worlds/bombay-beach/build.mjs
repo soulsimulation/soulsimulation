@@ -96,7 +96,7 @@ const ragged = ([x, z], r, seed) => Array.from({ length: 22 }, (_, k) => {
 const land = [
   { op: 'define', def: SOFT }, { op: 'define', def: LOW },
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
-  ...area('core/lake@1', 'salton-sea', [...L.COAST, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: L.SEA_DEPTH, edge: L.SEA_EDGE },
+  ...area('core/lake@1', 'salton-sea', [...L.FAR_COAST, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: L.SEA_DEPTH, edge: L.SEA_EDGE },
     { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
     // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
     wide(100)),
@@ -155,10 +155,11 @@ const DRY = [
 far.params = {
   radius: 2400,
   areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.FAR_BEACH), m: 'beach', c: FAR_SHELL, edge: 200 }, ...DRY],
-  // each strip is a mesh of its own, on a phone too: the three beds and one damp thread, no more than there ever were
-  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), { pts: rel(L.DAMP[0].filter(([x, z]) => Math.hypot(x - far.p[0], z - far.p[1]) < 1900)), w: 9, edge: 4, m: 'mud', c: TONE.damp }],
+  // each strip is a mesh of its own, on a phone too: the three beds and one damp thread, no more than there ever were. The far land is drawn round the world's middle, and past
+  // its radius a bed bends away; the thread ends before that
+  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), { pts: rel(L.DAMP[0].filter(([x, z]) => Math.hypot(x - (BOX[0] + BOX[2]) / 2, z - (BOX[1] + BOX[3]) / 2) < far.params.radius - 150)), w: 9, edge: 4, m: 'mud', c: TONE.damp }],
   roads: [{ pts: rel(L.HIGHWAY), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
-  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 7.4, under: 8 }, beach: L.CRUST, pts: rel([...L.FAR_COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
+  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 5.5, under: 8 }, beach: L.CRUST, pts: rel([...L.FAR_COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
 
 const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: SEA_FAR };

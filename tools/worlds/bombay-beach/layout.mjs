@@ -227,8 +227,12 @@ const UNDER = 3.3;   // the painted ground goes on to where the water stands: th
 const beyondEdge = (x) => x < STAGES[STAGE][0] || x > STAGES[STAGE][2];
 /** Metres on the land side of the shore's line where the wet rim begins, and how far past the line the water is seen to end. */
 export const RIM = 4, WATER_FROM = 4.6;
-/** The shore as the far land has it: past the world's edge the water ends where it is seen to end inside. */
-export const FAR_COAST = COAST.map(([x, z]) => [x, beyondEdge(x) ? r1(z + WATER_FROM) : z]);
+/** The shore as the water has it: inside it is the coast to the point; past the world's edge, where no bed rises over the water, it begins where it is seen to end inside. */
+export const FAR_COAST = COAST.flatMap(([x, z], i) => {
+  const out = [x, beyondEdge(x) ? r1(z + WATER_FROM) : z], a = COAST[i - 1]; if (!a || beyondEdge(a[0]) === beyondEdge(x)) return [out];
+  const west = Math.min(a[0], x) < STAGES[STAGE][0], e = STAGES[STAGE][west ? 0 : 2], at = a[1] + ((z - a[1]) * (e - a[0])) / (x - a[0]), step = [[west ? e - 0.5 : e + 0.5, r1(at + WATER_FROM)], [e, r1(at)]];
+  return [...(west ? step : step.reverse()), out];
+});
 const outInto = COAST.map(([x, z]) => [x, r1(z + (beyondEdge(x) ? -RIM : UNDER))]);   // past the world's edge the beach ends at the rim, which goes on as wide as inside until the far land's own takes over
 export const BEACH_GROUND = [...outInto, ...upBeach(170).reverse()], WET_RIM = [...COAST.map(([x, z]) => [x, r1(z + UNDER + 5)]), ...COAST.map(([x, z]) => [x, r1(z - 4 - 1.3 * Math.sin(x / 31) - 0.8 * Math.sin(x / 12 + 1))]).reverse()];
 /** What the last high waters left behind the wet strip: broken lines of shell, foam and weed. */
