@@ -6,12 +6,14 @@ type Program = { getUniforms(): unknown; isReady?(): boolean; /** What three mad
 const NOT_YET = new Error('look: this program is not ready');
 /** The driver ends its work on a program in the first draw with it, a tenth of a second each, once for every kind of target. So a frame
  *  begins with a few: twice as many as the last time when the graphics process was through with those before the page came round again,
- *  otherwise as many as it does in `SHARE_MS`, `SEEN_MS` once the cover is gone; and with none while it is still at the last, `BEHIND_MS` at most. How long the page itself took
- *  between two frames says nothing about the driver: a page that is busy with the world does not begin with fewer. */
-const FIRST = 4, SHARE_MS = 300, SEEN_MS = 100, BEHIND_MS = 3000;
-/** Once the cover is gone a program written by hand counts so much of one of three's: a few thousand characters against a hundred thousand. The
- *  graphics process can be a third of a second behind with the page's own frames alone, and then a frame begins with one: the light from the
- *  ground has eighteen such passes and would come seconds later. */
+ *  otherwise as many as it does in `SHARE_MS`, `SEEN_MS` once the cover is gone, but behind the cover never more than twice as many as that
+ *  time (`FIRST` at least): the next ones can be of quite another size. And with none while it is still at the last, `BEHIND_MS` at most. How long the
+ *  page itself took between two frames says nothing about the driver: a page that is busy with the world does not begin with fewer. */
+const FIRST = 4, SHARE_MS = 1000, SEEN_MS = 100, BEHIND_MS = 3000;
+/** A program written by hand counts so much of one of three's, and behind the cover one for a shadow too: a few thousand characters against a hundred
+ *  thousand. Counted alike, Eden's first six, all short, said that a hundred would fit, and one frame began 27 long ones, three seconds of work.
+ *  Once the cover is gone the graphics process can be a third of a second behind with the page's own frames alone, and then a frame begins
+ *  with one: the light from the ground has eighteen such passes and would come seconds later. */
 const SHORT = 0.25;
 /** After this long nothing is left out any more: the page waits for what is missing, as it does without all this, and the cover goes with that
  *  picture, never with the one before it. So too when the page comes back after a while in the background. */
@@ -100,12 +102,12 @@ export class FirstPicture {
     if (this.begun >= this.most) return false;
     if (this.askedIn.get(p) === this.turn) { this.lacks = !this.late; return false; }
     if (this.late || !p.isReady!()) { this.askedIn.set(p, this.turn); this.lacks = !this.late; return false; }
-    this.begun += !this.waiting && p.type === 'ShaderMaterial' ? SHORT : 1; if (!into) this.drawnInto.set(p, into = new Set()); into.add(this.kind); return true;
+    this.begun += p.type === 'ShaderMaterial' || this.waiting && p.type === 'MeshDepthMaterial' ? SHORT : 1; if (!into) this.drawnInto.set(p, into = new Set()); into.add(this.kind); return true;
   }
   /** Is the graphics process still at the programs it was given last? */
   private behind(): boolean {
     if (!this.marked) return false; const took = performance.now() - this.marked; if (this.busy() && took < BEHIND_MS) return this.waited = true;
-    this.marked = 0; if (this.waited) this.most = Math.max(1, Math.round((this.waiting ? SHARE_MS : SEEN_MS) * this.last / took)); else if (this.last >= this.most) this.most *= 2; return this.waited = false;
+    this.marked = 0; if (this.waited) { const fits = (this.waiting ? SHARE_MS : SEEN_MS) * this.last / took; this.most = Math.max(1, Math.round(this.waiting ? Math.min(fits, Math.max(FIRST, 2 * this.last)) : fits)); } else if (this.last >= this.most) this.most *= 2; return this.waited = false;
   }
   readonly whole: Whole = (draw, needed = false, small = false) => {
     if (!this.undo || this.out || needed && !this.waiting) { draw(); return true; }
@@ -117,6 +119,13 @@ export class FirstPicture {
   readonly roughly: Whole = (draw) => { this.rough = true; try { return this.whole(draw); } finally { this.rough = false; } };
   /** A frame begins, before the page looks which shadows are due. */
   frame() { this.frameAt = performance.now(); this.missed = 0; this.shade.missed = this.shade.drawn = 0; this.late = this.behind(); }
+  /** After `frame`, behind the cover: the graphics process is still at the last new programs. True: this frame is not drawn, and `over` not called.
+   *  Nobody would see it, and a weak card would pay for the whole scene again and again before it came to the next programs. One rest lasts
+   *  `BEHIND_MS` at most, so `LONGEST_MS` holds with it too. */
+  rest(): boolean {
+    if (!this.waiting || !this.late || this.out) return false;
+    this.needed = 0; this.left = false; return true;
+  }
   /** The draws from here on belong to the picture of this scene, to the passes over it, or to neither. */
   drawing(what: THREE.Object3D | 'any' | null) { this.open = this.waiting ? what : null; }
   /** After a frame. True: the first picture was whole, this once. `again` has the shadows drawn anew in the next frame, `anew` those of still
@@ -127,7 +136,8 @@ export class FirstPicture {
     const now = performance.now(), { shade } = this; this.from ||= now;
     if (shade.missed) shade.since = now; else if (shade.since && (shade.drawn ? this.frameAt - shade.since >= SHADE_MS : shade.asked)) { shade.since = 0; shade.whole = now; } // asked for and none drawn: nothing throws one
     if (shade.asked = !!shade.since) again(shade.missed > 0);
-    if (missed || shade.since || !settled() && now - shade.whole < SETTLES_MS) {
+    // what was begun last is still to be done: the page would stand just after the cover
+    if (missed || shade.since || this.marked && !this.out || !settled() && now - shade.whole < SETTLES_MS) {
       if (!this.out && now - this.from > LONGEST_MS) { this.out = true; if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); }
       return false;
     }
@@ -140,7 +150,7 @@ export class FirstPicture {
 const kindOfTarget = (t: THREE.WebGLRenderTarget | null) => t ? [t.samples, t.texture.type, t.texture.format, t.texture.internalFormat, t.texture.colorSpace, t.depthBuffer, t.depthTexture?.type].join() : 'canvas';
 
 /** What makes three write another program for the same material: how the thing is drawn, and what its shape brings along. */
-function kindOf(o: THREE.Object3D): string {
+export function kindOf(o: THREE.Object3D): string {
   const { isInstancedMesh, instanceColor, morphTexture, isBatchedMesh, _colorsTexture, isSkinnedMesh, receiveShadow, geometry } = o as THREE.InstancedMesh & { isBatchedMesh?: boolean; _colorsTexture?: unknown; isSkinnedMesh?: boolean }, a = geometry?.attributes ?? {};
   return `${[isInstancedMesh, instanceColor, morphTexture, isBatchedMesh, _colorsTexture, isSkinnedMesh, receiveShadow, a.normal, a.tangent, a.uv, a.uv1].map((x) => x ? 1 : 0).join('')}${a.color?.itemSize ?? 0}`;
 }
