@@ -92,10 +92,73 @@ fn window((i, j): Square) -> [i64; 4] {
     [x - 4000, z - 4000, x + side + 4000, z + side + 4000]
 }
 
+/// Whether `ring` lies off `face` farther than [`over`] grows it and rounds, so that their overlay is empty, told
+/// without it (#10130): three in four of the tops whose bounds meet a solid's outline are roads and lawns that pass it
+/// by, and the overlay of a long one costs half a millisecond.
+fn apart(ring: &[P], face: &[P]) -> bool {
+    // 4 mm grown, the corners' rounding, and more than the overlay moves a point by.
+    const OFF: i64 = 16;
+    let v = |p: P| [i64::from(p.x), i64::from(p.y)];
+    let edge = |r: &[P], k: usize| (v(r[k]), v(r[(k + 1) % r.len()]));
+    // The extent of `of` along `n`.
+    let along = |n: [i64; 2], of: &[P]| {
+        of.iter().fold((i64::MAX, i64::MIN), |(lo, hi), p| {
+            let p = v(*p);
+            let d = n[0] * p[0] + n[1] * p[1];
+            (lo.min(d), hi.max(d))
+        })
+    };
+    // Along an edge's normal no point is farther than its length times the way between, so a gap wider than OFF of
+    // the normal's own length, taken as its two sides' sum, is a way between of more than OFF.
+    let normal = |(a, b): ([i64; 2], [i64; 2])| [b[1] - a[1], a[0] - b[0]];
+    let gap = |n: [i64; 2]| (n[0].abs() + n[1].abs()) * OFF;
+    let sides: Vec<_> = (0..ring.len())
+        .map(|k| {
+            let n = normal(edge(ring, k));
+            (n, along(n, ring), gap(n))
+        })
+        .filter(|(n, ..)| *n != [0, 0])
+        .collect();
+    let mut turns = 0;
+    let at = v(ring[0]);
+    for k in 0..face.len() {
+        let (a, b) = edge(face, k);
+        let line = [face[k], face[(k + 1) % face.len()]];
+        let past = |&(n, (lo, hi), gap): &([i64; 2], (i64, i64), i64)| {
+            let (p, q) = along(n, &line);
+            p > hi + gap || q < lo - gap
+        };
+        let n = normal((a, b));
+        let beside = || {
+            let ((lo, hi), (p, q)) = (along(n, ring), along(n, &line));
+            n != [0, 0] && (lo > q + gap(n) || hi < p - gap(n))
+        };
+        if !sides.iter().any(past) && !beside() {
+            return false;
+        }
+        // How often the face's outline goes round the ring's first point.
+        let left = (b[0] - a[0]) * (at[1] - a[1]) - (at[0] - a[0]) * (b[1] - a[1]);
+        if a[1] <= at[1] && b[1] > at[1] && left > 0 {
+            turns += 1;
+        } else if a[1] > at[1] && b[1] <= at[1] && left < 0 {
+            turns -= 1;
+        }
+    }
+    turns == 0
+}
+
 /// The parts of a solid's outline over a top. At a half-open top edge even a
 /// path on the grid boundary must miss the support: each edge is grown to
 /// allow for both projections' mm rounding.
 fn over(ring: &[P], face: &[P]) -> Vec<Vec<P>> {
+    match apart(ring, face) {
+        true => Vec::new(),
+        false => laid(ring, face),
+    }
+}
+
+/// [`over`], by the overlay itself.
+fn laid(ring: &[P], face: &[P]) -> Vec<Vec<P>> {
     let mut on = vec![face.to_vec()];
     for i in 0..face.len() {
         on.push(grow(&[face[i], face[(i + 1) % face.len()]], 4));
@@ -536,4 +599,193 @@ fn crosses(ring: &[P], a: [i64; 2], b: [i64; 2]) -> bool {
         }
     }
     inside
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Dice(u64);
+    impl Dice {
+        /// One of `lo..=hi`.
+        fn of(&mut self, lo: i64, hi: i64) -> i64 {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005);
+            self.0 = self.0.wrapping_add(1_442_695_040_888_963_407);
+            lo + ((self.0 >> 33) as i64) % (hi - lo + 1)
+        }
+
+        /// A box turned any way about `at`, its half sides up to `most`; all in one unit.
+        fn quad(&mut self, at: [i64; 2], most: i64) -> [Xz; 4] {
+            let (u, v) = (self.of(-most, most), self.of(-most, most));
+            let (n, d) = (self.of(1, 40), 20);
+            let (p, q) = ([u, v], [-v * n / d, u * n / d]);
+            [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+                .map(|(a, b)| [0, 1].map(|k| at[k] + a * p[k] + b * q[k]))
+        }
+
+        /// A plain outline of `n` points about `at`, its spokes up to `most` long.
+        fn star(&mut self, at: [i64; 2], n: usize, most: i64) -> Vec<Xz> {
+            let mut spokes: Vec<[i64; 2]> = Vec::new();
+            for (a, b) in [(1, 1), (-1, 1), (-1, -1), (1, -1)] {
+                for _ in 0..n.div_ceil(4) {
+                    let along = [self.of(most / 9, most) * a, self.of(most / 9, most) * b];
+                    spokes.push(along);
+                }
+            }
+            let turn = |p: &[i64; 2]| (p[1] as f64).atan2(p[0] as f64);
+            spokes.sort_by(|p, q| turn(p).total_cmp(&turn(q)));
+            spokes
+                .into_iter()
+                .map(|p| [at[0] + p[0], at[1] + p[1]])
+                .collect()
+        }
+    }
+
+    fn grid(ring: &[Xz]) -> Vec<P> {
+        ccw(ring
+            .iter()
+            .map(|p| P::new(p[0] as i32, p[1] as i32))
+            .collect())
+    }
+
+    /// #10130: what is told apart from a top without an overlay has an empty one, however near it passes, and most
+    /// empty ones are told so.
+    #[test]
+    fn what_lies_apart_from_a_top_has_no_overlay_with_it() {
+        let mut dice = Dice(10_130);
+        let (mut told, mut empty) = (0, 0);
+        for round in 0..6_000 {
+            let points = dice.of(3, 40) as usize;
+            let face = dice.star([0, 0], points, 9_000);
+            let at = [dice.of(-12_000, 12_000), dice.of(-12_000, 12_000)];
+            let mut ring = grow(&grid(&dice.quad(at, 2_500)), dice.of(0, 900));
+            if round % 3 == 0 {
+                // Beside a corner or an edge of it, to within a few millimetres.
+                let k = dice.of(0, face.len() as i64 - 1) as usize;
+                let (p, q) = (face[k], face[(k + 1) % face.len()]);
+                let near = [0, 1].map(|i| (p[i] + q[i]) / 2 * (round % 2) + p[i] * (1 - round % 2));
+                let r = ring[0];
+                let by = [0, 1].map(|i| near[i] + dice.of(-30, 30) - [r.x, r.y].map(i64::from)[i]);
+                ring = ring
+                    .iter()
+                    .map(|p| P::new(p.x + by[0] as i32, p.y + by[1] as i32))
+                    .collect();
+            }
+            let face = grid(&face);
+            let none = laid(&ring, &face).is_empty();
+            let apart = apart(&ring, &face);
+            assert!(none || !apart, "{round}: {ring:?} over {face:?}");
+            empty += usize::from(none);
+            told += usize::from(apart);
+        }
+        assert!(told * 20 > empty * 19, "{told} of {empty} told");
+    }
+
+    /// Every limit of each square, by its text, with what hangs `high` or more over a top worked out.
+    fn all(h: &Headroom, high: i64) -> BTreeMap<Square, BTreeSet<String>> {
+        let everywhere = [-(1 << 50), -(1 << 50), 1 << 50, 1 << 50];
+        h.0.iter()
+            .map(|(&sq, limits)| {
+                let kept = limits.iter().map(|(l, whole)| format!("{l:?} {whole}"));
+                let asked = h.roofs(sq, everywhere, high, i64::MAX);
+                let asked = asked.iter().map(|l| format!("{l:?} false"));
+                (sq, kept.chain(asked).collect())
+            })
+            .collect()
+    }
+
+    fn same(s: &Scene, radius: i64, what: &str) -> (Headroom, Headroom, Option<Terrain>) {
+        let g = super::super::prepare(s, radius, Turn::NONE).expect("the ground is prepared");
+        let full = Headroom::prepare_to(s, &g.boxes, None, i64::MAX).expect("in full");
+        let (kept, asked) = (all(&full, i64::MAX), all(&g.headroom, HIGH));
+        assert!(kept.keys().eq(asked.keys()), "{what}: the same squares");
+        for (sq, limits) in &kept {
+            assert_eq!(limits, &asked[sq], "{what}: square {sq:?}");
+        }
+        (g.headroom, full, s.terrain.clone())
+    }
+
+    /// #10130: with what hangs far over a top left to who asks, a square has the limits it had with all of them worked
+    /// out, and a head of any height is let by, or not, as with those.
+    #[test]
+    fn roofs_worked_out_when_asked_are_those_worked_out_with_the_ground() {
+        let mut dice = Dice(4);
+        let (mut shut, mut high) = (0, 0);
+        for round in 0..12 {
+            let hill = dice.of(0, 3) * 700_000;
+            let mut s = Scene {
+                open: true,
+                terrain: Some(Terrain::shaped(|x, z| {
+                    let far = (x.abs().max(z.abs())).min(20_000_000);
+                    hill - hill * (far / 1_000_000) / 20
+                })),
+                ..Scene::default()
+            };
+            for k in 0..24 {
+                let at = [0; 2].map(|_: i64| dice.of(-24_000_000, 24_000_000));
+                let y0 = dice.of(0, 90) * 100_000;
+                s.solids.push(scene::Solid {
+                    ring: dice.quad(at, 5_000_000),
+                    y0,
+                    y1: y0 + dice.of(1, 12) * 100_000,
+                    loose: false,
+                    lying: false,
+                });
+                let top = scene::Surface {
+                    y: dice.of(0, 12) * 50_000,
+                    ring: dice.star(at, 3 + k, 9_000_000),
+                };
+                match k % 2 {
+                    0 => s.tops.push(top),
+                    _ => s.covers.push(top),
+                }
+            }
+            let (asked, full, t) = same(&s, 250 + 100 * (round % 3), &format!("round {round}"));
+            for _ in 0..400 {
+                let a = [0; 2].map(|_: i64| dice.of(-26_000_000, 26_000_000));
+                let b = a.map(|x| x + dice.of(-3_000_000, 3_000_000));
+                let height = dice.of(17, 110) * 100_000;
+                let let_by = full.permits(t.as_ref(), height, a, b);
+                assert_eq!(let_by, asked.permits(t.as_ref(), height, a, b), "{round}");
+                let bb = [a[0], a[1], a[0] + 4_000_000, a[1] + 4_000_000];
+                let low = full.low(t.as_ref(), height, bb);
+                assert_eq!(low, asked.low(t.as_ref(), height, bb), "{round}");
+                shut += usize::from(!let_by);
+                high += usize::from(height > HIGH && low.len() > 1);
+            }
+        }
+        assert!(shut > 100 && high > 100, "{shut} shut, {high} under roofs");
+    }
+
+    /// The same over whole worlds, in every body size, with what a higher head's question costs. `WORLD_FACTS` names
+    /// the exported worlds, comma-separated.
+    #[test]
+    #[ignore = "needs exported facts files (WORLD_FACTS); release build"]
+    fn a_whole_worlds_roofs_worked_out_when_asked_are_those_worked_out_with_the_ground() {
+        let files = std::env::var("WORLD_FACTS").expect("WORLD_FACTS names the facts files");
+        for path in files.split(',') {
+            let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let world = import_eden::load(&text).expect("the world loads");
+            let s = Scene::of(&world.tree, world.nodes["ground"]).expect("its scene");
+            for size in [Size::Small, Size::Standard, Size::Giant] {
+                let what = format!("{path} {size:?}");
+                let (asked, _, t) = same(&s, size.radius_mm(), &what);
+                let mut most = (0, [0; 2]);
+                for (i, j) in asked.0.keys() {
+                    let side = SQUARE * 1000;
+                    for k in 0..4 {
+                        let a = [
+                            i64::from(*i) * side + side / 8 * (2 * k + 1),
+                            i64::from(*j) * side + side / 3,
+                        ];
+                        let b = [a[0] + 1_500_000, a[1] + 1_500_000];
+                        let t0 = std::time::Instant::now();
+                        asked.permits(t.as_ref(), 9_000_000, a, b);
+                        most = most.max((t0.elapsed().as_micros(), a));
+                    }
+                }
+                println!("{what}: the same; the longest question {} us at {:?}", most.0, most.1);
+            }
+        }
+    }
 }

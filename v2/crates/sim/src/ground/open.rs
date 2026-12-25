@@ -1121,8 +1121,8 @@ impl Index {
                 terrain_at,
             });
         }
-        // Each change, grown, and every doorway near it (a box beside one sets its depth), as the squares it meets
-        // (least i, least j, most i, most j). Changes whose squares meet are cut together, from one scene of the box
+        // Each change, grown, and with each doorway near it (a box beside one sets its depth), as the squares it meets
+        // (least i, least j, most i, most j). Changes that share a square are cut together, from one scene of the box
         // about them; changes apart are cut apart. The squares that no change meets are left as they are, between two
         // changes (#5216) and beside a long one (#10541).
         let doors = index.doorways(gh, after);
@@ -1130,20 +1130,29 @@ impl Index {
         type Group = ([i64; 4], BTreeSet<(i64, i64)>);
         let mut groups: Vec<Group> = Vec::new();
         for bb in changed_bbs {
-            let mut affect = grow(bb, affect(radius));
-            for d in &doors {
-                let b = door_bb(d);
-                if meets(&b, &affect) {
-                    affect = join(Some(affect), b);
-                }
+            let own = grow(bb, affect(radius));
+            // A doorway's depth is set by the boxes beside it, so the change reaches as far as each one it comes near,
+            // and no farther: not on from that one to the next along a street of them (#10130).
+            let near = doors.iter().map(door_bb).filter(|b| meets(b, &own));
+            let mut met: BTreeSet<(i64, i64)> = BTreeSet::new();
+            for b in std::iter::once(own).chain(near) {
+                // By row, then along it, as they are cut.
+                let [i0, j0, i1, j1] = join(Some(own), b).map(|v| v.div_euclid(sq));
+                met.extend((j0..=j1).flat_map(|j| (i0..=i1).map(move |i| (j, i))));
             }
-            let mut group = affect.map(|v| v.div_euclid(sq));
-            // By row, then along it, as they are cut.
-            let [i0, j0, i1, j1] = group;
-            let mut met: BTreeSet<_> = (j0..=j1)
-                .flat_map(|j| (i0..=i1).map(move |i| (j, i)))
-                .collect();
-            while let Some(k) = groups.iter().position(|(g, _)| meets(g, &group)) {
+            let held = |g, &(j, i): &(i64, i64)| Some(join(g, [i, j, i, j]));
+            let Some(mut group) = met.iter().fold(None, held) else {
+                continue;
+            };
+            // Only those that share a square: the scene of two apart would hold all that stands between them (#10130).
+            let shares = |(g, of): &Group, group: &[i64; 4], met: &BTreeSet<_>| {
+                let (few, many) = match of.len() < met.len() {
+                    true => (of, met),
+                    false => (met, of),
+                };
+                meets(g, group) && few.iter().any(|s| many.contains(s))
+            };
+            while let Some(k) = groups.iter().position(|g| shares(g, &group, &met)) {
                 let (g, mut of) = groups.swap_remove(k);
                 group = join(Some(group), g);
                 if of.len() > met.len() {
