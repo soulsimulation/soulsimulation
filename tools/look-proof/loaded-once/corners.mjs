@@ -13,15 +13,16 @@ const count = () => { const B = (window.__buffers = { bytes: 0, n: 0 }), P = Web
 const open = async (browser, address, hour, more, before) => {
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, locale: 'en-US', serviceWorkers: 'block' }); await ctx.addInitScript(count); await ctx.addInitScript({ path: new URL('../inpage.js', import.meta.url).pathname }); await before?.(ctx);
   const p = await ctx.newPage(), errors = []; p.on('pageerror', (e) => errors.push(String(e).slice(0, 200))); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
-  await p.goto(`${address}?shot=1&hour=${hour}&weather=clear&dpr=1${more ? '&' + more : ''}`, { waitUntil: 'commit', timeout: 60_000 }); await p.waitForFunction(() => window.__soulsEntity?.camera && window.__shotReady === true, null, { timeout: 120_000 });
+  await p.goto(`${address}?shot=1&merged&hour=${hour}&weather=clear&dpr=1${more ? '&' + more : ''}`, { waitUntil: 'commit', timeout: 60_000 }); await p.waitForFunction(() => window.__soulsEntity?.camera && window.__shotReady === true, null, { timeout: 120_000 });
   let was = '', since = Date.now(); const t = since; while (Date.now() - t < 45_000 && Date.now() - since < 3000) { const now = await p.evaluate(() => { const s = window.__soulsEntity, i = s.renderer.info.memory; return `${s.layer.drawn.size} ${i.geometries} ${i.textures}`; }); if (now !== was) { was = now; since = Date.now(); } await sleep(250); }
-  return { ctx, p, errors, settled: Date.now() - since >= 3000 ? was : `NOT SETTLED ${was}` };
+  const merged = await p.waitForFunction(() => { const s = window.__corners.state(); return !s.preparing && s.batches > 0; }, null, { timeout: 60_000 }).then(() => true, () => false); if (!merged && mode !== 'keep') throw Error('nothing is merged in this page: ' + JSON.stringify(await p.evaluate(() => window.__corners.state())).slice(0, 500));
+  return { ctx, p, errors, merged, settled: Date.now() - since >= 3000 ? was : `NOT SETTLED ${was}` };
 };
 /** Everything merged anew in one form, and what that costs. */
 const arm = (p, name) => p.evaluate(async (name) => {
   const C = window.__corners, P = window.__lookProof, S = window.__soulsEntity, before = C.state().generation, t = new Event('t').timeStamp, now = () => new Event('t').timeStamp - t; C.again(name);
-  while (now() < 60_000) { await new Promise((r) => setTimeout(r, 50)); const s = C.state(); if (!s.preparing && s.batches > 0 && s.generation > before) break; }
-  const took = Math.round(now()); await P.waitFrames(8); const s = C.state();
+  while (now() < 30_000) { await new Promise((r) => setTimeout(r, 50)); const s = C.state(); if (!s.preparing && s.batches > 0 && s.generation > before) break; }
+  const took = Math.round(now()); if (!C.state().batches) throw Error('nothing merged anew'); await P.waitFrames(8); const s = C.state();
   const kinds = {}; C.group.traverse((o) => { if (o.isMesh) for (const [k, a] of Object.entries(o.geometry.attributes)) { const key = `${k} ${a.array.constructor.name}`; kinds[key] = (kinds[key] ?? 0) + 1; } });
   return { arm: name, took, packing: +C.ms.toFixed(1), longest: +C.longest.toFixed(1), corners: C.corners, pieces: C.pieces, limitsMB: s.mergedBytes / 1e6, cardMB: s.cardBytes / 1e6, batches: s.batches, meshes: s.batchedMeshes, skipped: s.budgetSkippedMeshes, fallback: s.fallbackLastRender, programs: S.renderer.info.programs.length, kinds };
 }, name);
