@@ -13,6 +13,8 @@ export type LookPatch = {
   order: number;
   /** Asked once per material (again when the record changes), with the first object seen wearing it. */
   applies(material: THREE.Material, object: THREE.Object3D | null, record: LookRecord, tier: LookTier): boolean;
+  /** `applies` goes by the name of the material or the thing. The batcher then keeps it out of merges that take the name away. */
+  named?: true;
   /** Edits the shader text. It may read nothing per object (patched meshes are merged into batches). Return false when an
    *  anchor is missing: the text is put back and it is said once. */
   patch?(shader: LookShader, ctx: LookPatchContext): boolean | void;
