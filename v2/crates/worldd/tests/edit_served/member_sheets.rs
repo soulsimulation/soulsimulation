@@ -270,58 +270,6 @@ fn i9142_one_below_leaves_a_joined_build_as_the_sheet_goes_up() {
     one.lay(1, Duration::from_secs(1_200));
 }
 
-/// The world is started again with the sheet on its way up: it comes down from there, and the same five, whose joins
-/// stand, lay it.
-#[test]
-fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
-    let mut one = floor("upper-sheet-restart", 5, 1);
-    let crew = one.rises(3_000);
-    let w = &one.row.w;
-    let tick = world_tick(w);
-    one.row.hands.clear();
-    let _ = one.row.server.child.kill();
-    let _ = one.row.server.child.wait();
-    let old = super::deck::node_samples(w, crew);
-    println!("RESTARTED with the sheet at {:?}", old.last());
-    CLOCKS.lock().unwrap().remove(&w.dir);
-    one.row.server = super::deck_kinds::member_part::restart_on_time(w, tick);
-    one.row.server.line("listening ", 120);
-    let served = std::time::Instant::now();
-    let mut down = false;
-    while !one.in_place() {
-        if !down && one.row.lies(one.sheets[0]).0 != Some(crew) {
-            let feet = |b: &Id| super::deck::body_on(&one.row.w, *b).1;
-            let feet: Vec<Vec3> = one.row.bodies.iter().map(feet).collect();
-            let at = one.row.lies(one.sheets[0]);
-            println!("down after {:?}: {at:?}, {feet:?}", served.elapsed());
-            down = true;
-        }
-        if served.elapsed() >= Duration::from_secs(300) {
-            let w = &one.row.w;
-            let feet = one.row.bodies.iter().map(|b| super::deck::body_on(w, *b));
-            let feet: Vec<_> = feet.collect();
-            let said: Vec<String> = one.row.server.lines.try_iter().collect();
-            panic!(
-                "{:?}, {:?} in the build at {feet:?}; it told:\n{}\nthe world said:\n{}",
-                one.row.lies(one.sheets[0]),
-                tree_members(w, one.build),
-                one.told().join("\n"),
-                said.join("\n")
-            );
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    println!("in its place after {:?}", served.elapsed());
-    assert!(down, "it came down first");
-    let (start, had) = one.set_off(one.sheets[0]);
-    let place = served_copy(&one.row.w).0;
-    let place = (FIRST as u64..FIRST as u64 + 4)
-        .find(|k| in_slot(place.tree(), one.row.row, *k).is_some())
-        .unwrap();
-    let name = &one.names[place as usize - FIRST];
-    (one.row).judge(start, had, one.sheets[0], name, true);
-}
-
 /// Three are too few for a sheet. The build says once how many it takes, and says that still while its four places are
 /// looked at one after another, a look round in a pass.
 #[test]

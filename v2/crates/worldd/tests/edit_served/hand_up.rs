@@ -28,7 +28,7 @@ const BODY: (i64, i64) = (280_000, 1_750_000);
 
 pub(super) struct Deck {
     pub(super) w: Seeded,
-    pub(super) server: Served,
+    server: Served,
     socket: PathBuf,
     author: (Id, Actor),
     pub(super) hands: Vec<Hand>,
@@ -829,7 +829,7 @@ impl Deck {
 
     /// Crew `crew`'s part from its node's sample `from` on: it went at most a walk's step a tick, and hung nowhere for
     /// longer than `most` ticks. The way it went, mm.
-    pub(super) fn came_down(&self, crew: Id, from: usize, most: usize) -> Vec<[i64; 2]> {
+    fn came_down(&self, crew: Id, from: usize, most: usize) -> Vec<[i64; 2]> {
         let way = super::deck::node_samples(&self.w, crew).split_off(from);
         let far = |a: &Vec3, b: &Vec3| {
             (a.x - b.x)
