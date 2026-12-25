@@ -5,33 +5,19 @@ permissions: { contents: read }
 env: { BRAIN_MODE: fake, BASE: 8d50753c4ecfa034beb5543d97151d48f2c6380a, HEAD: "ab40664e2a66ce96414438104b082375e5d40c34" }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
-  rust:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, ref: "${{ env.HEAD }}" }
-      - working-directory: v2
-        run: |
-          c="$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)"; rustup toolchain install "$c" --profile minimal --no-self-update -c rustfmt -c clippy -t wasm32-unknown-unknown; rc=0
-          cargo fmt --all --check | head -150 || rc=1
-          cargo clippy -p replica -p archive --all-targets --locked -q -- -D warnings 2>&1 | tail -120 || rc=1
-          cargo clippy -p replica --target wasm32-unknown-unknown --locked -q -- -D warnings 2>&1 | tail -60 || rc=1
-          exit $rc
-      - if: ${{ !cancelled() }}
-        working-directory: v2
-        run: cargo test -p replica --locked --no-fail-fast 2>&1 | grep -vE '^test .* ok$|^\s*(Compiling|Downloaded|Downloading)|^$|running 0' | tail -150
   page:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { of: [base, mend] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, ref: "${{ env.HEAD }}" }
+        with: { persist-credentials: false, ref: "${{ matrix.of == 'base' && env.BASE || env.HEAD }}" }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - run: |
           pnpm install --frozen-lockfile 2>&1 | tail -3; rc=0
+          timeout 840 pnpm assets:pull --quiet --set web,runtime,test 2>&1 | tail -3
           pnpm --filter @souls/web build 2>&1 | tail -4
           npx tsc --noEmit -p apps/web 2>&1 | tail -40 || rc=1
           node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 apps/web/src/v2-engine/*.test.ts apps/web/src/WorldEntityLayer.ground-time.test.ts apps/web/src/past-doing.test.ts > t.txt 2>&1 || rc=1
