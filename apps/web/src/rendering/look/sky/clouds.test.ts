@@ -50,3 +50,10 @@ void test('where the drift starts again from 0, no lookup jumps', () => {
   const [c, s] = number(/turn=mat2\((\.\d+),(\.\d+),-/), [one] = number(/uCloudMap,r\*([\d.]+)/), [two] = number(/uCloudMap,turn\*r\*([\d.]+)/), [field] = number(/uNoise,p\*([\d.]+)\)\.r,wide/), [large] = number(/at=p\*([\d.]+)/);
   for (const x of [field, large, c * one, s * one, (c * c - s * s) * two, 2 * c * s * two]) whole(x);
 });
+
+void test('a sky that is said to be covered has no hole, by day or night', () => {
+  const s = { fragmentShader: material().fragmentShader, vertexShader: '', uniforms: {} } as unknown as LookShader; drawClouds(s);
+  const least = /veil=max\(veil,([.\d]+)\*smoothstep\([.\d]+,1\.0,cover\)\)/.exec(s.fragmentShader); assert.ok(least);
+  assert.ok(Number(least[1]) >= 0.9, 'all = c + (1 - c) * veil is no less than the veil');
+  assert.ok(s.fragmentShader.includes('mix(mix(.55,.94,day),1.0,closed)'), 'nothing is taken off it under a closed sky');
+});

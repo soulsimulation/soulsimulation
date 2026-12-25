@@ -46,7 +46,9 @@ const CLOUDS = /* glsl */` if(d.y>0.0&&uCloud.x>0.0){
   cc+=uDusk.rgb*uDusk.w*pow(max(dot(away,normalize(uSun.xz+1e-5)),0.0),2.0)*thin*.45;
   cc+=vec3(.55,.6,.72)*uMoonLight.x*uMoonLight.y*uMoon.w*pow(max(dot(d,uMoon.xyz),0.0),10.0)*thin*.35;
   // thin veils between them, in fair weather
-  float veil=.25*clamp(cover*4.0-.5,0.0,1.0)*(1.0-closed)*smoothstep(.12,.6,near.b*.75+fine.b*.25+threads*.6+(field-.5)*.9),all=c+(1.0-c)*veil;
+  float veil=.25*clamp(cover*4.0-.5,0.0,1.0)*(1.0-closed)*smoothstep(.12,.6,near.b*.75+fine.b*.25+threads*.6+(field-.5)*.9);
+  veil=max(veil,.95*smoothstep(.76,1.0,cover)); // and no hole in a sky that is said to be covered
+  float all=c+(1.0-c)*veil;
   cc=mix(mix(dark,bright,.72-.3*low),cc,c/max(all,1e-3));
   // the air before what is far away; they go out in it, not all at one height
   cc=mix(uHorizon,cc,smoothstep(-.02,.26,d.y));
