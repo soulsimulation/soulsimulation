@@ -1184,7 +1184,11 @@ fn a_car_waits_for_whoever_still_walks_to_it_to_get_in() {
     let (mut c, _) = place.join(3);
     a.form("ride", place.thing);
     for (who, off) in [(&mut b, 6_000), (&mut c, 30_000)] {
-        who.done("eden:walk", place.ground, on_foot([START[0] + off, START[1]]));
+        who.done(
+            "eden:walk",
+            place.ground,
+            on_foot([START[0] + off, START[1]]),
+        );
     }
     c.send("eden:board", Some(place.thing), BTreeMap::new());
     b.send("eden:board", Some(place.thing), BTreeMap::new());
@@ -1195,16 +1199,29 @@ fn a_car_waits_for_whoever_still_walks_to_it_to_get_in() {
     while let Err(why) = a.act("carrier:steer", Some(place.thing), there(to)) {
         assert!(why.starts_with("somebody-getting-on"), "{why}");
         told.push(why);
-        assert!(from.elapsed() < Duration::from_secs(12), "it waits no longer");
+        assert!(
+            from.elapsed() < Duration::from_secs(12),
+            "it waits no longer"
+        );
         std::thread::sleep(Duration::from_millis(500));
     }
     println!("told {} times, first: {:?}", told.len(), told.first());
     let first = told.first().expect("told who is not in yet");
     assert!(first.contains(&show(second)), "by whom: {first}");
-    assert!(b.answer("eden:board").is_ok(), "whoever walked to it is in it");
-    assert!(c.answer("eden:board").is_err(), "whoever was far off is not");
+    assert!(
+        b.answer("eden:board").is_ok(),
+        "whoever walked to it is in it"
+    );
+    assert!(
+        c.answer("eden:board").is_err(),
+        "whoever was far off is not"
+    );
     let ride = place.stands(Duration::from_secs(40));
-    assert!(beside(ride.now().at, to.map(|v| v * 1_000), 300), "{:?}", ride.now());
+    assert!(
+        beside(ride.now().at, to.map(|v| v * 1_000), 300),
+        "{:?}",
+        ride.now()
+    );
     let sits = place.on_foot(second).last().and_then(|r| r.seat);
     assert_eq!(sits, Some(place.thing), "it came along");
     drop(served);

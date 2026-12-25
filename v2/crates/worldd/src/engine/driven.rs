@@ -586,7 +586,7 @@ impl Engine {
         let (_, who) = self.road.comers.take().filter(|(thing, _)| *thing == id)?;
         let near = |who: Id| {
             let (node, p) = sim::index::place_of(c.body(who)?);
-            let off = [p.x - at[0], p.z - at[1]].map(i128::from);
+            let off = [p[0] - at[0], p[1] - at[1]].map(i128::from);
             let most = i128::from(COMES);
             (node == ground && off[0] * off[0] + off[1] * off[1] <= most * most).then_some(who)
         };
@@ -2001,10 +2001,7 @@ impl Engine {
             };
             return Err(refusal(
                 "somebody-getting-on",
-                format!(
-                    "{who} {does} {}; next: wait 2 s, then ask again",
-                    show(id)
-                ),
+                format!("{who} {does} {}; next: wait 2 s, then ask again", show(id)),
             ));
         }
         let order = Order {
