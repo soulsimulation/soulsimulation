@@ -91,7 +91,7 @@ type Level = LevelFile & { edge: number; object: THREE.Object3D | null; state: '
 /** One asset with levels, finest first. It outlives the look being switched off, so switching back on loads nothing again. */
 type Subject = { placed: PlacedModel; key: string; shape: AssetShape; own: number; levels: Level[]; drawn: number; distance: number };
 /** Buffers handed to the GPU in one frame, at least one buffer whatever its size. */
-const FEED_BYTES = 3e6;
+const FEED_BYTES = 3e6, FEED_TURNS = 16;
 /** Frames the look has drawn, past the arrival card, before anything is fetched. */
 const FIRST_FRAMES = 60;
 
@@ -175,15 +175,17 @@ export class Feeder {
   /** One frame's share; true when the level is on the GPU and its materials have been seen. */
   step({ renderer, scene }: LookFrameContext): boolean {
     if (!this.queue.length) { this.end(); return true; }
-    let bytes = 0, n = 0;
-    while (this.queue.length && (!n || bytes + this.queue[0].buffer.array.byteLength <= FEED_BYTES)) {
-      const { buffer, index } = this.queue.shift()!; bytes += buffer.array.byteLength; n++;
-      if (index) { this.carrier.setIndex(buffer); break; }
-      this.carrier.setAttribute(`feed${n}`, buffer);
+    const was = renderer.getRenderTarget(); renderer.setRenderTarget(this.target);
+    // a carrier takes one index: many small meshes are many turns of the same frame
+    for (let bytes = 0, turn = 0; turn < FEED_TURNS && this.queue.length && (!turn || bytes + this.queue[0].buffer.array.byteLength <= FEED_BYTES); turn++) {
+      for (let n = 0; this.queue.length && (!n || bytes + this.queue[0].buffer.array.byteLength <= FEED_BYTES); n++) {
+        const { buffer, index } = this.queue.shift()!; bytes += buffer.array.byteLength;
+        if (index) { this.carrier.setIndex(buffer); break; }
+        this.carrier.setAttribute(`feed${n}`, buffer);
+      }
+      renderer.render(this.scene, this.camera); this.empty();
     }
-    const was = renderer.getRenderTarget();
-    renderer.setRenderTarget(this.target); renderer.render(this.scene, this.camera); renderer.setRenderTarget(was);
-    this.empty();
+    renderer.setRenderTarget(was);
     if (!this.queue.length && this.guises) { for (const g of this.geometries) g.setDrawRange(0, 0); scene.add(this.guises); }
     return false;
   }
