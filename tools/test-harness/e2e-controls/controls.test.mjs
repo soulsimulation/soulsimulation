@@ -181,6 +181,19 @@ test('a real day\'s index missing still fails', async () => {
   assert.deepEqual(await settleMisses(held(5), reads({ 5: 404, 3: 200 }), { nowDay: 5, eventful: noEvents }), [`404 GET ${ix(5)}`]);
 });
 
+test('#10682: a day that has had no event yet has no counts; a day with events has', async () => {
+  const at = (day) => `${BASE}history/everyone/counts/day/${String(day).padStart(8, '0')}`;
+  // the response's line and the browser's own about it, as a step holds them
+  const miss = (day) => [`404 GET ${at(day)}`, `console: Failed to load resource (${at(day)})`].map((line) => ({ path: at(day), line }));
+  // day 5 has just begun and nothing has happened in it; no index was read, for the panel asks for the counts alone
+  assert.deepEqual(await settleMisses(miss(5), new Map(), { nowDay: 5, eventful: noEvents }), []);
+  const asked = [], busy = async (base, day) => { asked.push([base, day]); return day === 4; };
+  assert.deepEqual(await settleMisses([...miss(5), ...miss(4)], new Map(), { nowDay: 5, eventful: busy }),
+    miss(4).map((h) => `${h.line} (a day with public events: its counts are missing)`));
+  assert.deepEqual(asked[0], [BASE, 5], 'asked of the world\'s own history');
+  assert.deepEqual(await settleMisses(miss(6), new Map(), { nowDay: 5, eventful: noEvents }), miss(6).map((h) => h.line), 'a day after the world\'s own today');
+});
+
 test('a tick is 50 ms of world time', () => {
   assert.equal(dayOfTick(0), 0);
   assert.equal(dayOfTick(86_400 * 20 - 1), 0);
