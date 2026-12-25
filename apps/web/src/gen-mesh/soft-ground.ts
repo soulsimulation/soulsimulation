@@ -176,14 +176,14 @@ const COLOUR = /* glsl */`
     vec2 q = vSoftAt.xz + 26.0 * (vec2(softNoise(vSoftAt.xz / 41.0 + vec2(3.0, 0.0)), softNoise(vSoftAt.xz / 41.0 + vec2(0.0, 7.0))) - 0.5) + 9.0 * (vec2(softNoise(vSoftAt.xz / 13.0 + vec2(0.0, 8.0)), softNoise(vSoftAt.xz / 13.0 + vec2(4.0, 0.0))) - 0.5);
     q = vec2(dot(q, uSoft.zw) / 2.1, dot(q, vec2(-uSoft.w, uSoft.z)));
     float fine = softCalm(q / 7.0 + 23.0, 1.5, 5.0, m), here = softNoise(q / 95.0 + 61.0) * 0.4 + softNoise(q / 34.0 + 37.0) * 0.28 + fine * 0.18 + grain * 0.14;
-    salt = max(salt, uMore.z * smoothstep(0.47, 0.66, here) * (0.62 + 0.38 * grain)); mud = uMore.z * (1.0 - smoothstep(0.36, 0.52, here)) * (0.35 + 0.65 * smoothstep(0.25, 0.7, grain * 0.6 + fine * 0.4));
+    salt = max(salt, uMore.z * smoothstep(0.47, 0.66, here) * (0.62 + 0.38 * grain) * (1.0 - 0.5 * air)); mud = uMore.z * (1.0 - smoothstep(0.36, 0.52, here)) * (0.35 + 0.65 * smoothstep(0.25, 0.7, grain * 0.6 + fine * 0.4));
     // broken white shell over it, thick in drifts, thin between them, washed out of the hollows
     float strewn = smoothstep(0.25, 0.7, softNoise(q / 11.0 + 83.0) * 0.6 + softCalm(vSoftAt.xz / vec2(2.7, 5.3) + vec2(57.0, 0.0), 1.0, 3.0, m) * 0.4);
     float sown = smoothstep(0.3, 0.7, softNoise(vSoftAt.xz / 27.0 + vec2(47.0, 0.0)) * 0.55 + softNoise(vSoftAt.xz / 9.0 + vec2(0.0, 53.0)) * 0.45);   // much of it here, hardly any there: paler and darker places some 5 to 30 m wide
-    tide *= 0.35 + 0.65 * sown;   // the lines of the water are broken where little shell lies
+    tide *= 0.55 + 0.45 * sown;   // the lines of the water are broken where little shell lies
     sown = 0.58 + 0.45 * (sown - 0.58); strewn = 0.5 + 0.6 * (strewn - 0.5);   // or they are a smear, seen flat, and blots from the air
     c *= 1.0 + uMore.z * (0.36 * sown - 0.21) * (1.0 - 0.6 * air); mud *= 1.0 - 0.85 * air;
-    salt = max(salt * (0.7 + 0.45 * sown), uMore.z * uMore.w * (0.06 + 0.3 * strewn + 0.62 * sown) * (1.0 - 0.6 * mud) * (1.0 - 0.35 * air)); mud *= 1.0 - 0.4 * strewn;
+    salt = max(salt * (0.7 + 0.45 * sown), uMore.z * uMore.w * (0.06 + 0.3 * strewn + 0.62 * sown) * (1.0 - 0.6 * mud) * (1.0 - 0.7 * air)); mud *= 1.0 - 0.4 * strewn;
     // low plates of crust with ragged edges, a few steps wide: a lit rim, a thin line of shadow below it
     float plates = step(0.01, uMore.w) * smoothstep(0.4, 0.85, uMore.z) * (1.0 - uWet.w) * (1.0 - 0.8 * smoothstep(70.0, 200.0, far));
     if (plates > 0.0) { vec2 at = vSoftAt.xz, lie = mat2(0.8, 0.6, -0.6, 0.8) * at;
