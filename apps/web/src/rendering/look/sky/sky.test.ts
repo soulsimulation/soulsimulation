@@ -15,6 +15,7 @@ const { WORLD_LOOKS } = await import('../worlds.ts');
 const { resolveLook } = await import('../record.ts');
 const { iceAt } = await import('../groups/sky.ts');
 const { clockMs } = await import('../../../atmosphere/weather.ts');
+const { setEquatorSun } = await import('../../../sun-site.ts');
 import type { SkyDome } from '../../../atmosphere/sky.ts';
 import type { LookShader } from '../registry.ts';
 
@@ -123,4 +124,19 @@ void test('the page\'s dome takes the drawing, and a dome with other text is lef
   const source = readFileSync(new URL('../../../gen-mesh/scenery.mesh.ts', import.meta.url), 'utf8'), far = new THREE.ShaderMaterial({ fragmentShader: source.slice(source.indexOf('PANO_FRAG'), source.indexOf('type Range')) });
   assert.ok(isFarLand(far) && !isFarLand(material)); const land = { vertexShader: '', fragmentShader: far.fragmentShader, uniforms: {} } as unknown as LookShader;
   assert.ok(lightFar(land)); assert.equal(land.fragmentShader.match(/uLight \* uAirFar/g)?.length, 2); assert.equal(lightFar(land), false);
+});
+
+void test('as the sun fades before sunset the sky gives back what weather had left of it, no more: open ground stays as bright under any cloud', () => {
+  setEquatorSun(true);
+  try {
+    for (const clouds of [0, 0.5, 1]) for (const at of ['17:30', '17:45', '18:00', '18:20']) {
+      const flat = (from: number) => {
+        const p = page(`2026-06-21T${at}:00`, { ...CLEAR, kind: clouds > 0.5 ? 'cloudy' : 'clear', clouds }); p.light.setNightLighting(true);
+        p.look.set(true); p.look.values({ light: { sun: 1.45, hemi: 0.72, sunsetFrom: from, sunsetSky: 1 } }); p.frame(5);
+        const { sun, hemi } = p.light, up = Math.max(0, sun.position.clone().sub(sun.target.position).normalize().y), is = { ground: luma(sun.color) * sun.intensity * up + luma(hemi.color) * hemi.intensity, sun: sun.intensity }; p.done(); return is;
+      };
+      const faded = flat(10.7), before = flat(0);
+      assert.ok(faded.sun < before.sun, `${at}: the sun has faded`); assert.ok(Math.abs(faded.ground / before.ground - 1) < 0.01, `${at}, clouds ${clouds}: ${faded.ground.toFixed(3)} against ${before.ground.toFixed(3)}`);
+    }
+  } finally { setEquatorSun(false); }
 });
