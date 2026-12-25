@@ -103,6 +103,7 @@ void test('phones take the groups an entry names for them; the rest of it, and a
   assert.deepEqual([phone.record.tone.exposure, phone.record.light.sun, phone.record.glass], [1.3, 1.2, resolveLook('phone').glass]);
   assert.equal(phone.values({ glass: { rim: 0.2 } }).glass.rim, 0.2, 'values laid over in the page reach every group'); assert.deepEqual(phone.values(null).glass, resolveLook('phone').glass);
   const { phone: _, ...all } = world; assert.equal(view('', { w: all }, 'phone').look.record.glass.rim, 0.123, 'without a list phones take everything');
+  assert.deepEqual(resolveLook('full', world), full.record, 'an entry can be read as it stands');
   assert.throws(() => entryFor('full', { phone: ['glas'] } as never), /glas/);
 });
 

@@ -43,7 +43,7 @@ export function resolveLook(tier: LookTier, ...layers: readonly LookValues[]): L
   const out: Record<string, Record<string, unknown>> = {};
   for (const [group, fields] of Object.entries(LOOK_DEFAULTS)) out[group] = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, forTier(v, tier)]));
   for (const layer of layers) for (const [group, fields] of Object.entries(layer)) {
-    if (group === 'on') continue;
+    if (group === 'on' || group === 'phone') continue;
     if (!Object.hasOwn(out, group)) throw Error(`look: no group '${group}'`);
     for (const [k, v] of Object.entries(fields ?? {})) {
       if (!Object.hasOwn(out[group], k)) throw Error(`look: no field '${group}.${k}'`);
