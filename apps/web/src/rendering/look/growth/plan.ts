@@ -66,6 +66,7 @@ function lined(s: Shape, balls: readonly Shape[]): Shape {
   const top = at(0.5), over = balls.filter((b) => b.at[1] > top[1]).sort((a, b) => Math.hypot(a.at[0] - top[0], a.at[2] - top[2]) - Math.hypot(b.at[0] - top[0], b.at[2] - top[2]))[0], path = [at(-0.5), at(-0.2), at(0.1), top];
   return { ...s, at: [0, 0, 0], path: over ? [...path, blendAt(top, over.at, 0.75)] : path };
 }
+const girthed = (s: Shape, by: number): Shape => ({ ...s, ...(s.r === undefined ? {} : { r: s.r * by }), ...(s.r2 === undefined ? {} : { r2: s.r2 * by }), ...(s.profile ? { profile: s.profile.map(([w, h]) => [w * by, h] as const) } : {}) });
 /** The page's own name for the part a shape is drawn in (kit.mesh.ts, classOf). */
 export const partOf = (s: Shape) => `kit:${s.material ?? 'paint'}:${s.glow ? Math.min(4, Math.ceil(s.glow * 4)) : 0}`;
 export function ruleFor(s: Shape, rules: readonly GrowthRule[]): GrowthRule | null {
@@ -81,7 +82,7 @@ export type Group = { name: 'crown' | 'stems'; error: number; jobs: Job[] };
 /** The `variant`th plant of a kind. */
 export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number): Group[] {
   const d = dice(`${kind.of}/${variant}`), crown: Group = { name: 'crown', error: 0, jobs: [] }, stems: Group = { name: 'stems', error: 0, jobs: [] };
-  const mine = shapes.map((s) => ({ s, rule: lookMatches([kind.part], { name: partOf(s) } as THREE.Material, null) ? ruleFor(s, kind.rules) : null })).map((m, _i, all) => m.rule?.as === 'stem' ? { ...m, s: lined(m.s, all.filter((o) => o.rule?.as === 'foliage').map((o) => o.s)) } : m), taken = new Set<Shape>();
+  const mine = shapes.map((s) => ({ s, rule: lookMatches([kind.part], { name: partOf(s) } as THREE.Material, null) ? ruleFor(s, kind.rules) : null })).map((m, _i, all) => m.rule?.as === 'stem' ? { ...m, s: lined(m.s, all.filter((o) => o.rule?.as === 'foliage').map((o) => o.s)) } : m).map((m) => m.rule && 'girth' in m.rule ? { ...m, s: girthed(m.s, m.rule.girth ?? 1) } : m), taken = new Set<Shape>();
   const moved = (at: V3, c: Dice, k = 1): V3 => [at[0] + c.between(-1, 1) * kind.stray * k, at[1], at[2] + c.between(-1, 1) * kind.stray * k];
   const put = (to: Group, size: number, share: number, job: Job) => { to.error = Math.max(to.error, size * share); to.jobs.push(job); };
   const { lines, feed } = layLines(mine, d), caps = mine.filter((m) => m.rule?.as === 'crown').map((m) => m.s), crownRule = kind.rules.find((q) => q.as === 'crown');

@@ -253,8 +253,8 @@ export function grownPlants(): LookFrame {
   let foreseen = false;
   const foresee = (instancer: EntityInstancer) => {
     if (foreseen || !instancer.coming || !GrowAway.able) return; foreseen = true;
-    for (const rule of wanted!) if (rule.shapes) (away ??= new GrowAway()).begin(ownPool(rule).def.make.args, rule, LEVELS);
     for (const def of instancer.coming() as (Def | null)[]) { const rule = ruleOf(def), args = rule && painted(def!.make?.args, coloursOf(def)); if (rule && shapesOf(args)) (away ??= new GrowAway()).begin(args, rule, LEVELS); }
+    for (const rule of wanted!) if (rule.shapes) (away ??= new GrowAway()).begin(ownPool(rule).def.make.args, rule, LEVELS);
   };
   /** Every pool of a kind that is to be grown, from the moment it holds a plant; and a while of growing. True: there is more to draw. */
   const tend = (instancer: EntityInstancer, shot: boolean, until: number) => {

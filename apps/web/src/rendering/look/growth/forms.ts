@@ -149,8 +149,10 @@ export type StemLook = {
   uneven: number;
   /** Side shoots with a leaf; strands that climb a trunk. */
   twigs: number; strands: number;
+  /** How thick it is, times the published. */
+  girth: number;
 };
-export const STEM: StemLook = { taper: 0.55, ribs: 5, rib: 0.07, twist: 0.16, knots: 0.13, knotEvery: 9, foot: 3.5, footHigh: 4.4, toes: 4, wander: 1.2, low: '#9a8f6c', lowMuch: 0.4, lowHigh: 0.8, furrow: '#8f9474', dye: '#ffffff', dyed: 0, thin: 0.1, uneven: 0.12, twigs: 0, strands: 0 };
+export const STEM: StemLook = { taper: 0.55, ribs: 5, rib: 0.07, twist: 0.16, knots: 0.13, knotEvery: 9, foot: 3.5, footHigh: 4.4, toes: 4, wander: 1.2, low: '#9a8f6c', lowMuch: 0.4, lowHigh: 0.8, furrow: '#8f9474', dye: '#ffffff', dyed: 0, thin: 0.1, uneven: 0.12, twigs: 0, strands: 0, girth: 1 };
 const tangent = new THREE.Vector3(), here = new THREE.Vector3(), side = new THREE.Vector3(), over = new THREE.Vector3();
 /** How far a stem's finest level strays from the true curve (metres): by its cuts round, and by its rows along. */
 export const stemStrays = (radius: number, long: number) => max(radius * (radius > 0.3 ? 0.0065 : 0.012), long * 1.6e-4);
@@ -363,12 +365,14 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
       const c = e.fork(i), y = clamp(1 - (2 * (i + 0.5)) / many + c.between(-0.08, 0.08), -1, 1), w = Math.sqrt(1 - y * y), a = turn + i * GOLDEN + c.between(-0.3, 0.3), to = unit(cos(a) * w, y, sin(a) * w), r = b.r[0] * k.tuft * c.between(0.78, 1.18), far = k.out * c.between(0.9, 1.1);
       const at: V3 = [b.at[0] + to[0] * b.r[0] * far, b.at[1] + to[1] * b.r[1] * far, b.at[2] + to[2] * b.r[2] * far];
       if (y < -0.55 && c() < k.bare * 1.6) continue;
-      if (k.gaps && c.fork('gap')() < k.gaps) continue;
+      if (k.gaps && y < 0.6 && c.fork('gap')() < k.gaps * smooth(0.18, 0.5, fine)) continue;   // none at the top; they close with the distance
       if (balls.some((o, m) => m !== n && hypot((at[0] - o.at[0]) / o.r[0], (at[1] - o.at[1]) / o.r[1], (at[2] - o.at[2]) / o.r[2]) < (m < n ? 0.62 : 0.5))) continue;   // inside another ball nobody sees it
       out.push({ at, r, to, colour: b.colour, c });
     }
     return out;
   });
+  // with gaps, one that touches no other would hang in the air
+  if (k.gaps) { const all = tufts.flat(); tufts.forEach((ts, n) => { tufts[n] = ts.filter((t) => all.some((o) => o !== t && hypot(o.at[0] - t.at[0], (o.at[1] - t.at[1]) / k.tall, o.at[2] - t.at[2]) < 0.95 * (o.r + t.r))); }); }
   const own = (t: Tuft, y: number, light: number) => blend(blend([t.colour[0] * k.fresh, t.colour[1] * k.fresh, t.colour[2] * k.fresh], sunny, k.sunnyMuch * smooth(0.35, 1, height(y)) * light), deep, k.deepMuch * (1 - light));
   if (fine < 0.2) {
     for (const [n, b] of balls.entries()) {
@@ -377,7 +381,7 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
       const c = d.fork(`far${n}`), full = b.r[0], spots = Array.from({ length: 120 }, () => c.between(-1, 1)); let nth = 0;
       g.grid(7, b.r[0] > 1.7 ? 12 : 9, true, SKIN.leaf, c(), (u, v, p) => {
         const a = v * TURN + n, s = sin(PI * u), y = -cos(PI * u), x = cos(a) * s, z = sin(a) * s, f = reach(x, y, z); p.x = b.at[0] + x * f; p.y = b.at[1] + y * f; p.z = b.at[2] + z * f;
-        const spot = u > 0 && u < 1 && v < 1 ? spots[nth++ % 120] : 0, gap = min(...balls.map((o, m) => m === n ? 9 : abs(hypot((p.x - o.at[0]) / o.r[0], (p.y - o.at[1]) / o.r[1], (p.z - o.at[2]) / o.r[2]) - 1.05) * o.r[0])), shut = 1 - smooth(0, 0.55, gap);   // where two balls meet it is dark, as between the tufts
+        const spot = u > 0 && u < 1 && v < 1 ? spots[nth++ % 120] : 0, gap = min(...balls.map((o, m) => m === n ? 9 : abs(hypot((p.x - o.at[0]) / o.r[0], (p.y - o.at[1]) / o.r[1], (p.z - o.at[2]) / o.r[2]) - 1.05) * o.r[0])), shut = 1 - smooth(0, min(0.55, 0.47 * full), gap);   // where two balls meet it is dark, as between the tufts
         const light = clamp(0.5 + 0.36 * y + 0.7 * (f / full - 0.95) + 0.2 * spot - 0.5 * shut), h = own(tufts[n][0] ?? { colour: b.colour } as Tuft, p.y, light); p.r = h[0]; p.g = h[1]; p.b = h[2]; p.open = mix(0.5, 1, light) * (1 - 0.3 * shut); p.thin = 0.2; p.upper = 0.5; p.along = 0; p.across = 0.3;
       });
       yield;
@@ -387,14 +391,14 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
   // the dark inside, that no sky shows through the middle
   for (const [n, b] of balls.entries()) g.grid(cuts(12, fine, 4), cuts(18, fine, 6), true, SKIN.leaf, d.fork(`in${n}`)(), (u, v, p) => {
     const a = v * TURN, s = sin(PI * u), y = -cos(PI * u), f = 0.6 * (1 - 1.5 * k.gaps) + 0.05 * sin(5 * a + 9 * u + n) * s * smooth(0.3, 0.6, fine); p.x = b.at[0] + cos(a) * s * b.r[0] * f; p.y = b.at[1] + y * b.r[1] * f; p.z = b.at[2] + sin(a) * s * b.r[2] * f;
-    tint(p, b.colour, deep, 0.75); p.open = 0.4; p.thin = 0; p.upper = 0; p.along = 0; p.across = 0.3;
+    tint(p, b.colour, deep, 0.75 * (1 - 2 * min(0.5, k.gaps))); p.open = 0.4 + k.gaps; p.thin = 0; p.upper = 0; p.along = 0; p.across = 0.3;
   });
   yield;
   const share = clamp((fine / 0.8) ** 2), grown = pow(share, -0.33), full = smooth(0.4, 0, share), rows = fine > 0.3 ? 3 : 2, all = tufts.flat();
   // close by the dark inside has leaves too, most of them below, where one looks in
   const inner: Tuft[] = fine > 0.3 ? balls.map((b, n) => ({ at: b.at, r: b.r[1] * 0.68, to: [0, -1, 0], colour: b.colour, c: d.fork(`inner${n}`), inside: true })) : [];
   for (const t of [...all, ...inner]) {
-    const phase = t.c.fork('sway')(), e = t.c.fork('leaves'), [ox, oy, oz] = t.to, up = abs(oy) > 0.9 ? unit(0, oz, -oy) : unit(oz, 0, -ox), side = unit(oy * up[2] - oz * up[1], oz * up[0] - ox * up[2], ox * up[1] - oy * up[0]), body = t.r * mix(0.74 * (1 - 1.2 * k.gaps), 0.88, full), tall = t.inside ? 1 : k.tall, start = e(), start2 = e(), m = round(9.1 * t.r * t.r * k.leaves * share * (t.inside ? 0.8 : 1)), beside = t.inside ? [] : all.filter((o) => o !== t && hypot(o.at[0] - t.at[0], (o.at[1] - t.at[1]) / tall, o.at[2] - t.at[2]) < o.r + t.r);
+    const phase = t.c.fork('sway')(), e = t.c.fork('leaves'), [ox, oy, oz] = t.to, up = abs(oy) > 0.9 ? unit(0, oz, -oy) : unit(oz, 0, -ox), side = unit(oy * up[2] - oz * up[1], oz * up[0] - ox * up[2], ox * up[1] - oy * up[0]), body = t.r * mix(0.74 * (1 - 1.2 * k.gaps), 0.88 + 0.8 * k.gaps, full), tall = t.inside ? 1 : k.tall, start = e(), start2 = e(), m = round(9.1 * t.r * t.r * k.leaves * share * (t.inside ? 0.8 : 1)), beside = t.inside ? [] : all.filter((o) => o !== t && hypot(o.at[0] - t.at[0], (o.at[1] - t.at[1]) / tall, o.at[2] - t.at[2]) < o.r + t.r);
     if (!t.inside) g.grid(fine > 0.6 ? 6 : fine > 0.3 ? 5 : 4, fine > 0.6 ? 9 : fine > 0.3 ? 7 : 6, true, SKIN.leaf, phase, (u, v, p) => {
       const a = v * TURN + start * TURN, s = sin(PI * u), y = -cos(PI * u); p.x = t.at[0] + cos(a) * s * body; p.y = t.at[1] + y * body * tall; p.z = t.at[2] + sin(a) * s * body;
       const face = cos(a) * s * ox + y * oy + sin(a) * s * oz, light = clamp((0.42 + 0.3 * face + 0.2 * y) * mix(0.75, 1.25, full)), h = own(t, p.y, light); p.r = h[0]; p.g = h[1]; p.b = h[2]; p.open = clamp(mix(0.48, 0.8, clamp(0.5 + 0.5 * face)) * mix(1, 1.3, full)); p.thin = 0.12; p.upper = 0.5; p.along = 0; p.across = 0.3;

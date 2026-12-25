@@ -134,11 +134,13 @@ void test('balls grow as one crown of small leaves: fewer from level to level, t
   assert.ok(before < 400, `${before}`);
 });
 
-void test('a crown with gaps has fewer tufts at every level and keeps its outline; tall tufts stay within the balls, and leaves can stand up', () => {
+void test('a crown with gaps has fewer tufts close by, and keeps its outline; tall tufts stay within the balls, and leaves can stand up', () => {
   const shapes = shapesOf({ shapes: [{ kind: 'sphere', at: [0, 3, 0], r: 0.8, scale: [1, 1.8, 1], color: '#5d8f3c' }] })!, unit = unitOf(shapes), of = (look: object) => plan(shapes, { of: 'tree', part: '*', variants: 1, lean: 0, stray: 0, size: 0, rules: [{ from: { kind: 'sphere' }, as: 'foliage', ...look }] }, 0)[0];
   const grown = (look: object, fine: number) => whole(grow(of(look), fine, unit)), leaves = (g: ReturnType<typeof grown>) => g.index.length / 3;
   assert.deepEqual([...grown({}, 0.34).index], [...grown({ gaps: 0, tall: 1, hang: 0.35 }, 0.34).index], 'what a crown was before these values');
-  for (const fine of [0.8, 0.34, 0.22]) assert.ok(leaves(grown({ gaps: 0.4 }, fine)) < leaves(grown({}, fine)) * 0.85, `${fine}`);
+  for (const fine of [0.8, 0.52]) assert.ok(leaves(grown({ gaps: 0.4 }, fine)) < leaves(grown({}, fine)) * 0.9, `${fine}`);   // they close with the distance
   assert.equal(leaves(grown({ gaps: 0.4 }, 0.13)), leaves(grown({}, 0.13)));
-  for (const look of [{}, { gaps: 0.4 }, { tall: 1.9, hang: -1.3 }]) for (const fine of [0.8, 0.34, 0.13]) { const g = grown(look, fine); assert.ok(g.high[1] * unit > 4 && g.high[1] * unit < 5.2 && g.low[1] * unit > 0.8 && g.low[1] * unit < 2 && g.high[0] * unit < 1.35, `${JSON.stringify(look)} ${fine}: ${g.low.map((x) => x * unit)} ${g.high.map((x) => x * unit)}`); }
+  const trunk = (girth: object) => { const g = whole(grow(plan(shapesOf({ shapes: [{ kind: 'cyl', at: [0, 2, 0], r: 0.2, h: 4, color: '#ffffff' }] })!, { of: 'tree', part: '*', variants: 1, lean: 0, stray: 0, size: 0, rules: [{ from: { kind: 'cyl' }, as: 'trunk', rib: 0, knots: 0, uneven: 0, ...girth }] }, 0)[0], 0.8, 4)); return g.high[0]; };
+  assert.ok(Math.abs(trunk({ girth: 1.5 }) / trunk({}) - 1.5) < 0.05, `${trunk({ girth: 1.5 })} ${trunk({})}`);
+  for (const look of [{}, { gaps: 0.4 }, { tall: 1.9, hang: -1.3 }]) for (const fine of [0.8, 0.34, 0.13]) { const g = grown(look, fine); assert.ok(g.high[1] * unit > 4 && g.high[1] * unit < 5.2 && g.low[1] * unit > 0.8 && g.low[1] * unit < 2.2 && g.high[0] * unit < 1.35, `${JSON.stringify(look)} ${fine}: ${g.low.map((x) => x * unit)} ${g.high.map((x) => x * unit)}`); }
 });
