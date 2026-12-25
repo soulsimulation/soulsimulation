@@ -11,24 +11,25 @@ export const water = {
   /** How steep its waves are: 1, a light breeze. Gusts and calm places come and go within that. */
   waves: 1,
   /** How much of its own colour comes back out of the depth: 1, as the page paints it. */
-  body: 0.4,
+  body: 0.8,
 };
 
-const uniforms = { uWaterLook: { value: new THREE.Vector4(1, 0.4, 0, 0) } };
+const uniforms = { uWaterLook: { value: new THREE.Vector4(1, 0.8, 0, 0) } };
 /** Seven waves, none a multiple of another: length in metres, direction in degrees, slope. Speed follows from the length, as on deep water. */
-const WAVES = [[6.1, 18, 0.030], [3.7, -34, 0.036], [2.3, 51, 0.040], [1.33, -9, 0.046], [0.71, 74, 0.050], [0.39, -58, 0.052], [0.21, 27, 0.052]] as const;
+const WAVES = [[6.1, 18, 0.030], [3.7, -34, 0.036], [2.3, 51, 0.040], [1.33, -9, 0.040], [0.71, 74, 0.040], [0.39, -58, 0.042], [0.21, 27, 0.045]] as const;
 const f = (n: number) => n.toFixed(4);
 const wave = ([length, degrees, slope]: readonly [number, number, number]) => {
   const k = 2 * Math.PI / length, a = degrees * Math.PI / 180, x = f(Math.cos(a)), z = f(Math.sin(a));
   // each bends round slow changes of its own size: straight crests side by side would read as a grid
+  // and they come in groups, high here and nearly gone a few lengths on
   return `  { vec2 d = vec2( ${x}, ${z} ); float s = smoothstep( ${f(length * 0.5)}, ${f(length * 0.18)}, wPixel ), b = sin( dot( wp, vec2( ${f(-Math.sin(a) * k * 0.31)}, ${f(Math.cos(a) * k * 0.31)} ) ) + uTime * ${f(Math.sqrt(9.81 * k) * 0.23)} + ${f(length * 7)} );
-    float h = cos( dot( wp, d ) * ${f(k)} + 1.4 * b - uTime * ${f(Math.sqrt(9.81 * k))} ); wSlope += ( d + 0.43 * vec2( - d.y, d.x ) * cos( 1.7 * b ) ) * h * ${f(slope)} * s; wLost += ${f(slope * slope * 0.55)} * ( 1.0 - s ); }`;
+    float h = cos( dot( wp, d ) * ${f(k)} + 1.4 * b - uTime * ${f(Math.sqrt(9.81 * k))} ) * ( 0.62 + 0.62 * sin( dot( wp, d.yx ) * ${f(k * 0.19)} + dot( wp, d ) * ${f(k * 0.11)} - 1.9 * b - uTime * ${f(Math.sqrt(9.81 * k) * 0.06)} ) ); wSlope += ( d + 0.43 * vec2( - d.y, d.x ) * cos( 1.7 * b ) ) * h * ${f(slope)} * s; wLost += ${f(slope * slope * 0.55)} * ( 1.0 - s ); }`;
 };
 const PAGE_CAP = /gl_FragColor\.rgb = min\(gl_FragColor\.rgb, uFlow/;
 
 registerLookPatch({
   id: 'water', order: 120, uniforms,
-  applies: (material, object, { water: v }) => v.of.length > 0 && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && lookMatches(v.of, material, object),
+  applies: (material, object, { water: v }, tier) => tier === 'full' && v.of.length > 0 && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && lookMatches(v.of, material, object),
   patch: (shader) => {
     if (!shader.fragmentShader.includes('varying vec3 vWaterWorld;') || !PAGE_CAP.test(shader.fragmentShader)) return false;
     // the page holds the glint of its flat colour down; this water has its own
