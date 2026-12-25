@@ -138,5 +138,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     sky: { kind: 'page' },
     air: { tint: '#fff1de' },
     ground: { of: [] },
+    // dry lake bed at one's feet: the land, and what is laid over it as one picture of a hundred metres (11 points a metre), #10808
+    dirt: { of: ['entity-terrain *', 'far land: ground', 'mesh *camp-ground*'], tracks: ['tire-tracks *'], sparkle: 0.3 },
   },
 };
