@@ -529,7 +529,7 @@ async function second([hx, hz], ground) {
 
 /** Why the client's own browser draws no world: the page opened as src/shoot/shoot.mjs opens it, by each browser and each set of flags. */
 async function why() {
-  const W = facts.why = [], pw = (await import(pathToFileURL(join(PKG, 'src/shoot/shoot.mjs')).href)).findPlaywright(['.', 'apps/web', 'tools', 'v2/web'].map((d) => join(process.cwd(), d))), u = new URL(world.page); u.searchParams.set('shot', '1');
+  const W = facts.why = [], pw = (await import(pathToFileURL(join(SRC, 'shoot/shoot.mjs')).href)).findPlaywright(['.', 'apps/web', 'tools', 'v2/web'].map((d) => join(process.cwd(), d))), u = new URL(world.page); u.searchParams.set('shot', '1');
   if (!pw?.chromium) throw new Error('no driver found'); say('driver found, its own browser', pw.chromium.executablePath());
   const one = async (name, channel, args) => {
     const t0 = Date.now(), row = { name, at: [], says: [] }; W.push(row); let ctx = null;
