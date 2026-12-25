@@ -370,6 +370,7 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
 
     // The store out of reach (a file where its folder was): never allowed because unknown, and said so.
     site.give(&ada);
+    let computer = site.connect("Ada");
     let mut ops = signed(&url, &base, &computer).await;
     std::fs::rename(&bucket, d.join("bucket.away")).unwrap();
     std::fs::write(&bucket, b"").unwrap();
@@ -574,16 +575,15 @@ async fn an_operator_neither_changes_nor_learns_what_is_in_a_closed_container() 
     let op = edited(claims(vec![Value::Array(row)]));
     let (got, _) = send(&mut theirs, ask(creator, latest(), op)).await;
     assert_eq!(got.kind, 1, "the creator's claim: {got:?}");
-    let list = kept(&mut theirs, ask(creator, latest(), Asked::Kept(None))).await;
-    let first_of = |id: Id| {
-        let of = |e: &&Edit| e.things.iter().any(|t| t.node == id);
-        list.iter().find(of).expect("kept").first
-    };
-    for (first, name) in [
-        (first_of(hidden), "operator.not-in-the-open"),
-        (first_of(w.root), "operator.claims"),
+    for (of, name) in [
+        (hidden, "operator.not-in-the-open"),
+        (w.root, "operator.claims"),
     ] {
         for undo in [true, false] {
+            // Turned, an edit has another number.
+            let list = kept(&mut theirs, ask(creator, latest(), Asked::Kept(None))).await;
+            let named = |e: &&Edit| e.things.iter().any(|t| t.node == of);
+            let first = list.iter().find(named).expect("kept").first;
             let turn = match undo {
                 true => Asked::UndoOf(first),
                 false => Asked::RedoOf(first),
