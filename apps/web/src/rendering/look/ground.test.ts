@@ -284,6 +284,13 @@ test('while the pictures from above are made anew, the wide one stays in use and
   begin(128); await finish(); assert.deepEqual([map.farAt.x, drawn.length], [64, 2], 'a small step keeps it'); map.dispose();
 });
 
+test('grounds painted one over the other are drawn into the map in the order the picture draws them', async () => {
+  const seen: number[][] = [], renderer = { autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {}, setRenderTarget() {}, render(s: THREE.Scene) { const l = (s.children as THREE.Mesh[]).filter((m) => m.geometry.name); if (l.length) seen.push(l.map((m) => m.renderOrder)); }, readRenderTargetPixelsAsync: () => Promise.resolve() } as unknown as THREE.WebGLRenderer;
+  const ground = (order: number) => { const g = new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2); g.name = 'ground'; const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial()); mesh.renderOrder = order; mesh.updateMatrixWorld(true); return { mesh, tended: false }; };
+  const map = new GroundMap(); map.start(renderer, { x: 0, z: 0, size: 256, base: 0 }, [0.02, 0.004, 0, 10, 0.01].map(ground), [], { contact: 0.3, gather: 1.25, growth: 0.95, border: 1, wind: 0 }, new THREE.Texture());
+  for (let i = 0; i < 300 && map.busy; i++) { map.step(); await Promise.resolve(); } assert.ok(!map.busy); assert.deepEqual(seen[0], [0, 0, 0.004, 0.01, 0.02]); map.dispose();
+});
+
 void test('the land far off comes in over the picture of it: first unseen and with the usual blending, then by shares, then alone', () => {
   const land = [new THREE.MeshStandardMaterial(), new THREE.MeshStandardMaterial()], picture = new THREE.Object3D(), was = land.map((m) => m.version); picture.renderOrder = 1e6 - 1;
   overPicture(land, picture, 0); assert.ok(picture.visible && land.every((m) => !m.colorWrite && !m.depthWrite && m.blending === THREE.NormalBlending), 'the look chooses its shader by the blending');
