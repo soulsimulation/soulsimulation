@@ -2,8 +2,9 @@
 // horizon there. What faces it keeps a soft glow, what is turned away or stands behind a wall does not. The sky's own map
 // (groups/environment.ts) can't say that: its light reaches every place alike, through closed walls too. But the sun stands
 // in the middle of that strip, and its shadow of all still things is there anyway (still-sun.ts). So a surface asks that
-// map not at its own place but at eight around it, metres apart, to the sides and above: how much of the strip it sees. A
-// wall takes all of it, and an edge is metres wide. No new texture and no new pass; nothing is asked while there is no glow.
+// map not at its own place but at four around it, metres apart, to the sides and above, other ones for every pixel: how much of
+// the strip it sees. A wall takes all of it, and an edge is metres wide. No new texture and no new pass; nothing is asked
+// while there is no glow.
 import * as THREE from 'three';
 import { insertShaderText } from './material-hooks.ts';
 import { isPane } from './glass-film.ts';
@@ -14,8 +15,8 @@ import type { LookPatch } from './registry.ts';
 const HIGH = 0.139;
 /** How much of the strip's light a surface gets that looks this much its way (the cosine): half round the corner, too. */
 export const westShare = (cosine: number) => (0.5 + 0.5 * cosine) ** 2;
-/** Metres to the side and upwards: never below, where the strip ends. No two at one height, or their edges would add up to one. */
-const PLACES = [[0, 0.3], [-1.1, 1], [1.5, 1.3], [-2.7, 0.6], [3, 0.8], [-0.5, 2.3], [2.3, 2.8], [-2.1, 3.4]] as const;
+/** Metres to either side, and the least and most upwards: never below, where the strip ends. */
+const ASIDE = 3, ABOVE = [0.3, 3.4] as const, READS = 4;
 const uniforms = {
   /** The light on a surface that faces the strip. */
   uWestGlow: { value: new THREE.Color(0, 0, 0) },
@@ -50,7 +51,10 @@ float westSees( float aside, float above ) {
 }
 vec3 westGlowOn( vec3 n, vec3 world ) {
 	float faces = 0.5 + 0.5 * dot( n, ( viewMatrix * vec4( uWestDir, 0.0 ) ).xyz );
-	float sees = 0.125 * ( ${PLACES.map(([a, b]) => `westSees( ${a.toFixed(1)}, ${b.toFixed(1)} )`).join(' + ')} );
+	// each read has its own quarter of the width, and its own height in turn; where in it, the pixel says
+	float turn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ), sees = 0.0;
+	for ( int i = 0; i < ${READS}; i ++ ) sees += westSees( ${(2 * ASIDE / READS).toFixed(2)} * ( float( i ) + turn ) - ${ASIDE.toFixed(1)}, mix( ${ABOVE[0].toFixed(1)}, ${ABOVE[1].toFixed(1)}, fract( turn + 0.618 * float( i ) ) ) );
+	sees *= ${(1 / READS).toFixed(2)};
 	bool within = all( greaterThan( world, uWestPaneMin ) ) && all( lessThan( world, uWestPaneMax ) );
 	return uWestGlow * ( within ? uWestPane : vec3( 1.0 ) ) * faces * faces * sees;
 }
