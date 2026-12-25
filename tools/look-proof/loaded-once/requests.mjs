@@ -15,6 +15,7 @@ const total = FILES.reduce((n, f) => n + f.b.length, 0);
 // a line, and what the server does with file i on its n-th request: ms until the answer begins, or never
 const now = () => 0, hung = (i) => i % 10 === 3, LINES = {
   'slow-3g': { kbit: 400, rtt: 2000, wait: now }, 'slow-4g': { kbit: 1440, rtt: 562, wait: now }, 'fast-4g': { kbit: 8100, rtt: 165, wait: now },
+  'slow-late': { kbit: 1440, rtt: 562, wait: () => 4500 },
   late: { kbit: 20_000, rtt: 60, wait: () => 5000 }, busy: { kbit: 20_000, rtt: 60, wait: (i) => (i % 3 ? 300 + i * 40 : 4200 + i * 95) },
   hang: { kbit: 20_000, rtt: 60, wait: (i, n) => (hung(i) && n === 0 ? Infinity : 50) }, 'hang-slow': { kbit: 1440, rtt: 562, wait: (i, n) => (hung(i) && n === 0 ? Infinity : 0) } };
 const HOSTS = { 'own-h1': {}, 'own-h2': { h2: true }, 'two-h2': { h2: true, cdn: true } };
@@ -59,6 +60,6 @@ const one = async (host, name, arm, src) => {
   } catch (e) { console.log(host, name, arm, 'FAILED', String(e.stack ?? e).slice(0, 300)); } finally { l.close(); own.close(); cdn?.close(); writeFileSync(join(out, 'requests.json'), JSON.stringify({ total, results })); }
 };
 console.log(`40 files, ${(total / 1e6).toFixed(2)} MB`);
-try { const jobs = []; for (const [arm, file] of o.src.map((s) => s.split('='))) for (const host of Object.keys(HOSTS)) for (const name of Object.keys(LINES)) if (!o.only || o.only.split(',').some((x) => `${host}/${name}`.includes(x))) jobs.push([host, name, arm, readFileSync(resolve(file), 'utf8')]);
-  jobs.sort((a, b) => (b[1] === 'slow-3g') - (a[1] === 'slow-3g')); await Promise.all(Array.from({ length: 6 }, async () => { for (let j; (j = jobs.shift());) await one(...j); }));
+try { const jobs = []; for (const [arm, file] of o.src.map((s) => s.split('='))) for (const host of Object.keys(HOSTS)) for (const name of Object.keys(LINES)) if (!o.only || o.only.split(',').some((x) => `${host}/${name}/${arm}`.includes(x))) jobs.push([host, name, arm, readFileSync(resolve(file), 'utf8')]);
+  jobs.sort((a, b) => b[0].startsWith('two') - a[0].startsWith('two') || (b[1] === 'slow-3g') - (a[1] === 'slow-3g')); await Promise.all(Array.from({ length: 6 }, async () => { for (let j; (j = jobs.shift());) await one(...j); }));
 } finally { for (const f of [pem, key]) rmSync(f, { force: true }); await Promise.race([ctx.close(), sleep(8000)]); rmSync(profile, { recursive: true, force: true }); process.exit(); }
