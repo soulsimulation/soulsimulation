@@ -44,7 +44,13 @@ export function bloomOfLampsOnly(code) {
   swap('vec3 given = reflectedLight.directSpecular + totalEmissiveRadiance;', 'vec3 given = totalEmissiveRadiance;');
   swap('\t#ifdef USE_CLEARCOAT\n\tgiven += clearcoatSpecularDirect * material.clearcoat;\n\t#endif\n', '');
   swap('m.blendAlpha = 1 + k.panes;', 'm.blendAlpha = 1 + k.panes * dark;');
-  swap("registerLookFrame({ id: 'bloom',", `const plain = { value: 0 }, plainOnes = new WeakSet<THREE.Material>();
+  // The share of bounced light is taken off the same channel first: at night a bulb's own light was less than that and said nothing.
+  // A body that gives light by itself now says it in full, and by night as much as a lamp of glass.
+  swap("'gl_FragColor.a += bloomLight;'", "'if ( bloomLight > 0.0 ) gl_FragColor.a = 1.0 + max( bloomLight, uBloomPlain * smoothstep( 0.0, 0.4, bloomLight ) );'");
+  swap('uniform vec2 uBloomSays; float bloomLight', 'uniform vec2 uBloomSays; uniform float uBloomPlain; float bloomLight');
+  swap('uniforms: { uBloomSays: says },', 'uniforms: { uBloomSays: says, uBloomPlain: plain },');
+  swap('const says = {', 'const plain = { value: 0 }, says = {');
+  swap("registerLookFrame({ id: 'bloom',", `const plainOnes = new WeakSet<THREE.Material>();
 registerLookPatch({
   id: 'bloom-plain', order: 995, uniforms: { uBloomPlain: plain },
   applies: (m, object, record, tier) => {
