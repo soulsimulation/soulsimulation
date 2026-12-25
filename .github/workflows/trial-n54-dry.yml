@@ -1,0 +1,23 @@
+# Trial, never merged: a real page over a minute of a copied world whose ground is changed often.
+name: trial-n54-dry
+on: { push: { branches: [trial/n54-dry] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends caddy > /dev/null; sudo systemctl disable --now caddy || true; caddy version; corepack enable; c=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml); rustup toolchain install "$c" --profile minimal --no-self-update --target wasm32-unknown-unknown
+          export FARM_DATA=$RUNNER_TEMP/data FARM_LANE=page IN=$RUNNER_TEMP/data/page/in SOUL=341637f7691b529abc6b388f132cf5ad41277454; mkdir -p "$IN"; cp .local/page/* "$IN/"
+          env -u CI bash "$IN/page-job.sh"
+      - if: always()
+        run: ls -la "$RUNNER_TEMP/data/page/in/out" || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: page, path: "${{ runner.temp }}/data/page/in/out", retention-days: 3, if-no-files-found: ignore }
