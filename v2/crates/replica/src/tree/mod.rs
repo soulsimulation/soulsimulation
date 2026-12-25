@@ -31,7 +31,9 @@ mod rowed;
 mod seal;
 
 pub(crate) use blocks::number;
-pub use blocks::{F_IN_BLOCKS, IN_BLOCKS_REFUSED, field_of, in_blocks, is_index, mark, marked};
+pub use blocks::{
+    F_IN_BLOCKS, IN_BLOCKS_REFUSED, field_of, in_blocks, is_index, mark, marked, unmark,
+};
 pub use check::{F_BORROWS, F_SCALE, Rules, Sizes, lent_by, lent_takes};
 pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, FIELD_APART, FIELDS_APART, Sealed};
 

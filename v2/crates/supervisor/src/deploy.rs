@@ -2029,6 +2029,12 @@ pub fn public_view_after_rollback(old: &Schemas, new: &Schemas) -> Option<String
 pub trait Unit {
     fn restart(&mut self) -> Result<(), String>;
 
+    /// Ends the world's process, for good until [`Unit::restart`]: it has ended when this returns. Asked only by a step
+    /// that must know its start writes nothing more (`crate::tiles`).
+    fn stop(&mut self) -> Result<(), String> {
+        Err("stop: this unit cannot be stopped".into())
+    }
+
     /// `canary.exited` with what it saw once the world's process has ended since [`Unit::restart`], so the canary
     /// waiting for a slow start fails at once on an exit (R17); `None` while it runs, or where it cannot tell.
     fn exited(&mut self) -> Option<String> {
@@ -2076,6 +2082,17 @@ impl Unit for Systemd {
         st.success()
             .then_some(())
             .ok_or_else(|| format!("restart: systemctl restart {unit}: {st}"))
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        let unit = self.unit();
+        let st = Command::new("systemctl")
+            .args(["stop", &unit])
+            .status()
+            .map_err(|e| format!("stop: {e}"))?;
+        st.success()
+            .then_some(())
+            .ok_or_else(|| format!("stop: systemctl stop {unit}: {st}"))
     }
 
     fn exited(&mut self) -> Option<String> {
@@ -3029,16 +3046,26 @@ mod tests {
             assert!(e.contains("[\"checkpoint 2\"]"), "{name}: {e}");
         }
         // One from before, once its operator had it turned; and one whose word of that does not read.
-        use crate::tiles::{STEP, State, Step};
+        use crate::tiles::{Form, STEP, State, Step};
         let before = root.join("before");
-        for (state, may) in [
-            (State::Asked, true),
-            (State::Begun, true),
-            (State::Refused, true),
-            (State::Turning, false),
-            (State::Turned, false),
+        let (into, back_again) = (Form::Blocks, Form::OnePiece);
+        for (into, state, may) in [
+            (into, State::Asked, true),
+            (into, State::Begun, true),
+            (into, State::Refused, true),
+            (into, State::Turning, false),
+            (into, State::Turned, false),
+            // Turned back: in blocks until its folder says that it is done.
+            (back_again, State::Asked, false),
+            (back_again, State::Begun, false),
+            (back_again, State::Turning, false),
+            (back_again, State::Refused, false),
+            (back_again, State::Turned, true),
         ] {
-            Step::asked("w", "b").now(state, "").write(&before).unwrap();
+            Step::asked(into, "w", "b")
+                .now(state, "")
+                .write(&before)
+                .unwrap();
             assert_eq!(back("before").is_ok(), may, "{}", state.name());
             let far = streams("before").contains(&4);
             assert_eq!(far, !may, "{}", state.name());
