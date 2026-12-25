@@ -453,3 +453,112 @@ fn an_undo_by_name_takes_no_land_from_under_a_crate_a_road_or_a_floor() {
     asks.done(Asked::UndoOf(land));
     assert!(asks.ground() == old, "the old ground, to the bit");
 }
+
+/// A tile of the ground, `height` mm all over.
+fn tile([tx, tz]: [i64; 2], height: i32) -> Value {
+    let heights = Value::Bytes(height.to_le_bytes().repeat(4));
+    Value::Array(vec![int(tx), int(tz), heights, Value::Bytes(vec![0])])
+}
+
+/// Land goes out again by what was laid of it, also when the world has started again since and keeps no history of it
+/// (#10541). A tile that somebody has shaped since stays, one that a wall stands on, and one that a Soul stands on; each
+/// refusal names what is in the way, and changes nothing. What goes comes back with an undo; and all of it gone leaves
+/// the old ground, to the bit.
+#[test]
+fn land_is_taken_out_after_a_start_but_for_what_is_another_by_now_or_stood_on() {
+    let d = scratch("rows-out-land");
+    let w = seed(&d, &edge_walk::passage_world_and(&[]), 1, (24, 8));
+    let (id, maker) = creator(0xc8);
+    static_creator(&w, id);
+    let at = d.join("s");
+    let s = serve_with(&w, &at, None);
+    s.line("listening ", 120);
+    let mut asks = Asks {
+        w: &w,
+        maker,
+        socket: connect_socket(&at),
+        sequence: 0,
+        version: 0,
+    };
+    let old = asks.ground();
+    let first = asks.lay(1, 0);
+    asks.lay(2, 0);
+    asks.lay(3, 0);
+    let ops = vec![wall(&w, 80 * M, 16 * M)];
+    let built = asks.done(Asked::Batch(ops, None)).names[&1];
+    let (sequence, version) = (asks.sequence, asks.version);
+    drop((asks, s));
+
+    let s = serve_with(&w, &at, None);
+    s.line("listening ", 120);
+    let mut asks = Asks {
+        w: &w,
+        maker,
+        socket: connect_socket(&at),
+        sequence,
+        version,
+    };
+    let got = asks.ask(Asked::UndoOf(first));
+    assert_eq!((got.kind, got.reason.as_str()), (2, "undo.before-start"));
+    let node = Ref::Node(w.ground);
+    let out = |xs: &[i64]| {
+        let named = xs.iter().map(|x| {
+            let hash = replica::edit::row_hash(&tile([*x, 0], 0)).expect("a row");
+            Value::Array(vec![int(*x), int(0), Value::Bytes(hash.to_vec())])
+        });
+        let (field, rows) = (TILES, named.collect());
+        Asked::Batch(vec![Op::RowsOut { node, field, rows }], None)
+    };
+    let shaped = |height: i32| {
+        let (field, rows) = (TILES, vec![tile([3, 0], height)]);
+        Asked::Batch(vec![Op::Rows { node, field, rows }], None)
+    };
+    asks.done(shaped(500));
+    let all = asks.ground();
+    let refused = |asks: &mut Asks<'_>, xs: &[i64], name: &str, words: &[&str]| {
+        let got = asks.ask(out(xs));
+        assert_eq!((got.kind, got.reason.as_str()), (2, name), "{got:?}");
+        for said in words {
+            assert!(got.detail.contains(said), "{said}: {got:?}");
+        }
+        assert!(asks.ground() == all, "nothing went: {got:?}");
+    };
+    refused(&mut asks, &[1, 3], "edit.rows-changed", &["(3, 0)"]);
+    let thing = replica::world_model::show(built);
+    let on = sim::edit::terrain::STANDS_ON;
+    refused(&mut asks, &[1, 2], on, &["(2, 0)", &thing]);
+
+    let mut soul = connect_socket(&at);
+    soul.set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    walk(&mut soul, &w, w.souls[0], 1, 40 * M, 8 * M);
+    let got = socket_end(&mut soul);
+    assert_eq!(got.kind, 1, "it walks onto the new land: {got:?}");
+    let under = sim::edit::terrain::UNDER_SOUL;
+    refused(&mut asks, &[1], under, &[]);
+    walk(&mut soul, &w, w.souls[0], 2, 24 * M, 8 * M);
+    let got = socket_end(&mut soul);
+    assert_eq!(got.kind, 1, "and walks back: {got:?}");
+
+    // From among the others, and back into its place.
+    let went = asks.done(out(&[1])).entries[0];
+    let mut without = all.clone();
+    without.remove(old.len());
+    assert!(asks.ground() == without, "the one, and the rest as it was");
+    asks.done(Asked::UndoOf(went));
+    assert!(asks.ground() == all, "back in its place");
+    asks.done(out(&[1]));
+    refused_again(&mut asks, out(&[1]));
+
+    let node = Ref::Node(built);
+    asks.done(Asked::Batch(vec![Op::Remove { node }], None));
+    asks.done(shaped(0));
+    asks.done(out(&[2, 3]));
+    assert!(asks.ground() == old, "the old ground, to the bit");
+}
+
+/// What has gone already is not there to go once more.
+fn refused_again(asks: &mut Asks<'_>, asked: Asked) {
+    let got = asks.ask(asked);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.rows-changed"));
+}

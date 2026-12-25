@@ -2530,6 +2530,84 @@ fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
     }
 }
 
+/// #10541: rows taken out of a field, from its end or from among others, come back in their places with an undo, go again
+/// with a redo, and leave the state that a field set whole has. In blocks no more is written than the rows after the first
+/// one gone; and what somebody wrote since of a row before those is no reason not to take them back.
+#[test]
+fn rows_taken_out_come_back_in_their_places() {
+    const ROWS: u64 = 90;
+    let whole = |without: &[u64]| {
+        let stay = (0..64).filter(|k| !without.contains(k));
+        Value::Array(stay.map(|k| tile(k, 1, 4096)).collect())
+    };
+    let named = |k: u64| {
+        let hash = replica::edit::row_hash(&tile(k, 1, 4096)).expect("a row");
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Bytes(hash.to_vec()),
+        ])
+    };
+    for in_blocks in [true, false] {
+        for gone in [vec![62, 63], vec![40, 60, 63], vec![63, 41], vec![0, 9]] {
+            let what = format!("in blocks {in_blocks}, {gone:?}");
+            let (mut w, cr) = world_of(in_blocks);
+            let hashes = |w: &mut W| w.live.tree_for_seal().state_hashes().expect("hashes");
+            w.edit(first_set(cr, ROWS, whole(&[])), None);
+            let full = hashes(&mut w);
+            let took = w.edit(
+                vec![Op::RowsOut {
+                    node: Ref::Node(cr),
+                    field: ROWS,
+                    rows: gone.iter().map(|k| named(*k)).collect(),
+                }],
+                None,
+            );
+            assert_eq!(field(&w, cr, ROWS), Some(whole(&gone)), "{what}");
+            let first = *gone.iter().min().expect("some");
+            let after = (first..64).filter(|k| !gone.contains(k)).count();
+            let most = match in_blocks && first > 0 {
+                true => after * 4_200 + 2_000,
+                false => 64 * 4_200,
+            };
+            let long = took.part.stored().len();
+            println!("{what}: {long} bytes");
+            assert!(long <= most, "{what}: {long} bytes, {most} at most");
+            let without = hashes(&mut w);
+            let (mut other, crate_) = world_of(in_blocks);
+            other.edit(first_set(crate_, ROWS, whole(&gone)), None);
+            assert_eq!(field(&other, crate_, ROWS), field(&w, cr, ROWS));
+            for _ in 0..2 {
+                assert!(w.undo(&mut ok()).expect("undone").stays.is_empty());
+                assert_eq!(field(&w, cr, ROWS), Some(whole(&[])), "{what}");
+                assert!(hashes(&mut w) == full, "{what}: as it was");
+                assert!(w.redo().expect("done again").stays.is_empty());
+                assert_eq!(field(&w, cr, ROWS), Some(whole(&gone)), "{what}");
+                assert!(hashes(&mut w) == without, "{what}: and gone again");
+            }
+            // A row is written since: before those that went it is nobody's concern, after the first of them it is.
+            let other = if gone.contains(&60) { 50 } else { 20 };
+            let change = Change::Rows {
+                node: cr,
+                field: ROWS,
+                rows: vec![tile(other, 7, 4096)],
+                len: None,
+            };
+            w.foreign(cr, change);
+            let r = w.undo(&mut ok()).expect("undone");
+            let alone = in_blocks && first > other;
+            let stays = (!alone).then_some((cr, Fact::Field(ROWS)));
+            assert_eq!(facts(&r), Vec::from_iter(stays), "{what}");
+            let mut want = whole(if alone { &[] } else { &gone });
+            if let Value::Array(rows) = &mut want {
+                let at = rows.iter().position(|r| *r == tile(other, 1, 4096));
+                rows[at.expect("the row")] = tile(other, 7, 4096);
+            }
+            assert_eq!(field(&w, cr, ROWS), Some(want), "{what}");
+        }
+    }
+}
+
 /// #10197: whether a world keeps a field of tiles in blocks changes no answer of its history. The same edits, undos,
 /// redos, other writers' changes and saves, drawn at random, on a world made now and on one from before blocks: each
 /// step is taken by both or refused by both by the same name, and leaves the same field and says the same of it. But

@@ -1945,4 +1945,42 @@ mod doorway_geometry_tests {
             Err("edit.doorway-geometry")
         );
     }
+    /// #10541: rows go out of a field each by the hash of the whole row, those that stay keep their order, and one that is
+    /// another by now, or gone, or named twice or by no hash, lets none go.
+    #[test]
+    fn rows_go_out_by_their_hash_or_not_at_all() {
+        let list = |v: Vec<Value>| Value::Array(v);
+        let named = |x: u64, b: u8| list(vec![Value::Uint(x), Value::Nint(0), Value::Bytes(vec![b])]);
+        let all = list((0..5).map(|x| named(x, 1)).collect());
+        let out = |r: &Value| {
+            let Value::Array(v) = r else { panic!("a row") };
+            let hash = Value::Bytes(row_hash(r).expect("a row").to_vec());
+            list(vec![v[0].clone(), v[1].clone(), hash])
+        };
+        let of = |xs: &[u64]| xs.iter().map(|x| out(&named(*x, 1))).collect::<Vec<_>>();
+        for (gone, first, stay) in [
+            (vec![4, 3], 3, vec![]),
+            (vec![1, 3], 1, vec![2, 4]),
+            (vec![0], 0, vec![1, 2, 3, 4]),
+            (vec![0, 1, 2, 3, 4], 0, vec![]),
+        ] {
+            let left = rows_out(Some(&all), &of(&gone)).expect("they are there");
+            let rest: Vec<Value> = stay.iter().map(|x| named(*x, 1)).collect();
+            assert_eq!(left, (first, rest));
+            let kept = (0..5).filter(|x| !gone.contains(x)).map(|x| named(x, 1));
+            assert_eq!(rows_left(Some(&all), &left), list(kept.collect()));
+        }
+        let why = |out: &[Value]| rows_out(Some(&all), out).expect_err("refused");
+        let (name, words) = why(&[out(&named(1, 1)), out(&named(2, 9))]);
+        assert_eq!(name, ROWS_CHANGED);
+        assert!(words.contains("(2, -1)"), "{words}");
+        let (name, words) = why(&[out(&named(7, 1))]);
+        assert_eq!(name, ROWS_CHANGED);
+        assert!(words.contains("(7, -1)"), "{words}");
+        assert_eq!(rows_out(None, &of(&[1])).unwrap_err().0, ROWS_CHANGED);
+        let short = list(vec![Value::Uint(1), Value::Nint(0), Value::Bytes(vec![1; 31])]);
+        for bad in [vec![out(&named(1, 1)), out(&named(1, 1))], vec![short], vec![named(1, 1)]] {
+            assert_eq!(why(&bad).0, "edit.rows");
+        }
+    }
 }

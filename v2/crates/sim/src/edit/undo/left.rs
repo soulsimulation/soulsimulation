@@ -435,6 +435,10 @@ fn together(tree: &Tree, writes: &[Write], part: &Part, left: &mut [Left]) {
             all.filter(|i| sets(*i).is_some_and(which)).collect()
         };
         join(&some(&|k| [F_OWNER, F_ACCESS].contains(&k)));
+        // A field that is cut and laid on again (`Tree::rows_to`).
+        for pair in fields.windows(2).filter(|p| sets(p[0]) == sets(p[1])) {
+            join(pair);
+        }
         if tree.handle(*id) == Some(tree.root()) {
             join(&some(&|k| {
                 SKY[WEATHER].contains(&k) || k == sky::F_WEATHER_UNTIL
@@ -1011,12 +1015,16 @@ pub(super) fn admit(
     let mut stay = |i: usize, thing: Id, fact: Fact, why: Why| {
         let kind = kind_of(tree, thing).or_else(|| left[i].kind.clone());
         if let Some(kind) = kind {
-            stays.push(Stays {
+            let one = Stays {
                 thing,
                 kind,
                 fact,
                 why,
-            });
+            };
+            // Two writes of one field say it once.
+            if !stays.contains(&one) {
+                stays.push(one);
+            }
         }
     };
     // The numbers whose writes all stay, each with the thing it is for; the writes that are not needed; and the things
