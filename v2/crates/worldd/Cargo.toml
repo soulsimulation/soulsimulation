@@ -28,6 +28,7 @@ dhat = { version = "0.3", optional = true }
 # M3 (#5483): the world's allocator, which gives freed memory back by itself (background decay), and its counts of
 # bytes in use and held for `health.json` (`memory`). Not with `heap-count` or `heap-profile`, which install their own.
 tikv-jemallocator = { version = "0.6", features = ["background_threads"] }
+pprof = { version = "0.15", default-features = false }
 tikv-jemalloc-ctl = { version = "0.6", features = ["stats"] }
 
 [features]
