@@ -37,7 +37,7 @@ try {
     const { page: name, values } = typeof arm === 'string' ? { page: arm } : arm;
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: 'light', reducedMotion: 'no-preference' }), page = { address: 'https://soul.game/w/verdelis-eden/', hour: job.hour, views: job.views };
     await ctx.addInitScript({ path: here('./inpage.js') }); const from = await serveBuild(ctx, { world: page.address, dist: join(resolve(o.pages), name) }), tab = await ctx.newPage(); tab.setDefaultTimeout(240_000);
-    tab.on('pageerror', (e) => say('PAGEERROR', String(e).slice(0, 500))); tab.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning' && /look|shader/i.test(m.text())) say(m.type(), m.text().slice(0, 1500)); });
+    tab.on('pageerror', (e) => say('PAGEERROR', String(e).slice(0, 500))); tab.on('console', (m) => { if (m.type() === 'error' || /look|shader|webgl|three/i.test(m.text())) say(m.type(), m.text().slice(0, 1500)); });
     await tab.goto(shotUrl(page, { weather: 'clear', tier: 'full', query: '&merged' }, 'next'), { waitUntil: 'commit', timeout: 60_000 }); await tab.waitForFunction(() => window.__shotReady === true, null, { timeout: 240_000 });
     if (label === Object.keys(job.arms)[0]) { say('drawn by', await tab.evaluate(() => { const gl = window.__soulsEntity.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); return gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER); })); guard('page open'); }
     await tab.waitForTimeout(1500); await tab.evaluate(async () => { const P = window.__lookProof; P.scene(); P.gap = 8; await P.waitFrames(5); return P.align(600000, 60); }); say('open', label, job.hour); if (values) await tab.evaluate(async (v) => { await window.__soulsLookNext.values(v); await window.__lookProof.waitFrames(40); }, values);
@@ -48,6 +48,14 @@ try {
       await tab.waitForTimeout(warm ? 5000 : 45_000); warm = true; // the bounced light and the sun's map of still things
       await tab.evaluate(() => window.__lookProof.waitFrames(30)); const png = await tab.evaluate(async () => (await window.__lookProof.shot()).png); writeFileSync(join(out, `${v.name}-${label}.png`), Buffer.from(png.split(',')[1], 'base64')); say('STILL', v.name, label);
     }
+    if (job.diag) say('WORN', JSON.stringify(await tab.evaluate(() => {
+      const e = window.__soulsEntity, r = e.renderer, gl = r.getContext(), C = window.__lookProof.camera ?? e.camera, out = { units: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), look: JSON.parse(JSON.stringify(window.__lookGround?.() ?? null)), meshes: [] }; let scene = null; for (let o = e.layer.group ?? e.layer.root ?? C; o; o = o.parent) scene = o;
+      const near = [-7, 80]; out.root = scene?.type;
+      scene?.traverse((o) => { const m = Array.isArray(o.material) ? o.material[0] : o.material; if (!o.isMesh || !m || !/terrain|lawn|ground|soil/i.test(o.name + ' ' + m.name)) return; const p = r.properties.get(m), prog = p?.currentProgram, src = prog ? gl.getShaderSource(prog.fragmentShader) ?? '' : '';
+        let seen = o.visible; for (let q = o.parent; q; q = q.parent) seen &&= q.visible;
+        out.meshes.push([o.name, o.type, m.name, m.type, seen, !!prog, src.includes('uGroundOwn'), src.includes('uGroundColour'), src.length, m.customProgramCacheKey?.().slice(0, 160)]); });
+      return out;
+    })));
     say('from the build', from.fromBuild, 'from the site, though the build should hold it:', from.fromSite.length, 'load', loadavg()[0].toFixed(0)); await ctx.close();
   }
 } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 1500)); code = 1; } finally { clearTimeout(stop); await down(); say('everything down'); guard('after'); }
