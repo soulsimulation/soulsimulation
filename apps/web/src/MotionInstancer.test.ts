@@ -89,3 +89,14 @@ test('real FixtureViews stock updates release detached nested meshes and instanc
   assert.deepEqual(pooled.sort(), drawn.sort(), 'pool geometry, material and pose match only current real fixture meshes');
   inst.dispose(); views.dispose();
 });
+
+test('a pool whose things stand still is not sent again; one that moves by a hair is, and one shown again', () => {
+  const scene = new THREE.Scene(), inst = new MotionInstancer(); scene.add(inst.group);
+  const a = duck(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial(), 10 / 3); a.g.rotation.y = 0.3; scene.add(a.g); inst.track(a.g); inst.sync();
+  const { instanceMatrix } = inst.group.children[0] as THREE.InstancedMesh, sent = instanceMatrix.version, at = new THREE.Matrix4();
+  inst.sync(); inst.sync(); assert.equal(instanceMatrix.version, sent);
+  a.g.position.x += 1e-5; inst.sync(); assert.equal(instanceMatrix.version, sent + 1);
+  a.g.visible = false; inst.sync(); inst.sync(); assert.equal(instanceMatrix.version, sent + 2);
+  a.g.visible = true; inst.sync(); assert.equal(instanceMatrix.version, sent + 3); (inst.group.children[0] as THREE.InstancedMesh).getMatrixAt(0, at); assert.ok(Math.abs(at.elements[12] - 10 / 3) < 1e-4);
+  inst.dispose();
+});

@@ -19,6 +19,8 @@ export const NEVER_DRAWN = Object.freeze(new THREE.Sphere(new THREE.Vector3(), -
 type Tracked = { root: THREE.Object3D; entries: Entry[]; watched: THREE.Object3D[]; dirty: boolean; changed: () => void };
 const tmp = new THREE.Matrix4(), v = new THREE.Vector3(), box = new THREE.Box3();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+/** Is this matrix in the list already? (The list holds 32-bit numbers.) */
+const stands = (list: ArrayLike<number>, from: number, now: readonly number[]) => { for (let k = 0; k < 16; k++) if (list[from + k] !== Math.fround(now[k])) return false; return true; };
 /** Where a slot's matrix is. */
 const at = (pool: Pool, slot: number) => pool.order ? pool.order.at(slot) : slot;
 const meshBefore = THREE.Object3D.prototype.onBeforeRender, meshAfter = THREE.Object3D.prototype.onAfterRender;
@@ -110,7 +112,7 @@ export class MotionInstancer {
         if (m.geometry !== e.geometry || m.material !== e.material) { this.release(e); e = t.entries[k] = this.place(m); }
         let shown = rootShown;
         if (shown) for (let p: THREE.Object3D | null = m; p && p !== t.root; p = p.parent) if (!p.visible) { shown = false; break; }
-        if (shown) { e.pool.mesh.setMatrixAt(at(e.pool, e.i), m.matrixWorld); e.pool.dirty = true; }
+        if (shown) { if (!e.shown || !stands(e.pool.mesh.instanceMatrix.array, at(e.pool, e.i) * 16, m.matrixWorld.elements)) { e.pool.mesh.setMatrixAt(at(e.pool, e.i), m.matrixWorld); e.pool.dirty = true; } }
         else if (e.shown) { e.pool.mesh.setMatrixAt(at(e.pool, e.i), ZERO); e.pool.dirty = true; }
         e.shown = shown;
       }
@@ -118,7 +120,7 @@ export class MotionInstancer {
     this.nested.length = 0;
     for (const pool of this.pools.values()) {
       const ordered = drawOrder.materials.size > 0 && drawOrder.materials.has(pool.mesh.material as THREE.Material);
-      if (ordered) pool.order ??= drawOrder.make!(pool.capacity); else if (pool.order) { pool.order.release(pool.mesh, pool.count); pool.order = null; pool.dirty = true; }
+      if (ordered) { pool.order ??= drawOrder.make!(pool.capacity); pool.dirty = true; /* sorted by where the eye is */ } else if (pool.order) { pool.order.release(pool.mesh, pool.count); pool.order = null; pool.dirty = true; }
       if (!pool.dirty) { if (pool.order && !pool.mesh.visible) pool.order.hide(); continue; } pool.dirty = false;
       const mesh = pool.mesh; mesh.instanceMatrix.needsUpdate = true;
       if (!pool.live) { mesh.visible = false; pool.order?.hide(); continue; }
