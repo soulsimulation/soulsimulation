@@ -15,6 +15,8 @@ const BLOCK_M = 32;
 export const SOFT_LIFT = 0.014;
 /** A wide soft edge lies under a narrower one, and of two alike the larger under the smaller. */
 export const softOrder = (fade: number, m2: number) => -1 - fade / 1000 - Math.min(m2, 9e6) / 1e11;
+/** The squares a ground of this half length and half width is laid in, metres: a small patch or a footpath has no corner inside it in squares of 2 m, and would not be seen. */
+export const softCell = (hl: number, hw: number) => (Math.min(hl, hw) < 3 ? 0.5 : 2);
 export type SoftGround = { color: string; fade: number; streaks: number; streak: string; along: [number, number]; more?: Partial<SoftMore> };
 /** #10681: what else such a ground can have, each 0 (none) unless its kind or the world gives it.
  *  `lines`: how strong the lines are that a falling water left one below the other, `every` so many metres from the edge;

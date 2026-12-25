@@ -1,7 +1,7 @@
 // #10526: a ground without an outline: where it fades to, and that two halves of one agree.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EDGE_M, SOFT_LIFT, WAY, softAlong, softAway, softGround, softMore, softOrder, softSides } from './soft-ground.ts';
+import { EDGE_M, SOFT_LIFT, WAY, softAlong, softAway, softCell, softGround, softMore, softOrder, softSides } from './soft-ground.ts';
 import { Soup, drapeAreaSteps } from './soup.ts';
 
 const box = (x0: number, z0: number, x1: number, z1: number): [number, number][] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -51,4 +51,9 @@ test('it lies over the ground and under every ordinary painted ground, whatever 
   let over = 1, under = 1; for (const [k, y] of soft.at) { const [x, z] = k.split(',').map(Number); over = Math.min(over, y - uneven(x, z)); under = Math.min(under, plain.at.get(k)! - y); }
   assert.ok(soft.at.size > 50_000 && over > 0.005 && under > 0.0002, `${over} m over the ground, ${under} m under the other`);
   assert.ok(softOrder(60, 1e6) < softOrder(50, 1e6) && softOrder(24, 2e6) < softOrder(24, 1e6) && softOrder(7, 9e9) < 0 && softOrder(25, 0) < softOrder(24, 9e9));
+});
+test('a patch three metres wide has corners well inside it, so it is seen', () => {
+  const patch = box(0.3, 0.3, 3.3, 3.1), away = softAway(softSides(patch).fade), inside = (cell: number) => { let most = 0; for (const _ of drapeAreaSteps(new Soup(), patch, cell, () => 0, SOFT_LIFT, (x, z) => { most = Math.max(most, away(x, z)); return [0, 0, 0]; }, { cells: 4, edge: 0 })) { /* every row */ } return most; };
+  assert.equal(softCell(1.5, 1.4), 0.5); assert.equal(softCell(400, 40), 2);
+  assert.ok(inside(softCell(1.5, 1.4)) > 1, 'its middle is over a metre from the edge');
 });

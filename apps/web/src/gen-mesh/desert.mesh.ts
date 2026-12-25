@@ -11,7 +11,7 @@ import { terrainColorFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { Soup, h01, mix, rgb, scale, vertexMaterial, type RGB, type V3 } from './soup.ts';
 import { scatterSight } from './scatter-sight.ts';
-import { smallMaterial, smallThings } from './small-scatter.ts';
+import { leafMaterial, smallMaterial, smallThings } from './small-scatter.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const str = (v: unknown, d: string) => (typeof v === 'string' && v ? v : d);
@@ -100,6 +100,24 @@ registerMesh({
 const STEM = rgb('#6f675b');
 /** Unit-height scrub geometries: 0–2 creosote shapes, 3 straw tuft, 4 sage tuft. */
 const scrubCache = new Map<string, THREE.BufferGeometry>();
+/** The three bush shapes as thin twigs that fan out from the foot, with small leaves along their outer half: for low bushes one stands beside. */
+export function twigGeometry(kind: number, leaf = '#747553'): THREE.BufferGeometry {
+  if (kind > 2) return scrubGeometry(kind);
+  const key = `twigs ${kind}|${leaf}`, hit = scrubCache.get(key); if (hit) return hit;
+  const s = new Soup(), L = rgb(leaf), dry = rgb('#a39a70'), [w, top] = ([[0.62, 0.9], [0.8, 0.66], [0.46, 1.0]] as const)[kind];
+  for (let i = 0; i < 17; i++) {
+    const a = i * 2.4 + h01(i, kind, 1) * 0.7, out = w * (0.18 + 0.82 * Math.sqrt((i + 0.5) / 17)), high = top * (1 - 0.55 * (out / w) ** 2) * (0.8 + 0.25 * h01(i, kind, 2)), cx = Math.cos(a), cz = Math.sin(a), wide = 0.016;
+    const at = (t: number): V3 => [cx * out * (0.06 + 0.94 * t ** 1.3), high * Math.sin(t * 1.45), cz * out * (0.06 + 0.94 * t ** 1.3)], mid = at(0.5), tip = at(1);
+    const stem = (from: V3, to: V3, half: number) => s.tri([from[0] - cz * half, from[1], from[2] + cx * half], [from[0] + cz * half, from[1], from[2] - cx * half], to, STEM);
+    stem([mid[0] * 0.12, 0, mid[2] * 0.12], mid, wide); stem([mid[0], mid[1] - 0.02, mid[2]], tip, wide * 0.7);
+    for (let k = 0; k < 10; k++) {
+      const p = at(0.36 + 0.064 * (k + h01(i, k, kind))), b = a + (h01(k, i, 5) - 0.5) * 4.4, up = 0.25 + h01(i, k, 9) * 0.8, l = 0.075 + 0.06 * h01(k, i, 11), bx = Math.cos(b), bz = Math.sin(b);
+      const c = scale(mix(L, dry, h01(i, k, 13) * 0.6), 0.72 + 0.4 * (p[1] / top)), d = Math.hypot(p[0] * 0.7, 0.8, p[2] * 0.7), n: V3 = [(p[0] * 0.7) / d, 0.8 / d, (p[2] * 0.7) / d];
+      s.tri([p[0] - bz * l * 0.3, p[1], p[2] + bx * l * 0.3], [p[0] + bz * l * 0.3, p[1], p[2] - bx * l * 0.3], [p[0] + bx * l, p[1] + l * up, p[2] + bz * l], c, [n, n, n]);
+    }
+  }
+  const g = s.geometry(); scrubCache.set(key, g); return g;
+}
 export function scrubGeometry(kind: number, leaf = '#56603f'): THREE.BufferGeometry {
   const key = `${kind}|${leaf}`, hit = scrubCache.get(key); if (hit) return hit;
   const s = new Soup(), L = rgb(leaf), dark = scale(L, 0.78), light = mix(L, rgb('#8a9160'), 0.35);
@@ -180,7 +198,7 @@ registerMesh({
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), sc = new THREE.Vector3();
       byK.forEach((list, k) => {
         if (!list.length) return;
-        const im = new THREE.InstancedMesh(scrubGeometry(k), small ? smallMaterial(1) : vertexMaterial(), list.length);
+        const im = new THREE.InstancedMesh(ctx.params.twigs === true ? twigGeometry(k) : scrubGeometry(k), small ? smallMaterial(1) : ctx.params.twigs === true && k <= 2 ? leafMaterial() : vertexMaterial(), list.length);
         list.forEach((p, i) => {
           q.setFromAxisAngle(up, p.yaw); const wide = 0.9 + p.tone * 0.35;
           pos.set(p.x, ctx.model.terrain.sample(p.x, p.z) - 0.03 * p.s, p.z); sc.set(p.s * wide, p.s, p.s * wide);

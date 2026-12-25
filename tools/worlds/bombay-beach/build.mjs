@@ -61,7 +61,7 @@ const BANK_EDGE = 4;
 const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
 /** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
  *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
-const TONE = { dark: '#6f6a58', flat: '#aba79d', beach: '#bcc0c2', salt: '#d6dad9', wet: '#7d776b', mud: '#877c6d', weed: '#6d6b5b', worn: '#bfb6aa', shell: '#e0e6ea', yard: '#a59d92', stone: '#c2beb6', burnt: '#554c43', ash: '#a8a298' };
+const TONE = { dark: '#6f6a58', flat: '#aba79d', beach: '#bcc0c2', salt: '#d6dad9', wet: '#7d776b', mud: '#877c6d', weed: '#6d6b5b', worn: '#bfb6aa', shell: '#e0e6ea', yard: '#a59d92', stone: '#c2beb6', burnt: '#554c43', ash: '#b4aea4' };
 /** The sea: a muted blue, dark from above; nothing of its bed shows. Far out it is as pale as the haze over it. */
 const SEA = '#17527a', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6f7f6c';
 /** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
@@ -80,15 +80,18 @@ const SOFT = (() => {
       gravel: { type: 'number', min: 0, max: 1, default: 0, doc: 'small stones thrown over it, and no plates' },
       way: { type: 'json', doc: '[[x, z, half its width], ...], 2 to 24 points: along where it was worn' } } };
 })();
-/** The library's desert scrub for low tufts: drawn near by only, and not on a phone. */
+/** The library's desert scrub for low bushes and tufts one stands beside. */
 const LOW = (() => {
   const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/desert.json`, 'utf8')).find((d) => d.name === 'core-desert-scrub' && d.version === 1);
-  return { ...core, name: 'low-scrub', version: 1, extends: 'core/desert-scrub@1', description: 'Low dry tufts in loose groups, drawn near by only.', params: { ...core.params, small: { type: 'bool', default: true, doc: 'drawn only as far as a tuft can be made out, and not on a phone' } } };
+  return { ...core, name: 'low-scrub', version: 1, extends: 'core/desert-scrub@1', description: 'Low dry bushes and tufts in loose groups.', params: { ...core.params, twigs: { type: 'bool', default: true, doc: 'its bushes are thin twigs with small leaves' }, small: { type: 'bool', default: false, doc: 'drawn only as far as a tuft can be made out, and not on a phone' } } };
 })();
 const past = (poly, m) => { const xs = poly.map(([x]) => x); return `${Math.max(...xs) > BOX[2] + m ? 'e' : ''}${Math.min(...xs) < BOX[0] - m ? 'w' : ''}`; };
 const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' || tone === 'yard' || tone === 'burnt' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
 /** A small patch with a torn edge. */
-const ragged = ([x, z], r, seed) => Array.from({ length: 18 }, (_, k) => { const a = (k / 18) * Math.PI * 2, d = r * (1 + 0.28 * Math.sin(k * 2.7 + seed) + 0.17 * Math.sin(k * 5.1 + seed * 3)); return [r3(x + Math.cos(a) * d * 1.25), r3(z + Math.sin(a) * d)]; });
+const ragged = ([x, z], r, seed) => Array.from({ length: 22 }, (_, k) => {
+  const a = (k / 22) * Math.PI * 2, turn = seed * 2.1, d = r * (1 + 0.2 * Math.sin(a * 2 + seed * 1.7) + 0.13 * Math.sin(a * 3 + seed * 4.1) + 0.09 * Math.sin(a * 7 + seed)), u = Math.cos(a) * d * (1.1 + 0.25 * Math.sin(seed * 3)), v = Math.sin(a) * d;
+  return [r3(x + u * Math.cos(turn) - v * Math.sin(turn)), r3(z + u * Math.sin(turn) + v * Math.cos(turn))];
+});
 const land = [
   { op: 'define', def: SOFT }, { op: 'define', def: LOW },
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
@@ -112,7 +115,7 @@ const land = [
   // what is left on a few lots, and the ways trodden to a few doors
   ...T.TRODDEN.flatMap((line, i) => paint(`trodden-${i + 1}`, band(line, 1.3), 'worn', 0.5, 0, undefined, '', undefined, { fine: true, close: 0.5 })),
   // burnt ground: a ragged dark rim, pale ash within
-  ...T.BURNT.flatMap(([at, r], i) => [...paint(`burnt-${i + 1}`, ragged(at, r, i), 'burnt', 0.5, 0, undefined, '', undefined, { fine: true, close: 0.6, mosaic: 0.5, mud: '#3a342e', streak: '#8f8a83' }), ...paint(`ash-${i + 1}`, ragged([at[0] + 0.15, at[1] - 0.1], r * 0.7, i + 4), 'ash', 0.8, 0, undefined, '', undefined, { fine: true, close: 0.6 })]),
+  ...T.BURNT.flatMap(([at, r], i) => [...paint(`burnt-${i + 1}`, ragged(at, r * 1.15, i), 'burnt', 0.8, 0, undefined, '', undefined, { fine: true, close: 0.6, mosaic: 0.5, mud: '#3a342e', streak: '#8f8a83' }), ...paint(`ash-${i + 1}`, ragged([at[0] + 0.15, at[1] - 0.1], r * 0.72, i + 4), 'ash', 0.45, 0, undefined, '', undefined, { fine: true, close: 0.6 })]),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
   ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark', 12)),
   ...paint('basin-ground', L.BASIN, 'dark', 40),
@@ -123,10 +126,10 @@ const land = [
   ...area('core/desert-scrub@1', 'green-basin', L.BASIN, { density: 0.014, ...thick },
     { title: 'The Green Basin', what: 'Where the strands of the wash meet: a dense green thicket east of the camp, above the flats.', aliases: ['basin', 'thicket'], kind: 'scrub', role: 'landmark', salience: 2 }),
   // dry bushes on the open lots; none grows on a street or against a house
-  ...area('core/desert-scrub@1', 'town-bushes', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.0005, cluster: 0.5, minHeight: 0.3, maxHeight: 1.1, grass: 6 }),
+  ...area('low-scrub@1', 'town-bushes', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.0005, cluster: 0.5, minHeight: 0.3, maxHeight: 1.1, grass: 6, twigs: true }),
   ...area('core/desert-scrub@1', 'basin-fan', L.FAN, { density: 0.003, ...thick }),
   // where people come down to the shore: dry tufts in loose groups with bare ground between them, and stones the water left
-  ...area('low-scrub@1', 'flats-tufts', L.NEAR_FLATS, { density: 0.00014, cluster: 1, veins: 0.2, minHeight: 0.2, maxHeight: 0.55, grass: 14, gradient: 0 }),
+  ...area('low-scrub@1', 'flats-tufts', L.NEAR_FLATS, { density: 0.00014, cluster: 1, veins: 0.2, minHeight: 0.2, maxHeight: 0.55, grass: 14, gradient: 0, small: true, twigs: true }),
   ...area('core/rock-field@1', 'flats-stones', L.NEAR_FLATS, { density: 0.003, cluster: 0.85, minSpacing: 0.4, palette: [{ kind: 'rock', weight: 1, scale: [0.04, 0.15], small: true }] }),
   ...area('core/rock-field@1', 'town-stones', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.003, cluster: 0.7, minSpacing: 0.6, palette: [{ kind: 'rock', weight: 1, scale: [0.06, 0.2], small: true }] }),
 ];
