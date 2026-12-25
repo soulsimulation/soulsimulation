@@ -556,8 +556,8 @@ async function run(stream: URL) {
     },
     drawn: (id) => drawn.has(id),
     stands: (ids) => {
-      const now = asPlayed(ids.map(idOf));
-      return { nodes: now.nodes.filter((n) => drawn.has(n.id)).map(wordsIn), removed: now.removed };
+      const nodes = asPlayed(ids.map(idOf)).nodes.filter((n) => drawn.has(n.id)).map(wordsIn), there = new Set(nodes.map((n) => n.id));
+      return { nodes, removed: ids.filter((id) => !there.has(id)) };
     },
     post: (e) => post({ t: 'early', e }),
   });
