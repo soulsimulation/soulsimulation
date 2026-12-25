@@ -37,7 +37,8 @@ What it holds to:
   a road, a fence or a pier lies does not matter. Draw a longer road as two, and leave out the floors of wide painted
   ground as below.
 - **One house's floors an edit.** With two new ones in an edit the world builds all its walking ground again, which takes
-  a large world longer than an edit may wait. So a town of 130 houses and roads takes about 150 edits, some minutes.
+  a large world longer than an edit may wait. So a town of 300 houses and roads takes about 450
+  edits, some minutes.
 - **Left out.** A template may hold things that stand in each other, as a chair within its table's parasol. An edit may
   not place those (`edit.overlaps-thing`): `make --without <what holds it>/<kind>` leaves them out and counts them. The
   same for the floors of painted ground (`--without eden:ground_paint/eden:floor`): 15 mm high, and as wide as the paint.
@@ -46,6 +47,6 @@ What it holds to:
 - **Taking it back.** `undo` takes back everything, the land and the backdrop too, while the extension's edits are the
   newest and no Soul stands on the new land; it says who does. The creator's client remembers the names of its newest
   256 edits; past them `undo` goes one edit at a time and looks after each: one that was somebody's own, made while the
-  extension was sent, is put back, and it stops there. An undo that was cut short goes on with `--on`. `back` knows the things by the names the extension gave
-  them. It takes those away and leaves the land, since no edit removes tiles; what somebody put in one of its houses
-  goes with the house, so that is listed first.
+  extension was sent, is put back, and it stops there. An undo that was cut short goes on with `--on`. `back` knows the
+  things by the names the extension gave them. It takes those away and leaves the land, since no edit removes tiles;
+  what somebody put in one of its houses goes with the house, so that is listed first.
