@@ -182,10 +182,13 @@ export class StillSun implements StillShadow {
     }
     this.out = out; this.split = split;
   }
-  /** For the page's own pass, which leaves out what this map holds: of what stands on both sides of the walls it draws the copies outside. */
-  outside(scene: THREE.Object3D): () => void {
-    const undo: (() => void)[] = [], blocks: THREE.Object3D[] = [];
-    for (const m of this.split) { const side = this.both.get(m)!; if ((m as THREE.BatchedMesh).isBatchedMesh) undo.push(passOver(m as THREE.BatchedMesh, side.in)); else for (const b of side.blocks) blocks.push(dress(b, m)); }
+  /** For the page's own pass, which leaves out what this map holds: of what stands on both sides of the walls it draws the copies outside.
+   *  A large world has far more than a thousand blocks and its square touches a few: when `only` this light draws, the others are
+   *  not handed over. three asks the same of each it is given, but turns its ball into the world every time. */
+  outside(scene: THREE.Object3D, only?: THREE.DirectionalLight): () => void {
+    const undo: (() => void)[] = [], blocks: THREE.Object3D[] = []; let square: THREE.Frustum | null = null;
+    if (only && this.split.length) { only.shadow.updateMatrices(only); square = only.shadow.getFrustum(); }   // as three does next
+    for (const m of this.split) { const side = this.both.get(m)!; if ((m as THREE.BatchedMesh).isBatchedMesh) undo.push(passOver(m as THREE.BatchedMesh, side.in)); else side.blocks.forEach((b, i) => { if (!square || square.intersectsSphere(side.balls[i])) blocks.push(dress(b, m)); }); }
     const { children } = scene; if (blocks.length) { scene.children = [...children, ...blocks]; undo.push(() => { scene.children = children; }); }
     return () => { for (const u of undo) u(); };
   }
