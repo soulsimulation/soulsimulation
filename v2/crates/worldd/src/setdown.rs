@@ -27,7 +27,7 @@
 //! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
 use replica::apply::Replica;
-use replica::edit::{BURIES, CUTS_OFF};
+use replica::edit::{BURIES, CUTS_OFF, Unsafe};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Refusal, Rest, Told, TransferRec,
 };
@@ -532,18 +532,6 @@ pub(crate) fn stood(
         .collect()
 }
 
-/// Trial only: a line for the log of the run.
-fn over_line(l: String) {
-    use std::io::Write;
-    if let Some(to) = std::env::var_os("TRIAL_OVER") {
-        let f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(to);
-        let _ = f.and_then(|mut f| f.write_all((l + "\n").as_bytes()));
-    }
-}
-
 /// Checks `a` off the clock thread on `copy` and the checker's `town` (its open ground's), with `bodies` the Souls'
 /// bodies as G2 judges them (the controller's where it holds them), `classes` each body's size class where it is not
 /// the standard (the clock's snapshot), and `souls` the copy's. `entries` are the world's, by kind, and
@@ -607,13 +595,8 @@ pub fn check(
     let unseen = |id| closed.hidden_from(&tree, id, a.body);
     // A place where G2's rule refuses it is passed over for the next nearest; the first one's refusal is said only
     // where none is left.
-    let (mut from, mut first): (usize, Option<Refusal>) = (0, None);
-    #[allow(clippy::disallowed_methods)]
-    let now = std::time::Instant::now;
-    let (mut n, mut plans, mut checks) = (0, 0, 0);
-    let bad = std::env::var_os("TRIAL_ALL_BAD").is_some();
+    let (mut from, mut first): (usize, Option<Unsafe>) = (0, None);
     let (planned, part, guard) = loop {
-        let t0 = now();
         // #8843: a body of another class out of reach is sent to a point on its own class's ground.
         let planned = town.with_grounds(reach.size, |_, ground, sized| {
             let mut w = e4::World {
@@ -628,17 +611,12 @@ pub fn check(
             };
             e4::plan_from(&mut w, &ask, a.at, a.clock, from)
         });
-        let t1 = now();
-        plans += (t1 - t0).as_micros();
         // #8833: a place out of reach, with where to stand for it as a fact beside the words.
         let (planned, next) = match (planned, first.take()) {
-            (Err(_), Some(r)) => {
-                over_line(format!("OVER none left after {n} places, plans {plans} us, checks {checks} us: {r:?}"));
-                return Err(r.into());
-            }
+            (Err(_), Some(u)) => return Err(in_the_way(&u, a.body, true).into()),
             (Err(n), None) => return Err(far_told(n, open)),
-            (Ok(p), r) => {
-                first = r;
+            (Ok(p), u) => {
+                first = u;
                 p
             }
         };
@@ -655,22 +633,17 @@ pub fn check(
         // G2's rule as `sim::setdown::judge_on` calls it, its guard kept for the commit's lookups.
         let (guard, v) = safety::check_on(&tree, header, &part, bodies, &Known::of(town))
             .map_err(|e| refusal("setdown.unsafe-check", e))?;
-        checks += (now() - t1).as_micros();
-        n += 1;
-        let said = verdict(&v).and_then(|()| if bad { Err(refusal(BURIES, "trial")) } else { Ok(()) });
-        match (said, next) {
-            (Ok(()), _) => {
-                if n > 1 {
-                    over_line(format!("OVER {n}th place taken, plans {plans} us, checks {checks} us; first {first:?}"));
-                }
-                break (planned, part, guard);
-            }
-            (Err(r), Some(next)) if [BURIES, CUTS_OFF].contains(&r.name) => {
-                from = next;
-                first.get_or_insert(r);
-            }
-            (Err(r), _) => return Err(first.unwrap_or(r).into()),
+        let Some(u) = v.first() else {
+            break (planned, part, guard);
+        };
+        if ![BURIES, CUTS_OFF].contains(&u.name) {
+            verdict(&v)?;
         }
+        let Some(next) = next else {
+            return Err(in_the_way(u, a.body, false).into());
+        };
+        from = next;
+        first.get_or_insert_with(|| u.clone());
     };
     // Then a thing that would rest inside another thing's solid (#8001), as `sim::setdown::judge_on` refuses it.
     let found = safety::overlaps(&tree, header, town.ground, &part)
@@ -1023,6 +996,27 @@ pub fn check_makes(
     })
 }
 
+/// Why what `body` sets down has no place, by G2's name for `u`: whom it would bury or shut in, `all` when every other
+/// place near was passed over too, and one next step.
+fn in_the_way(u: &Unsafe, body: Id, all: bool) -> Refusal {
+    let who = if u.soul == body {
+        "you".to_owned()
+    } else {
+        show(u.soul)
+    };
+    let why = if u.name == BURIES {
+        format!("it would come down on {who}")
+    } else {
+        format!("it would leave {who} no way out")
+    };
+    let all = if all {
+        ", or has no room, at every place near"
+    } else {
+        ""
+    };
+    refusal(u.name, format!("{why}{all}; next: {}", e4::WALK_TO_ROOM))
+}
+
 /// The first unsafe body's refusal, by the rule's name, naming the Soul.
 pub fn verdict(v: &[replica::edit::Unsafe]) -> R<()> {
     match v.first() {
@@ -1319,6 +1313,35 @@ mod tests {
     use super::*;
     use replica::effects::Envelope;
     use replica::world_model::Audience;
+
+    /// A set-down with no place left says whom it would come down on or shut in, and one next step.
+    #[test]
+    fn what_is_in_the_way_is_said_with_one_next_step() {
+        let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+        let at = |name, soul| Unsafe {
+            name,
+            soul,
+            node: id(1),
+            at: Vec3::ZERO,
+            slot: None,
+            thing: None,
+            place_unknown: false,
+        };
+        let said = |u: &Unsafe, all| {
+            let r = in_the_way(u, id(4), all);
+            assert_eq!(r.name, u.name);
+            let (why, next) = r.detail.split_once("; next: ").expect("a next step");
+            assert_eq!(next, e4::WALK_TO_ROOM);
+            why.to_owned()
+        };
+        let other = show(id(5));
+        let bury = at(BURIES, id(5));
+        assert_eq!(said(&bury, false), format!("it would come down on {other}"));
+        assert_eq!(
+            said(&at(CUTS_OFF, id(4)), true),
+            "it would leave you no way out, or has no room, at every place near"
+        );
+    }
 
     /// #10498: what the world puts down from a ride waits while something else comes to rest there in the same tick, and
     /// not for what comes to rest farther off, or is the same thing.

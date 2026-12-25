@@ -208,6 +208,8 @@ pub struct World<'a> {
 /// turn left square to none, its own turned outline.
 #[derive(Clone, Copy, Debug)]
 struct Foot {
+    /// Whose it is.
+    of: Id,
     lo: [i64; 2],
     hi: [i64; 2],
     y0: i64,
@@ -587,6 +589,7 @@ fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
         return Ok(None);
     }
     let mut b = Foot {
+        of: thing,
         lo: [i64::MAX; 2],
         hi: [i64::MIN; 2],
         y0: i64::MAX,
@@ -645,6 +648,7 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Ve
             let has_boxes = !selected.is_empty();
             for b in selected {
                 out.push(Foot {
+                    of: n.id(),
                     lo: [
                         b.ring.iter().map(|p| p[0]).min().unwrap(),
                         b.ring.iter().map(|p| p[1]).min().unwrap(),
@@ -689,6 +693,7 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Ve
                 && let (Some(y0), Some(y1)) = (up(ys[0]), up(ys[1]))
             {
                 out.push(Foot {
+                    of: n.id(),
                     lo,
                     hi,
                     y0,
@@ -920,6 +925,17 @@ impl Me {
             Me::Body => a.body,
             Me::At { node, .. } => *node,
         }
+    }
+
+    /// The way the body faces, x and z in the root's frame; none for a point no body stands at.
+    fn ahead(&self, w: &World, a: &Ask) -> R<Option<[i64; 2]>> {
+        Ok(match self {
+            Me::Body => {
+                let v = root_of(w.tree, a.body)?.rot.rotate(Vec3::new(1_000_000, 0, 0));
+                v.ok().map(|v| [v.x, v.z])
+            }
+            Me::At { .. } => None,
+        })
     }
 
     /// Its point in the root's frame.
@@ -2111,6 +2127,7 @@ fn foot_beside(w: &World, id: Id) -> R<Option<Foot>> {
     let half = [half_x * 1000, half_z * 1000];
     let (lo, hi) = bounds(&x, half)?;
     Ok(Some(Foot {
+        of: id,
         lo,
         hi,
         y0: x.pos.y,
@@ -2172,7 +2189,14 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     // so a thing does not land on a step's tread beside it; then any.
     let passes: &[bool] = if level { &[true, false] } else { &[false] };
     // #9062: computed once, its error passed up (never read as `setdown.no-room`).
-    let points = rings(PITCH, RINGS)?;
+    let mut points = rings(PITCH, RINGS)?;
+    if a.word == Word::Here
+        && let Some(ahead) = me.ahead(w, a)?
+    {
+        points.sort_by_key(|p| round_a_body(ahead, *p));
+    }
+    // What had no room for it, and how many of the places it took.
+    let mut taken: BTreeMap<Id, usize> = BTreeMap::new();
     let tries = passes
         .iter()
         .flat_map(|s| points.iter().map(move |r| (*s, r)));
@@ -2210,7 +2234,8 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
             ),
         };
         let level = |f: &Foot| !f.sized || (f.y0 < floor.y + h && f.y1 > floor.y);
-        if near.iter().any(|f| level(f) && f.meets(lo, hi)) {
+        if let Some(f) = near.iter().find(|f| level(f) && f.meets(lo, hi)) {
+            *taken.entry(f.of).or_default() += 1;
             continue;
         }
         if a.bodies
@@ -2238,19 +2263,49 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
         }
         return Ok(choice);
     }
+    let most = taken
+        .into_iter()
+        .max_by_key(|(id, n)| (*n, std::cmp::Reverse(*id)));
+    let why = match most {
+        Some((id, _)) if !(w.unseen)(id) => format!("{} is in the way", show(id)),
+        Some(_) => "something is in the way".to_owned(),
+        None => "there is no clear ground".to_owned(),
+    };
     refuse(
         NO_ROOM,
         match within {
             Some(r) => format!(
-                "no place within {} mm of it fits; move and try again, or set it down on a surface",
+                "no place within {} mm of you has room for it: {why}; next: {WALK_TO_ROOM}",
                 r.um / 1000
             ),
             None => format!(
-                "no place within {} m of the spot fits; move and try again, or set it down on a surface",
+                "no place within {} m of the spot has room for it: {why}; next: set it down where you stand (`here`)",
                 RINGS * PITCH / 1_000_000
             ),
         },
     )
+}
+
+/// What a set-down with no place left says to do next.
+pub const WALK_TO_ROOM: &str = "walk to where there is room, and set it down there (`here`)";
+
+/// The order `here` tries the places round a body that faces `ahead` (x and z): those in front of it first (within 45
+/// degrees of that way), then those beside it, then those behind it. In each the nearest first, and of those as near
+/// the one straightest that way, its right before its left. `off` is the step to the place.
+fn round_a_body(
+    ahead: [i64; 2],
+    (ring, k, off): (u16, u16, [i64; 2]),
+) -> (u8, u16, i128, bool, u16) {
+    let ([ax, az], [x, z]) = (ahead.map(i128::from), off.map(i128::from));
+    let (along, across) = (ax * x + az * z, ax * z - az * x);
+    let (side, askew) = if along >= across.abs() {
+        (0, across.abs())
+    } else if -along >= across.abs() {
+        (2, across.abs())
+    } else {
+        (1, along.abs())
+    };
+    (side, ring, askew, across < 0, k)
 }
 
 /// #9034: how far a point's ground may lie off a place's own height and still count as at it (µm): less than a step.
@@ -2986,7 +3041,7 @@ pub fn plan_from(
                 (Some(top), false) => format!("; next: set it on {top}"),
                 (None, true) => "; next: set it down where you stand (`here`)".to_owned(),
                 (None, false) => {
-                    "; next: walk to where there is room, and set it down there (`here`)".to_owned()
+                    format!("; next: {WALK_TO_ROOM}")
                 }
             });
             return Err(r.into());
