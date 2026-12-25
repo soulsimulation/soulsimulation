@@ -2370,6 +2370,7 @@ impl Town {
         // The squares whose pieces the change changed, as boxes (µm).
         let mut reshaped = Vec::new();
         for (sq, pieces, meets, on, wet) in r.squares {
+            let hangs_alike = open.headroom.alike(&r.headroom, sq);
             Arc::make_mut(&mut cut_open.headroom).update(sq, &r.headroom);
             let same = open.squares.get(&sq).is_some_and(|old| **old == pieces);
             if !same {
@@ -2394,9 +2395,11 @@ impl Town {
                 cut_open.meets.retain(|(s, _)| *s != sq);
                 cut_open.meets.extend(meets.into_iter().map(|m| (sq, m)));
             }
-            // As it was, wet pieces and all: nothing is put in its place, whoever stands or walks there (#10130).
-            let dry = |waters: &[[i64; 4]]| !waters.iter().any(|w| overlap(*w, box_of(sq)));
-            if same && basis.flags.get(&sq) == Some(&on) && wet.is_empty() && dry(&waters) {
+            // As it was, wet pieces and all: nothing is put in its place, whoever stands or walks there (#10130). Not so
+            // where another thing hangs over it or its tops are others: who stands there is placed again, or has no room.
+            let clear = |of: &[[i64; 4]]| !of.iter().any(|w| overlap(*w, box_of(sq)));
+            let stands = hangs_alike && clear(&tops_at) && basis.flags.get(&sq) == Some(&on);
+            if same && stands && wet.is_empty() && clear(&waters) {
                 as_they_were.push(sq);
                 continue;
             }
