@@ -12,7 +12,7 @@ import { duskShare, skyShares } from './sky-light.ts';
 (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');  // world-path.ts reads it on import
 const { Daylight } = await import('../../../daylight.ts');
 
-const TUNING = { sky: 1, skyHue: 1, ground: '#c08040', bounce: 0.5, nightSky: 1.5 };
+const TUNING = { sky: 1, skyHue: 1, ground: '#c08040', bounce: 0.5, nightSky: 1.5, nightColour: '#ffffff' };
 function now(sunY: number, intensity: number, daylight: number, sky: [number, number, number]): SkyNow {
   const sun = new THREE.DirectionalLight(0xffffff, intensity), dome = new SkyDome().uniforms;
   sun.position.set(Math.sqrt(1 - sunY * sunY), sunY, 0); dome.uZenith.value.setRGB(...sky); dome.uHorizon.value.setRGB(...sky);
@@ -38,6 +38,14 @@ void test('less of the sky\'s colour keeps its brightness', () => {
   const luma = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722, at = now(1, 2, 1, [0.1, 0.3, 0.6]);
   const all = readSky(at, TUNING, skyColours()).zenith, grey = readSky(at, { ...TUNING, skyHue: 0 }, skyColours()).zenith;
   assert.ok(Math.abs(luma(all) - luma(grey)) < 1e-6); assert.ok(Math.abs(grey.r - grey.b) < 1e-6);
+});
+
+void test('the night sky\'s light can have a colour of its own; the day\'s never has it, and white leaves both', () => {
+  const sky: [number, number, number] = [0.02, 0.01, 0.01], blue = { ...TUNING, nightColour: '#0000ff' };
+  const day = now(1, 2, 1, sky), night = now(0.1, 0, 0, sky), of = (at: SkyNow, k: typeof TUNING) => { const c = readSky(at, k, skyColours()); return [c.zenith, c.horizon].map((x) => x.toArray()); };
+  assert.deepEqual(of(day, blue), of(day, TUNING)); assert.equal(resolveLook('full').environment.nightColour, '#ffffff');
+  for (const [r, g, b] of of(night, blue)) assert.deepEqual([r, g, b], [0, 0, 0.015]);
+  const dusk = of(now(0.05, 0.5, 0.5, sky), blue)[0]; assert.ok(dusk[0] > 0 && dusk[2] / dusk[0] > 0.5, 'bit by bit');
 });
 
 void test('off unless a world asks, and never on a phone', () => {

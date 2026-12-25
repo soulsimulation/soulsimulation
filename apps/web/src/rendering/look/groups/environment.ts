@@ -24,6 +24,9 @@ export const environment = {
   skyHue: 1,
   /** The night sky's light, times the drawn night sky. */
   nightSky: 1,
+  /** Colour of the night sky's light, times the drawn night sky's: a drawn night can be warmer at its horizon than moonlight
+   *  is. White leaves it; by day it does nothing. */
+  nightColour: '#ffffff',
   /** Colour of the ground, as it throws light back up. */
   ground: '#5b5040',
   /** How much of that light gets through, where nothing knows yet which places see the ground (#9608). */
