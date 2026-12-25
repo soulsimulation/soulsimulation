@@ -14,6 +14,7 @@ import type { Entity, StoredDef } from '@souls/world-compiler';
 import { meshLodAsset, type LodMake } from './mesh-lod.ts';
 import { browserQuality, progressiveNearM } from '../quality-tier.ts';
 import { whenMarked } from '../arrival-marks.ts';
+import { THROUGH_MS } from '../rendering/picture-through.ts';
 
 const qs = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 export const LAZY = !qs.has('shot') && qs.get('assets') !== 'eager';
@@ -138,10 +139,19 @@ const eagerLeft = new Set<string>(); let gateUntil = 0;
 const LATE_MS = 1_900, UNKNOWN_BYTES = 1e6, LATE_PX = 50 / 1080;
 const lateLeft = new Set<string>(); let lateUntil = Infinity, plannedBytes = 0, cardGone = false;
 void whenMarked('card-done').then(() => { cardGone = true; });
+let watched = false, standing = 0, through = 0, unseenUntil = 0;
 const gateListeners = new Set<() => void>();
 function notifyGate() { for (const f of gateListeners) f(); }
 export const arrivalGate = {
-  pending: (): boolean => LAZY && eagerLeft.size > 0 && performance.now() < gateUntil || arrivalGate.late(),
+  pending: (): boolean => !arrivalGate.complete() || arrivalGate.unseen(),
+  /** Whether no model of the first view is waited for any more. */
+  complete: (): boolean => !(LAZY && eagerLeft.size > 0 && performance.now() < gateUntil) && !arrivalGate.late(),
+  /** #10212: whether models stand in the scene that the graphics card has not put into a picture yet (LiveWorld, rendering/picture-through.ts). */
+  unseen: (): boolean => LAZY && watched && !cardGone && through < standing && performance.now() < unseenUntil,
+  /** From here on somebody says with how many models the graphics card is through. */
+  watch() { watched = true; },
+  standing: () => standing,
+  throughWith(models: number) { if (models <= through) return; through = models; notifyGate(); },
   /** Whether it waits for what was placed since the world began (planLate). */
   late: (): boolean => LAZY && lateLeft.size > 0 && performance.now() < Math.min(gateUntil, lateUntil),
   /** But for these files the card would go now (ViewerFrame). */
@@ -151,7 +161,7 @@ export const arrivalGate = {
 };
 if (typeof window !== 'undefined') (window as unknown as { __arrivalGate?: unknown }).__arrivalGate = arrivalGate;   // probes
 /** A model is in the scene (or its placeholder, when it failed): it no longer holds the arrival card. */
-export function assetShown(sha: string) { const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
+export function assetShown(sha: string) { const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned || late) { standing++; if (watched && !cardGone) { unseenUntil = performance.now() + THROUGH_MS; setTimeout(notifyGate, THROUGH_MS + 50); } } if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
 /** Whether the card still covers the world (never longer than it may wait at all, for a page that has none). */
 export const covered = () => LAZY && !cardGone && performance.now() < gateUntil;
 /** Whether it may wait for more (planLate). */
