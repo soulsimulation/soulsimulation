@@ -43,16 +43,19 @@ const LAMPS = 3;
 const SAME = 2, GOES_S = 1.5;
 /** While lamps go over, a body whose shade is not in the picture asks for its own again in every so-many-th only. */
 const TURNS = 8;
+/** Metres from where one body stood within which another that takes its place is the same thing in another shape: a plant one comes near to is drawn finer. */
+const SAME_BODY = 0.5;
 /** Channels of the map. */
 const CHANNELS = 4;
 /** How large a lamp is whose size nobody knows: its radius, metres. */
 const SMALL = 0.2;
 
-export type CastBody = { at: THREE.Vector3; /** Half its width and height, metres. */ wide: number; high: number; /** It goes on above that. */ on: boolean; /** 0 to 1: how far its shade has come. */ here: number;
+export type CastBody = { at: THREE.Vector3; /** Half its width and height, metres. */ wide: number; high: number; /** It goes on above that. */ on: boolean; /** 0 to 1: how far its shade has come. */ here: number; /** It has moved since it was first seen: it keeps its place while it rests. */ alive: boolean;
   /** The lamps its shade comes from, kept until it moves or the lamps change, and the most that one of them would take of the light. */ lit: CastLit | null };
-export type CastLit = { by: unknown; at: THREE.Vector3; pairs: CastPair[]; most: number; /** It has moved since it was first seen: it keeps its place while it rests. */ alive: boolean; /** 0 to 1: how far it is among those that are drawn, and what is left of it at this distance. */ rank: number; far: number };
+export type CastLit = { by: unknown; at: THREE.Vector3; pairs: CastPair[]; most: number; /** 0 to 1: how far it is among those that are drawn, and what is left of it at this distance. */ rank: number; far: number };
 type Column = { at: THREE.Vector3; wide: number; high: number; on: boolean };
-type Held = CastBody & { mesh: THREE.Mesh; copy: number; /** Its middle, in the mesh's own measure. */ inside: THREE.Vector3; seen: number; /** Half the width and height it goes over to. */ half: number; up: number };
+type Held = CastBody & { mesh: THREE.Mesh; copy: number; /** Its middle, in the mesh's own measure. */ inside: THREE.Vector3; seen: number;
+  /** The middle and half the width and height it goes over to; where that middle stood when it was set. */ goal: THREE.Vector3; half: number; up: number; from: THREE.Vector3 | null; /** Its thing is no longer there: its shade fades where it was. */ gone: boolean };
 /** What a batch knows of its copies; three keeps it to itself (still-things.ts reads it too). */
 type Batch = THREE.BatchedMesh & { _instanceInfo: { active: boolean; visible: boolean; geometryIndex: number }[] };
 const isBatch = (mesh: THREE.Object3D): mesh is Batch => (mesh as THREE.BatchedMesh).isBatchedMesh === true;
@@ -98,7 +101,7 @@ const fits = (long: number, wide: number, high: number) => wide >= LEAST && long
 /** The things near the eye that throw a shade, found anew now and then, and where they are now. */
 export class CastBodies {
   private readonly held = new Map<string, Held>();
-  private lookedAt = -Infinity; private round = 0; private until = 0;
+  private lookedAt = -Infinity; private round = 0; private until = 0; private came: Held[] = [];
   private readonly lookedFrom = new THREE.Vector3(Infinity, 0, 0);
   /** How much each shape, or thing of several parts, keeps off: worked out once, a few in a search. */
   private readonly covers = new WeakMap<object, number>();
@@ -130,8 +133,19 @@ export class CastBodies {
     walk(scene);
     // a thing of many parts is one body; of one too large for that, each part that is small enough
     for (const { box: b, meshes } of things.values()) { b.getSize(size); if (meshes.length > 1 && fits(Math.max(size.x, size.z) / 2, Math.sqrt(size.x * size.z) / 2, size.y / 2)) this.keepAll(meshes, b); else for (const m of meshes) this.keep(m, -1, eye); }
-    for (const [key, h] of this.held) if (h.seen !== this.round) this.held.delete(key);
+    this.goOver();
     this.took = performance.now() - from;
+  }
+  /** What was found in another shape takes over from what stood there; what is no longer there fades. None comes or goes at once. */
+  private goOver() {
+    const left = new Map<string, Held>(); for (const [key, h] of this.held) if (h.seen !== this.round) left.set(key, h);
+    for (const h of left.size ? this.came : []) {
+      let by = '', near = SAME_BODY; for (const [key, o] of left) { const d = o.on === h.on ? o.at.distanceTo(h.at) : near; if (d < near) { near = d; by = key; } }
+      const o = left.get(by); if (!o) continue; left.delete(by); this.held.delete(by);
+      h.inside.copy(o.at).applyMatrix4(back.copy(placeOf(h.mesh, h.copy)).invert()); h.at.copy(o.at); h.wide = o.wide; h.high = o.high; h.here = o.here; h.alive = o.alive; h.lit = o.lit;
+    }
+    for (const h of left.values()) h.gone = true;
+    this.came.length = 0;
   }
   private shapeOf(mesh: Batch, which: number): THREE.BufferGeometry {
     const { index, attributes: { position } } = mesh.geometry; let known = this.shapes.get(index ?? position); if (!known) this.shapes.set(index ?? position, known = new Map());
@@ -147,7 +161,7 @@ export class CastBodies {
     box.copy(own).applyMatrix4(place).getSize(size); const high = size.y / 2; if (!(high > 0)) return;
     // turned about its height a box is no wider for it: its own sides say what it holds, and so how wide it is
     let wide = Math.sqrt(size.x * size.z) / 2, long = Math.max(size.x, size.z) / 2; own.getSize(size).multiply(scale.setFromMatrixScale(place)); wide = Math.min(wide, Math.sqrt(size.x * size.y * size.z / (8 * high))); long = Math.min(long, Math.max(size.x, size.y, size.z) / 2);
-    if (fits(long, wide, high)) { const fills = this.cover(shape, () => coverOf([{ shape, at: null }], own)); this.one(`${mesh.id}:${copy}`, mesh, copy, own.getCenter(middle), wide * fills, high * fills); }
+    if (fits(long, wide, high)) { const fills = this.cover(shape, () => coverOf([{ shape, at: null }], own)); this.one(`${mesh.id}:${copy}:${shape.id}`, mesh, copy, own.getCenter(middle), wide * fills, high * fills); }
     else if (wide >= LEAST && long <= LARGEST / 2) this.cut(mesh, copy, place, shape);
   }
   /** The parts of one thing, and the box round all of them. */
@@ -160,19 +174,23 @@ export class CastBodies {
     let known = this.columns.get(shape); if (!known) this.columns.set(shape, known = new Map());
     const large = scale.setFromMatrixScale(place).toArray().map((v) => v.toPrecision(2)).join(); let all = known.get(large);
     if (!all) { if (performance.now() > this.until) return; known.set(large, all = columnsOf(shape, place.clone())); }
-    all.forEach(({ at, wide, high, on }, i) => this.one(`${mesh.id}:${copy}:${i}`, mesh, copy, at, wide, high, on));
+    all.forEach(({ at, wide, high, on }, i) => this.one(`${mesh.id}:${copy}:${shape.id}:${i}`, mesh, copy, at, wide, high, on));
   }
   /** `middle`: in the mesh's own measure. */
   private one(key: string, mesh: THREE.Mesh, copy: number, middle: THREE.Vector3, wide: number, high: number, on = false) {
-    let h = this.held.get(key); if (!h) this.held.set(key, h = { mesh, copy, inside: new THREE.Vector3(), at: new THREE.Vector3(), wide, high, on, here: 0, seen: 0, half: 0, up: 0, lit: null });
-    h.inside.copy(middle); h.half = wide; h.up = high; h.on = on; h.seen = this.round;
+    let h = this.held.get(key);
+    if (!h) { this.held.set(key, h = { mesh, copy, inside: middle.clone(), goal: middle.clone(), at: middle.clone().applyMatrix4(placeOf(mesh, copy)), from: null, wide, high, on, here: 0, alive: false, seen: 0, half: 0, up: 0, lit: null, gone: false }); this.came.push(h); }
+    if (!h.goal.equals(middle)) { h.goal.copy(middle); h.from = null; }
+    h.half = wide; h.up = high; h.on = on; h.seen = this.round; h.gone = false;
   }
   /** Where they are in this frame. */
   now(dt: number): Iterable<CastBody> {
     const near = 1 - Math.exp(-dt / COME_S);
     for (const [key, h] of this.held) {
-      if (isBatch(h.mesh) && !h.mesh._instanceInfo[h.copy]?.active) { this.held.delete(key); continue; }
-      h.at.copy(h.inside).applyMatrix4(placeOf(h.mesh, h.copy)); h.here = Math.min(1, h.here + dt / COME_S); h.wide += (h.half - h.wide) * near; h.high += (h.up - h.high) * near;
+      if (h.gone ||= isBatch(h.mesh) && !h.mesh._instanceInfo[h.copy]?.active) { h.here -= dt / COME_S; if (!(h.here > 0)) this.held.delete(key); continue; }
+      const place = placeOf(h.mesh, h.copy); middle.copy(h.goal).applyMatrix4(place);
+      if (h.from) h.alive ||= h.from.distanceToSquared(middle) > STILL ** 2; else h.from = middle.clone();
+      h.at.copy(h.inside.lerp(h.goal, near)).applyMatrix4(place); h.here = Math.min(1, h.here + dt / COME_S); h.wide += (h.half - h.wide) * near; h.high += (h.up - h.high) * near;
     }
     return this.held.values();
   }
@@ -306,13 +324,13 @@ export class LampCast {
     const ahead = camera.getWorldDirection(this.ahead), P = camera.projectionMatrix.elements, corner = 1 / Math.hypot(1, 1 / P[0], 1 / P[5]); // how far from straight ahead the corners of the picture are, as a cosine
     let asks = 0;
     for (const body of this.bodies.now(step)) {
-      const d = body.at.distanceTo(eye), lit = body.lit ??= { by: null, at: new THREE.Vector3(), pairs: [], most: 0, alive: false, rank: shot ? 1 : 0, far: 0 };
-      const went = lit.at.distanceToSquared(body.at) > STILL ** 2; if (lit.by !== lamps || went || going && (shot || lit.rank > 0 || asks++ % TURNS === turn)) { lit.alive ||= went && lit.by !== null; lit.by = lamps; lit.at.copy(body.at); lampsFor(body.at, body.wide, lamps, law, lit.pairs); lit.most = 0; for (const p of lit.pairs) lit.most = Math.max(lit.most, p.much * p.part); }
+      const d = body.at.distanceTo(eye), lit = body.lit ??= { by: null, at: new THREE.Vector3(), pairs: [], most: 0, rank: shot ? 1 : 0, far: 0 };
+      const went = lit.at.distanceToSquared(body.at) > STILL ** 2; if (lit.by !== lamps || went || going && (shot || lit.rank > 0 || asks++ % TURNS === turn)) { lit.by = lamps; lit.at.copy(body.at); lampsFor(body.at, body.wide, lamps, law, lit.pairs); lit.most = 0; for (const p of lit.pairs) lit.most = Math.max(lit.most, p.much * p.part); }
       lit.far = 1 - smooth(0.75 * LOOK, LOOK, d - body.wide);
       // beside the picture and behind the eye it takes nobody's place, unless its shade can reach in
       const turned = smooth(corner - 0.5, corner - 0.1, this.end.subVectors(body.at, eye).dot(ahead) / Math.max(d, 1e-3)), seen = turned + (1 - turned) * (1 - smooth(CAST_REACH, 1.5 * CAST_REACH, d));
       // how much shade it would throw into the picture: how large it looks, by how much of the light it takes; one that has just come counts little
-      near.push({ body, lit, score: Math.max(body.wide, body.high) / Math.max(d, 1) * (lit.alive ? ALIVE : 1) * lit.most * seen * body.here * lit.far });
+      near.push({ body, lit, score: Math.max(body.wide, body.high) / Math.max(d, 1) * (body.alive ? ALIVE : 1) * lit.most * seen * body.here * lit.far });
     }
     near.sort((a, b) => b.score - a.score);
     // the shade of the last ones has run out where the first stands that is left out, and goes there in time: none comes or goes at once
