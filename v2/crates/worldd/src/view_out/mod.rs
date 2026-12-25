@@ -82,6 +82,7 @@
 //! Not here: serving (V2), history (V3), snapshot chunks for a reader that joins late, and drawing the words (W4).
 
 mod backup;
+mod early;
 mod grounds;
 #[cfg(test)]
 mod tests;
@@ -1740,6 +1741,17 @@ fn leave_out(state: &mut replica::effects::State, ids: &std::collections::BTreeS
     state.timers.retain(|_, t| !ids.contains(&t.node));
 }
 
+/// Whether an entry is what a creator's own intent did, not what followed from it.
+fn by_a_creator(e: &Effect) -> bool {
+    matches!(
+        (e.envelope.cause, e.envelope.actor),
+        (
+            replica::effects::Cause::Intent(_),
+            replica::effects::Actor::Creator(_)
+        )
+    )
+}
+
 /// A node's `fields` without what is `hidden` (#9226, [`replica::unnamed`]); untouched when they name none.
 fn unname(fields: &mut BTreeMap<u64, Value>, hidden: &impl Fn(Id) -> bool) {
     if fields.values().any(|v| replica::unnamed::names(v, hidden)) {
@@ -1885,6 +1897,13 @@ pub struct PublicWriter<S> {
     gone: std::collections::BTreeSet<Id>,
     /// Those of `gone` that were in a closed container: a field that names one is as it was written from then (#9226).
     gone_hidden: std::collections::BTreeSet<Id>,
+    /// The nodes the open cut's creators' edits changed, made or took out, and whether the newest record held such an
+    /// edit ([`early`]).
+    edited: std::collections::BTreeSet<Id>,
+    edit_came: bool,
+    /// Whether the open cut's edits were told early: what a later one takes back is then told too.
+    told_early: bool,
+    early: early::Early,
     /// Cuts worked out whole since the writer opened (#4192).
     pub whole_cuts: u64,
     /// The references each node row of the published state holds, and those of the rest of it (#3799).
@@ -3369,6 +3388,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         let player = PublicPlayer::start(header.stored(), &baseline)?;
         let prefix = format!("stream-recovery/{}/", id_of(header));
         let dir = root.join(stream::dir(header, &key));
+        let early = early::Early::new(&dir);
         let mut w = Self {
             store,
             prefix,
@@ -3421,6 +3441,10 @@ impl<S: ObjectStore> PublicWriter<S> {
             moved: std::collections::BTreeSet::new(),
             gone: std::collections::BTreeSet::new(),
             gone_hidden: std::collections::BTreeSet::new(),
+            edited: std::collections::BTreeSet::new(),
+            edit_came: false,
+            told_early: false,
+            early,
             whole_cuts: 0,
             refs: None,
             held: None,
@@ -5383,9 +5407,14 @@ impl<S: ObjectStore> PublicWriter<S> {
             // rows; links made or ended only theirs; a leave whose arrive is in the same cut only the rows of what it
             // moved (#4192); a remove only the rows of what it took out.
             for e in &part.effects {
+                // A creator's own edit (their weather, a thing placed, moved, changed or taken away), told early.
+                let edit = by_a_creator(e);
                 match &e.body {
                     Body::Changes(cs) => {
                         for c in cs {
+                            if edit {
+                                self.note_edit(&c.change);
+                            }
                             match &c.change {
                                 replica::effects::Change::Motion(h) => {
                                     self.touched.insert(h.node);
@@ -5553,6 +5582,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         {
             self.flush()?;
         }
+        // Cut by now, the edit is in that part and nothing of it is left to tell.
+        if std::mem::take(&mut self.edit_came) && !self.edited.is_empty() {
+            self.tell_early();
+        }
         Ok(())
     }
     /// Keeps a public entry for the next cut; one of a part a restart replays is dropped, as the part's end clears it
@@ -5579,6 +5612,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.moved.clear();
         self.gone.clear();
         self.gone_hidden.clear();
+        self.edited.clear();
+        self.told_early = false;
     }
     /// Notes what each remove in `part` takes out, read on the writer's tree before the part applies: the node and
     /// every node under it in `gone`, the links at any of them in `links` and their timers in `timers`, so the cut can
@@ -5618,6 +5653,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                 while let Some(h) = todo.pop() {
                     if let Some(n) = tree.node(h) {
                         gone.insert(n.id());
+                        if by_a_creator(e) {
+                            self.edited.insert(n.id());
+                        }
                     }
                     self.links
                         .extend(tree.links_of(h).unwrap_or(&[]).iter().map(|e| e.link));
@@ -5637,6 +5675,22 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.gone.extend(gone);
         waiting
     }
+    /// Notes what a creator's edit changed ([`early`]); what it took out, with all that went with it, was noted before the
+    /// part applied ([`PublicWriter::note_removed`]). A body's motion is no edit.
+    fn note_edit(&mut self, change: &replica::effects::Change) {
+        use replica::effects::Change;
+        match change {
+            Change::Create { node, .. }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. }
+            | Change::Reparent { node, .. } => {
+                self.edited.insert(*node);
+            }
+            Change::Remove { .. } => {}
+            Change::Motion(_) | Change::Link { .. } | Change::Unlink { .. } => return,
+        }
+        self.edit_came = true;
+    }
     /// After a part applied: the links that waited for a node it made ([`PublicWriter::note_removed`]) are noted
     /// when the part also took that node out, so the cut publishes them gone.
     fn note_landed(&mut self, waiting: Vec<(Id, Vec<Id>)>) {
@@ -5645,6 +5699,97 @@ impl<S: ObjectStore> PublicWriter<S> {
                 self.links.extend(links);
             }
         }
+    }
+    /// The rows of the nodes `ids` as the public state holds them now, in the open cut: for a cut by rows, and for what is
+    /// told of an edit before its part ([`early`]). One that is not public, or is hidden in a closed container (#3948), is
+    /// not among them. A node a remove took out: its row gone; one the cut made and took out was never public. Any other
+    /// not live here (sent away, or moved under one taken out before it went) is left to the whole cut: false beside them.
+    #[allow(clippy::type_complexity)]
+    fn public_rows(
+        &self,
+        tree: &replica::tree::Tree,
+        ids: &std::collections::BTreeSet<Id>,
+    ) -> R<(Vec<(Id, Option<Value>)>, bool)> {
+        let mut sure = true;
+        let given = self.grounds.borrow_mut().given(self.rules(), tree)?;
+        let rows = ids
+            .iter()
+            .filter_map(|id| match tree.node_state_of_with(*id, &given) {
+                Some(mut n) => {
+                    (n.audience == Audience::Everyone && !self.hidden(tree, *id)).then(|| {
+                        if self.unnames {
+                            unname(&mut n.fields, &|id| self.hidden(tree, id));
+                        }
+                        if self.keeps {
+                            self.inside.unkept(n.kind.as_str(), &mut n.fields);
+                        }
+                        (*id, Some(n.to_value()))
+                    })
+                }
+                None if self.gone.contains(id) || self.made.contains(id) => Some((*id, None)),
+                None => {
+                    sure = false;
+                    None
+                }
+            })
+            .collect();
+        Ok((rows, sure))
+    }
+    /// What the creators' edits of the open cut changed, as its part will say it, written beside the pointer at once for
+    /// their own open pages ([`early`]). None when the cut would not be sure of it by rows, or it is large, or anything
+    /// refuses: the page then waits for the part.
+    fn tell_early(&mut self) {
+        if self.replaying || self.anew.is_some() || self.migration_cut.is_some() || self.fresh {
+            return;
+        }
+        let began = trace::on().then(trace::now_ms);
+        let bytes = self.early_bytes();
+        if let Some(began) = began {
+            eprintln!(
+                "stream-trace early {:?} bytes for part {} in {} ms",
+                bytes.as_ref().map(|b| b.as_ref().map(Vec::len)),
+                self.player.next(),
+                trace::now_ms() - began
+            );
+        }
+        if let Ok(Some(bytes)) = bytes {
+            self.early.write(bytes);
+            self.told_early = true;
+        }
+    }
+    fn early_bytes(&self) -> R<Option<Vec<u8>>> {
+        let tree = self.canonical.tree();
+        let mut left = early::MOST;
+        let small = self.edited.iter().all(|id| {
+            tree.handle(*id).and_then(|h| tree.node(h)).is_none_or(|n| {
+                n.fields().values().all(|v| early::fits(v, &mut left))
+            })
+        });
+        if !small {
+            return Ok(None);
+        }
+        let (rows, sure) = self.public_rows(tree, &self.edited)?;
+        if !sure {
+            return Ok(None);
+        }
+        let delta =
+            self.player
+                .row_delta(tree.next(), rows, Vec::new(), Vec::new(), &self.made)?;
+        let Some(delta @ Value::Map(_)) = delta else {
+            return Ok(None);
+        };
+        // Nothing public in it: an edit of what nobody but its creator sees. After one that was told, that all is as the
+        // last part left it again (an undo at once) is told.
+        if !self.told_early && !matches!(&delta, Value::Map(m) if m.contains_key(&2)) {
+            return Ok(None);
+        }
+        let bytes = wire(Value::Map(BTreeMap::from([
+            (1, Value::Uint(1)),
+            (2, Value::Bytes(self.baseline_id().0.to_vec())),
+            (3, Value::Uint(self.player.next())),
+            (4, delta),
+        ])))?;
+        Ok((bytes.len() <= early::MOST).then_some(bytes))
     }
     /// Refused (`stream-write`) once a part's write was refused after it was played ([`PublicWriter::flush`]): what
     /// it would write next would name a part, or a chain, that is not on the disk. A restart recovers from the disk.
@@ -5713,32 +5858,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                     );
                 }
             }
-            // A node a remove took out: its row gone; one the cut made and took out was never public. Any other not
-            // live here (sent away, or moved under one taken out before it went) is left to the whole cut.
             ids.extend(&self.gone);
             ids.extend(self.name_one_turned(tree));
-            let mut sure = true;
-            let given = self.grounds.borrow_mut().given(self.rules(), tree)?;
-            let rows = ids
-                .iter()
-                .filter_map(|id| match tree.node_state_of_with(*id, &given) {
-                    Some(mut n) => (n.audience == Audience::Everyone && !self.hidden(tree, *id))
-                        .then(|| {
-                            if self.unnames {
-                                unname(&mut n.fields, &|id| self.hidden(tree, id));
-                            }
-                            if self.keeps {
-                                self.inside.unkept(n.kind.as_str(), &mut n.fields);
-                            }
-                            (*id, Some(n.to_value()))
-                        }),
-                    None if self.gone.contains(id) || self.made.contains(id) => Some((*id, None)),
-                    None => {
-                        sure = false;
-                        None
-                    }
-                })
-                .collect();
+            let (rows, mut sure) = self.public_rows(tree, &ids)?;
             // A node taken out while a public flight is open is left to the whole cut: a flight's link to it, or a
             // flying node framed by it, is in rows (keys 4, 8 and 9) this cut does not hold. No flying node, no flight.
             sure &= self.gone.is_empty()
@@ -6304,6 +6426,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
     }
     pub fn idle(&mut self, real: i64) -> R<()> {
+        self.early.let_go();
         self.quiet_now(real).map(|_| ())
     }
     /// #6893: every record before world time `to` has been pushed; idle cuts and quiet time stay at or before it.
