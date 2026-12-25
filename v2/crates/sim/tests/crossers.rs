@@ -714,6 +714,58 @@ fn i7664_two_reaching_a_doorways_two_ends_together_keep_two_rooms_apart() {
     );
 }
 
+/// PROBE (never merged): #7664's two at a doorway, the lead swept from -1.5 m to 1.5 m: how near they come, how long both
+/// stand still nearer than 540 mm, and where.
+#[test]
+#[ignore = "a probe"]
+fn n42_probe_two_at_a_doorway_over_every_lead() {
+    let (mut t, nodes) = common::town(b"souls/crossers-test/1");
+    let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
+    let inside = Vec3::new(0, 0, -3_000_000);
+    let west_at = Vec3::new(-40_000_000, 0, 30_000_000);
+    let west = stand(&t, id(99), ground, west_at);
+    let legs = t.plan(&west, floor, inside).expect("a way in");
+    let k = legs.iter().position(|l| l.link.is_some()).expect("a doorway");
+    let (link, outer) = (legs[k].link, legs[k].to);
+    let back = stand(&t, id(99), floor, inside);
+    let legs = t.plan(&back, ground, west_at).expect("a way out");
+    let inner = legs.iter().find(|l| l.link == link).expect("out through the same doorway").to;
+    let inner_up = up_to(&t.tree, ground, floor, inner);
+    let out = |m: i64| toward(outer, Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z), m);
+    let into = |m: i64| toward(inner, inside, m);
+    println!("PROBE link ends {outer:?} {inner_up:?}");
+    let verbose = std::env::var("N42_LEAD").ok().and_then(|v| v.parse::<i64>().ok());
+    let leads: Vec<i64> = match verbose { Some(l) => vec![l], None => (-60..=60).map(|k| k * 25_000).collect() };
+    for lead in leads {
+        let (mut t, _) = common::town(b"souls/crossers-test/1");
+        let mut c = Runner::new(TICK);
+        let a = stand(&t, id(1), ground, out(2_000_000));
+        let b = stand(&t, id(2), floor, into(2_000_000 + lead));
+        walk(&mut c, &mut t, a, SPEED, floor, into(3_000_000)).expect("the walk in");
+        walk(&mut c, &mut t, b, SPEED, ground, out(3_000_000)).expect("the walk out");
+        let at = |c: &Runner, t: &Town, who: Id| {
+            let m = c.controller.body(who).expect("a walker");
+            up_to(&t.tree, ground, m.pose.frame.node, m.pose.position)
+        };
+        let (mut was, mut near, mut still, mut most) = ((at(&c, &t, id(1)), at(&c, &t, id(2))), (i64::MAX, 0), 0, (0, 0));
+        for tick in 0..900 {
+            c.tick(&mut t).unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            let now = (at(&c, &t, id(1)), at(&c, &t, id(2)));
+            let d = (i128::from(now.0.x - now.1.x).pow(2) + i128::from(now.0.z - now.1.z).pow(2)).isqrt() as i64;
+            let moved = now.0 != was.0 || now.1 != was.1;
+            if moved && d < near.0 { near = (d, tick); }
+            still = if !moved && d < 540_000 && c.ended.is_empty() { still + 1 } else { 0 };
+            if still > most.0 { most = (still, d); }
+            if verbose.is_some() && tick < 260 {
+                println!("PROBE tick {tick}: a {:?} carried {} b {:?} carried {} apart {} mm", now.0, c.controller.carrying(id(1)).is_some(), now.1, c.controller.carrying(id(2)).is_some(), d / 1000);
+            }
+            was = now;
+        }
+        println!("PROBE lead {} mm: nearest {} mm at tick {}, both still {} ticks at {} mm, ended {:?}", lead / 1000, near.0 / 1000, near.1, most.0, most.1 / 1000,
+            [id(1), id(2)].map(|w| c.ended.get(&w).map(|e| (e.0 / TICK, format!("{:?}", e.1)))));
+    }
+}
+
 use replica::pose::Quat;
 use replica::time::Micros;
 use sim::controller::{Controller, Joint, LANDING_WAIT, Track};
