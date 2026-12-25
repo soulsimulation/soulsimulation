@@ -4,6 +4,7 @@
 // (environment.ts) and all that follows it read them. The page's weather is kept: clouds, rain and fog a creator asks for
 // bring the page's own grey back.
 import * as THREE from 'three';
+import { NOISE_MAP } from '../../../atmosphere/chunks.ts';
 import { ScaledNumber, TintedColor } from '../../../atmosphere/lighting.ts';
 import type { SkyDome } from '../../../atmosphere/sky.ts';
 import { clockMs, hash01 } from '../../../atmosphere/weather.ts';
@@ -11,6 +12,7 @@ import type { Daylight } from '../../../daylight.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { airNow, airOf, asBrightAs, luma, readAir, type SkyAir, type SkyKind } from '../sky/air.ts';
 import { domeUniforms as drawn, drawAir, isFarLand, isSkyDome, lightFar } from '../sky/dome.ts';
+import { SkyBands } from '../sky/bands.ts';
 import { setAfter, setHigh } from '../sky/high.ts';
 import { turning, turnSky, type Turning } from '../sky/moons.ts';
 import { heightFor, readWeather, smooth, weatherNow } from '../sky/weather-now.ts';
@@ -63,14 +65,19 @@ export function iceAt(ms: number, share: number): number {
 registerLookPatch({ id: 'sky', order: 300, uniforms: drawn, applies: (material, _object, { sky: k }) => k.drawn && airOf(k.kind) !== null && isSkyDome(material), patch: drawAir });
 registerLookPatch({ id: 'sky-far', order: 300, uniforms: drawn, applies: (material, _object, { sky: k }) => k.drawn && airOf(k.kind) !== null && isFarLand(material), patch: lightFar });
 let lift = 1;
+/** The bands and veils, drawn once; null while no sky here has any. */
+let bands: SkyBands | null = null;
+const noBands = () => { bands?.dispose(); bands = null; };
 registerLookFrame({
   id: 'sky-light', order: -45,   // right after the environment has set its strength anew, which also takes this back
   frame({ scene, record: { sky: k, environment } }) { if (environment.on && lift !== 1 && airOf(k.kind) !== null) scene.environmentIntensity *= lift; },
 });
 registerLookFrame({
   id: 'sky', order: -60,   // after the lights' strengths, before the sky's light is read
-  start: ({ scene }) => () => { lift = 1; letGo(scene); },
-  frame({ scene, light, record: { sky: k }, daylight }) {
+  // under the page's cover they are drawn in one go
+  beforeLink({ renderer, record: { sky: k } }) { if (!k.drawn || k.bands <= 0 || airOf(k.kind) === null) return; (bands ??= new SkyBands()).step(renderer, NOISE_MAP.value, true); return noBands; },
+  start: ({ scene }) => () => { lift = 1; letGo(scene); noBands(); },
+  frame({ renderer, scene, light, record: { sky: k }, daylight }) {
     const own = airOf(k.kind), dome = (scene.userData.skyNow as (() => Dome | null) | undefined)?.() ?? null;
     if (!own || !dome || daylight === null) { lift = 1; letGo(scene); return; }
     let h = held.get(scene); if (!h) held.set(scene, h = hold(light));
@@ -111,7 +118,8 @@ registerLookFrame({
     disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open * (1 - k.bands), w.stars);
     // round the sky once in 18 and in 27 hours: nobody sees that move, and no two hours are alike
     const hours = (ms ?? 0) / 3600e3; dust.value.set((hours / 18) % 1 * TURN, (hours / 27) % 1 * TURN, k.dust * open * (1 - w.dust) * smooth(-4, 8, height), 0);
-    setHigh(k.high * open * (1 - w.dust), k.bands * open * (1 - w.dust), height, low, hours, air.horizon, air.near); setAfter(k.after * open * (1 - w.dust), dome.uSun.value);
+    if (k.bands > 0) (bands ??= new SkyBands()).step(renderer, NOISE_MAP.value);
+    setHigh(k.high * open * (1 - w.dust), (bands?.ready ? k.bands : 0) * open * (1 - w.dust), height, low, hours, air.horizon, air.near); setAfter(k.after * open * (1 - w.dust), dome.uSun.value);
     ice.value.copy(ICE).multiplyScalar(Math.min(1, 1.25 * luma(air.horizon) + 0.02));
     for (const [to, m] of [[m1, h.turning.near], [m2, h.turning.far]] as const) to.value.copy(at.set(m.x, m.y, m.z, sky * smooth(-0.01, 0.05, m.y)));
   },

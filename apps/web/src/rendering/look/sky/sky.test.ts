@@ -10,7 +10,8 @@ const { LookNext } = await import('../index.ts');
 const { SKIES, airNow, luma, readAir } = await import('./air.ts');
 const { drawAir, isFarLand, isSkyDome, lightFar } = await import('./dome.ts');
 const { loadTurning, turning, turnSky } = await import('./moons.ts');
-const { BANDS, HIGH_PARS, afterAt, highUniforms } = await import('./high.ts');
+const { BANDS, BANDS_DRAW, BANDS_TOP, HIGH_PARS, afterAt, highUniforms } = await import('./high.ts');
+const { STRIPS } = await import('./bands.ts');
 const { heightFor, readWeather, weatherNow } = await import('./weather-now.ts');
 const { WORLD_LOOKS } = await import('../worlds.ts');
 const { resolveLook } = await import('../record.ts');
@@ -24,7 +25,8 @@ const CLEAR: Weather = { kind: 'clear', clouds: 0.1, rain: 0, wind: 0.2, fog: 0,
 /** The page's own light and atmosphere at a clock, settled in one weather, with the look over it. */
 function page(clock: string, weather: Weather = CLEAR) {
   const scene = new THREE.Scene(), light = new Daylight(scene), atmosphere = createWorldAtmosphere(scene), camera = new THREE.PerspectiveCamera();
-  const renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
+  const drawn = { strips: 0 }, renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) }, shadowMap: {}, info: {}, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+    getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {}, setRenderTarget() {}, render: () => { drawn.strips++; } } as unknown as THREE.WebGLRenderer;
   const look = new LookNext({ worldId: 'w', tier: 'phone', search: '', renderer, scene, available: true, worlds: {} });
   let seconds = 0;
   const frame = (n = 1) => { for (let i = 0; i < n; i++) { seconds += 0.5; light.update(clock); atmosphere.update({ seconds, dt: 0.5, clock, daylight: light.daylight, camera, eden: true, profile: 'world', reducedMotion: false, weather: weather as never });
@@ -32,7 +34,7 @@ function page(clock: string, weather: Weather = CLEAR) {
   frame(400);
   const dome = (scene.userData.skyNow as () => SkyDome['uniforms'])();
   const all = () => JSON.stringify([Object.entries(dome).filter(([k]) => k !== 'uNoise' && k !== 'uCloud' && k !== 'uBow').map(([, u]) => u.value), dome.uCloud.value.x, dome.uBow.value.y, light.sun.color, light.hemi.color, light.fill.color, light.sun.intensity, light.sun.shadow.radius, scene.fog && (scene.fog as THREE.Fog).color]);
-  return { scene, light, look, dome, frame, all, weather: () => readWeather(dome, light.daylight!, weatherNow()), done: () => { look.dispose(); atmosphere.dispose(); light.dispose(); } };
+  return { drawn, scene, light, look, dome, frame, all, weather: () => readWeather(dome, light.daylight!, weatherNow()), done: () => { look.dispose(); atmosphere.dispose(); light.dispose(); } };
 }
 const DUSTY = new Map([['verdelis-eden-1', 'mars-held']]);
 void test('a world without a sky line keeps the page\'s own sky', () => {
@@ -134,14 +136,15 @@ void test('the high sky is off unless it is asked for, and changes neither the l
     p.look.set(true); p.look.values({ sky: { kind: 'mars-held', drawn: true } }); p.frame(3); const was = read();
     assert.deepEqual([h.uAirHigh.value.x, h.uAirHigh.value.y, h.uAirHigh.value.z, h.uAirHighTurn.value.z], [0, 0, 0, 0]);
     p.look.values({ sky: { kind: 'mars-held', drawn: true, high: 1 } }); p.frame(3); assert.equal(read(), was); assert.equal(h.uAirHigh.value.y + h.uAirHigh.value.z, 0, 'the colour alone');
-    p.look.values({ sky: { kind: 'mars-held', drawn: true, high: 1, bands: 1 } }); p.frame(3); assert.equal(read(), was);
+    p.look.values({ sky: { kind: 'mars-held', drawn: true, high: 1, bands: 1 } }); p.frame(1); assert.equal(h.uAirHigh.value.y, 0, 'not before they are drawn');
+    p.frame(2); assert.ok(p.drawn.strips >= 2 && p.drawn.strips <= 3, `${p.drawn.strips} strips in 3 frames`); p.frame(STRIPS); assert.equal(p.drawn.strips, STRIPS + 1); p.frame(9); assert.equal(p.drawn.strips, STRIPS + 1, 'drawn once'); assert.equal(read(), was); assert.ok(h.uAirBands.value && h.uAirVeils.value);
     assert.ok(ice ? h.uAirHigh.value.y > ice : h.uAirHigh.value.y > 0 && h.uAirHigh.value.y < 0.04, `ice at ${clock}: ${h.uAirHigh.value.y}`);
-    p.done();
+    p.done(); assert.equal(h.uAirBands.value, null, 'given back');
   }
 });
 
 void test('the bands of ice lie apart, off the ground and off the zenith, wherever one looks at most a few', () => {
-  assert.equal(HIGH_PARS.match(/clear \*= airBand\(/g)?.length, BANDS.length);
+  assert.equal(BANDS_DRAW.match(/clear \*= airBand\(/g)?.length, BANDS.length); assert.doesNotMatch(HIGH_PARS, /uNoise|airBand/); assert.ok(BANDS_TOP > 0.8);
   for (const [, height, , , wide, dense] of BANDS) assert.ok(height > 12 && height < 45 && wide < 5 && dense <= 0.8);
   for (let at = 0; at < 360; at += 5) { const n = BANDS.filter(([round]) => Math.abs(((round - at + 540) % 360) - 180) < 33).length; assert.ok(n >= 1 && n <= 3, `${n} at ${at}`); }
 });
