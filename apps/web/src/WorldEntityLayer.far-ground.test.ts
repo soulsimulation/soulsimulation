@@ -112,11 +112,16 @@ test('a world that grows large while the page is open is taken over from its she
     groundTime.sheets = ground; groundTime.box = [-1536, -1536, 1536, 1536];
     layer.followGround(null); await settled(); layer.followGround(null);
     assert.ok(asked().length >= 9, 'the squares near the camera are asked for'); assert.deepEqual(layer.groundExtent(), [-500, -500, 500, 500], 'and nothing changes before they are here'); assert.equal(self.sectors.size, 16);
-    for (const [x, z] of asked()) give(x, z, 2000); await settled(); await settled();
+    // looked back to an earlier moment meanwhile: the ground of then stays
+    layer.followGround(5); for (const [x, z] of asked()) give(x, z, 2000); for (let i = 0; i < 4; i++) { await settled(); layer.followGround(5); }
+    assert.deepEqual(layer.groundExtent(), [-500, -500, 500, 500]); assert.equal(l.land, null);
+    // small again before its turn came: not taken either
+    layer.followGround(null); groundTime.sheets = null; await settled(); await settled(); assert.equal(l.land, null); groundTime.sheets = ground;
+    layer.followGround(null); await settled(); await settled();
     assert.deepEqual(layer.groundExtent(), [-1500, -1500, 1500, 1500]); assert.equal(l.land, ground); assert.ok(self.far); assert.ok(self.sectors.has('0,0'), 'the ground under the camera is real at once');
     assert.equal(layer.groundAt(10, 10), 2); assert.equal(layer.groundAt(1400, 1400), 0, 'the new land is there'); assert.equal(layer.groundChanges.count, 1);
     for (let i = 0; i < 5; i++) { layer.followGround(null); frame(0, 10, 0); } await settled(); assert.equal(layer.groundChanges.count, 1, 'once');
-    groundTime.sheets = null; groundTime.now = new Map(small); layer.followGround(null);
+    groundTime.sheets = null; groundTime.now = new Map(small); layer.followGround(5); assert.equal(l.land, ground, 'nor while it looks back'); layer.followGround(null);
     assert.deepEqual(layer.groundExtent(), [-500, -500, 500, 500]); assert.equal(self.far, null); assert.equal(self.sectors.size, 16); assert.equal(layer.groundAt(10, 10), 1); assert.equal(ground.on, null);
   } finally { groundTime.sheets = undefined; groundTime.box = null; groundTime.now = null; layer.dispose(); }
 });

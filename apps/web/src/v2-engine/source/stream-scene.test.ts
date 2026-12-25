@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { Terrain, TILE_N } from '@souls/ground';
 import { WorldModel } from '@souls/world-compiler';
-import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot, laterScene } from './stream-scene.ts';
+import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot } from './stream-scene.ts';
 import { streamed } from '../ground-versions.ts';
 import { groundTime, tileHeights } from '../ground-time.ts';
 import { fixTerrain, fixedTerrain } from './scene-offer.ts';
@@ -195,7 +195,7 @@ test('what is in a hand in the first picture, or on something in a hand, is know
 function opened(nodes: readonly NodeRec[]) {
   const s = streamSnapshot(nodes, 'hamlet'), model = WorldModel.fromSnapshot({ constants: s.constants, state: s.state, seed: s.seed, seq: 0, editSeq: 0, defs: s.defs, entities: s.entities, ground: s.ground } as never);
   const world = new WorldState(), layer = { seq: 0, fromStream: true, model };
-  world.makes = laterScene as never;
+  SceneFromStream.of('hamlet', world); // as the page has it (use-v2-souls.ts)
   const part = (nodes: unknown[], removed: string[] = []) => world.receive({ t: 'part', p: { nodes, removed, from: 0, to: 500_000 } } as never);
   const step = () => {
     const d = world.next(layer as never, 0);

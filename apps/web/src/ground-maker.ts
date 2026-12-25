@@ -61,7 +61,7 @@ export class GroundMaker {
     const inside = (k: string) => { const [x, z] = k.split(',').map((v) => Number(v) * SQUARE_TILES); return x <= range[2] && x + SQUARE_TILES > range[0] && z <= range[3] && z + SQUARE_TILES > range[1]; };
     for (const [k] of differs(host.groundShown!, to)) owed.add(k);
     for (const k of owed) { const [x, z] = k.split(',').map(Number); if (x < tx0 || x > tx1 || z < tz0 || z > tz1) owed.delete(k); }
-    if (!owed.size) { host.groundShown = to; return; }
+    if (!owed.size && !land) { host.groundShown = to; return; }
     const tiles = new Set(owed), at = [...tiles].map((k) => k.split(',').map(Number)), next = new Terrain(ground), made: { key: string; mesh: THREE.Mesh }[] = [], coloured = new Set<string>();
     fixTerrain(next, to); let placed = false, late = 0;
     try {
@@ -84,9 +84,12 @@ export class GroundMaker {
       host.dropParts();
       if (land && host.far) host.rebuildTerrain(); // seen from afar, it has another number of squares: made anew, in one go
     } finally { this.waits = false; host.groundNext = null; if (!placed) for (const w of made) host.giveBack(w.mesh); }
-    const rect = at.map(([x, z]): Rect => [x * TILE_M, z * TILE_M, (x + 1) * TILE_M, (z + 1) * TILE_M]).reduce(around);
-    this.list.push({ n: ++host.groundChanges.count, rect }); if (this.list.length > LISTED) this.list.shift();
-    dealAgain(host.cover, rect); yield;
+    if (at.length) { // other bounds alone (back from a moment whose tiles were those of now) change no height
+      const rect = at.map(([x, z]): Rect => [x * TILE_M, z * TILE_M, (x + 1) * TILE_M, (z + 1) * TILE_M]).reduce(around);
+      this.list.push({ n: ++host.groundChanges.count, rect }); if (this.list.length > LISTED) this.list.shift();
+      dealAgain(host.cover, rect);
+    }
+    yield;
     // what is laid on the ground (roads, painted ground, scrub), one a step; a thing with a place of its own has its height in it
     for (const e of [...m.entities.values()]) if (host.drawn.get(e.id)?.world && m.entities.get(e.id) === e && host.reaches(e, tiles)) { host.draw(e, false, true); yield; }
     if (land || at.some(([x, z]) => x === tx0 || x === tx1 || z === tz0 || z === tz1)) host.buildHorizon();

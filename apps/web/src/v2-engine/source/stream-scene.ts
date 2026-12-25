@@ -21,7 +21,7 @@
 import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
 import { GROUND_PALETTES as PALETTES, type Ground } from '@souls/ground';
 import { landIn, landOfTiles } from '../../ground-size.ts';
-import { inHand, placedOf } from '../world-state.ts';
+import { inHand, placedOf, type WorldState } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
 import type { PlanPlaces } from '../plan-entry.ts';
 import type { NodeRec } from './source.ts';
@@ -248,6 +248,11 @@ export class SceneFromStream {
   private readonly onHeld: (held: readonly Entity[]) => void;
   /** `onHeld`: hears of the things in a hand in that snapshot (WorldState.knows). */
   constructor(worldId: string, onHeld: (held: readonly Entity[]) => void = () => {}) { this.worldId = worldId; this.onHeld = onHeld; }
+  /** The first scene of a world, which knows what is in a hand in it and has what comes after it made the same way. */
+  static of(worldId: string, world: Pick<WorldState, 'knows' | 'makes'>): SceneFromStream {
+    world.makes = (ids, nodes) => laterScene(ids, nodes as ReadonlyMap<string, NodeRec>);
+    return new SceneFromStream(worldId, (held) => world.knows(held));
+  }
   /** A large world's ground as it comes (V2Bridge.ground): before the first picture, and with each change after it. */
   ground(m: GroundMsg): void { this.sheets().receive(m); this.offer(); if (this.done) this.turn(); }
   /** The names of the sheets its ground has, once it is large. */
