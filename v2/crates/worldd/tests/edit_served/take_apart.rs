@@ -747,6 +747,12 @@ fn i7794_a_fifth_joins_for_one_who_leaves_and_the_rest_comes_down() {
     y.leave(&ks[..1]);
     pass(&y.w, Duration::from_secs(20));
     println!("without it:{}", y.seen());
+    // It stands farther off than a join is taken from, and is told where to stand.
+    let got = y.hands[4].act("activity:join", y.apart, BTreeMap::new());
+    assert_eq!((got.kind, got.reason.as_str()), (2, "together.too-far"));
+    let [px, py, pz] = got.stand.expect("a place to stand").at;
+    let ground = y.w.ground;
+    walk_all(&mut y.hands, ground, &[(4, v3(px, py, pz))], "nearer");
     let got = y.hands[4].act("activity:join", y.apart, BTreeMap::new());
     assert_eq!(got.kind, 1, "Soul 5 joins: {got:?}");
     rest_down(&y, Some(beam));
