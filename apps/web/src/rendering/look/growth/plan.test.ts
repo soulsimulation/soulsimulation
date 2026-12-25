@@ -108,7 +108,8 @@ void test('what was begun early is handed over once, to who asks for the same', 
   away.begin(args, kind, [1]); away.begin(structuredClone(args), kind, [1]); assert.equal(made.length, 1); made[0].onmessage!({ data: { plants } });
   assert.equal(await away.grow(structuredClone(args), kind, [1]), plants); assert.equal(made.length, 1);
   void away.grow(args, kind, [1]); assert.equal(made.length, 2); made[1].onmessage!({ data: { plants } });
-  away.begin(args, kind, [2]); void away.grow(args, kind, [1]); assert.equal(made.length, 4); away.forget(); made[2].onmessage!({ data: { plants } }); void away.grow(args, kind, [2]); assert.equal(made.length, 5); away.dispose();
+  away.begin(args, kind, [2]); void away.grow(args, kind, [1]); assert.equal(made.length, 4); away.forget(); made[2].onmessage!({ data: { plants } }); assert.equal(away.there(args, kind, [2]), null, 'let go'); void away.grow(args, kind, [2]); assert.equal(made.length, 5);
+  away.begin(args, kind, [3]); assert.equal(away.there(args, kind, [3]), null, 'not yet'); made[5].onmessage!({ data: { plants } }); assert.equal(away.there(args, kind, [3]), plants, 'without waiting for a promise'); assert.equal(away.there(args, kind, [3]), null, 'once'); away.dispose();
 });
 
 void test("a stem's curve is three's own to the last bit: places, ways and lengths, with points that lie on one another, too", () => {
