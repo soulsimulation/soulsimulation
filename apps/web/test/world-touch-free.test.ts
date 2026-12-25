@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { WorldTouchFree, inStickZone, stickDeflection, STICK_RADIUS, LONG_PRESS_MS, type TouchCamera } from '../src/touch/WorldTouchFree.ts';
 import { WorldRtsCamera, RISE_PER_PIXEL, farLimit } from '../src/WorldRtsCamera.ts';
-import { createWorldOrbitControls, stickStep, manualCameraStep, type NavigationContext } from '../src/WorldNavigation.ts';
+import { cameraSpeed, KEY_EASE } from '../src/WorldCameraSpeed.ts';
+import { createWorldOrbitControls, type NavigationContext } from '../src/WorldNavigation.ts';
 
 // #891 touch Free camera. A 400 × 800 phone view: the stick zone is x ≤ 180, y ≥ 440.
 const VIEW = { left: 0, top: 0, width: 400, height: 800 };
@@ -24,11 +25,6 @@ test('stick deflection: dead zone, forward is up the screen, capped at full defl
   const half = stickDeflection(0, STICK_RADIUS / 2);assert.ok(half.forward < -.3 && half.forward > -.5, 'half way back walks back, slower');
 });
 
-test('stick speed at full deflection equals WASD speed, scaled the same way', () => {
-  const w = manualCameraStep(new Set(['KeyW']), .05, 2), s = stickStep(1, 0, .05, 2);
-  assert.ok(Math.abs((s.forward ?? 0) - (w.forward ?? 0)) < 1e-12);
-  const d = stickStep(1, 1, .05);assert.ok(Math.abs(Math.hypot(d.forward ?? 0, d.right ?? 0) - .15) < 1e-12, 'diagonal never faster');
-});
 
 test('OrbitControls leave touch to the gestures in Free only; Follow and Broadcast keep their touch mapping', () => {
   const doc = Object.assign(new EventTarget(), { defaultView: new EventTarget() });
@@ -182,18 +178,22 @@ function rtsRig(mode: () => 'manual' | 'follow' | 'broadcast' = () => 'manual') 
 test('the stick walks the eye and its pivot along the gaze at the WASD speed; lifting stops', () => {
   const f = rtsRig();try {
     const z0 = f.camera.position.z, pz0 = f.controls.target.z;f.rts.setStick(1, 0);for (let i = 0; i < 20; i++) f.frame(.05);
-    assert.ok(Math.abs((z0 - f.camera.position.z) - 3) < 1e-6, '1 s at full deflection: 3 m, as W');
-    assert.ok(Math.abs((pz0 - f.controls.target.z) - 3) < 1e-6, 'the pivot moves with it (same path as WASD)');
+    const full = cameraSpeed(1.6) + 1.5;assert.ok(Math.abs(full - 3.15) < 1e-9, 'a full push runs: a phone has no Shift');
+    assert.ok(Math.abs((z0 - f.camera.position.z) - full * (1 - KEY_EASE)) < 1e-5, `1 s: ${z0 - f.camera.position.z}`);
+    assert.ok(Math.abs((pz0 - f.controls.target.z) - (z0 - f.camera.position.z)) < 1e-9, 'the pivot moves with it (same path as WASD)');
     assert.equal(f.takeOvers(), 1, 'one take-over for the walk');
-    f.rts.setStick(0, 0);const z1 = f.camera.position.z;f.frame();assert.equal(f.camera.position.z, z1);
+    f.rts.setStick(0, 0);for (let i = 0; i < 20; i++) f.frame(.05);
+    assert.ok(Math.abs((z0 - f.camera.position.z) - full) < 1e-6, 'after lifting it glides out');const z1 = f.camera.position.z;f.frame();assert.equal(f.camera.position.z, z1);
+    const s0 = f.camera.position.z;f.rts.setStick(.4, 0);for (let i = 0; i < 40; i++) f.frame(.05);f.rts.setStick(0, 0);for (let i = 0; i < 20; i++) f.frame(.05);
+    assert.ok((s0 - f.camera.position.z) / 2 < 1, 'a gentle push strolls');
   } finally { f.rts.dispose(); }
 });
 
 test('two-finger rise is Q/E: up without tilting; held touch keeps one take-over; Follow ignores touch input', () => {
   const f = rtsRig();try {
     const d0 = f.camera.getWorldDirection(new THREE.Vector3()), y0 = f.camera.position.y;
-    f.rts.setTouchHeld(true);f.rts.touchRise(-100);f.frame();f.frame();f.frame();
-    assert.ok(Math.abs(f.camera.position.y - y0 - 100 * RISE_PER_PIXEL) < 1e-6, 'fingers up 100 px: up 2 m, at most 1 m a frame');
+    const rise = 100 * RISE_PER_PIXEL * (1 + (y0 - 1.2) / 8);f.rts.setTouchHeld(true);f.rts.touchRise(-100);f.frame();assert.ok(f.camera.position.y - y0 < rise * .6, 'eased');for (let i = 0; i < 20; i++) f.frame();
+    assert.ok(Math.abs(f.camera.position.y - y0 - rise) < 1e-6, 'fingers up 100 px: up about 2 m');
     assert.ok(f.camera.getWorldDirection(new THREE.Vector3()).angleTo(d0) < 1e-6);
     f.rts.touchLook(30, 0);f.rts.touchLook(30, 0);f.frame();assert.equal(f.takeOvers(), 1, 'a held gesture takes over once');
     assert.ok(f.rts.headLook.yaw > .2, 'one-finger look turns the head as right-drag');
