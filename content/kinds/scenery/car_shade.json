@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:car_shade",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A flat roof on four posts, for one car.",
+    "shelter": "shelter",
+    "carport": "carport",
+    "car_port": "car port",
+    "shade_roof": "shade roof",
+    "garage": "garage"
+  },
+  "card": { "text": "card", "category": "shelter", "synonyms": ["carport", "car_port", "shade_roof", "garage"] }
+}

@@ -389,10 +389,13 @@
   },
   "text": {
     "card": "A street cabinet kept locked: unlock it, open its door, lock it again after.",
+    "locker": "locker",
+    "utility_box": "utility box",
+    "electrical_box": "electrical box",
     "howto_lock_up": "Close the cabinet door, then lock it with the key."
   },
   "card": {
-    "text": "card"
+    "text": "card", "synonyms": ["locker", "utility_box", "electrical_box"]
   },
   "howtos": {
     "lock_up": {

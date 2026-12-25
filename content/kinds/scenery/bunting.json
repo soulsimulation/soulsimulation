@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:bunting",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A run of coloured pennants on a cord between two poles.",
+    "decoration": "decoration",
+    "flags": "flags",
+    "pennants": "pennants",
+    "party_flags": "party flags"
+  },
+  "card": { "text": "card", "category": "decoration", "synonyms": ["flags", "pennants", "party_flags"] }
+}

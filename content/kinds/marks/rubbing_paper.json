@@ -544,6 +544,9 @@
   },
   "text": {
     "card": "A sheet with four sticks of charcoal: rub a stone or wood relief onto it.",
+    "charcoal": "charcoal",
+    "frottage": "frottage",
+    "art_paper": "art paper",
     "art": "art",
     "rubbing": "rubbing",
     "paper": "paper",
@@ -554,7 +557,10 @@
     "category": "art",
     "synonyms": [
       "rubbing",
-      "paper"
+      "paper",
+      "charcoal",
+      "frottage",
+      "art_paper"
     ]
   },
   "howtos": {

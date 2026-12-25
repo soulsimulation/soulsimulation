@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:fan_palm",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A tall fan palm with a round head over a skirt of its own dry leaves.",
+    "plant": "plant",
+    "palm": "palm",
+    "palm_tree": "palm tree",
+    "tree": "tree"
+  },
+  "card": { "text": "card", "category": "plant", "synonyms": ["palm", "palm_tree", "tree"] }
+}

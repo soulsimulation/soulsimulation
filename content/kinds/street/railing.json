@@ -10,7 +10,10 @@
   "loose": { "ever": true },
   "looks": { "model": "look:railing" },
   "text": {
-    "card": "A railing that may be gone to and looked at, never leaned on."
+    "card": "A railing that may be gone to and looked at, never leaned on.",
+    "handrail": "handrail",
+    "banister": "banister",
+    "barrier": "barrier"
   },
-  "card": { "text": "card" }
+  "card": { "text": "card", "synonyms": ["handrail", "banister", "barrier"] }
 }

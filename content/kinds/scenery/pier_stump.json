@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:pier_stump",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A dark old post of a pier that is gone.",
+    "post": "post",
+    "pier_post": "pier post",
+    "old_pier": "old pier",
+    "pile": "pile",
+    "wooden_post": "wooden post"
+  },
+  "card": { "text": "card", "category": "post", "synonyms": ["pier_post", "old_pier", "pile", "wooden_post"] }
+}

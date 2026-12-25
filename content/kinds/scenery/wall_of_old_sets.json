@@ -1,0 +1,17 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:wall_of_old_sets",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A long wall of old television sets, four high, their glass to the road.",
+    "art": "art",
+    "televisions": "televisions",
+    "tv_wall": "tv wall",
+    "tvs": "tvs",
+    "old_tvs": "old tvs",
+    "screens": "screens"
+  },
+  "card": { "text": "card", "category": "art", "synonyms": ["televisions", "tv_wall", "tvs", "old_tvs", "screens"] }
+}

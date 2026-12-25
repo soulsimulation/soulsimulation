@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:debris_pile",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A pile of debris and broken things.",
+    "junk": "junk",
+    "rubble": "rubble",
+    "rubbish": "rubbish",
+    "trash_heap": "trash heap"
+  },
+  "card": { "text": "card", "category": "junk", "synonyms": ["rubble", "rubbish", "trash_heap"] }
+}

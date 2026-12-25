@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:desert_house",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A low small house with plastered walls, wide eaves and one room with a table.",
+    "home": "home",
+    "house": "house",
+    "bungalow": "bungalow",
+    "cottage": "cottage"
+  },
+  "card": { "text": "card", "category": "home", "synonyms": ["house", "bungalow", "cottage"] }
+}

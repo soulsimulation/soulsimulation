@@ -595,9 +595,12 @@
   "ever": true
  },
  "text": {
-  "card": "Four carry and raise a 6.1 m rack frame. It seats beams at four levels."
+  "card": "Four carry and raise a 6.1 m rack frame. It seats beams at four levels.",
+  "frame": "frame",
+  "post": "post",
+  "rack_frame": "rack frame"
  },
  "card": {
-  "text": "card"
+  "text": "card", "synonyms": ["frame", "post", "rack_frame"]
  }
 }

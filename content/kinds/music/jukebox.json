@@ -52,10 +52,13 @@
  },
  "text": {
   "card": "A wooden jukebox: turn it on or off at the knob; everyone near hears it.",
+  "music_player": "music player",
+  "record_player": "record player",
+  "songs": "songs",
   "music": "music",
   "jukebox": "jukebox",
   "howto_listen": "Turn it on at the knob; everyone near hears the music until someone turns it off."
  },
- "card": {"text": "card", "category": "music", "synonyms": ["jukebox"]},
+ "card": {"text": "card", "category": "music", "synonyms": ["jukebox", "music_player", "record_player", "songs"]},
  "howtos": {"listen": {"text": "howto_listen", "steps": [{"form": "switch_on"}, {"form": "switch_off"}]}}
 }

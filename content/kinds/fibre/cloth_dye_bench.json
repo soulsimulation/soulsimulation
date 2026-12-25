@@ -107,6 +107,9 @@
   },
   "text": {
     "card": "A cloth-dye bench with an indigo charge, a rust charge and two of water.",
+    "indigo": "indigo",
+    "fabric_dyeing": "fabric dyeing",
+    "textile": "textile",
     "art": "art",
     "dye": "dye",
     "cloth": "cloth",
@@ -115,6 +118,6 @@
   "card": {
     "text": "card",
     "category": "art",
-    "synonyms": ["dye", "cloth"]
+    "synonyms": ["dye", "cloth", "indigo", "fabric_dyeing", "textile"]
   }
 }

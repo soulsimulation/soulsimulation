@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:rail_track",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A length of railway track, rails on sleepers.",
+    "rail": "rail",
+    "railway": "railway",
+    "railroad": "railroad",
+    "train_track": "train track",
+    "rails": "rails"
+  },
+  "card": { "text": "card", "category": "rail", "synonyms": ["railway", "railroad", "train_track", "rails"] }
+}

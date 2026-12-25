@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:koi",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A koi fish in a pond.",
+    "animal": "animal",
+    "fish": "fish",
+    "carp": "carp",
+    "goldfish": "goldfish"
+  },
+  "card": { "text": "card", "category": "animal", "synonyms": ["fish", "carp", "goldfish"] }
+}

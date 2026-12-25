@@ -105,6 +105,8 @@
   },
   "text": {
     "card": "A terracotta vase, made by hand at a pottery bench.",
+    "pot": "pot",
+    "terracotta": "terracotta",
     "vase": "vase",
     "pottery": "pottery"
   },
@@ -112,7 +114,10 @@
     "text": "card",
     "category": "pottery",
     "synonyms": [
-      "vase"
+      "vase",
+      "pot",
+      "pottery",
+      "terracotta"
     ]
   }
 }

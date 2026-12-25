@@ -82,6 +82,8 @@
   },
   "text": {
     "card": "Three juggling balls: hold them, keep the other hand free, and juggle.",
+    "circus": "circus",
+    "toys": "toys",
     "toy": "toy",
     "balls": "balls",
     "juggling": "juggling",
@@ -92,7 +94,9 @@
     "category": "toy",
     "synonyms": [
       "balls",
-      "juggling"
+      "juggling",
+      "circus",
+      "toys"
     ]
   },
   "howtos": {

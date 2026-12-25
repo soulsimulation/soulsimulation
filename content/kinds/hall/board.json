@@ -68,9 +68,13 @@
   },
   "text": {
     "card": "A board beside the lectern: the speaker shows their pages on it, one at a time.",
+    "slides": "slides",
+    "screen": "screen",
+    "presentation": "presentation",
+    "blackboard": "blackboard",
     "howto_present": "Stand by the board, show your pages one after another, then stop presenting: that clears it."
   },
-  "card": { "text": "card" },
+  "card": { "text": "card", "synonyms": ["slides", "screen", "presentation", "blackboard"] },
   "howtos": {
     "present": { "text": "howto_present", "steps": [{ "form": "present" }, { "form": "show_page" }, { "form": "stop_presenting" }] }
   }

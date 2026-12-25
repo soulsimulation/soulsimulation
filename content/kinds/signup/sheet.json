@@ -30,6 +30,6 @@
     ],
     "shape": {"round":6,"shapes":[{"kind":"box","at":[0,15,-20],"size":[440,30,440],"tint":"frame"},{"kind":"box","at":[0,560,-20],"size":[50,1120,50],"tint":"frame"},{"kind":"box","at":[0,1250,0],"size":[380,500,20],"tint":"board","pitch":-20000},{"kind":"box","at":[0,1250,14],"size":[330,450,6],"tint":"sheet","pitch":-20000},{"kind":"box","at":[0,1480,100],"size":[120,30,30],"tint":"frame","pitch":-20000},{"kind":"box","at":[0,1250,22],"size":[360,70,4],"tint":"closed","pitch":-20000,"roll":-35000,"role":"lid"}],"palette":{"frame":"#3c3f44","board":"#a8794c","sheet":"#fbfaf4","closed":"#8c2f25"},"tags":["sheet","signage","object"]}
   },
-  "text": { "card": "A sheet with a fixed number of slots; a Soul signs a slot." },
-  "card": { "text": "card" }
+  "text": { "card": "A sheet with a fixed number of slots; a Soul signs a slot.", "registration": "registration", "list": "list", "join_up": "join up" },
+  "card": { "text": "card", "synonyms": ["registration", "list", "join_up"] }
 }

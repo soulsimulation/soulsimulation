@@ -91,9 +91,12 @@
   "ever": true
  },
  "text": {
-  "card": "A 2.7 m rack beam: two to six carry it, then seat it between standing frames."
+  "card": "A 2.7 m rack beam: two to six carry it, then seat it between standing frames.",
+  "crossbar": "crossbar",
+  "shelf_beam": "shelf beam",
+  "steel_beam": "steel beam"
  },
  "card": {
-  "text": "card"
+  "text": "card", "synonyms": ["crossbar", "shelf_beam", "steel_beam"]
  }
 }

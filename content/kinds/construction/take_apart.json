@@ -124,6 +124,9 @@
  },
  "text": {
   "card": "Joined members take it apart; each part goes back to where it lay.",
+  "dismantle": "dismantle",
+  "disassemble": "disassemble",
+  "unbuild": "unbuild",
   "construction": "construction",
   "take_apart": "take apart"
  },
@@ -131,7 +134,10 @@
   "text": "card",
   "category": "construction",
   "synonyms": [
-   "take_apart"
+   "take_apart",
+   "dismantle",
+   "disassemble",
+   "unbuild"
   ]
  },
  "children": {

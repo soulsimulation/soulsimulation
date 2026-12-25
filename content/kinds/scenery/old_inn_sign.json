@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:old_inn_sign",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A wooden sign on a post that says The Inn, open.",
+    "sign": "sign",
+    "inn_sign": "inn sign",
+    "bar_sign": "bar sign",
+    "signpost": "signpost"
+  },
+  "card": { "text": "card", "category": "sign", "synonyms": ["inn_sign", "bar_sign", "signpost"] }
+}

@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:pipe_ribs",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Seven bent ribs of rusty pipe in a row, high enough to walk through.",
+    "art": "art",
+    "sculpture": "sculpture",
+    "rib_cage": "rib cage",
+    "arches": "arches",
+    "whale_bones": "whale bones"
+  },
+  "card": { "text": "card", "category": "art", "synonyms": ["sculpture", "rib_cage", "arches", "whale_bones"] }
+}

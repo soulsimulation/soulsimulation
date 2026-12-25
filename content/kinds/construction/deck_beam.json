@@ -156,9 +156,12 @@
   "ever": true
  },
  "text": {
-  "card": "A 9 ft deck beam: two carry it and seat it between two 12 ft frames."
+  "card": "A 9 ft deck beam: two carry it and seat it between two 12 ft frames.",
+  "joist": "joist",
+  "lumber": "lumber",
+  "steel_beam": "steel beam"
  },
  "card": {
-  "text": "card"
+  "text": "card", "synonyms": ["joist", "lumber", "steel_beam"]
  }
 }

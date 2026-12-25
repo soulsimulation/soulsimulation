@@ -1,0 +1,14 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:road",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A road: walk or drive along it.",
+    "street": "street",
+    "way": "way",
+    "lane": "lane"
+  },
+  "card": { "text": "card", "category": "street", "synonyms": ["way", "lane"] }
+}

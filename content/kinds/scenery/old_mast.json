@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:old_mast",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A slim old lattice mast on a base whose fence has lost its front.",
+    "tower": "tower",
+    "radio_tower": "radio tower",
+    "antenna": "antenna",
+    "lattice_tower": "lattice tower",
+    "aerial": "aerial"
+  },
+  "card": { "text": "card", "category": "tower", "synonyms": ["radio_tower", "antenna", "lattice_tower", "aerial"] }
+}

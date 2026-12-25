@@ -313,6 +313,9 @@
   },
   "text": {
     "card": "An abacus of two rods, tens and ones, counted from 0 to 99 a bead at a time.",
+    "counting_frame": "counting frame",
+    "calculator": "calculator",
+    "beads": "beads",
     "counting": "counting",
     "abacus": "abacus",
     "put_down_first": "Put down what you are holding before counting.",
@@ -325,7 +328,7 @@
   "card": {
     "text": "card",
     "category": "counting",
-    "synonyms": ["abacus"]
+    "synonyms": ["abacus", "counting_frame", "calculator", "beads"]
   },
   "howtos": {
     "count": {

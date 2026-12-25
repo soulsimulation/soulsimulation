@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:old_pickup",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "An old pickup truck, sun-bleached and rusty, a load under a tarp in its bed.",
+    "vehicle": "vehicle",
+    "pickup": "pickup",
+    "truck": "truck",
+    "pickup_truck": "pickup truck"
+  },
+  "card": { "text": "card", "category": "vehicle", "synonyms": ["pickup", "truck", "pickup_truck"] }
+}

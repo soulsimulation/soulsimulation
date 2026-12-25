@@ -1,0 +1,14 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:lot_fence_wide",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Thin posts with wires round a wide lot, with a way in at the front.",
+    "fence": "fence",
+    "wire_fence": "wire fence",
+    "gate": "gate"
+  },
+  "card": { "text": "card", "category": "fence", "synonyms": ["wire_fence", "gate"] }
+}

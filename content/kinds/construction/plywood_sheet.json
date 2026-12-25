@@ -197,9 +197,12 @@
   "ever": true
  },
  "text": {
-  "card": "A 4x6 ft plywood sheet, 3/4 in: two to six carry it flat."
+  "card": "A 4x6 ft plywood sheet, 3/4 in: two to six carry it flat.",
+  "board": "board",
+  "panel": "panel",
+  "wood_sheet": "wood sheet"
  },
  "card": {
-  "text": "card"
+  "text": "card", "synonyms": ["board", "panel", "wood_sheet"]
  }
 }

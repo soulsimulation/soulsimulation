@@ -17,8 +17,11 @@
   },
   "text": {
     "card": "A poster wall with room for four posters; each Soul puts up two at most.",
+    "notices": "notices",
+    "flyers": "flyers",
+    "bulletin_board": "bulletin board",
     "poster_wall": "poster wall",
     "wall": "wall"
   },
-  "card": { "text": "card", "category": "wall", "synonyms": ["poster_wall"] }
+  "card": { "text": "card", "category": "wall", "synonyms": ["poster_wall", "notices", "flyers", "bulletin_board"] }
 }

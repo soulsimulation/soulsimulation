@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:caravan",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A caravan: a small home on wheels, parked.",
+    "home": "home",
+    "camper": "camper",
+    "travel_trailer": "travel trailer",
+    "trailer": "trailer",
+    "rv": "rv"
+  },
+  "card": { "text": "card", "category": "home", "synonyms": ["camper", "travel_trailer", "trailer", "rv"] }
+}

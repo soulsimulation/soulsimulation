@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:power_pole",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A pole that carries electric wires.",
+    "utility": "utility",
+    "telephone_pole": "telephone pole",
+    "utility_pole": "utility pole",
+    "electric_pole": "electric pole"
+  },
+  "card": { "text": "card", "category": "utility", "synonyms": ["telephone_pole", "utility_pole", "electric_pole"] }
+}

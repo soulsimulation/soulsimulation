@@ -138,6 +138,9 @@
   },
   "text": {
     "card": "A collage board with six patches: mount pieces of collage paper on it.",
+    "pinboard": "pinboard",
+    "art_board": "art board",
+    "picture": "picture",
     "art": "art",
     "collage": "collage",
     "board": "board"
@@ -147,7 +150,10 @@
     "category": "art",
     "synonyms": [
       "collage",
-      "board"
+      "board",
+      "pinboard",
+      "art_board",
+      "picture"
     ]
   }
 }

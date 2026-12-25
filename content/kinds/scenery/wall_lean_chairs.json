@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:wall_lean_chairs",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Two worn garden chairs and a cable drum for a table.",
+    "furniture": "furniture",
+    "chairs": "chairs",
+    "garden_chairs": "garden chairs",
+    "cable_drum": "cable drum",
+    "spool_table": "spool table"
+  },
+  "card": { "text": "card", "category": "furniture", "synonyms": ["chairs", "garden_chairs", "cable_drum", "spool_table"] }
+}

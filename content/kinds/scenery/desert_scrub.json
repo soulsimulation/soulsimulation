@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:desert_scrub",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A patch of low desert bushes.",
+    "plant": "plant",
+    "scrub": "scrub",
+    "brush": "brush",
+    "bushes": "bushes",
+    "creosote": "creosote"
+  },
+  "card": { "text": "card", "category": "plant", "synonyms": ["scrub", "brush", "bushes", "creosote"] }
+}

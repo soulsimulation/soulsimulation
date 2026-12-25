@@ -1,0 +1,14 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:cafe_sign",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A wooden sign on a post that says The Cafe, open.",
+    "sign": "sign",
+    "cafe_board": "cafe board",
+    "signpost": "signpost"
+  },
+  "card": { "text": "card", "category": "sign", "synonyms": ["cafe_board", "signpost"] }
+}

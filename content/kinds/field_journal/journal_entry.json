@@ -133,6 +133,9 @@
   },
   "text": {
     "card": "One signed entry in a field journal, in a desk's ink; it stays as written.",
+    "diary": "diary",
+    "note": "note",
+    "page": "page",
     "written_fixed": "Earlier entries remain unchanged; write the next entry instead.",
     "no_ink": "Appending needs one unused ink charge.",
     "put_down": "Put down what you are holding before writing.",
@@ -144,7 +147,10 @@
     "text": "card",
     "category": "writing",
     "synonyms": [
-      "entry"
+      "entry",
+      "diary",
+      "note",
+      "page"
     ]
   },
   "howtos": {

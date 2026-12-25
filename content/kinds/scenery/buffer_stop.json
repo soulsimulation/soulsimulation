@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:buffer_stop",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A buffer at the end of a railway track, where trains stop.",
+    "rail": "rail",
+    "end_of_the_line": "end of the line",
+    "track_end": "track end",
+    "bumper": "bumper"
+  },
+  "card": { "text": "card", "category": "rail", "synonyms": ["end_of_the_line", "track_end", "bumper"] }
+}

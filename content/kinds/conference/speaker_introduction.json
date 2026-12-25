@@ -102,6 +102,8 @@
   },
   "text": {
     "card": "Offer to introduce a guest; on acceptance, you point and they bow.",
+    "introduce_the_speaker": "introduce the speaker",
+    "present_a_guest": "present a guest",
     "conference": "conference",
     "speaker_introduction": "speaker introduction",
     "rules": "Offer an introduction to a nearby guest; they may accept or decline. When accepted, ordinary movement admission asks both to take separate standing places. The host points toward the guest and the guest bows toward the host. Either may leave, and the introduction ends after both brief gestures finish. Introduce only what you know about the guest."
@@ -110,7 +112,9 @@
     "text": "card",
     "category": "conference",
     "synonyms": [
-      "speaker_introduction"
+      "speaker_introduction",
+      "introduce_the_speaker",
+      "present_a_guest"
     ]
   }
 }

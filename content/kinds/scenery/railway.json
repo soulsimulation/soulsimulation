@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:railway",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "The bed and rails that a train goes along.",
+    "rail": "rail",
+    "railroad": "railroad",
+    "train_track": "train track",
+    "rails": "rails",
+    "train_line": "train line"
+  },
+  "card": { "text": "card", "category": "rail", "synonyms": ["railroad", "train_track", "rails", "train_line"] }
+}

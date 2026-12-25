@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:drift_figures",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Five tall figures of driftwood and old cloth that look out over the water.",
+    "art": "art",
+    "driftwood_people": "driftwood people",
+    "statues": "statues",
+    "sculpture": "sculpture",
+    "scarecrows": "scarecrows"
+  },
+  "card": { "text": "card", "category": "art", "synonyms": ["driftwood_people", "statues", "sculpture", "scarecrows"] }
+}

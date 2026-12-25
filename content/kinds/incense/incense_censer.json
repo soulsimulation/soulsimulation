@@ -47,12 +47,15 @@
   },
   "text": {
     "card": "An incense censer: light it by hand; it smoulders until put out.",
+    "incense_burner": "incense burner",
+    "smoke": "smoke",
+    "scent": "scent",
     "ritual": "ritual",
     "incense": "incense",
     "censer": "censer",
     "howto_burn": "With a hand free, light the tip; it smoulders until it is put out."
   },
-  "card": { "text": "card", "category": "ritual", "synonyms": ["incense", "censer"] },
+  "card": { "text": "card", "category": "ritual", "synonyms": ["incense", "censer", "incense_burner", "smoke", "scent"] },
   "howtos": {
     "burn": { "text": "howto_burn", "steps": [{ "form": "light" }] }
   }

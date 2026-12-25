@@ -161,6 +161,9 @@
  },
  "text": {
   "card": "A pallet of crates: two carry it, one at each end.",
+  "boxes": "boxes",
+  "cargo": "cargo",
+  "supplies": "supplies",
   "construction": "construction",
   "pallet": "pallet",
   "crates": "crates"
@@ -170,7 +173,10 @@
   "category": "construction",
   "synonyms": [
    "pallet",
-   "crates"
+   "crates",
+   "boxes",
+   "cargo",
+   "supplies"
   ]
  }
 }

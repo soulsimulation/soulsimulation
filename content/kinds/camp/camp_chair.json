@@ -245,6 +245,9 @@
  },
  "text": {
   "card": "A wooden camp chair assembled at a camp bench: sit on it or carry it.",
+  "seat": "seat",
+  "folding_chair": "folding chair",
+  "outdoor_chair": "outdoor chair",
   "camp": "camp",
   "chair": "chair"
  },
@@ -252,7 +255,10 @@
   "text": "card",
   "category": "camp",
   "synonyms": [
-   "chair"
+   "chair",
+   "seat",
+   "folding_chair",
+   "outdoor_chair"
   ]
  }
 }

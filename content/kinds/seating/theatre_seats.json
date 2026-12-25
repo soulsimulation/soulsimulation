@@ -74,7 +74,10 @@
     }
   },
   "text": {
-    "card": "Two rows of three theatre seats, each with a first and a last seat."
+    "card": "Two rows of three theatre seats, each with a first and a last seat.",
+    "audience_seats": "audience seats",
+    "rows_of_chairs": "rows of chairs",
+    "cinema_seats": "cinema seats"
   },
-  "card": { "text": "card" }
+  "card": { "text": "card", "synonyms": ["audience_seats", "rows_of_chairs", "cinema_seats"] }
 }

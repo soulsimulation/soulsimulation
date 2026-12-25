@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:track",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A track worn into the ground: walk or drive along it.",
+    "road": "road",
+    "dirt_road": "dirt road",
+    "dirt_track": "dirt track",
+    "lane": "lane",
+    "trail": "trail"
+  },
+  "card": { "text": "card", "category": "road", "synonyms": ["dirt_road", "dirt_track", "lane", "trail"] }
+}

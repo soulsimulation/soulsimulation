@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:dome_roof",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A dome that roofs a building.",
+    "building": "building",
+    "dome": "dome",
+    "cupola": "cupola",
+    "round_roof": "round roof"
+  },
+  "card": { "text": "card", "category": "building", "synonyms": ["dome", "cupola", "round_roof"] }
+}

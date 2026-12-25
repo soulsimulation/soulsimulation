@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:bar",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A bar: a building with a counter where people sit and drink.",
+    "building": "building",
+    "inn": "inn",
+    "pub": "pub",
+    "tavern": "tavern",
+    "saloon": "saloon"
+  },
+  "card": { "text": "card", "category": "building", "synonyms": ["inn", "pub", "tavern", "saloon"] }
+}

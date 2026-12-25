@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:desert_trailer",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "An old house trailer: thin pale walls, a flat roof, one room with a counter.",
+    "home": "home",
+    "trailer": "trailer",
+    "mobile_home": "mobile home",
+    "house": "house",
+    "trailer_home": "trailer home"
+  },
+  "card": { "text": "card", "category": "home", "synonyms": ["trailer", "mobile_home", "house", "trailer_home"] }
+}

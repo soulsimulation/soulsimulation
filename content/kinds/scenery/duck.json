@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:duck",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A duck on the water.",
+    "animal": "animal",
+    "bird": "bird",
+    "waterfowl": "waterfowl",
+    "mallard": "mallard"
+  },
+  "card": { "text": "card", "category": "animal", "synonyms": ["bird", "waterfowl", "mallard"] }
+}

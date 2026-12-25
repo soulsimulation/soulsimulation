@@ -59,6 +59,9 @@
   },
   "text": {
     "card": "An oral story circle: a teller and a ring of listeners; accept or leave.",
+    "storytelling": "storytelling",
+    "tales": "tales",
+    "campfire_stories": "campfire stories",
     "story": "story",
     "circle": "circle",
     "oral_story_circle": "oral story circle",
@@ -70,7 +73,10 @@
     "category": "story",
     "synonyms": [
       "circle",
-      "oral_story_circle"
+      "oral_story_circle",
+      "storytelling",
+      "tales",
+      "campfire_stories"
     ]
   }
 }

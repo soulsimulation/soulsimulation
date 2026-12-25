@@ -59,6 +59,8 @@
   },
   "text": {
     "card": "A hard tennis court with a net: two or four players, one or two a side.",
+    "match": "match",
+    "racket": "racket",
     "sport": "sport",
     "tennis": "tennis",
     "court": "court",
@@ -67,5 +69,5 @@
     "side_b_first": "side B first",
     "side_b_second": "side B second"
   },
-  "card": { "text": "card", "category": "sport", "synonyms": ["tennis", "court"], "parts": [{ "name": "side_a_first", "at": "side_a_1" }, { "name": "side_a_second", "at": "side_a_2" }, { "name": "side_b_first", "at": "side_b_1" }, { "name": "side_b_second", "at": "side_b_2" }] }
+  "card": { "text": "card", "category": "sport", "synonyms": ["tennis", "court", "sport", "match", "racket"], "parts": [{ "name": "side_a_first", "at": "side_a_1" }, { "name": "side_a_second", "at": "side_a_2" }, { "name": "side_b_first", "at": "side_b_1" }, { "name": "side_b_second", "at": "side_b_2" }] }
 }

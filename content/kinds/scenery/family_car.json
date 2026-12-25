@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:family_car",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A family car, parked.",
+    "vehicle": "vehicle",
+    "car": "car",
+    "automobile": "automobile",
+    "parked_car": "parked car"
+  },
+  "card": { "text": "card", "category": "vehicle", "synonyms": ["car", "automobile", "parked_car"] }
+}

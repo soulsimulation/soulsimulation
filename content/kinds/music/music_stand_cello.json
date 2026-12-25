@@ -70,10 +70,11 @@
   },
   "text": {
     "card": "A music stand for the cello: stand at it and play a tune, by mood.",
+    "strings": "strings",
     "instrument": "instrument",
     "cello": "cello",
     "howto_play": "Play it (play, play_happy or play_sad), then stop."
   },
-  "card": {"text":"card","category":"instrument","synonyms":["cello"]},
+  "card": {"text":"card","category":"instrument","synonyms":["cello", "strings", "instrument"]},
   "howtos": {"play":{"text":"howto_play","steps":[{"form":"play"},{"form":"stop"}]}}
 }

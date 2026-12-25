@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:old_car",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A long low car of long ago, its paint gone dull; some have lost their wheels.",
+    "vehicle": "vehicle",
+    "car": "car",
+    "automobile": "automobile",
+    "wreck": "wreck",
+    "junk_car": "junk car"
+  },
+  "card": { "text": "card", "category": "vehicle", "synonyms": ["car", "automobile", "wreck", "junk_car"] }
+}

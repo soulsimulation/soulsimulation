@@ -342,9 +342,12 @@
     }
   },
   "text": {
-    "card": "A roller blind inside a window: raise or lower it at the pull cord."
+    "card": "A roller blind inside a window: raise or lower it at the pull cord.",
+    "blinds": "blinds",
+    "roller_blind": "roller blind",
+    "window_shade": "window shade"
   },
   "card": {
-    "text": "card"
+    "text": "card", "synonyms": ["blinds", "roller_blind", "window_shade"]
   }
 }
