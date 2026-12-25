@@ -29,7 +29,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use sim::edit::safety::{self, Guard, Known, Who, guard_for, guard_kept_classes};
 use sim::edit::undo::{Before, History, When};
-use sim::links::Building;
+use sim::links::{Building, Doors};
 use sim::routes::{ALL, Map};
 use sim::walk::town::{Rebuilt, Town};
 use std::collections::BTreeMap;
@@ -55,8 +55,10 @@ fn eden() -> Eden {
     let im = import_eden::load(&text).expect("Eden loads");
     let ground = im.nodes["ground"];
     let kinds = im.rules.kinds.clone();
+    let header = import_eden::header(im.nodes["world"], &im.rules).expect("the header");
     let (tree, next) = (im.tree.frozen(), im.tree.to_state().next);
-    let (mut town, _) = common::town_of(im, b"souls/many-at-once/1");
+    let mut town =
+        Town::new(im.tree, ground, Doors::new(header, im.rules, next)).expect("the town");
     town.prepare_classes(CLASSES).expect("the classes");
     Eden {
         live: Replica::restored(town.doors.header.clone(), tree, next),
