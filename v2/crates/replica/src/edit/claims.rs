@@ -612,6 +612,11 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 node: Ref::Node(id),
                 field,
                 ..
+            }
+            | Op::RowsOut {
+                node: Ref::Node(id),
+                field,
+                ..
             } if Some(*id) == root && [F_CLAIMS, F_DISTRICTS, F_ZONES].contains(field) => {
                 (*id, *field)
             }
@@ -620,13 +625,20 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
         let merged;
         let to = match op {
             Op::Set { to, .. } => to,
-            Op::Rows { rows, .. } => {
+            Op::Rows { rows, .. } | Op::RowsOut { rows, .. } => {
                 let now = tree
                     .handle(id)
                     .and_then(|h| tree.node(h))
                     .and_then(|n| n.fields().get(&field).cloned());
                 // Not a field of rows: the structure check has refused it already.
-                let Some(m) = super::merged_rows(now.as_ref(), rows) else {
+                let made = match op {
+                    Op::RowsOut { .. } => {
+                        let left = super::rows_out(now.as_ref(), rows);
+                        left.ok().map(|left| super::rows_left(now.as_ref(), &left))
+                    }
+                    _ => super::merged_rows(now.as_ref(), rows),
+                };
+                let Some(m) = made else {
                     continue;
                 };
                 merged = m;
@@ -801,7 +813,7 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 }
             }
             // A rows edit (#3956) touches the thing where it is, as a set does.
-            Op::Rows { node, .. } => {
+            Op::Rows { node, .. } | Op::RowsOut { node, .. } => {
                 if *node == root.map_or(Ref::New(u64::MAX), Ref::Node) {
                     t.root = true;
                 } else {
