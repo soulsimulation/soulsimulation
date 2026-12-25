@@ -171,7 +171,8 @@ class Kind {
     this.over = all; this.stands = new Map(); const own = new THREE.Matrix4();
     for (const { size, meshes: list } of mine) for (const m of list) {
       m.updateWorldMatrix(true, false); let thing = ''; for (let o: THREE.Object3D | null = m.parent; o && !thing; o = o.parent) thing = o.name;
-      for (let i = 0; i < m.count; i++) { const at = new THREE.Matrix4(), tint = m.instanceColor ? new THREE.Color() : null; m.getMatrixAt(i, at); if (tint) m.getColorAt(i, tint); this.stands.set(`${thing}/${m.name}/${i}`, { at: at.premultiply(m.matrixWorld).multiply(own.makeScale(size, size, size)), tint }); }
+      for (let i = 0; i < m.count; i++) { const at = new THREE.Matrix4(), tint = m.instanceColor ? new THREE.Color() : null; m.getMatrixAt(i, at); if (tint) m.getColorAt(i, tint); let id = `${thing}/${m.name}/${i}`; while (this.stands.has(id)) id += '+';   // a thing may scatter one drawing in several meshes
+        this.stands.set(id, { at: at.premultiply(m.matrixWorld).multiply(own.makeScale(size, size, size)), tint }); }
     }
     return true;
   }
