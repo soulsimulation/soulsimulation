@@ -9,7 +9,7 @@ import { LookSwitch } from './first-load.ts';
 /** A view's switch, and how often it asked for the look's code. */
 function view(search: string, load: () => Promise<typeof import('./runtime.ts')> = () => import('./runtime.ts'), available = true) {
   const asked = { times: 0 }, scene = new THREE.Scene(), drawn = { opaque: [], transmissive: [], transparent: [] };
-  const renderer = { renderLists: { get: () => drawn } } as unknown as THREE.WebGLRenderer;
+  const renderer = { renderLists: { get: () => drawn }, extensions: { has: () => false } } as unknown as THREE.WebGLRenderer;
   const look = new LookSwitch({ worldId: 'w', tier: 'full', search, renderer, scene, available }, () => { asked.times++; return load(); });
   return { look, scene, asked };
 }
