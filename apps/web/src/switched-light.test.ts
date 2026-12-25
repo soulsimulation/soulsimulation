@@ -62,10 +62,10 @@ test('a light standing on an upper floor lights from that floor up; one standing
  const w=world([upstairs,onDesk,tall],[slab,desk]);w.step();
  const probes=()=> (w.living as unknown as {floorProbes:number}).floorProbes;
  assert.equal(probes(),0,'the exhausted scan budget defers floor probes');
- assert.deepEqual(w.pools().map(s=>s.base),[0,0,0],'unprobed lights initially use the ground fallback');
+ assert.deepEqual(w.pools().map(s=>s.base),[0,.75,3],'unprobed lights initially use the ground fallback (a lamp hanging high: 3 m under itself, so a floor it hangs over stays lit)');
  // Each subsequent frame gets one probe even when its budget expires; all three must finish within three frames.
  for(let frame=1;frame<=3;frame++){w.step();assert.equal(probes(),frame,'one queued floor is probed per frame');}
- assert.deepEqual(w.pools().map(s=>[s.x,s.layer??0,+(s.base??0).toFixed(2)]),[[0,1,3],[2,1,3],[20,0,0]],'upstairs pools start at the floor, the desk lamp\'s too; the lamp over open ground lights the ground');
+ assert.deepEqual(w.pools().map(s=>[s.x,s.layer??0,+(s.base??0).toFixed(2)]),[[0,1,3],[2,1,3],[20,0,3]],'upstairs pools start at the floor, the desk lamp\'s too; the lamp over open ground lights the ground');
  assert.equal(w.halos()?.length,3);
  w.living.dispose();
 });

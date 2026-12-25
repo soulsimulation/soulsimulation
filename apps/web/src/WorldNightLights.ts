@@ -1,5 +1,20 @@
 import * as THREE from 'three';
 import {installGroundOcclusion,WorldMapTexture} from './WorldGroundOcclusion.ts';
+/** A roof takes no light from the lamps under it: how much of a pool a surface keeps, by how far it lies above the pool's
+ *  base (`rise`, metres) and how far it faces up (`up`: 1 a floor, 0 a wall, -1 a ceiling). Walls, ceilings and everything
+ *  below ROOF_FROM keep all of it. The ground never loses any: poolBase lifts a pool's base where the ground about it climbs. */
+const ROOF_FROM=2.25,ROOF_FULL=2.75;
+export const UNDER_ROOF_GLSL=`float edenUnderRoof(float rise,float up){
+ return 1.0-smoothstep(${ROOF_FROM.toFixed(2)},${ROOF_FULL.toFixed(2)},rise)*smoothstep(0.35,0.75,up);
+}`;
+/** A pool's base: the ground under its lamp, but no more than CLIMB below the highest ground its light reaches (a path up a
+ *  hill), nor HANGS below the lamp itself (a floor under a high lamp). On ground that climbs less it is the ground. */
+const CLIMB=2,HANGS=3,RING=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)] as const);
+export function poolBase(ground:(x:number,z:number)=>number|null,x:number,z:number,base:number,reach:number,lampY=base):number{
+ let high=-Infinity;
+ for(const r of [reach*.75,reach*1.5])for(const [c,s] of RING)high=Math.max(high,ground(x+c*r,z+s*r)??-Infinity);
+ return Math.max(base,high-CLIMB,lampY-HANGS);
+}
 /** Night lighting as a world-space light map, not as many real point lights.
  *
  * Every lit built-in material (lambert/phong/standard/physical/toon) samples
@@ -233,19 +248,21 @@ vec4 edenNightLayer(vec2 uv,float layer){
  l.a=${f(BASE_MIN)}+l.a*${f(BASE_RANGE)};
  return l;
 }
+${UNDER_ROOF_GLSL}
 `;
  THREE.ShaderChunk.lights_fragment_end+=`
 if(uEdenNight.x>0.0){
  vec2 edenUv=(vEdenNightWorld.xz-uEdenLightMap.bounds.xy)/uEdenLightMap.bounds.zw;
  if(edenUv.x>0.0&&edenUv.x<1.0&&edenUv.y>0.0&&edenUv.y<1.0){
   vec4 edenLight=edenNightLayer(edenUv,0.0);
-  // Light pools hug the ground under them (alpha = ground height): roofs and tree tops receive less.
-  vec3 edenSum=edenLight.rgb*clamp(1.0-max(0.0,vEdenNightWorld.y-edenLight.a-1.0)/7.0,0.2,1.0);
+  // Light pools hug the ground under them (alpha = ground height): what stands high receives less, a roof over them none.
+  float edenUp=dot(geometryNormal,viewMatrix[1].xyz),edenLow=vEdenNightWorld.y-edenLight.a;
+  vec3 edenSum=edenLight.rgb*clamp(1.0-max(0.0,edenLow-1.0)/7.0,0.2,1.0)*edenUnderRoof(edenLow,edenUp);
   for(int edenI=1;edenI<=${STOREY_LAYERS};edenI++){
    if(float(edenI)>=uEdenLightMap.layers)break;
    vec4 edenUpper=edenNightLayer(edenUv,float(edenI));
    float edenRise=vEdenNightWorld.y-edenUpper.a;
-   edenSum+=edenUpper.rgb*clamp((edenRise+0.1)/0.06,0.0,1.0)*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0);
+   edenSum+=edenUpper.rgb*clamp((edenRise+0.1)/0.06,0.0,1.0)*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0)*edenUnderRoof(edenRise,edenUp);
   }
   reflectedLight.indirectDiffuse+=diffuseColor.rgb*edenSum*uEdenNight.x;
  }
