@@ -682,6 +682,12 @@ export class WorldBroadcast {
 /** Same one-second camera response on 30/60/120Hz displays. */
 export const followWeight = (seconds: number) => 1 - Math.exp(-6 * Math.max(0, Math.min(.1, seconds)));
 
-// Trial (#10665): how long each frame spends looking for views
-{ const P = WorldBroadcast.prototype as unknown as Record<string, (...a: unknown[]) => unknown>, G = globalThis as unknown as { __look?: [string, number, number][] };
-  for (const k of ['withFound', 'look']) { const f = P[k]; if (f) P[k] = function (this: unknown, ...a: unknown[]) { const t = performance.now(); try { return f.apply(this, a); } finally { const d = performance.now() - t; if (d > .2) (G.__look ??= []).push([k, Math.round(t), +d.toFixed(1)]); } }; } }
+// Trial (#10665): which steps the frames that look for views are made of
+{ type F = (...a: unknown[]) => unknown; const G = globalThis as unknown as { __steps?: unknown[] }; let on: Record<string, number> | null = null, what: [string, number, string][] = [];
+  const wrap = (P: Record<string, F>, k: string, as = k, tell?: (a: unknown[]) => string) => { const f = P[k]; if (!f) return; P[k] = function (this: unknown, ...a: unknown[]) { if (!on) return f.apply(this, a); const cur = on, t = performance.now(); try { return f.apply(this, a); } finally { const d = performance.now() - t; cur[as] = (cur[as] ?? 0) + d; if (d > 1.5 && tell) what.push([as, +d.toFixed(1), tell(a)]); } }; };
+  const mesh = (o: unknown) => { const m = o as { name?: string; isInstancedMesh?: boolean; count?: number; geometry?: { index?: { count: number } | null; attributes: { position?: { count: number } } } }, g = m?.geometry; return `${m?.isInstancedMesh ? 'copies ' + m.count : 'mesh'} ${g ? Math.round((g.index?.count ?? g.attributes.position?.count ?? 0) / 3) : '?'}t ${(m?.name ?? '').slice(0, 24)}`; };
+  const R = WorldRenderedVisibility.prototype as unknown as Record<string, F>, made = new WorldRenderedVisibility() as unknown as { instances: object }, I = Object.getPrototypeOf(made.instances) as Record<string, F>;
+  wrap(R, 'prepare', 'sceneWalk'); for (const k of ['warm', 'drawn', 'clear', 'reach']) wrap(R, k);
+  wrap(I, 'retain'); wrap(I, 'prepare', 'copies', a => mesh(a[0])); wrap(I, 'cellsBy', 'cells', a => mesh(a[0])); wrap(I, 'withQuery', 'withQuery', a => `${(a[0] as unknown[]).length} objects`); wrap(I, 'ready', 'ready', a => mesh((a[0] as unknown[])[0]));
+  const P = WorldBroadcast.prototype as unknown as Record<string, F>, f = P.look;
+  if (f) P.look = function (this: unknown, ...a: unknown[]) { const self = this as { search: { all: unknown; done: number } | null; rendered: { objects: unknown[] } }, had = !!self.search?.all, at = self.search?.done ?? -1; on = {}; what = []; const cur = on, t = performance.now(); try { return f.apply(this, a); } finally { const d = performance.now() - t; on = null; if (d > .2) (G.__steps ??= []).push([Math.round(t), +d.toFixed(1), had ? `view ${at}` : 'list', self.rendered.objects.length, Object.fromEntries(Object.entries(cur).filter(e => e[1] > .4).map(e => [e[0], +e[1].toFixed(1)])), what.sort((x, y) => y[1] - x[1]).slice(0, 3)]); } }; }
