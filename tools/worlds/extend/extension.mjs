@@ -254,7 +254,9 @@ export function compile({ name, from, to, about = [], library = new Map(), witho
   const other = [...new Set([...Object.keys(g0.fields), ...Object.keys(g1.fields)])].map(Number).filter((k) => ![F.ORIGIN, F.TILES, F.LOOKS, F.PALETTE].includes(k) && !same(g0.fields[k] ?? null, g1.fields[k] ?? null));
   if (other.length) throw no('extend.old-differs', `the larger world's ground differs from the old one's in field ${other.join(', ')}`);
   if (g1.fields[F.PALETTE] !== undefined && !same(g0.fields[F.PALETTE] ?? null, g1.fields[F.PALETTE])) { if (colours) changed.push({ kind: plain(g0.kind), def: null, field: F.PALETTE, from: g0.fields[F.PALETTE] ?? null, to: g1.fields[F.PALETTE] }); else leftOut.set(`${plain(g0.kind)}/palette`, 1); }
-  const had = new Set((g0.fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))), looks = (g1.fields[F.LOOKS] ?? []).filter(([ref]) => !had.has(textOf(ref)));
+  const had = new Set((g0.fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))), drawn = new Set(out.map((n) => textOf(n.fields[F.DEF])));
+  // also one that the old template had, where a new thing is drawn by it: the running world may be from before it
+  const looks = (g1.fields[F.LOOKS] ?? []).filter(([ref]) => !had.has(textOf(ref)) || drawn.has(textOf(ref)));
   return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), old_tiles: [...old.at.keys()].filter((k) => land.at.has(k)).length, old_box: old.box, changed, looks, nodes: out, left_out: Object.fromEntries(leftOut), words, kinds: needs(out), revisions: revisionsOf(nodes),
     goes: nodes.filter((n) => n.fields[F.COURSE] !== undefined && textOf(n.fields[F.ORIGIN])).map((n) => originFor(name, textOf(n.fields[F.ORIGIN]))),
     beside: [...new Set(crossing(out.filter((n) => n.parent === 'ground'), from.nodes.filter((n) => n.parent === g0.id), library).map(([, o]) => seenAs(o)))] };
@@ -406,6 +408,10 @@ export function changesOf(ext, live) {
 /** The definitions that new things are drawn by and `live` has none of that name for: rows for its ground, where the page looks them up. */
 export const looksFor = (ext, live) => { const there = new Set((groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))); return (ext.looks ?? []).filter(([ref]) => !there.has(textOf(ref))); };
 
+/** Whether anything of the extension is in `live`, whose ground was `core` and had the definitions `looks` before it came: a thing, a piece of land, a kind, a definition or its backdrop. */
+export const anyOf = (ext, live, { core, looks }) => broughtBy(ext, live).length > 0 || !same(core, tilesOf(groundOf(live)).box) || live.nodes.some((n) => plain(n.kind) === 'souls:kind' && (textOf(n.fields[1]) ?? '').startsWith(`${ownOf(ext)}:`))
+  || (groundOf(live).fields[F.LOOKS] ?? []).some(([ref]) => !looks.includes(textOf(ref)) && ext.looks.some(([own]) => textOf(own) === textOf(ref))) || ext.changed.some((c) => live.nodes.some((n) => plain(n.kind) === c.kind && same(textOf(n.fields[F.DEF]) ?? null, c.def) && same(n.fields[c.field] ?? null, c.to)));
+
 /** What the extension's own kinds are named by: `<this>:road`. */
 const ownOf = (ext) => ext.name.replaceAll('-', '');
 
@@ -531,14 +537,15 @@ export function inTheWay(ext, live, library) {
     .map(([n, o]) => ({ id: o.id, kind: plain(o.kind), at: [0, 2].map((k) => Math.round(Number(o.pose.at[k]) / 1e5) / 10), by: ext.words[n.fields[F.NAME]?.map?.[0]?.[1]?.id] ?? n.kind }));
 }
 
-/** Throws unless `ops` leave alone all that was there: they may add tiles the ground has not, set what is listed in
- *  `changes`, place things on the ground or in things of this run (`made`), and link those. */
+/** Throws unless `ops` leave alone all that was there: they may add tiles the ground has not, and looks (`looks` null: it has none at all, so they
+ *  may set them), set what is listed in `changes`, place things on the ground or in things of this run (`made`), and link those. */
 export function guard(ops, { ground, tiles, looks = new Set(), changes, made }) {
   const names = new Set(ops.filter((o) => o.op === 'place').map((o) => o.name)), mine = (id) => names.has(id) || made.has(id);
   const stop = (o, what) => { throw no('extend.touches', `${o.op} would touch ${what}, which was there and is not on the list: nothing of this edit is sent`); };
   for (const o of ops) {
     if (o.op === 'rows' && o.node === ground && o.field === F.TILES) { const old = o.rows.find(([x, z]) => tiles.has(`${x},${z}`)); if (old) stop(o, `the ground's tile ${old[0]},${old[1]}`); }
-    else if (o.op === 'rows' && o.node === ground && o.field === F.LOOKS) { const old = o.rows.find(([ref]) => looks.has(textOf(ref))); if (old) stop(o, `what the world draws ${textOf(old[0])} by`); }
+    else if (o.op === 'rows' && o.node === ground && o.field === F.LOOKS) { const old = o.rows.find(([ref]) => looks?.has(textOf(ref))); if (old) stop(o, `what the world draws ${textOf(old[0])} by`); }
+    else if (o.op === 'set' && o.node === ground && o.field === F.LOOKS && looks === null) continue;
     else if (o.op === 'set') { if (!mine(o.node) && !changes.some((c) => c.id === o.node && c.field === o.field && (same(c.to, o.value) || same(c.from, o.value)))) stop(o, `${o.node} (field ${o.field})`); }
     else if (o.op === 'define') continue; // a kind of the extension's own: nothing in the world is of it yet
     else if (o.op === 'place') { if (o.in !== ground && !mine(o.in)) stop(o, o.in); }
@@ -549,9 +556,9 @@ export function guard(ops, { ground, tiles, looks = new Set(), changes, made }) 
 }
 
 /** The land's edits: whole rows, as many as fit. */
-export function landEdits(ground, rows) {
+export function landEdits(ground, rows, most = LAND_BYTES) {
   const edits = []; let now = [], bytes = 0;
-  for (const r of rows) { const b = (r[2].hex.length + r[3].hex.length) / 2 + 16; if (bytes + b > LAND_BYTES) { edits.push(now); now = []; bytes = 0; } now.push(r); bytes += b; }
+  for (const r of rows) { const b = (r[2].hex.length + r[3].hex.length) / 2 + 16; if (bytes + b > most) { edits.push(now); now = []; bytes = 0; } now.push(r); bytes += b; }
   if (now.length) edits.push(now);
   return edits.map((r) => [{ op: 'rows', node: ground, field: F.TILES, rows: r }]);
 }

@@ -30,7 +30,7 @@ import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { F, THINGS_MOST, arrived, bound, broughtBy, cameFrom, changesOf, compile, editsOf, groundOf, guard, inTheWay, kindsFor, landed, landEdits, landOf, looksFor, nameOf, onNewLand, plain, sealsOf, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
+import { F, THINGS_MOST, anyOf, arrived, bound, broughtBy, cameFrom, changesOf, compile, editsOf, groundOf, guard, heldIn, inTheWay, kindsFor, landed, landEdits, landOf, looksFor, nameOf, onNewLand, plain, sealsOf, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
 import { begun, inMemory, onDisk, runName } from './record.mjs';
 
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
@@ -113,9 +113,9 @@ export function countOf(ext, live, plan, importOf) {
 }
 
 /** What would be sent, before anything is: the kinds the world lacks, the land, the old things that change, how many new ones, what is in the way. */
-export function planOf(ext, live, pinned, library, core = null) {
+export function planOf(ext, live, pinned, library, core = null, landBytes = undefined) {
   cameFrom(ext, live);
-  const { names, defines } = kindsFor(ext, pinned, library), land = landOf(ext, live, core), ground = groundOf(live).id, { changes, kept } = changesOf(ext, live), edits = landEdits(ground, land.rows), there = broughtBy(ext, live), looks = looksFor(ext, live);
+  const { names, defines } = kindsFor(ext, pinned, library), land = landOf(ext, live, core), ground = groundOf(live).id, { changes, kept } = changesOf(ext, live), edits = landEdits(ground, land.rows, landBytes), there = broughtBy(ext, live), looks = looksFor(ext, live);
   return { ground, names, defines, land, edits, looks, changes, kept, there, inTheWay: inTheWay(ext, live, library), tops: ext.nodes.filter((n) => n.parent === 'ground') };
 }
 const list = (plan, ext) => ({
@@ -125,14 +125,14 @@ const list = (plan, ext) => ({
   ...(plan.there.length ? { already_there: plan.there.length } : {}), in_the_way: plan.inTheWay,
 });
 
-/** The record that a `send` goes on from: one whose things or land are still in `live`. */
-const goesOn = (rec, ext, live) => (rec && (broughtBy(ext, live).length || JSON.stringify(rec.core) !== JSON.stringify(tilesOf(groundOf(live)).box)) ? rec : null);
+/** The record that a `send` goes on from: one of which something is still in `live`. */
+const goesOn = (rec, ext, live) => (rec && anyOf(ext, live, rec) ? rec : null);
 
 /** Sends `ext` into the world behind `call` (one request of the creator's daemon). `importOf` is its client's; `after(k, ops, answer)` sees each edit;
  *  `records` (record.mjs) keeps which edits were its own; once `stop()` says so no further edit is sent. */
-export async function send(ext, { call, importOf, yes = null, library = libraryKinds(), anyway = false, after = () => {}, records = UNKEPT, stop = () => false, lateMs = LATE_MS, waitMs = WAIT_MS }) {
+export async function send(ext, { call, importOf, yes = null, library = libraryKinds(), anyway = false, after = () => {}, records = UNKEPT, stop = () => false, lateMs = LATE_MS, waitMs = WAIT_MS, landBytes }) {
   const live = await exported(call); cameFrom(ext, live);
-  const was = goesOn(records.read(live.world), ext, live), plan = planOf(ext, live, await pinnedBy(call), library, was?.core ?? null), not = (code, detail, more = {}) => ({ ok: false, code, detail, ...more });
+  const was = goesOn(records.read(live.world), ext, live), plan = planOf(ext, live, await pinnedBy(call), library, was?.core ?? null, landBytes), not = (code, detail, more = {}) => ({ ok: false, code, detail, ...more });
   const on = was && !was.whole && !was.taken_back, path = records.path(live.world), where = path ? { record: path } : {};
   if (plan.there.length && !on) return not('extend.there', `${plan.there.length} things of ${ext.name} are in this world: take them back first (undo, or back)`);
   const cant = await groundRefuses(live, plan, call); if (cant) return not(cant.code, cant.detail, { world: live.world });
@@ -141,7 +141,7 @@ export async function send(ext, { call, importOf, yes = null, library = libraryK
   if (!anyway && !await undoesByName(call, waitMs)) return not('extend.no-way-back', 'this creator\'s client or world can\'t name the edit an undo means, so taking this back could take somebody\'s own edits: both need a later release, or --anyway');
   const had = { world: live.world, extension: ext.name, ground: plan.ground, core: plan.land.was, looks: (groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref)), had: live.nodes.map((n) => n.id), old: plan.changes.map(({ id, kind, field, from }) => ({ id, kind, field, from })) };
   const rec = was ? { ...was, run: runName(), whole: false, taken_back: null, old: [...was.old, ...had.old.filter((c) => !was.old.some((o) => o.id === c.id && o.field === c.field))] } : begun(had);
-  const lists = { ground: plan.ground, tiles: new Set(tilesOf(groundOf(live)).at.keys()), looks: new Set(had.looks), changes: plan.changes, made: new Set(plan.there.map((n) => n.id)) };
+  const lists = { ground: plan.ground, tiles: new Set(tilesOf(groundOf(live)).at.keys()), looks: groundOf(live).fields[F.LOOKS] === undefined ? null : new Set(had.looks), changes: plan.changes, made: new Set(plan.there.map((n) => n.id)) };
   let k = 0;
   const one = async (ops, what) => {
     if (on) { // what an earlier run sent does not go a second time
@@ -175,7 +175,9 @@ export async function send(ext, { call, importOf, yes = null, library = libraryK
   const sets = (own) => plan.changes.filter((c) => (c.id === plan.ground) === own).map((c) => ({ op: 'set', node: c.id, field: c.field, value: c.to }));
   try {
     // the ground's looks and colours first: a palette this world's version has not is refused before anything stands
-    const first = [...(plan.looks.length ? [{ op: 'rows', node: plan.ground, field: F.LOOKS, rows: plan.looks }] : []), ...sets(true)]; if (first.length) await one(first, 'ground');
+    // rows go into a field that is there: a ground that has no looks yet gets the field itself
+    const looks = groundOf(live).fields[F.LOOKS] === undefined ? { op: 'set', node: plan.ground, field: F.LOOKS, value: plan.looks } : { op: 'rows', node: plan.ground, field: F.LOOKS, rows: plan.looks };
+    const first = [...(plan.looks.length ? [looks] : []), ...sets(true)]; if (first.length) await one(first, 'ground');
     if (plan.defines.length) await one(plan.defines.map((entry, i) => ({ op: 'define', name: i + 1, entry: JSON.stringify(entry) })), 'kinds');
     for (const ops of plan.edits) await one(ops, 'land');
     if (sets(false).length) await one(sets(false), 'backdrop');
@@ -261,7 +263,10 @@ export async function undo(ext, { call, yes = null, library = libraryKinds(), af
       const e = kept.find((x) => x.step === step && x.state !== 'undone'), done = async (a) => { mine.get(step).state = 'undone'; records.write(rec); for (const s of a.stays ?? []) said.set(s.thing, s.why); await after(++edits, null, a, tries); return { ...a, ok: true }; };
       if (!e && kept.some((x) => x.step === step)) return done({ late: true });
       if (!e) { over = { code: 'undo.before-start', detail: 'the world has started again meanwhile and keeps none of the edits before: back takes the things away' }; return null; }
-      const a = await call({ op: 'undo', of: e.first }); if (a.ok) return done(a);
+      const a = await call({ op: 'undo', of: e.first });
+      // where all of it stays the world does not undo it, and it can be asked once more when what holds it is gone
+      if (a.ok && a.stays?.length) { kept = await read(); if (kept.some((x) => x.first === e.first && x.state !== 'undone')) { for (const s of a.stays) said.set(s.thing, s.why); return { ...a, held: true }; } }
+      if (a.ok) return done(a);
       if (a.code === 'undo.cannot-name') { over = { code: a.code, detail: 'this world can\'t be told which edit an undo means: it needs a later release' }; return null; }
       if (NO_ANSWER.has(a.code)) await settled(call, lateMs, waitMs);
       const unsure = NO_ANSWER.has(a.code) || ['undo.not-kept', 'undo.nothing', 'undo.before-start'].includes(a.code);
@@ -271,10 +276,14 @@ export async function undo(ext, { call, yes = null, library = libraryKinds(), af
     }
   };
   const of = (what) => todo.filter((e) => e.step.startsWith(`${what}-`));
-  for (const e of of('things')) { if (over) break; const a = await turn(e, FEW); if (a && !a.ok) waits.push(e); }
+  let full = [];
+  for (const e of of('things')) { if (over) break; const a = await turn(e, FEW); if (a?.held) full.push(e); else if (a && !a.ok) waits.push(e); }
   // somebody sat in one, or walked by: the others went first, and now it is waited for
-  for (const e of waits) { if (over) break; const a = await turn(e, TRIES); if (a && !a.ok) refused.push(a); }
-  // a house whose chair was still sat in when its own edit went is empty by now; and what came before the world's last start is in no undo
+  for (const e of waits) { if (over) break; const a = await turn(e, TRIES); if (a?.held) full.push(e); else if (a && !a.ok) refused.push(a); }
+  // a house stays while a chair of it is still sat in: asked again as long as that takes one more away
+  full.sort((a, b) => todo.indexOf(a) - todo.indexOf(b));
+  for (let before = Infinity; !over && full.length && full.length < before;) { before = full.length; const still = []; for (const e of full) { if (over) break; const a = await turn(e, TRIES); if (a?.held) still.push(e); else if (a && !a.ok) refused.push(a); } full = still; }
+  // what an edit left that is empty by now, and what came before the world's last start, is in no undo
   if (!refused.length && (!over || over.code === 'undo.before-start')) {
     const free = heldIn(ext, await exported(call), rec.seals).free.filter((n) => said.get(n.id) !== 'changed');
     if (free.length) { const a = await takeAway(ext, free, { call, after, stop, waitMs, lateMs, k: edits }); edits += a.edits; if (a.code) refused.push(a); }
