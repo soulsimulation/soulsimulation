@@ -64,6 +64,11 @@ function cellsUnder(p:CellPlan,minx:number,minz:number,maxx:number,maxz:number):
  for(let z=at(minz,p.z0,p.sz,p.nz),z2=at(maxz,p.z0,p.sz,p.nz);z<=z2;z++)for(let x=at(minx,p.x0,p.sx,p.nx),x2=at(maxx,p.x0,p.sx,p.nx);x<=x2;x++){const slot=z*p.nx+x;for(let k=p.start[slot],e=p.start[slot+1];k<e;k++){const c=p.items[k];if(p.mark[c]!==gen){p.mark[c]=gen;out.push(c);}}}
  return out.sort((a,b)=>a-b);
 }
+/** #10655: a mesh drawn in the place of others names those that answer rays for it (`userData.raysBy`): their hits are then
+ *  its own, found by their cells. They come with their bounding spheres and world matrices up to date. Its own `raycast`
+ *  answers the same to whoever doesn't ask here. */
+export type RaysBy=()=>readonly THREE.Mesh[];
+const raysBy=(o:THREE.Object3D)=>o.userData.raysBy as RaysBy|undefined;
 const sameArray=(a:ArrayLike<number>,b:ArrayLike<number>,n:number)=>{for(let i=0;i<n;i++)if(!Object.is(a[i],b[i]))return false;return true;};
 // Same answer as sameArray for a finite cached copy (no NaN can be cached;
 // +0/-0 differ in both), compared as 32-bit words: several times faster.
@@ -265,6 +270,7 @@ export class WorldVisibilityInstances {
     // A raycast of its own may keep the ray from the children (three: false), or answer with other objects than itself.
     if(o.raycast===meshRaycast){if(counts(o)&&!this.passes(o as THREE.Mesh,raycaster))this.intersect(o,raycaster,hits);}
     else if(o.raycast===instanceRaycast){if(counts(o))this.copies(o as THREE.InstancedMesh,raycaster,hits);}
+    else if(raysBy(o)){if(counts(o))this.intersect(o,raycaster,hits);}
     else on=o.raycast(raycaster,hits);
     for(const h of hits)if(counts(h.object)&&hit(h))return true;
     if(on===false)return false;}
@@ -280,7 +286,9 @@ export class WorldVisibilityInstances {
  ready(roots:readonly THREE.Object3D[],raycaster:THREE.Raycaster,ms:number):boolean{
   const until=performance.now()+ms,copy=this.copyProxy??(this.copyProxy=new THREE.Mesh());let all=true;
   const meets=(mesh:THREE.Mesh)=>!this.passes(mesh,raycaster)&&this.cellsBy(mesh,until)===undefined;
-  const walk=(o:THREE.Object3D)=>{if(!all||!o.visible)return;const g=(o as THREE.Mesh).geometry,plain=o.raycast===meshRaycast;
+  const walk=(o:THREE.Object3D)=>{if(!all||!o.visible)return;
+   for(const mesh of (o.layers.test(raycaster.layers)&&raysBy(o)?.())||[])if(all&&((mesh.geometry.index??mesh.geometry.attributes.position)?.count??0)/3>=SLICE)all=!meets(mesh);
+   const g=(o as THREE.Mesh).geometry,plain=o.raycast===meshRaycast;
    if((plain||o.raycast===instanceRaycast)&&o.layers.test(raycaster.layers)&&((g.index??g.attributes.position)?.count??0)/3>=SLICE){
     if(!g.boundingSphere)g.computeBoundingSphere();   // as stock raycast does: without it there are no cells
     if(plain)all=!meets(o as THREE.Mesh);
@@ -304,7 +312,9 @@ export class WorldVisibilityInstances {
  /** index: position of object in the current query list, enabling the bounds pre-test. */
  intersect(object:THREE.Object3D,raycaster:THREE.Raycaster,target:THREE.Intersection[],index?:number){
   if(index!==undefined&&this.bounds&&this.boundsObjects===this.queryObjects&&this.queryObjects?.[index]===object&&segmentMisses(this.bounds,index,raycaster))return;
-  if(!(object instanceof THREE.InstancedMesh)){if(!object.layers.test(raycaster.layers))return;const cells=(object as THREE.Mesh).isMesh?this.cellsOf(object as THREE.Mesh):null;if(cells&&(object as THREE.Mesh).material!==undefined)this.intersectCells(object as THREE.Mesh,cells,raycaster,target);else object.raycast(raycaster,target);return;}
+  if(!(object instanceof THREE.InstancedMesh)){if(!object.layers.test(raycaster.layers))return;
+   const by=raysBy(object);if(by){const from=target.length;for(const mesh of by())if(!this.passes(mesh,raycaster))this.intersect(mesh,raycaster,target);for(let k=from;k<target.length;k++)target[k]!.object=object;return;}
+   const cells=(object as THREE.Mesh).isMesh?this.cellsOf(object as THREE.Mesh):null;if(cells&&(object as THREE.Mesh).material!==undefined)this.intersectCells(object as THREE.Mesh,cells,raycaster,target);else object.raycast(raycaster,target);return;}
   const c=this.query?this.queried(object):this.prepare(object);if(!c){if(object.layers.test(raycaster.layers))object.raycast(raycaster,target);return;}
   if(!object.layers.test(raycaster.layers)||object.material===undefined)return;
   // Match the stock InstancedMesh whole-object sphere before per-instance work.
