@@ -40,6 +40,6 @@ void test('the pixel is drawn with the very program the page then draws with, ev
     const page = new THREE.WebGLRenderTarget(400, 300, { samples: 4 }); (page as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true; page.texture.colorSpace = THREE.SRGBColorSpace;
     renderer.setRenderTarget(page); renderer.render(scene, camera); trial.tell();
   } finally { console.warn = warn; }
-  assert.equal(seen.linked, linked, 'the picture made no program of its own'); assert.equal(renderer.info.programs!.length, programs);
+  assert.equal(seen.linked, linked, 'the picture made no program of its own'); assert.equal(renderer.info.programs!.length, programs - 2, 'the small one is given back');
   assert.match(lines[0], /^look: one pixel, early 4: first real draw ms \S+ \(\S+, 4\)/); assert.match(lines[1], /other 4/); assert.match(lines[2], /late 0/); console.log(lines.join('\n'));
 });
