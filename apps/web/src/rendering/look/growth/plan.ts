@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { Curve } from './curve.ts';
 import { lookMatches } from '../groups/subjects.ts';
-import { BUD, bud, CROWN, crown as leaves, leaf, ROSETTE, rosette, STEM, stem, stemStrays, type BudLook, type CrownLook, type RosetteLook, type StemLook, type Stalk, type StemShape, type V3 } from './forms.ts';
+import { BUD, bud, CROWN, crown as leaves, FOLIAGE, foliage, leaf, ROSETTE, rosette, STEM, stem, stemStrays, type BudLook, type CrownLook, type FoliageLook, type RosetteLook, type StemLook, type Stalk, type StemShape, type V3 } from './forms.ts';
 import { blend, dice, Growth, rgb, type Dice, type Rgb, type Sheet } from './sheet.ts';
 
 /** Which published shapes a rule is for: the first rule that fits one takes it. */
@@ -11,6 +11,7 @@ type From = { /** 'sphere', 'sweep', 'capsule' ... */ kind: string; /** repeated
 /** What it grows as, with the values that differ from the form's own (growth/forms.ts). */
 export type GrowthRule = { from: From } & (
   | { as: 'rosette' } & Partial<RosetteLook> | { as: 'stem' | 'trunk' } & Partial<StemLook> | { as: 'bud' } & Partial<BudLook> | { as: 'crown' } & Partial<CrownLook> & { /** Small crowns grown between the published ones. */ extra?: number }
+  /** Every ball the rule is for, together: one crown of small leaves. */ | { as: 'foliage' } & Partial<FoliageLook>
   /** Strands grown round a body in its place, and no body. */ | { as: 'tangle' } & Partial<StemLook>
   /** Left out: part of what another form draws. */ | { as: 'none' });
 export type GrownKind = {
@@ -27,9 +28,14 @@ export type GrownKind = {
   /** Metres a form may stand off its published place, and how far its size may differ (0.15: 15 % less to as much more). */
   stray: number; size: number;
   rules: readonly GrowthRule[];
+  /** Far plants cast the shadow of the level they are drawn at, not of a middle one: for a kind with hundreds of plants. */
+  farShade?: true;
+  /** The same plants in the place of things the world scatters, by the names of their drawing ('scatter:*'): `size` is how
+   *  large this kind is there, for one of theirs. They are drawn with the kind's own, so it must stand somewhere itself. */
+  also?: readonly { of: string; size: number }[];
 };
 /** One published shape, as far as it is read here (packages/generators, kit). */
-export type Shape = { kind: string; at: V3; r?: number; r2?: number; h?: number; scale?: V3; color?: string; material?: string; glow?: number; path?: readonly V3[]; profile?: readonly (readonly [number, number])[]; from?: V3; to?: V3; radial?: { n: number; r: number }; when?: unknown };
+export type Shape = { kind: string; at: V3; r?: number; r2?: number; h?: number; scale?: V3; color?: string; material?: string; glow?: number; path?: readonly V3[]; profile?: readonly (readonly [number, number])[]; from?: V3; to?: V3; /** turned, radians */ pitch?: number; yaw?: number; roll?: number; /** the parameter that colours it */ tint?: string; radial?: { n: number; r: number }; when?: unknown };
 
 const numbers = (x: unknown): boolean => typeof x === 'number' ? Number.isFinite(x) : Array.isArray(x) && x.every(numbers);
 /** The kind's shapes, or null when one of them is not plain numbers (a shape worked out from a thing's own values). */
@@ -42,6 +48,19 @@ export function shapesOf(args: unknown): Shape[] | null {
     out.push({ at: [0, 0, 0], ...s } as unknown as Shape);
   }
   return out;
+}
+/** The kind's arguments with each shape's colour written in, where a parameter of the kind gives it. */
+export function painted(args: unknown, colours: Readonly<Record<string, unknown>>): unknown {
+  const all = (args as { shapes?: unknown } | null)?.shapes; if (!Array.isArray(all) || !all.some((s) => typeof colours[(s as Shape).tint ?? ''] === 'string')) return args;
+  return { ...args as object, shapes: (all as Shape[]).map((s) => typeof colours[s.tint ?? ''] === 'string' ? { ...s, color: colours[s.tint!] } : s) };
+}
+/** A cylinder that grows as a stem, as the line in its middle: an upright one is a trunk, and goes on into the crown it ends under. */
+function lined(s: Shape, balls: readonly Shape[]): Shape {
+  if (s.kind !== 'cyl' || !s.h || s.path || s.from) return s;
+  const up = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(s.pitch ?? 0, s.yaw ?? 0, s.roll ?? 0, 'YXZ')), at = (t: number): V3 => [s.at[0] + up.x * s.h! * t, s.at[1] + up.y * s.h! * t, s.at[2] + up.z * s.h! * t];
+  if (up.y < 0.97) return { ...s, from: at(-0.5), to: at(0.5) };
+  const top = at(0.5), over = balls.filter((b) => b.at[1] > top[1]).sort((a, b) => Math.hypot(a.at[0] - top[0], a.at[2] - top[2]) - Math.hypot(b.at[0] - top[0], b.at[2] - top[2]))[0], path = [at(-0.5), at(-0.2), at(0.1), top];
+  return { ...s, at: [0, 0, 0], path: over ? [...path, blendAt(top, over.at, 0.75)] : path };
 }
 /** The page's own name for the part a shape is drawn in (kit.mesh.ts, classOf). */
 export const partOf = (s: Shape) => `kit:${s.material ?? 'paint'}:${s.glow ? Math.min(4, Math.ceil(s.glow * 4)) : 0}`;
@@ -58,7 +77,7 @@ export type Group = { name: 'crown' | 'stems'; error: number; jobs: Job[] };
 /** The `variant`th plant of a kind. */
 export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number): Group[] {
   const d = dice(`${kind.of}/${variant}`), crown: Group = { name: 'crown', error: 0, jobs: [] }, stems: Group = { name: 'stems', error: 0, jobs: [] };
-  const mine = shapes.map((s) => ({ s, rule: lookMatches([kind.part], { name: partOf(s) } as THREE.Material, null) ? ruleFor(s, kind.rules) : null })), taken = new Set<Shape>();
+  const mine = shapes.map((s) => ({ s, rule: lookMatches([kind.part], { name: partOf(s) } as THREE.Material, null) ? ruleFor(s, kind.rules) : null })).map((m, _i, all) => m.rule?.as === 'stem' ? { ...m, s: lined(m.s, all.filter((o) => o.rule?.as === 'foliage').map((o) => o.s)) } : m), taken = new Set<Shape>();
   const moved = (at: V3, c: Dice, k = 1): V3 => [at[0] + c.between(-1, 1) * kind.stray * k, at[1], at[2] + c.between(-1, 1) * kind.stray * k];
   const put = (to: Group, size: number, share: number, job: Job) => { to.error = Math.max(to.error, size * share); to.jobs.push(job); };
   const { lines, feed } = layLines(mine, d), caps = mine.filter((m) => m.rule?.as === 'crown').map((m) => m.s), crownRule = kind.rules.find((q) => q.as === 'crown');
@@ -106,6 +125,10 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
       const span: V3 | null = s.from && s.to ? [(s.from[0] + s.to[0]) / 2, (s.from[1] + s.to[1]) / 2, (s.from[2] + s.to[2]) / 2] : null, k = { ...BUD, ...rule };
       const flat = s.scale ?? [1, 1, 1], radius = r * flat[0], height = ((s.h ?? 0) + 2 * r) * flat[1];
       put(stems, radius, 0.006, (g, fine) => bud(g, { at: span ?? s.at, radius, height, colour }, k, c.fork('grow'), fine));
+    } else if (rule.as === 'foliage') {
+      const all = mine.filter((m) => m.rule === rule).map((m) => m.s); for (const o of all) taken.add(o);
+      const k = { ...FOLIAGE, ...rule }, balls = all.map((o, n) => { const e = c.fork(`ball${n}`), size = (o.r ?? 1) * e.between(1 - kind.size, 1 + kind.size * 0.4), w = o.scale ?? [1, 1, 1]; return { at: n ? moved(o.at, e) : o.at, r: [size * w[0], size * w[1], size * w[2]] as V3, colour: rgb(o.color ?? '#ffffff') }; });
+      put(crown, 1, k.stray, (g, fine) => foliage(g, balls, k, c.fork('grow'), fine));
     } else if (rule.as === 'crown') {
       const [sx, sy] = s.scale ?? [1, 1, 1], k = { ...CROWN, ...rule }, radius = r * sx * c.between(0.97, 1.05), half = r * sy, at = moved(s.at, c.fork('at'), 0.6), stalk = carried(s, at, radius, half, c.fork('stalk'));
       put(crown, radius, 0.0006 / k.fine ** 2, (g, fine) => leaves(g, { at, radius, half, colour, stalk }, k, c.fork('grow'), fine * k.fine));
