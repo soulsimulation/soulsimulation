@@ -6,7 +6,7 @@
 // The take also keeps the page's camera log (`?camera-log=1`, C03: one row per drawn frame with its world tick),
 // drained every 20 s and at the end, and the tick the page shows (`data-viewer-tick`) as it changes. It drives
 // nothing but the camera: it puts it on the scene's subject (as Follow does), with `seek` goes back to a past tick on the
-// time panel's bar as a viewer does (run.mjs --past, #5365), and holds the take open until it is stopped.
+// time panel's timeline as a viewer does (run.mjs --past, #5365), and holds the take open until it is stopped.
 //
 // Written to <dir>: <name>.frames/<n>.jpg, <name>.take.json ({url, viewport, gl, startedAt, faults, frames: [{f, at,
 // y}]}, `at` epoch ms, `y` the frame's mean luma), <name>.camera-log.json (the drains joined, the last drain's tables, `origin_ms` the epoch ms of the log's
