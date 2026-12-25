@@ -45,7 +45,7 @@ use replica::sky::as_int;
 use replica::time::Micros;
 use replica::tree::{Handle, NodeRef, Tree};
 use replica::world_model::show;
-use sim::courses::driven::{Make, Moving, Pose, Swept};
+use sim::courses::driven::{Make, Moving, Pose, Swept, while_near};
 use sim::courses::lines::{self, Boarding, Call, Car, Do, Drawn, Line, Section};
 use sim::ground::scene::{F_LINE, F_LINE_WIDTH, Solid, Xz, solids_under, xform_to};
 use sim::slots::Slots;
@@ -1249,6 +1249,29 @@ impl Lines {
                     .map(move |(_, s)| (id, s))
             })
             .collect()
+    }
+
+    /// Until when at most `thing` keeps whoever stands at `q` from going on: where it stands for somebody, as long as it
+    /// says so itself, else until it and all it hauls are farther than `room` from there, its stand at a stop with it.
+    /// None where it knows of no end.
+    pub(crate) fn gone_by(&self, thing: Id, at: Micros, q: Xz, room: i64) -> Option<Micros> {
+        let k = self.kept.get(&thing)?;
+        let u = k.under.as_ref()?;
+        if u.stood().is_some() {
+            return k.said.waits.and_then(|(_, until)| until);
+        }
+        let phase = u.going.span(at)[0];
+        // Each of them by itself, and the last to have gone. A narrower one behind a wider is in the way as well: whoever
+        // steps up to it stands before it again.
+        let wide = u.goings().map(|(g, _)| g.make.half[0]).max().unwrap_or(0);
+        let gone = |(going, _): (&Moving, i64)| {
+            let ways = laps(going, [phase, phase + STANDS + STANDS]);
+            let poses =
+                (ways.iter()).flat_map(|(from, w)| w.poses().map(move |(t, p)| (from + t, p)));
+            while_near(&going.make, poses, q, room + wide - going.make.half[0])
+        };
+        let near = u.goings().filter_map(gone).max()?;
+        Some(at + near - phase + u.going.late(at))
     }
 
     /// Whether the world has to stay awake for its lines, found out once a second of its time: while one has something to do,

@@ -21,8 +21,8 @@
 //!   activity on a part, with its membership links, as its holders), or the node's track ended at rest. Holders let go
 //!   with B5's leave, which B18 refuses by name until the part stands.
 //! - **Refused before anyone moves** ([`Seating::check`]): `crew.size`, `slot.occupied` (another part in the slot),
-//!   `reach.too-high` (the slot higher above the crew's feet than they reach), and B18's refusals of the seating as it
-//!   would be committed, and `site.occupied` when a body stands where the part would be (N19, #3341). Every commit
+//!   `reach.too-high` (the slot higher above the crew's feet than they reach, or than those reach who hold the part as
+//!   it is seated, on another level), and B18's refusals of the seating as it would be committed, and `site.occupied` when a body stands where the part would be (N19, #3341). Every commit
 //!   here goes through [`Seating::write`], the structure rule's guarded write, which asks for G3's rebuild of the
 //!   ground when one is kept ([`Seating::rebuild`]): a seated part is fixed geometry to walkers.
 //! - **A way out is G2's, not this check's.** [`Seating::check`] finds only a body standing where the part would be.

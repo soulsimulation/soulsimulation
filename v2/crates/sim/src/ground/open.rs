@@ -374,7 +374,7 @@ fn bounds(s: &Scene) -> Option<[i64; 4]> {
     bb
 }
 
-/// Boxes that together hold all that [`bounds`] holds of a scene, close about it: ground cover along its outline and
+/// Boxes that hold all of a scene that says how the ground is cut, close about it: ground cover along its outline and
 /// over its inside ([`along`]), so a long road is cut again where it lies and not over all the ground between its ends
 /// (#10541); every other thing in its own bounds.
 fn reaches(s: &Scene) -> Vec<[i64; 4]> {
@@ -389,7 +389,11 @@ fn reaches(s: &Scene) -> Vec<[i64; 4]> {
         ring_bb(&mut bb, &w.line);
         out.extend(bb.map(|b| grow(b, w.width / 2)));
     }
-    out.extend(s.areas.iter().filter_map(|a| ring_bounds(a)));
+    // A place's outline says only how far the ground is cut (`OpenGround::squares`), never how: whether that moves is
+    // seen at the two corners of its bounds, the least and the most, and no square between them comes out otherwise.
+    for b in s.areas.iter().filter_map(|a| ring_bounds(a)) {
+        out.extend([[b[0], b[1], b[0], b[1]], [b[2], b[3], b[2], b[3]]]);
+    }
     out
 }
 

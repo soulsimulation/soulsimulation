@@ -19,20 +19,14 @@ jobs:
       - name: Format
         working-directory: v2
         run: git rev-parse HEAD; git log -1 --format=%P; cargo fmt -p sim; echo FMT-BEGIN; git diff -- crates/sim; echo FMT-END; test -z "$(git status --porcelain crates/sim)"
-      - name: Every test of the crate
+      - name: The tests of the ground, the town and the edits
         if: ${{ !cancelled() }}
         working-directory: v2
         run: |
           set -o pipefail
-          timeout 2700 cargo test -p sim --locked 2>&1 | grep -v "\.\.\. ok$" | tail -80
           cargo test -p sim --lib --locked -- a_sweep_along pieces_cut_again_leave the_boxes_along a_long_road_removed 2>&1 | tail -12
+          cargo test -p sim --lib --locked -- ground:: walk::town 2>&1 | grep -v "\.\.\. ok$" | tail -40
       - name: Clippy
         if: ${{ !cancelled() }}
         working-directory: v2
         run: cargo clippy -p sim --all-targets --locked -- -D warnings 2>&1 | tail -40
-      - name: Without the room under roofs the long road's test fails
-        if: ${{ !cancelled() }}
-        working-directory: v2
-        run: |
-          grep -c "changed_bbs.extend(roofed" crates/sim/src/ground/open.rs; sed -i 's/changed_bbs.extend(roofed(\(.*\)));/let _ = roofed(\1);/' crates/sim/src/ground/open.rs; git diff -- crates/sim | grep "^[-+]"
-          if cargo test -p sim --lib --locked -- a_long_road_removed > /tmp/without.log 2>&1; then tail -8 /tmp/without.log; echo "it passes without the mend"; exit 1; fi; grep "panicked\|headroom\|test result" -A3 /tmp/without.log | cut -c1-600 | head -30

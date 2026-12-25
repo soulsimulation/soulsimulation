@@ -106,3 +106,18 @@ fn numbered_reader_refuses_malformed_or_non_grip_hand_pairs() {
         assert_eq!(kinds.refused().len(), 1);
     }
 }
+
+/// #9142: where one apart from a load's crew takes it over may name its hands as a grip may; without them its bytes are
+/// those of any other point of a role.
+#[test]
+fn a_hand_over_point_names_its_hands_as_a_grip_does() {
+    for pair in [None, Some(PAIR), Some("[[0,0,0],[0,0,0]]")] {
+        let said = entry_to_kind(&entry("hand_over", pair)).unwrap();
+        let mut kinds = Kinds::default();
+        let names = kinds.load(&[("fixture", &said)]);
+        assert!(kinds.refused().is_empty(), "{:?}", kinds.refused());
+        let point = kinds.get(names[0].as_str()).unwrap().point("hold").unwrap();
+        assert_eq!(point.role, Some(replica::kinds::Role::HandOver));
+        assert_eq!(point.hand_offsets_mm.is_some(), pair.is_some());
+    }
+}

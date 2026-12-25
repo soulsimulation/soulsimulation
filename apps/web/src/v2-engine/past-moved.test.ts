@@ -70,6 +70,45 @@ test('a look back at a quiet world shows a thing whose last word is long past, a
   assert.deepEqual(handed, [['a.1'], ['b.1']], 'not once a change');
 });
 
+test('a look back at a yard that was moved with such a thing in it has the thing in the yard, before and after', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/yard/' };
+  const at = (s: number) => T0 + s * S, yard = (x: number) => node('y.1', 'w.0', { pos: [x * S, 0, 0] });
+  // the yard is put 20 m to the side after 3 s, and nothing more is said; b.1 is in no yard
+  const changes: HistoryTransition[] = [{ at: at(3), nodes: [yard(20)], removed: [], samples: [] }];
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number; until?: number }) {
+    const nodes = [node('w.0', null), yard(0), node('a.1', 'y.1', { roam }), node('b.1', 'w.0', { roam })];
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: 5 * S, next: null, nodes, samples: [], timeline: { from: T0, transitions: changes }, moved: rowsOver(roamAt, nodes, changes, T0, m.until!) };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }), keep = MovedBodies.prototype.keep, handed: string[][] = [];
+  MovedBodies.prototype.keep = function (more, of) { if (more) handed.push(Object.keys(more)); return keep.call(this, more, of); };
+  try { await h.chunks(T0 / TICK_US, at(30) / TICK_US, 200); } finally { MovedBodies.prototype.keep = keep; }
+  // where it is drawn: its place in its frame, and the frame
+  const shown = (s: number) => Object.fromEntries(movedBodies(at(s) / 1000, h).map((b) => { const is = b.at(at(s) / 1000); return [b.id, Math.round(is.x)]; }));
+  assert.deepEqual(shown(2), { 'a.1': 400, 'b.1': 400 });
+  assert.deepEqual(shown(4), { 'a.1': 20_800, 'b.1': 800 });
+  assert.deepEqual(shown(28), { 'a.1': 25_600, 'b.1': 5600 }, 'as long as it stays quiet');
+  assert.deepEqual(handed, [['a.1', 'b.1'], ['a.1']], 'only what went with the yard is handed over again');
+});
+
+test('a look back at what stood on a thing that set out has it along the whole way', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/punt/' };
+  const at = (s: number) => T0 + s * S, punt = (x: number, more: Partial<HistoryNode> = {}) => node('y.1', 'w.0', { kind: 'yard:punt@1', pos: [x * S, 0, 0], ...more });
+  // it stands 1 m from the middle of a punt that sets out after 2 s, goes 3 m a second and is put down after 4 s
+  const changes: HistoryTransition[] = [{ at: at(2), nodes: [punt(0, { course: Uint8Array.of(1) })], removed: [], samples: [] }, { at: at(4), nodes: [punt(6)], removed: [], samples: [] }];
+  const stands: RoamAt = (_w, _c, _f, _s, count) => Array.from({ length: count }, () => [S, 0, 0, 0, S, 0, 0, 2, 0, 0].map(BigInt)).flat();
+  const courses = { 'y.1': Array.from({ length: 21 }, (_, i) => [at(2 + i / 10), i * 0.3 * S, 0, 0]).flat() };
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number; until?: number }) {
+    const nodes = [node('w.0', null), punt(0), node('a.1', 'y.1', { roam })];
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: 6 * S, next: null, nodes, samples: [], courses, timeline: { from: T0, transitions: changes }, moved: rowsOver(stands, nodes, changes, T0, m.until!) };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
+  await h.chunks(T0 / TICK_US, at(20) / TICK_US, 200);
+  const shown = (s: number) => movedBodies(at(s) / 1000, h).map((b) => [Math.round(b.at(at(s) / 1000).x)]).flat();
+  assert.deepEqual([1, 2, 2.5, 3.95, 4, 9].map(shown), [[1000], [1000], [2500], [6850], [7000], [7000]]);
+});
+
 test('where the world kept only the first of an hour, each stands as it then was, until the next that was kept', async () => {
   (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/thinned/' };
   const at = (s: number) => T0 + s * S, HOUR = 3600, ends = 10 * S;
