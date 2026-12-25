@@ -239,6 +239,8 @@ export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receiv
 type Sample = (x: number, z: number) => number;
 /** Metres along one square of the land as it is drawn (WorldEntityLayer.ts, `TERRAIN_STEP`). */
 const LAND_M = 2;
+/** What lies on the ground is lifted to the land as drawn by this much at most: at a steep edge that land stands metres over the ground, and a walker's feet would be under the way. */
+const LIFT_M = 0.1;
 /** The height of the ground, or of the land as it is drawn where that is higher: it is made of squares of `LAND_M`, each halved from
  *  (x + 2, z) to (x, z + 2), and on a hill it, and what is painted on it, stand over the finer ground here and there. What lies on
  *  both is laid by this (#10581). */
@@ -249,7 +251,8 @@ export function overLand(sample: Sample): Sample {
     const i = Math.floor(x / LAND_M), k = Math.floor(z / LAND_M), u = x / LAND_M - i, v = z / LAND_M - k, n = (i & 15) * 16 + (k & 15), o = n * 4;
     if (at[n * 2] !== i || at[n * 2 + 1] !== k) { const X = i * LAND_M, Z = k * LAND_M; at[n * 2] = i; at[n * 2 + 1] = k; high[o] = sample(X, Z); high[o + 1] = sample(X + LAND_M, Z); high[o + 2] = sample(X, Z + LAND_M); high[o + 3] = sample(X + LAND_M, Z + LAND_M); }
     const b = high[o + 1], c = high[o + 2], corner = u + v <= 1 ? high[o] : high[o + 3];
-    return Math.max(sample(x, z), u + v <= 1 ? corner + (b - corner) * u + (c - corner) * v : corner + (c - corner) * (1 - u) + (b - corner) * (1 - v));
+    const own = sample(x, z);
+    return Math.min(own + LIFT_M, Math.max(own, u + v <= 1 ? corner + (b - corner) * u + (c - corner) * v : corner + (c - corner) * (1 - u) + (b - corner) * (1 - v)));
   };
 }
 /** How far (px, pz) is from the piece of an outline from a to c. */
