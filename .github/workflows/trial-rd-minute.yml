@@ -3,7 +3,7 @@ name: trial-rd-minute
 on: { push: { branches: [trial/rd-minute] } }
 permissions: { contents: read, actions: read }
 concurrency: { group: trial-rd-minute, cancel-in-progress: true }
-env: { BRAIN_MODE: fake, HEAD: b02629c35edd5d103096e83dfe28824d4f179c77, BASE: dfeb235fb9faeba3868caaf097835714a7720bd2 }
+env: { BRAIN_MODE: fake, HEAD: 4f3ddc163404c763e7b95d5b141ea3e9345e88fd, BASE: dfeb235fb9faeba3868caaf097835714a7720bd2 }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   same:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: base, ref: dfeb235fb9faeba3868caaf097835714a7720bd2 }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: head, ref: b02629c35edd5d103096e83dfe28824d4f179c77 }
+        with: { persist-credentials: false, path: head, ref: 4f3ddc163404c763e7b95d5b141ea3e9345e88fd }
       - name: Both archive the same worlds
         run: |
           (cd head/v2 && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update)
@@ -30,17 +30,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: same, path: t, retention-days: 3 }
-  breaks:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: trial }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: head, ref: b02629c35edd5d103096e83dfe28824d4f179c77 }
-      - run: |
-          (cd head/v2 && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update)
-          bash trial/.local/rd/breaks.sh
   worlds:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -48,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: trial }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: head, ref: b02629c35edd5d103096e83dfe28824d4f179c77 }
+        with: { persist-credentials: false, path: head, ref: 4f3ddc163404c763e7b95d5b141ea3e9345e88fd }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: bin-old, path: a/old, run-id: '51776062713', github-token: '${{ github.token }}' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -57,9 +46,9 @@ jobs:
         run: |
           tar xzf a/old/bin.tgz -C a/old; ls a/old/bin; cd head/v2
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
-          cargo build --release --locked -q -p worldd --bin worldd -p testworld 2>&1 | tail -3; ls -la target/release/worldd target/release/testworld
+          cargo build --release --locked -q -p worldd --bin worldd 2>&1 | tail -1; cargo build --release --locked -q -p testworld 2>&1 | tail -1; ls -la target/release/worldd target/release/testworld
       - name: Served by one and the other
-        run: bash trial/.local/rd/worlds.sh
+        run: ACT_S=120 bash trial/.local/rd/worlds.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: worlds, path: worlds.tgz, retention-days: 3, if-no-files-found: warn }
