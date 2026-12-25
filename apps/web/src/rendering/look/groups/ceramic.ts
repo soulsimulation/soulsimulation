@@ -186,6 +186,6 @@ registerLookFrame({
       uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicTrimFar.value.set(...c.trimFar); uniforms.uCeramicReach.value.set(c.beside, c.corner, c.uneven, c.gather);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
-    shapes!.read(scene, drawnList(renderer, scene).opaque as Drawn[], c, shot ? Infinity : frameShare(FILL_MS, ctx.dt), eye.setFromMatrixPosition(camera.matrixWorld));
+    shapes!.read(scene, drawnList(renderer, scene).opaque as Drawn[], c, shot ? Infinity : frameShare(FILL_MS, ctx.dt, tier), eye.setFromMatrixPosition(camera.matrixWorld));
   },
 });

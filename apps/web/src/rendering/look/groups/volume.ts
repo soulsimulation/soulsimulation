@@ -186,14 +186,14 @@ registerLookFrame({
     if (!box || !(v.strength > 0)) { if (uniforms.uVolume.value || lamps.length || handed !== null) forget(); return; }
     const day = !(night > 0); if (day) { light.setRGB(0, 0, 0); if (changed && filling) { stop(); found = ''; } }
     if (day && !(volumeShell.wanted && v.shell.length && tier === 'full')) return; // by day nothing is walked, filled or looked up, but for the shell
-    const now = performance.now(), look = !filling && !building && again.due(now);
+    const now = performance.now(), look = !filling && !building && (tier === 'full' ? again.due(now) : again.dueByClock(now));
     if (tier !== 'full') {
       if (!look) return;
       const next = findLamps(scene, record), key = lampsKey(next);
       if (key !== found) { found = key; lamps = next; version++; hand([], next, v); }
       return;
     }
-    const until = now + (shot ? Infinity : frameShare(FILL_MS, dt));
+    const until = now + (shot ? Infinity : frameShare(FILL_MS, dt, tier));
     if (look) {
       const shell: THREE.Mesh[] = [], all = findLamps(scene, record, shell); findShell(shell, record, box, shot);
       if (!building && !day) refill(all, record, box, shot);

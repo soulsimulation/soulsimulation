@@ -31,6 +31,7 @@ import type { LookRecord } from './record.ts';
 import { insertShaderText } from './material-hooks.ts';
 import { markPaneSides } from './pane-sides.ts';
 import { registerLookFrame, registerLookPatch, type LookShader } from './registry.ts';
+import type { LookTier } from './tiered.ts';
 import { drawnList } from './drawn-list.ts';
 
 export const paneGlass = {
@@ -385,7 +386,7 @@ const NOWHERE = { min: new THREE.Vector3().setScalar(1e9), max: new THREE.Vector
 export const panesNow = { meshes: [] as readonly THREE.Mesh[], version: 0 };
 /** Panes whose faces are still being told apart (./pane-sides.ts), and the milliseconds a usual frame that may take. */
 const asking: Generator<void, void, void>[] = [], ASK_MS = 2;
-function askSides(dt: number) { for (const until = performance.now() + frameShare(ASK_MS, dt); asking.length && performance.now() < until;) if (asking[0].next().done) { asking.shift(); panesNow.version++; } }
+function askSides(dt: number, tier: LookTier) { for (const until = performance.now() + frameShare(ASK_MS, dt, tier); asking.length && performance.now() < until;) if (asking[0].next().done) { asking.shift(); panesNow.version++; } }
 /** Where the panes stood when their bodies were last worked out. */
 let stood = new Map<THREE.Mesh, { at: THREE.Matrix4; geometry: THREE.BufferGeometry }>(), asShell = '';
 function placeBodies(meshes: readonly THREE.Mesh[], shell: readonly string[]) {
@@ -455,6 +456,6 @@ registerLookFrame({
         m.visible = visible && part > 0; m.layers.mask = mesh.layers.mask;
       }
     }
-    placeBodies(here, record.volume.shell); askSides(dt); panesNow.meshes = here;
+    placeBodies(here, record.volume.shell); askSides(dt, tier); panesNow.meshes = here;
   },
 });

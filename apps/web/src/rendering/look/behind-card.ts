@@ -2,6 +2,7 @@
 // to make ready is worked on then, a little at a time, so that it stands there when the card goes, and the card goes no later.
 import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
 import { placedVersion } from '../../gen-mesh/placed-models.ts';
+import type { LookTier } from './tiered.ts';
 
 /** A turn works no longer than this, and the page has at least as long again to itself; ms. */
 export const BEHIND_MS = 10;
@@ -35,8 +36,8 @@ export function behindCard(from: 'start' | 'built', step: (until: number) => voi
 
 /** What a frame may take for work that would be welcome soon, where `ms` is the share that leaves a usual frame alone: while the card is up
  *  nobody sees a frame, so it is a whole turn; then twice as much on a page that draws quickly, and half on one that is slow already.
- *  `dt`: seconds the last frame took. */
-export const frameShare = (ms: number, dt: number) => !arrivalOver() ? Math.max(ms, BEHIND_MS) : dt < 0.012 ? 2 * ms : dt > 0.025 ? ms / 2 : ms;
+ *  `dt`: seconds the last frame took. On a phone always `ms`: there the card is not to wait for any of this. */
+export const frameShare = (ms: number, dt: number, tier: LookTier) => tier === 'phone' ? ms : !arrivalOver() ? Math.max(ms, BEHIND_MS) : dt < 0.012 ? 2 * ms : dt > 0.025 ? ms / 2 : ms;
 
 /** When to walk the scene again: when a file was placed that nobody has looked at yet, and else every so often, for what moves tells nobody.
  *  While files come one after another, no more often than this; ms. */
@@ -48,6 +49,8 @@ export class LookAgain {
   due(now = performance.now()): boolean { if (now - this.at < (this.placed === placedVersion() ? this.every : SOON_MS)) return false; this.looked(now); return true; }
   /** Only for a file nobody has looked at yet. */
   dueForFile(now = performance.now()): boolean { return this.placed !== placedVersion() && this.due(now); }
+  /** By the clock alone, whatever was placed. */
+  dueByClock(now = performance.now()): boolean { if (now - this.at < this.every) return false; this.looked(now); return true; }
   looked(now = performance.now()) { this.at = now; this.placed = placedVersion(); }
   forget() { this.at = -Infinity; }
 }

@@ -19,7 +19,7 @@ import { pickLevel } from './detail-levels.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { arrivalOver } from '../../arrival-marks.ts';
-import { behindCard, frameShare, shotPage } from './behind-card.ts';
+import { BEHIND_MS, behindCard, frameShare, shotPage } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
 import { balls, grow, measure, plan, shapesOf, unitOf, unpacked, type GrownKind, type Packed } from './growth/plan.ts';
 import { dice } from './growth/sheet.ts';
@@ -205,9 +205,11 @@ export function grownPlants(): LookFrame {
     if (foreseen || !instancer.coming || !GrowAway.able) return; foreseen = true;
     for (const def of instancer.coming() as (Def | null)[]) { const rule = ruleOf(def); if (rule && shapesOf(def!.make?.args)) (away ??= new GrowAway()).begin(def!.make!.args, rule, LEVELS); }
   };
+  /** On a phone the card waits for none of it: the plants are begun with the first frame, a turn at a time, and are drawn once they are linked. */
+  let phone = false; const grow = (scene: THREE.Scene) => behindCard('start', (until) => { const instancer = instancerIn(scene); if (!instancer || !wanted?.length) return; if (!phone) foresee(instancer); if (tend(instancer, false, until)) seen = -1; });
   /** Not drawn until its programs are linked, in the open. Behind the page's cover it is one of the things the first link and the first frame are
    *  for: hidden there, the published plants stood in the first picture and changed in front of whoever arrives (#10597). */
-  const hold = (mesh: THREE.Object3D, shot: boolean) => { if (shot || !arrivalOver()) return; mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); };
+  const hold = (mesh: THREE.Object3D, shot: boolean) => { if (shot || !phone && !arrivalOver()) return; mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); };
   /** Every pool of a kind that is to be grown, from the moment it holds a plant; and a while of growing. True: there is more to draw. */
   const tend = (instancer: EntityInstancer, shot: boolean, until: number) => {
     material ??= Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }), { name: 'grown', userData: { [GROWN]: true } });
@@ -216,7 +218,7 @@ export function grownPlants(): LookFrame {
       const rule = ruleOf(pool.def as Def | null); if (rule) kinds.set(pool.key, new Kind(pool, rule, material, shot || !GrowAway.able ? null : (away ??= new GrowAway())));
     }
     // behind the cover what a worker has grown is taken over whole: the frame there is the last before somebody looks
-    let fresh = false, first = true; const whole = (k: Kind) => k.came && !arrivalOver();
+    let fresh = false, first = true; const whole = (k: Kind) => k.came && !phone && !arrivalOver();
     // the largest first: it is the one a visitor would see change
     for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { if (!first && !whole(k) && performance.now() >= until) continue; first = false; const had = k.mesh; if (k.step(whole(k) ? Infinity : until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); hold(mesh, shot); } }
     return fresh;
@@ -225,15 +227,16 @@ export function grownPlants(): LookFrame {
     id: 'grown-plants', order: -20,
     // as soon as the world is read: the first frame may be drawn long after that, and the plants came after the card then (#10597)
     beforeLink({ scene, record, tier }) {
-      if (behind || !record.plants.kinds.length || shotPage()) return;
-      wanted = record.plants.kinds;
-      behind = behindCard('start', (until) => { const instancer = instancerIn(scene); if (!instancer || !wanted?.length) return; if (tier !== 'phone') foresee(instancer); if (tend(instancer, false, until)) seen = -1; });
+      if (behind || tier === 'phone' || !record.plants.kinds.length || shotPage()) return;
+      wanted = record.plants.kinds; behind = grow(scene);
       return () => { behind?.(); behind = null; clear(); };
     },
-    start({ scene, record }) {
+    start({ scene, record, shot, tier }) {
+      phone = tier === 'phone';
       const unask = lookProbe('__grownPlants', () => { const view = new THREE.Frustum(); if (seer) view.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(seer.projectionMatrix, seer.matrixWorldInverse)); return [...kinds.values()].map((k) => k.tally(view)); });
       wanted ??= record.plants.kinds;   // what was begun for other values, the first frame clears away
-      return () => { unask(); clear(); seer = null; const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
+      const stop = phone && !shot && wanted.length ? grow(scene) : () => {};
+      return () => { stop(); unask(); clear(); seer = null; const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
     },
     frame(ctx: LookFrameContext) {
       const { record: { plants }, scene, camera, renderer, light, shot } = ctx;
@@ -241,7 +244,7 @@ export function grownPlants(): LookFrame {
       if (!plants.kinds.length) return;
       seer = camera;
       const instancer = instancerIn(scene); if (!instancer) return;
-      const moved = seen !== instancer.revision, fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : frameShare(GROW_MS, ctx.dt)));
+      const moved = seen !== instancer.revision, fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : phone ? (arrivalOver() ? GROW_MS : BEHIND_MS) : frameShare(GROW_MS, ctx.dt, ctx.tier)));
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
       for (const k of kinds.values()) { k.cover(); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
       if (fresh) instancer.revision++;

@@ -24,6 +24,8 @@ function view(n: number, of: unknown = def) {
   const [clay, glass] = instancer.group.children as THREE.InstancedMesh[];
   return { scene, instancer, stand, run, undo, drawn, clay, glass, ctx };
 }
+/** The feature begun anew for what `ctx` says now. */
+function grownPlantsOn(ctx: LookFrameContext) { const look = grownPlants(), undo = look.start!(ctx) as () => void; return { frame: () => look.frame!(ctx), end: undo }; }
 const nothing = [null, null, null, null, null, null] as unknown as Parameters<THREE.Object3D['onBeforeRender']>;
 /** How many copies three would draw of a mesh. */
 const copies = (m: THREE.InstancedMesh) => { m.onBeforeRender(...nothing); const n = m.count; m.onAfterRender(...nothing); return n; };
@@ -94,7 +96,7 @@ void test('a worker begins on a kind that is to come, before any stands; not on 
     const p = toCome('desktop'), undo = p.before()!; assert.deepEqual(asked, [def.make.args]);
     assert.equal(p.before(), undefined, 'the first link asks once more'); (p.look.start!(p.ctx) as () => void)(); assert.deepEqual(asked, [def.make.args]);
     undo(); assert.equal(ended(), 1); toCome('desktop').before()!(); assert.equal(asked.length, 2, 'the look on again');
-    toCome('phone').before()!(); assert.equal(toCome('desktop', []).before(), undefined); assert.equal(asked.length, 2);
+    assert.equal(toCome('phone').before(), undefined); assert.equal(toCome('desktop', []).before(), undefined); assert.equal(asked.length, 2);
   });
 });
 void test('a ?shot page begins nothing before its frames, which grow the plants at once', () => {
@@ -115,6 +117,8 @@ void test('what a worker has grown is drawn by the very frame that finds its pla
 void test('behind the cover a grown plant is in the first link and the first picture; in the open it waits for its programs', async () => {
   const grown = () => { const v = view(2); (v.ctx as { shot: boolean }).shot = false; for (let i = 0; i < 2000 && !v.drawn(); i++) v.run(); return v; };
   const behind = grown(); assert.equal(behind.drawn()!.visible, true); for (let i = 0; i < 2000 && copies(behind.clay); i++) behind.run(); assert.equal(copies(behind.clay), 0);
+  const phone = view(2); Object.assign(phone.ctx, { shot: false, tier: 'phone' }); phone.undo(); const stop = grownPlantsOn(phone.ctx); for (let i = 0; i < 2000 && !phone.drawn(); i++) stop.frame();
+  assert.equal(phone.drawn()!.visible, false, 'on a phone the card does not wait for it'); await new Promise((r) => { setTimeout(r, 30); }); assert.equal(phone.drawn()!.visible, true); stop.end();
   arrivalMark('card-done');   // the last test of this file: a mark stays
   const open = grown(); assert.equal(open.drawn()!.visible, false); assert.equal(copies(open.clay), 2, 'the published one until then'); await new Promise((r) => { setTimeout(r); }); assert.equal(open.drawn()!.visible, true);
   behind.undo(); open.undo();
