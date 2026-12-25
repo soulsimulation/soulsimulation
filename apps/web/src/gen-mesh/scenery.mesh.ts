@@ -254,11 +254,20 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const past = new THREE.Group(); past.name = 'far land: beyond'; const over = new Buf(), OVER_M = R * 0.4;   // what goes on past the view's end; strips and roads there, in the order they lie
   const ink: Det = [groundP.det[0], groundP.det[1], groundP.det[2], groundP.da];   // the plain's own
   const stats = { tris: 0, draws: 0, shrubs: 0, poles: 0 };
+  const SEG = 300, K = 40, q = 1.06, qK = Math.pow(q, K), WIDER = 1.22;   // the ring's spokes and rows, below
+  const edge = (a: number) => Math.min(Math.abs(Math.cos(a)) > 1e-6 ? hx / Math.abs(Math.cos(a)) : Infinity, Math.abs(Math.sin(a)) > 1e-6 ? hz / Math.abs(Math.sin(a)) : Infinity);
+  /** The far ground's colour as it is drawn just past the ring: from the ring's last row, with the ways' colours blurred by its long steps,
+   *  over to the land's own at the next. What is laid there has to end in it, or its edge stands out. */
+  const besideRing = (x: number, z: number): RGB => {
+    const t = (Math.hypot(x - cx, z - cz) / R - 1) / (WIDER - 1); if (t >= 1) return landAt(x, z, 0);
+    const u = ((Math.atan2(z - cz, x - cx) / (Math.PI * 2) + 1) % 1) * (SEG / 2), k = Math.floor(u), last = (s: number) => { const a = (s / (SEG / 2)) * Math.PI * 2, step = (Math.max(50, R - edge(a)) * (q - 1) * qK) / (qK - 1); return colourAt(cx + Math.cos(a) * R, cz + Math.sin(a) * R, step * 0.6, sea, strips, 1); };
+    const by = u - k, near = 1 - Math.max(0, t), b = Math.min(by, near), a = near - b, one = last(k), other = last(k + 1), land = landAt(x, z, 0);   // as the two triangles between the four points have it
+    return [0, 1, 2].map((i) => one[i] * a + other[i] * b + land[i] * (1 - near)) as RGB;
+  };
   // ---- the ground ring: spokes from the extent edge outward, geometric radial spacing (8 m at the edge, ~85 m out); past R in
   // ever longer steps to beyond the horizon, each place there the mean of a few round it
   {
-    const SEG = 300, K = 40, q = 1.06, qK = Math.pow(q, K), WIDER = 1.22, ROWS = K + Math.ceil(Math.log(LAND_TO_M / R) / Math.log(WIDER)) + 1, FIRST = 24, FAR_ROWS = ROWS - FIRST * 3 / 4;   // the ring's nearest rows are seen from outside only: one in four
-    const edge = (a: number) => Math.min(Math.abs(Math.cos(a)) > 1e-6 ? hx / Math.abs(Math.cos(a)) : Infinity, Math.abs(Math.sin(a)) > 1e-6 ? hz / Math.abs(Math.sin(a)) : Infinity);
+    const ROWS = K + Math.ceil(Math.log(LAND_TO_M / R) / Math.log(WIDER)) + 1, FIRST = 24, FAR_ROWS = ROWS - FIRST * 3 / 4;   // the ring's nearest rows are seen from outside only: one in four
     const b = new Buf(), far = new Buf();
     for (let s = 0; s <= SEG; s++) {
       const a = (s / SEG) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a), d0 = edge(a), span = Math.max(50, R - d0);
@@ -328,7 +337,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       // as the land they cross, and gone after a few kilometres
       for (const run of s.ends) {
         const [x0, z0] = run[0], gone = (x: number, z: number, to: number) => sstep(0, to, Math.hypot(x - x0, z - z0)), plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3);
-        const col = (x: number, z: number, o: number) => mix(landAt(x, z, 0), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
+        const col = (x: number, z: number, o: number) => mix(besideRing(x, z), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
         if (!s.p.bed) { ribbon(over, straightBeyond(run), bands.map((q) => ({ ...q, col: (x, z, o) => mix(q.col(x, z, o), landAt(x, z, 0), gone(x, z, 2400)), det: ink })), 0.05, 0, 0, rect, Infinity); continue; }
         ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col, det: ink }, { o0: 0, o1: hw, col, det: ink }], 0.05, 0, 0, rect, Infinity, (x, z) => 0.5 - 0.3 * gone(x, z, 3500));
       }
@@ -517,8 +526,9 @@ function footSea(m: WorldModel, wet: { from: number; to: number } | null): V2[] 
   }
   return out;
 }
-/** `sea`: how many corners that sea has (0: water by bearing only). */
-const PANO_VERT = (sea: number) => /* glsl */`
+/** `sea`: how many corners that sea has (0: water by bearing only). `front`: how far the ranges stand before their foot, for the land that
+ *  goes on between the two; on a phone none does, and they stand as they always have. */
+const PANO_VERT = (sea: number, front: number) => /* glsl */`
 attribute vec3 color;
 ${sea ? 'attribute vec3 water;\nvarying vec3 vWater;\n' : ''}attribute vec4 far;       // x: distance (m; < 0 = skirt row: fraction of the horizon distance), y: haze multiplier, z: depth layer, w: how much of it covers what lies behind (left out, it is 1); 2 more on a mountain's rock
 uniform float uBase, uK, uSkirtMin, uSkyDepth;
@@ -539,7 +549,7 @@ void main(){
   vec4 p = projectionMatrix * viewMatrix * vec4(wp, 1.0);
   // a fixed depth just in front of the sky dome (sky-depth.ts), nearer ranges a hair in front of farther ones, the foot below
   // the horizon behind the land that goes on past the view (beyond.ts)
-  float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${STACK.foot.toExponential()} : ${STACK.ranges.toExponential()} - far.z * ${RANGE_STEP.toExponential()});
+  float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${STACK.foot.toExponential()} : ${front.toExponential()} - far.z * ${RANGE_STEP.toExponential()});
   p.z = zn * p.w;
   gl_Position = p;
   vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vGoes = far.z > 0.0 ? 0.0 : D; vRises = e + 2.0 * sqrt(camH * uK); vFarTo = wp - cameraPosition;${sea ? ' vWater = water;' : ''}
@@ -684,7 +694,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uBase: { value: m.constants.base }, uK: { value: FALLS }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: num(P.visibility, 70000) }, uLight: { value: 1 }, uNearCap: { value: AIR_CAP_M }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
   if (sea) (uniforms as Record<string, { value: unknown }>).uSea = { value: sea.map(([x, z]) => new THREE.Vector2(x, z)) };
   Object.assign(uniforms, FAR_SKY, { uSkyDepth: SKY_DEPTH }); (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
-  const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT(sea?.length ?? 0), fragmentShader: PANO_FRAG(sea?.length ?? 0), uniforms, fog: true, side: THREE.DoubleSide, ...(goesOn && { blending: THREE.CustomBlending, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }) });   // solid (drawn before the sky), but thin at the ranges' foot
+  const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT(sea?.length ?? 0, goesOn ? STACK.ranges : 0), fragmentShader: PANO_FRAG(sea?.length ?? 0), uniforms, fog: true, side: THREE.DoubleSide, ...(goesOn && { blending: THREE.CustomBlending, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }) });   // solid (drawn before the sky), but thin at the ranges' foot
   LONG_AIR.uFarHaze.value.setRGB(...haze); LONG_AIR.uFarVis.value = uniforms.uVis.value as number;   // the land under it has the same
   const mesh = new THREE.Mesh(g, mat);
   airFrom = mesh; mesh.name = 'panorama'; mesh.frustumCulled = false; mesh.renderOrder = 1e6 - 1; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
