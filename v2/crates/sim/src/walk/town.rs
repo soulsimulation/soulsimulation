@@ -1407,7 +1407,7 @@ impl Town {
     }
 
     /// Each prepared class's route map and buildings, as the edit guard keeps them (#6285, `crate::edit::safety`).
-    pub(crate) fn class_maps(&self) -> impl Iterator<Item = (Size, &Map, &[Building])> {
+    pub fn class_maps(&self) -> impl Iterator<Item = (Size, &Map, &[Building])> {
         self.classes
             .iter()
             .map(|(&size, g)| (size, &g.map, g.buildings.as_slice()))
