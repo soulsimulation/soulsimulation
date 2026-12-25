@@ -78,10 +78,15 @@ const SOFT = (() => {
       gravel: { type: 'number', min: 0, max: 1, default: 0, doc: 'small stones thrown over it, and no plates' },
       way: { type: 'json', doc: '[[x, z, half its width], ...], 2 to 24 points: along where it was worn' } } };
 })();
+/** The library's desert scrub for low tufts: drawn near by only, and not on a phone. */
+const LOW = (() => {
+  const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/desert.json`, 'utf8')).find((d) => d.name === 'core-desert-scrub' && d.version === 1);
+  return { ...core, name: 'low-scrub', version: 1, extends: 'core/desert-scrub@1', description: 'Low dry tufts in loose groups, drawn near by only.', params: { ...core.params, small: { type: 'bool', default: true, doc: 'drawn only as far as a tuft can be made out, and not on a phone' } } };
+})();
 const past = (poly, m) => { const xs = poly.map(([x]) => x); return `${Math.max(...xs) > BOX[2] + m ? 'e' : ''}${Math.min(...xs) < BOX[0] - m ? 'w' : ''}`; };
 const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' || tone === 'yard' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
 const land = [
-  { op: 'define', def: SOFT },
+  { op: 'define', def: SOFT }, { op: 'define', def: LOW },
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
   ...area('core/lake@1', 'salton-sea', [...L.COAST, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: L.SEA_DEPTH, edge: L.SEA_EDGE },
     { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
@@ -113,9 +118,9 @@ const land = [
   ...area('core/desert-scrub@1', 'town-bushes', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.0005, cluster: 0.5, minHeight: 0.3, maxHeight: 1.1, grass: 6 }),
   ...area('core/desert-scrub@1', 'basin-fan', L.FAN, { density: 0.003, ...thick }),
   // where people come down to the shore: dry tufts in loose groups with bare ground between them, and stones the water left
-  ...area('core/desert-scrub@1', 'flats-tufts', L.NEAR_FLATS, { density: 0.00014, cluster: 1, veins: 0.2, minHeight: 0.2, maxHeight: 0.55, grass: 14, gradient: 0 }),
-  ...area('core/rock-field@1', 'flats-stones', L.NEAR_FLATS, { density: 0.003, cluster: 0.85, minSpacing: 0.4, palette: [{ kind: 'rock', weight: 1, scale: [0.04, 0.15] }] }),
-  ...area('core/rock-field@1', 'town-stones', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.003, cluster: 0.7, minSpacing: 0.6, palette: [{ kind: 'rock', weight: 1, scale: [0.06, 0.2] }] }),
+  ...area('low-scrub@1', 'flats-tufts', L.NEAR_FLATS, { density: 0.00014, cluster: 1, veins: 0.2, minHeight: 0.2, maxHeight: 0.55, grass: 14, gradient: 0 }),
+  ...area('core/rock-field@1', 'flats-stones', L.NEAR_FLATS, { density: 0.003, cluster: 0.85, minSpacing: 0.4, palette: [{ kind: 'rock', weight: 1, scale: [0.04, 0.15], small: true }] }),
+  ...area('core/rock-field@1', 'town-stones', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.003, cluster: 0.7, minSpacing: 0.6, palette: [{ kind: 'rock', weight: 1, scale: [0.06, 0.2], small: true }] }),
 ];
 // A later batch of mars-two speaks of this scrub by its name: where no wash is inside the box, its old patch stays.
 if (!land.some((o) => o.name === 'scrub-toward-the-wash')) land.push({ ...was('scrub-toward-the-wash'), shape: { area: cut([[300, -600], [600, -600], [600, 500], [300, 500]]) } });
