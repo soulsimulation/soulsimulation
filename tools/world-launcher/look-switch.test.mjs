@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openLauncher } from './launcher.mjs';
@@ -23,6 +23,8 @@ test('no file, an empty, damaged or strange one: the page\'s own default, one li
     assert.deepEqual([of('eden'), of('eden'), of('mars')], [{}, {}, {}], text.slice(0, 20)); assert.equal(said.length, 1, text.slice(0, 20)); assert.match(said[0], UNUSABLE);
   }
   good(); rmSync(file); mkdirSync(file); assert.deepEqual([of('eden'), of('eden')], [{}, {}], 'a folder in its place'); assert.equal(said.length, 1); assert.match(said[0], UNUSABLE);
+  // saved so that only its owner may read it, then mended: the same file, size and time, and yet it counts again (root may read anything)
+  if (process.getuid?.() !== 0) { good(); chmodSync(file, 0o000); assert.deepEqual([of('eden'), of('eden')], [{}, {}]); assert.equal(said.length, 1); assert.match(said[0], UNUSABLE); chmodSync(file, 0o644); assert.deepEqual(of('eden'), { look: 'off' }); }
   good(); rmSync(file); assert.deepEqual([of('eden'), of('eden')], [{}, {}]); assert.deepEqual([said.length, /is gone/.test(said[0])], [1, true]);
 });
 
@@ -65,7 +67,8 @@ test('the command writes one world, keeps the others, turns on only a world that
   assert.deepEqual(run('eden', 'default'), { fresh: 'on', old: 'off' }); const kept = readFileSync(file, 'utf8');
   for (const [a, status] of [[['edne', 'on'], 1], [['eden', 'maybe'], 2], [['eden'], 2], [['</script>', 'off'], 2], [['__proto__', 'off'], 2]]) assert.equal(spawnSync(process.execPath, args(...a)).status, status, a.join(' '));
   assert.equal(readFileSync(file, 'utf8'), kept, 'a refusal writes nothing');
-  writeFileSync(file, '{'); assert.deepEqual(run('eden', 'off'), { eden: 'off' });
+  const damaged = '{"fresh":"on","old":"off",}'; writeFileSync(file, damaged); const mended = spawnSync(process.execPath, args('eden', 'off'), { encoding: 'utf8' });
+  assert.deepEqual([mended.status, JSON.parse(mended.stdout)], [0, { eden: 'off' }]); assert.match(mended.stderr, /\.damaged/); assert.equal(readFileSync(`${file}.damaged`, 'utf8'), damaged, 'what the others were set to is kept');
   // the way back does not hang on lists that may be damaged or gone: it is done, with a warning
   for (const spoil of [() => { writeFileSync(binding, '{'); writeFileSync(join(dir, 'worlds.json'), '{"worlds":7}'); }, () => writeFileSync(binding, '{"worlds":[null,7,{"canonicalSlug":"x","routesFile":7}]}'), () => { rmSync(binding); rmSync(join(dir, 'worlds.json')); rmSync(routesFile); }]) {
     spoil(); const off = spawnSync(process.execPath, args('mars', 'off'), { encoding: 'utf8' });

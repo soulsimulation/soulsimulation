@@ -6,7 +6,7 @@
 //   sudo node tools/world-launcher/look-switch.mjs                      what the file says now
 // `on` is refused for a slug that is no world of the binding, its routes table or the registry. `off` and `default` are the way back
 // and always work: a slug not found there is only warned about, as those lists may be what is damaged. Only root writes the file.
-import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { bindingsOf } from './cutover.mjs';
@@ -33,7 +33,7 @@ export function lookSwitch({ file = LOOK_SWITCH, log = () => {}, now = () => per
     if (now() - checked < 1000) return;
     checked = now();
     let key = null, problem = null;
-    try { const st = statSync(file); key = `${st.ino}:${st.size}:${st.mtimeMs}`; } catch (e) { if (e.code !== 'ENOENT') key = problem = String(e.code); }
+    try { const st = statSync(file); key = `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`; } catch (e) { if (e.code !== 'ENOENT') key = problem = String(e.code); }
     if (key === seen) return;
     const had = seen !== null; seen = key; looks = new Map();
     if (key !== null && !problem) try {
@@ -55,8 +55,10 @@ export const switchedLook = (looks, slug, says) => {
 if (isMain(import.meta.url)) { // production runs it through /srv/sim-worlds/production, a link to the live release
   const argv = process.argv.slice(2), arg = (name, fallback) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv.splice(i, 2)[1]; };
   const file = arg('--file', LOOK_SWITCH), bindingFile = arg('--binding', '/etc/souls/cutover-binding.json'), data = arg('--data', '/srv/sim-worlds-data/production'), [slug, says] = argv;
-  const now = () => { try { return readLooks(file).looks; } catch (e) { if (e.code !== 'ENOENT') console.error(`${file} could not be used (${e.code ?? e.message}): it is written anew`); return new Map(); } };
-  if (!argv.length) { console.log(JSON.stringify(Object.fromEntries(now()))); process.exit(0); }
+  const now = () => { try { return readLooks(file).looks; } catch (e) { if (e.code !== 'ENOENT') console.error(`${file} could not be used (${e.code ?? e.message})`); return e.code === 'ENOENT' ? new Map() : null; } };
+  /** What a damaged file said of the other worlds is not lost unseen: it is kept beside it. */
+  const setAside = () => { try { const st = statSync(file); if (!st.isFile() || st.size > 1 << 24) throw Error('nothing to keep'); copyFileSync(file, `${file}.damaged`); console.error(`it is written anew; what it said is in ${file}.damaged: set the other worlds again`); } catch { console.error('it is written anew: set the other worlds again'); } return new Map(); };
+  if (!argv.length) { console.log(JSON.stringify(Object.fromEntries(now() ?? []))); process.exit(0); }
   if (argv.length !== 2 || !['on', 'off', 'default'].includes(says)) { console.error('usage: look-switch.mjs [--file <file>] [<slug> on|off|default]'); process.exit(2); }
   const worlds = new Set(), json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
   try { for (const b of bindingsOf(json(bindingFile))) { if (b?.canonicalSlug) worlds.add(b.canonicalSlug); for (const s of Object.keys((b?.routesFile && json(b.routesFile)?.worlds) || {})) worlds.add(s); } } catch { /* no such list */ }
@@ -66,7 +68,7 @@ if (isMain(import.meta.url)) { // production runs it through /srv/sim-worlds/pro
     if (says === 'on') { console.error(`no world ${JSON.stringify(slug)} found here; nothing changed`); process.exit(1); }
     console.error(`warning: no world ${JSON.stringify(slug)} found in the binding, the routes table or the registry; done as asked, check the name`);
   }
-  const out = switchedLook(now(), slug, says);
+  const out = switchedLook(now() ?? setAside(), slug, says);
   writeFileSync(`${file}.new`, JSON.stringify(out, null, 1) + '\n', { flush: true }); chmodSync(`${file}.new`, 0o644); /* whatever root's umask */ renameSync(`${file}.new`, file);
   console.log(JSON.stringify(out));
 }
