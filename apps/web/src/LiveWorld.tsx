@@ -982,6 +982,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       post?.ask(renderer,scene);  // #10212: before the scene's: they are few and short, and the first picture needs every one
       await compileSceneAsync(renderer,scene,camera,3000,owner?.abort.signal??abort.signal);
       if(owner&&active())await warmReadyProgramMetadata(renderer,active,owner.abort.signal);
+      if(newWorld&&post&&!shotMode&&!eyes&&!abort.signal.aborted&&!arrivalOver())lookNext.opens();
     };
     const animate = () => {
       officeGuardFrom.copy(camera.position);
@@ -1445,8 +1446,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(!eyes)shadowTurns.next(renderer.shadowMap,light.sun,quality.shadowEvery);  // the shadow map every n-th frame, and hardly ever while the sun gives nothing
       if(!waterDetailOff&&!holdDraw)try{waterDetail.applyUnderwater(scene,camera,renderer.domElement);}catch{}  // a camera under the water: gradual fog and tint (restored after the draw)
       if((!holdDraw||warmFrame)&&entityLayer.motionInstancing){fixtureInstances.track(scene);entityLayer.motionInstancer.sync();}  /* PERF-BATCH round 2: moving things and the engine's boats draw as instances */
-      if(holdDraw){/* nothing to show yet */}else{
-if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer.decideCuts(camera);if(batchEnabled)staticBatches.withRender(()=>entityBatchEnabled&&entityBatchDraw?entityBatches.withRender(draw,stillRevision()):draw());else if(entityBatchEnabled&&entityBatchDraw)entityBatches.withRender(draw,stillRevision());else draw();if(lookNext.look?.on)lookNext.look.collect();if(afterNextDraw){const f=afterNextDraw;afterNextDraw=null;f();}if(posterFrames<2&&earlyPosterShown()&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&++posterFrames===2)requestAnimationFrame(removeEarlyPoster);/* P7d: the early renderer's poster goes once two frames of ours are on screen under it */if(earlyPending&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&--earlyPending===0)requestAnimationFrame(()=>{if(!abort.signal.aborted)earlyArrival.mark();});}  // P7 fix: two frames drawn with nothing covering the canvas, then the next frame (the second is on screen) lifts the card
+      if(holdDraw){/* nothing to show yet */}else{lookNext.begins();
+if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer.decideCuts(camera);if(batchEnabled)staticBatches.withRender(()=>entityBatchEnabled&&entityBatchDraw?entityBatches.withRender(draw,stillRevision()):draw());else if(entityBatchEnabled&&entityBatchDraw)entityBatches.withRender(draw,stillRevision());else draw();if(lookNext.look?.on)lookNext.look.collect();lookNext.ends(light.baked);if(afterNextDraw){const f=afterNextDraw;afterNextDraw=null;f();}if(posterFrames<2&&earlyPosterShown()&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&++posterFrames===2)requestAnimationFrame(removeEarlyPoster);/* P7d: the early renderer's poster goes once two frames of ours are on screen under it */if(earlyPending&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&--earlyPending===0)requestAnimationFrame(()=>{if(!abort.signal.aborted)earlyArrival.mark();});}  // P7 fix: two frames drawn with nothing covering the canvas, then the next frame (the second is on screen) lifts the card
       if(!holdDraw)cameraLog?.frame();  // C03: the frame just drawn
       shadowDetail?.restore();
       waterDetail.restoreUnderwater();

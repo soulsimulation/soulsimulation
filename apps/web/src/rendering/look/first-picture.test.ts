@@ -9,6 +9,7 @@ import { ScenePasses } from './scene-passes.ts';
 import { pageTarget, WorldPost, sceneFinish } from '../WorldLook.ts';
 import { resolveLook } from './record.ts';
 import { LookNext } from './runtime.ts';
+import { LookSwitch } from './first-load.ts';
 import { GroundLight, type GroundLightNow } from './ground-light.ts';
 import { quiet } from './ground/stones.ts';
 import { registerLookFrame } from './registry.ts';
@@ -179,6 +180,23 @@ void test('without the look too: the page\'s own screen passes are asked for wit
   };
   const now = await visit(true), before = await visit(false);
   assert.equal(before.held - now.held, 3); assert.equal(now.linked - before.linked, 1, 'the last pass once more for the other kind of target, and nothing else in vain'); assert.equal(now.asked, 4);
+});
+
+void test('without the look too: behind the cover a frame begins with a few programs, nobody waits for one, and then all is three\'s own again', async (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now);
+  const visit = async (tier: 'full' | 'phone', arrives = true) => {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), sun = new THREE.DirectionalLight(), own = renderer.renderBufferDirect, look = new LookSwitch({ worldId: 'none', tier, search: '', renderer, scene, available: true });
+    renderer.shadowMap.enabled = true;
+    for (let i = 0; i < 20; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
+    if (arrives) await new Promise((r) => { setTimeout(r, 20); }); // its code
+    await compileSceneAsync(renderer, scene, camera, -1); seen.ready = true; for (const p of renderer.info.programs!) (p as unknown as { isReady(): boolean }).isReady(); seen.ready = false;
+    look.opens(); const waited = look.waiting, frames: number[] = []; if (!waited) { look.begins(); renderer.render(scene, camera); look.ends(sun); }
+    while (look.waiting && frames.length < 60) { now += 50; const was = seen.drawn; look.begins(); renderer.render(scene, camera); look.ends(sun); frames.push(seen.drawn - was); if (frames.length === 3) seen.ready = true; }
+    const { held } = seen, was = seen.drawn; renderer.render(scene, camera); assert.equal(renderer.renderBufferDirect, own); const out = { waited, frames, held, last: seen.drawn - was, again: sun.userData.stillChanged as number | undefined }; look.dispose(); return out;
+  };
+  const now3 = await visit('full'), ever = await visit('phone'), late = await visit('full', false);
+  assert.equal(now3.waited, true); assert.ok(now3.frames[0] <= 4, `${now3.frames}: a few at first`); assert.ok(now3.frames.length > 3 && now3.frames.length < 30, `${now3.frames}`); assert.equal(now3.held, 0); assert.ok(now3.again! > 0, 'the shadows are drawn again until they are whole');
+  assert.deepEqual([ever.waited, ever.frames], [false, []], 'phones as ever'); assert.ok(ever.held > 0, 'which waits for the shadows\' programs'); assert.equal(now3.last, ever.last, 'the same picture'); assert.equal(late.waited, false, 'its code is not there yet: as ever, too');
 });
 
 void test('the rest is linked after the cover, once for each way a material is drawn, and nobody waits; what is there is not linked again', async () => {

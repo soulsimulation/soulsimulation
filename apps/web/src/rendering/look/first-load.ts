@@ -5,6 +5,7 @@
 import type * as THREE from 'three';
 import type { LookRecord, LookValues } from './record.ts';
 import type { LookNext, LookNextOptions } from './runtime.ts';
+import type { FirstPicture } from './first-picture.ts';
 import { holdOwn, letOwn, lookHere, manyIn, ownMayWait, ownModels } from './first-names.ts';
 import { siteLook } from '../../inline-config.ts';
 export { lookNextWanted } from './first-names.ts';
@@ -16,11 +17,14 @@ export class LookSwitch {
   private closed = false; private failed = false;
   private readonly options: LookNextOptions;
   private readonly load: () => Promise<{ LookNext: typeof LookNext }>;
+  /** Without the look: spreads the first draws of the page's first picture over its frames, behind the cover. Null on phones, until its code
+   *  is here, and once that picture is whole. */
+  private first: FirstPicture | null = null;
   constructor(options: LookNextOptions, load: () => Promise<{ LookNext: typeof LookNext }> = () => import('./runtime.ts'), site = siteLook) {
     const tier = options.available ? lookHere(options.worldId, options.tier, options.search, site) : null, wanted = tier !== null;
     this.options = { ...options, tier: tier ?? options.tier, on: wanted }; this.load = load;
     manyIn(options.worldId, wanted && ownMayWait(tier, options.search));
-    if (wanted) void this.fetch();
+    if (wanted) void this.fetch(); else if (options.available && options.tier === 'full') void import('./first-picture.ts').then((m) => { if (!this.closed) this.first = new m.FirstPicture(); }, () => { /* then in one frame, as ever */ });
   }
   /** Asked for once. Whatever goes wrong, the page goes on without the look and says so once. */
   private fetch(): Promise<LookNext | null> {
@@ -42,8 +46,18 @@ export class LookSwitch {
   /** It is on, or its code is on its way: what the page draws without it now is drawn with programs nobody needs again. */
   get coming(): boolean { return this.look ? this.look.on : !!this.code && !this.failed; }
   /** The first picture is not whole yet: the page's cover stays. */
-  get waiting(): boolean { return this.look?.waiting ?? false; }
-  dispose() { this.closed = true; this.look?.dispose(); this.look = null; for (const o of ownModels.values()) clearTimeout(o.timer); ownModels.clear(); }
+  get waiting(): boolean { return this.look?.waiting ?? this.first?.waiting ?? false; }
+  /** Without the look, behind the cover, once the scene's programs were asked for. The driver ends its work on a program in the first draw with
+   *  it: all of them in one frame held the page, and the cover with it, for one to three seconds. From here on a frame begins with a few. */
+  opens() { const { first } = this, { renderer } = this.options; if (first && !this.look && !this.code && first.attach(renderer)) first.start(); }
+  /** Round each draw of the page. `sun`: the light whose shadow of still things is kept, if there is one. */
+  begins() { if (this.first?.waiting) { this.first.frame(); this.first.drawing(this.options.scene); } }
+  ends(sun?: THREE.Object3D | null) {
+    const { first } = this; if (!first?.waiting) return;
+    const whole = first.over((anew) => { this.options.renderer.shadowMap.needsUpdate = true; if (anew && sun) sun.userData.stillChanged = ((sun.userData.stillChanged as number | undefined) ?? 0) + 1; });
+    if (whole) { first.detach(); this.first = null; }
+  }
+  dispose() { this.closed = true; this.first?.detach(); this.first = null; this.look?.dispose(); this.look = null; for (const o of ownModels.values()) clearTimeout(o.timer); ownModels.clear(); }
 
   /** What a `?shot` page offers the proof tool as `window.__soulsLookNext`: off against on, and value against value, in one
    *  page. Both calls fetch the look's code first if need be: wait for their promise. `record` is null until then. */
