@@ -298,11 +298,28 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
     assert!(whole.contains(&hidden), "the creator holds the hidden mug");
     assert!(!strangers.contains(&hidden), "the operator does not");
 
+    // The creator's undo with no name takes back the creator's own newest edit, the operator's its own.
+    for (ws, actor, n) in [(&mut theirs, creator, 4), (&mut ops, operator, 3)] {
+        for asked in [Asked::Undo, Asked::Redo] {
+            let n = n + u64::from(asked == Asked::Redo);
+            let (got, _) = send(ws, asked_intent(&w, actor, n, at, &asked)).await;
+            assert_eq!((got.kind, got.detail.as_str()), (1, ""), "{got:?}");
+        }
+    }
+    let told = kept(&mut theirs, asked(creator, 6)).await;
+    let turned: Vec<_> = told.iter().map(|e| (e.by, e.turned_by)).collect();
+    let (its, whose) = (Some(id), Some(maker.1));
+    assert_eq!(turned, [(its, its), (whose, whose), (whose, None)]);
+
     // The creator undoes the operator's edit by name, and is told whose it was and who took it back.
-    let undo = asked_intent(&w, creator, 4, at, &Asked::UndoOf(told[0].first));
+    let undo = asked_intent(&w, creator, 7, at, &Asked::UndoOf(told[0].first));
     let (undone, _) = send(&mut theirs, undo).await;
     assert_eq!(undone.kind, 1, "{undone:?}");
-    let told = kept(&mut theirs, asked(creator, 5)).await;
+    assert_eq!(
+        undone.detail,
+        "an operator of this site made that edit, less than a minute before"
+    );
+    let told = kept(&mut theirs, asked(creator, 8)).await;
     let theirs_undone = told.iter().find(|e| e.by == Some(id)).expect("still kept");
     assert_eq!(
         (theirs_undone.state, theirs_undone.turned_by),
@@ -318,18 +335,18 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
     walk(&mut souls, &w, w.souls[0], 1, sx, sz);
     assert_eq!(socket_end(&mut souls).kind, 1, "the Soul's walk ends");
     let op = wall(&w, sx, sz);
-    let (got, _) = send(&mut ops, edit_intent(&w, operator, 3, undone.version, op)).await;
+    let (got, _) = send(&mut ops, edit_intent(&w, operator, 5, undone.version, op)).await;
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
 
     // The role taken: the very next edit is refused, in words, whatever token is still held. The creator edits on.
     let away = |x: i64| wall(&w, x, 30 * M);
     site.take(&ada);
     let op = away(-20 * M);
-    let (got, _) = send(&mut ops, edit_intent(&w, operator, 4, got.version, op)).await;
+    let (got, _) = send(&mut ops, edit_intent(&w, operator, 6, got.version, op)).await;
     assert_eq!((got.kind, got.reason.as_str()), (2, "not-an-operator"));
     assert!(got.detail.contains("nothing was changed"), "{got:?}");
     let op = away(-20 * M);
-    let (got, _) = send(&mut theirs, edit_intent(&w, creator, 6, got.version, op)).await;
+    let (got, _) = send(&mut theirs, edit_intent(&w, creator, 9, got.version, op)).await;
     assert_eq!(got.kind, 1, "the creator's wall: {got:?}");
     let (status, _) = exchanged(&base, "operator:test:Ada").await;
     assert_eq!(status, 403);
@@ -340,7 +357,7 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
     std::fs::rename(&bucket, d.join("bucket.away")).unwrap();
     std::fs::write(&bucket, b"").unwrap();
     let op = away(-16 * M);
-    let (got, _) = send(&mut ops, edit_intent(&w, operator, 5, got.version, op)).await;
+    let (got, _) = send(&mut ops, edit_intent(&w, operator, 7, got.version, op)).await;
     assert_eq!(
         (got.kind, got.reason.as_str()),
         (2, "operator.not-confirmed")
