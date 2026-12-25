@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { addShadowProxy, trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { levelSource, placeModel, type PlacedModel } from '../../gen-mesh/placed-models.ts';
+import { WorldVisibilityInstances } from '../../WorldVisibilityInstances.ts';
 import { detailLevels, distanceTo, measureShape, pickLevel, type AssetLevels } from './detail-levels.ts';
 import type { LookFrameContext } from './registry.ts';
 
@@ -80,4 +81,19 @@ void test('a file whose casters were merged into one shadow casts it again when 
   const shadow = () => { (hook.onBeforeShadow as () => void)(); const cast = proxy.visible; (hook.onBeforeRender as () => void)(); return cast; };
   assert.ok(shadow()); await v.run(500); assert.notEqual(v.drawn(), v.model); shadow();
   await v.run(90000, 3); assert.equal(v.drawn(), v.model); assert.ok(shadow()); assert.ok(!proxy.visible);
+});
+
+void test('the page\'s own rays meet a level by the cells of the placed file: the same hits, for a small share of the triangles (#10655)', async (t) => {
+  levelSource.load = async () => file(new THREE.BoxGeometry(200, 60, 200), new THREE.MeshStandardMaterial());
+  const v = view(t, file(new THREE.BoxGeometry(200, 60, 200, 100, 30, 100), new THREE.MeshStandardMaterial({ name: 'clay', side: THREE.DoubleSide })), { levels: [{ of: 'clay', levels: [{ file: sha('a'), triangles: 100 }] }] });
+  await v.run(60000); assert.notEqual(v.drawn(), v.model); v.thing.position.set(7, 0, 3); v.scene.updateMatrixWorld(true);
+  const stock = THREE.Ray.prototype.intersectTriangle, rays = new WorldVisibilityInstances(); let n = 0; t.after(() => { THREE.Ray.prototype.intersectTriangle = stock; });
+  THREE.Ray.prototype.intersectTriangle = function (...a) { n++; return stock.apply(this, a); };
+  let plainly = 0, cells = 0, met = 0;
+  for (let i = 0; i < 40; i++) {
+    const a = i * 0.7, from = new THREE.Vector3(Math.cos(a) * 600, (i % 7) * 12 - 20, Math.sin(a) * 600), ray = new THREE.Raycaster(from, new THREE.Vector3(Math.sin(i) * 90, 5, Math.cos(i) * 90).sub(from).normalize(), 0, i % 2 ? 900 : Infinity);
+    n = 0; const want = ray.intersectObject(v.scene, true)[0]; plainly += n; n = 0; const got = rays.nearest([v.scene], ray)[0]; cells += n;
+    assert.equal(got?.object, want?.object); assert.equal(got?.faceIndex === undefined, want?.faceIndex === undefined); if (want) { met++; assert.ok(Math.abs(got!.distance - want.distance) < 1e-6); }
+  }
+  t.diagnostic(`triangles tried by 40 rays: ${plainly}, by cells ${cells}`); assert.ok(met > 20); assert.ok(cells < plainly / 20);
 });
