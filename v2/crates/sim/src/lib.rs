@@ -20,6 +20,7 @@ pub mod gesture;
 pub mod ground;
 pub mod host;
 pub mod index;
+pub use replica::laps;
 pub mod life;
 pub mod links;
 pub mod log;

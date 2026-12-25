@@ -74,15 +74,41 @@ pub(super) fn fields_with(
             && m.len == len
             && m.rows == rows
     };
+    let say = |what: &str| {
+        let bytes: usize = rows.iter().map(encoded_len).sum();
+        let near = |m: &Made| {
+            format!(
+                "(of {:p} {} rows {} len {:?})",
+                m.of.as_ptr(),
+                m.of.strong_count(),
+                if m.rows == rows { "same" } else { "other" },
+                m.len
+            )
+        };
+        let kept: Vec<String> = last().iter().map(near).collect();
+        eprintln!(
+            "ROWED {what} on {:?} of {:p} x{} field {field} rows {} bytes {bytes} len {len:?} kept {}",
+            std::thread::current().name().unwrap_or("?"),
+            Arc::as_ptr(fields),
+            Arc::strong_count(fields),
+            rows.len(),
+            kept.join(" ")
+        );
+    };
+    let hit = last().iter().any(|m| same(&m));
+    say(if hit { "HIT" } else { "MISS" });
     if let Some(m) = last().iter().find(same) {
         return Ok(Some(Arc::clone(&m.to)));
     }
+    crate::laps::lap("rowed: looked");
     let to = Arc::new(but(
         fields,
         field,
         crate::effects::rows_into(Some(now), rows, len)?,
     ));
+    crate::laps::lap("rowed: MADE");
     forget();
+    crate::laps::lap("rowed: forgot");
     let mut kept = last();
     let oldest = (kept.len() == KEPT).then(|| kept.pop_front());
     kept.push_back(Made {
@@ -94,6 +120,7 @@ pub(super) fn fields_with(
     });
     drop(kept);
     drop(oldest);
+    crate::laps::lap("rowed: kept");
     Ok(Some(to))
 }
 

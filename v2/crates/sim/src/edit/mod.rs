@@ -468,9 +468,12 @@ pub fn commit_guarded_classes_with(
     judge: impl FnOnce(&Replica, &[Effect]) -> Result<(), Refused>,
 ) -> Result<Committed, Refused> {
     let (names, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
-    judge(live, &effects)?;
+crate::laps::lap("live guards");
+judge(live, &effects)?;
+crate::laps::lap("live judge");
     let part = write_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))?;
-    Ok(Committed { part, names })
+crate::laps::lap("live write");
+Ok(Committed { part, names })
 }
 
 /// #8271: a check-only edit, judged as [`commit_guarded_classes`] would judge it, with `live` left as it was: the

@@ -912,6 +912,14 @@ impl Tree {
         // Fields a copy of the tree holds too are written to a copy, without the value this one replaces.
         let fields = &self.nodes[slot as usize].fields;
         if Arc::strong_count(fields) > 1 {
+            if fields.contains_key(&25) {
+                eprintln!(
+                    "ROWED SET on {:?} of {:p} x{} field {field}",
+                    std::thread::current().name().unwrap_or("?"),
+                    Arc::as_ptr(fields),
+                    Arc::strong_count(fields)
+                );
+            }
             let to = Arc::new(rowed::but(fields, field, to));
             return self.set_fields(slot, field, to, squares);
         }
@@ -1248,6 +1256,7 @@ impl Tree {
                 ),
             );
         }
+        crate::laps::lap("tree: entries");
         let mut value = None;
         if result.is_ok() {
             match then() {
@@ -1262,7 +1271,9 @@ impl Tree {
             self.dead.clear();
             return Err(e);
         }
+        crate::laps::lap("tree: then");
         self.undo.clear();
+        crate::laps::lap("tree: undo dropped");
         for slot in std::mem::take(&mut self.dead) {
             self.release(slot);
         }
