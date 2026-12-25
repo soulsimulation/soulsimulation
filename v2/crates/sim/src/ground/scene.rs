@@ -312,6 +312,12 @@ pub struct Terrain {
 /// The side of a terrain's tiles, µm, and each one's (tx, tz).
 pub type Keys = (i64, Vec<(i64, i64)>);
 
+/// The (tx, tz) of a terrain's tile as a row of its ground's tiles holds it.
+pub fn tile_key(tile: &Value) -> Option<(i64, i64)> {
+    let r = row(tile);
+    Some((r.first().and_then(int)?, r.get(1).and_then(int)?))
+}
+
 /// The box of the tile (tx, tz) of a terrain of tiles `side` µm a side, `[x0, z0, x1, z1]` µm.
 pub fn tile_box(side: i64, (tx, tz): (i64, i64)) -> [i64; 4] {
     let (x0, z0) = (tx.saturating_mul(side), tz.saturating_mul(side));
@@ -844,10 +850,8 @@ impl Terrain {
             .checked_mul(1000)
             .filter(|s| *s > 0)
             .ok_or("a terrain tile of no size")?;
-        let key = |r| match (row(r).first().and_then(int), row(r).get(1).and_then(int)) {
-            (Some(tx), Some(tz)) => Ok((tx, tz)),
-            _ => Err("a terrain tile is [tx, tz, heights, classes]".to_owned()),
-        };
+        let wrong = || "a terrain tile is [tx, tz, heights, classes]".to_owned();
+        let key = |r| tile_key(r).ok_or_else(wrong);
         let keys = row(rows).iter().map(key).collect::<Result<_, _>>()?;
         Ok(Some((side, keys)))
     }

@@ -15,6 +15,8 @@
 //!   taken back, what only makes sense with it aside, so the older edits are not shut.
 //! - **Bounded.** The searches of one undo make [`safety::SEARCH_TESTS`] tests together at most and are [`MOST`] at most,
 //!   and the undo is looked at whole again as [`LOOKS`] and [`ROUNDS`] say. What is not settled by then stays too.
+//! - **Ground stays under what stands on it by now** (#10541): an undo that takes tiles off the open ground from under a
+//!   thing leaves the ground as it is, by the same rule as a shape that something else stands in ([`safety::from_under`]).
 //! - Not here: a body in the way, which the guard judges for the spot found (`super::check`).
 
 use super::{part_from, part_on, refused};
@@ -57,6 +59,8 @@ pub struct World<'a> {
     /// Its open ground.
     pub ground: Id,
     pub entries: &'a Arc<Json>,
+    /// The bodies on it, which the guard judges and nothing here gives way to.
+    pub bodies: &'a [Id],
 }
 
 /// What an undo or a redo writes, and those of its things that go nowhere but where it puts them.
@@ -303,10 +307,23 @@ pub fn settle(
     stood: &Stood,
     without: impl Fn(&Held) -> Result<Writes, Refused>,
 ) -> Result<Settled, Refused> {
-    let World { copy, ground, .. } = *w;
+    let World {
+        copy,
+        ground,
+        bodies,
+        ..
+    } = *w;
     let unchecked = |e: String| refused("edit.unsafe-check", e);
     let (mut effects, mut exact) = writes;
     let (mut asides, mut held) = (Asides::new(), Held::default());
+    if posed(&effects).1.contains(&ground) {
+        let part = part_on(copy, effects.clone())?;
+        let by = safety::from_under(copy, ground, &part, (stood, bodies)).map_err(unchecked)?;
+        if by.is_some() {
+            held.shapes.insert(ground, by);
+            (effects, exact) = without(&held)?;
+        }
+    }
     let tests = Cell::new(SEARCH_TESTS);
     // What was in the way of each at its place, and the spots it had since.
     let mut had: BTreeMap<Id, (InWay, Vec<Vec3>)> = BTreeMap::new();

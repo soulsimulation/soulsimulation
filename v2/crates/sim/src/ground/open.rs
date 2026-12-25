@@ -692,6 +692,35 @@ fn reach(tree: &Tree, gh: Handle, h: Handle) -> Result<Option<[i64; 4]>, String>
         .map(|x| [x.pos.x, x.pos.z, x.pos.x, x.pos.z]))
 }
 
+/// The children of the open ground `ground` of `tree` that stand on one of the tiles `on` of its terrain, `side` µm a side
+/// (#10541): by their geometry, close about it ([`reaches`]), or by their origin where they have none. What only touches a
+/// tile's edge does not stand on it.
+pub fn standing_on(
+    tree: &Tree,
+    ground: Id,
+    (side, on): (i64, &BTreeSet<(i64, i64)>),
+) -> Result<Vec<Id>, String> {
+    let gh = tree.handle(ground).ok_or("no such ground")?;
+    let tiles = |from: i64, to: i64| {
+        let first = from.div_euclid(side);
+        first..=(to - 1).div_euclid(side).max(first)
+    };
+    let meets =
+        |b: &[i64; 4]| tiles(b[0], b[2]).any(|i| tiles(b[1], b[3]).any(|j| on.contains(&(i, j))));
+    let mut out = Vec::new();
+    for &c in tree.children(gh).unwrap_or(&[]) {
+        let mut boxes = reaches(&Scene::of_child(tree, gh, c, None)?);
+        if boxes.is_empty() {
+            let at = xform_to(tree, c, gh).ok().map(|x| [x.pos.x, x.pos.z]);
+            boxes.extend(at.map(|[x, z]| [x, z, x, z]));
+        }
+        if boxes.iter().any(meets) {
+            out.extend(tree.node(c).map(|n| n.id()));
+        }
+    }
+    Ok(out)
+}
+
 /// The square (i, j) as a box, µm.
 fn square_bb((i, j): (i32, i32)) -> [i64; 4] {
     let s = SQUARE * 1000;

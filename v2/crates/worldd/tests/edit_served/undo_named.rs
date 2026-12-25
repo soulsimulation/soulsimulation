@@ -78,7 +78,7 @@ async fn an_undo_that_names_its_edit_takes_that_one_back_and_no_other() {
     assert!(refused(&got, "undo.not-kept"), "{got:?}");
     let now = kept_in(&ask(0, Asked::Kept(None)).await.1);
     let states: Vec<_> = now.iter().map(|e| e.state).collect();
-    assert_eq!(states, [State::Undone, State::Made, State::Made]);
+    assert_eq!(states, [State::Undone, State::Redone, State::Made]);
     assert_eq!([now[1].first, now[2].first], [a, b], "the build stands");
 
     // A redo names the undone one the same way.
@@ -225,64 +225,231 @@ async fn an_undo_by_name_takes_no_seat_from_under_anybody_nor_twice_nor_half() {
     assert_eq!(stand(), [false, false, true], "it stands whole");
 }
 
-/// Land laid on in two edits, and a wall that the creator builds on the outer one's: neither edit's undo takes ground from
-/// under it, and both say that the ground stays. The wall gone, each goes by its name, the outer first, and the old ground
-/// is back to the bit.
-#[test]
-fn an_undo_by_name_takes_no_land_from_under_what_was_built_on_it() {
-    let d = scratch("undo-named-land");
-    let w = seed(&d, &edge_walk::passage_world_and(&[]), 1, (15, 8));
-    let (id, maker) = creator(0xc6);
-    static_creator(&w, id);
-    let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
-    s.line("listening ", 120);
-    let mut edits = connect_socket(&socket);
-    let (mut sequence, mut version) = (0, 0);
-    let mut ask = |asked: Asked| {
+/// The creator's edits on the world's socket, each asked again while the world has moved on since it was planned.
+struct Asks<'a> {
+    w: &'a Seeded,
+    maker: Actor,
+    socket: UnixStream,
+    sequence: u64,
+    version: u64,
+}
+
+const TILES: u64 = sim::ground::scene::F_TILES;
+
+impl Asks<'_> {
+    fn ask(&mut self, asked: Asked) -> Got {
         loop {
-            sequence += 1;
-            let bytes = asked_intent(&w, maker, sequence, version, &asked);
+            self.sequence += 1;
+            let bytes = asked_intent(self.w, self.maker, self.sequence, self.version, &asked);
             let long = u32::try_from(bytes.len()).unwrap();
-            edits.write_all(&long.to_be_bytes()).unwrap();
-            edits.write_all(&bytes).unwrap();
-            let got = socket_answer(&mut edits);
-            version = version.max(got.version);
-            if got.reason != "edit.stale" {
-                println!("[land] {} {} {} {:?}", got.kind, got.reason, got.detail, got.left);
+            self.socket.write_all(&long.to_be_bytes()).unwrap();
+            self.socket.write_all(&bytes).unwrap();
+            let got = socket_answer(&mut self.socket);
+            self.version = self.version.max(got.version);
+            if !["edit.stale", "edit.body-stale"].contains(&&*got.reason) {
+                println!("[land] {got:?}");
                 return got;
             }
         }
-    };
-    const TILES: u64 = sim::ground::scene::F_TILES;
-    let ground = || {
-        let world = served_copy(&w).0;
-        let node = world.tree().node(world.tree().handle(w.ground).unwrap());
+    }
+
+    /// One that is done whole.
+    fn done(&mut self, asked: Asked) -> Got {
+        let got = self.ask(asked);
+        assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
+        got
+    }
+
+    /// One flat tile more of the ground, by its edit's number.
+    fn lay(&mut self, tx: i64, tz: i64) -> u64 {
+        let flat = [Value::Bytes(vec![0; 16]), Value::Bytes(vec![0])];
+        let tile = Value::Array([int(tx), int(tz)].into_iter().chain(flat).collect());
+        let (node, field, rows) = (Ref::Node(self.w.ground), TILES, vec![tile]);
+        let op = Op::Rows { node, field, rows };
+        self.done(Asked::Batch(vec![op], None)).entries[0]
+    }
+
+    /// The tiles of the open ground.
+    fn ground(&self) -> Vec<Value> {
+        let world = served_copy(self.w).0;
+        let node = world
+            .tree()
+            .node(world.tree().handle(self.w.ground).unwrap());
         match node.unwrap().fields().get(&TILES) {
             Some(Value::Array(rows)) => rows.clone(),
             _ => panic!("the ground's tiles"),
         }
-    };
-    let old = ground();
-    let mut lay = |tx: i64| {
-        let zeros = || [Value::Bytes(vec![0; 16]), Value::Bytes(vec![0])];
-        let tile = |tz: i64| Value::Array([int(tx), int(tz)].into_iter().chain(zeros()).collect());
-        let (node, rows) = (Ref::Node(w.ground), vec![tile(-1), tile(0)]);
-        let field = TILES;
-        let got = ask(Asked::Batch(vec![Op::Rows { node, field, rows }], None));
-        assert_eq!(got.kind, 1, "land: {got:?}");
-        got.entries[0]
-    };
-    let (inner, outer) = (lay(1), lay(2));
-    let got = ask(Asked::Batch(vec![wall(&w, 80 * M, 16 * M)], None));
-    assert_eq!(got.kind, 1, "a wall on the outer land: {got:?}");
-    let (built, all) = (got.entries[0], ground());
-    assert_eq!(all.len(), old.len() + 4);
-
-    for (what, first) in [("inner", inner), ("outer", outer)] {
-        let got = ask(Asked::UndoOf(first));
-        assert!(ground() == all, "the {what} land stands: {got:?}");
     }
-    let got = ask(Asked::UndoOf(built));
-    assert_eq!((got.kind, got.left.len()), (1, 0), "the wall goes: {got:?}");
+
+    /// The undo of the edit `land` takes no ground from under `on`, and says so.
+    fn stays_under(&mut self, land: u64, on: Id) {
+        let was = self.ground();
+        let got = self.ask(Asked::UndoOf(land));
+        assert!(self.ground() == was, "the land stands: {got:?}");
+        let [(thing, fact, field, why, by)] = &got.left[..] else {
+            panic!("one fact stays: {got:?}")
+        };
+        let said = (*thing, fact.as_str(), *field, why.as_str(), *by);
+        let ground = self.w.ground;
+        assert_eq!(said, (ground, "field", Some(TILES), "taken", Some(on)));
+    }
+}
+
+/// Land laid on in an edit, and a wall that the creator builds on it: the undo that names that edit takes no ground from
+/// under it. The wall gone, the same undo is refused while a Soul stands there, who stands on; and with nobody there it
+/// brings the old ground back to the bit. Once more it says that it can't.
+#[test]
+fn an_undo_by_name_takes_no_land_from_under_a_wall_or_a_soul() {
+    let d = scratch("undo-named-land");
+    let w = seed(&d, &edge_walk::passage_world_and(&[]), 1, (24, 8));
+    let (id, maker) = creator(0xc6);
+    static_creator(&w, id);
+    let at = d.join("s");
+    let s = serve_with(&w, &at, None);
+    s.line("listening ", 120);
+    let (sequence, version) = (0, 0);
+    let mut asks = Asks {
+        w: &w,
+        maker,
+        socket: connect_socket(&at),
+        sequence,
+        version,
+    };
+    let old = asks.ground();
+    let land = asks.lay(1, 0);
+    let ops = vec![wall(&w, 48 * M, 16 * M)];
+    let built = asks.done(Asked::Batch(ops, None));
+    asks.stays_under(land, built.names[&1]);
+    asks.done(Asked::UndoOf(built.entries[0]));
+
+    let mut soul = connect_socket(&at);
+    let long = Duration::from_secs(60);
+    soul.set_read_timeout(Some(long)).unwrap();
+    walk(&mut soul, &w, w.souls[0], 1, 40 * M, 8 * M);
+    let got = socket_end(&mut soul);
+    assert_eq!(got.kind, 1, "it walks onto the new land: {got:?}");
+    let all = asks.ground();
+    let got = asks.ask(Asked::UndoOf(land));
+    assert_eq!(got.kind, 2, "a Soul stands there: {got:?}");
+    assert!(asks.ground() == all, "it stands on");
+    walk(&mut soul, &w, w.souls[0], 2, 24 * M, 8 * M);
+    let got = socket_end(&mut soul);
+    assert_eq!(got.kind, 1, "and walks back: {got:?}");
+    asks.done(Asked::UndoOf(land));
+    assert!(asks.ground() == old, "the old ground, to the bit");
+    let got = asks.ask(Asked::UndoOf(land));
+    assert_eq!((got.kind, got.reason.as_str()), (2, "undo.nothing"));
+}
+
+/// New land stays under each sort of thing that came on it later, wherever that thing's own origin is: a crate, a road
+/// that is only its line, and one that is only the floor it holds. Each of them taken away by hand, by an edit of the
+/// creator's own, the same undo named once more takes the land.
+#[test]
+fn an_undo_by_name_takes_no_land_from_under_a_crate_a_road_or_a_floor() {
+    use import_eden::{F_LINE, F_LINE_WIDTH};
+    use replica::kinds::defined;
+    const WAY: &[u8] = br#"{"format":"souls-entry/1","kind":"yard:way","owner":"thing","state":{},"children":{"thing":{"kind":"thing","most":256},"floor":{"kind":"eden:floor","most":256}}}"#;
+    let text = edge_walk::passage_world_and(&[]);
+    let im = import_eden::load(&text).unwrap();
+    let mut kinds = im.rules.kinds.keys();
+    let floor = kinds.find(|k| k.starts_with("eden:floor@")).unwrap();
+    let floor = Name::new(floor).unwrap();
+    let thing = Name::new(&defined::read(WAY, &|_| false).unwrap().full).unwrap();
+    let d = scratch("undo-named-road");
+    let w = seed(&d, &text, 1, (24, 8));
+    let (id, maker) = creator(0xc7);
+    static_creator(&w, id);
+    let at = d.join("s");
+    let s = serve_with(&w, &at, None);
+    s.line("listening ", 120);
+    let (sequence, version) = (0, 0);
+    let mut asks = Asks {
+        w: &w,
+        maker,
+        socket: connect_socket(&at),
+        sequence,
+        version,
+    };
+    // Definitions that a ground without any gets, as the first of an addition's edits brings them, go again whole.
+    let row = ["souls:hut@1", "{}"].map(|s| Value::Bytes(s.as_bytes().to_vec()));
+    let to = Value::Array(vec![Value::Array(row.to_vec())]);
+    let (node, field) = (Ref::Node(w.ground), import_eden::F_DEF_BODIES);
+    let op = Op::Set { node, field, to };
+    let drawn = asks.done(Asked::Batch(vec![op], None)).entries[0];
+    asks.done(Asked::UndoOf(drawn));
+
+    let define = Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(WAY.to_vec()))]),
+    };
+    asks.done(Asked::Batch(vec![define], None));
+
+    let old = asks.ground();
+    let land = asks.lay(1, 0);
+    // The middle of the new tile, mm; the road comes from the old land.
+    let (from, x, z) = (18_000, 48_000, 16_000);
+    let list = |v: &[i64]| Value::Array(v.iter().map(|n| int(*n)).collect());
+    let put = |name: u64, kind: &Name, parent: Ref, x: i64, fields: Vec<(u64, Value)>| Op::Place {
+        name,
+        kind: kind.clone(),
+        parent,
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x * 1000, 0, z * 1000 * i64::from(x != 0)),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: fields.into_iter().collect(),
+    };
+    let on = Ref::Node(w.ground);
+    let line = Value::Array(vec![list(&[from, z]), list(&[x, z])]);
+    let ring = [
+        [-1_000, -1_000],
+        [30_000, -1_000],
+        [30_000, 1_000],
+        [-1_000, 1_000],
+    ];
+    let ring = ring.iter().map(|p| list(p)).collect();
+    let top = Value::Array(vec![Value::Array(vec![int(0), Value::Array(ring)])]);
+    let mut deck = put(
+        2,
+        &floor,
+        Ref::New(1),
+        0,
+        vec![(replica::select::F_SURFACES, top)],
+    );
+    if let Op::Place { at, .. } = &mut deck {
+        at.support = Support::None;
+    }
+    for ops in [
+        vec![put(1, &w.wall, on, x, vec![])],
+        vec![put(
+            1,
+            &thing,
+            on,
+            0,
+            vec![(F_LINE, line), (F_LINE_WIDTH, int(2_000))],
+        )],
+        vec![put(1, &thing, on, from, vec![]), deck],
+    ] {
+        let laid = asks.done(Asked::Batch(ops, None)).names[&1];
+        asks.stays_under(land, laid);
+        let node = Ref::Node(laid);
+        asks.done(Asked::Batch(vec![Op::Remove { node }], None));
+    }
+    asks.done(Asked::UndoOf(land));
+    assert!(asks.ground() == old, "the old ground, to the bit");
 }

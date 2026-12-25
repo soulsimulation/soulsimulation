@@ -413,7 +413,10 @@ where it stepped off.
     before it refuses the question unread, `intent.edit-not-a-batch`. An undo or a redo may name the edit it means
     (#10541) by its `first` in that list, `{5: 1, 9: first}`: the world turns that one, wherever it is among those
     kept, and no other. What a newer edit wrote stays as it is, with the thing it is on, and is named like whatever else
-    stayed. One that is not there to turn, for it was turned already, is refused `undo.not-kept`. So one sent a second
+    stayed. Where all of it stays, by what somebody put or changed there since, the answer says so and the edit is not
+    turned: named again once that is gone, it is taken back. Named or not, an undo takes no ground from under what stands
+    on it by now: the ground's tiles stay and are named with that thing (`taken`), but for what stood there before that
+    ground was laid. One that is not there to turn, for it was turned already, is refused `undo.not-kept`. So one sent a second
     time after a late answer, or after an edit from the creator's other window, never reaches an edit that was not
     meant. A world before it refuses `9` unread, as above.
     This adds a kind and two optional answer fields and changes no other kind's bytes
