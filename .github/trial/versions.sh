@@ -1,0 +1,23 @@
+#!/bin/bash
+# TRIAL, never merged: the same crowd in the same Eden on two versions, in turn on one machine. Run from the repository's root.
+set -eo pipefail
+O=/data/gene/n9; LIVE=5ecdeeb2b187eb5838f6ce2b619badea3fe437a3; HERE=$PWD; W=$O/work/live; R=$O/runs/versions; mkdir -p "$O/work" "$R"
+T() { echo "== $1 $(date -u +%T) load $(cut -d' ' -f1 /proc/loadavg)"; }
+git worktree prune; rm -rf "$W"; git worktree add -q --detach "$W" $LIVE
+trap 'cd "$HERE"; git worktree remove --force "$W"' EXIT
+F=$O/facts-live; mkdir -p "$F"
+if [ ! -f "$F/eden.spots.json" ]; then
+  (cd "$W" && pnpm install --frozen-lockfile --ignore-scripts --store-dir "$O/pnpm-store" --reporter=append-only 2>&1 | tail -2
+   node v2/tools/bench/act-cost/facts.mjs --template worlds/templates/eden-2026.json --map content/worlds/eden/map.json --out "$F/eden.json" --spots "$F/eden.spots.json")
+fi
+T build
+build() { (cd "$1/v2" && CARGO_TARGET_DIR=$2 CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release -p worldd -p bench --bin worldd --bin act-cost 2>&1 | tail -4); sha256sum "$2/release/worldd" | cut -c1-16; }
+build "$W" "$O/target-live"; build "$HERE" "$CARGO_TARGET_DIR"
+n=0
+for arm in ${ORDER:-live main main live}; do n=$((n+1))
+  case $arm in live) D=$W B=$O/target-live/release ;; main) D=$HERE B=$CARGO_TARGET_DIR/release ;; esac
+  T "$arm $n"; rm -rf "$R/$arm-$n"; mkdir -p "$R/$arm-$n"
+  "$B/act-cost" "$F/eden.json" "$F/eden.spots.json" "$D/content/kinds" "$R/$arm-$n/out" --secs 20 --souls "${SOULS:-20,100}" --phases rest,carry,walk --stock "$W/content/worlds/eden/stock.json" 2>&1 | tee "$R/$arm-$n/said.txt" || { echo "RED $arm"; tail -20 "$R/$arm-$n/out/worldd.log"; }
+  rm -rf "$R/$arm-$n/out/w"
+done
+T done
