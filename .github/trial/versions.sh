@@ -1,7 +1,7 @@
 #!/bin/bash
 # TRIAL, never merged: the same crowd in the same Eden on two versions, in turn on one machine. Run from the repository's root.
 set -eo pipefail
-O=/data/gene/n9; LIVE=5ecdeeb2b187eb5838f6ce2b619badea3fe437a3; HERE=$PWD; W=$O/work/live; R=$O/runs/versions; mkdir -p "$O/work" "$R"
+O=${O:-/data/gene/n9}; LIVE=5ecdeeb2b187eb5838f6ce2b619badea3fe437a3; HERE=$PWD; W=$O/work/live; R=$O/runs/versions; mkdir -p "$O/work" "$R"
 T() { echo "== $1 $(date -u +%T) load $(cut -d' ' -f1 /proc/loadavg)"; }
 rm -rf "$W"; git worktree add -q --detach "$W" $LIVE
 trap 'cd "$HERE"; git worktree remove --force "$W"' EXIT
@@ -18,7 +18,7 @@ n=0
 for arm in ${ORDER:-live main main live}; do n=$((n+1))
   case $arm in live) D=$W B=$O/target-live/release ;; main) D=$HERE B=$CARGO_TARGET_DIR/release ;; esac
   T "$arm $n"; rm -rf "$R/$arm-$n"; mkdir -p "$R/$arm-$n"
-  "$B/act-cost" "$F/eden.json" "$F/eden.spots.json" "$D/content/kinds" "$R/$arm-$n/out" --secs 20 --souls "${SOULS:-20,100}" --phases rest,carry,walk --stock "$W/content/worlds/eden/stock.json" 2>&1 | tee "$R/$arm-$n/said.txt" || { echo "RED $arm"; tail -20 "$R/$arm-$n/out/worldd.log"; }
+  "$B/act-cost" "$F/eden.json" "$F/eden.spots.json" "$D/content/kinds" "$R/$arm-$n/out" --secs 20 --souls "${SOULS:-20,100}" --phases "${PHASES:-rest,carry,walk}" --stock "$W/content/worlds/eden/stock.json" 2>&1 | tee "$R/$arm-$n/said.txt" || { echo "RED $arm"; tail -20 "$R/$arm-$n/out/worldd.log"; }
   rm -rf "$R/$arm-$n/out/w"
 done
 T done
