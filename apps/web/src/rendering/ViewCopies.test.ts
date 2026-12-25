@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { ViewCopies } from './ViewCopies.ts';
+
+const field = (places: readonly THREE.Vector3[], colour = false): THREE.InstancedMesh => {
+  const g = new THREE.IcosahedronGeometry(0.5, 8), m = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial(), Math.max(4, places.length));
+  places.forEach((p, i) => { m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p)); if (colour) m.setColorAt(i, new THREE.Color(i / 10, 0, 0)); });
+  m.count = places.length; m.computeBoundingSphere(); return m as THREE.InstancedMesh;
+};
+const ahead = new THREE.Vector3(0, 0, -20), behind = new THREE.Vector3(0, 0, 20), aside = new THREE.Vector3(80, 0, -10), near = new THREE.Vector3(3, 0, -10);
+function world(m: THREE.InstancedMesh) {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1.6, 0.1, 500), copies = new ViewCopies(); scene.add(m, copies.group, camera); scene.updateMatrixWorld(true);
+  const hook = (which: 'onBeforeRender' | 'onAfterRender', by: THREE.Camera = camera) => (m[which] as unknown as (...a: unknown[]) => void).call(m, null, scene, by, m.geometry, m.material, null);
+  /** What the picture draws of it: the x and z of each copy. */
+  const drawn = (by: THREE.Camera = camera) => { hook('onBeforeRender', by); const at = new THREE.Matrix4(), out = Array.from({ length: m.count }, (_, i) => { m.getMatrixAt(i, at); return [at.elements[12], at.elements[14]].join(); }); hook('onAfterRender', by); return out; };
+  return { scene, camera, copies, drawn };
+}
+const many = [ahead, behind, aside, near, behind, ahead, behind, aside];
+
+test('the picture draws the copies in view, in their order; everyone else finds them all', () => {
+  const m = field(many, true), whole = m.instanceMatrix, tint = m.instanceColor, { scene, camera, copies, drawn } = world(m);
+  copies.apply(scene, camera);
+  assert.equal(m.count, 8); assert.equal(m.instanceMatrix, whole);   // as the shadow maps and still things see it
+  assert.deepEqual(drawn(), ['0,-20', '3,-10', '0,-20']);
+  assert.equal(m.count, 8); assert.equal(m.instanceMatrix, whole); assert.equal(m.instanceColor, tint);
+  assert.equal(drawn(new THREE.PerspectiveCamera()).length, 8);   // a mirror's camera
+  copies.restore(); assert.equal(drawn().length, 8);   // and a picture nobody prepared
+  const carrier = copies.group.children[0] as THREE.InstancedMesh, red = new THREE.Color(); carrier.getColorAt(1, red); assert.ok(Math.abs(red.r - 0.3) < 1e-6);
+  assert.equal((carrier.material as THREE.Material).visible, false); assert.equal(carrier.count, 0); assert.equal(carrier.castShadow, false);
+  assert.equal(copies.stats.drawn, 3); assert.equal(copies.stats.copies, 8);
+});
+test('a turn of the camera brings the others; small steps keep the list', () => {
+  const m = field(many), { scene, camera, copies, drawn } = world(m);
+  copies.apply(scene, camera); drawn(); copies.restore(); const lists = copies.stats.lists;
+  camera.rotation.y = 0.01; copies.apply(scene, camera); assert.equal(copies.stats.lists, lists); copies.restore();
+  camera.rotation.y = Math.PI; copies.apply(scene, camera); assert.deepEqual(drawn(), ['0,20', '0,20', '0,20']); copies.restore();
+});
+test('no copy is missed at any step between two lists', () => {
+  const places = Array.from({ length: 400 }, (_, i) => new THREE.Vector3(Math.sin(i * 2.4) * (3 + i / 3), Math.cos(i) * 2, Math.cos(i * 2.4) * (3 + i / 3))), m = field(places), { scene, camera, copies, drawn } = world(m);
+  const frustum = new THREE.Frustum(), ball = new THREE.Sphere(new THREE.Vector3(), 0.5);
+  for (let step = 0; step < 300; step++) {
+    camera.position.set(step * 0.11, 0, Math.sin(step / 9)); camera.rotation.y = step * 0.013; copies.apply(scene, camera); const seen = new Set(drawn()); copies.restore();
+    frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const p of places) if (frustum.intersectsSphere(ball.set(p, 0.5))) assert.ok(seen.has([Math.fround(p.x), Math.fround(p.z)].join()), `step ${step}`);
+  }
+  assert.ok(copies.stats.lists < 150);
+});
+test('a copy moved after the list was made: that picture draws them all, the next the right ones', () => {
+  const m = field(many), { scene, camera, copies, drawn } = world(m);
+  copies.apply(scene, camera); m.setMatrixAt(1, new THREE.Matrix4().makeTranslation(1, 0, -30)); m.instanceMatrix.needsUpdate = true;
+  assert.equal(drawn().length, 8); copies.restore();
+  copies.apply(scene, camera); assert.deepEqual(drawn(), ['0,-20', '1,-30', '3,-10', '0,-20']); copies.restore();
+  m.geometry = new THREE.IcosahedronGeometry(200, 8); copies.apply(scene, camera); assert.equal(drawn().length, 8); copies.restore();   // another shape, larger: all in view
+});
+test('left alone: few triangles, copies with more than a place, a drawing with a hook of its own; and let go when it leaves', () => {
+  const small = field(many); small.geometry = new THREE.BoxGeometry(); const own = field(many); own.geometry.setAttribute('rank', new THREE.InstancedBufferAttribute(new Float32Array(8), 1)); const hooked = field(many); const hook = hooked.onBeforeRender = () => {}, m = field(many);
+  const { scene, camera, copies, drawn } = world(m); scene.add(small, own, hooked); copies.apply(scene, camera); copies.restore();
+  assert.equal(copies.group.children.length, 1); assert.equal(hooked.onBeforeRender, hook);
+  m.removeFromParent(); for (let i = 0; i < 121; i++) { copies.apply(scene, camera); copies.restore(); }
+  assert.equal(copies.group.children.length, 0); assert.equal(Object.hasOwn(m, 'onBeforeRender'), false); assert.equal(drawn().length, 8);
+});
