@@ -15,7 +15,9 @@ const byDoor = HOMES.map(({ what, p, r }) => { const [x, z, turn] = BY_DOOR[what
 const streets = [['a', '1st'], ['e', '2nd'], ['e', '4th'], ['g', '3rd']].map(([a, z]) => ({ op: 'place', def: 'street-light@1', p: [r2(X(a) - 6.8), r2(Z(z) + 6.8)], r: r3(Math.PI * 0.75) }));
 export const lights = [
   ...byDoor, ...streets,
-  { op: 'place', def: 'lit-arrow@1', p: [r2(T.INN.at[0] - 24.5), r2(T.INN.at[1] + 4.5)], r: 0 },
+  // the arrow clear of the inn's own sign, as one comes up Avenue A; two bulbs under the inn's porch
+  { op: 'place', def: 'lit-arrow@1', p: [r2(T.INN.at[0] - 21.5), r2(T.INN.at[1] + 10.5)], r: 0 },
+  ...[-2.3, 2.3].map((b) => ({ op: 'place', def: 'door-lamp@1', p: [r2(T.INN.at[0] - 4.58), r2(T.INN.at[1] + b)], r: r3(-Math.PI / 2) })),
   { op: 'place', def: 'street-light@1', p: [r2(T.MARKET.at[0] - 13), r2(T.MARKET.at[1] + 9.5)], r: r3(Math.PI * 0.75) },
   { op: 'place', def: 'street-light@1', p: [r2(T.CAFE.at[0] - 11.5), r2(T.CAFE.at[1] - 10)], r: r3(Math.PI * 0.25) },
 ];
