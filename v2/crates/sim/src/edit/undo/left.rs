@@ -70,6 +70,8 @@ pub enum Fact {
 pub enum Why {
     /// It has changed since, by whom when the history saw it.
     Changed(Option<Actor>),
+    /// A newer edit that stands wrote it.
+    Edited,
     /// This is in it, or stands on it, put there since.
     Holds(Id),
     /// Things are still of the kind it defines.
@@ -870,7 +872,7 @@ impl Since {
     }
 
     /// Who changed `fact` of `id` last: since an edit, when it reads otherwise than that edit left it.
-    fn by(&self, id: Id, fact: Fact) -> Option<Actor> {
+    pub(super) fn by(&self, id: Id, fact: Fact) -> Option<Actor> {
         self.0.get(&id)?.1.get(&fact).copied()
     }
 }
@@ -924,7 +926,7 @@ fn then(
             Change::Set { field, .. } => Fact::Field(*field),
             _ => Fact::Place,
         };
-        return Ok(Then::Stays(vec![(fact, Why::Changed(None))]));
+        return Ok(Then::Stays(vec![(fact, Why::Edited)]));
     }
     let now = reads(unset, change, beside);
     let as_left = now == left.reads || stands_as(tree, node, &left.reads, beside);
