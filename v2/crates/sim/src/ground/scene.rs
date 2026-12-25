@@ -913,6 +913,26 @@ impl Terrain {
         }))
     }
 
+    /// The same terrain with the tiles `rows` in place of its own there, and without those of `gone`; its tops none.
+    pub fn with_rows(&self, rows: &[Value], gone: &[Value]) -> Result<Terrain, String> {
+        let side = u64::try_from(self.side / 1000).map_err(|e| e.to_string())?;
+        let fields = BTreeMap::from([
+            (F_TILE_SIZE, Value::Uint(side)),
+            (F_TILES, Value::Array(rows.to_vec())),
+        ]);
+        let written = Terrain::read(&fields, None, Some(self))?.ok_or("tiles of no size")?;
+        let mut tiles = self.tiles.clone();
+        for tile in gone.iter().filter_map(tile_key) {
+            tiles.remove(&tile);
+        }
+        tiles.extend(written.tiles);
+        Ok(Terrain {
+            side: self.side,
+            tiles,
+            tops: Default::default(),
+        })
+    }
+
     /// The same terrain with the tops of the ground cover `covers` (the open ground's frame, µm) over it: inside one,
     /// [`Terrain::height_at`] reads the highest top there when it lies above the terrain. Its tiles stay shared.
     pub fn with_tops(&self, covers: &[Surface]) -> Terrain {

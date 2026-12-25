@@ -22,6 +22,10 @@
 //!     batch does not move by exactly that change (a pose change written in the batch, never a silent move).
 //!   - [`MALFORMED`]: the tiles cannot be read, their size changes, or their sample counts differ.
 //! - **The heights compared** are N1's samples: a cell changes when one of its four corners does.
+//! - **An undo and a redo are asked the same** ([`undone`], #10541), of what stands there by now: a Soul's body refuses
+//!   them for as long as it does; a building, or a thing at rest that they don't move, keeps the ground as it is, named
+//!   with it. Then what the edit had put on the ground as it had shaped it, and the places it had laid there, stay as
+//!   well ([`lies_otherwise`]): none of them hangs over the ground or is in it, and the edit can be undone later, whole.
 //!
 //! Not here: erosion, tides, weather that changes movement, a terrain edit under a body that is not standing on the
 //! open ground (a body in a seat is judged by G2's in-use rule, as the seat's move is), a landform that only adds a
@@ -33,11 +37,12 @@ mod tests;
 use super::safety::Who;
 use crate::ground::open::stands_where;
 use crate::ground::scene::{
-    F_SURFACES, F_TILE_SIZE, F_TILES, FLOOR, PLACE, ROOM, Terrain, tile_box, tiles_box, xform_to,
+    F_SURFACES, F_TILE_SIZE, F_TILES, FLOOR, PLACE, ROOM, Terrain, tile_box, tile_key, tiles_box,
+    xform_to,
 };
 use crate::ground::{HUMAN_RADIUS, MARGIN};
 use replica::apply::Replica;
-use replica::edit::{Checked, Op, Ref, Refused};
+use replica::edit::{Checked, Op, Ref, Refused, merged_rows, row_at};
 use replica::effects::{Body, Change, ChangeRec, Header, Part};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -46,6 +51,7 @@ use replica::read::Read;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{plain, show};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// A Soul's body stands where the ground changes.
 pub const UNDER_SOUL: &str = "edit.terrain-under-soul";
@@ -122,23 +128,25 @@ fn tiles(tree: &Tree, g: Handle) -> Result<(Option<i64>, Tiles), String> {
     let node = tree.node(g).ok_or("the open ground is gone")?;
     let f = node.fields();
     let size = f.get(&F_TILE_SIZE).and_then(int);
-    let mut out = Tiles::new();
-    for r in f.get(&F_TILES).map(row).unwrap_or(&[]) {
-        let [tx, tz, Value::Bytes(h), Value::Bytes(c)] = row(r) else {
-            return Err("a terrain tile is [tx, tz, heights, classes]".into());
-        };
-        let n = c.len().isqrt();
-        if n == 0 || n * n != c.len() || h.len() != (n + 1) * (n + 1) * 4 {
-            return Err("a terrain tile's heights and classes do not agree".into());
-        }
-        let heights = h
-            .chunks_exact(4)
-            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect();
-        let key = (int(tx).ok_or("a tile's tx")?, int(tz).ok_or("a tile's tz")?);
-        out.insert(key, (n, heights));
+    let all = f.get(&F_TILES).map(row).unwrap_or(&[]).iter();
+    Ok((size, all.map(tile).collect::<Result<_, _>>()?))
+}
+
+/// One tile of the open ground, from its row.
+fn tile(r: &Value) -> Result<((i64, i64), (usize, Vec<i32>)), String> {
+    let [tx, tz, Value::Bytes(h), Value::Bytes(c)] = row(r) else {
+        return Err("a terrain tile is [tx, tz, heights, classes]".into());
+    };
+    let n = c.len().isqrt();
+    if n == 0 || n * n != c.len() || h.len() != (n + 1) * (n + 1) * 4 {
+        return Err("a terrain tile's heights and classes do not agree".into());
     }
-    Ok((size, out))
+    let heights = h
+        .chunks_exact(4)
+        .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    let key = (int(tx).ok_or("a tile's tx")?, int(tz).ok_or("a tile's tz")?);
+    Ok((key, (n, heights)))
 }
 
 /// The cells, by global index, whose corners differ between `old` and `new` (a missing tile is flat at 0), and their
@@ -485,13 +493,41 @@ pub fn guard(
         gone: (size * 1000, gone),
         unsettled: Vec::new(),
     };
-    let (t0, t1) = (
-        Terrain::of(before, ground).map_err(bad)?,
-        Terrain::of(&after, ground).map_err(bad)?,
-    );
+    let mut unsettled = Vec::new();
+    for (id, how) in stands(before, &after, ground, &guard).map_err(bad)? {
+        match how {
+            Stands::Building => {
+                return Err(refused(
+                    UNDER_BUILDING,
+                    format!("{} stands where the ground changes", show(id)),
+                ));
+            }
+            Stands::Rests(want) => unsettled.push((id, want)),
+        }
+    }
+    Ok(Some(Guard { unsettled, ..guard }))
+}
+
+/// How a thing stands on the open ground where its heights change.
+enum Stands {
+    Building,
+    /// It rests there, and is not moved with the ground, which would have it at this height, µm.
+    Rests(i64),
+}
+
+/// The things on the open ground `ground` of `before` that stand where `after`, the world with the change that `guard` is
+/// of, has it higher or lower: each building, and each thing at rest that it doesn't move by just that.
+fn stands(
+    before: &Tree,
+    after: &Tree,
+    ground: Id,
+    guard: &Guard,
+) -> Result<Vec<(Id, Stands)>, String> {
+    let gb = before.handle(ground).ok_or("no open ground")?;
+    let (t0, t1) = (Terrain::of(before, ground)?, Terrain::of(after, ground)?);
     let height =
         |t: &Option<Terrain>, p: Vec3| t.as_ref().and_then(|t| t.height_at(p.x, p.z)).unwrap_or(0);
-    let mut unsettled = Vec::new();
+    let mut out = Vec::new();
     for &c in before.children(gb).unwrap_or(&[]) {
         let Some(node) = before.node(c) else { continue };
         if plain(node.kind().as_str()) == PLACE {
@@ -499,13 +535,11 @@ pub fn guard(
         }
         let floors = building(before, c);
         if !floors.is_empty() {
-            let bb = bounds(before, gb, &floors).map_err(bad)?;
+            let bb = bounds(before, gb, &floors)?;
+            // One that stands on ground that is taken out is named for that.
             let named = guard.on.iter().any(|(t, _)| *t == node.id());
             if bb[0] <= bb[2] && !named && guard.meets(bb) {
-                return Err(refused(
-                    UNDER_BUILDING,
-                    format!("{} stands where the ground changes", show(node.id())),
-                ));
+                out.push((node.id(), Stands::Building));
             }
             continue;
         }
@@ -526,8 +560,115 @@ pub fn guard(
                 && q.orientation == p.orientation
         });
         if !lifted {
-            unsettled.push((node.id(), want));
+            out.push((node.id(), Stands::Rests(want)));
         }
     }
-    Ok(Some(Guard { unsettled, ..guard }))
+    Ok(out)
+}
+
+/// Where `after` has the open ground `ground` higher or lower than `before`: the guard of an undo or a redo, that
+/// refuses it for the Souls that stand there; none where it is as high everywhere. Only tiles that differ are read.
+fn apart(before: &Tree, after: &Tree, ground: Id) -> Result<Option<Guard>, String> {
+    type Rows<'a> = BTreeMap<(i64, i64), &'a Value>;
+    fn by_key(tiles: Option<&Value>) -> Rows<'_> {
+        let rows = tiles.map(row).unwrap_or(&[]).iter();
+        rows.filter_map(|r| Some((tile_key(r)?, r))).collect()
+    }
+    let fields = |t: &Tree| {
+        let n = t.handle(ground).and_then(|h| t.node(h));
+        n.map(|n| Arc::clone(n.shared_fields()))
+            .ok_or("the open ground is gone")
+    };
+    let (old, new) = (fields(before)?, fields(after)?);
+    let size = match [&new, &old].map(|f| f.get(&F_TILE_SIZE).and_then(int)) {
+        // Of the ground's first tiles, whose undo leaves none.
+        [Some(size), None] | [None, Some(size)] => size,
+        [Some(size), Some(was)] if size == was => size,
+        // No edit gives tiles another size ([`MALFORMED`]).
+        _ => return Ok(None),
+    };
+    let (was, now) = (by_key(old.get(&F_TILES)), by_key(new.get(&F_TILES)));
+    let other = |a: &Rows<'_>, b: &Rows<'_>| {
+        let rows = a.iter().filter(|(k, r)| b.get(*k) != Some(*r));
+        rows.map(|(_, r)| tile(r)).collect::<Result<Tiles, _>>()
+    };
+    let (n, cells) = changed(&other(&was, &now)?, &other(&now, &was)?)?;
+    if cells.is_empty() || size <= 0 {
+        return Ok(None);
+    }
+    Ok(Some(Guard {
+        ground,
+        cell: size * 1000 / n as i64,
+        cells,
+        on: Vec::new(),
+        gone: (size * 1000, BTreeSet::new()),
+        unsettled: Vec::new(),
+    }))
+}
+
+/// Off the clock: what the would-be `part` of an undo or a redo finds where it makes the open ground `ground` of `copy`
+/// higher or lower. The guard that refuses it for the Souls that stand there; and the first building there, or the first
+/// thing that rests there and that the part puts nowhere, not a body among `bodies`, which that guard judges.
+pub fn undone(
+    copy: &Replica,
+    ground: Id,
+    part: &Part,
+    bodies: &[Id],
+) -> Result<(Option<Guard>, Option<Id>), String> {
+    let before = copy.tree();
+    let mut after = before.frozen();
+    after.apply(copy.header(), part).map_err(|r| r.detail)?;
+    let Some(guard) = apart(before, &after, ground)? else {
+        return Ok((None, None));
+    };
+    let at = |t: &Tree, id: Id| {
+        let n = t.node(t.handle(id)?)?;
+        Some((n.parent(), n.slot(), n.place()))
+    };
+    let stays = |id: &Id| !bodies.contains(id) && at(before, *id) == at(&after, *id);
+    let all = stands(before, &after, ground, &guard)?;
+    let first = all.into_iter().map(|(id, _)| id).find(stays);
+    Ok((Some(guard), first))
+}
+
+/// The open ground whose tiles `change` writes, and whether a point on it, µm, would be higher, lower or on it at all only
+/// once that is written, or only until then: what was put there for the one ground is not where the other is. None for any
+/// other change.
+pub(super) fn lies_otherwise(tree: &Tree, change: &Change) -> Option<(Id, impl Fn(Vec3) -> bool)> {
+    let (Change::Set {
+        node,
+        field: F_TILES,
+        ..
+    }
+    | Change::Rows {
+        node,
+        field: F_TILES,
+        ..
+    }) = change
+    else {
+        return None;
+    };
+    let n = tree.handle(*node).and_then(|h| tree.node(h))?;
+    let now = n.fields().get(&F_TILES).map(row).unwrap_or(&[]);
+    let was = Terrain::of(tree, *node).ok()??;
+    let is = match change {
+        Change::Rows { rows, len, .. } => {
+            let named: BTreeSet<_> = rows.iter().filter_map(row_at).collect();
+            let own = now
+                .iter()
+                .filter(|r| row_at(r).is_some_and(|k| named.contains(&k)));
+            // Rows of cells say what changes of a tile.
+            let own = Value::Array(own.cloned().collect());
+            let Value::Array(rows) = merged_rows(Some(&own), rows)? else {
+                return None;
+            };
+            let len = len.and_then(|n| usize::try_from(n).ok());
+            let gone = now.get(len.unwrap_or(now.len())..).unwrap_or(&[]);
+            was.with_rows(&rows, gone).ok()?
+        }
+        Change::Set { to, .. } => was.with_rows(row(to), now).ok()?,
+        _ => return None,
+    };
+    let otherwise = move |p: Vec3| was.height_at(p.x, p.z) != is.height_at(p.x, p.z);
+    Some((*node, otherwise))
 }

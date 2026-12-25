@@ -22,6 +22,9 @@
 //! - **What stayed is asked again** ([`Kept`]) by the undo after a redo, and by the redo after that: it is taken back if it
 //!   can be by then, else named again. So no answer says less than what stayed.
 //! - **What has something else in its place by now, and no other spot, stays too** ([`Held`], [`Why::Taken`]).
+//! - **Ground that stays keeps what the edit had put on it** ([`goes_with`], #10541): a thing that was lifted with it, or
+//!   lowered, stands as it does, for its place before is in that ground or in the air over it; and a place that the edit
+//!   laid there still says what the ground is. So an edit of the land stays whole, and can be undone later.
 //! - **What can never be taken back any more is no reason to refuse either:** a thing that is gone, one whose place is
 //!   gone, a definition that things are still of. It is named with the rest.
 
@@ -29,12 +32,14 @@ use super::unset::Unset;
 use super::{BY_HAND, Beside, Held, Newer, SKY, WEATHER, Write, subtree};
 use crate::activity::carry;
 use crate::courses::lines::COUPLES;
+use crate::edit::terrain::lies_otherwise;
+use crate::ground::scene::PLACE;
 use replica::activity;
 use replica::edit::{IN_USE, Refused, in_use_on, rows_cut, rows_written};
 use replica::effects::{Actor, Body, Change, Part, TransferRec};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose};
-use replica::pose::Vec3;
+use replica::pose::{Frame, Pose, Vec3};
 use replica::schedule::calls::{Calls, F_CALLS, on_its_way};
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
@@ -992,6 +997,23 @@ fn taken_by(w: &Write, taken: &Held) -> Option<Option<Id>> {
     .copied()
 }
 
+/// Whether what `change` takes away or puts on the open ground `ground` goes with its tiles as the edit had left them: a
+/// place, or one that comes to where the ground lies `otherwise` with those tiles than without.
+fn goes_with(tree: &Tree, change: &Change, ground: Id, otherwise: impl Fn(Vec3) -> bool) -> bool {
+    let place = |kind: &Name| plain(kind.as_str()) == PLACE;
+    let (node, slot) = (ground, None);
+    let on = |pose: &Pose| pose.frame == Frame { node, slot };
+    match change {
+        Change::Create { kind, pose, .. } => on(pose) && (place(kind) || otherwise(pose.position)),
+        Change::Reparent { pose, .. } => on(pose) && otherwise(pose.position),
+        Change::Remove { node } => {
+            at(tree, *node).is_some_and(|at| at.parent == Some(ground))
+                && kind_of(tree, *node).is_some_and(|kind| place(&kind))
+        }
+        _ => false,
+    }
+}
+
 /// Which of `writes`, an edit's inverse, are written on the tree as it stands, and what stays as it is; `left` is what
 /// the edit left of their facts, `rows` what went with others, and `taken` what has something else in its place. Refused
 /// [`IN_USE`] while somebody is in what would go.
@@ -1087,6 +1109,23 @@ pub(super) fn admit(
                 }
                 own.insert(i);
                 held.entry(l.with).or_insert(node);
+            }
+        }
+    }
+    // Ground that stays keeps what the edit had put on it (#10541).
+    let stays_put = writes.iter().zip(left);
+    let stays_put = stays_put.filter(|(_, l)| held.contains_key(&l.with));
+    let lands: Vec<_> = stays_put
+        .filter_map(|(w, _)| lies_otherwise(tree, &w.change))
+        .collect();
+    for (ground, otherwise) in &lands {
+        for (i, (w, l)) in writes.iter().zip(left).enumerate() {
+            let goes = !held.contains_key(&l.with) && !done.contains(&i);
+            if goes && goes_with(tree, &w.change, *ground, otherwise) {
+                let (node, fact) = fact_of(w);
+                stay(i, node, fact, Why::With(*ground));
+                own.insert(i);
+                held.insert(l.with, node);
             }
         }
     }

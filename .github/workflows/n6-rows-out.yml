@@ -35,14 +35,35 @@ jobs:
           set -o pipefail
           cargo clippy -p replica -p sim -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -40
           cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings 2>&1 | tail -20
-      - name: Without the look at the hash, and without the look at what stands there, the new tests fail
-        if: ${{ !cancelled() }}
+  without:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Without each check its tests fail
         working-directory: v2
         run: |
-          red() { # <file> <sed> <cargo test's words>
-            cp "$1" /tmp/kept.rs; sed -i "$2" "$1"; git diff -- crates | grep "^[-+]"
-            if git diff --quiet -- crates; then echo "nothing was changed"; exit 1; fi
-            if cargo test --locked $3 > /tmp/without.log 2>&1; then tail -8 /tmp/without.log; echo "it passes without it"; exit 1; fi
-            grep "panicked\|test result\|FAILED\|^error" -A2 /tmp/without.log | cut -c1-400 | head -20; cp /tmp/kept.rs "$1"; }
-          red crates/replica/src/edit/mod.rs 's/if row_hash(row).is_some_and(|h| h\[..\] == hash\[..\])/if hash.len() == 32/' '-p replica --lib -- rows_go_out_by_their_hash'
-          red crates/sim/src/edit/terrain/mod.rs 's/    let mut on = match gone.is_empty() {/    let mut on = match !gone.is_empty() || gone.is_empty() {/' '-p worldd --test edit_served -- land_is_taken'
+          bad=0
+          red() { # what, the tests, how many of them fail at least, then file and sed in turn
+            what=$1; tests=$2; most=$3; shift 3
+            git checkout -q -- crates
+            while [ $# -gt 0 ]; do sed -i "$2" "$1"; if git diff --quiet -- "$1"; then echo "RED $what: nothing was changed in $1"; bad=1; return; fi; shift 2; done
+            echo "RED $what"; git diff -U0 -- crates | grep "^[-+] "
+            if $tests > /tmp/red.log 2>&1; then tail -8 /tmp/red.log; echo "RED $what: it passes without it"; bad=1
+            elif ! grep -q "test result: FAILED" /tmp/red.log; then tail -30 /tmp/red.log; echo "RED $what: it did not run"; bad=1; fi
+            grep "\.\.\. FAILED\|panicked\|test result: FAILED" -A1 /tmp/red.log | cut -c1-300 | head -24
+            n=$(grep -c "\.\.\. FAILED" /tmp/red.log); if [ "$n" -lt "$most" ]; then echo "RED $what: only $n fail"; bad=1; fi
+          }
+          H=crates/replica/src/edit/mod.rs T=crates/sim/src/edit/terrain/mod.rs
+          hash() { cargo test -p replica --lib --locked -- rows_go_out_by_their_hash; }
+          sim() { cargo test -p sim --lib --locked -- i10541_a_tile_goes; }
+          served() { cargo test -p worldd --test edit_served --locked -- land_is_taken; }
+          red "the look at the hash" hash 1 $H 's/if row_hash(row).is_some_and(|h| h\[..\] == hash\[..\])/if hash.len() == 32/'
+          red "who stands on a tile that goes" sim 1 $T 's/^    let on = match gone.is_empty() {/    let on = match !gone.is_empty() || gone.is_empty() {/'
+          red "who came since the edit was looked at" sim 1 $T 's/^        if gone.is_empty() {/        if !gone.is_empty() || gone.is_empty() {/'
+          red "a Soul on a tile that goes" served 1 $T 's/^    for (tx, tz) in &gone {/    for (tx, tz) in gone.iter().take(0) {/'
+          exit $bad
