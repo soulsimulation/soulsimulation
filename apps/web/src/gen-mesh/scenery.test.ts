@@ -270,3 +270,14 @@ test('a range is a relief that the light of the hour falls on; a smooth wall kee
     for (let i = 0; i < far.count; i++) { const l = Math.hypot(stands.getX(i), stands.getY(i), stands.getZ(i)); assert.ok(far.getZ(i) > 0 && relief ? Math.abs(l - 1) < 1e-4 : l === 0, `${rough} at ${position.getY(i)}: ${l}`); }
   }
 });
+
+test('a range has the same light from the sky whether the lamp gives all of it or a sky map takes a share over (#10774)', async () => {
+  (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
+  const { Daylight } = await import('../daylight.ts');
+  const scene = new THREE.Scene(), light = new Daylight(scene); light.update('2026-06-21T17:00:00.000');
+  const mesh = build(world(1000, MARS_FAR_LAND, { ranges: [{ from: 0, to: 40, d: 20_000, h: 1000, rough: 0.3, foothills: 0 }] }), 'panorama/1').obj.children[0] as THREE.Mesh, { uSkyLit, uGroundLit } = (mesh.material as THREE.ShaderMaterial).uniforms;
+  const drawn = () => { scene.updateMatrixWorld(true); mesh.onBeforeRender(null as never, scene, null as never, null as never, null as never, null as never); return [uSkyLit.value.clone(), uGroundLit.value.clone()] as THREE.Color[]; };
+  const [sky, ground] = drawn(), lamp = light.hemi.intensity; light.setSkyShare(0.35); const [shared, level] = drawn();
+  assert.ok(sky.b > 0.05, `there is a sky: ${sky.b}`); assert.ok(Math.abs(light.hemi.intensity / lamp - 0.35) < 1e-9, 'the lamp gives its share only');
+  for (const k of ['r', 'g', 'b'] as const) { assert.ok(Math.abs(shared[k] / sky[k] - 1) < 1e-6, `${k}: ${shared[k]} for ${sky[k]}`); assert.ok(level[k] < ground[k], 'level land counts the lamps alone, as before'); }
+});

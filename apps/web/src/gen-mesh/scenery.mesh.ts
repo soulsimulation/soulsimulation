@@ -570,7 +570,7 @@ void main(){
   // ground in the skirt is lit like the far land (sun and sky light on a level surface); water and ranges follow the sky
   vec3 c = vColor * mix(uGroundLit, vec3(uLight), clamp(vW, 0.0, 1.0));${sea ? `
   float there = seaThere(); if (vWater.x >= 0.0) c = mix(vColor, vWater, there) * mix(uGroundLit, vec3(uLight), there);` : ''}
-${relief ? `  vec3 air = uHaze * uLight;
+${relief ? `  vec3 air = uHaze * uLight; float thick = 1.0;
   if (dot(vStands, vStands) > 0.01) {
     // rock under the sun shows the colour of the land it stands in (never brighter than the sky, however pale the world has it), in its own shade the colour the world gives the range; the air
     // before it has something of the sky low down, as that is just now
@@ -578,9 +578,12 @@ ${relief ? `  vec3 air = uHaze * uLight;
     float dims = 1.0;   // under the look's own sky: as much as it dims all far land (rendering/look/sky/dome.ts)
     c = vColor * min(uSkyLit * (0.38 + 0.42 * n.y), vec3(uLight)) + (0.3 * vColor + uRock * grey * 3.75 / (1.0 + 14.7 * grey)) * uSunFar * max(dot(n, uSunAt), 0.0); c *= dims;
     if (uFarReach > 0.0) air = mix(air, uFarSky, 0.15);
+    // toward a low sun the air itself shines, most where it lies thickest, low down: a range there is a pale shape, darkest along its crest
+    float toSun = max(dot(normalize(vFarTo), uSunAt), 0.0); toSun *= toSun; toSun *= toSun * min(uSunFar.r * 3.0, 1.0);
+    air += uSunFar * (0.45 * toSun * dims); thick += toSun * (0.3 + 1.4 * exp(-max(vRises, 0.0) * vD / 450.0));
   }
 ` : ''}  // the long-range haze, then the scene's own air (the same exp² fog as every lit thing, up to the view's reach)
-  float farF = (1.0 - exp(-vD / uVis)) * vHz;
+  float farF = (1.0 - exp(-vD / uVis)) * vHz;${relief ? '\n  farF = 1.0 - pow(1.0 - min(farF, 0.94), thick);' : ''}
   c = mix(c, ${relief ? 'air' : 'uHaze * uLight'}, clamp(farF, 0.0, 0.94));
   // the foot of a mountain is thin where the land before the horizon lies behind it; from the horizon's line up there is only sky
   // behind, and rock is solid (red walls 63 km off stood on a band of blue)
