@@ -900,6 +900,7 @@ fn meets(
     out: &mut Vec<Meet>,
 ) {
     let reach = g.d + PASSAGE_REACH;
+    let around: Vec<[i32; 4]> = shapes.iter().map(|sh| bounds(&sh[0])).collect();
     for door in &g.doors {
         if (door.y - door.ground - y).abs() >= BODY_LOW * 1000 {
             continue;
@@ -939,6 +940,10 @@ fn meets(
         // side of the wall and the part of the narrowest width that reaches it.
         let mut parts = Vec::new();
         for (k, sh) in shapes.iter().enumerate() {
+            // One that lies past the passage holds no part of it (#10130).
+            if !meets_box(&around[k], &window) {
+                continue;
+            }
             let both = shapes_op(&passage, sh, OverlayRule::Intersect);
             for part in &both {
                 let cs: Vec<(i64, i64)> = part[0].iter().map(|p| door.coords(*p)).collect();

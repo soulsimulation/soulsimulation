@@ -593,14 +593,9 @@ fn bare(b: &Building) -> bool {
 /// they leave it.
 type Group = (Vec<(Building, BTreeMap<Id, Surface>)>, BTreeSet<Id>);
 
-/// The most buildings an edit reads again together for a class (#7076: a building and those it shares a step with,
-/// [`Town::read_again`]); a group larger than this builds the class's whole ground.
-const GROUP: usize = 100_000;
-
 /// Why a class's whole ground is built when its buildings are not read again by themselves ([`Rebuilt::why`]): one of
-/// them cannot be, or they share steps with more than [`GROUP`] others.
+/// them cannot be.
 const ALONE: &str = "a building that cannot be read alone";
-const MANY: &str = "buildings that share steps with more than 64 others";
 
 /// The buildings on the open ground `gh` of `tree` in the order a whole build reads them (`Map::build_cut`): depth
 /// first, a thing carried and what it holds left out, each thing with a floor among its children.
@@ -2456,8 +2451,7 @@ impl Town {
     /// floors' surfaces, those it shares a step with read again with it ([`Town::read_again`]), and the open ground's
     /// gates read again when a link joins or leaves one (#7076: a thing set by a doorway may take its way from the
     /// building, and the doorway is then the open ground's own); with the class's `joined` as they leave it. `None`
-    /// when the whole ground must be built: the open ground is touched, a building is new, gone or cannot be read, or
-    /// its group is too large.
+    /// when the whole ground must be built: the open ground is touched, a building is new, gone or cannot be read.
     fn reread(
         before: &BTreeMap<Id, Id>,
         after: &Tree,
@@ -2524,16 +2518,16 @@ impl Town {
 
     /// Each building of `things` read again from `after` on the open ground of `basis`, with its floors' surfaces, and
     /// the buildings that share a step with one of them (#3227) read again with them; with the class's `joined` as
-    /// they leave it. `None` as [`Town::reread`] says. With `cut`, the open ground's squares cut again with it (S13): a
-    /// building may be new; more than one new building is built whole (neither's reach is known to the other).
+    /// they leave it. `None` as [`Town::reread`] says. With `cut`, the open ground's squares cut again with it (S13):
+    /// buildings may be new, any number of them (#10130): each is of the group, whose steps are found by its reach as
+    /// it is read now.
     ///
     /// A step from one building's floor onto another's (`crate::links::floor_joins`) is the first's link with an end on
     /// the second's floor, so neither can be put on the map without the other (#7076). The group is every building of
     /// `things` and, in turn, each building within the reach of one of the group that shares a step with it after the
     /// change or may have before it (both were `joined`); they are read again and put on together
     /// ([`Map::replace_all`]), their steps found among them and every building within their reach, in the order a
-    /// whole build reads them. A group larger than [`GROUP`] is built whole; with the room check, one with more than
-    /// that besides `things`.
+    /// whole build reads them. However many there are (#10130): to read them costs less than the whole ground.
     fn read_again(
         after: &Tree,
         ground: Id,
@@ -2548,9 +2542,6 @@ impl Town {
         let square = |sq: (i32, i32)| open.squares.get(&sq).map(|ps| &ps[..]);
         let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
         let about = basis.room.then(|| About::of(after, gh));
-        // With the room check a change by the crossings of very many reads all of those again (#8498), which costs far
-        // less than the whole ground: only what is read besides them counts.
-        let most = GROUP + if basis.room { things.len() } else { 0 };
         let read = |thing: Id| {
             let o = Open {
                 ground,
@@ -2567,15 +2558,10 @@ impl Town {
         };
         // Each building of the group as read now, none for one gone.
         let mut group: BTreeMap<Id, Option<Building>> = BTreeMap::new();
-        let mut new_ones = 0;
         for &thing in things {
             let old = match (basis.known.get(&thing), cut) {
                 (Some(old), _) => old,
                 (None, Some(_)) => {
-                    new_ones += 1;
-                    if new_ones > 1 {
-                        return Err(ALONE);
-                    }
                     group.insert(thing, Some(read(thing).ok_or(ALONE)?));
                     continue;
                 }
@@ -2704,9 +2690,6 @@ impl Town {
                     None => read(o).ok_or(ALONE)?,
                 };
                 group.insert(o, Some(b));
-                if group.len() > most {
-                    return Err(MANY);
-                }
                 queue.push(o);
             }
         }
