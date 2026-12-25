@@ -1959,6 +1959,34 @@ impl Map {
         most
     }
 
+    /// Whether `node` has any dry ground within `within` (µm) of `at`, by the distance to its triangles: `false` only
+    /// where [`Map::spot`] finds nothing at any point that near (#10384).
+    pub fn dry_near(&self, node: Id, at: Vec3, within: i64) -> bool {
+        // Both points are looked up in whole mm, and a triangle's nearest point is rounded so ([`gap_in`]).
+        let far = within / 1000 + 4;
+        let p = [mm(at.x), mm(at.z)];
+        let (lo, hi) = (p.map(|v| v - far), p.map(|v| v + far));
+        let near = |list: &[u32]| {
+            list.iter().any(|&q| {
+                let rec = &self.pieces[q as usize];
+                self.dry(q) && gap_in(&rec.piece, &rec.bounds, p).1 <= sq(far)
+            })
+        };
+        if let Some(list) = self.by_patch.get(&(node, None)) {
+            return near(list);
+        }
+        let square = |v: [i64; 2]| v.map(|v| v.div_euclid(SQUARE) as i32);
+        // One square more to the low side: a point on a square's edge line is looked up in those that share it.
+        let (lo, hi) = (square(lo).map(|v| v - 1), square(hi));
+        (lo[0]..=hi[0]).any(|i| {
+            (lo[1]..=hi[1]).any(|j| {
+                self.by_patch
+                    .get(&(node, Some((i, j))))
+                    .is_some_and(|l| near(l))
+            })
+        })
+    }
+
     /// As [`Map::spot`], on ground a body with `has` may stand on: wading ground with wading, water with swimming.
     /// Of the pieces that hold the point, the nearest `at.y` in height, then the drier (a body on a shore's line is
     /// ashore), then the square first in [`squares_at`]' order (#5602): never the piece's number, which a square cut

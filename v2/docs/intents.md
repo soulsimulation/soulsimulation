@@ -119,8 +119,10 @@ prove interrupted pending operations or crash replay.
    taken away and is back at rest; #10415: `souls:put-beside`, what stands beside its place, for another thing stands
    there by now),
    and so does an edit's whose state values were brought to ones their fields take (rule 15: `souls:state-value`,
-   #9928), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). With
-   those of #10401, #10422 and #10415, `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
+   #9928), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). An edit,
+   an undo or a redo that put something down where nobody can board it says so too (`souls:no-ground`, #10384: a boat
+   with no ground to stand on near enough). With those of #10401, #10422 and #10415,
+   `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
    at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why
    `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it since), `in-use` (things are of the
    kind it defines), `gone`, `nowhere` (what it was in or joined to is gone), `with` (it only makes sense with 5,

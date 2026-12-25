@@ -17,7 +17,7 @@ import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, t
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { facingAt, facingKey, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
-import { MovedBodies, movedLook, setMovedBodies } from './moved-bodies.ts';
+import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
@@ -335,7 +335,7 @@ export class V2Bridge {
       this.publish('word');
       return;
     }
-    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.movers.remove(m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish('state'); return; }
+    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.movers.remove(m.s.removed, this.view.newestTo ?? 0); this.carryMoved(m.s.nodes, this.view.newestTo ?? 0, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish('state'); return; }
     const p = m.p;
     this.liveFrom ??= p.from;
     keepPlaces(this.places, p.courses);
@@ -349,7 +349,7 @@ export class V2Bridge {
     if (sampleTimes) for (const [id, , , at] of p.samples) sampleTimes.set(id, Math.max(at, sampleTimes.get(id) ?? -Infinity));
     const quick = quickTransfers(p.carryChanges, p.removed), hands = this.handChanges(quick ?? p.carryChanges ?? [], quick && p.nodes);
     const moved = this.nodesChanged(p.nodes, p.removed, p.from, p.to > p.from ? 'walk' : 'frame', sampleTimes, p.to, hands);
-    this.movers.remove(p.removed, p.to); this.keepMoved(p.moved);
+    this.movers.remove(p.removed, p.to); if (p.to > p.from) this.carryMoved(p.nodes, p.from, p.to); this.keepMoved(p.moved);
     this.reach(hands);
     for (const [id, frame, slot, at, x, y, z] of p.samples) this.sample(id, frame, slot, at, [x, y, z]);
     for (const n of moved) this.sample(n.id, n.parent!, n.slot, Math.max(n.at ?? p.from, p.from, this.tracks.get(n.id)?.samples.at(-1)?.at ?? -Infinity), n.pos);
@@ -684,11 +684,31 @@ export class V2Bridge {
 
   /** #10179: keeps where the things the world itself moves are, each in its parent's frame and as its kind's entry says it
    *  looks. */
-  private keepMoved(more: MovedRows | undefined): void {
-    this.movers.keep(more, (id) => {
-      const n = this.nodes.get(id), frame = n && this.world(n.parent);
-      return n && frame ? { frame, look: movedLook(n.kind, this.kindEntryBytes.get(n.kind) ?? kindEntry(n.kind.split('@')[0])) } : null;
-    });
+  private keepMoved(more: MovedRows | undefined): void { this.movers.keep(more, (id) => this.movedOn(id)); }
+
+  private movedOn(id: string): MovedOn | null {
+    const n = this.nodes.get(id), frame = n && this.world(n.parent);
+    if (!n || !frame) return null;
+    const on = n.parent, under = [...this.above(on)], goes = under.some((u) => u.course), look = movedLook(n.kind, this.kindEntryBytes.get(n.kind) ?? kindEntry(n.kind.split('@')[0]));
+    // what it stands on is under way, or was till just now: it goes along
+    const ride = goes || under.some((u) => this.places.has(u.id) || u.slot !== null && this.places.has(seatKey(u.parent ?? '', u.slot)));
+    return { frame, look, in: on, floor: goes || onAFloor(on, (p) => this.nodes.get(p)), ...(ride ? { ride: (t: number) => this.world(on, 0, t) } : {}) };
+  }
+
+  /** What node `id` is in, itself first. */
+  private *above(id: string | null): Generator<NodeRec> {
+    for (let n = id === null ? undefined : this.nodes.get(id), d = 0; n && d < 32; n = n.parent === null ? undefined : this.nodes.get(n.parent), d++) yield n;
+  }
+
+  /** #10179: with `nodes` changed from world time `from` to `to`, what stands on one of them is where that is now. */
+  private carryMoved(nodes: readonly NodeRec[], from: number, to: number): void {
+    if (!this.movers.size || !nodes.length) return;
+    const changed = new Set(nodes.map((n) => n.id));
+    for (const id of this.movers.ids()) {
+      if (![...this.above(this.nodes.get(id)?.parent ?? null)].some((u) => changed.has(u.id))) continue;
+      const is = this.movedOn(id);
+      if (is) this.movers.carried(id, is.ride ? from : to, is); // one that sets out stands at its landing till it does
+    }
   }
 
   /** Where node `n`'s course has it at world time `t` (µm, its parent's frame); null with no course or no reader yet. */

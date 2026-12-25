@@ -161,7 +161,7 @@ export class V2History {
     await seededLooksReady().catch(() => {}); // the looks of Souls with none of their own: a past chunk is made once and kept
     const parts=this.parts?.fork(),bodies=new Map<string,string>(),weather:ReturnType<typeof weatherIn>=[],spans:{at:number;span:GroundSpan}[]=[];
     const now = (nowTick ?? to) * TICK_US;
-    let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null;
+    let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null, before: Seeked | null = null;
     const last = Math.min(endUs + STEP_US, at + limit * TICKS * TICK_US + BEHIND_US); // no bundle from here on is needed
     const take = () => { for(const [node,entity]of bridge.nativeBodies)bodies.set(node,entity);for (const c of bridge.view.takes.chunks) if (c.fromTick >= from && c.toTick <= to) got.set(c.fromTick, c); };
     // a chunk is made once the world is the bridge's lag past it, so the bundle after the window is read too
@@ -177,7 +177,8 @@ export class V2History {
       this.met(s); weather.push(...weatherIn(s)); changes.push(...changesIn(s));
       // #10286: a window that begins in this bundle has the gestures that began before it, if the one before was played
       const begun = this.begun.get(s.start); if (s.next !== null) { this.begun.set(s.next, underWay(s, begun)); if (this.begun.size > 12) this.begun.delete(this.begun.keys().next().value!); }
-      feedBundle(first && begun?.length ? { ...s, gestures: [...begun, ...(s.gestures ?? [])] } : s, bridge, parts, take, first, STEP_US, read);
+      feedBundle(first && begun?.length ? { ...s, gestures: [...begun, ...(s.gestures ?? [])] } : s, bridge, parts, take, first, STEP_US, read, before);
+      before = s;
       const span = this.grounds.get(s); if (span) spans.push({ at: s.timeline?.from ?? s.start, span });
       first = false;
       for (let t = Math.max(s.timeline?.transitions.at(-1)?.at ?? s.start, s.gestures?.at(-1)?.at ?? 0) + STEP_US; t < until + STEP_US && got.size < limit; t += STEP_US) {
