@@ -77,10 +77,12 @@ const WEATHER = /* glsl */`
     if(pane){ // its frame, a bar down the middle of a wide one, dirt in the corners
      vec2 in2=half2-abs(L.xy);float e=min(in2.x,in2.y);if(half2.x>.55)e=min(e,abs(L.x)+.032);
      float frame=1.-smoothstep(.055,.056+px*1.5,e);c*=1.-.45*(1.-smoothstep(.055,.1+px,e))*(1.-smoothstep(.05,.2,px));
+     float up=clamp(L.y/half2.y*.5+.5,0.,1.),fold2=oldNoise(vec2(L.x,1.),vec2(.1),px); // the sky towards its top, the dark room below; or the folds of a curtain
+     c=mix(mix(c,vec3(.33,.43,.52),.6*up*up*(.7+.6*broad))*(.72+.5*up),c*(.72+.5*fold2)*(.86+.2*up),back);
      c=mix(c,mix(vec3(.5,.47,.41),vec3(.26,.2,.15),step(.6,two))*(.7+.45*mid),frame);shine=mix(shine,1.6,frame);
 #ifdef OLD_NIGHT
      // a light behind it in the evening, in the homes that are lived in: lamps, now and then a screen; a curtain or a blind before most
-     float lit=uEdenNight.x*step(two,uEdenWindows.x*.8);
+     float lit=uEdenNight.x*step(oldHash(floor(mid2/11.)+71.),uEdenWindows.x*.8)*step(two,.78); // about half the homes, and most of the windows of one
      if(lit>.001){float fold=oldNoise(vec2(L.x,1.),vec2(.09),px),blind=step(.75,fract(two*13.)),slat=mix(1.,.55+.45*step(.35,fract(L.y/.05)),blind*(1.-smoothstep(.01,.03,px)));
       vec3 lamp=mix(vec3(1.,.56,.22),vec3(1.,.74,.45),fract(one*7.));if(fract(one*31.)>.86)lamp=vec3(.32,.48,.8);
       oldGlow=lamp*lit*(1.-frame)*(.42+.4*fold)*slat*(.65+.5*smoothstep(-half2.y,half2.y,L.y))*(.6+.6*fract(one*17.));c*=1.-.8*lit*(1.-frame);}

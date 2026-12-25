@@ -33,8 +33,8 @@ const COLOUR = /* glsl */`
   vec2 cell = floor(at / 7.3), q = (fract(at / 7.3) - 0.5) * 7.3; float h = roadHash(cell + 5.0), k = roadHash(cell + 19.0);
   if (h < wear * 0.75) {
     vec2 half_ = vec2(0.5 + 1.5 * fract(h * 91.0), 0.5 + 1.5 * fract(k * 53.0)); q -= (vec2(fract(h * 37.0), fract(k * 71.0)) - 0.5) * 3.0;
-    float d = max(abs(q.x) - half_.x, abs(q.y) - half_.y) + (small - 0.5) * 0.1, on = (1.0 - smoothstep(-m, m + 0.01, d)) * smoothstep(0.3, 0.6, rim);
-    c = mix(c, uOldRoad.rgb * (0.42 + 0.3 * k) * (0.9 + 0.2 * mid) * (1.0 + (grit - 0.5) * 0.4 * near), on * 0.85); roadHigh += on * 0.006;
+    float d = max(abs(q.x) - half_.x, abs(q.y) - half_.y) + (mid - 0.5) * 0.5 + (small - 0.5) * 0.4 + (roadNoise(at + 52.0, 0.11, m) - 0.5) * 0.16, on = (1.0 - smoothstep(-0.05 - m, 0.03 + m, d)) * smoothstep(0.3, 0.6, rim);
+    c = mix(c, uOldRoad.rgb * (0.6 + 0.24 * k) * (0.86 + 0.28 * mid) * (1.0 + (grit - 0.5) * 0.4 * near), on * (0.5 + 0.35 * small)); roadHigh -= on * 0.003;
   }
   // long cracks, some of them filled with tar, and between them places where it has gone to small pieces
   if (m < 0.35) {
