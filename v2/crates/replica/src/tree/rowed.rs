@@ -95,18 +95,6 @@ fn made(fields: &Arc<Fields>, field: u64, by: &By<&[Value], &Value>) -> Option<A
     let kept: Vec<Arc<Made>> = last().iter().rev().cloned().collect();
     crate::laps::lap("rowed: before");
     let found = kept.iter().find(|m| m.is(fields, field, by)).cloned();
-    let how = match &found {
-        Some(m) if std::ptr::eq(m.of.as_ptr(), Arc::as_ptr(fields)) => "SAME",
-        Some(_) => "READS",
-        None => "MISS",
-    };
-    eprintln!(
-        "ROWED {how} on {:?} of {:p} x{} field {field} kept {}",
-        std::thread::current().name().unwrap_or("?"),
-        Arc::as_ptr(fields),
-        Arc::strong_count(fields),
-        kept.len()
-    );
     crate::laps::lap("rowed: looked");
     found
 }
