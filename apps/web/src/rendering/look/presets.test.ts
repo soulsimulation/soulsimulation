@@ -5,6 +5,7 @@ import { LookNext, lookMatches } from './index.ts';
 import { DEFAULT_LOOK, lookLayers, PRESETS } from './presets.ts';
 import { entryFor, resolveLook, type LookValues, type WorldLookEntry } from './record.ts';
 import { lookPatches } from './registry.ts';
+import { VolumeFill } from './light-volume.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 
 const TIERS = ['full', 'phone'] as const, NEUTRAL = {};
@@ -59,6 +60,17 @@ void test('Eden and Mars College stay as they are until their address asks, keep
     assert.deepEqual([phone.environment.on, phone.environment.anisotropy, phone.reflections, phone.surface, phone.plants, phone.glass.bothSidesFrom], [false, 0, none.reflections, none.surface, none.plants, 0], id);
     plain.dispose(); asked.dispose();
   }
+});
+
+void test('Mars College: a caravan\'s top, 2.4 to 3 m up, is no roof of a room; the lowest porch, just under 3.4 m, still is one', () => {
+  const { bounce } = resolveLook('full', ...lookLayers(WORLD_LOOKS['mars-2027-1']));
+  assert.ok(bounce.roofs > 0 && bounce.cut >= 3 && bounce.cut < 3.4, String(bounce.cut));
+});
+
+void test('Eden: a street lamp lights the house front beside it, and does not flood it', () => {
+  const { volume } = resolveLook('full', ...lookLayers(WORLD_LOOKS['eden-2026-1'])), fill = new VolumeFill([0, -3, 0, 36, 24, 36], [{ x: 18, y: 4, z: 18, weight: 1, from: 'published' }], volume); fill.step();
+  const { nx, ny, dx, dy, dz } = fill.grid, front = (metres: number) => { const q = ((Math.floor(18 / dz) * ny + Math.floor(7 / dy)) * nx + Math.floor((18 + metres) / dx)) * 4; return volume.strength * (fill.cells[q + 3] / 4 + Math.abs(fill.cells[q]) / 2); };
+  assert.ok(front(3) > 0.5 && front(3) < 0.85, `3 m from the lamp: ${front(3)}`); assert.ok(front(5) > 0.15, `5 m: ${front(5)}`);
 });
 
 void test('a phone runs only sums in the shaders it has: glass, tone and haze; a pass, a lookup or a grid shows up here', () => {

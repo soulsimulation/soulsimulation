@@ -118,7 +118,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
     tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
     subjects: { box: [18, -3, -48, 166, 24, 96] },
-    volume: { strength: 24, reach: 12, limit: 0.22, soft: 1.2, cell: 1.2, color: '#ffdcae' },
+    // at 24 the house fronts behind a street lamp are a third brighter by night than the page has them, and flat
+    volume: { strength: 17, reach: 12, limit: 0.22, soft: 1.2, cell: 1.2, color: '#ffdcae' },
   },
 
   // Mars College: pale desert on Earth, so the Mars preset without its sky and its ground. Its sand is nearly white: the sky
@@ -130,6 +131,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     environment: { ground: '#c9b79a', bounce: 0.2, skyHue: 0 },
     // a dry lake bed: the evening sun shows none of the land's metre-wide waves in full
     light: { calmLand: 0.5 },
+    // caravans up to 3 m high stand here: their tops are ground seen from above, not roofs of rooms, or a pale island lies round their wheels at 17:10
+    bounce: { cut: 3 },
     tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35 },
     sky: { kind: 'page' },
     air: { tint: '#fff1de' },
