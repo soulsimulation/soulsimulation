@@ -15,10 +15,17 @@ type V2 = [number, number];
 export const FALLS = (1 - 0.13) / (2 * 6371000);
 /** How far the land is drawn, m: past the horizon of an eye 6 km up. */
 export const LAND_TO_M = 300_000;
-/** The depth just before the sky, for the shaders that draw there: the mountains' foot stands at it, and before it, by `STACK`, the land
- *  that goes on, its ways and sea, and the ranges. None nearer to the sky: with a few steps of the depth buffer it shines through. In a long view it is counted from the sky, so that no land of the far ring stands behind. */
+/** The depth just before the sky, for the shaders that draw there. The panorama's plain and the mountains' foot stand at it, and before
+ *  it, by `STACK`, first the land that goes on, then what lies on that and the ranges. None nearer to the sky: with a few steps of the
+ *  depth buffer it shines through. In a long view it is counted from the sky, so that no land of the far ring stands behind.
+ *
+ *  A step of the depth buffer is 1.2e-7. Across a triangle a card is off by more than that: with 3e-7 between them the panorama's plain
+ *  showed through the land in angular scraps, with 5e-7 in a few, from 7e-7 on in none (#10677, measured on one Apple card from 2, 300
+ *  and 1,000 m); the rest is reserve for other cards. Ways, sea and ranges need no distance from each other: ways and sea write no
+ *  depth, and the ranges are drawn after them. More than this does not fit: 4 km of land with nine ranges round it lie before the sky,
+ *  and its last corner still has to show. */
 export const FAR_DEPTH = /* glsl */`(uSkyDepth > 0.999995 ? uSkyDepth - ${BEFORE_SKY.toExponential()} : (projectionMatrix[2][2] * -farP * 0.88 + projectionMatrix[3][2]) / (farP * 0.88))`;
-export const STACK = { ranges: -9e-7, over: -6e-7, ground: -3e-7, foot: 0 } as const;
+export const STACK = { ranges: -1.6e-6, over: -1.6e-6, ground: -1e-6, foot: 0 } as const;
 /** The long haze of the world's panorama, for the land under it: metres of air that leave a third (0: none), its colour, and the
  *  light it is in. */
 export const LONG_AIR = { uFarHaze: { value: new THREE.Color() }, uFarVis: { value: 0 }, uFarLight: { value: 1 } };

@@ -517,8 +517,9 @@ function footSea(m: WorldModel, wet: { from: number; to: number } | null): V2[] 
   }
   return out;
 }
-/** `sea`: how many corners that sea has (0: water by bearing only). */
-const PANO_VERT = (sea: number) => /* glsl */`
+/** `sea`: how many corners that sea has (0: water by bearing only). `front`: how far the ranges stand before their foot, for the land that
+ *  goes on between the two; on a phone none does, and they stand as they always have. */
+const PANO_VERT = (sea: number, front: number) => /* glsl */`
 attribute vec3 color;
 ${sea ? 'attribute vec3 water;\nvarying vec3 vWater;\n' : ''}attribute vec4 far;       // x: distance (m; < 0 = skirt row: fraction of the horizon distance), y: haze multiplier, z: depth layer, w: how much of it covers what lies behind (left out, it is 1); 2 more on a mountain's rock
 uniform float uBase, uK, uSkirtMin, uSkyDepth;
@@ -539,7 +540,7 @@ void main(){
   vec4 p = projectionMatrix * viewMatrix * vec4(wp, 1.0);
   // a fixed depth just in front of the sky dome (sky-depth.ts), nearer ranges a hair in front of farther ones, the foot below
   // the horizon behind the land that goes on past the view (beyond.ts)
-  float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${STACK.foot.toExponential()} : ${STACK.ranges.toExponential()} - far.z * ${RANGE_STEP.toExponential()});
+  float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${STACK.foot.toExponential()} : ${front.toExponential()} - far.z * ${RANGE_STEP.toExponential()});
   p.z = zn * p.w;
   gl_Position = p;
   vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vGoes = far.z > 0.0 ? 0.0 : D; vRises = e + 2.0 * sqrt(camH * uK); vFarTo = wp - cameraPosition;${sea ? ' vWater = water;' : ''}
@@ -684,7 +685,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uBase: { value: m.constants.base }, uK: { value: FALLS }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: num(P.visibility, 70000) }, uLight: { value: 1 }, uNearCap: { value: AIR_CAP_M }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
   if (sea) (uniforms as Record<string, { value: unknown }>).uSea = { value: sea.map(([x, z]) => new THREE.Vector2(x, z)) };
   Object.assign(uniforms, FAR_SKY, { uSkyDepth: SKY_DEPTH }); (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
-  const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT(sea?.length ?? 0), fragmentShader: PANO_FRAG(sea?.length ?? 0), uniforms, fog: true, side: THREE.DoubleSide, ...(goesOn && { blending: THREE.CustomBlending, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }) });   // solid (drawn before the sky), but thin at the ranges' foot
+  const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT(sea?.length ?? 0, goesOn ? STACK.ranges : 0), fragmentShader: PANO_FRAG(sea?.length ?? 0), uniforms, fog: true, side: THREE.DoubleSide, ...(goesOn && { blending: THREE.CustomBlending, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }) });   // solid (drawn before the sky), but thin at the ranges' foot
   LONG_AIR.uFarHaze.value.setRGB(...haze); LONG_AIR.uFarVis.value = uniforms.uVis.value as number;   // the land under it has the same
   const mesh = new THREE.Mesh(g, mat);
   airFrom = mesh; mesh.name = 'panorama'; mesh.frustumCulled = false; mesh.renderOrder = 1e6 - 1; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};

@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { BEFORE_SKY, SKY_DEPTH, seeTo, skyDepth } from '../atmosphere/sky-depth.ts';
+import { BEFORE_SKY, SKY_DEPTH, seeTo, skyDepth, viewPast } from '../atmosphere/sky-depth.ts';
 import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
@@ -254,13 +254,15 @@ test('past what is given a way goes straight on, and only a stream bed in bends 
 
 test('sky, foot of the mountains, land, ways and ranges stand apart in steps of the depth buffer, rounding included (#10677)', () => {
   const step = 2 / 2 ** 24, f = Math.fround;
-  for (const end of [2400, 6000]) {
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2400); seeTo(camera, end);
+  // the usual view, a long one and that of 4 km of land; the near plane on the ground and as far out as a camera high up moves it
+  for (const end of [2400, 6000, Math.ceil(viewPast(4000 * Math.SQRT2 + 300))]) for (const near of [0.1, 1.5, 10]) {
+    const camera = new THREE.PerspectiveCamera(45, 1, near, 2400); seeTo(camera, end);
     try {
       // as the shader counts it (FAR_DEPTH), in 32 bits
       const e = camera.projectionMatrix.elements, m22 = f(e[10]), m32 = f(e[14]), m = f(f(m32 / f(m22 + 1)) * f(0.88)), sky = f(SKY_DEPTH.value), before = SKY_DEPTH.value > 0.999995 ? f(sky - f(BEFORE_SKY)) : f(f(f(m22 * -m) + m32) / m);
       const at = (o: number) => (sky - f(before + f(o))) / step, [foot, ground, over, ranges] = [at(STACK.foot), at(STACK.ground), at(STACK.over), at(STACK.ranges)];
-      assert.ok(foot >= 10, `the foot ${foot} steps before the sky`); assert.ok(ground - foot >= 2, `the land ${ground - foot} before the foot`); assert.ok(over - ground >= 2, `ways and sea ${over - ground} before the land`); assert.ok(ranges - over >= 2, `the ranges ${ranges - over} before them`);
+      // a card is off by up to about 6 across a triangle: with 2.5 the panorama's plain showed through the land in scraps
+      assert.ok(foot >= 10, `the foot ${foot} steps before the sky`); assert.ok(ground - foot >= 8, `the land ${ground - foot} before the foot`); assert.ok(over - ground >= 4.5, `ways and sea ${over - ground} before the land`); assert.ok(ranges - ground >= 4.5, `the ranges ${ranges - ground} before the land`);
     } finally { SKY_DEPTH.value = skyDepth(2400); }
   }
 });
