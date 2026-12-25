@@ -82,6 +82,7 @@ back, from its next load on, without a release or a restart; `on` turns the new 
 world, `default` follows the page's own again, and with no argument it prints what is set. It writes
 `/etc/souls/look-switch.json` (root only), which the launcher reads again within a second. A missing, empty or damaged file
 means every page's own default, and a damaged one is one line in the log (`look switch: ... cannot be used`).
+`off` and `default` work even when the server's lists of worlds are damaged, with a warning; `on` needs a world that is there.
 
 ### New worlds on the new engine
 

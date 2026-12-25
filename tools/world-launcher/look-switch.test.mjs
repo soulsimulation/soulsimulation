@@ -55,7 +55,7 @@ test('the launcher\'s page says what the file says, follows a change without a r
   said.length = 0; await put('{"fresh":'); assert.equal(await look('fresh'), undefined); await page('other'); assert.equal(said.length, 1); assert.match(said[0], UNUSABLE);
 });
 
-test('the command writes one world, keeps the others, refuses a world that is not here and mends a damaged file', (t) => {
+test('the command writes one world, keeps the others, turns on only a world that is here, and always turns off', (t) => {
   const dir = folder(t), file = join(dir, 'look.json'), binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
   writeFileSync(routesFile, JSON.stringify({ worlds: { fresh: {} } })); writeFileSync(join(dir, 'worlds.json'), JSON.stringify({ worlds: [{ slug: 'old' }] }));
   writeFileSync(binding, JSON.stringify({ schema: 'souls/cutover-binding/2', worlds: [{ canonicalSlug: 'eden', routesFile }] }));
@@ -63,7 +63,13 @@ test('the command writes one world, keeps the others, refuses a world that is no
   assert.deepEqual(run(), {}); assert.deepEqual(run('eden', 'off'), { eden: 'off' }); assert.equal(statSync(file).mode & 0o777, 0o644, 'the launcher, another user, can read it');
   assert.deepEqual(run('fresh', 'on'), { eden: 'off', fresh: 'on' }); assert.deepEqual(run('old', 'off'), { eden: 'off', fresh: 'on', old: 'off' });
   assert.deepEqual(run('eden', 'default'), { fresh: 'on', old: 'off' }); const kept = readFileSync(file, 'utf8');
-  for (const [a, status] of [[['edne', 'off'], 1], [['eden', 'maybe'], 2], [['eden'], 2]]) assert.equal(spawnSync(process.execPath, args(...a)).status, status, a.join(' '));
+  for (const [a, status] of [[['edne', 'on'], 1], [['eden', 'maybe'], 2], [['eden'], 2], [['</script>', 'off'], 2], [['__proto__', 'off'], 2]]) assert.equal(spawnSync(process.execPath, args(...a)).status, status, a.join(' '));
   assert.equal(readFileSync(file, 'utf8'), kept, 'a refusal writes nothing');
   writeFileSync(file, '{'); assert.deepEqual(run('eden', 'off'), { eden: 'off' });
+  // the way back does not hang on lists that may be damaged or gone: it is done, with a warning
+  for (const spoil of [() => { writeFileSync(binding, '{'); writeFileSync(join(dir, 'worlds.json'), '{"worlds":7}'); }, () => writeFileSync(binding, '{"worlds":[null,7,{"canonicalSlug":"x","routesFile":7}]}'), () => { rmSync(binding); rmSync(join(dir, 'worlds.json')); rmSync(routesFile); }]) {
+    spoil(); const off = spawnSync(process.execPath, args('mars', 'off'), { encoding: 'utf8' });
+    assert.deepEqual([off.status, JSON.parse(off.stdout)], [0, { eden: 'off', mars: 'off' }]); assert.match(off.stderr, /^warning: no world "mars" found/);
+    assert.equal(spawnSync(process.execPath, args('mars', 'on')).status, 1); assert.deepEqual(run('mars', 'default'), { eden: 'off' });
+  }
 });

@@ -4,14 +4,15 @@
 // then says `look: "on"` or `look: "off"`, and the page follows it from its next load on. A world not named follows the page's own default.
 //   sudo node tools/world-launcher/look-switch.mjs [--file /etc/souls/look-switch.json] <slug> on|off|default
 //   sudo node tools/world-launcher/look-switch.mjs                      what the file says now
-// Refuses a slug that is no world of the binding, its routes table or the registry. Only root writes the file.
+// `on` is refused for a slug that is no world of the binding, its routes table or the registry. `off` and `default` are the way back
+// and always work: a slug not found there is only warned about, as those lists may be what is damaged. Only root writes the file.
 import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { bindingsOf } from './cutover.mjs';
 
 export const LOOK_SWITCH = '/etc/souls/look-switch.json';
-const MOST = 64 * 1024, SAYS = { on: 'on', off: 'off' };
+const MOST = 64 * 1024, SAYS = { on: 'on', off: 'off' }, SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /** The file's own words for each world, as `on` and `off` only; the rest is counted in `strange`. Throws when it is no such file. */
 export function readLooks(file) {
@@ -26,7 +27,7 @@ export function readLooks(file) {
 /** `of(slug)`: what a world's page is told, `{look: 'on'}`, `{look: 'off'}` or `{}` (the page's own default). The launcher asks for
  *  worlds it serves, so a name in the file that is no world reaches nobody. No file is the usual state and says nothing in the
  *  log. One that is empty, damaged or cannot be read: `{}` for every world, and one line for each state it is found in. Never throws. */
-export function lookSwitch({ file = LOOK_SWITCH, log = () => {}, now = () => Date.now() } = {}) {
+export function lookSwitch({ file = LOOK_SWITCH, log = () => {}, now = () => performance.now() } = {}) {
   let looks = new Map(), seen = null, checked = -Infinity;
   const read = () => {
     if (now() - checked < 1000) return;
@@ -58,9 +59,13 @@ if (isMain(import.meta.url)) { // production runs it through /srv/sim-worlds/pro
   if (!argv.length) { console.log(JSON.stringify(Object.fromEntries(now()))); process.exit(0); }
   if (argv.length !== 2 || !['on', 'off', 'default'].includes(says)) { console.error('usage: look-switch.mjs [--file <file>] [<slug> on|off|default]'); process.exit(2); }
   const worlds = new Set(), json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
-  for (const b of bindingsOf(json(bindingFile) ?? {})) { if (b?.canonicalSlug) worlds.add(b.canonicalSlug); for (const s of Object.keys((b?.routesFile && json(b.routesFile)?.worlds) || {})) worlds.add(s); }
-  for (const w of json(join(data, 'worlds.json'))?.worlds ?? []) worlds.add(w?.slug);
-  if (!worlds.has(slug) && says !== 'default') { console.error(`no world ${JSON.stringify(slug)} here; nothing changed`); process.exit(1); }
+  try { for (const b of bindingsOf(json(bindingFile))) { if (b?.canonicalSlug) worlds.add(b.canonicalSlug); for (const s of Object.keys((b?.routesFile && json(b.routesFile)?.worlds) || {})) worlds.add(s); } } catch { /* no such list */ }
+  try { for (const w of json(join(data, 'worlds.json'))?.worlds ?? []) worlds.add(w?.slug); } catch { /* no such list */ }
+  if (!SLUG.test(slug)) { console.error(`${JSON.stringify(slug)} is no world's name; nothing changed`); process.exit(2); }
+  if (!worlds.has(slug)) {
+    if (says === 'on') { console.error(`no world ${JSON.stringify(slug)} found here; nothing changed`); process.exit(1); }
+    console.error(`warning: no world ${JSON.stringify(slug)} found in the binding, the routes table or the registry; done as asked, check the name`);
+  }
   const out = switchedLook(now(), slug, says);
   writeFileSync(`${file}.new`, JSON.stringify(out, null, 1) + '\n', { flush: true }); chmodSync(`${file}.new`, 0o644); /* whatever root's umask */ renameSync(`${file}.new`, file);
   console.log(JSON.stringify(out));
