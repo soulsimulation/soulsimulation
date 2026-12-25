@@ -10810,7 +10810,8 @@ impl Engine {
                 Some(to) => *to,
                 None => {
                     // Its look round is one of those that a pass makes one of ([`super::hand_up::Plans`]).
-                    let up = (self.activities.everyone(crew)).is_some_and(|m| m.len() > hands.len());
+                    let up =
+                        (self.activities.everyone(crew)).is_some_and(|m| m.len() > hands.len());
                     if up && given_up.is_none() && !self.hand_up_plans.turn(plan) {
                         return Ok(None);
                     }

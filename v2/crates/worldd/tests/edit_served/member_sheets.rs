@@ -252,7 +252,10 @@ fn i9142_one_below_leaves_a_joined_build_as_the_sheet_goes_up() {
         (on != one.row.w.ground, off)
     };
     let who = (0..6).min_by_key(far).unwrap();
-    println!("Soul {who} leaves with the sheet at {at:?}, {:?}", far(&who));
+    println!(
+        "Soul {who} leaves with the sheet at {at:?}, {:?}",
+        far(&who)
+    );
     let build = one.build;
     one.row.hands[who].send("activity:leave", build, BTreeMap::new());
     let got = socket_end(&mut one.row.hands[who].s);
