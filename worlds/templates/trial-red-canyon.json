@@ -13789,7 +13789,7 @@
       0
      ],
      "params": {
-      "ranges": [
+      "ranges": [{"from": 62, "to": 84, "d": 15000, "h": 1300, "rough": 0.35, "c": "#5a4c5c", "haze": 1, "foothills": 0, "seed": 9},
        {
         "from": 28,
         "to": 62,
