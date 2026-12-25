@@ -23,6 +23,7 @@ use replica::rules::json::Value as Json;
 use replica::world_model::Kind;
 use sim::edit::PlannedMap;
 use sim::edit::safety::{self, Guard, Known, Stood, Who};
+use sim::edit::terrain;
 use sim::edit::undo::{Asides, Found, Held, Preview};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -35,6 +36,8 @@ pub struct Checked {
     pub guard: Guard,
     /// The guard for each body size other than the standard one (as an edit's, `sim::edit::plan_classes`).
     pub classes: BTreeMap<Size, Guard>,
+    /// Where it makes the open ground higher or lower: refused while a Soul stands there, as an edit is (#10541).
+    pub land: Option<terrain::Guard>,
     pub souls: Vec<Who>,
     pub maps: Option<PreparedMaps>,
     /// The places of the things it changes, filed as an edit's are.
@@ -175,6 +178,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         effects,
         asides,
         held,
+        land,
     } = match ground {
         Some(ground) => {
             let bodies: Vec<Id> = souls.iter().map(|s| s.body).collect();
@@ -192,6 +196,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
             effects,
             asides: Asides::new(),
             held: Held::default(),
+            land: None,
         },
     };
     let part = part_on(a.copy, effects.clone())?;
@@ -223,6 +228,9 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     .map_err(unchecked)?;
     a.stages.end(measures::EDIT_PLAN);
     judge(&guard, &classes, a.sizes, &souls)?;
+    if let Some(land) = &land {
+        land.judge(&souls)?;
+    }
     let mut places = Projection::of_undo(a.copy, &part, a.entries)?;
     a.stages.end(measures::EDIT_PLACES);
     let part = Arc::new(part);
@@ -250,6 +258,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         effects,
         guard,
         classes,
+        land,
         souls,
         maps,
         places,
