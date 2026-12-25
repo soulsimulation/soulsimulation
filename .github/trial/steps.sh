@@ -3,9 +3,16 @@ case "$1" in
     say sim-lib cargo test -p sim --lib --locked --no-fail-fast -- courses --nocapture
     say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- driven carrier ;;
   beside)
-    T="cargo test --release -p sim --lib --locked -- driven::tests::it_drives_on_past"
+    T="cargo test --release -p sim --lib --locked --no-fail-fast -- driven::tests::it_drives_on --nocapture"
     say beside-mended $T
     git show 884d435364:v2/crates/sim/src/courses/driven/seek.rs > crates/sim/src/courses/driven/seek.rs
+    python3 - <<'PY'
+p='crates/sim/src/courses/driven/seek.rs'; s=open(p).read()
+a='    fn none(&self, near: Option<Xz>) -> Found {\n'
+assert s.count(a)==1
+open(p,'w').write(s.replace(a,'    #[cfg(test)]\n    pub(super) fn asked(&self) -> usize {\n        self.asked\n    }\n\n'+a))
+PY
+    cargo test --release -p sim --lib --locked --no-run || { echo "TRIAL beside-unmended does not build"; bad=1; }
     if $T; then echo "TRIAL beside-unmended is GREEN: the test proves nothing"; bad=1; else echo "TRIAL beside-unmended is red, as it has to be"; fi
     git checkout -q HEAD -- crates/sim/src/courses/driven/seek.rs ;;
   held) say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=4 ;;
