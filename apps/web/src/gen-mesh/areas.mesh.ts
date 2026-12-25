@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
-import { Soup, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
+import { Soup, facetMaterial, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const areaOf = (ctx: MeshCtx) => (ctx.entity.shape && 'area' in ctx.entity.shape ? (ctx.entity.shape.area as [number, number][]) : null);
@@ -72,13 +72,16 @@ registerMesh({
 });
 
 // ---------- lawn / ground paint ----------
+// TRIAL (#10581), not for main: `?sheets=facets` in the page's address, else as main draws them
+const TRIAL_FACETS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('sheets') === 'facets';
+if (TRIAL_FACETS) Object.assign(facetMaterial(), { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 1 });
 const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
 registerMesh({
   gen: 'lawn/1', world: true,
   *buildSteps(ctx) {
     const poly = areaOf(ctx); if (!poly) return null;
     const mat = String(ctx.params.material ?? 'grass'), base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
-    const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup();
+    const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup(TRIAL_FACETS);
     const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette, ground = rgb(groundBaseFor(pal));
     yield* drapeAreaSteps(soup, poly, 1.5, G(ctx), 0.02, (x, z, d) => {
       let c = scale(base, 0.92 + hf(x, z) * 0.14);
@@ -88,7 +91,7 @@ registerMesh({
       if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, d / edge * (0.7 + hf(x, z, 2) * 0.6)));
       return c;
     });   // every square, none joined (`far`): sheets that overlap lie at the same height only while their triangles are the same
-    const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false });
+    const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false, layer: TRIAL_FACETS ? layerOf(poly, ctx.entity.id) : 0 });
     // On Eden's meadow, unstriped turf lawns take the same realism ground shader as the terrain around them. W2b: a grass
     // lawn is mown like old Eden's commons (the shader's 3.2 m bands along its long side). Authored stripes keep their own
     // crisp vertex bands (the turf's blade texture would mute them).
@@ -103,7 +106,7 @@ function meadowTurf(mown?: [number, number]) {
   const deg = mown ? ((Math.round(Math.atan2(mown[1], mown[0]) * 180 / Math.PI / 5) * 5) % 180 + 180) % 180 : -1, key = String(deg);
   let turf = turfs.get(key);
   if (!turf) {
-    turf = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }); turf.name = mown ? `meadow lawn turf mown ${deg}` : 'meadow lawn turf';
+    turf = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: TRIAL_FACETS, ...(TRIAL_FACETS && { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 1 }) }); turf.name = mown ? `meadow lawn turf mown ${deg}` : 'meadow lawn turf';
     if (mown) applyMownTurf(turf, [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180)]);
     else applyWorldRealism(new THREE.Mesh(new THREE.BufferGeometry(), turf), { classify: () => 'ground' });
     turfs.set(key, turf);

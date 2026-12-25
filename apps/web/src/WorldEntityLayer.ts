@@ -1880,7 +1880,7 @@ export class WorldEntityLayer {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); if (!computeVertexNormals(g)) g.computeVertexNormals();   // fast-geometry: same normals
     // Eden's meadow turf also takes the Eden realism ground shader (its own material, so a palette change never leaves it patched)
     const realism = groundRealismFor((m.state as { ground?: { palette?: string } }).ground?.palette);
-    const mesh = new THREE.Mesh(g, this.material(realism ? 'terrain-meadow' : 'terrain', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: realism ? 1 : 0.95, metalness: 0 })));
+    const mesh = new THREE.Mesh(g, this.material(realism ? 'terrain-meadow' : 'terrain', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: realism ? 1 : 0.95, metalness: 0, ...(new URLSearchParams(location.search).get('sheets') === 'facets' && { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 2 }) })));
     mesh.name = `entity-terrain ${sx},${sz}`; mesh.receiveShadow = true;
     const done = mesh.userData.finish = () => { if (this.far) skirt(mesh, this.far.missOf(`${sx},${sz}`), nx, nz); coloured?.(); };
     if (deferred && mottled.length) {
