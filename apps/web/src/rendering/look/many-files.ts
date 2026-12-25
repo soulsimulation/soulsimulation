@@ -211,7 +211,7 @@ export function manyFiles(): LookFrame {
       return end;
     },
     start(ctx) {
-      scene = ctx.scene; const things = ctx.record.detail.many.filter((e) => e.parts.length).flatMap((e) => e.things); holdOwn(!ctx.shot && things.length > 0, things);
+      scene = ctx.scene; const things = ctx.record.detail.many.filter((e) => e.parts.length).flatMap((e) => e.things); holdOwn(!ctx.shot && ctx.tier !== 'phone' && things.length > 0, things);
       const unask = lookProbe('__manyFiles', () => all.map((m) => { const things = thingsOf(m), want = things.length ? wanted(m, things[0]) : null, count = (state: Part['state']) => m.parts.filter((p) => p.state === state).length;
         return { things: things.map((t) => ({ name: t.name, own: !!t.own.parent, loaded: !!t.loaded })), print: m.print, want, shown: m.shown.length > 0, parts: m.parts.length, drawn: m.group.children.length, inView: m.parts.filter((p) => p.inView).length, coming: count('coming'), ready: count('ready'), failed: count('failed') }; }));
       return () => { unask(); end(); };
