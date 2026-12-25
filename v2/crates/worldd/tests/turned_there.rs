@@ -288,7 +288,16 @@ impl Drop for Place {
 impl Place {
     /// The world seeded by the old build from `library` (a folder of entries), `short` Souls 700 mm high.
     fn new(tag: &str, library: &Path, things: &[Thing], souls: u64, short: &[usize]) -> Place {
-        Place::seeded("THERE_OLD", tag, library, things, souls, short)
+        // Made by THERE_MAKER, served by the older build from its first start on.
+        let mut p = Place::seeded("THERE_MAKER", tag, library, things, souls, short);
+        let old = p.old.clone();
+        p.now_given(&old);
+        p.switched(|p| {
+            p.pin(&old);
+            true
+        });
+        p.first = old;
+        p
     }
 
     /// The same, seeded by the build that `first` names.
