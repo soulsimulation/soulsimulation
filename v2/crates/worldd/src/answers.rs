@@ -2508,8 +2508,8 @@ struct Turns {
     /// What is with the checker's thread, each by what it comes back as, and when it went there.
     out: Vec<Turn>,
     since: Micros,
-    /// Whether the next goes alone, though it could share its map ([`several`]).
-    alone: bool,
+    /// How many of the next share one map at most, when not all that could ([`several`]): 1, the next goes alone.
+    most: Option<usize>,
     /// Whether the last map asked for was one of these, not an owed one ([`owed_map`]): the two take turns.
     last: bool,
     /// Each crew whose take was found beside another crew that raises a part ([`Clock::held_up_beside`]), and that other.
@@ -5880,9 +5880,9 @@ impl Clock {
                 _ => None,
             };
             if asker.is_none_or(|id| self.open.contains_key(&id)) {
-                let one = !job.shares() || std::mem::take(&mut turns.alone);
+                let shares = job.shares();
                 together.push(job);
-                if one {
+                if !shares || turns.most.is_some_and(|most| together.len() >= most) {
                     break;
                 }
                 continue;
@@ -5893,6 +5893,9 @@ impl Clock {
                 (_, Some(id)) => _ = self.set_down_out.remove(&id),
                 _ => {}
             }
+        }
+        if let (Some(q), Some(true)) = (&self.edits, together.first().map(CheckJob::shares)) {
+            q.turns.borrow_mut().most = None;
         }
         match together.len() {
             0 | 1 => together.pop(),
