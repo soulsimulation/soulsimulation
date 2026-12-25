@@ -191,6 +191,8 @@ type View = {
   out?: number;
   /** #8118: the same for the nearest of it and its shadow. */
   shade?: number;
+  /** #8116: what willPose said of the draw `frame`. */
+  asked?: { frame: number; due: boolean };
   /** V11: neither posed this frame nor in the view: its rig keeps the matrices and bone texture it was last drawn with. */
   held?: boolean;
   appearance?:HumanActorAppearance;
@@ -773,8 +775,9 @@ export class HumanViews {
   /** Last render(): bodies posed / skipped by the pose-rate throttle, in the view, come into view, held (diagnostics). */
   readonly poseStats = { posed: 0, skipped: 0, shown: 0, entered: 0, held: 0, /** Posed by catchUp() besides. */ late: 0 };
   private poseDue(v: View): boolean {
-    if (!this.viewer || !v.posedOnce || v.speaking) { v.out = v.shade = -Infinity; return true; }
-    const p = v.cur.p, was = v.out!, now = this.outOf(v, p), due = this.due(v, p, now, contacts(v), this.poseFrame);
+    const asked = v.asked?.frame === this.poseFrame ? v.asked.due : undefined; // (a sample put together for no pose is not posed from)
+    if (!this.viewer || !v.posedOnce || v.speaking && asked !== false) { v.out = v.shade = -Infinity; return true; }
+    const p = v.cur.p, was = v.out!, now = this.outOf(v, p), due = asked ?? this.due(v, p, now, contacts(v), this.poseFrame);
     v.out = now.out; v.shade = now.shade;
     if (v.out <= BODY_R) { this.poseStats.shown++; if (was > BODY_R) this.poseStats.entered++; }
     return due;
@@ -817,15 +820,24 @@ export class HumanViews {
   private dueNow(): Set<View> {
     const due = new Set<View>(), ids = new Set<string>();
     for (const [id, v] of this.views) if (this.poseDue(v)) { due.add(v); const links = [...this.linked(v)]; if (links.length) { ids.add(id); for (const l of links) ids.add(l); } }
-    if (ids.size) for (const [id, v] of this.views) if (!due.has(v) && (ids.has(id) || [...this.linked(v)].some((l) => ids.has(l)))) due.add(v);
+    if (ids.size) for (const [id, v] of this.views) if (!due.has(v) && v.asked?.frame !== this.poseFrame && (ids.has(id) || [...this.linked(v)].some((l) => ids.has(l)))) due.add(v);
     return due;
+  }
+  /** Where the pose of `f` comes from: its clip, its arms. */
+  private comesFrom(v: View, f: SampledHuman, base: string) {
+    v.clipOrigin = f.clipOrigin;
+    v.seatSample = v.seatPlan || SEATED.has(base) || f.clipOrigin && SEATED.has(baseOf(f.clipOrigin.sample.activity ?? 'idle', f.clipOrigin.sample.baseActivity)) ? f : undefined;
+    v.heldArmOrigin=f.heldArmOrigin;v.heldArmKnown=f.heldArmKnown;
   }
   private drawing: { alpha: number; reach?: Reach } = { alpha: 1 };
   private posedNow = new Set<View>();
   /** Whether the last render() or catchUp() posed this body. */
   posedOnLastDraw(id: string): boolean { const v = this.views.get(id); return !!v && this.posedNow.has(v); }
+  /** Completes the last sample of a body that was put together for no pose (willPose). */
+  rest: ((id: string) => SampledHuman | undefined) | null = null;
   /** Poses a body the last draw left out, as that draw would have. */
   private poseLate(id: string, v: View) {
+    const f = this.rest?.(id); if (f) this.comesFrom(v, f, v.base);
     v.held = false; this.pose(v, this.drawing.alpha, this.drawing.reach); this.posedNow.add(v);
   }
   /** #8118: the page sets the camera after it poses the people (it follows a drawn body). Asked once the camera of this
@@ -849,6 +861,14 @@ export class HumanViews {
     const h = v.rig.holder, p = h.position.clone(), q = h.quaternion.clone(), posed = this.posedNow.has(v);
     if (posed) this.pose(v, this.drawing.alpha, this.drawing.reach); else this.poseLate(id, v);
     if (posed) { h.position.copy(p); h.quaternion.copy(q); h.updateMatrixWorld(true); }
+  }
+  /** #8116: asked while a body's sample for the next draw is put together: false when that draw will not pose it, so what
+   *  only a pose reads (where its arms and its clip come from) need not be worked out. */
+  willPose(id: string, p: readonly number[], bodyModel?: string): boolean {
+    const v = this.views.get(id);
+    if (!v || !this.viewer || !v.posedOnce || v.speaking || bodyModel !== undefined && v.rig.template !== this.bodyTemplates.get(bodyModel)) return true;
+    const frame = this.poseFrame + 1, due = this.due(v, p, this.outOf(v, p), false, frame);
+    v.asked = { frame, due }; return due;
   }
   private stationBeat:DepictionBeat|null=null;
   /** Explicit renderer phase only; cannot admit an activity or replace hands. */
@@ -1315,10 +1335,8 @@ export class HumanViews {
       const spanBack = spanOn && spanNow! >= span!.end && f.activityAge === undefined && (act === 'idle' || act === f.baseActivity);
       v.since = seatMove?.activity ? seatMove.since : spanAge ?? f.activityAge ?? (spanBack ? (spanNow! - span!.end) / 1e6 : undefined);
       v.into = spanAge !== undefined && f.prevActivity === 'reach' && f.activityAge !== undefined && f.activityAge < spanAge ? f.activityAge : undefined;
-      v.clipOrigin = f.clipOrigin;
-      v.seatSample = seatPlan || SEATED.has(base) || f.clipOrigin && SEATED.has(baseOf(f.clipOrigin.sample.activity ?? 'idle', f.clipOrigin.sample.baseActivity)) ? f : undefined;
       v.seatPlan = seatPlan; v.seatGlide = f.seatGlide;
-      v.heldArmOrigin=f.heldArmOrigin;v.heldArmKnown=f.heldArmKnown;
+      this.comesFrom(v, f, base);
       v.postureChange = f.postureChange;
       v.restFrom = f.restAge === undefined ? undefined : t - f.restAge;
       v.restAge = f.restAge;

@@ -320,6 +320,7 @@ export class TakePeople {
   poseStats(){return this.humans.poseStats;}
   /** #8118: once the camera of this picture is final (HumanViews.catchUp); the ids of the bodies it posed. */
   catchUp():string[]{const late=this.humans.catchUp();if(late.length)this.comps.attachHeld(this.humans);return late;}
+  private readonly unposed=new Map<string,()=>SampledHuman>();
   posedOnLastDraw(id:string):boolean{return this.humans.posedOnLastDraw(id);}
   contactDiagnostics(){return this.humans.bones();}
   private nativeCarry:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean}>={};
@@ -1054,7 +1055,7 @@ export class TakePeople {
     this.sampleMs = performance.now() - s0;
     const comps: Record<string, Entity> = {};
     const fixtures: Record<string, Entity> = {};
-    const people: SampledHuman[] = [];
+    const people: SampledHuman[] = [];this.unposed.clear();this.humans.rest=id=>this.unposed.get(id)?.();
     this.lastGait.clear();
     const dt = this.take.dt, span = 0.15 / dt; // ±0.15 s speed window
     for (const [id, e] of Object.entries(frame.entities)) {
@@ -1106,7 +1107,13 @@ export class TakePeople {
       const juggled=juggledHands(e.state,this.take.startTick+frame.tick,e.p,e.yaw);if(juggled)person.hands=juggled; // #5064: both hand targets from the juggle's record and the clock
       else Object.assign(person,steeringHands(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6,e.p,e.yaw)); // #4932
       const pedals=pedallingFeet(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6,e.p,e.yaw);if(pedals)person.pedals=pedals; // #10414
-      Object.assign(person,this.heldOrigin(id,frame.tick,person));
+      // #8116: where its arms and its clip come from is worked out only for a body this draw poses
+      // #8116: where its arms and its clip come from is worked out only for a body this draw poses. One that does something
+      // with its hands, with a partner or a load, or that sits down or gets up, has them always
+      const plain=!hasHandOwner(person)&&!person.hands?.left&&!person.hands?.right&&!person.grip&&!person.on&&!person.prop&&!person.heldEntries?.entries.length&&!person.partner&&!person.handHold&&!person.rps&&!person.postureChange&&!this.nativeCarry[id]&&!this.stoops.get(id);
+      const posed=!plain||this.humans.willPose(id,e.p,person.bodyModel);
+      if(posed)Object.assign(person,this.heldOrigin(id,frame.tick,person));
+      else this.unposed.set(id,()=>{Object.assign(person,this.heldOrigin(id,frame.tick,person));person.clipOrigin=this.clipOrigin(id,frame.tick,person);return person;});
       delete e.state.nativeCarryIdentity;
       delete e.state.nativeCarry; // sampled frames may be reused: ownership must end on release/seek.
       const nativeCarry=this.nativeCarry[id],stoop=this.stoops.get(id);
@@ -1118,7 +1125,7 @@ export class TakePeople {
           if(nativeCarry.crew&&nativeCarry.load)e.state.nativeCarryIdentity={crew:nativeCarry.crew,load:nativeCarry.load,sinceUs:nativeCarry.sinceUs,preparing:!!nativeCarry.preparing};
         }
       }
-      person.seatOrigin=this.seatOrigin(id,frame.tick,person);person.clipOrigin=this.clipOrigin(id,frame.tick,person);const glide=this.seatGlide(id,frame.tick,person);if(glide)person.seatGlide=glide;people.push(person);
+      if(posed){person.seatOrigin=this.seatOrigin(id,frame.tick,person);person.clipOrigin=this.clipOrigin(id,frame.tick,person);const glide=this.seatGlide(id,frame.tick,person);if(glide)person.seatGlide=glide;}people.push(person);
     }
     this.stairs(comps);
     // PC03 (#682): a recorded loose-material transport is drawn by the entity layer's authored mesh at this same recorded
