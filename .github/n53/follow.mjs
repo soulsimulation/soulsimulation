@@ -301,7 +301,7 @@ try {
         return { geometries: s.geometries, textures: s.textures, draws: s.draws, programs: e.renderer.info.programs?.length, objects, meshes, drawn: L.drawn.size, entities: L.model.entities.size, defs: L.model.defs.size, batches: s.batches?.batches }; }) };
       facts.memory.push(row); save(); say('memory', JSON.stringify(row));
     };
-    await reads('before', 0, 0);
+    await reads('before', 0, 0); await page.evaluate(() => { window.__first = new Set(window.__soulsEntity.layer.model.entities.keys()); });
     await sleep(60_000); await reads('still for a minute', 0, 60);
     const began = Date.now();
     for (let r = 1; r <= 4 && Date.now() - began < 45 * 60_000; r++) {
@@ -313,8 +313,10 @@ try {
         const m = (await go('place', kind, '--in', ground, '--at', `${at},${z + 5}`)).answer?.names?.['1']; if (m) await go('remove', m);
       } }));
       await reads(`round ${r}`, done, Math.round((Date.now() - from) / 1000));
+      say('not there before', JSON.stringify(await page.evaluate(() => [...window.__soulsEntity.layer.model.entities.values()].filter((e) => !window.__first.has(e.id)).map((e) => [e.id, e.def, e.p]))));
     }
     await shot(page, join(out, 'memory-after.png'));
+    await page.reload(); await page.waitForFunction(() => (window.__soulsEntity?.layer?.drawn?.size ?? 0) > 100, null, { timeout: 240_000 }); await sleep(15_000); say('opened again', await page.evaluate(() => window.__soulsEntity.layer.model.entities.size));
     for (const [n] of own) await god('remove', n);
   }
   if (wants('hill')) {
