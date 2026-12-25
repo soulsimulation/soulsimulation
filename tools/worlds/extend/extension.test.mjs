@@ -24,7 +24,7 @@ function world(prefix, box, tops, height = () => 0, words = {}) {
     for (const c of t.in ?? []) add(c, me);
   };
   for (const t of tops) add(t, ground);
-  return { format: 'souls-world/1', nodes, words };
+  return { format: 'souls-world/1', world: 'dusty', nodes, words };
 }
 const chair = { kind: 'chair', origin: 'e_aaaa0001', at: [3, 0, 3], fields: { [F.DEF]: hex('core-chair@1') } };
 const far = (params) => ({ kind: 'far_land', origin: 'e_aaaa0002', fields: { [F.DEF]: hex('core-far-land@1'), [F.PARAMS]: hex(params) } });
@@ -126,12 +126,12 @@ test('what a template draws by definitions of its own comes along, and the colou
   const from = () => on(small(), 'souls:playa', look('seat@1', 10)), to = () => on(large(), 'souls:clay', look('seat@1', 11), look('yard-hut@1', 11)), e = ext({ from: from(), to: to(), colours: true }), quiet = ext({ from: from(), to: to() });
   assert.deepEqual([quiet.changed.map((x) => x.kind), quiet.left_out], [['eden:far_land'], { 'eden:ground/palette': 1 }], 'not told to: the old ground keeps its look, and that is said');
   assert.deepEqual([e.looks, e.changed.map((c) => [c.kind, c.field, c.to]).at(-1)], [[look('yard-hut@1', 11)], ['eden:ground', F.PALETTE, 'souls:clay']]);
-  const c = client(from()), before = structuredClone(c.world), said = await send(e, { call: c.call, importOf, library }), g = groundOf(c.world);
+  const c = client(from()), before = structuredClone(c.world), said = await send(e, { yes: 'dusty', call: c.call, importOf, library }), g = groundOf(c.world);
   assert.deepEqual([said.ok, said.the_same, said.changed_that_should_not, g.fields[F.PALETTE], g.fields[F.LOOKS]], [true, 4, [], 'souls:clay', [look('seat@1', 10), look('yard-hut@1', 11)]], JSON.stringify(said));
   assert.deepEqual(planOf(e, c.world, new Map(Object.entries(PINNED).map(([k, v]) => [k, v.admits])), library).looks, [], 'and not a second time');
   assert.deepEqual(unchanged(before, c.world, []).differ.map((d) => d.what).sort(), [`field ${F.PALETTE}`, `field ${F.PARAMS}`].sort(), 'without the list both changes are seen');
   assert.deepEqual(c.log[0].ops.map((o) => o.op), ['rows', 'set'], 'both in the first edit');
-  const older = client(from(), { refuse: (r) => (r.ops.some((o) => o.value === 'souls:clay') ? { code: 'edit.ground-palette-unknown', detail: 'no such palette' } : null) }), no = await send(e, { call: older.call, importOf, library });
+  const older = client(from(), { refuse: (r) => (r.ops.some((o) => o.value === 'souls:clay') ? { code: 'edit.ground-palette-unknown', detail: 'no such palette' } : null) }), no = await send(e, { yes: 'dusty', call: older.call, importOf, library });
   assert.deepEqual([no.code, no.edits, older.log.length], ['edit.ground-palette-unknown', 0, 0], 'a version without that palette: nothing stands');
   g.fields[F.LOOKS][0] = look('seat@1', 12); assert.equal(unchanged(before, c.world, changesOf(e, before).changes).differ[0].what, 'its old definitions');
   assert.throws(() => guard([{ op: 'rows', node: 'g', field: F.LOOKS, rows: [look('seat@1', 11)] }], { ground: 'g', tiles: new Set(), looks: new Set(['seat@1']), changes: [], made: new Set() }), { code: 'extend.touches' });
@@ -144,8 +144,25 @@ test('an edit that would touch an old thing is not sent', () => {
     assert.throws(() => guard([o], lists), { code: 'extend.touches' }, JSON.stringify(o));
   assert.equal(guard([{ op: 'rows', node: 'a-2', field: F.TILES, rows: [[5, 0]] }, { op: 'set', node: 'a-4', field: F.PARAMS, value: hex('2') }, { op: 'place', name: 1, in: 'a-2' }, { op: 'place', name: 2, in: 1 }], lists).length, 4);
 });
+test('it names the world and sends or takes back nothing until that name is given, and nothing at all into another world', async () => {
+  const c = client(small()), before = JSON.stringify(c.world), e = ext(), opts = { call: c.call, importOf, library, waitMs: 0 };
+  const asks = await send(e, opts); assert.deepEqual([asks.ok, asks.code, asks.world, asks.brings, asks.on_the_ground, asks.changes, asks.in_the_way], [false, 'extend.say-the-world', 'dusty', 5, 2, ['eden:far_land'], 0]);
+  assert.equal((await send(e, { ...opts, yes: 'dusk' })).code, 'extend.other-world');
+  assert.deepEqual([c.log.length, JSON.stringify(c.world)], [0, before], 'nothing was sent');
+  const said = await send(e, { ...opts, yes: 'dusty' }); assert.deepEqual([said.ok, said.world, said.edits], [true, 'dusty', asks.edits], 'as many edits as it said');
+  let undos = 0; const watched = { ...opts, call: async (r) => (r.op === 'undo' && undos++, c.call(r)) }, sent = c.log.length;
+  for (const yes of [undefined, 'dusk']) {
+    const code = yes ? 'extend.other-world' : 'extend.say-the-world';
+    assert.equal((await undo(e, { ...watched, yes })).code, code); assert.equal((await back(e, { ...watched, yes, send: true })).code, code);
+  }
+  assert.deepEqual([undos, c.log.length], [0, sent]);
+  // a world of another template: too small a ground, or none of the old things that change
+  const bare = small(); bare.nodes = bare.nodes.filter((n) => plain(n.kind) !== 'eden:far_land'); const low = world('a', [-1, -1, 1, 0], [chair, far('{"a":1}')]);
+  for (const w of [bare, low]) { const o = client(w); for (const f of [send, undo, back]) await assert.rejects(f(e, { ...opts, call: o.call, yes: 'dusty', send: true }), { code: 'extend.other-template' }); assert.equal(o.log.length, 0); }
+  const own = small(); own.nodes.find((n) => plain(n.kind) === 'eden:far_land').fields[F.PARAMS] = hex('{"a":9}'); assert.equal((await send(e, { ...opts, call: client(own).call, yes: 'dusty' })).ok, true, 'a backdrop somebody made anew is no other template');
+});
 test('sent: what was there is the same in every field, the new things stand as planned, and a second time is refused', async () => {
-  const c = client(small()), before = structuredClone(c.world), said = await send(ext(), { call: c.call, importOf, library });
+  const c = client(small()), before = structuredClone(c.world), said = await send(ext(), { yes: 'dusty', call: c.call, importOf, library });
   assert.equal(said.ok, true, JSON.stringify(said));
   assert.deepEqual([said.was_there, said.the_same, said.changed_that_should_not], [4, 4, []]);
   assert.deepEqual(said.new, { brought: 5, as_planned: 5, to_bring: 5, differ: [] });
@@ -154,14 +171,14 @@ test('sent: what was there is the same in every field, the new things stand as p
   assert.equal(new Set(c.log.map((r) => r.step)).size, c.log.length);
   const floors = c.log.map((r) => r.ops.filter((o) => o.kind === 'eden:floor').length); assert.deepEqual(floors.filter(Boolean), [1, 1], 'one house\'s floors an edit');
   assert.ok(c.log.every((r) => r.ops.every((o) => ![o.in, o.support?.node].some((x) => String(x).startsWith('@')))), 'no name of the plan reaches the world');
-  assert.equal((await send(ext(), { call: c.call, importOf, library })).code, 'extend.there');
+  assert.equal((await send(ext(), { yes: 'dusty', call: c.call, importOf, library })).code, 'extend.there');
   c.world.nodes.find((n) => n.parent === null).fields[75] = 2; assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ, [], 'the weather goes on');
   c.world.nodes[2].fields[4] = hex('x'); assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ.map((d) => d.what), ['field 4']);
 });
 test('a thing with a size of its own gets it in the edit that places it, and that edit is sent again when the copy was behind or a Soul walked there', async () => {
   const big = { ...chair, origin: 'e_cccc0002', at: [-100, 0, -30], fields: { ...chair.fields, [F.SCALE]: 2_600_000 } }, e = ext({ to: world('b', [-4, -1, 1, 1], [chair, far('{"a":2}'), road, hut, big]) });
   const late = ['edit.stale', 'edit.body-support-changed'], c = client(small(), { refuse: (r) => (late.length && r.ops.some((o) => o.op === 'set' && o.field === F.SCALE) ? { code: late.shift(), detail: 'not now' } : null) });
-  const said = await send(e, { call: c.call, importOf, library, waitMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said));
+  const said = await send(e, { yes: 'dusty', call: c.call, importOf, library, waitMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said));
   assert.deepEqual([said.new.as_planned, late], [6, []]); assert.equal(c.world.nodes.find((n) => n.fields[F.SCALE])?.fields[F.SCALE], 2_600_000);
 });
 test('a door goes in the edit of the room or the fence it is written on, and one house\'s floors an edit', () => {
@@ -183,12 +200,12 @@ test('somebody\'s thing where a road or a house would go is listed, and nothing 
   const lived = world('a', [-1, -1, 1, 1], [chair, far('{"a":1}'), { ...chair, origin: 'e_cccc0001', at: [-61, 0, 10] }]), c = client(lived);
   assert.deepEqual(inTheWay(ext(), lived, library), [], 'a chair here has neither solids nor bounds');
   lived.nodes.at(-1).fields[F.SOLIDS] = [[0, 0, 300, 300, 0]];
-  const no = await send(ext(), { call: c.call, importOf, library });
+  const no = await send(ext(), { yes: 'dusty', call: c.call, importOf, library });
   assert.deepEqual([no.code, no.in_the_way.map((w) => w.kind), c.log.length], ['extend.in-the-way', ['eden:chair'], 0]);
-  assert.equal((await send(ext(), { call: c.call, importOf, library, anyway: true })).ok, true);
+  assert.equal((await send(ext(), { yes: 'dusty', call: c.call, importOf, library, anyway: true })).ok, true);
 });
 test('a road or a pier of the extension\'s own kind has no box of its kind\'s bounds at the world\'s middle, and one that got it is told', async () => {
-  const c = client(small()); await send(ext(), { call: c.call, importOf, library });
+  const c = client(small()); await send(ext(), { yes: 'dusty', call: c.call, importOf, library });
   const [r, h] = ['road', 'hut'].map((k) => c.world.nodes.find((n) => n.kind === `bigtown:${k}@1`)); assert.deepEqual(r.fields[F.SOLIDS], []); assert.deepEqual(h.fields[F.SOLIDS], hut.fields[F.SOLIDS], 'what is solid stays so');
   assert.deepEqual([r, h].map((n) => n.fields[F.BORROWS]), ['eden:road', 'eden:hut'], 'a bus finds its road by the entry it borrows');
   r.fields[F.SOLIDS] = [[0, 0, 10000, 2000, 0, 0, 2000]]; const names = new Map([['eden:road', 'bigtown:road'], ['eden:hut', 'bigtown:hut']]);
@@ -205,34 +222,34 @@ test('an edit whose answer is late is looked for in the world: made, it is not s
   for (const landed of [true, false]) {
     const c = client(small()); let late = 0;
     const call = async (r) => { if (r.step !== 'things-2' || late++) return c.call(r); if (landed) await c.call(r); return { ok: false, code: 'act.timed-out' }; };
-    const said = await send(ext(), { call, importOf, library, lateMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said)); assert.deepEqual(said.new, { brought: 5, as_planned: 5, to_bring: 5, differ: [] });
+    const said = await send(ext(), { yes: 'dusty', call, importOf, library, lateMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said)); assert.deepEqual(said.new, { brought: 5, as_planned: 5, to_bring: 5, differ: [] });
     assert.deepEqual([late, c.log.filter((r) => r.step === 'things-2').length, said.edits], [landed ? 1 : 2, 1, c.log.length]);
   }
 });
 test('a refusal in the middle stops it and says how to take back what was sent', async () => {
-  const c = client(small(), { refuse: (r) => (r.step === 'things-2' ? { code: 'edit.x', detail: 'no' } : null) }), said = await send(ext(), { call: c.call, importOf, library });
+  const c = client(small(), { refuse: (r) => (r.step === 'things-2' ? { code: 'edit.x', detail: 'no' } : null) }), said = await send(ext(), { yes: 'dusty', call: c.call, importOf, library });
   assert.deepEqual([said.ok, said.code, said.take_back], [false, 'edit.x', 'undo']); assert.match(said.detail, /given up after 1 try, the \d+ edits before it stand/);
   assert.equal(said.edits, c.log.length);
 });
 test('back takes away what the extension brought and nothing else; somebody\'s things in it are listed first', async () => {
-  const c = client(small()), before = structuredClone(c.world); await send(ext(), { call: c.call, importOf, library });
-  const listed = await back(ext(), { call: c.call }); assert.deepEqual([listed.sent, listed.takes_away, listed.put_there_by_others], [false, 2, []]);
+  const c = client(small()), before = structuredClone(c.world); await send(ext(), { yes: 'dusty', call: c.call, importOf, library });
+  const listed = await back(ext(), { yes: 'dusty', call: c.call }); assert.deepEqual([listed.sent, listed.takes_away, listed.put_there_by_others], [false, 2, []]);
   const hutNow = c.world.nodes.find((n) => n.kind === 'bigtown:hut@1'); c.world.nodes.push({ id: 'a-900', kind: 'eden:chair@1', parent: hutNow.id, fields: {} });
-  assert.equal((await back(ext(), { call: c.call, send: true })).code, 'extend.others-things');
-  const done = await back(ext(), { call: c.call, send: true, anyway: true }); assert.equal(done.ok, true); assert.deepEqual(done.differ, []);
+  assert.equal((await back(ext(), { yes: 'dusty', call: c.call, send: true })).code, 'extend.others-things');
+  const done = await back(ext(), { yes: 'dusty', call: c.call, send: true, anyway: true }); assert.equal(done.ok, true); assert.deepEqual(done.differ, []);
   assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ, []);
   assert.equal(c.world.nodes.length, before.nodes.length + 2, 'the records of its own two kinds stay');
-  assert.equal((await back(ext(), { call: c.call })).code, 'extend.not-there');
+  assert.equal((await back(ext(), { yes: 'dusty', call: c.call })).code, 'extend.not-there');
   assert.equal(planOf(ext(), c.world, new Map(Object.entries(PINNED).map(([k, v]) => [plain(k), v.admits])), library).land.rows.length, 0, 'the land stays');
 });
 test('undo asks again while a Soul is in the way or the client still works on it, and says what stops it', async () => {
-  const before = small(), full = client(small()); await send(ext(), { call: full.call, importOf, library });
+  const before = small(), full = client(small()); await send(ext(), { yes: 'dusty', call: full.call, importOf, library });
   const answers = [{ ok: false, code: 'daemon-not-answering' }, { ok: false, code: 'edit.body-stale', steps: 3 }, { ok: false, code: 'act.timed-out' }, { ok: true, steps: 2 }]; let now = full.world, asked = 0;
   const call = async (r) => { if (r.op !== 'undo') return client(now).call(r); assert.equal(r.build, 'big-town'); const a = answers[asked++]; if (a.ok) now = before; return a; };
-  const said = await undo(ext(), { call, waitMs: 0 }); assert.deepEqual([said.ok, said.edits, asked], [true, 5, 4]);
-  const stuck = await undo(ext(), { call: async (r) => (r.op === 'undo' ? { ok: false, code: 'edit.would-bury', detail: 'a Soul stands there', changed: { names: ['Birch'] } } : client(full.world).call(r)), waitMs: 0 });
+  const said = await undo(ext(), { yes: 'dusty', call, waitMs: 0 }); assert.deepEqual([said.ok, said.edits, asked], [true, 5, 4]);
+  const stuck = await undo(ext(), { yes: 'dusty', call: async (r) => (r.op === 'undo' ? { ok: false, code: 'edit.would-bury', detail: 'a Soul stands there', changed: { names: ['Birch'] } } : client(full.world).call(r)), waitMs: 0 });
   assert.deepEqual([stuck.ok, stuck.code, stuck.souls], [false, 'edit.would-bury', ['Birch']]); assert.match(stuck.detail, /0 edits are taken back and 5 things of big-town still stand/);
-  let unsure = 0; const lost = await undo(ext(), { call: async (r) => (r.op === 'undo' ? (unsure++, { ok: false, code: 'edit.unanswered' }) : client(full.world).call(r)), waitMs: 0 }); assert.deepEqual([lost.code, unsure], ['edit.unanswered', 1], 'one more might reach past the extension');
+  let unsure = 0; const lost = await undo(ext(), { yes: 'dusty', call: async (r) => (r.op === 'undo' ? (unsure++, { ok: false, code: 'edit.unanswered' }) : client(full.world).call(r)), waitMs: 0 }); assert.deepEqual([lost.code, unsure], ['edit.unanswered', 1], 'one more might reach past the extension');
 });
 test('undo goes on past the edits that the client remembers, and gives back what somebody else edited in between', async () => {
   // a world that keeps every edit, behind a client that remembers the builds of its newest two
@@ -248,15 +265,15 @@ test('undo goes on past the edits that the client remembers, and gives back what
       if (r.build && ++sent === between) await call({ op: 'edit', ops: [{ op: 'set', node: 'a-3', field: F.NAME, value: hex('my chair') }] });
       const was = structuredClone(c.world.nodes), a = await c.call(r); if (a.ok) { done.push({ was, build: r.build }); known.push(r.build); known.splice(0, known.length - 2); } return a;
     };
-    const said = await send(e, { call, importOf, library, waitMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said)); return { call, world: c.world, sent: said.edits, done };
+    const said = await send(e, { yes: 'dusty', call, importOf, library, waitMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said)); return { call, world: c.world, sent: said.edits, done };
   };
-  const all = await kept(), back_ = await undo(e, { call: all.call, waitMs: 0 });
+  const all = await kept(), back_ = await undo(e, { yes: 'dusty', call: all.call, waitMs: 0 });
   assert.ok(all.sent > 6, `${all.sent}`); assert.deepEqual([back_.ok, back_.edits, all.done.length, unchanged(from, all.world).differ, all.world.nodes.length], [true, all.sent, 0, [], from.nodes.length], JSON.stringify(back_));
   // somebody's own edit before each of the extension's in turn: whatever is under it, it is found, put back, and stands
   for (let k = 2; k <= all.sent; k++) {
-    const mixed = await kept(k), no = await undo(e, { call: mixed.call, waitMs: 0 }); assert.deepEqual([no.ok, no.code], [false, 'undo.not-the-build'], `${k}: ${JSON.stringify(no)}`);
+    const mixed = await kept(k), no = await undo(e, { yes: 'dusty', call: mixed.call, waitMs: 0 }); assert.deepEqual([no.ok, no.code], [false, 'undo.not-the-build'], `${k}: ${JSON.stringify(no)}`);
     assert.equal(textOf(mixed.world.nodes.find((n) => n.id === 'a-3').fields[F.NAME]), 'my chair', `${k}: what somebody edited in between stands`);
     assert.deepEqual([mixed.done.length, mixed.done.at(-1).build], [k, undefined], `${k}: and nothing under it is undone`);
-    assert.equal((await undo(e, { call: mixed.call, waitMs: 0 })).edits, 0, 'asked again it undoes nothing');
+    assert.equal((await undo(e, { yes: 'dusty', call: mixed.call, waitMs: 0 })).edits, 0, 'asked again it undoes nothing');
   }
 });

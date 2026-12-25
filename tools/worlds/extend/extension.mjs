@@ -241,7 +241,7 @@ export function compile({ name, from, to, about = [], library = new Map(), witho
   if (other.length) throw no('extend.old-differs', `the larger world's ground differs from the old one's in field ${other.join(', ')}`);
   if (g1.fields[F.PALETTE] !== undefined && !same(g0.fields[F.PALETTE] ?? null, g1.fields[F.PALETTE])) { if (colours) changed.push({ kind: plain(g0.kind), def: null, field: F.PALETTE, from: g0.fields[F.PALETTE] ?? null, to: g1.fields[F.PALETTE] }); else leftOut.set(`${plain(g0.kind)}/palette`, 1); }
   const had = new Set((g0.fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))), looks = (g1.fields[F.LOOKS] ?? []).filter(([ref]) => !had.has(textOf(ref)));
-  return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), old_tiles: [...old.at.keys()].filter((k) => land.at.has(k)).length, changed, looks, nodes: out, left_out: Object.fromEntries(leftOut), words, kinds: needs(out), revisions: revisionsOf(nodes),
+  return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), old_tiles: [...old.at.keys()].filter((k) => land.at.has(k)).length, old_box: old.box, changed, looks, nodes: out, left_out: Object.fromEntries(leftOut), words, kinds: needs(out), revisions: revisionsOf(nodes),
     goes: nodes.filter((n) => n.fields[F.COURSE] !== undefined && textOf(n.fields[F.ORIGIN])).map((n) => originFor(name, textOf(n.fields[F.ORIGIN]))),
     beside: [...new Set(crossing(out.filter((n) => n.parent === 'ground'), from.nodes.filter((n) => n.parent === g0.id), library).map(([, o]) => seenAs(o)))] };
 }
@@ -370,6 +370,13 @@ export function underWay(ext, live) {
 }
 
 /** The old things that change: `[{ id, kind, field, from, to }]`; what somebody changed by hand is `kept`, one that is there already `done`. */
+/** Throws unless `live` came from the smaller template: its ground reaches as far, and one of the old things that change
+ *  (its backdrop) is there, as it was or as somebody made it since. */
+export function cameFrom(ext, live) {
+  const { at } = tilesOf(groundOf(live)), [x0, z0, x1, z1] = ext.old_box ?? (() => { throw no('extend.file', 'this file was made before it said what the old ground was: make it again'); })();
+  for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) if (!at.has(`${x},${z}`)) throw no('extend.other-template', `the world ${live.world ?? ''} did not come from the smaller template: its ground does not reach as far`);
+  if (ext.changed.length && !ext.changed.some((c) => live.nodes.some((n) => plain(n.kind) === c.kind && same(textOf(n.fields[F.DEF]) ?? null, c.def)))) throw no('extend.other-template', `the world ${live.world ?? ''} did not come from the smaller template: it has none of ${[...new Set(ext.changed.map((c) => c.kind))].join(', ')}`);
+}
 export function changesOf(ext, live) {
   const changes = [], kept = [];
   for (const c of ext.changed) {

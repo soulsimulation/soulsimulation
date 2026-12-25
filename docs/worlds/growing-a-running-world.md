@@ -8,15 +8,19 @@ restarts, Souls go on with what they do, and what people have built stays as it 
 |---|---|
 | 1. What the larger template has more | `make --name <name> --from <export> --to <export> [--about <batch>] [--without <kind>/<kind>] [--colours] --out <file>` |
 | 2. What would be sent, and what is in the way | `list <file> --home <home> --creator <c_…>` |
-| 3. Send it | `send <file> --home <home> --creator <c_…>` |
-| Take it back before the world restarts | `undo <file> --home <home> --creator <c_…>` |
-| Take it back after a restart | `back <file> --home <home> --creator <c_…> [--send]` |
+| 3. Send it | `send <file> --home <home> --creator <c_…> [--yes <world>]` |
+| Take it back before the world restarts | `undo <file> --home <home> --creator <c_…> [--yes <world>]` |
+| Take it back after a restart | `back <file> --home <home> --creator <c_…> [--send [--yes <world>]]` |
 
 The two exports for step 1 come from throwaway local worlds of the two templates (`v2/tools/dev/run.sh --facts <file>`,
 then `god export`), never from the world that grows. The batch of words is `v2/tools/import-eden/export/about.ts`'s.
 
 What it holds to:
 
+- **Which world.** `send`, `undo` and `back --send` first name the world and say what they would do. They go on once its
+  name is typed, or given with `--yes`; with another name nothing is sent (`extend.other-world`). Nor is it into a world
+  that did not come from the smaller template: one whose ground reaches less far, or that has none of the old things
+  that would change (`extend.other-template`).
 - **Old things are not touched.** They are matched by what they are and where they stand, never by id. Each edit is
   checked before it is sent: one that would change, move or remove a thing that was there, or lay an old tile again, is
   not sent (`extend.touches`). The one that changes is listed first (`changes`): the far backdrop, which begins at the new
