@@ -104,19 +104,34 @@ test('shared corners: what shares a place but not its normal or colour stays apa
   s.tri(a, c, [1, -1, 0], grey); assert.equal(corners(), 10, 'another slope: three of its own'); assert.equal(s.geometry().index!.count, 34_003 * 3);
   assert.throws(() => new Soup().add(s), /shared already/, 'its corners are no longer in the lists that `add` copies');
 });
-test('ground of facets (#10581): the same triangles in the same colours from a fifth of the corners, small or large', () => {
-  const lay = (poly: Outline, facets: boolean, cell: number, far?: { cells: number; edge: number }) => { let asked = 0; const s = new Soup(facets); s.settle = facets ? s.settle : () => {}; for (const _ of drapeAreaSteps(s, poly, cell, (x, z) => { asked++; return hills(x, z); }, 0.02, paint, far)); return { s, g: s.geometry(), asked }; };
-  const wide: Outline = [[-120, -90], [140, -100], [130, 110], [-60, 150], [-140, 20]];
+/** The triangles of a laid ground, each three corners of x, y, z, r, g, b. */
+const facesOf = (s: Soup) => { const g = s.geometry(), p = g.attributes.position.array, c = g.attributes.color.array, n = g.index?.count ?? g.attributes.position.count, out: number[][] = []; for (let i = 0; i < n; i += 3) { const f: number[] = []; for (let k = 0; k < 3; k++) { const o = (g.index ? g.index.array[i + k] : i + k) * 3; f.push(p[o], p[o + 1], p[o + 2], c[o], c[o + 1], c[o + 2]); } out.push(f); } return out; };
+const flatArea = (f: number[]) => Math.abs((f[6] - f[0]) * (f[14] - f[2]) - (f[12] - f[0]) * (f[8] - f[2])) / 2;
+test('ground of facets (#10581): the same triangles in the same colours from a fifth of the corners, and at the outline the same ground', () => {
+  const lay = (poly: Outline, facets: boolean, far?: { cells: number; edge: number }) => { const asked = new Set<string>(), s = new Soup(facets); for (const _ of drapeAreaSteps(s, poly, 1.5, (x, z) => { asked.add(`${x} ${z}`); return hills(x, z); }, 0.02, paint, far)); return { s, asked: asked.size }; };
+  const wide: Outline = [[-120, -90], [140, -100], [130, 110], [-60, 150], [-140, 20]], sum = (l: number[][]) => l.reduce((n, f) => n + flatArea(f), 0);
   for (const [name, poly] of [...Object.entries(SHAPES), ['wide', wide] as const]) for (const far of [undefined, { cells: 4, edge: 2 }]) {
-    const { s, g, asked } = lay(poly, true, 1.5, far), plain = lay(poly, false, 1.5, far), old = plain.g, index = g.index!.array; assert.equal(s.tris, plain.s.tris, name); assert.equal(asked, plain.asked, `${name}: asks for no more heights`);
-    let other = 0; for (const at of ['position', 'color']) { const a = g.attributes[at].array, b = old.attributes[at].array; for (let i = 0; i < index.length; i++) for (let k = 0; k < 3; k++) if (a[index[i] * 3 + k] !== b[i * 3 + k]) other++; }
-    assert.equal(other, 0, `${name}: every triangle, number for number, in the same order`);
-    // the corners' own normals: of length 1, never downward, and near those of the triangles round them (one without an area has none)
-    const n = g.attributes.normal.array, f = old.attributes.normal.array; let off = 0; for (let i = 0; i < index.length; i++) { const o = index[i] * 3, dot = n[o] * f[i * 3] + n[o + 1] * f[i * 3 + 1] + n[o + 2] * f[i * 3 + 2]; assert.ok(Math.abs(Math.hypot(n[o], n[o + 1], n[o + 2]) - 1) < 1e-5 && n[o + 1] >= 0, `${name}: corner ${index[i]}: ${n[o]} ${n[o + 1]} ${n[o + 2]}, triangle ${f[i * 3]} ${f[i * 3 + 1]} ${f[i * 3 + 2]}`); if (f[i * 3 + 1]) off = Math.max(off, Math.acos(Math.min(1, dot))); } assert.ok(off < 0.35, `${name}: ${off}`);
-    if (name === 'wide' && !far) assert.ok(g.attributes.position.count * 4.5 < index.length, `${g.attributes.position.count} corners for ${index.length}`);
+    const { s, asked } = lay(poly, true, far), was = lay(poly, false, far), now = facesOf(s), old = facesOf(was.s); assert.ok(asked <= was.asked * 1.001 + 60, `${name}: asks for no more heights (${asked} of ${was.asked})`);
+    // away from the outline: every triangle of today's that has an area, number for number
+    const have = new Set(now.map((f) => f.join())); for (const f of old) if (flatArea(f) > 1e-6 && !have.has(f.join())) assert.ok([0, 6, 12].some((k) => distEdge(f[k], f[k + 2], poly) < 2.2), `${name}: ${f}`);
+    const all = Math.abs(poly.reduce((n, a, k) => { const b = poly[(k + 1) % poly.length]; return n + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2; if (!/crosses|closes/.test(name)) assert.ok(Math.abs(sum(now) - all) <= all * 1e-5 + 1e-4, `${name}: exactly as wide as its outline, ${sum(now)} of ${all}`);
+    for (const f of now) for (const k of [0, 6, 12]) assert.ok(Math.abs(f[k + 1] - 0.02 - hills(f[k], f[k + 2])) < 0.02, `${name}: on the ground`);
+    const g = s.geometry(), n = g.attributes.normal.array; for (let o = 0; o < n.length; o += 3) assert.ok(Math.abs(Math.hypot(n[o], n[o + 1], n[o + 2]) - 1) < 1e-5 && n[o + 1] >= 0.8, `${name}: a corner's normal`);
+    if (name === 'wide' && !far) assert.ok(g.attributes.position.count * 4.5 < g.index!.count, `${g.attributes.position.count} corners for ${g.index!.count}`);
   }
-  const s = lay(wide, true, 1.5).s, m = soupMesh(s, 'ground')!, other = soupMesh(lay(wide, false, 1.5).s, 'ground')!, own = m.material as MeshStandardMaterial, was = other.material as MeshStandardMaterial;
+  const m = soupMesh(lay(wide, true).s, 'ground')!, other = soupMesh(lay(wide, false).s, 'ground')!, own = m.material as MeshStandardMaterial, was = other.material as MeshStandardMaterial;
   assert.equal(own.flatShading, true); assert.equal(was.flatShading, false); assert.equal(own.vertexColors, true); assert.equal(own.roughness, was.roughness); assert.equal(m.userData.keepDetail, true, 'drawn whole at every distance');
+});
+test('two grounds of facets whose outlines cross are at one height wherever both lie, also after one is laid, moved and taken away (#10581)', () => {
+  const rough = (x: number, z: number) => hills(x, z) + hf(x * 1.7, z * 1.3) * 0.08, wide: Outline = [[-60, -41], [70, -52], [64, 47], [-31, 58]], small = (dx: number, dz: number): Outline => [[21.3 + dx, -70.2 + dz], [47.7 + dx, -63 + dz], [39 + dx, 12.4 + dz], [30.1 + dx, 80 + dz], [12 + dx, 5 + dz]];
+  const lay = (poly: Outline) => { const s = new Soup(true); drapeArea(s, poly, 1.5, rough, 0.02, paint); const at = new Map<string, number[][]>(); for (const f of facesOf(s)) { const k = `${Math.floor((f[0] + f[6] + f[12]) / 4.5)} ${Math.floor((f[2] + f[8] + f[14]) / 4.5)}`; (at.get(k) ?? at.set(k, []).get(k)!).push(f); } return at; };
+  const high = (at: Map<string, number[][]>, x: number, z: number) => { for (const f of at.get(`${Math.floor(x / 1.5)} ${Math.floor(z / 1.5)}`) ?? []) { const d = (f[8] - f[14]) * (f[0] - f[12]) + (f[12] - f[6]) * (f[2] - f[14]), u = ((f[8] - f[14]) * (x - f[12]) + (f[12] - f[6]) * (z - f[14])) / d, v = ((f[14] - f[2]) * (x - f[12]) + (f[0] - f[12]) * (z - f[14])) / d; if (d && u >= 0 && v >= 0 && u + v <= 1) return u * f[1] + v * f[7] + (1 - u - v) * f[13]; } return undefined; };
+  const under = lay(wide), before = JSON.stringify([...under]); let last = 0;
+  for (const [dx, dz] of [[0, 0], [0.7, 0.4], [-31.2, 3.9]]) {
+    const over = lay(small(dx, dz)); let both = 0, most = 0; for (let i = 0; i < 40000; i++) { const x = -60 + rnd() * 130, z = -60 + rnd() * 120, a = high(under, x, z), b = high(over, x, z); if (a === undefined || b === undefined) continue; both++; most = Math.max(most, Math.abs(a - b)); }
+    assert.ok(both > 3000, `${both} places with both`); assert.notEqual(both, last); last = both; assert.ok(most < 2e-5, `moved by ${dx}, ${dz}: ${most} m apart`);
+  }
+  assert.equal(JSON.stringify([...lay(wide)]), before, 'the wide one never changes: laying, moving or taking away the other asks nothing of it');
 });
 test('ground of facets: a single triangle put in by hand keeps its place and colour', () => {
   const s = new Soup(true), a: V3 = [0, 0, 0], b: V3 = [0, 0, 1], c: V3 = [1, 0, 1], red: RGB = [1, 0, 0]; drapeArea(s, [[0, 0], [6, 0], [6, 6], [0, 6]], 1.5, () => 0, 0.02, () => red); const n = s.tris; s.tri(a, b, c, red); const g = s.geometry();

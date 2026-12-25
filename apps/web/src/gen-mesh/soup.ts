@@ -246,6 +246,17 @@ function clipSide(inp: Outline, axis: 0 | 1, at: number, up: boolean): Outline {
   }
   return out;
 }
+/** What of `inp` lies on one side of the line through (x, z) an eighth of a turn round: where z grows no slower than x, or the rest. */
+function clipSlant(inp: Outline, x: number, z: number, upper: boolean): Outline {
+  const out: Outline = [], over = ([px, pz]: [number, number]) => (upper ? pz - z - (px - x) : px - x - (pz - z));
+  for (let i = 0; i < inp.length; i++) {
+    const cur = inp[i], prev = inp[(i + inp.length - 1) % inp.length], c = over(cur), p = over(prev);
+    if ((c >= 0) !== (p >= 0)) { const t = p / (p - c); out.push([prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t]); }
+    if (c >= 0) out.push(cur);
+  }
+  return out;
+}
+const wideOf = (p: Outline) => { let sum = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) sum += (p[j][0] - p[0][0]) * (p[i][1] - p[0][1]) - (p[i][0] - p[0][0]) * (p[j][1] - p[0][1]); return Math.abs(sum / 2); };
 /** How many cells of a drape share one short list of the outline's pieces that can be nearest. */
 const NEAR_CELLS = 16;
 /**
@@ -329,10 +340,21 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
       const piece = clipSide(clipSide(strips[i], 1, gz, true), 1, top, false);
       if (piece.length < 3) continue;
       const C = (p: [number, number]) => color(p[0], p[1], edgeAt(p[0], p[1], i));
+      // #10581: ground of facets keeps, where its outline cuts a cell, to the two triangles whole cells have. So two sheets that
+      // lie one over the other are at the same height everywhere, and the one drawn last is the one seen.
+      if (net) {
+        if (wideOf(piece) > cell * cell * 0.99999) { four(a, b, i, i + 1); continue; }
+        const X = xs[i], p = P(a, i)[1], q = P(b, i)[1], t = P(b, i + 1)[1], w = P(a, i + 1)[1];
+        for (const upper of [true, false]) {
+          const part = clipSlant(piece, X, gz, upper); if (part.length < 3 || wideOf(part) < 1e-6) continue;
+          const ids = part.map((o) => { const u = (o[0] - X) / cell, v = (o[1] - gz) / cell; return net.corner([o[0], upper ? p + (q - p) * v + (t - q) * u : p + (w - p) * u + (t - w) * v, o[1]], C(o)); });
+          for (let k = 1; k < part.length - 1; k++) { const [ax, az] = part[0], [bx, bz] = part[k], [cx, cz] = part[k + 1]; if ((bz - az) * (cx - ax) >= (bx - ax) * (cz - az)) net.face(ids[0], ids[k], ids[k + 1]); else net.face(ids[0], ids[k + 1], ids[k]); }
+        }
+        continue;
+      }
       for (let k = 1; k < piece.length - 1; k++) {
         const pa = piece[0], pb = piece[k], pc = piece[k + 1], A = V(pa[0], pa[1]), B = V(pb[0], pb[1]), Cc = V(pc[0], pc[1]);
         const ny = (B[2] - A[2]) * (Cc[0] - A[0]) - (B[0] - A[0]) * (Cc[2] - A[2]);
-        if (net) { const p = net.corner(A, C(pa)), q = net.corner(B, C(pb)), t = net.corner(Cc, C(pc)); if (ny >= 0) net.face(p, q, t); else net.face(p, t, q); continue; }
         if (ny >= 0) s.tri(A, B, Cc, [C(pa), C(pb), C(pc)]); else s.tri(A, Cc, B, [C(pa), C(pc), C(pb)]);
       }
     }
