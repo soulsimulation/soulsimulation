@@ -1173,8 +1173,8 @@ fn whoever_asks_all_the_while_gets_in_and_out_of_a_car_where_it_stands() {
 }
 
 /// The spans of world time in which the thing of `ride` stands on its way, µs: goes less than half a metre a second, so
-/// a stand of one tick counts too, with its braking to it. From its first course on, up to where it is put down for good
-/// or, while it is on its way, up to now.
+/// a stand of one tick counts too, with its braking to it and its setting off. Those less than a second apart are one.
+/// From its first course on, up to where it is put down for good or, while it is on its way, up to now.
 fn stood(ride: &Ride) -> Vec<(Micros, Micros)> {
     let first = ride.legs.iter().find(|l| l.3.is_some());
     let from = first.expect("it went").0;
@@ -1188,7 +1188,7 @@ fn stood(ride: &Ride) -> Vec<(Micros, Micros)> {
         if !beside(ride.at(t).at, ride.at(t + 50_000).at, 25) {
             continue;
         }
-        match out.last_mut().filter(|s| s.1 == t) {
+        match out.last_mut().filter(|s| t - s.1 < 1_000_000) {
             Some(s) => s.1 = t + 50_000,
             None => out.push((t, t + 50_000)),
         }
@@ -1304,17 +1304,17 @@ fn a_car_on_its_way_still_turns_back_and_still_waits() {
     // One walks onto the way ahead and stays there.
     let way = [[90_000, -86_000], [96_000, -78_000]];
     b.done("eden:walk", place.ground, on_foot(way[1]));
-    let before = answers::now();
     a.done("carrier:steer", place.thing, there(to[2]));
     until(&place, Duration::from_secs(60), |r| {
         left(r).is_some_and(|l| l < 9_500_000)
     });
+    let before = answers::now();
     b.send("eden:walk", Some(place.ground), on_foot(way[0]));
     a.done("carrier:steer", place.thing, there(to[3]));
     let ride = place.stands(Duration::from_secs(120));
     let end = ride.now();
     let since: Vec<_> = (stood(&ride).into_iter())
-        .filter(|s| s.0 > before + 1_000_000)
+        .filter(|s| s.0 > before)
         .collect();
     let (_, near) = ride.check(&place.on_foot(other));
     println!("asked in time it stood {since:?}; {near} um from who stepped before it");
