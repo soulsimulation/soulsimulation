@@ -153,8 +153,6 @@ export const LEFT_ON_LOTS = [
 ].map(([what, i, a, b, turn]) => { const l = lotOf(i); return { what, p: on(l, a, b), r: r2(l.y + turn) }; });
 /** Where somebody burnt what was left: [place, half its width]. */
 export const BURNT = [[133, -1, 13, 1.5], [198, 5, 12, 1.05]].map(([i, a, b, r]) => [on(lotOf(i), a, b), r]);
-/** What is left of a fence round one of them: posts, none quite in line, some gone. [place, size] */
-export const OLD_POSTS = [0, 1, 2, 4, 5, 7, 8, 9, 11, 12].map((k) => [on(lotOf(221), -8.6 + Math.sin(k * 2.3) * 0.35, 1.5 + k * 2.7 + Math.sin(k * 4.1) * 0.5), [0.8, 1, 0.8, 1.25][k % 4]]);
 /** Ways trodden from the street to a door. */
 export const TRODDEN = [62, 96, 134, 200, 213, 223].map((i) => { const l = lotOf(i), home = houses().find(({ p: [x, z] }) => x > l.box[0] && x < l.box[2] && z > l.box[1] && z < l.box[3]);
   const back = -((home.p[0] - l.p[0]) * Math.sin(l.y) + (home.p[1] - l.p[1]) * Math.cos(l.y)), side = (home.p[0] - l.p[0]) * Math.cos(l.y) - (home.p[1] - l.p[1]) * Math.sin(l.y), door = back - 3.6;
