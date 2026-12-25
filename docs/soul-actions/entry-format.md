@@ -554,9 +554,10 @@ driven thing: where a road helps, it comes onto it from the open ground, drives 
 into the next road where the two meet, and leaves it for the last stretch. Steered to a point on a road, it stands in its lane
 beside that point. A road counts as helping where the way by it is
 shorter than the way over the ground, a metre off the roads counted as three on them. In a road with no room for two of
-the thing side by side, and in one driven one way, it keeps to the middle; it never drives against one driven one way. Past what
-stands in its lane it goes aside, no farther than it has to, and back into the lane. With no way by the roads it looks for one as
-if there were none. On ground without roads nothing is different.
+the thing side by side, and in one driven one way, it keeps to the middle; by the roads it never drives against one driven one
+way. Past what stands in its lane it goes aside, first toward the middle of the road and no farther than it has to, and back
+into the lane. With no way by the roads, or none found soon, it looks for one as if there were none: that one knows no lanes and
+no directions. So does it where the way by the roads takes more than three times as long. On ground without roads nothing is different.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.
