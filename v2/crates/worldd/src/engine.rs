@@ -1226,6 +1226,9 @@ pub struct Engine {
     hand_up_plans: hand_up::Plans,
     /// #9142: the loose parts that lie on a floor of a build, and the crews that fetch them down.
     fetches: steps::lies_above::Fetches,
+    /// #9142: the ways in and up from the open ground ([`sim::walk::town::Town::passages_on_ground`]), and in which
+    /// version of which ground.
+    passages: (Option<(Id, u64)>, Vec<([Vec3; 2], i64)>),
     /// Where each crew raises its part beside its place for those above (#9142): None once it was led there, and where
     /// there is no such place. From then on the put says where it goes.
     beside: BTreeMap<Id, Option<(Vec3, replica::pose::Quat)>>,
@@ -4742,6 +4745,7 @@ impl Engine {
             hand_ups: BTreeMap::new(),
             hand_up_plans: Default::default(),
             fetches: Default::default(),
+            passages: Default::default(),
             beside: BTreeMap::new(),
             bracing: BTreeMap::new(),
             turns: BTreeMap::new(),
@@ -10082,6 +10086,10 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        let seen = (town.ground, versions.of(town.ground));
+        if self.passages.0 != Some(seen) {
+            self.passages = (Some(seen), town.passages_on_ground());
+        }
         // #9440: read whole once, at the start's first tick, before anybody is here to wait for it: a carry's readings
         // from then on read only what has changed.
         if !std::mem::replace(&mut self.ground_read, true)

@@ -3155,8 +3155,10 @@ impl Engine {
                     // alike for a wide or a tall one.
                     if self.hand_up_plans.found_none() && self.hand_up_plans.asks_others(plan, now)
                     {
-                        let all: Vec<_> =
-                            free.iter().map(|m| hand_up::frame_of(c, m.body)).collect();
+                        // Of those who may go up, the narrowest and then the lowest first, but who reaches less than
+                        // most after all others.
+                        let of = |m: Id| (hand_up::is_short(b, m), hand_up::frame_of(c, m));
+                        let all: Vec<_> = free.iter().map(|m| of(m.body)).collect();
                         let mut other = None;
                         for order in hand_up::orders(&all) {
                             if self.hand_up_plans.waits() {
@@ -3210,8 +3212,9 @@ impl Engine {
                     let handed = |next: &Result<Work, _>| {
                         let (job, places) = next.as_ref().ok()?;
                         let (part, slot) = (*job)?;
-                        let goes = self.handed_up(&tree, b, (plan, slot), part, &members)?;
                         let below = places.iter().filter(|p| Some(p.0) == site).count();
+                        let who: Vec<Id> = free.iter().take(places.len()).map(|m| m.body).collect();
+                        let goes = self.handed_up(&tree, b, (plan, slot), part, (below, &who))?;
                         Some((goes.lies, below))
                     };
                     let hung = handed(&next);
@@ -5590,8 +5593,20 @@ impl Engine {
             }
             // #9142: a part whose place nobody reaches from the ground is taken over by as many on a floor of the
             // build. All of them stand at their places before it is lifted.
+            let carry = takes as usize;
+            // With too few to do it, as if one of them were as many as it takes: how many that is gets said.
+            // The least of them, for whoever is still to come may be no larger, nor less tall than most.
+            let first = members.iter().map(|m| m.body);
+            let first = first.min_by_key(|m| (hand_up::is_short(b, *m), hand_up::frame_of(c, *m)));
+            let as_many = |ahead: usize| -> Vec<Id> {
+                let more = |n| std::iter::repeat_n(first, n).flatten();
+                let all = more(ahead).chain(free.iter().map(|m| m.body));
+                let most = carry + hand_up::MOST_ABOVE;
+                all.chain(more(most)).take(most).collect()
+            };
+            let who = as_many(0);
             let goes = matches!(raise, Ok(None))
-                .then(|| self.handed_up(tree, b, (plan, slot), part, members))
+                .then(|| self.handed_up(tree, b, (plan, slot), part, (carry, &who)))
                 .flatten();
             if goes.is_some()
                 && let Some(p) = self.hand_ups.get(&build)
@@ -5603,28 +5618,20 @@ impl Engine {
                     return Ok((Some((part, slot)), places));
                 }
             }
-            let carry = takes as usize;
             let up = match &goes {
                 None => Vec::new(),
                 Some(g) => {
                     let crew = crew_of(self.entries.get(plain(g.kind())))?;
                     let [[back, _], [front, _]] = carry_places(load, crew.as_ref())?;
-                    // With too few to do it, as if one of them were as many as it takes: how many that is gets said.
-                    // The least of them, for whoever is still to come may be no larger.
-                    let mut who: Vec<Id> = free.iter().map(|m| m.body).collect();
-                    let first = members.iter().map(|m| m.body);
-                    let first = first.min_by_key(|m| hand_up::frame_of(c, *m));
-                    let more = std::iter::repeat_n(first, carry + hand_up::MOST_ABOVE).flatten();
-                    who.extend(more);
-                    who.truncate(carry + hand_up::MOST_ABOVE);
                     let ends = (carry, [front, back]);
-                    let above = |n, g: &hand_up::Goes| {
-                        self.hand_up((tree, b), (plan, n), g, ends, (&who, members), now)
+                    let by = |who: &[Id], n, g: &hand_up::Goes| {
+                        self.hand_up((tree, b), (plan, n), g, ends, (who, members), now)
                     };
+                    let above = |n, g: &hand_up::Goes| by(&who, n, g);
                     // The outer ones of a row go first, while there is a way into them: past the others there is none.
                     let outer = self.outer_of(tree, plan, &ready, slot).into_iter();
                     let mut outer = outer.filter(|n| {
-                        let there = self.handed_up(tree, b, (plan, *n), part, members);
+                        let there = self.handed_up(tree, b, (plan, *n), part, (carry, &who));
                         there.is_some_and(|g| above(*n, &g).is_ok())
                     });
                     if let Some(n) = outer.next() {
@@ -5632,7 +5639,19 @@ impl Engine {
                         let first = format!("place {slot} waits for {:?}", [n]);
                         return Err(refusal(WAITS_FOR, first).into());
                     }
-                    above(slot, g).map_err(|in_way| match in_way {
+                    let got = above(slot, g);
+                    // Those who are there find no place, but there are too few of them, and with others to raise it they do:
+                    // how many it takes is what the build waits for.
+                    if matches!(got, Err(None))
+                        && members.len() < who.len()
+                        && let Ok(up) = by(&as_many(carry), slot, g)
+                        && carry + up.len() > members.len()
+                        && !members.iter().any(|m| private(tree, plan, part, m.soul))
+                    {
+                        let takes = (carry + up.len()) as u64;
+                        return Err(crew_short(part, takes, (members.len(), 0)));
+                    }
+                    got.map_err(|in_way| match in_way {
                         Some(who) => part_blocked(tree, &self.closed, who, part, "taken over"),
                         None => {
                             let mut said = format!(
@@ -5641,13 +5660,22 @@ impl Engine {
                                 show(part)
                             );
                             // Whoever of them does what, for each order of them is asked for: it takes somebody else.
-                            let large = free.iter().map(|m| m.body);
-                            let large = large.filter(|m| hand_up::is_large(hand_up::frame_of(c, *m)));
-                            let large = large.map(|m| seen_as(tree, &self.closed, m));
-                            let large: Vec<String> = large.take(2).collect();
-                            if !large.is_empty() {
-                                said += "; next: one no wider or taller than most joins, or takes the place of ";
-                                said += &large.join(" or ");
+                            let large = |m: &Id| hand_up::is_large(hand_up::frame_of(c, *m));
+                            let short = |m: &Id| hand_up::is_short(b, *m);
+                            let all = free.iter().map(|m| m.body);
+                            let odd: Vec<Id> = all.filter(|m| large(m) || short(m)).take(2).collect();
+                            let than = match (odd.iter().any(large), odd.iter().any(short)) {
+                                (true, true) => "wider, taller or shorter",
+                                (_, true) => "shorter",
+                                _ => "wider or taller",
+                            };
+                            if !odd.is_empty() {
+                                let odd = odd.iter().map(|m| seen_as(tree, &self.closed, *m));
+                                let odd: Vec<String> = odd.collect();
+                                said += &format!(
+                                    "; next: one no {than} than most joins, or takes the place of {}",
+                                    odd.join(" or ")
+                                );
                             }
                             refusal(NOBODY_REACHES, said)
                         }
