@@ -1,0 +1,203 @@
+//! #9142: the upper floor's sheets by joins. A creator has filled every place of the row of two bays and two storeys up
+//! to its last joists, the four sheets of the upper floor lie beside it, and six Souls join its build once each. No one
+//! sends anything after that.
+use super::member_bay::{field, place, slot_kind};
+use super::*;
+use replica::effects::read_id;
+use replica::rules::json::Value as J;
+use replica::world_model::show;
+use worldd::assembly::in_slot;
+
+const PLAN: &str = "construction/deck_row_2_storey_2.json";
+/// The first of the plan's places for a sheet of the upper floor. The three after it are the others.
+const FIRST: usize = 40;
+/// Where the loose sheets lie, mm from the site: at both ends of the row.
+const LIE: [(i64, i64); 4] = [
+    (-5_900, -7_800),
+    (-5_900, -9_700),
+    (5_900, -7_800),
+    (5_900, -9_700),
+];
+
+struct Floor {
+    w: Seeded,
+    _server: Served,
+    site: Id,
+    build: Id,
+    sheets: Vec<Id>,
+    /// The world's tick once the last of them had joined.
+    from: i64,
+}
+
+/// The row with all its places before [`FIRST`] filled, `sheets` loose ones beside it, and `joins` Souls who start 9 m
+/// west of it and join its build once each.
+fn floor(tag: &str, joins: u64, sheets: usize) -> Floor {
+    let d = scratch(tag);
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir(&entries).unwrap();
+    for f in std::fs::read_dir(kinds.join("construction")).unwrap() {
+        let f = f.unwrap();
+        if f.path().extension().is_some_and(|x| x == "json") {
+            std::fs::copy(f.path(), entries.join(f.file_name())).unwrap();
+        }
+    }
+    for (from, to) in [
+        ("body/humanoid.json", "humanoid.json"),
+        ("seating/stool.json", "stool.json"),
+    ] {
+        std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
+    }
+    let plan = std::fs::read_to_string(kinds.join(PLAN)).unwrap();
+    let plan = json::parse(&plan).unwrap();
+    let (stand, open) = (plan.get("slots").and_then(J::obj).unwrap()).split_at(FIRST - 1);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        joins,
+        (x / 1000 - 9, z / 1000),
+        Some(&entries),
+    );
+    let author = creator(0xe5);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let mut lay = vec![(field(&plan, "kind"), (0, 0))];
+    lay.extend(open.iter().map(|(_, s)| slot_kind(s)).zip(LIE).take(sheets));
+    // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
+    for dx in [-12_500, 0, 12_500] {
+        lay.extend([-13_000, 11_000].map(|dz| ("eden:stool", (dx, dz))));
+    }
+    let ops: Vec<Op> = (1..)
+        .zip(&lay)
+        .map(|(k, (kind, (dx, dz)))| {
+            let mut op = on_ground(&w, &rules, kind, ((x + dx) * 1000, (z + dz) * 1000));
+            let Op::Place { name, .. } = &mut op else {
+                unreachable!()
+            };
+            *name = k;
+            op
+        })
+        .collect();
+    let ids = place(&w, &socket, author, &ops);
+    let site = ids[&1];
+    let ops: Vec<Op> = (1..)
+        .zip(stand)
+        .map(|(k, (_, slot))| {
+            let mut op = on_ground(&w, &rules, slot_kind(slot), (x * 1000, z * 1000));
+            let Op::Place {
+                name, parent, at, ..
+            } = &mut op
+            else {
+                unreachable!()
+            };
+            *name = k;
+            *parent = Ref::Node(site);
+            *at = Spot {
+                slot: Some(k),
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            };
+            op
+        })
+        .collect();
+    super::member_wait::edit_more(&w, &socket, author, &ops);
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let pin = pinned_activity(&w, "mars:carry_activity");
+    let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    assert_eq!(got.kind, 1, "{got:?}");
+    let build = created_by(&w, &got.entries, "mars:carry_activity@");
+    for (k, h) in hands.iter_mut().enumerate() {
+        let got = h.act("activity:join", build, BTreeMap::new());
+        assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
+    }
+    Floor {
+        site,
+        build,
+        sheets: (2..2 + sheets as u64).map(|k| ids[&k]).collect(),
+        from: world_tick(&w),
+        w,
+        _server: server,
+    }
+}
+
+impl Floor {
+    /// What became of the build so far: each reason it gave and each thing a crew of it did with a sheet, one line each,
+    /// a reason said again left out.
+    fn told(&self) -> Vec<String> {
+        let mut told: Vec<String> = Vec::new();
+        for part in logged(&self.w) {
+            for ev in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                let text = |k: u64| match ev.fields.get(&k) {
+                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                    Some(Value::Text(t)) => t.as_str().to_owned(),
+                    _ => String::new(),
+                };
+                let line = match ev.name.as_str() {
+                    "souls:member-waiting"
+                        if ev.fields.get(&1) == Some(&self.build.to_value()) =>
+                    {
+                        format!("{} {}", text(2), text(3)).trim().to_owned()
+                    }
+                    "souls:carry-track" => {
+                        let load = read_id(&ev.fields[&2]).unwrap();
+                        format!("{} {}", text(3), show(load))
+                    }
+                    _ => continue,
+                };
+                if !line.is_empty() && told.last() != Some(&line) {
+                    told.push(line);
+                }
+            }
+        }
+        told
+    }
+
+    /// `n` sheets lie in the upper floor, the last within `most` of the last join.
+    fn lay(&self, n: usize, most: Duration) {
+        let mut laid: BTreeMap<u64, Id> = BTreeMap::new();
+        loop {
+            let (copy, _) = served_copy(&self.w);
+            let since = world_since(&self.w, self.from);
+            for k in FIRST as u64..FIRST as u64 + 4 {
+                match in_slot(copy.tree(), self.site, k) {
+                    Some(id) if laid.insert(k, id).is_none() => {
+                        println!("place {k} filled after {since:?}");
+                    }
+                    _ => {}
+                }
+            }
+            if laid.len() == n {
+                break;
+            }
+            assert!(
+                since < most,
+                "{} of {n} sheets lie; the build told:\n{}",
+                laid.len(),
+                self.told().join("\n")
+            );
+            pass(&self.w, Duration::from_secs(1));
+        }
+        assert!(laid.values().all(|id| self.sheets.contains(id)));
+    }
+}
+
+/// Six lay the upper floor, one sheet after another.
+#[test]
+fn i9142_a_joined_build_lays_its_upper_floor() {
+    let all = floor("upper-floor", 6, LIE.len());
+    all.lay(LIE.len(), Duration::from_secs(1_800));
+    println!("told:\n{}", all.told().join("\n"));
+}
+
+/// One sheet and no more: how far a build of five comes with it.
+#[test]
+fn i9142_five_lay_one_sheet_of_an_upper_floor() {
+    let one = floor("upper-sheet", 5, 1);
+    one.lay(1, Duration::from_secs(600));
+    println!("told:\n{}", one.told().join("\n"));
+}
