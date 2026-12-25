@@ -209,7 +209,7 @@ const COLOUR = /* glsl */`
   if (uMore.w > 0.0 && m < 0.22) {   // from a few steps away
     float near = uMore.w * (1.0 - smoothstep(0.06, 0.22, m)), thin = m * 1.2; vec2 at = vSoftAt.xz, lie = mat2(0.8, 0.6, -0.6, 0.8) * at;
     // only a few damp hollows have dried into plates; their borders are nowhere equally wide, often stop, and sand has run into them
-    vec2 big = vec2(9.0, 0.5); float dried = 0.0, rim = 0.0, crack = 0.0, hollow = smoothstep(0.56, 0.72, softNoise(at / 17.0 + vec2(5.0, 0.0))) * (1.0 - softShine) * (1.0 - uWet.w);
+    vec2 big = vec2(9.0, 0.5); float dried = 0.0, rim = 0.0, crack = 0.0, hollow = smoothstep(0.56, 0.72, softNoise(at / 17.0 + vec2(5.0, 0.0))) * (1.0 - softShine) * (1.0 - uWet.w) * (1.0 - step(0.001, uWet.x));   // and none in ground that is wet: it lies on under the water, clear to the eye
     if (hollow > 0.0) dried = hollow * smoothstep(0.43, 0.64, softNoise(at / 6.1 + vec2(71.0, 0.0)) * 0.62 + softNoise(at / 1.7 + vec2(13.0, 0.0)) * 0.38);
     if (dried > 0.0) {
       vec2 bent = at + 0.16 * vec2(softNoise(at * 2.1), softNoise(at * 2.1 + vec2(0.0, 19.0))) + 0.05 * vec2(softNoise(at * 7.3 + vec2(3.0, 0.0)), softNoise(at * 7.3 + vec2(0.0, 41.0))); big = softPlate(bent / 0.37);

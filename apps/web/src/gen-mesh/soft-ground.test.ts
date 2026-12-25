@@ -1,6 +1,7 @@
 // #10526: a ground without an outline: where it fades to, and that two halves of one agree.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { EDGE_M, SOFT_LIFT, WAY, softAlong, softAway, softCell, softGround, softMore, softOrder, softPieces, softRich, softSides, softStrip, softText } from './soft-ground.ts';
 import { Soup, drapeAreaSteps } from './soup.ts';
@@ -69,6 +70,14 @@ test('a phone gets the plain program, letter by letter as it was before crust, g
   const of = { color: '#aaacaa', fade: 40, streaks: 0.5, streak: '#ffffff', along: [1, 0] as [number, number] }, all = { ...of, more: softMore({ mosaic: 1, close: 1, tracks: 1 }) };
   assert.equal(softRich(of), false, 'nor does a computer need more for a plain ground'); assert.equal(softRich(all), true);
   assert.equal(softGround(all, false).customProgramCacheKey(), softGround(of).customProgramCacheKey()); assert.notEqual(softGround(all, true).customProgramCacheKey(), softGround(of).customProgramCacheKey());
+});
+test('ground painted as wet has no dried plates; dry ground has the ones it had, to the point', () => {
+  const { colour, head, light } = softText(true), none = ' * (1.0 - step(0.001, uWet.x));   // and none in ground that is wet: it lies on under the water, clear to the eye', text = head + colour + light;
+  assert.equal(text.split(none).length, 2, 'once, in the sum all plates hang on'); assert.match(colour, /if \(hollow > 0\.0\) dried = hollow \*/); assert.match(colour, /if \(dried > 0\.0\) \{\n\s+vec2 bent/);
+  const step = (edge: number, x: number) => (x < edge ? 0 : 1), left = (wet: number) => 1 - step(0.001, softMore({ wet }).wet); assert.equal(left(0), 1); assert.equal(left(1), 0); assert.equal(left(0.05), 0);
+  // without that factor, which is exactly 1 on dry ground, the text is the one of 25 Dec 2026
+  assert.equal(createHash('sha256').update(text.replace(none, ';')).digest('hex').slice(0, 16), 'f333ab88791f3222');
+  const college = JSON.parse(readFileSync(new URL('../../../../worlds/templates/mars-two.json', import.meta.url), 'utf8')) as unknown; let wet = 0; JSON.stringify(college, (k, v) => { if (k === 'wet' && typeof v === 'number' && v > 0) wet++; return v; }); assert.equal(wet, 0, 'Mars College paints no ground as wet');
 });
 test('a way is a narrow strip along its middle where only the plain program draws it', () => {
   const strip = softStrip([[0, 0, 9], [100, 0, 9], [200, 0, 1]]), wide = (x: number) => { const z = strip.filter((p) => Math.abs(p[0] - x) < 1).map((p) => p[1]); return Math.max(...z) - Math.min(...z); };
