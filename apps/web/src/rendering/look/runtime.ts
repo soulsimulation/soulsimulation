@@ -229,15 +229,13 @@ export class LookNext {
       if (this.refs.length >= this.pruneAt) { this.refs = this.refs.filter((r) => r.deref()); this.pruneAt = Math.max(1024, this.refs.length * 2); }
       this.refs.push(new WeakRef(material));
     }
-    const { tier } = this.options, record = this.record, on = object ?? seen.object?.deref() ?? null, sameRecord = seen.generation === this.generation;
+    const { tier } = this.options, record = this.record, on = object ?? seen.object?.deref() ?? null, had = seen.undo.length > 0, again = seen.generation === this.generation;
     seen.generation = this.generation;
+    // its own settings first: a patch may go by one that another patch has changed since, as the haze goes by the blending, which the bloom sets on a bubble
+    undoAll(seen.undo.reverse()); seen.undo = [];
     const mine = !this.on ? [] : this.patches.filter((p) => { try { return p.applies(material, on, record, tier); } catch (e) { lookWarn(p.id, e); return false; } });
-    if (!sameRecord) {
-      const had = seen.undo.length > 0;
-      undoAll(seen.undo.reverse()); seen.undo = [];
-      for (const p of mine) if (p.enter) try { const undo = p.enter(material, on, { material, record, tier }); if (undo) seen.undo.push(undo); } catch (e) { lookWarn(p.id, e); }
-      if (had || seen.undo.length) material.needsUpdate = true;
-    }
+    for (const p of mine) if (p.enter) try { const undo = p.enter(material, on, { material, record, tier }); if (undo) seen.undo.push(undo); } catch (e) { lookWarn(p.id, e); }
+    if (!again && (had || seen.undo.length)) material.needsUpdate = true; // again: only its hook was lost, and the new one asks for that itself
     setMaterialPatches(material, mine.filter((p) => p.patch || p.uniforms), { record, tier });
   }
 }

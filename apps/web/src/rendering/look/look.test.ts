@@ -91,6 +91,20 @@ void test('copies, later hooks and replaced hooks never run a patch twice', () =
   } finally { off(); }
 });
 
+void test('dressed again, a thing is asked about as the page has it, not as the look has set it: a bubble keeps its haze', () => {
+  const offs = [
+    registerLookPatch({ id: 'test-haze', order: 1, applies: (m) => m.name !== 'bubble' && m.blending === THREE.NormalBlending, patch: (s) => { s.fragmentShader += '/haze'; } }),
+    registerLookPatch({ id: 'test-bloom', order: 2, applies: (m) => m.name !== 'bubble', patch: (s) => { s.fragmentShader += '/bloom'; }, enter: (m) => { const { blending } = m; m.blending = THREE.CustomBlending; return () => { m.blending = blending; }; } }),
+  ];
+  try {
+    const { look, draw } = view('?look=next', { w: { subjects: { orbs: ['bubble'] }, bloom: { strength: 0.06 }, air: { haze: 5000 } } }), m = new THREE.MeshStandardMaterial(), bubble = new THREE.MeshStandardMaterial({ name: 'bubble', transparent: true }), all = [mesh(m), mesh(bubble)];
+    const whole = (when: string) => { assert.match(compile(m).fragmentShader, /\/haze\/bloom/, when); assert.equal(m.blending, THREE.CustomBlending, when); assert.match(bubble.customProgramCacheKey(), /film-orbs.*air-distance/, when); assert.equal(bubble.blending, THREE.CustomBlending, when); };
+    draw(...all); whole('once'); look.values({ light: { sun: 2 } }); whole('for another record');
+    for (const one of [m, bubble]) { const inner = one.onBeforeCompile; one.onBeforeCompile = function (s, r) { inner.call(this, s, r); }; } draw(...all); whole('after the page has put a hook of its own on top');
+    look.set(false); assert.deepEqual([m.blending, bubble.blending, bubble.premultipliedAlpha], [THREE.NormalBlending, THREE.NormalBlending, false]); look.dispose();
+  } finally { for (const off of offs) off(); }
+});
+
 void test('a missing anchor or an error leaves the shader as it was; settings are undone', (t) => {
   const warn = t.mock.method(console, 'warn', () => {});
   const offs = [
