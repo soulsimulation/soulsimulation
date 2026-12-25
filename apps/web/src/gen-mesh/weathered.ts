@@ -39,7 +39,7 @@ const WEATHER = /* glsl */`
    oldRoof=1.-.94*lying*step(0.,n.y)*smoothstep(1.9,2.3,L.y);
 #endif
    vec2 s=mix(vec2(dot(vEdenW.xz,vec2(.8,.6)),vEdenW.y),vEdenW.xz,step(.5,lying));
-   // the middle size lies askew and bent, or a plain wall shows the noise's squares in rows
+   // the middle size lies askew and bent, so that the noise's squares do not stand in rows
    float broad=oldNoise(s,vec2(2.3),px),mid=oldNoise(mat2(.8,.6,-.6,.8)*s+broad*vec2(1.1,-.8)+31.,vec2(.55),px),fine=oldNoise(s+7.,vec2(.09),px),grit=oldNoise(s+3.,vec2(.018),px);
    float runs=oldNoise(s+13.,mix(vec2(.07,1.3),vec2(.3),lying),px); // what the rain drew down a wall
    // along: metres the way its longest side goes; over: metres across it on this face
@@ -78,8 +78,8 @@ const WEATHER = /* glsl */`
    }else if(kind<4.5){ // cloth: faded, with folds
     c=mix(c,vec3(lum)*1.15,.3)*(.82+.3*oldNoise(vec2(along,over*.3),vec2(.22),px));
    }else if(kind<5.5){ // glass: the sky in it, dust on it, something pale behind it here and there
-    // one window is one throw of the dice: its middle in the world (.6137: no window stands just where the dice change)
-    vec2 mid2=pane?vEdenW.xz-normalize(vec2(vEdenN.z,-vEdenN.x)+1e-5)*L.x:floor(vEdenW.xz/2.7);float one=oldHash(floor(mid2*2.+.6137)+vEdenKS.y*61.),two=oldHash(floor(mid2*2.+.6137)+17.+vEdenKS.y*23.),back=pane?step(.62,one):0.;c=mix(c*.55,mix(vec3(.2,.27,.33),c,.35),smoothstep(-.4,.5,(mid-.5)+(h-1.35)*.8));
+    // one window is one throw of the dice: its middle in the world (.6137: no window stands just where the dice change; its seed rounded, or the dice differ from pixel to pixel)
+    float seat=floor(vEdenKS.y*100.+.5);vec2 mid2=pane?vEdenW.xz-normalize(vec2(vEdenN.z,-vEdenN.x)+1e-5)*L.x:floor(vEdenW.xz/2.7);float one=oldHash(floor(mid2*2.+.6137)+seat*3.),two=oldHash(floor(mid2*2.+.6137)+17.+seat*7.),back=pane?step(.62,one):0.;c=mix(c*.55,mix(vec3(.2,.27,.33),c,.35),smoothstep(-.4,.5,(mid-.5)+(h-1.35)*.8));
     c=mix(c,vec3(.42,.38,.31)*(.75+.35*oldNoise(vec2(wide,1.),vec2(.07),px)),back*.7);dusty=.6;shine=.55+.5*mid;
     if(pane){ // its frame, a bar down the middle of a wide one, dirt in the corners
      vec2 in2=half2-abs(L.xy);float e=min(in2.x,in2.y);if(half2.x>.55)e=min(e,abs(L.x)+.032);
