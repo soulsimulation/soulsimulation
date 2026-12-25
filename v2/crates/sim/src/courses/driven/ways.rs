@@ -1019,7 +1019,7 @@ impl Search {
     /// Goes on by `slice` poses at most: what it came to, once that is known.
     pub fn go(&mut self, slice: usize) -> Option<Found> {
         // A point on a road is come to in the lane beside it: what stands at the point itself is asked only once that fails.
-        if let Some(room) = self.room.as_mut().filter(|_| self.over || !self.on_road) {
+        if let Some(room) = self.room.as_mut() {
             let near = room.go(slice)?;
             self.room = None;
             return near.map(Found::Full);
