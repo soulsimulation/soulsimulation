@@ -114,6 +114,10 @@ path = "src/holders.rs"
 name = "closed-cost"
 path = "src/closed_cost.rs"
 
+[[bin]]
+name = "act-cost"
+path = "act-cost/main.rs"
+
 [dependencies]
 archive = { path = "../archive" }
 directoryd = { path = "../../crates/directoryd" }

@@ -181,7 +181,8 @@ impl Hist {
         let mean = self.sum.load(Ordering::Relaxed).checked_div(n).unwrap_or(0);
         let _ = write!(
             out,
-            "{{\"count\":{n},\"mean_us\":{mean},\"p50_us\":{},\"p99_us\":{},\"max_us\":{}}}",
+            "{{\"count\":{n},\"sum_us\":{},\"mean_us\":{mean},\"p50_us\":{},\"p99_us\":{},\"max_us\":{}}}",
+            self.sum.load(Ordering::Relaxed),
             self.quantile(0.5),
             self.quantile(0.99),
             self.max.load(Ordering::Relaxed)
