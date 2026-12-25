@@ -63,6 +63,7 @@ void test('Eden and Mars College stay as they are until their address asks, keep
 
 void test('Mars College: a caravan\'s top, 2.4 to 3 m up, is no roof of a room; the lowest porch, just under 3.4 m, still is one', () => {
   const { bounce } = resolveLook('full', ...lookLayers(WORLD_LOOKS['mars-2027-1']));
+  assert.deepEqual(['eden-2026-1', 'mars-2027-1', 'verdelis-eden-1'].map((id) => resolveLook('full', ...lookLayers(WORLD_LOOKS[id])).bounce.roomGrey), [0.5, 0.5, 0], 'a room\'s light is half without colour; the dome has no such rooms');
   assert.ok(bounce.roofs > 0 && bounce.cut >= 3 && bounce.cut < 3.4, String(bounce.cut));
 });
 

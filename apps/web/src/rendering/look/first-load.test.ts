@@ -55,6 +55,14 @@ void test('a world the site has switched off on a computer runs as on a phone, a
   return Promise.all([run('part', null), run('part', 'off'), run('none', null), run('none', 'off')]).then((got) => assert.deepEqual(got, [[['full', true]], [['phone', true]], [['full', true]], []]));
 });
 
+void test('without a graphics card the look\'s code is never asked for, the address still brings it, and with a card all is as it was', async (t) => {
+  const worlds = LOOK_WORLDS as Map<string, { on: boolean; phone: boolean }>; worlds.set('none', { on: true, phone: false }); t.after(() => { worlds.delete('none'); });
+  const run = async (noCard: boolean | undefined, search = '', site: 'on' | 'off' | null = null) => { const got: unknown[] = [], s = new LookSwitch({ worldId: 'none', tier: 'full', search, renderer: {} as THREE.WebGLRenderer, scene: new THREE.Scene(), available: true, noCard }, async () => ({ LookNext: class { constructor(o: { tier: string; on: boolean }) { got.push([o.tier, o.on]); } scan() {} dispose() {} } }) as never, site), coming = s.coming; await s.scan(new THREE.Scene()); s.dispose(); return [coming, ...got]; };
+  assert.deepEqual([await run(true), await run(true, '', 'on')], [[false], [false]]); assert.deepEqual(await run(true, '?look=next'), [true, ['full', true]]);
+  assert.deepEqual([await run(false), await run(undefined)], [[true, ['full', true]], [true, ['full', true]]]);
+  assert.match(readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8'), /new LookSwitch\(\{[^}]*noCard:softGl\}/, 'the page says so');
+});
+
 void test('page code takes values from first-load.ts only, so the rest of the look stays out of the first load', () => {
   const src = fileURLToPath(new URL('../../', import.meta.url)), here = join(src, 'rendering/look/'), wrong: string[] = [];
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {

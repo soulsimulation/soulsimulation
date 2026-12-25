@@ -144,8 +144,9 @@ How a world is lit and shaded is being improved in many small pieces (#9588). Th
 
 - **Switch.** `?look=next` turns the next look on, `?look=off` turns it off, and otherwise the world's own `on` in
   `worlds.ts` decides. No world has it on. `?look=flat` still drops today's look pass too. With it off, materials keep
-  their own shaders and a frame costs one check. A `?shot` page can switch it, or try other values, without a reload:
-  `window.__soulsLookNext`.
+  their own shaders and a frame costs one check. A computer without a graphics card (the processor draws) has what the
+  phones have, which is nothing where they have no part of their own; `?look=next` still turns it on there. A `?shot`
+  page can switch it, or try other values, without a reload: `window.__soulsLookNext`.
 - **Loading.** The look's code is a chunk of its own, fetched only by a page that wants the look; the scene's first link
   waits up to 3 s for it, and if it does not load the page goes on without the look. `first-load.ts` is the part
   everybody downloads, and the only file of that folder that other page code may import values from.

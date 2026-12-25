@@ -117,3 +117,11 @@ test('software renderer strings', () => {
   for (const s of ['ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)', 'NVIDIA GeForce RTX 3080/PCIe/SSE2', 'ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)', '', null])
     assert.equal(softwareRenderer(s), false, String(s));
 });
+
+test('frames that were not drawn count neither as quick nor as slow', () => {
+  const counted = worldResolution(fakeRenderer() as never, 2, true, false, true)!, told = worldResolution(fakeRenderer() as never, 2, true, false, true)!, quick = worldResolution(fakeRenderer() as never, 2, true, false)!;
+  run(counted, 16.5, 20); assert.ok(counted.pixelRatio > MIN_PIXEL_RATIO, 'taken for a quick renderer');
+  let t = performance.now(); for (const end = t + 20_000; t < end; t += 16.5) told.undrawn(); told.frame(t); assert.equal(told.pixelRatio, MIN_PIXEL_RATIO); assert.deepEqual(told.log, []);
+  // a third of a second without a frame, then one, over and over: the time in between is not the renderer's
+  t = performance.now(); for (const end = t + 40_000; t < end; t += 16.5) { for (let i = 0; i < 20; i++, t += 16.5) quick.undrawn(); quick.frame(t); } assert.deepEqual(quick.log, []);
+});

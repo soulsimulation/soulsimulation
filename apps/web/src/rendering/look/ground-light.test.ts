@@ -188,6 +188,8 @@ void test('without a value for roofs a material is as it was; with one it asks b
   for (const p of [roofs, bounce]) for (const name of Object.keys(p.uniforms!)) assert.match(shader.fragmentShader, new RegExp(`uniform [^;]*\\b${name}\\b[^;]*;`), `${name} is declared`);
   const at = (t: string) => { const i = shader.fragmentShader.indexOf(t); assert.ok(i > 0, t); return i; };
   assert.ok(at('uniform highp sampler3D uGroundLight') < at('float roofOver(')); assert.ok(at('irradiance *= mix( 1.0, uRoomLight.x') < at('groundLightFor( vEdenNightWorld'));
+  assert.ok(at('#define LOOK_ROOMS') < at('float lookRoom = 0.0;') && at('lookRoom = uRoomLight.z') < at('irradiance = mix( irradiance, vec3( dot( irradiance, LOOK_LUMA ) )') && at('vec3( dot( irradiance, LOOK_LUMA ) )') < at('roomLight * dot( iblIrradiance'), 'a room is known, its light loses its colour, and what comes from below takes that');
+  const plain = { ...shader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; bounce.patch!(plain, of); assert.ok(!plain.fragmentShader.includes('float lookRoom'), 'without rooms nothing of it is compiled');
 });
 
 void test('the outer side of a roofed wall is outside down to its foot, wherever the cells fall, and its inner side inside', () => {

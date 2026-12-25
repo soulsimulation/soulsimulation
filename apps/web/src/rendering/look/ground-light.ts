@@ -178,7 +178,10 @@ float inTheHall( float there, float ahead, float high ) {
 /** For a material's fragment shader, beside `GROUND_LIGHT_GLSL`: how far a side facing `n` at `world` is in a room, under a
  *  roof; an upright side asks a little way in front of it, so the outside of a wall is outside. */
 export const ROOFS_GLSL = /* glsl */`
-uniform float uGroundLightRoofs; uniform vec2 uRoomLight;
+#define LOOK_ROOMS
+uniform float uGroundLightRoofs; uniform vec3 uRoomLight;
+const vec3 LOOK_LUMA = vec3( 0.2126, 0.7152, 0.0722 );
+float lookRoom = 0.0; // how far this side stands in the light of a room (groups/bounce.ts)
 float roofOver( vec3 world, vec3 n ) {
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
   if ( near <= 0.0 ) return 0.0;

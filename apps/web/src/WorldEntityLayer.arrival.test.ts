@@ -130,3 +130,13 @@ test('#8653: a thing made in a place of a thing already there (`inPlace`) is on 
   f.frame();
   assert.ok(f.shown(d)); assert.deepEqual(d.obj.position.toArray(), [at.x, at.y, at.z]); assert.equal(d.obj.scale.x, at.s);
 });
+
+test('what stood in the world before the visitor came stands there when the cover goes; what is placed while they watch falls (#10759)', async (t) => {
+  const { planEager } = await import('./gen-mesh/lazy-assets.ts'), { arrivalMark } = await import('./arrival-marks.ts');
+  const f = await fixture(); t.after(() => f.layer.dispose()); planEager({ entities: [] }, () => undefined, () => null); // a page at its start, its cover up
+  const before = f.place(30, 'god').map((e) => ({ id: e.id, at: f.model.worldPose(e), d: f.d(e.id)! })); f.frame();
+  for (const { at, d } of before) { assert.ok(f.shown(d), 'none hidden until its turn'); assert.ok(d.obj.position.distanceTo(new THREE.Vector3(at.x, at.y, at.z)) < 1e-3, `on its place, not at ${d.obj.position.y}`); assert.equal(d.obj.scale.x, at.s); }
+  arrivalMark('card-done'); await Promise.resolve();
+  f.remove([before[0].id]); // room for the next
+  const [e] = f.place(1, 'god'), d = f.d(e.id)!; f.frame(); assert.ok(d.obj.position.y > f.model.worldPose(e).y + 30, 'seen falling');
+});
