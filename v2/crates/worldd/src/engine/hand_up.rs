@@ -27,6 +27,9 @@ const STAND_FINE: i64 = 50_000;
 /// How far to either side of a straight way into its place a part is tried, and in what steps, µm.
 const ASIDE: i64 = 1_200_000;
 const ASIDE_STEP: i64 = 300_000;
+/// The room to every side the crew has where it raises a part, if there is such a place, µm: it comes there turning, and
+/// its walk ends a little off.
+const ROOM: i64 = 2 * skills::route::AT_SPOT;
 /// The most who go up to take one part over.
 pub(super) const MOST_ABOVE: usize = 4;
 
@@ -251,7 +254,9 @@ fn held_from(
         _ => {
             let others = near(0, 1);
             let alike = sizes[0] == sizes[1];
-            let pairs = ones.iter().flat_map(|i| others.iter().map(move |j| (*i, *j)));
+            let pairs = ones
+                .iter()
+                .flat_map(|i| others.iter().map(move |j| (*i, *j)));
             (pairs.filter(|(i, j)| (i < j || !alike) && apart((*i, 0), (*j, 1))))
                 .map(|(i, j)| weigh(vec![i, j]))
                 .min()?
@@ -275,6 +280,23 @@ fn held_from(
         (held, set) = (next.0.0, next.2);
     }
     Some(set)
+}
+
+/// Who of those above gets which place, by how far in from where their floor is come onto each place lies (`depths`) and
+/// each of them is (`who`: how far in one stands there already, or how far one has to go until there). Nobody can go past
+/// another there: the farthest in is for whoever stands farthest in, the next for the next, and those who are still to
+/// come take the rest in the order in which they arrive. The place of each.
+fn one_behind_another(who: &[Result<i128, i128>], depths: &[i128]) -> Vec<usize> {
+    let mut first: Vec<usize> = (0..who.len()).collect();
+    first.sort_by_key(|i| match who[*i] {
+        Ok(deep) => (0, -deep),
+        Err(far) => (1, far),
+    });
+    let mut deepest: Vec<usize> = (0..depths.len()).collect();
+    deepest.sort_by_key(|k| -depths[*k]);
+    let mut out: Vec<(usize, usize)> = first.into_iter().zip(deepest).collect();
+    out.sort_unstable();
+    out.into_iter().map(|(_, k)| k).collect()
 }
 
 /// What a plan was made for. The same again gives the same plan.
@@ -457,9 +479,9 @@ impl Engine {
     }
 
     /// How far beside its place the crew `hands` raises the part, each at its of `feet` from the part's middle, and what
-    /// `serves` says of the way in from there: the first way that serves, the nearest first. Straight up beside the
-    /// place before a way in steps ([`crate::assembly`]'s `over`), where the crew stands farther out and steps the part
-    /// in over its heads as far as it reaches.
+    /// `serves` says of the way in from there: the first way that serves, the nearest first, one with [`ROOM`] about the
+    /// crew before one without. Straight up beside the place before a way in steps ([`crate::assembly`]'s `over`), where
+    /// the crew stands farther out and steps the part in over its heads as far as it reaches.
     fn ways_in<T>(
         &self,
         (tree, b): (&Tree, &Bodies),
@@ -480,12 +502,18 @@ impl Engine {
             goes.level,
         )?;
         let beside = |d: Vec3, y: i64| (Vec3::new(node.0.x + d.x, y, node.0.z + d.z), node.1);
-        let stands = |d: Vec3| {
+        let stands = |d: Vec3, room: i64| {
             hands.iter().zip(feet).all(|(body, foot)| {
                 let p = Vec3::new(middle.x + d.x + foot.x, goes.level, middle.z + d.z + foot.z);
                 let body = b.runner.controller.body(*body);
-                let spot = body.and_then(|m| b.town.walk_spot(m, goes.ground, p));
-                spot.is_some_and(|q| off(p, q) <= i128::from(skills::route::AT_SPOT).pow(2))
+                let at = |p: Vec3| {
+                    let spot = body.and_then(|m| b.town.walk_spot(m, goes.ground, p));
+                    spot.is_some_and(|q| off(p, q) <= i128::from(skills::route::AT_SPOT).pow(2))
+                };
+                let round = [(room, 0), (-room, 0), (0, room), (0, -room)];
+                at(p)
+                    && (room == 0
+                        || (round.iter()).all(|(x, z)| at(Vec3::new(p.x + x, p.y, p.z + z))))
             })
         };
         // Where each of them holds it, from its middle.
@@ -495,7 +523,7 @@ impl Engine {
         });
         let far = i128::from(GRIP_REACH - SPARE).pow(2);
         // The place farther out than `from` from which they step it in to there.
-        let farther = |from: Vec3| {
+        let farther = |from: Vec3, room: i64| {
             let out = i64::try_from(off(from, Vec3::ZERO).isqrt()).ok()?;
             let step = |t: i64| Vec3::new(from.x * t / out, 0, from.z * t / out);
             let reached = |t: i64| {
@@ -510,19 +538,19 @@ impl Engine {
             let there = (1..=GRIP_REACH / STAND_STEP).map(|k| k * STAND_STEP);
             (there.take_while(|t| reached(*t)))
                 .filter_map(|t| from.plus(step(t)).ok())
-                .find(|d| stands(*d))
+                .find(|d| stands(*d, room))
         };
         let ways: Vec<Vec3> = tries(axis, load.half_length + 2 * GRIP_REACH)
             .into_iter()
             .filter(|d| Engine::no_floor_over(goes, axis, middle, *d))
             .collect();
-        for in_steps in [false, true] {
+        for (in_steps, room) in [(false, ROOM), (false, 0), (true, ROOM), (true, 0)] {
             let mut n4 = [0usize; 4];
             let mut why = String::new();
             for &from in &ways {
                 let raised = match in_steps {
-                    false => Some(from).filter(|d| stands(*d)),
-                    true => farther(from),
+                    false => Some(from).filter(|d| stands(*d, room)),
+                    true => farther(from, room),
                 };
                 let Some(raised) = raised else { continue };
                 n4[0] += 1;
@@ -603,7 +631,7 @@ impl Engine {
             sizes: who.iter().map(|m| body_class(c, *m)).collect(),
             others: others.clone(),
         };
-        self.hand_up_plans.of((plan, slot), asked, || {
+        let places = self.hand_up_plans.of((plan, slot), asked, || {
             let began = std::time::Instant::now();
             let got = (|| {
             let axis = goes.load.lies_along(goes.at.1).ok()??;
@@ -613,7 +641,8 @@ impl Engine {
             });
             let (hands, above) = who.split_at_checked(crew)?;
             let (grips, theirs) = self.taken_at(goes)?;
-            let mut stands = [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, &others, step));
+            let mut stands =
+                [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, &others, step));
             let (_, got) = self.ways_in((tree, b), goes, (hands, under), |way| {
                 let mut all = stands.iter_mut();
                 all.find_map(|s| s.over(way, (&grips, &theirs), crew, above))
@@ -621,8 +650,75 @@ impl Engine {
             Some(got)
             })();
             super::steps::look("plan", format!("slot {slot} {} at {:?} decks {} ends {ends:?} in {:?}: {got:?}", goes.kind, goes.at.0, goes.decks.len(), began.elapsed()));
+            if got.is_none() {
+                let mut all = Stands::on(b, goes, &others, STAND_FINE);
+                let body = who[crew];
+                let mut rows: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+                for k in 0..all.cells.len() {
+                    if all.spot(k, body).is_some() {
+                        let a = all.cells[k].at;
+                        rows.entry((a.z - goes.at.0.z) / 1000).or_default().push((a.x - goes.at.0.x) / 1000);
+                    }
+                }
+                let on = |d: &Deck| (d.node, b.town.landing(Size::Standard, d.node));
+                super::steps::look("cells", format!("slot {slot} {rows:?} ways in {:?}", goes.decks.iter().map(on).collect::<Vec<_>>()));
+            }
             got
-        })
+        })?;
+        let above = who.get(crew..)?;
+        Some(self.in_turn_above(tree, b, goes, above, &places).unwrap_or(places))
+    }
+
+    /// `places` for those of `above` who go there, each its own ([`one_behind_another`]). None, and they stay as they are,
+    /// for people of more than one size, each of whose places is for them, and where no way onto that floor is known.
+    fn in_turn_above(
+        &self,
+        tree: &Tree,
+        b: &Bodies,
+        goes: &Goes,
+        above: &[Id],
+        places: &Stations,
+    ) -> Option<Stations> {
+        let c = &b.runner.controller;
+        let who = above.get(..places.len())?;
+        let size = body_class(c, *who.first()?);
+        if who.iter().any(|m| body_class(c, *m) != size) {
+            return None;
+        }
+        let gh = tree.handle(goes.ground)?;
+        let there = |(floor, p): (Id, Vec3)| {
+            let to = xform_to(tree, tree.handle(floor)?, gh).ok()?;
+            to.point(p).ok()
+        };
+        // The floors walked on to from `floor`, and where they are come onto, on the plan's ground.
+        let landing = |floor: Id| {
+            let (floors, ways) = b.town.landing(size, floor);
+            let ways: Vec<Vec3> = ways.into_iter().filter_map(there).collect();
+            (floors, ways)
+        };
+        let gap = |a: Vec3, b: &Vec3| off(a, *b).isqrt();
+        let (floors, ways) = landing(places.first()?.0);
+        let far = |p: Vec3| ways.iter().map(|w| gap(p, w)).min();
+        let depths: Option<Vec<i128>> = (places.iter())
+            .map(|(floor, p, _)| far(there((*floor, *p)).filter(|_| floors.contains(floor))?))
+            .collect();
+        let known: Option<Vec<Result<i128, i128>>> = (who.iter())
+            .map(|m| {
+                let on = sim::index::place_of(c.body(*m)?).0;
+                let at = stands_on(tree, c, goes.ground, *m).ok()?;
+                if floors.contains(&on) {
+                    return far(at).map(Ok);
+                }
+                // From another floor one goes down first.
+                let down = Some(on).filter(|on| *on != goes.ground);
+                let down = down.map_or(Vec::new(), |on| landing(on).1).into_iter();
+                let round = down.filter_map(|w| Some(gap(at, &w) + far(w)?)).min();
+                round.or_else(|| far(at)).map(Err)
+            })
+            .collect();
+        super::steps::look("turns", format!("{known:?} {depths:?} ways {ways:?}"));
+        let turns = one_behind_another(&known?, &depths?);
+        turns.into_iter().map(|k| places.get(k).copied()).collect()
     }
 
     /// Where crew `crew` raises `part`, which it holds by `carry` turned as `turned`, for those of it who stand on a floor
@@ -839,12 +935,35 @@ mod tests {
         let set = on(&floor, &sizes).expect("places for a part that slides 1.9 m");
         assert_eq!(set.len(), 3);
         let feet: Vec<Vec3> = set.iter().map(|k| floor[*k]).collect();
-        assert_eq!(w.held((&grips, &[0, 1]), 2, &feet, GRIP_REACH - SPARE), w.rests.len());
+        assert_eq!(
+            w.held((&grips, &[0, 1]), 2, &feet, GRIP_REACH - SPARE),
+            w.rests.len()
+        );
         for (i, a) in feet.iter().enumerate() {
-            assert!(feet[..i].iter().all(|b| off(*a, *b) >= i128::from(610 * MM).pow(2)));
+            assert!(
+                feet[..i]
+                    .iter()
+                    .all(|b| off(*a, *b) >= i128::from(610 * MM).pow(2))
+            );
         }
         assert_eq!(on(&floor, &sizes[..2]), None, "two lose it on the way");
-        assert_eq!(on(&cells(300), &sizes), None, "a floor that ends too far away");
+        assert_eq!(
+            on(&cells(300), &sizes),
+            None,
+            "a floor that ends too far away"
+        );
+    }
+
+    /// On a floor where nobody goes past another, whoever stands farthest in gets the farthest place, and those who are
+    /// still to come take the rest, the first to arrive the farthest of them.
+    #[test]
+    fn those_above_go_in_one_behind_another() {
+        assert_eq!(one_behind_another(&[Ok(10), Ok(20)], &[15, 5]), [1, 0]);
+        assert_eq!(one_behind_another(&[Ok(20), Ok(10)], &[15, 5]), [0, 1]);
+        // One stands there, two come up: the second of them is the nearer.
+        let who = [Err(900), Ok(3), Err(400)];
+        assert_eq!(one_behind_another(&who, &[10, 30, 20]), [0, 1, 2]);
+        assert_eq!(one_behind_another(&[], &[]), [0; 0]);
     }
 
     /// The nearest place beside comes first: to a side of the part's length before one as far beyond its end.

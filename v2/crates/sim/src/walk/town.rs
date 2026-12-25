@@ -1568,6 +1568,45 @@ impl Town {
         .then_some(p)
     }
 
+    /// The floors a body of `size` walks on to from `floor` in steps alone, `floor` first, and the points where a way that
+    /// can be crossed leads onto one of them from elsewhere (a ladder's end, a flight's), each with its floor, in that
+    /// floor's frame (#9142). Lookups alone, no route search.
+    pub fn landing(&self, size: Size, floor: Id) -> (Vec<Id>, Vec<(Id, Vec3)>) {
+        let mut floors = vec![floor];
+        let Ok((_, _, buildings, _)) = self.geometry(size) else {
+            return (floors, Vec::new());
+        };
+        let open = |l: &&crate::links::Link| l.blocked.is_none();
+        let links = || buildings.iter().flat_map(|b| &b.links).filter(open);
+        let ends = |l: &crate::links::Link| match &l.ends {
+            [Some(a), Some(b)] => Some([(a.floor, a.middle()), (b.floor, b.middle())]),
+            _ => None,
+        };
+        let mut next = 0;
+        while let Some(&at) = floors.get(next) {
+            for l in links().filter(|l| l.kind == Kind::Step) {
+                let on = ends(l).map(|e| e.map(|(f, _)| f));
+                if let Some(on) = on.filter(|on| on.contains(&at) && !on.contains(&self.ground)) {
+                    for f in on {
+                        if !floors.contains(&f) {
+                            floors.push(f);
+                        }
+                    }
+                }
+            }
+            next += 1;
+        }
+        let ways = links().filter_map(ends).filter_map(|[a, b]| {
+            match (floors.contains(&a.0), floors.contains(&b.0)) {
+                (true, false) => Some(a),
+                (false, true) => Some(b),
+                _ => None,
+            }
+        });
+        let ways = ways.collect();
+        (floors, ways)
+    }
+
     /// [`View::in_passage_by`] for `body`'s size, asked of the town itself (#9248).
     pub fn in_passage_by(&self, body: &Body, node: Id, p: Vec3, more: i64) -> bool {
         let size = self.size_of(body.id);
