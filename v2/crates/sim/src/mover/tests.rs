@@ -1,6 +1,6 @@
 //! #10197: the nearest point of a surface, found from the pieces about it, is the one all the pieces give.
 
-use super::{PIECES_READ, Surface};
+use super::{PIECES_READ, PieceCut, Surface};
 use crate::gaits::Ground;
 use crate::ground::{Piece, SQUARE, exits};
 use replica::ids::{Id, Scope};
@@ -246,9 +246,10 @@ fn pieces_cut_again_leave_the_cells_that_a_look_through_all_of_them_finds() {
         }
         let add: Vec<Piece> = (0..drawn(seed, 3).abs()).map(|_| some(seed)).collect();
         for (k, pc) in add.iter().enumerate() {
-            super::tris_of(pc, many as u32 + k as u32, &mut wanted);
+            super::list_in(&mut wanted, many as u32 + k as u32, &super::tris_of(pc));
         }
-        assert_eq!(surface.replace(&drop, add, Vec::new()), many as u32);
+        let add = add.into_iter().map(|p| Arc::new(PieceCut::of(p, Vec::new())));
+        assert_eq!(surface.replace(&drop, add.collect()), many as u32);
         assert!(
             surface.cut.cells == wanted,
             "round {round}, {drop:?} dropped"

@@ -66,8 +66,10 @@ use crate::links::{
     Asked, Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, ground_doors,
     steps_from,
 };
-use crate::mover::{Body, Surface};
-use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_dry, on_pieces};
+use crate::mover::{Body, PieceCut, Surface};
+use crate::routes::{
+    CLIMB, HANDS, Hop, Map, Mask, Ready, Route, Scratch, Spot, nearest_dry, on_pieces,
+};
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
 use replica::encode::{Name, Value, encode};
@@ -790,10 +792,10 @@ impl Rebuilt {
             Fresh::Squares(squares, _, bs, _) => {
                 bs.iter().any(|(b, _)| b.floors.contains_key(&node))
                     || node == ground
-                        && squares.iter().any(|(sq, ..)| {
+                        && squares.iter().any(|s| {
                             self.before_layout
                                 .squares
-                                .get(sq)
+                                .get(&s.at)
                                 .is_some_and(|v| v.contains(&basis.moved.piece))
                         })
             }
@@ -830,21 +832,13 @@ impl Rebuilt {
             if let std::collections::btree_map::Entry::Vacant(entry) = surfaces.entry(key) {
                 let prepared = if key == (Size::Standard, ground) {
                     if let Fresh::Squares(sq, basis, ..) = &self.fresh {
-                        let mut surface = Surface::new(
-                            ground,
-                            sq.iter()
-                                .flat_map(|(_, pcs, ..)| pcs.iter().cloned())
-                                .collect(),
-                        );
+                        let mut surface = Surface::new(ground, Vec::new());
                         if let Some(t) = &basis.open.tops {
-                            surface = surface.on_terrain_shared(
-                                Arc::clone(t),
-                                sq.iter()
-                                    .flat_map(|(_, _, on, _)| on.iter().cloned())
-                                    .collect(),
-                            );
+                            surface = surface.on_terrain_shared(Arc::clone(t), Vec::new());
                         }
                         surface.set_headroom(&basis.open.headroom);
+                        let pieces = sq.iter().flat_map(|s| s.surface.iter().cloned());
+                        surface.replace(&[], pieces.collect());
                         (surface, self.before_layout.count)
                     } else {
                         (self.after.surface(key.0, key.1, ground)?, 0)
@@ -1019,7 +1013,16 @@ impl Recut {
 
 /// A square of the open ground cut again: where it is, its dry pieces, per piece and triangle whether it lies on the
 /// terrain, and its wet pieces (#5602).
-pub type Square = ((i32, i32), Vec<Piece>, Vec<Vec<bool>>, crate::ground::Wet);
+#[derive(Clone)]
+pub struct Square {
+    pub(crate) at: (i32, i32),
+    /// Per dry piece and triangle, whether it lies on the terrain.
+    on: Vec<Vec<bool>>,
+    /// Its dry pieces as the ground's surface holds them.
+    surface: Vec<Arc<PieceCut>>,
+    /// Its pieces as the route map holds them, the wet ones too.
+    pub(crate) map: Ready,
+}
 
 /// The ground a rebuild built: the whole, or what it cut again (read by G2's guard, G2b #3488).
 #[derive(Clone)]
@@ -1043,7 +1046,7 @@ impl Fresh {
     fn cut(&self) -> Option<impl Iterator<Item = (i32, i32)>> {
         match self {
             Fresh::Squares(sq, _, _, same) => {
-                Some(sq.iter().map(|(k, ..)| *k).chain(same.iter().copied()))
+                Some(sq.iter().map(|s| s.at).chain(same.iter().copied()))
             }
             _ => None,
         }
@@ -1128,7 +1131,7 @@ impl Installing<'_> {
         fresh: &Fresh,
     ) -> Result<(), Refusal> {
         if let Fresh::Squares(sq, ..) = fresh {
-            let keys: Vec<(i32, i32)> = sq.iter().map(|(k, ..)| *k).collect();
+            let keys: Vec<(i32, i32)> = sq.iter().map(|s| s.at).collect();
             let link_of = |id: Id| find_link(link_at, buildings, id).cloned();
             map.check_squares(ground, &keys, &link_of)
                 .map_err(|e| refusal("ground-changed", e))?;
@@ -1149,31 +1152,28 @@ impl Installing<'_> {
                 *self.square_pieces = square_pieces;
             }
             Fresh::Squares(squares, _, bs, _) => {
-                let cut = squares
-                    .iter()
-                    .map(|(sq, pieces, _, wet)| (*sq, pieces.clone(), wet.clone()))
-                    .collect();
+                let (mut drop, mut add, mut numbers) = (Vec::new(), Vec::new(), Vec::new());
+                let mut cut = Vec::with_capacity(squares.len());
+                for s in squares {
+                    drop.extend(self.square_pieces.get(&s.at).into_iter().flatten().copied());
+                    numbers.push((s.at, s.surface.len() as u32));
+                    add.extend(s.surface);
+                    cut.push((s.at, s.map));
+                }
                 let (link_at, buildings) = (&*self.link_at, &*self.buildings);
                 let link_of = |id: Id| find_link(link_at, buildings, id).cloned();
                 self.map
                     .replace_squares(ground, versions.of(ground), cut, &link_of)
                     .expect("the same map and links passed check_install before the paired write");
-                let (mut drop, mut add, mut on) = (Vec::new(), Vec::new(), Vec::new());
-                for (sq, pieces, flags, _) in &squares {
-                    drop.extend(self.square_pieces.get(sq).into_iter().flatten().copied());
-                    add.extend(pieces.iter().cloned());
-                    on.extend(flags.iter().cloned());
-                }
                 if let Some(s) = self.surfaces.get_mut(&ground) {
                     // The tops it stands on, new where the terrain or the covers changed (#8366).
                     if let Some(t) = &after.open.tops {
                         s.retop(Arc::clone(t));
                     }
                     s.set_headroom(&after.open.headroom);
-                    let mut next = s.replace(&drop, add, on);
-                    for (sq, pieces, ..) in &squares {
-                        let n = pieces.len() as u32;
-                        self.square_pieces.insert(*sq, (next..next + n).collect());
+                    let mut next = s.replace(&drop, add);
+                    for (sq, n) in numbers {
+                        self.square_pieces.insert(sq, (next..next + n).collect());
                         next += n;
                     }
                 }
@@ -2085,13 +2085,11 @@ impl Town {
                 let mut floors = (*basis.floors).clone();
                 let buildings = match &fresh {
                     Fresh::Squares(squares, _, bs, _) => {
-                        for (sq, pcs, on, _) in squares {
-                            layout.squares.insert(
-                                *sq,
-                                (layout.count..layout.count + pcs.len() as u32).collect(),
-                            );
-                            layout.count += pcs.len() as u32;
-                            flags.insert(*sq, on.clone());
+                        for s in squares {
+                            let end = layout.count + s.surface.len() as u32;
+                            layout.squares.insert(s.at, (layout.count..end).collect());
+                            layout.count = end;
+                            flags.insert(s.at, s.on.clone());
                         }
                         bs
                     }
@@ -2366,7 +2364,13 @@ impl Town {
                 continue;
             }
             cut_open.squares.insert(sq, Arc::new(pieces.clone()));
-            squares.push((sq, pieces, on, wet));
+            let surface = pieces.iter().cloned().zip(on.iter().cloned());
+            squares.push(Square {
+                at: sq,
+                surface: surface.map(|(p, on)| Arc::new(PieceCut::of(p, on))).collect(),
+                map: Ready::of(pieces, wet),
+                on,
+            });
         }
         // In the order a whole cut lists them: by square, z then x, and in each square as cut.
         cut_open.meets.sort_by_key(|(s, _)| (s.1, s.0));
@@ -2411,7 +2415,7 @@ impl Town {
                 }
             }
         }
-        let changed = squares.iter().map(|(sq, ..)| *sq);
+        let changed = squares.iter().map(|s| s.at);
         let cut: BTreeSet<_> = changed.chain(as_they_were.iter().copied()).collect();
         // New tops move where a link's end on the open ground stands (#6817): each building that reaches where the tops
         // differ, or has a link's end there, is read again on them, as a whole build reads it. Not every building

@@ -1750,7 +1750,7 @@ fn numbered_again(c: &Class<'_>) -> (usize, Vec<String>) {
             .filter_map(|q| Some((built.water_of(q)?, built.piece(q).clone())))
             .collect();
         again
-            .replace_squares(c.ground, 1, vec![(*sq, (**pieces).clone(), wet)], &link_of)
+            .replace_squares(c.ground, 1, vec![(*sq, Ready::of((**pieces).clone(), wet))], &link_of)
             .expect("the same pieces put back");
     }
     let mut spots = Vec::new();
