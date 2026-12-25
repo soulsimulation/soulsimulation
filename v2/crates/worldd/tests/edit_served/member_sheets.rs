@@ -305,7 +305,7 @@ fn i9142_three_hear_once_how_many_a_sheet_takes() {
 #[test]
 fn i9142_a_joined_build_goes_on_once_the_floor_above_is_cleared() {
     let mut one = floor("upper-sheet-cleared", 5, 1);
-    let (w, socket, author) = (&one.row.w, &one.row.socket, one.row.author);
+    let (w, (socket, author)) = (&one.row.w, one.row.creator());
     let (copy, rules) = served_copy(w);
     let t = copy.tree();
     let floors = one.row.slots[..FIRST - 1].iter().zip(1..);
