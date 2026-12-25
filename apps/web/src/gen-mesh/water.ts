@@ -89,14 +89,19 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
 
 /** A phone draws nothing of what is only seen from a few steps away; a page without a screen (tests) counts as a computer. */
 const smallThingsHere = (): boolean => { try { return browserQuality().tier !== 'phone'; } catch { return true; } };
-/** Hardly any surf on a salt lake: along the water's edge bits of pale foam, each a few centimetres to a hand wide, long gaps between
- *  them, that go with the edge; and where the highest water stood, thinner, a crust of salt that stays. Never one white stripe. */
+/** Hardly any surf on a salt lake: along the water's edge bits of pale foam like torn lace, a few centimetres to a hand wide, long gaps
+ *  between them, that go with the edge; and where the highest water stood, thinner, grains of salt that stay. Never one white stripe.
+ *  Widths are measured across the shore, or a flat look along it makes a broad stripe of a thin line; what is finer than a pixel is its mean. */
 const CRUST_GLSL = `
-            { float torn = calmNoise(vWaterWorld.xz / 2.7 + 11.0).x * 0.6 + calmNoise(vWaterWorld.xz / 0.55 + 5.0).x * 0.4, wide = 0.02 + 0.13 * smoothstep(0.5, 0.8, torn);
-              float foam = (1.0 - smoothstep(wide * 0.5, wide + px, abs(reach - rim - 0.12 * (torn - 0.5)))) * min(1.0, 2.0 * wide / (px + 0.02)) * smoothstep(0.47, 0.6, torn) * smoothstep(0.36, 0.56, bits) * (0.8 + 0.2 * cos(beat));
-              float high = calmNoise(vWaterWorld.xz / 1.3 + 23.0).x, salt = (1.0 - smoothstep(0.03, 0.12 + px, abs(reach - max(rim - 0.75 - 0.11 * sin(beat), 0.3) - 0.5 * (high - 0.5)))) * min(1.0, 0.16 / (px + 0.02)) * smoothstep(0.5, 0.72, high);
-              float grain = mix(1.0, 0.45 + 0.75 * calmNoise(vWaterWorld.xz / 0.045).x, 1.0 - smoothstep(0.015, 0.05, px)), pale = clamp(max(0.85 * foam, 0.5 * salt) * grain, 0.0, 0.85) * uCalm;
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.71, 0.67), pale); diffuseColor.a = max(diffuseColor.a, pale); calmShore *= 1.0 - pale; }`;
+            #define calmBit(cell, seed) mix(0.5, calmNoise(vWaterWorld.xz / cell + seed).x, 1.0 - smoothstep(cell * 0.4, cell * 1.4, px))
+            { float across = fwidth(reach) + 0.004, big = calmBit(0.9, 11.0), mid = calmBit(0.24, 5.0), small = calmBit(0.07, 31.0), torn = big * 0.4 + mid * 0.35 + small * 0.25, gaps = smoothstep(0.42, 0.62, bits), wide = 0.02 + 0.09 * gaps * big;
+              float foam = (1.0 - smoothstep(wide * 0.4, wide + across, abs(reach - rim - 0.5 * (big - 0.5) - 0.16 * (mid - 0.5)))) * min(1.0, 2.0 * wide / across) * smoothstep(0.42, 0.6, torn) * gaps * (0.8 + 0.2 * cos(beat));
+              float grains = mid * 0.45 + small * 0.55;
+              float salt = (1.0 - smoothstep(0.05, 0.3 + across, abs(reach - max(rim - 0.75 - 0.11 * sin(beat), 0.3) - 0.9 * (big - 0.5)))) * min(1.0, 0.35 / across) * smoothstep(0.5, 0.68, grains) * smoothstep(0.3, 0.6, 1.0 - bits);
+              float pale = clamp(max(0.7 * foam, 0.42 * salt), 0.0, 0.75) * uCalm;
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.71, 0.67), pale); diffuseColor.a = max(diffuseColor.a, pale); calmShore *= 1.0 - pale; }
+            #undef calmBit
+`;
 
 /** Metres from a lake's outline to where its water comes out of the ground: the bed falls away softly (the lake's `edge`), and until
  *  then it lies above the water and hides whatever is drawn there. The shore's drawing begins here, not at the outline. */
