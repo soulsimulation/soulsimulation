@@ -56,7 +56,7 @@ case $PART in
   alone)
     # Part 2 as it stands on main, without the undo's branches.
     export CARGO_TARGET_DIR=$PWD/target
-    git worktree add -q --detach "$RUNNER_TEMP/alone" b921d5dc0c22f998fde1cf06206042dbd7068a88 || red worktree
+    git worktree add -q --detach "$RUNNER_TEMP/alone" 5f201e7fc4e5a58b2d8d64c9e9c763f4b49422ea || red worktree
     cd "$RUNNER_TEMP/alone/v2"
     cargo clippy -p replica -p gatewayd -p worldd --all-targets -- -D warnings 2>&1 | grep -v "Compiling\|Checking\|Download" | tail -150 || red clippy
     cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | tail -80 || red operator
@@ -68,12 +68,14 @@ case $PART in
       T "without $1"
       shift
       if cargo test "$@" > "$RUNNER_TEMP/red.log" 2>&1; then red "still green: $*"; fi
-      grep -E "^error|panicked|left:|right:|^test result|FAILED" "$RUNNER_TEMP/red.log" | head -12
+      grep -E -A6 "^error|panicked" "$RUNNER_TEMP/red.log" | cut -c1-600 | head -30
       grep -q "^test result: FAILED" "$RUNNER_TEMP/red.log" || red "not a failed test: $*"
       git checkout -q -- crates
     }
     git add -A crates && git -c user.name=t -c user.email=t@example.invalid commit -qm fmt
     OPS="-p worldd --test edit_served an_operator_neither"
+    T "with every repair"
+    cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | cut -c1-900 | tail -60 || red operator
     without refusal $OPS
     without edit $OPS
     without claims $OPS
