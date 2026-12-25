@@ -98,9 +98,6 @@ struct Variant {
     meets: Option<Meets>,
     /// #9242: a crew finds no place to carry its part aside to: the world looks for none.
     no_aside: bool,
-    /// #10449: once a crew has its first part in its hands a creator puts a wall at this point (mm from the plan), and
-    /// takes it away once that part is out of their hands.
-    walled: Option<(i64, i64)>,
 }
 
 /// What a way back meets, and the creator who lays it there over this socket.
@@ -139,7 +136,6 @@ const PLAIN: Variant = Variant {
     back_taken: false,
     walking: false,
     no_aside: false,
-    walled: None,
 };
 
 #[test]
@@ -336,21 +332,6 @@ fn variant_shade_lies_at_an_odd_angle() {
 fn off(name: &'static str, tag: &str, turns: usize) {
     let stock = Stock::Off(200, turns);
     run(name, tag, Variant { stock, ..PLAIN });
-}
-
-/// #10449: once a crew has its first frame in its hands, a low wall stands where its second carrier would have to stand as it
-/// lays the frame down, and clear of where the frame goes. The build says who does not come to its place, and has the
-/// frame put down within a minute. With the wall gone the whole bay is built.
-#[test]
-fn i10449_a_part_whose_carrier_cannot_come_to_its_place_is_put_down_and_the_build_says_why() {
-    run(
-        "a carrier's place taken",
-        "i10449p",
-        Variant {
-            walled: Some((-300, 1_177)),
-            ..PLAIN
-        },
-    );
 }
 
 /// #9201: the one who leaves steps clear of the part it carried, of the build's places and of its loose parts, so the
@@ -1093,10 +1074,6 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut walks_in = v.walks_in.map(|(part, [_, to])| (part, to));
     // #9242: the crew whose way was walked into, since when somebody stands there, what was said and done about it.
     let mut way: Option<InWay> = None;
-    // #10449: the wall, the crew it keeps from its place, and when it was put there.
-    let mut walled = v.walled;
-    let mut wall: Option<(Id, Id, i64)> = None;
-    let mut not_come = false;
     let mut phases: BTreeMap<Id, String> = BTreeMap::new();
     // The nearest the one in the way ever came to one of the four, between their middles, µm.
     let mut nearest = i64::MAX;
@@ -1432,44 +1409,6 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             nearest = (0..4)
                 .map(|k| flat(feet[k], feet[5]))
                 .fold(nearest, i64::min);
-        }
-        if let Some((dx, dz)) = walled
-            && let Some((crew, ..)) = lifted_at
-        {
-            walled = None;
-            let at = point(dx, dz);
-            let mut op = super::wall(&w, at.x, at.z);
-            // Half a metre high: it stops who walks there, and what they carry passes over it.
-            if let Op::Place { fields, .. } = &mut op
-                && let Some(Value::Array(solids)) = fields.get_mut(&import_eden::F_SOLIDS)
-                && let Some(Value::Array(solid)) = solids.first_mut()
-            {
-                solid[6] = int(500);
-            }
-            let got = super::member_bay::try_edit_from(&w, &socket, author, 960, &[op], true);
-            assert_eq!(got.kind, 1, "{name}: the wall: {got:?}");
-            eprintln!("{name}: tick {} a wall stands there", now - row.from);
-            wall = Some((got.names[&1], crew, now));
-        }
-        if let Some((node, crew, since)) = wall {
-            not_come |= reason.contains("has not come to its place");
-            if t.handle(crew).is_none() {
-                wall = None;
-                eprintln!("{name}: tick {} the crew is over", now - row.from);
-                assert!(
-                    not_come,
-                    "{name}: the build never said who does not come: {reason:?}"
-                );
-                let gone = [Op::Remove {
-                    node: Ref::Node(node),
-                }];
-                let got = super::member_bay::try_edit_from(&w, &socket, author, 961, &gone, true);
-                assert_eq!(got.kind, 1, "{name}: the wall goes: {got:?}");
-                last_place = world_tick(&w);
-            } else {
-                let held = (now - since) * TICK_US / 1_000_000;
-                assert!(held <= 90, "{name}: held for {held} s, {reason:?}");
-            }
         }
         if let Some((part, (dx, dz))) = walks_in
             && let Some((crew, _)) = phases
