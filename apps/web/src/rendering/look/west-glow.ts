@@ -13,8 +13,10 @@ import type { LookPatch } from './registry.ts';
 
 /** How high the middle of the strip stands, as a sine. */
 const HIGH = 0.139;
-/** How much of the strip's light a surface gets that looks this much its way (the cosine): half round the corner, too. */
-export const westShare = (cosine: number) => (0.5 + 0.5 * cosine) ** 2;
+/** How much of the strip's light a surface gets that looks this much its way (the cosine): a little round the corner, too, as the
+ *  strip is wide. Low as it stands, level ground gets a ninth of what a wall does that faces it. */
+const ROUND = 0.3;
+export const westShare = (cosine: number) => Math.max(0, (cosine + ROUND) / (1 + ROUND)) ** 2;
 /** Metres to either side, and the least and most upwards: never below, where the strip ends. */
 const ASIDE = 3, ABOVE = [0.3, 3.4] as const, READS = 4;
 const uniforms = {
@@ -50,13 +52,15 @@ float westSees( float aside, float above ) {
 	return any( lessThan( at.xy, vec2( 0.0 ) ) ) || any( greaterThan( at, vec3( 1.0 ) ) ) ? 1.0 : texture( directionalShadowMap[ 1 ], at );
 }
 vec3 westGlowOn( vec3 n, vec3 world ) {
-	float faces = 0.5 + 0.5 * dot( n, ( viewMatrix * vec4( uWestDir, 0.0 ) ).xyz );
+	float faces = max( 0.0, ( dot( n, ( viewMatrix * vec4( uWestDir, 0.0 ) ).xyz ) + ${ROUND.toFixed(1)} ) / ${(1 + ROUND).toFixed(1)} ); if ( faces <= 0.0 ) return vec3( 0.0 );
 	// each read has its own quarter of the width, and its own height in turn; where in it, the pixel says
 	float turn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ), sees = 0.0;
 	for ( int i = 0; i < ${READS}; i ++ ) sees += westSees( ${(2 * ASIDE / READS).toFixed(2)} * ( float( i ) + turn ) - ${ASIDE.toFixed(1)}, mix( ${ABOVE[0].toFixed(1)}, ${ABOVE[1].toFixed(1)}, fract( turn + 0.618 * float( i ) ) ) );
 	sees *= ${(1 / READS).toFixed(2)};
 	bool within = all( greaterThan( world, uWestPaneMin ) ) && all( lessThan( world, uWestPaneMax ) );
-	return uWestGlow * ( within ? uWestPane : vec3( 1.0 ) ) * faces * faces * sees;
+	// pale stems and clay would show all of the panes' colour: theirs is the light of a thinner pane, as the sun's is, and as bright
+	vec3 pane = within ? sqrt( max( uWestPane, vec3( 1e-4 ) ) ) : vec3( 1.0 ); if ( within ) pane *= dot( uWestPane, vec3( 0.2126, 0.7152, 0.0722 ) ) / dot( pane, vec3( 0.2126, 0.7152, 0.0722 ) );
+	return uWestGlow * pane * faces * faces * sees;
 }
 #else
 vec3 westGlowOn( vec3 n, vec3 world ) { return vec3( 0.0 ); }
