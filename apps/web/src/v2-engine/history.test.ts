@@ -62,6 +62,26 @@ test('a past window is made in the world\'s body catalogue, as the live page is 
   } finally { V2Bridge.prototype.looks = real; }
 });
 
+test('a past window asked for before the body catalogue is in waits for it (a link to a moment, opened cold, drew default people: #10637)', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  const given: unknown[] = [], real = V2Bridge.prototype.looks;
+  V2Bridge.prototype.looks = function (b) { given.push(b); return real.call(this, b); };
+  try {
+    const h = new V2History('/s/x/history/', () => fakeWorker().w as unknown as Worker, { rulesVersion: 'test/1' });
+    const rows = [{ hash: 'a'.repeat(64) }] as unknown as CatalogueBody[], from = (T0 + 30_000_000) / TICK_US;
+    let arrive!: () => void;
+    h.looksComing(new Promise<void>((ok) => { arrive = () => { h.looks(rows); ok(); }; }));
+    const window = h.chunks(from, from + 4 * TICKS, 4);
+    setTimeout(arrive, 20);
+    assert.equal((await window).length, 4);
+    assert.deepEqual(given, [rows], 'the first window is made in the catalogue\'s bodies');
+    h.looksComing(Promise.reject(new Error('no bodies.json')));
+    assert.equal((await h.chunks(from, from + 4 * TICKS, 4)).length, 4, 'a catalogue that fails holds no replay back');
+    h.looksComing(new Promise(() => {}), 10);
+    assert.equal((await h.chunks(from, from + 4 * TICKS, 4)).length, 4, 'nor one that never answers');
+  } finally { V2Bridge.prototype.looks = real; }
+});
+
 test('a window past the newest bundle (a quiet minute writes none) is played from where that bundle left the world', async () => {
   (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
   // one bundle, 0:00 to 1:00, nothing after it yet: "Back 1 min" at 2:30 asks for 1:30 on
