@@ -10,7 +10,7 @@ import * as THREE from 'three';
 
 type Source = THREE.Texture['source'];
 type Bytes = () => Blob;
-type Kept = { bytes: Bytes; cap: number; held: number; asked: Set<THREE.Texture>; coming: Promise<void> | null };
+type Kept = { bytes: Bytes; cap: number; held: number; /** The ways of sampling a card has had it in. */ ways: Set<string>; asked: Set<THREE.Texture>; coming: Promise<void> | null };
 type Decode = (job: { file: Blob; cap: number }) => Promise<ImageBitmap>;
 const kept = new WeakMap<Source, Kept>();
 /** On the card since the last sweep; their decoded copies go together, when nothing more has been uploaded for a while. */
@@ -23,10 +23,20 @@ export const pictureStats = { closed: 0, bytes: 0, again: 0 };
 /** A model's picture. A clone shares its source and is one too. */
 export class ModelPicture extends THREE.Texture {
   constructor(image?: TexImageSource) { super(image as never); this.onUpdate = uploaded; }
+  /** Once the decoded copy is gone, an update alone does not ask for it: the card has the picture. Another way of sampling
+   *  needs it in new room, and then it is decoded first, while the card goes on showing what it has. */
+  override set needsUpdate(value: boolean) {
+    const k = value ? kept.get(this.source) : undefined;
+    if (!k || !gone(this.source)) super.needsUpdate = value;
+    else if (this.version === 0 || k.ways.has(wayOf(this))) this.version++;
+    else { k.asked.add(this); void again(this.source, k); }
+  }
 }
+/** What three keeps separate room on the card for (WebGLTextures.getTextureCacheKey). */
+const wayOf = (t: THREE.Texture) => [t.wrapS, t.wrapT, t.magFilter, t.minFilter, t.anisotropy, t.internalFormat, t.format, t.type, t.generateMipmaps, t.premultiplyAlpha, t.flipY, t.unpackAlignment, t.colorSpace].join();
 /** `t`'s picture can be decoded from `bytes` at any time, so its decoded copy may go. */
 export function keepBytes(t: ModelPicture, bytes: Bytes, by: Decode): void {
-  decode = by; kept.set(t.source, { bytes, cap: Infinity, held: 0, asked: new Set(), coming: null });
+  decode = by; kept.set(t.source, { bytes, cap: Infinity, held: 0, ways: new Set(), asked: new Set(), coming: null });
 }
 /** The page shrank this picture to `cap` points on its longer side: so it is when it is decoded again. */
 export function shrunkTo(t: THREE.Texture, cap: number): void { const k = kept.get(t.source); if (k) k.cap = cap; }
@@ -35,7 +45,7 @@ const gone = (s: Source) => s.dataReady === false;
 function uploaded(t: THREE.Texture): void {
   const s = t.source, k = kept.get(s); if (!k) return;
   if (gone(s)) { k.asked.add(t); void again(s, k); return; }
-  if (k.held) return;
+  k.ways.add(wayOf(t)); if (k.held) return;
   drawn.add(s); clearTimeout(timer); timer = setTimeout(sweep, AFTER_MS);
 }
 function sweep(): void { timer = undefined; for (const s of drawn) close(s); drawn.clear(); }

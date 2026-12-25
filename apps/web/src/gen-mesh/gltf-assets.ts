@@ -47,8 +47,8 @@ const cardOf = (r: THREE.WebGLRenderer | null | undefined) => (r ? new WeakRef(r
 /** A file already loaded, for the view that is there now: another view's card gets the pictures anew, and their decoded
  *  copies were closed when the first one had them (model-pictures.ts). */
 function forThisView(e: Entry): Promise<GLTF> {
-  const r = captureTexturePreparation()?.renderer;
-  if (!e.settled || !r || e.card?.deref() === r) return e.p;
+  const r = captureTexturePreparation()?.renderer;   // none: a page that draws single pictures and does not say on which card (ContextView.ts, workbench.ts)
+  if (!e.settled || (r && e.card?.deref() === r)) return e.p;
   e.card = cardOf(r);
   return e.p = e.p.then(async (g) => { await picturesBack(texturesOf(g)); return g; });
 }
