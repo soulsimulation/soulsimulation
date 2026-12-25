@@ -5,7 +5,7 @@
 // nothing else, helps nobody and drives nothing; it writes down what each agent read and did, and where everybody was.
 //
 //   node tools/playtest/outing/outing.mjs --out <new folder> --ask <file: one plain request> [--names Wren,Moss,Juno]
-//        [--template worlds/templates/mars-bombay-beach.json] [--model claude-opus-5-6] [--minutes 45] [--quiet 180]
+//        [--template worlds/templates/mars-bombay-beach.json] [--model claude-opus-5-6] [--minutes 45] [--quiet 180] [--client <a built client, soul's served/build.mjs --out>]
 //   V2_BIN, V2_REPLICA_PKG: the engine's programs and replica (v2/tools/dev/run.sh); without them they are built.
 //
 // While it runs, a line added to <out>/owner.txt goes out as the owner's next line: `all: <words>` or `<Name>: <words>`; `end`
@@ -16,7 +16,7 @@
 //
 // Only runs that test the agents use this: it is live. It uses the login the tester's Claude Code has, and no key.
 import { spawn } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -29,7 +29,7 @@ import { servedRun } from '../lib/served-run.mjs';
 import { closeViewers, pageKey, streamViewer } from '../observer/new-engine/stream.mjs';
 
 const { values: o } = parseArgs({ options: { out: { type: 'string' }, ask: { type: 'string' }, names: { type: 'string', default: 'Wren,Moss,Juno' }, template: { type: 'string', default: 'worlds/templates/mars-bombay-beach.json' },
-  model: { type: 'string', default: 'claude-opus-5-6' }, minutes: { type: 'string', default: '45' }, quiet: { type: 'string', default: '180' }, homes: { type: 'string' } } });
+  model: { type: 'string', default: 'claude-opus-5-6' }, minutes: { type: 'string', default: '45' }, quiet: { type: 'string', default: '180' }, client: { type: 'string' }, homes: { type: 'string' } } });
 if (!o.out || !o.ask) { console.error('outing.mjs --out <new folder> --ask <file>'); process.exit(2); }
 const dir = resolve(o.out);
 if (existsSync(dir)) { console.error(`${dir} exists: name a new folder`); process.exit(2); }
@@ -115,6 +115,7 @@ try {
   const { facts } = worldOf(made, dir);
   world = await startWorld({ facts, dir: join(dir, 'world'), history: true });
   run.onStop(async () => { closeViewers(); await stopWorld(world); });
+  if (o.client) cpSync(o.client, join(world.dir, 'client'), { recursive: true });   // the world serves it in the pinned one's place
   say('the world runs', { page: world.page, pid: world.pid, bootMs: world.bootMs, car: at });
   for (const n of NAMES) seats.push(await pair(n));
   await watch();
