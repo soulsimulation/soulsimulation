@@ -594,6 +594,8 @@ struct ByRoad {
     kept: usize,
     does: Does,
     rounds: usize,
+    #[cfg(test)]
+    at: std::time::Instant,
 }
 
 /// What a step of that search came to.
@@ -617,6 +619,8 @@ impl ByRoad {
             kept: 1,
             does: Does::Joins(0, 0),
             rounds: 0,
+            #[cfg(test)]
+            at: std::time::Instant::now(),
         })
     }
 
@@ -656,6 +660,8 @@ impl ByRoad {
             Does::Goes(over, by, tried) => match over.go(slice) {
                 None => {}
                 Some(Found::Way(way)) => {
+                    #[cfg(test)]
+                    LOG.with_borrow_mut(|l| l.push(format!("goes ok {} {}", over.asked(), over.blocks.read)));
                     let (by, tried) = (*by, *tried);
                     self.way.extend(way.into_iter().skip(1));
                     self.does = Does::Joins(by, tried);
@@ -893,6 +899,16 @@ impl ByRoad {
     }
 }
 
+#[cfg(test)]
+thread_local! { pub static LOG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
+#[cfg(test)]
+fn log(what: &str, by: &ByRoad, seek: &Seek) {
+    let of = |s: &Seek| (s.asked(), s.blocks.read);
+    let over = match &by.does { Does::Goes(o, ..) | Does::Leaves(o) => of(o), _ => (0, 0) };
+    let does = match &by.does { Does::Goes(..) => "goes", Does::Leaves(_) => "leaves", Does::Joins(..) => "joins", Does::Drives(_) => "drives" };
+    LOG.with_borrow_mut(|l| l.push(format!("{what} in {does} rounds {} over {over:?} main {:?} ms {}", by.rounds, of(seek), by.at.elapsed().as_millis())));
+}
+
 /// The search for a driven thing's way, in slices ([`Search::go`]): by the roads of its ground where they help, else over
 /// the ground alone.
 pub struct Search {
@@ -926,7 +942,15 @@ impl Search {
             return None;
         }
         let by = self.road.as_mut()?;
-        match by.step(&mut self.seek, slice) {
+        let step = by.step(&mut self.seek, slice);
+        #[cfg(test)]
+        match &step {
+            Step::On => {}
+            Step::Found(Found::Way(_)) => log("WAY", by, &self.seek),
+            Step::Found(_) => log("NONE", by, &self.seek),
+            Step::Not => log("NOT", by, &self.seek),
+        }
+        match step {
             Step::On => None,
             Step::Found(found) => Some(found),
             Step::Not => {
