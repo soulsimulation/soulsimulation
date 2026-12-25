@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { arrivalMark } from '../../arrival-marks.ts';
 import { EntityInstancer } from '../../EntityInstancer.ts';
-import { partOf, type GrownKind } from './growth/plan.ts';
+import { packed, partOf, type GrownKind } from './growth/plan.ts';
 import { grownPlants } from './grown-plants.ts';
 import type { LookFrameContext } from './registry.ts';
 
@@ -100,6 +100,17 @@ void test('a worker begins on a kind that is to come, before any stands; not on 
 void test('a ?shot page begins nothing before its frames, which grow the plants at once', () => {
   const had = Object.getOwnPropertyDescriptor(globalThis, 'location'); Object.defineProperty(globalThis, 'location', { configurable: true, value: { search: '?look=next&shot=1' } });
   try { withWorker((asked) => { assert.equal(toCome('desktop').before(), undefined); assert.equal(asked.length, 0); }); } finally { if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location; }
+});
+void test('what a worker has grown is drawn by the very frame that finds its plants', () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'Worker'), made: { onmessage?: (e: unknown) => void; asked: { args: unknown; rule: GrownKind; levels: number[] } }[] = [];
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class { asked: unknown; constructor() { made.push(this as never); } postMessage(m: unknown) { this.asked = m; } terminate() {} } });
+  try {
+    const scene = new THREE.Scene(), instancer = new EntityInstancer(), look = grownPlants(), camera = new THREE.PerspectiveCamera(45, 1.8, 0.1, 500), sun = new THREE.DirectionalLight(); scene.add(instancer.group); instancer.coming = () => [def]; camera.position.set(0, 2, 6);
+    const ctx = { scene, camera, tier: 'desktop', dt: 0.016, light: { sun }, renderer: { domElement: { clientHeight: 1080 } }, shot: false, changed: true, record: { plants: { kinds: [kind], through: 1, relief: 1, wax: 1, dust: 1, dustColour: '#a85f38', dustHigh: 0.5, strayPx: 0.7 } } } as unknown as LookFrameContext;
+    const undo = look.beforeLink!(ctx) as () => void; assert.equal(made.length, 1); const { args, rule, levels } = made[0].asked; made[0].onmessage!({ data: { plants: packed(args, rule, levels) } });
+    const proto = new THREE.Group(); { const m = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial()); m.name = 'kit:ceramic:0 foliage'; proto.add(m); } instancer.ensure('k', proto, def); instancer.set('k', 'e', new THREE.Vector3(), 0, 1);
+    look.frame!(ctx); const mesh = instancer.group.children.find((o) => o.name === 'grown forms') as THREE.BatchedMesh; assert.ok(mesh?.visible && mesh.instanceCount > 0); assert.equal(copies(instancer.group.children[0] as THREE.InstancedMesh), 0); assert.equal(made.length, 1); undo();
+  } finally { if (had) Object.defineProperty(globalThis, 'Worker', had); else delete (globalThis as { Worker?: unknown }).Worker; }
 });
 void test('behind the cover a grown plant is in the first link and the first picture; in the open it waits for its programs', async () => {
   const grown = () => { const v = view(2); (v.ctx as { shot: boolean }).shot = false; for (let i = 0; i < 2000 && !v.drawn(); i++) v.run(); return v; };

@@ -62,12 +62,13 @@ class Kind {
   private hidden = new Map<THREE.InstancedMesh, () => void>();
   /** Balls drawn round, and the published shape each had. */
   private rounded = new Map<THREE.InstancedMesh, THREE.BufferGeometry>();
-  /** A worker grows it. */
-  private away = false;
+  /** A worker grows it; it has: what is left is to take it over. */
+  private away = false; came = false;
   constructor(pool: Pool, rule: GrownKind, material: THREE.Material, afar: GrowAway | null) {
     this.pool = pool; this.rule = rule; const { args } = (pool.def as Def).make ?? {};
     if (!afar || !shapesOf(args)) { this.steps = this.growAll(material); return; }
-    this.away = true; void afar.grow(args, rule, LEVELS).then((plants) => { this.away = false; if (!this.gone) this.steps = plants ? this.gather(plants, material) : this.growAll(material); });
+    const there = afar.there(args, rule, LEVELS); if (there) { this.came = true; this.steps = this.gather(there, material); return; }
+    this.away = true; void afar.grow(args, rule, LEVELS).then((plants) => { this.away = false; if (!this.gone) { this.came = !!plants; this.steps = plants ? this.gather(plants, material) : this.growAll(material); } });
   }
   private gone = false;
   /** Takes over what a worker has grown, a geometry a step. */
@@ -214,9 +215,10 @@ export function grownPlants(): LookFrame {
       if (kinds.has(pool.key) || !pool.slots.size) continue;
       const rule = ruleOf(pool.def as Def | null); if (rule) kinds.set(pool.key, new Kind(pool, rule, material, shot || !GrowAway.able ? null : (away ??= new GrowAway())));
     }
-    let fresh = false;
+    // behind the cover what a worker has grown is taken over whole: the frame there is the last before somebody looks
+    let fresh = false, first = true; const whole = (k: Kind) => k.came && !arrivalOver();
     // the largest first: it is the one a visitor would see change
-    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); hold(mesh, shot); } if (performance.now() >= until) break; }
+    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { if (!first && !whole(k) && performance.now() >= until) continue; first = false; const had = k.mesh; if (k.step(whole(k) ? Infinity : until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); hold(mesh, shot); } }
     return fresh;
   };
   return {
