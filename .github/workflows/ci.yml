@@ -3,13 +3,48 @@ name: ci
 on:
   workflow_dispatch:
     inputs:
-      legs: { description: 'the legs of .github/trial/legs.sh, as [{src: a pushed commit, leg: its name}]', required: true }
+      legs: { description: 'the legs of .github/trial/legs.sh, as [{src: a pushed commit, leg: its name}]', default: '[]' }
+      outing: { description: 'the outing, as {src: a pushed commit, client: a commit of the client, rounds: how many}', default: '' }
 permissions:
   contents: read
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
+  outing:
+    name: 'the outing at ${{ fromJSON(inputs.outing || ''{}'').src }}'
+    if: inputs.outing != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    env: { CARGO_INCREMENTAL: 0 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ fromJSON(inputs.outing).src }}' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: '${{ fromJSON(inputs.outing).client }}', path: .local/client-src }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with: { node-version: 24 }
+      - name: Room and toolchain
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          cd v2; channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - name: The client, built as a release is
+        working-directory: .local/client-src
+        run: |
+          npm install --no-audit --no-fund && node tools/kit.mjs fetch
+          node tools/release.mjs build --version 0.6.99 --out dist && ls dist/client | head
+      - name: The packages
+        run: pnpm install --frozen-lockfile
+      - name: The outing
+        run: CLIENT="$PWD/.local/client-src/dist/client" ROUNDS='${{ fromJSON(inputs.outing).rounds }}' MINUTES=80 bash .github/trial/outing-hosted.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: outing, path: '.local/out/outing/*.json*', retention-days: 3, include-hidden-files: true }
   driven:
+    if: inputs.legs != '[]'
     name: '${{ matrix.leg }} at ${{ matrix.src }}'
     runs-on: ubuntu-latest
     strategy:
