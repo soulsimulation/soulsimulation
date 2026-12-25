@@ -26,6 +26,9 @@ void test('the shader text it edits is there, and six reads are the most it make
   assert.notEqual(patch('dirt').patch!(shader, {} as LookPatchContext), false); assert.notEqual(patch('dirt-tracks').patch!(marks, {} as LookPatchContext), false);
   for (const name of Object.keys(dirtUniforms)) assert.ok(shader.fragmentShader.includes(name), name);
   assert.equal(shader.fragmentShader.split('dirtAt( dp').length - 1, 5); assert.equal(shader.fragmentShader.split('textureLod( map').length - 1, 1);
+  assert.equal(marks.fragmentShader.split('dirtAt( tp').length - 1, 1, 'a mark reads once');
+  assert.equal(shader.fragmentShader.split('dirtNoise( vec2( dot( dp').length - 1, 4, 'slow changes come from the place, not from a tile that stands in rows');
+  for (const { fragmentShader } of [shader, marks]) assert.ok(!/--|\+\+(?!\s*\))|\bNaN\b|undefined/.test(fragmentShader.replace(/\/\/.*|\/\*[^]*?\*\//g, '').replace(/\bi ?\+\+/g, '')), 'numbers written into the text keep it a program');
   assert.ok(marks.vertexShader.includes('vTrack = track;')); assert.ok(marks.fragmentShader.trimEnd().endsWith('}'));
 });
 void test('a mark darkens what is under it while the look is on, and is as it was after', () => {
