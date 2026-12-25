@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { DeferredLoadQueue, deferLoad, planEager, plannedArrivalEye } from './lazy-assets.ts';
+import { DeferredLoadQueue, deferLoad, loadRank, planEager, plannedArrivalEye } from './lazy-assets.ts';
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
@@ -85,4 +85,20 @@ test('an arrival plan records the eye a two-model def chooses its first model fr
   assert.deepEqual(plannedArrivalEye(), [10, -2]);
   planEager({ entities: [] }, () => undefined, () => null, [3, 4]);
   assert.deepEqual(plannedArrivalEye(), [3, 4]);
+});
+
+test('what looks largest loads first; out of view it waits, and the finer version of what stands there waits longest (#10212)', async () => {
+  const order = (rows: [string, number][]) => rows.sort((a, b) => a[1] - b[1]).map(([n]) => n);
+  assert.deepEqual(order([['pebble at 10 m', loadRank(0.3, 10, true, false)], ['tower at 40 m', loadRank(19, 40, true, false)], ['tower behind', loadRank(19, 41, false, false)], ['its finer version', loadRank(19, 40, true, true)]]),
+    ['tower at 40 m', 'tower behind', 'its finer version', 'pebble at 10 m']);
+  // as the page asks: one slot free after two are taken; a turn of the head changes the next choice
+  const parent = new THREE.Group(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000), callbacks: (() => void)[] = [], started: string[] = [], jobs = [deferred(), deferred()];
+  const thing = (name: string, x: number, z: number, size: number, stands = false) => { const owner = new THREE.Group(); owner.position.set(x, 0, z); parent.add(owner);
+    owner.add(deferLoad(`by-size ${name}`, () => { started.push(name); return jobs[started.length - 1]?.promise; }, (fn) => { callbacks.push(() => fn(camera)); return new THREE.Object3D(); }, owner, size, () => stands)); };
+  const frame = () => { camera.updateMatrixWorld(true); parent.updateMatrixWorld(true); callbacks.forEach((fn) => fn()); };
+  thing('stone', 0, -8, 0.4); thing('hall', 0, -60, 20); thing('wide wall, its middle out of view', 30, -20, 40); thing('tower behind', 0, 50, 18); thing('finer hall', 0, -61, 20, true); thing('mast far off', 0, -400, 30);
+  frame(); await turn(); assert.deepEqual(started, ['wide wall, its middle out of view', 'hall']);
+  camera.rotation.y = Math.PI; frame(); await turn(); jobs[0].resolve(); await turn(); assert.equal(started[2], 'tower behind');
+  await turn(); frame(); await turn(); assert.deepEqual(started.slice(3), ['mast far off', 'stone', 'finer hall']);
+  jobs[1].resolve(); parent.children.slice().forEach((o) => o.removeFromParent());
 });

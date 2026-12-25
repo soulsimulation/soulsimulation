@@ -3,8 +3,9 @@
 // usable. Now:
 //   - the snapshot plans an EAGER set: the GLBs of things nearest the arrival (the world's centre), up to ~24 MB; the
 //     loading bar expects only those;
-//   - after arrival, nearby GLBs load in view-first, nearest-first order, two asset SHAs at a time through attachment;
-//     after a short delay, far assets join the same queue so the complete world fills in;
+//   - after arrival, GLBs load two asset SHAs at a time through attachment: what looks largest from the camera first, what
+//     is out of view later (loadRank, #10212); after a short delay, small far ones join the same queue so the complete
+//     world fills in;
 //   - `?shot` pages (god `look`, thumbnails) and `?assets=eager` load everything at once, as before.
 // Content-addressed URLs stay immutable (/assets/<sha>.glb): each GLB is fetched once per browser, whenever it is.
 import * as THREE from 'three';
@@ -25,7 +26,21 @@ export const NEAR_M = 120;
 const BACKGROUND_DELAY_MS = 6000, BACKGROUND_PARALLEL = 2;
 const QUEUED = qs.get('loadqueue') !== '0'; // same-bundle A/B against the legacy near-camera burst
 
-type LoadPriority = readonly [tier: number, distance: number];
+/** #10212: what loads next, the lowest first. By distance alone a pebble at 10 m came before a tower at 40 m, and whoever turned round saw
+ *  large things come from nothing. So it goes by size on the screen; out of view by a quarter of it, for one turn brings it in; and
+ *  what replaces a lighter version that stands there already by a tenth: something in every place comes before finer things. */
+const OUT_OF_VIEW = 0.25, STANDS = 0.1;
+export function loadRank(size: number, distance: number, seen: boolean, stands: boolean): number { return -size / Math.max(distance, size / 2, 1) * (seen ? 1 : OUT_OF_VIEW) * (stands ? STANDS : 1); }
+/** Is any of a ball in view? `p`: its middle as the camera sees it. */
+const inView = (p: THREE.Vector3, r: number, lens: readonly number[]) => r - p.z > 0 && Math.abs(p.x) * lens[0] + p.z <= r * Math.hypot(1, lens[0]) && Math.abs(p.y) * lens[5] + p.z <= r * Math.hypot(1, lens[5]);
+/** This much of its distance in size, 50 of a screen's 1080 lines, and a thing doesn't wait for the background however far off it is. */
+const LARGE = 50 / 1304;
+/** A near thing with a lighter version stands in that one until its own is there. Not on phones: a second file on a thin line. */
+export const LIGHT_FIRST = LAZY && !PHONE && qs.get('loadorder') !== 'near';
+/** `?loadorder=near`: by distance, as before (comparison only). */
+const BY_SIZE = qs.get('loadorder') !== 'near';
+
+type LoadPriority = readonly [tier: number, rank: number];
 type QueuedLoad = { start: () => unknown | Promise<unknown>; priority: () => LoadPriority | null };
 /** One slot per asset SHA, held until every waiting copy has finished attaching (or failed). Priorities are read when
  * a slot becomes free, so walking/orbiting changes the next choice rather than freezing the original order. */
@@ -150,8 +165,9 @@ export const plannedArrivalEye = (): [number, number] | null => (LAZY && eager ?
 export const eagerShas = (): string[] => (LAZY && eager ? [...eager] : []);
 
 /** Defer one thing's GLB load: returns an invisible hook to add to the thing's group. `start` runs once when the queue
- * reaches it (near and in-view first), and its promise holds the slot through attachment. `owner` cancels on removal. */
-export function deferLoad(sha: string, start: () => unknown | Promise<unknown>, makeHook: (fn: (cam: THREE.Camera) => void) => THREE.Object3D, owner?: THREE.Object3D): THREE.Object3D {
+ * reaches it (loadRank), and its promise holds the slot through attachment. `owner` cancels on removal. `size`: the thing's largest
+ * side, metres; `stands`: another version of it stands there, or is to come first. */
+export function deferLoad(sha: string, start: () => unknown | Promise<unknown>, makeHook: (fn: (cam: THREE.Camera) => void) => THREE.Object3D, owner?: THREE.Object3D, size = 1, stands?: () => boolean): THREE.Object3D {
   let done = false;
   const at = new THREE.Vector3(), projected = new THREE.Vector3();
   let sampled = false, near = false, visible = false, distance = Infinity;
@@ -174,6 +190,7 @@ export function deferLoad(sha: string, start: () => unknown | Promise<unknown>, 
       if (owner) owner.getWorldPosition(at);
       return [2, owner ? at.distanceTo(camera) : Infinity];
     }
+    if (BY_SIZE) return near || backgroundReady ? [0, loadRank(size, distance, visible, !!stands?.())] : null;
     return near ? [visible ? 0 : 1, distance] : backgroundReady ? [2, distance] : null;
   } }) : null;
   const hook = makeHook((cam) => {
@@ -181,9 +198,9 @@ export function deferLoad(sha: string, start: () => unknown | Promise<unknown>, 
     hook.getWorldPosition(at); camera.copy(cam.position);
     // while the arrival card waits on the eager set, the rest waits too: the eager GLBs get the whole link (lane PERF)
     if (QUEUED) {
-      sampled = true; distance = at.distanceTo(cam.position); near = distance < NEAR_M;
-      projected.copy(at).project(cam);
-      visible = projected.z >= -1 && projected.z <= 1 && Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1;
+      sampled = true; distance = at.distanceTo(cam.position); near = distance < NEAR_M || BY_SIZE && size > LARGE * distance;
+      if (BY_SIZE) visible = inView(projected.copy(at).applyMatrix4(cam.matrixWorldInverse), size / 2, cam.projectionMatrix.elements);
+      else { projected.copy(at).project(cam); visible = projected.z >= -1 && projected.z <= 1 && Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1; }
       loadQueue.pump();
     } else if (started.has(sha) || (at.distanceTo(cam.position) < NEAR_M && !arrivalGate.pending())) void go();
   });
