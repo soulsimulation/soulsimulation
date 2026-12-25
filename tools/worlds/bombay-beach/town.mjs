@@ -82,7 +82,8 @@ export const on = (l, a, b) => { const s = Math.sin(l.y), c = Math.cos(l.y); ret
 function lotThings(l) {
   const h = (k) => hash(l.i, k), out = [], flip = l.home && h(42) < 0.35 ? -1 : 1, put = (what, a, b, turn = 0, tone = 0) => out.push({ what, p: on(l, flip * a, b), r: l.y + turn, tone });   // flip: the home on the other side of its lot
   const full = h(9) < 0.2, side = l.w > 18 ? 1 : 0;
-  if (!l.home) {   // empty lots: bare sand, here and there a tree, a wreck or a heap
+  if (h(50) < (l.home ? 0.18 : 0.45)) put('bush', (h(51) < 0.5 ? -1 : 1) * (l.w / 2 - 1), 3 + h(52) * 26, h(53) * 6, h(54));
+  if (!l.home) {   // empty lots: bare sand, here and there a bush, a tree, a wreck or a heap
     if (h(10) < 0.12) return put('tree', (h(11) - 0.5) * 8, 14 + h(12) * 14, h(13) * 6), out;
     if (h(14) < 0.1) put('wreck', (h(15) - 0.5) * 7, 10 + h(16) * 12, h(17) * 6, h(18)); else if (h(14) < 0.24) put('heap', (h(15) - 0.5) * 8, 12 + h(16) * 16, h(17) * 6, h(18));
     return out;
@@ -94,6 +95,9 @@ function lotThings(l) {
   const shade = l.kind === 'caravan' && h(5) < 0.5; if (shade) put('shade', 3.6, 8.5);
   if (h(6) < 0.62 && l.kind !== 'ruin') put('hut', h(7) < 0.5 ? 5.2 : -4.6, 25.5 + h(8) * 5, h(7) < 0.5 ? 0.02 : -0.03, h(19));
   if (h(20) < 0.62 && l.kind !== 'ruin' && !shade) put(h(21) < 0.72 ? 'car' : 'pickup', 4.9 + side, l.kind === 'house' ? 3.4 : 4 + h(22) * 3, h(23) < 0.5 ? 0 : Math.PI, h(24));
+  // a shaggy hedge along the side its home stands on, or two pieces of it across the back of the yard
+  if (l.kind !== 'ruin' && h(55) < 0.26) for (const b of h(56) < 0.5 ? [9] : [9, 15.2]) put('hedge', -(l.w / 2 - 0.5), b, Math.PI / 2, h(57));
+  if (l.kind !== 'ruin' && h(58) < 0.14) for (const a2 of [-3.1, 3.1]) put('hedge', a2, l.deep - 2, 0, h(57));
   if (h(25) < 0.25) put('tree', 5.4 + side, 17.5 + h(26) * 3, h(27) * 6, h(28));
   else if (h(25) < 0.33) put('palm', -7.1, 4, h(27) * 6);
   if (full) { put('heap', 5 + side, 13, h(29) * 6, h(30)); put('heap', 0.5, 23.4, h(31) * 6, h(32)); put('wreck', 0.8, 31.5, 1.2 + h(33), h(34)); }
@@ -110,6 +114,9 @@ export const houses = () => town().filter((t) => t.home);
 /** Round desert trees: the park's two rows, and a dense row north of 1st Street toward its east end. [place, size] */
 export const TREES = [...Array.from({ length: 9 }, (_, i) => [[X('c') + 12 + (i % 2) * 1.5, Z('3rd') + 14 + i * 11], 0.7 + (i % 3) * 0.12]), ...Array.from({ length: 5 }, (_, i) => [[X('c') + 38 + (i % 2) * 3, Z('3rd') + 52 + i * 12], 0.75 + (i % 2) * 0.15]),
   ...Array.from({ length: 24 }, (_, i) => [[X('f') + 52 + i * 5.6 + hash(i, 51), Z('1st') - 13 - hash(i, 52) * 2], 0.55 + hash(i, 53) * 0.25]).filter(([[x]]) => Math.abs(x - X('h') - 4) > 6)];
+/** A few road signs where an avenue meets 1st or 3rd Street, and a few hydrants along the streets. [place, turn] */
+export const SIGNS = [['b', '1st', 1], ['d', '1st', 1], ['f', '1st', 1], ['h', '1st', 1], ['c', '3rd', -1], ['e', '3rd', -1], ['g', '3rd', 1], ['d', '4th', 1]].map(([a, z, k]) => [[X(a) + k * 6.6, Z(z) + k * 6.6], k > 0 ? 0 : Math.PI]);
+export const HYDRANTS = [['b', '2nd'], ['e', '2nd'], ['g', '2nd'], ['c', '4th'], ['f', '4th'], ['e', '5th']].map(([a, z]) => [X(a) + 7, Z(z) - 6.6]);
 /** Fan palms are few: some along the Aisle of Palms, four in a row on 2nd Street, one here and there. */
 export const PALMS = [...[25, 72, 128, 178, 245, 330, 432, 520].map((z) => [X('palms') - 6.2, Z('1st') + z]), ...[0, 1, 2, 3].map((i) => [X('f') + 52 + i * 3.4, Z('2nd') - 6.4]), [X('d') + 12, Z('2nd') + 6.6], [X('g') + 26, Z('3rd') - 6.4]];
 /** Lines of poles: along Avenue A, down the lanes, on the north side of 4th and 5th Street, and down every second avenue below 3rd. Their

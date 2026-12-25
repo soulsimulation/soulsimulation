@@ -5194,6 +5194,8 @@ impl Slots {
     /// way out is that far from every body (a crowd round the seat, all rising at once), it keeps at most two standard
     /// bodies' distance apart, and failing that [`crate::controller::LANDING_ROOM`], never landing on a body: a body
     /// allowed to sit is never kept seated by a crowd's spacing (#7469).
+    /// Where another body is what keeps it there (a landing with room for one), the refusal names it and says what to do
+    /// next.
     #[allow(clippy::too_many_arguments)]
     fn stand(
         &mut self,
@@ -5411,9 +5413,7 @@ impl Slots {
             c.body(body).map(|b| b.pose.position),
             std::sync::Arc::new(self.around(at.thing)),
         );
-        let Rise {
-            from, here, stood, ..
-        } = &rise;
+        let Rise { here, stood, .. } = &rise;
         let stood = *stood;
         // A rise never lands on a body (P4e R2): a point within LANDING_ROOM of one held in a seat is taken, and within
         // the two classes' distance apart ([`Size::apart_mm`], as make-way and a restart's placing keep it, #6718) of
@@ -5448,18 +5448,18 @@ impl Slots {
                 )
             })
             .collect();
-        let going: Vec<(Vec3, i64)> = c
+        let going: Vec<(Id, Vec3, i64)> = c
             .landings()
             .filter(|(o, node, _)| *o != body && *node == at.floor)
-            .map(|(o, _, p)| (p, apart(o)))
+            .map(|(o, _, p)| (o, p, apart(o)))
             .collect();
-        let others: Vec<Vec3> = self
+        let others: Vec<(Id, Vec3)> = self
             .held
             .range((at.thing, at.place.slot, 0)..=(at.thing, at.place.slot, u32::MAX))
             .filter(|(_, h)| h.body != body && h.stance == Stance::Stand)
-            .filter_map(|(k, _)| {
+            .filter_map(|(k, h)| {
                 let d = at.facing.rotate(at.spot(k.2)).ok()?;
-                Some(Vec3::new(at.point.x + d.x, 0, at.point.z + d.z))
+                Some((h.body, Vec3::new(at.point.x + d.x, 0, at.point.z + d.z)))
             })
             .collect();
         let within = |p: Vec3, q: Vec3, r: i64| {
@@ -5471,10 +5471,10 @@ impl Slots {
             near.bodies_within(at.floor, [p.x, p.z], most)
                 .iter()
                 .any(|(o, d)| kept.get(o).is_some_and(|r| d < r))
-                || going.iter().any(|(q, r)| within(p, *q, *r))
+                || going.iter().any(|(_, q, r)| within(p, *q, *r))
                 || others
                     .iter()
-                    .any(|q| within(p, *q, crate::controller::LANDING_ROOM))
+                    .any(|(_, q)| within(p, *q, crate::controller::LANDING_ROOM))
         };
         // Nor, where it can, in the way into another seat's free place (#6718): within LANDING_ROOM of the line from a
         // place's stand point to a place no one holds, a body standing still refuses a sit there (P4e R1,
@@ -5540,21 +5540,39 @@ impl Slots {
             self.rise_lines = lines.get();
         }
         let Some(risen) = risen else {
-            // P4e: when a body standing at the stand point is the reason, the words name it.
-            let by = rise_point(floor, from, body, build, &|_| false)?
-                .and_then(|p| {
-                    near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
-                        .into_iter()
-                        .map(|(o, _)| o)
-                        .find(|&o| o != body)
-                })
-                .map_or(String::new(), |o| {
-                    format!("{} stands where it would rise, and ", show(o))
-                });
+            // P4e: when a body is the reason, the words name it: one that stands, or is about to, where this one would
+            // rise with nobody there. A rise asked for says what to do next; a dry run's asker says what follows itself.
+            // Only the last try's words are read ([`Slots::stand_spaced`]), so only that one looks for whom to name.
+            let room = crate::controller::LANDING_ROOM;
+            let alone = match most {
+                Some(m) if m <= room => find_rise(&ground, &rise, &|_| false, None, None)?,
+                _ => None,
+            };
+            let by = alone.and_then(|risen| {
+                let p = risen.to();
+                let there = near.bodies_within(at.floor, [p.x, p.z], room);
+                let stands = there.into_iter().map(|(o, _)| o).find(|&o| o != body);
+                let held = || others.iter().find(|(_, q)| within(p, *q, room));
+                let lands = || going.iter().find(|(_, q, _)| within(p, *q, room));
+                stands
+                    .or_else(|| held().map(|(o, _)| *o))
+                    .map(|o| (o, "stands"))
+                    .or_else(|| lands().map(|(o, ..)| (*o, "is about to stand")))
+            });
+            let (by, next) = match by {
+                Some((o, how)) => (
+                    format!("{} {how} where it would rise, and ", show(o)),
+                    match ask {
+                        true => "",
+                        false => "; next: ask again once they step aside",
+                    },
+                ),
+                None => (String::new(), ""),
+            };
             return refuse(
                 "off-surface",
                 format!(
-                    "{}: {by}no floor within {CLIMB_BOUND} µm of the slot by a way out",
+                    "{}: {by}no floor within {CLIMB_BOUND} µm of the slot by a way out{next}",
                     show(at.thing)
                 ),
             );
