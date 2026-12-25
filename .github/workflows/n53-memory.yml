@@ -1,0 +1,71 @@
+# Trial, never merged: what an open page holds after 2,000 edits, before and after (a local test world, fake minds, nobody in it).
+name: n53-memory
+on: { push: { branches: [trial/n53-memory] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: n53-memory, cancel-in-progress: false }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+  GH_TOKEN: ${{ github.token }}
+  PLAYWRIGHT_BROWSERS_PATH: /home/runner/pw
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  open:
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: main, sha: 530fe39048ca44384d2ff0c5806222c7a956d136 }
+          - { what: arrival-and-drop, sha: 408940799d8a5860ce0715be937def0054ad7341 }
+          - { what: all, sha: b7f8004b42249118d13809758fbdc273e6279baa }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: .local/trial, sparse-checkout: .github/n53 }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: f96581bc20056ad2d265d4fd208f10e6a9084131, path: .local/client }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.cache/sim-assets, key: "sim-assets-${{ hashFiles('tools/assets/manifest.json') }}", restore-keys: sim-assets- }
+      - name: Media
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - name: Chromium and caddy
+        run: |
+          pnpm --filter @souls/web exec playwright install --with-deps chromium 2>&1 | tail -2
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The engine, of a trial with the same reader
+        if: ${{ !matrix.own }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: engine, run-id: '51786110798', github-token: '${{ github.token }}', path: '${{ runner.temp }}/engine' }
+      - name: The engine, its own
+        if: ${{ matrix.own }}
+        run: |
+          (cd v2; rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -t wasm32-unknown-unknown)
+          O=$RUNNER_TEMP/p2; mkdir -p "$O/bin"; env -u CI node v2/tools/dev/engine-build.mjs --env > /tmp/engine.env
+          B=$(sed -n 's/^V2_BIN=//p' /tmp/engine.env); for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$B/$p" "$O/bin/"; done
+          cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" "$O/pkg"
+      - name: The page
+        run: |
+          O=$RUNNER_TEMP/p2; mkdir -p "$O"; if [ -f "$RUNNER_TEMP/engine/engine.tgz" ]; then tar xzf "$RUNNER_TEMP/engine/engine.tgz" -C "$O"; rm "$RUNNER_TEMP/engine/engine.tgz"; fi
+          export V2_REPLICA_PKG=$O/pkg; pnpm build 2>&1 | tail -3; npm ci --prefix v2/web --no-audit --no-fund | tail -1; (cd v2/web && npx vite build --logLevel warn); ls "$O/bin"
+      - name: The run
+        run: |
+          O=$RUNNER_TEMP/p2; export V2_BIN=$O/bin V2_REPLICA_PKG=$O/pkg V2_WEB=$PWD/v2/web/dist SOUL_CLIENT_SRC=$PWD/.local/client/src
+          (cd .local/client; npm ci --no-audit --no-fund | tail -1; node tools/kit.mjs fetch | cut -c1-200)
+          cp .local/trial/.github/n53/follow.mjs tools/look-proof/follow-n53.mjs; P=$RUNNER_TEMP/pics; mkdir -p "$P/keep" "$RUNNER_TEMP/w"
+          echo '{ "commit": "${{ matrix.sha }}", "template": "worlds/templates/mars-two.json", "rounds": 4, "what": "memory", "query": "" }' > "$RUNNER_TEMP/job.json"
+          node --max-old-space-size=5000 tools/look-proof/follow-n53.mjs "$RUNNER_TEMP/job.json" "$P/keep" "$RUNNER_TEMP/w" 2>&1 | cut -c1-600
+      - if: ${{ !cancelled() }}
+        name: Pictures
+        run: ls "$RUNNER_TEMP/pics/keep"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'memory-${{ matrix.what }}', path: '${{ runner.temp }}/pics/keep', retention-days: 7 }
