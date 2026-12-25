@@ -4708,7 +4708,8 @@ fn a_landing_off_the_ground_reads_the_ground_about_it_alone() {
 /// #10541: a long road, a lane that crosses it, a lawn and a path that ends in it, a shade that the road goes under and
 /// six lamps of one thing far apart, each removed and placed again: only the squares along the road and the lane are cut
 /// again, and those about each lamp, not those of the box between their ends, and each time the town equals the whole
-/// in each class. The room under the shade is entered on squares beside the road too.
+/// in each class. The room under the shade is entered on squares beside the road too. Of a named place's outline, which
+/// only says how far the ground goes, two corners are.
 #[test]
 fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_whole() {
     let thing = |id: &str, at: [i64; 2], more: String| {
@@ -4803,7 +4804,7 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
     let nodes = import_eden::load(&text).unwrap().nodes;
     let mut t = town_of(&text);
     t.prepare_classes(CLASSES).unwrap();
-    // The squares of the box about each: 19 by 18, 18 by 16, 7 by 7, 4 by 2, 2 by 3 and 17 by 15.
+    // The squares of the box about each: 19 by 18, 18 by 16, 7 by 7, 4 by 2, 2 by 3, 17 by 15 and 20 by 20.
     for (id, least, most) in [
         ("e_road", 10, 110),
         ("e_lane", 10, 100),
@@ -4811,6 +4812,7 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
         ("e_spur", 3, 15),
         ("e_shade", 4, 16),
         ("e_lamps", 6, 40),
+        ("p_yard", 2, 8),
     ] {
         let thing = nodes[id];
         let again = placed_again(&t, thing);
