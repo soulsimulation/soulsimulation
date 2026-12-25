@@ -18,6 +18,14 @@ export const LINES = {
     { name: 'stroll', from: [151, 0, 280], to: [122, 0, 226], look: [0, 6, 0], lookTo: [0, 6, 0], above: [1.7, 1.7], step: 0.15, speed: 3 },
     { name: 'run', from: [230, 0, 425], to: [170, 0, 315], look: [0, 6, 0], lookTo: [0, 6, 0], above: [1.7, 1.7], step: 0.15, speed: 9 },
     { name: 'descent', from: [330, 0, 610], to: [125, 0, 232], look: [0, 6, 0], lookTo: [0, 6, 0], above: [100, 2], step: 0.6, speed: 25, ahead: 60, every: 2 }],
+  'eden': [
+    { name: 'stroll', from: [-60, 0, 90.5], to: [0, 0, 90.5], look: [200, 1.7, 90.5], above: [1.7, 1.7], step: 0.12, speed: 3 },
+    { name: 'run', from: [105, 0, -36], to: [105, 0, 90], look: [105, 2, 300], above: [1.7, 1.7], step: 0.15, speed: 9 },
+    { name: 'descent', from: [-220, 0, 260], to: [40, 0, 60], look: [40, 0, 40], lookTo: [60, 0, 30], above: [100, 2], step: 0.6, speed: 25, ahead: 60 }],
+  'mars-college-2027': [
+    { name: 'stroll', from: [-10, 0, -10], to: [28, 0, -56], look: [50, 4, -79], lookTo: [60, 3, -92], above: [1.7, 1.7], step: 0.12, speed: 3 },
+    { name: 'run', from: [-90, 0, 60], to: [-10, 0, -10], look: [50, 4, -79], lookTo: [60, 3, -92], above: [1.7, 1.7], step: 0.15, speed: 9 },
+    { name: 'descent', from: [-200, 0, 170], to: [20, 0, -40], look: [50, 4, -79], lookTo: [60, 3, -92], above: [100, 2], step: 0.6, speed: 25, ahead: 60 }],
   'eden-2026': [
     { name: 'walk', from: [-60, 1.7, 90.5], to: [0, 1.7, 90.5], look: [200, 1.7, 90.5], step: 0.12, speed: 3 },
     { name: 'drive', from: [105, 2.4, -36], to: [105, 2.4, 100], look: [105, 2, 300], step: 0.24, speed: 12 },
