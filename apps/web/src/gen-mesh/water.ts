@@ -3,13 +3,16 @@
 // rivers (u = metres along the flow). Time comes from the clock in onBeforeRender, so no layer
 // hook is needed; motion is a pure function of wall time (every viewer sees the same thing).
 // Owner: L3. The entity layer can use `waterMaterial()` for lakes and the sea (patch 02).
+import { GLINT_HUE } from '../glint-hue.ts';
 import * as THREE from 'three';
 
 const shared = { uTime: { value: 0 }, uViewEnd: { value: 1e9 } };
 let last = -1;
-/** #10836: a colour made no brighter than `most`, all three channels by one factor. Limited channel by channel, an orange glint lost
- *  its red first, then its green, and drew as stripes of other hues. */
-export const SAME_HUE_GLSL = `vec3 sameHue(vec3 c, vec3 most){ const vec3 eye = vec3(0.2126, 0.7152, 0.0722); return c * min(1.0, dot(most, eye) / max(dot(c, eye), 1e-4)); }`;
+/** #10836: a colour made no brighter than `most`, all three channels by one factor, none past 1. Limited channel by channel, an orange glint lost
+ *  its red first, then its green, and drew as stripes of other hues. At uGlintHue 0 it is `most` itself, to the last bit. */
+export const SAME_HUE_GLSL = `uniform float uGlintHue;
+vec3 sameHue(vec3 c, vec3 most){ const vec3 eye = vec3(0.2126, 0.7152, 0.0722); if (uGlintHue <= 0.0) return most;
+  return mix(min(c, most), c * min(min(1.0, dot(most, eye) / max(dot(c, eye), 1e-4)), 1.0 / max(max(c.r, max(c.g, c.b)), 1e-4)), uGlintHue); }`;
 /** Advance the shared water clock (idempotent within a frame). */
 export function tickWater(nowMs = performance.now()) { if (nowMs !== last) { last = nowMs; shared.uTime.value = nowMs / 1000; } }
 
@@ -36,6 +39,7 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
   const m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: flow > 0 ? 0.34 : 0.18, metalness: flow > 0 ? 0.06 : 0.12, side: THREE.DoubleSide, depthWrite: false });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = shared.uTime;
+    shader.uniforms.uGlintHue = GLINT_HUE;
     shader.uniforms.uFlow = { value: flow };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vWaterUv;\nvarying vec3 vWaterWorld;\nattribute vec2 waterUv;')
