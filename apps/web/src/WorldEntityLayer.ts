@@ -75,7 +75,7 @@ import { StreamRing } from './StreamRing.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
-import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, largeGround } from './ground-size.ts';
+import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, landIn, largeGround } from './ground-size.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
@@ -290,7 +290,7 @@ export class WorldEntityLayer {
     // a square that is not drawn from its tiles yet is made by groundStep; one it is making is begun again, not finished from two grounds
     land.on = (tiles, what) => { for (const k of tiles) { const square = k.split(',').map((v) => Math.floor(Number(v) / SECTOR_TILES)).join(','); if (this.groundWork?.key === square) this.dropGroundWork(); if (what === 'sheet' || this.sectors.has(square)) this.landChanged.add(k); } };
   }
-  private tileRange(): [number, number, number, number] { const [x0, z0, x1, z1] = this.model!.ground().extent; return [Math.floor(x0 / TILE_M), Math.floor(z0 / TILE_M), Math.ceil(x1 / TILE_M) - 1, Math.ceil(z1 / TILE_M) - 1]; }
+  private tileRange([x0, z0, x1, z1]: readonly number[] = this.model!.ground().extent): [number, number, number, number] { return [Math.floor(x0 / TILE_M), Math.floor(z0 / TILE_M), Math.ceil(x1 / TILE_M) - 1, Math.ceil(z1 / TILE_M) - 1]; }
   private sectorTiles(key: string): [number, number][] {
     const [bx0, bz0, bx1, bz1] = this.tileRange(), [sx, sz] = key.split(',').map(Number);
     const tx0 = Math.max(bx0, sx * SECTOR_TILES), tz0 = Math.max(bz0, sz * SECTOR_TILES), tx1 = Math.min(bx1, sx * SECTOR_TILES + SECTOR_TILES - 1), tz1 = Math.min(bz1, sz * SECTOR_TILES + SECTOR_TILES - 1);
@@ -1840,7 +1840,7 @@ export class WorldEntityLayer {
     const steps = this.sectorMeshSteps(sx, sz, t, deferMottle, step, direct); for (;;) { const r = steps.next(); if (r.done) return r.value; }
   }
   /** For ground-maker.ts: a square on another terrain, beside the one drawn; whether a thing's picture lies on tiles; gives a square back. */
-  private squareSteps(key: string, terrain: Terrain, coloured: () => void) { const [sx, sz] = key.split(',').map(Number); return this.sectorMeshSteps(sx, sz, this.tileRange(), true, TERRAIN_STEP, false, coloured, terrain); }
+  private squareSteps(key: string, terrain: Terrain, coloured: () => void) { const [sx, sz] = key.split(',').map(Number); return this.sectorMeshSteps(sx, sz, this.tileRange(terrain.ground.extent), true, TERRAIN_STEP, false, coloured, terrain); }
   private reaches(e: Entity, tiles: Set<string>): boolean {
     const m = this.model!, def = m.resolvedDef(e.def), reads = def && !shapeBounds(e) ? meshFor(def)?.ground : undefined;
     // #10191: the horizon, 28 ms of work: only for the ground it reads, while the land is the one it was built for
@@ -1911,10 +1911,17 @@ export class WorldEntityLayer {
   /** Draws the ground as it was at a moment of the past (µs), or as it is (null); called in each frame. */
   followGround(us: number | null) {
     if (!this.model || !this.active || this.building) return;
-    this.followWaters();
+    this.followWaters(); this.followBounds();
     if (!this.groundShown) return;
     if (this.groundMaker) this.groundMaker.step(us);
     else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
+  }
+  /** A large world's land has other bounds than it was opened with (a smaller one's: ground-maker.ts); its sheets come by themselves. */
+  private followBounds() {
+    const { box } = groundTime; if (!box || !this.land) return; groundTime.box = null;
+    const m = this.model!, extent = landIn(box); if (String(extent) === String(m.ground().extent)) return;
+    const next = new Terrain({ ...m.ground(), extent }); this.land.fix(next); m.terrain = next;
+    this.rebuildTerrain(); this.buildHorizon(); this.rebuildWater(); this.groundChanges.count++;
   }
   private watersShown: Ground['waters'] | null = null;
   /** The waters of the present (v2-engine/waters.ts), as the stream has them, or of the past that is shown: each that is another than drawn is drawn again. */

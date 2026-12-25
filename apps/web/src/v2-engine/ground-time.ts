@@ -31,5 +31,6 @@ export function tileHeights(ground: GroundField | undefined): Map<string, Float3
 
 /** The ground of the world this page shows: the present one, the one the stream has named since, not taken yet, and who knows
  *  the past's (`GroundPast`), once asked for. `waters`: the open waters there are now (waters.ts); the same array is the same waters. `watersThen`: those of
- *  the moment of the past that is shown (things-then.ts), null in the present. */
-export const groundTime: { waters: Water[] | null; watersThen: Water[] | null; now: Heights | null; named: GroundField | null; past: { at(us: number): Heights | null } | null } = { waters: null, watersThen: null, now: null, named: null, past: null };
+ *  the moment of the past that is shown (things-then.ts), null in the present. `box`: the bounds a large world's ground has been given
+ *  since, m, not taken yet. */
+export const groundTime: { waters: Water[] | null; watersThen: Water[] | null; now: Heights | null; named: GroundField | null; box: number[] | null; past: { at(us: number): Heights | null } | null } = { waters: null, watersThen: null, now: null, named: null, box: null, past: null };

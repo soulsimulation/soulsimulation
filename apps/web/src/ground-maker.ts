@@ -6,7 +6,7 @@ import type * as THREE from 'three';
 import { TILE_M, Terrain } from '@souls/ground';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import type { Colourer, FarGround } from './FarGround.ts';
-import { COLOURS_LATE_MS } from './ground-size.ts';
+import { COLOURS_LATE_MS, landOfTiles } from './ground-size.ts';
 import { differs, streamed } from './v2-engine/ground-versions.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import { fixTerrain } from './v2-engine/source/scene-offer.ts';
@@ -16,7 +16,8 @@ type Rect = [number, number, number, number];
 export type GroundHost = {
   model: WorldModel | null; far: FarGround | null; sectors: ReadonlyMap<string, THREE.Mesh>; coarse: Set<string>; groundShown: Heights | null; groundNext: Terrain | null;
   readonly groundChanges: { count: number }; groundWork: { key: string } | null; drawn: { get(id: string): { world?: boolean } | undefined }; readonly cover: unknown; readonly sites: { refreshAll(ground?: boolean): void };
-  tileRange(): Rect; farColours(): Colourer; placeSector(key: string, mesh: THREE.Mesh): void; dropGroundWork(): void; dropParts(): void; buildHorizon(): void;
+  tileRange(land?: readonly number[]): Rect; farColours(): Colourer; placeSector(key: string, mesh: THREE.Mesh): void; dropSector(key: string): void; dropGroundWork(): void; dropParts(): void; buildHorizon(): void;
+  rebuildWater(): boolean; rebuildTerrain(): void;
   draw(e: Entity, ease: boolean, force?: boolean): void; reaches(e: Entity, tiles: Set<string>): boolean;
   squareSteps(key: string, terrain: Terrain, coloured: () => void): Generator<void, THREE.Mesh>; giveBack(mesh: THREE.Mesh): void;
 };
@@ -51,35 +52,43 @@ export class GroundMaker {
     return list.filter((c) => c.n > since).map((c) => c.rect).reduce(around);
   }
   private *steps(to: Heights): Generator<void> {
-    const { host, owed } = this, m = host.model!, [tx0, tz0, tx1, tz1] = host.tileRange();
+    const { host, owed } = this, m = host.model!;
+    // the land is as large as its tiles: a creator made it larger, or the page looks back to when it was not yet
+    const had = landOfTiles(host.groundShown!.keys()), has = landOfTiles(to.keys()), land = had && has && String(had) !== String(has) ? has : null;
+    const ground = land ? { ...m.ground(), extent: land } : m.ground(), range = host.tileRange(ground.extent), [tx0, tz0, tx1, tz1] = land ? around(host.tileRange(), range) : range;
+    const inside = (k: string) => { const [x, z] = k.split(',').map((v) => Number(v) * SQUARE_TILES); return x <= range[2] && x + SQUARE_TILES > range[0] && z <= range[3] && z + SQUARE_TILES > range[1]; };
     for (const [k] of differs(host.groundShown!, to)) owed.add(k);
     for (const k of owed) { const [x, z] = k.split(',').map(Number); if (x < tx0 || x > tx1 || z < tz0 || z > tz1) owed.delete(k); }
     if (!owed.size) { host.groundShown = to; return; }
-    const tiles = new Set(owed), at = [...tiles].map((k) => k.split(',').map(Number)), next = new Terrain(m.ground()), made: { key: string; mesh: THREE.Mesh }[] = [], coloured = new Set<string>();
+    const tiles = new Set(owed), at = [...tiles].map((k) => k.split(',').map(Number)), next = new Terrain(ground), made: { key: string; mesh: THREE.Mesh }[] = [], coloured = new Set<string>();
     fixTerrain(next, to); let placed = false, late = 0;
     try {
       host.groundNext = next;
-      if (host.far) yield* host.far.lay(host.farColours(), tiles);   // the far form before the rest: it says how deep a square's skirt goes
+      if (host.far && !land) yield* host.far.lay(host.farColours(), tiles);   // the far form before the rest: it says how deep a square's skirt goes
       const keys = new Set(at.map((t) => t.map((v) => Math.floor(v / SQUARE_TILES)).join(',')));
       for (;;) { // also a square that is drawn for the first time meanwhile, on the old ground
-        const key = [...keys].find((k) => host.sectors.has(k) && !made.some((w) => w.key === k));
+        const key = [...keys].find((k) => inside(k) && (host.sectors.has(k) || land && !host.far && !host.coarse.has(k)) && !made.some((w) => w.key === k));
         if (key) { made.push({ key, mesh: yield* host.squareSteps(key, next, () => { coloured.add(key); }) }); yield; continue; }
         const left = made.filter((w) => !coloured.has(w.key)); if (!left.length) break;
         // no answer in time: the colours they have; the finer ones may still come
         if (performance.now() > (late ||= performance.now() + COLOURS_LATE_MS)) for (const w of left) (w.mesh.userData.finish as () => void)();
         else { this.waits = true; yield; this.waits = false; }
       }
+      if (land) { ground.waters = m.ground().waters; (m.constants as { extent: number }).extent = Math.max(land[2] - land[0], land[3] - land[1]); }
       m.terrain = next; host.groundShown = to; placed = true;
-      for (const w of made) if (host.sectors.has(w.key)) { host.placeSector(w.key, w.mesh); host.coarse.delete(w.key); } else host.giveBack(w.mesh);
+      if (land) for (const k of [...host.sectors.keys()]) if (!inside(k)) host.dropSector(k);
+      for (const w of made) if (host.sectors.has(w.key) || land && !host.far) { host.placeSector(w.key, w.mesh); host.coarse.delete(w.key); } else host.giveBack(w.mesh);
       if (host.groundWork && keys.has(host.groundWork.key)) host.dropGroundWork();
       host.dropParts();
+      if (land && host.far) host.rebuildTerrain(); // seen from afar, it has another number of squares: made anew, in one go
     } finally { this.waits = false; host.groundNext = null; if (!placed) for (const w of made) host.giveBack(w.mesh); }
     const rect = at.map(([x, z]): Rect => [x * TILE_M, z * TILE_M, (x + 1) * TILE_M, (z + 1) * TILE_M]).reduce(around);
     this.list.push({ n: ++host.groundChanges.count, rect }); if (this.list.length > LISTED) this.list.shift();
     dealAgain(host.cover, rect); yield;
     // what is laid on the ground (roads, painted ground, scrub), one a step; a thing with a place of its own has its height in it
     for (const e of [...m.entities.values()]) if (host.drawn.get(e.id)?.world && m.entities.get(e.id) === e && host.reaches(e, tiles)) { host.draw(e, false, true); yield; }
-    if (at.some(([x, z]) => x === tx0 || x === tx1 || z === tz0 || z === tz1)) host.buildHorizon();
+    if (land || at.some(([x, z]) => x === tx0 || x === tx1 || z === tz0 || z === tz1)) host.buildHorizon();
+    if (land) host.rebuildWater();
     host.sites.refreshAll(true); owed.clear();
   }
 }
