@@ -5548,13 +5548,10 @@ impl Engine {
             // The least of them, for whoever is still to come may be no larger, nor less tall than most.
             let first = members.iter().map(|m| m.body);
             let first = first.min_by_key(|m| (hand_up::is_short(b, *m), hand_up::frame_of(c, *m)));
-            let as_many = |ahead: usize| -> Vec<Id> {
-                let more = |n| std::iter::repeat_n(first, n).flatten();
-                let all = more(ahead).chain(free.iter().map(|m| m.body));
-                let most = carry + hand_up::MOST_ABOVE;
-                all.chain(more(most)).take(most).collect()
-            };
-            let who = as_many(0);
+            let most = carry + hand_up::MOST_ABOVE;
+            let like_first: Vec<Id> = std::iter::repeat_n(first, most).flatten().collect();
+            let who = free.iter().map(|m| m.body);
+            let who: Vec<Id> = who.chain(like_first.iter().copied()).take(most).collect();
             let goes = matches!(raise, Ok(None))
                 .then(|| self.handed_up(tree, b, (plan, slot), part, (carry, &who)))
                 .flatten();
@@ -5590,11 +5587,11 @@ impl Engine {
                         return Err(refusal(WAITS_FOR, first).into());
                     }
                     let got = above(slot, g);
-                    // Those who are there find no place, but there are too few of them, and with others to raise it they do:
-                    // how many it takes is what the build waits for.
+                    // Those who are there find no place, but there are too few of them, whoever they are, and as many like the
+                    // least of them would do: how many it takes is what the build waits for.
                     if matches!(got, Err(None))
                         && members.len() < who.len()
-                        && let Ok(up) = by(&as_many(carry), slot, g)
+                        && let Ok(up) = by(&like_first, slot, g)
                         && carry + up.len() > members.len()
                         && !members.iter().any(|m| private(tree, plan, part, m.soul))
                     {
