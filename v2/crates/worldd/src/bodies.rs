@@ -410,6 +410,8 @@ pub struct Bodies {
     aimed: BTreeMap<Id, (Id, Vec3)>,
     /// #9242: the walks of the next [`Bodies::start_committed_in`] that end beside the thing they name: it, and where.
     beside: BTreeMap<Id, (Id, Target)>,
+    /// #9242: the walks that were sent to end beside the thing they name, until they end.
+    beside_it: BTreeSet<Id>,
     /// #8513: the closed kinds of the world's entries ([`crate::closed::Closed`]): a thing in a closed container is out
     /// of a walk's sight. Set by `answers::start` from the world's entries (#8919), never by its caller.
     pub(crate) closed: Arc<crate::closed::Closed>,
@@ -822,6 +824,7 @@ impl Bodies {
             walked_again: BTreeMap::new(),
             aimed: BTreeMap::new(),
             beside: BTreeMap::new(),
+            beside_it: BTreeSet::new(),
             closed: Arc::default(),
             thing_moved: BTreeMap::new(),
             took: BTreeMap::new(),
@@ -2657,6 +2660,7 @@ impl Bodies {
             + self.away_of.len()
             + self.walked_again.len()
             + self.aimed.len()
+            + self.beside_it.len()
             + self.thing_moved.len()
             + self.held_off_by.len()
             + self.approach.len()
@@ -3095,11 +3099,13 @@ impl Bodies {
                 Ask::Walk { node, point, gait } => {
                     let mut goal = self.goal(world, a.body, node, point);
                     // #9242: one that would end where others put `node` up ends beside it.
+                    let mut beside_it = false;
                     if let Some((thing, to)) = beside.remove(&id)
                         && goal.is_ok()
                         && (thing, None) == (node, point)
                     {
                         goal = Ok(to);
+                        beside_it = true;
                     }
                     // #8513: the thing's own place this walk is sent to, to be read again where the walk ends.
                     let aimed = match point {
@@ -3145,6 +3151,9 @@ impl Bodies {
                         walked.push((a.body, id));
                         if let Some(at) = aimed {
                             self.aimed.insert(id, at);
+                        }
+                        if beside_it {
+                            self.beside_it.insert(id);
                         }
                     } else {
                         self.walked_to.remove(&id);
@@ -3925,7 +3934,21 @@ impl Bodies {
                     });
                     if !same {
                         let n = self.walked_again.get(&id).copied().unwrap_or(0);
-                        match self.goal(world, body, t, None) {
+                        // #9242: one that ended beside it goes as far on as the thing did, never into it; where there
+                        // is no ground for that, it stays.
+                        let moved = (self.beside_it.contains(&id).then_some(is).flatten())
+                            .zip(self.pose(body))
+                            .filter(|((node, _), (on, _))| node == on && *on == was.0);
+                        let goal = match moved {
+                            Some(((node, now), (_, at))) => {
+                                let (dx, dz) = (now.x - was.1.x, now.z - was.1.z);
+                                let to = Vec3::new(at.x + dx, at.y, at.z + dz);
+                                let to = self.goal(world, body, node, Some(to));
+                                Ok(to.unwrap_or_else(|_| Target::new(node, at)))
+                            }
+                            None => self.goal(world, body, t, None),
+                        };
+                        match goal {
                             Ok(g) => {
                                 let walk = Box::new(Route::sent(WALK, self.runner.tick));
                                 if n < WALK_AGAIN && self.runner.send(body, walk, g, id).is_ok() {
@@ -3998,6 +4021,7 @@ impl Bodies {
         let live: BTreeSet<Id> = self.live.values().map(|(id, _)| *id).collect();
         self.walked_again.retain(|id, _| live.contains(id));
         self.aimed.retain(|id, _| live.contains(id));
+        self.beside_it.retain(|id| live.contains(id));
         out
     }
 

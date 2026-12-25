@@ -588,6 +588,7 @@ impl Engine {
     pub(super) fn routes_kept(&mut self) {
         let live = &self.activities;
         self.routes.retain(|crew, _| live.members(*crew).is_some());
+        self.asides.retain(|crew, _| live.members(*crew).is_some());
         self.ways_judged
             .retain(|crew, _| live.members(*crew).is_some());
     }

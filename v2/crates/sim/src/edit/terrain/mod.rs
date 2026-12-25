@@ -66,7 +66,7 @@ pub const REFUSED: [&str; 6] = [
 
 /// The most the open ground's tiles may reach from side to side on an axis after an edit, µm: 16 km, as a creator's
 /// client has it (#10490).
-pub const GROUND_MOST: i64 = 16_000_000_000;
+pub const GROUND_MOST: i64 = replica::edit::reach::GROUND_MOST_MM * 1000;
 
 fn refused(name: &'static str, detail: impl Into<String>) -> Refused {
     Refused {
