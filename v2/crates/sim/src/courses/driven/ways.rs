@@ -5,7 +5,8 @@
 //!   road's own fact.
 //! - **The plan** ([`plan`]). Roads join where their lines cross or one ends on another's width. A metre off the roads
 //!   counts as [`OFF`] on them: so it comes onto them where that helps, at a slant, and leaves them for the last stretch.
-//!   Where they do not help there is no plan.
+//!   Where they do not help there is no plan. A point on a road is come to in the lane, beside it as the road is driven there:
+//!   nobody is stood in the middle of a road.
 //! - **The lane driven** ([`Track`]) is that line with a bend at each corner: as wide as the thing's speed wants, and
 //!   passing the corner by no more than [`INSIDE`], so it stays on the road.
 //! - **The way** ([`Search`]). Over the ground to the road, and from it to the point, it is searched as anywhere
@@ -369,10 +370,23 @@ fn legs(roads: &[Road], lanes: &[Lane], make: &Make, from: Pose, to: Xz) -> Opti
     Some(out)
 }
 
-/// The line of the lanes a thing drives from `from` to `to`, corner by corner; `None` where no road helps.
-fn plan(roads: &[Road], make: &Make, from: Pose, to: Xz) -> Option<Vec<Xz>> {
+/// Whether `p` is on the road.
+fn is_on(road: &Road, p: Xz) -> bool {
+    let line = Lane::new(0, road.line.clone());
+    line.is_some_and(|l| apart(l.on(l.nearest(p)).0, p) <= road.wide / 2)
+}
+
+/// The line of the lanes a thing drives from `from` to `to`, corner by corner, and whether it stands at the end of it, `to`
+/// being on that road; `None` where no road helps.
+fn plan(roads: &[Road], make: &Make, from: Pose, to: Xz) -> Option<(Vec<Xz>, bool)> {
     let lanes = lanes(roads, 2 * make.half[0]);
-    let legs = legs(roads, &lanes, make, from, to)?;
+    let mut legs = legs(roads, &lanes, make, from, to)?;
+    let last = legs.last_mut()?;
+    let l = &lanes[last.lane];
+    let stands = is_on(&roads[l.road], to);
+    if stands {
+        last.to = l.nearest(to).max(last.from);
+    }
     let mut out: Vec<Xz> = Vec::new();
     let half = |l: &Leg| roads[lanes[l.lane].road].wide / 2;
     for (k, leg) in legs.iter().enumerate() {
@@ -406,7 +420,7 @@ fn plan(roads: &[Road], make: &Make, from: Pose, to: Xz) -> Option<Vec<Xz>> {
     }
     out.dedup_by(|a, b| apart(*a, *b) < SQUARE);
     let all: i64 = out.windows(2).map(|w| apart(w[0], w[1])).sum();
-    (all > 3 * make.turn).then_some(out)
+    (all > 3 * make.turn).then_some((out, stands))
 }
 
 /// The lane driven, its bends in it: its poses, and how far along it each is.
@@ -552,8 +566,9 @@ enum Does {
 /// The search for a way by the roads.
 struct ByRoad {
     track: Track,
-    /// How far along the lane it leaves it.
+    /// How far along the lane it leaves it, or stands in it.
     leaves: i64,
+    stands: bool,
     to: Xz,
     /// What is found of the way.
     way: Vec<Pose>,
@@ -571,10 +586,11 @@ enum Step {
 
 impl ByRoad {
     fn new(seek: &Seek, from: Pose, to: Xz) -> Option<ByRoad> {
-        let line = plan(&seek.ground.roads, &seek.make, from, to)?;
+        let (line, stands) = plan(&seek.ground.roads, &seek.make, from, to)?;
         let track = Track::new(seek, &line)?;
         Some(ByRoad {
-            leaves: track.all() - seek.make.turn,
+            leaves: track.all() - if stands { 0 } else { seek.make.turn },
+            stands,
             track,
             to,
             way: vec![from],
@@ -619,16 +635,20 @@ impl ByRoad {
                 None => {}
                 Some(Found::Way(way)) => {
                     self.way.extend(way.into_iter().skip(1));
-                    // Each part of it stops at its end where the whole goes on: it goes into other poses.
-                    if seek.slips(&self.way).is_some() {
-                        return Step::Not;
-                    }
-                    return Step::Found(Found::Way(std::mem::take(&mut self.way)));
+                    return self.whole(seek);
                 }
                 Some(found) => return Step::Found(found),
             },
         }
         Step::On
+    }
+
+    /// The way found, once it is whole. Each part of it stops at its end where the whole goes on: it goes into other poses.
+    fn whole(&mut self, seek: &mut Seek) -> Step {
+        match seek.slips(&self.way) {
+            Some(_) => Step::Not,
+            None => Step::Found(Found::Way(std::mem::take(&mut self.way))),
+        }
     }
 
     /// The point from which a thing that comes over the ground bends into its lane; the lane itself, when it is beside it.
@@ -795,6 +815,9 @@ impl ByRoad {
             Does::Leaves(Box::new(over))
         };
         if stop == self.leaves {
+            if self.stands {
+                return self.whole(seek);
+            }
             self.does = leaves(self, seek);
             return Step::On;
         }
