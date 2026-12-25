@@ -249,6 +249,10 @@ impl Headroom {
                 }
             }
         }
+        crate::laps::n("# overlays", done.len());
+        crate::laps::n("# overlays empty", done.values().filter(|v| v.is_empty()).count());
+        crate::laps::n("# solids", boxes.len());
+        crate::laps::n("# tops", faces.len());
         for (sq, limits) in &out.0 {
             let in_part = |(limit, whole): &(Arc<Limit>, bool)| limit.terrain && !whole;
             if limits.iter().any(in_part)
