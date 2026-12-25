@@ -25,7 +25,8 @@ try {
     for (const at of [1, 8, 16, 26]) { await tab.waitForTimeout(Math.max(0, (from + at - t()) * 1000)); say('LOAD', n, arm, at, JSON.stringify(await tab.evaluate(ask)), 'load', loadavg()[0].toFixed(0)); }
     const g = await tab.evaluate(() => window.__soulsEntity.layer.groundAt(-7, 80));
     await tab.evaluate(async (g) => { const P = window.__lookProof; P.scene(); P.pin = { eye: [-7, g + 0.8, 81.08], at: [-7, g, 80], fov: 45 }; window.__shotCamera = { ...P.pin, lifted: 0, closer: 0, raised: 0 }; await P.waitFrames(40); }, g);
-    writeFileSync(join(out, `load-${String(n).padStart(2, '0')}-${arm}.png`), Buffer.from((await tab.evaluate(async () => (await window.__lookProof.shot()).png)).split(',')[1], 'base64')); say('LOAD', n, arm, 'end', JSON.stringify(await tab.evaluate(ask)));
+    writeFileSync(join(out, `load-${String(n).padStart(2, '0')}-${arm}.png`), Buffer.from((await tab.evaluate(async () => (await window.__lookProof.shot()).png)).split(',')[1], 'base64')); const draws = await tab.evaluate(async () => { const i = window.__soulsEntity.renderer.info, was = i.autoReset, P = window.__lookProof; i.autoReset = false; i.reset(); const f = i.render.frame; await P.waitFrames(30); const o = { draws: i.render.calls / 30, triangles: Math.round(i.render.triangles / 30), renders: i.render.frame - f }; i.autoReset = was; return o; });
+    say('LOAD', n, arm, 'end', JSON.stringify(await tab.evaluate(ask)), JSON.stringify(draws));
     await ctx.close();
   }
 } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); } finally { clearTimeout(stop); await browser?.close().catch(() => {}); say('everything down'); }
