@@ -1,12 +1,12 @@
 name: trial rdt2
 on:
   push:
-    branches: ["trial/rdt2-10729-again"]
+    branches: ["trial/rdt2-10729-power"]
 permissions:
   contents: read
 jobs:
   t:
-    strategy: { fail-fast: false, matrix: { what: [power, mutants] } }
+    strategy: { fail-fast: false, matrix: { what: [power] } }
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0", RDT_MNT: /mnt/pw, RDT_IMG: /tmp/pw.img, RDT_EACH: "20", RDT_TO: "900" }

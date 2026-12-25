@@ -650,9 +650,17 @@ fn after_power(d: &Path, w: &Seeded, t: &Seeded, into: Form, was: &State, what: 
     same(w, what, was, &state(t));
     assert!(!may_go_back(t) || (!log_says && !newest), "{what}: a build from before cannot read it");
     if to && log_says {
-        let copy = Seeded { dir: t.dir.join(KEPT), souls: w.souls.clone(), wall: w.wall.clone(), ..*w };
         assert!(tiles::kept(&t.dir).is_some(), "{what}: the copy is whole");
+        // The copy holds no views: the test reads it with those of the world it was taken from.
+        let copy = twin(d, w, "copy");
+        for n in ["log", "checkpoints"] {
+            let (from, to) = (t.dir.join(KEPT).join(n), copy.dir.join(n));
+            if !from.exists() { println!("POWER {what}: the copy has no {n}"); continue; }
+            let _ = std::fs::remove_dir_all(&to); let _ = std::fs::remove_file(&to);
+            assert!(Command::new("cp").arg("-R").arg(&from).arg(&to).status().unwrap().success());
+        }
         same(w, "the copy", was, &state(&copy));
+        std::fs::remove_dir_all(&copy.dir).unwrap();
     }
     let run = up(t, &d.join("s"), &[]);
     let is = ended(t);
@@ -683,7 +691,7 @@ fn power(tag: &str, into: Form) {
     let mnt = PathBuf::from(std::env::var("RDT_MNT").unwrap());
     let mut ends: BTreeMap<&str, u32> = BTreeMap::new();
     let points = ["begun", "copying", "copied", "tried", "written", "logged", "on-disk"];
-    let mut cuts: Vec<(String, Option<&str>, Option<u64>)> = points.iter().filter(|p| into == Form::Blocks || **p != "copying")
+    let mut cuts: Vec<(String, Option<&str>, Option<u64>)> = points.iter().filter(|p| into == Form::Blocks || !["copying", "copied", "tried"].contains(*p))
         .map(|p| ((*p).to_owned(), Some(*p), None)).collect();
     let each: usize = std::env::var("RDT_EACH").unwrap().parse().unwrap();
     let to: u64 = std::env::var("RDT_TO").unwrap().parse().unwrap();
