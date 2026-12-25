@@ -17,12 +17,11 @@ test('a roof over a lamp keeps none of its light; floors, tables, walls and ceil
   let most = 0; for (let y = 0; y < 4; y += 0.01) most = Math.max(most, kept(y, 1) - kept(y + 0.01, 1));
   assert.ok(most < 0.035, `no line across a stair or a slope: ${most} in a centimetre`);
 });
-test('the shader asks it of every storey, with the way the surface faces in the world', () => {
-  installNightLighting();
-  assert.equal(THREE.ShaderChunk.lights_fragment_end.match(/\*edenUnderRoof\(/g)?.length, 2);
-  assert.match(THREE.ShaderChunk.lights_fragment_end, /edenUp=dot\(geometryNormal,viewMatrix\[1\]\.xyz\)/);
-  assert.match(THREE.ShaderChunk.lights_pars_begin, /float edenUnderRoof\(/);
-  assert.match(THREE.ShaderChunk.lights_fragment_begin, /vec3 geometryNormal = /);
+test('the shader asks it with the way the surface faces in the world, and only of a map with no upper storey', () => {
+  installNightLighting(); const end = THREE.ShaderChunk.lights_fragment_end;
+  assert.equal(end.match(/edenUnderRoof\(/g)?.length, 1);
+  assert.match(end, /if\(uEdenLightMap\.layers<1\.5\)edenSum\*=edenUnderRoof\(vEdenNightWorld\.y-edenLight\.a,dot\(geometryNormal,viewMatrix\[1\]\.xyz\)\);/);
+  assert.match(THREE.ShaderChunk.lights_pars_begin, /float edenUnderRoof\(/); assert.match(THREE.ShaderChunk.lights_fragment_begin, /vec3 geometryNormal = /);
 });
 test('ground stays lit on a hill however steep; on ground that climbs little a pool keeps its height', () => {
   assert.equal(poolBase(() => 0, 0, 0, 0, 3.2), 0); assert.equal(poolBase((x) => x * 0.2, 0, 0, 0, 3.2), 0, 'a gentle slope as before');
@@ -32,16 +31,26 @@ test('ground stays lit on a hill however steep; on ground that climbs little a p
   }
   assert.equal(kept(3.2 - poolBase(() => 0, 0, 0, 0, 3.2, 5.5), 1), 1, 'a bridge or balcony under a lamp 5.5 m high');
 });
-/** The pools a world with one thing paints. */
-const pools = (def: object, pose: object, groundAt: (x: number, z: number) => number, id = 'lamp') => {
-  const model = { entities: new Map([['a', { id: 'a', def: id }]]), state: {}, constants: { extent: 100 }, ground: () => ({ extent: [-100, -100, 100, 100] }), resolvedDef: () => def, worldPose: () => ({ x: 0, y: 0, z: 0, yaw: 0, s: 1, ...pose }) };
-  const living = new GodWorldLiving({ active: true, group: new THREE.Group(), model, groundAt } as never); living.update(1000, 0);
-  const got = (living as unknown as { sourcePools: { base: number }[] }).sourcePools; living.dispose(); return got;
+type Pool = { base: number; layer?: number };
+/** A world's pools as the scan finds them and as the map gets them, and how often the ground was asked. */
+const world = (things: { def: object; pose?: object; id?: string; in?: object }[], groundAt: (x: number, z: number) => number, daylight = 0) => {
+  let asked = 0; const defs = new Map<string, object>(), poses = new Map<string, object>();
+  const entities = new Map(things.map((t, i) => { const def = `${t.id ?? 'lamp'}-${i}`; defs.set(def, t.def); poses.set(`e${i}`, t.pose ?? {}); return [`e${i}`, { id: `e${i}`, def, ...(t.in ? { in: t.in } : {}) }]; }));
+  const model = { entities, state: {}, constants: { extent: 100 }, ground: () => ({ extent: [-100, -100, 100, 100] }), resolvedDef: (d: string) => defs.get(d), worldPose: (e: { id: string }) => ({ x: 0, y: 0, z: 0, yaw: 0, s: 1, ...poses.get(e.id) }) };
+  const living = new GodWorldLiving({ active: true, seq: 1, group: new THREE.Group(), model, groundAt: (x: number, z: number) => { asked++; return groundAt(x, z); } } as never), l = living as unknown as { sourcePools: Pool[]; roofBases(): number[] | null };
+  living.update(1000, daylight); const n = asked;
+  return { found: l.sourcePools, bases: () => l.roofBases(), asked: n, night: () => { asked = 0; living.update(1100, 0); return asked; } };
 };
+const lamp = { components: { light: { range: 8 } } }, strand = { size: { box: [7, 0.4, 0.2] } };
 test('the world\'s lamps and strings of bulbs are painted from those heights', () => {
-  const lamp = { components: { light: { range: 8 } } }, strand = { size: { box: [7, 0.4, 0.2] } };
-  assert.equal(pools(lamp, {}, () => 0)[0].base, 0);
-  assert.ok(pools(lamp, {}, (x) => x)[0].base > 2, 'a lamp at the foot of a slope');
-  const flat = pools(strand, { y: 2.3 }, () => 0, 'festoon'); assert.equal(flat.length, 8); assert.ok(flat.every((p) => p.base === 0));
-  assert.ok(pools(strand, { y: 5.4 }, () => 0, 'festoon').every((p) => 3 - p.base < 2), 'bulbs over a balcony 3 m up light its floor');
+  assert.deepEqual(world([{ def: lamp }], () => 0).bases(), [0]);
+  assert.ok(world([{ def: lamp }], (x) => x).bases()![0] > 2, 'a lamp at the foot of a slope');
+  assert.ok(Math.abs(world([{ def: { ...lamp, size: { box: [0.4, 4.3, 0.4] } } }], () => 0).bases()![0] - 0.87) < 1e-9, 'a 4.3 m street lamp that names no height lights a deck 2.8 m up');
+  const flat = world([{ def: strand, pose: { y: 2.3 }, id: 'festoon' }], () => 0).bases()!; assert.equal(flat.length, 8); assert.ok(flat.every((b) => b === 0));
+  assert.ok(world([{ def: strand, pose: { y: 5.4 }, id: 'festoon' }], () => 0).bases()!.every((b) => 3 - b < 2), 'bulbs over a balcony 3 m up light its floor');
+});
+test('a world with a light on an upper storey is left as it was, and by day nothing more is asked of the ground', () => {
+  const desk = { def: {}, pose: { y: 3 } }, up = { def: lamp, pose: { y: 3.75 }, in: { parent: 'e1' } }, w = world([{ def: lamp }, desk, up], (x) => x);
+  assert.deepEqual(w.found.map((s) => [s.layer ?? 0, s.base]), [[0, 0], [1, 3]]); assert.equal(w.bases(), null, 'no base is lifted'); assert.ok(w.asked < 8, `${w.asked} ground questions`);
+  const day = world([{ def: lamp }], (x) => x, 1); assert.ok(day.asked < 8, `${day.asked} by day`); assert.ok(day.night() >= 16, 'asked when night falls'); assert.equal(day.night(), 0, 'and once');
 });

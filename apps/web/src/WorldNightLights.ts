@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import {installGroundOcclusion,WorldMapTexture} from './WorldGroundOcclusion.ts';
 /** A roof takes no light from the lamps under it: how much of a pool a surface keeps, by how far it lies above the pool's
  *  base (`rise`, metres) and how far it faces up (`up`: 1 a floor, 0 a wall, -1 a ceiling). Walls, ceilings and everything
- *  below ROOF_FROM keep all of it. The ground never loses any: poolBase lifts a pool's base where the ground about it climbs. */
+ *  below ROOF_FROM keep all of it. The ground never loses any: poolBase lifts a pool's base where the ground about it climbs.
+ *  Only in a world whose map has no upper-storey layer: storeys that share a layer share a mean floor, and an upstairs floor
+ *  would be taken for a roof. There every light stays as it was. */
 const ROOF_FROM=2,ROOF_FULL=2.5;
 export const UNDER_ROOF_GLSL=`float edenUnderRoof(float rise,float up){
  return 1.0-smoothstep(${ROOF_FROM.toFixed(2)},${ROOF_FULL.toFixed(2)},rise)*smoothstep(0.35,0.75,up);
@@ -255,14 +257,14 @@ if(uEdenNight.x>0.0){
  vec2 edenUv=(vEdenNightWorld.xz-uEdenLightMap.bounds.xy)/uEdenLightMap.bounds.zw;
  if(edenUv.x>0.0&&edenUv.x<1.0&&edenUv.y>0.0&&edenUv.y<1.0){
   vec4 edenLight=edenNightLayer(edenUv,0.0);
-  // Light pools hug the ground under them (alpha = ground height): what stands high receives less, a roof over them none.
-  float edenUp=dot(geometryNormal,viewMatrix[1].xyz),edenLow=vEdenNightWorld.y-edenLight.a;
-  vec3 edenSum=edenLight.rgb*clamp(1.0-max(0.0,edenLow-1.0)/7.0,0.2,1.0)*edenUnderRoof(edenLow,edenUp);
+  // Light pools hug the ground under them (alpha = ground height): roofs and tree tops receive less.
+  vec3 edenSum=edenLight.rgb*clamp(1.0-max(0.0,vEdenNightWorld.y-edenLight.a-1.0)/7.0,0.2,1.0);
+  if(uEdenLightMap.layers<1.5)edenSum*=edenUnderRoof(vEdenNightWorld.y-edenLight.a,dot(geometryNormal,viewMatrix[1].xyz));
   for(int edenI=1;edenI<=${STOREY_LAYERS};edenI++){
    if(float(edenI)>=uEdenLightMap.layers)break;
    vec4 edenUpper=edenNightLayer(edenUv,float(edenI));
    float edenRise=vEdenNightWorld.y-edenUpper.a;
-   edenSum+=edenUpper.rgb*clamp((edenRise+0.1)/0.06,0.0,1.0)*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0)*edenUnderRoof(edenRise,edenUp);
+   edenSum+=edenUpper.rgb*clamp((edenRise+0.1)/0.06,0.0,1.0)*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0);
   }
   reflectedLight.indirectDiffuse+=diffuseColor.rgb*edenSum*uEdenNight.x;
  }

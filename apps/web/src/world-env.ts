@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { SetWeather } from './WorldAtmosphere.ts';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
-import { bulbSpacing, defLights, flickers, isStrand, lightPhase, PatternNightMap, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
+import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 
@@ -224,6 +224,10 @@ export class GodWorldLiving {
   /** Where each pool went in the painted map, or -1: the look's light volume shows its light. */
   private paintedAt:number[]=[];
   private paintedShare:NightShare|null=null;
+  /** The height of each pool's own lamp, in the order of `sourcePools`; and whether the painted map has the bases the roof
+   *  rule needs (`roofBases`): they are worked out at night only. */
+  private poolTops:number[]=[];
+  private based=false;
   private bounds:NightBounds|null=null;
   private moveVersion=0;
   private sourceScans=0;
@@ -258,16 +262,23 @@ export class GodWorldLiving {
     this.group.name = 'god-world lights (presentation)'; this.group.userData.cameraTransparent = true;
   }
   private readonly peek = (x: number, z: number) => this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z);
+  /** The roof rule (UNDER_ROOF_GLSL) runs at night, in a world with no light on an upper storey. */
+  private get roofed() { return nightLightStrength() > 0 && !this.sourcePools.some((s) => s.layer); }
+  /** Each pool's base for the roof rule, or null where it doesn't run. */
+  private roofBases(): number[] | null {
+    return this.roofed ? this.sourcePools.map((s, i) => poolBase(this.peek, s.x, s.z, s.base ?? 0, s.halo ?? s.radius, this.poolTops[i])) : null;
+  }
   private get model(): ModelLike | null { return (this.layer as unknown as { model?: ModelLike | null }).model ?? null; }
   private portablePose(id:string){const o=this.layer.lightObject?.(id);return o?{x:o.position.x,y:o.position.y,z:o.position.z,yaw:o.rotation.y,s:o.scale.x}:null;}
   private movePortable(){
-    const moves:{index:number;at:HaloSource}[]=[];
+    const moves:{index:number;at:HaloSource}[]=[];let roofed:boolean|null=null;
     for(const id of this.layer.movingLights?.()??[]){const entries=this.portable.get(id),p=entries&&this.portablePose(id);if(!entries||!p)continue;
       const c=Math.cos(p.yaw),s=Math.sin(p.yaw);
       for(const e of entries){const [dx,dy,dz]=e.at,x=p.x+(dx*c+dz*s)*p.s,z=p.z+(-dx*s+dz*c)*p.s,y=p.y+dy*p.s,old=this.sourceHalos[e.halo],pool=this.sourcePools[e.index];
         if(!old||!pool||Math.abs(x-old[0])+Math.abs(y-old[1])+Math.abs(z-old[2])<.00001)continue;
         const base=(this.layer.groundPeek?.(x,z)??this.layer.groundAt(x,z))??0;
-        pool.x=x;pool.z=z;pool.base=poolBase(this.peek,x,z,base,pool.halo??pool.radius,y);this.patterns?.moveSource(this.paintedAt[e.index]??-1,x,z,pool.base);
+        pool.x=x;pool.z=z;pool.base=base;this.poolTops[e.index]=y;roofed??=this.roofed;
+        this.patterns?.moveSource(this.paintedAt[e.index]??-1,x,z,roofed?poolBase(this.peek,x,z,base,pool.halo??pool.radius,y):base);
         const at:HaloSource=[x,y,z,old[3],old[4],old[5],old[6],old[7]];this.sourceHalos[e.halo]=at;moves.push({index:e.halo,at});
       }
     }
@@ -318,6 +329,11 @@ export class GodWorldLiving {
     const moved=this.movePortable();
     this.askFloors(nowMs); this.probeFloors();
     if (this.paintedShare !== sharedNightLights() && this.bounds) this.paint(nowMs, reducedMotion);
+    // the first of the night: painted again only where a pool's base differs from the ground under its lamp
+    if (this.bounds && !this.based && nightLightStrength() > 0) {
+      this.based = true;
+      if (this.roofBases()?.some((b, i) => b !== (this.sourcePools[i].base ?? 0)) || (this.roofed && this.paintedShare?.pools.length)) this.paint(nowMs, reducedMotion);
+    }
     if (this.patterns && this.renderer && (moved||(this.patterned&&(!reducedMotion || reducedMotion !== this.reduced)))) this.patterns.render(this.renderer, worldSeconds(nowMs / 1000), reducedMotion);
     this.reduced = reducedMotion;
     if (daylight !== null && this.clockless) { this.clockless = false; this.checkedAt = -Infinity; }
@@ -342,7 +358,7 @@ export class GodWorldLiving {
     const usedFloors = new Set<string>(); this.floorUntil = performance.now() + FLOOR_BUDGET_MS;
     this.scanned = typeof seq === 'number' ? { model: m, seq, light: tracked.lightSeq, at: nowMs } : null;
     this.scans++;
-    const sources: NightSource[] = [], poolLights: number[] = [], upperPools: NightSource[] = [], marks: HaloSource[] = [], beacons: [number, number, number][] = [];
+    const sources: NightSource[] = [], tops: number[] = [], poolLights: number[] = [], upperPools: NightSource[] = [], marks: HaloSource[] = [], beacons: [number, number, number][] = [];
     this.sourceScans++;
     const portable=new Map<string,{index:number;halo:number;at:readonly number[]}[]>();
     const candidates = (this.layer.lightCandidates?.() as Iterable<ModelLike['entities'] extends Map<string, infer E> ? E : never> | null | undefined) ?? m.entities.values();   // PERF-STREAM: the drawn things only under streaming
@@ -375,7 +391,8 @@ export class GodWorldLiving {
           const dx = b[0] * scale, dz = b[2] * scale, x = p.x + dx * cos + dz * sin, z = p.z - dx * sin + dz * cos;
           const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0;
           const radius = STRAND_RADIUS * Math.max(1.5, Math.min(6, (b[1] > 0.5 ? b[1] : 2.5) * scale)) * this.pools.radius;
-          sources.push({ x, z, base: poolBase(this.peek, x, z, base, radius * STRAND_HALO, p.y + b[1] * scale), radius, intensity: POOL_LAMP * STRAND_PEAK * Math.min(1, spacing / (Math.sqrt(Math.PI) * radius)), color: light.color ?? '#ffe9c4', halo: radius * STRAND_HALO, pattern: light.pattern, phase: lightPhase(e.id, i, own.length, light.pattern) });
+          sources.push({ x, z, base, radius, intensity: POOL_LAMP * STRAND_PEAK * Math.min(1, spacing / (Math.sqrt(Math.PI) * radius)), color: light.color ?? '#ffe9c4', halo: radius * STRAND_HALO, pattern: light.pattern, phase: lightPhase(e.id, i, own.length, light.pattern) });
+          tops.push(p.y + b[1] * scale);
           const n = publishes.indexOf(light); poolLights.push(n < 0 ? -1 : first + n);
         }
       }
@@ -395,7 +412,7 @@ export class GodWorldLiving {
         const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
         const pattern = light.pattern ?? (flame ? 'flicker' as const : undefined);
         const phase = lightPhase(e.id, i, lights.length, pattern);
-        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : poolBase(this.peek, x, z, base, range * POOL_HALO * this.pools.radius, p.y + (at?.length === 3 ? at[1] * scale : 0)), radius: range * (fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: fire ? 1.1 : POOL_LAMP, color: light.color ?? '#ffe9c4', halo: range * POOL_HALO * this.pools.radius, pattern, phase }; sources.push(pool); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
+        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: fire ? 1.1 : POOL_LAMP, color: light.color ?? '#ffe9c4', halo: range * POOL_HALO * this.pools.radius, pattern, phase }; sources.push(pool); tops.push(p.y + (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {
@@ -412,7 +429,7 @@ export class GodWorldLiving {
     this.portable=portable;
     if (sig === this.signature) return;
     this.signature = sig; this.lights = sources.length;
-    this.sourcePools=sources;this.sourceHalos=marks;this.poolLights=poolLights;this.bounds=bounds;
+    this.sourcePools=sources;this.poolTops=tops;this.sourceHalos=marks;this.poolLights=poolLights;this.bounds=bounds;
     this.group.userData.edenLightSources = marks;
     this.group.userData.edenLighthouses = beacons;
     this.paint(nowMs, reducedMotion);
@@ -420,13 +437,15 @@ export class GodWorldLiving {
   /** The painted map of these lights: all of them, but for those the look's light volume shows (#9600). */
   private paint(nowMs: number, reducedMotion: boolean) {
     const share = this.paintedShare = sharedNightLights(), bounds = this.bounds!;
-    let painted = this.sourcePools;
+    const bases = this.roofBases(); this.based = nightLightStrength() > 0;
+    const pools = bases ? this.sourcePools.map((s, i) => ({ ...s, base: bases[i] })) : this.sourcePools;
+    let painted = pools;
     this.paintedAt = painted.map((_, i) => i);
     if (share) {
       const held = new Set(publishedLights(this.group).filter((l) => share.held.has(lightKey(l))).map((l) => l.index));
       painted = [];
-      this.sourcePools.forEach((s, i) => { this.paintedAt[i] = held.has(this.poolLights[i]) ? -1 : painted.push(s) - 1; });
-      for (const { y, ...pool } of share.pools) painted.push({ ...pool, base: poolBase(this.peek, pool.x, pool.z, this.peek(pool.x, pool.z) ?? y, pool.halo ?? pool.radius, y) });
+      pools.forEach((s, i) => { this.paintedAt[i] = held.has(this.poolLights[i]) ? -1 : painted.push(s) - 1; });
+      for (const { y, ...pool } of share.pools) { const base = this.peek(pool.x, pool.z) ?? y; painted.push({ ...pool, base: bases ? poolBase(this.peek, pool.x, pool.z, base, pool.halo ?? pool.radius, y) : base }); }
     }
     this.patterned=painted.some(s => s.pattern && s.pattern !== 'steady');
     // #6678: upper storeys' layers are drawn by the pattern map only (the byte map holds one ground height per place)
