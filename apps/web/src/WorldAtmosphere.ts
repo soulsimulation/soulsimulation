@@ -256,7 +256,9 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   const ortho=!!(camera as THREE.OrthographicCamera).isOrthographicCamera;camera.getWorldPosition(camAt);
   const indoors=!ortho&&(profile==='world'?!!indoorsOf?.(camAt.x,camAt.y,camAt.z):insideBuilding(camAt.x,camAt.y,camAt.z)||underCover(covers,camAt));
   const layer=ortho?0:(indoors?.25:1)/(1+Math.max(0,camAt.y-6)/10);
-  fog.density=ortho?0:.0009*(palLook?.fog??1)+(state.fog*.022+state.rain*.0055)*layer+state.cloud*.0006;
+  // the haze of clear air lies low too, but kilometres deep: unchanged up to 60 m, half as much of it from 1,000 m up (#10677)
+  const thin=1/(1+Math.max(0,camAt.y-60)/940);
+  fog.density=ortho?0:(.0009*(palLook?.fog??1)+state.cloud*.0006)*thin+(state.fog*.022+state.rain*.0055)*layer;
   // The dust layer is spatially uneven and ground-biased in the shared fog chunk.
   // Suppress it inside rooms, and omit it from map renders; a heavy episode stays navigable.
   DUST.value.x=dustScheduled&&!ortho?dustSample.intensity*(indoors?.06:1):0;
