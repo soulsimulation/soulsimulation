@@ -79,6 +79,10 @@ test('a thing its creator has just placed is drawn before its part (source/early
   assert.equal(next()?.diff.upserts.length ?? 0, 0, 'a part from before the edit');
   says({ t: 'part', p: { number: 1, from: 500_000, to: 1_000_000, nodes: [bath('aa11.3', 4), bath('aa11.4', 6)], removed: [], samples: [] } });
   assert.equal(next()?.diff.upserts.length ?? 0, 0, 'the part that holds it');
+  // the next one is confirmed at another place: it goes there without a jump
+  says({ t: 'early', e: { nodes: [bath('aa11.3', 5)], removed: [] } }); assert.equal(next()!.glides, undefined, 'the edit itself: at once');
+  says({ t: 'part', p: { number: 2, from: 1_000_000, to: 1_500_000, nodes: [bath('aa11.3', 5.3)], removed: [], samples: [], early: { nodes: [], removed: [], settled: ['aa11.3', 'aa11.4'] } } });
+  assert.deepEqual(next()!.glides, [entityId('aa11.3')]); assert.equal(at('aa11.3'), 5.3);
   says({ t: 'early', e: { nodes: [], removed: ['aa11.4'] } });
   next(); assert.equal(at('aa11.4'), undefined);
 });
@@ -91,6 +95,18 @@ test('#8653: a thing made in a place of a thing the layer already draws says so;
   assert.equal(next().inPlace, undefined, 'the holder came in the same diff: both drop in together');
   k.apply([made('aa11.5', { parent: 'aa11.3', slot: 1 }), made('aa11.6')], []);
   assert.deepEqual(next().inPlace, [entityId('aa11.5')], 'in its place at once; the one on the ground drops in');
+});
+
+test('what the world carries is named as gliding to its next place; a thing\'s first record, and one a creator moves, is not', () => {
+  const k = new CreatorKinds((h) => `/v2/uploads/${h}`), layer = { seq: 7, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  const next = () => { const d = k.next(layer, 2)! as unknown as { seq: number; glides?: string[]; diff: { upserts: { id: string }[] } }; for (const e of d.diff.upserts) layer.model.entities.set(e.id, e); layer.seq = d.seq; return d.glides; };
+  const crew = (x: number) => node('cc.1', 'mars:crew@aa', [x, 0, 0], { slots: [[1, 0, 900, 0, 0, 1]] }), bath = (pos: [number, number, number], extra = {}) => node('aa11.3', 'atelier:birdbath@aa', pos, extra);
+  k.apply([root, node('kb', 'souls:kind', [0, 0, 0], { defines: 'atelier:birdbath@aa', entry: bytes(KIT) }), bath([0, 0, 0])], []);
+  k.borne = new Set(['cc.1']);
+  assert.equal(next(), undefined);
+  k.apply([crew(0), bath([0, 0, 0], { parent: 'cc.1', slot: 1 })], []); next();
+  k.apply([crew(1_000_000)], []); assert.deepEqual(next(), [entityId('aa11.3')], 'on the crew');
+  k.apply([bath([5_000_000, 0, 0])], []); assert.equal(next(), undefined, 'off it');
 });
 
 test('V2: a creator\'s thing of a kind the world has is drawn with that kind\'s old def; one of the world\'s own it removes goes', () => {

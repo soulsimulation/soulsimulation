@@ -90,7 +90,7 @@ test('told of an edit, the worker says it before its part; the part is said as i
     await until(() => posts.some((p) => p.t === 'part'));
     const part = posts.find((p) => p.t === 'part')!.p!;
     assert.deepEqual(part.nodes, [early.nodes[0]], 'the same record, so nothing moves');
-    assert.deepEqual(part.early, { nodes: [], removed: [early.nodes[1]!.id] });
+    assert.deepEqual(part.early, { nodes: [], removed: [early.nodes[1]!.id], settled: early.nodes.map((n) => n.id) });
     assert.deepEqual(posts.filter((p) => p.t === 'error'), []);
   } finally { Object.assign(globalThis, real); }
 });

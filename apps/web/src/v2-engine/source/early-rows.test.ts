@@ -63,8 +63,11 @@ test('a part from before the edit does not put the thing back meanwhile', async 
 test('where the part says something else the part wins', async () => {
   const p = new Page();
   await p.tell([['a', row(5)]], 101);
+  const settled: string[][] = [], draw = p.draw.bind(p), after = p.rows.after.bind(p.rows);
+  p.rows.after = (n, said) => { const c = after(n, said); if (c?.settled) settled.push(c.settled); return c; }; p.draw = (c) => { if (c?.settled) settled.push(c.settled); draw(c); };
   p.play([['a', row(6)]], 102);
   assert.equal(p.sees.get('a'), 6);
+  assert.deepEqual(settled, [['a']], 'and it is named, so that it goes there without a jump');
 });
 
 test('undone right after: the newer file has nothing of it, and so has the page; without that file the part puts it back', async () => {

@@ -12,7 +12,8 @@ import type { NodeRec } from './source.ts';
 /** The file, read: the generation and the number of the part that will hold it, the version it leaves the world at, and
  *  each changed node's row by its id (null: gone). */
 export type Told = { generation: string; part: number; version: number; rows: [string, Map<number, unknown> | null][] };
-export type Change = { nodes: NodeRec[]; removed: string[] };
+/** `settled`: what was drawn early and is the parts' again: where they have it elsewhere, it goes there without a jump. */
+export type Change = { nodes: NodeRec[]; removed: string[]; settled?: string[] };
 
 /** The file is asked for again after each of these, ms, while it does not hold the edit yet: the world's answer and the
  *  writer's file race. After them the page waits for the part, as every other page does. */
@@ -98,7 +99,7 @@ export class EarlyRows {
     const back = [...this.held.keys()].filter((id) => !now.has(id));
     this.held = now; this.generation = t.generation; this.part = t.part; this.version = t.version;
     if (this.late !== null) clearTimeout(this.late);
-    this.late = setTimeout(() => { const all = [...this.held.keys()]; this.clear(); if (all.length) this.p.post(this.p.stands(all)); }, HELD_MS);
+    this.late = setTimeout(() => { const all = [...this.held.keys()]; this.clear(); if (all.length) this.p.post({ ...this.p.stands(all), settled: all }); }, HELD_MS);
     (this.late as unknown as { unref?: () => void }).unref?.();
     if (now.size || back.length) this.p.post(this.change(now.keys(), back));
   }
@@ -109,7 +110,7 @@ export class EarlyRows {
     const ids = [...this.held.keys()];
     if (n < this.part && this.p.here().generation === this.generation) return this.some(this.change(ids.filter((id) => said.has(id)), []));
     this.clear();
-    return this.some(this.p.stands(ids.filter((id) => !said.has(id))));
+    return this.some({ ...this.p.stands(ids.filter((id) => !said.has(id))), settled: ids });
   }
 
   /** The page has just been shown its whole copy: what is to be drawn after it, if anything. */
@@ -118,10 +119,10 @@ export class EarlyRows {
     const at = this.p.here(), ids = [...this.held.keys()];
     if (at.generation === this.generation && at.next <= this.part) return this.some(this.change(ids, []));
     this.clear();
-    return this.some({ nodes: [], removed: this.p.stands(ids).removed });
+    return this.some({ nodes: [], removed: this.p.stands(ids).removed, settled: ids });
   }
 
-  private some(c: Change): Change | undefined { return c.nodes.length || c.removed.length ? c : undefined; }
+  private some(c: Change): Change | undefined { return c.nodes.length || c.removed.length || c.settled?.length ? c : undefined; }
   private change(ids: Iterable<string>, back: string[]): Change {
     const c: Change = back.length ? this.p.stands(back) : { nodes: [], removed: [] };
     for (const id of ids) { const r = this.held.get(id); if (r) c.nodes.push(r); else c.removed.push(id); }
