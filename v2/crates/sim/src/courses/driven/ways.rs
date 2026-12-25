@@ -203,9 +203,8 @@ fn joints(roads: &[Road]) -> Vec<(usize, usize, Xz)> {
     for (i, a) in roads.iter().enumerate() {
         for (j, b) in roads.iter().enumerate().skip(i + 1) {
             let near = (a.wide + b.wide) / 2;
-            if (0..2).any(|k| {
-                all[i][k].0 > all[j][k].1 + near || all[j][k].0 > all[i][k].1 + near
-            }) {
+            if (0..2).any(|k| all[i][k].0 > all[j][k].1 + near || all[j][k].0 > all[i][k].1 + near)
+            {
                 continue;
             }
             let mut at: Vec<Xz> = Vec::new();
@@ -291,7 +290,15 @@ fn legs(roads: &[Road], lanes: &[Lane], make: &Make, from: Pose, to: Xz) -> Opti
         for off in l.beside(to, -SLANT).filter(|off| *off >= at) {
             let all = cost + (off - at) + OFF * apart(l.on(off).0, to);
             if end.as_ref().is_none_or(|e| all < e.0) {
-                end = Some((all, Leg { lane, from: at, to: off }, by));
+                end = Some((
+                    all,
+                    Leg {
+                        lane,
+                        from: at,
+                        to: off,
+                    },
+                    by,
+                ));
             }
         }
     };
@@ -342,7 +349,11 @@ fn legs(roads: &[Road], lanes: &[Lane], make: &Make, from: Pose, to: Xz) -> Opti
                 let (lane, at, _) = stops[n / 2];
                 if lane != leg.lane {
                     out.push(leg);
-                    leg = Leg { lane, from: at, to: at };
+                    leg = Leg {
+                        lane,
+                        from: at,
+                        to: at,
+                    };
                 }
                 leg.from = at;
                 by = best[n].1;
@@ -381,7 +392,8 @@ fn plan(roads: &[Road], make: &Make, from: Pose, to: Xz) -> Option<Vec<Xz>> {
         // Its two lanes meet in the corner; two that run on in one line are joined by a slant.
         if by.abs() > 173_000 {
             let d = [b[0] - a[0], b[1] - a[1]];
-            let far = i128::from(d[0]) * i128::from(then[1]) - i128::from(d[1]) * i128::from(then[0]);
+            let far =
+                i128::from(d[0]) * i128::from(then[1]) - i128::from(d[1]) * i128::from(then[0]);
             out.push(on(a, way, (far / i128::from(by)) as i64));
         } else {
             out.extend([a, b]);
@@ -422,7 +434,11 @@ impl Track {
                     let by = |wide: i64| (i128::from(wide) * i128::from(tan) / 1_000_000) as i64;
                     let before = by(wide).min(room).max(by(turns));
                     let wide = i128::from(before) * 1_000_000 / i128::from(tan.max(1));
-                    let wide = if tan < 1_000 { full(&seek.make) } else { wide as i64 };
+                    let wide = if tan < 1_000 {
+                        full(&seek.make)
+                    } else {
+                        wide as i64
+                    };
                     (before, wide.max(turns))
                 }
             };
@@ -447,7 +463,10 @@ impl Track {
 
     /// Where the thing is `by` µm along it.
     fn pose(&self, by: i64) -> Pose {
-        let k = self.0.partition_point(|p| p.0 <= by).clamp(1, self.0.len() - 1);
+        let k = self
+            .0
+            .partition_point(|p| p.0 <= by)
+            .clamp(1, self.0.len() - 1);
         let ((a, from), (b, to)) = (self.0[k - 1], self.0[k]);
         let (by, all) = ((by - a).clamp(0, b - a), (b - a).max(1));
         let part = |v: i64| (i128::from(v) * i128::from(by) / i128::from(all)) as i64;
@@ -612,7 +631,8 @@ impl ByRoad {
                 // Coming from the lane's own +x it still faces off to the other side; turned back to that, it went past.
                 let right = axes(lane.yaw)[0];
                 let d = [pose.at[0] - lane.at[0], pose.at[1] - lane.at[1]];
-                let off = i128::from(right[0]) * i128::from(d[0]) + i128::from(right[1]) * i128::from(d[1]);
+                let off = i128::from(right[0]) * i128::from(d[0])
+                    + i128::from(right[1]) * i128::from(d[1]);
                 let past = off.signum() * i128::from(by) > 0;
                 if aside(if past { wide } else { turns }, by) > PAST
                     || turned(pose, &line) > 200_000
@@ -661,7 +681,11 @@ impl ByRoad {
     fn drives(&mut self, seek: &mut Seek, by: i64) -> Step {
         let to = (by + READS).min(self.leaves);
         let free = if by < to { self.free(seek, by, to) } else { to };
-        let stop = if free == self.leaves { free } else { (free - HOLDS).max(by) };
+        let stop = if free == self.leaves {
+            free
+        } else {
+            (free - HOLDS).max(by)
+        };
         if stop > by {
             let on: Vec<Pose> = self.track.over(by, stop).map(|p| p.1).collect();
             self.way.extend(on);

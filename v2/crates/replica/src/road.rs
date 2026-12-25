@@ -73,7 +73,11 @@ mod tests {
         assert_eq!(read(&says(&[1])), road(false, false));
         assert_eq!(read(&says(&[2, 1])), road(true, true));
         assert_eq!(read(&says(&[])), Ok(None), "taken back");
-        assert_eq!(read(&says(&[2, 1, 25_000])), road(true, true), "a later one");
+        assert_eq!(
+            read(&says(&[2, 1, 25_000])),
+            road(true, true),
+            "a later one"
+        );
         for bad in [&[0][..], &[3], &[2, 2], &[2, 2, 0]] {
             assert!(check(F_ROAD, &says(bad)).is_err(), "{bad:?}");
         }

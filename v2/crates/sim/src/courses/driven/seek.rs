@@ -449,7 +449,12 @@ impl Seek {
         // And the point after the piece of the line it is beside: it may have come past several, by a way that sees none of
         // the next ones any more, as round what stands beside it when it sets off.
         let beside = self.beside_line(p);
-        let near = [(next + 1).min(last), next, next.saturating_sub(1).max(1), beside];
+        let near = [
+            (next + 1).min(last),
+            next,
+            next.saturating_sub(1).max(1),
+            beside,
+        ];
         if let Some(mut k) = near.into_iter().find(|k| seen(&mut self.blocks, k)) {
             while k < last && k > next && seen(&mut self.blocks, &(k + 1)) {
                 k += 1;
