@@ -71,10 +71,15 @@ export type LookFrame = {
   /** Before the first frame, for a program that is asked for ahead (ask-ahead.ts): what this feature will put on the thing in place of its
    *  material; null: nothing. Nobody wears what is returned: the page's own may still get its picture. The feature disposes of it. */
   ahead?(material: THREE.Material, object: THREE.Object3D, ctx: Pick<LookEarlyContext, 'record' | 'tier'>): THREE.Material | null;
+  /** Before the first frame too: stand-ins for what this feature lays out some time after the first picture, each in what that will wear and drawn like it.
+   *  Their programs are asked for when the driver has nothing else to do. They are never in the scene; the feature disposes of them. */
+  later?(ctx: Pick<LookEarlyContext, 'record' | 'tier'>): readonly THREE.Mesh[];
   /** When the look turns on; returns the undo, which runs when it turns off or the view closes. */
   start?(ctx: LookFrameContext): (() => void) | void;
   /** Before every draw while the look is on, after the page has set the sun, sky, camera and exposure. */
   frame?(ctx: LookFrameContext): void;
+  /** Once the first picture is whole: is something still to come that will be seen coming? The page's cover waits a little for it (first-picture.ts `MORE_MS`). */
+  coming?(): boolean;
 };
 
 /** A question for whoever looks into a running page: `globalThis[name]()`. The undo takes it away again: it sees what the

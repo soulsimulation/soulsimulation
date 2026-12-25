@@ -3,7 +3,7 @@
 // that the shader knows where walls, trunks and plants meet the ground, in any world and for any shape. Nothing is read
 // back from the card: what stones and sand must know of it, the page works out by the same rules (notes.ts).
 import * as THREE from 'three';
-import { plainly, type Whole } from '../first-picture.ts';
+import { plainly, programsThere, type Whole } from '../first-picture.ts';
 import { aside } from './detail.ts';
 import { GroundNotes } from './notes.ts';
 import type { Square } from './still.ts';
@@ -150,12 +150,14 @@ export class GroundMap {
   /** The square in the making, or the one in use. */
   get aim() { return this.next.region ?? this.shown.region; }
   get busy() { return !!this.work || this.notes.busy; }
+  /** The last piece waits for a program: no use in trying the next in the same frame. */
+  private held = false;
   /** Begins a new set of pictures; `step` makes them. `changed`: where things are other than the last time; `eye`: what is near it comes first. */
   start(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture, changed: readonly Square[] = [EVERYWHERE], eye: { x: number; z: number } = region) {
     this.next.region = region; this.notes.start(region, SIDE, grounds, standing, scales, changed, eye); this.work = this.make(renderer, region, grounds, standing, scales, detail);
   }
   /** The next piece, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
-  step(until = Infinity, whole: Whole = plainly): void { if (!this.busy) return; this.whole = whole; try { this.notes.step(until); if (this.work?.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
+  step(until = Infinity, whole: Whole = plainly, pieces = 1): void { if (!this.busy) return; this.whole = whole; try { this.notes.step(until); for (this.held = false; pieces > 0 && this.work && !this.held; pieces--) if (this.work.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
   private *make(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture): Generator<void, void> {
     const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = this.wind.set(Math.cos(scales.wind), Math.sin(scales.wind));
     // looking straight down, with +x to the right and +z up in the picture, so that a place's texel is its share of the square
@@ -179,7 +181,7 @@ export class GroundMap {
       return scenes;
     };
     /** One draw; what was left out for want of a program is drawn again in the next frame. */
-    const drawn = function* (to: () => void, small = false) { while (!mine.whole(() => aside(renderer, to), false, small)) yield; }, mine = this;
+    const drawn = function* (to: () => void, small = false) { while (!mine.whole(() => aside(renderer, to), false, small)) { mine.held = true; yield; } }, mine = this;
     /** A list of scenes into one picture, one a frame. */
     const draw = function* (target: THREE.WebGLRenderTarget, alpha: number, scenes: readonly THREE.Scene[]) {
       let first = true; for (const scene of scenes.length ? scenes : [new THREE.Scene()]) { yield* drawn(() => { renderer.setRenderTarget(target); renderer.setClearColor(0x000000, alpha); renderer.autoClear = first; renderer.render(scene, camera); }); first = false; yield; }
@@ -191,6 +193,7 @@ export class GroundMap {
       for (let k = 0; k < strips; k++) { quad.material = material; target.scissorTest = strips > 1; target.scissor.set(0, Math.floor(height * k / strips), width, Math.ceil(height / strips)); yield* drawn(() => { renderer.setRenderTarget(target); renderer.render(stage, eye); }, true); yield; }
       target.scissorTest = false; target.scissor.set(0, 0, width, height);
     };
+    programsThere(renderer, [[this.split, to.field], [this.blur, this.spare], [this.drop, this.spareLee], [this.lay, to.land]]); // together: asked for one after another each kept the next waiting
     yield* draw(to.colour, NONE, proxies(grounds.map((g) => g.mesh).sort((a, b) => layer(a) - layer(b)), (mesh) => {
       const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial, colours = m.vertexColors && !!mesh.geometry.attributes.color, key = `${colours}${m.color?.getHex() ?? 0}`;
       let own = this.paints.get(key); if (!own) this.paints.set(key, own = paint(GROUND, { uBase: this.uBase, uTint: { value: m.color?.clone() ?? new THREE.Color(1, 1, 1) } }, colours)); return own;
