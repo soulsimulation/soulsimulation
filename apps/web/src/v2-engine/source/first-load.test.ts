@@ -21,7 +21,7 @@ const text = (b) => new TextDecoder().decode(b);
 export default async function init() {}
 export const readPointer = (b) => text(b);
 export class StreamPlayer {
-  static fromBaseline(h, b) { if (text(h) !== 'header') throw new Error('header-bytes'); globalThis.__shown = b; return new StreamPlayer(); }
+  static fromBaseline(h, b) { if (text(h) !== 'header') throw new Error('header-bytes'); globalThis.__shown = b; (globalThis.__every ??= []).push(b); return new StreamPlayer(); }
   constructor() { this.n = 0; }
   next() { return BigInt(this.n); }
   play(b) {
@@ -161,12 +161,17 @@ test('#10596: a second visit to the same state downloads neither header nor base
   assert.ok(![...kept.keys()].some((k) => k.endsWith('/pointer') || k.endsWith('.text')));
 });
 
-test('#10596: a world that has moved on never shows the state the browser kept', async () => {
-  const kept = new Map<string, Uint8Array>(), asked: string[] = [];
+test('#10596: a world that has moved on never shows the state the browser kept: the page is told the same as on a first visit', async () => {
+  const kept = new Map<string, Uint8Array>(), asked: string[] = [], G = globalThis as { __every?: Uint8Array[] };
   await firstLoad('moved-1', browser(kept, asked), { baseline: state(1) });
+  asked.length = 0; G.__every = [];
   const r = await firstLoad('moved-2', browser(kept, asked), { baseline: state(2) });
-  assert.ok(r.posted.some((m) => m.t === 'snapshot')); assert.deepEqual(r.errors, []);
-  assert.deepEqual(shown(), state(2)); assert.ok(asked.includes(nameOf(state(2))));
+  assert.deepEqual(r.errors, []); assert.deepEqual(G.__every, [state(2)], 'the state of now is the only one ever opened');
+  assert.ok(kept.has(nameOf(state(1))), 'though the browser still holds the old one');
+  assert.ok(asked.includes(nameOf(state(2)))); assert.ok(!asked.includes('/a/headers/h'), 'the header is still the same one');
+  const first = await firstLoad('moved-first', browser(new Map(), []), { baseline: state(2) });
+  const told = (x: typeof r) => x.posted.filter((m) => m.t !== 'pointer');   // the pointer carries the clock
+  assert.equal(told(r).filter((m) => m.t === 'snapshot').length, 1); assert.deepEqual(told(r), told(first));
 });
 
 test('#10596: old or broken bytes kept under a present name are refused, and fetched anew at the next try', async () => {
