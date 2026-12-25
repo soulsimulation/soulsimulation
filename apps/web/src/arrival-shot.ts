@@ -7,11 +7,11 @@
 // WorldBroadcast.opening makes that first tour move the view's push from k = 0, WorldTour.openingMove). A world without
 // Souls keeps the framing of what was built (entity-arrival.ts), where LiveWorld leaves the camera once it knows.
 // Whether Souls live here comes with the page, as the world clock does (apps/server/src/edge-snapshot.ts withWorldClock).
-import { entityArrivalPose } from './entity-arrival.ts';
+import { entityArrivalPose, type ArrivalSpot } from './entity-arrival.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { entryWorldSouls, godTourViews } from './world-env.ts';
 
-type ArrivalLayer = { viewBounds(): readonly [number, number, number, number]; entityCount: number; groundAt: (x: number, z: number) => number | null; groundPeek?: (x: number, z: number) => number | null; arrivalAt(): [number, number] | null };
+type ArrivalLayer = { viewBounds(): readonly [number, number, number, number]; entityCount: number; groundAt: (x: number, z: number) => number | null; groundPeek?: (x: number, z: number) => number | null; arrivalAt(): [number, number] | null; viewSpot?(): ArrivalSpot | null };
 export type WorldArrival = { target: [number, number, number]; eye: [number, number, number]; fov: number;
   /** The broadcast view this arrival opens on (WorldBroadcast.opening), or null: the framing of what was built. */
   opening: string | null };
@@ -27,6 +27,6 @@ export function worldArrivalPose(layer: ArrivalLayer, aspect: number, souls: num
     // them equal). Lifted here once; WorldTour's moves stay unlifted. WorldTour itself stays out of the phone's first phase
     if (view) return { target: liftHorizon(view.p, view.target), eye: [...view.p], fov: 45, opening: view.id };
   }
-  const a = entityArrivalPose(layer.viewBounds(), layer.entityCount, layer.groundAt, 45, aspect, 1, layer.arrivalAt());
+  const a = entityArrivalPose(layer.viewBounds(), layer.entityCount, layer.groundAt, 45, aspect, 1, layer.arrivalAt(), layer.viewSpot?.() ?? null);
   return { target: a.target, eye: a.eye, fov: 45, opening: null };
 }

@@ -12,7 +12,7 @@
 // `area:<cell>` (the 30 m cell holding the cluster's middle), so the memory of #6507 tells areas apart and an area's
 // view keeps its id while its Souls mill about. Pure logic over plain data; its own lazy chunk (WorldBroadcast loads it).
 import { makeMove, type MoveType, type TourView } from '../WorldTour.ts';
-import { entityArrivalPose } from '../entity-arrival.ts';
+import { busiestSpot, entityArrivalPose, type ArrivalSpot } from '../entity-arrival.ts';
 
 export type ViewKind = 'named' | 'area' | 'world';
 /** `rank`: the night order, 0 lit, 1 the rest, 2 water and open ground. */
@@ -115,10 +115,13 @@ export function aerial(cl: Cluster, daylight: number | null, sun: readonly numbe
   return best;
 }
 
+/** Where most of the built things stand, for the world's own view (#10604). */
+const spotOf = (things: readonly { p: readonly number[] }[]): ArrivalSpot | null => { const c = busiestSpot(things.map((t) => [t.p[0], t.p[2]] as [number, number])); return c && { c, wide: 0 }; };
+
 /** The world itself: the arrival's framing of what is built (entity-arrival.ts), turned to the first side round from the
  *  arrival's own whose moves keep the sun out of the lens. */
-export function worldOrbit(bounds: readonly [number, number, number, number] | null, built: number, ground: (x: number, z: number) => number | null, sun: readonly number[] | null): FoundView {
-  const a = entityArrivalPose(bounds ?? [NaN, NaN, NaN, NaN], built, ground, 45, 16 / 9);
+export function worldOrbit(bounds: readonly [number, number, number, number] | null, built: number, ground: (x: number, z: number) => number | null, sun: readonly number[] | null, spot: ArrivalSpot | null = null): FoundView {
+  const a = entityArrivalPose(bounds ?? [NaN, NaN, NaN, NaN], built, ground, 45, 16 / 9, 1, null, spot);
   const t = a.target, dx = a.eye[0] - t[0], dz = a.eye[2] - t[2];
   let first: FoundView | null = null;
   for (let k = 0; k < 8; k++) {
@@ -152,7 +155,7 @@ export function builtPlaces(things: readonly { p: readonly number[]; top: number
 export function viewsFor(i: ViewsIn): FoundView[] {
   // (the world orbit before the areas: with nothing named it is the world's opening view)
   const out: FoundView[] = i.named.map(v => ({ ...v, kind: 'named' as const, rank: nightRank(v) }));
-  if (!i.named.length) { out.push(worldOrbit(i.bounds, i.built, i.ground ?? (() => null), i.sun)); out.push(...builtPlaces(i.things ?? [], i.sun)); }
+  if (!i.named.length) { out.push(worldOrbit(i.bounds, i.built, i.ground ?? (() => null), i.sun, spotOf(i.things ?? []))); out.push(...builtPlaces(i.things ?? [], i.sun)); }
   for (const cl of clusters(i.bodies)) { const a = aerial(cl, i.daylight, i.sun, i.backdrop); if (a) out.push(a); }
   return out;
 }

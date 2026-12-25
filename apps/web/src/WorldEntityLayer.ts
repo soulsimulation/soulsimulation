@@ -59,7 +59,7 @@ import { progressiveNearM } from './quality-tier.ts';
 import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
-import { entityArrivalPose } from './entity-arrival.ts';
+import { busiestSpot, entityArrivalPose, SPOT_R, type ArrivalSpot } from './entity-arrival.ts';
 import { keySeen, shapeWedgeDistance, viewFirst, viewWedge, type ViewWedge } from './arrival-view.ts';
 import type { PublicSite } from './WorldBuildSites.ts';
 import { LateBuildSites, SITE_REFINEMENT } from './build-sites-late.ts';
@@ -677,7 +677,7 @@ export class WorldEntityLayer {
     // the loading bar's total: VOCAB-MECH lazy GLBs (gen-mesh/lazy-assets.ts) — only the eager set, nearest the arrival
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
-    const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : entityArrivalPose(this.viewBounds(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
+    const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : entityArrivalPose(this.viewBounds(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt(), this.viewSpot());
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view
     const view = progressiveNearM() === null ? null : arrivalViewWedge(pose), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
     // the poster waits for the models whose bodies it shows; the first build also draws what casts a shadow into view
@@ -1645,6 +1645,24 @@ export class WorldEntityLayer {
     }
     if (!Number.isFinite(x0)) { const h = Math.min(120, this.model.constants.extent / 4); return [-h, -h, h, h]; }
     return [x0, z0, x1, z1];
+  }
+
+  /** Where most things stand (entity-arrival.ts busiestSpot; not ground, nor outlines on it: a wood, a street, a sea), or the
+   *  middle of the widest thing round that spot: a hall somebody stands in is looked at from outside it (#10604). */
+  viewSpot(): ArrivalSpot | null {
+    const m = this.model; if (!m) return null;
+    const at: [number, number][] = [], wide: { c: [number, number]; half: [number, number] }[] = [];
+    for (const e of m.entities.values()) {
+      if (e.in.parent !== 'world' || e.shape && ('area' in e.shape || 'path' in e.shape)) continue;
+      const d = m.resolvedDef(e.def); if (!d || d.components.landform || d.make.kind === 'none' || d.make.kind === 'gen' && (d.make.gen === 'landform/1' || d.make.gen === 'lake/1')) continue;
+      const wp = m.worldPose(e); at.push([wp.x, wp.z]);
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      try { for (const b of m.footprint(e, d)) { const c = Math.abs(Math.cos(b.yaw)), n = Math.abs(Math.sin(b.yaw)), hx = c * b.half[0] + n * b.half[1], hz = n * b.half[0] + c * b.half[1]; x0 = Math.min(x0, b.c[0] - hx); z0 = Math.min(z0, b.c[1] - hz); x1 = Math.max(x1, b.c[0] + hx); z1 = Math.max(z1, b.c[1] + hz); } } catch { /* no colliders */ }
+      if (Math.max(x1 - x0, z1 - z0) > SPOT_R) wide.push({ c: [(x0 + x1) / 2, (z0 + z1) / 2], half: [(x1 - x0) / 2, (z1 - z0) / 2] });
+    }
+    const c = busiestSpot(at); if (!c) return null;
+    const round = wide.filter((b) => Math.abs(c[0] - b.c[0]) <= b.half[0] && Math.abs(c[1] - b.c[1]) <= b.half[1]).sort((a, b) => Math.max(...b.half) - Math.max(...a.half))[0];
+    return round ? { c: round.c, wide: 2 * Math.max(...round.half) } : { c, wide: 0 };
   }
 
   /** The world's own arrival spot: a top-level thing named `arrival` (Little Martians' flag at the Ceramic Commons), or null. */

@@ -1,7 +1,7 @@
 // node --test apps/web/src/entity-arrival.test.ts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ARRIVAL_AT, ARRIVAL_MAX, ARRIVAL_MIN, entityArrivalPose } from './entity-arrival.ts';
+import { ARRIVAL_AT, ARRIVAL_MAX, ARRIVAL_MIN, busiestSpot, entityArrivalPose, standOff } from './entity-arrival.ts';
 const flat = () => 0;
 const d = (p: { eye: number[]; target: number[] }) => Math.hypot(p.eye[0] - p.target[0], p.eye[1] - p.target[1], p.eye[2] - p.target[2]);
 test('an empty plain: the middle of the world at the near distance, low enough to keep the horizon (not 320 m away)', () => {
@@ -52,4 +52,22 @@ test('a world with its own arrival spot (Little Martians: the flag named arrival
   assert.ok(phone.distance <= ARRIVAL_AT && phone.distance >= ARRIVAL_MIN, String(phone.distance));
   const none = entityArrivalPose(big, 435, flat, 45, 1.5, 1, null), bad = entityArrivalPose(big, 435, flat, 45, 1.5, 1, [NaN, 3]);
   assert.deepEqual(none, bad); assert.equal(none.distance, ARRIVAL_MAX);
+});
+
+// #10604: a storm front and a few rocks a kilometre out pulled the middle of a world's box onto empty land
+const hall: [number, number][] = Array.from({ length: 60 }, (_, i) => [(i % 10) * 6 - 27, Math.floor(i / 10) * 6 - 15]), far: [number, number][] = [[1450, -150], [1230, -130], [-460, 200], [900, 470]];
+test('the busiest spot is where most things stand, not the middle of the box round them', () => {
+  const c = busiestSpot([...far, ...hall])!; assert.ok(Math.hypot(c[0], c[1]) < 2, String(c));
+  assert.equal(busiestSpot([]), null); assert.deepEqual(busiestSpot([[7, -3]]), [7, -3]); assert.deepEqual(busiestSpot([[NaN, 0], [7, -3]]), [7, -3]);
+  const camps: [number, number][] = [[-300, 0], [-299, 0], [300, 0], [301, 0]]; assert.deepEqual(busiestSpot(camps), [-299.5, 0], 'the first of two equal ones, every time');
+});
+test('a world too wide to be shown whole opens on its busiest spot; one that fits is framed whole, as before', () => {
+  const box: [number, number, number, number] = [-460, -150, 1450, 470], c = busiestSpot([...far, ...hall])!, p = entityArrivalPose(box, 64, flat, 45, 1.6, 1, null, { c, wide: 0 });
+  assert.deepEqual([p.target[0], p.target[2], p.distance], [c[0], c[1], ARRIVAL_MAX]);
+  const near: [number, number, number, number] = [0, -30, 40, 10]; assert.deepEqual(entityArrivalPose(near, 6, flat, 45, 1.5, 1, null, { c: [3, 3], wide: 0 }), entityArrivalPose(near, 6, flat, 45, 1.5));
+});
+test('inside a wide building the camera stands back from its middle; the world\'s own arrival spot still wins', () => {
+  const box: [number, number, number, number] = [-460, -150, 1450, 470], spot = { c: [0, 0] as [number, number], wide: 211 }, p = entityArrivalPose(box, 64, flat, 45, 1.6, 1, null, spot);
+  assert.equal(p.distance, standOff(211)); assert.ok(Math.hypot(p.eye[0], p.eye[2]) > 211 / 2 + 40, 'well outside its walls');
+  assert.deepEqual(entityArrivalPose(box, 64, flat, 45, 1.6, 1, [0, 18], spot), entityArrivalPose(box, 64, flat, 45, 1.6, 1, [0, 18]));
 });
