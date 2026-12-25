@@ -1,0 +1,652 @@
+diff --git a/apps/web/src/gen-mesh/asset-fetch.ts b/apps/web/src/gen-mesh/asset-fetch.ts
+index de6156c4d7..f47747266c 100644
+--- a/apps/web/src/gen-mesh/asset-fetch.ts
++++ b/apps/web/src/gen-mesh/asset-fetch.ts
+@@ -7,6 +7,7 @@
+ // caller keeps FileLoader.
+ import { assetBytes } from '../asset-bytes.ts';
+ import { cdnRoute, onCdnByte, type CdnRoute } from '../cdn-assets.ts';
++import { FILE_CAP, FULL } from './picture-sizes.ts';
+ 
+ const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('assetworker') === '0';
+ const NO_IMAGES = typeof location !== 'undefined' && new URLSearchParams(location.search).get('workerImages') === '0';   // A/B: images decoded by GLTFLoader
+@@ -14,6 +15,33 @@ export const SRC = `
+ // Phone arrival round 2 (lane L3): a GLB's embedded PNG/JPEG/WebP images are decoded here as GLTFLoader's
+ // ImageBitmapLoader would (same bytes, premultiplyAlpha 'none', colorSpaceConversion 'none'). On the main thread each one
+ // first cost a Blob copy of its bytes (~0.15 s of a 4x phone on Mars) and a decode scheduled behind the parse.
++// #10584: each is shrunk here to the size the page keeps, so that no full-size picture travels to the page and back, and
++// has a key: the same bytes at the same size are the same picture. One the page was given already is not decoded again
++// ([index, null, key]); should the page have let go of it, three decodes it.
++const CAPS = ${JSON.stringify(FULL ? {} : FILE_CAP)}, given = new Set();
++function sizesOf(json) {
++  const caps = new Map(), use = (ref, cap) => {
++    const t = ref && cap && json.textures && json.textures[ref.index]; if (!t) return;
++    const x = t.extensions || {}, i = [x.EXT_texture_webp, x.EXT_texture_avif, t].map((o) => o && o.source).find((v) => v !== undefined);
++    if (i !== undefined) caps.set(i, Math.max(caps.get(i) || 0, cap));
++  };
++  for (const m of json.materials || []) { for (const k in CAPS) use(m[k] || (m.pbrMetallicRoughness || {})[k], CAPS[k]); }
++  return caps;
++}
++const longest = new Map();   // of the pictures decoded so far, by their bytes: one that is small already is the same picture for every use
++async function picture(i, bytes, type, cap) {
++  let sha;
++  try { sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join(''); } catch (e) { /* no digest on an insecure page */ }
++  const keyOf = () => sha && sha + '@' + (cap && longest.get(sha) > cap ? cap : '');
++  if (longest.has(sha) && given.has(keyOf())) return [i, null, keyOf()];
++  const whole = await createImageBitmap(new Blob([bytes], { type }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }), side = Math.max(whole.width, whole.height);
++  if (sha) longest.set(sha, side);
++  if (!cap || side <= cap) return [i, whole, keyOf()];
++  try {
++    const k = cap / side, w = Math.max(1, Math.round(whole.width * k)), h = Math.max(1, Math.round(whole.height * k)), small = await createImageBitmap(whole, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high', premultiplyAlpha: 'none' });
++    whole.close(); return [i, small, keyOf(), Math.max(w, h)];
++  } catch (e) { return [i, whole]; }   // the page shrinks it, so it is nobody else's
++}
+ async function decodeImages(buf, n) {
+   try {
+     if (typeof createImageBitmap !== 'function' || n < 28) return [];
+@@ -23,11 +51,11 @@ async function decodeImages(buf, n) {
+     if (bin + 8 > n || dv.getUint32(bin + 4, true) !== 0x004E4942) return [];
+     const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jl))), b0 = bin + 8, b1 = b0 + dv.getUint32(bin, true);
+     if (b1 > n || (json.buffers && json.buffers[0] && json.buffers[0].uri !== undefined)) return [];
+-    const jobs = (json.images || []).map((im, i) => {
++    const caps = sizesOf(json), jobs = (json.images || []).map((im, i) => {
+       const bv = im && im.bufferView !== undefined && json.bufferViews ? json.bufferViews[im.bufferView] : null;
+       if (!bv || (bv.buffer || 0) !== 0 || !/^image\\/(png|jpeg|webp)$/.test(im.mimeType || '')) return null;
+       const off = b0 + (bv.byteOffset || 0); if (off + bv.byteLength > b1) return null;
+-      return createImageBitmap(new Blob([new Uint8Array(buf, off, bv.byteLength)], { type: im.mimeType }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).then((b) => [i, b], () => null);
++      return picture(i, new Uint8Array(buf, off, bv.byteLength), im.mimeType, caps.get(i)).catch(() => null);
+     }).filter(Boolean);
+     return (await Promise.all(jobs)).filter(Boolean);
+   } catch (e) { return []; }
+@@ -131,9 +159,11 @@ self.onmessage = async (ev) => {
+   const send = async (out, viaCdn) => {
+     if (job.cancelled) return;
+     const images = decode ? await decodeImages(out.buffer, out.byteLength) : [];
+-    if (job.cancelled) { for (const [, bitmap] of images) bitmap.close(); return; }
+-    try { self.postMessage({ id, loaded: out.byteLength, buffer: out.buffer, images, ...(viaCdn ? { cdn: true } : {}) }, [out.buffer, ...images.map((x) => x[1])]); }
+-    catch (e) { for (const [, bitmap] of images) bitmap.close(); throw e; }
++    const drop = () => { for (const x of images) if (x[1]) x[1].close(); };
++    if (job.cancelled) return drop();
++    try { self.postMessage({ id, loaded: out.byteLength, buffer: out.buffer, images, ...(viaCdn ? { cdn: true } : {}) }, [out.buffer, ...images.map((x) => x[1]).filter(Boolean)]); }
++    catch (e) { drop(); throw e; }
++    for (const x of images) if (x[1] && x[2]) given.add(x[2]);
+   };
+   try {
+     const original = (signal) => fetch(url, { credentials: 'same-origin', signal });
+@@ -160,6 +190,8 @@ self.onmessage = async (ev) => {
+   finally { if (running.get(id) === job) running.delete(id); for (const ctl of job.requests) ctl.abort(); job.requests.clear(); }
+ };`;
+ 
++/** A picture of a file: its place there, decoded (null: the page was given the same one before), its key, its longest side if it was shrunk. */
++export type WorkerPicture = [index: number, bitmap: ImageBitmap | null, key?: string, shrunk?: number];
+ type Job = { url: string; resolve: (b: ArrayBuffer) => void; reject: (e: Error) => void; cleanup: () => void; posted: boolean };
+ let worker: Worker | null | undefined;
+ const stats = { delivered: 0, images: 0, failed: false, cdn: 0, get pending() { return jobs.size; } };   // probes (tools/speed)
+@@ -171,13 +203,13 @@ function start(): Worker | null {
+   try {
+     if (OFF || typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof location === 'undefined') return (worker = null);
+     const w = new Worker(URL.createObjectURL(new Blob([SRC], { type: 'text/javascript' })));
+-    w.onmessage = (ev: MessageEvent<{ id: number; total?: number | null; loaded?: number; buffer?: ArrayBuffer; images?: [number, ImageBitmap][]; error?: string; status?: number; cdn?: boolean }>) => {
++    w.onmessage = (ev: MessageEvent<{ id: number; total?: number | null; loaded?: number; buffer?: ArrayBuffer; images?: WorkerPicture[]; error?: string; status?: number; cdn?: boolean }>) => {
+       const m = ev.data, job = jobs.get(m.id);
+-      if (!job || worker !== w) { for (const [, bitmap] of m.images ?? []) bitmap.close(); return; }
++      if (!job || worker !== w) { for (const [, bitmap] of m.images ?? []) bitmap?.close(); return; }
+       if (m.error !== undefined) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, false); job.reject(Object.assign(new Error(`asset fetch failed: ${m.error} (${job.url})`), m.status ? { status: m.status } : {})); return; }
+       if (m.total !== undefined) assetBytes.headers(job.url, m.total);
+       if (m.loaded !== undefined) assetBytes.progress(job.url, m.loaded);
+-      if (m.buffer) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, true); stats.delivered++; if (m.cdn) stats.cdn++; stats.images += m.images?.length ?? 0; if (m.images?.length) decoded.set(m.buffer, new Map(m.images)); job.resolve(m.buffer); }
++      if (m.buffer) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, true); stats.delivered++; if (m.cdn) stats.cdn++; stats.images += m.images?.length ?? 0; if (m.images?.length) decoded.set(m.buffer, m.images); job.resolve(m.buffer); }
+     };
+     // a worker that cannot run (blocked blob: URLs) fails every pending job; later loads use FileLoader
+     w.onerror = () => { if (worker !== w) return; worker = null; stats.failed = true; w.terminate(); for (const [id, job] of jobs) { jobs.delete(id); job.cleanup(); assetBytes.done(job.url, false); job.reject(Object.assign(new Error(`asset worker unavailable (${job.url})`), { unavailable: true })); } };
+@@ -186,9 +218,9 @@ function start(): Worker | null {
+   } catch { return (worker = null); }
+ }
+ 
+-/** Images the worker decoded for a GLB it delivered (image index -> bitmap), for GLTFLoader (gltf-assets.ts). */
+-const decoded = new WeakMap<ArrayBuffer, Map<number, ImageBitmap>>();
+-export function decodedImagesOf(buffer: ArrayBuffer): Map<number, ImageBitmap> | null { return decoded.get(buffer) ?? null; }
++/** Images the worker decoded for a GLB it delivered, for GLTFLoader (gltf-assets.ts). */
++const decoded = new WeakMap<ArrayBuffer, WorkerPicture[]>();
++export function decodedImagesOf(buffer: ArrayBuffer): WorkerPicture[] | null { return decoded.get(buffer) ?? null; }
+ 
+ /** Start the worker early (the viewer's mount): its startup needs a main-thread turn, which a phone's arrival build
+  *  would otherwise not give it until its downloads are already late. */
+diff --git a/apps/web/src/gen-mesh/equal-pictures.test.ts b/apps/web/src/gen-mesh/equal-pictures.test.ts
+new file mode 100644
+index 0000000000..44cf1160a9
+--- /dev/null
++++ b/apps/web/src/gen-mesh/equal-pictures.test.ts
+@@ -0,0 +1,63 @@
++// #10584: the download worker shrinks a model's pictures as it decodes them, and equal ones are one picture on the page.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { SRC, type WorkerPicture } from './asset-fetch.ts';
++import { isShrunk, keepBytes, leavePicture, takePicture, wear } from './model-pictures.ts';
++
++type Fake = { width: number; height: number; closed: boolean; close(): void };
++const fake = (width: number, height: number): Fake => ({ width, height, closed: false, close() { this.closed = true; } });
++/** A model file with only pictures: each one's bytes are its size in points, and `use` says what the material takes it for. */
++function file(pictures: { size: [number, number]; use: string; webp?: boolean }[]): Uint8Array {
++  const bin = new Uint8Array(new Uint16Array(pictures.flatMap((p) => p.size)).buffer);
++  const json = { asset: { version: '2.0' }, images: pictures.map((_, i) => ({ bufferView: i, mimeType: 'image/webp' })), bufferViews: pictures.map((_, i) => ({ buffer: 0, byteOffset: i * 4, byteLength: 4 })),
++    textures: pictures.map((p, i) => (p.webp ? { extensions: { EXT_texture_webp: { source: i } } } : { source: i })),
++    materials: pictures.map((p, i) => (p.use === 'baseColorTexture' || p.use === 'metallicRoughnessTexture' ? { pbrMetallicRoughness: { [p.use]: { index: i } } } : p.use ? { [p.use]: { index: i } } : {})) };
++  const text = new TextEncoder().encode(JSON.stringify(json)), j = new Uint8Array(Math.ceil(text.length / 4) * 4).fill(32); j.set(text);
++  const out = new Uint8Array(28 + j.length + bin.length), dv = new DataView(out.buffer);
++  dv.setUint32(0, 0x46546c67, true); dv.setUint32(4, 2, true); dv.setUint32(8, out.length, true); dv.setUint32(12, j.length, true); dv.setUint32(16, 0x4e4f534a, true); out.set(j, 20);
++  dv.setUint32(20 + j.length, bin.length, true); dv.setUint32(24 + j.length, 0x004e4942, true); out.set(bin, 28 + j.length); return out;
++}
++function worker(noShrink = false) {
++  const made: Fake[] = []; let decoded = 0, reply: (m: { images?: WorkerPicture[]; error?: string }) => void = () => {};
++  const self = { onmessage: null as unknown as (ev: { data: unknown }) => void, postMessage: (m: { buffer?: ArrayBuffer; error?: string }) => { if (m.buffer || m.error) reply(m); } };
++  const createImageBitmap = async (from: Blob | Fake, to: { resizeWidth?: number; resizeHeight?: number }) => {
++    if (from instanceof Blob) { decoded++; const [w, h] = new Uint16Array(await from.arrayBuffer()); made.push(fake(w, h)); } else { if (noShrink) throw new Error('no'); made.push(fake(to.resizeWidth!, to.resizeHeight!)); }
++    return made.at(-1)!;
++  };
++  let body = new Uint8Array();
++  new Function('self', 'fetch', 'createImageBitmap', SRC)(self, async () => new Response(body.slice(), { headers: { 'content-length': String(body.length) } }), createImageBitmap);
++  return { made, get decoded() { return decoded; }, async load(id: number, bytes: Uint8Array) {
++    body = bytes as Uint8Array<ArrayBuffer>; const m = await new Promise<{ images?: WorkerPicture[]; error?: string }>((done) => { reply = done; self.onmessage({ data: { id, url: 'https://fixture.invalid/m.glb', images: true } }); });
++    assert.equal(m.error, undefined); return (m.images ?? []).sort((a, b) => a[0] - b[0]);
++  } };
++}
++const sizes = (l: WorkerPicture[]) => l.map(([, b]) => b && [b.width, b.height]);
++
++test('each picture is shrunk to what the page keeps for its use, and no more', async () => {
++  const w = worker(), got = await w.load(1, file([{ size: [4096, 2048], use: 'baseColorTexture', webp: true }, { size: [2048, 2048], use: 'normalTexture' }, { size: [300, 200], use: 'emissiveTexture' }, { size: [2048, 2048], use: '' }]));
++  assert.deepEqual(sizes(got), [[1024, 512], [512, 512], [300, 200], [2048, 2048]]); assert.deepEqual(got.map((x) => x[3]), [1024, 512, undefined, undefined]);
++  assert.equal(w.made.filter((b) => b.closed).length, 2, 'the full-size ones are closed');
++});
++
++test('the same bytes at the same size come once; for another size they come again', async () => {
++  const w = worker(), [first] = await w.load(1, file([{ size: [2048, 2048], use: 'baseColorTexture' }]));
++  const [again] = await w.load(2, file([{ size: [2048, 2048], use: 'baseColorTexture' }])); assert.equal(again[1], null); assert.equal(again[2], first[2]); assert.equal(w.decoded, 1);
++  const [smaller] = await w.load(3, file([{ size: [2048, 2048], use: 'normalTexture' }])); assert.deepEqual(sizes([smaller]), [[512, 512]]); assert.notEqual(smaller[2], first[2]);
++  const [small] = await w.load(4, file([{ size: [64, 64], use: 'baseColorTexture' }])), [other] = await w.load(5, file([{ size: [64, 64], use: 'normalTexture' }])); assert.equal(other[1], null); assert.equal(other[2], small[2]);
++});
++
++test('one that could not be shrunk goes to the page whole and has no key', async () => {
++  const [p] = await worker(true).load(1, file([{ size: [2048, 2048], use: 'baseColorTexture' }])); assert.deepEqual([sizes([p])[0], p[2]], [[2048, 2048], undefined]);
++});
++
++test('two files with the same picture wear one source, each with a texture of its own', () => {
++  const a = fake(8, 8), b = fake(8, 8), first = takePicture(a as unknown as ImageBitmap, 'k')!, t = wear(first); keepBytes(t, () => new Blob(), async () => a as unknown as ImageBitmap, 512); leavePicture(first);
++  const second = takePicture(b as unknown as ImageBitmap, 'k')!, u = wear(second); u.colorSpace = THREE.SRGBColorSpace; leavePicture(second);
++  assert.equal(u.source, t.source); assert.notEqual(u, t); assert.equal(t.colorSpace, THREE.NoColorSpace); assert.deepEqual([a.closed, b.closed], [false, true]); assert.ok(isShrunk(u) && t.source.version === 1 && u.version === 1);
++  const third = takePicture(null, 'k')!; assert.equal(third.source, t.source); leavePicture(third); assert.equal(a.closed, false, 'still worn');
++});
++
++test('one that no texture took is closed, and forgotten', () => {
++  const a = fake(8, 8); leavePicture(takePicture(a as unknown as ImageBitmap, 'unused')!); assert.equal(a.closed, true); assert.equal(takePicture(null, 'unused'), null);
++});
+diff --git a/apps/web/src/gen-mesh/gltf-assets.ts b/apps/web/src/gen-mesh/gltf-assets.ts
+index a3f04cf7cc..0838d7393d 100644
+--- a/apps/web/src/gen-mesh/gltf-assets.ts
++++ b/apps/web/src/gen-mesh/gltf-assets.ts
+@@ -21,7 +21,8 @@ import { BASE } from '../base-path.ts';
+ import { mergeStatic } from './static-merge.ts';
+ import { preciseBounds } from './fast-geometry.ts';
+ import { addShadowProxy } from './shadow-proxy.ts';
+-import { captureTexturePreparation, compileModel, fitTextures, uploadTextures } from './texture-budget.ts';
++import { captureTexturePreparation, compileModel, fitTextures, inWorker, texturesOf, uploadTextures } from './texture-budget.ts';
++import { keepBytes, leavePicture, picturesBack, picturesForRoom, takePicture, type SharedPicture, wear } from './model-pictures.ts';
+ import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
+ import { levelSource, placeModel, type PlacedModel } from './placed-models.ts';
+ 
+@@ -40,7 +41,17 @@ const sources = new Map<string, string>();
+ export const setAssetSource = (sha: string, url: string) => { sources.set(sha, url); };
+ export const assetUrl = (sha: string, ext = 'glb') => (ext === 'glb' && sources.get(sha)) || apiPath(`/${ext === 'glb' ? 'asset-view' : 'assets'}/${sha}.${ext}`);
+ 
+-const cache = new Map<string, { p: Promise<GLTF>; by: GLTFLoader | null; settled: boolean }>();
++type Entry = { p: Promise<GLTF>; by: GLTFLoader | null; settled: boolean; card: WeakRef<THREE.WebGLRenderer> | null };
++const cache = new Map<string, Entry>();
++const cardOf = (r: THREE.WebGLRenderer | null | undefined) => (r ? new WeakRef(r) : null);
++/** A file already loaded, for the view that is there now: another view's card gets the pictures anew, and their decoded
++ *  copies were closed when the first one had them (model-pictures.ts). */
++function forThisView(e: Entry): Promise<GLTF> {
++  const r = captureTexturePreparation()?.renderer;   // none: a page that draws single pictures and does not say on which card (ContextView.ts, workbench.ts)
++  if (!e.settled || (r && e.card?.deref() === r)) return e.p;
++  e.card = cardOf(r);
++  return e.p = e.p.then(async (g) => { await picturesBack(texturesOf(g)); return g; });
++}
+ const failed = new Set<string>();
+ /** Load (once) and parse a GLB by sha. Rejects on 404 or a parse error; a failure is retried after 30 s.
+  *  A load still in flight on a loader that has since been replaced (LiveWorld re-mounts its scene on a new welcome and
+@@ -52,7 +63,7 @@ const loadLevel = (file: string) => { if (!/^[0-9a-f]{64}$/.test(file)) setAsset
+ function load(sha: string, prepare: (g: GLTF) => void): Promise<GLTF> {
+   const l = loader();
+   const hit = cache.get(sha);
+-  if (hit && (hit.settled || hit.by === l)) return hit.p;
++  if (hit && (hit.settled || hit.by === l)) return forThisView(hit);
+   // lane PERF (texture-budget.ts): oversized textures are fitted before upload, and uploads are paced across frames
+   const G = globalThis as unknown as { __assetStages?: Record<string, string>; __assetTimes?: Record<string, Record<string, number>> };
+   const st = (G.__assetStages ??= {}), times: Record<string, number> = ((G.__assetTimes ??= {})[sha] = { start: performance.now() });   // probes (tools/speed)
+@@ -60,7 +71,7 @@ function load(sha: string, prepare: (g: GLTF) => void): Promise<GLTF> {
+   // A download/resize may outlive its view. It may populate the shared asset cache, but must not prepare GPU work in
+   // whichever unrelated world happens to be current when it finishes.
+   const preparation = captureTexturePreparation();
+-  const entry: { p: Promise<GLTF>; by: GLTFLoader | null; settled: boolean } = { p: download(l, assetUrl(sha)).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; }), by: l, settled: false };
++  const entry: Entry = { card: cardOf(preparation?.renderer), p: download(l, assetUrl(sha)).then(async (g) => { stage('fit'); await fitTextures(g); await picturesForRoom(texturesOf(g)); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; }), by: l, settled: false };
+   cache.set(sha, entry);
+   // Only pending requests need their loader identity. A settled cache entry must not retain the old view through
+   // GLTFLoader.manager's progress callbacks; the shared parsed asset itself remains reusable.
+@@ -84,12 +95,14 @@ function download(l: GLTFLoader, url: string): Promise<GLTF> {
+ // Phone arrival round 2 (lane L3): images the download worker already decoded (asset-fetch.ts) become the parser's image
+ // sources, as GLTFLoader's own ImageBitmapLoader path would make them (Texture(bitmap), needsUpdate, the source's extras
+ // and mimeType; one source shared as clones). Anything else, or a non-ImageBitmap loader, takes three's path.
+-type Parser = { json: { images?: { mimeType?: string; extras?: unknown }[] }; sourceCache: Record<number, Promise<THREE.Texture>>; loadImageSource(i: number, loader: { isImageBitmapLoader?: boolean }): Promise<THREE.Texture> };
+-let pendingImages: Map<number, ImageBitmap> | null = null;
++type Parser = { json: { images?: { mimeType?: string; extras?: unknown; bufferView?: number }[]; bufferViews?: { byteOffset?: number; byteLength: number }[] }; extensions?: { KHR_binary_glTF?: { body: ArrayBuffer | null } }; sourceCache: Record<number, Promise<THREE.Texture>>; loadImageSource(i: number, loader: { isImageBitmapLoader?: boolean }): Promise<THREE.Texture> };
++let pendingImages: Map<number, { picture: SharedPicture; shrunk?: number }> | null = null;
+ const withImagePlugin = new WeakSet<GLTFLoader>();
+ function parseWithImages(l: GLTFLoader, buffer: ArrayBuffer, path: string): Promise<GLTF> {
+-  const images = decodedImagesOf(buffer);
+-  if (!images) return l.parseAsync(buffer, path);
++  const given = decodedImagesOf(buffer);
++  if (!given) return l.parseAsync(buffer, path);
++  const images = new Map<number, { picture: SharedPicture; shrunk?: number }>();
++  for (const [i, bitmap, key, shrunk] of given) { const picture = takePicture(bitmap, key); if (picture) images.set(i, { picture, shrunk }); }
+   if (!withImagePlugin.has(l)) {
+     withImagePlugin.add(l);
+     l.register((parser) => {
+@@ -97,12 +110,13 @@ function parseWithImages(l: GLTFLoader, buffer: ArrayBuffer, path: string): Prom
+       if (pre) {
+         const own = p.loadImageSource.bind(p);
+         p.loadImageSource = (i, loader) => {
+-          const bmp = pre.get(i);
+-          if (!bmp || loader.isImageBitmapLoader !== true) return own(i, loader);
++          const its = pre.get(i);
++          if (!its || loader.isImageBitmapLoader !== true) return own(i, loader);
+           if (p.sourceCache[i] !== undefined) return p.sourceCache[i].then((t) => t.clone());
+-          pre.delete(i);
+           const def = p.json.images![i];
+-          const t = new THREE.Texture(bmp); t.needsUpdate = true;
++          const t = wear(its.picture);
++          const body = p.extensions?.KHR_binary_glTF?.body, view = p.json.bufferViews?.[def.bufferView!];
++          if (body && view) keepBytes(t, () => new Blob([new Uint8Array(body, view.byteOffset ?? 0, view.byteLength)], { type: def.mimeType }), inWorker, its.shrunk);
+           if (def.extras !== undefined && typeof def.extras === 'object') Object.assign(t.userData, def.extras);
+           t.userData.mimeType = def.mimeType;
+           return (p.sourceCache[i] = Promise.resolve(t));
+@@ -115,7 +129,7 @@ function parseWithImages(l: GLTFLoader, buffer: ArrayBuffer, path: string): Prom
+   let parsed: Promise<GLTF>;
+   try { parsed = l.parseAsync(buffer, path); } finally { pendingImages = null; }
+   // bitmaps the parse did not take (an unused image, a texture through another loader) are released
+-  const release = () => { for (const b of images.values()) b.close(); images.clear(); };
++  const release = () => { for (const { picture } of images.values()) leavePicture(picture); images.clear(); };
+   return parsed.then((g) => { release(); return g; }, (e: unknown) => { release(); throw e; });
+ }
+ export function assetFailed(sha: string) { return failed.has(sha); }
+diff --git a/apps/web/src/gen-mesh/model-pictures.test.ts b/apps/web/src/gen-mesh/model-pictures.test.ts
+new file mode 100644
+index 0000000000..fc2d8bf445
+--- /dev/null
++++ b/apps/web/src/gen-mesh/model-pictures.test.ts
+@@ -0,0 +1,103 @@
++// #10584: a model's picture is closed once the card has it, and decoded again from its file for a card that asks anew.
++import test, { type TestContext } from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { holdPicture, keepBytes, ModelPicture, picturesBack, picturesForRoom, pictureStats, shrunkTo } from './model-pictures.ts';
++
++type Bitmap = { width: number; height: number; closed: boolean; close(): void };
++const bitmap = (width = 1024, height = 1024): Bitmap => ({ width, height, closed: false, close() { this.closed = true; this.width = this.height = 0; } });
++/** A card as three r187 fills one (WebGLTextures.uploadTexture): room by source and sampling, filled only when the data is ready. */
++function card() {
++  type Room = { version: number; shows: unknown };
++  let rooms = new Map<string, Room>(), seen = new WeakMap<THREE.Texture, { version: number; room: Room }>(), uploads = 0;
++  return { get uploads() { return uploads; },
++    /** A lost context comes back empty: three starts again with nothing on the card. */
++    lose() { rooms = new Map(); seen = new WeakMap(); },
++    draw(t: THREE.Texture) {
++      const own = seen.get(t); if (own?.version === t.version || t.version === 0) return own?.room.shows ?? null;
++      const key = `${t.source.id}|${t.wrapS}`; let room = rooms.get(key); if (!room) rooms.set(key, room = { version: -1, shows: null });
++      if (t.source.version !== room.version) {
++        const image = t.image as Bitmap; assert.ok(image.width > 0 && image.height > 0, 'room is made in the right size');
++        if (t.source.dataReady) { assert.equal(image.closed, false, 'never a closed picture'); room.shows = image; uploads++; }
++        room.version = t.source.version; t.onUpdate?.(t);
++      }
++      seen.set(t, { version: t.version, room }); return room.shows;
++    } };
++}
++function picture(t: TestContext, decoded: { file: Blob; cap: number }[] = [], fail = { times: 0 }) {
++  t.mock.timers.enable({ apis: ['setTimeout'] }); t.after(() => { t.mock.timers.tick(5000); });   // nothing left for the next test's clock
++  const first = bitmap(), tex = new ModelPicture(first as unknown as ImageBitmap); tex.needsUpdate = true;
++  keepBytes(tex, () => new Blob(['the file']), async (job) => { decoded.push(job); if (fail.times-- > 0) throw new Error('no'); return bitmap() as unknown as ImageBitmap; });
++  return { tex, first, decoded };
++}
++const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
++
++test('the decoded copy goes after the upload; the card keeps drawing it and nothing is decoded again', async (t) => {
++  const { tex, first, decoded } = picture(t), a = card(), was = pictureStats.bytes;
++  a.draw(tex); assert.equal(first.closed, false, 'not in the frame of the upload');
++  t.mock.timers.tick(2000);
++  assert.equal(first.closed, true); assert.deepEqual({ ...(tex.image as object) }, { width: 1024, height: 1024 });
++  assert.equal(pictureStats.bytes - was, 1024 * 1024 * 4);
++  a.draw(tex); await settle(); assert.equal(a.uploads, 1); assert.equal(decoded.length, 0);
++});
++
++test('a card without it (another view, a restored context) gets it again, at the size the page shrank it to', async (t) => {
++  const { tex, decoded } = picture(t); shrunkTo(tex, 1024); card().draw(tex); t.mock.timers.tick(2000);
++  const b = card(); assert.equal(b.draw(tex), null); await settle();
++  assert.equal(decoded.length, 1); assert.equal(decoded[0].cap, 1024); assert.equal(await decoded[0].file.text(), 'the file');
++  assert.ok(b.draw(tex), 'drawn'); t.mock.timers.tick(2000); assert.equal((tex.image as Bitmap).closed, undefined, 'and its copy goes again');
++  b.draw(tex); await settle(); assert.equal(decoded.length, 1);
++});
++
++test('a clone with another way of sampling, made after the copy went, is filled too', async (t) => {
++  const { tex, decoded } = picture(t), a = card(); a.draw(tex); t.mock.timers.tick(2000);
++  const other = tex.clone(); assert.ok(other instanceof ModelPicture); other.wrapS = THREE.MirroredRepeatWrapping;
++  a.draw(other); await settle(); assert.ok(a.draw(other)); assert.ok(a.draw(tex)); assert.equal(decoded.length, 1);
++});
++
++test('an update alone never decodes or uploads again; another sampling is decoded first, and the old one stays up meanwhile', async (t) => {
++  const { tex, decoded } = picture(t), a = card(), shown = a.draw(tex); t.mock.timers.tick(2000);
++  for (let i = 0; i < 3; i++) { tex.needsUpdate = true; assert.equal(a.draw(tex), shown); await settle(); }
++  assert.deepEqual([decoded.length, a.uploads], [0, 1]);
++  const same = tex.clone(); assert.equal(a.draw(same), shown, 'a clone wears what the card has'); await settle(); assert.equal(decoded.length, 0);
++  tex.wrapS = THREE.MirroredRepeatWrapping; tex.needsUpdate = true; assert.equal(a.draw(tex), shown, 'not blank while it is decoded');
++  await settle(); assert.equal(decoded.length, 1); assert.ok(a.draw(tex)); assert.equal(a.uploads, 2); assert.equal(a.draw(same), shown);
++});
++
++test('after a lost context every texture gets its picture again, clones and samplings alike, each file decoded once', async (t) => {
++  const { tex, decoded } = picture(t), a = card(), same = tex.clone(), other = tex.clone(); other.wrapS = THREE.MirroredRepeatWrapping;
++  const all = [tex, same, other]; for (const x of all) assert.ok(a.draw(x)); t.mock.timers.tick(2000);
++  a.lose(); for (const x of all) assert.equal(a.draw(x), null); await settle(); for (const x of all) assert.ok(a.draw(x)); assert.equal(decoded.length, 1);
++  t.mock.timers.tick(2000); assert.equal(tex.source.dataReady, false); a.lose(); for (const x of all) a.draw(x); await settle(); for (const x of all) assert.ok(a.draw(x), 'a second time too');
++});
++
++test('a decode that fails is tried again with the next upload', async (t) => {
++  const { tex, decoded } = picture(t, [], { times: 1 }); card().draw(tex); t.mock.timers.tick(2000);
++  card().draw(tex); await settle(); assert.equal(decoded.length, 1); assert.equal(tex.source.dataReady, false);
++  const c = card(); c.draw(tex); await settle(); assert.equal(decoded.length, 2); assert.ok(c.draw(tex));
++});
++
++test('pictures back before a new view draws: no empty frame, one decode for all who ask', async (t) => {
++  const { tex, decoded } = picture(t); card().draw(tex); t.mock.timers.tick(2000);
++  await Promise.all([picturesBack([tex]), picturesBack([tex, tex.clone()])]);
++  assert.equal(decoded.length, 1); assert.ok(card().draw(tex));
++  await picturesBack([new THREE.Texture(), tex]); assert.equal(decoded.length, 1);
++});
++
++test('a held picture stays decoded until it is let go', async (t) => {
++  const { tex, first } = picture(t), a = card(); a.draw(tex);
++  const letGo = await holdPicture(tex); t.mock.timers.tick(5000); assert.equal(first.closed, false);
++  letGo(); letGo(); card().draw(tex); t.mock.timers.tick(2000); assert.equal(first.closed, true);
++});
++
++test('a texture without a file keeps its picture', (t) => {
++  t.mock.timers.enable({ apis: ['setTimeout'] });
++  const image = bitmap(), plain = new ModelPicture(image as unknown as ImageBitmap); plain.needsUpdate = true;
++  card().draw(plain); t.mock.timers.tick(5000); assert.equal(image.closed, false);
++});
++
++test('a later file that wears a released picture in another sampling has it before it is shown; in the same one it asks for nothing', async (t) => {
++  const { tex, decoded } = picture(t), a = card(); a.draw(tex); t.mock.timers.tick(2000);
++  const same = tex.clone(); await picturesForRoom([same]); assert.equal(decoded.length, 0); assert.ok(a.draw(same));
++  const other = tex.clone(); other.wrapS = THREE.MirroredRepeatWrapping; await picturesForRoom([other]); assert.equal(decoded.length, 1); assert.ok(a.draw(other), 'at the first draw');
++});
+diff --git a/apps/web/src/gen-mesh/model-pictures.ts b/apps/web/src/gen-mesh/model-pictures.ts
+new file mode 100644
+index 0000000000..9d03849dce
+--- /dev/null
++++ b/apps/web/src/gen-mesh/model-pictures.ts
+@@ -0,0 +1,120 @@
++// The pictures of imported models, held once (#10584). A picture that is on the graphics card was also kept decoded by
++// the page, four bytes a point, for as long as the page was open. Now the decoded copy is closed once the card has it, and
++// the picture's file, which the model holds anyway and which is some twenty times smaller, is decoded again when a card
++// asks for it: a restored context, a new view, another renderer, a clone with another way of sampling.
++//
++// three reads `source.dataReady` before it fills a texture. With it false it makes the texture's room and leaves it empty,
++// and then calls the texture's onUpdate, which is where an empty one is noticed. Models shown again in a new view wait for
++// their pictures (gltf-assets.ts), so an empty one is only ever seen for a moment after a lost context.
++import * as THREE from 'three';
++
++type Source = THREE.Texture['source'];
++type Bytes = () => Blob;
++type Kept = { bytes: Bytes; cap: number; held: number; /** The ways of sampling a card has made room for. */ ways: Set<string>; /** On a card with an empty picture, until it is decoded. */ asked: Set<THREE.Texture>; failed: number; retry?: ReturnType<typeof setTimeout>; coming: Promise<void> | null };
++type Decode = (job: { file: Blob; cap: number }) => Promise<ImageBitmap>;
++const kept = new WeakMap<Source, Kept>();
++/** On the card since the last sweep; their decoded copies go together, when nothing more has been uploaded for a while. */
++const drawn = new Set<Source>();
++const AFTER_MS = 2000, AT_ONCE = 4;
++let decode: Decode | null = null, timer: ReturnType<typeof setTimeout> | undefined;
++/** Closed copies and their bytes, and pictures decoded a second time, since the page opened (probes). */
++export const pictureStats = { closed: 0, bytes: 0, again: 0 };
++
++/** A model's picture. A clone shares its source and is one too. */
++export class ModelPicture extends THREE.Texture {
++  constructor(image?: TexImageSource) { super(image as never); this.onUpdate = uploaded; }
++  /** Once the decoded copy is gone, an update alone does not ask for it: the card has the picture. Another way of sampling
++   *  needs it in new room, and then it is decoded first, while the card goes on showing what it has. */
++  override set needsUpdate(value: boolean) {
++    const k = value ? kept.get(this.source) : undefined;
++    if (!k || !gone(this.source)) super.needsUpdate = value;
++    else if (this.version === 0 || k.ways.has(wayOf(this))) this.version++;
++    else { k.asked.add(this); void again(this.source, k); }
++  }
++}
++/** What three keeps separate room on the card for (WebGLTextures.getTextureCacheKey). */
++const wayOf = (t: THREE.Texture) => [t.wrapS, t.wrapT, t.magFilter, t.minFilter, t.anisotropy, t.internalFormat, t.format, t.type, t.generateMipmaps, t.premultiplyAlpha, t.flipY, t.unpackAlignment, t.colorSpace].join();
++/** `t`'s picture can be decoded from `bytes` at any time, so its decoded copy may go. */
++export function keepBytes(t: ModelPicture, bytes: Bytes, by: Decode, cap = Infinity): void {
++  decode = by; if (!kept.has(t.source)) kept.set(t.source, { bytes, cap, held: 0, ways: new Set(), asked: new Set(), failed: 0, coming: null });
++}
++/** One picture as the download worker gave it, for every file that holds the same (#10584): the same bytes at the same
++ *  size share one source, so the card has them once, however many files bring them. */
++export type SharedPicture = { source: Source; key: string | undefined; files: number; worn: boolean };
++const byKey = new Map<string, WeakRef<SharedPicture>>(), sharedOf = new WeakMap<Source, SharedPicture>();
++/** The picture for a file being read: from its bitmap, or, with none, the one an earlier file brought. Null when that one
++ *  is gone. Each one taken is given back with `leavePicture` when the file has been read. */
++export function takePicture(bitmap: ImageBitmap | null, key?: string): SharedPicture | null {
++  const known = key ? byKey.get(key)?.deref() : undefined;
++  if (known) { bitmap?.close(); known.files++; return known; }
++  if (!bitmap) return null;
++  const p: SharedPicture = { source: new THREE.Texture(bitmap).source, key, files: 1, worn: false };
++  p.source.version = 1; sharedOf.set(p.source, p);   // held by its source, so it lives as long as any texture wears it
++  if (key) byKey.set(key, new WeakRef(p));
++  return p;
++}
++export function leavePicture(p: SharedPicture): void {
++  if (--p.files || p.worn) return;
++  if (p.key && byKey.get(p.key)?.deref() === p) byKey.delete(p.key);
++  (p.source.data as ImageBitmap | null)?.close?.();
++}
++/** A texture of its own for the material that asks, on the shared picture. */
++export function wear(p: SharedPicture): ModelPicture {
++  const t = new ModelPicture(); t.source = p.source; t.version = 1; p.worn = true;   // its own version only: the card is not asked to take the picture again
++  return t;
++}
++/** The page shrank this picture to `cap` points on its longer side: so it is when it is decoded again. */
++export function shrunkTo(t: THREE.Texture, cap: number): void { const k = kept.get(t.source); if (k) k.cap = cap; }
++/** `t`'s picture was shrunk before it came here, or by the page. */
++export const isShrunk = (t: THREE.Texture): boolean => Number.isFinite(kept.get(t.source)?.cap ?? Infinity);
++
++const gone = (s: Source) => s.dataReady === false;
++function uploaded(t: THREE.Texture): void {
++  const s = t.source, k = kept.get(s); if (!k) return;
++  k.ways.add(wayOf(t));
++  if (gone(s)) { k.asked.add(t); void again(s, k); return; }
++  // three counts a picture's uploads once for all its ways of sampling, so the room of the next one is only filled if the
++  // picture has changed since. Without this only the first came back after a lost context.
++  if (k.ways.size > 1) s.needsUpdate = true;
++  if (k.held) return;
++  drawn.add(s); clearTimeout(timer); timer = setTimeout(sweep, AFTER_MS);
++}
++function sweep(): void { timer = undefined; for (const s of drawn) close(s); drawn.clear(); }
++function close(s: Source): void {
++  const k = kept.get(s), image = s.data as ImageBitmap | null;
++  if (!k || k.held || gone(s) || typeof image?.close !== 'function' || !image.width) return;
++  const { width, height } = image;
++  s.data = { width, height }; s.dataReady = false; image.close();
++  pictureStats.closed++; pictureStats.bytes += width * height * 4;
++}
++
++let running = 0; const line: (() => void)[] = [];
++const turn = async () => { if (running >= AT_ONCE) await new Promise<void>((go) => line.push(go)); else running++; };
++const next = () => { const go = line.shift(); if (go) go(); else running--; };
++function again(s: Source, k: Kept): Promise<void> {
++  return k.coming ??= (async () => {
++    await turn();
++    try {
++      const image = await decode!({ file: k.bytes(), cap: k.cap });
++      s.data = image; s.dataReady = true; pictureStats.again++;
++      for (const t of k.asked) t.needsUpdate = true;
++      k.asked.clear(); k.failed = 0;
++    } catch {   // the card has made its room and does not ask twice, so it is tried again from here: after 1 s, 2 s, 4 s … 64 s
++      clearTimeout(k.retry); if (k.asked.size) k.retry = setTimeout(() => { if (gone(s)) void again(s, k); }, 1000 * 2 ** Math.min(k.failed++, 6));
++    } finally { next(); k.coming = null; }
++  })();
++}
++/** The decoded pictures of `textures` are there again, for a card that does not have them yet, and stay until it has them. */
++export async function picturesBack(textures: Iterable<THREE.Texture>): Promise<void> {
++  await Promise.all([...textures].map((t) => { const k = kept.get(t.source); drawn.delete(t.source); return k && gone(t.source) ? again(t.source, k) : undefined; }));
++}
++/** Of `textures`, the pictures an earlier file brought and the card has only in another way of sampling: decoded again before
++ *  the new file is shown, so that it never appears with an empty picture. */
++export const picturesForRoom = (textures: Iterable<THREE.Texture>): Promise<void> =>
++  picturesBack([...textures].filter((t) => !kept.get(t.source)?.ways.has(wayOf(t))));
++/** Keeps `t`'s decoded copy until the undo: whoever takes it off the card can show it again at once. */
++export async function holdPicture(t: THREE.Texture): Promise<() => void> {
++  const k = kept.get(t.source); if (!k) return () => {};
++  k.held++; drawn.delete(t.source); await picturesBack([t]);
++  let mine = true; return () => { if (mine) { mine = false; k.held--; } };
++}
+diff --git a/apps/web/src/gen-mesh/picture-sizes.ts b/apps/web/src/gen-mesh/picture-sizes.ts
+new file mode 100644
+index 0000000000..4205e087c4
+--- /dev/null
++++ b/apps/web/src/gen-mesh/picture-sizes.ts
+@@ -0,0 +1,5 @@
++// The longest side the page keeps of a model's pictures, by what they are for (why these sizes: texture-budget.ts).
++export const FULL = typeof location !== 'undefined' && new URLSearchParams(location.search).get('tex') === 'full';
++export const CAP: Record<string, number> = { map: 1024, emissiveMap: 1024, normalMap: 512, roughnessMap: 512, metalnessMap: 512, aoMap: 512, bumpMap: 512, alphaMap: 1024 };
++/** The same, by the names a glTF file gives them. */
++export const FILE_CAP = { baseColorTexture: CAP.map, metallicRoughnessTexture: CAP.roughnessMap, normalTexture: CAP.normalMap, occlusionTexture: CAP.aoMap, emissiveTexture: CAP.emissiveMap };
+diff --git a/apps/web/src/gen-mesh/shadow-proxy.ts b/apps/web/src/gen-mesh/shadow-proxy.ts
+index d88a727ac0..96f83ee14e 100644
+--- a/apps/web/src/gen-mesh/shadow-proxy.ts
++++ b/apps/web/src/gen-mesh/shadow-proxy.ts
+@@ -35,14 +35,14 @@ function nullMaterial(key: number) {
+   return m;
+ }
+ 
+-const opaque = new WeakMap<THREE.Texture, boolean>();
++const opaque = new WeakMap<THREE.Texture['source'], boolean>();   // by picture: a clone's is the same, and its decoded copy may be gone (model-pictures.ts)
+ let probe: OffscreenCanvasRenderingContext2D | null = null;
+ export const alphaStats = { checked: 0, opaque: 0, ms: 0 };
+ /** True when a texture's alpha is 255 everywhere (sampled nearest at ≤ 256 px a side, so holes under ~4 texels of a 1024
+  *  map can be missed: their shadow then comes out solid). Unknown images count as not opaque. */
+ function opaqueMap(t: THREE.Texture | null): boolean {
+   if (!t) return true;
+-  const hit = opaque.get(t); if (hit !== undefined) return hit;
++  const hit = opaque.get(t.source); if (hit !== undefined) return hit;
+   let ok = false;
+   const t0 = performance.now();
+   try {
+@@ -58,7 +58,7 @@ function opaqueMap(t: THREE.Texture | null): boolean {
+     }
+   } catch { ok = false; }
+   alphaStats.checked++; if (ok) alphaStats.opaque++; alphaStats.ms += performance.now() - t0;
+-  opaque.set(t, ok);
++  opaque.set(t.source, ok);
+   return ok;
+ }
+ 
+diff --git a/apps/web/src/gen-mesh/texture-budget.ts b/apps/web/src/gen-mesh/texture-budget.ts
+index 89c2b1f64e..01a9fff7fc 100644
+--- a/apps/web/src/gen-mesh/texture-budget.ts
++++ b/apps/web/src/gen-mesh/texture-budget.ts
+@@ -15,9 +15,9 @@
+ import * as THREE from 'three';
+ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+ import { arrivalGate } from './lazy-assets.ts';
++import { isShrunk, shrunkTo } from './model-pictures.ts';
++import { CAP, FULL } from './picture-sizes.ts';
+ 
+-const FULL = typeof location !== 'undefined' && new URLSearchParams(location.search).get('tex') === 'full';
+-const CAP: Record<string, number> = { map: 1024, emissiveMap: 1024, normalMap: 512, roughnessMap: 512, metalnessMap: 512, aoMap: 512, bumpMap: 512, alphaMap: 1024 };
+ const SLOTS = Object.keys(CAP);
+ 
+ /** One LiveWorld mount. Released tokens deliberately lose their scene and renderer references, even when an asset
+@@ -106,13 +106,14 @@ export async function fitTextures(g: GLTF): Promise<void> {
+   await Promise.all([...want].map(async ([t, cap]) => {
+     const im = t.image as ImageBitmap | HTMLImageElement | undefined;
+     const w = im?.width ?? 0, h = im?.height ?? 0;
++    if (isShrunk(t)) { remember(t, g); return; }   // by the download worker, as it decoded it (asset-fetch.ts); other files may wear it too
+     if (!w || !h || Math.max(w, h) <= cap) return;
+     const k = cap / Math.max(w, h);
+     const rw = Math.max(1, Math.round(w * k)), rh = Math.max(1, Math.round(h * k));
+     try {
+       const small = im instanceof ImageBitmap && worker() ? await resizeInWorker(im, rw, rh) : await createImageBitmap(im as ImageBitmap, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high', premultiplyAlpha: 'none' });
+       if (im !== small && typeof (im as ImageBitmap).close === 'function') { try { (im as ImageBitmap).close(); } catch { /* transferred */ } }
+-      t.image = small; t.needsUpdate = true;
++      t.image = small; t.needsUpdate = true; shrunkTo(t, Math.max(rw, rh));
+       remember(t, g);
+     } catch { /* keep the original */ }
+   }));
+@@ -178,14 +179,19 @@ export function uploadTexture(tex: THREE.Texture): Promise<void> {
+   const owner = current; if (!owner?.renderer) return Promise.resolve();
+   return new Promise((done) => { queue.push({ owner, tex, done }); if (scheduled === null) scheduled = requestAnimationFrame(pump); });
+ }
+-/** Upload a model's textures a few per frame; resolves when all are on the GPU (immediately without a renderer). */
+-export function uploadTextures(g: GLTF, owner = captureTexturePreparation()): Promise<void> {
+-  if (!owner?.renderer) return Promise.resolve();
++/** Every texture a model's materials wear. */
++export function texturesOf(g: GLTF): Set<THREE.Texture> {
+   const set = new Set<THREE.Texture>();
+   g.scene.traverse((o) => {
+     const m = o as THREE.Mesh; if (!m.isMesh) return;
+     for (const mat of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) for (const v of Object.values(mat)) if ((v as THREE.Texture)?.isTexture) set.add(v as THREE.Texture);
+   });
++  return set;
++}
++/** Upload a model's textures a few per frame; resolves when all are on the GPU (immediately without a renderer). */
++export function uploadTextures(g: GLTF, owner = captureTexturePreparation()): Promise<void> {
++  if (!owner?.renderer) return Promise.resolve();
++  const set = texturesOf(g);
+   // Traversal/material access can invoke user callbacks. Do not enqueue after such a callback releases this mount.
+   if (!set.size || !owner.renderer || current !== owner) return Promise.resolve();
+   return new Promise((resolve) => {
+diff --git a/apps/web/src/rendering/look/larger-maps.ts b/apps/web/src/rendering/look/larger-maps.ts
+index 589f1f62bc..2d81b9d360 100644
+--- a/apps/web/src/rendering/look/larger-maps.ts
++++ b/apps/web/src/rendering/look/larger-maps.ts
+@@ -3,6 +3,7 @@
+ import * as THREE from 'three';
+ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+ import { inWorker, mapFile, uploadTexture } from '../../gen-mesh/texture-budget.ts';
++import { holdPicture } from '../../gen-mesh/model-pictures.ts';
+ 
+ /** Largest side in pixels by material slot ({ map: 2048, roughnessMap: 2048 }); a slot not named keeps what it has. */
+ export type MapSizes = Readonly<Partial<Record<'map' | 'emissiveMap' | 'normalMap' | 'roughnessMap' | 'metalnessMap' | 'aoMap' | 'bumpMap' | 'alphaMap', number>>>;
+@@ -14,7 +15,7 @@ async function pictureOf(t: THREE.Texture, g: GLTF): Promise<Blob | null> {
+   return image?.bufferView === undefined ? null : new Blob([await g.parser.getDependency('bufferView', image.bufferView) as ArrayBuffer], { type: image.mimeType });
+ }
+ /** One larger copy of a texture: made once however many materials wear it, gone when the last lets go. */
+-type Raised = { small: THREE.Texture; size: number; big: THREE.Texture | null; users: Set<() => void> };
++type Raised = { small: THREE.Texture; size: number; big: THREE.Texture | null; users: Set<() => void>; letGo?: () => void };
+ const raisedOf = new WeakMap<THREE.Texture, Raised>(), smallOf = new WeakMap<THREE.Texture, THREE.Texture>();
+ async function decodeLarger(r: Raised, g: GLTF) {
+   const file = await pictureOf(r.small, g); if (!file || !r.users.size) return;
+@@ -24,7 +25,9 @@ async function decodeLarger(r: Raised, g: GLTF) {
+   smallOf.set(big, r.small);
+   const drop = () => { big.dispose(); image.close(); };
+   await uploadTexture(big);
+-  if (!r.users.size) return drop();
++  const letGo = await holdPicture(r.small);   // the usual one is ready to be shown again the moment the large one goes
++  if (!r.users.size) { letGo(); return drop(); }
++  r.letGo = letGo;
+   r.big = big;
+   for (const show of r.users) show();
+   r.small.dispose();   // its place on the card; whoever still draws it, or draws it again, uploads it again
+@@ -48,7 +51,7 @@ export function raiseMaps(material: THREE.Material, sizes: MapSizes): (() => voi
+       for (const slot of slots) if (maps[slot] && smallOf.get(maps[slot]) === small) maps[slot] = small;
+       mine.users.delete(show); if (mine.users.size) return;
+       if (raisedOf.get(small) === mine) raisedOf.delete(small);
+-      if (mine.big) { mine.big.dispose(); (mine.big.image as ImageBitmap).close(); mine.big = null; }
++      if (mine.big) { mine.big.dispose(); (mine.big.image as ImageBitmap).close(); mine.big = null; mine.letGo?.(); }
+     });
+   }
+   return undo.length ? () => { for (const u of undo) u(); } : undefined;
