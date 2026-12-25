@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Entity, StoredDef } from '@souls/world-compiler';
 import { arrivalMark } from '../arrival-marks.ts';
-import { arrivalGate, assetShown, covered, deferLoad, eagerShas, EAGER_BYTES, isEager, planEager, planLate } from './lazy-assets.ts';
+import type { MeshCtx } from './registry.ts';
+import { arrivalGate, assetShown, covered, deferLoad, dropLate, eagerShas, EAGER_BYTES, isEager, planEager, planLate } from './lazy-assets.ts';
 
 const sha = (c: string) => c.repeat(64), EYE = [0, 20, 60], AT = [0, 0, 0];
 const thing = (asset: string, at: [number, number, number], size = 6) => ({ def: { ref: `${asset[0]}@1`, make: { kind: 'mesh', asset }, size: { box: [size, size, size] } } as unknown as StoredDef, at, scale: 1 });
@@ -53,6 +54,27 @@ test('a world whose own models fill the plan opens as before', (t) => {
 test('the last planned model stands only after that time, a later one never comes: the card is told then', (t) => {
   const clock = page(t, [[sha('e'), 1000]]); late(thing(sha('a'), [0, 0, 0])); arrivalGate.ready(); clock.wait(2000); assert.equal(arrivalGate.pending(), true, 'a planned one is missing');
   let told = 0; t.after(arrivalGate.subscribe(() => told++)); assetShown(sha('e')); assert.equal(arrivalGate.pending(), false); assert.ok(told > 0, 'nothing else would take the card away in a page where nothing moves');
+});
+test('a thing that is taken away behind the card gives its place back; one that another thing still needs keeps it', (t) => {
+  page(t); const [a, b, c] = ['a', 'b', 'c'].map((x) => thing(sha(x), [0, 0, 0])); late(a, b); assetShown(sha('b'));
+  dropLate(() => [a.def]); assert.deepEqual(eagerShas(), [sha('a')], 'also one whose file has answered already'); assert.equal(arrivalGate.pending(), true);
+  dropLate(() => [{ ...c.def, make: { kind: 'mesh', asset: sha('c'), lod1: sha('a') } } as unknown as StoredDef]); assert.deepEqual(eagerShas(), [sha('a')], 'the lighter version of another');
+  let told = 0; t.after(arrivalGate.subscribe(() => told++)); dropLate(() => []); assert.deepEqual(eagerShas(), []); assert.equal(arrivalGate.pending(), false); assert.ok(told > 0, 'and the card is told');
+});
+/** A thing with a model of its own, as the layer draws one; its file comes, or is refused, when the test says so. */
+async function drawn(asset: string) {
+  (globalThis as { location?: unknown }).location ??= new URL('https://world.example/w/w/');
+  const { setAssetLoader } = await import('./gltf-assets.ts'), { meshFor } = await import('./registry.ts'); await import('./mesh.mesh.ts');
+  let come!: () => void, refuse!: (why: Error) => void; const file = new Promise((ok, no) => { come = () => ok({ scene: new THREE.Group(), animations: [] }); refuse = no; });
+  const back = setAssetLoader({ loadAsync: () => file, manager: { abortController: new AbortController(), itemStart() {}, itemEnd() {}, itemError() {} } } as never);
+  const ctx = { def: { name: 'camp-tent', make: { kind: 'mesh', asset }, size: { box: [6, 6, 6] }, components: {} }, entity: { id: `e_${asset[0]}` }, model: {}, materials: { get: () => new THREE.MeshBasicMaterial() } } as unknown as MeshCtx;
+  const world = new THREE.Group(), holder = meshFor(ctx.def)!.build!(ctx) as THREE.Object3D; world.add(holder);
+  return { holder, come, refuse, back, settled: async () => { for (let k = 0; k < 20; k++) await new Promise((done) => setImmediate(done)); } };
+}
+for (const [end, c] of [['is not there (404)', '7'], ['comes after all', '8']] as const) test(`a thing that is taken away before its file has answered: the card goes when the file ${end}`, async (t) => {
+  page(t); late(thing(sha(c), [0, 0, 0])); const d = await drawn(sha(c)); t.after(d.back); await d.settled(); assert.equal(arrivalGate.pending(), true, 'it waits for the thing');
+  d.holder.removeFromParent(); await d.settled(); if (c === '7') d.refuse(new Error('404')); else d.come(); await d.settled();
+  assert.equal(arrivalGate.pending(), false, 'nobody else would tell the card');
 });
 test('a card that has gone never comes back', async (t) => {
   page(t); assert.equal(covered(), true); arrivalMark('card-done'); await Promise.resolve(); assert.equal(covered(), false); late(thing(sha('a'), [0, 0, 0])); assert.equal(arrivalGate.pending(), false); assert.deepEqual(eagerShas(), []);
