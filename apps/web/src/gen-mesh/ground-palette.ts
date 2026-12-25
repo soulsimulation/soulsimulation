@@ -23,8 +23,8 @@ const PAL: Record<GroundPalette, P> = {
   // Eden: the old world's muted olive turf (#8a9b6e, sandy shore #b6ae89). The viewer adds the Eden realism ground shader
   // (lush/dry fields, blade texture, straw flecks; WorldEdenRealism 'ground') on top — see groundRealismFor.
   meadow: { low: '#b6ae89', base: '#7f9062', high: '#7e8a6e', rock: '#8d8a84', snow: 150, snowC: '#f2f4f6', rockFrom: 0.75, noise: 0.03, shore: '#b6ae89' },
-  // the reddish orange-brown earth of a desert basin above its old shore: mottled as the playa is, in its own tones
-  clay: { low: '#8a7a66', base: '#a38970', high: '#9a8068', rock: '#8f6f55', rockFrom: 0.5, noise: 0, shore: '#9c8a74' },
+  // the pale earth of a desert basin above its old shore, grey-beige with a breath of pink: mottled as the playa is, in its own tones
+  clay: { low: '#8d8479', base: '#aaa298', high: '#9c9185', rock: '#8a7764', rockFrom: 0.5, noise: 0, shore: '#a29a90' },
   playa: { low: '#aaa8a2', base: '#b2b2b3', high: '#aaa392', rock: '#978d78', rockFrom: 0.5, noise: 0, shore: '#b4b4b1' },
 };
 /** Palettes whose terrain also takes the Eden realism ground shader (presentation only). */
