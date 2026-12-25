@@ -5,8 +5,8 @@
 //! below stand still: straight down from there it lies with an end too near the build for anybody to stand at, or, once
 //! it is over the build, up on it, where nobody on the ground reaches it. No ground ever leads to those places. So the
 //! place comes first where both who take it up by its ends have room and that is no higher than they carry it, straight
-//! down or beside, as far as brings it out from over anything, past where the last to hold it would reach: a restart
-//! takes it out of everybody's hands. Where there is none, the load goes down as any other does
+//! down or beside, as far as brings it out from over anything, past where the last to hold it would reach if it must: they
+//! let go of it as it sets off ([`Engine::out_of_hands`]). Where there is none, the load goes down as any other does
 //! ([`Engine::place_beside`]).
 use super::*;
 
@@ -15,6 +15,12 @@ pub(super) const NO_ROOM_TO_TAKE: &str = "carry.no-room-to-take";
 
 /// The room one who stands keeps from a box, µm: the walkers' ground is cut so far round it.
 const ROOM: i64 = (sim::ground::HUMAN_RADIUS + sim::ground::CUT_ROOM + 1) * 1000;
+
+/// Whether a load let down for `why` goes where it can be taken up again past the reach of those who still hold it: after
+/// a restart, or as one who held it is gone.
+pub(super) fn leaves_hands(why: &str) -> bool {
+    matches!(why, RESTARTED | "souls:partner-left")
+}
 
 /// How a load can be taken up again, seen from straight under where it is held.
 pub(super) struct TakenUp {
@@ -91,6 +97,45 @@ impl Engine {
         top.is_some_and(|top| up.reached(up.floor + top))
             && up.room(&fixed.seen_from(up.floor), [0, 0])
     }
+
+    /// Whether `carry`'s load, a build's, comes to rest where somebody who holds it would no longer reach it from where
+    /// they stand: down from a deck, or farther aside than they reach. It is in nobody's hands on the way there. `gone`:
+    /// the Soul whose leave lets it down, whose hold counts no more.
+    pub(super) fn out_of_hands(
+        &self,
+        c: &Controller,
+        tree: &Tree,
+        carry: &Carry,
+        gone: Option<Id>,
+    ) -> bool {
+        let activity = carry.activity;
+        let Some(h) = carry.hoist.filter(
+            |h| matches!(h.phase, sim::activity::carry::Phase::Release(why) if leaves_hands(why)),
+        ) else {
+            return false;
+        };
+        let Some(mut on) = holds_on(tree, activity)
+            .filter(|on| on.phase == grips::CARRY && on.load == carry.board)
+            .filter(|_| steps::member_parent(tree, activity).is_some())
+        else {
+            return false;
+        };
+        let members = self.activities.everyone(activity).unwrap_or_default();
+        on.holds.retain(|x| {
+            !(members.iter()).any(|m| m.body == x.body && Some(m.soul) == gone)
+        });
+        let reach = |b| {
+            sim::slots::standing_reach(c.build(b).unwrap_or(replica::kinds::sizes::Build::STANDARD))
+        };
+        let hands = self.contact_carriers(tree, carry.ground, activity, &on, reach);
+        hands.into_iter().any(|(ground, hand)| {
+            let reaches = |feet| {
+                let hand = crate::assembly::Carrier { feet, ..hand };
+                crate::assembly::out_of_reach(&[hand], h.to).is_ok()
+            };
+            !stands_on(tree, c, ground, hand.body).is_ok_and(reaches)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -106,7 +151,8 @@ mod tests {
         build: bool,
         boxes: &[[i64; 2]],
     ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
-        let_down_as(build, None, false, boxes)
+        let (down, ..) = let_down_as(build, None, false, boxes, RESTARTED);
+        down
     }
 
     /// As [`let_down`], for a build and with the rail found `high` µm over the ground by a restart, one of the two
@@ -117,15 +163,17 @@ mod tests {
         boxes: &[[i64; 2]],
     ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
         let at = (Vec3::new(0, high, 0), replica::pose::Quat::IDENTITY);
-        let_down_as(true, Some((at, Some(0))), alone, boxes)
+        let_down_as(true, Some((at, Some(0))), alone, boxes, RESTARTED).0
     }
 
+    /// What [`let_down`] gives, for `why`, and whether they still hold it as it sets off.
     fn let_down_as(
         build: bool,
         here: Option<Here>,
         alone: bool,
         boxes: &[[i64; 2]],
-    ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
+        why: &'static str,
+    ) -> ((Option<[i64; 2]>, TakenUp, Fixed, Vec<String>), bool) {
         let rail = r#"{"format": "souls-entry/1", "kind": "souls:board", "owner": "thing",
             "points": {"a": {"role": "grip", "at_mm": [-1200, 50, 0]},
                        "b": {"role": "grip", "at_mm": [1200, 50, 0]}},
@@ -160,7 +208,7 @@ mod tests {
         e.activities.next = tree.next();
         let fixed = Fixed::of(&tree, carry.ground).unwrap();
         let said = e.activities.stream.len();
-        let down = e.kept_over(&c, &mut tree, carry, here, RESTARTED, world);
+        let down = e.kept_or_down(&c, &mut tree, carry, here, why, world);
         let said = (e.activities.stream[said..].iter())
             .flat_map(|e| e.events.iter().flatten())
             .map(|v| match v.fields.get(&3) {
@@ -168,7 +216,12 @@ mod tests {
                 _ => v.name.as_str().to_owned(),
             })
             .collect();
-        (down.expect("it comes down").aside, up, fixed, said)
+        let mut down = down.expect("it comes down");
+        let aside = down.aside;
+        (e.broke_off(&c, &mut down, &mut tree, 6_000_000, here, why, None)).unwrap();
+        assert!(down.lowering());
+        let held = holds_on(&tree, crew).unwrap().phase == grips::CARRY;
+        ((aside, up, fixed, said), held)
     }
 
     #[test]
@@ -208,6 +261,22 @@ mod tests {
             let d = aside.expect("beside");
             assert!(up.room(&fixed, d), "{d:?}");
             assert_eq!(said, [NO_ROOM_TO_TAKE]);
+        }
+    }
+
+    /// The same with the other gone from the world and nobody else to hold it, and in both cases it is said that the one
+    /// left has let go as it sets off to where they do not reach it. One who does reach it holds it all the way down.
+    #[test]
+    fn i9142_a_builds_rail_leaves_the_hands_that_do_not_reach_its_place() {
+        let boxes = [[-500, 0], [500, 0]];
+        let high = |y| Some(((Vec3::new(0, y, 0), replica::pose::Quat::IDENTITY), Some(0)));
+        for why in [RESTARTED, "souls:partner-left"] {
+            let ((aside, up, fixed, _), held) = let_down_as(true, high(3_000_000), true, &boxes, why);
+            let d = aside.expect("beside");
+            assert!(up.room(&fixed, d), "{why}: {d:?}");
+            assert!(!held, "{why}: said to be held {d:?} off");
+            let ((aside, ..), held) = let_down_as(true, None, true, &[], why);
+            assert_eq!((aside, held), (None, true), "{why}");
         }
     }
 

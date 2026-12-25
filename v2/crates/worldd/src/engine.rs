@@ -1853,8 +1853,12 @@ fn hold_standing(
 }
 
 /// `activity`'s carriers let go of their grips as its load comes to rest (#5067): at once for a load set down at once,
-/// at the end of its set-down's track otherwise. A failure is said and changes nothing.
+/// at the end of its set-down's track otherwise, or as that begins when it leaves their hands (#9142,
+/// [`Engine::out_of_hands`]): said once. A failure is said and changes nothing.
 fn let_go(activities: &mut Activities, tree: &mut Tree, activity: Id, by: (Micros, Actor, Cause)) {
+    if holds_on(tree, activity).is_some_and(|h| h.phase == grips::RELEASED) {
+        return;
+    }
     if let Err(r) = regrip(activities, tree, activity, grips::RELEASED, None, by) {
         eprintln!(
             "worldd: the grips of {} were not let go: {r}",
@@ -4149,6 +4153,7 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn broke_off(
         &mut self,
+        c: &Controller,
         carry: &mut Carry,
         tree: &mut Tree,
         now: Micros,
@@ -4156,7 +4161,7 @@ impl Engine {
         why: &'static str,
         by: Option<(Id, Id)>,
     ) -> R<()> {
-        self.broke_off_with(carry, tree, now, here, why, by, BTreeMap::new())
+        self.broke_off_with(c, carry, tree, now, here, why, by, BTreeMap::new())
     }
 
     // An obstruction in a crew's account can become a wait shared with the whole build,
@@ -4173,6 +4178,7 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn broke_off_with(
         &mut self,
+        c: &Controller,
         carry: &mut Carry,
         tree: &mut Tree,
         now: Micros,
@@ -4205,7 +4211,14 @@ impl Engine {
                 Some((place, parent, met))
             })
             .flatten();
+        let began = !carry.lowering();
         break_off(carry, &mut self.activities, tree, now, here, why, by, more)?;
+        if began && self.out_of_hands(c, tree, carry, by.map(|b| b.1)) {
+            let word = by.map_or((now, Actor::World, Cause::World), |(i, s)| {
+                (now, Actor::Soul(s), Cause::Intent(i))
+            });
+            let_go(&mut self.activities, tree, carry.activity, word);
+        }
         if let Some((place, parent, met)) = short {
             self.count_set_down(tree, parent, place, (why, met), now);
         }
@@ -7939,7 +7952,7 @@ impl Engine {
         let Some(mut carry) = self.kept_over(c, tree, carry, None, why, world) else {
             return;
         };
-        if let Err(r) = self.broke_off(&mut carry, tree, now, None, why, None) {
+        if let Err(r) = self.broke_off(c, &mut carry, tree, now, None, why, None) {
             eprintln!("worldd: a held lift was not set down: {r}");
         }
         self.carries.insert(crew, carry);
@@ -8564,9 +8577,10 @@ impl Engine {
         }
         if up.is_some() {
             places.extend(found(None, up.as_ref(), false));
-            // A restart takes it out of everybody's hands. One who alone had it, being handed up, may reach no place
-            // where it can be taken up again: it goes there all the same, past nobody.
-            if places.is_empty() && why == RESTARTED {
+            // One who alone has it, being handed up, may reach no place where it can be taken up again: after a restart,
+            // or with the others gone, it goes there all the same, past nobody and out of their hands
+            // ([`Engine::out_of_hands`]).
+            if places.is_empty() && taken_up::leaves_hands(why) {
                 places.extend(found(None, up.as_ref(), true));
             }
         }
@@ -9055,7 +9069,7 @@ impl Engine {
             }
             return Ok(());
         };
-        if let Err(r) = self.broke_off(&mut carry, tree, now, here, why, Some(by)) {
+        if let Err(r) = self.broke_off(c, &mut carry, tree, now, here, why, Some(by)) {
             self.unhold(activity);
             return Err(r);
         }
@@ -9638,7 +9652,7 @@ impl Engine {
             return;
         };
         self.kept_judged.remove(&activity);
-        match self.broke_off(&mut carry, tr, now, here, why, None) {
+        match self.broke_off(c, &mut carry, tr, now, here, why, None) {
             Ok(()) => {
                 if carry.lowering() {
                     self.carries.insert(activity, carry);
@@ -10428,7 +10442,7 @@ impl Engine {
                     let found = self.kept.get(&a).copied().filter(|k| k.1.is_some());
                     let here = found.and_then(|k| k.1);
                     let load = carry.board;
-                    match self.broke_off_with(&mut carry, tr, now, here, why, None, more) {
+                    match self.broke_off_with(c, &mut carry, tr, now, here, why, None, more) {
                         // A crew's part set down is no longer its own (0.135 A2).
                         Ok(()) => {
                             if let Some((o, t)) = off {
@@ -10478,7 +10492,7 @@ impl Engine {
                 };
                 let load = carry.board;
                 let more = self.kept_more.remove(&a).unwrap_or_default();
-                match self.broke_off_with(&mut carry, tr, now, here, why, None, more) {
+                match self.broke_off_with(c, &mut carry, tr, now, here, why, None, more) {
                     Ok(()) => {
                         if carry.lowering() {
                             self.carries.insert(a, carry);
@@ -10689,6 +10703,7 @@ impl Engine {
                 let more =
                     thing.map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
                 match self.broke_off_with(
+                    c,
                     &mut carry,
                     tr,
                     now,
@@ -11588,7 +11603,7 @@ impl Engine {
             let Some(mut carry) = self.kept_over(c, tree, carry, None, why, w) else {
                 continue;
             };
-            match self.broke_off(&mut carry, tree, now, None, why, Some(s.by)) {
+            match self.broke_off(c, &mut carry, tree, now, None, why, Some(s.by)) {
                 Ok(()) => {
                     if carry.lowering() {
                         self.carries.insert(activity, carry);

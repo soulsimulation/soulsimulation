@@ -8,6 +8,7 @@ use super::*;
 use replica::effects::read_id;
 use replica::rules::json::Value as J;
 use replica::world_model::show;
+use sim::activity::carry::grips::{self, Holds};
 use worldd::assembly::in_slot;
 
 const PLAN: &str = "construction/deck_row_2_storey_2.json";
@@ -41,6 +42,53 @@ fn floor(tag: &str, joins: u64, sheets: usize) -> Floor {
 
 /// As [`floor`], with the places from `first` on open and a loose part for each of the first `sheets` of them.
 fn open_from(first: usize, tag: &str, joins: u64, sheets: usize) -> Floor {
+    open_as(first, tag, joins, sheets, None, false)
+}
+
+/// The test world's facts with the ground west of the row falling away from it by 1 in 20, to 0.2 m down 5 m west of its
+/// middle, as wide as the row, and level where the loose parts lie.
+fn sloped() -> String {
+    let mut facts = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let J::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let (sx, sz) = (testworld::SITE_X / 1000, testworld::YARD_Z / 1000);
+    let mut tiles = Vec::new();
+    for tx in 1..=5i64 {
+        for tz in -4..=2i64 {
+            let mut heights = Vec::new();
+            for k in 0..=20 {
+                for i in 0..=20 {
+                    let (x, z) = (tx * 20 + i - sx, tz * 20 + k - sz);
+                    let mm: i32 = match (x, z.abs() <= 4) {
+                        (-8..=-6, true) => -65 * (x + 8) as i32,
+                        (-5..=-1, true) => 50 * (x + 1) as i32,
+                        _ => 0,
+                    };
+                    heights.extend(mm.to_le_bytes());
+                }
+            }
+            tiles.push(format!(
+                r#"{{"tx":{tx},"tz":{tz},"heights":"{}","classes":"{}"}}"#,
+                b64(&heights),
+                b64(&[0; 400])
+            ));
+        }
+    }
+    let ground = format!(r#"{{"tileM":20,"tiles":[{}]}}"#, tiles.join(","));
+    top.push(("ground".into(), json::parse(&ground).unwrap()));
+    facts.to_json()
+}
+
+/// As [`open_from`], for five of the `bodies` given if they are not all as usual, and on [`sloped`] ground if it is.
+fn open_as(
+    first: usize,
+    tag: &str,
+    joins: u64,
+    sheets: usize,
+    bodies: Option<[&str; 5]>,
+    slope: bool,
+) -> Floor {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -63,11 +111,17 @@ fn open_from(first: usize, tag: &str, joins: u64, sheets: usize) -> Floor {
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
         &d,
-        &testworld::generate(1, 0).unwrap().text,
+        &match slope {
+            true => sloped(),
+            false => testworld::generate(1, 0).unwrap().text,
+        },
         joins,
         (x / 1000 - 9, z / 1000),
         Some(&entries),
     );
+    if let Some(bodies) = bodies {
+        super::member_bay::install_presets(&w, bodies);
+    }
     let author = creator(0xe5);
     static_creator(&w, author.0);
     let socket = d.join("s");
@@ -283,11 +337,129 @@ fn i9142_one_below_leaves_a_joined_build_as_the_sheet_goes_up() {
     one.lay(1, Duration::from_secs(1_200));
 }
 
+impl Floor {
+    /// Those said to hold the one part now, by their number, which `crew` has.
+    fn holders(&self, crew: Id) -> Vec<usize> {
+        let (copy, _) = served_copy(&self.row.w);
+        let node = copy.tree().handle(crew).and_then(|h| copy.tree().node(h));
+        let grips = node.and_then(|n| n.fields().get(&grips::F_GRIPS).and_then(Holds::read));
+        let grips = grips.expect("a crew that holds its part");
+        let who = |b: Id| self.row.bodies.iter().position(|x| *x == b).unwrap();
+        grips.holds.iter().map(|h| who(h.body)).collect()
+    }
+
+    /// In the log's parts from `start` on, nobody is said to hold the one part, in `crew`'s hands, from where they do
+    /// not reach it.
+    fn held_in_reach(&self, start: usize, crew: Id) {
+        let w = &self.row.w;
+        let mut feet: BTreeMap<Id, Vec3> = BTreeMap::new();
+        let mut holds: Option<Holds> = None;
+        let (mut n, mut held, mut loose) = (0, 0, 0);
+        let (mut far, mut low) = (0, 0);
+        served_copy_by(w, &mut |copy, p| {
+            let t = copy.tree();
+            n += 1;
+            let Some(ground) = t.handle(w.ground) else {
+                return;
+            };
+            let part = t.handle(self.sheets[0]).and_then(|h| t.node(h));
+            if n > start && part.is_some_and(|n| n.parent() == Some(crew)) {
+                let pose = super::held_unstuck::carried_pose(t, self.sheets[0], w.ground).unwrap();
+                match holds.as_ref().filter(|h| h.phase != grips::RELEASED) {
+                    None => loose += 1,
+                    Some(h) => {
+                        held += 1;
+                        for h in &h.holds {
+                            let (at, f) = (pose.point(h.middle()).unwrap(), feet[&h.body]);
+                            far = far.max(((at.x - f.x).pow(2) + (at.z - f.z).pow(2)).isqrt());
+                            low = low.max(f.y - at.y);
+                        }
+                    }
+                }
+            }
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(h) = t.handle(pose.frame.node)
+                        && let Ok(x) = sim::ground::scene::xform_to(t, h, ground)
+                    {
+                        feet.insert(b, x.point(pose.position).unwrap());
+                    }
+                }
+            }
+            for ev in p.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                if ev.name.as_str() == grips::GRIPS && ev.fields.get(&1) == Some(&crew.to_value()) {
+                    holds = Holds::read(&Value::Map(ev.fields.clone()));
+                }
+            }
+        });
+        println!("HELD in {held} parts of the log, in nobody's hands in {loose}: {far} µm off, {low} µm below the feet");
+        assert!(
+            far <= 700_000 && low <= 500_000,
+            "said to be held from {far} µm off, {low} µm below the feet"
+        );
+    }
+}
+
+/// One of those who hold the sheet, the `which`th, is gone from the world with it `past` a point of its way up. It comes
+/// down where it can be taken up again, held by nobody from farther off than they reach, and the five left lay it.
+fn one_gone(tag: &str, which: usize, past: impl Fn(&Vec3) -> bool) {
+    let mut one = floor(tag, 6, 1);
+    let crew = one.goes(past);
+    let start = logged_all(&one.row.w).len();
+    let hold = one.holders(crew);
+    println!("Soul {} of {hold:?} is gone", hold[which]);
+    let hand = &mut one.row.hands[hold[which]];
+    hand.send_to(answers::LEAVE, None, BTreeMap::new());
+    let got = socket_end(&mut hand.s);
+    assert_eq!(got.kind, 1, "{got:?}");
+    left_the_world(&one.row.w, one.row.bodies[hold[which]], "a retire");
+    assert_eq!(tree_members(&one.row.w, one.build), Some(5));
+    one.lay(1, Duration::from_secs(1_200));
+    println!("told:\n{}", one.told().join("\n"));
+    one.held_in_reach(start, crew);
+}
+
+/// The two above hold it alone, and the first of them is gone.
+#[test]
+fn i9142_a_joined_build_lays_its_sheet_with_the_first_above_gone() {
+    one_gone("upper-gone-first", 0, |p| p.y > 3_000_000);
+}
+
+/// The two above hold it alone, and the second of them is gone.
+#[test]
+fn i9142_a_joined_build_lays_its_sheet_with_the_second_above_gone() {
+    one_gone("upper-gone-second", 1, |p| p.y > 3_000_000);
+}
+
+/// The one who holds it alone is gone.
+#[test]
+fn i9142_a_joined_build_lays_its_sheet_with_the_last_to_hold_it_gone() {
+    let (x, high) = (testworld::SITE_X * 1000 - 700_000, 3_000_000);
+    one_gone("upper-gone-last", 0, |p| p.y > high && p.x > x);
+}
+
 /// The world is started again as the one loose part, for the place `first`, has come `past` a point of its way up: it
 /// comes down from there, and the same five, whose joins stand, take it up again and put it in its place.
 fn started_again(tag: &str, first: usize, past: impl Fn(&Vec3) -> bool) {
-    let mut one = open_from(first, tag, 5, 1);
+    let one = again(open_from(first, tag, 5, 1), false, past);
+    let (start, had) = one.set_off(one.sheets[0]);
+    let place = served_copy(&one.row.w).0;
+    let place = (one.first as u64..)
+        .take(one.names.len())
+        .find(|k| in_slot(place.tree(), one.row.row, *k).is_some())
+        .unwrap();
+    let name = &one.names[place as usize - one.first];
+    (one.row).judge(start, had, one.sheets[0], name, true);
+}
+
+/// [`started_again`] with `one`, whoever they are and wherever they stand. If one `leaves`, that is the first of those
+/// who hold it, as soon as the world is there again: out of the build once the part is down, not before.
+fn again(mut one: Floor, leaves: bool, past: impl Fn(&Vec3) -> bool) -> Floor {
     let crew = one.goes(past);
+    let start = logged_all(&one.row.w).len();
+    let hold = one.holders(crew);
+    println!("held by {hold:?}");
+    let sent = one.row.hands[hold[0]].sequence;
     let w = &one.row.w;
     let tick = world_tick(w);
     one.row.hands.clear();
@@ -299,6 +471,18 @@ fn started_again(tag: &str, first: usize, past: impl Fn(&Vec3) -> bool) {
     one.row.server = super::deck_kinds::member_part::restart_on_time(w, tick);
     one.row.server.line("listening ", 120);
     let served = std::time::Instant::now();
+    if leaves {
+        let (w, who) = (&one.row.w, hold[0]);
+        let mut hand = Hand::new(&w.dir.with_file_name("r"), w, w.souls[who]);
+        hand.sequence = sent;
+        let all = tree_members(w, one.build).unwrap();
+        hand.send("activity:leave", one.build, BTreeMap::new());
+        let got = socket_end(&mut hand.s);
+        println!("LEFT after {:?}: {got:?}", served.elapsed());
+        assert_eq!(got.kind, 1, "{got:?}");
+        assert_eq!(tree_members(w, one.build), Some(all - 1));
+        assert_ne!(one.row.lies(one.sheets[0]).0, Some(crew), "left as it hung");
+    }
     let mut down = false;
     while !one.in_place() {
         if !down && one.row.lies(one.sheets[0]).0 != Some(crew) {
@@ -326,14 +510,8 @@ fn started_again(tag: &str, first: usize, past: impl Fn(&Vec3) -> bool) {
     println!("in its place after {:?}", served.elapsed());
     println!("told:\n{}", one.told().join("\n"));
     assert!(down, "it came down first");
-    let (start, had) = one.set_off(one.sheets[0]);
-    let place = served_copy(&one.row.w).0;
-    let place = (one.first as u64..)
-        .take(one.names.len())
-        .find(|k| in_slot(place.tree(), one.row.row, *k).is_some())
-        .unwrap();
-    let name = &one.names[place as usize - one.first];
-    (one.row).judge(start, had, one.sheets[0], name, true);
+    one.held_in_reach(start, crew);
+    one
 }
 
 /// Those below have let go of the sheet, and the two above hold it alone.
@@ -354,6 +532,41 @@ fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_in() {
 fn i9142_a_joined_build_lays_its_sheet_after_a_restart_as_one_alone_holds_it() {
     let (x, high) = (testworld::SITE_X * 1000 - 700_000, 3_000_000);
     started_again("upper-sheet-alone", FIRST, |p| p.y > high && p.x > x);
+}
+
+/// The one who holds it alone then asks to leave the build as soon as the world is there again.
+#[test]
+fn i9142_one_alone_leaves_right_after_a_restart() {
+    let (x, high) = (testworld::SITE_X * 1000 - 700_000, 3_000_000);
+    let six = open_from(FIRST, "upper-sheet-alone-leaves", 6, 1);
+    again(six, true, |p| p.y > high && p.x > x);
+}
+
+/// Five of the `bodies` given, or usual ones on sloped ground: the sheet is held by two, then by one alone.
+fn again_as(tag: &str, bodies: Option<[&str; 5]>, slope: bool) {
+    let (x, high) = (testworld::SITE_X * 1000, 3_000_000);
+    for (n, from) in [-9_000_000, -700_000].into_iter().enumerate() {
+        let one = open_as(FIRST, &format!("{tag}-{n}"), 5, 1, bodies, slope);
+        again(one, false, |p| p.y > high && p.x > x + from);
+    }
+}
+
+/// Bodies 2.00 m tall.
+#[test]
+fn i9142_tall_bodies_lay_their_sheet_after_a_restart() {
+    again_as("upper-tall", Some(["tall"; 5]), false);
+}
+
+/// Bodies wider than most.
+#[test]
+fn i9142_wide_bodies_lay_their_sheet_after_a_restart() {
+    again_as("upper-wide", Some(["wide"; 5]), false);
+}
+
+/// The ground falls away from the row where the sheet comes down.
+#[test]
+fn i9142_a_sheet_comes_down_on_a_slope_after_a_restart() {
+    again_as("upper-slope", None, true);
 }
 
 /// A 2x4 on its way up to the same floor.
