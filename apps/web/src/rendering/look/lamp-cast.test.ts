@@ -113,3 +113,14 @@ void test('after a jump of the eye it looks at once, though no time went by', ()
   all.look(scene, new THREE.Vector3(1, 1, 3), () => false, 0, true); assert.deepEqual(seen(), [0]);
   all.look(scene, new THREE.Vector3(60, 1, 3), () => false, 0, true); assert.ok(seen().includes(60));
 });
+
+void test('the plants of a batch throw a shade, each copy its own; what is marked as not drawn, or taken out, does not', () => {
+  const batch = new THREE.BatchedMesh(8, 200, 400, new THREE.MeshStandardMaterial()), pot = new THREE.BoxGeometry(100, 200, 100), low = new THREE.SphereGeometry(100, 8, 6), unit = 0.002; // as grown plants keep their points: large numbers, small scale
+  const kinds = [batch.addGeometry(pot), batch.addGeometry(low)], at = (i: number, x: number, s = 1) => batch.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, 0.2 * s, 0), new THREE.Quaternion(), new THREE.Vector3(unit * s, unit * s, unit * s)));
+  const [a, b, c, hidden] = [kinds[0], kinds[1], kinds[0], kinds[1]].map((k) => batch.addInstance(k)); at(a, 0); at(b, 3); at(c, 6, 2); at(hidden, 9); batch.setVisibleAt(hidden, false); batch.castShadow = true;
+  const old = thing(0.4, 0.4, 0.4, [0, 0.2, 0]); old.userData.undrawn = true;
+  const scene = sceneOf(old), all = new CastBodies(), seen = () => [...all.now(1e3)].map((h) => [Math.round(h.at.x), +h.wide.toFixed(2), +h.high.toFixed(2)]).sort((p, q) => p[0] - q[0]); scene.add(batch); scene.updateMatrixWorld(true);
+  all.look(scene, new THREE.Vector3(0, 1, 3), () => false, 0, true); const [one, two, three, ...more] = seen(); assert.equal(more.length, 0, 'three of them');
+  assert.deepEqual([one[0], two[0], three[0]], [0, 3, 6]); assert.ok(Math.abs(one[1] - 0.113) < 0.01 && Math.abs(one[2] - 0.226) < 0.01, `a box: ${one}`); assert.ok(Math.abs(two[1] - 0.2) < 0.03 && Math.abs(two[2] - 0.2) < 0.03, `a ball: ${two}`); assert.ok(Math.abs(three[2] / one[2] - 2) < 0.05, 'twice as large');
+  batch.deleteInstance(b); assert.deepEqual(seen().map((h) => h[0]), [0, 6], 'gone before the next search');
+});

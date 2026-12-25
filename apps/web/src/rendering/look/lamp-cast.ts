@@ -39,8 +39,11 @@ const SMALL = 0.2;
 
 export type CastBody = { at: THREE.Vector3; /** Half its width and height, metres. */ wide: number; high: number; /** 0 to 1: how far its shade has come. */ here: number };
 type Column = { at: THREE.Vector3; wide: number; high: number };
-type Held = CastBody & { mesh: THREE.Mesh; copy: number; /** Its middle, in the mesh's own measure. */ inside: THREE.Vector3; seen: number; /** Half the box round it, and how much of that the egg takes: now, and in the end. */ half: number; up: number; fills: number; own: number };
-const box = new THREE.Box3(), one = new THREE.Box3(), size = new THREE.Vector3(), scale = new THREE.Vector3(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), back = new THREE.Matrix4();
+type Held = CastBody & { mesh: THREE.Mesh; copy: number; /** Its middle, in the mesh's own measure. */ inside: THREE.Vector3; seen: number; /** Half the width and height it goes over to. */ half: number; up: number };
+/** What a batch knows of its copies; three keeps it to itself (still-things.ts reads it too). */
+type Batch = THREE.BatchedMesh & { _instanceInfo: { active: boolean; visible: boolean; geometryIndex: number }[] };
+const isBatch = (mesh: THREE.Object3D): mesh is Batch => (mesh as THREE.BatchedMesh).isBatchedMesh === true;
+const box = new THREE.Box3(), one = new THREE.Box3(), size = new THREE.Vector3(), scale = new THREE.Vector3(), middle = new THREE.Vector3(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), back = new THREE.Matrix4();
 const placeOf = (mesh: THREE.Mesh, copy: number) => { if (copy < 0) return mesh.matrixWorld; (mesh as THREE.InstancedMesh).getMatrixAt(copy, matrix); return matrix.premultiply(mesh.matrixWorld); };
 /** The thing a mesh is a part of: the page's entity, or a body that floats. */
 function thingOf(mesh: THREE.Object3D): THREE.Object3D { for (let o: THREE.Object3D | null = mesh; o; o = o.parent) if (o.userData.entity !== undefined || o.userData.bodyModel !== undefined) return o; return mesh; }
@@ -86,6 +89,8 @@ export class CastBodies {
   private readonly lookedFrom = new THREE.Vector3(Infinity, 0, 0);
   /** How much each shape, or thing of several parts, keeps off: worked out once, a few in a search. */
   private readonly covers = new WeakMap<object, number>();
+  /** The shapes of a batch, by its list of corners: each as a shape of its own that shares the points. */
+  private readonly shapes = new WeakMap<object, Map<number, THREE.BufferGeometry>>();
   private readonly columns = new WeakMap<object, Map<string, Column[]>>();
   /** How long the last search took, ms. */
   took = 0;
@@ -96,51 +101,66 @@ export class CastBodies {
     if (now - this.lookedAt < AGAIN_MS && eye.distanceTo(this.lookedFrom) < JUMP) return;
     this.lookedFrom.copy(eye);
     const from = performance.now(), things = new Map<THREE.Object3D, { box: THREE.Box3; meshes: THREE.Mesh[] }>(); this.lookedAt = now; this.round++; this.until = whole ? Infinity : from + COVER_MS;
+    const mark = (mesh: THREE.Mesh) => {
+      if (isBatch(mesh)) { mesh._instanceInfo.forEach(({ active, visible, geometryIndex }, i) => { if (active && visible) this.keep(mesh, i, eye, this.shapeOf(mesh, geometryIndex)); }); return; }
+      const { geometry: g } = mesh; if (!g.boundingBox) g.computeBoundingBox(); if (!g.boundingSphere) g.computeBoundingSphere();
+      if ((mesh as THREE.InstancedMesh).isInstancedMesh) { for (let i = 0, n = (mesh as THREE.InstancedMesh).count; i < n; i++) this.keep(mesh, i, eye); return; }
+      if (ball.copy(g.boundingSphere!).applyMatrix4(mesh.matrixWorld).distanceToPoint(eye) >= LOOK) return;
+      const thing = thingOf(mesh); let w = things.get(thing); if (!w) things.set(thing, w = { box: new THREE.Box3(), meshes: [] });
+      w.box.union(one.copy(g.boundingBox!).applyMatrix4(mesh.matrixWorld)); w.meshes.push(mesh);
+    };
     const walk = (o: THREE.Object3D) => {
       if (!o.visible) return;
-      const mesh = o as THREE.Mesh; if (mesh.isMesh && mesh.castShadow && mesh.geometry?.attributes.position && !(mesh as unknown as THREE.BatchedMesh).isBatchedMesh) {
-        const { geometry: g } = mesh; if (!g.boundingBox) g.computeBoundingBox(); if (!g.boundingSphere) g.computeBoundingSphere();
-        if ((mesh as THREE.InstancedMesh).isInstancedMesh) { if (!not(mesh)) for (let i = 0, n = (mesh as THREE.InstancedMesh).count; i < n; i++) this.keep(mesh, i, eye); }
-        else if (ball.copy(g.boundingSphere!).applyMatrix4(mesh.matrixWorld).distanceToPoint(eye) < LOOK && !not(mesh)) {
-          const thing = thingOf(mesh); let w = things.get(thing); if (!w) things.set(thing, w = { box: new THREE.Box3(), meshes: [] });
-          w.box.union(one.copy(g.boundingBox!).applyMatrix4(mesh.matrixWorld)); w.meshes.push(mesh);
-        }
-      }
+      const mesh = o as THREE.Mesh; if (mesh.isMesh && mesh.castShadow && mesh.geometry?.attributes.position && !mesh.userData.undrawn && !not(mesh)) mark(mesh);
       for (const c of o.children) walk(c);
     };
     walk(scene);
     // a thing of many parts is one body; of one too large for that, each part that is small enough
-    for (const { box: b, meshes } of things.values()) { b.getSize(size); if (meshes.length > 1 && fits(Math.max(size.x, size.z) / 2, Math.sqrt(size.x * size.z) / 2, size.y / 2)) this.keep(meshes[0], -1, eye, b, meshes); else for (const m of meshes) this.keep(m, -1, eye); }
+    for (const { box: b, meshes } of things.values()) { b.getSize(size); if (meshes.length > 1 && fits(Math.max(size.x, size.z) / 2, Math.sqrt(size.x * size.z) / 2, size.y / 2)) this.keepAll(meshes, b); else for (const m of meshes) this.keep(m, -1, eye); }
     for (const [key, h] of this.held) if (h.seen !== this.round) this.held.delete(key);
     this.took = performance.now() - from;
   }
+  private shapeOf(mesh: Batch, which: number): THREE.BufferGeometry {
+    const { index, attributes: { position } } = mesh.geometry; let known = this.shapes.get(index ?? position); if (!known) this.shapes.set(index ?? position, known = new Map());
+    let g = known.get(which); if (g) return g;
+    const { start, count } = mesh.getGeometryRangeAt(which)!; g = new THREE.BufferGeometry(); g.setAttribute('position', position);
+    if (index) g.setIndex(new THREE.BufferAttribute(index.array.subarray(start, start + count), 1)); else { const own = new Uint32Array(count); for (let i = 0; i < count; i++) own[i] = start + i; g.setIndex(new THREE.BufferAttribute(own, 1)); }
+    g.boundingBox = mesh.getBoundingBoxAt(which, new THREE.Box3()); g.boundingSphere = mesh.getBoundingSphereAt(which, new THREE.Sphere()); known.set(which, g); return g;
+  }
   /** Until there was time for it a thing counts as a ball; then it goes over to its own size. */
   private cover(of: object, look: () => number) { let c = this.covers.get(of); if (c === undefined) { if (performance.now() > this.until) return 1; this.covers.set(of, c = look()); } return c; }
-  /** `all`: the box round the whole thing, when this mesh is one of its `parts`. */
-  private keep(mesh: THREE.Mesh, copy: number, eye: THREE.Vector3, all: THREE.Box3 | null = null, parts: readonly THREE.Mesh[] = []) {
-    const place = placeOf(mesh, copy), own = mesh.geometry.boundingBox!; if (copy >= 0 && ball.copy(mesh.geometry.boundingSphere!).applyMatrix4(place).distanceToPoint(eye) >= LOOK) return;
-    (all ? box.copy(all) : box.copy(own).applyMatrix4(place)).getSize(size); const high = size.y / 2; if (!(high > 0)) return;
+  private keep(mesh: THREE.Mesh, copy: number, eye: THREE.Vector3, shape = mesh.geometry) {
+    const place = placeOf(mesh, copy), own = shape.boundingBox!; if (copy >= 0 && ball.copy(shape.boundingSphere!).applyMatrix4(place).distanceToPoint(eye) >= LOOK) return;
+    box.copy(own).applyMatrix4(place).getSize(size); const high = size.y / 2; if (!(high > 0)) return;
     // turned about its height a box is no wider for it: its own sides say what it holds, and so how wide it is
-    let wide = Math.sqrt(size.x * size.z) / 2, long = Math.max(size.x, size.z) / 2; if (!all) { own.getSize(size).multiply(scale.setFromMatrixScale(place)); wide = Math.min(wide, Math.sqrt(size.x * size.y * size.z / (8 * high))); long = Math.min(long, Math.max(size.x, size.y, size.z) / 2); }
-    if (!fits(long, wide, high)) { if (!all && wide >= LEAST && long <= LARGEST / 2) this.cut(mesh, copy, place); return; }
-    const h = this.one(`${mesh.id}:${copy}`, mesh, copy);
-    h.half = wide; h.up = high; h.own = all ? this.cover(thingOf(mesh), () => coverOf(parts.map((m) => ({ shape: m.geometry, at: m.matrixWorld })), all)) : this.cover(mesh.geometry, () => coverOf([{ shape: mesh.geometry, at: null }], own));
-    h.fills ||= h.own; h.inside.copy(box.getCenter(h.at)).applyMatrix4(back.copy(place).invert());
+    let wide = Math.sqrt(size.x * size.z) / 2, long = Math.max(size.x, size.z) / 2; own.getSize(size).multiply(scale.setFromMatrixScale(place)); wide = Math.min(wide, Math.sqrt(size.x * size.y * size.z / (8 * high))); long = Math.min(long, Math.max(size.x, size.y, size.z) / 2);
+    if (fits(long, wide, high)) { const fills = this.cover(shape, () => coverOf([{ shape, at: null }], own)); this.one(`${mesh.id}:${copy}`, mesh, copy, own.getCenter(middle), wide * fills, high * fills); }
+    else if (wide >= LEAST && long <= LARGEST / 2) this.cut(mesh, copy, place, shape);
   }
-  private one(key: string, mesh: THREE.Mesh, copy: number): Held {
-    let h = this.held.get(key); if (!h) this.held.set(key, h = { mesh, copy, inside: new THREE.Vector3(), at: new THREE.Vector3(), wide: 0, high: 0, here: 0, seen: 0, half: 0, up: 0, fills: 0, own: 1 });
-    h.seen = this.round; return h;
+  /** The parts of one thing, and the box round all of them. */
+  private keepAll(parts: readonly THREE.Mesh[], round: THREE.Box3) {
+    const [mesh] = parts, fills = this.cover(thingOf(mesh), () => coverOf(parts.map((m) => ({ shape: m.geometry, at: m.matrixWorld })), round)); round.getSize(size);
+    this.one(`${mesh.id}:-1`, mesh, -1, round.getCenter(middle).applyMatrix4(back.copy(mesh.matrixWorld).invert()), Math.sqrt(size.x * size.z) / 2 * fills, size.y / 2 * fills);
   }
   /** A large thing's columns: worked out once for a shape and size, one in a search. */
-  private cut(mesh: THREE.Mesh, copy: number, place: THREE.Matrix4) {
-    let known = this.columns.get(mesh.geometry); if (!known) this.columns.set(mesh.geometry, known = new Map());
-    const large = scale.setFromMatrixScale(place).toArray().map((v) => v.toFixed(1)).join(); let all = known.get(large);
-    if (!all) { if (performance.now() > this.until) return; known.set(large, all = columnsOf(mesh.geometry, place.clone())); }
-    all.forEach(({ at, wide, high }, i) => { const h = this.one(`${mesh.id}:${copy}:${i}`, mesh, copy); h.inside.copy(at); h.half = wide; h.up = high; h.fills = h.own = 1; });
+  private cut(mesh: THREE.Mesh, copy: number, place: THREE.Matrix4, shape: THREE.BufferGeometry) {
+    let known = this.columns.get(shape); if (!known) this.columns.set(shape, known = new Map());
+    const large = scale.setFromMatrixScale(place).toArray().map((v) => v.toPrecision(2)).join(); let all = known.get(large);
+    if (!all) { if (performance.now() > this.until) return; known.set(large, all = columnsOf(shape, place.clone())); }
+    all.forEach(({ at, wide, high }, i) => this.one(`${mesh.id}:${copy}:${i}`, mesh, copy, at, wide, high));
+  }
+  /** `middle`: in the mesh's own measure. */
+  private one(key: string, mesh: THREE.Mesh, copy: number, middle: THREE.Vector3, wide: number, high: number) {
+    let h = this.held.get(key); if (!h) this.held.set(key, h = { mesh, copy, inside: new THREE.Vector3(), at: new THREE.Vector3(), wide, high, here: 0, seen: 0, half: 0, up: 0 });
+    h.inside.copy(middle); h.half = wide; h.up = high; h.seen = this.round;
   }
   /** Where they are in this frame. */
   now(dt: number): Iterable<CastBody> {
-    for (const h of this.held.values()) { h.at.copy(h.inside).applyMatrix4(placeOf(h.mesh, h.copy)); h.here = Math.min(1, h.here + dt / COME_S); h.fills += (h.own - h.fills) * (1 - Math.exp(-dt / COME_S)); h.wide = h.half * h.fills; h.high = h.up * h.fills; }
+    const near = 1 - Math.exp(-dt / COME_S);
+    for (const [key, h] of this.held) {
+      if (isBatch(h.mesh) && !h.mesh._instanceInfo[h.copy]?.active) { this.held.delete(key); continue; }
+      h.at.copy(h.inside).applyMatrix4(placeOf(h.mesh, h.copy)); h.here = Math.min(1, h.here + dt / COME_S); h.wide += (h.half - h.wide) * near; h.high += (h.up - h.high) * near;
+    }
     return this.held.values();
   }
 }
