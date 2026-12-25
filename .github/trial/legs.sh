@@ -36,6 +36,7 @@ case "$1" in
   pick) say pick cargo test --release -p sim --lib --locked --no-fail-fast -- many_ a_plan_over passes_on a_shut --nocapture --test-threads=4 ;;
   comers) say comers cargo test -p worldd --test driven --locked --no-fail-fast -- a_car_waits_for_whoever a_car_drives whoever_asks_all --nocapture --test-threads=3 ;;
   room) say room cargo test -p worldd --test driven --locked --no-fail-fast -- has_room cannot_come_to --nocapture --test-threads=3 ;;
+  yards) export FROM=12 YARDS=250; say yards cargo test --release -p sim --lib --locked -- it_says_no_way_only --nocapture ;;
   look) say look cargo test --release -p sim --lib --locked --no-fail-fast -- roads --nocapture ;;
   *) echo "no leg $1"; bad=1 ;;
 esac
