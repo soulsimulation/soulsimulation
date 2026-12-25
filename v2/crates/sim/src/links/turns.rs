@@ -134,8 +134,9 @@ pub struct State {
     /// A step two can pass on has stood still: somebody waited [`STEP_HELD`] while nobody was let in and the one let in
     /// came no [`NEARER`]. Its walkers go by its turns from then on (`walk::town`'s `link_seen`).
     pub stood: bool,
-    /// When the queue last moved, µs: a walker was let in, or the direction changed; at a step (#10258) only the first,
-    /// and not in place of one whose turn was taken back. The never-stuck ladder's clocks start again then (N10).
+    /// When the queue last moved, µs: a walker was let in, or the direction changed after somebody was; at a step
+    /// (#10258) only the first, and not in place of one whose turn was taken back. The never-stuck ladder's clocks start
+    /// again then (N10).
     pub moved: Option<Micros>,
     /// The last turn at a step was taken back, and nobody has been let in since.
     unused: bool,
@@ -261,13 +262,15 @@ impl Turns {
                 d => d,
             };
             if to != s.dir {
+                let went = s.dir.is_none() || s.entered > 0;
                 s.dir = to;
                 s.since = at;
                 s.entered = 0;
                 if let Some(to) = to {
-                    // Nobody has gone by it yet: at a step the turn may pass to and fro between two mouths full of
-                    // people with nowhere to go, and those who wait are still told.
-                    if !step {
+                    // A turn that nobody went by is no move of the queue: with somebody who stays by each end it passes
+                    // to and fro for ever, and those who wait are still told (#10258). At a step, between two mouths
+                    // full of people with nowhere to go, no change of sides is.
+                    if !step && went {
                         s.moved = Some(at);
                     }
                     s.timeline.push(Turn::Change {
