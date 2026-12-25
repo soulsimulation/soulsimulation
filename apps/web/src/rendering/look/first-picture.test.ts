@@ -109,6 +109,12 @@ void test('the cover does not stay for ever: after fifteen seconds the page wait
   const { held } = seen; assert.equal(frame(), false); assert.deepEqual([seen.held, seen.drawn], [held, 2 * drawn], 'and no hold after it');
 });
 
+void test('five seconds after the time is up the cover goes whatever happens, also when the page begins no frame any more', (t) => {
+  const { renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera); let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {});
+  begin(first, renderer); assert.equal(frame(), false); now += 15_100; Object.assign(first, { missed: 1 }); assert.equal(first.over(), false);
+  let gone = false; for (let s = 0; s < 9 && !gone; s++) { now += 1000; Object.assign(first, { missed: 1 }); gone = first.over(); if (gone) assert.ok(s >= 4 && s <= 6, `${s}`); } assert.ok(gone); assert.equal(first.waiting, false);
+});
+
 void test('a page that was in the background behind its cover: the cover goes with the whole picture, not with the few that a frame begins with', (t) => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera); let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {});
   for (let i = 0; i < 6; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }

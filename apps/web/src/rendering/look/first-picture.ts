@@ -12,6 +12,8 @@ const FIRST = 4, SHARE_MS = 300, SEEN_MS = 100, BEHIND_MS = 3000;
 /** After this long nothing is left out any more: the page waits for what is missing, as it does without all this, and the cover goes with that
  *  picture, never with the one before it. So too when the page comes back after a while in the background. */
 const LONGEST_MS = 15_000;
+/** And so long after that the cover goes whatever happens. */
+const LAST_MS = 5_000;
 /** The page draws the shadow of still things again this long after the last time (BAKE_REVISION_MS in ../SunShadowCache.ts), and the look's
  *  own keeper of them (still-sun.ts) is waited for so long. */
 const SHADE_MS = 200, SETTLES_MS = 600;
@@ -48,7 +50,7 @@ export class FirstPicture {
   /** When the cover began to wait, when this frame began, and since when the graphics process has been at the last programs. */
   private from = 0; private frameAt = 0; private marked = 0;
   private readonly shade = { missed: 0, drawn: 0, /** The last time one was left out (-Infinity: not looked at yet); 0: they are whole. */ since: 0, /** A pass was asked for. */ asked: false, whole: 0 };
-  private late = false; private waited = false; /** The time is up. */ private out = false;
+  private late = false; private waited = false; /** The time is up, and since when. */ private out = false; private outAt = 0;
   /** Asked for behind the cover and not ready yet, in the order of asking. */
   private readonly making = new Set<Program>();
   private renderer: THREE.WebGLRenderer | null = null;
@@ -91,7 +93,7 @@ export class FirstPicture {
   /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
   start(): boolean {
     if (!this.undo) return false;
-    this.from = 0; this.most = FIRST; this.waited = this.out = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
+    this.from = this.outAt = 0; this.most = FIRST; this.waited = this.out = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
     this.making.clear(); return this.waiting = true;
   }
   /** May this program be drawn with now? */
@@ -131,8 +133,8 @@ export class FirstPicture {
     const now = performance.now(), { shade } = this; this.from ||= now;
     if (shade.missed) shade.since = now; else if (shade.since && (shade.drawn ? this.frameAt - shade.since >= SHADE_MS : shade.asked)) { shade.since = 0; shade.whole = now; } // asked for and none drawn: nothing throws one
     if (shade.asked = !!shade.since) again(shade.missed > 0);
-    if (missed || shade.since || !settled() && now - shade.whole < SETTLES_MS) {
-      if (!this.out && now - this.from > LONGEST_MS) { this.out = true; if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); }
+    if ((missed || shade.since || !settled() && now - shade.whole < SETTLES_MS) && !(this.outAt && now - this.outAt > LAST_MS)) {
+      if (!this.out && now - this.from > LONGEST_MS) { this.out = true; this.outAt = now; if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); }
       return false;
     }
     this.waiting = this.out = false; this.most = 1; return true;
