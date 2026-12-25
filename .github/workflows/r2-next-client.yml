@@ -1,0 +1,255 @@
+# Trial, never merged: the Soul client to be published next (soul 2d733b0eddf0e7aeffc95740083869c305555f7b) with a world kit built here from this very commit of main.
+# Publishes nothing. Souls are made up, minds are fake, every world is started by its job.
+name: r2-cut
+on: { push: { branches: ['trial/r2-cut'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: 'trial/r2-cut', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 2d733b0eddf0e7aeffc95740083869c305555f7b, ENGINE: 8c10f7fdfec1d08967ba4d21fc296ce0e060b72f, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.38, KIT: '2.900' }
+jobs:
+  kit:
+    name: the client, built as its release builds it, kit 2.49
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: |
+          gh run download 51754697396 --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"; cd "$RUNNER_TEMP/kit" && sha256sum -c "souls-kit-$KIT.sha256" && grep -m1 '"commit"' kit.json | grep "$ENGINE"
+          for w in roamAt groundSheet; do n=$(tar xzOf "souls-kit-$KIT.tar.gz" --wildcards '*lib/replica.js' | grep -c "$w"); echo "$w in the built kit's replica.js: $n lines"; [ "$n" -gt 0 ]; done
+          git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout -q "$SOUL_SHA"
+          npm ci --no-audit --no-fund --silent && node tools/kit.mjs fetch && node tools/kit.mjs newer && node -p '"kit " + require("./kit/kit.json").version'; [ "$(node -p 'require("./kit/kit.json").version')" = 2.49 ]
+          node tools/release.mjs build --version "$NEXT" --commit "$SOUL_SHA" --out "$RUNNER_TEMP/kit/client.new"; rm -rf "$RUNNER_TEMP/kit/client"; mv "$RUNNER_TEMP/kit/client.new" "$RUNNER_TEMP/kit/client"; git log -1 --format='client %H %s'; cat "$RUNNER_TEMP/kit/client/release.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: r2-kit, path: '${{ runner.temp }}/kit', if-no-files-found: error, retention-days: 3 }
+  drive:
+    needs: kit
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'three Souls to Bombay Beach by name', parts: names, seats: '' }
+          - { name: 'the outing, the next client', parts: outing, seats: '' }
+          - { name: 'one car, 0.6.35 beside the next client', parts: mixed, seats: 'bo=old,cy=old' }
+          - { name: 'a creature that walks, 0.6.35 beside the next client', parts: creature, seats: 'bo=old' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The world, the page, and the two clients with their own kits
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          mkdir -p v2/target && tar xzf "$RUNNER_TEMP/kit/engine.tgz" -C v2/target
+          { echo "V2_BIN=$PWD/v2/target/release"; echo "SOULS_REPLICA_PKG=$PWD/v2/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$PWD/../target/wasm-load/pkg" npx vite build --logLevel warn)
+          git clone -q https://github.com/soulsimulation/soul.git "$RUNNER_TEMP/new"; cp -r "$RUNNER_TEMP/new" "$RUNNER_TEMP/old"
+          (cd "$RUNNER_TEMP/new" && git checkout -q "$SOUL_SHA" && npm ci --no-audit --no-fund --silent && node tools/kit.mjs fetch && git log -1 --format='next client %H %s')
+          (cd "$RUNNER_TEMP/old" && git checkout -q v0.6.35 && npm ci --no-audit --no-fund --silent && node tools/kit.mjs fetch && git log -1 --format='client 0.6.35 %H')
+          test -f "$RUNNER_TEMP/new/kit/lib/replica.js" && test -f "$RUNNER_TEMP/old/kit/lib/replica.js"
+      - name: Drive
+        timeout-minutes: 30
+        env: { PARTS: '${{ matrix.parts }}', SEATS: '${{ matrix.seats }}', MOST: 2600 }
+        run: OUT="$RUNNER_TEMP/out" NEW="$RUNNER_TEMP/new" OLD="$RUNNER_TEMP/old" node .github/trial/words.mjs
+
+  page:
+    needs: kit
+    name: rack bay, god mode and first day, engine ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy: { fail-fast: false, matrix: { engine: [main, '0.197'] } }
+    env: { PLAYWRIGHT_BROWSERS_PATH: '${{ github.workspace }}/.e2e/browsers' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ matrix.engine == 'main' && env.ENGINE || env.V197 }}" }
+      - run: git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD -- .github/trial && git log -1 --format='engine %H'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: The page, and the engine's programs (0.197's own from the published kit 2.48, which was built from it)
+        timeout-minutes: 30
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          if [ "${{ matrix.engine }}" = main ]; then
+            mkdir -p v2/target && tar xzf "$RUNNER_TEMP/kit/engine.tgz" -C v2/target; B="$PWD/v2/target/release" P="$PWD/v2/target/wasm-load/pkg"
+          else
+            mkdir "$RUNNER_TEMP/k248" && gh release download kit-2.48 --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-2.48.tar.gz' --output - | tar xzf - -C "$RUNNER_TEMP/k248"
+            grep -q "$V197" "$RUNNER_TEMP/k248/kit.json"; B="$RUNNER_TEMP/k248/bin/linux-x64" P="$RUNNER_TEMP/k248/lib"
+          fi
+          { echo "V2_BIN=$B"; echo "SOULS_REPLICA_PKG=$P"; echo "V2_REPLICA_PKG=$P"; } >> "$GITHUB_ENV"
+          timeout 840 pnpm assets:pull --quiet --set web,runtime
+          pnpm --filter web build > "$RUNNER_TEMP/web" 2>&1 || { tail -30 "$RUNNER_TEMP/web"; exit 1; }
+          pnpm build:viewer > "$RUNNER_TEMP/viewer" 2>&1 || { tail -30 "$RUNNER_TEMP/viewer"; exit 1; }
+          pnpm --filter @souls/web exec playwright install --with-deps chromium > "$RUNNER_TEMP/pw" 2>&1 || { tail -30 "$RUNNER_TEMP/pw"; exit 1; }
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$P" npx vite build --logLevel warn)
+      - name: God mode's usual edits, and a Soul that sees them
+        id: edits
+        timeout-minutes: 15
+        run: SOUL_CLIENT_RELEASE="$RUNNER_TEMP/kit/client/release.json" CREATURE=${{ matrix.engine == 'main' && '1' || '0' }} node .github/trial/edits.mjs edits "$RUNNER_TEMP/kit/client/client/soul.mjs" 7400 0 "$NEXT"
+      - name: Four Souls build the rack bay by one join each
+        if: always() && matrix.engine == 'main'
+        timeout-minutes: 20
+        run: SOUL_CLIENT_RELEASE="$RUNNER_TEMP/kit/client/release.json" node .github/trial/walk.mjs together "$RUNNER_TEMP/kit/client/client/soul.mjs" 8200 0,2,4,6 "$NEXT"
+      - name: The next client in the pinned one's place, as the pin will write it
+        if: always()
+        run: |
+          node .github/trial/pin.mjs .github/trial/pin-main.json "$RUNNER_TEMP/kit/client/release.json" > v2/client/release.json && head -12 v2/client/release.json
+          echo "SOUL_RELEASE_FROM=$RUNNER_TEMP/kit/client/soul-client-$NEXT.tar" >> "$GITHUB_ENV"
+          python3 .github/trial/names.py . && git diff --stat
+      - name: Pairing with a local world, and a throwaway copy of one, as the smoke job runs them
+        if: always() && matrix.engine == 'main'
+        timeout-minutes: 12
+        run: rc=0; node v2/tools/dev/pair.smoke.mjs || rc=1; node v2/tools/dev/copy.smoke.mjs || rc=1; exit $rc
+      - name: The first day, a scripted Soul. New world on the page, a Soul paired and approved on the card, drawn and followed
+        if: always()
+        timeout-minutes: 15
+        run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 'r2-page-${{ matrix.engine }}'
+          path: |
+            .local/rack-join/out
+            .local/e2e/ci/summary.json
+            .local/e2e/ci/shots/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 3
+
+  live:
+    needs: kit
+    name: on the live engine 0.197, every supported client and the next one
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ env.V197 }}' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: 0.197's programs from the published kit 2.48, the next client from this run
+        run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD -- .github/trial v2/client/test/compat/pinned/walk.test.mjs && git log -1 --format='engine %H'
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"
+          mkdir "$RUNNER_TEMP/k248" && gh release download kit-2.48 --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-2.48.tar.gz' --output - | tar xzf - -C "$RUNNER_TEMP/k248"; grep -q "$V197" "$RUNNER_TEMP/k248/kit.json"
+          for p in worldd gatewayd directoryd testworld; do echo "$(echo $p | tr a-z A-Z)=$RUNNER_TEMP/k248/bin/linux-x64/$p" >> "$GITHUB_ENV"; done
+          node .github/trial/pin.mjs .github/trial/pin-main.json "$RUNNER_TEMP/kit/client/release.json" > v2/client/release.json
+          echo "SOUL_RELEASE_FROM=$RUNNER_TEMP/kit/client/soul-client-$NEXT.tar" >> "$GITHUB_ENV"
+      - run: node v2/client/pin.mjs check
+      - name: Joins, walks, drives nothing, speaks, leaves, one line for each version
+        timeout-minutes: 18
+        working-directory: v2
+        run: |
+          cd client/test/compat/pinned && sed '/^for (const r of \[pin/,$d' walk.test.mjs > four.test.mjs && cat "$GITHUB_WORKSPACE/.github/trial/four-part.txt" >> four.test.mjs && node --check four.test.mjs && cd -
+          for k in 0 1; do WALK_PART=$k/2 node --test --test-reporter=tap client/test/compat/pinned/four.test.mjs > four$k.tap 2>&1 & done; wait
+          grep -hoE "(FOUR|WHY) .*" four?.tap | sort -V; grep -hE "^# (tests|pass|fail)" four?.tap; tail -5 four0.tap
+          [ "$(grep -hoE '^# FOUR [0-9.]+: joins yes.*walks yes.*drives yes.*speaks yes.*leaves yes' four?.tap | wc -l)" = "$(node -p '1 + require("./client/release.json").supported.length')" ]
+      - name: The walk with every supported client
+        if: always()
+        timeout-minutes: 18
+        working-directory: v2
+        run: |
+          for k in 0 1; do WALK_PART=$k/2 node --test --test-reporter=tap client/test/compat/pinned/walk.test.mjs > walk$k.tap 2>&1 & done; wait
+          grep -hE "^ *(ok|not ok) " walk?.tap | sort -t- -k2 -V; grep -hE -A24 "^ *not ok " walk?.tap || true; grep -hE "^# (tests|pass|fail)" walk?.tap
+          [ "$(grep -hE '^# fail 0$' walk?.tap | wc -l)" = 2 ]
+
+  pin:
+    needs: kit
+    name: what the engine's pull request that pins it will run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ env.ENGINE }}' }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The pin, as the command will write it, and the Souls' names
+        run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD -- .github/trial && git log -1 --format='engine %H'
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          mkdir -p v2/target && tar xzf "$RUNNER_TEMP/kit/engine.tgz" -C v2/target && ln -sfn release v2/target/debug
+          rm -rf v2/target/wasm-load/pkg && mv v2/target/wasm-vectors/pkg v2/target/wasm-load/pkg
+          for p in worldd gatewayd directoryd testworld; do echo "$(echo $p | tr a-z A-Z)=$PWD/v2/target/release/$p" >> "$GITHUB_ENV"; done
+          { echo "V2_BIN=$PWD/v2/target/release"; echo "SOUL_RELEASE_FROM=$RUNNER_TEMP/kit/client/soul-client-$NEXT.tar"; } >> "$GITHUB_ENV"
+          node .github/trial/pin.mjs .github/trial/pin-main.json "$RUNNER_TEMP/kit/client/release.json" > v2/client/release.json; python3 .github/trial/names.py .; git diff --stat; git diff | grep '^[+-]' | cut -c1-260
+      - name: The pick-up check
+        run: node v2/client/pin.mjs check && node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/pinned.test.mjs
+      - name: The walk with every supported client, and the meant act
+        if: always()
+        timeout-minutes: 15
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund --prefix packages zod@4.6.7
+          mkdir -p packages/node_modules/@souls && ln -sfn ../../ground packages/node_modules/@souls/ground && ln -sfn ../../generators packages/node_modules/@souls/generators
+          cd v2; for k in 0 1 2 3; do WALK_PART=$k/4 node --test --test-reporter=tap client/test/compat/pinned/walk.test.mjs > walk$k.tap 2>&1 & done; node --test --test-reporter=tap client/test/compat/pinned/meant.test.mjs > walk4.tap 2>&1 & wait
+          grep -hE "^ *(ok|not ok) " walk?.tap | sort -t- -k2 -V; grep -hE -A24 "^ *not ok " walk?.tap || true; grep -hE "^# (tests|pass|fail)" walk?.tap
+          [ "$(grep -hE '^# fail 0$' walk?.tap | wc -l)" = 5 ]
+      - name: The served client's tests
+        if: always()
+        timeout-minutes: 20
+        working-directory: v2
+        run: |
+          red=0; for t in client/served/{switch,served,safety,calendar,climb,ground-walk,speech}.test.mjs client/test/compat/pinned/mirror.test.mjs; do timeout 240 node --test --test-reporter=tap $t > one.tap 2>&1 && echo "GREEN $t" || { red=1; echo "RED $t"; grep -E "^ *not ok|error:|name-first" one.tap | cut -c1-500 | head -8; tail -3 one.tap | cut -c1-500; }; done; exit $red
+      - name: The tests that read the pinned client elsewhere
+        if: always()
+        timeout-minutes: 10
+        run: node --test tools/playtest/conference/owned-seats.test.mjs tools/playtest/arena/new-engine/new-engine.test.mjs
+  renew:
+    needs: kit
+    name: renewal from ${{ matrix.old }}, ${{ matrix.arm }}, engine ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { engine: main, old: 0.6.35, arm: still, by: renew2 }
+          - { engine: '0.197', old: 0.6.35, arm: still, by: renew2 }
+          - { engine: main, old: 0.6.37, arm: still, by: renew2 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ matrix.engine == 'main' && env.ENGINE || env.V197 }}" }
+      - run: git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD -- .github/trial && git log -1 --format='engine %H'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The engine's programs (0.197's own from the published kit 2.48, which was built from it), and the page
+        run: |
+          gh run download 51754697396 --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"; rm -rf "$RUNNER_TEMP/kit/client"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/now"; mv "$RUNNER_TEMP/now/client" "$RUNNER_TEMP/client"
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          if [ "${{ matrix.engine }}" = main ]; then
+            mkdir -p v2/target && tar xzf "$RUNNER_TEMP/kit/engine.tgz" -C v2/target; B="$PWD/v2/target/release" P="$PWD/v2/target/wasm-load/pkg"
+          else
+            mkdir "$RUNNER_TEMP/k248" && gh release download kit-2.48 --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-2.48.tar.gz' --output - | tar xzf - -C "$RUNNER_TEMP/k248"
+            grep -q "$V197" "$RUNNER_TEMP/k248/kit.json"; B="$RUNNER_TEMP/k248/bin/linux-x64" P="$RUNNER_TEMP/k248/lib"
+          fi
+          { echo "V2_BIN=$B"; echo "V2_REPLICA_PKG=$P"; } >> "$GITHUB_ENV"
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$P" npx vite build --logLevel warn)
+      - name: There and back, with nobody typing a command to renew it
+        timeout-minutes: 24
+        run: |
+          git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && git -C "$RUNNER_TEMP/soul" checkout -q "$SOUL_SHA" && (cd "$RUNNER_TEMP/soul" && npm install --no-audit --no-fund --silent)
+          SOUL_SRC="$RUNNER_TEMP/soul" node .github/trial/${{ matrix.by }}.mjs ${{ matrix.old }} "$RUNNER_TEMP/client/release.json" .github/trial/pin-main.json ${{ matrix.arm }}
+      - if: always()
+        run: tail -n 15 .local/r2-renew/*/world/logs/*.log | cut -c1-240 | tail -60
