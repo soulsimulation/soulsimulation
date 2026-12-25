@@ -182,7 +182,7 @@ class Kind {
     const plants = LEVELS.map(() => 0), triangles = LEVELS.map(() => 0), { mesh } = this;
     if (mesh && this.ready) for (const p of this.placed.values()) p.ids.forEach((_, k) => { if (!view.intersectsSphere(p.spheres[k])) return; const l = p.level[k]; plants[l]++; triangles[l] += mesh.getGeometryRangeAt(this.grown[p.variant][k].levels[l])!.count / 3; });
     const g = mesh?.geometry;
-    return { kind: this.rule.of, ready: this.ready, placed: this.placed.size, groups: plants, triangles, stored: (g?.index?.count ?? 0) / 3, bytes: g?.index ? Object.values(g.attributes).reduce((n, a) => n + (a as THREE.BufferAttribute).array.byteLength, g.index.array.byteLength) : 0, took: this.took, longest: this.longest };
+    return { kind: this.rule.of, ready: this.ready && !!mesh?.visible, placed: this.placed.size, groups: plants, triangles, stored: (g?.index?.count ?? 0) / 3, bytes: g?.index ? Object.values(g.attributes).reduce((n, a) => n + (a as THREE.BufferAttribute).array.byteLength, g.index.array.byteLength) : 0, took: this.took, longest: this.longest };
   }
   dispose() {
     for (const undo of this.hidden.values()) undo(); this.hidden.clear(); for (const m of [...this.rounded.keys()]) this.square(m);
@@ -204,6 +204,9 @@ export function grownPlants(): LookFrame {
     if (foreseen || !instancer.coming || !GrowAway.able) return; foreseen = true;
     for (const def of instancer.coming() as (Def | null)[]) { const rule = ruleOf(def); if (rule && shapesOf(def!.make?.args)) (away ??= new GrowAway()).begin(def!.make!.args, rule, LEVELS); }
   };
+  /** Not drawn until its programs are linked, in the open. Behind the page's cover it is one of the things the first link and the first frame are
+   *  for: hidden there, the published plants stood in the first picture and changed in front of whoever arrives (#10597). */
+  const hold = (mesh: THREE.Object3D, shot: boolean) => { if (shot || !arrivalOver()) return; mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); };
   /** Every pool of a kind that is to be grown, from the moment it holds a plant; and a while of growing. True: there is more to draw. */
   const tend = (instancer: EntityInstancer, shot: boolean, until: number) => {
     material ??= Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }), { name: 'grown', userData: { [GROWN]: true } });
@@ -213,7 +216,7 @@ export function grownPlants(): LookFrame {
     }
     let fresh = false;
     // the largest first: it is the one a visitor would see change
-    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }
+    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); hold(mesh, shot); } if (performance.now() >= until) break; }
     return fresh;
   };
   return {

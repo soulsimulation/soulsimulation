@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { arrivalMark } from '../../arrival-marks.ts';
 import { EntityInstancer } from '../../EntityInstancer.ts';
 import { partOf, type GrownKind } from './growth/plan.ts';
 import { grownPlants } from './grown-plants.ts';
@@ -99,4 +100,11 @@ void test('a worker begins on a kind that is to come, before any stands; not on 
 void test('a ?shot page begins nothing before its frames, which grow the plants at once', () => {
   const had = Object.getOwnPropertyDescriptor(globalThis, 'location'); Object.defineProperty(globalThis, 'location', { configurable: true, value: { search: '?look=next&shot=1' } });
   try { withWorker((asked) => { assert.equal(toCome('desktop').before(), undefined); assert.equal(asked.length, 0); }); } finally { if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location; }
+});
+void test('behind the cover a grown plant is in the first link and the first picture; in the open it waits for its programs', async () => {
+  const grown = () => { const v = view(2); (v.ctx as { shot: boolean }).shot = false; for (let i = 0; i < 2000 && !v.drawn(); i++) v.run(); return v; };
+  const behind = grown(); assert.equal(behind.drawn()!.visible, true); for (let i = 0; i < 2000 && copies(behind.clay); i++) behind.run(); assert.equal(copies(behind.clay), 0);
+  arrivalMark('card-done');   // the last test of this file: a mark stays
+  const open = grown(); assert.equal(open.drawn()!.visible, false); assert.equal(copies(open.clay), 2, 'the published one until then'); await new Promise((r) => { setTimeout(r); }); assert.equal(open.drawn()!.visible, true);
+  behind.undo(); open.undo();
 });
