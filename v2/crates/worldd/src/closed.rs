@@ -3203,14 +3203,17 @@ mod tests {
         let zone = b.h.zone;
         let id = |n: u64| Id::new(zone.scope(), 9_990_000 + n).unwrap();
         let (crate_, inside, open, tie) = (id(1), id(2), id(3), id(4));
+        // (the fixture's world has no groups of its own)
         let group = id(11);
+        let groups = format!("{}@1220{}", replica::audience::AUDIENCE_KIND, "0".repeat(64));
+        (b.h.kinds).push(Name::new(&groups).unwrap());
         b.apply(vec![changes(
             zone,
             vec![
                 make(crate_, BOX, pose(zone, None)),
                 make(inside, THING, pose(crate_, Some(1))),
                 make(open, THING, pose(zone, None)),
-                make(group, replica::audience::AUDIENCE_KIND, pose(open, None)),
+                make(group, &groups, pose(open, None)),
                 link(tie, "souls:owns", [open, inside]),
             ],
         )]);
