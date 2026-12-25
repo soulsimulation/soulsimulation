@@ -10,9 +10,9 @@ import { parseArgs } from 'node:util';
 import { startOldPage } from '../playtest/arena/new-engine/old-page.mjs';
 import { resolvePlaywright } from '../playtest/lib/platform.mjs';
 import { waitLive, watchConsole } from '../first-day/page.mjs';
-import { LINES } from './glide-lines.mjs';
+import { LINES, PLACES } from './glide-lines.mjs';
 
-const { values: o } = parseArgs({ options: { world: { type: 'string' }, out: { type: 'string', default: process.env.LOOKS_OUT }, hour: { type: 'string', default: '12:00' }, query: { type: 'string', default: '' }, arms: { type: 'string', default: '' }, lines: { type: 'string' }, wide: { type: 'boolean', default: false }, live: { type: 'boolean', default: false }, mbit: { type: 'string' }, size: { type: 'string', default: '1920x1080' } } });
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, out: { type: 'string', default: process.env.LOOKS_OUT }, hour: { type: 'string', default: '12:00' }, query: { type: 'string', default: '' }, arms: { type: 'string', default: '' }, lines: { type: 'string' }, wide: { type: 'boolean', default: false }, live: { type: 'boolean', default: false }, mbit: { type: 'string' }, pairs: { type: 'string' }, size: { type: 'string', default: '1920x1080' } } });
 const out = resolve(o.out), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a.map((x) => typeof x === 'string' ? x : JSON.stringify(x))); mkdirSync(join(out, 'world'), { recursive: true });
 let world = null, browser = null, turn = null;
 const down = async () => { const b = browser, w = world; browser = world = null; await b?.close().catch(() => {}); turn?.release('done'); turn = null; await w?.stop().catch(() => {}); };
@@ -26,9 +26,21 @@ try {
   for (const arm of o.arms.split(';')) {
   const tag = arm.replace(/[^\w]/g, ''), page = await ctx.newPage(), con = watchConsole(page), lines = LINES[o.world].filter((l) => !o.lines || o.lines.split(',').includes(l.name)), first = lines[0]; page.setDefaultTimeout(240_000);
   if (o.mbit) { const net = await ctx.newCDPSession(page); await net.send('Network.enable'); await net.send('Network.emulateNetworkConditions', { offline: false, latency: 40, downloadThroughput: Number(o.mbit) * 125_000, uploadThroughput: 1_250_000 }); await net.send('Network.setCacheDisabled', { cacheDisabled: true }); }
-  await page.goto(`${world.page}?${o.live ? '' : `shot=1&merged=1&hour=${o.hour}&`}weather=clear&eye=${first.from}&at=${first.look}${o.query ? `&${o.query}` : ''}${arm ? `&${arm}` : ''}`); await waitLive(page, 90); await page.waitForFunction(() => window.__soulsEntity?.camera && window.__glide.renderer, null, { timeout: 60_000 });
+  await page.goto(`${world.page}?${o.live ? '' : `shot=1&merged=1&hour=${o.hour}&`}weather=clear&eye=${(first.open?.eye ?? first.from)}&at=${(first.open?.at ?? first.look)}${o.query ? `&${o.query}` : ''}${arm ? `&${arm}` : ''}`); await waitLive(page, 90); await page.waitForFunction(() => window.__soulsEntity?.camera && window.__glide.renderer, null, { timeout: 60_000 });
   say('page open', arm, await page.evaluate(() => { const gl = window.__glide.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); return x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : null; }));
   const settle = async (ms) => { const t = Date.now(); let was = '', since = t; while (Date.now() - t < ms) { const now = await page.evaluate(() => { const s = window.__soulsEntity, i = s.renderer.info; return `${s.layer?.drawn?.size} ${i.memory.geometries} ${i.memory.textures} ${s.layer?.freezeSettled}`; }); if (now !== was) { was = now; since = Date.now(); } if (Date.now() - since > 4000) return now; await new Promise((r) => setTimeout(r, 250)); } return `not settled: ${was}`; };
+  if (o.pairs) {   // --pairs 17:00,12:00: at each place the page as it was, with the soft ends, and with both mends; same page, same camera
+    for (const hour of o.pairs.split(',')) {
+      if (hour !== o.hour) { await page.goto(`${world.page}?shot=1&merged=1&hour=${hour}&weather=clear&eye=${first.from}&at=${first.look}&${o.query}`); await waitLive(page, 90); await page.waitForFunction(() => window.__soulsEntity?.camera && window.__glide.renderer, null, { timeout: 60_000 }); }
+      await settle(40_000);
+      for (const [place, [from, look]] of Object.entries(PLACES[o.world])) {
+        await page.evaluate((l) => window.__glide.place(l), { from, to: from, look, ahead: Math.min(100, Math.max(12, from[1] * 2)) }); await settle(8_000);
+        for (const [n, rim, contact] of [['0-was', false, 0], ['1-soft', true, 0], ['2-both', true, 1]]) { const u = await page.evaluate(({ rim, contact }) => { globalThis.__rim = rim; if (globalThis.__contact) globalThis.__contact.value = contact; return window.__glide.still(); }, { rim, contact }); save(`pair-${o.world}-${hour.replace(':', '')}-${place}-${n}.jpg`, u); }
+        say('PAIR', hour, place, await page.evaluate(() => ({ contact: !!globalThis.__contact, shadows: window.__glide.lightsNow() })));
+      }
+    }
+    await page.close(); continue;
+  }
   const all = {};
   for (const line of lines) {
     if (o.live && line !== first) { await page.goto(`${world.page}?weather=clear&eye=${line.from}&at=${line.look}${o.query ? `&${o.query}` : ''}${arm ? `&${arm}` : ''}`); }

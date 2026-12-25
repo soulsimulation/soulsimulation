@@ -1,5 +1,7 @@
 // The ways of glide.mjs, world metres: from, to, where the first picture looks (it moves along), metres a picture; `ahead`: the orbit target.
 export const LINES = {
+  // the page opens at the world's own first view (`open`); after the card the camera looks the other way
+  'littlemartians-two': [{ name: 'turn', open: { eye: [-27, 12.4, 51], at: [0, 0, 18] }, from: [-27, 8, 51], to: [-27, 8, 71], look: [-10, 2, 160], step: 0.12, speed: 1 }],
   'mars-two': [
     { name: 'walk', from: [-60, 1.7, 62], to: [-12, 1.7, 22], look: [10, 1.7, 2], step: 0.12, speed: 3 },
     { name: 'drive', from: [-150, 2.4, 20], to: [-30, 2.4, 20], look: [0, 1.5, -10], step: 0.24, speed: 12 },
@@ -12,4 +14,10 @@ export const LINES = {
     { name: 'walk', from: [-60, 1.7, 90.5], to: [0, 1.7, 90.5], look: [200, 1.7, 90.5], step: 0.12, speed: 3 },
     { name: 'drive', from: [105, 2.4, -36], to: [105, 2.4, 100], look: [105, 2, 300], step: 0.24, speed: 12 },
     { name: 'flight', from: [-100, 40, 110], to: [60, 40, 60], look: [20, 0, 40], step: 0.4, speed: 25, ahead: 100 }],
+};
+// Places for pairs with and without a mend, eye and target.
+export const PLACES = {
+  'mars-bombay-beach': { yard: [[-1358, 1.65, 1107], [-1344, 1.2, 1093]], street: [[-1770, 1.8, 900], [-1770, 1.7, 1100]], over: [[-1500, 45, 720], [-1500, 0, 850]], sand: [[-600, 1.7, 500], [-540, 1.2, 470]] },
+  'eden-2026': { avenue: [[-60, 1.7, 90.5], [200, 1.7, 90.5]], road: [[105, 2.4, -36], [105, 2, 300]], over: [[-100, 40, 110], [20, 0, 40]] },
+  'mars-two': { camp: [[-60, 1.7, 62], [10, 1.7, 2]], over: [[-160, 45, 160], [0, 0, 0]] },
 };
