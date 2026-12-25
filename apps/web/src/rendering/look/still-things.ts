@@ -70,7 +70,7 @@ export class StillThings {
   private search(top: THREE.Object3D): boolean {
     const seen = new Set<Many | THREE.Mesh>(); let anew = false;
     const walk = (o: THREE.Object3D) => {
-      if (this.roots.has(o) || this.kept.has(o)) return;
+      if (this.roots.has(o) || this.kept.has(o) || o.userData.movingThings) return;   // what can move throws its own shadow, also at rest: else each start of one would draw all the still ones anew (#10633)
       if ((isMany(o) || isLarge(o)) && (o as THREE.Mesh).castShadow) { seen.add(o); if (!this.copies.has(o)) { this.copies.set(o, { print: this.print(o, top), since: this.searched, changes: 0, last: this.searched, moves: false }); anew = true; } }
       for (const c of o.children) walk(c);
     };

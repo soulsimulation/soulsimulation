@@ -38,7 +38,7 @@ export class MotionInstancer {
   private tracked = new Map<THREE.Object3D, Tracked>();
   /** Reused every frame. */
   private nested: (Pool & { order: InstanceOrder })[] = [];
-  constructor() { this.group.name = 'motion pools'; }
+  constructor() { this.group.name = 'motion pools'; this.group.userData.movingThings = true; }
 
   /** Instance every eligible mesh under `root` from now on; the meshes hide. A root already tracked is left as it is. */
   track(root: THREE.Object3D): number {

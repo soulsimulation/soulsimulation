@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { MotionInstancer } from '../../MotionInstancer.ts';
 import { StillThings } from './still-things.ts';
 
 const box = new THREE.BoxGeometry(1, 1, 1), paint = new THREE.MeshBasicMaterial(), at = new THREE.Matrix4();
@@ -52,4 +53,12 @@ test('copies under a hidden group throw no shadow', () => {
   const w = world(); w.copies('trees'); w.changed(); assert.deepEqual(w.held(), ['trees']);
   w.pools.visible = false; assert.equal(w.changed(), true); assert.deepEqual(w.held(), []);
   w.pools.visible = true; assert.equal(w.changed(), true); assert.deepEqual(w.held(), ['trees']);
+});
+
+test('things that can move are never held, also at rest: one that starts leaves the still ones as they are (#10633)', () => {
+  const w = world(), motion = new MotionInstancer(), door = w.thing('door'), leaf = door.children[0] as THREE.Mesh; leaf.castShadow = true; w.scene.add(motion.group); motion.track(door);
+  const trees = w.copies('trees'); motion.sync(); assert.equal(w.changed(), true); assert.deepEqual(w.held(), ['trees']);
+  let told = 0; for (let i = 0; i < 200; i++) { if (i > 100 && i < 140) door.position.x += 0.1; motion.sync(); if (w.changed()) told++; }
+  assert.equal((motion.group.children[0] as THREE.InstancedMesh).castShadow, true); assert.equal(told, 0); assert.deepEqual(w.held(), ['trees']); assert.ok(trees.castShadow);
+  motion.dispose();
 });
