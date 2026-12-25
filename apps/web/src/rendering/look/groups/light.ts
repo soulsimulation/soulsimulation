@@ -3,6 +3,7 @@ import type * as THREE from 'three';
 import type { Daylight } from '../../../daylight.ts';
 import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
 import { BodyShadows, bodyShade, giveBack, stepPastBodies } from '../body-shadows.ts';
+import { groundContact } from '../ground-contact.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { stillSun } from '../still-sun.ts';
@@ -51,6 +52,7 @@ export const divided = { sun: 1, hemi: 1, skyShare: 1, sky: 0 };
 const close = (a: number, b: number) => Math.abs(a - b) <= 0.002 * Math.max(a, b);
 registerLookFrame(stillSun());
 registerLookPatch(sunShadePatch);
+registerLookPatch(groundContact);
 registerLookFrame({
   id: 'light', order: -100,
   start: ({ light: daylight }) => () => { daylight.setLookScale(1, 1, 1); divided.sun = divided.hemi = 1; },
