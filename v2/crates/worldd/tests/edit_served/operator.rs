@@ -682,7 +682,10 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
     let sheet = std::fs::read_to_string(entries.join("sheet.json")).unwrap();
     let odd = sheet
         .replace("\"eden:signup_sheet\"", "\"eden:odd_sheet\"")
-        .replace("\"n\": 30, \"type\": \"list\"", "\"n\": 7, \"type\": \"list\"");
+        .replace(
+            "\"n\": 30, \"type\": \"list\"",
+            "\"n\": 7, \"type\": \"list\"",
+        );
     assert!(odd.contains("\"n\": 7, "), "{odd}");
     std::fs::write(entries.join("odd_sheet.json"), odd).unwrap();
     let facts = testworld::generate(1, 0).unwrap().text;
@@ -752,7 +755,10 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
         things.push(got.names[&1]);
     }
     let (chest, sheet, mug, other, odd) = (things[0], things[1], things[2], things[3], things[4]);
-    // The Soul the operator would let in is its own, for all the world knows.
+    // The Soul the operator would let in is its own, for all the world knows. It has a body once it has acted.
+    let mut hand = Hand::new(&socket, &w, w.souls[0]);
+    hand.walk_to(w.ground, v3(-20 * M, 0, 25 * M + M / 2));
+    assert_eq!(socket_end(&mut hand.s).kind, 1, "it walks to the chest");
     let body = body_of(&w, w.souls[0]);
     let set = |id: Id, field: u64, to: Value| {
         let node = Ref::Node(id);
@@ -790,7 +796,11 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
         int(210_000),
         int(210_000),
     ];
-    let claims = set(w.root, F_CLAIMS, Value::Array(vec![Value::Array(claim.into())]));
+    let claims = set(
+        w.root,
+        F_CLAIMS,
+        Value::Array(vec![Value::Array(claim.into())]),
+    );
     let got = asks!(theirs, creator, claims);
     assert_eq!(got.kind, 1, "the creator's claim: {got:?}");
 
@@ -851,7 +861,11 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
     ];
     for (what, asked, says) in ways {
         let got = asks!(ops, operator, asked);
-        assert_eq!((got.kind, got.reason.as_str()), (2, says), "{what}: {got:?}");
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, says),
+            "{what}: {got:?}"
+        );
         assert!(got.detail.contains("nothing was changed"), "{got:?}");
     }
 
@@ -884,7 +898,11 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
     let by_operator = || {
         let of = |e: &replica::effects::Effect| e.envelope.actor == operator;
         let parts = logged(&w);
-        parts.iter().flat_map(|p| &p.effects).filter(|e| of(e)).count()
+        parts
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter(|e| of(e))
+            .count()
     };
     assert_eq!(by_operator(), 0, "it changed nothing");
     let live = replica::edit::claims::live(&served_copy(&w).0);
