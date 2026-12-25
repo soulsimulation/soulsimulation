@@ -1190,41 +1190,112 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
     );
 }
 
-/// Stopped on its way, whoever rode in it beside it where they stepped off, it drives on to a place far off: whichever way it
-/// faces, and whether or not the walkers' ground is cut round it by now.
+/// Where the car of the served test (`v2/crates/worldd/tests/driven.rs`) stood when it was stopped on its first way, how it
+/// was turned, and where the one who got out stood then, µm and mdeg. At the first eleven the search for its next way once
+/// came to its limit.
+const STOPS: [(Xz, i64, Xz); 30] = [
+    ([9_484_397, -40_882_895], 181_379, [11_269_185, -41_079_295]),
+    ([9_442_468, -41_422_216], 185_144, [11_210_507, -41_735_390]),
+    ([9_379_158, -41_937_539], 191_765, [11_099_297, -42_452_480]),
+    ([9_087_319, -43_004_578], 196_362, [10_760_653, -43_655_728]),
+    ([8_816_665, -43_926_462], 196_362, [10_489_999, -44_577_612]),
+    ([8_769_580, -44_086_840], 196_362, [10_442_914, -44_737_990]),
+    ([8_338_727, -45_554_384], 196_362, [10_012_061, -46_205_534]),
+    ([8_036_149, -46_585_010], 196_362, [9_709_483, -47_236_160]),
+    ([7_972_924, -46_800_362], 196_362, [9_646_258, -47_451_512]),
+    ([7_707_394, -47_704_792], 196_362, [9_380_728, -48_355_942]),
+    ([7_569_116, -48_175_785], 196_362, [9_242_450, -48_826_935]),
+    ([9_480_959, -41_025_632], 181_379, [11_265_747, -41_222_032]),
+    ([9_426_641, -41_551_046], 186_799, [11_184_899, -41_915_153]),
+    ([9_322_860, -42_190_590], 195_073, [11_010_418, -42_803_932]),
+    ([9_288_648, -42_318_823], 196_362, [10_961_982, -42_969_973]),
+    ([9_248_382, -42_455_974], 196_362, [10_921_716, -43_107_124]),
+    ([9_208_116, -42_593_125], 196_362, [10_881_450, -43_244_275]),
+    ([9_127_585, -42_867_427], 196_362, [10_800_919, -43_518_577]),
+    ([9_047_053, -43_141_729], 196_362, [10_720_387, -43_792_879]),
+    ([9_005_004, -43_284_953], 196_362, [10_678_338, -43_936_103]),
+    ([8_720_654, -44_253_489], 196_362, [10_393_988, -44_904_639]),
+    ([8_614_615, -44_614_672], 196_362, [10_287_949, -45_265_822]),
+    ([8_561_596, -44_795_264], 196_362, [10_234_930, -45_446_414]),
+    ([8_162_599, -46_154_305], 196_362, [9_835_933, -46_805_455]),
+    ([7_842_895, -47_243_258], 196_362, [9_516_229, -47_894_408]),
+    ([7_639_643, -47_935_559], 196_362, [9_312_977, -48_586_709]),
+    ([7_425_135, -48_666_204], 196_362, [9_098_469, -49_317_354]),
+    ([7_278_101, -49_167_023], 196_362, [8_951_435, -49_818_173]),
+    ([7_049_832, -49_944_538], 196_362, [8_723_166, -50_595_688]),
+    ([6_970_036, -50_216_336], 196_362, [8_643_370, -50_867_486]),
+];
+
+/// An open car, and where its four riders step off.
+fn open_car() -> Make {
+    let stands = [[1_200, 150], [-1_200, 150], [1_200, -750], [-1_200, -750]];
+    let stands = stands.map(|s: Xz| s.map(|v| v * 1_000)).to_vec();
+    let boxes = [solid(0, 0, 850_000, 1_850_000)];
+    Make::new(&boxes, stands, Some(4_500_000), 9 * M).unwrap()
+}
+
+/// It finds a way from `p` to `to` past those who stand `about` it, and drives it, whether or not the walkers' ground is cut
+/// round it by now: for how many poses the ground was asked at most.
+fn drives_on(far: i64, walls: &[Solid], p: Pose, about: &[Xz], to: Xz) -> usize {
+    let make = open_car();
+    let own = beside(p, [0, 0], [850_000, 1_850_000], 0);
+    let with_it: Vec<Solid> = walls.iter().chain([&own]).cloned().collect();
+    let cut = Ground {
+        own: vec![own.ring],
+        ..cut_square(far, &with_it, None)
+    };
+    let asked = [cut_square(far, walls, None), cut].map(|ground| {
+        let ground = Ground {
+            from: Some((p.at, make.reach() + M)),
+            about: about.iter().map(|q| (*q, 300_000)).collect(),
+            ..ground
+        };
+        let mut s = Seek::new(ground.clone(), make.clone(), p, to);
+        let found = (0..100_000).find_map(|_| s.go(16)).expect("it ends");
+        let Found::Way(way) = found else {
+            panic!("from {p:?}, {about:?} beside it, {} poses asked: {found:?}", s.asked())
+        };
+        drives(&ground, &make, &way);
+        s.asked()
+    });
+    asked[0].max(asked[1])
+}
+
+/// Stopped on its way, one of its riders beside it where they got out, it finds its way on from every place, and nowhere
+/// near the search's limit.
+#[test]
+fn it_drives_on_from_wherever_it_was_stopped() {
+    let walls = [
+        ([45_000, -300_000], [100, 100]),
+        ([25_000, -100_000], [30_000, 200]),
+        ([-20_000, -60_000], [4_000, 100]),
+        ([-20_000, -68_000], [4_000, 100]),
+        ([-24_000, -64_000], [100, 4_000]),
+        ([-16_000, -64_000], [100, 4_000]),
+        ([-2_100, -50_000], [1_000, 5_000]),
+        ([2_100, -50_000], [1_000, 5_000]),
+    ];
+    let walls = walls.map(|(at, half): (Xz, Xz)| {
+        solid(at[0] * 1_000, at[1] * 1_000, half[0] * 1_000, half[1] * 1_000)
+    });
+    let asked = STOPS.map(|(at, yaw, out)| {
+        let to = [330 * M, -330 * M];
+        drives_on(345 * M, &walls, Pose { at, yaw }, &[out], to)
+    });
+    println!("driven: {asked:?} poses asked");
+    assert!(asked.iter().all(|n| *n < 25_000), "{asked:?}");
+}
+
+/// The same whichever way it faces, with one of its riders beside it or all four.
 #[test]
 fn it_drives_on_past_those_who_stand_beside_it() {
-    let stands = vec![[1_200, 150], [-1_200, 150], [1_200, -750], [-1_200, -750]];
-    let stands = stands.into_iter().map(|s: Xz| s.map(|v| v * 1_000));
-    let half = [850_000, 1_850_000];
-    let make = Make::new(
-        &[solid(0, 0, half[0], half[1])],
-        stands.collect(),
-        Some(4_500_000),
-        9 * M,
-    )
-    .unwrap();
+    let stands = open_car().stands;
     for yaw in (0..360).step_by(15) {
         let p = at(0, 0, yaw * 1_000);
-        let own = beside(p, [0, 0], half, 0);
-        let cut = Ground {
-            own: vec![own.ring],
-            ..cut_square(170 * M, &[own], None)
-        };
-        for (free, which) in [(cut_square(170 * M, &[], None), "no"), (cut, "its own")] {
-            for out in [&[1][..], &[0, 1, 2, 3]] {
-                let beside = out.iter().map(|k| put(p.at, axes(p.yaw), make.stands[*k]));
-                let ground = Ground {
-                    from: Some((p.at, make.reach() + M)),
-                    about: beside.map(|q| (q, 300_000)).collect(),
-                    ..free.clone()
-                };
-                let found = seek(&ground, &make, p, [150 * M, -60 * M]);
-                let Found::Way(way) = found else {
-                    panic!("facing {yaw}, {which} cut, {out:?} beside it: {found:?}")
-                };
-                drives(&ground, &make, &way);
-            }
+        for out in [&[1][..], &[0, 1, 2, 3]] {
+            let about = out.iter().map(|k| put(p.at, axes(p.yaw), stands[*k]));
+            let about: Vec<Xz> = about.collect();
+            drives_on(170 * M, &[], p, &about, [150 * M, -60 * M]);
         }
     }
 }
