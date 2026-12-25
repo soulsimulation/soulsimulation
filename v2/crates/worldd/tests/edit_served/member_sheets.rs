@@ -775,9 +775,9 @@ fn i9142_those_who_all_find_no_room_are_told_before_they_lift() {
     assert!(said.contains(next), "{said}");
 }
 
-/// A stage 2.01 m high that is open below and stands by itself, with a flight of stairs to it, and a long table that
-/// stands across it. No rack.
-fn stage() -> [(&'static str, String); 4] {
+/// A stage 1.83 m wide and 2.01 m high that is open below and stands by itself, with a flight of steps to it, and a long
+/// chest that goes across it: onto its floor, or `up` on four posts 2 m over it. No rack.
+fn stage(up: bool) -> [(&'static str, String); 4] {
     let looks = |size: [i64; 3]| {
         let [x, y, z] = size;
         format!(
@@ -787,14 +787,20 @@ fn stage() -> [(&'static str, String); 4] {
             y / 2
         )
     };
+    let (at, high) = if up { (4_010, 40) } else { (2_010, 350) };
+    let posts: String = [(-880, -1_800), (880, -1_800), (-880, -1_200), (880, -1_200)]
+        .iter()
+        .filter(|_| up)
+        .map(|(x, z)| format!(",[{x},{z},20,20,0,2010,4010]"))
+        .collect();
     let block = format!(
         r#"{{"format":"souls-entry/1","kind":"mars:stage_block","owner":"thing","motion":{{"how":"fixed"}},
           "state":{{"brace_levels":{{"n":31,"type":"int","unit":"count","default":0,"audience":{{"rule":"everyone"}}}}}},
-          "points":{{"rest":{{"role":"joint","brace":"top","connector":"stage_top","mates":"table_feet","at_mm":[0,2010,-1500]}}}},
-          "geometry":{{"under":"open","bounds_mm":[2400,2010,6000],
-            "solids_mm":[[0,0,1200,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910]],
-            "floors":[{{"top_mm":2010,"size_mm":[2400,6000]}}]}},{}}}"#,
-        looks([2_400, 2_010, 6_000])
+          "points":{{"rest":{{"role":"joint","brace":"top","connector":"stage_top","mates":"chest_foot","at_mm":[0,{at},-1500]}}}},
+          "geometry":{{"under":"open","bounds_mm":[1828,{at},6000],
+            "solids_mm":[[0,0,914,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910]{posts}],
+            "floors":[{{"top_mm":2010,"size_mm":[1828,6000]}}]}},{}}}"#,
+        looks([1_828, 2_010, 6_000])
     );
     let steps = format!(
         r#"{{"format":"souls-entry/1","kind":"mars:stage_steps","owner":"thing","motion":{{"how":"fixed"}},
@@ -813,7 +819,7 @@ fn stage() -> [(&'static str, String); 4] {
                 true => ("grip", ""),
                 false => ("hand_over", r#","hand_offsets_mm":[[0,0,-50],[0,0,50]]"#),
             };
-            format!(r#","{role}_{k}":{{"role":"{role}","at_mm":[{x},700,{z}]{hands}}}"#)
+            format!(r#","{role}_{k}":{{"role":"{role}","at_mm":[{x},9,{z}]{hands}}}"#)
         })
         .collect();
     let crew = |n: u64, name: &str| {
@@ -821,21 +827,21 @@ fn stage() -> [(&'static str, String); 4] {
             r#""{name}":{{"n":{n},"type":"int","unit":"count","default":2,"audience":{{"rule":"everyone"}}}}"#
         )
     };
-    let table = format!(
-        r#"{{"format":"souls-entry/1","kind":"mars:long_table","owner":"thing","state":{{{},{}}},
+    let chest = format!(
+        r#"{{"format":"souls-entry/1","kind":"mars:long_chest","owner":"thing","state":{{{},{}}},
           "links":{{"joint":{{"n":1,"from":"mars:stage_block","most":1,"most_per":4,"audience":{{"rule":"everyone"}}}}}},
-          "points":{{"feet":{{"role":"joint","connector":"table_feet","mates":"stage_top","at_mm":[0,0,0]}},
-            "grip_back":{{"role":"grip","at_mm":[-900,700,0]}},
-            "grip_front":{{"role":"grip","at_mm":[900,700,0]}}{grips}}},
+          "points":{{"feet":{{"role":"joint","connector":"chest_foot","mates":"stage_top","at_mm":[0,0,0]}},
+            "grip_back":{{"role":"grip","at_mm":[-900,9,0]}},
+            "grip_front":{{"role":"grip","at_mm":[900,9,0]}}{grips}}},
           "crew":{{"carry_mm":[[-1250,0,0],[1250,0,0]]}},"motion":{{"how":"two_souls"}},
-          "geometry":{{"bounds_mm":[1800,750,700]}},{}}}"#,
+          "geometry":{{"bounds_mm":[1800,{high},700]}},{}}}"#,
         crew(28, "hold_crew"),
         crew(29, "carry_crew"),
-        looks([1_800, 750, 700])
+        looks([1_800, high, 700])
     );
     let slot = |name: &str, kind: &str, [x, y, z]: [i64; 3]| {
         let joins = match name {
-            "table" => r#","joins":[{"to":"block","own":"feet","its":"rest"}]"#,
+            "chest" => r#","joins":[{"to":"block","own":"feet","its":"rest"}]"#,
             _ => "",
         };
         format!(
@@ -847,34 +853,52 @@ fn stage() -> [(&'static str, String); 4] {
           "slots":{{{},{},{}}},"children":{{"build":{{"kind":"mars:carry_activity","most":1}}}},
           "geometry":{{"bounds_mm":[8000,3000,6200]}},{}}}"#,
         slot("block", "stage_block", [0, 0, 0]),
-        slot("stairs", "stage_steps", [-2_950, 0, 2_400]),
-        slot("table", "long_table", [0, 2_010, -1_500]),
+        slot("stairs", "stage_steps", [-2_664, 0, 2_400]),
+        slot("chest", "long_chest", [0, at, -1_500]),
         looks([2_400, 10, 6_000])
     );
     [
         ("stage_plan", plan),
         ("stage_block", block),
         ("stage_steps", steps),
-        ("long_table", table),
+        ("long_chest", chest),
     ]
 }
 
-/// The same for a long table that is handed up to a stage: two tall ones, whose heads do not fit under its edge, go up,
-/// and two others raise it.
+/// [`stage`]: five lay its chest, two like `first` before the others.
+fn onto_a_stage(up: bool, first: &str) {
+    let bodies = [first, first, "usual", "usual", "usual"];
+    let tag = format!("stage-{up}-{first}");
+    let one = open_plan(
+        ("stage_plan", &stage(up)),
+        3,
+        &tag,
+        (5, 1),
+        Some(bodies),
+        false,
+    );
+    one.lay(1, Duration::from_secs(300));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
+/// The same with no rack: a long chest that is handed up to a stage.
 #[test]
-fn i9142_a_long_table_goes_up_to_a_stage_whoever_comes_first() {
-    for (n, first) in ["usual", "tall"].into_iter().enumerate() {
-        let bodies = [first, first, "usual", "usual", "usual"];
-        let tag = format!("stage-table-{n}");
-        let one = open_plan(
-            ("stage_plan", &stage()),
-            3,
-            &tag,
-            (5, 1),
-            Some(bodies),
-            false,
-        );
-        one.lay(1, Duration::from_secs(600));
-        println!("told:\n{}", one.told().join("\n"));
-    }
+fn i9142_a_long_chest_goes_up_onto_a_stage() {
+    onto_a_stage(false, "usual");
+}
+
+#[test]
+fn i9142_a_long_chest_goes_up_onto_a_stage_with_two_tall_ones_first() {
+    onto_a_stage(false, "tall");
+}
+
+/// Onto four posts over it: the two on the ground reach nothing of its place.
+#[test]
+fn i9142_a_long_chest_goes_up_over_a_stage() {
+    onto_a_stage(true, "usual");
+}
+
+#[test]
+fn i9142_a_long_chest_goes_up_over_a_stage_with_two_tall_ones_first() {
+    onto_a_stage(true, "tall");
 }
