@@ -20,6 +20,8 @@ import type { LookPassContext } from './registry.ts';
 
 /** Metres from the eye within which bodies are looked for, and how often, ms. */
 const LOOK = 28, AGAIN_MS = 1500;
+/** The eye went so far since the last search, metres: one more at once. */
+const JUMP = 4;
 /** Half the longer side and height of the largest thing one egg can stand for, and half the width of the smallest, metres. */
 const WIDEST = 1.3, HIGHEST = 1.6, LEAST = 0.05;
 /** Cells each way in which it is seen how much of its box a thing fills, triangles looked at, and how long a search may do that, ms. */
@@ -81,6 +83,7 @@ const fits = (long: number, wide: number, high: number) => wide >= LEAST && long
 export class CastBodies {
   private readonly held = new Map<string, Held>();
   private lookedAt = -Infinity; private round = 0; private until = 0;
+  private readonly lookedFrom = new THREE.Vector3(Infinity, 0, 0);
   /** How much each shape, or thing of several parts, keeps off: worked out once, a few in a search. */
   private readonly covers = new WeakMap<object, number>();
   private readonly columns = new WeakMap<object, Map<string, Column[]>>();
@@ -89,7 +92,9 @@ export class CastBodies {
   get count() { return this.held.size; }
   /** `not`: something of a lamp, which is in nobody's way. `whole`: whatever time it takes. */
   look(scene: THREE.Object3D, eye: THREE.Vector3, not: (mesh: THREE.Mesh) => boolean, now: number, whole = false): void {
-    if (now - this.lookedAt < AGAIN_MS) return;
+    // after a jump of the eye at once: else it would see the bodies of the place it left
+    if (now - this.lookedAt < AGAIN_MS && eye.distanceTo(this.lookedFrom) < JUMP) return;
+    this.lookedFrom.copy(eye);
     const from = performance.now(), things = new Map<THREE.Object3D, { box: THREE.Box3; meshes: THREE.Mesh[] }>(); this.lookedAt = now; this.round++; this.until = whole ? Infinity : from + COVER_MS;
     const walk = (o: THREE.Object3D) => {
       if (!o.visible) return;

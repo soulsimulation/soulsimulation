@@ -106,3 +106,10 @@ void test('things throw the lamps\' shade only at night, in a world that asks fo
   shade.draw(ctx(1), 0, lamps); shade.draw(ctx(0), 1, lamps); shade.draw(ctx(1), 1, { all: [], law }); shade.draw(ctx(1), 1); assert.equal(drawn.length, 3);
   shade.draw(ctx(1), 0.5, lamps); shade.dispose(); assert.deepEqual(walks, [1, 0, 0, 0, 0, 0.5]); assert.equal(screenShade.cast, 0);
 });
+
+void test('after a jump of the eye it looks at once, though no time went by', () => {
+  const near = thing(0.4, 0.4, 0.4, [0, 0.2, 0]), far = thing(0.4, 0.4, 0.4, [60, 0.2, 0]), scene = sceneOf(near, far), all = new CastBodies(), seen = () => [...all.now(0)].map((b) => Math.round(b.at.x));
+  all.look(scene, new THREE.Vector3(0, 1, 3), () => false, 0, true); assert.deepEqual(seen(), [0]);
+  all.look(scene, new THREE.Vector3(1, 1, 3), () => false, 0, true); assert.deepEqual(seen(), [0]);
+  all.look(scene, new THREE.Vector3(60, 1, 3), () => false, 0, true); assert.ok(seen().includes(60));
+});
