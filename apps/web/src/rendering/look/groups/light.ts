@@ -2,7 +2,7 @@
 import type * as THREE from 'three';
 import type { Daylight } from '../../../daylight.ts';
 import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
-import { BodyShadows, bodyShade, stepPastBodies } from '../body-shadows.ts';
+import { BodyShadows, bodyShade, giveBack, stepPastBodies } from '../body-shadows.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { stillSun } from '../still-sun.ts';
@@ -18,6 +18,8 @@ export const light = {
   /** Every still thing in `subjects.box` throws its shadow, however far from the camera (../still-sun.ts); false: the page's
    *  own shadows, in a square that follows the camera. Computers only. */
   wholeShadows: false,
+  /** With them: a soft edge from nine reads placed by the map's texels (../sun-shade.ts); false: from the page's sixteen. */
+  placedReads: true,
   /** The sun's share of the light on open flat ground on a clear day with the sun overhead, 0 to 1; 0: as the page divides it.
    *  At every hour that ground stays as bright as the page makes it, sun and sky together: only the shares change, at a low
    *  sun by as much as at a high one. A real clear day is at 0.8, the page at about `PAGE_SHARE`. */
@@ -84,8 +86,8 @@ export function flat(lights: Pick<Daylight, 'sun' | 'hemi'>, by: { sun: number; 
 const bodies = new WeakMap<object, BodyShadows>();
 registerLookFrame({
   id: 'body-shadows', order: -30,
-  start: ({ scene }) => { const all = new BodyShadows(scene); bodies.set(scene, all); return () => { bodies.delete(scene); all.dispose(); }; },
-  frame: ({ scene, record, light }) => { const all = bodies.get(scene)!; all.update(record.subjects.bodies, arrivalGate.pending()); if (all.deep) stepPastBodies(all.deep, light.sun.shadow.camera); },
+  start: ({ scene, light }) => { const all = new BodyShadows(scene); bodies.set(scene, all); return () => { bodies.delete(scene); all.dispose(); giveBack(light.sun?.shadow, false); }; },
+  frame: ({ scene, record, light }) => { const all = bodies.get(scene)!; all.update(record.subjects.bodies, arrivalGate.pending()); if (all.deep) stepPastBodies(all.deep, light.sun.shadow.camera); giveBack(light.sun?.shadow); },
 });
 // #10272: and they stand in the shade of ribs, trees, walls and each other.
 registerLookPatch(bodyShade);

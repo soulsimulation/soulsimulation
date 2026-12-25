@@ -111,6 +111,10 @@ export const SUBJECTS = Object.freeze(['actor', 'this']);
  *  or `deep_water` (deep enough to swim in), and for a ride `air` (above the ground, on a cable or a balloon's flight: a rider
  *  gets on and off only at its stops). A ride is a set trip between stops that nobody steers (a sail). */
 export const VEHICLE_GROUNDS = Object.freeze(['level', 'deep_water', 'air']);
+/** The fastest any of them goes, mm a second (108 km an hour), and the widest circle one turns on, mm, as the engine takes
+ *  them at most (`sim::courses::driven`, `FASTEST` and `WIDEST`). */
+export const FASTEST_MM_S = 30_000;
+export const WIDEST_TURN_MM = 1_000_000;
 /** Where a rider may step off: ground to stand on, water to swim in, or somewhere neither holds. */
 export const SPOTS = Object.freeze(['level', 'shallow', 'deep_water', 'door', 'stairs', 'ladder', 'blocked']);
 export const SPOTS_STAND = Object.freeze(['level', 'shallow']);
@@ -158,6 +162,30 @@ export function parseEntry(text) {
 /** Validate one entry. Returns a list of `{path, reason}`; an empty list means it is accepted. */
 /** How near the line a body's feet take a line's grip may not be, mm (replica::kinds::defined `GRIP_CLEAR_MM`, #7525). */
 export const GRIP_CLEAR_MM = 150;
+// The most a length, a speed and a time of a kind are (#10440), as the world has them (`replica::kinds::defined`): 100 km,
+// 1 km for a length of the thing itself (one in OWN_SECTIONS), 100 m/s, a year; a wait in a step, and what is said in ms or s, a day. A number's name says its unit.
+// packages/form-rules/cases/words/numbers.json lists which name has which range, and both sides are tested against it.
+export const LENGTH_MOST_MM = 100_000_000, OWN_LENGTH_MOST_MM = 1_000_000, SPEED_MOST_MM_S = 100_000, TIME_MOST_US = 31_536_000_000_000, DAY_S = 86_400;
+export const OWN_SECTIONS = ['geometry', 'points', 'slots', 'areas', 'crew'];
+// #10471: the lengths of a drawn shape (`looks.shape`), whole mm whose names don't say so, and its stretch in permille.
+export const DRAWN_LENGTHS = ['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'holes', 'top', 'p', 'pivot', 'width', 'height', 'depth', 'first', 'column', 'row'];
+export const DRAWN_SCALE_MOST = 10_000;
+/** The part of an entry that what is named `key` is in, given the part around it: as `Under::named` in the world. */
+export const partOf = (part, key) => part === 'whole' ? (OWN_SECTIONS.includes(key) ? 'own' : key === 'looks' ? 'looks' : 'other')
+  : part === 'looks' ? (key === 'shape' ? 'drawn' : 'other') : part;
+export const mostOf = (key, step, part = 'other') =>
+  ['set_us', 'from_us', 'to_us'].includes(key) ? [Number.MAX_SAFE_INTEGER, 'a whole number']
+    : key === 'us' && step ? [DAY_S * 1_000_000, 'a wait of a day at most']
+    : ['lasts_s', 'for_s'].includes(key) ? [DAY_S, 'a time of a day at most']
+    : key.endsWith('_mm_s') ? [SPEED_MOST_MM_S, 'a speed of 100 m/s at most']
+    : part === 'drawn' && key === 'scale' ? [DRAWN_SCALE_MOST, 'a stretch of ten times at most']
+    : (part === 'own' && key.endsWith('_mm')) || (part === 'drawn' && DRAWN_LENGTHS.includes(key)) ? [OWN_LENGTH_MOST_MM, 'a length of 1 km at most']
+    : key.endsWith('_mm') ? [LENGTH_MOST_MM, 'a length of 100 km at most']
+    : key === 'us' || key.endsWith('_us') ? [TIME_MOST_US, 'a time of a year at most']
+    : key.endsWith('_ms') ? [DAY_S * 1_000, 'a time of a day at most']
+    : [Number.MAX_SAFE_INTEGER, 'a whole number'];
+/** The least: as far below 0, but for how far off somebody or something may be, 1 mm or more. */
+export const leastOf = (key, step, part = 'other') => key === 'within_mm' ? 1 : -mostOf(key, step, part)[0];
 /** The most places one slot for things has, the most in all of them, and the most walk boxes: replica::kinds::defined's. */
 export const SLOT_PLACES_MOST = 64, PLACES_MOST = 256, SOLIDS_MOST = 64;
 /** A standard body's hand band over its feet and its reach across to a grip, mm (`GRIP_BAND_MM`, `GRIP_REACH_MM`). */
@@ -567,17 +595,20 @@ function arrange(s, points, p, err) {
 }
 
 // Rules that hold anywhere in an entry: no floats, nothing in ticks, words by reference, no Soul named in a value.
-function scan(v, path, err) {
+function scan(v, path, err, key = '', step = false, part = 'whole') {
   if (typeof v === 'number' && !isInt(v)) err(path, `a floating-point number (${v}); write a whole number in stated units`);
-  else if (typeof v === 'string' && !path.startsWith('text.')) {
+  else if (typeof v === 'number') {
+    const [most, what] = mostOf(key, step, part), least = leastOf(key, step, part);
+    if (v < least || v > most) err(path, `${v} is not ${what}, from ${least} to ${most}; next: write a number in that range`);
+  } else if (typeof v === 'string' && !path.startsWith('text.')) {
     if (TICK.test(v)) err(path, 'nothing is counted in ticks; durations are microseconds, rates per second');
     if (SOUL_ID.test(v)) err(path, 'names a Soul inside a field; a relation is a link');
     if (/\s/.test(v)) err(path, 'human words go in the text table and are named by reference');
-  } else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${path}.${i}`, err));
+  } else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${path}.${i}`, err, key, step, part));
   else if (isObj(v)) for (const [k, x] of Object.entries(v)) {
     const p = path ? `${path}.${k}` : k;
     if (TICK.test(k)) err(p, 'nothing is counted in ticks; durations are microseconds, rates per second');
-    scan(x, p, err);
+    scan(x, p, err, k, 'step' in v, partOf(part, k));
   }
 }
 
@@ -988,7 +1019,7 @@ export function allowsBase(entry, form) {
 }
 
 function speed(v, path, err) {
-  if (!(isInt(v.speed_mm_s) && v.speed_mm_s > 0)) err(`${path}.speed_mm_s`, 'its speed in whole millimetres per second, above zero');
+  if (!(isInt(v.speed_mm_s) && v.speed_mm_s > 0 && v.speed_mm_s <= FASTEST_MM_S)) err(`${path}.speed_mm_s`, `its speed in whole millimetres per second, above zero and ${FASTEST_MM_S} at most`);
   if (!VEHICLE_GROUNDS.includes(v.ground)) err(`${path}.ground`, `the ground it may cross, one of ${VEHICLE_GROUNDS.join(', ')}`);
   else if (path === 'vehicle' && v.ground === 'air') err(`${path}.ground`, 'air is for a ride on a track (a cable, a flight); nobody steers through it');
 }
@@ -997,10 +1028,11 @@ function speed(v, path, err) {
 function vehicle(entry, err) {
   const v = entry.vehicle, slots = isObj(entry.slots) ? entry.slots : {}, forms = isObj(entry.forms) ? entry.forms : {};
   if (!isObj(v)) { err('vehicle', 'an object: {"drive", "steer", "speed_mm_s", "ground"}'); return; }
-  only(v, ['drive', 'steer', 'speed_mm_s', 'ground'], 'vehicle', err);
+  only(v, ['drive', 'steer', 'speed_mm_s', 'turn_mm', 'ground'], 'vehicle', err);
   if (entry.owner !== 'thing') err('owner', 'a vehicle is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a vehicle says its size: the bounds');
   speed(v, 'vehicle', err);
+  if (v.turn_mm !== undefined && !(isInt(v.turn_mm) && v.turn_mm > 0 && v.turn_mm <= WIDEST_TURN_MM && v.ground === 'level')) err('vehicle.turn_mm', `on level ground only: the radius of its tightest bend in whole millimetres, above zero and ${WIDEST_TURN_MM} at most`);
   const d = slots[v.drive];
   if (!(typeof v.drive === 'string' && isObj(d) && d.admits === 'body' && d.posture === 'sit' && d.most === 1)) err('vehicle.drive', 'names a slot of this kind that admits one body, sitting: the drive seat');
   const f = forms[v.steer];
@@ -1027,7 +1059,7 @@ function line(entry, r, slots, points, err) {
   if (r.line.hauls !== undefined) kinds('hauls', 'thing it takes with it, coupled behind it');
   if (!(isInt(r.line.stands_ms) && r.line.stands_ms >= LINE_STANDS_MS)) err('ride.line.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} or more: a rider crosses in two seconds`);
   if (!(isInt(r.line.waits_ms) && r.line.waits_ms >= 0)) err('ride.line.waits_ms', 'how long at most it waits at a stop for one who is on the way to it, whole milliseconds');
-  if (r.turn_mm !== undefined && !(isInt(r.turn_mm) && r.turn_mm > 0)) err('ride.turn_mm', 'the radius of the tightest circle it turns on, whole millimetres above zero');
+  if (r.turn_mm !== undefined && !(isInt(r.turn_mm) && r.turn_mm > 0 && r.turn_mm <= WIDEST_TURN_MM)) err('ride.turn_mm', `the radius of the tightest circle it turns on, whole millimetres above zero and ${WIDEST_TURN_MM} at most`);
   if (r.ground === 'air') err('ride.ground', 'a line goes along a drawn way: over the ground or on water');
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if it goes to the end of its way and back without turning round (or round a way that closes), false if its way is a round');
   // Its stops stand on the side its riders step off to: all the places a body takes in it have their stand points there.

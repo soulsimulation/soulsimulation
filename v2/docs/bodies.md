@@ -103,7 +103,12 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    anyone waits for it or is inside it: a walker near it that sees three bodies within 1.5 m of its end marks itself
    waiting (field 41), a body carried across it holds it too (#6719: its line is one track whatever its width), and
    the link shows field 42 until none waits and none is inside. Grants are fair, at any link
-   taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. **Giving way (#6775).**
+   taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. **Round a body at
+   rest (#9252).** A walker held by a body standing in its way steps to a point beside it and keeps to that way: on
+   from point to point round that body, and round one beside it that closes the next point, while the shortest way on,
+   which knows no bodies, leads back into the room one of them keeps, as between a body and a wall. A body is gone
+   round once while it stands there; where neither side leads on, the walker is held as before. It keeps to no such way
+   round somebody waiting their turn at a link or held in a seat, nor round a carried load. **Giving way (#6775).**
    Two walkers that met head-on (each came toward the other while in the other's sight) and hold each other where neither has a way round (a passage narrower than two bodies' room) and no third body
    is within two rooms of them: the
    higher id stands and sets field 51 on its own body, the id of the one it gives way to (`[]` when it stops); the one
@@ -112,7 +117,13 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    The world takes the field off when the walk ends, however it ends. A form's walk (a `walk_to` step) reads and
    sets these marks (fields 41, 49 and 51) as a body's own walk does, and reads a link's turns (fields 42 and 43):
    it waits its turn at a narrow place, takes a pass another gives it, and its own marks are on its body for the
-   turns and every other walk (#7273). A walk held near its goal by a body at rest nearer it sets field 49 (1)
+   turns and every other walk (#7273). **Letting something by (#4932).** A walker that wants to go on and is kept where it
+   stands for half a second because a thing on its way (one that is driven, a bus or a train on its line) needs the ground
+   before it shows field 52 on its own body: `{1: that thing, 2: since when, 3: until when at most}`, world time µs. 1 is
+   left out where not everybody may be told of that thing, and 3 where no end is known: the thing stands for something else
+   and does not know for how long, or looks for another way. It is written again only when one of them changes, and is empty
+   once the walker may go on or no longer wants to. While an end is known the walk does not count as making no progress;
+   after it, or with none, it climbs and ends as any other. Whoever has a part in an activity does not show it. A walk held near its goal by a body at rest nearer it sets field 49 (1)
    on its own body and is done short of it (a form's walk before a sit, a move or a hand's contact only within 0.3 m of
    its goal, or 0.465 m when a body at rest stands on the goal, so that step still reaches; farther off it stays held, #7261); the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted
@@ -394,7 +405,13 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   gateway's bare sit or lie beyond its reach (on a thing whose entry has no walk-then-sit form of its own) first walks,
   under its own intent, to its place's stand point, as a form's sit walks to its seat, and is asked again where that
   walk ends; refused `out-of-reach` then, it is answered so (#7253). That walk is watched as a gateway walk is: its
-  act is due at its route's own deadline, and it is answered in progress once planned. A
+  act is due at its route's own deadline, and it is answered in progress once planned. A form's walk to a place that
+  the crowd ended short of it (field 49), out of the place's reach, ends nothing yet (#10315): the Soul stands a
+  second, its way is planned again from there, and it walks on until it is in its place or leaves, also where that later
+  way stalls. No new way is begun later than 60 s after the first time (`forms::WAY_WAIT`); the last one walks to its
+  end, and the place's own refusal is the answer. What its act needs of the thing is asked again at the end of each way.
+  Meanwhile it keeps its place, and holds off no other act of the thing but one that carries it off or removes it. A run that holds its thing whole does not wait
+  so, and a first way that stalls ends the act `walk.blocked`, as every walk. A
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
   (its name as `souls:place-way-taken` or `souls:place-way-crossing`: before #9020 the bare name was refused by the

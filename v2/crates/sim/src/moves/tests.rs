@@ -1068,8 +1068,9 @@ fn i8530_a_move_out_of_reach_with_no_place_to_stand_says_why() {
     let r = refusal(Some(NoStand::NoPlace));
     assert_eq!(r.name, NO_PLACE_TO_STAND);
     assert!(
-        r.detail
-            .ends_with("; no place a body may stand is within reach of it"),
+        r.detail.ends_with(
+            "; no place a body may stand is within reach of it; next: choose another one, or ask a creator to move it"
+        ),
         "{}",
         r.detail
     );

@@ -1983,6 +1983,200 @@ fn r4_a_recolour_is_the_creators_alone_logged_streamed_and_kept_across_a_restart
     assert_eq!(tint_of(&reread, cr), Some(seat), "kept across a restart");
 }
 
+/// #10471: a creator writes boxes and surfaces of up to 1 km each way on a thing; larger ones are refused by name, set
+/// whole, in rows or on a new thing, with nothing written.
+#[test]
+fn i10471_a_box_or_a_surface_larger_than_a_kind_s_is_refused() {
+    use replica::edit::reach::TOO_LARGE;
+    use replica::select::{F_SOLIDS, F_SURFACES};
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let list = |v: &[i64]| Value::Array(v.iter().map(|n| mm(*n)).collect());
+    let solids = |half: i64| Value::Array(vec![list(&[0, 0, half, half, 0, 0, 100, 5, 0])]);
+    let ring = |far: i64| Value::Array(vec![list(&[0, 0]), list(&[far, 0]), list(&[0, far])]);
+    let flat = |far: i64| Value::Array(vec![Value::Array(vec![mm(0), ring(far)])]);
+    let set = |field: u64, to: Value| Op::Set {
+        node: Ref::Node(cr),
+        field,
+        to,
+    };
+    for (field, to) in [(F_SOLIDS, solids(1_000_000)), (F_SURFACES, flat(1_000_000))] {
+        let v = w.live.version();
+        w.edit(w.creator(), v, vec![set(field, to)])
+            .expect("a kilometre each way");
+    }
+    let (log, v) = (w.log_hash(), w.live.version());
+    let Value::Array(rows) = solids(1_000_001) else {
+        unreachable!()
+    };
+    let rows = Op::Rows {
+        node: Ref::Node(cr),
+        field: F_SOLIDS,
+        rows,
+    };
+    for op in [
+        set(F_SOLIDS, solids(1_000_001)),
+        set(F_SURFACES, flat(-1_000_001)),
+        rows,
+    ] {
+        let r = w.edit(w.creator(), v, vec![op]).expect_err("too large");
+        assert_eq!((r.op, r.name), (Some(0), TOO_LARGE), "{r:?}");
+    }
+    assert_eq!(w.log_hash(), log, "nothing refused reached the log");
+    w.close();
+}
+
+/// #10541: what is drawn along a line on the open ground has its boxes and floors in the ground's frame. A fence, a road
+/// with a floor and a pier 2 km from the ground's middle are written, and so are more boxes of the fence; a box of 1.1 km
+/// and a floor over 2 km across are refused by name wherever they lie, and so is anything 2 km from a thing that is not
+/// drawn so.
+#[test]
+fn i10541_a_fence_a_road_and_a_pier_two_kilometres_out_are_written() {
+    use replica::edit::reach::TOO_LARGE;
+    use replica::select::{F_LINE, F_SOLIDS, F_SURFACES};
+    let mut w = Doorways::new();
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    w.world.kinds = im.rules.kinds.clone();
+    let ground = im.nodes["ground"];
+    let kind = |plain: &str| {
+        let of = im.rules.kinds.keys().find(|k| k.starts_with(plain));
+        Name::new(of.expect("a kind of the test world")).expect("a name")
+    };
+    let (thing, floor) = (kind("testworld:building@"), kind("eden:floor@"));
+    let list = |v: &[i64]| Value::Array(v.iter().map(|n| mm(*n)).collect());
+    let put = |name: u64, kind: &Name, parent: Ref, fields: Vec<(u64, Value)>| Op::Place {
+        name,
+        kind: kind.clone(),
+        parent,
+        at: spot(0, None),
+        audience: Audience::Everyone,
+        fields: fields.into_iter().collect(),
+    };
+    let line = |a: [i64; 2], b: [i64; 2]| (F_LINE, Value::Array(vec![list(&a), list(&b)]));
+    let boxed =
+        |x: i64, half: i64| Value::Array(vec![list(&[x, -1_900_000, half, 40, 0, 0, 1_200, 5, 0])]);
+    let flat = |y: i64, x: [i64; 2], z: [i64; 2]| {
+        let ring = [[x[0], z[0]], [x[1], z[0]], [x[1], z[1]], [x[0], z[1]]];
+        let ring = ring.iter().map(|p| list(p)).collect();
+        Value::Array(vec![Value::Array(vec![mm(y), Value::Array(ring)])])
+    };
+    let on = Ref::Node(ground);
+    let fence = |half: i64| {
+        let along = line([-2_000_000, -1_900_000], [-1_980_000, -1_900_000]);
+        put(
+            1,
+            &thing,
+            on,
+            vec![along, (F_SOLIDS, boxed(-1_990_000, half))],
+        )
+    };
+    let road = put(
+        2,
+        &thing,
+        on,
+        vec![line([-2_400_000, 900_000], [-500_000, 900_000])],
+    );
+    let deck = |to: i64| {
+        let flat = flat(40, [-2_400_000, to], [897_000, 903_000]);
+        put(3, &floor, Ref::New(2), vec![(F_SURFACES, flat)])
+    };
+    let pier = put(
+        4,
+        &thing,
+        on,
+        vec![line([-1_440_000, 1_640_000], [-1_440_000, 1_760_000])],
+    );
+    let boards = flat(150, [-1_441_500, -1_438_500], [1_640_000, 1_760_000]);
+    let boards = put(5, &floor, Ref::New(4), vec![(F_SURFACES, boards)]);
+    // Refused, with nothing written: longer ones there, and the same ones on a thing that is not drawn so.
+    let version = w.live.version();
+    let undrawn = put(1, &thing, on, vec![(F_SOLIDS, boxed(-1_990_000, 10_000))]);
+    for (ops, at) in [
+        (vec![fence(1_100_000)], 0),
+        (vec![road.clone(), deck(-399_999)], 1),
+        (vec![undrawn], 0),
+        (vec![put(2, &thing, on, vec![]), deck(-500_000)], 1),
+    ] {
+        let r = w.edit(ops, None).expect_err("too large");
+        assert_eq!((r.op, r.name), (Some(at), TOO_LARGE), "{r:?}");
+    }
+    assert_eq!(w.live.version(), version, "nothing refused was written");
+    let c = w
+        .edit(
+            vec![fence(10_000), road, deck(-500_000), pier, boards],
+            None,
+        )
+        .expect("a fence, a road with a floor and a pier, 2 km out");
+    let fence = Ref::Node(c.names[&1]);
+    let Value::Array(rows) = boxed(-1_995_000, 5_000) else {
+        unreachable!()
+    };
+    let more = Op::Rows {
+        node: fence,
+        field: F_SOLIDS,
+        rows,
+    };
+    w.edit(vec![more], None).expect("another box of the fence");
+    let set = |half: i64| Op::Set {
+        node: fence,
+        field: F_SOLIDS,
+        to: boxed(-1_990_000, half),
+    };
+    w.edit(vec![set(1_000_000)], None)
+        .expect("the most a box may be");
+    let r = w.edit(vec![set(1_100_000)], None).expect_err("too large");
+    assert_eq!((r.op, r.name), (Some(0), TOO_LARGE), "{r:?}");
+}
+
+/// #10490: an outline or a line of 4,096 points is written; whatever way an edit writes it, one with more is refused by
+/// name, with nothing written.
+#[test]
+fn i10490_an_outline_or_a_line_has_4096_points_at_most() {
+    use replica::edit::reach::{POINTS_MOST, TOO_LARGE};
+    use replica::select::{F_LINE, F_OUTLINE};
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let most = i64::try_from(POINTS_MOST).unwrap();
+    let points = |from: i64, to: i64| -> Vec<Value> {
+        (from..to)
+            .map(|k| Value::Array(vec![mm(k), mm(0)]))
+            .collect()
+    };
+    for field in [F_LINE, F_OUTLINE] {
+        let set = |n: i64| Op::Set {
+            node: Ref::Node(cr),
+            field,
+            to: Value::Array(points(0, n)),
+        };
+        let more = |from: i64, to: i64| Op::Rows {
+            node: Ref::Node(cr),
+            field,
+            rows: points(from, to),
+        };
+        let v = w.live.version();
+        w.edit(w.creator(), v, vec![set(most - 1), more(most - 1, most)])
+            .expect("the most there may be");
+        let (log, v) = (w.log_hash(), w.live.version());
+        for (ops, at) in [
+            (vec![set(most + 1)], 0),
+            (vec![more(most, most + 1)], 0),
+            (vec![more(0, 9), more(most, most + 1)], 1),
+            (
+                vec![set(most - 1), more(most - 1, most), more(most, most + 1)],
+                2,
+            ),
+        ] {
+            let r = w.edit(w.creator(), v, ops).expect_err("too many");
+            assert_eq!((r.op, r.name), (Some(at), TOO_LARGE), "{r:?}");
+        }
+        assert_eq!(w.log_hash(), log, "nothing refused reached the log");
+        w.edit(w.creator(), v, vec![more(0, 9), set(most - 5)])
+            .expect("no more of them");
+    }
+    w.close();
+}
+
 #[test]
 fn a2_zones_are_named_land_uses_with_an_outline() {
     use replica::edit::claims::F_ZONES;

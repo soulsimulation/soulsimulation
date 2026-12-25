@@ -8,7 +8,7 @@
 
 use super::closed_public::stream_past;
 use super::*;
-use replica::effects::{Body as Rec, Change, NodeState};
+use replica::effects::{Body as Rec, Change, Effect, NodeState};
 use replica::kinds::defined;
 use replica::roam::{F_ROAM, F_ROAM_NOW, Moved, ROUND, Reading};
 use replica::stream::{StreamPart, public::PublicPlayer};
@@ -47,30 +47,7 @@ fn told(w: &Seeded, thing: Id, t: i64) -> Vec<Said> {
         let p = StreamPart::read(&bytes).unwrap();
         let part = replica::effects::Part::read(&p.part).unwrap();
         for e in &part.effects {
-            let Rec::Changes(cs) = &e.body else { continue };
-            let before = now.clone();
-            for c in cs {
-                match &c.change {
-                    Change::Create { node, fields, .. } if *node == thing => {
-                        now = (
-                            fields.get(&F_ROAM).cloned(),
-                            fields.get(&F_ROAM_NOW).cloned(),
-                        );
-                    }
-                    Change::Set {
-                        node, field, to, ..
-                    } if *node == thing => {
-                        let to = Some(to.clone());
-                        match *field {
-                            F_ROAM => now.0 = to,
-                            F_ROAM_NOW => now.1 = to,
-                            _ => {}
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if now != before {
+            if says(e, thing, &mut now) {
                 out.push((e.envelope.at, p.to, now.0.clone(), now.1.clone()));
             }
         }
@@ -81,6 +58,49 @@ fn told(w: &Seeded, thing: Id, t: i64) -> Vec<Said> {
         (n.fields.get(&F_ROAM), n.fields.get(&F_ROAM_NOW)),
         (now.0.as_ref(), now.1.as_ref())
     );
+    out
+}
+
+/// Whether `e` says anew what `thing`'s two fields hold; `now` is what they hold.
+fn says(e: &Effect, thing: Id, now: &mut (Option<Value>, Option<Value>)) -> bool {
+    let Rec::Changes(cs) = &e.body else {
+        return false;
+    };
+    let before = now.clone();
+    for c in cs {
+        match &c.change {
+            Change::Create { node, fields, .. } if *node == thing => {
+                *now = (
+                    fields.get(&F_ROAM).cloned(),
+                    fields.get(&F_ROAM_NOW).cloned(),
+                );
+            }
+            Change::Set {
+                node, field, to, ..
+            } if *node == thing => {
+                let to = Some(to.clone());
+                match *field {
+                    F_ROAM => now.0 = to,
+                    F_ROAM_NOW => now.1 = to,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    *now != before
+}
+
+/// The same from the world's own log, all there is in it.
+fn in_the_log(w: &Seeded, thing: Id) -> Vec<Said> {
+    let (mut now, mut out) = ((None, None), Vec::new());
+    for part in logged(w) {
+        for e in &part.effects {
+            if says(e, thing, &mut now) {
+                out.push((e.envelope.at, e.envelope.at, now.0.clone(), now.1.clone()));
+            }
+        }
+    }
     out
 }
 
@@ -161,8 +181,8 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
     );
     let walks = |all: &[Said]| all.iter().filter(|s| moved(s).is_some()).count();
     assert_eq!(walks(&first), 1, "one walk, written once: {first:?}");
-    // Its first walk may begin with a stand longer than the wait above: it stays at its home until the walk comes by
-    // there. The walk says where it is at moments still to come too, so a whole round of it is read, and none waited for.
+    // It sets out within seconds (#10395). The walk says where it is at moments still to come too, so a whole round of it is
+    // read, and none waited for.
     let mut was: Option<Reading> = None;
     let mut far = 0;
     let mut leaves = None;
@@ -203,6 +223,11 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
         (300_000..=4_000_000).contains(&far),
         "it walked, inside its circle: {far}"
     );
+    // At most 4 s until it goes, and 300 mm at 250 mm a second.
+    assert!(
+        leaves.is_some_and(|ms| ms <= 6_000),
+        "it goes soon after it was placed: {leaves:?} ms"
+    );
 
     // The Soul walks up to where it is.
     let mut hand = Hand::new(&socket, &w, w.souls[0]);
@@ -234,29 +259,43 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
             }
         }
     }
-    let last = answers::now();
-    let place = at(&after, last).unwrap();
 
-    // The process stopped and started again: the same walk, and nothing said of it.
+    // The process stopped and started again. What it said until then is the log's to tell: a walk may be chosen anew at any
+    // moment now, as somebody stands beside it.
     drop(ws);
     drop(hand);
     drop(s);
+    let before = in_the_log(&w, thing);
+    let stopped = answers::now();
     let s = serve(&w, &socket, &bucket);
     s.line("listening ", 60);
     std::thread::sleep(Duration::from_secs(3));
     let (copy, _) = served_copy(&w);
+    let all = in_the_log(&w, thing);
+    println!(
+        "roams served: {} walks said by the stop, {} after it",
+        walks(&before),
+        all.len() - before.len()
+    );
+    assert_eq!(all[..before.len()], before[..], "the log only grows");
+    // The start says nothing of it, and so the copy has the walk it had. Or it says a new one, for a reason of its own: then
+    // at the moment it is said it is where it was.
     let t = copy.tree();
     let n = t.node(t.handle(thing).unwrap()).unwrap();
-    let on = Moved::of(n.fields())
-        .expect("its walk after a restart")
-        .at(last);
+    let on = Moved::of(n.fields()).expect("its walk after a restart");
+    let had = before.last().and_then(moved).expect("its walk at the stop");
+    let when = all.get(before.len()).map_or(stopped, |s| s.0);
+    let now = all
+        .get(before.len())
+        .map_or(on, |s| moved(s).expect("a walk"));
+    let (was, is) = (had.at(when).at, now.at(when).at);
+    let off = [is.x - was.x, is.z - was.z].map(i64::abs);
     println!(
-        "roams served: after a restart it was at {:?} at that moment, before it {:?}",
-        on.at, place.at
+        "roams served: at {} ms it is at {is:?}, before the start {was:?}",
+        when / 1_000
     );
-    let off = [on.at.x - place.at.x, on.at.z - place.at.z].map(i64::abs);
     assert!(
-        off.iter().all(|d| *d < 100_000),
+        off.iter().all(|d| *d < 1_000),
         "{off:?} um off after a restart"
     );
     drop(s);

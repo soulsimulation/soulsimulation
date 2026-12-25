@@ -16,6 +16,8 @@ use std::collections::BTreeSet;
 
 #[path = "line_hauled.rs"]
 mod hauled;
+#[path = "line_undo.rs"]
+mod undone;
 
 /// The way's edges, least and most x and z, mm: a rectangle with round corners on the ground south of everything of the
 /// test world.
@@ -355,7 +357,11 @@ impl Line {
     }
 
     fn said_of(&self, thing: Id) -> Vec<Calls> {
-        let changes = self.entries_of(thing, 0).into_iter().flatten();
+        self.said_from(thing, 0)
+    }
+
+    fn said_from(&self, thing: Id, from: usize) -> Vec<Calls> {
+        let changes = self.entries_of(thing, from).into_iter().flatten();
         changes
             .filter_map(|c| match c {
                 Change::Set { field, to, .. } if field == F_CALLS => Calls::read(&to),
@@ -626,6 +632,111 @@ fn boards_on(l: &Line, thing: Id, soul: &mut Hand, body: Id) -> u64 {
     slot.expect("in a seat")
 }
 
+/// A creator takes `gone` away, by which the line of `thing` ends. In every tick from then on each of `riders` asks to get
+/// off, and `other`, who stands where they got on, to get on `thing`: until all riders are off. Each rider then stands
+/// beside `thing`, `half` its width and length, µm, where it has come to a stand, and `other` was not put on it from afar.
+fn asks_all_the_while(
+    l: &Line,
+    gone: Id,
+    (thing, half): (Id, [i64; 2]),
+    mut riders: Vec<(&mut Hand, Id)>,
+    (other, waits): (&mut Hand, Id),
+) {
+    let bodies: Vec<Id> = riders.iter().map(|r| r.1).collect();
+    let (from, stood) = (l.now(), l.seat(waits).2);
+    let clock = clock_of(&l.w.dir).expect("on the test clock");
+    let answered = |who: Id, seq: u64| {
+        let key = (encode(&who.to_value()).unwrap(), seq);
+        clock.lock().unwrap().answered.contains(&key)
+    };
+    // The last answer to each of `sent` that has one, which is taken out.
+    let answers = |s: &mut UnixStream, who: Id, sent: &mut Vec<u64>| -> Vec<Got> {
+        let had = sent.len();
+        sent.retain(|&seq| !answered(who, seq));
+        let mut last = || loop {
+            let got = socket_read(s);
+            if got.kind != 3 {
+                break got;
+            }
+        };
+        (sent.len()..had).map(|_| last()).collect()
+    };
+    let (mut maker, author) = (connect_socket(&l.socket), l.author);
+    let (mut seq, mut basis, mut edits, mut edit) = (0, 0, true, Vec::new());
+    // Each who asks, what is not answered yet, and whether they still ask: until they are told anything else than that it
+    // has not come to a stand.
+    let mut asks: Vec<_> = (riders.iter_mut())
+        .map(|(soul, body)| (&mut **soul, "eden:stand", *body))
+        .chain([(other, "eden:board", thing)])
+        .map(|(soul, verb, on)| (soul, verb, on, Vec::new(), true))
+        .collect();
+    let mut rises = 0;
+    while bodies.iter().any(|&b| l.seat(b).0 != l.w.ground) {
+        assert!(l.now() - from < 90 * M, "each of them gets off");
+        if edits && edit.is_empty() {
+            seq += 1;
+            let node = Ref::Node(gone);
+            let bytes = edit_batch_intent(&l.w, author.1, seq, basis, vec![Op::Remove { node }]);
+            let len = u32::try_from(bytes.len()).unwrap().to_be_bytes();
+            maker.write_all(&len).unwrap();
+            maker.write_all(&bytes).unwrap();
+            clock_sent(&maker, Some(&clock), author.0, seq);
+            edit.push(seq);
+        }
+        for (soul, verb, on, sent, _) in asks.iter_mut().filter(|a| a.4) {
+            soul.send(verb, *on, BTreeMap::new());
+            sent.push(soul.sequence);
+            rises += i64::from(*on != thing);
+        }
+        pass(&l.w, Duration::from_millis(50));
+        for (soul, verb, _, sent, still) in &mut asks {
+            for got in answers(&mut soul.s, soul.soul, sent) {
+                if got.reason != "boarding-frame-away" && std::mem::take(still) {
+                    println!("{verb}: {got:?}");
+                }
+            }
+        }
+        // Made while the world goes on, it is made again when that was in its way.
+        for got in answers(&mut maker, author.0, &mut edit) {
+            let stale = ["edit.stale", "edit.body-stale"].contains(&got.reason.as_str());
+            assert!(got.kind == 1 || stale, "{got:?}");
+            (edits, basis) = (got.kind != 1, got.version);
+        }
+    }
+    let ticks = (l.now() - from) / TICK_US;
+    println!("they asked to get off {rises} times in {ticks} ticks");
+    pass(&l.w, Duration::from_secs(3));
+    let at = where_is(&l.w, thing).2;
+    let far = |p: Vec3| {
+        let [dx, dz] = [p.x - at.x, p.z - at.z].map(|d| d / 1000);
+        (dx * dx + dz * dz).isqrt()
+    };
+    // From its middle to its farthest corner, and a step.
+    let [a, b] = half.map(|h| h / 1000);
+    let beside = (a * a + b * b).isqrt() + 1_500;
+    assert!(
+        far(stood) > 2 * beside,
+        "SETUP: it stands {} mm from where they got on",
+        far(stood)
+    );
+    for body in bodies {
+        let rows = l.rows(body);
+        let last = rows.iter().rposition(|r| r.0 == thing).expect("aboard");
+        let off = rows[last + 1..].iter().find(|r| r.0 == l.w.ground);
+        let off = far(off.expect("on the ground").2);
+        println!("one stepped off {off} mm from its middle");
+        assert!(off <= beside, "{off} mm from it, not beside it");
+    }
+    let mut from = far(stood);
+    for r in l.rows(waits) {
+        if r.0 == l.w.ground {
+            from = far(r.2);
+        } else {
+            assert!(from <= beside, "put on it from {from} mm away");
+        }
+    }
+}
+
 /// Two Souls get on at different stops and off at different ones, over two restarts, and it waits for who gets on.
 #[test]
 fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
@@ -828,6 +939,24 @@ fn i10182_a_stop_taken_away_under_a_line_locks_nobody_in() {
     let rose = alone(&mut ada, "eden:rise");
     assert_eq!(rose.kind, 1, "she gets off where it stands: {rose:?}");
     assert_eq!(l.seat(a).0, l.w.ground);
+}
+
+/// The last stops but one are taken away under a line, and it ends where it comes to a stand. Its rider asks to get off all
+/// the while, and somebody at the stop she got on at asks to get on: neither is anywhere but where they are.
+#[test]
+fn i4932_whoever_asks_all_the_while_as_a_line_ends_gets_off_where_it_stands() {
+    let l = seeded("line-asks", &["stop_1", "stop_2"]);
+    let (_server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+    let b = goes(&l, &mut bea, [EDGES[1] + 6_000, -101_000]);
+    l.at("stop_1");
+    boards(&l, &mut ada, a);
+    l.between(6_000);
+    let riders = vec![(&mut ada, a)];
+    asks_all_the_while(&l, l.ids["stop_2"], (l.bus, HALF), riders, (&mut bea, b));
+    let fault = l.says().fault.expect("it says why it stands");
+    assert_eq!(fault.0.as_str(), "line-few-stops");
 }
 
 /// A creator moves the way from under the line with a rider in it: it comes to stand on the way it had, is never moved
@@ -1509,6 +1638,163 @@ fn i10182_the_ground_it_has_left_is_open_with_somebody_aboard() {
     l.at("stop_2");
     pass(&l.w, Duration::from_secs(3));
     assert_eq!(maps(&server), 0, "nobody is about but Ada");
+}
+
+/// All that `body` said of what it lets by: when it said so, for what, since when, and until when at most.
+type LetBy = (i64, Option<Value>, Option<i64>, Option<i64>);
+
+fn let_by(l: &Line, b: Id) -> Vec<LetBy> {
+    use replica::host::F_LETS_BY;
+    let mut said = Vec::new();
+    for p in logged_all(&l.w) {
+        for e in &p.effects {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                if let Change::Set {
+                    node, field, to, ..
+                } = &c.change
+                    && (*node, *field) == (b, F_LETS_BY)
+                    && let Value::Map(m) = to
+                {
+                    let us = |k| m.get(&k).and_then(replica::sky::as_int);
+                    said.push((e.envelope.at, m.get(&1).cloned(), us(2), us(3)));
+                }
+            }
+        }
+    }
+    println!("#4932 she said: {said:?}");
+    said
+}
+
+/// What `body` said while it let the line by: for what, since when, and until when at most, which it kept to. When it first
+/// said so, until when at most then, and when it had gone.
+fn lets_by(l: &Line, b: Id) -> [i64; 3] {
+    let said = let_by(l, b);
+    let [
+        (at, by, Some(since), Some(until)),
+        ..,
+        (gone, None, None, None),
+    ] = &said[..]
+    else {
+        panic!("that she lets it by, and that she no longer does: {said:?}")
+    };
+    assert_eq!(by, &Some(l.bus.to_value()));
+    assert!(since <= at && at < until, "{said:?}");
+    assert!(gone <= until, "no longer than she said: {said:?}");
+    let parts = logged_all(&l.w);
+    let from = (parts.iter()).position(|p| p.effects.iter().any(|e| e.envelope.at >= *at));
+    let line = l.said_from(l.bus, from.expect("what she said"));
+    assert!(line.iter().all(|c| c.waits.is_none()), "it waited");
+    [*at, *until, *gone]
+}
+
+/// Somebody crosses its way as it comes: she stands before the ground it is about to take, says for which thing, since when
+/// and until when at most, and goes on once it has gone by. It waits for nobody.
+#[test]
+fn i4932_whoever_lets_it_by_says_for_what_and_until_when() {
+    let l = seeded("line-lets-by", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    let b = goes(&l, &mut bea, [20_000, EDGES[2] + 2_600]);
+    l.at("stop_1");
+    l.between(0);
+    let from = l.now();
+    while l.table().at(l.now()).expect("where it is").0.x > 34 * M
+        || l.table().at(l.now()).expect("where it is").0.z > -129 * M
+    {
+        assert!(l.now() - from < 60 * M, "it comes");
+        pass(&l.w, Duration::from_millis(100));
+    }
+    goes(&l, &mut bea, [20_000, EDGES[2] - 4_000]);
+    lets_by(&l, b);
+    let near = l.nearest(b);
+    println!("#4932 it went by {near} um from her");
+    assert!(near >= 280_000, "it touched her");
+}
+
+/// How far beside the line's thing two low walls stand along its way, with a gap a body does not get through between
+/// them, and a bicycle in that gap whose place to step off is on the side of the way, mm: between the walls and the thing
+/// a body has room, as the walkers' map has it, and does not have it beside ground that is booked.
+const GAP: i64 = 730;
+const IN_IT: i64 = 28_500;
+
+/// The world with [`GAP`], in which it has just come to stand before Bea, who does not go. Ada wants to go in between and
+/// does (`then`) what is to end by itself: what she said meanwhile is that she waits and until when at most, that no end
+/// of it is known, and that she waits no more.
+fn beside_one_held(tag: &str, then: impl FnOnce(&Line, &mut Hand, [i64; 2]) -> Got) {
+    let side = EDGES[2] + HALF[0] / 1_000;
+    let wall = |id, x| turned(id, "plinth", [x, side + GAP + 200], 0, [2_600, 200, 1_000]);
+    let by = [IN_IT, side + GAP / 2];
+    let more = [
+        ("wall_1", wall("wall_1", IN_IT - 3_900)),
+        ("wall_2", wall("wall_2", IN_IT + 3_900)),
+        (
+            "bicycle",
+            turned(
+                "bicycle",
+                "bicycle",
+                [by[0], by[1] + 600],
+                270_000,
+                [100, 850, 1_000],
+            ),
+        ),
+    ];
+    let l = seeded_with(tag, &ALL, &more);
+    let (_server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [IN_IT, side + 4_000]);
+    goes(&l, &mut bea, [20_000, EDGES[2]]);
+    let stands = l.until("it waits for her", |c| {
+        c.at.is_none() && c.waits.is_some_and(|(_, until)| until.is_some())
+    });
+    let until = stands.waits.and_then(|(_, until)| until);
+    let until = until.expect("until when");
+    let got = then(&l, &mut ada, by);
+    let ended = l.now();
+    pass(&l.w, Duration::from_secs(1));
+    let said = let_by(&l, a);
+    println!(
+        "#4932 it stood so for {} ms more; {} ms after that she had {got:?}, at {:?}",
+        (until - said[0].0) / 1_000,
+        (ended - until) / 1_000,
+        l.seat(a)
+    );
+    // Until when it stands so, that no end of it is known where that has passed, and that she waits no more.
+    let (first, last) = (&said[0], said.last().expect("what she said"));
+    assert_eq!(first.1, Some(l.bus.to_value()));
+    assert!(first.3.is_some_and(|t| (until..until + M).contains(&t)));
+    assert_eq!((&last.1, last.2, last.3), (&None, None, None));
+    assert!(said.len() <= 3, "no more than that: {said:?}");
+    assert!((ended - until) < 25 * M, "by its own watch");
+    let near = l.nearest(a);
+    assert!(near >= 280_000, "it touched her: {near}");
+}
+
+/// Somebody goes to get on a bicycle close beside the line's thing, that stands for somebody else and is not let go on.
+/// They wait for as long as an end of that is known, and no longer.
+#[test]
+fn i4932_an_act_that_waits_for_one_held_for_long_ends_by_name() {
+    beside_one_held("line-held-act", |l, ada, _| {
+        let got = ada.act("eden:ride", l.ids["bicycle"], BTreeMap::new());
+        assert_eq!((got.kind, got.reason.as_str()), (2, "walk.blocked"));
+        got
+    });
+}
+
+/// The same of a walk by itself.
+#[test]
+fn i4932_a_walk_that_waits_for_one_held_for_long_ends_by_name() {
+    beside_one_held("line-held-walk", |l, ada, [x, z]| {
+        ada.walk_to(l.w.ground, v3(x * 1_000, 0, z * 1_000));
+        let got = socket_end(&mut ada.s);
+        // By its own watch, or by its act's deadline, whichever comes first.
+        let ends = ["goal-unreachable", "act.timed-out"];
+        assert!(
+            got.kind == 2 && ends.contains(&got.reason.as_str()),
+            "{got:?}"
+        );
+        got
+    });
 }
 
 /// Riders hear each other on the way, wherever each got on, and after a restart too.

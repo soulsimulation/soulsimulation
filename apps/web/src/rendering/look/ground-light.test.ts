@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
+import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, WALLS_UP } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -156,6 +156,12 @@ void test('the grid tells a hall by a height over 0 and another roof by one unde
   assert.equal(under(room, asks(3.3, -1)), 1, 'the ceiling, which is the roof the grid knows'); assert.ok(under(room, asks(3.3, -0.8)) > 0.9, 'a sloping one'); assert.equal(under(room, asks(3.4, 1)), 0, 'the top of the roof');
   assert.equal(under(0, asks(0.7, -1)), 0, 'the lower side of a bench in the open'); assert.equal(asks(2, 0), 2, 'a wall');
 });
+void test('rooms wait for a closed hall that is to come: its own roof is none of theirs', () => {
+  const light = new GroundLight() as unknown as { hall: { mask: object; seen: boolean } | null; noHall: object | null; rooms(now: unknown): boolean }, mask = {}, now = (more: object) => ({ tuning: { roofs: 1 }, shell: null, noHall: false, ...more });
+  assert.equal(light.rooms(now({ noHall: true })), true, 'no hall is named, or it is not there'); assert.equal(light.rooms(now({})), false, 'its walls are still summed up');
+  light.hall = { mask, seen: false }; assert.equal(light.rooms(now({ shell: { mask } })), false, 'not looked at all round yet'); light.hall.seen = true; assert.equal(light.rooms(now({ shell: { mask } })), true);
+  light.hall = null; light.noHall = mask; assert.equal(light.rooms(now({ shell: { mask } })), true, 'its walls hold no hall'); assert.equal(light.rooms(now({ noHall: true, tuning: { roofs: 0 } })), false, 'nobody asks');
+});
 void test('without a value for roofs a material is as it was; with one it asks before the light from below is put in', () => {
   const [bounce, roofs] = ['bounce', 'roofs'].map((id) => lookPatches().find((p) => p.id === id)!), m = new THREE.MeshStandardMaterial(), mesh = new THREE.Mesh(new THREE.BufferGeometry(), m);
   const on = (k: object) => roofs.applies(m, mesh, resolveLook('full', { bounce: k }), 'full');
@@ -177,4 +183,21 @@ void test('the outer side of a roofed wall is outside down to its foot, wherever
     const side = (off: number, way: number) => sum(UNDER_GLSL, { number: a(off + way * Math.max(1.5, ASKED * cell)), high: y + 0.5 });
     assert.ok(side(phase, 1) < 0.02, `outer side, ${what}: ${side(phase, 1)}`); assert.ok(side(phase, -1) > 0.85 || y > 2, `inner side, ${what}: ${side(phase, -1)}`);
   }
+});
+
+void test('another hall: the light of the last one stays until the new one is looked at all round, and goes over in a second; no hall any more: it goes as softly', () => {
+  type Inside = { enter(now: unknown): void; lookRound(now: unknown, h: unknown): void; follow(now: unknown, settling: boolean): void; draw(): void; fill(): void; blend(r: unknown, m: unknown, to: unknown, share: number): void; hall: { mask: unknown; next: number; seen: boolean } | null; coming: { mask: unknown; next: number } | null; walled: number; changing: number; going: boolean; leave(): void };
+  const round = () => ({ at: (x: number, y: number, z: number) => Number(Math.hypot(x, y, z) < 20), share: () => 1, outside: () => false, box: [-24, 0, -24, 24, 24, 24], grid: { nx: 12, ny: 6, nz: 12, dx: 4, dy: 4, dz: 4 } });
+  const light = new GroundLight() as unknown as Inside, shares: number[] = []; light.draw = light.fill = () => {}; light.blend = (_r, _m, _to, share) => { shares.push(share); };
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(); sun.position.set(0, 5, 1);
+  const now = (mask: unknown) => ({ shell: mask ? { mask, is: () => false } : null, tuning: { walls: 1, across: 64 }, shot: false, dt: 1 / 60, scene, renderer: {}, light: { sun, hemi: new THREE.HemisphereLight() } });
+  const enter = (mask: unknown, done: () => boolean) => { for (let i = 0; i < 5000 && !done(); i++) light.enter(now(mask)); assert.ok(done()); }, a = round(), b = round();
+  enter(a, () => !!light.hall); const first = light.hall!; for (let i = 0; i < 12; i++) light.lookRound(now(a), first); assert.ok(first.seen);
+  let frames = 0; while (light.walled < 1 && frames < 500) { light.follow(now(a), false); frames++; } assert.ok(Math.abs(frames - 60 * WALLS_UP) <= 1, `${frames} frames to come up`);
+  enter(b, () => !!light.coming); const next = light.coming!; assert.equal(light.hall, first);
+  for (let i = 0; i < 12; i++) { assert.equal(light.hall, first); assert.equal(light.walled, 1); light.lookRound(now(b), next); }
+  assert.equal(light.hall, next); assert.equal(light.coming, null); assert.equal(light.walled, 1, 'never without'); assert.equal(light.changing, 1);
+  shares.length = 0; light.follow(now(b), false); assert.ok(shares[0] > 0 && shares[0] < 0.1, `${shares[0]} in one frame`);
+  light.enter(now(null)); assert.equal(light.hall, next); assert.ok(light.going); const was = light.walled; light.follow(now(null), false); assert.ok(was - light.walled > 0 && was - light.walled < 0.02);
+  light.leave(); assert.equal(light.hall, null); assert.equal(light.walled, 0);
 });

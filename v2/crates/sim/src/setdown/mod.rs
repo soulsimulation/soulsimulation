@@ -51,7 +51,9 @@
 //!   is said of what a hand carries that stands in a place for things in general (a shelf's) where no top is known.
 //!   A thing too high or too large for that top (a chair, a rug: [`GOES_ON_TOPS`]) goes on the ground by it, as does
 //!   what is put beside a thing in a place made for it alone, beside one under way, on a thing the asker may not use,
-//!   and beside what stands on the ground, a floor or a deck itself.
+//!   and beside what stands on the ground, a floor or a deck itself. When the thing named is taken away while another
+//!   lands on the place chosen, the set-down is planned again and finds nothing to be beside on that top: it goes on
+//!   the ground by its holder (read from the code, not tested).
 //! - **Within reach** (#8798): a resident's set-down gives how far its body reaches ([`Ask::reach`], the form's own
 //!   allowance, which the caller reads from the form's rule). It is measured on the plan (x and z) from where the body
 //!   is to the nearest point of the thing's own outline at the place chosen ([`gap`]). Past it: `out-of-reach`, the
@@ -85,6 +87,7 @@ use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{Audience, show};
 
 use crate::activity::carry::{Quad, yaw_toward};
+use crate::compare::{Boxes, Pairs};
 use crate::edit::safety::{self, Who};
 use crate::ground::cut_round;
 use crate::ground::scene::{F_OUTLINE, F_SOLIDS, F_SURFACES, Terrain, Xform, xform_to};
@@ -1225,10 +1228,46 @@ fn overlap(a: &Quad, b: &Quad) -> bool {
 /// Whether `thing`, where it rests now, overlaps `outline` ([`SetDown::outline`], in `parent`'s frame) on the plan: its
 /// boxes, or the size its entry states where it has none, as a set-down is kept clear of them ([`feet`]). One that keeps
 /// nothing off (a flat thing, a mat) meets none. Lookups only.
-pub fn meets(rules: &Rules, tree: &Tree, thing: Id, parent: Id, outline: &[Quad]) -> bool {
+///
+/// `pairs`: what the whole look at a place's surroundings may still compare ([`Pairs`]).
+pub fn meets(
+    rules: &Rules,
+    tree: &Tree,
+    thing: Id,
+    parent: Id,
+    own: (&Boxes<Quad>, &Pairs),
+) -> bool {
+    root_of(tree, thing).is_ok_and(|x| meets_from(rules, tree, (thing, x), parent, own))
+}
+
+/// [`meets`] for `thing` as it will rest once it is written: at `at` turned `turn` in the frame of node `on`.
+pub fn will_meet(
+    rules: &Rules,
+    tree: &Tree,
+    (thing, on, at, turn): (Id, Id, Vec3, Quat),
+    parent: Id,
+    own: (&Boxes<Quad>, &Pairs),
+) -> bool {
+    let there = || {
+        let x = root_of(tree, on)?;
+        let pos = x.point(at).map_err(err)?;
+        let rot = x.rot.then(turn).map_err(err)?;
+        Ok::<_, Refusal>(Xform { pos, rot })
+    };
+    there().is_ok_and(|x| meets_from(rules, tree, (thing, x), parent, own))
+}
+
+/// [`meets`] with `thing` at `x` in the root's frame.
+fn meets_from(
+    rules: &Rules,
+    tree: &Tree,
+    (thing, x): (Id, Xform),
+    parent: Id,
+    (outline, pairs): (&Boxes<Quad>, &Pairs),
+) -> bool {
     let rings = || {
         let h = tree.handle(thing)?;
-        let x = root_of(tree, thing).ok().filter(counted)?;
+        let x = Some(x).filter(counted)?;
         let clear = match boxes(tree, h).is_empty() {
             false => [0, 0],
             true => Bulk::of(rules, tree, thing).filter(|b| b.bars)?.half,
@@ -1238,10 +1277,9 @@ pub fn meets(rules: &Rules, tree: &Tree, thing: Id, parent: Id, outline: &[Quad]
             walk: None,
             front: true,
         };
-        outline_at(tree, thing, &o, x.pos, x.rot, parent).ok()
+        Boxes::outlines(outline_at(tree, thing, &o, x.pos, x.rot, parent).ok()?)
     };
-    let rings = rings().unwrap_or_default();
-    rings.iter().any(|r| outline.iter().any(|o| overlap(r, o)))
+    rings().is_some_and(|r| pairs.meet(&r, outline, overlap))
 }
 
 /// Point `p` of node `from`'s frame in node `to`'s, µm.
@@ -1995,9 +2033,10 @@ fn stands_on(w: &World, id: Id, thing: Id) -> Option<Beside> {
 }
 
 /// Where words that put `held` by the thing they name put it on what that stands on ([`stands_on`]): one the asker may
-/// use, that is where the tree has it at world time `at`, and whose top takes such a thing with nothing on it. None for
-/// a thing higher than [`GOES_ON_TOPS`] and for one too large for the top (a rug): those go on the ground by it.
-fn beside_now(w: &mut World, a: &Ask, held: &Held, at: Micros) -> R<Option<Beside>> {
+/// use, that is where the tree has it at the clock's world time `clock`, and whose top takes such a thing with nothing
+/// on it. None for a thing higher than [`GOES_ON_TOPS`] and for one too large for the top or the place (a rug): those go
+/// on the ground by it.
+fn beside_now(w: &mut World, a: &Ask, held: &Held, clock: Micros) -> R<Option<Beside>> {
     let tree = w.tree;
     let Some(id) = a.anchor.filter(|_| by_a_thing(a.word)) else {
         return Ok(None);
@@ -2013,11 +2052,13 @@ fn beside_now(w: &mut World, a: &Ask, held: &Held, at: Micros) -> R<Option<Besid
         node: b.on,
         slot: None,
     };
-    if replica::who_may::private_to(tree, b.on, a.soul).is_some() || carried_away(tree, there, at) {
+    if replica::who_may::private_to(tree, b.on, a.soul).is_some()
+        || carried_away(tree, there, clock)
+    {
         return Ok(None);
     }
     let Some(middle) = b.top else {
-        return Ok(Some(b));
+        return Ok((!too_large_for_its_place(w, id, held.thing, b.on)).then_some(b));
     };
     let (node, local, _) = spot_of(w, a, &Me::Body)?;
     let by = By {
@@ -2035,6 +2076,17 @@ fn beside_now(w: &mut World, a: &Ask, held: &Held, at: Micros) -> R<Option<Besid
         Err(r) => Err(r),
         Ok(_) => Ok(Some(b)),
     }
+}
+
+/// Whether `thing` is too large for the place of `on` that `id` is in, as their entries state both
+/// ([`replica::tree::Sizes::stands`]): a rug by a book in a bookcase's place. Not where either is not stated.
+fn too_large_for_its_place(w: &World, id: Id, thing: Id, on: Id) -> bool {
+    let tree = w.tree;
+    let slot = tree.handle(id).and_then(|h| tree.node(h)?.slot());
+    let room = slot.and_then(|n| w.rules.sizes_of(tree, on)?.places.get(&n).copied());
+    let size = w.rules.sizes_of(tree, thing).and_then(|s| s.thing);
+    size.zip(room)
+        .is_some_and(|(size, room)| !replica::tree::Sizes::stands(size, room))
 }
 
 /// The footprint a thing beside `id` keeps clear of, whatever it is: a flat one's too (a plate, a book). None for one
@@ -2591,6 +2643,31 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<By>) -> R<Choice> {
 /// beside a thing on a top (#10338).
 const NEARER: u16 = 4;
 
+/// Why nothing is put `on` the thing `a` names: it is private to someone else (`object.private`), as any other use of it
+/// is refused, with whose it is and what to do instead. Asked of what a Soul puts there out of its hand. A floor or the
+/// ground is not asked: whoever stands there may always put down what it holds.
+fn not_ones_to_use(w: &World, a: &Ask) -> Option<Refusal> {
+    let tree = w.tree;
+    let on = a.anchor.filter(|_| a.word == Word::On)?;
+    let node = tree.node(tree.handle(on)?)?;
+    let kind = node.kind();
+    let known = w.rules.kinds.get(kind.as_str());
+    if is_floor(kind) || known.is_some_and(|k| k.owner != "thing") {
+        return None;
+    }
+    let words = replica::who_may::private_to(tree, on, a.soul)?;
+    let ask = match replica::who_may::ownership(tree, on) {
+        Some((Some(replica::who_may::Owner::Soul(_)), ..)) => ", or ask its owner",
+        _ => "",
+    };
+    Some(Refusal {
+        name: "object.private",
+        detail: format!(
+            "who may: {words}; next: set it down beside it (`next_to`) or where you stand (`here`){ask}"
+        ),
+    })
+}
+
 /// No place fits what is set down.
 const NO_ROOM: &str = "setdown.no-room";
 /// How far from the body another top is looked for, how many are tried, and how high above where it stands one is still
@@ -2695,7 +2772,7 @@ fn mint(m: &mut Minter) -> R<Id> {
 /// `setdown.no-room`, `setdown.unknown-kind` (a thing made of a kind with no outline), `out-of-reach` (the place is
 /// past what the body reaches, when [`Ask::reach`] gives that: #8798), and E2's refusals.
 pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
-    plan_told(w, a, at).map_err(NoPlan::said)
+    plan_told(w, a, at, at).map_err(NoPlan::said)
 }
 
 /// Why [`plan_told`] planned nothing: a refusal, or the place out of the body's reach with where to stand for it.
@@ -2778,8 +2855,10 @@ impl NoPlan {
     }
 }
 
-/// [`plan`], a place out of reach given with where to stand for it as a value (#8833).
-pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> {
+/// [`plan`], a place out of reach given with where to stand for it as a value (#8833). `at` is the tick's world time,
+/// written on what it plans; `clock` is the time the clock has got to, later than `at` when the world owes ticks: what
+/// moves by a formula of world time is read there, as the bodies it is given are (#8906).
+pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<SetDown, NoPlan> {
     let tree = w.tree;
     let (thing, (o, bulk), now, held) = match &a.what {
         What::Held(t) => {
@@ -2808,6 +2887,9 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
     if a.word == Word::Facing {
         return face(w, a, thing, &o, at).map_err(NoPlan::from);
     }
+    if held && let Some(r) = not_ones_to_use(w, a) {
+        return Err(r.into());
+    }
     let by: Vec<Vec3> = [Some(a.body), a.anchor]
         .into_iter()
         .flatten()
@@ -2823,7 +2905,7 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
         beside: None,
     };
     if held {
-        what.beside = beside_now(w, a, &what, at)?;
+        what.beside = beside_now(w, a, &what, clock)?;
     }
     let beside = a.anchor.zip(what.beside);
     let met = |w: &World, by: &[Vec3]| {

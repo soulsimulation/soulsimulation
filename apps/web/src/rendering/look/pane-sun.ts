@@ -49,8 +49,14 @@ export const paneSunUniforms = {
   uPaneSun: { value: new THREE.Matrix4() },
   /** How much of the picture is used; its soft step behind a pane, as a share of the way; the whole effect, 0 to 1. */
   uPaneSunHow: { value: new THREE.Vector3() },
+  /** Metres outside the box all panes stand in after which none of the colour is left. */
+  uPaneSunOutside: { value: 25 },
+  /** A box turned by an eighth round the panes: least and most of (x + z) and (x - z), by the root of 2. */
+  uPaneSunTurned: { value: new THREE.Vector4() },
   /** `pale` of the record. */
   uPaneSunPale: { value: 0 },
+  /** For the ground: `lowSunRed` of the record, and how low the sun is, 0 to 1 (0 too where the record asks for no red). */
+  uPaneSunRed: { value: new THREE.Vector2() },
   /** For pale bodies: the power of the light's colour, 1 for as it is; how much stronger it is than the others' light where a
    *  patch is as dark as its middle, and how much darker than clear sunlight that is (below 0: brighter). */
   uPaneSunOnThings: { value: new THREE.Vector3(1, 0, 1) },
@@ -59,9 +65,19 @@ export const paneSunUniforms = {
 };
 /** Needs `uniform sampler3D uVolume;` above it (`volumeUniforms()` in ./air-light.ts has the uniform). */
 export const PANE_SUN_GLSL = /* glsl */`
-uniform mat4 uPaneSun; uniform float uPaneSunPale; uniform vec3 uPaneSunOnThings, uPaneSunHow, uPaneSunMean, uPaneSunMin, uPaneSunMax;
+uniform mat4 uPaneSun; uniform float uPaneSunPale, uPaneSunOutside; uniform vec2 uPaneSunRed; uniform vec4 uPaneSunTurned; uniform vec3 uPaneSunOnThings, uPaneSunHow, uPaneSunMean, uPaneSunMin, uPaneSunMax;
 // the share of that light, coloured c, that a surface sends back as it came, without its own colour
 float paneSunShare( vec3 c ) { return uPaneSunPale * ( 1.0 - min( min( c.r, c.g ), c.b ) / max( max( c.r, c.g ), max( c.b, 1e-4 ) ) ); }
+// 1 for light that is clearly blue, 0 for green, olive and warm light
+float paneSunBlue( vec3 c ) { return smoothstep( 1.25, 1.75, c.b / max( max( c.r, c.g ), 1e-4 ) ); }
+// that share for the ground: under a low sun only of blue light. It has to be seen on red ground, but green light sent back as it
+// came, over ground that is red in the light of the sky, is moss
+float paneSunGroundShare( vec3 c ) { return paneSunShare( c ) * mix( 1.0, paneSunBlue( c ), uPaneSunRed.y ); }
+// that light on ground of its own colour: red sand under green light is olive, so all but blue light keeps as much red as lit
+// sand needs to stay redder than it is green
+vec3 paneSunOnGround( vec3 c, vec3 own ) {
+	return vec3( max( c.r, min( 1.0, uPaneSunRed.x * ( 1.0 - paneSunBlue( c ) ) * c.g * min( own.g / max( own.r, 1e-4 ), 0.6 ) ) ), c.gb );
+}
 // that light on what is not the ground: ceramic, stems and skin show all of its colour and look painted where red ground only
 // looks lit, so they get the light of a thinner pane, colour to a power, and stronger, the more the pane took: clear sunlight
 // stays what it is
@@ -73,6 +89,14 @@ vec3 paneSunOn( vec3 c ) {
 	float most = mix( 1.0, 0.95, smoothstep( 0.0, 0.15, 1.0 - min( min( c.r, c.g ), c.b ) / max( max( c.r, c.g ), max( c.b, 1e-4 ) ) ) );
 	return thin * min( left * gain, most ) / dot( thin, seen );
 }
+// 1 in the hall, and less and less outside. Light that comes out of it again has gone through two panes; at full strength it lay on the
+// open land for hundreds of metres under a low sun, like paint. Outside is outside the box all panes stand in, or outside the one
+// turned by an eighth, which cuts its corners; the two metres are for the panes' corners that nobody looked at
+float paneSunHere( vec3 at ) {
+	vec2 turned = vec2( at.x + at.z, at.x - at.z ) * 0.70711;
+	vec2 straight = max( max( uPaneSunMin.xz - at.xz, at.xz - uPaneSunMax.xz ), 0.0 ); turned = max( max( uPaneSunTurned.xy - turned, turned - uPaneSunTurned.zw ), 0.0 );
+	return 1.0 - smoothstep( 2.0, 2.0 + uPaneSunOutside, sqrt( max( dot( straight, straight ), dot( turned, turned ) ) ) );
+}
 // what panes leave of the sun's light on its way to this place
 vec3 paneSunlight( vec3 at ) {
 	if ( uPaneSunHow.z <= 0.0 ) return vec3( 1.0 );
@@ -80,7 +104,7 @@ vec3 paneSunlight( vec3 at ) {
 	vec3 p = ( uPaneSun * vec4( at, 1.0 ) ).xyz;
 	if ( uPaneSunHow.x > 0.0 && all( greaterThan( p.xy, vec2( 0.0 ) ) ) && all( lessThan( p.xy, vec2( 1.0 ) ) ) ) {
 		vec4 pane = textureLod( uVolume, vec3( p.xy, 0.5 ), 0.0 );
-		left = mix( left, mix( vec3( 1.0 ), pane.rgb, smoothstep( uPaneSunHow.y, 3.0 * uPaneSunHow.y, p.z - pane.a ) ), uPaneSunHow.x );
+		left = mix( left, mix( vec3( 1.0 ), pane.rgb, smoothstep( uPaneSunHow.y, 3.0 * uPaneSunHow.y, p.z - pane.a ) * paneSunHere( at ) ), uPaneSunHow.x );
 	}
 	return mix( vec3( 1.0 ), left, uPaneSunHow.z );
 }`;
@@ -117,7 +141,7 @@ registerLookPatch({
     const isGround = lookPatches().some((p) => p.id === 'ground' && p.applies(material, null, record, tier)), text = shader.fragmentShader.replace(ANCHOR, () => THREE.ShaderChunk.lights_fragment_begin), lit = sunThroughPanes(text);
     if (!text.includes('uniform sampler3D uVolume;')) return true; // the volume was left out, and said so
     if (!lit || !lit.includes(BEGINS)) return false;
-    shader.fragmentShader = lit.replace('uniform sampler3D uVolume;', () => `uniform sampler3D uVolume;\n${PANE_SUN_GLSL}`).replace(BEGINS, () => `vec3 paneSunColour = ${isGround ? 'paneSunlight( vEdenNightWorld )' : 'paneSunOn( paneSunlight( vEdenNightWorld ) )'};\nfloat paneSunPale = paneSunShare( paneSunColour );\n${BEGINS}`);
+    shader.fragmentShader = lit.replace('uniform sampler3D uVolume;', () => `uniform sampler3D uVolume;\n${PANE_SUN_GLSL}`).replace(BEGINS, () => `vec3 paneSunColour = ${isGround ? 'paneSunOnGround( paneSunlight( vEdenNightWorld ), diffuseColor.rgb )' : 'paneSunOn( paneSunlight( vEdenNightWorld ) )'};\nfloat paneSunPale = ${isGround ? 'paneSunGroundShare' : 'paneSunShare'}( paneSunColour );\n${BEGINS}`);
   },
 });
 
@@ -158,17 +182,18 @@ void main() {
 }`;
 /** The picture once more, softened by a pixel or two: read between two pixels it showed them as teeth on a smooth beam.
  *  Where no pane is, the way to the nearest one goes on for three pixels, one further than any colour: between the way to a
- *  pane and no pane at all, a place behind the pane's edge counted as one before it, in clear sunlight. */
+ *  pane and no pane at all, a place behind the pane's edge counted as one before it, in clear sunlight. The same where a
+ *  much farther pane shows in a slim gap between two near ones: a place between them had a ragged spot of clear sunlight. */
 const soft = new THREE.ShaderMaterial({ name: 'panes from the sun, softened', depthTest: false, depthWrite: false, toneMapped: false, uniforms: { uFrom: { value: null as THREE.Texture | null } },
   vertexShader: 'varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
   fragmentShader: /* glsl */`uniform sampler2D uFrom; varying vec2 vAt;
 void main() {
-	vec4 own = texture2D( uFrom, vAt ); vec3 light = vec3( 0.0 ); float way = 0.0, many = 0.0;
+	vec4 own = texture2D( uFrom, vAt ); vec3 light = vec3( 0.0 ); float way = 0.0, many = 0.0, nearest = 1.0;
 	for ( int j = - 3; j <= 3; j ++ ) for ( int i = - 3; i <= 3; i ++ ) {
 		vec2 off = vec2( float( i ), float( j ) ); vec4 c = texture2D( uFrom, vAt + off / ${SIZE}.0 ); vec2 near = max( 3.0 - abs( off ), 0.0 );
-		light += c.rgb * near.x * near.y; float w = ( 4.0 - abs( off.x ) ) * ( 4.0 - abs( off.y ) ) * step( c.a, 0.9999 ); way += c.a * w; many += w;
+		light += c.rgb * near.x * near.y; float w = ( 4.0 - abs( off.x ) ) * ( 4.0 - abs( off.y ) ) * step( c.a, 0.9999 ); way += c.a * w; many += w; nearest = min( nearest, c.a );
 	}
-	gl_FragColor = vec4( light / 81.0, own.a > 0.9999 && many > 0.0 ? way / many : own.a );
+	gl_FragColor = vec4( light / 81.0, own.a > 0.9999 ? ( many > 0.0 ? way / many : own.a ) : own.a - nearest > 0.03 ? nearest : own.a );
 }` }), whole = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), soft); whole.frustumCulled = false;
 const page = new THREE.Scene().add(whole);
 const flat = new THREE.Scene(), eye = new THREE.OrthographicCamera(), toSun = { value: new THREE.Vector3(0, 1, 0) }, /** as `uPaneDepth`, for the light */ depth = { value: new THREE.Vector3(1, 1, 1) }, ripple = { value: 0 }, bright = { value: 0 }, hue = { value: 1 };
@@ -195,6 +220,15 @@ function setUp(panes: readonly THREE.Mesh[]) {
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     box.union(part.copy(geometry.boundingBox!).applyMatrix4(matrixWorld));
   }
+}
+/** The box of `uPaneSunTurned`, by up to some thousand corners of each mesh. */
+export function turnedBox(panes: readonly THREE.Mesh[], out: THREE.Vector4): THREE.Vector4 {
+  out.set(Infinity, Infinity, -Infinity, -Infinity);
+  for (const { geometry: { attributes: { position } }, matrixWorld } of panes) for (let i = 0, step = Math.max(1, Math.floor(position.count / 8192)); i < position.count; i += step) {
+    const { x, z } = corner.fromBufferAttribute(position as THREE.BufferAttribute, i).applyMatrix4(matrixWorld), a = (x + z) * Math.SQRT1_2, b = (x - z) * Math.SQRT1_2;
+    out.set(Math.min(out.x, a), Math.min(out.y, b), Math.max(out.z, a), Math.max(out.w, b));
+  }
+  return out;
 }
 /** The mean of what the panes leave of light that comes straight through them, by some of their corners. */
 export function paneMean(panes: readonly THREE.Mesh[], thickness: number, out: THREE.Color, bright = 0, hue = 1, depth = 1): THREE.Color {
@@ -245,7 +279,7 @@ registerLookFrame({
     const { meshes: panes, version } = panesNow, lamps = volumeUniforms();
     if (!(v.sunlight > 0) || !(v.thickness > 0) || !subjects.box || !(volume.strength > 0) || tier !== 'full' || !panes.length || !lamps) { if (drawnFor >= 0) letGo(); return; }
     const dark = night || 0, picture = 1 - THREE.MathUtils.smoothstep(dark, ...PICTURE_ENDS), anew = version !== drawnFor || changed;
-    if (anew) { setUp(panes); paneSunUniforms.uPaneSunMin.value.copy(box.min); paneSunUniforms.uPaneSunMax.value.copy(box.max); paneMean(panes, v.thickness, paneSunUniforms.uPaneSunMean.value, v.lowSunBright, v.lowSunHue, (v.lowSunMiddle + v.rimDepth) / 2); ripple.value = v.ripple; drawnFor = version; drawnAt.setScalar(0); }
+    if (anew) { setUp(panes); paneSunUniforms.uPaneSunMin.value.copy(box.min); paneSunUniforms.uPaneSunMax.value.copy(box.max); turnedBox(panes, paneSunUniforms.uPaneSunTurned.value); paneMean(panes, v.thickness, paneSunUniforms.uPaneSunMean.value, v.lowSunBright, v.lowSunHue, (v.lowSunMiddle + v.rimDepth) / 2); ripple.value = v.ripple; drawnFor = version; drawnAt.setScalar(0); }
     paneSunUniforms.uPaneSunHow.value.set(picture, 0, Math.min(1, v.sunlight));
     lamps.uVolumeLight.value.multiplyScalar(THREE.MathUtils.smoothstep(dark, ...LAMPS_BEGIN)); // one texture, one content
     if (!(picture > 0)) return;
@@ -253,7 +287,7 @@ registerLookFrame({
     if (!target || sun.distanceToSquared(drawnAt) > MOVED ** 2) {
       deep = lookFromSun(box, sun, eye); paneSunUniforms.uPaneSun.value.multiplyMatrices(UNIT, eye.projectionMatrix).multiply(eye.matrixWorldInverse);
       const high = THREE.MathUtils.smoothstep(sun.y, ...LOW_TO_HIGH), at = (low: number, noon: number) => THREE.MathUtils.lerp(low, noon, high);
-      bright.value = at(v.lowSunBright, v.sunBright); hue.value = at(v.lowSunHue, v.sunHue); paneSunUniforms.uPaneSunPale.value = at(v.lowSunPale, v.sunPale);
+      bright.value = at(v.lowSunBright, v.sunBright); hue.value = at(v.lowSunHue, v.sunHue); paneSunUniforms.uPaneSunPale.value = at(v.lowSunPale, v.sunPale); paneSunUniforms.uPaneSunRed.value.set(at(v.lowSunRed, 0), v.lowSunRed > 0 ? 1 - high : 0);
       const middle = at(v.lowSunMiddle, v.sunMiddle), thinner = v.sunOnThings !== 0 && middle > v.sunOnThings;
       paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, thinner ? v.sunBright / Math.max(bright.value, 1e-3) - 1 : 0, 1 - bright.value || 1e-3);
       depth.value.set(middle, v.rimDepth, Math.max(v.sunRimWidth, 1e-3));

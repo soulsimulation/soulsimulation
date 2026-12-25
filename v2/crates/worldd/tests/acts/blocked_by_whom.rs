@@ -297,14 +297,15 @@ fn i9248_three_walks_blocked_at_one_gap_leave_nobody_inside_anothers_room() {
             arrive(&run, 1, act)
         })
         .collect();
-    run_to(&run, 1_000);
+    // #10315: one whose walk was let end close by walks on to its seat for a minute before it is refused.
+    run_to(&run, 2_400);
     let how: Vec<_> = answers.iter().map(ended).collect();
     println!("#9248 three at the gap: {how:?}");
     // One whose walk was let end close by is refused at the move after it instead (#9251).
     assert_eq!(how[0].1, Err(worldd::acts::BLOCKED.to_owned()));
     assert!(how.iter().all(|(_, how, _)| how.is_err()), "none gets in");
     // 5 s on.
-    run_to(&run, 1_100);
+    run_to(&run, 2_500);
     let mut at: BTreeMap<Id, Vec3> = askers().into_iter().chain(in_gap()).collect();
     at.extend(stood(&run.store));
     run.stop();
@@ -552,26 +553,41 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
 
 /// One layout of the closed way: who stands where (east of the pen's gap, mm; 0 in it, below 0 inside), how many of
 /// them, the nearest first, are shown to their own Souls alone, whether they stay where they are when the world would step
-/// them aside, and whether a wall closes the gap.
+/// them aside, whether each is held there in a place of a thing (#10423), and whether a wall closes the gap.
 #[derive(Clone, Copy)]
 struct Layout {
     says: &'static str,
     stand: &'static [i64],
     apart: usize,
     stay: bool,
+    placed: bool,
     walled: bool,
 }
 
-const LAYOUTS: [Layout; 9] = {
+const LAYOUTS: [Layout; 11] = {
     let both = Layout {
         says: "both in line",
         stand: &[0, -560],
         apart: 0,
         stay: true,
+        placed: false,
         walled: false,
     };
     [
         both,
+        Layout {
+            says: "one, in its place",
+            stand: &[0],
+            placed: true,
+            ..both
+        },
+        Layout {
+            says: "one, in its place, not shown",
+            stand: &[0],
+            placed: true,
+            apart: 1,
+            ..both
+        },
         Layout {
             says: "the nearer gone",
             stand: &[-560],
@@ -653,7 +669,10 @@ fn pen_as_set() -> Result<Bodies, replica::effects::Refusal> {
         .map(|(b, p)| town.surfaces[&ground].place(b, frame, p, Quat::IDENTITY))
         .collect::<Result<_, _>>()?;
     let mut b = bodies_on(town, ground, [(ground, at1()), (ground, off_way())])?;
-    for p in more {
+    for mut p in more {
+        if l.placed {
+            p.pose.support = Support::Slot;
+        }
         b.add_body(humanoid(), p)?;
     }
     if l.stay {
@@ -683,7 +702,8 @@ fn world_as(l: &Layout) -> Replica {
 /// #9344: a Soul whose way into the pen is closed is told the same by every order: two acts that walk to their place (a
 /// seat, and a rack rung by hand) and a walk of its own to a point inside, in every layout above. Who stands on the line
 /// its walk has is named, with how far the nearest is and one next step; one it may not be told of is "somebody", at no
-/// distance. It is never sent to a point past them. Behind a wall nobody is blamed.
+/// distance. It is never sent to a point past them. Behind a wall nobody is blamed. One held there in a place of a thing
+/// steps aside for nobody: every order says so, and to walk to another point first (#10423).
 #[test]
 fn i9344_an_act_and_a_walk_are_told_the_same_of_a_closed_way() {
     let _one = IN_LAYOUTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -727,6 +747,14 @@ fn i9344_an_act_and_a_walk_are_told_the_same_of_a_closed_way() {
             } else if how.is_ok() {
                 // Nobody in the gap, or those there were stepped aside.
                 l.stand.first() != Some(&0) || !l.stay
+            } else if l.placed {
+                let who = if l.apart == 0 {
+                    show(standers[0].0)
+                } else {
+                    "somebody".into()
+                };
+                let next = "next: walk to another point first, then send this again";
+                words.contains(&format!("{who} is in the way, in its place there; {next}"))
             } else {
                 l.stand.first() == Some(&0)
                     && words.contains(" in the way")
@@ -762,6 +790,7 @@ fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
                 stand,
                 apart: hidden,
                 stay: !ahead,
+                placed: false,
                 walled: false,
             };
             *LAYOUT.lock().unwrap() = l;

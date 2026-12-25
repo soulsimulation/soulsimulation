@@ -9,6 +9,24 @@ use replica::effects::read_id;
 use replica::encode::Value;
 use replica::ids::Id;
 
+impl Verb {
+    /// Whether the act only lets go of what its asker has a part in, or moves on the spot what its crew holds: never
+    /// refused to one who has that part, whoever's the thing or the place is. A leave does too, but has its own way, by
+    /// the join it takes back (`Engine::leave_join`); steering is a use.
+    pub(crate) fn lets_go(self) -> bool {
+        matches!(
+            self,
+            Verb::SetDown
+                | Verb::Lower
+                | Verb::Unseat
+                | Verb::Turn
+                | Verb::Decline
+                | Verb::Land
+                | Verb::Stop
+        )
+    }
+}
+
 impl Act {
     /// The things this act names that the hiding rule is asked of: those its parameters give, in order, then the node
     /// it is aimed at. `held` is what the act's crew holds when its asker is a member of it (`Engine::held_by_crew_of`),
@@ -30,7 +48,7 @@ impl Act {
             Verb::Propose | Verb::Offer | Verb::Join | Verb::Accept | Verb::Start => {
                 (Vec::new(), self.target)
             }
-            // Where a part is put (1) and the parts it joins (4); the part raised (1).
+            // Where a part is put (1) and the parts it joins (4).
             Verb::Put => (
                 id(1)
                     .into_iter()
@@ -39,7 +57,11 @@ impl Act {
                     .collect(),
                 self.target,
             ),
-            Verb::Raise => (id(1).into_iter().filter(|t| !own(t)).collect(), self.target),
+            // The part raised (1), and the bay whose slot it is raised into (4).
+            Verb::Raise => (
+                id(1).into_iter().chain(id(4)).filter(|t| !own(t)).collect(),
+                self.target,
+            ),
             // Laying down: a part the crew does not hold yet is asked; its own crew never.
             Verb::Lower | Verb::Unseat => (
                 id(1).into_iter().filter(|t| !own(t)).collect(),
@@ -96,6 +118,9 @@ mod tests {
             assert_eq!(a.named(None, true), (Vec::new(), None), "{verb:?}");
             assert_eq!(a.named(Some(&[]), true), (Vec::new(), None), "{verb:?}");
             assert_eq!(a.named(None, false), (Vec::new(), Some(id(10))), "{verb:?}");
+            // A leave has its own way, and steering is a use.
+            let own_way = matches!(verb, Verb::Leave | Verb::Steer);
+            assert_eq!(verb.lets_go(), !own_way, "{verb:?}");
         }
     }
 
@@ -144,6 +169,14 @@ mod tests {
         let raise = act(Verb::Raise, &[(1, load.to_value())]);
         assert_eq!(raise.named(Some(&[]), true), (vec![load], Some(id(10))));
         assert_eq!(raise.named(Some(&[load]), true), (Vec::new(), Some(id(10))));
+        // Raised into a slot: the bay too.
+        let slot = (5, Value::Uint(1));
+        let into = act(
+            Verb::Raise,
+            &[(1, load.to_value()), (4, bay.to_value()), slot],
+        );
+        assert_eq!(into.named(Some(&[]), true), (vec![load, bay], Some(id(10))));
+        assert_eq!(into.named(Some(&[load]), true), (vec![bay], Some(id(10))));
         for verb in [Verb::Join, Verb::Accept, Verb::Start] {
             let named = act(verb, &[(1, id(40).to_value())]).named(None, false);
             assert_eq!(named, (Vec::new(), Some(id(10))), "{verb:?}");

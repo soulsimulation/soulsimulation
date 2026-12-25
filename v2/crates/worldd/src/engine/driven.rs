@@ -25,16 +25,18 @@
 //!   ([`Engine::told_to_all`]).
 //! - **Nothing is put down where it stands or is about to go** (`ground-in-use`, [`Engine::clear_of_driven`]).
 //! - **A restart** reads the course and that field again ([`Engine::drives_restored`]) and goes on from there: the two
-//!   hold all it decides by, so it writes what the world would have written. The ticks the world owes are stepped one by
-//!   one, each with its booking.
+//!   hold all it decides by, so it writes what the world would have written. But for a steer asked under way whose way was
+//!   still looked for: that is not kept, and it goes on to where it was steered before. The ticks the world owes are
+//!   stepped one by one, each with its booking.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use replica::effects::{Actor, Body, Cause, Change, Effect, Refusal, TransferRec};
+use replica::effects::{Actor, Body, Cause, Change, Effect, Refusal, TransferRec, read_id};
 use replica::encode::Value;
+use replica::host::F_LETS_BY;
 use replica::ids::Id;
 use replica::kinds::sizes::Build;
 use replica::pose::Vec3;
@@ -50,7 +52,7 @@ use sim::controller::{Controller, Stance};
 use sim::courses::driven::{self as way, Found, Ground, Make, Moving, Pose, Seek, Swept};
 use sim::courses::punts::STEER_RANGE;
 use sim::ground::scene::{Solid, Terrain, Xz, solids_there, solids_under};
-use sim::mover::Surface;
+use sim::mover::{self, Surface};
 use sim::slots::Slots;
 use sim::walk::town::Town;
 
@@ -88,6 +90,8 @@ pub(crate) fn json(o: &mut String) {
 /// has booked, more than that, so nobody who waits beside its way stops it.
 const ROOM: i64 = 20_000;
 const KEEPS: i64 = 150_000;
+/// The longest step of a walker, µm: one kept from its next stands no farther than this from what keeps it.
+const STEP: i64 = 150_000;
 
 /// What a driven thing does, as its F_STEER field says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,7 +156,7 @@ impl Order {
 
     fn read(v: &Value) -> Option<Order> {
         let Value::Map(m) = v else { return None };
-        let id = |k: u64| m.get(&k).and_then(|v| replica::effects::read_id(v).ok());
+        let id = |k: u64| m.get(&k).and_then(|v| read_id(v).ok());
         let Some(Value::Array(to)) = m.get(&5) else {
             return None;
         };
@@ -307,8 +311,19 @@ pub(super) struct Road {
     /// Those of which something the engine wrote last was not taken, and how often in a row that is so by now.
     refused: BTreeSet<Id>,
     tries: BTreeMap<Id, u32>,
+    /// The bodies kept where they stand by ground a thing on its way has booked.
+    holds: BTreeMap<Id, Hold>,
     /// Nobody searches ways any more.
     off: bool,
+}
+
+/// A body kept where it stands: for which thing, since when, until when at most (none: no end of it is known), and what
+/// of it it last said ([`F_LETS_BY`]): for which thing, and until when.
+struct Hold {
+    by: Id,
+    since: Micros,
+    until: Option<Micros>,
+    said: Option<(Id, Option<Micros>)>,
 }
 
 /// What stops a thing: the course's own time it has to stand by, and whom or what it is (none: the ground).
@@ -334,6 +349,19 @@ pub fn late() -> Refusal {
 fn away(town: &Town, thing: Id) -> bool {
     let n = town.tree.handle(thing).and_then(|h| town.tree.node(h));
     n.is_some_and(|n| sim::ground::scene::under_way(n.fields()))
+}
+
+/// The bodies on `ground` about a way.
+fn near_way<'a>(
+    c: &'a Controller,
+    ground: Id,
+    way: &Swept,
+) -> impl Iterator<Item = &'a mover::Body> {
+    let [lo, hi] = way.bounds;
+    let middle = [0, 1].map(|k| lo[k] + (hi[k] - lo[k]) / 2);
+    let far = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 2_000_000;
+    let near = c.near().bodies_within(ground, middle, far);
+    near.into_iter().filter_map(move |(id, _)| c.body(id))
 }
 
 /// The boxes of thing `id` where it stands on `ground` in `tree`; none where it does not.
@@ -379,8 +407,16 @@ fn in_use() -> Refusal {
 
 /// Whether nobody passes under or over `b` on the open ground, whose heights are `tops` (none: flat at 0).
 fn in_the_way(b: &Solid, tops: Option<&Terrain>) -> bool {
-    let [x, z] = [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum::<i64>());
-    let floor = tops.and_then(|t| t.height_at(x, z)).unwrap_or(0);
+    in_the_way_at(
+        b,
+        [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum()),
+        tops,
+    )
+}
+
+/// The same by how high the ground lies at `p`.
+fn in_the_way_at(b: &Solid, p: Xz, tops: Option<&Terrain>) -> bool {
+    let floor = tops.and_then(|t| t.height_at(p[0], p[1])).unwrap_or(0);
     sim::ground::blocks(b.y0, b.y1, true, floor)
 }
 
@@ -501,6 +537,36 @@ impl Engine {
         self.road.down.contains_key(&thing) || self.lines.puts_down(thing)
     }
 
+    /// Of each of `effects`, the thing on its way whose own it is, or the line it goes on: what is written of one such thing
+    /// or line stands or falls by itself. None: anything else.
+    pub(crate) fn each_on_its_way(&self, effects: &[Effect]) -> Vec<Option<Id>> {
+        let leaves = |e: &Effect| match &e.body {
+            Body::Transfer(TransferRec::Leave { transfer, node, .. }) => Some((*transfer, *node)),
+            _ => None,
+        };
+        let left: BTreeMap<Id, Id> = effects.iter().filter_map(leaves).collect();
+        let goes = |thing: Id| {
+            let driven = self.road.on.contains_key(&thing) || self.road.down.contains_key(&thing);
+            let let_go = driven || self.lines.puts_down(thing);
+            self.lines.of(thing).or(let_go.then_some(thing))
+        };
+        let of = |c: &Change| match c {
+            Change::Set { node, .. } | Change::Reparent { node, .. } => Some(*node),
+            _ => None,
+        };
+        let whose = |e: &Effect| match &e.body {
+            Body::Changes(all) => {
+                let thing = e.envelope.node;
+                let own = all.iter().all(|c| of(&c.change) == Some(thing));
+                goes(thing).filter(|_| own)
+            }
+            Body::Transfer(TransferRec::Leave { node, .. }) => goes(*node),
+            Body::Transfer(TransferRec::Arrive { transfer, .. }) => goes(*left.get(transfer)?),
+            _ => None,
+        };
+        effects.iter().map(whose).collect()
+    }
+
     /// The world did not take `group`, for `why`: what each driven thing in it does there is written again at the next
     /// tick ([`Engine::drives_tick`]). Whether nothing else is in it and it was said before.
     pub(crate) fn drives_unwritten(&mut self, group: &[Effect], why: &Refusal) -> bool {
@@ -585,7 +651,13 @@ impl Engine {
             Some([lo, hi]) => {
                 let far = 1_000_000;
                 let bb = [lo[0] - far, lo[1] - far, hi[0] + far, hi[1] + far];
-                town.ground_solids_near(bb, thing)
+                // What hangs over it all, or is stepped over, is no more in its way than in a walker's.
+                let mut near = town.ground_solids_near(bb, thing);
+                let tops = tops.as_deref();
+                near.retain(|b| {
+                    in_the_way(b, tops) || b.ring.iter().any(|p| in_the_way_at(b, *p, tops))
+                });
+                near
             }
             None => Vec::new(),
         };
@@ -780,12 +852,7 @@ impl Engine {
     fn met(&self, c: &Controller, thing: Id, way: &Swept, at: Micros) -> Met {
         let ground = self.road.ground.as_ref()?.0;
         let mut met: Met = None;
-        let [lo, hi] = way.bounds;
-        let middle = [0, 1].map(|k| lo[k] + (hi[k] - lo[k]) / 2);
-        let far = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 2_000_000;
-        let near = c.near().bodies_within(ground, middle, far);
-        let near = near.into_iter().filter_map(|(id, _)| c.body(id));
-        for b in near.chain(c.crossers()) {
+        for b in near_way(c, ground, way).chain(c.crossers()) {
             let (node, q) = sim::index::place_of(b);
             if node == ground {
                 for q in stands_on(c, b, q) {
@@ -1120,6 +1187,103 @@ impl Engine {
         }
     }
 
+    /// Whom something that goes by keeps where they stand, as long as an end of that is known: their walks do not stall
+    /// meanwhile. After it they do as before anything else in their way.
+    pub(crate) fn let_by(&self) -> BTreeSet<Id> {
+        let known = self.road.holds.iter().filter(|(_, h)| h.until.is_some());
+        known.map(|(&id, _)| id).collect()
+    }
+
+    /// Who wants to go on and stands before ground that something on its way has booked says so, once it has stood a
+    /// while: for which thing, since when and, where that is known, until when at most. Said anew only where that has
+    /// changed.
+    /// Not whoever has a part in an activity: its steps lead them, and say themselves what they wait for.
+    fn drives_hold(&mut self, live: &Tree, c: &Controller, now: Micros) {
+        let mut held: BTreeMap<Id, (Id, Xz, i64)> = BTreeMap::new();
+        if let Some(ground) = self.road.ground.as_ref().map(|g| g.0) {
+            let lines = self.lines.booked(now, None);
+            let on = self.road.on.iter();
+            let on = on.map(|(&id, d)| (id, self.span_of(id, d, now)));
+            for (id, way) in on.chain(lines.iter().map(|(id, s)| (*id, Cow::Borrowed(s)))) {
+                for b in near_way(c, ground, &way) {
+                    let wants = c.input(b.id).is_some_and(|i| i.velocity != Vec3::ZERO);
+                    let (node, q) = sim::index::place_of(b);
+                    let room = radius(c, b.id) + KEEPS + STEP;
+                    if wants
+                        && self.activities.works_in(b.id).is_none()
+                        && node == ground
+                        && b.linear == Vec3::ZERO
+                        && way.nearer(q, room).is_some()
+                    {
+                        held.entry(b.id).or_insert((id, q, room));
+                    }
+                }
+            }
+        }
+        let gone: Vec<Id> = (self.road.holds.keys().copied())
+            .filter(|id| !held.contains_key(id))
+            .collect();
+        let mut says: Vec<(Id, Value)> = Vec::new();
+        for id in gone {
+            if self
+                .road
+                .holds
+                .remove(&id)
+                .is_some_and(|h| h.said.is_some())
+            {
+                says.push((id, Value::Map(BTreeMap::new())));
+            }
+        }
+        for (id, (by, q, room)) in held {
+            let was = self.road.holds.get(&id);
+            let since = was.map_or(now, |h| h.since);
+            let known = was.filter(|h| h.by == by).and_then(|h| h.until);
+            let until = (known.filter(|&t| now < t)).or_else(|| self.gone_by(by, now, q, room));
+            let mut said = was.and_then(|h| h.said);
+            if now - since >= LOOKS && said != Some((by, until)) {
+                said = Some((by, until));
+                let told = self.told_to_all(live, Some(by));
+                let told = told.map(|by| (1, by.to_value()));
+                let until = until.map(|t| (3, int(t)));
+                let what = [(2, int(since))].into_iter().chain(told).chain(until);
+                says.push((id, Value::Map(what.collect())));
+            }
+            let hold = Hold {
+                by,
+                since,
+                until,
+                said,
+            };
+            self.road.holds.insert(id, hold);
+        }
+        for (id, what) in says {
+            let what = vec![set(id, F_LETS_BY, what)];
+            // One that has left the world meanwhile says nothing.
+            self.out
+                .extend(entry(live, id, what, now, Cause::World, Actor::World));
+        }
+    }
+
+    /// Until when at most the thing `by` keeps whoever stands at `q` from going on: as long as it waits itself, else
+    /// until the last of it is farther than `room` from there. None where no end of it is known: it has waited as long as
+    /// it said, and looks for another way.
+    fn gone_by(&self, by: Id, now: Micros, q: Xz, room: i64) -> Option<Micros> {
+        let until = match self.road.on.get(&by) {
+            None => self.lines.gone_by(by, now, q, room)? + way::AHEAD,
+            Some(d) => match d.order.does {
+                Does::Waits { until, .. } => until,
+                Does::Goes | Does::Stops { .. } => {
+                    let [phase, stands] = d.going.span(now);
+                    let to = phase.saturating_add(GONE_ON).min(d.course.within);
+                    let on = d.going.over([phase, to.max(stands)]);
+                    let near = way::while_near(&d.going.make, on.poses(), q, room)?;
+                    now + near - phase + d.going.late(now) + way::AHEAD
+                }
+            },
+        };
+        (now < until).then_some(until)
+    }
+
     /// Whether anything is driven or was just put down, or goes from stop to stop: what is written then is asked of
     /// [`Engine::clear_of_driven`].
     pub(crate) fn any_booked(&self) -> bool {
@@ -1177,10 +1341,13 @@ impl Engine {
     ) -> R<()> {
         let tops = self.road.ground.as_ref().and_then(|g| g.3.as_deref());
         let mut on = boxes.into_iter().filter(|b| in_the_way(b, tops));
+        // All that a line hauls has its ground booked with its first one's: what stands on any of them stands on that.
+        let own = |line: Id| {
+            its.contains(&line) || its.iter().any(|&thing| self.lines.hauls(line, thing))
+        };
         let needed = on.any(|b| {
-            let mut others = booked.by.iter().filter(|(k, _)| !its.contains(k));
-            others.any(|(_, s)| s.needs(&b.ring))
-                || self.line_needs(&b.ring, |k| its.contains(&k), now)
+            let mut others = booked.by.iter().filter(|(k, _)| !own(*k));
+            others.any(|(_, s)| s.needs(&b.ring)) || self.line_needs(&b.ring, own, now)
         });
         if needed { Err(in_use()) } else { Ok(()) }
     }
@@ -1227,7 +1394,10 @@ impl Engine {
         town: &Town,
         now: Micros,
     ) {
-        self.drives_again(live, slots);
+        self.drives_again(live, slots, now);
+        if !self.road.on.is_empty() || !self.lines.is_empty() || !self.road.holds.is_empty() {
+            self.drives_hold(live, c, now);
+        }
         if self.road.on.is_empty() && self.road.parked.is_empty() {
             return;
         }
@@ -1294,8 +1464,9 @@ impl Engine {
 
     /// What the world did not take of the last tick's is written again: one that was to be put down is still on its way and
     /// is put down again; one that was to set off never did; and one that goes on or brakes is put down where it is once
-    /// that was not taken [`TRIES`] times in a row, since nobody sees what it does.
-    fn drives_again(&mut self, live: &Tree, slots: &mut Slots) {
+    /// that was not taken [`TRIES`] times in a row, since nobody sees what it does. It stands from then on, so that each
+    /// try is at the same place.
+    fn drives_again(&mut self, live: &Tree, slots: &mut Slots, now: Micros) {
         let mut down = std::mem::take(&mut self.road.down);
         let refused = std::mem::take(&mut self.road.refused);
         self.road.tries.retain(|id, _| refused.contains(id));
@@ -1310,6 +1481,7 @@ impl Engine {
                 d.unwritten = true;
                 if !d.ends && self.road.tries.get(&id).is_some_and(|n| *n >= TRIES) {
                     eprintln!("worldd: {} is put down where it is", show(id));
+                    d.clock(now, 0, 0);
                     d.ends = true;
                 }
             } else if let Some(d) = self.road.on.remove(&id) {
@@ -1390,7 +1562,7 @@ impl Engine {
         ];
         out.push(entry(live, id, what, now, world.0, world.1)?);
         self.out.extend(out);
-        slots.stands(id);
+        slots.puts_down(id);
         self.road
             .parked
             .insert(id, Swept::standing(&d.going.make, pose));
@@ -1651,7 +1823,7 @@ impl Engine {
             Found::None(near) => {
                 let size = [0, 1].map(|k| driven.make.half[k] * 2);
                 let next = near.map_or_else(
-                    || "it has no room to move off from where it stands; next: rise, and wheel it to open ground".to_owned(),
+                    || "it has no room to move off now: something or somebody stands too close to it; next: have them make room, or rise and wheel it to open ground".to_owned(),
                     |p| {
                         if p == asked.at {
                             return "no way nearer than where it stands was found; next: rise, and go on on foot".to_owned();
@@ -1666,7 +1838,7 @@ impl Engine {
                 refusal(
                     "no-way-for-its-size",
                     format!(
-                        "from ({:.1}, {:.1}) m there is no way to ({:.1}, {:.1}) m wide and level enough for {} ({:.1} m by {:.1} m): {next}",
+                        "from ({:.1}, {:.1}) m there is no way to ({:.1}, {:.1}) m wide and level enough for {} ({:.1} m by {:.1} m; it needs a way {:.1} m wide, so that its riders can step off beside it): {next}",
                         m(asked.at[0]),
                         m(asked.at[1]),
                         m(to[0]),
@@ -1674,6 +1846,7 @@ impl Engine {
                         show(id),
                         m(size[0]),
                         m(size[1]),
+                        m(driven.make.lane()),
                     ),
                 )
             }
@@ -1732,6 +1905,20 @@ impl Engine {
             let Some(n) = live.node(h) else { continue };
             if order_of(n.fields()).is_some() {
                 self.drive_restored(live, slots, town, n.id());
+            }
+            // Whoever was kept standing is so still, or says at the next tick that it is not.
+            if let Some(Value::Map(m)) = n.fields().get(&F_LETS_BY)
+                && !m.is_empty()
+            {
+                let when = |k: u64| m.get(&k).and_then(as_int);
+                let by = m.get(&1).and_then(|v| read_id(v).ok()).unwrap_or(n.id());
+                let hold = Hold {
+                    by,
+                    since: when(2).unwrap_or(now),
+                    until: when(3),
+                    said: Some((by, when(3))),
+                };
+                self.road.holds.insert(n.id(), hold);
             }
         }
         for id in self.road.on.keys().copied().collect::<Vec<_>>() {

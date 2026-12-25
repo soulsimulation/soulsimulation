@@ -2,6 +2,7 @@
 // (../ground-light.ts), and every lit material reads once what comes up from it. `full` only.
 import * as THREE from 'three';
 import { GROUND_LIGHT_GLSL, GroundLight, groundLight, ROOFS_GLSL } from '../ground-light.ts';
+import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
 import { divided } from './light.ts';
@@ -23,7 +24,8 @@ export const bounce = {
   /** Metres over that in which a wide, closed surface is the roof of a room. */
   roof: 6,
   /** Whether a room under such a roof has a light of its own by day, 0 (nothing is looked up) to 1. Nothing else tells an upper
-   *  side indoors from one in the open: with a clear sun outside, rooms go dark and blue (#10238). Needs `strength`. */
+   *  side indoors from one in the open: with a clear sun outside, rooms go dark and blue (#10238). Needs `strength`. A closed hall
+   *  (`volume.shell`) is no such room, and where one is named there are none until it is worked out or known to be missing. */
   roofs: 0,
   /** That light: this much of the page's own plain light, whatever the record makes of the sky outside. */
   rooms: 0.9,
@@ -89,14 +91,15 @@ let mine: GroundLight | null = null;
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
   start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
-  frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, groundHeight, record: { bounce: k, tone, volume: v, glass } }) {
+  frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, groundHeight, record: { bounce: k, tone, volume: v, glass, subjects } }) {
     if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; volumeShell.wanted = false; return; }
     volumeShell.wanted = k.walls > 0;
     mine ??= new GroundLight();
     if (changed) mine.forget();
     mine.tone = tone; roofs.uGroundLightRoofs.value = k.roofs * daylight; roofs.uRoomLight.value.set(k.rooms / Math.max(0.02, divided.hemi * divided.skyShare), k.roomMirrors);
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
-    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
+    const named = k.walls > 0 && v.strength > 0 && v.shell.length > 0 && subjects.box !== null;
+    mine.frame({ noHall: !named || (volumeShell.none && !arrivalGate.pending()), renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
       shell: volumeShell.now && k.walls > 0 ? { mask: volumeShell.now, is: (mesh) => lookMatches(v.shell, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh) } : null });
   },
 });

@@ -48,7 +48,7 @@ pub enum Ask {
 pub enum Answer {
     Distance(i64),
     Point(Vec3),
-    /// The bodies near, in id order.
+    /// The bodies near, in id order; somebody lying by three points, the middle first ([`Near::end`]).
     Near(Vec<Near>),
 }
 
@@ -59,6 +59,8 @@ pub struct Near {
     pub id: Id,
     pub position: Vec3,
     pub velocity: Vec3,
+    /// Not its middle: toward the head or the feet of somebody lying, whose middle is here by itself (#10258).
+    pub end: bool,
 }
 
 /// A field the world shows on a body it is carrying across a link (rule 7, `Host::cross`): the link's id.
@@ -93,6 +95,12 @@ pub const F_SHORT: u64 = 49;
 /// lower id where neither can go round, it stands and names it; the one named passes it one radius and slack off, as
 /// it passes a still body the world named ([`F_SHOULDER`]). Empty once it walks on.
 pub const F_GIVES_WAY: u64 = 51;
+
+/// A field the world shows on a body that wants to go on and is kept where it stands, because something on its way goes
+/// over the ground before it (#4932): `{1: that thing, 2: since when, 3: until when at most}`, world time µs, 1 only
+/// where everybody may be told of that thing, and 3 only where an end is known: not while the thing stands for something
+/// else and does not know for how long. Said anew where any of it has changed; empty once the body may go on.
+pub const F_LETS_BY: u64 = 52;
 
 /// How a skill's step ended (rule 7).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -255,6 +263,11 @@ pub trait Host {
     /// None if the world cannot preview that step.
     fn step_position(&self, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
+    }
+    /// Whether the world would refuse the body's next step by `input`, which ends its walk: that very step, tried and not
+    /// taken. `false` when the world does not say.
+    fn step_refused(&self, _input: ControllerInput, _dt: Micros) -> bool {
+        false
     }
     /// Whether the body stands within a hand's reach of `node` now, as the world measures a form's reach (#4086): a
     /// hand step's contact needs it. `None` when the world cannot place the body or the node, or does not say.

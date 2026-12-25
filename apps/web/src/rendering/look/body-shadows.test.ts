@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { bakedSunShadowChunk } from '../WorldLook.ts';
-import { askMaps, bodyShade, BodyShadows, coarseCopy, stepPastBodies } from './body-shadows.ts';
+import { askMaps, bodyShade, BodyShadows, coarseCopy, giveBack, stepPastBodies } from './body-shadows.ts';
 import type { LookRecord } from './record.ts';
 
 const holder = (model: string, triangles: 'few' | 'many') => {
@@ -75,4 +75,9 @@ test('it steps past the whole of the largest body, as large as it is in the worl
 test('only named bodies, and none on phones', () => {
   const { h, m } = holder('kalama', 'few'), other = new THREE.Mesh(m.geometry, m.material), asks = (o: THREE.Object3D, bodies: string[], tier: 'full' | 'phone' = 'full') => bodyShade.applies(m.material, o, { subjects: { bodies } } as unknown as LookRecord, tier);
   assert.ok(h.children.length); assert.equal(asks(m, ['body:*']), true); assert.equal(asks(m, ['body:ada']), false); assert.equal(asks(m, []), false); assert.equal(asks(other, ['body:*']), false); assert.equal(asks(m, ['body:*'], 'phone'), false);
+});
+
+test('what a surface asks nearer to the sun is written down for whoever stands on the ground, and taken back with the look', () => {
+  const { shadow } = new THREE.DirectionalLight(); shadow.bias = -0.0002; shadow.camera.near = 1; shadow.camera.far = 400;
+  giveBack(shadow); assert.ok(Math.abs(shadow.camera.userData.nearer - 0.0798) < 1e-9); giveBack(shadow, false); assert.equal(shadow.camera.userData.nearer, 0);
 });
