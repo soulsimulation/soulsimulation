@@ -25,7 +25,8 @@
 //! - **An undo and a redo are asked the same** ([`undone`], #10541), of what stands there by now: a Soul's body refuses
 //!   them for as long as it does; a building, or a thing at rest that they don't move, keeps the ground as it is, named
 //!   with it. Then what the edit had put on the ground as it had shaped it, and the places it had laid there, stay as
-//!   well ([`lies_otherwise`]): none of them hangs over the ground or is in it, and the edit can be undone later, whole.
+//!   well ([`lies_otherwise`]): none of them hangs over the ground or is in it. Where the undo named its edit and all of
+//!   it stayed, the same undo takes it back later, whole; else the edit counts as undone, and it takes a redo first.
 //!
 //! Not here: erosion, tides, weather that changes movement, a terrain edit under a body that is not standing on the
 //! open ground (a body in a seat is judged by G2's in-use rule, as the seat's move is), a landform that only adds a
@@ -583,7 +584,7 @@ fn apart(before: &Tree, after: &Tree, ground: Id) -> Result<Option<Guard>, Strin
     };
     let (old, new) = (fields(before)?, fields(after)?);
     let size = match [&new, &old].map(|f| f.get(&F_TILE_SIZE).and_then(int)) {
-        // Of the ground's first tiles, whose undo leaves none.
+        // Of the ground's first tiles: it had none before them.
         [Some(size), None] | [None, Some(size)] => size,
         [Some(size), Some(was)] if size == was => size,
         // No edit gives tiles another size ([`MALFORMED`]).
