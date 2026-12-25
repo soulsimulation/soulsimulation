@@ -1152,10 +1152,10 @@ impl Installing<'_> {
                 *self.square_pieces = square_pieces;
             }
             Fresh::Squares(squares, _, bs, _) => {
-                let (mut drop, mut add, mut numbers) = (Vec::new(), Vec::new(), Vec::new());
+                let (mut gone, mut add, mut numbers) = (Vec::new(), Vec::new(), Vec::new());
                 let mut cut = Vec::with_capacity(squares.len());
                 for s in squares {
-                    drop.extend(self.square_pieces.get(&s.at).into_iter().flatten().copied());
+                    gone.extend(self.square_pieces.get(&s.at).into_iter().flatten().copied());
                     numbers.push((s.at, s.surface.len() as u32));
                     add.extend(s.surface);
                     cut.push((s.at, s.map));
@@ -1174,7 +1174,7 @@ impl Installing<'_> {
                         s.retop(Arc::clone(t));
                     }
                     s.set_headroom(&after.open.headroom);
-                    let mut next = s.replace(&drop, add);
+                    let mut next = s.replace(&gone, add);
                     for (sq, n) in numbers {
                         self.square_pieces.insert(sq, (next..next + n).collect());
                         next += n;
@@ -1190,8 +1190,6 @@ impl Installing<'_> {
                     bs,
                     versions,
                 );
-                let _lp = crate::laps::on("put: squares dropped");
-                std::mem::drop(squares);
             }
             Fresh::Buildings(bs) => put_buildings(
                 self.map,
