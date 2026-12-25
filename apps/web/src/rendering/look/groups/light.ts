@@ -7,6 +7,7 @@ import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { readWeather, weatherNow } from '../sky/weather-now.ts';
 import { stillSun } from '../still-sun.ts';
 import { sunShadePatch } from '../sun-shade.ts';
+import { setWestGlow, westGlowPatch, westKnown } from '../west-glow.ts';
 export const light = {
   /** The sun. */
   sun: 1,
@@ -22,8 +23,8 @@ export const light = {
    *  stays as bright as if none had been taken. */
   sunsetSky: 0,
   /** How much of that comes from the sky around the sunset instead of all of it alike, 0 to 1: dust sends light on mostly the way
-   *  it went, so what faces the sunset keeps a soft glow, with no shadow. Through the environment map's band under a low sun;
-   *  without a map it all comes from the whole sky. */
+   *  it went, so what faces the sunset keeps a soft glow, and what is turned away or behind a wall does not (../west-glow.ts).
+   *  Needs `wholeShadows`; until their map is there it all comes from the whole sky. */
   sunsetWest: 0,
   /** Every still thing in `subjects.box` throws its shadow, however far from the camera (../still-sun.ts); false: the page's
    *  own shadows, in a square that follows the camera. Computers only. */
@@ -36,8 +37,6 @@ export const light = {
 export const sunLeft = (height: number | null | undefined, from: number) => { if (!(from > 0) || height == null) return 1; return Math.max(0, Math.min(1, height / from)); };
 /** The page's own sun is this strong by full daylight and goes with it (daylight.ts). Its light can't tell once the look has taken all of it. */
 export const PAGE_SUN = 2.6;
-/** Light on level ground that the sky around the sunset owes this frame, read by groups/environment.ts. */
-export const westGlow = { ground: 0, colour: new THREE.Color() };
 const luma = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722, up = new THREE.Vector3();
 const weather = weatherNow();
 /** How much of its sun the page's weather lets through (WorldAtmosphere.ts): what clouds and dust have taken, the sky must not give back. */
@@ -47,18 +46,20 @@ function throughWeather(scene: THREE.Scene, day: number): number {
 }
 registerLookFrame(stillSun());
 registerLookPatch(sunShadePatch);
+registerLookPatch(westGlowPatch);
 registerLookFrame({
   id: 'light', order: -100,
-  start: ({ light: daylight }) => () => { daylight.setLookScale(1, 1, 1); westGlow.ground = 0; },
-  frame: ({ scene, light: lights, daylight, record: { light: k, environment } }) => {
-    westGlow.ground = 0;
+  start: ({ light: daylight }) => () => { daylight.setLookScale(1, 1, 1); setWestGlow(0); },
+  frame: ({ scene, light: lights, daylight, tier, record: { light: k, subjects } }) => {
+    let glow = 0;
     const day = daylight ?? 1, left = sunLeft(lights.elevation, k.sunsetFrom); let hemi = 1 + (k.hemi - 1) * day;
     if (left < 1 && day > 0 && k.sunsetSky > 0) { // on open flat ground
       const { sun, hemi: sky } = lights, page = luma(sky.color) * sky.intensity / lights.lookSky, high = Math.max(0, up.copy(sun.position).sub(sun.target.position).normalize().y);
-      const gone = k.sunsetSky * k.sun * (1 - left) * luma(sun.color) * PAGE_SUN * day * high * throughWeather(scene, day), west = environment.on ? k.sunsetWest : 0;
+      const gone = k.sunsetSky * k.sun * (1 - left) * luma(sun.color) * PAGE_SUN * day * high * throughWeather(scene, day), west = tier === 'full' && k.wholeShadows && subjects.box && westKnown(lights.baked) ? k.sunsetWest : 0;
       if (page > 0) hemi += (1 - west) * gone / page;
-      westGlow.ground = west * gone; westGlow.colour.copy(sun.color).multiplyScalar(1 / Math.max(1e-3, luma(sun.color)));
+      glow = west * gone / Math.max(1e-3, luma(sun.color));
     }
+    setWestGlow(glow, lights);
     lights.setLookScale(k.sun * left, hemi, k.fill);
   },
 });

@@ -1,0 +1,69 @@
+// The light the setting sun loses to the dust comes back from the sky around the sunset (#10582): a wide strip along the
+// horizon there. What faces it keeps a soft glow, what is turned away or stands behind a wall does not. The sky's own map
+// (groups/environment.ts) can't say that: its light reaches every place alike, through closed walls too. But the sun stands
+// in the middle of that strip, and its shadow of all still things is there anyway (still-sun.ts). So a surface asks that
+// map not at its own place but at eight around it, metres apart, to the sides and above: how much of the strip it sees. A
+// wall takes all of it, and an edge is metres wide. No new texture and no new pass; nothing is asked while there is no glow.
+import * as THREE from 'three';
+import { insertShaderText } from './material-hooks.ts';
+import { isPane } from './glass-film.ts';
+import { paneSunUniforms } from './pane-sun.ts';
+import type { LookPatch } from './registry.ts';
+
+/** How high the middle of the strip stands, as a sine. */
+const HIGH = 0.139;
+/** How much of the strip's light a surface gets that looks this much its way (the cosine): half round the corner, too. */
+export const westShare = (cosine: number) => (0.5 + 0.5 * cosine) ** 2;
+/** Metres to the side and upwards: never below, where the strip ends. No two at one height, or their edges would add up to one. */
+const PLACES = [[0, 0.3], [-1.1, 1], [1.5, 1.3], [-2.7, 0.6], [3, 0.8], [-0.5, 2.3], [2.3, 2.8], [-2.1, 3.4]] as const;
+const uniforms = {
+  /** The light on a surface that faces the strip. */
+  uWestGlow: { value: new THREE.Color(0, 0, 0) },
+  uWestDir: { value: new THREE.Vector3(0, 1, 0) },
+  /** A metre to the side and a metre up, in the shadow's map. */
+  uWestSide: { value: new THREE.Vector3() }, uWestUp: { value: new THREE.Vector3() },
+  // inside the panes it has gone through one, as the sun's own last light has (pane-sun.ts)
+  uWestPane: paneSunUniforms.uPaneSunMean, uWestPaneMin: paneSunUniforms.uPaneSunMin, uWestPaneMax: paneSunUniforms.uPaneSunMax,
+};
+/** Is there a map to ask, now? A page opened after sunset has none: then that light comes from all of the sky. */
+export const westKnown = (baked: THREE.DirectionalLight | null | undefined): boolean => (baked?.userData.stillShadow as { ready: boolean } | undefined)?.ready === true;
+const side = new THREE.Vector3(), up = new THREE.Vector3();
+/** `ground`: the light the strip owes level ground that sees all of it, times the sun's colour. */
+export function setWestGlow(ground: number, lights?: { sun: THREE.DirectionalLight; baked: THREE.DirectionalLight | null }) {
+  if (!(ground > 0) || !lights?.baked) { uniforms.uWestGlow.value.setRGB(0, 0, 0); return; }
+  const { sun, baked } = lights;
+  const dir = uniforms.uWestDir.value.copy(sun.position).sub(sun.target.position).setY(0).normalize(), m = baked.shadow.matrix.elements;
+  const across = (v: THREE.Vector3, to: THREE.Vector3) => to.set(m[0] * v.x + m[4] * v.y + m[8] * v.z, m[1] * v.x + m[5] * v.y + m[9] * v.z, m[2] * v.x + m[6] * v.y + m[10] * v.z);
+  across(side.set(-dir.z, 0, dir.x), uniforms.uWestSide.value); across(up.set(0, 1, 0), uniforms.uWestUp.value);
+  dir.multiplyScalar(Math.sqrt(1 - HIGH * HIGH)).setY(HIGH);
+  uniforms.uWestGlow.value.copy(sun.color).multiplyScalar(ground / westShare(HIGH));
+}
+export const westGlowUniforms = uniforms;
+const GLSL = /* glsl */`
+uniform vec3 uWestGlow, uWestDir, uWestSide, uWestUp, uWestPane, uWestPaneMin, uWestPaneMax;
+#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS == 2 && ! defined( USE_REVERSED_DEPTH_BUFFER )
+float westSees( float aside, float above ) {
+	vec3 at = vDirectionalShadowCoord[ 1 ].xyz + uWestSide * aside + uWestUp * above; at.z += directionalLightShadows[ 1 ].shadowBias;
+	return any( lessThan( at.xy, vec2( 0.0 ) ) ) || any( greaterThan( at, vec3( 1.0 ) ) ) ? 1.0 : texture( directionalShadowMap[ 1 ], at );
+}
+vec3 westGlowOn( vec3 n, vec3 world ) {
+	float faces = 0.5 + 0.5 * dot( n, ( viewMatrix * vec4( uWestDir, 0.0 ) ).xyz );
+	float sees = 0.125 * ( ${PLACES.map(([a, b]) => `westSees( ${a.toFixed(1)}, ${b.toFixed(1)} )`).join(' + ')} );
+	bool within = all( greaterThan( world, uWestPaneMin ) ) && all( lessThan( world, uWestPaneMax ) );
+	return uWestGlow * ( within ? uWestPane : vec3( 1.0 ) ) * faces * faces * sees;
+}
+#else
+vec3 westGlowOn( vec3 n, vec3 world ) { return vec3( 0.0 ); }
+#endif`;
+type Lit = THREE.Material & { isMeshStandardMaterial?: boolean; isMeshLambertMaterial?: boolean; isMeshPhongMaterial?: boolean; isMeshToonMaterial?: boolean };
+export const westGlowPatch: LookPatch = {
+  id: 'west-glow', order: 145, uniforms,
+  applies: (m: Lit, object, record, tier) => tier === 'full' && record.light.sunsetWest > 0 && record.light.wholeShadows && !!record.subjects.box
+    && !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial) && !isPane(m, object, record),
+  // vEdenNightWorld is the world position the page's painted night map reads (WorldNightLights.installNightLighting)
+  patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')
+    && insertShaderText(shader, 'fragmentShader', '#include <shadowmap_pars_fragment>', GLSL)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', /* glsl */`#if defined( RE_IndirectDiffuse )
+if ( uWestGlow.r > 0.0 ) irradiance += westGlowOn( normal, vEdenNightWorld );
+#endif`, 'before'),
+};
