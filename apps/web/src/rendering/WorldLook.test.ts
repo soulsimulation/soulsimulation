@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {installLookToneCurve,installMaterialDetail,setMaterialDetail,lookSettings,lookExposure,shadowFollowBox,stableShadowPCF,installStableShadowFilter,WorldPost} from './WorldLook.ts';
+import {installLookToneCurve,installMaterialDetail,setMaterialDetail,lookSettings,lookExposure,shadowFollowBox,stableShadowPCF,installStableShadowFilter,bakedSunShadowChunk,softSunRimChunk,SUN_RIM,WorldPost} from './WorldLook.ts';
 import {setNightLightStrength,nightLightStrength} from '../WorldNightLights.ts';
 
 void test('look settings: entity worlds on, ?look=flat off, phones keep the direct draw and no material detail',()=>{
@@ -85,4 +85,21 @@ void test('daylight PCF integrates full maps densely while retaining phone and o
  assert.equal(patched.slice(patched.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )')),original.slice(original.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )')),'VSM, basic and point-shadow implementations unchanged');
  assert.equal(stableShadowPCF('unknown upstream implementation'),'unknown upstream implementation');
  installStableShadowFilter();const once=THREE.ShaderChunk.shadowmap_pars_fragment;installStableShadowFilter();assert.equal(THREE.ShaderChunk.shadowmap_pars_fragment,once);
+});
+
+test('the shadows of the sun end softly at the rim of its square, with no lookup more (#10212)',()=>{
+ const three=THREE.ShaderChunk.lights_fragment_begin,reads=(t:string)=>t.split('getShadow( directionalShadowMap').length-1;
+ for(const [name,chunk,i] of [['with a kept map',bakedSunShadowChunk(three),'0'],['on a phone',softSunRimChunk(three),'i']] as const){
+  const line=chunk.split('\n').find(l=>l.includes('getShadow( directionalShadowMap'))!;assert.ok(line,name);
+  const all=[...line.matchAll(/shadowIntensity \* (smoothstep\(.*?\) \) \)),/g)].map(m=>m[1]!);assert.equal(all.length,reads(line),`${name}: every map asked in the line fades`);
+  assert.equal(new Set(all).size,1,'and all by the one square');
+  const text=all[0]!.replaceAll(`vDirectionalShadowCoord[ ${i} ].xy`,'at'),smoothstep=(a:number,b:number,x:number)=>{x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x);};
+  const share=new Function('smoothstep','min','max','at',`return ${text};`) as (...a:unknown[])=>number,at=(x:number,y:number)=>share(smoothstep,Math.min,Math.max,{x,y});
+  assert.equal(at(.5,.5),1);assert.equal(at(SUN_RIM,.5),1);assert.equal(at(0,.5),0);assert.equal(at(.5,1),0);assert.equal(at(1.2,.5),0);assert.equal(at(.5,-.1),0);
+  // a walker's step of 12 cm in the smallest square, 48 m wide: no shadow gains more than 3 of a hundred of its strength
+  let most=0;for(let x=0;x<.5;x+=.12/48)most=Math.max(most,Math.abs(at(x+.12/48,.5)-at(x,.5)));assert.ok(most<.03,`${most} in one step`);
+ }
+ assert.equal(reads(softSunRimChunk(three)),reads(three));
+ assert.equal(bakedSunShadowChunk(softSunRimChunk(three)),bakedSunShadowChunk(three),'the kept map can still come after it');
+ assert.equal(softSunRimChunk(softSunRimChunk(three)),softSunRimChunk(three));assert.equal(softSunRimChunk('changed upstream'),'changed upstream');
 });

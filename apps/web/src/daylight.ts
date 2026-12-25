@@ -5,7 +5,7 @@ import { solarPosition } from '../../../mars/viewer/engine/env/sun.ts';
 import { siteNorthOffset } from './site-north.ts';
 import { sunSite } from './sun-site.ts';
 import {createEdenDaylight} from './atmosphere/visual-transitions.ts';
-import {shadowFollowBox,installStableShadowFilter,installBakedSunShadow} from './rendering/WorldLook.ts';
+import {shadowFollowBox,installStableShadowFilter,installBakedSunShadow,installSoftSunRim} from './rendering/WorldLook.ts';
 import { daylightFactors } from '../../../mars/viewer/engine/env/daylight.ts';
 import { fitNearPlane } from '../../../mars/viewer/lib/depth-fit.ts';
 const DAY_SKY = new THREE.Color('#a6bed0'), NIGHT_SKY = new THREE.Color('#121a2b'), DUSK_SKY = new THREE.Color('#d99a6c');
@@ -95,7 +95,7 @@ export class Daylight {
       // drawn once by whichever shadow pass comes first (so it is never unwritten), then only by SunShadowCache
       baked.shadow.autoUpdate = false; baked.shadow.needsUpdate = true;
       scene.add(baked, baked.target);
-    }
+    } else installSoftSunRim();
     scene.add(this.fill, this.fill.target);
     scene.background = DAY_SKY.clone();
     // Depth precision (flickering layered surfaces): fit every perspective camera's near plane to its height

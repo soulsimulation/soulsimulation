@@ -77,6 +77,15 @@ export function installStableShadowFilter() {
 
 // ------------------------------------------------------------------ the cached sun shadow (SunShadowCache)
 const SUN_SHADOW_LINE = 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
+/** #10212: the sun's shadows end softly. Its square follows the camera (shadowFollowBox) and nothing outside it has a shadow, so a
+ *  walker saw a line go over the ground in front of him along which shadows came whole. Now they fade over the square's outer part,
+ *  this share of its side. No lookup more: only the strength of the answer changes. The kept map is wider than the square and steps
+ *  by metres; it fades by the square too, so that its own rim and its steps never show. */
+export const SUN_RIM = 0.15;
+const fadeAtRim = (line: string, i: string) => { const at = `vDirectionalShadowCoord[ ${i} ].xy`; return line.replaceAll('.shadowIntensity,', `.shadowIntensity * smoothstep( 0.0, ${SUN_RIM.toFixed(3)}, min( min( ${at}.x, ${at}.y ), 1.0 - max( ${at}.x, ${at}.y ) ) ),`); };
+/** The page without a kept map (phones): the same fade in three's own line. Unchanged if a Three upgrade changes that line. */
+export function softSunRimChunk(chunk: string): string { return chunk.includes('EDEN_BAKED_SUN') ? chunk : chunk.replace(SUN_SHADOW_LINE, fadeAtRim(SUN_SHADOW_LINE, 'i')); }
+export function installSoftSunRim() { THREE.ShaderChunk.lights_fragment_begin = softSunRimChunk(THREE.ShaderChunk.lights_fragment_begin); }
 const SUN_SHADOW_BLOCK = `#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
 		directionalLightShadow = directionalLightShadows[ i ];
 		${SUN_SHADOW_LINE}
@@ -89,19 +98,20 @@ const SUN_GIVES = 'if ( directLight.color != vec3( 0.0 ) ) ';
  *  (what moves) and the cached one, through the same PCF; light 1 takes no shadow lookup. Every other light count keeps
  *  three's loop unchanged. Fails closed (unchanged chunk) if a Three upgrade changes the loop. */
 export function bakedSunShadowChunk(chunk: string): string {
+  chunk = chunk.includes('EDEN_BAKED_SUN') ? chunk : chunk.replace(fadeAtRim(SUN_SHADOW_LINE, 'i'), SUN_SHADOW_LINE);
   if (chunk.includes('EDEN_BAKED_SUN') || !chunk.includes(SUN_SHADOW_BLOCK)) return chunk;
   const cached = 'getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, directionalLightShadows[ 1 ].shadowIntensity, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] )';
   const both = SUN_SHADOW_LINE.replace(/\? (getShadow\( directionalShadowMap\[ i \][^;]*\)) : 1\.0;$/, `? min( $1, ${cached} ) : 1.0;`);
-  return chunk.replace(SUN_SHADOW_BLOCK, `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 2 && UNROLLED_LOOP_INDEX == 0 /* EDEN_BAKED_SUN */
+  return chunk.replace(SUN_SHADOW_BLOCK, () => `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 2 && UNROLLED_LOOP_INDEX == 0 /* EDEN_BAKED_SUN */
 		#ifdef LOOK_SUN_SHADE /* rendering/look/sun-shade.ts */
 		${SUN_GIVES}directLight.color *= ( directLight.visible && receiveShadow ) ? LOOK_SUN_SHADE : 1.0;
 		#else
 		directionalLightShadow = directionalLightShadows[ i ];
-		${SUN_GIVES}${both}
+		${SUN_GIVES}${fadeAtRim(both, '0')}
 		#endif
 		#elif defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS ) && NUM_DIR_LIGHT_SHADOWS != 2
 		directionalLightShadow = directionalLightShadows[ i ];
-		${SUN_GIVES}${SUN_SHADOW_LINE}
+		${SUN_GIVES}${fadeAtRim(SUN_SHADOW_LINE, 'i')}
 		#endif`);
 }
 /** True once the lights chunk combines the two sun maps (Daylight creates the cached map only then). */
