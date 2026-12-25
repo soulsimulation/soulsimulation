@@ -33,13 +33,14 @@ for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await down();
 const stop = setTimeout(async () => { say('time is up'); await down(); process.exit(2); }, Number(o.limit) * 1000);
 try {
   guard('before'); browser = await chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'] });
-  for (const [label, name] of Object.entries(job.arms)) {
+  for (const [label, arm] of Object.entries(job.arms)) {
+    const { page: name, values } = typeof arm === 'string' ? { page: arm } : arm;
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: 'light', reducedMotion: 'no-preference' }), page = { address: 'https://soul.game/w/verdelis-eden/', hour: job.hour, views: job.views };
     await ctx.addInitScript({ path: here('./inpage.js') }); const from = await serveBuild(ctx, { world: page.address, dist: join(resolve(o.pages), name) }), tab = await ctx.newPage(); tab.setDefaultTimeout(240_000);
     tab.on('pageerror', (e) => say('PAGEERROR', String(e).slice(0, 500))); tab.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning' && /look|shader/i.test(m.text())) say(m.type(), m.text().slice(0, 1500)); });
     await tab.goto(shotUrl(page, { weather: 'clear', tier: 'full', query: '&merged' }, 'next'), { waitUntil: 'commit', timeout: 60_000 }); await tab.waitForFunction(() => window.__shotReady === true, null, { timeout: 240_000 });
     if (label === Object.keys(job.arms)[0]) { say('drawn by', await tab.evaluate(() => { const gl = window.__soulsEntity.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); return gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER); })); guard('page open'); }
-    await tab.waitForTimeout(1500); await tab.evaluate(async () => { const P = window.__lookProof; P.scene(); P.gap = 8; await P.waitFrames(5); return P.align(600000, 60); }); say('open', label, job.hour);
+    await tab.waitForTimeout(1500); await tab.evaluate(async () => { const P = window.__lookProof; P.scene(); P.gap = 8; await P.waitFrames(5); return P.align(600000, 60); }); say('open', label, job.hour); if (values) await tab.evaluate(async (v) => { await window.__soulsLookNext.values(v); await window.__lookProof.waitFrames(40); }, values);
     let warm = false;
     for (const view of job.views) {
       const v = structuredClone(view); if (v.over) { const g = await tab.evaluate(([x, z]) => window.__soulsEntity.layer.groundAt(x, z), [v.at[0], v.at[2]]); v.eye[1] += g; v.at[1] += g; }

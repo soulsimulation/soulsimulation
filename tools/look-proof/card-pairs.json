@@ -188,8 +188,7 @@
  "feet15": {
   "hour": "15:00",
   "arms": {
-   "was": "before",
-   "foot": "feet"
+   "foot2": "once"
   },
   "views": [
    {
@@ -256,6 +255,272 @@
      7.6
     ],
     "fov": 45
+   }
+  ]
+ },
+ "sky17": {
+  "hour": "17:10",
+  "arms": {
+   "was": {
+    "page": "feet",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   },
+   "once": {
+    "page": "once",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "east",
+    "eye": [
+     -55,
+     2.5,
+     -150
+    ],
+    "at": [
+     -6,
+     34,
+     0
+    ],
+    "fov": 40.8
+   },
+   {
+    "name": "sun",
+    "eye": [
+     -150,
+     3,
+     70
+    ],
+    "at": [
+     -240,
+     38,
+     110
+    ],
+    "fov": 60
+   }
+  ]
+ },
+ "sky18": {
+  "hour": "18:20",
+  "arms": {
+   "off": {
+    "page": "feet"
+   },
+   "was": {
+    "page": "feet",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   },
+   "once": {
+    "page": "once",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "east",
+    "eye": [
+     -55,
+     2.5,
+     -150
+    ],
+    "at": [
+     -6,
+     34,
+     0
+    ],
+    "fov": 40.8
+   },
+   {
+    "name": "sun",
+    "eye": [
+     -150,
+     3,
+     70
+    ],
+    "at": [
+     -240,
+     38,
+     110
+    ],
+    "fov": 60
+   },
+   {
+    "name": "wide",
+    "eye": [
+     190,
+     3,
+     70
+    ],
+    "at": [
+     -90,
+     34,
+     -45
+    ],
+    "fov": 55,
+    "over": true
+   }
+  ]
+ },
+ "sky1848": {
+  "hour": "18:48",
+  "arms": {
+   "was": {
+    "page": "before",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   },
+   "haze": {
+    "page": "once",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "east",
+    "eye": [
+     -55,
+     2.5,
+     -150
+    ],
+    "at": [
+     -6,
+     34,
+     0
+    ],
+    "fov": 40.8
+   },
+   {
+    "name": "wide",
+    "eye": [
+     190,
+     3,
+     70
+    ],
+    "at": [
+     -90,
+     34,
+     -45
+    ],
+    "fov": 55,
+    "over": true
+   }
+  ]
+ },
+ "sky22": {
+  "hour": "22:30",
+  "arms": {
+   "off": {
+    "page": "feet"
+   },
+   "was": {
+    "page": "feet",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   },
+   "once": {
+    "page": "once",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "north",
+    "eye": [
+     -27,
+     -0.6,
+     -107
+    ],
+    "at": [
+     -20,
+     30,
+     -40
+    ],
+    "fov": 50
+   },
+   {
+    "name": "sun",
+    "eye": [
+     -150,
+     3,
+     70
+    ],
+    "at": [
+     -240,
+     38,
+     110
+    ],
+    "fov": 60
    }
   ]
  }
