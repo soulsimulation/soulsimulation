@@ -9,7 +9,7 @@ use worldd::engine::holds_on;
 
 const SHADE: (&str, &str) = (
     "carpentry/shade_site.json",
-    "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
 );
 const BRACING: &str = "member.leave-bracing";
 /// The places of the standing parts, in both plans.

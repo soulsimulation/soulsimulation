@@ -220,6 +220,8 @@ impl Field {
 pub enum Role {
     Stand,
     Grip,
+    /// Where one apart from a load's crew takes it over on its way; its crew never holds it there (#9142).
+    HandOver,
     Contact,
     Outlet,
     /// A connector: where a part joins another (B17).
@@ -744,10 +746,15 @@ fn read_sections(src: &KindSource) -> Result<Sections, KindError> {
             Some(r) => Some(match text(Some(r)).as_ref().map(Name::as_str) {
                 Some("stand") => Role::Stand,
                 Some("grip") => Role::Grip,
+                Some("hand_over") => Role::HandOver,
                 Some("contact") => Role::Contact,
                 Some("outlet") => Role::Outlet,
                 Some("joint") => Role::Joint,
-                _ => return Err(why("3, the role, is stand, grip, contact, outlet or joint")),
+                _ => {
+                    return Err(why(
+                        "3, the role, is stand, grip, hand_over, contact, outlet or joint",
+                    ));
+                }
             }),
         };
         let yaw_mdeg = match e.get(&4) {
@@ -757,8 +764,8 @@ fn read_sections(src: &KindSource) -> Result<Sections, KindError> {
         let hand_offsets_mm = match e.get(&7) {
             None => None,
             Some(value) => {
-                let pair = centered_hand_offsets(value).filter(|_| role == Some(Role::Grip))
-                    .ok_or_else(|| why("7, hand_offsets_mm, is only for a grip: two centered three-integer vectors convertible to micrometres"))?;
+                let pair = centered_hand_offsets(value).filter(|_| matches!(role, Some(Role::Grip | Role::HandOver)))
+                    .ok_or_else(|| why("7, hand_offsets_mm, is only for a grip or a hand_over point: two centered three-integer vectors convertible to micrometres"))?;
                 Some(pair)
             }
         };

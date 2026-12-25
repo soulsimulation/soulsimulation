@@ -138,7 +138,7 @@ function live(on: string, extra: object = {}) {
   const part = (from: number, to: number, more: object = {}) => bridge.receive({ t: 'part', p: { number: from, from: T0 + from * S, to: T0 + to * S, nodes: [], removed: [], samples: [], ...more } });
   /** How far east it is drawn at `s`, m, and whether the world's height is its own. */
   const at = (s: number) => { const b = bridge.movers.at(T0 / 1000 + s * 1000)[0]; return [Math.round(b.at(T0 / 1000 + s * 1000).x) / 1000, !!b.floor]; };
-  return { T0, part, rows, under, at };
+  return { T0, part, rows, under, at, node, there: (s: number) => bridge.movers.at(T0 / 1000 + s * 1000).length };
 }
 
 test('a yard that is moved has what walks in it with it from that moment on, though its rows were read before', () => {
@@ -159,4 +159,21 @@ test('what stands on a thing that sets out goes along with it, and is where that
   assert.deepEqual([0.5, 0.7, 0.8, 1, 1.45].map(at), [[1, true], [1, true], [1.2, true], [1.6, true], [2.5, true]]);
   part(1.5, 2, { nodes: [under([2.6 * S, 0, 0])], courses: way(1.5, 2), moved: rows(4.6, 5) });
   assert.deepEqual([1.45, 1.8, 2, 2.5].map(at), [[2.5, false], [3.2, false], [3.6, false], [3.6, false]]);
+});
+
+test('what it stands on is taken from the world under way: it is where it was drawn last until the picture is there', () => {
+  const { T0, part, rows, under, at, there } = live('yard:punt@1');
+  part(0, 0.5, { moved: rows(0, 36) });
+  part(0.5, 1, { nodes: [under([0, 0, 0], { course: Uint8Array.of(1) })], courses: { 'y.1': Array.from({ length: 14 }, (_, i) => 0.7 + i / 10).flatMap((s) => [T0 + s * S, (s - 0.7) * 2 * S, 0, 0]) }, moved: rows(0.7, 34) });
+  assert.deepEqual(at(1.45), [2.5, true]);
+  part(1.5, 2, { removed: ['y.1', 'a.1'] });
+  assert.deepEqual([1.5, 1.8, 1.95].map(at), [[2.5, true], [2.5, true], [2.5, true]]);
+  assert.equal(there(2), 0);
+});
+
+test('put on another that was itself moved in the same moment, it is there from its own new rows on', () => {
+  const { part, rows, at, node } = live('yard:plot@1'), other = (x: number) => node('y.2', 'w.0', [x, 0, 0]);
+  part(0, 0.5, { nodes: [other(100 * S)], moved: rows(0, 36) });
+  part(0.5, 1, { nodes: [other(103 * S), node('a.1', 'y.2', [1 * S, 0, 0], { roam: { walk } })], moved: rows(0.7, 34) });
+  assert.deepEqual([0.6, 0.7, 0.9, 1, 2].map(at).map(([x]) => x), [1, 104, 104, 104, 104]);
 });

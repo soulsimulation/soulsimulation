@@ -129,7 +129,7 @@ function shellParts(meshes: readonly THREE.Mesh[]): ShellPart[] {
       const at = new THREE.Matrix4();
       if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).getMatrixAt(n, at);
       at.premultiply(mesh.matrixWorld);
-      return { triangles: Math.floor((index ?? position).count / 3), corner: (i, out) => { point.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(at).toArray(out as unknown as number[]); } };
+      return { triangles: Math.floor((index ?? position).count / 3), corner: (i) => index ? index.getX(i) : i, vertices: position.count, at: (v, out) => { point.fromBufferAttribute(position, v).applyMatrix4(at).toArray(out as unknown as number[]); } };
     });
   });
 }

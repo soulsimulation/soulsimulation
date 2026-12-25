@@ -34,7 +34,7 @@ registerMesh({
     const paint = paintOf(ctx), key = templateKey(ctx, paint);
     let tpl = templates.get(key);
     if (!tpl) {
-      // New switch defaults must not reshuffle the legacy random facade details; nor may decals (XP8 hook: a sign edit
+      // New switch defaults must not reshuffle the legacy random facade details; nor may `wear` (colours only) or decals (XP8 hook: a sign edit
       // must leave the shutters, flower boxes and chimney where they were).
       // lane W1: the geometry may already have been made in a worker (prefetchBuilding, at the world's first build)
       const job = buildingJob(ctx, L, paint), mat = L.material in FACADE ? L.material : 'plaster';
@@ -159,9 +159,9 @@ export function buildingFinish(mat: string, paint: string, roofCol: string, seed
 }
 
 export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, L: BuildingLayout, paint: string): BuildingJob {
-  // New switch defaults must not reshuffle the legacy random facade details; nor may decals (XP8 hook: a sign edit
+  // New switch defaults must not reshuffle the legacy random facade details; nor may `wear` (colours only) or decals (XP8 hook: a sign edit
   // must leave the shutters, flower boxes and chimney where they were).
-  const legacyParams = Object.fromEntries(Object.entries(ctx.params).filter(([k]) => !ORNAMENTS.has(k) && k !== 'decals'));
+  const legacyParams = Object.fromEntries(Object.entries(ctx.params).filter(([k]) => !ORNAMENTS.has(k) && k !== 'decals' && k !== 'wear'));
   // Nor may an authored plan's footprint annotation (plan.size: rooms resize with the building) or its landing strip
   // (plan.landing: two facing flights narrow, lane BSGEN 2026-10-21).
   const plan = legacyParams.plan as Record<string, unknown> | undefined;

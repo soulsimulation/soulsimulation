@@ -108,10 +108,10 @@ const bay = ['join order', 'fourth a minute late', 'join from 15 m', 'stock from
   'one leaves, a fifth joins', 'bystander', 'a stranger by the way', 'stock 0.2 m off',
   'stock 0.2 m off, a quarter round', 'stock 0.2 m off, half round', 'stock 0.2 m off, three quarters round',
   'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place',
-  'onlookers'];
+  'onlookers', 'two inside'];
 const shade = ['the shade', 'the shade, its cloth behind it', 'the shade, stock from the plan',
   'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way',
-  'onlookers, the shade'];
+  'onlookers, the shade', 'two inside the shade'];
 const engine = { id: 1, name: 'v2-worldd-nightly', conclusion: 'success', rows: [
   '| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |',
   '|---|---|---|---|---|---|---|---|---|',
@@ -138,12 +138,12 @@ test('#6503: the bay nights: every build of both jobs in one table, and the clea
   assert.ok(text.includes('| bay turned by 37 degrees | the engine alone | 13/13 | 24/24 | 4/4 | 2.9 s | 45 | 211 s | pass |'));
   assert.ok(text.includes('| deck_single, run 1 | four real clients | 13 | 24 | 4 | - | - | 214 s | pass |'));
   assert.match(text, /gap 5453.*NOT PROVED/);
-  assert.match(text, /\| 30 \| 0 \| 0 \| yes \|/);
+  assert.match(text, /\| 32 \| 0 \| 0 \| yes \|/);
   const gap = { ...engine, rows: engine.rows.map(row => row.startsWith('| stock from the plan |')
     ? '| variant 4 the stock is laid out from the plan | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #9202 |' : row) };
   const broken = say(text, 24, 24, [gap, clients]);
   assert.match(broken, /in a row: \*\*0\*\*/);
-  assert.match(broken, /\| 29 \| 0 \| 1 \| no \|/);
+  assert.match(broken, /\| 31 \| 0 \| 1 \| no \|/);
   assert.match(say(broken, 25), /in a row: \*\*1\*\*/);
 });
 
@@ -282,12 +282,12 @@ test('#9415: the two stopped layouts count twice, the failed job is separate', (
     return line;
   });
   const red = say(null, 22, 100, [{ ...engine, conclusion: 'failure', rows }, clients]);
-  assert.match(red, /\| 26 \| 2 \| 2 \| no \| v2-worldd-nightly \|/);
+  assert.match(red, /\| 28 \| 2 \| 2 \| no \| v2-worldd-nightly \|/);
   assert.match(red, /v2-worldd-nightly \| job check .*FAIL: failure/);
   assert.match(red, /gap 5453/);
   assert.match(red, /in a row: \*\*0\*\*/);
   const retry = say(red, 22, 100, [engine, clients], 2);
-  assert.match(retry, /attempt 2 .*\| 30 \| 0 \| 0 \| yes \| - \|/);
+  assert.match(retry, /attempt 2 .*\| 32 \| 0 \| 0 \| yes \| - \|/);
   assert.equal(say(retry, 22, 100, []), retry);
   assert.match(say(retry, 23, 101), /in a row: \*\*2\*\*/);
 });
@@ -301,14 +301,14 @@ test('#9415: job problems veto green rows without adding a failed build', () => 
     { ...clients, rows: [...clients.rows, '| plan | truncated |'] },
   ]) {
     const text = say(null, 22, 100, [engine, bad]);
-    assert.match(text, /\| 30 \| 0 \| 0 \| no \| client-builds \|/);
+    assert.match(text, /\| 32 \| 0 \| 0 \| no \| client-builds \|/);
     assert.match(text, /in a row: \*\*0\*\*/);
   }
   const repeated = { ...engine, rows: [...engine.rows, engine.rows.at(-1)] };
-  assert.match(say(null, 22, 100, [repeated, clients]), /\| 30 \| 0 \| 0 \| no \| v2-worldd-nightly \|/);
+  assert.match(say(null, 22, 100, [repeated, clients]), /\| 32 \| 0 \| 0 \| no \| v2-worldd-nightly \|/);
   const partial = { ...clients, rows: clients.rows.slice(0, 3), conclusion: 'failure' };
-  assert.match(say(null, 22, 100, [engine, partial]), /\| 27 \| 0 \| 0 \| no \| client-builds \|/);
-  assert.match(say(null, 22, 100, [engine, clients, clients]), /\| 30 \| 0 \| 0 \| no \| client-builds \|/);
+  assert.match(say(null, 22, 100, [engine, partial]), /\| 29 \| 0 \| 0 \| no \| client-builds \|/);
+  assert.match(say(null, 22, 100, [engine, clients, clients]), /\| 32 \| 0 \| 0 \| no \| client-builds \|/);
 });
 
 test('#9415: earlier totals with mixed failures stay visible and cannot count as clean', () => {
@@ -324,7 +324,7 @@ test('#9415: client error and refusal counts must be numeric', () => {
     const row = clients.rows[0].split('|');
     row[column] = 'missing';
     const altered = { ...clients, rows: [row.join('|'), ...clients.rows.slice(1)] };
-    assert.match(say(null, 22, 100, [engine, altered]), /\| 29 \| 0 \| 0 \| no \| client-builds \|/);
+    assert.match(say(null, 22, 100, [engine, altered]), /\| 31 \| 0 \| 0 \| no \| client-builds \|/);
   }
 });
 
@@ -344,6 +344,6 @@ test('#9415: a client log from another run or attempt cannot complete a night', 
   for (const other of [{ run_id: 98 }, { run_id: 99, run_attempt: 2 }]) {
     posted = null;
     await keepNights({ call, repo: 'test/example', run: '99', jobs: [{ ...engine, run_id: 99, run_attempt: 1 }, { ...clients, ...other }] });
-    assert.match(posted, /\| 24 \| 0 \| 0 \| no \| client-builds \|/);
+    assert.match(posted, /\| 26 \| 0 \| 0 \| no \| client-builds \|/);
   }
 });

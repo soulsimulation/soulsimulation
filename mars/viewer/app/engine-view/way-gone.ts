@@ -7,8 +7,9 @@ export const CRANK_TURN_M = 5;
 /** A longer step between two frames is a jump (the page was hidden, the thing came from elsewhere), not a way gone. */
 const JUMP_M = 3;
 
-/** Where a thing was last drawn and how far it has gone along its own heading since, in metres of its own frame. */
-export type Rolled = { x: number; z: number; gone: number };
+/** Where a thing was last drawn and how far it has gone along its own heading since, in metres of its own frame; `yaw` and
+ *  `steer`: the way it faced then, and the angle its front wheels stand at (rolling.ts), radians about +y. */
+export type Rolled = { x: number; z: number; gone: number; yaw?: number; steer?: number };
 
 /** How far the thing has gone once it is drawn at (x, z), its front toward (aheadX, aheadZ): only the way along its heading
  *  turns a wheel, so a thing set aside sideways does not roll. */
