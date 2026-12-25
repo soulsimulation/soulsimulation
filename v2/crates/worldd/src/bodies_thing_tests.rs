@@ -1693,3 +1693,64 @@ fn a_place_too_low_for_a_head_is_tried_again_by_the_clock() {
         assert!(!wall.due(i64::MAX), "{height_mm} mm");
     }
 }
+
+/// A walk to a point on open ground, with nothing standing near it, ends with the body facing the way it went, and a
+/// restart keeps it so: the world reads each body's row back as it was written, walks nobody again and turns nobody.
+#[test]
+fn a_walk_to_open_ground_ends_facing_the_way_it_went_and_a_restart_turns_nobody() {
+    let at = [(-34_000, 30_000), (10_000, 20_000)];
+    let (mut b, live, closed) = bench_at(&[], at);
+    b.closed = Arc::new(closed);
+    let (walker, ground) = (live.nodes["walker"], live.nodes["ground"]);
+    let goal = Vec3::new(-40 * M, 0, 30 * M);
+    let near = notable_near(&live.tree, ground, goal, &|id| id == walker);
+    assert_eq!(near, None, "nothing there to turn to");
+    let ahead = |b: &Bodies| {
+        let pose = b.runner.controller.body(walker).unwrap().pose;
+        pose.orientation.rotate(Vec3::new(M, 0, 0)).unwrap()
+    };
+    assert_eq!(ahead(&b), Vec3::new(M, 0, 0), "it starts facing east");
+    let id = Id::new(Scope([0x88; 16]), 21).unwrap();
+    let asked = Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: ground,
+            point: Some(goal),
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    let ended = until_ended(&mut b, &live.tree, 2_000);
+    assert_eq!(ended, Some((id, Ok(()))));
+    assert_eq!(until_ended(&mut b, &live.tree, 3), None);
+    let west = ahead(&b);
+    assert!(west.x < -999_000, "it walked west: {west:?}");
+
+    // What the log and a checkpoint hold of it, read back into a world that starts from it.
+    let rows: Vec<_> = b
+        .placed()
+        .iter()
+        .map(|(i, (p, s))| row(*i, p, *s))
+        .collect();
+    let back: Placed = rows
+        .iter()
+        .map(|r| read_row(r).expect("reads back"))
+        .map(|(i, p, s)| (i, (p, s)))
+        .collect();
+    let town = bench_at(&[], at).0.town;
+    let bodies: Vec<_> = back
+        .iter()
+        .map(|(i, (p, _))| town.surfaces[&ground].place(*i, p.frame, p.position, p.orientation))
+        .collect();
+    let mut again = Bodies::new(town, 50_000).expect("the bodies");
+    for m in bodies {
+        let m = m.expect("where it stood");
+        again.add_body_at(humanoid(), m, &back).expect("added");
+    }
+    again.begin(b.runner.now);
+    assert_eq!(until_ended(&mut again, &live.tree, 200), None);
+    assert_eq!(again.placed(), b.placed(), "every body as it stood");
+}

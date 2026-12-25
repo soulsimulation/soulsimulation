@@ -248,6 +248,13 @@ the driver holding all the body's locomotion, and one move per resource, set by 
 is `resource-not-held` or `resource-missing`. An unheld resource gets the neutral input (still, hands down, facing
 kept), which never moves a body. An input is logged only when it changes.
 
+**A body stands the way it came.** One that walked and has stood still for a whole step faces the way it last went, as
+whoever watched saw it go: from where its last whole stride (`sim::controller::STRIDE`, 250 mm) began to where it
+stands. It is a facing input as any other: written once, by the controller itself. A turn made since its last step wins
+(a walk's end at a thing or another Soul, a hold, a form's stand point), and so do a seat and a glide, which have no way.
+Less than a stride in all (a shuffle aside, a place's correction) turns nobody. A restart reads each body's facing back
+and turns nobody.
+
 Gaze and voice (B11 #2742). Where a body looks is part of its input (a node, a point or ahead, record field 8), set
 by the driver holding its gaze and logged when it changes. Its voice carries one utterance at a time: a new one
 replaces the one under way or waits behind it, by the intent's `replace`, and lasts its length from its words, one
