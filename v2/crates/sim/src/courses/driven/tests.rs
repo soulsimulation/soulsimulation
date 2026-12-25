@@ -1285,7 +1285,10 @@ fn drives_on(far: i64, walls: &[Solid], p: Pose, about: &[Xz], to: Xz) -> usize 
         let mut s = Seek::new(ground.clone(), make.clone(), p, to);
         let found = (0..100_000).find_map(|_| s.go(16)).expect("it ends");
         let Found::Way(way) = found else {
-            panic!("from {p:?}, {about:?} beside it, {} poses asked: {found:?}", s.asked())
+            panic!(
+                "from {p:?}, {about:?} beside it, {} poses asked: {found:?}",
+                s.asked()
+            )
         };
         drives(&ground, &make, &way);
         s.asked()
@@ -1308,7 +1311,12 @@ fn it_drives_on_from_wherever_it_was_stopped() {
         ([2_100, -50_000], [1_000, 5_000]),
     ];
     let walls = walls.map(|(at, half): (Xz, Xz)| {
-        solid(at[0] * 1_000, at[1] * 1_000, half[0] * 1_000, half[1] * 1_000)
+        solid(
+            at[0] * 1_000,
+            at[1] * 1_000,
+            half[0] * 1_000,
+            half[1] * 1_000,
+        )
     });
     let asked = STOPS.map(|(at, yaw, out)| {
         let to = [330 * M, -330 * M];
