@@ -4,17 +4,21 @@
 // changes in one frame, once every picture it needs is made, a few milliseconds of making a frame. Back in the present the
 // pictures go and today's things show, nothing made again.
 // Loaded with the first past window (history-feed.ts), so the first load does not carry it. What is in a hand in the window
-// is thingsHeld's (history-feed.ts), a body or a thing on a course the takes'. A thing's state (a lamp that was lit) is today's.
+// is thingsHeld's (history-feed.ts), a body or a thing on a course the takes', one the world itself moves (#10179)
+// WorldMovedBodies.ts's: at a moment at which it goes about it is no thing here.
+// #10372: so with a thing's state, as far as its picture shows it (a door that stood open, a lamp that was lit, a full bowl):
+// today's thing stays built and hidden, and a second picture of it, in its state of then, stands in its place. A sign whose
+// words were changed since shows today's: the history holds no words, only what names them.
 import type { Water } from '@souls/ground';
 import type { Entity, StoredDef } from '@souls/world-compiler';
-import type { HeldPicture } from '../../../../mars/viewer/app/engine-view/held-projection.ts';
 import { buildNodes } from './creator-build.ts';
-import { CreatorKinds } from './creator-kinds.ts';
+import { CreatorKinds, liveKinds } from './creator-kinds.ts';
 import { entityId } from './entity-id.ts';
-import type { PastThings } from './history-feed.ts';
+import type { Made, PastThings } from './history-feed.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import type { Seeked } from './history-worker.ts';
 import type { NativePose, RecordedCarry } from './recorded-carry.ts';
+import { same } from './source/same-record.ts';
 import type { NodeRec } from './source/source.ts';
 import { streamSnapshot } from './source/stream-scene.ts';
 import { groundTime } from './ground-time.ts';
@@ -27,13 +31,17 @@ type Pose = Pick<NativePose, 'p' | 'q'>;
 export type Picture = { e: Entity; defs: StoredDef[] };
 /** What the world layer (WorldEntityLayer.ts) lends: the model it draws, and one picture made as a thing's is. */
 export type ThenHost = {
-  worldNow(): { entities: ReadonlyMap<string, Entity>; defs: { has(ref: string): boolean }; resolvedDef(ref: string): StoredDef | undefined } | null;
+  worldNow(): { entities: ReadonlyMap<string, Entity>; defs: { has(ref: string): boolean }; resolvedDef(ref: string): StoredDef | undefined; worldPose?(e: Entity): { s: number } } | null;
   /** Whether the layer has today's thing in the picture now (it builds only what is near). */
   draws(id: string): boolean;
   /** Whether a thing there is near enough to be built. */
   near(x: number, z: number): boolean;
-  pictureThen(p: Picture): Pick<HeldPicture, 'object' | 'dispose'> | null;
+  pictureThen(p: Picture): Made | null;
 };
+
+/** A thing's state as it is drawn, by its record of a moment (creator-kinds.ts `stateOf`). */
+type State = Record<string, boolean | number | string | undefined>;
+type StateOf = (n: NodeRec, e: Entity) => State | null;
 
 const plain = (kind: string) => kind.split('@')[0];
 const NEAR_M = 0.01, NEAR_RAD = 0.01, MAKE_MS = 6, AGAIN_MS = 500, KEPT = 300, STEP = 200;
@@ -50,13 +58,28 @@ const quat = (yaw: number, tilt?: readonly number[]): Pose['q'] => {
   return [cy * cx * cz + sy * sx * sz, cy * sx * cz + sy * cx * sz, sy * cx * cz - cy * sx * sz, cy * cx * sz - sy * sx * cz];
 };
 
+/** A record of then with only the fields today's record of the thing holds: one it does not may be one that is no longer
+ *  everyone's to see. All of them for a thing that is gone. */
+const told = (a: NodeRec, b: NodeRec | undefined): NodeRec => (a.fields && b
+  ? { ...a, fields: Object.fromEntries(Object.entries(a.fields).filter(([k]) => b.fields?.[k as never] !== undefined)) } as NodeRec : a);
+
+/** The state a thing was drawn in then, or null where it is drawn as it is now. */
+function stateThen(a: NodeRec, b: NodeRec, e: Entity | undefined, stateOf: StateOf): State | null {
+  if (!e || (same(a.fields, b.fields) && same(a.tint, b.tint))) return null;
+  const was = stateOf(told(a, b), e), is = was && stateOf(b, e);
+  // what is said today and was not then is unsaid, not left as it is
+  return was && !same(was, is) ? { ...Object.fromEntries(Object.keys(is!).map((k) => [k, undefined])), ...was } : null;
+}
+
 /** One thing that is not today as it was: where it was (null: not in the world, or in a hand) and whether today's picture of
  *  it, moved there, is what it looked like. */
-export type Differs = { node: string; pose: Pose | null; same: boolean };
+export type Differs = { node: string; pose: Pose | null; same: boolean;
+  /** Only its state was another: a picture of today's thing in that state does. `still`: and it stood where it stands. */
+  state?: State; still?: boolean };
 
 /** The things of the world that are not `now` as they were `then`, by the layer's id. Both whole worlds, by node id. In
- *  steps: a world of 10,000 records takes some 10 ms, most of a frame. */
-export function* thingsThen(then: Nodes, now: Nodes): Generator<void, Map<string, Differs>> {
+ *  steps: a world of 10,000 records takes some 10 ms, most of a frame. `drawn`: the layer's thing of today by its id. */
+export function* thingsThen(then: Nodes, now: Nodes, drawn: (eid: string) => Entity | undefined = () => undefined, stateOf: StateOf = () => null): Generator<void, Map<string, Differs>> {
   // a thing stands elsewhere when its own record, or any frame it is in, does
   const moved = new Map<string, boolean>();
   const elsewhere = (id: string, depth = 0): boolean => {
@@ -72,15 +95,18 @@ export function* thingsThen(then: Nodes, now: Nodes): Generator<void, Map<string
     const a = there(then.get(id)), b = there(now.get(id)), n = (a ?? b)!;
     if (isFrame(n.kind) || n.kind.startsWith('souls:') || isBody(n as never) || n.course || (b && b.course)) return;
     const like = !!a && !!b && shaped(a, b);
-    if (like && !elsewhere(id)) return;
-    const at = (nodes: Nodes, r: NodeRec | undefined) => (r && !inHand(nodes as never, id) ? placedOf(nodes as never, id) : null), p = at(then, a), q = at(now, b);
+    // #10179: one that roams is drawn by its walk, so whether it did then or does now is another picture of it
+    const eid = n.origin && layerDraws(n as { kind: string; origin: string }) ? n.origin : entityId(id), alike = like && !a?.roam === !b?.roam;
+    const state = alike ? stateThen(a, b, drawn(eid), stateOf) : null, moved = !alike || elsewhere(id);
+    if (!moved && !state) return;
+    const at = (nodes: Nodes, r: NodeRec | undefined) => (r && !r.roam && !inHand(nodes as never, id) ? placedOf(nodes as never, id) : null), p = at(then, a), q = at(now, b);
     if (!p && !q) return;
     const turn = (x: number, y: number) => Math.abs(((x - y) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
-    if (like && p && q && p.p.every((v, i) => Math.abs(v - q.p[i]) < NEAR_M) && turn(p.yaw, q.yaw) < NEAR_RAD && [0, 1].every((i) => turn(p.tilt?.[i] ?? 0, q.tilt?.[i] ?? 0) < NEAR_RAD)) return;
-    const eid = n.origin && layerDraws(n as { kind: string; origin: string }) ? n.origin : entityId(id);
+    const still = !moved || (like && !!p && !!q && p.p.every((v, i) => Math.abs(v - q.p[i]) < NEAR_M) && turn(p.yaw, q.yaw) < NEAR_RAD && [0, 1].every((i) => turn(p.tilt?.[i] ?? 0, q.tilt?.[i] ?? 0) < NEAR_RAD));
+    if (still && !state) return;
     // two records of one thing (removed, and put back under its name): the one that is somewhere then
     if (out.has(eid) && !p) return;
-    out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: like });
+    out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: alike && !state, ...(state ? { state, still } : {}) });
   };
   let k = 0;
   for (const [id, n] of then) { if (there(n)) look(id); if (++k % STEP === 0) yield; }
@@ -90,7 +116,8 @@ export function* thingsThen(then: Nodes, now: Nodes): Generator<void, Map<string
 
 /** The pictures of these records of another moment, by the layer's id, made as the page makes today's: the world's own things
  *  as its first scene has them, a creator's by their kinds. `now`: today's nodes, which hold what the kinds say. */
-export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, model: NonNullable<ReturnType<ThenHost['worldNow']>>): Map<string, Picture> {
+export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, model: NonNullable<ReturnType<ThenHost['worldNow']>>, stateOf: StateOf = () => null): Map<string, Picture> {
+  const as = (n: NodeRec) => told(n, there(now.get(n.id)));
   const out = new Map<string, Picture>(), own = new Set<string>(), made = new Set<string>(), frames = new Set<string>(), kinds = new Set<string>();
   for (const id of ids) {
     const n = then.get(id);
@@ -101,12 +128,14 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
   }
   if (own.size) {
     // a building's size is read from its floors, a thing's def from the records that carry the world's own
-    const nodes = [...then.values()].filter((n) => !n.tiles && !n.far && (own.has(n.id) || frames.has(n.id) || n.defBodies || (n.parent !== null && own.has(n.parent))));
+    const nodes = [...then.values()].filter((n) => !n.tiles && !n.far && (own.has(n.id) || frames.has(n.id) || n.defBodies || (n.parent !== null && own.has(n.parent)))).map(as);
+    const byOrigin = new Map([...own].map((id) => [then.get(id)!.origin!, as(then.get(id)!)]));
     const s = streamSnapshot(nodes, 'then'), defs = new Map(s.defs.map((d) => [d.ref, d]));
     for (const e of s.entities) {
       const mine: StoredDef[] = [];
       for (let d = defs.get(e.def), i = 0; d && i < 9; d = d.extends ? defs.get(d.extends) : undefined, i++) mine.push(d);
-      out.set(e.id, { e, defs: mine });
+      const n = byOrigin.get(e.id), state = n ? stateOf(n, e) : null;
+      out.set(e.id, { e: state ? { ...e, state: state as Entity['state'] } : e, defs: mine });
     }
   }
   if (made.size) {
@@ -117,7 +146,7 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
     for (const nodes of [then, now]) for (const n of nodes.values()) {
       if (n.defines) { if (kinds.has(plain(n.defines))) defines.push(n); } else if (nodes === now && n.origin && !n.origin.includes('/') && kinds.has(plain(n.kind)) && model.entities.has(n.origin)) like.set(plain(n.kind), n);
     }
-    reader.apply([...defines, ...like.values(), ...[...frames, ...made].flatMap((id) => then.get(id) ?? [])] as never, []);
+    reader.apply([...defines, ...like.values(), ...[...frames, ...made].flatMap((id) => { const n = then.get(id); return n ? as(n) : []; })] as never, []);
     const d = reader.next({ seq: 0, model: { entities: new Map([...like.values()].map((n) => [n.origin!, model.entities.get(n.origin!)!])), defs: { has: () => false }, resolvedDef: (ref: string) => model.resolvedDef(ref) } } as never, 0, undefined, made);
     const defs = new Map(((d?.diff.defs ?? []) as StoredDef[]).map((x) => [x.ref, x]));
     for (const e of (d?.diff.upserts ?? []) as Entity[]) out.set(e.id, { e, defs: defs.has(e.def) ? [defs.get(e.def)!] : [] });
@@ -134,7 +163,7 @@ function watersThen(then: Nodes): Water[] {
 }
 
 /** A picture made, or null where none could be. */
-type Kept = { made: Pick<HeldPicture, 'object' | 'dispose'> | null };
+type Kept = { made: Made | null; e?: Entity };
 type Shown = { waters: Water[] | null; things: Map<string, Differs>; then: Map<string, NodeRec>; from: PastWindow; pictures: Map<string, Picture>; made: Map<string, Kept> };
 /** A past window (history.ts): its records, and the times (world µs) at which a thing in it changes. */
 export type PastWindow = { parts: { recorded: RecordedCarry }; changes: readonly number[] };
@@ -143,11 +172,13 @@ export const changesIn = (s: Seeked): number[] => [
   ...(s.timeline?.transitions ?? []).filter((t) => t.removed.length || t.nodes.some((n) => !isBody(n as never))).map((t) => t.at),
   ...(s.carryChanges ?? []).filter((c) => c.pose).map((c) => c.at)];
 /** What a picture shows: one laid along a line or an outline is made where it lies, any other is made once and stood anywhere. */
-const looks = (id: string, n: NodeRec) => JSON.stringify([id, plain(n.kind), ...SHAPE.map((k) => n[k] ?? null), n.line || n.outline ? [n.parent, n.pos, n.rot] : null]);
+const looks = (id: string, n: NodeRec, state: unknown) => JSON.stringify([id, plain(n.kind), ...SHAPE.map((k) => n[k] ?? null), n.line || n.outline ? [n.parent, n.pos, n.rot] : null, state ?? null],
+  (_, v) => (typeof v === 'bigint' ? String(v) : v));
 
 /** The things of the past on the page, one for each world. */
 export class ThingsPast {
   private readonly now: () => Nodes | null;
+  private readonly kinds: () => Pick<CreatorKinds, 'stateOf'> | null;
   /** What is drawn, and what is drawn next, once its pictures are made. */
   private shown: Shown | null = null;
   private next: Shown | null = null;
@@ -156,7 +187,10 @@ export class ThingsPast {
   private seen: { from: PastWindow; change: number; size: number; at: number } | null = null;
   /** The pictures made, by what they show: kept while one looks back, to go to and fro. */
   private readonly kept = new Map<string, Kept>();
-  constructor(now: () => Nodes | null = buildNodes as () => Nodes | null) { this.now = now; }
+  /** Which of them a record's is: what a thing's look is worked out from once, not at each look. */
+  private readonly known = new Map<string, string>();
+  constructor(now: () => Nodes | null = buildNodes as () => Nodes | null, kinds: () => Pick<CreatorKinds, 'stateOf'> | null = liveKinds) { this.now = now; this.kinds = kinds; }
+  private readonly stateOf = (host: ThenHost): StateOf => { const k = this.kinds(), m = host.worldNow(); return (n, e) => (k && m ? k.stateOf(n as never, e, (ref) => m.resolvedDef(ref)) : null); };
 
   /** For the layer's `pastThings`, each frame: the things not today as they were at world µs `us` (null: the present), with
    *  those of a hand's (`held`) and what is carried (`loads`), which say themselves where they are. `from`: the window that
@@ -165,9 +199,9 @@ export class ThingsPast {
     const now = us === null ? null : this.now();
     if (us === null || !now || !host.worldNow()) { if (this.shown || this.next || this.work) this.clear(); return held; }
     const until = clock() + MAKE_MS;
-    if (from) this.look(us, from, now, clock());
+    if (from) this.look(us, from, now, clock(), host);
     while (this.work && !this.next && clock() < until) { const r = this.work.steps.next(); if (r.done) { this.next = r.value; this.work = null; } }
-    if (this.next && this.make(this.next, host, now, until, clock)) { this.shown = this.next; this.next = null; groundTime.watersThen = this.shown.waters; this.forget(); }
+    if (this.next && this.make(this.next, host, now, until, clock)) { this.shown = this.next; this.next = null; groundTime.watersThen = this.shown.waters; }
     const s = this.shown;
     if (!s?.things.size) return held;
     if (!this.next) this.make(s, host, now, until, clock); // one the camera has come to
@@ -176,61 +210,75 @@ export class ThingsPast {
       if (held[id]) continue;
       // what moves in the window (a cart pushed along) is where its steps have it; a load is where its hands do
       const recorded = from && from === s.from ? from.parts.recorded : null;
-      const pose = t.pose && (loads[id] ?? (recorded?.hasSamples(t.node) ? recorded.pose(t.node, us) : null) ?? t.pose), made = s.made.get(id)?.made;
+      const pose = t.pose && (loads[id] ?? (recorded?.hasSamples(t.node) ? recorded.pose(t.node, us) : null) ?? t.pose), { made, e } = s.made.get(id) ?? {};
+      if (t.state && pose && !made && host.draws(id)) { if (!t.still) out[id] = { pose }; continue; } // no picture of it then: today's stays
       if (t.same && pose && host.draws(id)) out[id] = { pose };
-      else { out[id] = { pose: null }; if (pose && made) out[`${id}@then`] = { pose: made.object.userData.laid ? { p: [0, 0, 0], q: [1, 0, 0, 0] } : pose, made }; }
+      else { out[id] = { pose: null }; if (pose && made) out[`${id}@then`] = { pose: made.object.userData.laid ? { p: [0, 0, 0], q: [1, 0, 0, 0] } : pose, made, ...(e ? { e } : {}), ...(t.still ? { inPlaceOf: id } : {}) }; }
     }
     return { ...out, ...held };
   }
 
   /** What differs is worked out again when the moment shown passes a change, and twice a second for what today's stream says.
    *  What is under way is finished first, so a quick run of changes always shows one of them; a jump to another window is not. */
-  private look(us: number, from: PastWindow, now: Nodes, ms: number) {
+  private look(us: number, from: PastWindow, now: Nodes, ms: number, host: ThenHost) {
     const change = from.changes.reduce((k, at) => k + (at <= us ? 1 : 0), 0), was = this.seen;
     if (was && was.from === from && ((was.change === change && was.size === now.size && ms - was.at < AGAIN_MS) || this.work || this.next)) return;
     this.seen = { from, change, size: now.size, at: ms };
     this.next = null;
+    const drawn = (id: string) => host.worldNow()?.entities.get(id), stateOf = this.stateOf(host);
     this.work = { steps: (function* () {
       const then = new Map<string, NodeRec>();
       let k = 0;
       for (const n of from.parts.recorded.nodesAt(us)) { then.set(n.id, n); if (++k % (STEP * 5) === 0) yield; }
       if (!then.size) return { waters: null, things: new Map(), then, from, pictures: new Map(), made: new Map() };
       yield;
-      return { waters: watersThen(then), things: yield* thingsThen(then, now), then, from, pictures: new Map(), made: new Map() };
+      return { waters: watersThen(then), things: yield* thingsThen(then, now, drawn, stateOf), then, from, pictures: new Map(), made: new Map() };
     })() };
   }
 
   /** Makes the pictures `s` needs near the camera, until `until`; whether it has them all. */
   private make(s: Shown, host: ThenHost, now: Nodes, until: number, clock: () => number): boolean {
-    const need: [string, NodeRec, string][] = [];
+    const need: [string, NodeRec, string][] = [], use = (id: string, key: string, k: Kept) => { this.kept.delete(key); this.kept.set(key, k); s.made.set(id, k); }; // the last used is the last to go
     for (const [id, t] of s.things) {
       const n = t.pose && s.then.get(t.node);
       if (!n || s.made.has(id) || (t.same && host.draws(id))) continue;
-      const key = looks(id, n), k = this.kept.get(key);
-      if (k) { s.made.set(id, k); continue; }
+      const record = looks(id, n, t.state ?? [n.fields ?? null, n.tint ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
+      if (k) { use(id, key!, k); continue; }
       const point = (n.line ?? n.outline)?.[0];
-      if ((point && host.near(point[0] / 1000, point[1] / 1000)) || host.near(t.pose!.p[0], t.pose!.p[2])) need.push([id, n, key]);
+      if ((point && host.near(point[0] / 1000, point[1] / 1000)) || host.near(t.pose!.p[0], t.pose!.p[2])) need.push([id, n, record]);
     }
     const ask = need.filter(([id]) => !s.pictures.has(id));
-    if (ask.length) for (const [id, p] of picturesOf(new Set(ask.map(([, n]) => n.id)), s.then, now, host.worldNow()!)) s.pictures.set(id, p);
-    for (const [id, , key] of need) {
-      if (clock() >= until) return false;
-      const p = s.pictures.get(id), k: Kept = { made: p ? host.pictureThen(p) : null }; // one with no picture is not asked for again
-      this.kept.set(key, k); s.made.set(id, k);
+    const m = host.worldNow()!;
+    for (let i = ask.length; i--;) { // today's thing, in its state of then
+      const [id] = ask[i], t = s.things.get(id)!, e = t.state && m.entities.get(id);
+      if (!e) continue;
+      const [w, x, y, z] = t.pose!.q, away = e.in.parent !== 'world' && m.worldPose ? { in: { parent: 'world' }, s: m.worldPose(e).s } : {};
+      s.pictures.set(id, { e: { ...e, ...away, ...(e.shape ? {} : { p: [...t.pose!.p], r: Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) }), state: { ...e.state, ...t.state } } as Entity, defs: [] });
+      ask.splice(i, 1);
     }
-    return true;
+    if (ask.length) for (const [id, p] of picturesOf(new Set(ask.map(([, n]) => n.id)), s.then, now, m, this.stateOf(host))) s.pictures.set(id, p);
+    let all = true;
+    for (const [id, n, record] of need) {
+      const p = s.pictures.get(id), key = looks(id, n, p?.e.state), had = this.kept.get(key); // by what is drawn of its state
+      if (!had && clock() >= until) { all = false; continue; }
+      if (this.known.size > KEPT * 20) this.known.clear();
+      this.known.set(record, key);
+      use(id, key, had ?? { made: p ? host.pictureThen(p) : null, ...(p ? { e: p.e } : {}) }); // one with no picture is not asked for again
+    }
+    this.forget();
+    return all;
   }
 
-  /** The oldest pictures not drawn now go, past KEPT. */
+  /** The oldest pictures go, past KEPT, but those drawn and those of the moment being made: a jump left early keeps no more. */
   private forget() {
     if (this.kept.size <= KEPT) return;
-    const used = new Set(this.shown?.made.values());
+    const used = new Set([...(this.shown?.made.values() ?? []), ...(this.next?.made.values() ?? [])]);
     for (const [key, k] of this.kept) { if (this.kept.size <= KEPT) break; if (!used.has(k)) { k.made?.dispose(); this.kept.delete(key); } }
   }
 
   private clear() {
     for (const k of this.kept.values()) k.made?.dispose();
-    this.kept.clear();
+    this.kept.clear(); this.known.clear();
     this.shown = this.next = this.seen = this.work = null;
     groundTime.watersThen = null;
   }

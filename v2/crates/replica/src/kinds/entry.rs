@@ -325,7 +325,8 @@ fn hand_offsets(point: &Value) -> Result<Option<String>, String> {
     let bad = || {
         "entry-value: a grip's hand_offsets_mm is two centered three-integer vectors convertible to micrometres".to_owned()
     };
-    if point.get("role").and_then(Value::str) != Some("grip") {
+    let role = point.get("role").and_then(Value::str);
+    if !matches!(role, Some("grip" | "hand_over")) {
         return Err(bad());
     }
     let pair = value.arr().filter(|a| a.len() == 2).ok_or_else(bad)?;

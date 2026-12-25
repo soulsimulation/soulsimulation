@@ -48,7 +48,7 @@ async function glb() {
     name: place.name, models: parts.models.map((m) => ({ ...m, bytes: got.get(m.hash) })),
     // the middle of its outline, on the ground, is the file's origin
     origin: [0, 1].map((i) => (Math.min(...place.outline.map((p) => p[i])) + Math.max(...place.outline.map((p) => p[i]))) / 2),
-    extras: { world: world.name, from: world.url, about: place.about, licence: 'What each maker stated is in asset.copyright. Where nothing is stated, ask the world\'s creator before publishing or selling this.' },
+    extras: { world: world.name, from: world.url, about: place.about },
     without: parts.left,
   });
   return { bytes, etag: createHash('sha256').update(bytes).digest('hex'), left: [...parts.left, ...left] };
