@@ -411,7 +411,7 @@ export class V2Bridge {
     this.lastPartAt = now;
     delete this.view.catching;
     delete this.view.outOfStep;
-    this.publish('part');
+    const q = performance.now(); this.publish('part'); const P = (globalThis as any).__pt; if (P) P.publish = performance.now() - q;
   }
 
   /** `defer`: a body's record that changes its frame or slot ('frame'), or any place ('walk'), is returned, to be
@@ -1025,7 +1025,8 @@ export class V2Bridge {
     if (to === null) return;
     // A body's samples come at its turns and steps, not every tick: a chunk is made once the world is BEHIND_US past its
     // end, so the sample after it is in and a walking body is not held at its last one.
-    const whole = chunkEnd(to - BEHIND_US, this.chunk), bodies = this.bodies(), things = this.things();
+    const P = (globalThis as any).__pt ?? {}, q0 = performance.now(); P.make = 0; P.made = 0;
+    const whole = chunkEnd(to - BEHIND_US, this.chunk), bodies = this.bodies(), things = this.things(); P.lists = performance.now() - q0;
     const first = Math.max(whole - this.keep * this.chunk, Math.ceil((this.liveFrom ?? Infinity) / TICK_US / this.chunk) * this.chunk);
     // what each is doing at the time the page shows (the world's newest time less the page's lag)
     const shown = to - BEHIND_US;
@@ -1066,7 +1067,7 @@ export class V2Bridge {
     this.known = to;
     const drawn = this.late.size ? bodies.map((b) => { const l = this.late.get(b.node); return l ? caughtUp(b, l) : b; }) : bodies;
     const ladders = whole !== this.whole || end !== t.chunks.at(-1)?.toTick || this.stale.size || this.assumed.size || anew ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
-    const make = (from: number, datetime: string | null) => { this.built.set(from, kept(chunkOf(drawn, from, { ...this.frame, datetime }, this.chunk, things, ladders))); made = true; };
+    const make = (from: number, datetime: string | null) => { const q = performance.now(); this.built.set(from, kept(chunkOf(drawn, from, { ...this.frame, datetime }, this.chunk, things, ladders))); made = true; P.make += performance.now() - q; P.made++; };
     // #5566: a chunk a late sample fell in is made again while the page has not reached it (LiveWorld's live target, with
     // a tick to spare); one playing or played is kept, so nothing jumps mid-chunk. The page's clock is left as it was.
     // #8093: by the shortest delay, also where the page follows a longer one: just after a raise its clock is still ahead.
@@ -1134,7 +1135,7 @@ export class V2Bridge {
 
   private list(): RecordedChunk[] { return [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick); }
 
-  private take(takes: V2View['takes']): void { this.view.takes = takes; this.onTakes?.(takes); }
+  private take(takes: V2View['takes']): void { const q = performance.now(); this.view.takes = takes; this.onTakes?.(takes); const P = (globalThis as any).__pt; if (P) P.take = performance.now() - q; }
 
   /** R3: a part's private turns (take-talk.ts) and what its bodies did (the ticker), each once. */
   private talk(p: PartRec): void {

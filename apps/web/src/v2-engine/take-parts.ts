@@ -118,7 +118,8 @@ export class CarriedParts {
 
   fork(){const out=new CarriedParts({apply:()=>{}},this.entries);out.addLooks(this.looks);return out;}
 
-  receive(m: Msg): void {
+  receive(m: Msg): void { const q = performance.now(); try { this.receive1(m); } finally { const P = (globalThis as any).__pt; if (P) P.carried = (P.carried ?? 0) + performance.now() - q; } }
+  private receive1(m: Msg): void {
     if(m.t==='snapshot'){this.nodes.clear();this.unheld.clear();this.prior.clear();for(const[id,h]of this.hands)if(h.left||h.line.changes.some(c=>c.was.record.gone))this.leaving.push(id);this.hands.clear();}
     let reindex=false;
     const definitions=m.t==='part'&&'p'in m?m.p.nodes:m.t==='snapshot'&&'s'in m?m.s.nodes:[];
@@ -128,7 +129,7 @@ export class CarriedParts {
     if(raw.t==='part'||raw.t==='snapshot'){
       const p=raw.t==='part'?raw.p:raw.s;
       const nodes=p.nodes.map(n=>{const slots=n.slots??this.points.get(plain(n.kind));return slots?{...n,slots}:n;}).map(n=>'tiles'in n?{...n,tiles:undefined}:n); // #10275: not the ground's heights with every edit of it
-      this.recorded.receive(raw.t==='part'?{t:'part',p:{...raw.p,nodes}}:{t:'snapshot',s:{...raw.s,nodes}});
+      const q = performance.now(); this.recorded.receive(raw.t==='part'?{t:'part',p:{...raw.p,nodes}}:{t:'snapshot',s:{...raw.s,nodes}}); const P = (globalThis as any).__pt; if (P) P.record = (P.record ?? 0) + performance.now() - q;
     }
     const nodes = m.t === 'part' && 'p' in m ? m.p.nodes : m.t === 'snapshot' && 's' in m ? m.s.nodes : [];
     const removed = m.t === 'part' && 'p' in m ? m.p.removed : m.t === 'snapshot' && 's' in m ? m.s.removed : [];

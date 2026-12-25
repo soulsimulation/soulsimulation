@@ -123,7 +123,7 @@ export class EarlyReader extends EventTarget {
   private deliver(x: Got) {
     try {
       if ('error' in x) { const e = errorEvent(x.error); this.dispatchEvent(e); this.onerror?.(e); return; }
-      const e = new MessageEvent('message', { data: x.event.data }); this.dispatchEvent(e); this.onmessage?.(e);
+      const P = ((globalThis as any).__pt = { a: performance.now() } as any), data = x.event.data; P.read = performance.now() - P.a; const e = new MessageEvent('message', { data }); let q = performance.now(); this.dispatchEvent(e); P.dispatch = performance.now() - q; q = performance.now(); this.onmessage?.(e); P.bridge = performance.now() - q; P.b = performance.now(); P.t = data?.t; P.samples = data?.p?.samples?.length; P.nodes = data?.p?.nodes?.length; (globalThis as any).__pts?.push(P);
     } catch (error) { report(error); }   // as a worker's listener's would be: reported, and the next message still delivered
   }
 }
