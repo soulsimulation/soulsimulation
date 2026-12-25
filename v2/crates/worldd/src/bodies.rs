@@ -3843,6 +3843,30 @@ impl Bodies {
                         },
                     );
                 }
+                // TRIAL N42: every end of a walk to a point, as the rules below see it.
+                if let Some(&(t, Some(p))) = self.walked_to.get(&id) {
+                    let from = self.pose(body);
+                    let g = self.runner.granted.get(&body).copied();
+                    let by = self.taken_by(body, t, p);
+                    let there = by.and_then(|b| self.pose(b));
+                    let v = self.town.view_for(body).ok();
+                    let on = v.as_ref().and_then(|v| v.stand_reached(t, p, from?));
+                    let beside = v.as_ref().and_then(|v| v.stand_reached(there?.0, there?.1, from?));
+                    let own = self.runner.controller.build(body).map(|b| b.size);
+                    crate::said::err(format!(
+                        "N42 now {} body {} ({own:?}) end {how:?} short {} again {:?} asked {p:?} on {t:?} stands {from:?} off {:?} mm; granted {g:?} at it {:?} mm, that {:?} mm off the point; overflow {}; taken by {:?} at {there:?}; point standable {on:?}; holder's place reached {beside:?}; passage {:?}",
+                        self.runner.now,
+                        body.counter(),
+                        self.short.contains(&id),
+                        self.walked_again.get(&id),
+                        self.gap_to(body, t, p),
+                        g.and_then(|g| self.gap_to(body, t, g)),
+                        g.map(|g| ((i128::from(g.x - p.x).pow(2) + i128::from(g.z - p.z).pow(2)).isqrt()) / 1000),
+                        self.runner.overflow.contains(&body),
+                        by.map(|b| b.counter()),
+                        self.town.passage_at(t, p),
+                    ));
+                }
                 // #5254: a walk to a point that ended short of it is sent again while bodies may be moving off its way,
                 // [`WALK_AGAIN`] times (some three seconds); then it answers how far short it stopped, and why.
                 // #5254: one that came to the place it was granted off the point it was sent to is done there and says
