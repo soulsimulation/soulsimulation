@@ -1,7 +1,6 @@
 // R4-LIVE: the living-world presentation of a god (new) world — its weather and time — read from the entity world's
 // state (the god's `world` op; apps/server/src/god/world-env.ts is the setter). Presentation only.
 import * as THREE from 'three';
-import { standOff } from './entity-arrival.ts';
 import type { SetWeather } from './WorldAtmosphere.ts';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
@@ -494,10 +493,9 @@ export function godTourViews(layer: unknown, groundAt: (x: number, z: number) =>
     if (!Number.isFinite(x0)) continue;
     const size = Math.max(x1 - x0, z1 - z0, top);
     if (Math.max(x1 - x0, z1 - z0) < 3) continue;  // a landmark has some ground to it (not a lamp-post or a sign)
-    const wide = Math.max(x1 - x0, z1 - z0), outline = !!(e.shape?.area ?? e.shape?.path);
-    if (outline && wide > 150) continue; // nor is it a whole region (a sea, a district outline); a building may be as wide as it is (#10604)
+    if (Math.max(x1 - x0, z1 - z0) > 150) continue; // nor is it a whole region (a sea, a district outline)
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, g = groundAt(cx, cz) ?? 0;
-    const dist = Math.max(10, Math.min(70, size * 1.9 + 6), outline ? 0 : standOff(wide)), a = ((hashStr(e.id) % 360) / 360) * Math.PI * 2;
+    const dist = Math.max(10, Math.min(70, size * 1.9 + 6)), a = ((hashStr(e.id) % 360) / 360) * Math.PI * 2;
     const ex = cx + Math.cos(a) * dist, ez = cz + Math.sin(a) * dist, eg = groundAt(ex, ez) ?? g;
     const ty = g + Math.min(top, 8) * 0.45;
     const box: Box = { id: e.id, x0, z0, x1, z1, top: Number.isFinite(high) ? Math.max(high, g + top) : g + top }; boxes.push(box); // top: the highest collider, not one storey's height
