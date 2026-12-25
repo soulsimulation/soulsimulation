@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix: { include: [{ mode: between, world: hello-hamlet, as: before, engine: ce2e3f7b1fc1e5c164627d13351a3882670c1391 }, { mode: between, world: hello-hamlet, as: after, engine: 4cb88ea38111882e283e00c88e979c1e2fa92f44 }] }
+      matrix: { include: [{ mode: between, world: hello-hamlet, as: before, engine: ce2e3f7b1fc1e5c164627d13351a3882670c1391 }, { mode: between, world: hello-hamlet, as: after, engine: 3a394986899b8fc182b7d62b1b365c78a7314b30 }] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.engine }}' }

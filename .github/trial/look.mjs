@@ -529,14 +529,15 @@ async function second([hx, hz], ground) {
 /** What a helper changes in quick succession, with the page in view and with its tab in the background: what the page's own record then has. */
 async function between([hx, hz], ground) {
   const B = facts.between = [], one = (a) => a?.names?.['1'], g = (dx, dz) => `${+(hx + dx).toFixed(2)},${+(hz + dz).toFixed(2)}`, wrong = { all: 0, asked: 0 };
-  const eid = (node) => { if (/^[eh]_[a-z0-9]{4,12}$/.test(node)) return node; let h = 2166136261; for (let i = 0; i < node.length; i++) h = Math.imul(h ^ node.charCodeAt(i), 16777619); let k = h ^ 0x9e3779b9; for (let i = node.length - 1; i >= 0; i--) k = Math.imul(k ^ node.charCodeAt(i), 16777619); return `e_v${((h >>> 0).toString(36) + (k >>> 0).toString(36)).slice(0, 11)}`; };
+  const eid = (id) => { const node = String(id); if (/^[eh]_[a-z0-9]{4,12}$/.test(node)) return node; let h = 2166136261; for (let i = 0; i < node.length; i++) h = Math.imul(h ^ node.charCodeAt(i), 16777619); let k = h ^ 0x9e3779b9; for (let i = node.length - 1; i >= 0; i--) k = Math.imul(k ^ node.charCodeAt(i), 16777619); return `e_v${((h >>> 0).toString(36) + (k >>> 0).toString(36)).slice(0, 11)}`; };
   const act = async (...w) => { const r = await god(...w); if (!r.answer?.ok) say('refused:', w.join(' '), JSON.stringify(r.answer ?? r.err).slice(0, 300)); return r.answer; };
   const has = (ids) => page.evaluate((ids) => { const L = window.__soulsEntity.layer; return ids.map((id) => { const e = L.model.entities.get(id); return e ? { tint: e.state?.tint ?? null, r: [e.r ?? 0].flat()[0], drawn: L.drawn.has(id) } : null; }); }, ids.map(eid));
   const frames = () => page.evaluate(() => new Promise((done) => { let n = 0, on = true; const f = () => { if (on) { n++; requestAnimationFrame(f); } }; requestAnimationFrame(f); setTimeout(() => { on = false; done({ frames: n, tab: document.visibilityState }); }, 3000); }));
   say('pictures in 3 s', JSON.stringify(await frames()));
   for (const [round, hidden] of [['in view', false], ['in view again', false], ['tab in the background', true], ['tab in the background again', true]]) {
     const old = []; for (let i = 0; i < 9; i++) old.push(one(await act('place', 'eden:bench', '--in', ground, '--at', g((i % 3) * 4 - 6, Math.floor(i / 3) * 3 - 4))));
-    await fly(hx, 1, hz, 20); await sleep(5000); const before = await has(old); if (hidden) { await page.evaluate(() => window.__hide(true)); say('hidden', JSON.stringify(await frames())); }
+    await fly(hx, 1, hz, 20); await sleep(5000); const before = await has(old);
+    if (before.some((e) => !e?.drawn)) { say('WRONG the trial itself: the nine benches are not all found on the page before the round', JSON.stringify(before)); throw new Error('the page is not found to have the benches'); } if (hidden) { await page.evaluate(() => window.__hide(true)); say('hidden', JSON.stringify(await frames())); }
     const t = Date.now(), fresh = [];
     for (const id of old.slice(0, 3)) await act('remove', id);
     for (const id of old.slice(3, 6)) await act('recolor', id, '#c0392b');
