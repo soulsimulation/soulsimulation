@@ -131,7 +131,7 @@ export class Daylight {
    *  to 8 m steps), centre snapped to whole shadow texels: a still camera gives the same shadow every frame, so shots
    *  stay deterministic. Soft edges: the PCF disk radius is about 18 cm of ground (1.25..3.5 texels). */
   follow(target: THREE.Vector3, eye: THREE.Vector3) {
-    this.sun.shadow.intensity = this.baked && dressedByName.has(this.scene) ? SOFT_RIM : 1;   // #10212: with the look on, its shadows end softly
+    this.sun.shadow.intensity = this.baked && dressedByName.has(this.scene) && (globalThis as { __rim?: boolean }).__rim !== false ? SOFT_RIM : 1;   // #10212: with the look on, its shadows end softly
     const box = shadowFollowBox(target, eye, this.sun.shadow.mapSize.x);
     if (!box || box.key === this.followKey) return;
     this.followKey = box.key;

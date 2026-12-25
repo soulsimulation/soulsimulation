@@ -10,19 +10,23 @@ import type { LookPatch } from './registry.ts';
 
 /** How much of the step towards the sun is taken back: all but a centimetre of its eight. */
 const BACK = 0.875, LAND = ['entity-terrain *'];
+const contact = { value: 1 }; (globalThis as { __contact?: unknown }).__contact = contact;   // trial only
 export const groundContact: LookPatch = {
+  uniforms: { uContact: contact },
   id: 'ground-contact', order: 6, named: true,
   applies: (material, object, _record, tier) => tier === 'full' && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && lookMatches(LAND, material, object),
   // the maps are asked in several ways (../WorldLook.ts, sun-shade.ts), all from this one place
-  patch: (shader) => insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  patch: (shader) => insertShaderText(shader, 'vertexShader', '#include <common>', 'uniform float uContact;') && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
 	#pragma unroll_loop_start
 	for ( int i = 0; i < NUM_DIR_LIGHT_SHADOWS; i ++ ) {
+		if ( uContact > 0.5 ) {
 		vDirectionalShadowCoord[ i ] = directionalShadowMatrix[ i ] * worldPosition;
 		#ifdef USE_REVERSED_DEPTH_BUFFER
 			vDirectionalShadowCoord[ i ].z += ${BACK} * directionalLightShadows[ i ].shadowBias;
 		#else
 			vDirectionalShadowCoord[ i ].z -= ${BACK} * directionalLightShadows[ i ].shadowBias;
 		#endif
+		}
 	}
 	#pragma unroll_loop_end
 #endif`),
