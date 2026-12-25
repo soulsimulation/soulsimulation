@@ -112,11 +112,13 @@ function RequestCard({ id, signedIn, signIn, onDone, embedded = false }: CardPro
   const [q, setQ] = useState<J.AccountRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const shown = useRef(false);   // the card on screen says that this login acts as an operator
+  shown.current = q?.kind === 'login' && q.operator === true;
   const answered = useRef(false);   // this card approved or refused it: close, with nothing more to say
   const check = useCallback(async (action?: 'approve' | 'cancel') => {
     if (action) { setBusy(true); answered.current = true; }
     setErr(null);
-    try { setQ(await J.accountRequest(id, action)); }
+    try { setQ(await J.accountRequest(id, action, shown.current)); }
     catch (e) { setErr((e as Error).message); answered.current = false; }
     finally { if (action) setBusy(false); }
   }, [id]);
@@ -137,7 +139,7 @@ function RequestCard({ id, signedIn, signIn, onDone, embedded = false }: CardPro
       <div className="ap-head">
         <span className="ap-avatar ap-generic">{AVATAR}</span>
         <div className="ap-who">
-          <span className="ap-kicker">{q?.kind === 'retire' ? 'Retire a Soul' : 'Connect your account'}</span>
+          <span className="ap-kicker">{q?.kind === 'retire' ? 'Retire a Soul' : q?.operator ? 'Operator of this site' : 'Connect your account'}</span>
           <b className="ap-name" data-approval-name="1" title={title}>{title}</b>
         </div>
       </div>
@@ -145,8 +147,9 @@ function RequestCard({ id, signedIn, signIn, onDone, embedded = false }: CardPro
         <p className="ap-state"><span className="ap-pairing"><i aria-hidden="true" />{q.kind === 'login' ? 'Login' : 'Retire'}</span><span className="ap-dim" data-request-age={q.createdAt}>{`asked ${ageText(q.createdAt)}`}</span></p>
         <p className="ap-ask ap-code" data-request-confirm={q.confirm}>Code <b>{q.confirm}</b>: check it matches the one your agent shows.</p>
         {q.kind === 'login' ? <>
-          <p className="ap-ask" data-approval-copy="1">An agent calling itself <b>{agentName(q.agentLabel)}</b> on <b>{deviceName(q)}</b> asks to connect to your account.</p>
-          <p className="ap-ask">It will be able to see your Souls on this site, reconnect or disconnect them, and ask you to retire one.</p>
+          <p className="ap-ask" data-approval-copy="1">An agent calling itself <b>{agentName(q.agentLabel)}</b> on <b>{deviceName(q)}</b> asks to {q.operator ? 'act as an operator of this site for you' : 'connect to your account'}.</p>
+          <p className="ap-ask" data-approval-operator={q.operator ? '1' : undefined}>{q.operator ? 'It will be able to edit every world of this site as its operator: build, undo, and upload and remove files. Each world\'s creator sees what it changed.'
+            : 'It will be able to see your Souls on this site, reconnect or disconnect them, and ask you to retire one.'}</p>
           <p className="ap-warn">Approve only if you started it yourself.</p>
         </> : <>
           <p className="ap-ask" data-approval-copy="1">An agent calling itself <b>{agentName(q.agentLabel)}</b> on <b>{deviceName(q)}</b> asks to retire <b>{q.soul?.name ?? 'your Soul'}</b>.</p>

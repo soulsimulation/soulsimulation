@@ -65,7 +65,7 @@ function ConnectedAgents({agents,setAgents}:{agents:ConnectedAgent[];setAgents(f
  return <><button type="button" data-connected-agents={agents.length} onClick={()=>{setErr(null);setOpen(true);}}>Connected agents</button>{open&&createPortal(<dialog ref={dialog} className="bring-agent connected-agents-dialog" aria-labelledby="connected-agents-title" onCancel={()=>setOpen(false)}>
   <button className="bring-agent-close" type="button" aria-label="Close connected agents" onClick={()=>setOpen(false)}>×</button><h2 id="connected-agents-title">Connected agents</h2>
   {agents.length?agents.map(g=><div className="bring-agent-row" key={g.id} data-agent-grant={g.id}>
-   <p style={{margin:0,flex:'1 1 220px'}}><b>{g.agentLabel.trim().slice(0,60)||'an unnamed agent'}</b> on {g.device.name.trim().slice(0,60)||'an unnamed device'}<br/><span>connected {ageText(g.createdAt)} · {g.lastUsedAt?`last used ${ageText(g.lastUsedAt)}`:'not used yet'}</span></p>
+   <p style={{margin:0,flex:'1 1 220px'}}><b>{g.agentLabel.trim().slice(0,60)||'an unnamed agent'}</b> on {g.device.name.trim().slice(0,60)||'an unnamed device'}{g.operator?', as an operator of this site':''}<br/><span>connected {ageText(g.createdAt)} · {g.lastUsedAt?`last used ${ageText(g.lastUsedAt)}`:'not used yet'}</span></p>
    <button type="button" className="primary" data-disconnect-agent={g.id} disabled={busy===g.id} onClick={()=>disconnect(g.id)}>Disconnect</button>
   </div>):<p>No agent is connected now.</p>}
   {err&&<p className="bad" role="alert">{err}</p>}

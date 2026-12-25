@@ -87,6 +87,21 @@ export function toldWords({ kept, as }: Told, nodes: ReadonlyMap<string, BuildNo
   return as === 'made' ? words[0]!.toUpperCase() + words.slice(1) : `${as === 'undone' ? 'Undid' : 'Redid'}: ${words}`;
 }
 
+/** The ids an operator of the site edits under are the ones whose counter is in this range (`replica::operator`), which no
+ *  creator and no helper reaches. */
+const OPERATORS = 2 ** 45, OPERATORS_END = OPERATORS + 2 ** 44;
+export const isOperator = (creator: string) => {
+  const n = Number(creator.slice(creator.lastIndexOf('-') + 1));
+  return n >= OPERATORS && n < OPERATORS_END;
+};
+/** Whose a line is, in words; `me`: this creator, as its grant names it. */
+export const whoWords = (creator: string, me: string | null) =>
+  creator === me ? 'You' : isOperator(creator) ? 'An operator of this site' : 'Another creator';
+/** The edit a line can offer to undo by its number: an operator's that stands, where it was made. The creator's own go by
+ *  Undo, newest first. */
+export const undoOf = (e: Line): number | null =>
+  e.told?.as === 'made' && e.told.kept.state !== 'undone' && isOperator(e.told.kept.by) ? e.told.kept.first : null;
+
 /** A line of the list. */
 export type Line = Edit & { told?: Told };
 /** What tells a line from every other: two edits of one tick have one time, so one the world told goes by its number
