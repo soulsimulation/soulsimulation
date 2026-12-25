@@ -51,6 +51,11 @@ jobs:
         with:
           path: old/v2/target/cut/worldd
           key: trial-there-and-back-cutter-${{ inputs.earlier }}
+      - name: The new build that cuts a log, when an earlier run on this commit kept it
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: new/v2/target/cut/worldd
+          key: trial-there-and-back-new-cutter-${{ inputs.commit }}
       - name: The earlier gateway, when an earlier run kept it
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -86,6 +91,13 @@ jobs:
         with:
           path: old/v2/target/cut/worldd
           key: trial-there-and-back-cutter-${{ inputs.earlier }}
+      - name: Keep the new build that cuts a log for a next run on this commit
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: new/v2/target/cut/worldd
+          key: trial-there-and-back-new-cutter-${{ inputs.commit }}
       - name: Keep the earlier gateway for a next run
         if: always()
         continue-on-error: true

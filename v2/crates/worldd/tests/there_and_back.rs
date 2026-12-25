@@ -30,7 +30,7 @@ stop() {
   echo "unit: did not stop in 30 s: killed" >> "$dir/log"
   kill -9 "$(cat "$dir/pid")"
 }
-# With UNIT_RAW the build THERE_CUTTER itself with those arguments beside its folder's, as the launcher would start it.
+# With UNIT_RAW the build UNIT_RAW_BY itself with those arguments beside its folder's, as the launcher would start it.
 start() {
   local n=${1#worldd@} run
   n=${n%.service}
@@ -38,7 +38,7 @@ start() {
   echo "unit: start" >> "$dir/log"
   run=("$THERE_BIN/supervisor" launch "$n")
   # shellcheck disable=SC2206 # words are meant
-  [ -z "${UNIT_RAW:-}" ] || run=(env "WORLDD_BUILD=$UNIT_RAW_BUILD" "$THERE_CUTTER" serve --dir "$WORLDS_ROOT/worlds/$n" $UNIT_RAW)
+  [ -z "${UNIT_RAW:-}" ] || run=(env "WORLDD_BUILD=$UNIT_RAW_BUILD" "$UNIT_RAW_BY" serve --dir "$WORLDS_ROOT/worlds/$n" $UNIT_RAW)
   WORLDD_SOCKET=$WORLDS_ROOT/../run/$n.sock UNIT_DIR=$dir setsid bash -c \
     '"$@" < /dev/null & echo $! > "$UNIT_DIR/pid"; s=0; wait $! || s=$?; echo "$s" > "$UNIT_DIR/status"' _ "${run[@]}" \
     >> "$dir/log" 2>&1 < /dev/null &
@@ -231,8 +231,9 @@ struct Place {
     kept: std::cell::RefCell<BTreeMap<u64, Vec<u8>>>,
     /// Records read before that a later look found gone or different: none, or the log did not go on.
     lost: std::cell::RefCell<Vec<String>>,
-    /// The build THERE_CUTTER by itself with these arguments, in place of the launcher.
+    /// The build `cutter` by itself with these arguments, in place of the launcher.
     raw: String,
+    cutter: PathBuf,
     /// Its starts let it sleep, through this alarm daemon.
     alarms: Option<Child>,
     /// The log is read here in place of the world's folder.
@@ -381,6 +382,7 @@ impl Place {
             kept: std::cell::RefCell::default(),
             lost: std::cell::RefCell::default(),
             raw: String::new(),
+            cutter: PathBuf::new(),
             alarms: None,
             log_at: std::cell::RefCell::default(),
             given: std::cell::RefCell::default(),
@@ -403,6 +405,7 @@ impl Place {
             .env("BRAIN_MODE", "fake")
             .env("SOULS_SLEEP", if self.alarms.is_some() { "1" } else { "0" })
             .env("UNIT_RAW", &self.raw)
+            .env("UNIT_RAW_BY", &self.cutter)
             .env("UNIT_RAW_BUILD", if self.raw.is_empty() { "" } else { "cutter" })
     }
 
@@ -1726,6 +1729,70 @@ impl Place {
         first
     }
 
+    /// Its log is cut past every record it holds now, by the build that `cutter` names; then `build`, the release that
+    /// one is but for a number, serves it. The first record kept, or none when it was not cut that far.
+    ///
+    /// A cut waits for the archive's closed objects, and one closes at 64 MiB of records or as a world day ends. So the
+    /// build that cuts differs from its release in that one number (64 KiB).
+    fn cut(&mut self, stage: &str, cutter: &str, build: &str) -> Option<u64> {
+        self.keep();
+        let began = self.kept.borrow().len() as u64;
+        self.cutter = given(cutter);
+        self.raw = "--compact-after 1 --checkpoint-every 20000".into();
+        let mut first = 0;
+        for _ in 0..4 {
+            self.switched(Place::restart);
+            for n in 0..20 {
+                let z = TALK[1] + if n % 2 == 0 { 4000 } else { 0 };
+                self.walk(3, [TALK[0], z]);
+                first = self.keep();
+            }
+            if first >= began {
+                break;
+            }
+        }
+        self.raw.clear();
+        let before = self.seen_still();
+        let ok = self.switched(Place::restart);
+        self.arrived(stage, build, ok, &before, &[]);
+        let oldest = self.oldest_checkpoint();
+        let cut = first >= began && oldest >= Some(began);
+        self.ask(
+            &format!("{stage}: no record and no checkpoint from before is left in its folder"),
+            cut,
+            (first, oldest, began),
+        );
+        cut.then_some(first)
+    }
+
+    /// The oldest checkpoint its folder keeps, by its record.
+    fn oldest_checkpoint(&self) -> Option<u64> {
+        let names = std::fs::read_dir(self.w.dir.join("checkpoints")).unwrap();
+        let names = names.map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.filter_map(|n| n.strip_prefix("ckpt-")?.parse().ok()).min()
+    }
+
+    /// To the other build, `back` or forward, a world whose log is kept from record `cut` and whose Souls 0 and 1, the
+    /// crew `crew`, hold crate_a: all stands, is played on and is in the archive.
+    fn turn(&mut self, stage: &str, back: bool, cut: u64, crew: Id) {
+        let hands = [self.nodes["crate_a"], crew];
+        let build = if back { self.old.clone() } else { self.new.clone() };
+        self.first_record(&format!("before {stage}"));
+        let before = self.seen_still();
+        let ok = if back { self.back() } else { self.forward() };
+        self.arrived(stage, &build, ok, &before, &hands);
+        let now = self.first_record(stage);
+        self.ask(&format!("{stage}: the log begins at its cut or later"), now >= cut, now);
+        self.walk_and_talk(stage, 3, TALK);
+        self.holds_on(stage, 0, crew, "crate_a");
+        self.out_and_in(stage, 2, 1);
+        if back {
+            self.once_more(stage, &build, &hands, Some((0, crew, "crate_a")));
+        }
+        self.history(stage);
+        self.healthy(stage, if back { None } else { Some(0) });
+    }
+
     /// Whether the unit is down and ended asleep.
     fn asleep(&self) -> bool {
         let ended = std::fs::read_to_string(self.base.join("unit/status")).unwrap_or_default();
@@ -1796,40 +1863,15 @@ fn with_a_load() -> Vec<Thing> {
 fn a_world_whose_log_was_cut() {
     let library = library("f");
     let mut p = Place::new("f", &library, &with_a_load(), 4, &[]);
-    let (old, new) = (p.old.clone(), p.new.clone());
+    let old = p.old.clone();
     println!("SCENE f");
-    // A cut waits for the archive's closed objects, and one closes at 64 MiB of records or as a world day ends. So the
-    // log is cut by a build of the earlier release that differs in that one number (THERE_CUTTER, 64 KiB); then the
-    // release itself serves the world.
-    p.raw = "--compact-after 1 --checkpoint-every 20000".into();
     // A moment the archive is asked for at each later stage: all of it lies before the cut.
     p.walk_and_talk("0 old, before the cut", 3, TALK);
     p.history("0 old, before the cut");
-    let began = p.kept.borrow().len() as u64;
-    let mut first = 0;
-    for _ in 0..4 {
-        p.switched(Place::restart);
-        for n in 0..20 {
-            let z = TALK[1] + if n % 2 == 0 { 4000 } else { 0 };
-            p.walk(3, [TALK[0], z]);
-            first = p.keep();
-        }
-        if first > began {
-            break;
-        }
-    }
-    p.raw.clear();
-    p.switched(Place::restart);
-    p.answers("0 old", &old);
-    p.ask(
-        "0 old: the earlier build has cut its log, past the first moment the archive is asked for",
-        first > began,
-        (first, began),
-    );
-    if first <= began {
+    let Some(cut) = p.cut("0 old", "THERE_CUTTER", &old) else {
         p.done();
         return;
-    }
+    };
     p.out_and_in("0 old", 2, 1);
     let crew = p.lift([0, 1], "crate_a", A);
     let got = p.carry(0, 4000);
@@ -1837,24 +1879,59 @@ fn a_world_whose_log_was_cut() {
     p.walk_and_talk("0 old", 3, TALK);
     p.history("0 old");
     p.healthy("0 old", None);
-    let hands = [p.nodes["crate_a"], crew];
     for (stage, back) in [("1 new", false), ("2 old", true), ("3 new", false)] {
-        p.first_record(&format!("before {stage}"));
-        let before = p.seen_still();
-        let ok = if back { p.back() } else { p.forward() };
-        p.arrived(stage, if back { &old } else { &new }, ok, &before, &hands);
-        let now = p.first_record(stage);
-        p.ask(&format!("{stage}: the log begins at its cut or later"), now >= first, now);
-        p.walk_and_talk(stage, 3, TALK);
-        p.holds_on(stage, 0, crew, "crate_a");
-        p.out_and_in(stage, 2, 1);
-        if back {
-            p.once_more(stage, &old, &hands, Some((0, crew, "crate_a")));
-        }
-        p.history(stage);
-        p.healthy(stage, if back { None } else { Some(0) });
+        p.turn(stage, back, cut, crew);
     }
     p.done();
+}
+
+/// The new build cuts the log past all that the earlier release wrote, and then the world goes back: both checkpoints
+/// the earlier release finds are the new build's, and nothing older is left to start from. `twice`: the earlier
+/// release had cut the log too, as of a world that has run for weeks.
+fn cut_by_the_new_build(tag: &str, twice: bool) {
+    let library = library(tag);
+    let mut p = Place::new(tag, &library, &with_a_load(), 4, &[]);
+    let (old, new) = (p.old.clone(), p.new.clone());
+    println!("SCENE {tag}");
+    let stage = |s: &str| format!("{tag} {s}");
+    p.walk_and_talk(&stage("0 old"), 3, TALK);
+    p.history(&stage("0 old"));
+    if twice && p.cut(&stage("0 old, cut"), "THERE_CUTTER", &old).is_none() {
+        p.done();
+        return;
+    }
+    p.out_and_in(&stage("0 old"), 2, 1);
+    let before = p.seen_still();
+    let ok = p.forward();
+    p.arrived(&stage("1 new"), &new, ok, &before, &[]);
+    p.walk_and_talk(&stage("1 new"), 3, TALK);
+    p.out_and_in(&stage("1 new"), 2, 1);
+    p.history(&stage("1 new"));
+    let Some(cut) = p.cut(&stage("1 new, cut"), "THERE_NEW_CUTTER", &new) else {
+        p.done();
+        return;
+    };
+    let crew = p.lift([0, 1], "crate_a", A);
+    let got = p.carry(0, 4000);
+    p.ask(&stage("1 new, cut: a crew carries"), got.kind == 1, &got);
+    p.walk_and_talk(&stage("1 new, cut"), 3, TALK);
+    p.history(&stage("1 new, cut"));
+    p.healthy(&stage("1 new, cut"), Some(0));
+    p.turn(&stage("2 old"), true, cut, crew);
+    p.turn(&stage("3 new"), false, cut, crew);
+    p.done();
+}
+
+#[test]
+#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
+fn a_world_whose_log_the_new_build_cut() {
+    cut_by_the_new_build("n", false);
+}
+
+#[test]
+#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
+fn a_world_whose_log_both_builds_cut() {
+    cut_by_the_new_build("n2", true);
 }
 
 /// What becomes of a world that is moved asleep.
