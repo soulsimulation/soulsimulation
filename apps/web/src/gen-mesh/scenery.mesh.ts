@@ -16,7 +16,7 @@ import type { WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { terrainColorFor } from './ground-palette.ts';
 import { isBare } from './playa-mottle.ts';
-import { AIR_CAP_M, seaMurk, waterMaterial, waterMesh } from './water.ts';
+import { AIR_CAP_M, type SeaCalm, seaCalm, seaMurk, setWaterUv, waterMaterial, waterMesh } from './water.ts';
 import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
@@ -187,7 +187,7 @@ const BED = '#5f8fb0';
 type Area = { poly: V2[]; bb: [number, number, number, number]; p: Paint; edge: number };
 type Strip = { path: V2[]; ends: V2[][]; bb: [number, number, number, number]; p: Paint; w: number; edge: number; tracks: number[]; trackW: number; trackC: RGB };
 type Road = { path: V2[]; ends: V2[][]; w: number; lines: boolean; dashed: boolean; c: RGB; middle: RGB; poles: { side: number; every: number; h: number } | null };
-type Sea = { poly: V2[]; bb: [number, number, number, number]; level: number; c: string; murk: number; one: boolean; beach: number; beachP: Paint; wet: { c: RGB; up: number; under: number } | null };
+type Sea = { poly: V2[]; bb: [number, number, number, number]; level: number; c: string; murk: number; still: SeaCalm | null; one: boolean; beach: number; beachP: Paint; wet: { c: RGB; up: number; under: number } | null };
 
 function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const m = ctx.model, P = ctx.params, wp = m.worldPose(ctx.entity), ox = wp.x, oz = wp.z;
@@ -212,7 +212,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const so = P.sea as Record<string, unknown> | null | undefined, wo = so?.wet as Record<string, unknown> | undefined;
   const seaPoly = so ? (goesOn ? roundPast(W(pointsOf(so.pts)), rect) : W(pointsOf(so.pts))) : [];
   const ownBeach = (Array.isArray(P.areas) ? P.areas : []).find((a) => (a as Record<string, unknown>).m === 'beach') as Record<string, unknown> | undefined;   // a world that paints its beach has that one all along
-  const sea: Sea | null = seaPoly.length >= 3 ? { poly: seaPoly, bb: bbox(seaPoly, num(so!.beach, 40) + 10), level: base + num(so!.level, -1), c: typeof so!.c === 'string' ? so!.c : '#4f8fb4', murk: seaMurk(so!), one: typeof so!.murk === 'number', beach: num(so!.beach, 40), beachP: paintOf((goesOn && ownBeach) || { m: 'beach' }, seed + 71), wet: goesOn && wo ? { c: hex(wo.c, '#7d776b'), up: num(wo.up, 4), under: num(wo.under, 8) } : null } : null;
+  const sea: Sea | null = seaPoly.length >= 3 ? { poly: seaPoly, bb: bbox(seaPoly, num(so!.beach, 40) + 10), level: base + num(so!.level, -1), c: typeof so!.c === 'string' ? so!.c : '#4f8fb4', murk: seaMurk(so!), still: seaCalm(so!), one: typeof so!.murk === 'number', beach: num(so!.beach, 40), beachP: paintOf((goesOn && ownBeach) || { m: 'beach' }, seed + 71), wet: goesOn && wo ? { c: hex(wo.c, '#7d776b'), up: num(wo.up, 4), under: num(wo.under, 8) } : null } : null;
   // past the ring the sea and its shore go on to the horizon
   const openPts = goesOn && sea ? openSea(m, waterOf(m)) : null, open = openPts && waverBeyond(roundPast(openPts, rect), cx, cz, R * 1.15, seed), farSea: Sea | null = sea && open ? { ...sea, poly: open, bb: bbox(open, sea.beach + 10) } : sea;
 
@@ -435,10 +435,12 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     // up to the view's end it has the same bays as past it
     const shape = new THREE.Shape((open ? withinBox(open, cx, cz, NEAR_SEA_M) : sea.poly).map(([x, z]) => new THREE.Vector2(x, z)));
     const geo = new THREE.ShapeGeometry(shape); geo.rotateX(Math.PI / 2); geo.translate(0, sea.level, 0);
-    const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, letGo: goesOn || largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
+    if (sea.still) setWaterUv(geo, new Array<number>(geo.attributes.position.count * 2).fill(999));   // out here no shore is near enough to see its bed
+    const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, still: sea.still && { ...sea.still, without: rect }, letGo: goesOn || largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
     if (goesOn) {
-      const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk * 0.99999 }), base, true);   // of a material that nothing nearby wears: the page works on those (WorldWaterDetail.ts), and a copy would be worked on twice
+      const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk * 0.99999, still: sea.still && { ...sea.still, without: rect } }), base, true);   // of a material that nothing nearby wears: the page works on those (WorldWaterDetail.ts), and a copy would be worked on twice
+      if (sea.still) setWaterUv(on, new Array<number>(on.attributes.position.count * 2).fill(999));   // the same still water as this side of the view's end, or a dull band lies below the horizon
       group.addEventListener('removed', () => mat.dispose());
       const p = on.attributes.position, blue = rgb(BED), n = over.pos.length / 3; for (let i = 0; i < p.count; i++) { over.v(p.getX(i), p.getY(i), p.getZ(i), blue); over.idx.push(n + i); }   // its bed, over the ground and over ways that run on under it
       past.add(putBeyond(waterMesh(on, mat, ''), 2, sea.one ? 'far land: sea water beyond' : 'far land: sea beyond')); stats.tris += on.attributes.position.count / 3; stats.draws++;
