@@ -1,0 +1,43 @@
+# Trial, never merged: the page's types and its tests for some heads that no pull request has checked yet.
+name: n53-types
+on: { push: { branches: [trial/n53-types] } }
+permissions: { contents: read }
+concurrency: { group: n53-types, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  page:
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: early-rows-page, sha: af332566228aba41b16a23b79194f8734fca8ce8 }
+          - { what: early-rows-engine, sha: ff746522696dae3d91083b2380665b3ce54f67e5 }
+          - { what: edits-cost-less, sha: 02f4c71c3fcfcf5745d4083f57901c68344522e9 }
+          - { what: recolour, sha: e1ef2fd400534821d963aea8d34b033e83842291 }
+          - { what: arrival-and-drop, sha: 0b0c73ba8931c413f2e3d32738949242a6ed88ad }
+          - { what: new-land, sha: 2963e4e99ab523589c7a41854e35ea75b912eb2e }
+          - { what: edges, sha: 3bbb57f050e64014dbdb8dd0becbba9dfe129d78 }
+          - { what: all, sha: a0db1c716d57f1d425c5bb3cb1dbd401a9ec2165 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.cache/sim-assets, key: "sim-assets-${{ hashFiles('tools/assets/manifest.json') }}", restore-keys: sim-assets- }
+      - name: Media
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - name: Types
+        if: ${{ !cancelled() }}
+        run: pnpm --filter ./apps/web exec tsc --noEmit -p tsconfig.json
+      - name: Tests of the page
+        if: ${{ !cancelled() }}
+        run: |
+          node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=dot $(find apps/web/src apps/web/test -name '*.test.ts' | sort) > out.txt 2>&1 || { grep -aE "^(✖|not ok|Failed)|Error" out.txt | sort | uniq -c | head -60; tail -c 6000 out.txt; exit 1; }
