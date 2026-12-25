@@ -269,6 +269,11 @@ if [ ! -f world/world.json ]; then
   fi
   "${RUN[@]}" "$BIN/worldd" seed --facts "$DIR/seed/world.facts.json" --dir "$DIR/world" --souls "${V2_SEED_SOULS:-0}" --at "$AT" --entries "$DIR/seed/entries" \
     --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} ${STOCK:+--stock "$STOCK"} >> logs/seed.log 2>&1 || die "${EXPORT:+this engine cannot read that file: }worldd seed failed: $(tail -n 3 logs/seed.log)"
+  # Trial, never merged: the world is a copy made from a template of itself, as a world made on the site is.
+  if [ -n "${N54_FORK:-}" ]; then
+    mv world sup && "$N54_FORK" "$DIR/seed/world.facts.json" "$DIR/out" --name t --support "$DIR/sup" >> logs/seed.log 2>&1 || die "no template: $(tail -n 3 logs/seed.log)"
+    "$BIN/worldd" fork --from "$DIR/out/t/ckpt" --template "$DIR/out/t" --to "$DIR/world" --through "$(tr - : < creator)" >> logs/seed.log 2>&1 || die "no copy: $(tail -n 3 logs/seed.log)"
+  fi
 fi
 [ -f creator ] || die "$DIR holds a world seeded before its creator was Ada's principal: use a new --dir"
 CREATOR=$(cat creator)
