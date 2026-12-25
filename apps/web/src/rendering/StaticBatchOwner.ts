@@ -28,7 +28,9 @@ const materialOf=(mesh:THREE.Mesh,shaderMerge?:StaticShaderMerge,cache?:Map<THRE
 export type StaticBatchPreparation={generation:number;signal?:AbortSignal;budgetPolicy?:'partial-cells/1';sourcePolicy?:'complete-roots/1';sharePlainMaterials?:boolean;incremental?:boolean;hideWholeRoots?:boolean;shaderMerge?:StaticShaderMerge;
  /** PERF-LOAD: give the main thread back after this many ms of work (one cell at a time); the old batches keep drawing
   *  until the new set is complete, and a newer generation started meanwhile makes this one obsolete. */
- sliceMs?:number};
+ sliceMs?:number;
+ /** #10212: has the programs of the new meshes made beside the page; until then the originals are drawn, and nothing waits. */
+ link?:(meshes:readonly THREE.Mesh[])=>Promise<void>};
 // Source policy is independent of geometry-byte partial-cells: strict overflow rejects the attempt; complete-roots
 // commits only fully inspected roots before the first exhausted input/node/mesh/topology budget. All others stay original.
 // These are structural work/known geometry bounds, not a wall-time or global heap guarantee. They exclude arbitrary
@@ -148,7 +150,7 @@ function derivedPlainMaterial(from:THREE.MeshStandardMaterial){
 }
 /** For a thing without an index in a piece where others have one: an index that counts its corners. Two pieces of one material
  * would be drawn in the order of their distance, and of things at one height (painted grounds) not the last made be seen. */
-function countCorners(g:THREE.BufferGeometry){const n=g.attributes.position.count;g.setIndex(new THREE.BufferAttribute(Uint32Array.from({length:n},(_,i)=>i),1));}
+function countCorners(g:THREE.BufferGeometry){const index=new Uint32Array(g.attributes.position.count);for(let i=0;i<index.length;i++)index[i]=i;g.setIndex(new THREE.BufferAttribute(index,1));}
 /** The source geometry with only position, normal (computed when absent) and the material colour × its vertex colour. */
 function plainCopy(s:Source,copy:THREE.BufferGeometry){
  const g=s.geometry,n=g.attributes.position.count;
@@ -163,6 +165,23 @@ function plainCopy(s:Source,copy:THREE.BufferGeometry){
 // lane PERF-MATERIALS: a mesh whose shadow a generated shadow proxy draws (`userData.shadowProxied`, castShadow off) casts
 // from its batch instead: the cell batch is the cheaper caster, and the proxy stands down while its casters are batched.
 const casts=(m:THREE.Mesh)=>m.castShadow||m.userData.shadowProxied===true;
+/** A drawing order between 0 and 1 says which of the things painted on the ground lies on which (gen-mesh/soup.ts, `layerOf`).
+ * They merge all the same: a piece draws its things one after the other, so they go into it in that order. */
+const layered=(order:number)=>order>0&&order<1;
+/** What a thing covers in the world, seen from above: x and z from and to. */
+function covers(s:Source){const b=s.geometry.boundingBox;if(!b)return[-Infinity,-Infinity,Infinity,Infinity];const w=b.clone().applyMatrix4(s.mesh.matrixWorld);return[w.min.x,w.min.z,w.max.x,w.max.z];}
+/** Shares the layered things of a bucket out to pieces. A piece is drawn at the order of its first thing, so all of it lies under
+ * whatever comes after that. A thing goes on in its bucket's last piece unless something that it overlaps, in another piece, lies
+ * between the two: then it begins a new one. That holds too when a piece is refused and its things are drawn one by one. */
+function pieces(buckets:Map<string,Source[]>,most:number){
+ const all:{key:string;s:Source}[]=[];for(const [key,sources] of buckets)if(layered(sources[0].order)){buckets.delete(key);for(const s of sources)all.push({key,s});}
+ if(!all.length)return;all.sort((a,b)=>a.s.order-b.s.order);
+ const last=new Map<string,Source[]>(),count=new Map<string,number>(),laid:{at:number[];order:number;piece:Source[]}[]=[];
+ for(const {key,s} of all){const at=covers(s);let piece=last.get(key);
+  if(piece){const own=piece,from=own[0].order;if(own.length>=most||laid.some(o=>o.piece!==own&&o.order>=from&&o.at[0]<at[2]&&o.at[2]>at[0]&&o.at[1]<at[3]&&o.at[3]>at[1]))piece=undefined;}
+  if(piece)piece.push(s);else{piece=[s];last.set(key,piece);const n=count.get(key)??0;count.set(key,n+1);buckets.set(n?`${key}#${n}`:key,piece);}
+  laid.push({at,order:s.order,piece});}
+}
 /** One macrotask's pause: a posted message, not a clamped timer. */
 const yieldMain=()=>new Promise<void>(resolve=>{if(typeof MessageChannel==='undefined'){setTimeout(resolve,0);return;}const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();c.port2.close();resolve();};c.port2.postMessage(0);});
 
@@ -184,7 +203,7 @@ export class StaticBatchOwner{
  private clear(){const batches=this.batches,materials=this.sharedMaterials;this.retire();this.sharedMaterials=new Map();this.shaderMerge=undefined;this.release(batches,materials.values());}
  private preparation=0;private preparing:Promise<void>|null=null;
  reset(){if(this.committing)throw Error('static-batches.reset-during-commit');if(this.rendering)throw Error('static-batches.reset-during-render');this.preparation++;this.clear();}
- async prepare(roots:readonly THREE.Object3D[],{generation,signal,budgetPolicy,sourcePolicy,sharePlainMaterials=false,incremental=false,hideWholeRoots=false,shaderMerge,sliceMs}:StaticBatchPreparation){
+ async prepare(roots:readonly THREE.Object3D[],{generation,signal,budgetPolicy,sourcePolicy,sharePlainMaterials=false,incremental=false,hideWholeRoots=false,shaderMerge,sliceMs,link}:StaticBatchPreparation){
   if(this.disposed||this.rendering||this.committing)throw Error('static-batches.unavailable');if(budgetPolicy!==undefined&&budgetPolicy!=='partial-cells/1')throw Error('static-batches.invalid-budget-policy');if(sourcePolicy!==undefined&&sourcePolicy!=='complete-roots/1')throw Error('static-batches.invalid-source-policy');if(!Number.isSafeInteger(generation)||generation<0)throw Error('static-batches.invalid-generation');if(generation<this.latestGeneration)throw Error('static-batches.obsolete-generation');if(signal?.aborted)throw new DOMException('Obsolete render preparation','AbortError');this.latestGeneration=generation;
   // A newer call invalidates its predecessor immediately, but does not allocate a second private candidate while
   // that predecessor is paused. The latch settles after cleanup, including errors/abort/reentrant newer calls.
@@ -215,12 +234,13 @@ export class StaticBatchOwner{
      if(!(o as THREE.Mesh).isMesh||!stamp.path||!eligible(o as THREE.Mesh,undefined,false,false,shaderMerge,window.derived,window.sources))continue;
      if(meshes>=options.maxMeshes){exceeded=true;break;}meshes++;
      const m=o as THREE.Mesh,g=m.geometry,material=materialOf(m,shaderMerge,window.sources),program=materialProgram(material,window.programs);if(!program)continue;
-     const signature=sharePlainMaterials?plainSignature(material,signatures):null;if(signature!==null&&window.dressed?.(material,m))continue;const plain=signature!==null,attributes=plain?'plain':Object.entries(g.attributes).map(([name,a])=>`${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`).sort().join(','),p=new THREE.Vector3().setFromMatrixPosition(m.matrixWorld),key=[signature??(mergedMaterial(material,shaderMerge,window.derived)||material).uuid,Math.floor(p.x/options.cellSize),Math.floor(p.z/options.cellSize),attributes,m.layers.mask,casts(m),m.receiveShadow,m.renderOrder,m.frustumCulled].join('|');
+     const signature=sharePlainMaterials?plainSignature(material,signatures):null;if(signature!==null&&window.dressed?.(material,m))continue;const plain=signature!==null,attributes=plain?'plain':Object.entries(g.attributes).map(([name,a])=>`${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`).sort().join(','),p=new THREE.Vector3().setFromMatrixPosition(m.matrixWorld),key=[signature??(mergedMaterial(material,shaderMerge,window.derived)||material).uuid,Math.floor(p.x/options.cellSize),Math.floor(p.z/options.cellSize),attributes,m.layers.mask,casts(m),m.receiveShadow,layered(m.renderOrder)?'layered':m.renderOrder,m.frustumCulled].join('|');
      staged.push({key,source:source(m,root,signature,material,program)});
     }
     if(exceeded){captured.discard();if(sourcePolicy==='complete-roots/1'){sourceTruncated=true;break;}throw Error('static-batches.mesh-budget');}
     nextRoots.push(root);for(const item of staged){materials.add(item.source.material);const bucket=buckets.get(item.key)??[];bucket.push(item.source);buckets.set(item.key,bucket);}
    }
+   pieces(buckets,options.maxMeshesPerBatch);
    // A single bounded refresh after enumeration also supplies cached parent proofs for incremental reuse.
    snapshot.finishCapture();window.paths=snapshot.refresh();
    const inverseScene=this.scene.matrixWorld.clone().invert(),candidates:{part:Source[];indexed:boolean;estimate:number;order:number;key:string}[]=[];
@@ -252,6 +272,7 @@ export class StaticBatchOwner{
     if(!merged)continue;
     try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');merged.computeBoundingBox();merged.computeBoundingSphere();const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;const batch:Batch={mesh,geometry:merged,geometryStamp:geometryStamp(merged),material,sources:part,bytes,key,okay:false};releaseAfterUpload(batch,this.released);next.push(batch);built.push(batch);retained+=bytes;builtBytes+=bytes;}catch(error){this.cleanup(()=>merged!.dispose());throw error;}
    }
+   if(link&&built.length){await link(built.map(b=>b.mesh));if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');}
    // PERF-BATCH: a root whose every drawable is in a batch is hidden whole while its batches draw, so three.js walks
    // one object instead of its subtree (a lamp with a light, or a thing with a sprite, hides mesh by mesh).
    const rootInfo=new Map<THREE.Object3D,RootInfo>(),batched=new Set<THREE.Mesh>();for(const batch of next){for(const s of batch.sources){batched.add(s.mesh);const info=rootInfo.get(s.root)??{batches:new Set<Batch>(),whole:true};info.batches.add(batch);rootInfo.set(s.root,info);}}
@@ -271,7 +292,9 @@ export class StaticBatchOwner{
     // Ordinary Three data properties and observational hooks are required; arbitrary getters/closure mutation
     // cannot be isolated by a bounded snapshot. Recheck all supported direct state after those resolutions.
     finalWindow.sealed=true;finalWindow.paths=snapshot.refresh();finalWindow.geometries.clear();finalWindow.materials.clear();finalWindow.signatures.clear();
-    if(roots.length!==inputLength||inputStamps.some(s=>roots[s.index]!==s.root)||!snapshot.unchanged()||!this.scene.matrixWorld.clone().invert().equals(inverseScene)||[...finalWindow.sources].some(([m,s])=>m.material!==s.input)||!next.every(b=>b.sources.every(s=>unchanged(s,finalWindow,b.material,shaderMerge))))throw Error('static-batches.source-changed');
+    // What came, went, was shown or was hidden beside the merged things takes none of them away: each is asked itself, by its
+    // own path too, and a root is hidden whole only while the draw finds everything drawn in it represented.
+    if(roots.length!==inputLength||inputStamps.some(s=>roots[s.index]!==s.root)||!this.scene.matrixWorld.clone().invert().equals(inverseScene)||[...finalWindow.sources].some(([m,s])=>m.material!==s.input)||!next.every(b=>b.sources.every(s=>unchanged(s,finalWindow,b.material,shaderMerge))))throw Error('static-batches.source-changed');
     if(!next.every(b=>candidateCurrent(b,this.group)))throw Error('static-batches.candidate-changed');
     this.batches=next;this.roots=nextRoots;this.snapshot=snapshot;this.rootInfo=rootInfo;this.shaderMerge=shaderMerge;this.sharedMaterials=ownedMaterials;this.generation=generation;this.validatedRevision=null;this.callsSaved=this.used=this.fallback=0;
     this.sourceMaterials=materials.size;this.budgetSkippedMeshes=budgetSkippedMeshes;this.budgetSkippedBatches=budgetSkippedBatches;this.workingGeometryPeakBytes=workingGeometryPeakBytes;this.reusedBatches=reusedBatches;this.preparationError=null;

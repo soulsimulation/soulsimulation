@@ -36,16 +36,16 @@ test('the header has no other time control, with or without a world clock: they 
   }
 });
 
-test("a recording's pill reads Recorded with the clock of the moment shown", () => {
+test("a recording's pill reads Earlier with the clock of the moment shown", () => {
   const html = frame({ state: { ...live, presentation: 'history', playback: 'paused' }, worldTime: 'Sat · 6:12 am' });
-  assert.match(html, /Recorded · 6:12 am/);
+  assert.match(html, /Earlier · 6:12 am/);
 });
 
 test('#10378: a recording whose own minute the world no longer keeps says as of when it is shown', () => {
   const three = Date.UTC(2026, 11, 20, 15, 0) * 1000, at = (us: number, presentation = 'history') => frame({ state: { ...live, shownTick: us / TICK_US, presentation, playback: 'paused' } });
   setV2History({ stop() {}, asItWasAt: (us: number) => (us >= three + 60e6 ? three : null) } as unknown as V2History);
   try {
-    assert.match(at(three + 24 * 60e6), /Recorded · as it was at \d+:00/);
+    assert.match(at(three + 24 * 60e6), /Earlier · as it was at \d+:00/);
     assert.doesNotMatch(at(three + 30e6), /as it was at/);
     assert.doesNotMatch(at(three + 24 * 60e6, 'live'), /as it was at/);
   } finally { setV2History(null); }

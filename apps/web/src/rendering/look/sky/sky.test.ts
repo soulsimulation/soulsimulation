@@ -13,6 +13,7 @@ const { loadTurning, turning, turnSky } = await import('./moons.ts');
 const { heightFor, readWeather, weatherNow } = await import('./weather-now.ts');
 const { WORLD_LOOKS } = await import('../worlds.ts');
 const { resolveLook } = await import('../record.ts');
+const { lookLayers } = await import('../presets.ts');
 const { iceAt } = await import('../groups/sky.ts');
 const { clockMs } = await import('../../../atmosphere/weather.ts');
 import type { SkyDome } from '../../../atmosphere/sky.ts';
@@ -37,7 +38,7 @@ const DUSTY = new Map([['verdelis-eden-1', 'mars-held']]);
 void test('a world without a sky line keeps the page\'s own sky', () => {
   for (const tier of ['full', 'phone'] as const) {
     assert.equal(resolveLook(tier).sky.kind, 'page');
-    for (const [id, entry] of Object.entries(WORLD_LOOKS)) { assert.equal(resolveLook(tier, entry).sky.kind, DUSTY.get(id) ?? 'page', id); assert.equal(entry.sky !== undefined, DUSTY.has(id), id); }
+    for (const [id, entry] of Object.entries(WORLD_LOOKS)) { assert.equal(resolveLook(tier, ...lookLayers(entry)).sky.kind, DUSTY.get(id) ?? 'page', id); if (!entry.preset) assert.equal(entry.sky !== undefined, DUSTY.has(id), id); }
   }
 });
 const brown = (c: THREE.Color) => c.r > c.g && c.g > c.b;
