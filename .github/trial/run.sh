@@ -61,7 +61,7 @@ case $PART in
   alone)
     # Part 2 as it stands on main, without the undo's branches.
     export CARGO_TARGET_DIR=$PWD/target
-    git worktree add -q --detach "$RUNNER_TEMP/alone" bf77616766f2b7e1138bc341e555082dd3a94ad8 || red worktree
+    git worktree add -q --detach "$RUNNER_TEMP/alone" 647854e40979e4a5d421e4eda6af8dbd60be5371 || red worktree
     cd "$RUNNER_TEMP/alone/v2"
     cargo clippy -p replica -p gatewayd -p worldd --all-targets -- -D warnings 2>&1 | grep -v "Compiling\|Checking\|Download" | tail -150 || red clippy
     cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | tail -80 || red operator
