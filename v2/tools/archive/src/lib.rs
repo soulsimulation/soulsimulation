@@ -37,7 +37,7 @@ use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_with_limit};
 use miniz_oxide::{DataFormat, MZFlush, MZStatus};
 use replica::audience::{REFERENCE, WORDS};
 use replica::effects::{Effect, Header, Part, Refusal, State, read_id};
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Name, Value, decode, encode, encoded_len};
 use replica::history::events::{ClosedKinds, HOUR, Indexer, KeptFields, PUBLIC, YEAR_DAYS};
 use replica::history::shown::Shown;
 use replica::history::{Bundle, DAY, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
@@ -955,8 +955,10 @@ pub struct Bundler {
     stale: bool,
     /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry.
     grounds: Option<Named>,
-    /// What the open window came to when it was last weighed, and the bytes of the records fed since.
+    /// What the open window came to when it was last weighed, and the bytes it gathered since.
     weight: usize,
+    /// The weight from which it is weighed again.
+    weigh_at: usize,
     /// The window left out last: while it is open nothing of it is gathered.
     left_out: Option<i64>,
     /// The windows left out that [`Archiver::left_out`] has not given yet.
@@ -979,6 +981,7 @@ impl Bundler {
             stale: false,
             grounds: None,
             weight: 0,
+            weigh_at: BUNDLE_MOST,
             left_out: None,
             unsaid: Vec::new(),
         }
@@ -1012,6 +1015,7 @@ impl Bundler {
             stale: false,
             grounds: None,
             weight: 0,
+            weigh_at: BUNDLE_MOST,
             left_out: None,
             unsaid: Vec::new(),
         })
@@ -1080,6 +1084,7 @@ impl Bundler {
     fn fitting(&mut self, made: Option<Bundle>) -> Option<Bundle> {
         let made = made?;
         self.weight = made.bytes().len();
+        self.weigh_at = BUNDLE_MOST.max(self.weight + WEIGH_AGAIN);
         if self.weight <= BUNDLE_MOST {
             return Some(made);
         }
@@ -1100,12 +1105,11 @@ impl Bundler {
         }
         None
     }
-    /// Counts `fed` more bytes of records. Once the open window may be too large it is made, to see
-    /// ([`Bundler::fitting`]): so it never gathers much more than a bundle may hold, also at a start, which feeds it
-    /// whole.
-    fn weigh(&mut self, fed: usize) -> R<()> {
-        self.weight += fed;
-        if self.weight > BUNDLE_MOST {
+    /// Counts `gathered` more bytes. Once the open window may be too large it is made, to see ([`Bundler::fitting`]):
+    /// so it never gathers much more than a bundle may hold, also at a start, which feeds it whole.
+    fn weigh(&mut self, gathered: usize) -> R<()> {
+        self.weight += gathered;
+        if self.weight > self.weigh_at {
             self.open_bundle()?;
         }
         Ok(())
@@ -1195,6 +1199,9 @@ impl Bundler {
             name: "archive-base",
             detail: "based builder missing".into(),
         })?;
+        // What this record adds to the open window: its own bytes, and with each change the changed nodes' whole rows,
+        // which can be far more than it.
+        let mut gathered = bytes.len();
         let result = (|| {
             let mut done = Vec::new();
             for (offset, whole) in part.effects.iter().enumerate() {
@@ -1292,7 +1299,7 @@ impl Bundler {
                                 drop(open);
                                 done.extend(self.fitting(made));
                             }
-                            self.weight = 0;
+                            (self.weight, self.weigh_at) = (0, BUNDLE_MOST);
                             mode.open = Some(BasedWindow {
                                 start,
                                 snapshot: public_snapshot(
@@ -1314,6 +1321,7 @@ impl Bundler {
                         let open = mode.open.as_mut().expect("observation window");
                         let prior = std::mem::replace(&mut open.observed_digest, next.clone());
                         if gathers {
+                            gathered += encoded_len(&delta);
                             open.rows.push(Value::Array(vec![
                                 Value::Uint(record),
                                 Value::Uint(offset as u64 + 1),
@@ -1335,7 +1343,7 @@ impl Bundler {
         })();
         self.based = Some(mode);
         if result.is_ok() {
-            self.weigh(bytes.len())?;
+            self.weigh(gathered)?;
         }
         result
     }
@@ -1378,7 +1386,7 @@ impl Bundler {
                     let view = View::new(key, header, &self.redactions);
                     let snap = public_snapshot(&self.before, &self.redactions);
                     self.open = Some((start, snap, view));
-                    self.weight = 0;
+                    (self.weight, self.weigh_at) = (0, BUNDLE_MOST);
                 }
                 self.after.apply_entry(header, e)?;
                 if let Some((start, _, v)) = &mut self.open
@@ -1441,6 +1449,10 @@ impl Bundler {
 
 /// The most bytes a stored bundle may inflate to, as for an archive object.
 const BUNDLE_MOST: usize = INFLATE_MOST;
+
+/// A window that fits, near the most, is made again only once it gathered this many more bytes: what the public is not
+/// told counts as well, and each making takes a third of a second.
+const WEIGH_AGAIN: usize = 4 << 20;
 
 /// A bundle's stored bytes (#3284): deflate (RFC 1951) of its bytes. Its snapshot is most of a quiet minute's bundle
 /// and deflates to about a twentieth; the index names the hash of the bytes before, so a bundle made again from the
