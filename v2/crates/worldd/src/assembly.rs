@@ -1326,7 +1326,7 @@ const TRIED_AGAIN_AFTER: Micros = 60_000_000;
 
 /// #9142: how long a place with no way to it is passed over once it has been tried again `rounds` times for the time
 /// that had passed and nothing else, in minutes: twice as long each time, half an hour at the most.
-fn minutes_after(rounds: u32) -> i64 {
+pub(crate) fn minutes_after(rounds: u32) -> i64 {
     (1_i64 << rounds.min(5)).min(30)
 }
 
@@ -8070,6 +8070,26 @@ impl Assembly {
         let none = (&[][..], Vec::new());
         self.skip_until(tree, place, reason, joins, None, (now, true), none);
         self.skipped(place.0, place.1).cloned()
+    }
+
+    /// `place`, just passed over for a time ([`Assembly::skip`]), is for `minutes` of them (#9142): what the build says
+    /// then. None where it is one minute, or no time is waited for, or that is counted otherwise.
+    pub(crate) fn passed_for(
+        &mut self,
+        place: (Id, u64),
+        minutes: i64,
+        now: Micros,
+    ) -> Option<Refusal> {
+        let s = (self.skipped.get_mut(&place)).filter(|s| minutes > 1 && s.filled.is_none())?;
+        *s.again.as_mut()? = now + minutes * TRIED_AGAIN_AFTER;
+        let said = &mut s.said.refusal.detail;
+        *said = said.replacen("a minute has passed", &format!("{minutes} minutes have passed"), 1);
+        Some(s.said.refusal.clone())
+    }
+
+    /// Place `slot` of `plan` is passed over no more: others than those who had no way there go now (#9142).
+    pub(crate) fn others_go(&mut self, plan: Id, slot: u64) {
+        self.skipped.remove(&(plan, slot));
     }
 
     /// What the build says of place `slot` of `plan` while it is passed over.

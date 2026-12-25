@@ -1224,6 +1224,8 @@ pub struct Engine {
     hand_ups: BTreeMap<Id, hand_up::Planned>,
     /// #9142: where those above stand for each place a part is handed up to ([`hand_up::Plans`]).
     hand_up_plans: hand_up::Plans,
+    /// #9142: the places of builds that a crew found no way to with its part, and who they were.
+    failed: steps::Failed,
     /// Where each crew raises its part beside its place for those above (#9142): None once it was led there, and where
     /// there is no such place. From then on the put says where it goes.
     beside: BTreeMap<Id, Option<(Vec3, replica::pose::Quat)>>,
@@ -4741,6 +4743,7 @@ impl Engine {
             choices: steps::Choices::default(),
             hand_ups: BTreeMap::new(),
             hand_up_plans: Default::default(),
+            failed: Default::default(),
             beside: BTreeMap::new(),
             bracing: BTreeMap::new(),
             turns: BTreeMap::new(),

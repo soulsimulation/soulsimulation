@@ -12,6 +12,10 @@ use carried_aside::Because;
 #[path = "engine/lies_there.rs"]
 mod lies_there;
 pub(super) use lies_there::Lies;
+#[path = "engine/who_carries.rs"]
+mod who_carries;
+pub(super) use who_carries::Failed;
+use who_carries::Whose;
 
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
@@ -2749,6 +2753,7 @@ impl Engine {
         self.stations_off.retain(|a, _| active(a));
         self.choices.0.retain(|a, _| active(a));
         self.hand_ups.retain(|a, _| active(a));
+        self.failed.retain(live);
         self.hand_up_plans
             .retain(|plan| live.handle(*plan).is_some());
         self.beside.retain(|a, _| self.carries.contains_key(a));
@@ -3292,7 +3297,14 @@ impl Engine {
                         let joins: BTreeSet<Id> = members.iter().map(|m| m.intent).collect();
                         let job = ((*slot, *part), at.position);
                         self.choices.seen((activity, joins), job, &left, now);
+                        let who: Vec<_> = (free.iter())
+                            .map(|m| hand_up::frame_of(c, m.body))
+                            .collect();
+                        let whose = self.failed.whose((plan, *slot), &who, true);
                         if let Some(asm) = self.asm.as_mut() {
+                            if matches!(whose, Whose::Theirs) {
+                                asm.others_go(plan, *slot);
+                            }
                             asm.taken_up(plan, *slot, *part, now);
                         }
                     }
@@ -5392,11 +5404,22 @@ impl Engine {
         let mut over: BTreeMap<Id, Option<(Id, bool)>> = BTreeMap::new();
         let loose = self.loose_stock(tree, gh, (plan, members), &claims);
         use crate::assembly::Stated;
+        let sizes: Vec<_> = free.iter().map(|m| hand_up::frame_of(c, m.body)).collect();
         // `left`: with no other place open.
         let mut pick = |left: bool, slot, yields: &mut bool| -> Result<Work, Stated> {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             // #9142: one that nobody but its own crew has moved for since is, when no other place is open.
             let shut = !(left && asm.stepped(plan, slot));
+            // #9142: nor is one that others had no way to, for those who are narrower. They go before those others.
+            let passed_over = asm.skipped(plan, slot).is_some();
+            let shut = match self.failed.whose((plan, slot), &sizes, shut && passed_over) {
+                Whose::Anybodys => shut,
+                Whose::Theirs => false,
+                Whose::Others(said) => {
+                    self.hand_up_plans.asks_for_others();
+                    return Err(said);
+                }
+            };
             // #9142: the inner places of a row go first. The other one's reason is the build's meanwhile.
             if let Some(n) = self.inner_first(tree, plan, &ready, slot) {
                 *yields = true;
@@ -11220,20 +11243,16 @@ impl Engine {
                 }
             };
             let joins = self.build_joins(parent);
-            let asm = self.asm.as_mut().ok_or_else(stale)?;
-            asm.settled(crew);
+            self.asm.as_mut().ok_or_else(stale)?.settled(crew);
             let reason = crate::assembly::Stated {
                 refusal: why,
                 tested: near.map(|(body, _)| sim::activity::Tested::Body(body)),
             };
-            return Err(asm.skip(
-                tree,
-                (plan, slot),
-                reason,
-                joins,
-                near.map(|(_, at)| at),
-                now,
-            ));
+            let (place, stood) = ((plan, slot), near.map(|(_, at)| at));
+            let (c, who) = (&b.runner.controller, (parent, crew));
+            return Err(self.went_there(tree, c, who, place, reason, now, |asm, r| {
+                asm.skip(tree, place, r, joins, stood, now)
+            })?);
         }
         let Some(carry) = carry else {
             if n.parent() != Some(ground) || n.slot().is_some() {
@@ -11433,9 +11452,12 @@ impl Engine {
                 }
                 let joins = self.build_joins(parent);
                 let stood = self.stood_in_way(tree, b, parent, (tested, given_up), now);
-                let asm = self.asm.as_mut().ok_or_else(stale)?;
                 let reason = crate::assembly::Stated { refusal: r, tested };
-                return Err(asm.skip(tree, (plan, slot), reason, joins, stood, now));
+                let (c, place) = (&b.runner.controller, (plan, slot));
+                let who = (parent, crew);
+                return Err(self.went_there(tree, c, who, place, reason, now, |asm, r| {
+                    asm.skip(tree, place, r, joins, stood, now)
+                })?);
             }
             let Some(hint) = self
                 .asm
@@ -11749,11 +11771,10 @@ impl Engine {
         let ready = (self.asm.as_ref()).and_then(|a| a.structure().waits(tree, place.0));
         let awaited = ready.is_some_and(|ready| self.awaited(tree, place.0, &ready, place.1));
         let about = about.before(awaited);
-        let asm = self
-            .asm
-            .as_mut()
-            .ok_or_else(|| refusal("seating-off", "the world's kinds join no parts"))?;
-        Ok(asm.skip_no_way(tree, place, reason, joins, stood, about))
+        let c = &b.runner.controller;
+        self.went_there(tree, c, (parent, crew), place, reason, now, |asm, r| {
+            asm.skip_no_way(tree, place, r, joins, stood, about)
+        })
     }
 
     /// What may shut the ways between `crew`, its leader's body `front`, and `plan`: every thing at rest on their ground as

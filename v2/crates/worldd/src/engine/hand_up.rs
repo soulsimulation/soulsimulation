@@ -36,7 +36,7 @@ const ASIDES: [i64; 7] = [
 /// its walk ends a little off.
 const ROOM: i64 = 2 * skills::route::AT_SPOT;
 /// How large a body is: its class and how high its head is, mm.
-type Frame = (Size, i64);
+pub(super) type Frame = (Size, i64);
 /// The most who go up to take one part over.
 pub(super) const MOST_ABOVE: usize = 4;
 
@@ -653,6 +653,11 @@ impl Plans {
         if let Ok(mut kept) = self.0.lock() {
             kept.none = true;
         }
+    }
+
+    /// Notes that others of the build are to be asked, in every order ([`orders`]).
+    pub(super) fn asks_for_others(&self) {
+        self.takes_more();
     }
 
     /// Whether since this was last read a plan was asked for that finds those who were to do it no place, or takes more

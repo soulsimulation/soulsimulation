@@ -776,8 +776,9 @@ fn i9142_those_who_all_find_no_room_are_told_before_they_lift() {
 }
 
 /// A stage 1.83 m wide and 2.01 m high that is open below and stands by itself, with a flight of steps to it, and a long
-/// chest that goes across it on a post, 2 m over its floor: the two on the ground do not reach its place. No rack.
-fn stage() -> [(&'static str, String); 4] {
+/// chest that goes across it `top` mm up: on a post 2 m over its floor, where the two on the ground do not reach its place,
+/// or on its floor. No rack.
+fn stage(top: i64) -> [(&'static str, String); 4] {
     let looks = |size: [i64; 3]| {
         let [x, y, z] = size;
         format!(
@@ -787,12 +788,16 @@ fn stage() -> [(&'static str, String); 4] {
             y / 2
         )
     };
+    let post = match top > 2_010 {
+        true => format!(",[0,-1500,100,100,0,2010,{top}]"),
+        false => String::new(),
+    };
     let block = format!(
         r#"{{"format":"souls-entry/1","kind":"mars:stage_block","owner":"thing","motion":{{"how":"fixed"}},
           "state":{{"brace_levels":{{"n":31,"type":"int","unit":"count","default":0,"audience":{{"rule":"everyone"}}}}}},
-          "points":{{"rest":{{"role":"joint","brace":"top","connector":"stage_top","mates":"chest_foot","at_mm":[0,4010,-1500]}}}},
-          "geometry":{{"under":"open","bounds_mm":[1828,4010,6000],
-            "solids_mm":[[0,0,914,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910],[0,-1500,100,100,0,2010,4010]],
+          "points":{{"rest":{{"role":"joint","brace":"top","connector":"stage_top","mates":"chest_foot","at_mm":[0,{top},-1500]}}}},
+          "geometry":{{"under":"open","bounds_mm":[1828,{top},6000],
+            "solids_mm":[[0,0,914,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910]{post}],
             "floors":[{{"top_mm":2010,"size_mm":[1828,6000]}}]}},{}}}"#,
         looks([1_828, 2_010, 6_000])
     );
@@ -848,7 +853,7 @@ fn stage() -> [(&'static str, String); 4] {
           "geometry":{{"bounds_mm":[8000,3000,6200]}},{}}}"#,
         slot("block", "stage_block", [0, 0, 0]),
         slot("stairs", "stage_steps", [-2_164, 0, 2_400]),
-        slot("chest", "long_chest", [0, 4_010, -1_500]),
+        slot("chest", "long_chest", [0, top, -1_500]),
         looks([2_400, 10, 6_000])
     );
     [
@@ -862,7 +867,7 @@ fn stage() -> [(&'static str, String); 4] {
 /// The same with no rack: five hand a long chest up over a stage, two like `first` before the others.
 fn over_a_stage(first: &str) {
     let bodies = [first, first, "usual", "usual", "usual"];
-    let plan = ("stage_plan", &stage()[..]);
+    let plan = ("stage_plan", &stage(4_010)[..]);
     let one = open_plan(
         plan,
         3,
@@ -891,4 +896,33 @@ fn i9142_a_long_chest_goes_up_over_a_stage_with_two_tall_ones_first() {
 #[test]
 fn i9142_a_long_chest_goes_up_over_a_stage_with_two_wide_ones_first() {
     over_a_stage("wide");
+}
+
+/// The chest goes onto the stage's floor, which two reach from the ground, one of them under it. Two tall ones who come
+/// first find no way there, and two others do it.
+#[test]
+fn i9142_others_carry_it_where_two_tall_ones_find_no_way() {
+    let bodies = ["tall", "tall", "usual", "usual", "usual"];
+    let plan = ("stage_plan", &stage(2_010)[..]);
+    let one = open_plan(plan, 3, "stage-low", (5, 1), Some(bodies), false);
+    one.lay(1, Duration::from_secs(300));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
+/// Two tall ones alone find no way under the stage with a chest. They try it ever more seldom, and the build says who
+/// could do it in their stead.
+#[test]
+fn i9142_two_tall_ones_try_a_low_way_ever_more_seldom() {
+    let bodies = ["tall"; 5];
+    let plan = ("stage_plan", &stage(2_010)[..]);
+    let one = open_plan(plan, 3, "stage-tall-two", (2, 1), Some(bodies), false);
+    pass(&one.row.w, Duration::from_secs(900));
+    let told = one.told();
+    println!("told:\n{}", told.join("\n"));
+    let lifts = told.iter().filter(|t| t.starts_with("souls:lifted"));
+    let lifts = lifts.count();
+    assert!((2..=5).contains(&lifts), "lifted {lifts} times in 15 minutes");
+    let next = "; next: one no wider or taller than most joins, or takes the place of ";
+    let said = told.iter().rfind(|t| t.contains(" is passed over until "));
+    assert!(said.is_some_and(|t| t.contains(next)), "{said:?}");
 }
