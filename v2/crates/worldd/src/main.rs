@@ -18,6 +18,7 @@ mod serve;
 mod sleep;
 mod stopped;
 mod time_zone;
+mod turning;
 mod watchdog;
 
 /// M3 (#5483): the world's allocator is jemalloc, which gives freed memory back by itself. A busy world keeps freeing,
@@ -59,6 +60,8 @@ fn main() {
         Some("arrival") => std::process::exit(serve::set_arrival(&args)),
         // A running world's entries brought up to a release's (`entries_upgrade`), by the release's move.
         Some("entries") => std::process::exit(entries_upgrade::run(&args)),
+        // How a world keeps its tiles, and the ask to turn one made before blocks (#10197).
+        Some("tiles") => std::process::exit(turning::run(&args)),
         // One person's words taken out of what a stopped world serves (W7, #2826).
         Some("remove-words") => std::process::exit(worldd::removal::run(&args)),
         // The schemas this build reads and writes, by hash (T6), which a rollback compares (O7, #2804).
@@ -85,6 +88,8 @@ fn main() {
                 }
                 println!("kept-writes {part} {format}");
             }
+            // #10197: that it can turn a world made before its tiles were kept in blocks, when asked to.
+            println!("{}", supervisor::tiles::SAYS);
         }
         _ => std::process::exit(watchdog::run(&args)),
     }

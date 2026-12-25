@@ -1237,7 +1237,7 @@ fn support(state: &Path, entries: &Path) -> Vec<(&'static str, PathBuf)> {
 }
 
 /// Copies [`support`] into `scratch`.
-fn copy_support(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
+pub(crate) fn copy_support(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
     for (name, from) in support(state, entries) {
         copy_tree(&from, &scratch.join(name)).map_err(|e| format!("scratch: {name}: {e}"))?;
     }
@@ -1253,7 +1253,7 @@ pub const ROOM_LEFT: u64 = 1 << 30;
 /// there room to write. On another disk (`worldd entries take`'s temporary folder, which may be a small one in memory)
 /// the copy alone has to fit. The log counts by what it holds on the disk (nothing in a compacted one's hole), which
 /// its copy never passes. A disk whose room cannot be read refuses nothing.
-fn room_for(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
+pub(crate) fn room_for(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt as _;
     fn bytes(p: &Path) -> u64 {
         match std::fs::metadata(p) {
@@ -1289,17 +1289,17 @@ fn room_for(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> 
 
 /// A world's log as it was found, and the records of it that a scratch copy holds: from the first the log still has up
 /// to `to`.
-struct Copied {
+pub(crate) struct Copied {
     found: Recovered,
     from: u64,
-    to: u64,
+    pub(crate) to: u64,
 }
 
 /// Copies the log in the world's folder `state` into `scratch` as it stood `window` records before its end, with the
 /// checkpoints that log reaches, so the copy starts as the world itself would: from its newest checkpoint and the log
 /// after it. The log is read as a start reads it ([`look`]), only its whole records are copied, and a compacted one
 /// begins at its cut, each record at the offset it had, where a checkpoint names it (#9726). `state` is only read.
-fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, String> {
+pub(crate) fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, String> {
     let bad = |what: &dyn std::fmt::Display| format!("scratch: {what}");
     let (served, copy) = (log_path(state), log_path(scratch));
     // The checkpoints before the log, so the log reaches every one copied; the cut after it, since a compaction under
@@ -1621,12 +1621,14 @@ const FAR_STREAM: u64 = replica::stream::public::FAR_FORMAT;
 
 /// `new` as it keeps this world, in `state` (#10197). A build's word ([`Schemas::kept_writes`]) is what it may write; the
 /// world's own header says what it writes here ([`replica::effects::Header::tiles_in_blocks`]): a world made before
-/// blocks holds none however long it ran on a build that has them, and goes back as it always did. The folder is read
-/// only when `old` does not read blocks; where it keeps no header, the build's word stands.
+/// blocks holds none however long it ran on a build that has them, and goes back as it always did, unless its operator
+/// had it turned ([`crate::tiles::turned`]). The folder is read only when `old` does not read blocks; where it keeps no
+/// header, the build's word stands.
 pub fn as_kept(mut new: Schemas, old: &Schemas, state: &Path) -> Schemas {
     if new.kept_writes.contains(IN_BLOCKS)
         && !old.kept_reads.contains(IN_BLOCKS)
         && own_header(state).is_some_and(|h| !h.tiles_in_blocks())
+        && !crate::tiles::turned(state)
     {
         new.kept_writes.remove(IN_BLOCKS);
         new.kept_writes.insert(IN_ONE.to_owned());
@@ -2976,6 +2978,25 @@ mod tests {
             assert!(e.starts_with("rollback.kept-unread"), "{name}: {e}");
             assert!(e.contains("[\"checkpoint 2\"]"), "{name}: {e}");
         }
+        // One from before, once its operator had it turned; and one whose word of that does not read.
+        use crate::tiles::{STEP, State, Step};
+        let before = root.join("before");
+        for (state, may) in [
+            (State::Asked, true),
+            (State::Begun, true),
+            (State::Refused, true),
+            (State::Turning, false),
+            (State::Turned, false),
+        ] {
+            Step::asked("w", "b").now(state, "").write(&before).unwrap();
+            assert_eq!(back("before").is_ok(), may, "{}", state.name());
+            let far = streams("before").contains(&4);
+            assert_eq!(far, !may, "{}", state.name());
+        }
+        std::fs::write(before.join(STEP), "torn").unwrap();
+        assert!(back("before").is_err());
+        std::fs::remove_file(before.join(STEP)).unwrap();
+        assert_eq!(back("before"), Ok(()));
         // A build that reads blocks takes every world.
         let next = says(
             "kept-reads checkpoint 1\nkept-reads checkpoint 2\nkept-reads carry 1\nkept-reads cut 1\nkept-reads log 1\n",

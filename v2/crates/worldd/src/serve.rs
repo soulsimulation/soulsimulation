@@ -5619,6 +5619,8 @@ fn serve(args: &[String]) -> R<()> {
     if meta.get("name").and_then(Json::str) != Some(name.as_str()) {
         return Err("world-identity-mismatch".into());
     }
+    // #10197: what its operator asked of the world's tiles: the world is copied as it stands before anything writes it.
+    let tiles = crate::turning::begin(&dir, &name);
     let moves = match std::fs::read_to_string(dir.join("moves.json")) {
         Ok(t) => json::parse(&t)?,
         Err(_) => Json::Obj(Vec::new()),
@@ -5843,6 +5845,9 @@ fn serve(args: &[String]) -> R<()> {
     };
     // `resumed` is the engine's starting point (a checkpoint's tree and record) when it differs from the stream's.
     let (initial, resumed, stream_mapping, checkpoint, (mut town, mut planner)) = started;
+    // #10197: tried on a copy in memory here, before the world is anyone's; the first tick writes it.
+    let turn = tiles.settle(&built.header, &town.tree);
+    stamp("tiles");
     // #9486: where a public stream begun anew reads the log from: the engine's own checkpoint, which the log is kept
     // from, not the world's first record, which a compacted log no longer holds.
     let stream_anew_from = resumed.as_ref().map(|(at, record)| (at.frozen(), *record));
@@ -6290,6 +6295,10 @@ fn serve(args: &[String]) -> R<()> {
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
     cfg.laid = Arc::clone(&built.laid);
     cfg.define = define;
+    if let Some((turn, watch)) = turn {
+        cfg.turn = Some(turn);
+        crate::turning::watch(watch);
+    }
     // With a directory, its authoritative creator (including none) is always used; static metadata is only the
     // standalone seeded-world fallback. A lookup refused above ended the start; one the store did not answer (R17)
     // left no creator known until it does, so edits fail closed meanwhile.

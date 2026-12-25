@@ -1304,6 +1304,8 @@ pub struct Config {
     /// pin: written at this start's first tick as definitions in the world's history ([`Clock::put_kinds`]), so things
     /// and activities of them are made and every copy applies them.
     pub define: Definitions,
+    /// #10197: this start turns the world to tiles in blocks, as its operator asked; none for every other start.
+    pub turn: Option<Turn>,
     /// #7309: where the start wrote the activities it serves (`activities.json`) and the entries it served them from,
     /// so the clock writes them again when a creator defines one.
     pub served_activities: Option<(PathBuf, Vec<(String, replica::rules::json::Value)>)>,
@@ -1703,6 +1705,7 @@ impl Config {
             sky: None,
             sky_stand_in: false,
             define: Vec::new(),
+            turn: None,
             served_activities: None,
             served: None,
             text: None,
@@ -1724,6 +1727,26 @@ impl Config {
             seal_clock: None,
         }
     }
+}
+
+/// #10197: a world made before its tiles were kept in blocks is turned in this start's first tick
+/// ([`Clock::put_blocks`]), and a checkpoint in the new form is taken at once.
+pub struct Turn {
+    /// Told what comes of it: [`Turned::Written`] and then [`Turned::OnDisk`], or [`Turned::Refused`].
+    pub told: Sender<Turned>,
+    /// A test's end of the process at a named point; nothing in a release.
+    pub point: fn(&str) -> Result<(), String>,
+}
+
+/// What the clock says of a [`Turn`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Turned {
+    /// The entry is in this record of the log.
+    Written(u64),
+    /// A checkpoint that holds the world so is on the disk.
+    OnDisk,
+    /// The entry was refused, and nothing was written.
+    Refused(String),
 }
 
 /// Whether the world is still and when its next change is due (O2, #2731; 0.133 S3b): the clock writes it after
@@ -2415,6 +2438,11 @@ struct Clock {
     defined_kinds: BTreeSet<Name>,
     /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
     family_put: bool,
+    /// #10197: what this start's first tick is to do about the world's tiles, once.
+    turn: Option<Turn>,
+    /// Who waits for the first checkpoint after it, the record it is in, and how many checkpoints were taken before that
+    /// one was asked for.
+    turned: Option<(Turn, u64, Option<u64>)>,
     /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
     point_put: bool,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
@@ -9848,6 +9876,57 @@ impl Clock {
         self.write_own(vec![set], "where the host puts new Souls");
     }
 
+    /// Step 1 at a start's first tick, in a world its operator had turned ([`Config::turn`], #10197): the word on its root
+    /// that its tiles are in blocks from here on ([`replica::tree::F_IN_BLOCKS`]).
+    fn put_blocks(&mut self, now: Micros) {
+        let Some(turn) = self.turn.take() else { return };
+        let world = self.replica.tree();
+        let Some(world) = world.node(world.root()).map(|n| n.id()) else {
+            return;
+        };
+        let set = Effect {
+            envelope: Clock::own(world, now),
+            body: Body::Changes(recs_of(vec![Change::Set {
+                node: world,
+                field: replica::tree::F_IN_BLOCKS,
+                to: replica::tree::mark(),
+                by: None,
+            }])),
+            events: None,
+            rest: Rest::new(),
+        };
+        if let Err(why) = self.try_own(vec![set]) {
+            let _ = turn.told.send(Turned::Refused(why.to_string()));
+            return;
+        }
+        let _ = (turn.point)("written");
+        let _ = turn.told.send(Turned::Written(self.records));
+        self.turned = Some((turn, self.records, None));
+    }
+
+    /// After [`Clock::put_blocks`]: a checkpoint in the new form is due as soon as its record is on the disk, and is told
+    /// when it is there too.
+    fn turned(&mut self, durable: u64) {
+        let (Some((turn, record, before)), Some(c)) = (&mut self.turned, &mut self.checkpoints) else {
+            return;
+        };
+        if durable <= *record {
+            return;
+        }
+        match before {
+            None => {
+                let _ = (turn.point)("logged");
+                *before = Some(c.stats().taken);
+                c.soon();
+            }
+            Some(n) if c.stats().written > *n => {
+                let _ = turn.told.send(Turned::OnDisk);
+                self.turned = None;
+            }
+            Some(_) => {}
+        }
+    }
+
     /// Step 1 for the world node's sky (E6, #3369): a first start's settings and first light, date and weather at
     /// world time `now`; then each of its timers due before the next tick's start, fired at its due time against what
     /// the node announces then, in K9's order. Nothing runs between changes, so a world that catches up 48 hours
@@ -13186,6 +13265,8 @@ impl Clock {
         self.put_family(now);
         // 1. Where the host puts new Souls, on the world's root, when this start's differs (#6723).
         self.put_point(now);
+        // 1. That its tiles are in blocks from here on, in a world its operator has turned (#10197).
+        self.put_blocks(now);
         // 1. Loose things' ends due in this tick, each at its due time (F10b, #3476).
         self.fire_loose(now);
         // 1. Who holds a seat with links of its own, read back at a start's first tick, before a body leaves one (#9535).
@@ -13771,10 +13852,11 @@ impl Clock {
     }
 
     fn checkpoint(&mut self) {
+        let at = self.durable.at();
+        self.turned(at.record);
         let Some(c) = self.checkpoints.as_mut() else {
             return;
         };
-        let at = self.durable.at();
         // #5739: one sealed while the log was behind is handed to the writer once the log is on the disk up to its
         // record; until then the log after it counts toward the next.
         if let Some(u) = self.unsynced.take() {
@@ -15463,6 +15545,8 @@ pub fn start<S: Storage + 'static>(
         serve_again: None,
         defined_kinds,
         family_put: false,
+        turn: cfg.turn.take(),
+        turned: None,
         point_put: false,
         tick_us,
         text,
