@@ -23,9 +23,9 @@ export const bounce = {
   walls: 1,
   /** How much of the panes' tint that light keeps: 1 is physical; less, as an eye used to the room sees it. */
   wallsTint: 1,
-  /** What the sun brings into the hall and its floor and walls send back, times this. A stand-in, set by hand: patches of sun on ribs
-   *  and sills light what is near them more than a mean over the hall says, and how much that is has not been measured. 1 is
-   *  physical. The sky's light and the lamps' stay as they are, so it grows and goes with the sunlight that comes in. */
+  /** That light by day, times this were all light on the floor the sun's; less by as much of it as is the sky's, so with a low sun it
+   *  goes and shade stays shade. A stand-in, set by hand: patches of sun on ribs and sills light what is near them more than a mean
+   *  over the hall says, and how much that is has not been measured. 1 is physical. */
   wallsDay: 1,
   /** How much of the hall's light its floor gets by day in place of the open sky's, less with a low sun, none at night; 0: the floor is lit as the open is. */
   floor: 1,

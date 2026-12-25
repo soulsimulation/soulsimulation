@@ -6,7 +6,7 @@ import { floorSeen, HALL_GLSL, hallPlan, onDome, onWalls, outline, SEEN, SUM_SHE
 const colour = (r: number, g = r, b = r) => new THREE.Color(r, g, b);
 /** A function of numbers out of a shader's text, to be run here. */
 const fromShader = (text: string, name: string) => { const [, args, body] = text.match(new RegExp(`float ${name}\\(([^)]*)\\) \\{([\\s\\S]*?)\\n?\\}`))!; return new Function(...args.split(',').map((a) => a.trim().split(' ')[1]), body.replace(/\bfloat (\w+) =/g, 'let $1 =').replace(/\bpow\b/g, 'Math.pow')) as (...a: number[]) => number; };
-const lit = fromShader(HALL_GLSL, 'hallLit'), sunny = fromShader(HALL_GLSL, 'sunnyPart'), weight = fromShader(SUM_SHELL_GLSL, 'shellWeight');
+const lit = fromShader(HALL_GLSL, 'hallLit'), sunShare = fromShader(HALL_GLSL, 'sunShare'), weight = fromShader(SUM_SHELL_GLSL, 'shellWeight');
 /** The light in a hall of this frame (its own colour) and these panes, a channel at a time. */
 const hall = ({ frame, share, pane, glow = colour(0) }: { frame: THREE.Color; share: number; pane: THREE.Color; glow?: THREE.Color }, sees: number, now: { ground?: THREE.Color; lamps?: THREE.Color; sky: THREE.Color; sun?: number }) => new THREE.Color(...(['r', 'g', 'b'] as const)
   .map((c) => lit(share * frame[c], share, (1 - share) * ((pane[c] + glow[c]) * now.sky[c] + glow[c] * (now.sun ?? 0)), now.ground?.[c] ?? 0, now.lamps?.[c] ?? 0, sees)) as [number, number, number]);
@@ -67,9 +67,8 @@ void test('thick panes let in what their glass leaves, and glow in the sun by th
   assert.equal(onWalls(1), 0); assert.equal(onWalls(0), 0.25); assert.ok(onWalls(0.2) > onWalls(0.9));
 });
 
-void test('the light the sun brings into a hall goes with how much of it lies on the floor: much at noon, little at low sun, none at night', () => {
-  // 0.4 of what falls on the floor comes back; half the shell is pale clay
-  const share = (up: number, sun = 4, sky = 1) => { const down = sun * up, ground = 0.4 * (down + sky), all = lit(0.2, 0.5, 0.5 * sky, ground, 0, 0.6); return lit(0.2, 0.5, 0, sunny(ground, down, sky), 0, 0.6) / all; };
-  assert.ok(share(0.95) > 0.2 && share(0.2) < 0.5 * share(0.95), `${share(0.95)} ${share(0.2)}`); assert.equal(share(0), 0); assert.equal(share(0.9, 0), 0); assert.equal(sunny(0, 0, 0), 0);
-  for (let up = 0.05, was = 0; up < 1; up += 0.05) { assert.ok(share(up) > was, `at ${up}`); was = share(up); }
+void test('how much of the light on the floor is the sun\'s: most at noon, far less at low sun, none at night, and never a jump', () => {
+  const share = (up: number, sun = 4, sky = 1) => sunShare(sun * up, sky);
+  assert.ok(share(0.95) > 0.75 && share(0.2) < 0.6 * share(0.95), `${share(0.95)} ${share(0.2)}`); assert.equal(share(0), 0); assert.equal(share(0.9, 0), 0); assert.equal(sunShare(0, 0), 0);
+  for (let up = 0.02, was = 0; up < 1; up += 0.02) { assert.ok(share(up) > was && share(up) - was < 0.08, `at ${up}`); was = share(up); }
 });
