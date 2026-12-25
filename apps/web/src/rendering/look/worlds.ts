@@ -33,7 +33,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#b79a6f', bounce: 0.4,
       // the neutral curve keeps a quarter of what is this dark: the open land needs that least light to be as light by night as
       // without the look
-      nightSky: 2.1, nightLeast: 0.056, nightColour: '#d4e2ff', anisotropy: tiered(8, 0) },
+      nightSky: 2.1, nightLeast: 0.07, nightColour: '#d4e2ff', anisotropy: tiered(8, 0) },
 
     // tone curve, #9593
     tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96 },
