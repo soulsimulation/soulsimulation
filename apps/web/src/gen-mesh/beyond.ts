@@ -15,10 +15,10 @@ type V2 = [number, number];
 export const FALLS = (1 - 0.13) / (2 * 6371000);
 /** How far the land is drawn, m: past the horizon of an eye 6 km up. */
 export const LAND_TO_M = 300_000;
-/** The depth just before the sky, for the shaders that draw there: the mountains stand at it and nearer ones before it, what lies
- *  under them behind it by `BEHIND`. In a long view it is counted from the sky, so that no land of the far ring stands behind. */
+/** The depth just before the sky, for the shaders that draw there: the mountains' foot stands at it, and before it, by `STACK`, the land
+ *  that goes on, its ways and sea, and the ranges. None nearer to the sky: with a few steps of the depth buffer it shines through. In a long view it is counted from the sky, so that no land of the far ring stands behind. */
 export const FAR_DEPTH = /* glsl */`(uSkyDepth > 0.999995 ? uSkyDepth - ${BEFORE_SKY.toExponential()} : (projectionMatrix[2][2] * -farP * 0.88 + projectionMatrix[3][2]) / (farP * 0.88))`;
-export const BEHIND = { over: 3e-7, ground: 6e-7, foot: 9e-7 } as const;
+export const STACK = { ranges: -9e-7, over: -6e-7, ground: -3e-7, foot: 0 } as const;
 /** The long haze of the world's panorama, for the land under it: metres of air that leave a third (0: none), its colour, and the
  *  light it is in. */
 export const LONG_AIR = { uFarHaze: { value: new THREE.Color() }, uFarVis: { value: 0 }, uFarLight: { value: 1 } };
@@ -60,7 +60,7 @@ export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: numb
   float slope = (transformed.y - uBase - falls - eyeUp) / farAway; if (falls > eyeUp) slope = max(slope, -2.0 * sqrt(eyeUp * ${FALLS.toExponential(5)})); // past the horizon: at its line
   transformed.y = cameraPosition.y + slope * farAway;
   #include <project_vertex>
-  gl_Position = projectionMatrix[2][3] == 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(gl_Position.xy, (${FAR_DEPTH} + ${(over ? BEHIND.over : BEHIND.ground).toExponential()}) * gl_Position.w, gl_Position.w); // a map shows no horizon
+  gl_Position = projectionMatrix[2][3] == 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(gl_Position.xy, (${FAR_DEPTH} + ${(over ? STACK.over : STACK.ground).toExponential()}) * gl_Position.w, gl_Position.w); // a map shows no horizon
   float viewReach = max(farP * 0.88, ${AIR_CAP_M}.0); vPastView = max(farAway - viewReach, 0.0); vFarTo = transformed - cameraPosition;`)
       .replace('#include <fog_vertex>', `#include <fog_vertex>\n#ifdef USE_FOG\nif (uSkyDepth < 0.999995) vFogDepth = min(vFogDepth, viewReach); // in a long view the air ends by itself (chunks.ts)\n#endif`);
     // the page's sky ends with its grade as everything in the fog does: so does the sky that comes in here
@@ -134,6 +134,12 @@ export function pathBeyond(path: readonly V2[], cx: number, cz: number, reach: n
 
 /** How far a line that nobody gave strays to one side after `d` metres: in bends that grow with the way. */
 const stray = (d: number, seed: number) => { const t = Math.log(d) * 2.6 + seed; return (Math.sin(t) * 0.64 + Math.sin(t * 2.7 + 1.3) * 0.36) * d; };
+/** A way's straight run (`pathBeyond`) in steps short enough to fade over, as far as anything of it is seen. */
+export function straightBeyond([[x0, z0], ...run]: readonly V2[], to = 3000): V2[] {
+  const [x1, z1] = run[run.length - 1], l = Math.hypot(x1 - x0, z1 - z0) || 1, out: V2[] = [[x0, z0]];
+  for (let d = 60; d < to; d *= 1.2) out.push([x0 + ((x1 - x0) * d) / l, z0 + ((z1 - z0) * d) / l]);
+  return out;
+}
 /** A dry stream bed's straight run (`pathBeyond`) in bends, as far as anything of it is seen. */
 export function strayBeyond(run: readonly V2[], seed: number, to = 4000): V2[] {
   const [x0, z0] = run[0], [x1, z1] = run[run.length - 1], l = Math.hypot(x1 - x0, z1 - z0) || 1, ux = (x1 - x0) / l, uz = (z1 - z0) / l, out: V2[] = [[x0, z0]], from = stray(60, seed) * 0.16;

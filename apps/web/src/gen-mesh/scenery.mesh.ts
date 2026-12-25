@@ -21,7 +21,7 @@ import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
-import { BEHIND, beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, landGoesOn, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, strayBeyond, waverBeyond } from './beyond.ts';
+import { beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, landGoesOn, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, STACK, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
 
 type V2 = [number, number];
 type RGB = [number, number, number];
@@ -41,7 +41,7 @@ function vn(x: number, z: number, seed: number): number {
 function vn1(x: number, seed: number): number { const xi = Math.floor(x), f = x - xi, u = f * f * (3 - 2 * f); return h01(xi, seed) * (1 - u) + h01(xi + 1, seed) * u; }
 
 // ---------------------------------------------------------------- finishes
-type Finish = { c: string; m: string[]; shrub?: string; sh?: number; d?: string; da?: number };
+type Finish = { c: string; m: string[]; shrub?: string; sh?: number; d?: string; da?: number; bed?: true };   // bed: water made it, so past what is given it goes on in bends
 /** Ground finishes (drone-frame colours, Salton basin): base colour, mottle colours (patches), shrub colour, shrubs/ha. */
 const FINISH: Record<string, Finish> = {
   playa: { c: '#d3c4a4', m: ['#c2b292', '#ddd2bb', '#c9b48e'], d: '#b2a283', da: 0.25 },
@@ -50,7 +50,7 @@ const FINISH: Record<string, Finish> = {
   flats: { c: '#bdb5a5', m: ['#a8845f', '#dedad0', '#7f7862'], shrub: '#4a4838', sh: 30, d: '#4b4a38', da: 0.75 },
   beach: { c: '#eeebe4', m: ['#e2ded4', '#f6f4ef'] },
   scrub: { c: '#5e5946', m: ['#3f3b2e', '#857a5e', '#55533f'], shrub: '#403d2f', sh: 45, d: '#34322a', da: 0.7 },
-  wash: { c: '#57543f', m: ['#3f4334', '#8f8670', '#5a7044'], shrub: '#3c4232', sh: 60, d: '#30352a', da: 0.75 },
+  wash: { c: '#57543f', m: ['#3f4334', '#8f8670', '#5a7044'], shrub: '#3c4232', sh: 60, d: '#30352a', da: 0.75, bed: true },
   delta: { c: '#5f6a49', m: ['#465538', '#76894f', '#958b74'], shrub: '#3f4e34', sh: 55, d: '#34412c', da: 0.65 },
   mud: { c: '#a8998a', m: ['#928472', '#b8ab95'] },
   track: { c: '#e2d9c6', m: ['#d6ccb7'] },
@@ -59,11 +59,11 @@ const FINISH: Record<string, Finish> = {
   rock: { c: '#8f877b', m: ['#7a7368', '#a39a8c'] },
   dirt: { c: '#a99276', m: ['#957f63', '#b9a386'] },
 };
-type Paint = { base: RGB; mott: RGB[]; shrub: RGB | null; sh: number; seed: number; det: RGB; da: number };
+type Paint = { base: RGB; mott: RGB[]; shrub: RGB | null; sh: number; seed: number; det: RGB; da: number; bed: boolean };
 function paintOf(f: { m?: unknown; c?: unknown; shrubs?: unknown }, seed: number): Paint {
   const fin = FINISH[String(f.m ?? '')] ?? FINISH.playa;
   const base = typeof f.c === 'string' && /^#[0-9a-f]{6}$/i.test(f.c) ? rgb(f.c) : rgb(fin.c);
-  return { base, mott: fin.m.map(rgb), shrub: fin.shrub ? rgb(fin.shrub) : null, sh: num(f.shrubs, fin.sh ?? 0), seed, det: rgb(fin.d ?? fin.c), da: fin.da ?? 0 };
+  return { base, mott: fin.m.map(rgb), shrub: fin.shrub ? rgb(fin.shrub) : null, sh: num(f.shrubs, fin.sh ?? 0), seed, det: rgb(fin.d ?? fin.c), da: fin.da ?? 0, bed: fin.bed ?? false };
 }
 /** A finish's colour at a point: base, broken into soft patches of its mottle colours, plus a little grain. */
 function paintAt(p: Paint, x: number, z: number, amount: number): RGB {
@@ -197,7 +197,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const tc = new THREE.Color();
   terrainColor(tc, base, 0, base, 0, 0);
   const gBase: RGB = typeof P.ground === 'string' && /^#/.test(P.ground) ? rgb(P.ground) : [tc.r, tc.g, tc.b];
-  const groundP: Paint = { base: gBase, mott: [mul(gBase, 0.92), mul(gBase, 1.05), mix(gBase, [0.6, 0.6, 0.6], 0.18)], shrub: null, sh: 0, seed: seed + 1, det: mul(gBase, 0.82), da: 0.3 };
+  const groundP: Paint = { base: gBase, mott: [mul(gBase, 0.92), mul(gBase, 1.05), mix(gBase, [0.6, 0.6, 0.6], 0.18)], shrub: null, sh: 0, seed: seed + 1, det: mul(gBase, 0.82), da: 0.3, bed: false };
   const bare = isBare((m.state as { ground?: { palette?: string } }).ground?.palette), bareGround = (x: number, z: number): RGB => { terrainColor(tc, base, 0, base, x, z); return [tc.r, tc.g, tc.b]; };   // scraped and worn as the ground inside
   const areas: Area[] = (Array.isArray(P.areas) ? P.areas : []).flatMap((f, i) => { const o = f as Record<string, unknown>; const poly = W(pointsOf(o.pts)); if (poly.length < 3) return []; const edge = num(o.edge, 30); return [{ poly, bb: bbox(poly, edge), p: paintOf(o, seed + 11 + i), edge }]; });
   const goesOn = landGoesOn(), on = (path: V2[]): { path: V2[]; ends: V2[][] } => (goesOn ? pathBeyond(path, cx, cz, R) : { path, ends: [] });
@@ -314,12 +314,14 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         const o0 = cuts[k - 1], o1 = cuts[k], mid = (o0 + o1) / 2, track = s.tracks.some((t) => Math.abs(t - mid) < s.trackW / 2 + 1e-6);
         bands.push({ o0, o1, det: track ? NO_DET : [s.p.det[0], s.p.det[1], s.p.det[2], s.p.da], col: track ? (x, z) => mix(s.trackC, paintAt(s.p, x, z, mottle), 0.45) : (x, z, o) => { const c = paintAt(s.p, x, z, mottle); return mix(c, colourAt(x, z, 0), sstep(hw * 0.55, hw * 1.05, Math.abs(o)) * 0.6); } });
       }
-      ribbon(b, s.path, bands, 0.05, s.w * 0.3, seed + 101 + i, rect, 18, (x, z) => s.ends.reduce((w, [at]) => w * (0.3 + 0.7 * sstep(0, 420, Math.hypot(x - at[0], z - at[1]))), 1));   // towards an end that nobody gave, it runs out into the bed
+      ribbon(b, s.path, bands, 0.05, s.w * 0.3, seed + 101 + i, rect, 18, (x, z) => (s.p.bed ? s.ends : []).reduce((w, [at]) => w * (0.3 + 0.7 * sstep(0, 420, Math.hypot(x - at[0], z - at[1]))), 1));   // towards an end that nobody gave, a stream runs out into its bed
       if (goesOn) over.add(b, cx, cz, OVER_M);
-      // past what is given: on in bends, narrower and more and more as the land it crosses, and gone after a few kilometres
+      // past what is given a stream bed goes on in bends, narrower; anything else straight on, as wide as it is. Both more and more
+      // as the land they cross, and gone after a few kilometres
       for (const run of s.ends) {
         const [x0, z0] = run[0], gone = (x: number, z: number, to: number) => sstep(0, to, Math.hypot(x - x0, z - z0)), plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3);
         const col = (x: number, z: number, o: number) => mix(colourAt(x, z, 0, farSea, [], 1), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
+        if (!s.p.bed) { ribbon(over, straightBeyond(run), bands.map((q) => ({ ...q, col: (x, z, o) => mix(q.col(x, z, o), colourAt(x, z, 0, farSea, [], 1), gone(x, z, 2400)), det: ink })), 0.05, 0, 0, rect, Infinity); continue; }
         ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col, det: ink }, { o0: 0, o1: hw, col, det: ink }], 0.05, 0, 0, rect, Infinity, (x, z) => 0.5 - 0.3 * gone(x, z, 3500));
       }
       if (goesOn) b.within(cx, cz, R); if (!b.tris) return;
@@ -515,7 +517,7 @@ void main(){
   vec4 p = projectionMatrix * viewMatrix * vec4(wp, 1.0);
   // a fixed depth just in front of the sky dome (sky-depth.ts), nearer ranges a hair in front of farther ones, the foot below
   // the horizon behind the land that goes on past the view (beyond.ts)
-  float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${BEHIND.foot.toExponential()} : -far.z * ${RANGE_STEP.toExponential()});
+  float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${STACK.foot.toExponential()} : ${STACK.ranges.toExponential()} - far.z * ${RANGE_STEP.toExponential()});
   p.z = zn * p.w;
   gl_Position = p;
   vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vGoes = far.z > 0.0 ? 0.0 : D; vRises = e + 2.0 * sqrt(camH * uK); vFarTo = wp - cameraPosition;${sea ? ' vWater = water;' : ''}
