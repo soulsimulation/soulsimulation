@@ -516,7 +516,7 @@ function footSea(m: WorldModel, wet: { from: number; to: number } | null): V2[] 
  *  them (#10774); `stands` is the slope's normal, none where a thing keeps the light it is painted with. */
 const PANO_VERT = (sea: number, relief: boolean) => /* glsl */`
 attribute vec3 color;
-${relief ? 'attribute vec3 stands;\nvarying vec3 vStands;\n' : ''}${sea ? 'attribute vec3 water;\nvarying vec3 vWater;\n' : ''}attribute vec4 far;       // x: distance (m; < 0 = skirt row: fraction of the horizon distance), y: haze multiplier, z: depth layer, w: how much of it covers what lies behind (left out, it is 1); 2 more on a mountain's rock
+${relief ? 'attribute vec3 stands;\nvarying vec3 vStands;\nvarying float vTall;\n' : ''}${sea ? 'attribute vec3 water;\nvarying vec3 vWater;\n' : ''}attribute vec4 far;       // x: distance (m; < 0 = skirt row: fraction of the horizon distance), y: haze multiplier, z: depth layer, w: how much of it covers what lies behind (left out, it is 1); 2 more on a mountain's rock
 uniform float uBase, uK, uSkirtMin, uSkyDepth;
 varying vec3 vColor;
 varying float vD, vHz, vW, vThere, vGoes, vRises;
@@ -538,7 +538,7 @@ void main(){
   float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${STACK.foot.toExponential()} : ${STACK.ranges.toExponential()} - far.z * ${RANGE_STEP.toExponential()});
   p.z = zn * p.w;
   gl_Position = p;
-  vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vGoes = far.z > 0.0 ? 0.0 : D; vRises = e + 2.0 * sqrt(camH * uK); vFarTo = wp - cameraPosition;${relief ? ' vStands = stands;' : ''}${sea ? ' vWater = water;' : ''}
+  vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vGoes = far.z > 0.0 ? 0.0 : D; vRises = e + 2.0 * sqrt(camH * uK); vFarTo = wp - cameraPosition;${relief ? ' vStands = stands; vTall = position.y;' : ''}${sea ? ' vWater = water;' : ''}
 }`;
 const PANO_FRAG = (sea: number, relief: boolean) => /* glsl */`
 uniform vec3 fogColor;
@@ -549,7 +549,7 @@ uniform vec3 uGroundLit;
 varying vec3 vColor;
 varying float vD, vHz, vW, vThere, vGoes, vRises;
 varying vec3 vFarTo;
-${relief ? 'varying vec3 vStands;\nuniform vec3 uSunFar, uSkyLit, uSunAt, uRock;\n' : ''}${sea ? `varying vec3 vWater;
+${relief ? 'varying vec3 vStands;\nvarying float vTall;\nuniform vec3 uSunFar, uSkyLit, uSunAt, uRock;\nuniform float uShade;\n' : ''}${sea ? `varying vec3 vWater;
 uniform vec2 uSea[${sea}];
 uniform float uBase, uK;
 // how much of the place where this ray meets the smooth earth is sea: 0 to 1, soft over the ground that one point covers
@@ -576,11 +576,11 @@ ${relief ? `  vec3 air = uHaze * uLight; float thick = 1.0;
     // before it has something of the sky low down, as that is just now
     vec3 n = normalize(vStands); float grey = dot(vColor, vec3(0.2126, 0.7152, 0.0722));
     float dims = 1.0;   // under the look's own sky: as much as it dims all far land (rendering/look/sky/dome.ts)
-    c = vColor * min(uSkyLit * (0.38 + 0.42 * n.y), vec3(uLight)) + (0.3 * vColor + uRock * grey * 3.75 / (1.0 + 14.7 * grey)) * uSunFar * max(dot(n, uSunAt), 0.0); c *= dims;
+    c = vColor * min(uSkyLit * (0.38 + 0.42 * n.y), vec3(uLight)) + (0.3 * vColor + uRock * grey * 3.75 / (1.0 + 14.7 * grey)) * uSunFar * (max(dot(n, uSunAt), 0.0) * smoothstep(uShade - 150.0, uShade + 450.0, vTall)); c *= dims;   // the earth's shadow climbs it from the foot
     if (uFarReach > 0.0) air = mix(air, uFarSky, 0.15);
     // toward a low sun the air itself shines, most where it lies thickest, low down: a range there is a pale shape, darkest along its crest
     float toSun = max(dot(normalize(vFarTo), uSunAt), 0.0); toSun *= toSun; toSun *= toSun * min(uSunFar.r * 3.0, 1.0);
-    air += uSunFar * (0.45 * toSun * dims); thick += toSun * (0.3 + 1.4 * exp(-max(vRises, 0.0) * vD / 450.0));
+    air += uSunFar * (0.45 * toSun * dims); thick += toSun * (0.3 + 1.75 * exp(-max(vTall, 0.0) / 450.0));
   }
 ` : ''}  // the long-range haze, then the scene's own air (the same exp² fog as every lit thing, up to the view's reach)
   float farF = (1.0 - exp(-vD / uVis)) * vHz;${relief ? '\n  farF = 1.0 - pow(1.0 - min(farF, 0.94), thick);' : ''}
@@ -705,7 +705,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);
   const haze = rgb(isHex(P.haze) ? P.haze : '#c6d6e2');
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uBase: { value: m.constants.base }, uK: { value: FALLS }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: num(P.visibility, 70000) }, uLight: { value: 1 }, uNearCap: { value: AIR_CAP_M }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
-  const hour = { uSunLit: { value: new THREE.Color() }, uSunFar: { value: new THREE.Color() }, uSkyLit: { value: new THREE.Color(1, 1, 1) }, uSunAt: { value: new THREE.Vector3(0, 1, 0) }, uRock: { value: new THREE.Vector3(...mul(ground, 1 / Math.max(1e-3, ground[0] * 0.2126 + ground[1] * 0.7152 + ground[2] * 0.0722))) } }; if (goesOn) Object.assign(uniforms, hour);
+  const hour = { uSunLit: { value: new THREE.Color() }, uSunFar: { value: new THREE.Color() }, uSkyLit: { value: new THREE.Color(1, 1, 1) }, uSunAt: { value: new THREE.Vector3(0, 1, 0) }, uShade: { value: -600 }, uRock: { value: new THREE.Vector3(...mul(ground, 1 / Math.max(1e-3, ground[0] * 0.2126 + ground[1] * 0.7152 + ground[2] * 0.0722))) } }; if (goesOn) Object.assign(uniforms, hour);
   if (sea) (uniforms as Record<string, { value: unknown }>).uSea = { value: sea.map(([x, z]) => new THREE.Vector2(x, z)) };
   Object.assign(uniforms, FAR_SKY, { uSkyDepth: SKY_DEPTH }); (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
   const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT(sea?.length ?? 0, goesOn), fragmentShader: PANO_FRAG(sea?.length ?? 0, goesOn), uniforms, fog: true, side: THREE.DoubleSide, ...(goesOn && { blending: THREE.CustomBlending, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }) });   // solid (drawn before the sky), but thin at the ranges' foot
@@ -727,7 +727,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     if (now - found > 1000) { found = now; lights = []; scene.traverse((o) => { const L = o as THREE.Light; if (L.isLight && L.visible) lights.push(L); }); }
     more.setRGB(0, 0, 0); lit.setRGB(0, 0, 0); hour.uSunLit.value.setRGB(0, 0, 0); hour.uSunFar.value.setRGB(0, 0, 0); let most = 0;   // uSunFar: a low sun's light is twice as warm out there, having come and gone through the air
     for (const L of lights) {
-      if ((L as THREE.DirectionalLight).isDirectionalLight) { const d = L as THREE.DirectionalLight; sun.setFromMatrixPosition(d.matrixWorld).sub(tmpV.setFromMatrixPosition(d.target.matrixWorld)).normalize(); lit.add(tmp.copy(d.color).multiplyScalar(d.intensity * Math.max(0, sun.y))); if (d.castShadow && d.intensity > most) { most = d.intensity; hour.uSunAt.value.copy(sun); hour.uSunLit.value.copy(d.color).multiplyScalar(d.intensity / Math.PI); hour.uSunFar.value.copy(hour.uSunLit.value).multiply(d.color); } }
+      if ((L as THREE.DirectionalLight).isDirectionalLight) { const d = L as THREE.DirectionalLight; sun.setFromMatrixPosition(d.matrixWorld).sub(tmpV.setFromMatrixPosition(d.target.matrixWorld)).normalize(); lit.add(tmp.copy(d.color).multiplyScalar(d.intensity * Math.max(0, sun.y))); if (d.castShadow && d.intensity > most) { most = d.intensity; hour.uSunAt.value.copy(sun); hour.uSunLit.value.copy(d.color).multiplyScalar(d.intensity / Math.PI); hour.uSunFar.value.copy(hour.uSunLit.value).multiply(d.color); hour.uShade.value = (d.userData.shadeM as number | undefined) ?? -600; } }
       else if ((L as THREE.HemisphereLight).isHemisphereLight) { lit.add(tmp.copy(L.color).multiplyScalar(L.intensity)); const share = (L.userData.skyShare as number | undefined) ?? 1; if (share > 0 && share < 1) more.add(tmp.multiplyScalar(1 / share - 1)); }
       else if ((L as THREE.AmbientLight).isAmbientLight) lit.add(tmp.copy(L.color).multiplyScalar(L.intensity));
     }

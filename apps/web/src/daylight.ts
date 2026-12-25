@@ -157,6 +157,7 @@ export class Daylight {
     const key = datetime ? `${datetime}|${siteNorthOffset()}` : 'none';
     if (key === this.key) return;
     this.key = key;this.datetime=datetime;this.hemi.userData.skyShare=this.skyShare; // for what has no sky map (gen-mesh/scenery.mesh.ts)
+    this.sun.userData.shadeM = -600;
     if (!datetime) { // no clock yet: a soft midday so the camp reads
       this.daylightFactor=null;
       this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(20, 35, 15));
@@ -174,6 +175,8 @@ export class Daylight {
     const dir = new THREE.Vector3(...pos.direction);
     if (dir.y < 0.05) dir.y = 0.05; // below the horizon: keep the shadow camera sane; intensity goes to ~0 anyway
     this.sun.position.copy(this.sun.target.position).addScaledVector(dir.normalize(), 80);
+    // how high the earth's own shadow reaches, in metres (below 0: not yet up from the plain): mountains stand in the sun a few minutes longer, then no more, though the lamp stays up
+    this.sun.userData.shadeM = pos.elevationDeg < 0 ? 970 * pos.elevationDeg ** 2 : -600 * Math.min(1, pos.elevationDeg);
     this.sun.intensity = 2.6 * f.daylight * this.lookScale.sun;
     this.sun.color.copy(SUN_WHITE).lerp(SUN_WARM, f.warmth * 0.7);
     // night stays readable: a moonlit fill rather than black
