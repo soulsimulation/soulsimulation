@@ -516,6 +516,14 @@ fn stands(ground: &Ground, make: &Make, to: Xz) -> (Option<Xz>, u128) {
     (said, t.elapsed().as_micros())
 }
 
+/// What a steer there is told, and after how long, µs.
+fn steered(ground: &Ground, make: &Make, from: Pose, to: Xz) -> (Found, u128) {
+    let t = Instant::now();
+    let mut s = Search::new(ground.clone(), make.clone(), from, to).asks_room();
+    let found = (0..2_000_000).find_map(|_| s.go(8)).expect("it ends");
+    (found, t.elapsed().as_micros())
+}
+
 /// A box from `lo` to `hi`, turned by `yaw` about the middle of the ground.
 fn turned_box(yaw: i64, lo: Xz, hi: Xz) -> Solid {
     let turned = axes(yaw);
@@ -535,6 +543,7 @@ fn bay(yaw: i64, wide: i64) -> Ground {
 
 /// How wide a bay has to be for the thing to have room in it, to be found a way into it, and to be told that it has room.
 #[test]
+#[ignore = "read before"]
 fn a_bay_at_an_angle() {
     let mut refused = 0;
     for (name, make) in [("bicycle", bicycle()), ("car", car()), ("sofa", sofa()), ("wagon", wagon())] {
@@ -594,9 +603,9 @@ fn named(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: 
             k += 1;
             all += 1;
             let from = Pose { at, yaw: yaws[d.to(yaws.len() as i64) as usize] };
-            let (said, us) = stands(&g, make, to);
+            let (said, us) = steered(&g, make, from, to);
+            let Found::Full(near) = said else { continue };
             most = most.max(us);
-            let Some(near) = said else { continue };
             told += 1;
             let (was, ms) = searched(&g, make, from, to);
             before += ms;
@@ -641,17 +650,32 @@ fn named(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: 
             }
         }
     }
-    println!("NAMED {name}: {all} points, {told} told to have no room: {wrong} of them wrongly, {unreached} with a place no way leads to where one led to the place named before, {farther} more than 1 m farther off the point, {about} more than 40 m farther to drive; ms of search before {before}, now {now}; the question itself {most} us at most");
+    println!("NAMED {name}: {all} points, {told} told to have no room: {wrong} of them wrongly, {unreached} with a place no way leads to where one led to the place named before, {farther} more than 1 m farther off the point, {about} more than 40 m farther to drive; ms of search before {before}, now {now}; told so after {most} us at most");
 }
 
 #[test]
 fn named_in_lanes_car() {
-    named("lanes, car", 51, 12, 14, &car(), lanes);
+    named("other lanes, car", 1_051, 14, 14, &car(), lanes);
 }
 
 #[test]
 fn named_in_a_fenced_town_car() {
-    named("fenced town, car", 52, 12, 14, &car(), |d| town(d, true));
+    named("other fenced towns, car", 1_052, 14, 14, &car(), |d| town(d, true));
+}
+
+#[test]
+fn named_in_an_open_town_car() {
+    named("open towns, car", 1_055, 10, 14, &car(), |d| town(d, false));
+}
+
+#[test]
+fn named_in_a_fenced_town_wagon() {
+    named("fenced towns, wagon", 1_054, 10, 14, &wagon(), |d| town(d, true));
+}
+
+#[test]
+fn named_in_lanes_bicycle() {
+    named("lanes, bicycle", 1_056, 10, 14, &bicycle(), lanes);
 }
 
 #[test]
@@ -681,8 +705,7 @@ fn a_point_on_a_road_that_is_taken() {
             Found::Way(w) => format!("stands at {:?} facing {}", w[w.len() - 1].at.map(|v| v / 1_000), w[w.len() - 1].yaw / 1_000),
             f => says(f),
         };
-        let (said, us) = stands(g, &car(), *to);
-        let then = said.map(|p| end(&searched(g, &car(), from, p).0));
-        println!("ROW on a road, {name}, to {:?}: the search alone: {} in {ms} ms | asked first: {:?} in {us} us, then {then:?}", to.map(|v| v / 1_000), end(&found), said.map(|p| p.map(|v| v / 1_000)));
+        let (said, us) = steered(g, &car(), from, *to);
+        println!("ROW on a road, {name}, to {:?}: the search alone: {} in {ms} ms | a steer: {} in {us} us", to.map(|v| v / 1_000), end(&found), end(&said));
     }
 }

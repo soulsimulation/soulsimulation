@@ -536,7 +536,9 @@ is room for all of its size, and beside it for each rider to step off (but for t
 on ground level enough for it, in bends no tighter than its turning circle. With no such way the
 steer is refused `no-way-for-its-size`, naming its size, how wide a way it needs with its riders stepping off beside it, and
 the nearest place a way was found to, and nothing moves; at a point where it has no room whichever way it faces it is refused
-so at once, before any way is looked for, and named the nearest place that has; where none was found by the act's deadline, or within what one search may read, it is refused
+so at once, before any way is looked for, and named the nearest place that has, on the same side of a wall or a fence where
+there is one, or the road beside it. A point on a road is come to in the lane beside it: there this is asked only once no way
+was found by the roads. Where none was found by the act's deadline, or within what one search may read, it is refused
 `no-way-in-time`, which says that there may be one all the same. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, or 20 s for another vehicle that drives by or, of two in each other's way, goes first; then it looks for

@@ -151,11 +151,6 @@ impl Seek {
         }
     }
 
-    /// Whether the thing has room at the point at all, to be asked first.
-    pub fn stand(&self) -> Stand {
-        Stand::new(self.ground.clone(), self.make.clone(), self.to)
-    }
-
     /// Goes on by `slice` poses at most, and by [`BLOCKS_A_POSE`] blocks of the ground for each: what it came to, once
     /// that is known. Where a slice ends changes nothing of what is found.
     pub fn go(&mut self, slice: usize) -> Option<Found> {
@@ -757,6 +752,12 @@ pub struct Stand {
     /// The places to judge: the point and close about it, [`Stand::HERE`] of them, then those about it, the nearest first.
     places: Vec<Xz>,
     next: usize,
+    /// The open ground nearest to the point, once those at the point have none: the side of a fence it lies on.
+    side: Option<Xz>,
+    /// On that side the nearest place in the middle of a road, and how far that is: it is come to there though the road be
+    /// too narrow to turn in. And the nearest place beyond where it has room.
+    road: Option<(i64, Xz)>,
+    over: Option<Xz>,
 }
 
 impl Stand {
@@ -778,8 +779,7 @@ impl Stand {
                 places.push([to[0] + x * by, to[1] + z * by]);
             }
         }
-        // To a tenth of a metre, as a place is named to whoever steers.
-        let round = to.map(|v| (v + 50_000).div_euclid(100_000) * 100_000);
+        let round = Stand::named(to);
         let most = Stand::ABOUT / SQUARE;
         let mut about: Vec<(i64, Xz)> = (-most..=most)
             .flat_map(|x| (-most..=most).map(move |z| [x, z]))
@@ -794,23 +794,80 @@ impl Stand {
             make,
             places,
             next: 0,
+            side: None,
+            road: None,
+            over: None,
         }
     }
 
+    /// To a tenth of a metre, as a place is named to whoever steers.
+    fn named(p: Xz) -> Xz {
+        p.map(|v| (v + 50_000).div_euclid(100_000) * 100_000)
+    }
+
+    /// The nearest place in the middle of a road on the point's side, where it has room facing some way.
+    fn on_road(&self) -> Option<(i64, Xz)> {
+        let p = self.places[0];
+        let pieces = self.ground.roads.iter().flat_map(|r| r.line.windows(2));
+        let middles = pieces.map(|w| Stand::named(on_line(p, [w[0], w[1]])));
+        let by_far = middles.map(|q| (len([q[0] - p[0], q[1] - p[1]]), q));
+        let room = |at| {
+            let mut yaws = (0..360_000).step_by(15_000);
+            yaws.any(|yaw| self.ground.clear(&self.make, Pose { at, yaw }))
+        };
+        by_far
+            .filter(|(far, q)| *far <= Stand::ABOUT && !self.beyond(*q) && room(*q))
+            .min()
+    }
+
+    /// The open ground nearest to the point, within two metres of it.
+    fn beside(&self) -> Option<Xz> {
+        let about = |far: i64| {
+            (0..16).map(move |k| put(self.places[0], axes(k * 22_500), [0, far * 100_000]))
+        };
+        (0..=20).flat_map(about).find(|p| self.ground.open(*p))
+    }
+
+    /// Whether `at` lies beyond a wall or a fence from there: no straight line leads to it over open ground. By how long a
+    /// way it is come to then nobody knows yet.
+    fn beyond(&self, at: Xz) -> bool {
+        let Some(side) = self.side else {
+            return false;
+        };
+        let d = [0, 1].map(|k| at[k] - side[k]);
+        let n = len(d) / (SQUARE / 2) + 1;
+        (1..n).any(|k| !self.ground.open([0, 1].map(|i| side[i] + d[i] / n * k)))
+    }
+
     /// Judges `slice` places on. `Some(None)`: a way there is to be looked for. `Some` of a place: it has no room at the
-    /// point whichever way it faces, and that is the nearest where it has room whichever way it comes.
+    /// point whichever way it faces, and that is the nearest where it has room whichever way it comes: on the point's side of
+    /// a wall or a fence, if there is one, or on a road there if that is nearer.
     pub fn go(&mut self, slice: usize) -> Option<Option<Xz>> {
         for _ in 0..slice {
             let Some(&at) = self.places.get(self.next) else {
-                return Some(None);
+                return Some(self.road.map(|r| r.1).or(self.over));
             };
+            if self.next == Stand::HERE {
+                self.side = self.beside();
+                self.road = self.on_road();
+            }
             let room = |yaw| self.ground.clear(&self.make, Pose { at, yaw });
             if self.next < Stand::HERE {
                 if (0..360_000).step_by(5_000).any(room) {
                     return Some(None);
                 }
-            } else if (0..360_000).step_by(15_000).all(room) {
-                return Some(Some(at));
+                self.next += 1;
+                continue;
+            }
+            let far = len([at[0] - self.places[0][0], at[1] - self.places[0][1]]);
+            if let Some((_, road)) = self.road.filter(|(by, _)| *by <= far) {
+                return Some(Some(road));
+            }
+            if (0..360_000).step_by(15_000).all(room) {
+                if !self.beyond(at) {
+                    return Some(Some(at));
+                }
+                self.over.get_or_insert(at);
             }
             self.next += 1;
         }

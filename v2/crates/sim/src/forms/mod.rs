@@ -1681,19 +1681,14 @@ impl Forms {
         self.crowded.get(run).map(|c| c.until)
     }
 
-    /// The bodies on their way to a place of `thing` their runs hold (#10182): the walk or the sitting down is ahead.
-    pub fn comers(&self, thing: Id) -> impl Iterator<Item = Id> + '_ {
+    /// The first body on its way to a place of `thing` its run holds (#10182): its walk or its sitting down is ahead.
+    pub fn coming(&self, thing: Id) -> Option<Id> {
         self.slot_runs
             .range((thing, 0)..=(thing, u64::MAX))
             .flat_map(|(_, runs)| runs)
             .filter_map(|r| self.runs.get(r))
-            .filter(|fr| on_its_way(fr))
+            .find(|fr| on_its_way(fr))
             .map(|fr| fr.body)
-    }
-
-    /// The first of them.
-    pub fn coming(&self, thing: Id) -> Option<Id> {
-        self.comers(thing).next()
     }
 
     /// Whether every place of the seat of `thing` in `slot` is held or reserved by someone other than `body`: a body

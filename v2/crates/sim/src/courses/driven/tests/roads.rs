@@ -4,6 +4,7 @@ use super::*;
 
 mod lanes;
 mod read;
+mod room;
 
 fn road(line: &[[i64; 2]], wide: i64) -> Road {
     Road {
