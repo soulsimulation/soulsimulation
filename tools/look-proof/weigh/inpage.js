@@ -64,6 +64,16 @@
 
   const add = (o, k, b, n = 1) => { const x = (o[k] ??= { n: 0, MB: 0 }); x.n += n; x.MB += b / 1e6; };
   const dups = (list) => { const by = new Map(); for (const o of list) if (o.sig && o.bytes > 1000) { const k = `${o.sig}|${o.w}x${o.h}|${o.f}|${o.target}`; (by.get(k) ?? by.set(k, []).get(k)).push(o); } const twice = [...by.values()].filter((l) => l.length > 1); return { groups: twice.length, extra: twice.reduce((n, l) => n + l.length - 1, 0), extraMB: twice.reduce((n, l) => n + l.slice(1).reduce((m, o) => m + o.bytes, 0), 0) / 1e6, largest: twice.map((l) => ({ times: l.length, MB: +(l[0].bytes / 1e6).toFixed(2), what: l[0].w ? `${l[0].w}x${l[0].h} ${l[0].src}` : `${l[0].kind} ${[...(l[0].names ?? [])]}` })).sort((a, b) => b.MB * (b.times - 1) - a.MB * (a.times - 1)).slice(0, 12) }; };
+  // Which things hold the pictures that no draw of this view used: by thing, with its distance and why it is not drawn.
+  W.unseen = () => { const e = window.__soulsEntity, r = e?.renderer, by = new Map(), done = new Set(); if (!r) return null;
+    const s = GLs.get(r.getContext()), eye = e.camera.position, all = { n: 0, MB: 0, found: 0 }; for (const o of s.tex.values()) if (o.bytes && !o.surface && !o.seen) { all.n++; all.MB += o.bytes / 1e6; }
+    const things = new Map(); for (const [id, d] of e.layer?.drawn ?? []) if (d?.obj) things.set(d.obj, id);
+    const visit = (o, own, shown) => { const id = things.get(o); if (id) own = { id, obj: o }; shown &&= o.visible;
+      for (const m of o.material ? [o.material].flat() : []) for (const [slot, t] of Object.entries(m)) { if (!t?.isTexture) continue; const c = s.tex.get(r.properties.get(t).__webglTexture); if (!c || c.surface || c.seen) continue;
+        const first = !done.has(c); done.add(c); if (first) { all.found += c.bytes / 1e6; } const k = own ? own.id : 'no thing: ' + (o.name || o.parent?.name || o.type), x = by.get(k) ?? by.set(k, { MB: 0, n: 0, slots: {}, shown: false }).get(k); x.shown ||= shown; if (!first) continue;
+        x.MB += c.bytes / 1e6; x.n++; x.slots[slot + ' ' + c.w] = (x.slots[slot + ' ' + c.w] ?? 0) + 1; if (own && !x.far) { x.far = +own.obj.getWorldPosition(eye.clone()).distanceTo(eye).toFixed(1); x.name = own.obj.name || own.obj.userData?.ref || own.obj.userData?.kind || ''; } }
+      for (const c of o.children) visit(c, own, shown); };
+    visit(e.scene, null, true); return { all, things: [...by].map(([id, x]) => ({ id, ...x, MB: +x.MB.toFixed(1) })).sort((a, b) => b.MB - a.MB).slice(0, 150) }; };
   W.report = () => { const out = []; for (const [gl, s] of GLs) {
     const tex = [...s.tex.values()].filter((o) => o.bytes), pics = tex.filter((o) => !o.surface), buf = [...s.buf.values()].filter((o) => o.bytes), r = { canvas: `${gl.canvas?.width}x${gl.canvas?.height}`, pictures: {}, surfaces: {}, shapes: {}, bySize: {}, formats: {} };
     if (!tex.length && !buf.length) continue;

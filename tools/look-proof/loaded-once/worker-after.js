@@ -21,17 +21,18 @@ async function decodeImages(buf, n) {
   } catch (e) { return []; }
 }
 // Header waits include the native connection queue shared with page asset downloads; allow a finite minute.
-// #10596: a request that hangs is asked for again beside it after 4 s, but only once the host has been silent that long:
-// while it sends anything, a file is waiting its turn on a slow line. A file that waits QUEUE_MS is asked for in any case.
-// The browser's cache holds a second request for the same address back until the first has its answer (up to 20 s), and
-// when that one is cut off, throws away the copy the first is writing. So the second goes past the cache (no-store).
+// The second request starts after 4 s: to the world's own copy when the first went to the CDN, else to the same address.
+// #10596: to the same address only once the world has been silent that long (while it sends anything, a file is waiting its
+// turn on a slow line), or after QUEUE_MS in any case. Chromium's cache holds a second request for the same address back
+// for up to 20 s, and cutting that one off throws away the copy the first is writing. So it goes past the cache (no-store).
 // Body deadlines measure twelve seconds of inactivity,
 // not total transfer time, so a slow connection that keeps delivering bytes can finish without a size/quality change.
 const HEDGE_MS = 4000, QUEUE_MS = 20000, HEADER_WAIT_MS = 60000, STALL_MS = 12000;
 // #10314: a CDN that sends heads and then no bytes. Until it has sent the first byte of any file of this page, a body
 // waits only as long as a head does; after that a file may wait its turn on a slow line, and only STALL_MS holds.
 let cdnSends = false;
-const running = new Map(), heard = { cdn: 0, own: 0 };   // when each host last sent this worker anything
+let heard = 0;   // when the world itself, not the CDN, last sent this worker anything
+const running = new Map();
 const abortError = () => new DOMException('asset request aborted', 'AbortError');
 function cancelResponse(r) { try { if (r.body) void r.body.cancel().catch(() => {}); } catch (_) {} }
 function headers(run, job) {
@@ -51,7 +52,7 @@ function headers(run, job) {
     Promise.resolve().then(() => { ctl.signal.throwIfAborted(); return run(ctl.signal); }).then((r) => {
       // A failed hedge must not beat a successful sibling that is still waiting for its headers.
       if (!r.ok) { const e = Object.assign(new Error('HTTP ' + r.status), { status: r.status }); cancelResponse(r); finish(e); ctl.abort(e); }
-      else { heard[run.cdn ? 'cdn' : 'own'] = Date.now(); finish(null, r); }
+      else { if (!run.cdn) heard = Date.now(); finish(null, r); }
     }, (e) => finish(e));
   });
   return { ctl, promise };
@@ -67,10 +68,10 @@ function hedged(a, b, job) {
     const lose = (e) => { if (--out === 0 && !settled) { settled = true; clearTimeout(timer); reject(e); } };
     const launch = (run, i) => { const r = headers(run, job); ctl[i] = r.ctl; r.promise.then(win(i), lose); };
     launch(a, 0);
-    const host = a.cdn ? 'cdn' : 'own', began = Date.now();
+    const began = Date.now();
     const look = () => {
       if (settled) return;
-      const now = Date.now(), left = Math.min(heard[host] + HEDGE_MS, began + QUEUE_MS) - now;
+      const left = a.cdn ? 0 : Math.min(heard + HEDGE_MS, began + QUEUE_MS) - Date.now();
       if (left > 0) { timer = setTimeout(look, left); return; }
       out++; launch(b, 1);
     };
@@ -97,7 +98,7 @@ async function body(id, got, max, job) {
       const { done, value } = await Promise.race([reader.read(), stopped]); if (done) break;
       if (!value.byteLength) continue;
       if (got.cdn) cdnSends = true;
-      heard[got.cdn ? 'cdn' : 'own'] = Date.now();
+      else heard = Date.now();
       arm(); loaded += value.byteLength;
       if (loaded > max) { stop(new Error('asset length mismatch')); return null; }
       parts.push(value);
