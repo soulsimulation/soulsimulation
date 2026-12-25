@@ -140,6 +140,19 @@ export function strayBeyond(run: readonly V2[], seed: number, to = 4000): V2[] {
   for (let d = 60; d < to; d *= 1.08) { const off = stray(d, seed) * 0.16 - from * Math.min(1, 200 / d); out.push([x0 + ux * d - uz * off, z0 + uz * d + ux * off]); }
   return out;
 }
+/** An outline given in a few straight pieces, without its corners where it lies outside a rectangle (the world's own ground); inside and
+ *  at the edge every point keeps its place, and so do the far ends. */
+export function roundPast(poly: V2[], [x0, z0, x1, z1]: readonly [number, number, number, number]): V2[] {
+  const out = ([x, z]: V2) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1)), NEAR = 12_000, STEP = 40, LEAD = 1000, pts: V2[] = [];
+  poly.forEach((a, i) => {
+    const b = poly[(i + 1) % poly.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]), na = out(a) < NEAR, nb = out(b) < NEAR; pts.push(a);
+    if ((!na && !nb) || (!out(a) && !out(b))) return;
+    for (let n = Math.ceil(l / STEP), k = 1; k < n; k++) { const d = (l * k) / n; if ((na && nb) || (na ? d : l - d) < LEAD) pts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]); }
+  });
+  const n = pts.length, give = pts.map((p, i) => { const o = out(p), next = (k: number) => Math.hypot(p[0] - pts[k][0], p[1] - pts[k][1]) <= STEP * 1.01; return o < NEAR && next((i + 1) % n) && next((i + n - 1) % n) ? 0.5 * Math.min(1, o / 150) : 0; });
+  let now = pts; for (let pass = 0; pass < 60; pass++) now = now.map((p, i) => { const w = give[i]; if (!w) return p; const a = now[(i + n - 1) % n], b = now[(i + 1) % n]; return [p[0] + ((a[0] + b[0]) / 2 - p[0]) * w, p[1] + ((a[1] + b[1]) / 2 - p[1]) * w]; });
+  return now;
+}
 /** A shore as it goes on past what is given: not ruled to the horizon, but in ever wider bays. `from`: metres from the middle inside
  *  which nothing moves. */
 export function waverBeyond(poly: V2[] | null, cx: number, cz: number, from: number, seed: number): V2[] | null {

@@ -21,7 +21,7 @@ import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
-import { BEHIND, beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, landGoesOn, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, strayBeyond, waverBeyond } from './beyond.ts';
+import { BEHIND, beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, landGoesOn, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, roundPast, strayBeyond, waverBeyond } from './beyond.ts';
 
 type V2 = [number, number];
 type RGB = [number, number, number];
@@ -180,10 +180,12 @@ class Buf {
 }
 
 // ---------------------------------------------------------------- far-land/1
+/** How far off a strip of a few metres can still be told from the beach beside it. */
+const WET_TO_M = 9000;
 type Area = { poly: V2[]; bb: [number, number, number, number]; p: Paint; edge: number };
 type Strip = { path: V2[]; ends: V2[][]; bb: [number, number, number, number]; p: Paint; w: number; edge: number; tracks: number[]; trackW: number; trackC: RGB };
 type Road = { path: V2[]; ends: V2[][]; w: number; lines: boolean; dashed: boolean; c: RGB; middle: RGB; poles: { side: number; every: number; h: number } | null };
-type Sea = { poly: V2[]; bb: [number, number, number, number]; level: number; c: string; murk: number; one: boolean; beach: number; beachP: Paint };
+type Sea = { poly: V2[]; bb: [number, number, number, number]; level: number; c: string; murk: number; one: boolean; beach: number; beachP: Paint; wet: { c: RGB; up: number; under: number } | null };
 
 function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const m = ctx.model, P = ctx.params, wp = m.worldPose(ctx.entity), ox = wp.x, oz = wp.z;
@@ -204,12 +206,13 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const strips: Strip[] = (Array.isArray(P.strips) ? P.strips : []).flatMap((f, i) => { const o = f as Record<string, unknown>; const { path, ends } = on(W(pointsOf(o.pts))); if (path.length < 2) return []; const w = Math.max(2, num(o.w, 60)), edge = num(o.edge, Math.min(30, w * 0.3)); return [{ path, ends, bb: bbox(path, w / 2 + edge), p: paintOf(o, seed + 31 + i), w, edge, tracks: Array.isArray(o.tracks) ? (o.tracks as unknown[]).filter((t): t is number => typeof t === 'number') : [], trackW: num(o.trackW, 4), trackC: rgb(FINISH.track.c) }]; });
   const hex = (v: unknown, d: string) => rgb(typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d);
   const roads: Road[] = (Array.isArray(P.roads) ? P.roads : []).flatMap((f) => { const o = f as Record<string, unknown>; const { path, ends } = on(W(pointsOf(o.pts))); if (path.length < 2) return []; const po = o.poles as Record<string, unknown> | undefined; return [{ path, ends, w: Math.max(4, num(o.w, 12)), lines: o.lines !== false, dashed: o.lines === 'dashed', c: hex(o.c, '#4d5054'), middle: hex(o.middle, '#ece8dc'), poles: po ? { side: num(po.side, 1) < 0 ? -1 : 1, every: Math.max(20, num(po.every, 60)), h: num(po.h, 10) } : null }]; });
-  const so = P.sea as Record<string, unknown> | null | undefined;
-  const seaPoly = so ? W(pointsOf(so.pts)) : [];
-  const sea: Sea | null = seaPoly.length >= 3 ? { poly: seaPoly, bb: bbox(seaPoly, num(so!.beach, 40) + 10), level: base + num(so!.level, -1), c: typeof so!.c === 'string' ? so!.c : '#4f8fb4', murk: seaMurk(so!), one: typeof so!.murk === 'number', beach: num(so!.beach, 40), beachP: paintOf({ m: 'beach' }, seed + 71) } : null;
-  // past the ring the sea and its shore go on to the horizon
-  const open = goesOn && sea && waverBeyond(openSea(m, waterOf(m)), cx, cz, R * 1.15, seed), farSea: Sea | null = sea && open ? { ...sea, poly: open, bb: bbox(open, sea.beach + 10) } : sea;
+  const so = P.sea as Record<string, unknown> | null | undefined, wo = so?.wet as Record<string, unknown> | undefined;
   const rect: [number, number, number, number] = [bx0, bz0, bx1, bz1];
+  const seaPoly = so ? (goesOn ? roundPast(W(pointsOf(so.pts)), rect) : W(pointsOf(so.pts))) : [];
+  const ownBeach = (Array.isArray(P.areas) ? P.areas : []).find((a) => (a as Record<string, unknown>).m === 'beach') as Record<string, unknown> | undefined;   // a world that paints its beach has that one all along
+  const sea: Sea | null = seaPoly.length >= 3 ? { poly: seaPoly, bb: bbox(seaPoly, num(so!.beach, 40) + 10), level: base + num(so!.level, -1), c: typeof so!.c === 'string' ? so!.c : '#4f8fb4', murk: seaMurk(so!), one: typeof so!.murk === 'number', beach: num(so!.beach, 40), beachP: paintOf((goesOn && ownBeach) || { m: 'beach' }, seed + 71), wet: goesOn && wo ? { c: hex(wo.c, '#7d776b'), up: num(wo.up, 4), under: num(wo.under, 8) } : null } : null;
+  // past the ring the sea and its shore go on to the horizon
+  const openPts = goesOn && sea ? openSea(m, waterOf(m)) : null, open = openPts && waverBeyond(roundPast(openPts, rect), cx, cz, R * 1.15, seed), farSea: Sea | null = sea && open ? { ...sea, poly: open, bb: bbox(open, sea.beach + 10) } : sea;
 
   /** The far ground's colour and height at a point (the painted features in order, then the sea). */
   const groundAt = (x: number, z: number) => (bare ? bareGround(x, z) : paintAt(groundP, x, z, mottle));
@@ -325,6 +328,19 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       if (goesOn) b.within(cx, cz, R); if (!b.tris) return;
       const mesh = new THREE.Mesh(b.geometry(), landMat(1 + i)); mesh.name = `far land: strip ${i + 1}`; group.add(mesh); stats.tris += b.tris; stats.draws++;
     });
+  }
+  // ---- the wet strip where the sea ends, as the world states it: on along the shore past the world's own edge, as far as one can
+  // tell it from the beach
+  if (sea?.wet && farSea) {
+    const { c, up, under } = sea.wet, poly = farSea.poly, seen = ([x, z]: V2) => Math.hypot(x - cx, z - cz) < WET_TO_M, first = poly.findIndex((p, i) => seen(p) && !seen(poly[(i + poly.length - 1) % poly.length]));
+    const shore: V2[] = []; if (first >= 0) for (let i = first; i < first + poly.length && seen(poly[i % poly.length]); i++) shore.push(poly[i % poly.length]);
+    if (shore.length > 1) {
+      const [[ax, az], [bx, bz]] = shore, l = Math.hypot(bx - ax, bz - az) || 1, land = inPoly((ax + bx) / 2 - (bz - az) / l, (az + bz) / 2 + (bx - ax) / l, poly) ? -1 : 1;   // on which side of its line
+      const at = [-under, 0, up, up * 2.5].map((o) => o * land).sort((a, b) => a - b), col = (x: number, z: number, o: number) => (Math.abs(o) > up * 2 && o * land > 0 ? colourAt(x, z, 0, farSea, [], 1) : c);
+      const b = new Buf(); ribbon(b, shore, at.slice(1).map((o1, i) => ({ o0: at[i], o1, col })), 0.05, up, seed + 171, rect, 36);
+      over.add(b, cx, cz, OVER_M); b.within(cx, cz, R);
+      if (b.tris) { const mesh = new THREE.Mesh(b.geometry(), landMat(2 + strips.length)); mesh.name = 'far land: wet strip'; group.add(mesh); stats.tris += b.tris; stats.draws++; }
+    }
   }
   // ---- roads: shoulders, edge lines, lanes, a double yellow centre line; poles and wires on one side
   if (roads.length) {
