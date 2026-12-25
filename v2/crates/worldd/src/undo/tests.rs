@@ -250,7 +250,7 @@ impl W {
         // The checker's town catches up with the edits committed since, before the undo is looked at.
         self.checker.on(&copy, Some(self.ground), false);
         let (actor, live) = (self.actor(), &mut self.live);
-        let would = self.history.preview(redo, live, &self.world, actor, 9);
+        let would = self.history.preview(redo, None, live, &self.world, actor, 9);
         let sizes = CLASSES.into_iter().enumerate();
         let sizes = sizes.map(|(k, s)| (Id::new(Scope([0x77; 16]), k as u64 + 1).unwrap(), s));
         let before = safety::cuts();

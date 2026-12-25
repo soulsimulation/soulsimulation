@@ -60,9 +60,9 @@ pub const CHECK: u64 = 7;
 pub const KEPT: u64 = 8;
 
 /// The parameter that names the edit an undo or a redo means (#10541), by its number in the list of those kept
-/// ([`super::kept::Edit`]'s `first`), as `{5: 1, 9: first}`. When another one is next by then, nothing is turned
-/// (`undo.not-the-newest`), so one sent twice, or after somebody else's edit, never reaches a second edit. Left out,
-/// whichever is next is meant.
+/// ([`super::kept::Edit`]'s `first`), as `{5: 1, 9: first}`. That one is turned wherever it is among those kept, and
+/// when it is not there to turn, none is (`undo.not-kept`): one sent twice, or after somebody else's edit, never reaches
+/// a second edit. Left out, the next one is meant.
 pub const OF: u64 = 9;
 
 /// What an edit intent asks for.
@@ -72,7 +72,7 @@ pub enum Asked {
     Batch(Vec<Op>, Option<(String, String)>),
     Undo,
     Redo,
-    /// An undo of the edit of this `first`, if it is the newest that stands ([`OF`]).
+    /// An undo of the edit of this `first`, wherever it is among those that stand ([`OF`]).
     UndoOf(u64),
     /// A redo of the undone edit of this `first`, if it is the one a redo brings back now ([`OF`]).
     RedoOf(u64),

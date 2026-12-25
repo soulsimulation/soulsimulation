@@ -26,11 +26,11 @@
 //!   gone, a definition that things are still of. It is named with the rest.
 
 use super::unset::Unset;
-use super::{BY_HAND, Beside, Held, SKY, WEATHER, Write, subtree};
+use super::{BY_HAND, Beside, Held, Newer, SKY, WEATHER, Write, subtree};
 use crate::activity::carry;
 use crate::courses::lines::COUPLES;
 use replica::activity;
-use replica::edit::{IN_USE, Refused, in_use_on, rows_written};
+use replica::edit::{IN_USE, Refused, in_use_on, rows_cut, rows_written};
 use replica::effects::{Actor, Body, Change, Part, TransferRec};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose};
@@ -317,11 +317,14 @@ fn reads(unset: &Unset<'_>, change: &Change, beside: &Beside) -> Reads {
             let n = tree.handle(*node).and_then(|h| tree.node(h));
             let now = n.and_then(|n| n.fields().get(k).cloned());
             let rows: Vec<&Value> = rows.iter().collect();
-            // Only the rows it writes, while the field keeps its length.
-            let own = now.filter(|_| len.is_none());
-            let own = own.and_then(|now| rows_written(&now, &now, &rows));
+            // Only the rows it writes and, where it cuts the field to a length, those after it and how many there are: every
+            // other stays as it is, so land laid on goes again though the land before it was shaped since (#10541).
+            let own = now.and_then(|now| match len {
+                None => rows_written(&now, &now, &rows).map(|(own, _)| own),
+                Some(len) => rows_cut(&now, &rows, *len),
+            });
             Reads::Field(match own {
-                Some((own, _)) => Some(hash(&own)),
+                Some(own) => Some(hash(&own)),
                 None => field(unset, *node, *k),
             })
         }
@@ -681,7 +684,8 @@ fn somebody_in<T>(tree: &Tree, who: Id, thing: Id) -> Result<T, Refused> {
 }
 
 /// Who changed each fact since of the things that the edits kept name, as the world's parts tell it. A creator's own
-/// changes are not told: an edit between is taken back before the one it hides.
+/// changes are not told: an edit between is taken back before the one it hides, or the history knows it by itself
+/// (`super::History::newer`).
 #[derive(Clone, Debug, Default)]
 pub(super) struct Since(BTreeMap<Id, (usize, BTreeMap<Fact, Actor>)>);
 
@@ -709,6 +713,11 @@ impl Since {
     pub(super) fn only(&self, ids: impl IntoIterator<Item = Id>) -> Since {
         let of = |id: Id| Some((id, self.0.get(&id)?.clone()));
         Since(ids.into_iter().filter_map(of).collect())
+    }
+
+    /// How often the edits kept name `id`.
+    pub(super) fn edits(&self, id: Id) -> usize {
+        self.0.get(&id).map_or(0, |(edits, _)| *edits)
     }
 
     /// Whether an edit kept names `id`.
@@ -778,7 +787,7 @@ fn then(
     unset: &Unset<'_>,
     change: &Change,
     left: &Left,
-    since: &Since,
+    (since, newer): (&Since, &Newer),
     beside: &Beside,
 ) -> Result<Then, Refused> {
     let tree = unset.tree;
@@ -791,6 +800,26 @@ fn then(
             _ => Then::Stays(vec![(Fact::There, Why::Gone)]),
         });
     };
+    // What a newer edit that stands wrote is that one's (#10541); rows are compared one by one.
+    let theirs = |fact| newer.contains(&(node, fact));
+    let theirs = match change {
+        Change::Remove { .. } => {
+            let within = |(id, _): &(Id, Fact)| *id == node || left.within.contains(id);
+            let mut here = newer.iter().filter(|f| within(f));
+            here.any(|(id, _)| *id == node || subtree(tree, node).contains(id))
+        }
+        Change::Reparent { .. } => theirs(Fact::Place),
+        Change::Set { field, .. } => theirs(Fact::Field(*field)),
+        _ => false,
+    };
+    if theirs {
+        let fact = match change {
+            Change::Remove { .. } => Fact::There,
+            Change::Set { field, .. } => Fact::Field(*field),
+            _ => Fact::Place,
+        };
+        return Ok(Then::Stays(vec![(fact, Why::Changed(None))]));
+    }
     let now = reads(unset, change, beside);
     let as_left = now == left.reads || stands_as(tree, node, &left.reads, beside);
     let by = |fact| (fact, Why::Changed(since.by(node, fact)));
@@ -930,7 +959,7 @@ fn put_there(w: &Write, left: &Left) -> Option<Write> {
 }
 
 /// The thing and the fact of it that `w` writes.
-fn fact_of(w: &Write) -> (Id, Fact) {
+pub(super) fn fact_of(w: &Write) -> (Id, Fact) {
     let fact = match &w.change {
         Change::Reparent { .. } => Fact::Place,
         Change::Set { field, .. } | Change::Rows { field, .. } => Fact::Field(*field),
@@ -972,7 +1001,7 @@ pub(super) fn admit(
     unset: &Unset<'_>,
     writes: &[Write],
     (left, rows): (&[Left], &BTreeMap<Id, Went>),
-    since: &Since,
+    (since, newer): (&Since, &Newer),
     beside: &Beside,
     taken: &Held,
 ) -> Result<Admits, Refused> {
@@ -1035,7 +1064,7 @@ pub(super) fn admit(
             }
             change => {
                 let node = node_of(change).expect("a write of a node's fact");
-                let all = match then(unset, change, l, since, beside)? {
+                let all = match then(unset, change, l, (since, newer), beside)? {
                     Then::Taken => match taken_by(w, taken) {
                         Some(by) => vec![(fact_of(w).1, Why::Taken(by))],
                         None => continue,

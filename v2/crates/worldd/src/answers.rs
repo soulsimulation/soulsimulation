@@ -5640,10 +5640,7 @@ impl Clock {
                     kinds: BTreeMap::new(),
                 };
                 let history = &self.history;
-                match of
-                    .map_or(Ok(()), |f| history.is_next(redo, f, actor))
-                    .and_then(|()| history.preview(redo, &self.replica, &world, actor, now))
-                {
+                match history.preview(redo, of, &self.replica, &world, actor, now) {
                     Ok(would) => {
                         let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
                         self.ask_edit(job, id, None, (actor, sequence));
@@ -7129,6 +7126,7 @@ impl Clock {
                     found,
                     would,
                 } = k;
+                let of = would.of();
                 let (guard, classes, maps, places, _) =
                     held.insert((guard, classes, maps, Some(places), would));
                 let changes = effects.iter().flat_map(|e| match &e.body {
@@ -7204,7 +7202,8 @@ impl Clock {
                         }
                         Ok(())
                     };
-                    let r = history.turn(redo, replica, &world, actor, now, &found, &mut rule);
+                    let turn = (redo, of);
+                    let r = history.turn(turn, replica, &world, actor, now, &found, &mut rule);
                     r.map(|r| {
                         let hidden =
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);

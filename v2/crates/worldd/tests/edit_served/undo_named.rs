@@ -1,5 +1,5 @@
-//! #10541: an undo that names its edit takes back that one or none, so one that is sent twice, or after an edit from the
-//! creator's other window, reaches no edit that was not meant.
+//! #10541: an undo that names its edit takes back that one, wherever it is among those kept, and no other: not one from
+//! the creator's other window that is newer, nor, when it is sent twice, the one before.
 use super::*;
 use replica::edit::kept::{Edit as Kept, State};
 
@@ -17,7 +17,7 @@ fn kept_in(v: &Value) -> Vec<Kept> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_undo_that_names_its_edit_takes_that_one_back_or_none() {
+async fn an_undo_that_names_its_edit_takes_that_one_back_and_no_other() {
     let d = scratch("undo-named");
     let w = seed(&d, &testworld::generate(1, 0).unwrap().text, 1, (-40, 30));
     let (id, creator) = creator(0xc4);
@@ -60,27 +60,30 @@ async fn an_undo_that_names_its_edit_takes_that_one_back_or_none() {
     assert_eq!(steps, [None, step("b"), step("a")]);
     let [other, b, a] = [0, 1, 2].map(|k| list[k].first);
 
-    // The build's window means its own newest step: the other window's edit is next, so nothing is taken back.
-    for first in [b, a] {
-        let (got, _) = ask(0, Asked::UndoOf(first)).await;
-        assert!(refused(&got, "undo.not-the-newest"), "{got:?}");
-        assert!(!got.detail.is_empty(), "and says what to do");
-    }
-    assert_eq!(kept_in(&ask(0, Asked::Kept(None)).await.1), list);
+    // The build's window takes its first step back: the other window's edit is newer, and so is its second; both stand.
+    let (got, _) = ask(0, Asked::UndoOf(a)).await;
+    assert!(done(&got), "{got:?}");
+    let now = kept_in(&ask(0, Asked::Kept(None)).await.1);
+    let states: Vec<_> = now.iter().map(|e| e.state).collect();
+    assert_eq!(states, [State::Undone, State::Made, State::Made]);
+    assert_eq!([now[1].first, now[2].first], [other, b]);
+    let (got, _) = ask(0, Asked::RedoOf(now[0].first)).await;
+    assert!(done(&got), "{got:?}");
+    let a = kept_in(&ask(0, Asked::Kept(None)).await.1)[0].first;
 
     // Sent twice, as after an answer that never came: one is taken back, the second refused.
     let (got, _) = ask(1, Asked::UndoOf(other)).await;
     assert!(done(&got), "{got:?}");
     let (got, _) = ask(1, Asked::UndoOf(other)).await;
-    assert!(refused(&got, "undo.not-the-newest"), "{got:?}");
+    assert!(refused(&got, "undo.not-kept"), "{got:?}");
     let now = kept_in(&ask(0, Asked::Kept(None)).await.1);
     let states: Vec<_> = now.iter().map(|e| e.state).collect();
     assert_eq!(states, [State::Undone, State::Made, State::Made]);
-    assert_eq!([now[1].first, now[2].first], [b, a], "the build stands");
+    assert_eq!([now[1].first, now[2].first], [a, b], "the build stands");
 
     // A redo names the undone one the same way.
     let (got, _) = ask(1, Asked::RedoOf(b)).await;
-    assert!(refused(&got, "undo.not-the-newest"), "{got:?}");
+    assert!(refused(&got, "undo.not-kept"), "{got:?}");
     let (got, _) = ask(1, Asked::RedoOf(now[0].first)).await;
     assert!(done(&got), "{got:?}");
 

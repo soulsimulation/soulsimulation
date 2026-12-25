@@ -279,27 +279,31 @@ pub fn changed_to(now: &Value, to: &Value) -> Option<(Vec<Value>, Option<u64>)> 
     Some((rows, Some(b.len() as u64)))
 }
 
+/// The two whole numbers that name a row.
+fn row_at(r: &Value) -> Option<(i64, i64)> {
+    use crate::tree::number;
+    let at = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
+    match r {
+        Value::Array(r) => at(r.first()?, r.get(1)?),
+        r => cells::key(r).ok().and_then(|[x, z]| at(x, z)),
+    }
+}
+
 /// The rows of a field that a rows change of no length wrote ([`crate::effects::Change::Rows`]), as they were (`was`)
 /// and as they are (`now`), each a field of its own in the field's order: the rows `written` names by their first two
 /// values. Every other row is the same in both, so what differs between these is what differs between the fields.
 /// `None` when a row is named by anything but two whole numbers, or the fields are not rows of one length.
 pub fn rows_written(now: &Value, was: &Value, written: &[&Value]) -> Option<(Value, Value)> {
-    use crate::tree::number;
     let (Value::Array(a), Value::Array(b)) = (now, was) else {
         return None;
     };
-    let at = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
-    let of = |r: &Value| match r {
-        Value::Array(r) => at(r.first()?, r.get(1)?),
-        r => cells::key(r).ok().and_then(|[x, z]| at(x, z)),
-    };
-    let named: BTreeSet<(i64, i64)> = written.iter().map(|r| of(r)).collect::<Option<_>>()?;
+    let named: BTreeSet<(i64, i64)> = written.iter().map(|r| row_at(r)).collect::<Option<_>>()?;
     if a.len() != b.len() {
         return None;
     }
     let mut out = (Vec::new(), Vec::new());
     for (a, b) in a.iter().zip(b) {
-        let (is, was) = (of(a)?, of(b)?);
+        let (is, was) = (row_at(a)?, row_at(b)?);
         if is != was {
             return None;
         }
@@ -309,6 +313,23 @@ pub fn rows_written(now: &Value, was: &Value, written: &[&Value]) -> Option<(Val
         }
     }
     Some((Value::Array(out.0), Value::Array(out.1)))
+}
+
+/// What a rows change that cuts a field to its first `len` rows takes from it as it is `now` (#10541): how many rows it
+/// has, those that `written` names among the first `len`, and all that come after them. The change leaves every other row
+/// as it is, whatever became of it. `None` when a row is named by anything but two whole numbers, or it has no rows.
+pub fn rows_cut(now: &Value, written: &[&Value], len: u64) -> Option<Value> {
+    let Value::Array(all) = now else { return None };
+    let named: BTreeSet<(i64, i64)> = written.iter().map(|r| row_at(r)).collect::<Option<_>>()?;
+    let len = usize::try_from(len).ok()?.min(all.len());
+    let mut out = vec![Value::Uint(all.len() as u64)];
+    for r in &all[..len] {
+        if named.contains(&row_at(r)?) {
+            out.push(r.clone());
+        }
+    }
+    out.extend_from_slice(&all[len..]);
+    Some(Value::Array(out))
 }
 
 /// [`rows_replaced`], `None` for any refusal.
