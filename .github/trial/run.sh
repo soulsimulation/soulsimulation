@@ -53,10 +53,15 @@ case $PART in
     cargo test -p worldd --test edit_served undo 2>&1 | grep -v "\.\.\. ok$" | tail -80 || red served-undo
     cargo test -p worldd --test edit_served redo 2>&1 | grep -v "\.\.\. ok$" | tail -80 || red served-redo
     ;;
+  rows)
+    cargo clippy -p worldd --all-targets -- -D warnings 2>&1 | grep -v "Compiling\|Checking\|Download" | tail -100 || red clippy
+    cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | cut -c1-900 | tail -60 || red operator
+    cargo test -p worldd --lib closed 2>&1 | grep -v "\.\.\. ok$" | tail -40 || red closed
+    ;;
   alone)
     # Part 2 as it stands on main, without the undo's branches.
     export CARGO_TARGET_DIR=$PWD/target
-    git worktree add -q --detach "$RUNNER_TEMP/alone" 5f201e7fc4e5a58b2d8d64c9e9c763f4b49422ea || red worktree
+    git worktree add -q --detach "$RUNNER_TEMP/alone" bf77616766f2b7e1138bc341e555082dd3a94ad8 || red worktree
     cd "$RUNNER_TEMP/alone/v2"
     cargo clippy -p replica -p gatewayd -p worldd --all-targets -- -D warnings 2>&1 | grep -v "Compiling\|Checking\|Download" | tail -150 || red clippy
     cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | tail -80 || red operator
