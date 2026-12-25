@@ -162,9 +162,7 @@ export async function undo(ext, { call, after = () => {}, waitMs = WAIT_MS, on =
   const not = async (code, detail, more = {}) => ({ ok: false, code, detail: `${detail}; given up, ${edits} edits are taken back and ${broughtBy(ext, await exported(call)).length} things of ${ext.name} still stand: undo again, or back`, edits, ...more });
   const names = () => (a.changed?.names ? { souls: a.changed.names } : {});
   if (!a.ok && !(a.code === 'undo.not-the-build' && (edits || on))) return not(a.code, a.detail ?? a.code, names());
-  let stand = standing(ext, await exported(call)), unseen = 0;
-  // The edit of its own kinds takes back nothing that can be counted. It came right after the definitions, so one such is passed over when only they are left.
-  const kinds = async () => standing({ ...ext, looks: [] }, await exported(call)) === 0 && [...(await pinnedBy(call)).keys()].some((k) => k.startsWith(`${ext.name.replaceAll('-', '')}:`));
+  let stand = standing(ext, await exported(call));
   while (stand > 0) {
     for (let tries = 1; !(a = await call({ op: 'undo' })).ok; tries++) {
       if (NO_ANSWER.has(a.code)) { await sleep(waitMs); if (standing(ext, await exported(call)) < stand) break; }
@@ -172,9 +170,8 @@ export async function undo(ext, { call, after = () => {}, waitMs = WAIT_MS, on =
       await sleep(waitMs);
     }
     let now = standing(ext, await exported(call)); for (let k = 0; now >= stand && k < 3; k++) { await sleep(waitMs / 3); now = standing(ext, await exported(call)); }
-    if (now < stand) { stand = now; edits += 1 + unseen; unseen = 0; await after(edits, null, a, 1); continue; }
-    if (++unseen < 2 && await kinds()) continue;
-    for (; unseen; unseen--) if (!(a = await call({ op: 'redo' })).ok) return not(a.code, `an edit that is not the extension's was undone and could not be put back (${a.detail ?? a.code}): redo it by hand`);
+    if (now < stand) { stand = now; await after(++edits, null, a, 1); continue; }
+    if (!(a = await call({ op: 'redo' })).ok) return not(a.code, `an edit that is not the extension's was undone and could not be put back (${a.detail ?? a.code}): redo it by hand`);
     return not('undo.not-the-build', 'an edit that is not the extension\'s came between its own, and stands as it was');
   }
   const now = await exported(call), left = broughtBy(ext, now).length;

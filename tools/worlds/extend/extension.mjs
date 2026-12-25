@@ -267,7 +267,7 @@ function needs(nodes) {
  *  The page draws a thing by the look it carries (field 2), so it looks as in the template. Refused: a library kind the
  *  world has not (`extend.kind-missing`: it comes with a release). */
 export function kindsFor(ext, pinned, library) {
-  const names = new Map(), defines = [], missing = [], ns = ext.name.replaceAll('-', '');
+  const names = new Map(), defines = [], missing = [], ns = ownOf(ext);
   for (const [kind, { slots, children }] of Object.entries(ext.kinds)) {
     // a world may pin two revisions of a kind (`eden:window` as a house has it, and the library's): the plain name says neither
     const all = [...pinned].filter(([k]) => plain(k) === kind), mine = all.length > 1 ? all.find(([k]) => k.includes('@') && ext.revisions?.[kind]?.startsWith(k)) : all[0];
@@ -383,10 +383,14 @@ export function changesOf(ext, live) {
 /** The definitions that new things are drawn by and `live` has none of that name for: rows for its ground, where the page looks them up. */
 export const looksFor = (ext, live) => { const there = new Set((groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))); return (ext.looks ?? []).filter(([ref]) => !there.has(textOf(ref))); };
 
-/** How much of the extension stands in `live`: its things, its new tiles, the old things that are as it changed them, its definitions. Each of its edits brings something of these (its own kinds' records alone do not count). */
+/** What the extension's own kinds are named by: `<this>:road`. */
+const ownOf = (ext) => ext.name.replaceAll('-', '');
+/** How much of the extension stands in `live`: its things, its new tiles, the old things that are as it changed them, its
+ *  definitions and the records of its own kinds. Each of its edits brings something of these, so each undone takes it away. */
 export function standing(ext, live) {
   const { at } = tilesOf(groundOf(live)), is = (c, n) => plain(n.kind) === c.kind && same(textOf(n.fields[F.DEF]) ?? null, c.def) && same(n.fields[c.field] ?? null, c.to);
-  return broughtBy(ext, live).length + ext.tiles.filter(([x, z]) => at.has(`${x},${z}`)).length - (ext.old_tiles ?? 0) + ext.changed.filter((c) => live.nodes.some((n) => is(c, n))).length + (ext.looks ?? []).length - looksFor(ext, live).length;
+  return broughtBy(ext, live).length + ext.tiles.filter(([x, z]) => at.has(`${x},${z}`)).length - (ext.old_tiles ?? 0) + ext.changed.filter((c) => live.nodes.some((n) => is(c, n))).length + (ext.looks ?? []).length - looksFor(ext, live).length
+    + live.nodes.filter((n) => plain(n.kind) === 'souls:kind' && textOf(n.fields[1])?.startsWith(`${ownOf(ext)}:`)).length;
 }
 
 /** The new things as a file the client's import takes (`creator/genesis.mjs` importOf), for `live`; `lift` from `landOf`.
