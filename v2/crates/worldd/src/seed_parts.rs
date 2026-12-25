@@ -89,7 +89,11 @@ fn split(header: &Header, import: &[u8], most: usize) -> Result<(Header, Vec<Vec
         }
     }
     let next = first.effects.len() as u64;
-    let header = header.beginning(1 + later.len() as u64)?;
+    // Trial: a world as they were made before a header said how many records its log began with.
+    let header = match later.is_empty() {
+        true => header.clone(),
+        false => header.beginning(1 + later.len() as u64)?,
+    };
     let named = header.hash().to_bytes();
     let part = |effects| Part::of_effects(named.clone(), effects).map(|p| p.stored().to_vec());
     let mut parts = vec![part(first.effects)?];
