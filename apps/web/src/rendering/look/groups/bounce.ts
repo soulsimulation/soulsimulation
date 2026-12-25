@@ -91,11 +91,12 @@ let mine: GroundLight | null = null;
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
   start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
-  frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, groundHeight, record: { bounce: k, tone, volume: v, glass, subjects } }) {
+  frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, early, groundHeight, record: { bounce: k, tone, volume: v, glass, subjects } }) {
     if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; volumeShell.wanted = false; return; }
     volumeShell.wanted = k.walls > 0;
     mine ??= new GroundLight();
     if (changed) mine.forget();
+    if (!shot && (early || !mine.there(renderer))) return; // #10212: the light comes up a little later, and holds nothing up
     mine.tone = tone; roofs.uGroundLightRoofs.value = k.roofs * daylight; roofs.uRoomLight.value.set(k.rooms / Math.max(0.02, divided.hemi * divided.skyShare), k.roomMirrors);
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
     const named = k.walls > 0 && v.strength > 0 && v.shell.length > 0 && subjects.box !== null;

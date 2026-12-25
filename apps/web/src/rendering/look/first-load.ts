@@ -36,6 +36,11 @@ export class LookSwitch {
     }
     this.look?.scan(scene);
   }
+  /** Before the page's first frame, once all is there: true if its frames now ask for their programs themselves, and nobody need link the
+   *  scene first (first-picture.ts). */
+  asksItself(): boolean { return this.look?.asksItself() ?? false; }
+  /** The first picture is not whole yet: the page's cover stays. */
+  get waiting(): boolean { return this.look?.waiting ?? false; }
   dispose() { this.closed = true; this.look?.dispose(); this.look = null; for (const o of ownModels.values()) clearTimeout(o.timer); ownModels.clear(); }
 
   /** What a `?shot` page offers the proof tool as `window.__soulsLookNext`: off against on, and value against value, in one
