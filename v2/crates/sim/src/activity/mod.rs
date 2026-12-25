@@ -970,6 +970,11 @@ impl Activities {
             .copied()
     }
 
+    /// The started activity holding `body`, a conversation left out.
+    pub fn works_in(&self, body: Id) -> Option<Id> {
+        self.holding.get(&body).copied()
+    }
+
     /// The started activities of `kind`'s sort (a conversation, or any other) holding each body.
     fn holds_of(&self, kind: &Name) -> &BTreeMap<Id, Id> {
         if talk(kind) {

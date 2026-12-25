@@ -190,6 +190,10 @@ them takes hold of the standing part as well, for it is their next work, and the
 who are left then lay down one of two standing parts and wait for the other, whose next holder does not reach its place
 (`member.place-unreachable`); the work stops there. The one who holds it cannot leave either: there is no room to lay it
 down, and nobody gets to its other end. The other two can.
+One who is no carrier and holds a load up on its way between two levels waits as well where too few would hold the load
+without it (`member.leave-holding`, #9142): the load goes back with it still holding, and it is out once the crew has
+its load again. Where those who hold it up there are gone another way, or the way back stays blocked, the load comes
+down from where it is, as after a restart.
 Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
 taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
 on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and
