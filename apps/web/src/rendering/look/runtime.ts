@@ -137,7 +137,7 @@ export class LookNext {
   private linkRest() {
     const mine = ++this.arrival, { renderer, scene } = this.options, current = () => this.on && mine === this.arrival, done = () => { if (current()) this.behind = false; };
     // what comes into view with the first frames holds the page until it is there: nothing is asked for in front of it
-    void whenMarked('card-done').then(async () => { this.uncovered = 1; while (current() && this.uncovered <= FIRST_FRAMES) await new Promise((r) => { setTimeout(r, 16); }); if (current() && this.camera) return linkRest(renderer, scene, this.camera, (m, o) => this.meet(m, o), current, () => this.first.unfinished); }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
+    void whenMarked('card-done').then(async () => { this.uncovered = 1; while (current() && this.uncovered <= FIRST_FRAMES) await new Promise((r) => { setTimeout(r, 16); }); if (current() && this.camera) return linkRest(renderer, scene, this.camera, (m, o) => this.meet(m, o), current); }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
   }
   /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into a batch. */
   private gather(list: DrawList) {

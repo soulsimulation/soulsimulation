@@ -199,19 +199,15 @@ void test('after the cover a frame begins with four short programs or with one o
   }
 });
 
-void test('while the look still makes something for the picture the rest gives way, but not what it lays on the ground, and not for ever', async (t) => {
-  const { seen, renderer } = canvas(), { scene, camera } = world(); seen.ready = true; renderer.render(scene, camera); const { linked } = seen, order: string[] = [], put = (name: string, m: THREE.Material, z: number, laid = false) => { m.name = name; const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.position.z = z; o.userData.lookLater = laid; scene.add(o); scene.updateMatrixWorld(true); };
-  put('near', new THREE.MeshPhongMaterial(), 4); put('stones', new THREE.MeshToonMaterial(), -50, true);
-  let now = 0, making = true; t.mock.method(performance, 'now', () => now); const pause = (ms: number) => new Promise((r) => { setTimeout(r, ms); }), rest = () => linkRest(renderer, scene, camera, (m) => { if (['near', 'stones', 'other'].includes(m.name)) order.push(m.name); }, () => true, () => making);
-  const all = rest(); await pause(60); assert.deepEqual([order, seen.linked - linked], [['stones'], 1], 'the rest waits'); making = false; await all; assert.deepEqual([order, seen.linked - linked], [['stones', 'near'], 2]);
-  making = true; put('other', new THREE.MeshMatcapMaterial(), 4); const more = rest(); await pause(60); assert.equal(seen.linked - linked, 2); now = 4001; await more; assert.equal(seen.linked - linked, 3, 'four seconds at most');
-});
-
-void test('it is said when something that is kept, or laid on the ground later, is still without its program or its turn', () => {
-  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), own = new THREE.Scene(), stones = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()), into = pageTarget(renderer, 8, 8, false); own.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial())); seen.ready = true; renderer.render(scene, camera); first.attach(renderer);
-  const frame = (keep: boolean) => { first.frame(); if (keep) first.whole(() => { renderer.setRenderTarget(into); renderer.render(own, camera); renderer.setRenderTarget(null); }); renderer.render(scene, camera); first.over(); return first.unfinished; }, settles = (keep: boolean) => { let n = 0; while (frame(keep) && n < 9) n++; return n < 9; };
-  assert.equal(frame(false), false, 'nothing of the kind'); seen.ready = false; assert.equal(frame(true), true, 'no program yet'); seen.ready = true; assert.ok(settles(true)); assert.equal(frame(true), false);
-  seen.ready = false; stones.userData.lookLater = true; scene.add(stones); assert.equal(frame(false), true, 'the stones'); seen.ready = true; assert.ok(settles(false)); assert.equal(frame(false), false); first.detach();
+void test('the rest is asked for in one go and none of it is waited for: what the look lays on the ground, then what a draw would wait for longest', async (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); // each takes the page a whole turn
+  const { seen, renderer } = canvas(), { scene, camera } = world(); seen.ready = true; renderer.render(scene, camera); seen.ready = false; const { linked, held } = seen, order: string[] = [];
+  const put = (name: string, m: THREE.Material, z: number, laid = false) => { m.name = name; const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.position.z = z; o.userData.lookLater = laid; scene.add(o); }, wall = () => { const m = new THREE.MeshStandardMaterial(); m.onBeforeCompile = () => {}; return m; };
+  put('sign', new THREE.MeshBasicMaterial(), 4); put('chair', new THREE.MeshPhongMaterial(), 4); put('far wall', wall(), -80); put('wall', wall(), -20); put('sky', new THREE.ShaderMaterial(), 4); put('stones', new THREE.MeshToonMaterial(), -50, true); scene.updateMatrixWorld(true);
+  let through = false; const rest = linkRest(renderer, scene, camera, (m) => { now += 5; if (m.name) order.push(m.name); }, () => true).then(() => { through = true; });
+  for (let i = 0; i < 40 && order.length < 6; i++) await new Promise((r) => { setTimeout(r, 16); });
+  assert.deepEqual(order.slice(0, 4), ['stones', 'wall', 'far wall', 'chair']); assert.deepEqual(order.slice(4).sort(), ['sign', 'sky']); assert.equal(seen.linked - linked, 6 - 1, 'both walls are of one kind'); assert.equal(seen.held, held);
+  await new Promise((r) => { setTimeout(r, 40); }); assert.equal(through, false, 'over only when the driver has them all'); seen.ready = true; await rest; assert.equal(seen.held, held);
 });
 
 void test('grass that comes into range after the cover has its program already: nobody waits; before its turn came it is waited for, as ever', async () => {
