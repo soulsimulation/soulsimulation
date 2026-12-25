@@ -25,3 +25,4 @@ for size in small large; do
   mkdir -p "$RUNNER_TEMP/kept/$size"; cp /tmp/po-$size/*.png "$RUNNER_TEMP/kept/$size/" 2>/dev/null; cp -r /tmp/po-$size/s/world/logs "$RUNNER_TEMP/kept/$size/logs" 2>/dev/null
 done
 exit $failed
+# again
