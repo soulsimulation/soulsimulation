@@ -148,3 +148,136 @@ fn i10484_an_act_does_not_count_on_one_that_is_refused() {
         assert_eq!(has, 4, "{order:?}: one was handed out");
     }
 }
+
+/// [`stand_kinds`], its till a rack with a place for a cart. Whoever hangs a cart on it takes `amount` tickets over from the
+/// stand: acts on two racks have the stand's count in common and nothing else. Each waits for the walkers' maps.
+fn racks_kinds(amount: i64) -> Json {
+    let rack = format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:till", "owner": "thing",
+      "slots": {{ "hook_1": {{ "admits": "thing", "most": 1, "at_mm": [0, 1200, 0] }} }},
+      "state": {{ "left": {{ "n": 29, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9,
+        "audience": {{ "rule": "everyone" }} }} }},
+      "geometry": {{ "bounds_mm": [200, 1400, 200] }},
+      "forms": {{ "hang_for_one": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+          "takes": {{ "item": {{ "type": "thing", "select": {{ "of": "things", "kind": "test:cart", "in": "here",
+              "anchor": "me", "order": "nearest", "rank": 1 }} }},
+            "from": {{ "type": "thing", "select": {{ "of": "things", "kind": "test:ticket_stand", "in": "here",
+              "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
+          "effects": [{{ "change": "reparent", "what": {{ "arg": "item" }}, "into": "hook_1", "event": "hung" }},
+            {{ "change": "transfer", "field": "left", "from": {{ "arg": "from" }}, "into": "this",
+              "amount": {amount}, "event": "taken_over" }}] }} }} }}"#
+    );
+    let Json::Obj(mut all) = stand_kinds() else {
+        unreachable!("the entries")
+    };
+    all.retain(|(kind, _)| kind != "test:till");
+    all.push(("test:till".into(), parse(&rack).unwrap()));
+    Json::Obj(all)
+}
+
+/// The two racks, and the two carts that are hung on them.
+fn racks() -> [Id; 2] {
+    [id(173), id(174)]
+}
+fn carts() -> [Id; 2] {
+    [id(161), id(172)]
+}
+
+/// What came of two who each hang a cart of their own on the rack of `on`, for `amount` tickets of the stand: what each
+/// was told, which carts hang on a rack, and the tickets of the stand and of both racks.
+type Hung = ([Result<(), String>; 2], [bool; 2], [i64; 3]);
+
+/// The two ask at tick 20 and at `tick`.
+fn hung(on: [Id; 2], amount: i64, tick: i64) -> Hung {
+    let g = ground();
+    let cart = |thing, p| {
+        let (on, mut cart) = create(thing, CART, g, p);
+        if let Change::Create { fields, .. } = &mut cart {
+            let row = [0, 0, 300, 300, 0, 0, 400].map(Value::Uint).to_vec();
+            let solids = Value::Array(vec![Value::Array(row)]);
+            fields.insert(sim::ground::scene::F_SOLIDS, solids);
+        }
+        (on, cart)
+    };
+    let at = |thing, entry: &str, p| borrowing(create(thing, "test:borrower", g, p), entry, &[]);
+    let args = |item: Id| {
+        let one =
+            |k: &[u8], thing: Id| Value::Array(vec![Value::Bytes(k.to_vec()), thing.to_value()]);
+        let named = vec![one(b"from", stand()), one(b"item", item)];
+        p(&[(1, Value::Array(named))])
+    };
+    let more = vec![
+        cart(carts()[0], spot(-1_000_000, 3_000_000)),
+        cart(carts()[1], spot(1_200_000, 3_000_000)),
+        at(stand(), "test:ticket_stand", spot(100_000, 3_000_000)),
+        at(racks()[0], "test:till", spot(-400_000, 2_900_000)),
+        at(racks()[1], "test:till", spot(600_000, 2_900_000)),
+    ];
+    let store = Mem::with(Vec::new());
+    let w = Laid::edited(
+        laid_out(false, &[], more),
+        store,
+        town,
+        racks_kinds(amount),
+        None,
+    );
+    let ask = |who, at: usize| {
+        let form = "test:hang_for_one";
+        intent_bytes(who, 1, form, Some(on[at]), args(carts()[at]))
+    };
+    let one = sent_at(&w, 20, ask(w1(), 0));
+    let two = sent_at(&w, tick, ask(w2(), 1));
+    ran_to(&w, 80);
+    let said = [&one, &two].map(|rx| last_word(rx).map_err(|(name, _)| name));
+    let hang = [0, 1].map(|n| parent(&w.now(), carts()[n]).0 == Some(on[n]));
+    let has = [(stand(), 5), (racks()[0], 0), (racks()[1], 0)];
+    let has = has.map(|(thing, most)| left(&w, thing, most));
+    w.run.stop();
+    println!("#10418 at 20 and {tick}, {amount} each: {said:?}, hung {hang:?}, {has:?} left");
+    (said, hang, has)
+}
+
+/// Two acts on two things that wait for the walkers' maps and are written together take from one count: both stand.
+#[test]
+fn i10418_two_written_together_who_take_from_one_count_both_count() {
+    let told: Vec<_> = (18..=23).map(|t| (t, hung(racks(), 1, t))).collect();
+    for (tick, came) in told {
+        assert_eq!(came, ([Ok(()), Ok(())], [true, true], [3, 1, 1]), "{tick}");
+    }
+}
+
+/// There is enough for one of them: whoever is first in the line has it, and the other is refused with nothing moved, as
+/// when each is written alone.
+#[test]
+fn i10418_of_two_written_together_the_count_has_enough_for_one() {
+    let told: Vec<_> = (18..=23).map(|t| (t, hung(racks(), 3, t))).collect();
+    for (tick, (said, hang, has)) in told {
+        assert_eq!(
+            said.map(|s| s.is_ok()),
+            hang,
+            "{tick}: told what came of it"
+        );
+        let one = match hang {
+            [true, false] => [2, 3, 0],
+            [false, true] => [2, 0, 3],
+            _ => panic!("{tick}: one of them has it: {hang:?}"),
+        };
+        assert_eq!(has, one, "{tick}");
+    }
+}
+
+/// Both hang theirs on one rack, which has a place for one: one hangs, and pays; the other pays nothing.
+#[test]
+fn i10418_of_two_who_take_one_place_at_once_one_has_it() {
+    let one = [racks()[0]; 2];
+    let told: Vec<_> = (18..=23).map(|t| (t, hung(one, 1, t))).collect();
+    for (tick, (said, hang, has)) in told {
+        assert_eq!(
+            said.map(|s| s.is_ok()),
+            hang,
+            "{tick}: told what came of it"
+        );
+        assert_eq!(hang.iter().filter(|h| **h).count(), 1, "{tick}: {hang:?}");
+        assert_eq!(has, [4, 1, 0], "{tick}");
+    }
+}
