@@ -29,12 +29,13 @@ const M: i64 = 1_000_000;
 /// Two walkers' middles nearer than this are too near, µm (the crowd check's bar 5).
 const TOO_NEAR: i64 = 300_000;
 
-/// How many pieces the deck two meet on has.
+/// How many pieces the deck two meet on has, and how wide it is, mm.
 const PIECES: i64 = 5;
+const WIDE: i64 = 3_200;
 
-/// A deck on the open ground from x = 0, 3.2 m wide about z = 0: `n` (odd) pieces `piece` mm long, the first and the last
-/// 120 mm high, those between 240 and 360 mm by turns: a step up or down at every seam.
-fn deck(n: i64, piece: i64) -> String {
+/// A deck on the open ground from x = 0, `wide` mm wide about z = 0: `n` (odd) pieces `piece` mm long, the first and the
+/// last 120 mm high, those between 240 and 360 mm by turns: a step up or down at every seam.
+fn deck(n: i64, piece: i64, wide: i64) -> String {
     let high = |k: i64| {
         if k % (n - 1) == 0 {
             120
@@ -42,22 +43,50 @@ fn deck(n: i64, piece: i64) -> String {
             360 - 120 * (k % 2)
         }
     };
-    let pieces: Vec<String> = (0..n)
-        .map(|k| {
-            let (a, b, y) = (k * piece, (k + 1) * piece, high(k));
+    let pieces: Vec<Piece> = (0..n)
+        .map(|k| (high(k), k * piece, (k + 1) * piece, -wide / 2, wide / 2))
+        .collect();
+    land(&pieces, (0, n * piece), wide)
+}
+
+/// A deck in the shape of a plus about x = 0, z = 0: its middle `mid` mm square and 360 mm high, on each side an arm as
+/// wide of two pieces `piece` mm long, 240 and 120 mm high.
+fn plus(mid: i64, piece: i64) -> String {
+    let h = mid / 2;
+    let mut pieces = vec![(360, -h, h, -h, h)];
+    for k in 0..2 {
+        let (a, b, y) = (h + k * piece, h + (k + 1) * piece, 240 - 120 * k);
+        pieces.extend([
+            (y, a, b, -h, h),
+            (y, -b, -a, -h, h),
+            (y, -h, h, a, b),
+            (y, -h, h, -b, -a),
+        ]);
+    }
+    let far = h + 2 * piece;
+    land(&pieces, (-far, far), 2 * far)
+}
+
+/// A level piece of a deck, mm: its height, from which x to which, from which z to which.
+type Piece = (i64, i64, i64, i64, i64);
+
+/// The open ground with a deck of `pieces` on it, its path along x from `from` to `to`, `wide` across, mm.
+fn land(pieces: &[Piece], (from, to): (i64, i64), wide: i64) -> String {
+    let floors: Vec<String> = pieces
+        .iter()
+        .map(|(y, a, b, c, d)| {
             format!(
-                r#"{{"level": 0, "y": {y}, "polygon": [[{a}, 1600], [{b}, 1600], [{b}, -1600], [{a}, -1600]], "tag": "deck", "abs": true}}"#
+                r#"{{"level": 0, "y": {y}, "polygon": [[{a}, {d}], [{b}, {d}], [{b}, {c}], [{a}, {c}]], "tag": "deck", "abs": true}}"#
             )
         })
         .collect();
-    let long = n * piece;
     r#"{
   "format": "souls/import-eden/1",
   "kinds": [{"ref": "core-deck@1", "hash": "aa", "name": "core:deck", "form": "path", "layer": "surface", "door": false, "mesh": false, "slots": 0}],
   "things": [
     {"id": "e_deck", "def": "core-deck@1", "ref": "core-deck@1", "parent": null, "pose": [0, 0, 0, 0],
      "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-deck", "worldShape": true,
-     "shape": {"path": [[0, 0], [LONG, 0]], "width": 3200}, "floors": [PIECES]}
+     "shape": {"path": [[FROM, 0], [TO, 0]], "width": WIDE}, "floors": [PIECES]}
   ],
   "doors": [],
   "places": [],
@@ -65,9 +94,11 @@ fn deck(n: i64, piece: i64) -> String {
   "bake": {"things": 1, "doors": 0, "rooms": 0, "floors": 1, "floor surfaces": COUNT, "solids": 0, "slots": 0, "windows": 0, "doorways": 0},
   "byRef": {"core-deck@1": 1}
 }"#
-    .replace("LONG", &long.to_string())
-    .replace("PIECES", &pieces.join(", "))
-    .replace("COUNT", &n.to_string())
+    .replace("FROM", &from.to_string())
+    .replace("TO", &to.to_string())
+    .replace("WIDE", &wide.to_string())
+    .replace("PIECES", &floors.join(", "))
+    .replace("COUNT", &floors.len().to_string())
 }
 
 /// Where `who` is, on the plan of the open ground (the deck lies where its origin is: one frame).
@@ -92,7 +123,7 @@ struct Met {
 /// Two of `size` walk over the deck toward each other, each from 5 m before it to 5 m beyond, the second `lead` µm nearer.
 fn meet(piece: i64, size: Size, lead: i64) -> Met {
     let (mut t, nodes) = town_of(
-        import_eden::load(&deck(PIECES, piece)).expect("loads"),
+        import_eden::load(&deck(PIECES, piece, WIDE)).expect("loads"),
         b"souls/close-ends/1",
     );
     t.prepare_classes([size]).expect("the size's ground");
@@ -193,19 +224,18 @@ fn two_who_meet_on_a_deck_of_short_pieces_step_aside_and_never_stand_in_one_anot
 /// One walker of a crowd: its size, from where and to where, µm.
 type Way = (Size, Vec3, Vec3);
 
-/// The crowd of `ways` walks over a deck of `n` pieces `piece` mm long, the world's ladder keeping every walk as it does
-/// in a world that runs. `left`: at that tick the last one's order ends and it stays where it stands or lands, with no
-/// order to. `row`: people stand all across the second piece by their own order. How many arrived, how every other walk
-/// ended and when, in ticks; one still going after 5 minutes is an error.
+/// The crowd of `ways` walks over the deck `land`, the world's ladder keeping every walk as it does in a world that runs.
+/// `left`: at that tick the last one's order ends and it stays where it stands or lands, with no order to. `row`: people
+/// stand by their own order all across the second of a deck's pieces, each that long, mm. How many arrived, how every
+/// other walk ended and when, in ticks; one still going after 5 minutes is an error.
 fn crowd(
-    n: i64,
-    piece: i64,
+    land: &str,
     ways: &[Way],
     left: Option<i64>,
-    row: bool,
+    row: Option<i64>,
 ) -> (usize, Vec<(String, i64)>) {
     let (mut t, nodes) = town_of(
-        import_eden::load(&deck(n, piece)).expect("loads"),
+        import_eden::load(land).expect("loads"),
         b"souls/close-ends/2",
     );
     t.prepare_classes([Size::Medium, Size::Large])
@@ -237,7 +267,7 @@ fn crowd(
         c.start(who(k), route(&legs, SPEED, TICK)).expect("walks");
         ladder.add(who(k), who(k), SPEED, ground, to, legs);
     }
-    if row {
+    if let Some(piece) = row {
         let at = |k: i64| Vec3::new(piece * 1_500, 240_000, (k - 4) * 300_000);
         let floors = t.surfaces_for(Size::Standard).expect("their ground");
         let second = floors.iter().find(|(node, s)| {
@@ -321,7 +351,8 @@ fn a_crowd_from_both_sides_gets_over_a_deck_of_short_pieces() {
     let mut lost = Vec::new();
     for (n, piece) in [(5, 1_000), (9, 1_000), (7, 1_200)] {
         for seed in 0..12 {
-            let (_, others) = crowd(n, piece, &both_ways(n * piece * 1000, 7, seed), None, false);
+            let ways = both_ways(n * piece * 1000, 7, seed);
+            let (_, others) = crowd(&deck(n, piece, WIDE), &ways, None, None);
             if !others.is_empty() {
                 lost.push(format!("{n} pieces of {piece} mm, seed {seed}: {others:?}"));
             }
@@ -341,11 +372,10 @@ fn one_left_standing_on_the_deck_is_stepped_aside_for_a_walker() {
         );
         for at in (40..200).step_by(5) {
             let (_, others) = crowd(
-                PIECES,
-                piece,
+                &deck(PIECES, piece, WIDE),
                 &[(size, a, b), (size, b, a)],
                 Some(at),
-                false,
+                None,
             );
             let ended = others.iter().all(|e| e.0.contains("test-ended"));
             assert!(
@@ -363,7 +393,7 @@ fn one_left_standing_on_the_deck_is_stepped_aside_for_a_walker() {
 fn where_nobody_gets_by_every_walk_ends_by_name() {
     for (piece, each) in [(1_000, 7), (1_200, 7), (2_000, 4), (2_000, 7)] {
         let ways = both_ways(PIECES * piece * 1000, each, 1);
-        let (_, others) = crowd(PIECES, piece, &ways, None, true);
+        let (_, others) = crowd(&deck(PIECES, piece, WIDE), &ways, None, Some(piece));
         println!("pieces of {piece} mm, {each} from either side, a row in the way: {others:?}");
         assert!(!others.is_empty(), "the row shuts the deck");
         assert!(
@@ -373,4 +403,72 @@ fn where_nobody_gets_by_every_walk_ends_by_name() {
             "told in a minute: {others:?}"
         );
     }
+}
+
+/// More people than a deck has room for: on one two can just pass on, twelve from either side at once, and on a plus of
+/// such pieces, from two, three and four sides. Many are told by name that there is no way, and that is fair; but every
+/// walk ends within two minutes, by arriving or by name. Those told stand in the mouths with nothing more to do: a
+/// step's turn passed to and fro between two such mouths, nobody was let in, and each passing gave everybody who waited
+/// the whole time again; and one routed round over the deck and back to where it had stood began again each time.
+#[test]
+fn where_a_crowd_is_too_much_for_a_deck_every_walk_still_ends() {
+    let mut told = (0, 0);
+    let mut ends = |what: String, land: &str, ways: &[Way]| {
+        let (arrived, others) = crowd(land, ways, None, None);
+        println!("{what}: {arrived} arrive, others: {others:?}");
+        assert!(
+            others
+                .iter()
+                .all(|e| e.1 < 2_400 && e.0.contains("goal-unreachable")),
+            "{what}: told in two minutes: {others:?}"
+        );
+        told = (told.0 + arrived, told.1 + others.len());
+    };
+    let (n, piece) = (7, 1_200);
+    for seed in 100..112 {
+        let ways = both_ways(n * piece * 1000, 12, seed);
+        ends(
+            format!("a deck 1.3 m wide, seed {seed}"),
+            &deck(n, piece, 1_300),
+            &ways,
+        );
+    }
+    for (mid, piece) in [(1_300, 1_000), (1_600, 1_000), (2_200, 1_200)] {
+        for sides in 2..=4 {
+            for seed in 0..12 {
+                ends(
+                    format!("a plus {mid} mm wide, {sides} sides, seed {seed}"),
+                    &plus(mid, piece),
+                    &over_a_plus((mid / 2 + 2 * piece) * 1000, sides, seed),
+                );
+            }
+        }
+    }
+    println!("{} arrive, {} are told", told.0, told.1);
+}
+
+/// Six from each of `sides` sides, in rows of three, straight over a plus whose arms end `far` µm from its middle, each
+/// up to 0.6 m farther out as `seed` throws it.
+fn over_a_plus(far: i64, sides: usize, seed: u64) -> Vec<Way> {
+    let mut dice = 7 + seed * 7_919;
+    let mut ways = Vec::new();
+    for side in 0..sides {
+        for k in 0..6 {
+            dice = dice
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let out = ((dice >> 33) % 600) as i64 * 1000;
+            let along = far + 1_500_000 + (k / 3) * 900_000 + out;
+            let off = (k % 3 - 1) * 700_000;
+            let turn = |x: i64, z: i64| match side {
+                0 => Vec3::new(x, 0, z),
+                1 => Vec3::new(-x, 0, z),
+                2 => Vec3::new(z, 0, x),
+                _ => Vec3::new(z, 0, -x),
+            };
+            let size = [Size::Medium, Size::Standard][k as usize % 2];
+            ways.push((size, turn(-along, off), turn(along, off)));
+        }
+    }
+    ways
 }
