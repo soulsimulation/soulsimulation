@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js';
 import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFrame, registerLookPatch, tiered, hourOfDay, type LookFrameContext } from './index.ts';
+import { variantOf } from '../../gen-mesh/material-variants.ts';
 import { compileUnderLook, keyValueUnderLook, LOOK_ON, versionUnderLook } from './first-load.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
@@ -123,6 +124,18 @@ void test('a render that ended in an error, and a material that cannot be dresse
     assert.equal(said.filter((x) => x.includes('never closed')).length, 1, 'and said once');
     look.set(false); assert.equal(lists.get, own, 'three has its own back'); look.dispose();
   } finally { console.warn = warn; off(); }
+});
+
+void test('a lamp that takes a new material for its next glow step is drawn dressed at once', () => {
+  const off = comment('p', 1), lists = new (WebGLRenderLists as unknown as new () => { get(scene: THREE.Scene, depth: number): List })(), scene = new THREE.Scene(), base = new THREE.MeshStandardMaterial({ name: 'lamp' }), lamp = mesh(base, 'lamp'); scene.add(lamp);
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer: { renderLists: lists } as unknown as THREE.WebGLRenderer, scene, available: true, worlds: {} });
+  /** Whether the lamp wears the look when three draws it: after its list is closed, before the page collects. */
+  const drawn = () => { if (look.on) look.frame({ shot: true } as Parameters<LookNext['frame']>[0]); const list = lists.get(scene, 0); list.init(); list.push(lamp, lamp.geometry, lamp.material, 0, 0, null, { reversedDepth: false }); list.finish(); const has = compile(lamp.material as THREE.Material).fragmentShader.includes('/p'); if (look.on) look.collect(); return has; };
+  const step = (q: number) => { lamp.material = variantOf(base, `glow:${q}`, (m) => { m.emissiveIntensity = q; }); };
+  try {
+    look.scan(scene); assert.equal(drawn(), true); step(2); assert.equal(drawn(), true, 'the first draw of a step'); step(3); assert.equal(drawn(), true);
+    look.set(false); step(4); assert.equal(drawn(), false, 'off: nothing is touched'); assert.ok(!Object.hasOwn(lamp.material, 'onBeforeCompile')); assert.ok(!Object.hasOwn(lists.get(scene, 0), 'finish') || lists.get(scene, 0).finish.name !== 'end', 'three has its own back'); look.dispose();
+  } finally { off(); }
 });
 
 void test('a patched material stays in its merged batch through the switch', async () => {
