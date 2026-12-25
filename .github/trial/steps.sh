@@ -30,7 +30,8 @@ case "$1" in
     say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- acts driven lines carrier
     say host cargo test -p replica --locked --no-fail-fast ;;
   red) say landing cargo test -p worldd --test landing_stranger --locked --no-fail-fast -- i4932 --nocapture --test-threads=2 ;;
-  compile) say arch node tools/arch/check.mjs ;;
+  compile) say arch node tools/arch/check.mjs
+    say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- driven carrier lines --nocapture ;;
   check) say worldd-check cargo check -p worldd --all-targets --locked ;;
   clippy) say clippy cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings ;;
   wasm) say wasm-check cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings ;;
