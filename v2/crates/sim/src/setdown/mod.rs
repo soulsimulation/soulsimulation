@@ -2236,7 +2236,8 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
             outline: outline_at(w.tree, thing, o, p, q, parent)?,
             rest: Some(into(&root_of(w.tree, parent)?, floor)?.y),
         };
-        if !choice.within(w.tree, within.as_ref(), me.on(a))? || held.over.contains(&choice.chosen.place())
+        if !choice.within(w.tree, within.as_ref(), me.on(a))?
+            || held.over.contains(&choice.chosen.place())
         {
             continue;
         }

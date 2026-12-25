@@ -533,10 +533,13 @@ pub(crate) fn stood(
 }
 
 /// Trial only: a line for the log of the run.
-fn over_line(l: String) {
+pub(crate) fn over_line(l: String) {
     use std::io::Write;
     if let Some(to) = std::env::var_os("TRIAL_OVER") {
-        let f = std::fs::OpenOptions::new().create(true).append(true).open(to);
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(to);
         let _ = f.and_then(|mut f| f.write_all((l + "\n").as_bytes()));
     }
 }
@@ -605,7 +608,10 @@ pub fn check(
     // A place where G2's rule refuses it is passed over for the next nearest; the first one's refusal is said only
     // where none is left.
     let (mut over, mut first): (Vec<(Id, Vec3)>, Option<Refusal>) = (Vec::new(), None);
+    #[allow(clippy::disallowed_methods)]
     let began = std::time::Instant::now();
+    #[allow(clippy::disallowed_methods)]
+    let us = || began.elapsed().as_micros();
     let (planned, part, guard) = loop {
         // #8843: a body of another class out of reach is sent to a point on its own class's ground.
         let planned = town.with_grounds(reach.size, |_, ground, sized| {
@@ -624,7 +630,7 @@ pub fn check(
         // #8833: a place out of reach, with where to stand for it as a fact beside the words.
         let planned = match (planned, first.take()) {
             (Err(_), Some(r)) => {
-                over_line(format!("OVER none left after {} places, {} us: {r:?}", over.len(), began.elapsed().as_micros()));
+                over_line(format!("OVER none left after {} places, {} us: {r:?}", over.len(), us()));
                 return Err(r.into());
             }
             (Err(n), None) => return Err(far_told(n, open)),
@@ -647,10 +653,12 @@ pub fn check(
         let (guard, v) = safety::check_on(&tree, header, &part, bodies, &Known::of(town))
             .map_err(|e| refusal("setdown.unsafe-check", e))?;
         let place = planned.chosen.place();
-        match verdict(&v) {
+        // Trial only: every place refused, for the worst case's time.
+        let bad = std::env::var_os("TRIAL_ALL_BAD").is_some();
+        match verdict(&v).and_then(|()| if bad { Err(refusal(BURIES, "trial")) } else { Ok(()) }) {
             Ok(()) => {
                 if !over.is_empty() {
-                    over_line(format!("OVER {} places passed over, {} us in all, then {place:?}; first {first:?}", over.len(), began.elapsed().as_micros()));
+                    over_line(format!("OVER {} places passed over, {} us in all, then {place:?}; first {first:?}", over.len(), us()));
                 }
                 break (planned, part, guard);
             }
