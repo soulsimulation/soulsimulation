@@ -163,6 +163,14 @@ impl Grounds {
     /// What `tree`'s public state holds in place of these grounds' tiles. The files it names that are new wait for
     /// [`Grounds::files`].
     pub(super) fn given(&mut self, rules: Rules<'_>, tree: &Tree) -> R<Given> {
+        // Asked at every part, also as a writer opened again goes through those it finds: the world may have been turned in
+        // one of them, and turned back since.
+        if tree
+            .node(tree.root())
+            .is_some_and(|n| replica::tree::marked(n.fields()))
+        {
+            self.blocks.set(true);
+        }
         let mut given = Given::new();
         for (id, far) in &mut self.of {
             let Some(n) = tree.handle(*id).and_then(|h| tree.node(h)) else {
