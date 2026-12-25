@@ -12,6 +12,8 @@ import { chance, Walk, type Ahead, type State } from './walk.ts';
 /** From how many metres each level is drawn. */
 const LEVELS: [Level, number][] = [['near', 0], ['middle', 3], ['far', 11]];
 const PICTURE = 1024;
+/** The size painted first, for all glazes before the first fine one: a sixteenth of the work, and what a page without a worker keeps. */
+const SKETCH = PICTURE / 4;
 /** Steps between two questions what a body mirrors. */
 const ASK = 30;
 /** Not "eden-ceramic": the look's glaze for buildings is laid out in the world and would slide over a body that walks. */
@@ -25,13 +27,13 @@ export const colouringOf = (seed: number) => { const names = Object.keys(COLOURI
 // ---- made once for all, by a worker that ends when nothing is asked of it
 let worker: Worker | null = null, asked = 0;
 const waiting = new Map<number, { ask: Ask; done(m: Made): void; failed(e: unknown): void }>();
-let busy = false;
+let busy = false, alone = typeof Worker === 'undefined';
 /** No worker, or it broke: made on this thread, one thing at a time with a pause for the page between, and painted smaller. */
 async function here() {
-  worker?.terminate(); worker = null; if (busy) return; busy = true;
+  alone = true; worker?.terminate(); worker = null; if (busy) return; busy = true;
   for (let next; (next = waiting.entries().next().value);) {
     const [id, { ask, done, failed }] = next; waiting.delete(id);
-    try { done(makeHere('paint' in ask ? { ...ask, size: PICTURE / 4 } : ask)); } catch (e) { failed(e); }
+    try { done(makeHere('paint' in ask ? { ...ask, size: SKETCH } : ask)); } catch (e) { failed(e); }
     await new Promise((r) => setTimeout(r, 30));
   }
   busy = false;
@@ -39,7 +41,7 @@ async function here() {
 function made<T extends Made>(ask: Ask): Promise<T> {
   return new Promise<Made>((done, failed) => {
     const id = ++asked; waiting.set(id, { ask, done, failed });
-    if (typeof Worker === 'undefined' || busy) { void here(); return; }
+    if (alone || busy) { void here(); return; }
     try {
       if (!worker) {
         worker = new Worker(new URL('./made.worker.ts', import.meta.url), { type: 'module' });
@@ -59,7 +61,8 @@ function picture(data: Uint8Array | null, size: number, colour: boolean) {
   t.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8;
   return t;
 }
-const fill = (t: THREE.DataTexture, p: Picture, data: Uint8Array) => { t.image = { data: data as Uint8Array<ArrayBuffer>, width: p.size, height: p.size }; t.needsUpdate = true; };
+/** Another size needs new room on the card, so the old picture's is given back first. */
+const fill = (t: THREE.DataTexture, p: Picture, data: Uint8Array) => { t.dispose(); t.image = { data: data as Uint8Array<ArrayBuffer>, width: p.size, height: p.size }; t.needsUpdate = true; };
 function share(): Shared {
   if (shared) return shared;
   const shapes = Promise.all(LEVELS.map(async ([level]) => {
@@ -75,7 +78,10 @@ function glaze(all: Shared, name: string) {
   const known = all.glazes.get(name); if (known) return known;
   const first = all.glazes.size === 0, map = picture(null, 1, true);
   const material = new THREE.MeshStandardMaterial({ name: GLAZE, map, normalMap: all.relief, roughnessMap: all.shine, metalnessMap: all.shine, aoMap: all.shine, roughness: 1, metalness: 1 });
-  const ready = made<Picture>({ paint: name, size: PICTURE, colourOnly: !first }).then((p) => { fill(map, p, p.colour); if (first) { fill(all.relief, p, p.relief); fill(all.shine, p, p.shine); } });
+  const paint = (size: number) => made<Picture>({ paint: name, size, colourOnly: !first }).then((p) => { fill(map, p, p.colour); if (first) { fill(all.relief, p, p.relief); fill(all.shine, p, p.shine); } });
+  const ready = paint(SKETCH);
+  // The fine picture is asked for once the coarse one is here, so behind the coarse ones of all other glazes; without it the coarse one stays.
+  void ready.then(() => { if (shared === all && !alone) return paint(PICTURE); }).catch(() => {});
   const g: Coat = { material, ready, inside: null }; all.glazes.set(name, g); return g;
 }
 /** Drawn into the sun's map as much nearer to the sun as surfaces there ask from (`giveBack`, rendering/look/body-shadows.ts),
