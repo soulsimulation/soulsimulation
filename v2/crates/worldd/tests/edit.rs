@@ -1883,7 +1883,12 @@ fn i4932_how_a_road_is_driven_is_set_whole_and_checked() {
         field: F_ROAD,
         rows: vec![says(&[2, 1])],
     }];
-    for bad in [set(Value::Uint(2)), set(says(&[3])), set(says(&[2, 2])), row] {
+    for bad in [
+        set(Value::Uint(2)),
+        set(says(&[3])),
+        set(says(&[2, 2])),
+        row,
+    ] {
         let r = w.edit(w.creator(), v, bad).expect_err("malformed");
         assert_eq!((r.op, r.name), (Some(0), "edit.road-malformed"));
     }
