@@ -5,6 +5,7 @@ import { WorldBroadcast, openGroundScene, type StageLoader } from '../src/WorldB
 import * as views from '../src/camera/broadcast-views.ts';
 import { SpaceWorkerState } from '../src/camera/space-map/space-map.worker.ts';
 import { SpaceMap } from '../src/camera/space-map/space-map.ts';
+import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
 import { loaded } from './broadcast-stage-fake.ts';
 
 // #10665: the automatic camera looks for its found views a few ms a frame. The views are those a search in one go finds,
@@ -84,4 +85,17 @@ test('#10665: a world always being built still has its views found', async () =>
 test('#10665: a search left half done while the viewer held the camera is not gone on with', async () => {
   const w = await world(0); do w.step(); while (!(w.b.search && w.b.search.done > 1));
   w.wait(60); w.step(); assert.equal(w.b.search?.done ?? 0, 0, 'it begins anew'); through(w);
+});
+
+test('#10665: once warmed, the first ray cuts nothing into cells, small meshes included', () => {
+  const check = { near: [[-90, 1, 0]], eye: [-90, 1, 0], target: [90, 1, 0] };
+  const cuts = (warm: boolean) => {
+    const r = new WorldRenderedVisibility(), own = THREE.BufferGeometry.prototype.setIndex; let n = 0;
+    // (cells are kept with the geometry: a scene of its own for each)
+    r.prepare([drawn(houses)]); if (warm) { let turns = 0; while (!r.warm([check], .8, 0)) assert.ok(++turns < 500); }
+    THREE.BufferGeometry.prototype.setIndex = function (this: THREE.BufferGeometry, ...a: Parameters<typeof own>) { n++; return own.apply(this, a); } as typeof own;
+    try { const reach = r.drawn(() => r.reach(check.eye, check.target)); return { n, reach }; } finally { THREE.BufferGeometry.prototype.setIndex = own; }
+  };
+  const cold = cuts(false), warm = cuts(true);
+  assert.ok(cold.n > 100, `${cold.n}`); assert.equal(warm.n, 0); assert.equal(warm.reach, cold.reach);
 });
