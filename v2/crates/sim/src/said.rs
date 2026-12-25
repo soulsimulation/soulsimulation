@@ -86,11 +86,11 @@ fn queue(to: To, text: Option<String>, done: Option<Sender<()>>) -> Result<(), O
     });
     let Some(p) = printer else { return Err(text) };
     let lost = LOST[to as usize].swap(0, Ordering::Relaxed);
-    p.try_send(Line { lost, text, done })
-        .map_err(|(TrySendError::Full(l) | TrySendError::Disconnected(l))| {
-            LOST[to as usize].fetch_add(l.lost, Ordering::Relaxed);
-            l.text
-        })
+    p.try_send(Line { lost, text, done }).map_err(|e| {
+        let (TrySendError::Full(l) | TrySendError::Disconnected(l)) = e;
+        LOST[to as usize].fetch_add(l.lost, Ordering::Relaxed);
+        l.text
+    })
 }
 
 fn say(to: To, text: String) {
