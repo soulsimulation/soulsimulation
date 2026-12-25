@@ -170,6 +170,114 @@ fn i10182_two_lines_whose_ways_cross_keep_the_world_awake() {
     assert!(lines.meet(), "one crosses both");
 }
 
+/// Whether two of `lines` meet, every stretch of the one compared with every stretch of the other.
+fn all_compared(lines: &Lines) -> bool {
+    let of = |(going, _): (&Moving, i64)| -> Way {
+        let legs = going.table.legs.iter().filter(|l| l.stop.is_none());
+        let line = legs.flat_map(|l| [[l.from.x, l.from.z], [l.to.x, l.to.z]]);
+        (line.collect(), going.make.reach())
+    };
+    let ways: Vec<Vec<Way>> = (lines.under_way())
+        .map(|(_, u)| u.goings().map(of).collect())
+        .collect();
+    let near = |(a, far): &Way, (b, r): &Way| lines::apart(a, b) < far + r;
+    (0..ways.len()).any(|k| {
+        let mut others = ways[k + 1..].iter().flatten();
+        others.any(|b| ways[k].iter().any(|a| near(a, b)))
+    })
+}
+
+/// #6395: two ways of many bends, now far from each other, now side by side, now across: compared piece by piece they come
+/// as near as with every stretch of the one compared with every stretch of the other.
+#[test]
+fn i6395_ways_compared_by_pieces_come_near_as_if_all_were_compared() {
+    let mut seed = 7_u64;
+    let mut some = |least: i64, most: i64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        least + i64::try_from(seed >> 33).unwrap() % (most - least)
+    };
+    let (mut near, mut not) = (0, 0);
+    for turn in 0..600 {
+        let mut way = |points: i64| -> Way {
+            let mut p = [some(-60 * M, 60 * M), some(-60 * M, 60 * M)];
+            let mut go = [some(-2 * M, 2 * M), some(-2 * M, 2 * M)];
+            let line = (0..points).map(|_| {
+                go = [0, 1].map(|i: usize| (go[i] + some(-M / 2, M / 2)).clamp(-3 * M, 3 * M));
+                p = [p[0] + go[0], p[1] + go[1]];
+                p
+            });
+            (line.collect(), some(M, 6 * M))
+        };
+        // Of no stretch, of one, of whole pieces and of some more.
+        let a = way([0, 2, 17, 33, 70][turn % 5]);
+        let b = way(2 + turn as i64 % 90);
+        let all = lines::apart(&a.0, &b.0) < a.1 + b.1;
+        assert_eq!(come_near(&a, &b), all, "turn {turn}");
+        assert_eq!(come_near(&b, &a), all, "turn {turn}, the other way about");
+        *(if all { &mut near } else { &mut not }) += 1;
+    }
+    assert!(near > 100 && not > 100, "{near} come near, {not} do not");
+}
+
+/// #6395: the answer is kept from one second to the next, and is that of the lines as they are after everything that
+/// changes a way: one more laid, one taken out, one that is under way no more, one laid elsewhere, one that hauls more or
+/// fewer, and a clock stopped and started, which changes none.
+#[test]
+fn i6395_whether_lines_meet_follows_every_change_of_their_ways() {
+    let one = |n: u64| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let mut lines = Lines::default();
+    let asked = |lines: &Lines, meet: bool, what: &str| {
+        assert_eq!(all_compared(lines), meet, "{what}: as the world is");
+        assert_eq!(lines.meet(), meet, "{what}: worked out");
+        assert_eq!(lines.meet(), meet, "{what}: kept");
+    };
+    asked(&lines, false, "none");
+    lines.kept.insert(one(1), kept());
+    lines.kept.insert(one(2), kept_at(300 * M));
+    asked(&lines, false, "two, a street apart");
+    lines.kept.insert(one(3), kept_at(100 * M));
+    asked(&lines, true, "a third laid across both");
+    lines.kept.remove(&one(3));
+    asked(&lines, false, "taken out again");
+    lines.kept.insert(one(3), kept_at(100 * M));
+    asked(&lines, true, "brought back");
+    let under = lines.take(one(3)).unwrap();
+    asked(&lines, false, "put down to be laid again");
+    lines.give(one(3), under);
+    asked(&lines, true, "under way again");
+    let mut stands = lines.take(one(3)).unwrap();
+    stands.clock(30 * M, 0, 0).unwrap();
+    lines.give(one(3), stands);
+    asked(&lines, true, "its clock stopped");
+    lines.kept.insert(one(3), kept_at(600 * M));
+    asked(&lines, false, "laid elsewhere");
+    // A train beside the first, which only what it hauls comes near.
+    let mut train = coupled(20_000);
+    let behind = std::mem::take(&mut train.behind);
+    for l in &mut train.going.table.legs {
+        (l.from.x, l.to.x) = (l.from.x + 900 * M, l.to.x + 900 * M);
+    }
+    lines.kept.get_mut(&one(3)).unwrap().under = Some(train);
+    asked(&lines, false, "a train far off, that hauls nothing");
+    let hauls = |lines: &mut Lines, b| {
+        let kept = lines.kept.get_mut(&one(3)).unwrap();
+        kept.under.as_mut().unwrap().behind = b;
+    };
+    hauls(&mut lines, behind);
+    asked(&lines, true, "it hauls two that come near the first");
+    hauls(&mut lines, Vec::new());
+    asked(&lines, false, "and lets them go");
+    // As after a restart: nothing is kept, and the answer is the same.
+    let kept = std::mem::take(&mut lines.kept);
+    let again = Lines {
+        kept,
+        ..Lines::default()
+    };
+    asked(&again, false, "after a start");
+}
+
 /// Three things coupled one behind the other on a straight way, going to a stop `at` cm along it, with one behind them and
 /// one after it. The way rises 3 in 100 and is level from a little before the last stop on: those behind go up more of it
 /// from the one to the other than the first does, and leave sooner to come there with it.
