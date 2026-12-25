@@ -1,7 +1,7 @@
-// #10212: the programs of the first picture, asked for while the world is still being built behind the page's cover.
+// #10212: the programs of the first picture, asked for before there is one, behind the page's cover.
 //
-// A world is built thing after thing, for seconds, and only when all of it stood did the first picture ask for its programs: on a first
-// visit to Eden 45 in one go, and the cover stayed for as long as the driver took. What stands already and will be seen can be asked for at
+// A world is built thing after thing, then the page waits for its first data and models, and only the first picture asked for its programs:
+// on a first visit to Eden 45 in one go, and the cover stayed for as long as the driver took. What stands already and will be seen can be asked for at
 // once. Nobody writes down what a world needs: three keeps a program under a key of all that goes into it, so the first picture finds each
 // early one that is still right. Where a thing has changed meanwhile (its picture came, it was merged, there is a light more) the early one
 // was made in vain and the draw asks for its own, as ever. Too much or too little, never wrong.
@@ -20,7 +20,7 @@ export type Ahead = { renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   /** Where the first picture will be seen from; null: nobody knows yet, and nothing is asked for. */
   view: () => THREE.Camera | null;
   dress: (m: THREE.Material, o: THREE.Object3D) => void;
-  /** False once the world stands: from then on the frames ask for themselves. */
+  /** False once the first frame begins: from then on the frames ask for themselves. */
   going: () => boolean };
 
 export async function askAhead({ renderer, scene, view, dress, going }: Ahead): Promise<void> {

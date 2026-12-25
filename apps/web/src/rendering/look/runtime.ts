@@ -58,8 +58,8 @@ export class LookNext {
   private readonly passes: ScenePasses;
   /** Programs of things beside the first picture are still to come; and which arrival that is about. */
   private behind = false; /** Frames begun since the cover went; 0: it is up. */ private uncovered = 0; private arrival = 0;
-  /** The world is still being built, and what stands is dressed and asked for (ask-ahead.ts). */
-  private building = false;
+  /** No frame of the world was drawn yet: it is being built, or stands and waits for its first data. What stands is dressed and asked for (ask-ahead.ts). */
+  private unseen = false;
   private halfFloat: boolean | null = null; private camera: THREE.Camera | null = null; private light: LookFrameContext['light'] | null = null;
   /** three makes a new one when a lost graphics context has come back. */
   private shadowPass: THREE.WebGLRenderer['shadowMap'] | null = null;
@@ -79,14 +79,14 @@ export class LookNext {
     if (on === this.on) return;
     this.on = on;
     if (on) { beforeLink.ask = this.askLink; if (this.options.tier === 'full') this.first.attach(this.options.renderer); } else if (beforeLink.ask === this.askLink) beforeLink.ask = null;
-    if (!on) { this.first.detach(); this.behind = this.building = false; this.arrival++; this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
+    if (!on) { this.first.detach(); this.behind = this.unseen = false; this.arrival++; this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
     this.reevaluate();
     if (on) { this.scan(this.options.scene); this.askAhead(); }
   }
   private askAhead() {
     const { renderer, scene, tier, firstView } = this.options; if (!firstView || tier !== 'full' || arrivalOver() || !this.first.attach(renderer)) return;
-    this.building = true; const mine = this.arrival;
-    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), going: () => this.building && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
+    this.unseen = true; const mine = this.arrival;
+    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), going: () => this.unseen && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {
@@ -100,10 +100,7 @@ export class LookNext {
    *  features go first: what they put there is among them. */
   scan(root: THREE.Object3D) {
     if (!this.on) return;
-    if (root === this.options.scene) {
-      if (this.building) { this.building = false; this.generation++; } // it stands. Some patches go by what came to a thing later: all are looked at as if for the first time
-      this.beforeLink();
-    }
+    if (root === this.options.scene) this.beforeLink();
     root.traverse((o) => { const m = (o as THREE.Mesh).material; if (Array.isArray(m)) for (const one of m) this.meet(one, o); else if (m) this.meet(m, o); });
   }
   private readonly askLink = (root: THREE.Object3D) => { if (this.options.tier === 'full' && !arrivalOver()) return false; this.scan(root); return true; };
@@ -160,6 +157,7 @@ export class LookNext {
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
   frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress' | 'early' | 'whole' | 'roughly'>) {
+    if (this.unseen) { this.unseen = false; this.generation++; } // some patches go by what came to a thing later: all are looked at as if for the first time
     const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress, early: this.behind && this.uncovered <= FIRST_FRAMES, roughly: !now.shot && this.behind && this.uncovered > FIRST_FRAMES ? this.first.roughly : null, whole: now.shot ? plainly : this.first.whole };
     if (this.uncovered) this.uncovered++; this.camera = now.camera; this.light = now.light; this.first.frame();
     this.startOver();

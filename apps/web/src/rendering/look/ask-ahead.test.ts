@@ -77,15 +77,18 @@ void test('what changes meanwhile gets the program it needs, the early one was i
   assert.equal(early.filter((p) => !now.has(p)).length, 4, 'of five asked for early four were in vain: for a picture more, and for a light more');
 });
 
-void test('the look asks ahead until the page says that the world stands; then every material is looked at anew, for some patches go by what came to it later', async (t) => {
+void test('the look asks ahead until the first frame begins, also while a world that stands waits for its data; then every material is looked at anew, for some patches go by what came to it later', async (t) => {
   const off = registerLookPatch({ id: 'test-late', order: 1, applies: (m) => !!(m as THREE.MeshStandardMaterial).map, patch: (s) => { s.fragmentShader += '//late'; return true; } });
   try {
     for (const [tier, on] of [['full', true], ['phone', true], ['full', false]] as const) {
       const { seen, make, renderer } = canvas(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), m = new THREE.MeshStandardMaterial(); let views = 0; camera.position.z = 20; camera.updateMatrixWorld();
-      const look = new LookNext({ worldId: 'w', tier, search: '', renderer, scene, available: true, on, worlds: { w: {} }, firstView: () => { views++; return camera; } }); scene.add(new THREE.DirectionalLight(), thing(m)); t.after(() => look.dispose());
+      const look = new LookNext({ worldId: 'w', tier, search: '', renderer, scene, available: true, on, worlds: { w: {} }, firstView: () => { views++; return camera; } }); const sun = new THREE.DirectionalLight(); scene.add(sun, thing(m)); t.after(() => look.dispose());
       if (!on || tier === 'phone') { await pause(150); assert.deepEqual([seen.linked, views], [0, 0], 'phones and pages without the look: nothing changes'); look.dispose(); continue; }
       await until(() => seen.linked > 0); make(); assert.equal(seen.linked, 1); m.map = new THREE.DataTexture(new Uint8Array(4), 1, 1); // and nobody says so: needsUpdate comes with the dress
-      look.scan(scene); assert.match(m.customProgramCacheKey(), /test-late/, 'dressed as if for the first time'); const { linked } = seen; scene.add(thing(kind(5))); await pause(120); assert.equal(seen.linked, linked, 'from here on the frames ask'); look.dispose();
+      look.scan(scene); const next = thing(kind(5), 1); scene.add(next); await until(() => seen.linked === 2); assert.equal(seen.linked, 2, 'it stands, and its first data are still to come'); make();
+      look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); renderer.render(scene, camera); look.collect();
+      assert.match(m.customProgramCacheKey(), /test-late/, 'dressed as if for the first time'); assert.doesNotMatch((next.material as THREE.Material).customProgramCacheKey(), /test-late/);
+      const { linked } = seen; assert.equal(linked, 3, 'the one that was dressed too early is asked for once more, by the draw'); scene.add(thing(kind(6))); await pause(160); assert.equal(seen.linked, linked, 'from here on the frames ask'); look.dispose();
     }
   } finally { off(); }
 });
