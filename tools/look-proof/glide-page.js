@@ -38,7 +38,7 @@
     return { all: all * 4, blobs: out.sort((p, q) => q.area * q.by - p.area * p.by).slice(0, 8) };
   }
   const name = (o) => { const n = []; for (let p = o; p && n.length < 4; p = p.parent) if (p.name) n.push(String(p.name).slice(0, 60)); const m = Array.isArray(o.material) ? o.material[0] : o.material; return `${n.join(' < ')} [${m?.name || m?.type}]`; };
-  const suns = () => { const l = []; G.scene.traverse((o) => { if (o.isDirectionalLight && o.castShadow) l.push(o); }); return l; };
+  let known = null; const suns = () => { if (known?.scene !== G.scene) { const l = []; G.scene.traverse((o) => { if (o.isDirectionalLight && o.castShadow) l.push(o); }); known = { scene: G.scene, l }; } return known.l; };
   const lights = () => suns().map((l) => ({ half: +l.shadow.camera.right.toFixed(1), at: l.target.position.toArray().map((v) => +v.toFixed(1)), m: l.shadow.matrix.clone() }));
   const ball = (o) => { const g = o.geometry, s = o.isInstancedMesh ? o.boundingSphere : g?.boundingSphere; if (!s) return null; const c = s.center.clone().applyMatrix4(o.matrixWorld), e = o.matrixWorld.elements; return { c, r: s.radius * Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.hypot(e[8], e[9], e[10])) }; };
   const show = (o, cam) => { const b = ball(o); if (!b) return { n: name(o) }; const d = b.c.distanceTo(cam.position), p = b.c.clone().project(cam); return { n: name(o), r: +b.r.toFixed(2), d: +d.toFixed(1), px: Math.round(2 * b.r * 1304 / Math.max(d, 0.1)), at: b.c.toArray().map((v) => +v.toFixed(1)), scr: p.z < 1 ? [Math.round((p.x + 1) * 960), Math.round((1 - p.y) * 540)] : null }; };
