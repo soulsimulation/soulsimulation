@@ -186,7 +186,7 @@ registerLookFrame({
   start: () => forget,
   frame({ renderer, scene, record, tier, night, changed, dt, shot }) {
     const { volume: v, subjects: { box } } = record, light = uniforms.uVolumeLight.value;
-    if (changed) { atOnce = true; counted = []; found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = null; }
+    if (changed) { atOnce = true; counted = []; found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = over = null; }
     if (!box || !(v.strength > 0)) { if (uniforms.uVolume.value || lamps.length || handed !== null) forget(); return; }
     const day = !(night > 0); if (day) light.setRGB(0, 0, 0);
     if (day && !(volumeShell.wanted && v.shell.length && tier === 'full')) return; // by day nothing is walked, filled or looked up, but for the shell

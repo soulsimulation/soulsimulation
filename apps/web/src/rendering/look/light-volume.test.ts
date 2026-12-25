@@ -119,6 +119,8 @@ void test('a lamp that has moved on takes its light along by and by, in the text
   for (let i = 0; i < 400; i++) frame();
   assert.equal(volumeUniforms()!.uVolume.value, texture, 'nothing that keeps the texture has to look for another'); assert.ok(sent.length > 100); assert.notDeepEqual(texture.image.data, before);
   const done = sent.length; for (let i = 0; i < 50; i++) frame(); assert.equal(sent.length, done, 'and then it rests');
+  thing.position.x -= 3; scene.updateMatrixWorld(true); clock += 5000; for (let i = 0; i < 20; i++) frame(); assert.ok(sent.length > done);
+  look.values({ volume: { reach: 12 } }); n = 0; while (volumeUniforms()!.uVolume.value === texture && n++ < 30) frame(); assert.ok(n < 30, 'another value does not wait for that');
   look.dispose();
 });
 
