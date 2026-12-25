@@ -138,9 +138,7 @@ impl Floor {
                     _ => String::new(),
                 };
                 let line = match ev.name.as_str() {
-                    "souls:member-waiting"
-                        if ev.fields.get(&1) == Some(&self.build.to_value()) =>
-                    {
+                    "souls:member-waiting" if ev.fields.get(&1) == Some(&self.build.to_value()) => {
                         format!("{} {}", text(2), text(3)).trim().to_owned()
                     }
                     "souls:carry-track" => {
