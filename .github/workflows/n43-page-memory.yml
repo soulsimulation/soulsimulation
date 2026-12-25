@@ -1,0 +1,58 @@
+# Trial, never merged: does the memory of a page that stands still for 45 minutes end somewhere? Publishes nothing; the world is
+# started by its job and nobody is in it. Drawn by software, so no times are read. The page is built with its names kept, so that a heap snapshot can be read.
+name: n43-page-memory
+on: { push: { branches: ['trial/n43-page-memory'] } }
+permissions: { contents: read }
+concurrency: { group: 'trial/n43-page-memory', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0 }
+jobs:
+  stand:
+    name: a page stands
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.cache/sim-assets, key: "sim-assets-${{ hashFiles('tools/assets/manifest.json') }}", restore-keys: sim-assets- }
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter @souls/web exec playwright install --with-deps --only-shell chromium
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The page, the engine's programs and its page
+        run: |
+          ( pnpm build:viewer && node tools/assets/pull.mjs --check --quiet --only 'apps/web/**' && node tools/entry/draws.mjs && pnpm --filter @souls/web exec vite build --minify false ) > "$RUNNER_TEMP/web" 2>&1 & WEB=$!
+          cd v2; channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update; rustup target add wasm32-unknown-unknown
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          unset CARGO_PROFILE_RELEASE_LTO CARGO_PROFILE_RELEASE_CODEGEN_UNITS
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+          npm ci --prefix web --no-audit --no-fund && (cd web && V2_REPLICA_PKG="$PWD/../target/wasm-load/pkg" npx vite build --logLevel warn)
+          wait $WEB || { tail -40 "$RUNNER_TEMP/web"; exit 1; }
+      - name: The page stands; until its first half is read
+        timeout-minutes: 45
+        run: |
+          O="$RUNNER_TEMP/out"; mkdir -p "$O"
+          nohup setsid node --max-old-space-size=3000 .github/trial/stand.mjs worlds/templates/littlemartians-two.json "$O" "$RUNNER_TEMP/w" 45 > "$RUNNER_TEMP/say" 2>&1 &
+          while [ ! -f "$O/grew-1.txt.done" ] && [ ! -f "$O/exit" ]; do sleep 5; done; cat "$RUNNER_TEMP/say"; [ ! -f "$O/exit" ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: first-half, path: '${{ runner.temp }}/out', retention-days: 3 }
+      - name: Its second half
+        timeout-minutes: 45
+        run: |
+          O="$RUNNER_TEMP/out"; while [ ! -f "$O/exit" ]; do sleep 5; done; cat "$RUNNER_TEMP/say"; cat "$O"/grew-*.txt | cut -c1-900; gzip -1 "$RUNNER_TEMP"/w/*.heapsnapshot; mv "$RUNNER_TEMP"/w/*.heapsnapshot.gz "$O/"; exit "$(cat "$O/exit")"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: whole, path: '${{ runner.temp }}/out', retention-days: 3 }
