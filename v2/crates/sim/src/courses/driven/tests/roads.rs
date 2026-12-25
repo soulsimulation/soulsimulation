@@ -26,18 +26,22 @@ fn land(roads: Vec<Road>, walls: &[Solid]) -> Ground {
     }
 }
 
-/// The way found, driven as its course goes: a pose about every 15 cm.
+/// The way found, driven as its course goes: a pose about every 15 cm. It ends at `to`.
 fn goes(ground: &Ground, make: &Make, from: Pose, to: Xz) -> Vec<Pose> {
+    let way = comes(ground, make, from, to);
+    let end = way[way.len() - 1].at;
+    let off = len([end[0] - to[0], end[1] - to[1]]);
+    assert!(off < M, "it ends at {end:?}, not {to:?}");
+    way
+}
+
+/// The same, wherever it ends.
+fn comes(ground: &Ground, make: &Make, from: Pose, to: Xz) -> Vec<Pose> {
     let mut s = Search::new(ground.clone(), make.clone(), from, to);
     let found = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
     let Found::Way(way) = found else {
         panic!("no way from {from:?} to {to:?}: {found:?}")
     };
-    let end = way[way.len() - 1].at;
-    assert!(
-        len([end[0] - to[0], end[1] - to[1]]) < M,
-        "it ends at {end:?}, not {to:?}"
-    );
     let table = drives(ground, make, &way);
     passing(&table, make, from.yaw, 0).map(|p| p.1).collect()
 }
@@ -170,6 +174,30 @@ fn it_goes_round_what_stands_in_its_lane() {
     // A pose is some 15 cm: 15 m to come aside, the 4 m of the parked one and its own length, 15 m to come back.
     let short = out.iter().all(|n| *n < 240);
     assert!(all > 1_000 && out.len() == 3 && short, "{all}, {out:?}");
+}
+
+/// A point on a road is come to in the lane beside it, facing down it, from either end: not in the middle of the road.
+#[test]
+fn it_stands_in_its_lane_at_a_point_on_a_road() {
+    let ground = land(three(), &[]);
+    // Down the second road, which bends, and back up it.
+    let way = comes(&ground, &car(), WEST, [40 * M, -20 * M]);
+    let end = way[way.len() - 1];
+    assert!(
+        len([end.at[0] - 38 * M, end.at[1] + 20 * M]) < M / 5,
+        "{end:?}"
+    );
+    assert!(turn(0, end.yaw).abs() < 2_000, "{end:?}");
+    let (all, out) = keeps(&three(), &way, |r| r.wide / 4);
+    assert!(all > 800 && out.is_empty(), "{all}, {out:?}");
+    // From there on to a point of the third, on its own right, so in the other lane as it comes: beside it again.
+    let way = comes(&ground, &car(), end, [100 * M, 48 * M]);
+    let end = way[way.len() - 1];
+    assert!(
+        len([end.at[0] - 100 * M, end.at[1] - 52 * M]) < M / 5,
+        "{end:?}"
+    );
+    assert!(turn(90_000, end.yaw).abs() < 2_000, "{end:?}");
 }
 
 /// A short way over open ground is what it was without roads.
