@@ -234,12 +234,13 @@ test('past what is given a way goes straight on, and only a stream bed in bends 
   const run: [number, number][] = [[0, 0], [250, 0], [40_000, 0]], side = (p: [number, number][]) => Math.max(...p.map(([, z]) => Math.abs(z)));
   assert.equal(side(straightBeyond(run)), 0); assert.ok(straightBeyond(run).at(-1)![0] > 2400); assert.ok(side(strayBeyond(run, 7)) > 100);
   // in a world: what lies past the ring keeps the strip's line, or leaves it
-  const off = (m: string) => {
+  const off = (m: string, bed?: boolean) => {
     const plain = { ...(MARS_FAR_LAND as object), strips: [], roads: [], sea: null }, ways = (land: object) => { const found: THREE.Mesh[] = []; build(world(1200, land), 'far-land/1').obj.traverse((o) => { if (/strips and roads|ways/.test(o.name)) found.push(o as THREE.Mesh); }); return found[0]; };
-    const p = ways({ ...plain, strips: [{ pts: [[-2600, 700], [0, 700], [2600, 700]], w: 40, m }] }).geometry.attributes.position; let far = 0, n = 0; for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getZ(i)) > 3000) { n++; far = Math.max(far, Math.abs(p.getZ(i) - 700)); }
+    const p = ways({ ...plain, strips: [{ pts: [[-2600, 700], [0, 700], [2600, 700]], w: 40, m, bed }] }).geometry.attributes.position; let far = 0, n = 0; for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getZ(i)) > 3000) { n++; far = Math.max(far, Math.abs(p.getZ(i) - 700)); }
     assert.ok(n > 0, 'nothing goes on past the ring'); return far;
   };
   assert.ok(off('scrub') <= 21, `${off('scrub')}`); assert.ok(off('wash') > 60, `${off('wash')}`);
+  assert.ok(off('mud', true) > 60); assert.ok(off('mud') <= 21); assert.ok(off('wash', false) <= 21);   // a strip's own word goes before its finish
 });
 
 test('sky, foot of the mountains, land, ways and ranges stand apart in steps of the depth buffer, rounding included (#10677)', () => {
