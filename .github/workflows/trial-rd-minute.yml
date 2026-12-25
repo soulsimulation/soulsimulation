@@ -3,7 +3,7 @@ name: trial-rd-minute
 on: { push: { branches: [trial/rd-minute] } }
 permissions: { contents: read, actions: read }
 concurrency: { group: trial-rd-minute, cancel-in-progress: true }
-env: { BRAIN_MODE: fake, HEAD: 4f3ddc163404c763e7b95d5b141ea3e9345e88fd, BASE: dfeb235fb9faeba3868caaf097835714a7720bd2 }
+env: { BRAIN_MODE: fake, HEAD: 78be3cf33928a1086968fc30c6076497dc0d4a91, BASE: 530fe39048ca44384d2ff0c5806222c7a956d136 }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   same:
@@ -13,9 +13,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: trial }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: base, ref: dfeb235fb9faeba3868caaf097835714a7720bd2 }
+        with: { persist-credentials: false, path: base, ref: 530fe39048ca44384d2ff0c5806222c7a956d136 }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: head, ref: 4f3ddc163404c763e7b95d5b141ea3e9345e88fd }
+        with: { persist-credentials: false, path: head, ref: 78be3cf33928a1086968fc30c6076497dc0d4a91 }
       - name: Both archive the same worlds
         run: |
           (cd head/v2 && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update)
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: trial }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: head, ref: 4f3ddc163404c763e7b95d5b141ea3e9345e88fd }
+        with: { persist-credentials: false, path: head, ref: 78be3cf33928a1086968fc30c6076497dc0d4a91 }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: bin-old, path: a/old, run-id: '51776062713', github-token: '${{ github.token }}' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
