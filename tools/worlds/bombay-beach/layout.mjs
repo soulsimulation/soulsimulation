@@ -229,8 +229,8 @@ const beyondEdge = (x) => x < STAGES[STAGE][0] || x > STAGES[STAGE][2];
 export const RIM = 4, WATER_FROM = 4.6;
 /** The shore as the far land has it: past the world's edge the water ends where it is seen to end inside. */
 export const FAR_COAST = COAST.map(([x, z]) => [x, beyondEdge(x) ? r1(z + WATER_FROM) : z]);
-const outInto = COAST.map(([x, z]) => [x, r1(z + (beyondEdge(x) ? -RIM : UNDER))]);   // past the world's edge the far land draws the rim, and the beach ends at it
-export const BEACH_GROUND = [...outInto, ...upBeach(170).reverse()], WET_RIM = [...COAST.map(([x, z]) => [x, r1(z + (beyondEdge(x) ? WATER_FROM : UNDER + 5))]), ...COAST.map(([x, z]) => [x, r1(z - 4 - 1.3 * Math.sin(x / 31) - 0.8 * Math.sin(x / 12 + 1))]).reverse()];
+const outInto = COAST.map(([x, z]) => [x, r1(z + (beyondEdge(x) ? -RIM : UNDER))]);   // past the world's edge the beach ends at the rim, which goes on as wide as inside until the far land's own takes over
+export const BEACH_GROUND = [...outInto, ...upBeach(170).reverse()], WET_RIM = [...COAST.map(([x, z]) => [x, r1(z + UNDER + 5)]), ...COAST.map(([x, z]) => [x, r1(z - 4 - 1.3 * Math.sin(x / 31) - 0.8 * Math.sin(x / 12 + 1))]).reverse()];
 /** What the last high waters left behind the wet strip: broken lines of shell, foam and weed. */
 export const WRACK = [...COAST.map(([x, z]) => [x, r1(z - (beyondEdge(x) ? RIM : 2.5))]), ...COAST.map(([x, z]) => [x, r1(z - 19 - 4 * Math.sin(x / 41))]).reverse()];
 /** The flats: all the open ground between the town, the old shore and the water, in one outline. */
