@@ -1,0 +1,42 @@
+# Trial, never merged: the Soul client to be published next (soul 4227023cf720d3b01605fb0dfcf7e5e649bb5c19) with a world kit built here from this very commit of main.
+# Publishes nothing. Souls are made up, minds are fake, every world is started by its job.
+name: r2-next-client
+on: { push: { branches: ['trial/r2-creature'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: 'trial/r2-creature', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 4227023cf720d3b01605fb0dfcf7e5e649bb5c19, ENGINE: 8c10f7fdfec1d08967ba4d21fc296ce0e060b72f, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.38, KIT: '2.900' }
+jobs:
+  drive:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'a creature that walks, 0.6.37 beside the next client', parts: creature, seats: 'bo=old' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The world, the page, and the two clients with their own kits
+        run: |
+          gh run download 51754697396 --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          mkdir -p v2/target && tar xzf "$RUNNER_TEMP/kit/engine.tgz" -C v2/target
+          { echo "V2_BIN=$PWD/v2/target/release"; echo "SOULS_REPLICA_PKG=$PWD/v2/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$PWD/../target/wasm-load/pkg" npx vite build --logLevel warn)
+          git clone -q https://github.com/soulsimulation/soul.git "$RUNNER_TEMP/new"; cp -r "$RUNNER_TEMP/new" "$RUNNER_TEMP/old"
+          (cd "$RUNNER_TEMP/new" && git checkout -q "$SOUL_SHA" && npm ci --no-audit --no-fund --silent && SOULS_KIT="$RUNNER_TEMP/kit/souls-kit-$KIT.tar.gz" node tools/kit.mjs fetch && git log -1 --format='next client %H %s')
+          (cd "$RUNNER_TEMP/old" && git checkout -q v0.6.37 && npm ci --no-audit --no-fund --silent && node tools/kit.mjs fetch && git log -1 --format='client 0.6.37 %H')
+          test -f "$RUNNER_TEMP/new/kit/lib/replica.js" && test -f "$RUNNER_TEMP/old/kit/lib/replica.js"
+      - name: Drive
+        timeout-minutes: 30
+        env: { PARTS: '${{ matrix.parts }}', SEATS: '${{ matrix.seats }}', MOST: 2600 }
+        run: OUT="$RUNNER_TEMP/out" NEW="$RUNNER_TEMP/new" OLD="$RUNNER_TEMP/old" node .github/trial/words.mjs
+
