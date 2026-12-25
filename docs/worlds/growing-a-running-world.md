@@ -91,10 +91,11 @@ What it holds to:
 
 Tried so far, on real engines with a client built from a branch: a world made by release 0.197, with things, a path and
 hills of its own, whose ground was then turned into blocks (250 things, 400 tiles). The whole town of Bombay Beach (3,077
-things, 1,715 tiles) went in with 518 edits in 6 to 10 minutes and came out again in 3 to 9, by `undo` and, after a
-restart, by `back`; the world was started again in the middle of each. Meanwhile somebody moved a chair of the town, copied
-its tram stop, put a basket into one of its houses in the moment before the house went, built a bench and a hill on the new
-land, and a Soul walked out there. All of that stayed, the house with its basket too, and all but the copy, which is no part
-of the town, was named. Once it was gone the same command took the rest, no old thing was changed, and the ground was as
-before to the bit. The world's longest step while the land came and went was 131 to 204 ms. Not yet in a world where people
-live, nor with its page open all the while.
+things, 1,715 tiles) went in with 518 edits in 5 to 10 minutes and came out again in 3 to 9, by `undo` and, after a
+restart, by `back`; the world was started again in the middle of each. A Soul just inside the old edge stood still while the
+land came, then walked over the line and back. Meanwhile somebody moved a chair of the town, copied its tram stop, put a
+basket into one of its houses, once while `undo` ran and once in the moment before `back` took the house, built a bench and
+a hill on the new land, and a Soul walked out there. All of that stayed, the houses with their baskets too, and all but the
+copy, which is no part of the town, was named. Once it was gone the same command took the rest, no old thing was changed,
+and the ground was as before to the bit. The world's longest step while the land came and went was 77 to 204 ms. Not yet in
+a world where people live, nor with its page open all the while.
