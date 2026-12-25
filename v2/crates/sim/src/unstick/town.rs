@@ -22,6 +22,24 @@ impl Unstick for Town {
     fn moved(&self, link: Id) -> Option<Micros> {
         let l = self.buildings.iter().find_map(|b| b.link(link))?;
         let s = self.turns.as_ref()?.state(l)?;
+        // TRIAL (1024): nor is a turn given after one taken back, until one let in has gone in.
+        if skills::route::n42r(1024) && l.kind == crate::links::Kind::Step {
+            let (mut last, mut unused) = (None, false);
+            for t in &s.timeline {
+                match *t {
+                    Turn::TakenBack { .. } => unused = true,
+                    Turn::Change { at, .. } if !unused => last = Some(at),
+                    Turn::Change { .. } => {}
+                    Turn::Grant { at, .. } => {
+                        if !unused {
+                            last = Some(at);
+                        }
+                        unused = false;
+                    }
+                }
+            }
+            return last;
+        }
         // A turn taken back (#6911) is no move of the queue.
         s.timeline.iter().rev().find_map(|t| match *t {
             Turn::Change { at, .. } | Turn::Grant { at, .. } => Some(at),
