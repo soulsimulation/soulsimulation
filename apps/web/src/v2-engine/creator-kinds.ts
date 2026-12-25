@@ -20,7 +20,7 @@ import {entityId} from './entity-id.ts';
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
 import { KIT_ROLES } from '@souls/generators';
 import { same as sameRecord } from './source/same-record.ts';
-import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
+import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
 import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
@@ -343,6 +343,9 @@ export class CreatorKinds {
     this.onLaid = onLaid;
   }
 
+  /** The frames the world itself has moved since the look before (WorldState.frames): what is on them glides. */
+  borne: ReadonlySet<string> = new Set();
+
   /** Every node the stream has shown, by id (read only: the panel's Build picks and places from it). */
   get seen(): ReadonlyMap<string, NodeLike> { return this.nodes; }
 
@@ -615,7 +618,7 @@ export class CreatorKinds {
   next(layer: LayerLike | null | undefined, at: number, after?: number, only?: ReadonlySet<string>): WorldDiff | null {
     const m = layer?.model, seq = layer?.seq;
     if (!m || typeof seq !== 'number') return null;
-    const defs: StoredDef[] = [], upserts: unknown[] = [], removes: string[] = [], handed: string[] = [], inPlace: string[] = [], inHandNow = new Set<string>();
+    const defs: StoredDef[] = [], upserts: unknown[] = [], removes: string[] = [], handed: string[] = [], inPlace: string[] = [], glides: string[] = [], inHandNow = new Set<string>();
     const hand = (eid: string) => { handed.push(eid); };
     // a def goes with each diff while the layer does not hold it (a resync takes the world's own defs again)
     const held = (m as { defs?: { has(k: string): boolean } }).defs, need = (d: StoredDef) => !held?.has(d.ref) && !defs.includes(d);
@@ -733,6 +736,7 @@ export class CreatorKinds {
       // #8371: a thing of a kind whose entry says it is ground cover, placed on an outline, covers it (ground-cover-recipe.ts)
       const cover = outline ? (d && 'cover' in d ? d.cover : KIND_COVER[plain(n.kind)]) : undefined;
       upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(shown !== undefined ? { state: shown } : {}), ...(outline ? { params: { outline } } : {}), ...(cover ? { cover } : {}) });
+      if (this.borne.size && m.entities.has(eid) && within(this.nodes, id, this.borne)) glides.push(eid);
       this.sent.set(eid, key);
     };
     for (const id of this.toLook(m, only)) {
@@ -752,7 +756,7 @@ export class CreatorKinds {
     if (!upserts.length && !removes.length) return null;
     const next = Math.max(seq, after ?? seq) + 1;
     if (!only) for (const u of upserts) this.puts.set((u as { id: string }).id, next);
-    return { type: 'edge', kind: 'world-diff', seq: next, at, by: 'engine', ...(handed.length ? { handed } : {}), ...(inPlace.length ? { inPlace } : {}), diff: { upserts, removes, defs, tiles: [] } };
+    return { type: 'edge', kind: 'world-diff', seq: next, at, by: 'engine', ...(handed.length ? { handed } : {}), ...(inPlace.length ? { inPlace } : {}), ...(glides.length ? { glides } : {}), diff: { upserts, removes, defs, tiles: [] } };
   }
 }
 

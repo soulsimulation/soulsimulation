@@ -230,7 +230,7 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
 type EntityLike = { id: string; def?: string; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
 export type LayerLike = { seq?: unknown; fromStream?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
   worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T } | null };
-export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number; handed?: string[];
+export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number; handed?: string[]; glides?: string[];
   diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string } } } };
 
 /** #8148: the open ground's palette as the layer's `state.ground.palette` names it (import-eden's field 103,
@@ -403,6 +403,8 @@ export class WorldState {
   /** The things to look at again: their state or place, or whether they are in a hand, has changed since they were looked at,
    *  or the last look had something to say of them. */
   private readonly again = new Set<string>();
+  /** What the world itself has moved since the look before: things in or on a frame that is carried (`frames`). */
+  private borne: ReadonlySet<string> = new Set();
   /** The layer's entity of each thing with a state or a new place, as the last look read it. */
   private readonly seen = new Map<string, EntityLike | undefined>();
 
@@ -584,8 +586,9 @@ export class WorldState {
 
   /** K5 (0.135): the moving frames as they stand at the time the page draws (take-parts.ts CarriedParts.frames): a
    *  carry's node where its samples have it, a load lifted or set down only once the picture reaches it. A thing of the
-   *  captured world carried in one is moved with it, not left where it was lifted until it is set down. */
-  frames(nodes: readonly NodeLike[]): void {
+   *  captured world carried in one is moved with it, not left where it was lifted until it is set down. Gives the frames that
+   *  have moved: what is in or on them glides to its new place until the next look (WorldEntityLayer.ts), as nobody put it there. */
+  frames(nodes: readonly NodeLike[]): ReadonlySet<string> {
     let moves = false;
     const shifted: string[] = [];
     for (const n of nodes) {
@@ -603,8 +606,11 @@ export class WorldState {
     }
     // #8364: a thing taken into a hand or set down from one is in it as the picture has it (CarriedParts: until the
     // world's time of the take or put)
-    this.hands([...nodes, ...this.ridersOf(shifted)], 0);
+    const on = this.ridersOf(shifted);
+    this.hands([...nodes, ...on], 0);
     if (moves) this.place();
+    this.borne = new Set([...shifted.map((id) => this.captured.get(id)), ...on.map((n) => n.origin)].filter((o) => o !== undefined));
+    return new Set(shifted);
   }
 
   /** The diff to append to the page's edge log now, or null: once per sequence number (while the layer has not applied
@@ -613,7 +619,8 @@ export class WorldState {
     const d = this.diff(layer, at);
     if (!d || d.seq === this.sent) return null;
     this.sent = d.seq;
-    return d;
+    const glides = this.borne.size ? (d.diff.upserts as EntityLike[]).flatMap((e) => (this.borne.has(e.id) ? [e.id] : [])) : [];
+    return glides.length ? { ...d, glides } : d;
   }
 }
 
