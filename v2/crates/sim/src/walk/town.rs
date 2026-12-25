@@ -1571,7 +1571,7 @@ impl Town {
     /// The floors a body of `size` walks on to from `floor` in steps alone, `floor` first, and the points where a way that
     /// can be crossed leads onto one of them from elsewhere (a ladder's end, a flight's), each with its floor, in that
     /// floor's frame (#9142). Lookups alone, no route search.
-    pub fn landing(&self, size: Size, floor: Id) -> (Vec<Id>, Vec<(Id, Vec3)>) {
+    pub fn ways_onto(&self, size: Size, floor: Id) -> (Vec<Id>, Vec<(Id, Vec3)>) {
         let mut floors = vec![floor];
         let Ok((_, _, buildings, _)) = self.geometry(size) else {
             return (floors, Vec::new());
