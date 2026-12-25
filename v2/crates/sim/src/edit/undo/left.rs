@@ -24,7 +24,10 @@
 //! - **What has something else in its place by now, and no other spot, stays too** ([`Held`], [`Why::Taken`]).
 //! - **Ground that stays keeps what the edit had put on it** ([`goes_with`], #10541): a thing that was lifted with it, or
 //!   lowered, stands as it does, for its place before is in that ground or in the air over it; and a place that the edit
-//!   laid there still says what the ground is. So an edit of the land stays whole, and can be undone later.
+//!   laid there, or changed, still says what the ground is.
+//! - **Nothing goes back into ground that is another by now** ([`sunk`], #10541): a thing that a newer edit's hill would
+//!   bury, or its pit leave in the air, stays where it is, or stays away, and is named with that ground.
+//! - **What something stands on stays** ([`unheld`], [`Why::Holds`]): a cup on a table that was put beside it, not in it.
 //! - **What can never be taken back any more is no reason to refuse either:** a thing that is gone, one whose place is
 //!   gone, a definition that things are still of. It is named with the rest.
 
@@ -32,14 +35,15 @@ use super::unset::Unset;
 use super::{BY_HAND, Beside, Held, Newer, SKY, WEATHER, Write, subtree};
 use crate::activity::carry;
 use crate::courses::lines::COUPLES;
+use crate::edit::is_body;
 use crate::edit::terrain::lies_otherwise;
-use crate::ground::scene::PLACE;
+use crate::ground::scene::{F_TILES, PLACE, Terrain};
 use replica::activity;
 use replica::edit::{IN_USE, Refused, in_use_on, rows_cut, rows_written};
 use replica::effects::{Actor, Body, Change, Part, TransferRec};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose};
-use replica::pose::{Frame, Pose, Vec3};
+use replica::pose::{Frame, Pose, Support, Vec3};
 use replica::schedule::calls::{Calls, F_CALLS, on_its_way};
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
@@ -66,7 +70,7 @@ pub enum Fact {
 pub enum Why {
     /// It has changed since, by whom when the history saw it.
     Changed(Option<Actor>),
-    /// This is in it, put there since.
+    /// This is in it, or stands on it, put there since.
     Holds(Id),
     /// Things are still of the kind it defines.
     InUse,
@@ -126,9 +130,17 @@ pub(super) struct Left {
     /// The thing and all that was in it, of one that is taken away; and what was in it directly, of one that is moved or
     /// given another entry to borrow.
     within: BTreeSet<Id>,
+    /// Where the write puts a thing back on the open ground, that ground under it as the edit left it.
+    under: Option<Under>,
+    /// Of a thing that is moved back, what stood on it as the edit left it, without being in it.
+    on: BTreeSet<Id>,
     /// The writes of one number are taken back together or not at all.
     with: usize,
 }
+
+/// The height of the open ground at a spot, µm; none where it has no tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Under(Option<i64>);
 
 impl Left {
     pub(super) fn within(&self) -> impl Iterator<Item = Id> + '_ {
@@ -352,11 +364,101 @@ pub(super) fn left(unset: &Unset<'_>, writes: &[Write], part: &Part, beside: &Be
             Change::Set { node, field, .. } if *field == F_BORROWS => directly_in(tree, *node),
             _ => BTreeSet::new(),
         },
+        under: None,
+        on: BTreeSet::new(),
         with: i,
     };
     let mut left: Vec<Left> = writes.iter().enumerate().map(of).collect();
+    let stand = standing(tree, writes);
+    for (w, l) in writes.iter().zip(&mut left) {
+        if let Change::Reparent { node, .. } = &w.change {
+            l.on = on_it(tree, *node, &stand).into_iter().collect();
+        }
+    }
     together(tree, writes, part, &mut left);
     left
+}
+
+/// Notes the ground under each spot of it that `writes` put a thing back to, as it is on `tree`, which the edit has
+/// just left so.
+pub(super) fn lies(tree: &Tree, writes: &[Write], left: &mut [Left]) {
+    let under = under(tree, writes);
+    for (l, under) in left.iter_mut().zip(under) {
+        l.under = under.map(|(_, under)| under);
+    }
+}
+
+/// The open ground on which each of `writes` puts a thing, and that ground under it. Not of a place, which is a shape
+/// on the ground and lies as the ground does.
+fn under(tree: &Tree, writes: &[Write]) -> Vec<Option<(Id, Under)>> {
+    let spot = |w: &Write| {
+        let (kind, pose) = match &w.change {
+            Change::Create { kind, pose, .. } => (Some(kind.clone()), pose),
+            Change::Reparent { node, pose, .. } => (kind_of(tree, *node), pose),
+            _ => return None,
+        };
+        let ground = pose.frame.node;
+        let n = tree.node(tree.handle(ground)?)?;
+        let on = pose.frame.slot.is_none() && n.fields().contains_key(&F_TILES);
+        let place = kind.is_some_and(|k| plain(k.as_str()) == PLACE);
+        (on && !place).then_some((ground, [pose.position.x, pose.position.z]))
+    };
+    let spots: Vec<_> = writes.iter().map(spot).collect();
+    let mut at: BTreeMap<Id, Vec<[i64; 2]>> = BTreeMap::new();
+    for (ground, p) in spots.iter().flatten() {
+        at.entry(*ground).or_default().push(*p);
+    }
+    let read = |(ground, at): (Id, Vec<_>)| {
+        let t = Terrain::under(tree, ground, &at).ok().flatten();
+        (ground, t)
+    };
+    let grounds: BTreeMap<Id, Option<Terrain>> = at.into_iter().map(read).collect();
+    let height = |(ground, [x, z]): (Id, [i64; 2])| {
+        let t = grounds[&ground].as_ref();
+        (ground, Under(t.and_then(|t| t.height_at(x, z))))
+    };
+    spots.into_iter().map(|s| s.map(height)).collect()
+}
+
+/// What stands on another thing without being in it, by the thing it stands on: of all beside or round the things that
+/// `writes` take away or move. Not a body, for which the edit's own guard looks.
+fn standing(tree: &Tree, writes: &[Write]) -> BTreeMap<Id, Vec<Id>> {
+    let mut round = BTreeSet::new();
+    for w in writes {
+        let (Change::Remove { node } | Change::Reparent { node, .. }) = &w.change else {
+            continue;
+        };
+        let up = |id: Id| tree.node(tree.handle(id)?)?.parent();
+        let mut at = up(*node);
+        while let Some(p) = at.filter(|p| round.insert(*p)) {
+            at = up(p);
+        }
+    }
+    let mut on: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+    for p in round {
+        let all = tree.handle(p).and_then(|h| tree.children(h)).unwrap_or(&[]);
+        for n in all.iter().filter_map(|h| tree.node(*h)) {
+            if let Some(Support::Surface { surface, .. }) = n.place().map(|at| at.support)
+                && n.slot().is_none()
+                && surface != p
+                && surface != n.id()
+                && !is_body(tree, n.id())
+            {
+                on.entry(surface).or_default().push(n.id());
+            }
+        }
+    }
+    on
+}
+
+/// What of `stand` ([`standing`]) stands on `node` or on anything in it.
+fn on_it(tree: &Tree, node: Id, stand: &BTreeMap<Id, Vec<Id>>) -> Vec<Id> {
+    if stand.is_empty() {
+        return Vec::new();
+    }
+    let all: BTreeSet<Id> = subtree(tree, node).into_iter().collect();
+    let on = all.iter().filter_map(|id| stand.get(id)).flatten();
+    on.copied().filter(|id| !all.contains(id)).collect()
 }
 
 /// Has `next`, which reverses what an undo or a redo wrote, put each thing where the edit had left it, as `left` of its
@@ -440,6 +542,10 @@ fn together(tree: &Tree, writes: &[Write], part: &Part, left: &mut [Left]) {
             all.filter(|i| sets(*i).is_some_and(which)).collect()
         };
         join(&some(&|k| [F_OWNER, F_ACCESS].contains(&k)));
+        // A field that is cut and laid on again (`Tree::rows_to`).
+        for pair in fields.windows(2).filter(|p| sets(p[0]) == sets(p[1])) {
+            join(pair);
+        }
         if tree.handle(*id) == Some(tree.root()) {
             join(&some(&|k| {
                 SKY[WEATHER].contains(&k) || k == sky::F_WEATHER_UNTIL
@@ -643,12 +749,6 @@ fn alone<'a>(
     (out, again)
 }
 
-/// Whether `node` is somebody's body.
-fn is_body(tree: &Tree, node: Id) -> bool {
-    let mut links = tree.links_at(node).iter();
-    links.any(|e| plain(tree.ty(e).as_str()) == "souls:body-of")
-}
-
 /// Who is in `node` now, at any depth, and what is there that was not among `within`: with `deep` at any depth too, else
 /// in it directly. A game begun on it since is no thing: it ends with what it is played on, as it does when that is
 /// removed by hand.
@@ -813,7 +913,8 @@ fn then(
             let mut here = newer.iter().filter(|f| within(f));
             here.any(|(id, _)| *id == node || subtree(tree, node).contains(id))
         }
-        Change::Reparent { .. } => theirs(Fact::Place),
+        // What a newer edit joined stands where it was joined.
+        Change::Reparent { .. } => theirs(Fact::Place) || theirs(Fact::Join),
         Change::Set { field, .. } => theirs(Fact::Field(*field)),
         _ => false,
     };
@@ -999,21 +1100,62 @@ fn taken_by(w: &Write, taken: &Held) -> Option<Option<Id>> {
     .copied()
 }
 
-/// Whether what `change` takes away or puts on the open ground `ground` goes with its tiles as the edit had left them: a
-/// place, or one that comes to where the ground lies `otherwise` with those tiles than without.
+/// Whether what `change` takes away, puts on the open ground `ground` or shapes there goes with its tiles as the edit had
+/// left them: a place, its shape or its water, or a thing that comes to where the ground lies `otherwise` with those
+/// tiles than without.
 fn goes_with(tree: &Tree, change: &Change, ground: Id, otherwise: impl Fn(Vec3) -> bool) -> bool {
     let place = |kind: &Name| plain(kind.as_str()) == PLACE;
     let (node, slot) = (ground, None);
     let on = |pose: &Pose| pose.frame == Frame { node, slot };
+    let is_place = |id: Id| {
+        at(tree, id).is_some_and(|at| at.parent == Some(ground))
+            && kind_of(tree, id).is_some_and(|kind| place(&kind))
+    };
     match change {
         Change::Create { kind, pose, .. } => on(pose) && (place(kind) || otherwise(pose.position)),
         Change::Reparent { pose, .. } => on(pose) && otherwise(pose.position),
-        Change::Remove { node } => {
-            at(tree, *node).is_some_and(|at| at.parent == Some(ground))
-                && kind_of(tree, *node).is_some_and(|kind| place(&kind))
+        Change::Remove { node } => is_place(*node),
+        Change::Set { node, field, .. } | Change::Rows { node, field, .. } => {
+            crate::ground::shapes(*field) && is_place(*node)
         }
         _ => false,
     }
+}
+
+/// The open ground that a write would put its thing back on, by `here`, that ground under it now, where it lies there
+/// otherwise than the edit had `left` it: the thing would be in it, or hang over it.
+fn sunk(left: &Left, here: Option<(Id, Under)>) -> Option<Id> {
+    let (ground, now) = here?;
+    left.under.is_some_and(|then| then != now).then_some(ground)
+}
+
+/// Of the `writes` that go, by `goes`, those that would take a thing from under what stands on it by `stand`
+/// ([`standing`]) and does not go itself: each with the thing, its fact and what stands on it.
+fn unheld(
+    tree: &Tree,
+    writes: &[Write],
+    left: &[Left],
+    stand: &BTreeMap<Id, Vec<Id>>,
+    goes: impl Fn(usize) -> bool,
+) -> Vec<(usize, Id, Fact, Id)> {
+    let all = || writes.iter().enumerate().filter(|(i, _)| goes(*i));
+    let leaves = all().flat_map(|(_, w)| match &w.change {
+        Change::Remove { node } => subtree(tree, *node),
+        Change::Reparent { node, .. } => vec![*node],
+        _ => Vec::new(),
+    });
+    let leaves: BTreeSet<Id> = leaves.collect();
+    let of = |(i, w): (usize, &Write)| {
+        let (node, fact) = match &w.change {
+            Change::Remove { node } => (*node, Fact::There),
+            Change::Reparent { node, .. } => (*node, Fact::Place),
+            _ => return None,
+        };
+        let stays = |id: &Id| !leaves.contains(id) && !left[i].on.contains(id);
+        let by = on_it(tree, node, stand).into_iter().find(stays)?;
+        Some((i, node, fact, by))
+    };
+    all().filter_map(of).collect()
 }
 
 /// Which of `writes`, an edit's inverse, are written on the tree as it stands, and what stays as it is; `left` is what
@@ -1033,12 +1175,16 @@ pub(super) fn admit(
     let mut stay = |i: usize, thing: Id, fact: Fact, why: Why| {
         let kind = kind_of(tree, thing).or_else(|| left[i].kind.clone());
         if let Some(kind) = kind {
-            stays.push(Stays {
+            let one = Stays {
                 thing,
                 kind,
                 fact,
                 why,
-            });
+            };
+            // Two writes of one field say it once.
+            if !stays.contains(&one) {
+                stays.push(one);
+            }
         }
     };
     // The numbers whose writes all stay, each with the thing it is for; the writes that are not needed; and the things
@@ -1048,6 +1194,7 @@ pub(super) fn admit(
     // Those named already.
     let mut own: BTreeSet<usize> = BTreeSet::new();
     let mut back: BTreeSet<Id> = BTreeSet::new();
+    let here = under(tree, writes);
     for (i, (w, l)) in writes.iter().zip(left).enumerate() {
         match &w.change {
             Change::Create { node, pose, .. } => {
@@ -1058,7 +1205,8 @@ pub(super) fn admit(
                     by => {
                         back.insert(*node);
                         let with = !alive(into) && taken.places.contains_key(&into);
-                        by.filter(|_| !with).map(Why::Taken)
+                        let by = by.filter(|_| !with).map(Why::Taken);
+                        by.or_else(|| sunk(l, here[i]).map(Why::With))
                     }
                 };
                 if let Some(why) = why {
@@ -1089,7 +1237,10 @@ pub(super) fn admit(
                 let all = match then(unset, change, l, (since, newer), beside)? {
                     Then::Taken => match taken_by(w, taken) {
                         Some(by) => vec![(fact_of(w).1, Why::Taken(by))],
-                        None => continue,
+                        None => match sunk(l, here[i]) {
+                            Some(ground) => vec![(Fact::Place, Why::With(ground))],
+                            None => continue,
+                        },
                     },
                     Then::Done => {
                         done.insert(i);
@@ -1108,6 +1259,20 @@ pub(super) fn admit(
                 own.insert(i);
                 held.entry(l.with).or_insert(node);
             }
+        }
+    }
+    // What something stands on stays, unless that goes too; and so what that one stands on.
+    let stand = standing(tree, writes);
+    while !stand.is_empty() {
+        let goes = |i: usize| !done.contains(&i) && !held.contains_key(&left[i].with);
+        let held_up = unheld(tree, writes, left, &stand, goes);
+        if held_up.is_empty() {
+            break;
+        }
+        for (i, node, fact, by) in held_up {
+            stay(i, node, fact, Why::Holds(by));
+            own.insert(i);
+            held.entry(left[i].with).or_insert(node);
         }
     }
     // Ground that stays keeps what the edit had put on it (#10541).
