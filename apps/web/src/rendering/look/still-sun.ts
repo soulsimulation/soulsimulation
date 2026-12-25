@@ -249,7 +249,7 @@ export function stillSun(): LookFrame {
     frame({ renderer, light, tier, shot, record: { light: { wholeShadows }, subjects: { box } } }: LookFrameContext) {
       tellSunAt(light); tellSunRim(light.sun.shadow);
       if (!wholeShadows || !box || tier !== 'full' || !light.baked || renderer.capabilities.maxTextureSize < WIDE) { if (still) stop(); return; }
-      (still ??= new StillSun(renderer, light.baked)).aim(box, light.sun, performance.now(), shot);
+      (still ??= new StillSun(renderer, light.baked)).aim(box, light.sun, performance.now(), shot && !(globalThis as { __portions?: boolean }).__portions);
     },
   };
 }
