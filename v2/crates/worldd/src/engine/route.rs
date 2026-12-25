@@ -347,9 +347,9 @@ impl Engine {
         Some((versions.clone(), carries.clone(), standing))
     }
 
-    /// #9142: the walk of `crew`'s front to the next pose of its way ended off that pose (`off`, by its point): what keeps
-    /// a body from standing there (a ladder ends near it) need not keep the crew from the pose after. From where it stands
-    /// it goes on to that one, where the walk there is clear; else, and at the last pose, it waits as anyone off its place.
+    /// #9142: a walk of `crew`'s front to `off` ended off that point. Where that is the next pose of its way, what keeps a
+    /// body from standing there (a ladder ends near it) need not keep the crew from the pose after: from where it stands it
+    /// goes on to that one, if the walk there is clear. Else, and at the last pose, it waits as anyone off its place.
     pub(super) fn past_off(
         &mut self,
         tree: &Tree,
@@ -357,7 +357,7 @@ impl Engine {
         crew: Id,
         errand: Errand,
         at: (Vec3, Vec3),
-        off: impl Fn(Vec3) -> bool,
+        off: Vec3,
     ) {
         let walks = self.routes.get(&crew).filter(|r| r.errand == errand);
         let Some(State::Walking(poses, next, _)) = walks.map(|r| &r.state) else {
@@ -366,7 +366,7 @@ impl Engine {
         let Some((&to, &on)) = poses.get(*next).zip(poses.get(*next + 1)) else {
             return;
         };
-        if off(Vec3::new(to.0[0], at.0.y, to.0[1]))
+        if [off.x, off.z] == to.0
             && self.way_clear(tree, c, crew, errand, at, on) == Some(true)
             && let Some(State::Walking(_, next, done)) =
                 self.routes.get_mut(&crew).map(|r| &mut r.state)
@@ -915,8 +915,10 @@ mod tests {
                 Vec3::new(1_500_000, 0, first - 400_000),
                 Vec3::new(-1_500_000, 0, first - 400_000),
             );
-            let ended = |p: Vec3| off && [p.x, p.z] == pose(first).0;
-            e.past_off(&tree, &c, crew, errand, at, ended);
+            if off {
+                let to = Vec3::new(1_500_000, 0, first);
+                e.past_off(&tree, &c, crew, errand, at, to);
+            }
             let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, at, 0) else {
                 panic!("{first}, {more}, {off}: not sent on");
             };
