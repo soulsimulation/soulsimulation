@@ -50,7 +50,7 @@ void test('page code takes values from first-load.ts only, so the rest of the lo
   const src = fileURLToPath(new URL('../../', import.meta.url)), here = join(src, 'rendering/look/'), wrong: string[] = [];
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
     const path = join(src, file); if (!/(?<!\.test)\.tsx?$/.test(file) || (path.startsWith(here) && !/first-(load|names)\.ts$/.test(path))) continue;
-    for (const [line, from] of readFileSync(path, 'utf8').matchAll(/^\s*(?:import|export)\s+(?!type\b)[^'"\n]*?['"]([^'"]+)['"]/gm)) if (path.startsWith(here) ? !(path.endsWith('first-load.ts') && from === './first-names.ts') : /(^|\/)(look\/(?!first-(?:load|names)\.ts)|InstanceOrder\.ts)/.test(from)) wrong.push(`${file}: ${line.trim()}`);
+    for (const [line, from] of readFileSync(path, 'utf8').matchAll(/^\s*(?:import|export)\s+(?!type\b)(?:[^'"\n]*?\bfrom\s*)?['"]([^'"]+)['"]/gm)) if (path.startsWith(here) ? !(path.endsWith('first-load.ts') && from === './first-names.ts') : /(^|\/)(look\/(?!first-(?:load|names)\.ts)|InstanceOrder\.ts)/.test(from)) wrong.push(`${file}: ${line.trim()}`);
   }
   assert.deepEqual(wrong, []);
 });
