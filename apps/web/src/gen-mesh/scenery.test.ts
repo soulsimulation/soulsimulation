@@ -10,7 +10,7 @@ import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
-import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, roundPast, waverBeyond } from './beyond.ts';
+import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, roundPast, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
 import { openSea, withinBox } from './scenery.mesh.ts';
 import { seaMurk, waterMaterial } from './water.ts';
 import { patchWaterSurface } from '../WorldWaterDetail.ts';
@@ -228,4 +228,15 @@ test('the wet strip that a world states goes on past its edge, in its colour; a 
   const p = mesh.geometry.attributes.position, c = mesh.geometry.attributes.color; let own = 0; const wet = new THREE.Color('#7d776b');
   for (let i = 0; i < p.count; i++) if (Math.abs(c.getX(i) - wet.r) < 0.01) own++;
   assert.ok(own > p.count * 0.4, `${own} of ${p.count}`);
+});
+
+test('past what is given a way goes straight on, and only a stream bed in bends (#10677)', () => {
+  const run: [number, number][] = [[0, 0], [250, 0], [40_000, 0]], side = (p: [number, number][]) => Math.max(...p.map(([, z]) => Math.abs(z)));
+  assert.equal(side(straightBeyond(run)), 0); assert.ok(straightBeyond(run).at(-1)![0] > 2400); assert.ok(side(strayBeyond(run, 7)) > 100);
+  // in a world: what lies past the ring keeps the strip's line, or leaves it
+  const off = (m: string) => {
+    const plain = { ...(MARS_FAR_LAND as object), strips: [], roads: [], sea: null }, ways = (land: object) => { const found: THREE.Mesh[] = []; build(world(1200, land), 'far-land/1').obj.traverse((o) => { if (/strips and roads|ways/.test(o.name)) found.push(o as THREE.Mesh); }); return found[0]; };
+    const p = ways({ ...plain, strips: [{ pts: [[-2600, 700], [2600, 700]], w: 40, m }] }).geometry.attributes.position; let far = 0; for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getZ(i)) > 3000) far = Math.max(far, Math.abs(p.getZ(i) - 700)); return far;
+  };
+  assert.ok(off('scrub') <= 21, `${off('scrub')}`); assert.ok(off('wash') > 60, `${off('wash')}`);
 });

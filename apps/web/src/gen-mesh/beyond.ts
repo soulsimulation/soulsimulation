@@ -134,6 +134,12 @@ export function pathBeyond(path: readonly V2[], cx: number, cz: number, reach: n
 
 /** How far a line that nobody gave strays to one side after `d` metres: in bends that grow with the way. */
 const stray = (d: number, seed: number) => { const t = Math.log(d) * 2.6 + seed; return (Math.sin(t) * 0.64 + Math.sin(t * 2.7 + 1.3) * 0.36) * d; };
+/** A way's straight run (`pathBeyond`) in steps short enough to fade over, as far as anything of it is seen. */
+export function straightBeyond([[x0, z0], ...run]: readonly V2[], to = 3000): V2[] {
+  const [x1, z1] = run[run.length - 1], l = Math.hypot(x1 - x0, z1 - z0) || 1, out: V2[] = [[x0, z0]];
+  for (let d = 60; d < to; d *= 1.2) out.push([x0 + ((x1 - x0) * d) / l, z0 + ((z1 - z0) * d) / l]);
+  return out;
+}
 /** A dry stream bed's straight run (`pathBeyond`) in bends, as far as anything of it is seen. */
 export function strayBeyond(run: readonly V2[], seed: number, to = 4000): V2[] {
   const [x0, z0] = run[0], [x1, z1] = run[run.length - 1], l = Math.hypot(x1 - x0, z1 - z0) || 1, ux = (x1 - x0) / l, uz = (z1 - z0) / l, out: V2[] = [[x0, z0]], from = stray(60, seed) * 0.16;
