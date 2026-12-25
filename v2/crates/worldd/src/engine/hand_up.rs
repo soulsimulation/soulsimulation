@@ -186,8 +186,9 @@ impl Way {
                     if has.get(i) != Some(&(None, false)) {
                         continue;
                     }
-                    let free =
-                        |g: &usize| has.iter().all(|h| h.0 != Some(*g)) && (up || !theirs.contains(g));
+                    let free = |g: &usize| {
+                        has.iter().all(|h| h.0 != Some(*g)) && (up || !theirs.contains(g))
+                    };
                     let near = (grips.iter().enumerate())
                         .filter(|(g, _)| free(g))
                         .map(|(g, at)| (gap(f, at), g))
