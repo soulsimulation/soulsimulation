@@ -182,10 +182,10 @@ const COLOUR = /* glsl */`
   float edge = 1.0;
   if (uWet.w > 0.0) {   // gravel: a low heap that ends ragged against the bare earth, its larger stones along that edge; bald and stained where a car stands
     vec2 at = vSoftAt.xz, cell = floor(at / 13.0), o = at - (cell + 0.25 + 0.5 * vec2(softHash(cell + 3.0), softHash(cell + 8.0))) * 13.0; float t = softHash(cell) * 6.28, has = softHash(cell + 21.0); o = mat2(cos(t), -sin(t), sin(t), cos(t)) * o;
-    float rag = (softNoise(at / 1.9 + vec2(3.0, 0.0)) - 0.5) * 1.7 + (softNoise(at / 0.45) - 0.5) * 0.5 + (softNoise(at / 0.13) - 0.5) * 0.16;
-    float bald = has < 0.45 ? 99.0 : (length(o / vec2(2.5, 1.15)) - 1.0) * 1.1, line = min(away - 1.8, bald) + rag * 0.6, w = 0.03 + m;
-    edge = smoothstep(-w, w, line); softHigh += uWet.w * 0.03 * smoothstep(-0.02, 0.22, line);
-    float brim = smoothstep(-0.25, 0.0, line) * (1.0 - smoothstep(0.1, 0.5, line)); vec2 g = softGrit(at + vec2(0.0, 5.3), 9.0, m, uWet.w * (0.2 + 0.7 * brim)), k = softGrit(at + vec2(2.7, 0.0), 21.0, m, uWet.w * 0.75);
+    float rag = (softNoise(at / 1.9 + vec2(3.0, 0.0)) - 0.5) * 1.7 + (softNoise(at / 0.45) - 0.5) * 1.5 + (softNoise(at / 0.13) - 0.5) * (1.0 - smoothstep(0.03, 0.12, m));
+    float bald = has < 0.45 ? 99.0 : (length(o / vec2(2.5, 1.15)) - 1.0) * 1.1, line = away - 1.8 + rag * 0.6, w = 0.03 + m, thick = 0.3 + 0.7 * smoothstep(-0.4, 0.5, bald + rag * 0.6);   // fewer stones on a bald place, never none
+    edge = smoothstep(-w, w, line); softHigh += uWet.w * (0.03 * smoothstep(-0.02, 0.22, line) + 0.012 * thick);
+    float brim = smoothstep(-0.25, 0.0, line) * (1.0 - smoothstep(0.1, 0.5, line)); vec2 g = softGrit(at + vec2(0.0, 5.3), 9.0, m, uWet.w * (0.2 + 0.7 * brim) * thick), k = softGrit(at + vec2(2.7, 0.0), 21.0, m, uWet.w * 0.75 * thick);
     if (k.x > 0.1) softShell = vec2(max(softShell.x, 0.6 * k.x), k.y);
     if (g.x > 0.1) softShell = vec2(max(softShell.x, 0.85 * g.x), g.y);
     softHigh += 0.012 * g.x + 0.004 * k.x;
