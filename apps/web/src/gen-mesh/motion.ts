@@ -58,7 +58,10 @@ export function animate(obj: THREE.Object3D, entity: Entity, def: StoredDef, tIn
   }
   if (c.swing) swingStep(obj, entity, c.swing.parts, t);
   if (c.sway) { obj.rotation.z = Math.sin(t * (Math.PI * 2) / c.sway.period + phase) * c.sway.amount * 0.3; obj.rotation.x = Math.cos(t * (Math.PI * 2) / (c.sway.period * 1.3) + phase) * c.sway.amount * 0.2; }
-  if (c.hover) obj.position.y = (c.route ? obj.position.y : base.y + c.hover.height) + Math.sin(t * (Math.PI * 2) / c.hover.period + phase) * c.hover.bob;
+  if (c.hover) {
+    const middle = obj.userData.hoverMiddle = c.route ? obj.position.y : base.y + c.hover.height; // for who wants its place, not its bobbing
+    obj.position.y = middle + Math.sin(t * (Math.PI * 2) / c.hover.period + phase) * c.hover.bob;
+  }
   if (c.light || c.lights) syncLightGlow(obj, entity, def, model, t);
 }
 
