@@ -662,6 +662,31 @@ impl Tree {
             .filter(|(_, len)| len.is_none() || self.keeps_in_blocks(n, now))
     }
 
+    /// [`Tree::changed_to`] of the field `n`, now `now`, and what a rows operation's `rows` make of it, without making
+    /// the field anew ([`crate::edit::rows_changed`]); no rows when they leave it as it is.
+    pub fn rows_changed(
+        &self,
+        n: u64,
+        now: &Value,
+        rows: &[Value],
+    ) -> Option<(Vec<Value>, Option<u64>)> {
+        crate::edit::rows_changed(now, rows)
+            .filter(|(_, len)| len.is_none() || self.keeps_in_blocks(n, now))
+    }
+
+    /// [`Tree::changed_to`] from the field `n` as rows changes alone left it, `now`, back to what it was, comparing only
+    /// the rows they wrote ([`crate::edit::rows_undone`]); no rows and no length when nothing differs.
+    pub fn rows_undone(
+        &self,
+        n: u64,
+        now: &Value,
+        was: &Value,
+        written: &[&Value],
+    ) -> Option<(Vec<Value>, Option<u64>)> {
+        crate::edit::rows_undone(now, was, written)
+            .filter(|(_, len)| len.is_none() || self.keeps_in_blocks(n, now))
+    }
+
     /// Nodes [`Tree::state_hashes`] has hashed again since the tree was built: a measure of its work.
     pub fn rehashed(&self) -> u64 {
         self.rehashed
