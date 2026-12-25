@@ -865,7 +865,7 @@ pub struct Search {
 impl Search {
     pub fn new(ground: Ground, make: Make, from: Pose, to: Xz) -> Search {
         Search {
-            over: ground.roads.is_empty(),
+            over: true, // RED ARM: the roads are not used
             seek: Seek::new(ground, make, from, to),
             from,
             to,
