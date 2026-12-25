@@ -47,6 +47,7 @@ function client(w, { refuse = () => null } = {}) {
       if (o.op === 'define') { const e = JSON.parse(o.entry); kinds[`${e.kind}@1`] = { admits: Object.values(e.children).map((c) => c.kind) }; }
       else if (o.op === 'rows') (by(o.node).fields[o.field] ??= []).push(...o.rows);
       else if (o.op === 'set') by(ref(o.node)).fields[o.field] = o.value;
+      else if (o.op === 'place' && o.fields[F.SCALE] !== undefined) return { ok: false, code: 'intent.words-not-bytes' };
       else if (o.op === 'place') {
         const id = names[o.name] = `a-${k++}`, parent = by(ref(o.in)), child = o.kind.includes('floor') ? 'eden:floor' : 'thing';
         if (parent.parent && plain(parent.kind) !== 'eden:ground' && !kinds[`${plain(parent.kind)}@1`]?.admits.includes(child)) return { ok: false, code: 'edit.child-not-admitted', detail: `${parent.kind} > ${o.kind}` };
@@ -156,6 +157,12 @@ test('sent: what was there is the same in every field, the new things stand as p
   assert.equal((await send(ext(), { call: c.call, importOf, library })).code, 'extend.there');
   c.world.nodes.find((n) => n.parent === null).fields[75] = 2; assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ, [], 'the weather goes on');
   c.world.nodes[2].fields[4] = hex('x'); assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ.map((d) => d.what), ['field 4']);
+});
+test('a thing with a size of its own gets it in the edit that places it, and that edit is sent again when the copy was behind', async () => {
+  const big = { ...chair, origin: 'e_cccc0002', at: [-100, 0, -30], fields: { ...chair.fields, [F.SCALE]: 2_600_000 } }, e = ext({ to: world('b', [-4, -1, 1, 1], [chair, far('{"a":2}'), road, hut, big]) });
+  let late = true; const c = client(small(), { refuse: (r) => (late && r.ops.some((o) => o.op === 'set' && o.field === F.SCALE) ? ((late = false), { code: 'edit.stale', detail: 'behind' }) : null) });
+  const said = await send(e, { call: c.call, importOf, library, waitMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said));
+  assert.deepEqual([said.new.as_planned, late], [6, false]); assert.equal(c.world.nodes.find((n) => n.fields[F.SCALE])?.fields[F.SCALE], 2_600_000);
 });
 test('a door goes in the edit of the room or the fence it is written on, and one house\'s floors an edit', () => {
   const place = (name, kind, into, o = {}) => ({ op: 'place', name, kind, in: into, ...o }), hut = (n) => [place(n, 'eden:hut', 'g')], took = [];

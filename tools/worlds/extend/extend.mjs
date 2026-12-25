@@ -95,7 +95,7 @@ export async function send(ext, { call, importOf, library = libraryKinds(), anyw
         if (names) { for (const id of Object.values(names)) lists.made.add(id); const late = { ok: true, names, late: true }; await after(++k, ops, late, tries); return late; }
       }
       // the copy it was planned on was behind by the edit before it; a change of an old thing only while that is as it was
-      const to = ops.filter((o) => o.op === 'set'), behind = a.code === 'edit.stale' && (!to.length || ((c) => to.every((o) => c.some((x) => x.id === o.node && x.field === o.field)))(changesOf(ext, await exported(call)).changes));
+      const to = ops.filter((o) => o.op === 'set' && typeof o.node !== 'number'), behind = a.code === 'edit.stale' && (!to.length || ((c) => to.every((o) => c.some((x) => x.id === o.node && x.field === o.field)))(changesOf(ext, await exported(call)).changes));
       // an edit is made whole or not at all: what stands after giving up are the edits before it
       if (!(behind || SOUL_THERE.has(a.code)) || tries === TRIES) throw Object.assign(new Error(`edit ${k + 1} (${step}): ${a.detail ?? a.code}; given up after ${tries} ${tries > 1 ? 'tries' : 'try'}, the ${k} edits before it stand`), { code: a.code, edits: k });
       await sleep(WAIT_MS);

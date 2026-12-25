@@ -310,7 +310,12 @@ export function editsOf(things) {
   for (let b = 0, ops; (ops = things.next()); b++) {
     const own = (name) => `@${b}:${name}`;
     things.took(Object.fromEntries(ops.filter((o) => o.op !== 'set').map((o) => [o.name, own(o.name)])));
-    for (const o of ops) all.push(o.op === 'set' ? { ...o, node: own(o.node) } : { ...o, name: own(o.name) });
+    for (const o of ops) {
+      if (o.op === 'set') { all.push({ ...o, node: own(o.node) }); continue; }
+      // a size of its own is set on the new thing in the same edit: within a place the world takes the field's number for words (`intent.words-not-bytes`)
+      const { [F.SCALE]: size, ...fields } = o.fields ?? {};
+      all.push({ ...o, name: own(o.name), ...(o.fields ? { fields } : {}) }); if (size !== undefined) all.push({ op: 'set', node: own(o.name), field: F.SCALE, value: size });
+    }
   }
   if (things.left() || things.counts?.dropped) throw no('extend.unplaced', `${things.left()} things name one that is not there, ${things.counts?.dropped ?? 0} fields cannot be sent`);
   for (const o of all) if (o.op === 'place') { topOf.set(o.name, topOf.get(o.in) ?? o.name); depth.set(o.name, (depth.get(o.in) ?? -1) + 1); if (plain(o.kind) === 'eden:floor') floored.add(topOf.get(o.name)); }
