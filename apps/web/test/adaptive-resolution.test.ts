@@ -129,12 +129,26 @@ for (const [shown, how] of [['a frame waits for the display', (a: AdaptiveResolu
 }
 test('look on, slow for another reason than its size: the steps are undone', () => {
   const a = one(); look(a, [60, () => 50]);
-  assert.deepEqual(a.log.map((e) => e.ratio), [0.85, 0.72, 1]);
+  assert.deepEqual(a.log.map((e) => e.ratio), [0.85, 0.72, 0.61, 1]);
+  // asked again after 2, 4 and 8 minutes, or at once when the frames have become slower still
+  const b = one(); look(b, [1200, () => 50]); assert.equal(b.log.filter((e) => e.ratio === 1).length, 4, JSON.stringify(b.log)); assert.equal(b.pixelRatio, 1);
+  const c = one(), cost = filled(c, 90), [, slower] = look(c, [30, () => 50], [30, cost]); assert.ok(slower.ratio < 0.65 && cost() < 40, JSON.stringify(c.log));
 });
 test('look on, the full size is back within 20 s when frames are quick again', () => {
   const a = one(), [slow, back] = look(a, [60, screen(filled(a, 90))], [20, () => 16.7]);
   assert.ok(slow.ratio < 0.6); assert.equal(back.ratio, 1, JSON.stringify(a.log));
 });
+// A laptop: a 120 Hz screen on the mains; on battery it shows 60 or 30, and the card is slower. Times of the card at the screen's full size.
+for (const [full, weak, hz, least] of [[20, 1.5, 60, 2], [24, 1.8, 60, 1.4], [24, 3, 60, 1], [32, 2, 60, 1.1], [24, 1.8, 30, 1.4], [24, 3, 30, 0.95], [32, 2, 30, 1.1]] as const)
+  for (const waits of [false, true])
+    test(`look on, the charger is pulled for 20 minutes and put back: ${full} ms, then ${full * weak} on a ${hz} Hz display${waits ? ', each frame waits for it' : ''}`, () => {
+      const a = worldResolution(fakeRenderer() as never, 2, true, false)!, card = (k: number) => () => k * (5 + (full - 5) * (a.pixelRatio / 2) ** 2);
+      const shown = (k: number, rate: number) => waits ? () => vsync(rate, card(k)()) : screen(card(k), rate), times: number[] = [], battery = shown(weak, hz);
+      const [mains, , rest, back] = look(a, [60, shown(1, 120)], [15, battery], [1185, () => { const ms = battery(); times.push(ms); return ms; }], [16, shown(1, 120)]);
+      const said = JSON.stringify(a.log), late = times.filter((ms) => ms > 40).length, changes = a.log.filter((e) => e.t > rest.from && e.t < back.from).length;
+      assert.equal(mains.ratio, 2, said); assert.equal(back.ratio, 2, said); assert.ok(rest.ratio >= least, said);
+      assert.ok(late < times.length * 0.1, `${late} of ${times.length} late`); assert.ok(changes <= 12, said);
+    });
 test('the look is switched while the page runs: another goal at once, without a reload', () => {
   const a = one(), cost = () => vsync(120, filled(a, 28)()), [off, on, again] = look(a, [60, cost, false], [30, cost], [60, cost, false]);
   assert.ok(off.ratio < 1, `for 60: ${off.ratio}`); assert.equal(on.ratio, 1, JSON.stringify(a.log)); assert.ok(again.ratio < 1);
