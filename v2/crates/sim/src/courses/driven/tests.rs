@@ -438,8 +438,6 @@ fn it_books_the_ground_it_needs_to_come_to_a_stand() {
     }
 }
 
-/// One whose entry, kept from before there was a most, says a speed and a bend past all measure goes by the most there is:
-/// how it brakes, what it books and its way are reckoned as any other's.
 /// The speed it goes at world time `t` on `table`, µm/s, along the ground.
 fn speed(table: &Table, t: Micros) -> i64 {
     let (_, v) = table.at(t).unwrap();
@@ -684,23 +682,6 @@ fn a_bend_is_no_wider_than_there_is_room() {
     }
 }
 
-/// A way round somebody has the tightest bends, however slight they are; the same way of a steer has wide ones.
-#[test]
-fn a_way_round_somebody_is_as_tight_as_it_can() {
-    let (from, to) = (at(0, -18, 0), [4 * M, 16 * M]);
-    let ground = yard(30, &[]);
-    let of = |mut s: Seek| match (0..10_000).find_map(|_| s.go(16)) {
-        Some(Found::Way(way)) => in_bend(&car(), &way),
-        _ => panic!("a way to {to:?}"),
-    };
-    let steered = Seek::new(ground.clone(), car(), from, to);
-    let round = Seek::new(ground, car(), from, to).tight();
-    let [steered, round] = [steered, round].map(of);
-    println!("driven: {steered} um/s in a bend of a steer, {round} um/s in a way round");
-    assert!((7_000_000..=8_000_000).contains(&steered), "{steered} um/s");
-    assert!((2_500_000..=2_800_000).contains(&round), "{round} um/s");
-}
-
 /// What lies up to 120 degrees off its front is onward, what lies behind it is not.
 #[test]
 fn what_is_onward_of_it() {
@@ -717,6 +698,8 @@ fn what_is_onward_of_it() {
     }
 }
 
+/// One whose entry, kept from before there was a most, says a speed and a bend past all measure goes by the most there is:
+/// how it brakes, what it books and its way are reckoned as any other's.
 #[test]
 fn it_has_a_fastest_speed_and_a_widest_bend_whatever_its_entry_says() {
     let most = i64::MAX / 1_000 * 1_000;

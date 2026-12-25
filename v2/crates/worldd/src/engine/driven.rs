@@ -7,15 +7,17 @@
 //!   along. None: `no-way-for-its-size`, nothing moved, and the nearest place a way was found to. Asked under way, it brakes
 //!   first and goes on from where it stands. Asked within [`ON_FROM`] of the end of its way, for a place onward of that end,
 //!   it goes on there without a stand: the way is searched from that end while it goes, and laid on to its course
-//!   ([`way::join`]). One that comes back too late for that is as any asked under way; where there is none, the steer is
-//!   refused and it goes to the end of its way.
+//!   ([`way::join`]). One that comes back too late for that is as any asked under way, and one asked so late that it comes
+//!   to the end of its way first is gone to from there; where there is none, the steer is refused and it goes to the end
+//!   of its way.
 //! - **On its way** it is on a course ([`F_COURSE`]) with its headings, its paces and a clock of its own; its riders'
 //!   frames are its slots, so they go with it, and nothing is written per tick.
 //! - **It books the ground it needs to come to a stand** ([`Moving::span`]) at every step of the bodies, before they step
 //!   ([`Engine::drive_on`]), and goes on only while no body, no other booked ground, no load and no change of the ground
 //!   lies there. Else it brakes, stands and waits: every [`LOOKS`] it looks, and goes on once its way is free; after
-//!   [`WAITS`] it looks for a way round; after [`WAYS_MOST`] of those it is put down there. No walker steps onto booked
-//!   ground ([`Booked`]), and a thing that waits has booked only what it stands on.
+//!   [`WAITS`] it looks for a way round, unless it waits for another that drives on ([`Engine::drives_by`]); after
+//!   [`WAYS_MOST`] of those it is put down there. No walker steps onto booked ground ([`Booked`]), and a thing that waits
+//!   has booked only what it stands on.
 //! - **`carrier:stop`** (or `carrier:land`) from any rider, always taken: it brakes and is put down. So it is at its
 //!   way's end, and when nobody drives it any more. A steer whose way is still searched is overtaken by a stop, and by a
 //!   later steer, whether it stands or goes ([`Road::overtaken`]).
@@ -1136,6 +1138,13 @@ impl Engine {
         });
     }
 
+    /// Whether `who` is a thing that drives on now. It is out of the way soon, so whoever waits for it does not look for a
+    /// way round it: beside it there is none while it goes by, and two that both go round meet again.
+    fn drives_by(&self, who: Option<Id>) -> bool {
+        let d = who.and_then(|id| self.road.on.get(&id));
+        d.is_some_and(|d| !d.ends && d.course.going.clock.is_none_or(|k| k.to > 0))
+    }
+
     /// `on`, where a note everybody reads may name it ([`crate::closed::Closed::tells_of`]).
     fn told_to_all(&self, live: &Tree, on: Option<Id>) -> Option<Id> {
         let on = on?;
@@ -1180,6 +1189,15 @@ impl Engine {
             return;
         };
         let told = self.told_to_all(live, who);
+        if at >= until && self.drives_by(who) {
+            d.does(Does::Waits {
+                since,
+                until: at + WAITS,
+                on: told,
+                round: false,
+            });
+            return;
+        }
         // Ground that has changed does not go out of the way.
         let waits = at < until && who.is_some();
         let round = !waits && d.order.ways < WAYS_MOST;
@@ -1472,6 +1490,10 @@ impl Engine {
             if d.ends {
                 match self.drive_ends(live, slots, id, &d, now) {
                     Ok(()) => {
+                        // It came to its end before it stood for a steer elsewhere: that is asked again from there.
+                        if let Looks::Ask(_, Some(i)) = d.looks {
+                            self.rerun.extend(self.waiting.remove(&i));
+                        }
                         self.road.down.insert(id, d);
                         continue;
                     }
@@ -1547,10 +1569,7 @@ impl Engine {
         match self.ground_for(town, id, &d.going.make, from) {
             Ok(mut ground) if !self.road.off => {
                 ground.about = self.standing_about(live, c, id, town, now);
-                let mut seek = Seek::new(ground, d.going.make.clone(), from, to);
-                if intent.is_none() {
-                    seek = seek.tight();
-                }
+                let seek = Seek::new(ground, d.going.make.clone(), from, to);
                 self.road.ask(id, intent, (from, to), seek);
                 d.looks = Looks::Out(intent);
             }
@@ -1626,6 +1645,24 @@ impl Engine {
             return;
         }
         d.looks = Looks::No;
+        // What it waits for has set off meanwhile: it waits on for that, and this look for a way round is none.
+        if let Does::Waits { since, .. } = d.order.does {
+            let [phase, _] = d.going.span(now);
+            let [first, last] = d.going.wants(phase);
+            let way = d.going.over([first, last.min(d.course.within)]);
+            let who = self.met(c, id, &way, now).and_then(|m| m.1);
+            if self.drives_by(who) {
+                d.order.ways = d.order.ways.saturating_sub(1);
+                d.does(Does::Waits {
+                    since,
+                    until: now + WAITS,
+                    on: self.told_to_all(live, who),
+                    round: false,
+                });
+                self.road.on.insert(id, d);
+                return;
+            }
+        }
         if !matches!(found, Found::Way(_)) {
             let [x, z] = from.at.map(|v| v as f64 / 1e6);
             eprintln!(

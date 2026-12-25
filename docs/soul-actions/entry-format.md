@@ -527,8 +527,8 @@ steer is refused `no-way-for-its-size`, naming its size, how wide a way it needs
 the nearest place a way was found to, and nothing moves; where none was found by the act's deadline, or within what one search may read, it is refused
 `no-way-in-time`, which says that there may be one all the same. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
-waits up to 4 s, looks for a way round, and after three of those is put down where it stands. No walker steps onto the
-ground it needs: whoever is kept standing by it says so on their body (field 52, `v2/docs/bodies.md`) and their walk goes on
+waits up to 4 s (longer for a vehicle that drives by just then), looks for a way round, and after three of those is put
+down where it stands. No walker steps onto the ground it needs: whoever is kept standing by it says so on their body (field 52, `v2/docs/bodies.md`) and their walk goes on
 once it has gone by. Nothing can be put down where it stands or is about to go (`ground-in-use`). Steered elsewhere
 on its way it brakes and goes there from where it stands. Steered on in the last 10 s of its way, to a place that is not behind
 it there, it goes on without a stand; one steered so too late stands first, and where there is no way on the steer is refused
