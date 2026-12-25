@@ -1682,6 +1682,20 @@ fn among_walkers_they_make_way() {
         };
         assert_eq!(at(&w), at(&other), "{id:?}");
     }
+    let none: Vec<Id> = (w.things.keys().copied())
+        .filter(|id| w.walk(*id).is_none_or(|m| m.roam.walk().places.len() < 2))
+        .collect();
+    println!(
+        "at the end {} of {} have no walk with somewhere to go: {none:?}",
+        none.len(),
+        w.things.len()
+    );
+    println!(
+        "their part of a tick: {:.1} us on average, {:.1} us at most, over {} ticks",
+        w.cost.ns as f64 / 1_000.0 / f64::from(w.cost.ticks),
+        w.cost.most as f64 / 1_000.0,
+        w.cost.ticks
+    );
     assert!(w.moves() >= 10);
     let last = (w.now - s.taken) / M;
     assert!(last < 120, "nobody walked for the last {last} s");
@@ -1700,6 +1714,21 @@ fn among_walkers_they_make_way() {
     assert!(
         others * 200 <= taken.max(200),
         "{others} of {taken} walks met one"
+    );
+    // How many go somewhere in the ten minutes after it.
+    let was: BTreeMap<Id, [i64; 2]> = (w.things.keys())
+        .map(|id| (*id, flat(w.at(*id))))
+        .collect();
+    let mut went = BTreeSet::new();
+    for _ in 0..600 * M / TICK {
+        w.tick(&[]);
+        let far = |(id, at): (&Id, &[i64; 2])| (dist(flat(w.at(*id)), *at) > 100_000).then_some(*id);
+        went.extend(was.iter().filter_map(far));
+    }
+    println!(
+        "in the ten minutes after it {} of {} go somewhere",
+        went.len(),
+        was.len()
     );
 }
 
