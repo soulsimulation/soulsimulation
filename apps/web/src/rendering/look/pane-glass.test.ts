@@ -86,6 +86,17 @@ void test('the inner faces look up the inside themselves: no other patch bends t
   const phone = view('phone', thick); assert.ok(!compile(thick).fragmentShader.includes('uPaneInside')); phone.look.dispose();
 });
 
+void test('a pane mirrors the lights that throw a shadow, and not the page\'s fill, which stands for no sun', () => {
+  const thick = pane('pane-1', true), { look } = view('full', thick), text = compile(thick).fragmentShader;
+  const asked = /#if NUM_DIR_LIGHT_SHADOWS > 0 && NUM_DIR_LIGHTS > NUM_DIR_LIGHT_SHADOWS([\s\S]*?)paneSpark = max\( paneSpark - paneFill\.directSpecular/.exec(text);
+  assert.ok(asked, 'taken out only where another light throws a shadow'); assert.ok(asked[1].includes('#if UNROLLED_LOOP_INDEX >= NUM_DIR_LIGHT_SHADOWS'), 'those with a shadow come first, and stay');
+  assert.ok(text.includes('vec3 paneLight = ( paneSpark + paneMirror )')); assert.ok(!/paneLight = \([^;]*reflectedLight\.directSpecular/.test(text));
+  // what it calls is still there under these names, and has these parts
+  const { lights_fragment_begin: lights, common } = THREE.ShaderChunk; assert.ok(lights.includes('getDirectionalLightInfo( directionalLight, directLight );') && lights.includes('RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );'));
+  assert.match(common, /struct ReflectedLight \{\s*vec3 directDiffuse;\s*vec3 directSpecular;\s*vec3 indirectDiffuse;\s*vec3 indirectSpecular;\s*\};/);
+  look.dispose();
+});
+
 void test('panes throw no shadow while the look is on, also those nobody has looked at yet; nothing else changes, and off gives it back', () => {
   for (const tier of ['full', 'phone'] as const) {
     const seen = pane('pane-1', true), unseen = new THREE.Mesh(seen.geometry, seen.material), film = pane('pane-2', false), rib = pane('rib', false), later = new THREE.Group(), clone = new THREE.Mesh(seen.geometry, (seen.material as THREE.Material).clone());
