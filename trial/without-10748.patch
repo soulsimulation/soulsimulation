@@ -1,0 +1,402 @@
+diff --git a/v2/crates/worldd/src/engine.rs b/v2/crates/worldd/src/engine.rs
+index f9905e5334..b48bbc2a7d 100644
+--- a/v2/crates/worldd/src/engine.rs
++++ b/v2/crates/worldd/src/engine.rs
+@@ -1853,12 +1853,8 @@ fn hold_standing(
+ }
+ 
+ /// `activity`'s carriers let go of their grips as its load comes to rest (#5067): at once for a load set down at once,
+-/// at the end of its set-down's track otherwise, or as that begins when it leaves their hands (#9142,
+-/// [`Engine::out_of_hands`]): said once. A failure is said and changes nothing.
++/// at the end of its set-down's track otherwise. A failure is said and changes nothing.
+ fn let_go(activities: &mut Activities, tree: &mut Tree, activity: Id, by: (Micros, Actor, Cause)) {
+-    if holds_on(tree, activity).is_some_and(|h| h.phase == grips::RELEASED) {
+-        return;
+-    }
+     if let Err(r) = regrip(activities, tree, activity, grips::RELEASED, None, by) {
+         eprintln!(
+             "worldd: the grips of {} were not let go: {r}",
+@@ -4153,7 +4149,6 @@ impl Engine {
+     #[allow(clippy::too_many_arguments)]
+     fn broke_off(
+         &mut self,
+-        c: &Controller,
+         carry: &mut Carry,
+         tree: &mut Tree,
+         now: Micros,
+@@ -4161,7 +4156,7 @@ impl Engine {
+         why: &'static str,
+         by: Option<(Id, Id)>,
+     ) -> R<()> {
+-        self.broke_off_with(c, carry, tree, now, here, why, by, BTreeMap::new())
++        self.broke_off_with(carry, tree, now, here, why, by, BTreeMap::new())
+     }
+ 
+     // An obstruction in a crew's account can become a wait shared with the whole build,
+@@ -4178,7 +4173,6 @@ impl Engine {
+     #[allow(clippy::too_many_arguments)]
+     fn broke_off_with(
+         &mut self,
+-        c: &Controller,
+         carry: &mut Carry,
+         tree: &mut Tree,
+         now: Micros,
+@@ -4211,14 +4205,7 @@ impl Engine {
+                 Some((place, parent, met))
+             })
+             .flatten();
+-        let began = !carry.lowering();
+         break_off(carry, &mut self.activities, tree, now, here, why, by, more)?;
+-        if began && self.out_of_hands(c, tree, carry, by.map(|b| b.1)) {
+-            let word = by.map_or((now, Actor::World, Cause::World), |(i, s)| {
+-                (now, Actor::Soul(s), Cause::Intent(i))
+-            });
+-            let_go(&mut self.activities, tree, carry.activity, word);
+-        }
+         if let Some((place, parent, met)) = short {
+             self.count_set_down(tree, parent, place, (why, met), now);
+         }
+@@ -7952,7 +7939,7 @@ impl Engine {
+         let Some(mut carry) = self.kept_over(c, tree, carry, None, why, world) else {
+             return;
+         };
+-        if let Err(r) = self.broke_off(c, &mut carry, tree, now, None, why, None) {
++        if let Err(r) = self.broke_off(&mut carry, tree, now, None, why, None) {
+             eprintln!("worldd: a held lift was not set down: {r}");
+         }
+         self.carries.insert(crew, carry);
+@@ -8577,10 +8564,9 @@ impl Engine {
+         }
+         if up.is_some() {
+             places.extend(found(None, up.as_ref(), false));
+-            // One who alone has it, being handed up, may reach no place where it can be taken up again: after a restart,
+-            // or with the others gone, it goes there all the same, past nobody and out of their hands
+-            // ([`Engine::out_of_hands`]).
+-            if places.is_empty() && taken_up::leaves_hands(why) {
++            // A restart takes it out of everybody's hands. One who alone had it, being handed up, may reach no place
++            // where it can be taken up again: it goes there all the same, past nobody.
++            if places.is_empty() && why == RESTARTED {
+                 places.extend(found(None, up.as_ref(), true));
+             }
+         }
+@@ -9069,7 +9055,7 @@ impl Engine {
+             }
+             return Ok(());
+         };
+-        if let Err(r) = self.broke_off(c, &mut carry, tree, now, here, why, Some(by)) {
++        if let Err(r) = self.broke_off(&mut carry, tree, now, here, why, Some(by)) {
+             self.unhold(activity);
+             return Err(r);
+         }
+@@ -9652,7 +9638,7 @@ impl Engine {
+             return;
+         };
+         self.kept_judged.remove(&activity);
+-        match self.broke_off(c, &mut carry, tr, now, here, why, None) {
++        match self.broke_off(&mut carry, tr, now, here, why, None) {
+             Ok(()) => {
+                 if carry.lowering() {
+                     self.carries.insert(activity, carry);
+@@ -10442,7 +10428,7 @@ impl Engine {
+                     let found = self.kept.get(&a).copied().filter(|k| k.1.is_some());
+                     let here = found.and_then(|k| k.1);
+                     let load = carry.board;
+-                    match self.broke_off_with(c, &mut carry, tr, now, here, why, None, more) {
++                    match self.broke_off_with(&mut carry, tr, now, here, why, None, more) {
+                         // A crew's part set down is no longer its own (0.135 A2).
+                         Ok(()) => {
+                             if let Some((o, t)) = off {
+@@ -10492,7 +10478,7 @@ impl Engine {
+                 };
+                 let load = carry.board;
+                 let more = self.kept_more.remove(&a).unwrap_or_default();
+-                match self.broke_off_with(c, &mut carry, tr, now, here, why, None, more) {
++                match self.broke_off_with(&mut carry, tr, now, here, why, None, more) {
+                     Ok(()) => {
+                         if carry.lowering() {
+                             self.carries.insert(a, carry);
+@@ -10703,7 +10689,6 @@ impl Engine {
+                 let more =
+                     thing.map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
+                 match self.broke_off_with(
+-                    c,
+                     &mut carry,
+                     tr,
+                     now,
+@@ -11603,7 +11588,7 @@ impl Engine {
+             let Some(mut carry) = self.kept_over(c, tree, carry, None, why, w) else {
+                 continue;
+             };
+-            match self.broke_off(c, &mut carry, tree, now, None, why, Some(s.by)) {
++            match self.broke_off(&mut carry, tree, now, None, why, Some(s.by)) {
+                 Ok(()) => {
+                     if carry.lowering() {
+                         self.carries.insert(activity, carry);
+diff --git a/v2/crates/worldd/src/engine/fit_return.rs b/v2/crates/worldd/src/engine/fit_return.rs
+index caa3feeeb8..3ccb533c42 100644
+--- a/v2/crates/worldd/src/engine/fit_return.rs
++++ b/v2/crates/worldd/src/engine/fit_return.rs
+@@ -110,9 +110,7 @@ impl Engine {
+             && h.from.1 == h.to.1
+             && matches!(h.at.1.parts(), [_, 0, _, 0])
+             && holds_on(live, carry.activity).is_some_and(|v| {
+-                v.load == carry.board
+-                    && matches!(v.phase.as_str(), grips::CARRY | grips::RELEASED)
+-                    && v.holds.len() == 1
++                v.load == carry.board && v.phase == grips::CARRY && v.holds.len() == 1
+             })
+         {
+             let blocked = || {
+@@ -744,7 +742,7 @@ impl Engine {
+             .map_err(|_| changed())?;
+         let start = self.activities.stream.len();
+         if self
+-            .broke_off(c, &mut carry, &mut staged, now, here, HELD, Some(s.by))
++            .broke_off(&mut carry, &mut staged, now, here, HELD, Some(s.by))
+             .is_err()
+         {
+             self.activities.stream.truncate(start);
+diff --git a/v2/crates/worldd/src/engine/lowering.rs b/v2/crates/worldd/src/engine/lowering.rs
+index abc6d02875..dfcf91e386 100644
+--- a/v2/crates/worldd/src/engine/lowering.rs
++++ b/v2/crates/worldd/src/engine/lowering.rs
+@@ -957,10 +957,9 @@ impl Engine {
+     }
+ 
+     /// #9665: whether another place is to be looked for now for crew `a`'s load, which somebody stops on its way down:
+-    /// after a second of that, then ever more seldom. Only for a break-off's load, level, that one person still holds or
+-    /// that is out of everybody's hands (#9142): two who hold it, or the one who asked for it to be put here, can act
+-    /// themselves. One load begins to look at a tick and one goes on, its last place judged: another that is due looks at
+-    /// the next tick.
++    /// after a second of that, then ever more seldom. Only for a break-off's load, level, that one person still holds:
++    /// two who hold it, or the one who asked for it to be put here, can act themselves. One load begins to look at a tick
++    /// and one goes on, its last place judged: another that is due looks at the next tick.
+     pub(super) fn elsewhere_due(&mut self, tree: &Tree, a: Id, now: Micros) -> bool {
+         use sim::activity::carry::Phase;
+         let Some(carry) = self.carries.get(&a) else {
+@@ -975,8 +974,7 @@ impl Engine {
+             return false;
+         };
+         let one = super::holds_on(tree, a).is_some_and(|x| {
+-            x.load == carry.board
+-                && (x.phase == grips::RELEASED || x.phase == grips::CARRY && x.holds.len() == 1)
++            x.load == carry.board && x.phase == grips::CARRY && x.holds.len() == 1
+         });
+         if !one || self.departures.rests_for(a) {
+             return false;
+@@ -1004,8 +1002,8 @@ impl Engine {
+     }
+ 
+     /// #9665: looks for another place for crew `a`'s load from where it hangs, as `in_way` keep it from the one it goes
+-    /// to: judged as the first was ([`Engine::place_beside`]), within the reach of the one who holds it unless they let
+-    /// go of it as it sets off ([`Engine::out_of_hands`]). Whether it goes there from now on. If not, it still goes to the place it had, as soon as that is clear.
++    /// to: judged as the first was ([`Engine::place_beside`]), and within the reach of the one who holds it. Whether it
++    /// goes there from now on. If not, it still goes to the place it had, as soon as that is clear.
+     pub(super) fn look_elsewhere(
+         &mut self,
+         c: &Controller,
+@@ -1070,7 +1068,6 @@ impl Engine {
+         };
+         let written = plan.log.parts.drain(..).flatten();
+         self.activities.stream.extend(written);
+-        let gone = self.out_of_hands(c, tree, &plan, None);
+         self.carries.insert(a, plan);
+         self.elsewhere.remove(&a);
+         self.landing_waits.remove(&a);
+@@ -1084,9 +1081,6 @@ impl Engine {
+         {
+             eprintln!("worldd: the way to another place was not said: {e}");
+         }
+-        if gone {
+-            super::let_go(&mut self.activities, tree, a, world);
+-        }
+         true
+     }
+ 
+diff --git a/v2/crates/worldd/src/engine/taken_up.rs b/v2/crates/worldd/src/engine/taken_up.rs
+index 9caf663be7..45be8d1465 100644
+--- a/v2/crates/worldd/src/engine/taken_up.rs
++++ b/v2/crates/worldd/src/engine/taken_up.rs
+@@ -5,8 +5,8 @@
+ //! below stand still: straight down from there it lies with an end too near the build for anybody to stand at, or, once
+ //! it is over the build, up on it, where nobody on the ground reaches it. No ground ever leads to those places. So the
+ //! place comes first where both who take it up by its ends have room and that is no higher than they carry it, straight
+-//! down or beside, as far as brings it out from over anything, past where the last to hold it would reach if it must: they
+-//! let go of it as it sets off ([`Engine::out_of_hands`]). Where there is none, the load goes down as any other does
++//! down or beside, as far as brings it out from over anything, past where the last to hold it would reach: a restart
++//! takes it out of everybody's hands. Where there is none, the load goes down as any other does
+ //! ([`Engine::place_beside`]).
+ use super::*;
+ 
+@@ -16,12 +16,6 @@ pub(super) const NO_ROOM_TO_TAKE: &str = "carry.no-room-to-take";
+ /// The room one who stands keeps from a box, µm: the walkers' ground is cut so far round it.
+ const ROOM: i64 = (sim::ground::HUMAN_RADIUS + sim::ground::CUT_ROOM + 1) * 1000;
+ 
+-/// Whether a load let down for `why` goes where it can be taken up again past the reach of those who still hold it: after
+-/// a restart, or as one who held it is gone.
+-pub(super) fn leaves_hands(why: &str) -> bool {
+-    matches!(why, RESTARTED | "souls:partner-left")
+-}
+-
+ /// How a load can be taken up again, seen from straight under where it is held.
+ pub(super) struct TakenUp {
+     /// Where the two stand who take it up by its ends, each a whole answer ([`steps::takers`]).
+@@ -97,45 +91,6 @@ impl Engine {
+         top.is_some_and(|top| up.reached(up.floor + top))
+             && up.room(&fixed.seen_from(up.floor), [0, 0])
+     }
+-
+-    /// Whether `carry`'s load, a build's, sets off to come to rest where somebody who holds it does not reach it from where
+-    /// they stand: down from a deck, or farther aside than they reach. It is in nobody's hands on the way there. `gone`:
+-    /// the Soul whose leave lets it down, whose hold counts no more.
+-    pub(super) fn out_of_hands(
+-        &self,
+-        c: &Controller,
+-        tree: &Tree,
+-        carry: &Carry,
+-        gone: Option<Id>,
+-    ) -> bool {
+-        let activity = carry.activity;
+-        let Some(h) = carry.hoist.filter(
+-            |h| matches!(h.phase, sim::activity::carry::Phase::Release(why) if leaves_hands(why)),
+-        ) else {
+-            return false;
+-        };
+-        let Some(mut on) = holds_on(tree, activity)
+-            .filter(|on| on.phase == grips::CARRY && on.load == carry.board)
+-            .filter(|_| steps::member_parent(tree, activity).is_some())
+-        else {
+-            return false;
+-        };
+-        let members = self.activities.everyone(activity).unwrap_or_default();
+-        on.holds
+-            .retain(|x| !(members.iter()).any(|m| m.body == x.body && Some(m.soul) == gone));
+-        let reach = |b| {
+-            sim::slots::standing_reach(c.build(b).unwrap_or(replica::kinds::sizes::Build::STANDARD))
+-        };
+-        let hands = self.contact_carriers(tree, carry.ground, activity, &on, reach);
+-        hands.into_iter().any(|(ground, hand)| {
+-            let reaches = |feet| {
+-                let hand = crate::assembly::Carrier { feet, ..hand };
+-                let there = |at| crate::assembly::out_of_reach(&[hand], at).is_ok();
+-                there(h.from) && there(h.to)
+-            };
+-            !stands_on(tree, c, ground, hand.body).is_ok_and(reaches)
+-        })
+-    }
+ }
+ 
+ #[cfg(test)]
+@@ -145,31 +100,32 @@ mod tests {
+     use super::*;
+     use replica::rules::json::parse;
+ 
+-    /// How far aside it goes, how it can be taken up again, the boxes there and what the world said.
+-    type Down = (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>);
+-
+     /// Two who hold a rail of 2.5 m at rest, 1.5 m either side of its middle, for a `build` or by themselves, with a box
+     /// 0.4 m wide and 1.2 m high at each of `boxes`, mm on the plan. What the world lets down, and what it said.
+-    fn let_down(build: bool, boxes: &[[i64; 2]]) -> Down {
+-        let (down, ..) = let_down_as(build, None, false, boxes, RESTARTED);
+-        down
++    fn let_down(
++        build: bool,
++        boxes: &[[i64; 2]],
++    ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
++        let_down_as(build, None, false, boxes)
+     }
+ 
+     /// As [`let_down`], for a build and with the rail found `high` µm over the ground by a restart, one of the two
+     /// holding it `alone`.
+-    fn let_down_from(high: i64, alone: bool, boxes: &[[i64; 2]]) -> Down {
++    fn let_down_from(
++        high: i64,
++        alone: bool,
++        boxes: &[[i64; 2]],
++    ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
+         let at = (Vec3::new(0, high, 0), replica::pose::Quat::IDENTITY);
+-        let_down_as(true, Some((at, Some(0))), alone, boxes, RESTARTED).0
++        let_down_as(true, Some((at, Some(0))), alone, boxes)
+     }
+ 
+-    /// What [`let_down`] gives, for `why`, and whether they still hold it as it sets off.
+     fn let_down_as(
+         build: bool,
+         here: Option<Here>,
+         alone: bool,
+         boxes: &[[i64; 2]],
+-        why: &'static str,
+-    ) -> (Down, bool) {
++    ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
+         let rail = r#"{"format": "souls-entry/1", "kind": "souls:board", "owner": "thing",
+             "points": {"a": {"role": "grip", "at_mm": [-1200, 50, 0]},
+                        "b": {"role": "grip", "at_mm": [1200, 50, 0]}},
+@@ -204,7 +160,7 @@ mod tests {
+         e.activities.next = tree.next();
+         let fixed = Fixed::of(&tree, carry.ground).unwrap();
+         let said = e.activities.stream.len();
+-        let down = e.kept_or_down(&c, &mut tree, carry, here, why, world);
++        let down = e.kept_over(&c, &mut tree, carry, here, RESTARTED, world);
+         let said = (e.activities.stream[said..].iter())
+             .flat_map(|e| e.events.iter().flatten())
+             .map(|v| match v.fields.get(&3) {
+@@ -212,12 +168,7 @@ mod tests {
+                 _ => v.name.as_str().to_owned(),
+             })
+             .collect();
+-        let mut down = down.expect("it comes down");
+-        let aside = down.aside;
+-        (e.broke_off(&c, &mut down, &mut tree, 6_000_000, here, why, None)).unwrap();
+-        assert!(down.lowering());
+-        let held = holds_on(&tree, crew).unwrap().phase == grips::CARRY;
+-        ((aside, up, fixed, said), held)
++        (down.expect("it comes down").aside, up, fixed, said)
+     }
+ 
+     #[test]
+@@ -260,23 +211,6 @@ mod tests {
+         }
+     }
+ 
+-    /// The same with the other gone from the world and nobody else to hold it, and in both cases it is said that the one
+-    /// left has let go as it sets off to where they do not reach it. One who does reach it holds it all the way down.
+-    #[test]
+-    fn i9142_a_builds_rail_leaves_the_hands_that_do_not_reach_its_place() {
+-        let boxes = [[-500, 0], [500, 0]];
+-        let high = |y| Some(((Vec3::new(0, y, 0), replica::pose::Quat::IDENTITY), Some(0)));
+-        for why in ["souls:partner-left", RESTARTED] {
+-            let ((aside, up, fixed, _), held) =
+-                let_down_as(true, high(3_000_000), true, &boxes, why);
+-            let d = aside.expect("beside");
+-            assert!(up.room(&fixed, d), "{why}: {d:?}");
+-            assert!(!held, "{why}: said to be held {d:?} off");
+-            let ((aside, ..), held) = let_down_as(true, None, true, &[], why);
+-            assert_eq!((aside, held), (None, true), "{why}");
+-        }
+-    }
+-
+     /// As it was after a restart in the served world: the sheet's node 1.96 m west of the row's middle, the row's low
+     /// beam 0.57 m west of it. Nobody can stand between them; 0.3 m farther out both can.
+     #[test]
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index 2096bdf1c2..fbc32c1ffe 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -5230,10 +5230,13 @@ impl Engine {
+         let next = self.next_stations(tree, now, (build, plan), (members, free), among);
+         let kind = self.kinds.iter().find(|k| &k.name == kind);
+         let roles = kind.map_or(&[][..], |k| k.roles.as_slice());
+-        // By how many they are, a standing holder with them (#9142): one who is gone may have joined in any place, and the
+-        // others go on in theirs. Only the unoccupied may join the fresh child, whose roles are checked at start_work.
+-        let least: usize = roles.iter().map(|r| r.least).sum();
+-        let short = least.saturating_sub(members.len()) as u64;
++        // A standing holder still fills their parent role. Only the unoccupied
++        // workers may join the fresh child, whose roles are checked at start_work.
++        let unfilled = roles.iter().map(|r| {
++            let filled = members.iter().filter(|m| m.role == r.name).count();
++            r.least.saturating_sub(filled) as u64
++        });
++        let short: u64 = unfilled.sum();
+         match next {
+             next if short == 0 => next,
+             Ok((None, places)) if places.is_empty() => Ok((None, places)),
