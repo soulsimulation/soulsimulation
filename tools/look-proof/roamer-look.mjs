@@ -3,7 +3,7 @@
 // `--kind` on open ground and this checkout's built page: first as a world with the pinned client serves it (they stand), then
 // with this checkout's replica in the client's place (they walk). Stills by day and at dusk, then an uncut film; every foot of the
 // film is read from the drawn bones.
-//   node tools/look-proof/roamer-look.mjs --kind <kind> --out <dir> --bin <engine bin> --pkg <replica package> [--template <file>] [--spot x,z] [--slope x,z,height] [--card 0|3] [--day HH:MM] [--dusk HH:MM,HH:MM] [--film <seconds>]
+//   node tools/look-proof/roamer-look.mjs --kind <kind> --out <dir> --bin <engine bin> --pkg <replica package> [--template <file>] [--spot x,z] [--slope x,z,height] [--day HH:MM] [--dusk HH:MM,HH:MM] [--film <seconds>]
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -14,9 +14,9 @@ import { browsersPath, resolvePlaywright } from '../playtest/lib/platform.mjs';
 import { shot, waitLive, watchConsole } from '../first-day/page.mjs';
 import { LEGS, SOLE, TARSUS } from '../../apps/web/src/creatures/bugbot/rig.ts';
 
-const S = { type: 'string' }, { values: o } = parseArgs({ options: { kind: S, out: S, bin: S, pkg: S, spot: { ...S, default: '-10,18' }, slope: S, template: { ...S, default: 'worlds/templates/hello-hamlet.json' }, card: S, day: { ...S, default: '13:00' }, dusk: { ...S, default: '18:15,19:00,19:45' }, film: { ...S, default: '20' }, cards: { ...S, default: '0,3' } } });
-const t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const out = resolve(o.out), allowed = o.card ? [Number(o.card)] : o.cards.split(',').map(Number), xz = (t) => t.split(',').map(Number), flat = xz(o.spot), slope = o.slope ? xz(o.slope) : null, facts = { shots: [] }; mkdirSync(out, { recursive: true });
+const S = { type: 'string' }, { values: o } = parseArgs({ options: { kind: S, out: S, work: S, bin: S, pkg: S, spot: { ...S, default: '-10,18' }, slope: S, template: { ...S, default: 'worlds/templates/hello-hamlet.json' }, day: { ...S, default: '13:00' }, dusk: { ...S, default: '18:15,19:00,19:45' }, film: { ...S, default: '20' }, cards: { ...S, default: '0,3' }, until: { ...S, default: '400' } } });
+const t0 = Date.now(), late = (n) => { const over = Date.now() - t0 > Number(o.until) * 1000; if (over) say('LEFT OUT, no time', n); return over; }, say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const out = resolve(o.out), work = resolve(o.work ?? o.out), allowed = o.cards.split(',').map(Number), xz = (t) => t.split(',').map(Number), flat = xz(o.spot), slope = o.slope ? xz(o.slope) : null, facts = { shots: [] }; mkdirSync(out, { recursive: true });
 const save = () => writeFileSync(join(out, 'figures.json'), JSON.stringify(facts, null, 1));
 function guard(where) {
   const rows = execFileSync('ps', ['-eo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)), mine = new Set([process.pid]);
@@ -48,12 +48,10 @@ try {
   f.kinds.push({ ref, hash: Buffer.from(o.kind).toString('hex').padEnd(64, '0').slice(0, 64), name: o.kind, form: 'point' });
   for (const [k, x, z] of [flat, ...(slope ? [slope] : [])].flatMap(([x, z], n) => [[2 * n + 1, x - 0.7, z + 0.4], [2 * n + 2, x + 0.9, z - 0.5]])) { const pose = [Math.round(x * 1000), 0, Math.round(z * 1000), 0]; f.things.push({ id: `e_roam${k}`, def: ref, ref, parent: null, pose, world: pose, scale_ppm: 1_000_000, name: `roamer ${k}`, slots: [] }); }
   writeFileSync(file, JSON.stringify(f));
-  world = await startOldPage({ template: o.template, facts: file, dir: join(out, 'world'), pkg: resolve(o.pkg), bin: resolve(o.bin), timeoutMs: 580_000, log: (l) => say('world:', String(l).slice(0, 160)) }); say('world ready');
+  world = await startOldPage({ template: o.template, facts: file, dir: join(work, 'world'), pkg: resolve(o.pkg), bin: resolve(o.bin), timeoutMs: 580_000, log: (l) => say('world:', String(l).slice(0, 160)) }); say('world ready');
   const served = async () => { const at = /"v2Replica":"([^"]*)/.exec(await (await fetch(world.page)).text())?.[1]; return { at, walks: /roamAt/.test(await (await fetch(new URL(at, world.page))).text()) }; };
-  browsersPath(); let draw = ['--use-gl=angle', '--use-angle=gl-egl'];
-  // OpenGL always takes the first card; Vulkan goes where the card's address says.
-  if (o.card && o.card !== '0') { const bus = execFileSync('nvidia-smi', ['-i', o.card, '--query-gpu=pci.bus_id', '--format=csv,noheader'], { encoding: 'utf8' }).trim().toLowerCase().replace(/^0000(?=[0-9a-f]{4}:)/, '').replace(/[:.]/g, '_'); process.env.DRI_PRIME = `pci-${bus}`; process.env.MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE = '1'; say('card address', process.env.DRI_PRIME); if (!/^pci-0000_[0-9a-f]{2}_00_0$/.test(process.env.DRI_PRIME)) throw new Error('cannot tell the card'); draw = ['--use-angle=vulkan', '--enable-features=Vulkan']; }
-  browser = await resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', ...draw] });
+  browsersPath();
+  browser = await resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'] });
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1, locale: 'en-US' }); await ctx.route((u) => /^https?:$/.test(u.protocol) && u.hostname !== new URL(world.page).hostname, (r) => r.abort()); await ctx.addInitScript(KEEP);
   const errors = [], open = async (hour, [sx, sz, sy = 0] = flat) => { const p = await ctx.newPage(), con = watchConsole(p); await p.goto(`${world.page}?shot=1&hour=${hour}&eye=${sx + 0.4},${sy + 1.2},${sz + 3}&at=${sx},${sy + 0.2},${sz}`); await waitLive(p, 90); await p.evaluate(TOOLS, { legs: LEGS.map(({ id, long }) => ({ id, long })), tarsus: TARSUS, sole: SOLE });
     await p.waitForFunction(([x, z]) => { window.__roam.near(x, z); const r = window.__roam.read(); return r.length === 2 && r.every((x) => x.shown); }, [sx, sz], { timeout: 60_000 }); await sleep(3000); errors.push(con.errors); return p; };
@@ -62,12 +60,12 @@ try {
 
   facts.before = await served(); say('replica served', JSON.stringify(facts.before)); if (facts.before.walks) throw new Error('the pinned client can already say how they walk: nothing stands');
   const hours = [['day', o.day], ...o.dusk.split(',').map((h) => [`dusk-${h.replace(':', '')}`, h])];
-  for (const [n, h] of hours) { const p = await open(h); if (n === 'day') guard('page open'); for (const [i, off] of [[0, [0.75, 0.5, 1.15]], [1, [-0.8, 0.45, 1.2]]]) { if (i && n !== 'day') continue; await p.evaluate(([i, off]) => window.__roam.follow(i, off, 0.16, 1), [i, off]); await sleep(1500); for (const k of n === 'day' ? [0, 1, 2] : [0]) { await picture(p, `stands-${n}-${i}-${k}`); await sleep(1500); } } await p.close(); }
+  for (const [n, h] of hours.slice(0, 2)) { if (late(`stands ${n}`)) continue; const p = await open(h); if (n === 'day') guard('page open'); for (const [i, off] of [[0, [0.75, 0.5, 1.15]], [1, [-0.8, 0.45, 1.2]]]) { if (i && n !== 'day') continue; await p.evaluate(([i, off]) => window.__roam.follow(i, off, 0.16, 1), [i, off]); await sleep(1500); for (const k of n === 'day' ? [0, 1, 2] : [0]) { await picture(p, `stands-${n}-${i}-${k}`); await sleep(1500); } } await p.close(); }
 
-  const client = join(out, 'world/client'); for (const x of ['replica_bg.wasm', 'replica.js']) { copyFileSync(join(resolve(o.pkg), x), join(client, `${x}.t`)); renameSync(join(client, `${x}.t`), join(client, x)); } await sleep(1500);
+  const client = join(work, 'world/client'); for (const x of ['replica_bg.wasm', 'replica.js']) { copyFileSync(join(resolve(o.pkg), x), join(client, `${x}.t`)); renameSync(join(client, `${x}.t`), join(client, x)); } await sleep(1500);
   facts.after = await served(); say('replica served', JSON.stringify(facts.after)); if (!facts.after.walks) throw new Error('the new replica is not served');
   const goes = async (p, i, most) => { let was = null; for (const end = Date.now() + most; Date.now() < end; await sleep(150)) { const q = (await p.evaluate(() => window.__roam.read()))[i].p; if (was && Math.hypot(q[0] - was[0], q[2] - was[2]) > 0.02) return true; was = q; } return false; };
-  for (const [n, h, at] of [...hours, ...(slope ? [['slope', o.day, slope], ['slope-dusk', o.dusk.split(',')[1] ?? o.dusk.split(',')[0], slope]] : [])]) { const p = await open(h, at); let k = 0; for (const [i, off] of [[1, [0.9, 0.5, 1.1]], [0, [-0.8, 0.45, 1.0]]]) { await p.evaluate(([i, off]) => window.__roam.follow(i, off, 0.16, 0.12), [i, off]); await sleep(1200); for (let c = 0; c < 3; c++) { if (!await goes(p, i, 14_000)) { say('it rests', i); break; } await picture(p, `walks-${n}-${i}-${k++}`); await sleep(1300); } }
+  for (const [n, h, at] of [hours[0], ...(slope ? [['slope', o.day, slope]] : []), ...hours.slice(1)]) { if (late(`walks ${n}`)) continue; const p = await open(h, at); let k = 0; for (const [i, off] of [[1, [0.9, 0.5, 1.1]], [0, [-0.8, 0.45, 1.0]]].slice(0, n.startsWith('dusk') ? 1 : 2)) { await p.evaluate(([i, off]) => window.__roam.follow(i, off, 0.16, 0.12), [i, off]); await sleep(1200); for (let c = 0; c < 2; c++) { if (!await goes(p, i, 14_000)) { say('it rests', i); break; } await picture(p, `walks-${n}-${i}-${k++}`); await sleep(1300); } }
     const long = n === 'day' ? Number(o.film) : n === 'slope' ? Math.min(12, Number(o.film)) : 0, tail = n === 'day' ? '' : `-${n}`; if (long) { await p.evaluate(() => window.__roam.follow(1, [1.0, 0.6, 1.35], 0.16, 0.05)); await goes(p, 1, 14_000); await sleep(600); await p.evaluate((ms) => window.__roam.feet(ms), long * 1000); const { data, ...film } = await p.evaluate(([s]) => window.__roam.film(s, 60, 24), [long]); writeFileSync(join(out, `walks${tail}.webm`), Buffer.from(data, 'base64')); writeFileSync(join(out, `feet${tail}.json`), JSON.stringify(await p.evaluate(() => window.__roam.rows))); facts[`film${tail}`] = film; say('FILM', JSON.stringify(film)); save(); guard('film'); }
     await p.close(); }
   facts.errors = errors.map((e) => e.slice(0, 6)); say('errors', JSON.stringify(facts.errors)); save();
