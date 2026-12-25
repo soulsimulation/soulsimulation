@@ -143,6 +143,11 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    flight is put back first; a link such a thing owns, lost meanwhile, is made again when it lands (#8954).
    A link that a thing in flight carries to a thing gone inside meanwhile ends when the first lands (#3915).
    With a closed kind the bundler keeps the whole world beside the public's copy, to know what comes out.
+   **A minute whose bundle would hold more than one may inflate to (144 MiB) is left out** (`Bundler::fitting`): no
+   index names it, or, in the run that saved its beginning, only that. The minutes around it are as ever, each with the
+   whole public state at its start, so a seek into it finds the minute before. `health.json` counts it
+   (`history_export`) and the log says it once. One that an older build stored is passed over at a start, and the remake
+   removes it; a damaged bundle still stops the start.
    A window with no public record writes no bundle, so
    **a still world writes nothing.** A bundle is a view: its format may change, and bundles are made again from the
    archive (`rebuild_bundles`, given the world's closed kinds, as the archive tool's `record` and `restore` take

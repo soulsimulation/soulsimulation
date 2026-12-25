@@ -3,11 +3,11 @@
 // usable. Now:
 //   - the snapshot plans an EAGER set: the GLBs of things nearest the arrival (the world's centre), up to ~24 MB; the
 //     loading bar expects only those;
-//   - what a creator placed since the world began comes just after that snapshot: planLate plans what the first view shows
-//     of it, and the card waits for it a little longer (#10759);
 //   - after arrival, nearby GLBs load in view-first, nearest-first order, two asset SHAs at a time through attachment;
 //     after a short delay, far assets join the same queue so the complete world fills in;
 //   - `?shot` pages (god `look`, thumbnails) and `?assets=eager` load everything at once, as before.
+//   - what a creator placed since the world began comes just after that snapshot: planLate plans what the first view shows
+//     of it, and the card waits for it a little longer (#10759);
 // Content-addressed URLs stay immutable (/assets/<sha>.glb): each GLB is fetched once per browser, whenever it is.
 import * as THREE from 'three';
 import type { Entity, StoredDef } from '@souls/world-compiler';
@@ -77,6 +77,8 @@ const inFlight = new Set<Promise<unknown>>();
 let eager: Set<string> | null = null;            // null: no plan, everything is eager
 const waiting = new Map<string, { start: () => void; at: THREE.Vector3 }[]>();
 const started = new Set<string>();
+/** Files some thing stands with: another thing's wait for one of these is over at once. */
+const stands = new Set<string>();
 const camera = new THREE.Vector3(0, 30, 60);
 let background: ReturnType<typeof setTimeout> | null = null, running = 0;
 
@@ -88,7 +90,7 @@ const shasOf = (d: StoredDef | undefined, distance = 0, scale = 1) => { const a 
 /** Choose the eager GLBs for a snapshot: nearest-first to `centre` until EAGER_BYTES. Returns the loading bar's sizes. */
 export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string, number> }, defOf: (ref: string) => StoredDef | undefined, posOf: (e: Entity) => [number, number] | null, centre: [number, number] = [0, 0], eye?: [number, number], seen?: (e: Entity) => boolean): Record<string, number> {
   // Called once by a new entity layer, before its holders are built. Old loader/worker promises do not own its slots.
-  loadQueue.reset(); waiting.clear(); inFlight.clear(); started.clear(); backgroundReady = false; lateLeft.clear(); lateUntil = Infinity; plannedBytes = 0;
+  loadQueue.reset(); waiting.clear(); inFlight.clear(); started.clear(); stands.clear(); backgroundReady = false; lateLeft.clear(); lateUntil = Infinity; plannedBytes = 0;
   if (background) { clearTimeout(background); background = null; }
   // lane PERF: with the arrival eye known, rank by how big a thing looks from it: distance from the eye over the thing's
   // size, for things in front (a 60° half-cone towards the centre); things behind the camera come last. Measured on
@@ -151,7 +153,7 @@ export const arrivalGate = {
 };
 if (typeof window !== 'undefined') (window as unknown as { __arrivalGate?: unknown }).__arrivalGate = arrivalGate;   // probes
 /** A model is in the scene (or its placeholder, when it failed): it no longer holds the arrival card. */
-export function assetShown(sha: string) { const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
+export function assetShown(sha: string) { stands.add(sha); const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
 /** Whether the card still covers the world (never longer than it may wait at all, for a page that has none). */
 export const covered = () => LAZY && !cardGone && performance.now() < gateUntil;
 /** Whether it may wait for more (planLate). */
@@ -173,8 +175,11 @@ export function planLate(things: readonly { def: StoredDef; at: readonly [number
   }
   for (const [sha] of [...looks].sort((a, b) => b[1] - a[1])) {
     if (plannedBytes + UNKNOWN_BYTES > EAGER_BYTES) break;
-    if (plan.has(sha)) continue;
+    const held = [...waiting.get(sha) ?? []];
+    if (plan.has(sha) || stands.has(sha) && !held.length) continue;
     plan.add(sha); lateLeft.add(sha); plannedBytes += UNKNOWN_BYTES;
+    // a thing drawn before this has put its load off until the card is gone, and the card would wait for it: now, then
+    for (const w of held) void w.start();
   }
   notifyGate();
 }

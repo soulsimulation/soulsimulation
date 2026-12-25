@@ -64,6 +64,8 @@ export type NodeRec = {
   waterLevel?: number;
   /** Scale in parts per million (field 23). */
   scale?: number;
+  /** A place whose outline is the world's bounds, once a creator has added land. */
+  bounds?: true;
   /** The open ground's terrain tiles: side mm (field 24) and `[tx, tz, heights, classes]` (field 25). */
   tileSize?: number;
   tiles?: [number, number, Uint8Array, Uint8Array][];
