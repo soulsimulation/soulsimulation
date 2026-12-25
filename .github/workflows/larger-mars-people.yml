@@ -7,77 +7,35 @@ env:
   BRAIN_MODE: fake
   CARGO_INCREMENTAL: '0'
   GH_TOKEN: ${{ github.token }}
+  PLAYWRIGHT_BROWSERS_PATH: /home/runner/pw
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - &pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: { dest: '${{ runner.temp }}/setup-pnpm' }
-      - &node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22 }
-      - &install
-        run: pnpm install --frozen-lockfile
-      - &cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: { path: ~/.cache/sim-assets, key: "sim-assets-${{ hashFiles('tools/assets/manifest.json') }}", restore-keys: sim-assets- }
-      - &media
-        name: Media
-        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
-      - name: The pinned toolchain
-        working-directory: v2
-        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -t wasm32-unknown-unknown
-      - name: The engine
-        run: |
-          mkdir -p out/bin; env -u CI node v2/tools/dev/engine-build.mjs --env > /tmp/engine.env
-          B=$(sed -n 's/^V2_BIN=//p' /tmp/engine.env); for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$B/$p" out/bin/; done
-          cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" out/pkg; sha256sum out/bin/*
-      - name: The pages
-        run: |
-          export V2_REPLICA_PKG=$PWD/out/pkg; pnpm build 2>&1 | tail -5; npm ci --prefix v2/web --no-audit --no-fund; (cd v2/web && npx vite build --logLevel warn)
-          mkdir -p out/pages; tar cf out/pages/pages.tar apps/web/dist mars/viewer/dist v2/web/dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: programs, path: out, retention-days: 5 }
-      - name: Caddy
-        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
-      - name: The camp, the larger world and what it has more
-        run: |
-          mkdir -p .local/p2/w; export V2_BIN=$PWD/out/bin V2_REPLICA_PKG=$PWD/out/pkg
-          for t in mars-two mars-bombay-beach; do node v2/tools/import-eden/export/export.ts --template worlds/templates/$t.json --map content/worlds/mars/map.json --out out/$t.facts.json | cut -c1-200; done
-          node v2/tools/import-eden/export/about.ts --template worlds/templates/mars-bombay-beach.json --world dev --out out/about.json | cut -c1-200
-          node .local/p2/export-of.mjs out/mars-two.facts.json old | cut -c1-200; node .local/p2/export-of.mjs out/mars-bombay-beach.facts.json new | cut -c1-200
-          node tools/worlds/extend/extend.mjs make --name bombay-beach --from .local/p2/w/old.world.json --to .local/p2/w/new.world.json --about out/about.json --without eden:cafe_terrace/eden:chair --without eden:ground_paint/eden:floor --out out/ext.json
-          tar czf engine.tgz -C out .
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: engine, path: engine.tgz, retention-days: 5 }
   people:
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix: { way: [undo, back] }
     steps:
-      - *checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, repository: soulsimulation/soul, ref: 66f892243b5ab6af05103674cc3ab1cd76b1cc92, path: .local/client-new }
-      - *pnpm
-      - *node
-      - *install
-      - *cache
-      - *media
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.cache/sim-assets, key: "sim-assets-${{ hashFiles('tools/assets/manifest.json') }}", restore-keys: sim-assets- }
+      - name: Media
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
       - name: Chromium and caddy
         run: |
           pnpm --filter @souls/web exec playwright install --with-deps chromium 2>&1 | tail -2
           bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { name: engine }
+        with: { name: engine, run-id: '51786110798', github-token: '${{ github.token }}' }
       - name: The run
         run: |
           O=$RUNNER_TEMP/p2; mkdir -p "$O"; tar xzf engine.tgz -C "$O"; rm engine.tgz; tar xf "$O/pages/pages.tar"; mv .local/client-new "$O/client-new"; free -m; nproc
