@@ -6,7 +6,7 @@
  *  vertex has beside it is only ever replaced by something nearer: glaze that gathered there does not run back.
  *
  *  The long part, what is beside each vertex, is worked out in a worker (beside.worker.ts); here only its arrays are copied, a
- *  little a frame. Without one, or for a still picture, it is worked out here.
+ *  little a frame, in blocks where they lie plainly. Without one, or for a still picture, it is worked out here.
  *
  *  Nothing here keeps a thing alive: a holder is let go when its geometry is disposed of or its mesh leaves the scene, and a
  *  shape is known by weak references. */
@@ -24,7 +24,7 @@ export type ShapeValues = { rims: number; hollows: number; drawn: number; beside
 export type Drawn = { object: THREE.Object3D; material: THREE.Material; geometry: THREE.BufferGeometry | null };
 type Is = (material: THREE.Material, object: THREE.Object3D) => boolean;
 type Shape = { mesh: WeakRef<THREE.Mesh>; box: THREE.Box3; seen: THREE.Box3[]; bent: boolean };
-type Near = { points: Points; box: THREE.Box3 };
+type Near = { points: Points; raw?: Plain; box: THREE.Box3 };
 /** `waits`: another thread has it, there is nothing to do here; `here`: the same work on this one. */
 type Work = { step: (ms: number) => boolean; end: () => void; waits?: () => boolean; here?: () => Work };
 const ownWorker = (): Worker | null => { try { return typeof Worker === 'undefined' || typeof document === 'undefined' ? null : new Worker(new URL('./beside.worker.ts', import.meta.url), { type: 'module' }); } catch { return null; } };
@@ -37,6 +37,11 @@ const place = (mesh: THREE.Mesh) => { const at = mesh.matrixWorld.clone(); if ((
 const worldBox = (geometry: THREE.BufferGeometry, at: THREE.Matrix4) => { if (!geometry.boundingBox) geometry.computeBoundingBox(); return geometry.boundingBox!.clone().applyMatrix4(at); };
 const points = ({ index, attributes: { position } }: THREE.BufferGeometry, by: THREE.Matrix4): Required<Omit<Points, 'plain'>> => ({ count: position.count, corners: (index ?? position).count, corner: (i) => index ? index.getX(i) : i,
   at: (i, out) => { point.fromBufferAttribute(position, i).applyMatrix4(by); out[0] = point.x; out[1] = point.y; out[2] = point.z; } });
+/** The same shape as it lies in memory, if it lies there plainly: then it is handed over in blocks and not corner by corner. */
+const rawOf = ({ index, attributes: { position: p } }: THREE.BufferGeometry, by: THREE.Matrix4): Plain | undefined => {
+  if (!(p as THREE.BufferAttribute).isBufferAttribute || !(p.array instanceof Float32Array) || p.itemSize !== 3 || p.normalized || p.array.length !== 3 * p.count || !(index?.array instanceof Uint32Array || index?.array instanceof Uint16Array)) return;
+  return { at: p.array, index: index.array, by: [...by.elements] };
+};
 
 export class CeramicShapes {
   private readonly is: { glazed: Is; holder: Is };
@@ -116,7 +121,7 @@ export class CeramicShapes {
   /** The holders a shape touches and has not been read with: neither they nor others in their place (their boxes agree). */
   private near(shape: Shape, reach: number) {
     const fresh: Near[] = [];
-    for (const [geometry, { mesh, box: around }] of this.holders) if (around.intersectsBox(shape.box) && !shape.seen.some((b) => Math.max(b.min.distanceTo(around.min), b.max.distanceTo(around.max)) < reach / 2)) fresh.push({ points: points(geometry, mesh.matrixWorld.clone()), box: around });
+    for (const [geometry, { mesh, box: around }] of this.holders) if (around.intersectsBox(shape.box) && !shape.seen.some((b) => Math.max(b.min.distanceTo(around.min), b.max.distanceTo(around.max)) < reach / 2)) fresh.push({ points: points(geometry, mesh.matrixWorld.clone()), raw: rawOf(geometry, mesh.matrixWorld), box: around });
     return fresh;
   }
   private bend(geometry: THREE.BufferGeometry, by: THREE.Matrix4, { rims, hollows, drawn }: ShapeValues): Work {
@@ -130,7 +135,7 @@ export class CeramicShapes {
     const end = (out: Int16Array) => { const a = geometry.attributes[BESIDE]; if (a) { if (out !== a.array) a.array.set(out); a.needsUpdate = true; } else if (out.length === 4 * count) geometry.setAttribute(BESIDE, new THREE.BufferAttribute(out, 4, true)); };
     const here = (): Work => { const step = sliced(written(own, others, reach, turn, had)); return { step, end: () => end(step.value!) }; };
     if (now || !(this.worker ??= this.make())) return here();
-    const worker = this.worker, id = ++this.asked, copy = sliced(function* () { const all: Plain[] = []; for (const p of [own, ...others]) all.push(yield* copied(p)); return all; }());
+    const worker = this.worker, id = ++this.asked, copy = sliced(function* () { const all: Plain[] = []; for (const [p, raw] of [[own, rawOf(geometry, by)], ...fresh.map((h) => [h.points, h.raw])] as [Points, Plain?][]) all.push(yield* copied(p, raw)); return all; }());
     let sent = false, out: Int16Array | null = null, failed: Work | null = null;
     const fail = () => { if (this.worker === worker) { this.leave(); this.make = () => null; } failed = here(); };
     worker.onmessage = ({ data }: MessageEvent<{ id: number; out: Int16Array | null }>) => { if (data.id !== id) return; out = data.out; if (!out) fail(); };
