@@ -105,10 +105,10 @@ const expected = {
       'one leaves, a fifth joins', 'bystander', 'a stranger by the way', 'stock 0.2 m off',
       'stock 0.2 m off, a quarter round', 'stock 0.2 m off, half round', 'stock 0.2 m off, three quarters round',
       'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place',
-      'onlookers'],
+      'onlookers', 'two inside'],
     [SHADE]: ['the shade', 'the shade, its cloth behind it', 'the shade, stock from the plan',
       'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way',
-      'onlookers, the shade'],
+      'onlookers, the shade', 'two inside the shade'],
   },
   [CLIENT]: { [BAY]: ['1', '2', '3', '4', '5'], [SHADE]: ['1'] },
 };
@@ -116,6 +116,7 @@ const gaps = new Map([
   ['variant 4 the stock is laid out from the plan', 'stock from the plan'],
   ['variant 11 somebody walks into a crews way for a minute', 'somebody walks into the way'],
   ['variant 12 somebody stands just beyond a crews place for a minute', 'somebody just beyond the place'],
+  ['variant 12 two stand inside the plan for two minutes', 'two inside'],
   ['variant shade somebody walks into a rails way for a minute', 'the shade, somebody in the way'],
 ]);
 const required = Object.values(expected).flatMap(plans => Object.values(plans).flat()).length;
