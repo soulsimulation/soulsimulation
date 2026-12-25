@@ -1,9 +1,9 @@
 //! Exact-time public history output, differential against the existing seek API.
+use replica::edit::replaced_rows;
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, FIXTURE_HEADER, Header, Rest, State,
     TransferRec, fixture_bytes,
 };
-use replica::edit::replaced_rows;
 use replica::encode::{Value, encode};
 use replica::history::timeline::{Timeline, Transition};
 use replica::history::{Bundle, public_snapshot, seek::state_at};
@@ -289,7 +289,11 @@ fn a_large_ground_dug_in_a_tile_is_told_as_that_tile() {
     let told: Vec<_> = t.transitions.iter().map(rows).collect();
     assert_eq!(told, [1, 1, 2, 1, 2, 0, 0, 1]);
     for t in &t.transitions {
-        assert_eq!(t.nodes.contains_key(&land), rows(t) == 0, "one or the other");
+        assert_eq!(
+            t.nodes.contains_key(&land),
+            rows(t) == 0,
+            "one or the other"
+        );
     }
     assert!(alone.bytes().len() * 2 < whole.bytes().len());
     let Value::Map(out) = t.to_value() else {

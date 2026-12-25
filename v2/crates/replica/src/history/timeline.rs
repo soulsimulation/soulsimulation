@@ -1,10 +1,10 @@
 //! Read-only exact-time node timeline over a named public bundle. Native replay owns semantics;
 //! initial nodes are emitted once, then only touched ids are inspected for output.
 use super::{Bundle, seek};
+use crate::edit::replaced_rows;
 use crate::effects::{
     Body, Change, Effect, Header, NodeState, Refusal, State, TransferRec, read_id,
 };
-use crate::edit::replaced_rows;
 use crate::encode::Value;
 use crate::ids::Id;
 use crate::stream::public::FIELD_ROWS;
