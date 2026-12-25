@@ -12,7 +12,7 @@ export type Region = { x: number; z: number; size: number; base: number };
 /** `tended`: raked and trodden, not blown over. */
 export type MapGround = { mesh: THREE.Mesh; tended: boolean };
 export type MapThing = { object: THREE.Mesh; plant: boolean };
-export type MapScales = { /** Metres: how far a thing's nearness reaches (contact, gathered sand, what grows). */ contact: number; gather: number; growth: number; /** Over how many metres tended ground and open land run into each other. */ border: number; /** Gathered sand lies more on the side away from the wind (radians, 0 is towards +x). */ wind: number };
+export type MapScales = { /** Metres: how far a thing's nearness reaches (contact, gathered sand, what grows). */ contact: number; gather: number; growth: number; /** Over how many metres tended ground and open land run into each other. */ border: number; /** Gathered sand lies more on the side away from the wind (radians, 0 is towards +x). */ wind: number; /** In place of rubble the land's fourth channel says where feet go. */ trodden?: boolean };
 const SIDE = 1024, LEE = 256;
 /** No ground here. */
 const NONE = -30000;
@@ -68,19 +68,19 @@ void main() {
   sum /= all; if ( uDone > 0.5 ) { vec4 t = texture( uSlab, at ); sum.g = ( 1.0 - exp( -7.0 * sum.g ) ) * ( 1.0 - 0.8 * t.b * ( 1.0 - t.r ) ); } // a thin shell is a wall too; floors and mats stay swept
   result = vec4( sum.rgb, sum.a );
 }`;
-/** Where the wind drops its sand, coarse: behind what stands high (r), and in hollows of the land, 0.5 on a plain (g). One
+/** Where the wind drops its sand, coarse: behind what stands high (r), and in hollows of the land, 0.5 on a plain (g); and how much stands within some ten metres, where feet go most (b). One
  *  way at a time; the second time the land's own height is taken off its blurred one. */
 const DROP = /* glsl */`
 in vec2 at; out vec4 result; uniform sampler2D uFrom, uHeight; uniform vec2 uStep, uShift; uniform float uDone;
 float height( vec2 p ) { float a = texture( uHeight, p ).a; return a < -20000.0 ? 0.0 : a; }
 void main() {
-  float r = 0.0, g = 0.0, all = 0.0;
-  for ( int i = -20; i <= 20; i ++ ) { float d = float( i ), w = exp( -0.5 * d * d / 64.0 ); vec2 p = at + uStep * d; vec4 t = texture( uFrom, p + uShift ); r += t.r * w; g += ( uDone > 0.5 ? texture( uFrom, p ).g : height( p ) ) * w; all += w; }
-  r /= all; g /= all; result = vec4( uDone > 0.5 ? 1.0 - exp( -9.0 * r ) : r, uDone > 0.5 ? clamp( 0.5 + 0.35 * ( g - height( at ) ), 0.0, 1.0 ) : g, 0.0, 1.0 );
+  float r = 0.0, g = 0.0, b = 0.0, all = 0.0;
+  for ( int i = -20; i <= 20; i ++ ) { float d = float( i ), w = exp( -0.5 * d * d / 64.0 ); vec2 p = at + uStep * d; vec4 t = texture( uFrom, p + uShift ), here = texture( uFrom, p ); r += t.r * w; g += ( uDone > 0.5 ? here.g : height( p ) ) * w; b += ( uDone > 0.5 ? here.b : here.r ) * w; all += w; }
+  r /= all; g /= all; b /= all; result = vec4( uDone > 0.5 ? 1.0 - exp( -9.0 * r ) : r, uDone > 0.5 ? clamp( 0.5 + 0.35 * ( g - height( at ) ), 0.0, 1.0 ) : g, uDone > 0.5 ? 1.0 - exp( -9.0 * b ) : b, 1.0 );
 }`;
 /** How the land is laid out there (surface.ts), so that no pixel of the page has to work it out. */
-const LAND = `in vec2 at; out vec4 result; uniform sampler2D uLee; uniform vec3 uRegion; uniform vec2 uWind; uniform float uWhat; ${GROUND_LAYOUT}
-void main() { vec2 gp = ( at - 0.5 ) / uRegion.z + uRegion.xy; groundDx = vec2( ${(1 / SIDE).toFixed(8)} / uRegion.z, 0.0 ); groundDy = groundDx.yx; result = uWhat > 1.5 ? groundBend( gp ) : groundLand( gp, uWind, uWhat > 0.5 ? vec2( 0.0, 0.5 ) : texture( uLee, at ).rg ); }`;
+const LAND = `in vec2 at; out vec4 result; uniform sampler2D uLee; uniform vec3 uRegion; uniform vec2 uWind; uniform float uWhat, uTrodden; ${GROUND_LAYOUT}
+void main() { vec2 gp = ( at - 0.5 ) / uRegion.z + uRegion.xy; groundDx = vec2( ${(1 / SIDE).toFixed(8)} / uRegion.z, 0.0 ); groundDy = groundDx.yx; result = uWhat > 1.5 ? groundBend( gp ) : groundLand( gp, uWind, uWhat > 0.5 ? vec2( 0.0, 0.5 ) : texture( uLee, at ).rg ); if ( uTrodden > 0.5 && uWhat < 1.5 ) result.w = uWhat > 0.5 ? 0.0 : texture( uLee, at ).b; }`;
 /** How wide the blur must be that a step runs out over so many metres. */
 export const edge = (metres: number) => Math.max(0.2, metres * 0.4);
 /** From the drawn slab to the channels the blur works on: what lies or stands here, gathered, plants, tended. */
@@ -94,7 +94,7 @@ class Sheet {
   readonly colour = picture(THREE.HalfFloatType, SIDE, true);
   /** Covered, gathered, plants, tended; each 0 to 1. */
   readonly field = picture(THREE.UnsignedByteType);
-  /** Loose sand, bedrock, dark sand, rubble. */
+  /** Loose sand, bedrock, dark sand, rubble (or where feet go). */
   readonly land = picture(THREE.UnsignedByteType, SIDE, false, true);
   /** How ripples bend and humps slope. */
   readonly bend = picture(THREE.HalfFloatType, SIDE / 2);
@@ -134,7 +134,7 @@ export class GroundMap {
   private readonly split = full(SPLIT, { uFrom: { value: this.things.texture } });
   private readonly blur = full(BLUR, { uFrom: { value: null }, uStep: { value: new THREE.Vector2() }, uWidth: { value: new THREE.Vector4() }, uShift: { value: new THREE.Vector2() }, uDone: { value: 0 }, uSlab: { value: this.things.texture } });
   private readonly drop = full(DROP, { uFrom: { value: null }, uHeight: this.uGround, uStep: { value: new THREE.Vector2() }, uShift: { value: new THREE.Vector2() }, uDone: { value: 0 } });
-  private readonly lay = full(LAND, { uGroundDetail: { value: null }, uLee: { value: this.lee.texture }, uWhat: { value: 0 }, uRegion: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector2() } });
+  private readonly lay = full(LAND, { uGroundDetail: { value: null }, uLee: { value: this.lee.texture }, uWhat: { value: 0 }, uTrodden: { value: 0 }, uRegion: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector2() } });
   private readonly quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3)), this.split);
   private readonly stage = new THREE.Scene(); private readonly eye = new THREE.Camera();
   constructor() { this.quad.frustumCulled = false; this.stage.add(this.quad); this.rake.depthWrite = false; }
@@ -200,7 +200,7 @@ export class GroundMap {
     yield* pass(this.spareLee, this.drop);
     d.uFrom.value = this.spareLee.texture; d.uStep.value.set(0, 1 / LEE); d.uShift.value.set(0, 0); d.uDone.value = 1;
     yield* pass(this.lee, this.drop);
-    const l = this.lay.uniforms; l.uGroundDetail.value = detail; l.uWind.value.copy(wind); l.uRegion.value.set(x, z, 1 / size); l.uWhat.value = 0; yield* pass(to.land, this.lay, STRIPS);
+    const l = this.lay.uniforms; l.uGroundDetail.value = detail; l.uWind.value.copy(wind); l.uRegion.value.set(x, z, 1 / size); l.uTrodden.value = scales.trodden ? 1 : 0; l.uWhat.value = 0; yield* pass(to.land, this.lay, STRIPS);
     l.uWhat.value = 2; yield* pass(to.bend, this.lay, 2);
     if (this.farOld || Math.max(Math.abs(x - this.farAt.x), Math.abs(z - this.farAt.y)) > FAR_STEP) { l.uWhat.value = 1; l.uRegion.value.set(x, z, 1 / FAR); this.farAt.set(x, z); this.farOld = false; yield* pass(this.far, this.lay); }
     this.notes.turn(); this.next = this.shown; this.shown = to; this.next.region = null; this.version++;

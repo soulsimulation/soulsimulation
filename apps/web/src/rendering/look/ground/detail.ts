@@ -15,7 +15,8 @@ const FRAGMENT = /* glsl */`
 precision highp float; precision highp int;
 in vec2 at; out vec4 result; uniform int uLayer; uniform float uTexel;
 float hash( ivec2 p, int s ) { uint h = uint( p.x ) * 374761393u + uint( p.y ) * 668265263u + uint( s ) * 1442695041u; h = ( h ^ ( h >> 13u ) ) * 1274126177u; h ^= h >> 16u; h *= 2246822519u; h ^= h >> 13u; return float( h & 0xffffffu ) / 16777215.0; }
-ivec2 wrap( ivec2 p, int n ) { return ( p % n + n ) % n; }
+/** The remainder of a number below 0 is left open by the language, and a tile would not close on some cards: none is asked for. */
+ivec2 wrap( ivec2 p, int n ) { return ( p + 64 * n ) % n; }
 /** Smooth noise that repeats after n cells. */
 float noise( vec2 uv, int n, int s ) {
   vec2 p = uv * float( n ); ivec2 i = ivec2( floor( p ) ); vec2 f = fract( p ), u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
@@ -83,6 +84,17 @@ vec2 relief( vec2 uv ) {
     float lump = clod.x * ${(TILE.crust).toFixed(3)} / 44.0 * ( 0.35 + 0.7 * noise( uv, 90, 97 ) );
     return vec2( max( high, lump ) + 0.007 * fbm( uv, 18, 31, 5 ), clamp( max( lie, 0.5 * smoothstep( 0.0, 0.08, clod.y ) ), 0.0, 1.0 ) );
   }
+  if ( uLayer == ${LAYER.crust + 100} ) { // mud that dried and shrank: plates of a forearm; some of them split into hands, some of those into fingers. A split ends at its plate's own border
+    vec2 bent = uv + 0.024 * vec2( fbm( uv, 9, 3, 4 ) - 0.5, fbm( uv, 9, 13, 4 ) - 0.5 ) + 0.005 * vec2( fbm( uv, 48, 23, 3 ) - 0.5, fbm( uv, 48, 33, 3 ) - 0.5 );
+    vec2 slab = plates( bent, 9, 281 ), part = plates( bent, 21, 291 ), bit = plates( bent, 40, 311 );
+    float cut = step( 0.42, fract( slab.y * 7.31 ) ), again = cut * step( 0.66, fract( slab.y * 23.7 ) * 0.6 + fract( part.y * 5.3 ) * 0.4 );
+    // most cracks are a hair, a few gape
+    float gape = 0.002 + 0.034 * pow( noise( uv, 7, 295 ), 4.0 ), fine = 0.002 + 0.020 * pow( noise( uv, 11, 297 ), 3.0 );
+    float whole = mix( 0.40 * ( 1.0 - smoothstep( 0.003, 0.012, gape ) ), 1.0, smoothstep( gape, gape + 0.011, slab.x ) );
+    whole *= mix( 1.0, mix( 0.35, 1.0, smoothstep( fine, fine + 0.024, part.x ) ), cut ) * mix( 1.0, mix( 0.50, 1.0, smoothstep( 0.004, 0.045, bit.x ) ), again );
+    float curl = exp( - max( slab.x - gape, 0.0 ) * 14.0 ) * 0.0018 * smoothstep( 0.004, 0.020, gape ) + cut * exp( - max( part.x - fine, 0.0 ) * 12.0 ) * 0.0007;
+    return vec2( whole * ( 0.0068 + 0.0014 * slab.y + curl ) + 0.0016 * fbm( uv, 40, 303, 4 ), clamp( 0.55 * slab.y + 0.25 * part.y + 0.2 * fbm( uv, 15, 305, 4 ), 0.0, 1.0 ) );
+  }
   if ( uLayer == ${LAYER.bedrock} ) { // flat slabs of layered stone, split along straight joints, worn and pitted
     vec2 bent = uv + 0.16 * vec2( fbm( uv, 4, 3, 6 ) - 0.5, fbm( uv, 4, 13, 6 ) - 0.5 ) + 0.02 * vec2( fbm( uv, 27, 23, 4 ) - 0.5, fbm( uv, 27, 33, 4 ) - 0.5 ); vec2 slab = plates( bent, 4, 181 ), middle = plateAt, part = plates( bent, 11, 191 );
     float worn = 0.05 + 0.16 * noise( uv, 9, 205 ), joint = smoothstep( 0.0, worn, slab.x ), pits = smoothstep( 0.62, 0.80, noise( uv, 120, 195 ) ) * noise( uv, 21, 196 );
@@ -106,24 +118,27 @@ vec2 relief( vec2 uv ) {
 }
 void main() {
   if ( uLayer == ${LAYER.soft} ) { result = vec4( fbm( at, 20, 301, 3 ), fbm( at, 20, 311, 3 ), fbm( at, 20, 321, 3 ), fbm( at, 20, 331, 3 ) ); return; }
-  float tile = uLayer == 0 ? ${TILE.grains.toFixed(3)} : uLayer == 1 ? ${TILE.lumps.toFixed(3)} : uLayer == 2 ? ${TILE.crust.toFixed(3)} : uLayer == 3 ? ${TILE.ripples.toFixed(3)} : ${TILE.bedrock.toFixed(3)}, e = uTexel;
+  float tile = uLayer == 0 ? ${TILE.grains.toFixed(3)} : uLayer == 1 ? ${TILE.lumps.toFixed(3)} : uLayer == 2 || uLayer == ${LAYER.crust + 100} ? ${TILE.crust.toFixed(3)} : uLayer == 3 ? ${TILE.ripples.toFixed(3)} : ${TILE.bedrock.toFixed(3)}, e = uTexel;
   vec2 here = relief( at ); float x = relief( at + vec2( e, 0.0 ) ).x - relief( at - vec2( e, 0.0 ) ).x, y = relief( at + vec2( 0.0, e ) ).x - relief( at - vec2( 0.0, e ) ).x;
   vec2 slope = vec2( x, y ) / ( 2.0 * e * tile );
-  float full = uLayer == 0 ? 0.0085 : uLayer == 1 ? 0.095 : uLayer == 2 ? 0.03 : uLayer == 3 ? 0.0125 : 0.10;
+  float full = uLayer == 0 ? 0.0085 : uLayer == 1 ? 0.095 : uLayer == 2 ? 0.03 : uLayer == ${LAYER.crust + 100} ? 0.0125 : uLayer == 3 ? 0.0125 : 0.10;
   result = vec4( clamp( slope / ${SLOPE.toFixed(2)}, -1.0, 1.0 ) * 0.5 + 0.5, clamp( here.x / full, 0.0, 1.0 ), here.y );
 }`;
 
 export class GroundDetail {
   readonly target: THREE.WebGLArrayRenderTarget;
   private drawn = false;
-  constructor(size = 1024, anisotropy = 8) {
+  /** The crust is a dried lake's, split into plates. */
+  readonly mud: boolean;
+  constructor(size = 1024, anisotropy = 8, mud = false) {
+    this.mud = mud;
     this.target = new THREE.WebGLArrayRenderTarget(size, size, 6, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy });
   }
   get texture() { return this.target.texture; }
   draw(renderer: THREE.WebGLRenderer) {
     if (this.drawn) return; this.drawn = true;
     const material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uLayer: { value: 0 }, uTexel: { value: 1 / this.target.width } }, depthTest: false, depthWrite: false, toneMapped: false });
-    drawFull(renderer, material, (draw) => { for (let i = 0; i < 6; i++) { material.uniforms.uLayer.value = i; draw(this.target, i); } });
+    drawFull(renderer, material, (draw) => { for (let i = 0; i < 6; i++) { material.uniforms.uLayer.value = this.mud && i === LAYER.crust ? i + 100 : i; draw(this.target, i); } });
     material.dispose();
   }
   dispose() { this.target.dispose(); }
