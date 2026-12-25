@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "mars-bombay-beach",
-  "totals": {"things": 908, "roots": 451, "seats": 275, "unreachable": 6, "oneWay": 0, "noRoom": 0, "goalless": 4, "float": 50, "unusable": 0},
+  "totals": {"things": 2136, "roots": 1622, "seats": 759, "unreachable": 6, "oneWay": 0, "noRoom": 0, "goalless": 4, "float": 50, "unusable": 0},
   "places": {
     "boat-2": {"float": 1},
     "classroom-folding-table": {"float": 1},
@@ -116,7 +116,7 @@
     ["tier-4 e_42944776", "2.2", "tier-4"],
     ["tool-bench-vise e_fbc09f83", "1.2", "tool-bench-vise"],
     ["tool-ground-bench-lower e_aa547e2d", "0.4", "tool-ground-bench-lower"],
-    ["tool-library-bookshelf-timber e_be17ac14", "2.8", "tool-library-bookshelf-timber"],
+    ["tool-library-bookshelf-timber e_80daae50", "2.8", "tool-library-bookshelf-timber"],
     ["tool-library-floor-cushion e_a0741c1e", "2.8", "tool-library-floor-cushion"],
     ["tool-library-floor-cushion-2 e_948bae23", "2.8", "tool-library-floor-cushion-2"],
     ["tool-library-floor-cushion-3 e_4e45f2af", "2.8", "tool-library-floor-cushion-3"],
