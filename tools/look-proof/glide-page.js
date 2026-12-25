@@ -49,15 +49,15 @@
   const inSquare = (x, y, cam, L) => { if (!L) return null; const p = cam.position.clone().set(x / 960 - 1, 1 - y / 540, 0.5).unproject(cam), e = cam.position, k = (G.ground - e.y) / (p.y - e.y); if (!(k > 0)) return 'sky'; const g = p.sub(e).multiplyScalar(k).add(e), dist = g.distanceTo(e), world = g.toArray().map((v) => +v.toFixed(1)); g.applyMatrix4(L.m); return { ground: world, dist: +dist.toFixed(1), u: +g.x.toFixed(3), v: +g.y.toFixed(3) }; };
   /** What the page makes, thing by thing and copy by copy: which stand somewhere now that did not one sample ago, went, or changed shape, all
    *  of them inside the view both times. px = height of its box on a 1080-line picture. A shader that shrinks a thing is not seen here. */
-  const T = G.things = { every: 0, events: [], crops: [], samples: 0, seen: 0 }; let was = null, wasPic = null;
+  const T = G.things = { every: 0, stood: 0, fps: null, events: [], crops: [], samples: 0, seen: 0 }; let was = null, wasPic = null;
   const boxOf = (g) => { if (!g.boundingBox) g.computeBoundingBox(); return g.boundingBox; };
   function sample(here, cam) {
     if (!G.scene) return; T.samples++; const V = cam.position.constructor, M = cam.matrixWorld.constructor, now = new Map(), mw = new M(), im = new M(), v = new V(), vp = new M().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), eye = cam.position.clone();
     const put = (o, m, g, n) => { const b = boxOf(g); if (!b || b.isEmpty()) return; let lo = 9, hi = -9, ok = true, cx = 0, cy = 0; const c = b.getCenter(new V()).applyMatrix4(m);
       for (let k = 0; k < 8; k++) { v.set(k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z).applyMatrix4(m); const w = vp.elements[3] * v.x + vp.elements[7] * v.y + vp.elements[11] * v.z + vp.elements[15]; if (w <= 0.05) { ok = false; break; } v.applyMatrix4(vp); lo = Math.min(lo, v.y); hi = Math.max(hi, v.y); cx += v.x / 8; cy += v.y / 8; }
-      const key = `${Math.round(c.x * 8)},${Math.round(c.z * 8)}`, px = ok ? (hi - lo) * 540 : 0, e = now.get(key), d = c.distanceTo(eye); if (e) { e.g.add(g.id); if (px > e.px) { e.px = px; e.n = n; } } else now.set(key, { n, px, d, x: cx, y: cy, in: ok && Math.abs(cx) < 0.94 && Math.abs(cy) < 0.94, g: new Set([g.id]), c: [c.x, c.y, c.z] }); };
+      const key = `${Math.round(c.x * 8)},${Math.round(c.z * 8)}`, d = c.distanceTo(eye), k = /^look ground stones (\d)/.exec(n)?.[1], q = k ? Math.min(1, Math.max(0, (d / [8, 18, 38, 78][k] - 0.72) / 0.28)) : 0, px = ok ? (hi - lo) * 540 * (1 - q * q * (3 - 2 * q)) : 0, e = now.get(key); if (e) { e.g.add(g.id); if (px > e.px) { e.px = px; e.n = n; } } else now.set(key, { n, px, d, x: cx, y: cy, in: ok && Math.abs(cx) < 0.94 && Math.abs(cy) < 0.94, g: new Set([g.id]), c: [c.x, c.y, c.z] }); };
     for (const o of here.keys()) { if (!o.isMesh || !o.geometry?.attributes?.position || o.isSkinnedMesh || o.isBatchedMesh || o.userData.shadowProxy || o.material?.name === 'shadow-proxy') continue; const n = nameOf(o);
-      if (/sky|cloud|entity-terrain|soft ground|horizon|dome of stars|drifting/i.test(n)) continue;
+      if (/sky|cloud|entity-terrain|soft ground|horizon|dome of stars|drifting|look ground (shade|tails)/i.test(n)) continue;
       if (o.isInstancedMesh) { const a = o.instanceMatrix.array; for (let i = 0; i < o.count; i++) { if (a[i * 16] === 0 && a[i * 16 + 5] === 0 && a[i * 16 + 10] === 0) continue; im.fromArray(a, i * 16); mw.multiplyMatrices(o.matrixWorld, im); put(o, mw, o.geometry, n); } } else put(o, o.matrixWorld, o.geometry, n); }
     T.seen = now.size; const R = G.renderer.domElement, pic = document.createElement('canvas'); pic.width = 1920; pic.height = 1080; pic.getContext('2d').drawImage(R, 0, 0, 1920, 1080);
     if (was) { const old = was.now, inside = (c, m) => { v.set(...c); const w = m.elements[3] * v.x + m.elements[7] * v.y + m.elements[11] * v.z + m.elements[15]; if (w <= 0.05) return false; v.applyMatrix4(m); return Math.abs(v.x) < 0.94 && Math.abs(v.y) < 0.94; };
@@ -70,9 +70,12 @@
   /** A thing that moved a little is no new one. */
   const near = (map, key) => { const [x, z] = key.split(',').map(Number); for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) if (map.has(`${x + a},${z + b}`)) return 1; return -1; };
   const nameOf = (o) => { const n = []; if (o.userData.part) n.push(o.userData.part); for (let p = o; p && n.length < 4; p = p.parent) if (p.name) n.push(String(p.name).slice(0, 50)); return n.join(' < '); };
-  G.takeThings = async () => { const out = T.crops.sort((a, b) => b.px - a.px).map(({ k, ...e }) => ({ ...e, u: k.toDataURL('image/jpeg', 0.9) })), r = { events: T.events, samples: T.samples, seen: T.seen, crops: out }; T.events = []; T.crops = []; T.samples = 0; was = wasPic = null; return r; };
+  G.takeThings = async () => { const out = T.crops.sort((a, b) => b.px - a.px).map(({ k, ...e }) => ({ ...e, u: k.toDataURL('image/jpeg', 0.9) })), r = { events: T.events, samples: T.samples, seen: T.seen, fps: T.fps, crops: out }; T.events = []; T.crops = []; T.samples = 0; was = wasPic = null; return r; };
   function after() {
     const here = drawn, shade = casts; drawn = new Map(); casts = new Map(); if (!G.on || G.busy) return;
+    if (T.every && G.live) { // the line at its true speed, on the ordinary page: a sample every quarter of a second, and the clock stands meanwhile
+      const now = performance.now(); if (now - (T.last ?? 0) >= 250) { sample(here, window.__soulsEntity.camera); T.last = performance.now(); T.stood += T.last - now; G.t0 += T.last - now; }
+      G.frame++; const t = (performance.now() - G.t0) / 1000 * G.line.speed / G.long; if (t >= 1) { G.on = false; T.fps = +(G.frame / (G.long / G.line.speed)).toFixed(1); G.finished?.(); return; } G.steps = 1001; pin(t * 1000); return; }
     if (T.every) { if (G.frame % T.every === 0) sample(here, window.__soulsEntity.camera); if (++G.frame >= G.steps) { G.on = false; G.finished?.(); return; } pin(G.frame); return; }
     const cam = window.__soulsEntity.camera, R = G.renderer.domElement, c = big[turn ^= 1], prev = big[turn ^ 1]; c.getContext('2d').drawImage(R, 0, 0, 1920, 1080);
     const now = G.live ? 1 : luma(), L = lights();
@@ -110,7 +113,7 @@
     const types = ['video/webm;codecs=vp8', 'video/webm'], kind = types.find((t) => MediaRecorder.isTypeSupported(t)), rec = new MediaRecorder(G.renderer.domElement.captureStream(30), { mimeType: kind, videoBitsPerSecond: 16_000_000 }), parts = []; rec.ondataavailable = (ev) => parts.push(ev.data); rec.start(500);
     const t0 = performance.now(), d0 = G.draws, late = []; let was = t0;
     await new Promise((ok) => { const step = () => { const now = performance.now(), t = (now - t0) / 1000; late.push(now - was); was = now; if (t >= all) return ok(); const k = Math.min(1, Math.max(0, (t - wait) / turn)), e = k * k * (3 - 2 * k), yaw = a[0] + round * e, up = a[1] + (b[1] - a[1]) * e;
-      if (k > 0) { const to = [eye[0] + 12 * Math.sin(yaw) * Math.cos(up), eye[1] + 12 * Math.sin(up), eye[2] + 12 * Math.cos(yaw) * Math.cos(up)]; window.__shotCamera = { eye, at: to }; w.camera.position.fromArray(eye); w.controls.target.fromArray(to); w.controls.update?.(); } raf(step); }; step(); });
+      { const to = [eye[0] + 12 * Math.sin(yaw) * Math.cos(up), eye[1] + 12 * Math.sin(up), eye[2] + 12 * Math.cos(yaw) * Math.cos(up)]; window.__shotCamera = { eye, at: to }; w.camera.position.fromArray(eye); w.controls.target.fromArray(to); w.controls.update?.(); } raf(step); }; step(); });
     const pictures = G.draws - d0; await new Promise((ok) => { rec.onstop = ok; rec.stop(); }); window.__shotCamera = undefined; late.sort((p, q) => p - q);
     return { film: await url(new Blob(parts, { type: kind })), pictures, seconds: (performance.now() - t0) / 1000, longest: Math.round(late.at(-1)) }; };
   /** Plants of the first kit form: with `on` false they throw nothing, as before their mend. Says what throws a shadow of them. */

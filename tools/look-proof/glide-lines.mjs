@@ -14,6 +14,9 @@ export const LINES = {
   'verdelis-eden': [
     { name: 'walk', from: [170, 0, 315], to: [118, 0, 219], look: [0, 6, 0], lookTo: [0, 6, 0], above: [1.7, 1.7], step: 0.15, speed: 3, every: 4 },
     { name: 'hall', from: [-32, 0, 8], to: [10, 0, 4], look: [70, 1, 0], above: [1.7, 1.7], step: 0.15, speed: 3, every: 4 },
+    { name: 'pace', from: [170, 0, 315], to: [151, 0, 280], look: [0, 6, 0], lookTo: [0, 6, 0], above: [1.7, 1.7], step: 0.15, speed: 1.5 },
+    { name: 'stroll', from: [151, 0, 280], to: [122, 0, 226], look: [0, 6, 0], lookTo: [0, 6, 0], above: [1.7, 1.7], step: 0.15, speed: 3 },
+    { name: 'run', from: [230, 0, 425], to: [170, 0, 315], look: [0, 6, 0], lookTo: [0, 6, 0], above: [1.7, 1.7], step: 0.15, speed: 9 },
     { name: 'descent', from: [330, 0, 610], to: [125, 0, 232], look: [0, 6, 0], lookTo: [0, 6, 0], above: [100, 2], step: 0.6, speed: 25, ahead: 60, every: 2 }],
   'eden-2026': [
     { name: 'walk', from: [-60, 1.7, 90.5], to: [0, 1.7, 90.5], look: [200, 1.7, 90.5], step: 0.12, speed: 3 },
