@@ -24,7 +24,7 @@
 //   0.55         18:19  the texture changes hands. Nobody reads it at this moment: the picture's share and the lamps' are 0.
 //   0.55 to 0.75 18:27  the lamps' light comes up while the daylight goes down.
 // Where the sun's light fades to nothing at the horizon, the sun's height says when instead: the patches go over to the mean
-// colour from 4 to 2 degrees (17:45 to 17:53), and a little later the lamps begin (groups/volume.ts, `LAMPS_COME`), while the sun still shines.
+// colour from 5 to 3 degrees (17:41 to 17:49), and then the lamps begin (groups/volume.ts, `LAMPS_COME`), while the sun still shines.
 // At dawn the same, backwards. Whoever reads the lamps or the panes elsewhere (./air-light.ts) gets the same shares.
 import * as THREE from 'three';
 import { isPane } from './glass-film.ts';
@@ -45,7 +45,7 @@ const LOW_TO_HIGH = [0.34, 0.48] as const;
 const PICTURE_ENDS = [0.38, 0.55] as const, LAMPS_BEGIN = [0.55, 0.75] as const;
 /** The same by the sun's height in degrees, where its light ends at the horizon: from the first to the second, before
  *  the lamps begin (`LAMPS_COME`). */
-const PICTURE_GOES = [4, 2] as const;
+const PICTURE_GOES = [5, 3] as const;
 /** For another shader that lights something with the sun (shafts in the air): spread these into its uniforms, put PANE_SUN_GLSL
  *  after its precision lines, and multiply the sun's colour at a place of the world by `paneSunlight( place )`. Runs after order
  *  61 in the frame: before that the volume's unit still holds the lamps. */

@@ -12,6 +12,7 @@ import { sunLeft } from './groups/light.ts';
 import { lookedExposure, nightOver } from './groups/tone.ts';
 import { lampsUp } from './groups/volume.ts';
 import { resolveLook } from './record.ts';
+import { lookFrames } from './registry.ts';
 import { airNow, airOf, luma, readAir } from './sky/air.ts';
 import { heightFor, starsBefore } from './sky/weather-now.ts';
 import { WORLD_LOOKS } from './worlds.ts';
@@ -72,6 +73,25 @@ void test('the sun\'s light, and every shadow with it, is gone once the disc is 
     // its last degree takes four minutes: no half minute of them takes a step one sees
     let was = Infinity; for (let s = (17 * 60 + 50) * 60; s <= (18 * 60 + 6) * 60; s += 30) { const time = [s / 3600, s / 60 % 60, s % 60].map((v) => String(Math.floor(v)).padStart(2, '0')).join(':'), { look } = at(time, 1); assert.ok(look <= was && (was === Infinity || was - look < 0.35), `${time}: ${was} to ${look}`); was = look; }
   } finally { setEquatorSun(false); }
+});
+
+void test('from 17:15 on the sun fades evenly to nothing at 18:05, and open ground stays as bright: the sky takes over', async () => {
+  (globalThis as { location?: unknown }).location ??= new URL('https://world.test/');
+  const { Daylight } = await import('../../daylight.ts'), light = new Daylight(new THREE.Scene()); light.setNightLighting(true); setEquatorSun(true);
+  const world = resolveLook('full', Object.values(WORLD_LOOKS).find((w) => (w.tone?.late ?? 0) > 0)!), days = createEdenDaylight(), frame = lookFrames().find((f) => f.id === 'light')!.frame!;
+  const at = (minutes: number, own: Partial<typeof world.light> = {}) => {
+    const time = `2026-06-21T${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}:00`, { daylight } = days(time, { daylight: 0, warmth: 0, blueHour: 0 }), record = { ...world, light: { ...world.light, ...own } };
+    light.update(time); for (let i = 0; i < 3; i++) frame({ light, daylight, record } as never);
+    const up = Math.max(0, light.sun.position.clone().sub(light.sun.target.position).normalize().y);
+    return { sun: light.sun.intensity, flat: luma(light.sun.color) * light.sun.intensity * up + luma(light.hemi.color) * light.hemi.intensity, daylight };
+  };
+  try {
+    for (const m of [12 * 60, 16 * 60, 17 * 60 + 10, 17 * 60 + 14]) assert.equal(at(m).sun, at(m, { sunsetFrom: 1 }).sun, `${m}: as it was until 17:15`);
+    const first = at(17 * 60 + 15).sun; let was = first;
+    for (let m = 17 * 60 + 20; m <= 18 * 60 + 5; m += 5) { const { sun } = at(m), step = (was - sun) / first; assert.ok(step > 0.03 && step < 0.17, `${m}: ${step.toFixed(3)} of it in five minutes`); was = sun; }
+    assert.equal(was, 0); assert.equal(at(18 * 60 + 20).sun, 0);
+    for (let m = 17 * 60 + 20; m <= 18 * 60 + 40; m += 5) { const now = at(m), before = at(m, { sunsetFrom: 0 }); assert.ok(Math.abs(now.flat / before.flat - 1) < 0.01, `${m}: open ground ${now.flat.toFixed(3)}, with all of the sun ${before.flat.toFixed(3)}`); }
+  } finally { light.setLookScale(1, 1, 1); setEquatorSun(false); }
 });
 
 void test('stars come out once the sky before them is nearly as dark as at night, not while it is still blue', () => {

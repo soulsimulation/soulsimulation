@@ -77,7 +77,7 @@ void test('the picture is drawn once, and again only when the sun or a pane has 
 void test('where the sun\'s light ends at the horizon, its patches go over to one colour before, and only then the lamps begin', () => {
   const floor = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ name: 'floor' })), { frame, look } = viewOf({ ...world, light: { sunsetFrom: 1 } }, 'full', floor, pane(0, 0.5)), { uPaneSunHow } = compile(floor).uniforms;
   const at = (height: number) => { const lamps = volumeUniforms()!.uVolumeLight.value; frame(0.4, height); return [uPaneSunHow.value.x as number, lamps.r]; };
-  assert.deepEqual(at(9), [1, 0]); assert.deepEqual(at(4), [1, 0]); assert.deepEqual(at(3), [0.5, 0]); assert.deepEqual(at(2), [0, 0]);
+  assert.deepEqual(at(9), [1, 0]); assert.deepEqual(at(5), [1, 0]); assert.deepEqual(at(4), [0.5, 0]); assert.deepEqual(at(3), [0, 0]);
   for (let h = 6; h > -3; h -= 0.05) { const [picture, lamps] = at(h); assert.ok(picture === 0 || lamps === 0, `one texture, one content, also at ${h}`); }
   const [, full] = at(-12), [, beside] = at(-4); assert.ok(full > 0 && at(-20)[1] === full); assert.ok(beside > 0.5 * full && beside < 0.75 * full && at(-1)[1] < beside, `${beside} of ${full}: less beside a bright sky`);
   assert.deepEqual(at(9), [1, 0], 'and backwards at sunrise');
