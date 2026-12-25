@@ -40,7 +40,12 @@ fn table_with(top: [u64; 2], souls: usize, down: bool) -> Replica {
 }
 
 /// [`table_with`], walkers going round each mug as round any solid thing when they are `solid`.
-fn table_of([w, d]: [u64; 2], souls: usize, (down, solid): (bool, bool)) -> Replica {
+fn table_of(top: [u64; 2], souls: usize, (down, solid): (bool, bool)) -> Replica {
+    table_and(top, souls, down, |_| solid)
+}
+
+/// The same, each mug one that walkers go round when it is `solid`.
+fn table_and([w, d]: [u64; 2], souls: usize, down: bool, solid: impl Fn(usize) -> bool) -> Replica {
     let g = ground();
     let mut all = built();
     if souls > 2 {
@@ -64,7 +69,7 @@ fn table_of([w, d]: [u64; 2], souls: usize, (down, solid): (bool, bool)) -> Repl
         fields.insert(sim::ground::scene::F_SLOTS, rows(&[1, 0, 700, 0]));
     }
     all.push(high);
-    for (mug, who) in mugs().into_iter().zip(walkers()).take(souls) {
+    for (k, (mug, who)) in mugs().into_iter().zip(walkers()).take(souls).enumerate() {
         if down && mug == mugs()[0] {
             let at = Vec3::new(spot().x, 700_000, spot().z);
             let (on, mut change) = create(mug, VESSEL, g, at);
@@ -82,7 +87,7 @@ fn table_of([w, d]: [u64; 2], souls: usize, (down, solid): (bool, bool)) -> Repl
             pose.frame.slot = Some(1);
             pose.support = Support::Slot;
             let half = MUG as u64 / 2;
-            let solids = solid.then(|| rows(&[0, 0, half, half, 0, 0, 120]));
+            let solids = solid(k).then(|| rows(&[0, 0, half, half, 0, 0, 120]));
             fields.extend(solids.map(|s| (sim::ground::scene::F_SOLIDS, s)));
         }
         all.push((on, change));
@@ -132,6 +137,8 @@ enum Does {
     Here,
     /// Sets it down on the table, at this tick.
     OnAt(i64),
+    /// Sets it down where the Soul stands, at this tick.
+    HereAt(i64),
     /// Puts it into the place in the middle of the table's top, 0.3 s after this tick.
     LayAt(i64),
 }
@@ -146,6 +153,8 @@ struct Ended {
     held: Vec<Option<Id>>,
     /// Where each mug is in the root's frame, mm.
     at: Vec<Vec3>,
+    /// The world time at which the last thing about each mug was written.
+    written: Vec<Option<i64>>,
 }
 
 /// Whether two mugs, each where [`Ended::at`] says, stand clear of each other on the plan.
@@ -189,6 +198,16 @@ fn mugs_in(now: &Replica, souls: usize) -> (Vec<Option<Id>>, Vec<Vec3>) {
         .unzip()
 }
 
+/// When the last entry about `mug` was written.
+fn written_at(run: &Run, mug: Id) -> Option<i64> {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    let records = recover(&log).unwrap().records;
+    let parts = records.iter().filter(|r| !sim::recorder::is_input(r));
+    let effects = parts.flat_map(|r| Part::read(r).unwrap().effects);
+    let its = effects.filter(|e| e.envelope.node == mug);
+    its.map(|e| e.envelope.at).max()
+}
+
 /// Each Soul does as `does` says at a table of top `top`, in a world set up by `with`.
 fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended {
     acted_in(&at_a_table(top, does.len()), does, with)
@@ -222,6 +241,7 @@ fn acted_in(made: &Replica, does: &[Does], with: impl FnOnce(&mut Config)) -> En
                 Does::On => (1, set, mug, on),
                 Does::OnAt(tick) => (tick, set, mug, on),
                 Does::Here => (1, set, mug, BTreeMap::from([word("place:here")])),
+                Does::HereAt(tick) => (tick, set, mug, BTreeMap::from([word("place:here")])),
                 Does::LayAt(tick) => (tick, "test:lay_slowly", table(), BTreeMap::new()),
             };
             let (reply, rx) = std::sync::mpsc::channel();
@@ -250,13 +270,16 @@ fn acted_in(made: &Replica, does: &[Does], with: impl FnOnce(&mut Config)) -> En
         })
         .collect();
     let (held, at) = mugs_in(&run.replay_on(made.frozen()), does.len());
+    let written = mugs().into_iter().take(does.len());
+    let written = written.map(|m| written_at(&run, m)).collect();
     run.world.stop();
-    println!("[ended] {got:?} {words:?}, {held:?}, {at:?}");
+    println!("[ended] {got:?} {words:?}, {held:?}, {at:?}, {written:?}");
     Ended {
         answers: got,
         words,
         held,
         at,
+        written,
     }
 }
 
@@ -546,4 +569,81 @@ fn i10418_what_is_set_down_where_one_waits_to_be_put_goes_after_it() {
         }
     }
     assert!(beside > 0, "the put is written first in some");
+}
+
+/// #10418: three things that walkers go round, set on one table in one moment: one map is made for all, and they are
+/// written in one tick, each clear of the others, the same in every run. Before, each waited for the one before it.
+#[test]
+fn i10418_what_many_set_down_in_one_moment_is_written_in_one_tick() {
+    let table = table_of([1200, 700], 3, (false, true));
+    let runs = [(); 2].map(|()| {
+        // One planned again would be refused here.
+        let ended = acted_in(&table, &[Does::On; 3], |cfg| cfg.test_set_down_again(0));
+        assert_eq!(ended.answers, vec![Ok(()), Ok(()), Ok(())]);
+        assert_eq!(ended.held, vec![None, None, None]);
+        let at = &ended.at;
+        for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+            assert!(clear(at[a], at[b]), "{a} in {b}: {at:?}");
+        }
+        let first = ended.written[0];
+        assert!(first.is_some(), "written");
+        assert_eq!(ended.written, vec![first; 3], "in one tick");
+        (ended.at, ended.written)
+    });
+    assert_eq!(runs[0], runs[1]);
+}
+
+/// #10418: of three in one moment the second has no room: it is refused by name and stays in the hand, and the others
+/// are written together all the same.
+#[test]
+fn i10418_one_refused_in_the_middle_holds_up_none_of_the_others() {
+    let table = table_of([100, 100], 3, (false, true));
+    let does = [Does::On, Does::On, Does::Here];
+    let ended = acted_in(&table, &does, |cfg| cfg.test_set_down_again(0));
+    let no_room = Err("setdown.no-room".to_owned());
+    assert_eq!(ended.answers, vec![Ok(()), no_room, Ok(())]);
+    assert_eq!(ended.held, vec![None, Some(w2()), None]);
+    assert!(ended.written[0].is_some(), "written");
+    assert_eq!(ended.written[0], ended.written[2], "in one tick");
+}
+
+/// #10418: a check that fails while others of its moment stand is made again without them, with those that were not
+/// looked at after it, and nobody is told anything of it.
+#[test]
+fn i10418_a_check_that_fails_in_the_middle_is_made_again() {
+    let table = table_of([1200, 700], 3, (false, true));
+    let plans = std::sync::atomic::AtomicUsize::new(0);
+    let does = [Does::On, Does::Here, Does::Here];
+    let ended = acted_in(&table, &does, |cfg| {
+        cfg.test_set_down_planned(move || {
+            let n = plans.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            assert!(n != 1, "the second plan fails, as the test asks");
+        });
+    });
+    assert_eq!(ended.answers, vec![Ok(()), Ok(()), Ok(())]);
+    let [first, second, third] = [0, 1, 2].map(|k| ended.written[k].expect("written"));
+    assert!(first < second, "without it: {:?}", ended.written);
+    assert_eq!(second, third, "then both in one tick");
+}
+
+/// #10418: two set down in one moment, and where one of them goes something else is put in the tick in which they would be
+/// written: that one is planned again and goes beside it, and the other is written as asked.
+#[test]
+fn i10418_one_whose_place_is_taken_as_they_are_written_is_planned_again_alone() {
+    let table = table_and([1200, 700], 3, false, |k| k > 0);
+    let mut apart = 0;
+    for tick in 1..=20 {
+        let does = [Does::LayAt(2), Does::OnAt(tick), Does::HereAt(tick)];
+        let ended = acted_in(&table, &does, |_| {});
+        println!("[set down asked at {tick}] {:?}", ended.answers);
+        let [put, on, here] = [0, 1, 2].map(|k| &ended.answers[k]);
+        assert_eq!((on, here), (&Ok(()), &Ok(())), "asked at {tick}");
+        assert_eq!(ended.held[1..], [None, None], "asked at {tick}");
+        if put.is_ok() {
+            let at = &ended.at;
+            assert!(clear(at[0], at[1]), "asked at {tick}, one in the other");
+        }
+        apart += usize::from(ended.written[1] != ended.written[2]);
+    }
+    assert!(apart > 0, "the place is taken as they are written in some");
 }
