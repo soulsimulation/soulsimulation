@@ -1,0 +1,25 @@
+# Trial, never merged: where the longest step of the largest edit's undo goes, on a hosted machine.
+name: trial-n33-largest
+on: { push: { branches: [trial/n33-largest-undo] } }
+permissions: { contents: read }
+concurrency: { group: trial-n33-largest, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { working-directory: v2, shell: 'bash -eo pipefail {0}' } }
+jobs:
+  largest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: The pinned toolchain
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          git log -1 --format='%H of %P'; lscpu | grep -i "model name\|^CPU(s)"
+      - name: Built
+        run: cargo test -p worldd --release --test edit_served --locked --no-run 2>&1 | tail -40
+      - name: The largest edit
+        run: SERVED_ECHO=1 cargo test -p worldd --release --test edit_served --locked -- --ignored rd_the_largest --nocapture 2>&1 | grep "LAPS\|RD \|panicked\|test result\|error" | cut -c1-2500 | tail -150

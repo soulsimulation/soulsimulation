@@ -729,3 +729,384 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
         }
     });
 }
+
+// ------------------------------------------------------------------ a reader's own programs, on a trial branch only
+
+/// Chairs in rows of [`ROW`], 1.5 m apart, so a Soul walks between any two: where chair `n` stands, mm.
+const ROW: i64 = 16;
+const FIELD: i64 = ROW * ROW;
+fn rd_spot(n: i64) -> [i64; 2] {
+    [(n % ROW) * 1_500 - 11_250, (n / ROW) * 1_500 - 46_250]
+}
+
+/// A field of chairs, as many as one edit may hold.
+fn rd_field(w: &Seeded, im: &import_eden::Import) -> Vec<Op> {
+    let mut all = chairs(w, im, FIELD as usize);
+    for (n, op) in all.iter_mut().enumerate() {
+        let Op::Place { at, .. } = op else {
+            unreachable!()
+        };
+        let [x, z] = rd_spot(n as i64);
+        at.position = v3(x * 1_000, 0, z * 1_000);
+    }
+    all
+}
+
+/// `soul` walks to `[x, z]`, mm.
+fn rd_to(soul: &mut Hand, w: &Seeded, [x, z]: [i64; 2]) -> Got {
+    soul.walk_to(w.ground, v3(x * 1_000, 0, z * 1_000));
+    socket_end(&mut soul.s)
+}
+
+/// From the whole log, tick by tick: nobody on the ground stands in a chair that is there, and nobody sits on one that is
+/// not. Who sat on a chair, or is about to, is beside that one nearer than others for a while (within five seconds, and
+/// while it is the same chair, never taken away meanwhile). Gives how near each body came to a chair, mm, and how many
+/// chairs are there at the end.
+fn rd_nobody_in_a_chair(w: &Seeded, ids: &[Id]) -> (BTreeMap<Id, i64>, usize) {
+    use replica::effects::{Body, Change};
+    let spots: BTreeMap<Id, [i64; 2]> = (ids.iter().enumerate())
+        .map(|(n, id)| (*id, rd_spot(n as i64 % FIELD)))
+        .collect();
+    let mut there: BTreeMap<Id, usize> = BTreeMap::new();
+    let mut at: BTreeMap<Id, replica::pose::Pose> = BTreeMap::new();
+    let (mut nearest, mut parts, mut turned) = (BTreeMap::new(), 0, 0);
+    // Who sat where at which part; and who was near which chair, since when it was there: judged at the end.
+    let mut sat: Vec<(Id, Id, usize)> = Vec::new();
+    let mut near: Vec<(Id, Id, usize, usize, i64, replica::pose::Pose)> = Vec::new();
+    for p in logged_all(w) {
+        parts += 1;
+        let before = there.len();
+        for e in &p.effects {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                match &c.change {
+                    Change::Create { node, .. } if spots.contains_key(node) => {
+                        there.insert(*node, parts);
+                    }
+                    Change::Remove { node } => {
+                        there.remove(node);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        turned += usize::from(before != there.len());
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                at.insert(b, pose);
+            }
+        }
+        for (b, pose) in &at {
+            let on = pose.frame.node;
+            if spots.contains_key(&on) {
+                assert!(there.contains_key(&on), "part {parts}: {b:?} sits on no chair");
+                sat.push((*b, on, parts));
+                continue;
+            }
+            if on != w.ground {
+                continue;
+            }
+            let [x, z] = [pose.position.x / 1_000, pose.position.z / 1_000];
+            for (c, since) in &there {
+                let [cx, cz] = spots[c];
+                let off = [
+                    ((x - cx).abs() - 220).max(0),
+                    ((z - cz).abs() - 209).max(0),
+                ];
+                let off = (off[0] * off[0] + off[1] * off[1]).isqrt();
+                if off < 200 {
+                    near.push((*b, *c, parts, *since, off, *pose));
+                } else {
+                    let least = nearest.entry(*b).or_insert(off);
+                    *least = off.min(*least);
+                }
+            }
+        }
+    }
+    let (mut own, mut wrong) = (0, Vec::new());
+    for (b, c, part, since, off, pose) in near {
+        let its = |(who, on, then): &(Id, Id, usize)| {
+            (*who, *on) == (b, c) && then.abs_diff(part) <= 100 && *then >= since
+        };
+        if sat.iter().any(its) {
+            own += 1;
+            continue;
+        }
+        let least = nearest.entry(b).or_insert(off);
+        *least = off.min(*least);
+        if off < 150 {
+            wrong.push(format!(
+                "part {part}: {} is {off} mm from the chair at {:?}, there since part {since}: {:?}",
+                replica::world_model::show(b),
+                spots[&c],
+                pose.position
+            ));
+        }
+    }
+    println!(
+        "RD {parts} parts read, the field changed {turned} times; {own} times somebody was beside the chair they sit on"
+    );
+    assert!(wrong.is_empty(), "{} times: {:#?}", wrong.len(), &wrong[..wrong.len().min(12)]);
+    (nearest, there.len())
+}
+
+/// The creator's line to the world.
+struct Maker<'a> {
+    link: UnixStream,
+    w: &'a Seeded,
+    author: Actor,
+    sequence: u64,
+    version: u64,
+    said: BTreeMap<String, usize>,
+    took: Vec<Duration>,
+}
+
+impl Maker<'_> {
+    fn sends(&mut self, ops: Option<&[Op]>, asked: &Asked) {
+        self.sequence += 1;
+        let (w, author, n, on) = (self.w, self.author, self.sequence, self.version);
+        let bytes = match ops {
+            Some(ops) => edit_batch_intent(w, author, n, on, ops.to_vec()),
+            None => asked_intent(w, author, n, on, asked),
+        };
+        let length = u32::try_from(bytes.len()).unwrap().to_be_bytes();
+        self.link.write_all(&length).unwrap();
+        self.link.write_all(&bytes).unwrap();
+    }
+
+    /// Asked until it is done.
+    fn does(&mut self, what: &str, ops: Option<&[Op]>, asked: &Asked) -> Got {
+        let began = Instant::now();
+        loop {
+            let sent = Instant::now();
+            self.sends(ops, asked);
+            let got = socket_end(&mut self.link);
+            self.version = self.version.max(got.version);
+            if got.kind == 1 {
+                *self.said.entry(format!("{what}: done")).or_default() += 1;
+                self.took.push(sent.elapsed());
+                return got;
+            }
+            let why: String = got.detail.chars().take(60).collect();
+            let n = self.said.entry(format!("{what}: {}", got.reason)).or_default();
+            *n += 1;
+            if *n <= 3 {
+                println!("RD {what}: {} ({why}) after {:?}", got.reason, sent.elapsed());
+            }
+            let broken = [
+                "edit.failed",
+                "edit.unchecked",
+                "edit.map-unchecked",
+                "edit.class-unchecked",
+                "edit.unsafe-check",
+                "edit.not-the-creator",
+                "edit.node-missing",
+            ];
+            assert!(!broken.contains(&&*got.reason), "{what}: {got:?}");
+            let within = began.elapsed() < Duration::from_secs(90);
+            assert!(within, "{what}: never done: {:?}", self.said);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+    }
+}
+
+fn rd_maker<'a>(w: &'a Seeded, socket: &Path, author: Actor) -> Maker<'a> {
+    let link = connect_socket(socket);
+    link.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    Maker {
+        link,
+        w,
+        author,
+        sequence: 0,
+        version: 0,
+        said: BTreeMap::new(),
+        took: Vec::new(),
+    }
+}
+
+/// How many of the chairs are there.
+fn rd_there(w: &Seeded, ids: &[Id]) -> usize {
+    let copy = served_copy(w).0;
+    ids.iter().filter(|id| copy.tree().handle(**id).is_some()).count()
+}
+
+/// The largest edit there can be: 256 racks with 15 things in each, 4,096 nodes, taken away by one edit and brought back,
+/// undo and redo in turn, while four Souls walk between them; then the world starts again from its log. Beside it the
+/// same with 256 chairs. How long the world's steps were, from its own count.
+#[test]
+#[ignore = "a measure, in a release build"]
+fn rd_the_largest_edit_there_can_be() {
+    use replica::kinds::defined;
+    let (w, im, author, socket, served) = busy("rd-largest", 4);
+    let places: Vec<String> = (0..15).map(|n| format!("[0,{},0]", 700 * n)).collect();
+    let rack = format!(
+        r#"{{"format":"souls-entry/1","kind":"reader:rack","owner":"thing",
+        "slots":{{"on":{{"admits":"thing","most":15,"at_mm":[0,0,0],"places_mm":[{}]}}}}}}"#,
+        places.join(",")
+    );
+    let item = r#"{"format":"souls-entry/1","kind":"reader:item","owner":"thing",
+        "points":{"left":{"role":"grip","at_mm":[0,300,-250]},"right":{"role":"grip","at_mm":[0,300,250]}},
+        "geometry":{"bounds_mm":[500,600,500]},"motion":{"how":"two_hands"},"loose":{"ever":true}}"#;
+    let full = |record: &str| {
+        Name::new(&defined::read(record.as_bytes(), &|_| false).unwrap().full).unwrap()
+    };
+    let mut maker = rd_maker(&w, &socket, author);
+    for record in [rack.as_str(), item] {
+        let define = Op::Place {
+            name: 1,
+            kind: Name::new(&defined::kind().0).unwrap(),
+            parent: Ref::Node(w.root),
+            at: Spot {
+                slot: None,
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))]),
+        };
+        maker.does("a kind defined", Some(&[define]), &Asked::Undo);
+    }
+    let count = |ids: &[Id]| rd_there(&w, ids);
+    // Sixteen racks with all that is on them are one edit of 256 operations.
+    let (mut racks, mut items): (Vec<Id>, Vec<Id>) = (Vec::new(), Vec::new());
+    for part in 0..16_i64 {
+        let mut ops = Vec::new();
+        for k in 0..16_i64 {
+            let [x, z] = rd_spot(16 * part + k);
+            let at = |slot, position, support| Spot {
+                slot,
+                position,
+                orientation: Quat::IDENTITY,
+                support,
+            };
+            let on = Support::Surface {
+                surface: w.ground,
+                height: 0,
+            };
+            let name = 1 + 16 * k as u64;
+            ops.push(Op::Place {
+                name,
+                kind: full(&rack),
+                parent: Ref::Node(w.ground),
+                at: at(None, v3(x * 1_000, 0, z * 1_000), on),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            });
+            for n in 0..15_i64 {
+                ops.push(Op::Place {
+                    name: name + 1 + n as u64,
+                    kind: full(item),
+                    parent: Ref::New(name),
+                    at: at(Some(1), v3(0, 700_000 * n, 0), Support::Slot),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+        let got = maker.does("sixteen racks put down", Some(&ops), &Asked::Undo);
+        for (name, id) in &got.names {
+            if name % 16 == 1 { racks.push(*id) } else { items.push(*id) }
+        }
+    }
+    println!("RD {} racks, {} things on them: {:?}", count(&racks), count(&items), maker.took);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let _stops = Stops(&stop);
+        for k in 0..4_i64 {
+            let (w, socket, stop) = (&w, &socket, &stop);
+            s.spawn(move || {
+                let mut soul = Hand::new(socket, w, w.souls[k as usize]);
+                let (mut n, mut done) = (0, 0);
+                while !stop.load(Relaxed) {
+                    n += 1;
+                    let x = if n % 2 == 0 { -14_000 } else { 14_000 };
+                    let z = rd_spot(ROW * (2 + 3 * k))[1] + 750;
+                    done += usize::from(rd_to(&mut soul, w, [x, z]).kind == 1);
+                }
+                println!("RD Soul {k}: {done} of {n} walks done");
+            });
+        }
+        std::thread::sleep(Duration::from_secs(15));
+        println!("RD before: {}", ticks(&w));
+        let mut many = 256;
+        for n in 0..9 {
+            let taken: Vec<Op> = (racks[..many].iter())
+                .map(|id| Op::Remove {
+                    node: Ref::Node(*id),
+                })
+                .collect();
+            let (what, ops, asked) = match n {
+                0 => ("taken", Some(&taken[..]), Asked::Undo),
+                n if n % 2 == 1 => ("brought back", None, Asked::Undo),
+                _ => ("taken again", None, Asked::Redo),
+            };
+            let mut tries = 0;
+            let got = loop {
+                tries += 1;
+                let sent = Instant::now();
+                maker.sends(ops, &asked);
+                let got = socket_end(&mut maker.link);
+                maker.version = maker.version.max(got.version);
+                let took = sent.elapsed();
+                if got.kind == 1 || tries <= 2 {
+                    println!("RD {what}, try {tries}: {} {} {} after {took:?}", got.kind, got.reason, got.detail);
+                }
+                if got.kind == 1 || tries == 40 || got.reason == "edit.too-many-nodes" {
+                    break got;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            if got.reason == "edit.too-many-nodes" && n == 0 {
+                many = 255;
+                let taken = &taken[..many];
+                let sent = Instant::now();
+                maker.does("255 taken", Some(taken), &Asked::Undo);
+                println!("RD 255 taken after {:?}", sent.elapsed());
+            }
+            std::thread::sleep(Duration::from_secs(7));
+            let (r, i) = (count(&racks[..many]), count(&items));
+            println!("RD {what}: {r} racks and {i} things there: {}", ticks(&w));
+            assert!((r, i) == (0, 15 * (256 - many)) || (r, i) == (many, 3_840), "all of it or none");
+        }
+        let field: Vec<Op> = (rd_field(&w, &im).into_iter())
+            .map(|mut op| {
+                if let Op::Place { at, .. } = &mut op {
+                    at.position.x += 40_000_000;
+                }
+                op
+            })
+            .collect();
+        let got = maker.does("chairs put down", Some(&field), &Asked::Undo);
+        let chairs: Vec<Op> = (got.names.values())
+            .map(|id| Op::Remove {
+                node: Ref::Node(*id),
+            })
+            .collect();
+        std::thread::sleep(Duration::from_secs(7));
+        println!("RD 256 chairs put down: {}", ticks(&w));
+        for n in 0..4 {
+            let (ops, asked) = match n {
+                0 => (Some(&chairs[..]), Asked::Undo),
+                n if n % 2 == 1 => (None, Asked::Undo),
+                _ => (None, Asked::Redo),
+            };
+            let sent = Instant::now();
+            maker.does("256 chairs", ops, &asked);
+            let took = sent.elapsed();
+            std::thread::sleep(Duration::from_secs(7));
+            println!("RD 256 chairs, {n}: {took:?}: {}", ticks(&w));
+        }
+    });
+    println!("RD said: {:?}", maker.said);
+    rd_nobody_in_a_chair(&w, &racks);
+    let before = (count(&racks), count(&items));
+    drop(maker);
+    drop(served);
+    let sent = Instant::now();
+    let served = serve_env(&w, &socket, None, &[]);
+    served.line("listening ", 120);
+    assert_eq!((count(&racks), count(&items)), before);
+    let got = rd_to(&mut Hand::new(&socket, &w, w.souls[0]), &w, [-20_000, -20_000]);
+    println!("RD started again in {:?}; a walk after it: {} {}", sent.elapsed(), got.kind, got.reason);
+}
