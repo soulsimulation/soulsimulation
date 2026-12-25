@@ -166,7 +166,7 @@ const casts=(m:THREE.Mesh)=>m.castShadow||m.userData.shadowProxied===true;
 /** One macrotask's pause: a posted message, not a clamped timer. */
 /** Trial only (#9942): the longest pieces of work without a pause: from where to where, ms, when. */
 const parts={at:0,where:'start',list:[] as [string,number,number][]};(globalThis as {__mergeParts?:unknown}).__mergeParts=parts.list;
-const note=(name:string,d:number,t:number)=>{if(d>4){parts.list.push([name,Math.round(d),Math.round(t)]);if(parts.list.length>600)parts.list.shift();}};
+const note=(name:string,d:number,t:number)=>{if(d>1.5){parts.list.push([name,Math.round(d),Math.round(t)]);if(parts.list.length>6000)parts.list.shift();}};
 const step=(to:string)=>{const t=performance.now(),d=t-parts.at;parts.at=t;note(`${parts.where} .. ${to}`,d,t);parts.where=to;};
 const yieldMain=()=>new Promise<void>(resolve=>{if(typeof MessageChannel==='undefined'){setTimeout(resolve,0);return;}const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();c.port2.close();resolve();};c.port2.postMessage(0);});
 
