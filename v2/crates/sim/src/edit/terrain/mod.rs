@@ -432,11 +432,15 @@ pub fn guard(
     }
     let (n, mut cells) = changed(&old, &new).map_err(bad)?;
     // Ground that is taken out goes from under who stands on it, however flat it lies.
-    let takes_out = checked.edit.ops.iter().any(|op| {
-        matches!(op, Op::RowsOut { node: Ref::Node(n), field: F_TILES, .. } if *n == ground)
-    });
+    let takes_out = checked.edit.ops.iter().any(
+        |op| matches!(op, Op::RowsOut { node: Ref::Node(n), field: F_TILES, .. } if *n == ground),
+    );
     let gone: BTreeSet<(i64, i64)> = match takes_out {
-        true => old.keys().filter(|k| !new.contains_key(k)).copied().collect(),
+        true => old
+            .keys()
+            .filter(|k| !new.contains_key(k))
+            .copied()
+            .collect(),
         false => BTreeSet::new(),
     };
     let n = n as i64;

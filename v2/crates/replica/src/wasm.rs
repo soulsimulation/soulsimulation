@@ -1666,9 +1666,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     let targets: BTreeSet<(Ref, u64)> = ops
         .iter()
         .filter_map(|op| match op {
-            Op::Rows { node, field, .. } | Op::RowsOut { node, field, .. } => {
-                Some((*node, *field))
-            }
+            Op::Rows { node, field, .. } | Op::RowsOut { node, field, .. } => Some((*node, *field)),
             _ => None,
         })
         .collect();

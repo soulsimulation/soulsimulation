@@ -233,7 +233,9 @@ pub fn rows_shared<'a>(now: &Value, to: &'a Value) -> Option<(usize, &'a [Value]
     };
     let same = now.iter().zip(to).take_while(|(a, b)| a == b).count();
     let mut keys = BTreeSet::new();
-    let once = to.iter().all(|r| row_key(r).is_some_and(|k| keys.insert(k)));
+    let once = to
+        .iter()
+        .all(|r| row_key(r).is_some_and(|k| keys.insert(k)));
     (same > 0 && once).then(|| (same, &to[same..]))
 }
 
@@ -1170,9 +1172,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, "edit.tint-malformed", why);
                 }
                 let laid = laid(*field, &k, parent, &|| drawn(*node));
-                if !out
-                    && let Err(why) = reach::check(*field, &Value::Array(rows.clone()), laid)
-                {
+                if !out && let Err(why) = reach::check(*field, &Value::Array(rows.clone()), laid) {
                     return refuse(here, reach::TOO_LARGE, why);
                 }
                 if let Err(why) = reach::points(*field, now.as_ref(), &to) {
@@ -1950,7 +1950,8 @@ mod doorway_geometry_tests {
     #[test]
     fn rows_go_out_by_their_hash_or_not_at_all() {
         let list = |v: Vec<Value>| Value::Array(v);
-        let named = |x: u64, b: u8| list(vec![Value::Uint(x), Value::Nint(0), Value::Bytes(vec![b])]);
+        let named =
+            |x: u64, b: u8| list(vec![Value::Uint(x), Value::Nint(0), Value::Bytes(vec![b])]);
         let all = list((0..5).map(|x| named(x, 1)).collect());
         let out = |r: &Value| {
             let Value::Array(v) = r else { panic!("a row") };
@@ -1978,8 +1979,16 @@ mod doorway_geometry_tests {
         assert_eq!(name, ROWS_CHANGED);
         assert!(words.contains("(7, -1)"), "{words}");
         assert_eq!(rows_out(None, &of(&[1])).unwrap_err().0, ROWS_CHANGED);
-        let short = list(vec![Value::Uint(1), Value::Nint(0), Value::Bytes(vec![1; 31])]);
-        for bad in [vec![out(&named(1, 1)), out(&named(1, 1))], vec![short], vec![named(1, 1)]] {
+        let short = list(vec![
+            Value::Uint(1),
+            Value::Nint(0),
+            Value::Bytes(vec![1; 31]),
+        ]);
+        for bad in [
+            vec![out(&named(1, 1)), out(&named(1, 1))],
+            vec![short],
+            vec![named(1, 1)],
+        ] {
             assert_eq!(why(&bad).0, "edit.rows");
         }
     }
