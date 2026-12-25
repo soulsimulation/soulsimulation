@@ -73,9 +73,11 @@ export class Walk {
     return [x, this.ground(x, z, this.place.y), z];
   }
   private cycle(v: number) { return mix(CYCLE, CYCLE_HURRY, smooth(0.30, 0.65, v / this.size)) * this.size; }
+  /** Whether it stands and does not turn, so that what turns it between two moments is what it stands on: a boat. */
+  private borne(a: State, b: State) { return !a.speed && !b.speed && a.doing !== 'turns' && b.doing !== 'turns'; }
   /** Ground covered between two moments, in cycles. */
-  private cover(a: State, b: State) {
-    const w = b.went >= a.went ? b.went - a.went : b.went, r = Math.abs(angleTo(yawOf(b), yawOf(a)));
+  private cover(a: State, b: State, borne = this.borne(a, b)) {
+    const w = b.went >= a.went ? b.went - a.went : b.went, r = borne ? 0 : Math.abs(angleTo(yawOf(b), yawOf(a)));
     return (w / 1000 + r * TURN_R * this.size) / this.cycle(b.speed / 1000);
   }
   /** The way ahead as far as it is known, and where (in cycles) the body comes to rest on it. */
@@ -83,7 +85,8 @@ export class Walk {
     const list: Glimpse[] = [{ x: now.x / 1000, z: now.z / 1000, yaw: this.place.yaw, p: this.p }]; let a = now, idle = 0, rest = Infinity;
     for (let k = EVERY; k <= SEE; k += EVERY) {
       const b = at(now.t + k); if (!b) break;
-      const d = this.cover(a, b), l = list[list.length - 1]; list.push({ x: b.x / 1000, z: b.z / 1000, yaw: l.yaw + angleTo(yawOf(b), l.yaw), p: l.p + d });
+      // Without what carries it: the feet go along with that when it comes.
+      const d = this.cover(a, b), l = list[list.length - 1], own = a.speed || b.speed ? 1 / 1000 : 0; list.push({ x: l.x + (b.x - a.x) * own, z: l.z + (b.z - a.z) * own, yaw: l.yaw + angleTo(yawOf(b), l.yaw), p: l.p + d });
       idle = d < 0.004 ? idle + 1 : 0; if (idle >= 3) { rest = l.p + d; break; }
       a = b;
     }
@@ -118,16 +121,28 @@ export class Walk {
     return this.pose;
   }
   private part(now: State, dt: number, at: Ahead) {
-    const was = this.last!, g = this.place, yaw0 = g.yaw, y0 = g.y;
-    this.p += this.cover(was, now); this.last = now;
+    const was = this.last!, g = this.place, yaw0 = g.yaw;
+    // Just before its own turn begins its heading is on the way there already: that is its own.
+    const borne = this.borne(was, now) && (now.heading === was.heading || at(now.t + 100)?.doing !== 'turns'), y0 = g.y + (was.speed || now.speed ? 0 : this.bear(was, now, borne));
+    this.p += this.cover(was, now, borne); this.last = now;
     g.x = now.x / 1000; g.z = now.z / 1000; g.yaw += angleTo(yawOf(now), g.yaw); g.y = this.ground(g.x, g.z, now.y / 1000);
     // At the edge of something laid down the ground under the body steps: the body does not, its feet lift it.
     if (Math.abs(g.y - y0) > STEP) this.slope[2].x -= (g.y - y0) / this.size;
-    const v = now.speed / 1000, push = dt > 0 ? (v - this.speed) / dt : 0, spin = dt > 0 ? (g.yaw - yaw0) / dt : 0; this.speed = v;
+    const v = now.speed / 1000, push = dt > 0 ? (v - this.speed) / dt : 0, spin = dt > 0 && !borne ? (g.yaw - yaw0) / dt : 0; this.speed = v;
     const { list, rest } = this.look(now, at), resting = rest - this.p < 0.012;
     this.still = resting ? this.still + dt : 0; if (resting) this.began = this.p;
     this.walk(list, rest, resting, dt);
     this.carry(now, list, push, spin, dt, at);
+  }
+
+  /** With no speed of its own its feet are places on what it stands on, and go with that; they turn with it too, but for its own
+   *  turn (`turns` false). How far that rose under it, metres. */
+  private bear(was: State, now: State, turns: boolean) {
+    if (was.x === now.x && was.y === now.y && was.z === now.z && was.heading === now.heading) return 0;
+    const [x, z] = [was.x / 1000, was.z / 1000], up = this.ground(x, z, now.y / 1000) - this.ground(x, z, was.y / 1000), a = turns ? angleTo(yawOf(now), yawOf(was)) : 0, c = Math.cos(a), s = Math.sin(a);
+    const go = ([fx, fy, fz]: V): V => [now.x / 1000 + (fx - x) * c + (fz - z) * s, fy + up, now.z / 1000 - (fx - x) * s + (fz - z) * c];
+    for (const f of this.feet) { f.at = go(f.at); f.from = go(f.from); f.to = go(f.to); }
+    return up;
   }
 
   /** How far (in cycles) a group's feet stand behind their places, seen along the way the body goes; below 0 ahead of them. */
