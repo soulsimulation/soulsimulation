@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { arrivalMark } from '../../arrival-marks.ts';
 import { answered, beside, type Ask } from './ceramic/beside.ts';
 import { bends, packed, sliced } from './ceramic/curvature.ts';
 import { CeramicShapes, type Drawn } from './ceramic/shapes.ts';
@@ -193,4 +194,12 @@ void test('a level on its way to the graphics card stands nowhere yet, and is no
   const { shapes, pot, seal, read } = wall(), p = pot(12), s = seal(6); p.geometry.setDrawRange(0, 0); s.geometry.setDrawRange(0, 0);
   read(); assert.equal(shapes.held, 0); assert.ok(!p.geometry.attributes._curvature);
   p.geometry.setDrawRange(0, Infinity); s.geometry.setDrawRange(0, Infinity); read(); assert.equal(shapes.held, 1); assert.ok(p.geometry.attributes._curvature);
+});
+void test('the glaze gathers in its corners behind the arrival card, once the world stands, before any frame; off gives the shapes back', async () => {
+  const { scene, pot, seal, near } = wall(), p = pot(24); seal(8); const wait = () => new Promise((r) => { setTimeout(r, 5); });
+  const values: LookValues = { ceramic: { of: ['pot'], beside: 0.5, trim: [{ of: 'seal', colour: '#888888', rough: 0.5, metal: 0 }] } }, renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: values } });
+  for (let i = 0; i < 6; i++) await wait(); assert.ok(!p.geometry.attributes._beside, 'the world does not stand yet');
+  arrivalMark('entity-built'); for (let i = 0; i < 400 && !p.geometry.attributes._beside; i++) await wait();
+  assert.ok(near(p) > 0.5); look.dispose(); assert.ok(!p.geometry.attributes._beside && !p.geometry.attributes._curvature);
 });
