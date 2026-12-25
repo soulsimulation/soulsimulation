@@ -273,6 +273,7 @@ export class StaticBatchOwner{
     if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');
     // No await after this bounded final validation. Attachments and shader adapters may have changed earlier sources.
     const finalWindow=validationWindow();finalWindow.paths=snapshot.refresh();
+    {const g=globalThis as {__failMerges?:number};if(g.__failMerges){g.__failMerges--;throw Error('static-batches.source-changed');}}
     if(!next.every(b=>b.sources.every(s=>unchanged(s,finalWindow,b.material,shaderMerge))))throw Error('static-batches.source-changed');
     // Seal resolver caches: a missing entry now fails closed, without invoking another source/material/key hook.
     // Ordinary Three data properties and observational hooks are required; arbitrary getters/closure mutation
@@ -285,7 +286,7 @@ export class StaticBatchOwner{
     step('last check and commit');this.fresh=true;built.length=0;newMaterials.clear();this.release([...previous.values()],retiredMaterials);
    }finally{this.committing=false;}
    return{generation,status:'ready' as const};
-  }catch(error){(globalThis as {__mergeWhy?:unknown[]}).__mergeWhy=[...((globalThis as {__mergeWhy?:unknown[]}).__mergeWhy??[]),{at:Math.round(performance.now()),after:Math.round(performance.now()-prepareStart),error:String(error).slice(0,90),changed:whyChanged(candidatesSeen,snapshot,shaderMerge)}].slice(-6);this.release(built,newMaterials.values());if(preparation===this.preparation)this.preparationError=error instanceof Error?error.message:'static-batches.prepare-failed';throw error;}finally{if(preparation===this.preparation){this.prepareCpuMs=performance.now()-prepareStart;this.sourceNodes=snapshot.sourceNodes;this.ancestorNodes=snapshot.ancestorNodes;this.topologyLinks=snapshot.linkVisits;this.matrixUpdates=snapshot.matrixUpdates;this.rootInputs=rootInputs;this.sourceTruncated=sourceTruncated;this.sourceMeshes=meshes;this.workingGeometryPeakBytes=workingGeometryPeakBytes;}}
+  }catch(error){this.release(built,newMaterials.values());if(preparation===this.preparation)this.preparationError=error instanceof Error?error.message:'static-batches.prepare-failed';throw error;}finally{if(preparation===this.preparation){this.prepareCpuMs=performance.now()-prepareStart;this.sourceNodes=snapshot.sourceNodes;this.ancestorNodes=snapshot.ancestorNodes;this.topologyLinks=snapshot.linkVisits;this.matrixUpdates=snapshot.matrixUpdates;this.rootInputs=rootInputs;this.sourceTruncated=sourceTruncated;this.sourceMeshes=meshes;this.workingGeometryPeakBytes=workingGeometryPeakBytes;}}
   }finally{finish();if(this.preparing===done)this.preparing=null;}
  }
  /** Semantic originals stay unchanged outside this synchronous draw window.
