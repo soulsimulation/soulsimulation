@@ -232,7 +232,7 @@ registerLookFrame({
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }
-    strewn?.nearest(camera.position, anew, 540 * camera.projectionMatrix.elements[5]);
+    strewn?.nearest(camera.position, anew, (globalThis as { __allMiddle?: boolean }).__allMiddle ? 1e9 : 540 * camera.projectionMatrix.elements[5]);
     // the pictures from above, a piece a frame: when the camera has gone on, and when something was built, moved or taken away
     if (worn.length && !map.busy && !breaking) {
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
