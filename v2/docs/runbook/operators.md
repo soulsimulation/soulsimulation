@@ -30,7 +30,9 @@ next. Nothing else asks for an operator's token: a web sign-in does not, whoever
 directoryd site-operator take <account id> --by "<who says so>" --env-file <the unit's settings>
 ```
 
-The operator's next edit is refused in every world, and what is signed in ends within about 15 seconds. What was edited stays, as
+The operator's next edit is refused in every world, and what is signed in ends within about 15 seconds. To end
+somebody's right at once, this is the command: a connection that ends (Disconnect, `logout`, its 30 days) gets no new
+token, but one it already has goes on until that token ends, up to 15 minutes. What was edited stays, as
 the operator's. Each world's creator can undo it until that world restarts, as with edits of its own; after that the
 world's log still says whose each edit was. Given again it is another role: a computer that was connected as an operator
 before has to be approved again.

@@ -781,7 +781,7 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
         *door = Some(Ref::Node(odd));
     }
     let looks_in = || link("eden:looker", [chest, body], None);
-    let locks = |to: bool| set(chest, LOCKED, Value::Bool(to));
+    let locks = |to: bool| set(chest, LOCKED, Value::Uint(to.into()));
     let claim = [
         Value::Text(name("c:part")),
         Value::Text(name("part:one")),
@@ -831,6 +831,16 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
         (
             "given to nobody",
             set(chest, F_OWNER, Value::Uint(0)),
+            "operator.rights",
+        ),
+        (
+            "a keeper's body away",
+            Asked::Batch(
+                vec![Op::Remove {
+                    node: Ref::Node(body),
+                }],
+                None,
+            ),
             "operator.rights",
         ),
         (

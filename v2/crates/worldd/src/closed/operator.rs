@@ -11,12 +11,13 @@
 //!   the two apart.
 //! - **The world's claims** say who may build where, the creator and its helpers alike: they are the creator's to set.
 //! - **Who may** stays as it is ([`Rights`]): an operator ties nobody to a thing (its looker, keeper, organizer, player),
-//!   unlocks and locks nothing, and changes no mark of whose a thing is. Each would let a Soul into what is closed.
+//!   unlocks and locks nothing, and changes no mark of whose a thing is. Each would let a Soul into what is closed. A
+//!   Soul's body it leaves alone: with it would go what the Soul keeps shut.
 //! - **By what is written, not by the operation's name.** A field is judged wherever it is written: by a set, by rows, by
 //!   the row of a link. The operations are judged as they are asked, for the refusal's sake; every effect of the edit,
 //!   the undo or the redo is judged again as it is about to be written ([`Closed::open_to_operator`]).
 
-use super::{Closed, MOST_ABOVE, OWNS, Rule, learn_tree};
+use super::{Closed, MOST_ABOVE, OWNS, Rule, learn_tree, soul_of};
 use replica::audience::AUDIENCE_KIND;
 use replica::edit::claims::F_CLAIMS;
 use replica::edit::{Op, Ref, Refused};
@@ -72,8 +73,8 @@ fn no(op: Option<usize>, name: &'static str) -> Refused {
              the claims out"
         }
         RIGHTS => {
-            "what is locked, whose a thing is, who may use it and who is tied to it is for the world's creator and its \
-             Souls to say, and no operator's: nothing was changed; next: leave that out"
+            "what is locked, whose a thing is, who may use it, who is tied to it and what becomes of a Soul's body is \
+             for the world's creator and its Souls to say, and no operator's: nothing was changed; next: leave that out"
         }
         _ => {
             "what is in a closed container, or shown to some alone, is the world's creator's to change, and no \
@@ -135,6 +136,11 @@ fn changes(effects: &[Effect]) -> impl Iterator<Item = &Change> {
         _ => None,
     });
     of.flatten().map(|c| &c.change)
+}
+
+/// Whether `id` is a Soul's body.
+fn is_body(tree: &Tree, id: Id) -> bool {
+    soul_of(tree, id) != id
 }
 
 impl Closed {
@@ -212,8 +218,12 @@ impl Closed {
                     let row = (!bare).then(|| writes(&ends[usize::from(*owner == End::Second)], *field));
                     row.flatten().or_else(|| by.tie(ty.as_str()))
                 }
-                // Neither a spot nor a removal writes a field; what a doorway writes is judged by its effects.
-                Op::Move { .. } | Op::Remove { .. } | Op::Doorway { .. } => None,
+                Op::Move { node, .. } | Op::Remove { node } => match node {
+                    Ref::Node(id) => is_body(tree, *id).then_some(RIGHTS),
+                    Ref::New(_) => None,
+                },
+                // What a doorway writes is judged by its effects.
+                Op::Doorway { .. } => None,
             };
             if let Some(name) = refused {
                 return Err(no(Some(i), name));
@@ -276,7 +286,8 @@ impl Closed {
                 || self.kept.contains_key(k)
                 || self.rights.locks.contains_key(k)
         };
-        let right = [F_OWNER, F_ACCESS].contains(&field)
+        let right = is_body(tree, id)
+            || [F_OWNER, F_ACCESS].contains(&field)
             || self.rights.locks.get(plain(entry)) == Some(&field)
             || field == F_BORROWS && (shuts(kind) || shuts(entry));
         right.then_some(RIGHTS)
