@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WebGLTextures } from 'three/src/renderers/webgl/WebGLTextures.js';
 import { WebGLProperties } from 'three/src/renderers/webgl/WebGLProperties.js';
-import { holdPicture, keepBytes, ModelPicture, pictureStats, picturesBack, shrunkTo } from './model-pictures.ts';
+import { holdPicture, keepBytes, ModelPicture, picturesBack, picturesForRoom, pictureStats, shrunkTo } from './model-pictures.ts';
 
 type Bitmap = { width: number; height: number; closed: boolean; close(): void };
 const bitmap = (width = 1024, height = 1024): Bitmap => ({ width, height, closed: false, close() { this.closed = true; this.width = this.height = 0; } });
@@ -140,4 +140,10 @@ test('two wear one picture; after a lost context the one that was drawn first is
   const { tex } = picture(t), a = card(), twin = tex.clone(); await frames(t, [a], [tex, twin]);
   a.lose(); a.draw(tex); a.draw(twin); await settle();   // three tells only of the first one that its room is empty
   await frames(t, [a], [twin]); assert.ok(a.draw(twin));
+});
+
+test('a later file that wears a released picture in another sampling has it before it is shown; in the same one it asks for nothing', async (t) => {
+  const { tex, decoded } = picture(t), a = card(); a.draw(tex); t.mock.timers.tick(2000);
+  const same = tex.clone(); await picturesForRoom([same]); assert.equal(decoded.length, 0); assert.ok(a.draw(same));
+  const other = tex.clone(); other.wrapS = THREE.MirroredRepeatWrapping; await picturesForRoom([other]); assert.equal(decoded.length, 1); assert.ok(a.draw(other), 'at the first draw');
 });
