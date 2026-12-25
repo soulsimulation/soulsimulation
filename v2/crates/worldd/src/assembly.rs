@@ -12169,6 +12169,7 @@ mod tests {
                         y: self.rise[k],
                         ..self.on_line(end[k] * feet[k])
                     },
+                    more: 0,
                     reach: 2_060_000,
                     grip: back
                         .rotate(Vec3::new(end[k] * EDGE, 900_000, 0))
