@@ -184,6 +184,11 @@ void test('a house of two storeys is indoors on both: its lowest ceiling alone w
   near(inside(now, 6, 1), 0, 'the top of the roof'); near(inside(now, 5.99, 0.7), 0, 'a slope of it'); near(grid([2.8, 3]), -3.5, 'a house of one storey ends at its own top');
   near(inside(grid([2.8, 3, 14.2]), 13, 0), 1, 'the fifth storey, over the height at which roofs are looked for'); assert.deepEqual(seen([12]).slice(0, 2), [0, 0], 'a crown high up is no roof');
 });
+void test('the pass with loops in loops names the level of every read, and that is the same picture: what it reads has one level', () => {
+  type Inside = Record<'roof' | 'flat' | 'wide', THREE.WebGLRenderTarget> & { tops: THREE.ShaderMaterial }; const light = new GroundLight() as unknown as Inside, { fragmentShader } = light.tops;
+  assert.ok(fragmentShader.includes('textureLod( uRoof')); assert.doesNotMatch(fragmentShader, /texture2D\(|texture\(/);
+  for (const name of ['roof', 'flat', 'wide'] as const) { assert.equal(light[name].texture.generateMipmaps, false, name); assert.equal(light[name].texture.minFilter, THREE.LinearFilter, name); }
+});
 void test('rooms wait for a closed hall that is to come: its own roof is none of theirs', () => {
   const light = new GroundLight() as unknown as { hall: { mask: object; seen: boolean } | null; noHall: object | null; rooms(now: unknown): boolean }, mask = {}, now = (more: object) => ({ tuning: { roofs: 1 }, shell: null, noHall: false, ...more });
   assert.equal(light.rooms(now({ noHall: true })), true, 'no hall is named, or it is not there'); assert.equal(light.rooms(now({})), false, 'its walls are still summed up');
