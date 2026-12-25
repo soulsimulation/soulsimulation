@@ -36,9 +36,6 @@ const AIM: i64 = 64_000_000;
 const STRAYS: i64 = 1_000_000;
 /// How long a piece of such a bend is, µm.
 const BENDS: i64 = 2_000_000;
-/// How far off the thing itself nobody may be for such a bend, µm: beside somebody it goes as tightly as it can, so it is
-/// past them soonest, and two that go round each other don't meet again.
-const NEAR: i64 = 3_000_000;
 /// The squares by which it is kept where the ground ends near them, µm a side.
 const EASY: i64 = 4_000_000;
 
@@ -97,6 +94,8 @@ pub struct Seek {
     pub make: Make,
     from: Pose,
     to: Xz,
+    /// No bend is wider than the thing's turning circle ([`Seek::tight`]).
+    tight: bool,
     pub(super) blocks: Blocks,
     /// How far from its origin the thing asks for ground at most, its riders' steps off it among it, µm.
     far: i64,
@@ -134,6 +133,7 @@ impl Seek {
             make,
             from,
             to,
+            tight: false,
             blocks,
             easy: BTreeMap::new(),
             stage,
@@ -149,6 +149,15 @@ impl Seek {
             cut: false,
             nearest: None,
             came: None,
+        }
+    }
+
+    /// The same with every bend as tight as the thing can go: a way round whoever is in its way. In wider ones two that go
+    /// round each other can meet again.
+    pub fn tight(self) -> Seek {
+        Seek {
+            tight: true,
+            ..self
         }
     }
 
@@ -497,15 +506,14 @@ impl Seek {
     }
 
     /// `line`, which goes from `pose` to `aim`, with its bend as wide as the thing needs to go through it at its full speed,
-    /// or as wide as leads it at most [`STRAYS`] off; half as wide where that has no room; else, or where somebody is
-    /// [`NEAR`], as it is.
+    /// or as wide as leads it at most [`STRAYS`] off; half as wide where that has no room; else as it is.
     fn wider(&mut self, pose: Pose, aim: Xz, line: Vec<Pose>) -> Vec<Pose> {
         let turns = |line: &[Pose]| -> i64 {
             let ends = std::iter::once(&pose).chain(line).zip(line);
             ends.map(|(a, b)| turn(a.yaw, b.yaw).abs()).sum()
         };
         let by = turns(&line);
-        if by == 0 || by > 90_000 {
+        if self.tight || by == 0 || by > 90_000 {
             return line;
         }
         // On a circle of radius r it comes r · (1 - cos a) to the side in a bend of the angle a.
@@ -525,13 +533,6 @@ impl Seek {
             let Some(on) = self.toward(pose, aim, wide) else {
                 continue;
             };
-            // The bend's own poses: the last is the end of the straight after it.
-            let bend = on.split_last().map_or(&[][..], |(_, bend)| bend);
-            let mut bend = std::iter::once(&pose).chain(bend);
-            let near = self.make.reach() + NEAR;
-            if bend.any(|p| self.ground.about_near(p.at, near).next().is_some()) {
-                break;
-            }
             // A point too near for so wide a bend is come to only by going about.
             if turns(&on) <= 2 * by && self.goes(pose, &on) {
                 return on;
