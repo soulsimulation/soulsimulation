@@ -136,6 +136,11 @@ test('a new choice of batches beside those that draw gives the page back after a
  try{
   await owner.prepare(roots,{generation:1,incremental:true,sliceMs:24});const first=given;given=0;
   await owner.prepare(roots,{generation:2,incremental:true,sliceMs:24});assert.ok(given>=first*3&&given>=6,`${given} times beside ${first}`);
+  // somebody works so fast that no choice is done: each takes longer slices, up to the page's own, and the first one done ends that
+  const short=given,times=async(generation:number)=>{given=0;await owner.prepare(roots,{generation,incremental:true,sliceMs:24});return given;};
+  const up=async(generation:number)=>{const stop=new AbortController(),p=owner.prepare(roots,{generation,incremental:true,sliceMs:24,signal:stop.signal});stop.abort();await assert.rejects(p,{name:'AbortError'});};
+  await up(3);const twice=await times(4);assert.ok(twice<short&&twice>first,`${twice} times between ${short} and ${first}`);assert.equal(await times(5),short,'done: short again');
+  for(const g of [6,7,8,9])await up(g);assert.equal(await times(10),first,'never longer than the page asks for');
  }finally{performance.now=clock;globalThis.MessageChannel=channel;owner.dispose();}
 });
 test('reset cancels an in-flight sliced preparation instead of attaching it again afterwards',async()=>{
