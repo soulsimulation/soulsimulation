@@ -106,9 +106,6 @@
  },
  "text": {
   "card": "Two to six carry a long part: the front leads, the back follows, sides between.",
-  "lift_together": "lift together",
-  "haul": "haul",
-  "move_a_load": "move a load",
   "construction": "construction",
   "carry": "carry",
   "howto_carry": "Offer the carry to your partners, the first at the back and each after beside a grip between, lift, walk together, set it down."
@@ -117,10 +114,7 @@
   "text": "card",
   "category": "construction",
   "synonyms": [
-   "carry",
-   "lift_together",
-   "haul",
-   "move_a_load"
+   "carry"
   ]
  }
 }

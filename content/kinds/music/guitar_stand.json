@@ -43,5 +43,5 @@
     }
   },
   "text": {"card": "A floor stand that holds a guitar: take it, or put it back.", "guitar_holder": "guitar holder","instrument":"instrument","stand":"stand"},
-  "card": {"text":"card","category":"instrument","synonyms":["stand", "guitar_holder", "instrument"]}
+  "card": {"text":"card","category":"instrument","synonyms":["stand", "guitar_holder"]}
 }

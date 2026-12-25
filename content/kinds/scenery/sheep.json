@@ -8,8 +8,7 @@
     "card": "A sheep in a field.",
     "animal": "animal",
     "lamb": "lamb",
-    "livestock": "livestock",
-    "farm_animal": "farm animal"
+    "livestock": "livestock"
   },
-  "card": { "text": "card", "category": "animal", "synonyms": ["lamb", "livestock", "farm_animal"] }
+  "card": { "text": "card", "category": "animal", "synonyms": ["lamb", "livestock"] }
 }

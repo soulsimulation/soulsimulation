@@ -5,6 +5,6 @@
   "ground": {"cover": "ground", "palettes": ["desert", "sand", "playa"]},
   "geometry": {"bounds_mm":[20000,100,20000]},
   "looks": {"model":"look:sand_patch"},
-  "text": {"card": "A patch of pale sand on the ground.", "beach": "beach", "sandbox": "sandbox", "sandpit": "sandpit","ground":"ground","sand":"sand"},
-  "card": {"text":"card","category":"ground","synonyms":["sand", "beach", "sandbox", "sandpit"]}
+  "text": {"card": "A patch of pale sand on the ground.", "sandbox": "sandbox", "sandpit": "sandpit","ground":"ground","sand":"sand"},
+  "card": {"text":"card","category":"ground","synonyms":["sand", "sandbox", "sandpit"]}
 }

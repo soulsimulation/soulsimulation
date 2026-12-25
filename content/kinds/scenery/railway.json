@@ -8,9 +8,7 @@
     "card": "The bed and rails that a train goes along.",
     "rail": "rail",
     "railroad": "railroad",
-    "train_track": "train track",
-    "rails": "rails",
-    "train_line": "train line"
+    "rails": "rails"
   },
-  "card": { "text": "card", "category": "rail", "synonyms": ["railroad", "train_track", "rails", "train_line"] }
+  "card": { "text": "card", "category": "rail", "synonyms": ["railroad", "rails"] }
 }

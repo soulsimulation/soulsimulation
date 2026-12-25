@@ -9,8 +9,7 @@
     "shelter": "shelter",
     "carport": "carport",
     "car_port": "car port",
-    "shade_roof": "shade roof",
-    "garage": "garage"
+    "shade_roof": "shade roof"
   },
-  "card": { "text": "card", "category": "shelter", "synonyms": ["carport", "car_port", "shade_roof", "garage"] }
+  "card": { "text": "card", "category": "shelter", "synonyms": ["carport", "car_port", "shade_roof"] }
 }

@@ -4,6 +4,6 @@
   "owner": "place",
   "ground": {"cover": "ground", "palettes": ["snow"]},
   "geometry": {"bounds_mm":[20000,100,20000]},
-  "text": {"card": "A patch of snow on the ground.", "ice": "ice", "winter": "winter", "snowfield": "snowfield","ground":"ground","snow":"snow"},
-  "card": {"text":"card","category":"ground","synonyms":["snow", "ice", "winter", "snowfield"]}
+  "text": {"card": "A patch of snow on the ground.", "snowy_ground": "snowy ground", "snowfield": "snowfield","ground":"ground","snow":"snow"},
+  "card": {"text":"card","category":"ground","synonyms":["snowy_ground", "snow", "snowfield"]}
 }

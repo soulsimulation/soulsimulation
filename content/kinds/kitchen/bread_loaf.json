@@ -150,8 +150,6 @@
   },
   "text": {
     "card": "A loaf of bread: pick it up and tear off a piece; the last piece finishes it.",
-    "toast": "toast",
-    "baguette": "baguette",
     "bread": "bread",
     "loaf": "loaf",
     "food": "food"
@@ -162,9 +160,7 @@
     "synonyms": [
       "bread",
       "loaf",
-      "food",
-      "toast",
-      "baguette"
+      "food"
     ]
   }
 }

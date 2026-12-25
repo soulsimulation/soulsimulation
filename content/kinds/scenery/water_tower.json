@@ -7,8 +7,7 @@
   "text": {
     "card": "A tower that holds a tank of water high up.",
     "tower": "tower",
-    "water_tank": "water tank",
-    "reservoir": "reservoir"
+    "water_tank": "water tank"
   },
-  "card": { "text": "card", "category": "tower", "synonyms": ["water_tank", "reservoir"] }
+  "card": { "text": "card", "category": "tower", "synonyms": ["water_tank"] }
 }

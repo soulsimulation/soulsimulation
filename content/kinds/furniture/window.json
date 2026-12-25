@@ -42,10 +42,9 @@
   "text": {
     "card": "A window in a wall: open it, or close it.",
     "pane": "pane",
-    "glass": "glass",
     "already_open": "The window is already open.",
     "already_closed": "The window is already closed.",
     "window": "window"
   },
-  "card": { "text": "card", "synonyms": ["pane", "glass"], "category": "window" }
+  "card": { "text": "card", "synonyms": ["pane"], "category": "window" }
 }

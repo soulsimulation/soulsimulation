@@ -45,11 +45,9 @@
   "ever": true
  },
  "text": {
-  "card": "A stand that holds two rack frames upright until a crew takes one to its bay.",
-  "rack_holder": "rack holder",
-  "storage_stand": "storage stand"
+  "card": "A stand that holds two rack frames upright until a crew takes one to its bay."
  },
  "card": {
-  "text": "card", "synonyms": ["rack_holder", "storage_stand"]
+  "text": "card"
  }
 }

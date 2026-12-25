@@ -402,12 +402,9 @@
   "ever": true
  },
  "text": {
-  "card": "A deck bay: two 12 ft frames, four beams, five joists, two sheets, a stair.",
-  "platform": "platform",
-  "rack": "rack",
-  "construction": "construction"
+  "card": "A deck bay: two 12 ft frames, four beams, five joists, two sheets, a stair."
  },
  "card": {
-  "text": "card", "synonyms": ["platform", "rack", "construction"]
+  "text": "card"
  }
 }

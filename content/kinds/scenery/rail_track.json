@@ -9,8 +9,7 @@
     "rail": "rail",
     "railway": "railway",
     "railroad": "railroad",
-    "train_track": "train track",
     "rails": "rails"
   },
-  "card": { "text": "card", "category": "rail", "synonyms": ["railway", "railroad", "train_track", "rails"] }
+  "card": { "text": "card", "category": "rail", "synonyms": ["railway", "railroad", "rails"] }
 }

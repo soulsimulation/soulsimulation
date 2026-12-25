@@ -31,7 +31,6 @@
   },
   "text": {
     "card": "A woven mat: sit on it, still, for thirty seconds, then stand.",
-    "cushion": "cushion",
     "zen_mat": "zen mat",
     "sitting_mat": "sitting mat",
     "exercise": "exercise",
@@ -39,6 +38,6 @@
     "mat": "mat",
     "howto_meditate": "Walk onto the mat with your hands free, sit for thirty seconds, then stand; only a whole practice counts."
   },
-  "card": { "text": "card", "category": "exercise", "synonyms": ["meditation", "mat", "cushion", "zen_mat", "sitting_mat"] },
+  "card": { "text": "card", "category": "exercise", "synonyms": ["meditation", "mat", "zen_mat", "sitting_mat"] },
   "howtos": { "meditate": { "text": "howto_meditate", "steps": [{ "form": "meditate" }] } }
 }

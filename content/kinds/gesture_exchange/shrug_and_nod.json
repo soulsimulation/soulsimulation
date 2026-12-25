@@ -105,7 +105,6 @@
   "text": {
     "card": "One Soul shrugs while an accepted partner nods.",
     "gesture": "gesture",
-    "agree": "agree",
     "activity": "activity",
     "shrug_and_nod": "shrug and nod",
     "rules": "Offer a shrug and nod exchange to a nearby Soul. They may accept or decline. Accepted members repeat their own gestures: the first shrugs and the other nods. Nearby standing members on the same floor are asked to walk to separate standing places through ordinary movement admission. Either person may leave."
@@ -115,8 +114,7 @@
     "category": "activity",
     "synonyms": [
       "shrug_and_nod",
-      "gesture",
-      "agree"
+      "gesture"
     ]
   }
 }

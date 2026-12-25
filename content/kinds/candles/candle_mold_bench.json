@@ -82,7 +82,7 @@
     "howto_mold": "With empty hands, choose a pillar or a taper and a colour, mold it, then take the candle.",
     "still_enough": "There is wax left: mold it first."
   },
-  "card": { "text": "card", "category": "craft", "synonyms": ["candle_bench", "mold", "candle_making", "wax", "workbench"] },
+  "card": { "text": "card", "category": "craft", "synonyms": ["candle_bench", "mold", "candle_making", "workbench"] },
   "howtos": {
     "mold": { "text": "howto_mold", "steps": [{ "form": "mold" }] }
   }

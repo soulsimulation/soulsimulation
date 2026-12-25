@@ -7,8 +7,7 @@
   "text": {
     "card": "The red bands painted round a lighthouse.",
     "building": "building",
-    "lighthouse_stripes": "lighthouse stripes",
     "red_stripes": "red stripes"
   },
-  "card": { "text": "card", "category": "building", "synonyms": ["lighthouse_stripes", "red_stripes"] }
+  "card": { "text": "card", "category": "building", "synonyms": [ "red_stripes"] }
 }

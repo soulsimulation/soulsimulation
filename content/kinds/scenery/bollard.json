@@ -6,9 +6,8 @@
   "loose": { "ever": true },
   "text": {
     "card": "A short thick post that keeps cars off.",
-    "street": "street",
-    "post": "post",
-    "traffic_post": "traffic post"
+    "traffic_pillar": "traffic pillar",
+    "street": "street"
   },
-  "card": { "text": "card", "category": "street", "synonyms": ["post", "traffic_post"] }
+  "card": { "text": "card", "category": "street", "synonyms": ["traffic_pillar"] }
 }

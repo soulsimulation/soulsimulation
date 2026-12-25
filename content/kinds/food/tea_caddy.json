@@ -324,7 +324,6 @@
   "text": {
     "card": "A tea caddy: blend green tea and mint in its well, recover and restore the mix.",
     "tea_box": "tea box",
-    "tea_leaves": "tea leaves",
     "tea_tin": "tea tin",
     "kitchen": "kitchen",
     "tea": "tea",
@@ -344,7 +343,6 @@
       "tea",
       "caddy",
       "tea_box",
-      "tea_leaves",
       "tea_tin"
     ]
   },

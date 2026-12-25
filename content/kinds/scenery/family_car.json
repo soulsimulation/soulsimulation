@@ -7,11 +7,10 @@
   "text": {
     "card": "A family car, parked.",
     "sedan": "sedan",
-    "hatchback": "hatchback",
     "vehicle": "vehicle",
     "car": "car",
     "automobile": "automobile",
     "parked_car": "parked car"
   },
-  "card": { "text": "card", "category": "vehicle", "synonyms": ["car", "automobile", "parked_car", "sedan", "hatchback"] }
+  "card": { "text": "card", "category": "vehicle", "synonyms": ["car", "automobile", "parked_car", "sedan"] }
 }

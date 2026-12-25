@@ -19,7 +19,6 @@
     "card": "A 3D scan from the Little Martians archive, set out to look at.",
     "sculpture": "sculpture",
     "n3d_scan": "3d scan",
-    "statue": "statue",
     "art": "art",
     "scan": "scan",
     "exhibit": "exhibit"
@@ -31,8 +30,7 @@
       "scan",
       "exhibit",
       "sculpture",
-      "n3d_scan",
-      "statue"
+      "n3d_scan"
     ]
   }
 }

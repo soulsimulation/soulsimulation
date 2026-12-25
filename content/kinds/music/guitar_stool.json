@@ -95,13 +95,12 @@
   },
   "text": {
     "card": "A tall stool with a guitar leaning on it: sit and play the guitar.",
-    "chair": "chair",
     "seat": "seat",
     "instrument": "instrument",
     "guitar": "guitar",
     "stool": "stool",
     "howto_play": "Play it (play, play_happy or play_sad), then stop."
   },
-  "card": {"text":"card","category":"instrument","synonyms":["guitar","stool", "chair", "seat", "instrument"]},
+  "card": {"text":"card","category":"instrument","synonyms":["guitar","stool", "seat"]},
   "howtos": {"play":{"text":"howto_play","steps":[{"form":"play"},{"form":"stop"}]}}
 }

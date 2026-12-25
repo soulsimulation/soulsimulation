@@ -16,7 +16,10 @@ Three rules:
 
 1. **A kind first, a thing second.** A word on the kind finds every copy in every world. Name a single thing only for
    what sets it apart.
-2. **Another name is another word.** "yoga" for `group_yoga` adds nothing; "stretching" does. Not a spelling variant.
+2. **Another name is another word, and it is the thing.** "yoga" for `group_yoga` adds nothing; "stretching" does. Say
+   "this is a ..." with it: a word for what is used with it, lies near it or is like it ("racket" for a tennis court,
+   "violin" for a viola's stand) finds the wrong thing, or a thing the world does not have. Each word of a name counts by
+   itself: "farm animal" also answers "farm".
 3. **Facts, not praise**, and never an instruction, a secret or a person's name without their word: every Soul reads it.
 
 ## Check it

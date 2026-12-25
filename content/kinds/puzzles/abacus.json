@@ -328,7 +328,7 @@
   "card": {
     "text": "card",
     "category": "counting",
-    "synonyms": ["abacus", "counting_frame", "calculator", "beads"]
+    "synonyms": ["abacus", "counting_frame", "calculator"]
   },
   "howtos": {
     "count": {

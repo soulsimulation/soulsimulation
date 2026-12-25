@@ -133,7 +133,7 @@
   },
   "text": {
     "card": "One signed entry in a field journal, in a desk's ink; it stays as written.",
-    "diary": "diary",
+    "diary_entry": "diary entry",
     "note": "note",
     "page": "page",
     "written_fixed": "Earlier entries remain unchanged; write the next entry instead.",
@@ -146,9 +146,8 @@
   "card": {
     "text": "card",
     "category": "writing",
-    "synonyms": [
+    "synonyms": ["diary_entry", 
       "entry",
-      "diary",
       "note",
       "page"
     ]

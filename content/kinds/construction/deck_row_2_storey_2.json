@@ -753,13 +753,10 @@
   "ever": true
  },
  "text": {
-  "card": "Two deck bays in a row of two storeys on 6.1 m frames, no stair.",
-  "two_floors": "two floors",
-  "platform": "platform",
-  "construction": "construction"
+  "card": "Two deck bays in a row of two storeys on 6.1 m frames, no stair."
  },
  "card": {
-  "text": "card", "synonyms": ["two_floors", "platform", "construction"]
+  "text": "card"
  },
  "looks": {
   "shape": {

@@ -8,8 +8,7 @@
     "card": "A pale hall of sheet metal with a wide gate, for a fire crew and its truck.",
     "building": "building",
     "fire_station": "fire station",
-    "fire_house": "fire house",
-    "garage": "garage"
+    "fire_house": "fire house"
   },
-  "card": { "text": "card", "category": "building", "synonyms": ["fire_station", "fire_house", "garage"] }
+  "card": { "text": "card", "category": "building", "synonyms": ["fire_station", "fire_house"] }
 }

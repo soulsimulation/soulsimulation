@@ -91,7 +91,6 @@
   "text": {
     "card": "Hold this bowl to bite 1 soup unit at a time; a full bowl holds 2.",
     "dish": "dish",
-    "meal": "meal",
     "food": "food",
     "camp": "camp",
     "bowl": "bowl",
@@ -103,9 +102,7 @@
     "synonyms": [
       "bowl",
       "soup",
-      "dish",
-      "meal",
-      "food"
+      "dish"
     ]
   }
 }

@@ -654,13 +654,10 @@
   "ever": true
  },
  "text": {
-  "card": "Three deck bays in a row, a frame shared between each two, one stair.",
-  "platform": "platform",
-  "rack": "rack",
-  "construction": "construction"
+  "card": "Three deck bays in a row, a frame shared between each two, one stair."
  },
  "card": {
-  "text": "card", "synonyms": ["platform", "rack", "construction"]
+  "text": "card"
  },
  "looks": {
   "shape": {
