@@ -28,7 +28,7 @@ export const farLandGen: Generator = {
     mottle: { type: 'number', min: 0, max: 1, default: 0.5, doc: 'patchiness of every finish' },
     areas: { type: 'json', doc: '[{pts:[[x,z]…], m:"salt"|…|c:"#hex", edge?:m, shrubs?:per-ha}] polygons, painted in order' },
     strips: { type: 'json', doc: '[{pts:[[x,z]…], w:m, m|c, edge?, shrubs?}] polylines with a width (washes, bands, tracks, beaches)' },
-    roads: { type: 'json', doc: '[{pts:[[x,z]…], w?:12, lines?:true|false|"dashed", poles?:{side:1|-1, every:60, h:10}}] asphalt with centre and edge lines, gravel shoulders; dashed: painted like core/street, without shoulders' },
+    roads: { type: 'json', doc: '[{pts:[[x,z]…], w?:12, lines?:true|false|"dashed", c?:"#hex", middle?:"#hex", poles?:{side:1|-1, every:60, h:10}}] asphalt with centre and edge lines, gravel shoulders; dashed: painted like core/street, without shoulders, its surface and middle line in c and middle' },
     sea: { type: 'json', doc: '{pts:[[x,z]…], level?:-1 (m from base), c?:"#hex", beach?:m} water polygon (may reach far past the radius)' },
   },
   physics({ params }) {
