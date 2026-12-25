@@ -12,6 +12,8 @@ import type { LookTier } from '../tiered.ts';
 import { insidePicture, mirrorPlace } from './reflections.ts';
 import { lookMatches } from './subjects.ts';
 import { namesBody } from './surface.ts';
+import { behindCard, frameShare, shotPage } from '../behind-card.ts';
+import { placedVersion } from '../../../gen-mesh/placed-models.ts';
 import { drawnList } from '../drawn-list.ts';
 
 export const ceramic = {
@@ -140,11 +142,29 @@ registerLookPatch({
   patch: (shader) => patchSources(shader),
 });
 
-/** How long a frame may read shapes, in ms. */
+/** How long a usual frame may read shapes, in ms. */
 const FILL_MS = 2;
-let maps: CeramicMaps | null = null, px = 0, shapes: CeramicShapes | null = null, readFor = ''; const eye = new THREE.Vector3();
+let maps: CeramicMaps | null = null, px = 0, shapes: CeramicShapes | null = null, readFor = '', behind: (() => void) | null = null; const eye = new THREE.Vector3();
+/** Who reads the shapes; another one when what they are read for changed. */
+function reader(record: LookRecord): CeramicShapes {
+  const { ceramic: c } = record, now = JSON.stringify([c.of, c.trim.map((t) => t.of), c.rims, c.hollows, c.drawn, c.beside]);
+  if (!shapes || readFor !== now) { readFor = now; shapes?.forget(); shapes = new CeramicShapes((m, o) => lookMatches(c.of, m, o), (m, o) => !!trimOf(m, o, record) && !lookMatches(c.of, m, o)); }
+  return shapes;
+}
+/** What would be drawn if a frame were drawn now, wherever one looks. */
+function standing(scene: THREE.Scene): Drawn[] {
+  const all: Drawn[] = []; scene.updateMatrixWorld();
+  scene.traverseVisible((o) => { const { isMesh, material, geometry } = o as THREE.Mesh; if (isMesh) for (const m of Array.isArray(material) ? material : [material]) all.push({ object: o, material: m, geometry }); }); return all;
+}
 registerLookFrame({
   id: 'ceramic',
+  /** Behind the arrival card, once the world stands: the glaze would gather in its corners in front of whoever arrives (#10597). */
+  beforeLink({ scene, record, tier }) {
+    if (behind || !wanted(record, tier) || shotPage()) return;
+    let placed = -1, all: Drawn[] = [];
+    behind = behindCard('built', (until) => { if (placed !== placedVersion()) { placed = placedVersion(); all = standing(scene); } reader(record).read(scene, all, record.ceramic, until - performance.now()); });
+    return () => { behind?.(); behind = null; shapes?.forget(); shapes = null; readFor = ''; };
+  },
   start: () => { const unask = lookProbe('__ceramicShapes', () => shapes && { held: shapes.held, busy: shapes.busy, longest: shapes.longest }); return () => { unask(); shapes?.forget(); shapes = null; readFor = ''; maps?.dispose(); maps = null; uniforms.uCeramicFine.value = uniforms.uCeramicBroad.value = uniforms.uCeramicInside.value = null; }; },
   frame(ctx) {
     const { renderer, scene, record, record: { ceramic: c }, tier, changed, shot, daylight, camera } = ctx;
@@ -159,17 +179,13 @@ registerLookFrame({
     if (!own) return;
     if (changed) {
       if (!maps || px !== c.px) { maps?.dispose(); maps = drawCeramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }
-      const now = JSON.stringify([c.of, c.trim.map((t) => t.of), c.rims, c.hollows, c.drawn, c.beside]);
-      if (readFor !== now) {
-        readFor = now; shapes?.forget();
-        shapes = new CeramicShapes((m, o) => lookMatches(c.of, m, o), (m, o) => !!trimOf(m, o, record) && !lookMatches(c.of, m, o));
-      }
+      reader(record);
       uniforms.uCeramicCoat.value.set(c.coat, c.coatRough, c.relief, c.bodyRough);
       uniforms.uCeramicWear.value.set(c.pool, c.edge, 0, c.speckle);
       uniforms.uCeramicMore.value.set(c.pits, c.dust, c.fine, c.threads); uniforms.uCeramicFar.value.set(...c.ownColour, c.joints, c.jointWide);
       uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicTrimFar.value.set(...c.trimFar); uniforms.uCeramicReach.value.set(c.beside, c.corner, c.uneven, c.gather);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
-    shapes!.read(scene, drawnList(renderer, scene).opaque as Drawn[], c, shot ? Infinity : FILL_MS, eye.setFromMatrixPosition(camera.matrixWorld));
+    shapes!.read(scene, drawnList(renderer, scene).opaque as Drawn[], c, shot ? Infinity : frameShare(FILL_MS, ctx.dt), eye.setFromMatrixPosition(camera.matrixWorld));
   },
 });

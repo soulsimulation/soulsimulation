@@ -19,7 +19,7 @@ import { pickLevel } from './detail-levels.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { arrivalOver } from '../../arrival-marks.ts';
-import { BEHIND_MS, behindCard, shotPage } from './behind-card.ts';
+import { behindCard, frameShare, shotPage } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
 import { balls, grow, measure, plan, shapesOf, unitOf, unpacked, type GrownKind, type Packed } from './growth/plan.ts';
 import { dice } from './growth/sheet.ts';
@@ -190,7 +190,7 @@ class Kind {
   }
 }
 
-/** What growing may take of a frame, ms; behind the arrival card more. A `?shot` page grows at once. */
+/** What growing may take of a usual frame, ms (behind-card.ts). A `?shot` page grows at once. */
 const GROW_MS = 4;
 
 export function grownPlants(): LookFrame {
@@ -236,7 +236,7 @@ export function grownPlants(): LookFrame {
       if (!plants.kinds.length) return;
       seer = camera;
       const instancer = instancerIn(scene); if (!instancer) return;
-      const moved = seen !== instancer.revision, fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS));
+      const moved = seen !== instancer.revision, fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : frameShare(GROW_MS, ctx.dt)));
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
       for (const k of kinds.values()) { k.cover(); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
       if (fresh) instancer.revision++;

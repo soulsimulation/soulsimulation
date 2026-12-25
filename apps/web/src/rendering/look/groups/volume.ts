@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
-import { behindCard, shotPage } from '../behind-card.ts';
+import { behindCard, frameShare, shotPage } from '../behind-card.ts';
 import { rawOf } from '../ceramic/shapes.ts';
 import { fillJob, shellJob, type Job } from '../hall-away.ts';
 import type { Filled, HallPart } from '../hall-work.ts';
@@ -74,7 +74,7 @@ if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
 const LOOK_AGAIN_MS = 2000;
 /** And when another file was placed, for the shell may be in it: so soon after the last time. */
 const LOOK_SOON_MS = 250;
-/** What a frame spends on handing the work to a worker, or on the work itself where there is none (hall-away.ts), so dusk does not hold one.
+/** What a usual frame spends on handing the work to a worker, or on the work itself where there is none (hall-away.ts), so dusk does not hold one.
  *  A `?shot` page does it all at once. */
 const FILL_MS = 2;
 const FADE_IN_S = 1.5;
@@ -196,7 +196,7 @@ registerLookFrame({
       if (key !== found) { found = key; lamps = next; version++; hand([], next, v); }
       return;
     }
-    const until = now + (shot ? Infinity : FILL_MS);
+    const until = now + (shot ? Infinity : frameShare(FILL_MS, dt));
     if (look) {
       const shell: THREE.Mesh[] = [], all = findLamps(scene, record, shell); findShell(shell, record, box, shot);
       if (!building && !day) refill(all, record, box, shot);

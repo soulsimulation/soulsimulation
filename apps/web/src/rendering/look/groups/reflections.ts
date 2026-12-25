@@ -1,6 +1,7 @@
 // #9596: glass mirrors the inside of the space it stands in: one picture of it from one point (../inside-mirror.ts), in
 // place of the sky's light those materials read, so no texture lookup is added. `full` only.
 import * as THREE from 'three';
+import { arrivalOver } from '../../../arrival-marks.ts';
 import { isFilm, isPane, setFilmReflection } from '../glass-film.ts';
 import { InsideMirror } from '../inside-mirror.ts';
 import { insertShaderText } from '../material-hooks.ts';
@@ -129,22 +130,23 @@ registerLookFrame({
   id: 'reflections', order: 50,   // after the features that light what it shows
   start: () => forget,
   frame(ctx) {
-    const { scene, renderer, record, tier, changed, seconds, daylight, shot } = ctx, { reflections: v } = record, box = record.subjects.box, sky = scene.environment as (THREE.Texture & { isPMREMTexture?: boolean }) | null;
+    const { scene, renderer, record, tier, changed, seconds, daylight, shot } = ctx, hidden = !shot && !arrivalOver(), { reflections: v } = record, box = record.subjects.box, sky = scene.environment as (THREE.Texture & { isPMREMTexture?: boolean }) | null;
     if (tier !== 'full' || !box || !sky?.isPMREMTexture || daylight === null || !(wanted('orbs', record) || wanted('glass', record))) { forget(); return; }
     if (changed) { if (mirror && mirror.size !== v.size) forget(); place(v, box); lookedAt = takenAt = -Infinity; settled = 0; anew = true; }
     mirror ??= new InsideMirror(v.size);
     if (!mirror.busy) {
       // a still picture holds the clock: there frames count, and the picture is taken whole, again until the page has settled
-      if (shot ? ++settled % (settled > 60 ? 60 : 2) : seconds - lookedAt < LOOK_AGAIN) return show(record);
+      // and under the arrival card it is taken whole too, with the second frame, when the first has drawn the shadows (#10597): it came seconds later
+      if (shot ? ++settled % (settled > 60 ? 60 : 2) : hidden ? !settled++ : seconds - lookedAt < LOOK_AGAIN) return show(record);
       lookedAt = seconds;
       subjects = chooseSubjects(scene, record, mirrorPlace.uMirrorAt.value);
       const still = subjects.key === seenKey; seenKey = subjects.key;
       next = lightNow(ctx, seenKey);
-      if (!still || (!shot && seconds - takenAt < v.every) || !mirrorStale(anew ? null : taken, next, v.turn)) return show(record);
+      if ((!still && !hidden) || (!shot && seconds - takenAt < v.every) || !mirrorStale(anew ? null : taken, next, v.turn)) return show(record);
       anew = false; mirror.begin(mirrorPlace.uMirrorAt.value);
-      if (!shot) return show(record); // looking and drawing are not for one frame
+      if (!shot && !hidden) return show(record); // looking and drawing are not for one frame
     }
-    do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
+    do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone)) { taken = next; takenAt = seconds; } while ((shot || hidden) && mirror.busy);
     show(record);
   },
 });

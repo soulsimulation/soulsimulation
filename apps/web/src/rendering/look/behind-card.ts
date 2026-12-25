@@ -10,11 +10,29 @@ const REST_MS = 14;
  *  everything at once in its frames, so nothing is begun for it behind the card. */
 export const shotPage = (search = globalThis.location?.search ?? '') => new URLSearchParams(search).has('shot');
 
+type Step = (until: number) => void;
+/** Everybody who works behind the card shares its turns, one after another: each with turns of its own, four of them left the page no time
+ *  for its own preparations, and the card would have gone later. */
+let steps: Step[] = [], timer: ReturnType<typeof setTimeout> | undefined;
+function run(step: Step, until: number) { try { step(until); } catch (e) { steps = steps.filter((s) => s !== step); console.warn('look: not made ready behind the card:', e); } }
+function turn() {
+  timer = undefined; if (arrivalOver()) { steps = []; return; }
+  const until = performance.now() + BEHIND_MS;
+  for (let n = steps.length; n > 0 && steps.length && performance.now() < until; n--) { const step = steps.shift()!; steps.push(step); run(step, until); }
+  rest();
+}
+function rest() { if (steps.length) timer ??= setTimeout(turn, REST_MS); }
+
 /** Calls `step` in turns from now, or once the world stands in the scene, until the first live frame; returns what ends it.
  *  A step that throws is not called again: the frames do the work, as they would have. */
 export function behindCard(from: 'start' | 'built', step: (until: number) => void): () => void {
-  let own: typeof step | null = step, timer: ReturnType<typeof setTimeout> | undefined; // whoever waits for the mark keeps no closed view alive
-  const turn = () => { if (!own || arrivalOver()) { own = null; return; } try { own(performance.now() + BEHIND_MS); } catch (e) { console.warn('look: not made ready behind the card:', e); return; } timer = setTimeout(turn, REST_MS); };
-  if (!arrivalOver()) { if (from === 'start') turn(); else void whenMarked('entity-built').then(turn); }
-  return () => { own = null; clearTimeout(timer); };
+  let own: Step | null = (until) => step(until); // whoever waits for the mark keeps no closed view alive
+  const begin = () => { if (!own || arrivalOver()) { own = null; return; } steps.push(own); run(own, performance.now() + BEHIND_MS); rest(); };
+  if (!arrivalOver()) { if (from === 'start') begin(); else void whenMarked('entity-built').then(begin); }
+  return () => { steps = steps.filter((s) => s !== own); own = null; };
 }
+
+/** What a frame may take for work that would be welcome soon, where `ms` is the share that leaves a usual frame alone: while the card is up
+ *  nobody sees a frame, so it is a whole turn; then twice as much on a page that draws quickly, and half on one that is slow already.
+ *  `dt`: seconds the last frame took. */
+export const frameShare = (ms: number, dt: number) => !arrivalOver() ? Math.max(ms, BEHIND_MS) : dt < 0.012 ? 2 * ms : dt > 0.025 ? ms / 2 : ms;

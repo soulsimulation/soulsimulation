@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { arrivalMark } from '../../arrival-marks.ts';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import { InsideMirror, mirrorLevels } from './inside-mirror.ts';
 import { chooseSubjects, mirrorStale } from './groups/reflections.ts';
@@ -64,6 +65,12 @@ void test('taken again for another light or other things, not for a little', () 
 });
 
 const frame = (look: LookNext, seconds: number) => { const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(1, 2, 0); look.frame({ light: { sun, setSkyShare() {} }, daylight: 1, night: 0, seconds, shot: false } as unknown as LookFrameContext); };
+void test('under the arrival card the picture is taken whole with the second frame', () => {
+  const { scene, ball } = place(); let drawn = 0; scene.environment = Object.assign(new THREE.CubeTexture(), { isPMREMTexture: true });
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer: fake(() => drawn++), scene, available: true, worlds: { w: world } }), map = () => (ball.material as THREE.MeshStandardMaterial).envMap; look.scan(scene);
+  frame(look, 0); assert.deepEqual([drawn, map()], [0, null]); frame(look, 0.016); assert.equal(drawn, 6); assert.equal(map()?.name, 'light of the inside'); frame(look, 0.032); assert.equal(drawn, 6, 'once'); look.dispose();
+  arrivalMark('card-done');   // the tests below are of the page in the open
+});
 void test('round glass gets the picture in place of the sky\'s light once it is whole; a phone takes none', () => {
   for (const tier of ['full', 'phone'] as const satisfies readonly LookTier[]) {
     const { scene, ball, pane } = place(); let drawn = 0; const sky = scene.environment = Object.assign(new THREE.CubeTexture(), { isPMREMTexture: true });

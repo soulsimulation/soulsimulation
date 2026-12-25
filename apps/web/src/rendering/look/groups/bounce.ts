@@ -6,6 +6,7 @@ import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
 import { volumeShell } from './volume.ts';
+import { arrivalOver } from '../../../arrival-marks.ts';
 
 export const bounce = {
   /** Strength of the light from below; 1 is physical, 0: no map, no lookup. */
@@ -68,7 +69,9 @@ registerLookFrame({
     if (changed) mine.forget();
     mine.tone = tone;
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
-    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
+    // the frames under the arrival card work it all out at once, as a still picture does: else the light came up over the first seconds, and the
+    // walls' over six, in front of whoever arrives (#10597)
+    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot: shot || !arrivalOver(), tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
       shell: volumeShell.now && k.walls > 0 ? { mask: volumeShell.now, is: (mesh) => lookMatches(v.shell, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh) } : null });
   },
 });
