@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { MotionInstancer } from '../../MotionInstancer.ts';
-import { askAhead } from './ask-ahead.ts';
+import { aheadNotes, askAhead } from './ask-ahead.ts';
 import { FirstPicture } from './first-picture.ts';
 import { Strewn } from './ground/strewn.ts';
 import './groups/ground.ts';
@@ -32,11 +32,11 @@ const thing = (m: THREE.Material, x = 0, y = 0, z = 0) => { const o = new THREE.
 const pause = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
 const until = async (done: () => boolean) => { for (let i = 0; i < 60 && !done(); i++) await pause(20); };
 function begin(t: { after(fn: () => void): void }) {
-  const all = canvas(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), sun = new THREE.DirectionalLight(), state = { going: true, view: camera as THREE.Camera | null, dressed: [] as string[], round: 0, instead: (_m: THREE.Material): THREE.Material | null => null };
-  camera.position.z = 20; camera.updateMatrixWorld(); scene.add(sun);
-  const run = askAhead({ renderer: all.renderer, scene, view: () => state.view, dress: (m) => { state.dressed.push(m.name); if (m.userData.dressed) return; m.userData.dressed = true; m.defines = { ...m.defines, LOOK: '' }; m.needsUpdate = true; }, going: () => state.going, round: () => state.round, instead: (m) => state.instead(m) });
+  const all = canvas(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), sun = new THREE.DirectionalLight(), state = { going: true, view: camera as THREE.Camera | null, dressed: [] as string[], round: 0, built: false, instead: (_m: THREE.Material): THREE.Material | null => null };
+  camera.position.z = 20; camera.updateMatrixWorld(); scene.add(sun); const notes = aheadNotes();
+  const run = askAhead({ renderer: all.renderer, scene, view: () => state.view, dress: (m) => { state.dressed.push(m.name); if (m.userData.dressed) return; m.userData.dressed = true; m.defines = { ...m.defines, LOOK: '' }; m.needsUpdate = true; }, going: () => state.going, round: () => state.round, built: () => state.built, notes, instead: (m) => state.instead(m) });
   t.after(() => { state.going = false; });
-  return { ...all, scene, camera, sun, state, end: async () => { state.going = false; await run; } };
+  return { ...all, scene, camera, sun, state, notes, end: async () => { state.going = false; await run; } };
 }
 /** The page's first picture as the look draws it, until nothing is left out. */
 function firstPicture({ renderer, scene, camera, make }: Pick<ReturnType<typeof begin>, 'renderer' | 'scene' | 'camera' | 'make'>) {
@@ -131,4 +131,17 @@ void test('what moves is drawn by a pool that gets its places with the first fra
   const w = begin(t), { seen, scene, make } = w, pools = new MotionInstancer(), moving = thing(kind(0)), beside = thing(kind(1), 500); scene.add(pools.group, moving, beside); assert.deepEqual([pools.track(moving), pools.track(beside)], [1, 1]);
   await until(() => seen.linked > 0); await pause(150); make(); assert.equal(seen.linked, 1, 'one: nothing for the original, nor for what is out of the picture'); await w.end();
   pools.sync(); firstPicture(w); assert.deepEqual([seen.linked, seen.held], [1, 0], 'and the first frame needs no other'); assert.ok(seen.drawn > 0);
+});
+
+void test('once the world stands more are with the driver at a time', async (t) => {
+  const { seen, scene, state, line, make, notes, end } = begin(t); for (let i = 0; i < 20; i++) scene.add(thing(kind(i), i % 7 - 3)); await until(() => line.length >= 6); await pause(120); assert.equal(line.length, 6);
+  state.built = true; await until(() => line.length >= 16); await pause(120); assert.equal(line.length, 16); assert.equal(notes.building.made, 6); assert.equal(notes.stands.made, 10); assert.ok(notes.stands.full > 0);
+  for (let i = 0; i < 30 && seen.linked < 20; i++) { make(); await pause(40); } make(); await end(); assert.equal(seen.linked, 20); assert.equal(notes.stands.left, 0);
+});
+
+void test('one request does not go through the whole scene for its lights, and has them all the same', async (t) => {
+  const w = begin(t), { seen, scene, notes, make } = w, far = new THREE.Object3D(); let reads = 0; Object.defineProperty(far, 'visible', { get: () => { reads++; return true; } });
+  scene.add(far, new THREE.PointLight()); for (let i = 0; i < 5; i++) scene.add(thing(kind(i), i - 2)); await until(() => seen.linked === 5); await pause(120); make(); await w.end();
+  assert.deepEqual([notes.building.asked, notes.building.made], [5, 5]); assert.equal(reads, notes.building.turns, 'once a turn, by the walk'); assert.ok(!Object.hasOwn(scene, 'traverseVisible'), 'the scene is as it was');
+  firstPicture(w); assert.deepEqual([seen.linked, seen.held], [5, 0], 'the programs are those of the sun and the lamp');
 });

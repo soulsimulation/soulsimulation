@@ -9,10 +9,11 @@ import * as THREE from 'three';
 import { kindOf } from './first-picture.ts';
 
 type Program = { isReady?(): boolean };
-/** So many programs at most are with the driver at a time: the world's own pictures and shapes still go through the same hands. */
-const AT_ONCE = 6;
-/** So long a turn may ask, and so long it then leaves the page to the building of the world. */
-const TURN_MS = 4, EVERY_MS = 50;
+/** So many programs at most are with the driver at a time: the world's own pictures and shapes still go through the same hands. And once it stands. */
+const AT_ONCE = 6, STANDS_AT_ONCE = 16;
+/** So long a turn may ask, and so long it then leaves the page to the building of the world. Once that stands the page mostly waits, and the pools
+ *  of its plants and small things have only just come: they are most of what a first picture needs. */
+const TURN_MS = 4, STANDS_TURN_MS = 16, EVERY_MS = 50;
 /** So many corners of a shape say roughly how large it is; and a thing so far beside the picture still counts as in it. */
 const CORNERS = 64, MARGIN_M = 2;
 
@@ -24,23 +25,33 @@ export type Ahead = { renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   instead?: (m: THREE.Material, o: THREE.Object3D) => THREE.Material | null;
   /** Another number: the world has come to stand, and what was out of the picture before is looked at once more. */
   round?: () => number;
+  /** The world is built; its first data and pictures may still be on their way. */
+  built?: () => boolean;
+  notes?: AheadNotes;
   /** False once the first frame begins: from then on the frames ask for themselves. */
   going: () => boolean };
 
-export async function askAhead({ renderer, scene, view, dress, going, instead = () => null, round = () => 0 }: Ahead): Promise<void> {
+/** What it came to (`__lookAhead` in the page): turns, and those that found the driver full; requests, the new programs among them, and what the
+ *  last turn left; ms spent looking through the scene and asking; how often the lights had changed and all was asked for again. */
+const none = () => ({ turns: 0, full: 0, asked: 0, made: 0, left: 0, looking: 0, asking: 0, again: 0 });
+export const aheadNotes = () => ({ building: none(), stands: none() });
+export type AheadNotes = ReturnType<typeof aheadNotes>;
+
+export async function askAhead({ renderer, scene, view, dress, going, instead = () => null, round = () => 0, built = () => false, notes = aheadNotes() }: Ahead): Promise<void> {
   const programs = renderer.info.programs as unknown as Program[] | null; if (!programs) return;
   let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [], stood = round();
   for (;;) {
     await new Promise((r) => { setTimeout(r, EVERY_MS); }); if (!going()) return;
-    making = making.filter((p) => programs.includes(p) && p.isReady?.() === false); if (making.length >= AT_ONCE) continue;
+    const stands = built(), most = stands ? STANDS_AT_ONCE : AT_ONCE, note = stands ? notes.stands : notes.building; note.turns++;
+    making = making.filter((p) => programs.includes(p) && p.isReady?.() === false); if (making.length >= most) { note.full++; continue; }
     const from = view(); if (!from) continue;
     if (stood !== round()) { stood = round(); known = new WeakMap(); }
-    const seen = picture(from), todo: { material: THREE.Material; object: THREE.Object3D; kind: string; away: number }[] = [], pools = new Map<THREE.BufferGeometry, THREE.InstancedMesh[]>(), left: { mesh: THREE.Mesh; away: number }[] = [];
+    const seen = picture(from), todo: { material: THREE.Material; object: THREE.Object3D; kind: string; away: number }[] = [], pools = new Map<THREE.BufferGeometry, THREE.InstancedMesh[]>(), left: { mesh: THREE.Mesh; away: number }[] = [], lights: THREE.Object3D[] = [], began = performance.now();
     let now = `${renderer.toneMapping} ${renderer.shadowMap.enabled} ${renderer.shadowMap.type} ${!!scene.fog} ${scene.environment?.id} `;
     const want = (object: THREE.Object3D, material: THREE.Material | THREE.Material[], kind: string, away: number) => { for (const m of Array.isArray(material) ? material : [material]) { const had = asked.get(m); if (had?.version !== m.version || !had.kinds.has(kind)) todo.push({ material: m, object, kind, away }); } };
     const look = (object: THREE.Object3D) => {
       if (!object.visible) return;
-      if ((object as THREE.Light).isLight) now += object.type + (object.castShadow ? '! ' : ' ');
+      if ((object as THREE.Light).isLight) { now += object.type + (object.castShadow ? '! ' : ' '); lights.push(object); }
       const { material, count = 0, instanceMatrix } = object as THREE.InstancedMesh, { version = 0 } = instanceMatrix ?? {};
       if (material && !object.userData.shadowProxy) {
         let k = known.get(object); if (!k || k.material !== material || k.count !== count || k.away === null && k.version !== version) known.set(object, k = { material, count, version, kind: kindOf(object), away: awayFrom(object, seen) });
@@ -53,18 +64,26 @@ export async function askAhead({ renderer, scene, view, dress, going, instead = 
     // what moves is drawn by a pool (../../MotionInstancer.ts) whose places are filled in by the first frame: until then its originals say where it is
     for (const { mesh, away } of left) { const pool = pools.get(mesh.geometry)?.find((p) => p.material === mesh.material && p.receiveShadow === mesh.receiveShadow); if (pool) want(pool, pool.material, known.get(pool)!.kind, away); }
     // the lights and the rest of the scene go into every program: only when they were the same twice running is anything asked for
-    if (now !== under) { under = now; asked = new WeakMap(); continue; }
-    todo.sort((a, b) => a.away - b.away); const until = performance.now() + TURN_MS;
+    const looked = performance.now(); note.looking += looked - began;
+    if (now !== under) { under = now; asked = new WeakMap(); note.again++; continue; }
+    todo.sort((a, b) => a.away - b.away); const until = looked + (stands ? STANDS_TURN_MS : TURN_MS); note.left = todo.length;
     for (const { material, object, kind } of todo) {
-      if (making.length >= AT_ONCE || performance.now() >= until) break;
+      if (making.length >= most || performance.now() >= until) break;
+      note.left--;
       let had = asked.get(material); if (had?.version === material.version && had.kinds.has(kind)) continue; // by the thing before it
       const { length } = programs, worn = instead(material, object) ?? material; dress(worn, object);
-      try { renderer.compile(Object.create(object, { children: { value: [] }, material: { value: worn } }) as THREE.Object3D, from, scene); } catch { /* the draw asks */ }
+      compile(renderer, Object.create(object, { children: { value: [] }, material: { value: worn } }) as THREE.Object3D, from, scene, lights);
       if (had?.version !== material.version) asked.set(material, had = { version: 0, kinds: new Set() });
       had.kinds.add(kind); had.version = material.version; // dressing it and three itself count it up
-      making.push(...programs.slice(length));
+      making.push(...programs.slice(length)); note.asked++; note.made += programs.length - length;
     }
+    note.asking += performance.now() - looked;
   }
+}
+/** three looks for lights in the whole scene each time, for one program as for all of them. They are known here: for this one call the scene names them. */
+function compile(renderer: THREE.WebGLRenderer, thing: THREE.Object3D, from: THREE.Camera, scene: THREE.Scene, lights: readonly THREE.Object3D[]) {
+  Object.defineProperty(scene, 'traverseVisible', { configurable: true, value: (each: (o: THREE.Object3D) => void) => { for (const l of lights) each(l); } });
+  try { renderer.compile(thing, from, scene); } catch { /* the draw asks */ } finally { delete (scene as Partial<THREE.Scene>).traverseVisible; }
 }
 
 /** three goes by a thing's own size before its shape's: marked like this (NEVER_DRAWN in MotionInstancer.ts) it is only here to be found and touched. */
