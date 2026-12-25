@@ -4,7 +4,7 @@
 //! where. Nothing here moves a body and nothing is admitted: the put judges the whole way as it does any other
 //! ([`crate::assembly::fed`]).
 use super::steps::{Stations, end_contacts};
-use super::{Engine, bay_fixed, body_class, stands_on};
+use super::{Engine, bay_fixed, body_class, body_room, stands_on};
 use crate::assembly::HOLD_BELOW;
 use crate::bodies::Bodies;
 use replica::activity::Member;
@@ -14,7 +14,9 @@ use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::plain;
-use sim::activity::carry::{Carry, GRIP_REACH, Load, node_bears, node_way, yaw_toward};
+use sim::activity::carry::{
+    Carry, GRIP_REACH, Load, node_bears, node_way, outline_at, yaw_toward,
+};
 use sim::controller::Controller;
 use sim::ground::scene::{FLOOR, Surface, Xform, floors_held, slot_point, stood_on, xform_to};
 use std::cell::RefCell;
@@ -984,6 +986,14 @@ impl Engine {
             Vec3::new(x, 0, z)
         });
         let far = i128::from(GRIP_REACH - SPARE).pow(2);
+        // Whether they reach it over the heads of both, where it goes in level: one much taller than the other, or one
+        // shorter than the room every body has to its head, can't step it in.
+        let head = |m: &Id| body_room(&b.runner.controller, *m).high * 1000;
+        let (_, band) = outline_at(load, (Vec3::ZERO, node.1), 0).ok()?;
+        let grips = self.grips_there(goes, false).into_iter();
+        let hold = grips.map(|g| g.y - node.0.y).max()?;
+        let over = hands.iter().map(head).max()? - band[0] + hold;
+        let steps_in = over <= b.slots.shared_reach(hands);
         // The place farther out than `from` from which they step it in to there.
         let farther = |from: Vec3, room: i64| {
             let out = i64::try_from(off(from, Vec3::ZERO).isqrt()).ok()?;
@@ -1008,6 +1018,9 @@ impl Engine {
             .collect();
         let mut served: Vec<Option<Option<T>>> = vec![None; ways.len()];
         for (in_steps, room) in [(false, ROOM), (false, 0), (true, ROOM), (true, 0)] {
+            if in_steps && !steps_in {
+                break;
+            }
             for (&from, served) in ways.iter().zip(&mut served) {
                 if matches!(served, Some(None)) {
                     continue;
@@ -1286,8 +1299,8 @@ struct Stands<'a> {
     places: Places,
     /// The floor each is on.
     on: Vec<usize>,
-    /// How high those who raise the part reach over the ground, both of them, and how high the tallest of them is.
-    raised: (i64, i64),
+    /// How high those who raise the part reach over the ground, both of them.
+    raised: i64,
     /// Where a body of a size and height stands for each, once it was asked for.
     known: RefCell<BTreeMap<Frame, Vec<Option<Option<Vec3>>>>>,
 }
@@ -1324,32 +1337,24 @@ impl<'a> Stands<'a> {
             goes,
             places: Places::new(places),
             on,
-            raised: (0, 0),
+            raised: 0,
             known: RefCell::default(),
         }
     }
 
     /// The same for a part that `hands` raise.
     fn with(mut self, hands: &[Id]) -> Self {
-        let builds = hands
-            .iter()
-            .filter_map(|m| self.b.runner.controller.build(*m));
-        let tall = builds.map(|b| (b.height_mm + b.hover_mm) * 1000).max();
-        self.raised = (self.b.slots.shared_reach(hands), tall.unwrap_or(0));
+        self.raised = self.b.slots.shared_reach(hands);
         self
     }
 
     /// Whether `body` at `cell` reaches the part in its place, and those who raise it bring it there: they hold it until
-    /// it is taken over, and it goes in over their heads.
+    /// it is taken over.
     fn fits(&self, cell: usize, body: Id) -> bool {
-        let Some(at) = self.places.at.get(cell) else {
-            return false;
-        };
-        let (reach, tall) = self.raised;
-        let up = at.y - self.goes.level;
-        self.goes.high - at.y <= self.b.slots.reach_of(body)
-            && up - HOLD_BELOW + SPARE < reach
-            && tall <= reach.max(up + sim::activity::carry::LOW_CLEAR)
+        self.places.at.get(cell).is_some_and(|at| {
+            self.goes.high - at.y <= self.b.slots.reach_of(body)
+                && at.y - self.goes.level - HOLD_BELOW + SPARE < self.raised
+        })
     }
 
     /// The place `cell` in its floor's frame, for `body` to stand on; None where it cannot.
