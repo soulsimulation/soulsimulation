@@ -72,13 +72,15 @@ registerMesh({
 });
 
 // ---------- lawn / ground paint ----------
+// TRIAL (#10581), not for main: `?sheets=facets` in the page's address, else as main draws them
+const TRIAL_FACETS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('sheets') === 'facets';
 const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
 registerMesh({
   gen: 'lawn/1', world: true,
   *buildSteps(ctx) {
     const poly = areaOf(ctx); if (!poly) return null;
     const mat = String(ctx.params.material ?? 'grass'), base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
-    const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup();
+    const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup(TRIAL_FACETS);
     const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette, ground = rgb(groundBaseFor(pal));
     yield* drapeAreaSteps(soup, poly, 1.5, G(ctx), 0.02, (x, z, d) => {
       let c = scale(base, 0.92 + hf(x, z) * 0.14);
@@ -103,7 +105,7 @@ function meadowTurf(mown?: [number, number]) {
   const deg = mown ? ((Math.round(Math.atan2(mown[1], mown[0]) * 180 / Math.PI / 5) * 5) % 180 + 180) % 180 : -1, key = String(deg);
   let turf = turfs.get(key);
   if (!turf) {
-    turf = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }); turf.name = mown ? `meadow lawn turf mown ${deg}` : 'meadow lawn turf';
+    turf = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: TRIAL_FACETS }); turf.name = mown ? `meadow lawn turf mown ${deg}` : 'meadow lawn turf';
     if (mown) applyMownTurf(turf, [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180)]);
     else applyWorldRealism(new THREE.Mesh(new THREE.BufferGeometry(), turf), { classify: () => 'ground' });
     turfs.set(key, turf);
