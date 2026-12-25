@@ -3,12 +3,13 @@
 // (../ground/surface.ts); a picture from above (../ground/map.ts) tells it what stands where; stones and gathered sand are
 // real shapes (../ground/stones.ts). Nothing of it is on phones. What anybody walks on is not touched.
 import * as THREE from 'three';
-import { compileUnderLook, keyUnderLook } from '../first-load.ts';
+import { compileUnderLook, dressing, keyUnderLook } from '../first-load.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { lookProbe, registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import { GroundDetail } from '../ground/detail.ts';
 import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
+import { landColours, ofEarth } from '../ground/earth.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
 import { GroundStones } from '../ground/stones.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
@@ -27,6 +28,8 @@ export const ground = {
   plants: [] as string[],
   /** Which of them people rake and tread: no ripples or bedrock there, few stones, and more of the ground's own colour. */
   tended: [] as string[],
+  /** Whether things made of the land's own earth, a mound or a bank, wear the ground too; they are told by their colour (../ground/earth.ts). */
+  earth: false,
   /** Rocks the world has strewn about, to be drawn as real stone where they lie; and drawings of ripples and the like on the
    *  ground, which makes its own. */
   rocks: [] as string[], instead: [] as string[],
@@ -83,7 +86,7 @@ registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, appli
  *  in the frame before the page's cover goes, and what is ready later comes in softly. */
 const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6, LAYS_MS = 3000;
 let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
-type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
+type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material; /** A thing of earth, which stands on the ground all the same. */ thing: boolean };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
 let strewn: Strewn | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
 /** For the probe: script time of the last frame, and why the last picture from above was begun. */
@@ -91,7 +94,7 @@ let strewn: Strewn | null = null, breaking = false, still = new Still(), changes
 let stood = -1, drawn = 0, began = 0, since = 0, came = '';
 const smoothed = (t: number) => t * t * (3 - 2 * t);
 let took = 0, why = '';
-const copies = new Map<THREE.Material, THREE.Material>(), above = new Map<THREE.Material, THREE.Material>();
+const copies = new Map<THREE.Material, THREE.Material>(), above = new Map<THREE.Material, THREE.Material>(), earthen = new Map<THREE.Material, THREE.Material>();
 let worn: Worn[] = [], lookedAt = -Infinity, standing: MapThing[] = [];
 const forward = new THREE.Vector3(), sun = new THREE.Vector3();
 
@@ -160,16 +163,32 @@ const SEEK_MS = 100; let soughtAt = -Infinity, lamp: THREE.DirectionalLight | nu
 
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
  *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
-function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]) {
-  worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now);
-  for (const mesh of meshes) {
+const copyOf = (was: THREE.Material, over: boolean, thing = false): THREE.Material => {
+  const now = was.clone(), own = compileUnderLook(was), key = keyUnderLook(was); now.name = 'look ground'; grounds.add(now); if (thing) now.defines = { ...now.defines, GROUND_EARTH: '' };
+  if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; }
+  if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } return now;
+};
+/** Copies nobody wears: their programs were asked for before the first frame, and are kept until the ground that is worn has them. */
+let trials: THREE.Material[] = []; const endTrials = () => { for (const m of trials) m.dispose(); trials = []; };
+/** What was merged before it was dressed is drawn in its old colour until the page merges again: `dressing.count` tells it to, once,
+ *  and only when something changed. */
+export function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], things: readonly THREE.Mesh[]) {
+  worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now); let thing = false, put = false;
+  for (const mesh of [...meshes, null, ...things]) {
+    if (!mesh) { thing = true; continue; }
     if (Array.isArray(mesh.material) || grounds.has(mesh.material)) continue;
-    const was = mesh.material, over = lookMatches(tended, was, mesh), made = over ? above : copies; let now = made.get(was);
-    if (!now) { now = was.clone(); now.name = 'look ground'; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } grounds.add(now); made.set(was, now); }
-    mesh.material = now; worn.push({ mesh, was, now });
+    const was = mesh.material, over = !thing && lookMatches(tended, was, mesh), made = thing ? earthen : over ? above : copies; let now = made.get(was);
+    if (!now) made.set(was, now = copyOf(was, over, thing));
+    mesh.material = now; worn.push({ mesh, was, now, thing }); put = true;
   }
+  if (put) dressing.count++;
 }
-function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
+/** Gives back what was worn: all of it, or only what things of earth wear. */
+export function undress(things = false) {
+  let back = false; worn = worn.filter((w) => { if (things && !w.thing) return true; if (w.mesh.material === w.now) { w.mesh.material = w.was; back = true; } return false; });
+  if (!things) { endTrials(); for (const made of [copies, above, earthen]) { for (const m of made.values()) m.dispose(); made.clear(); } }
+  if (back) dressing.count++;
+}
 function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null;
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
@@ -191,23 +210,29 @@ registerLookFrame({
     if (behind) { soughtAt = -Infinity; readySkyline(renderer, scene, performance.now() + BEHIND_MS); skyline?.linked(); } else behind = behindCard('start', (until) => readySkyline(renderer, scene, until));
     return () => { behind?.(); behind = lamp = null; soughtAt = -Infinity; forget(scene); };
   },
-  start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
+  ahead(material, object, { record: { ground: v }, tier }) {
+    if (tier !== 'full' || !v.of.length || grounds.has(material) || !lookMatches(v.of, material, object)) return null;
+    const m = copyOf(material, lookMatches(v.tended, material, object)); trials.push(m); return m;
+  },
+  start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ earth: worn.filter((w) => w.thing).map((w) => w.mesh.userData.part ?? w.mesh.name), lands: groundUniforms.uGroundEarth.value.map((c) => c.getHexString()), maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot, whole }: LookFrameContext) {
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
-    const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
+    const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180; if (trials.length && arrivalOver()) endTrials();
     detail ??= new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); const grained = detail.draw(renderer, whole); u.uGroundDetail.value = detail.texture;
     map ??= new GroundMap();
     if (changed) {
       u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, 0, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); lookedAt = -Infinity; afresh = true;
+      if (!v.earth) undress(true);
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
     let anew = false;
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
       if (now - lookedAt >= LOOK_AGAIN_MS) {
-        lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground, v.tended); paintSkyline(scene, v.skyline > 0);
+        lookedAt = now; const found = findGround(scene, v.of, v.plants); const lands = v.earth ? landColours(found.ground.filter((m) => !Array.isArray(m.material) && !lookMatches(v.tended, m.material, m)), u.uGroundEarth.value) : [];
+        dress(found.ground, v.tended, lands.length ? found.standing.map((t) => t.object as THREE.Mesh).filter((m) => ofEarth(m, lands)) : []); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }
@@ -217,7 +242,7 @@ registerLookFrame({
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
       if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
         why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
-        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position);
+        map.start(renderer, region, worn.filter((w) => !w.thing).map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position);
         if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); }
         if (!drift) { drift = new Drift(wear); scene.add(drift.group); }
         drift.touch(changes); still.drew(); changes = [];

@@ -46,7 +46,7 @@ const procs: ChildProcess[] = [];
 const logs: Record<string, string> = { gatewayd: '', directoryd: '', worldd: '' };
 const report: Record<string, unknown> = {};
 let directory = '', gateway = '';
-let rt: { socket: string };
+let rt: { socket: string; state: string };
 
 function run(name: string, args: string[], ready: RegExp): Promise<RegExpExecArray> {
   const p = spawn(bin(name), args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -167,6 +167,10 @@ before(async () => {
   writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [SOUL]: { local: { token } } } }), { mode: 0o600 });
   chmodSync(join(home, 'credentials.json'), 0o600);
   rt = runtimeOf(home, SOUL);
+  // This Soul has been in the world before, as its own client keeps it: one that is new and has no name is asked for
+  // its name before its first act (soulsimulation/soul#571).
+  mkdirSync(dirname(rt.state), { recursive: true, mode: 0o700 });
+  writeFileSync(rt.state, JSON.stringify({ arrived: true }), { mode: 0o600 });
   await client.call(home, SOUL, { op: 'status' }, { pkg: PKG });
   await waitFor(async () => (await ask({ op: 'status' })).connected, 10_000);
   [ada, bo, cy] = [await page('Ada'), await page('Bo'), await page('Cy', true)];
