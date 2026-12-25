@@ -43,11 +43,23 @@ test('old validation revokes whole-root hiding without entering a newly grown br
  owner.withRender(()=>{assert.equal(f.root.visible,true);assert.equal(grown.visible,true);assert.equal(f.a.visible,false);assert.equal(owner.inspection().usedLastRender,1);},2);owner.dispose();
 });
 
-for(const change of ['attribute','topology','matrix'] as const)test(`a source ${change} mutation after a real MessageChannel pause keeps the previous accepted set`,async()=>{
+for(const change of ['attribute','path','matrix'] as const)test(`a source ${change} mutation after a real MessageChannel pause keeps the previous accepted set`,async()=>{
  const f=fixture(),owner=new StaticBatchOwner(f.scene);await owner.prepare([f.root],{generation:1});const live=[...owner.group.children],clone=f.a.geometry.clone;let changed=false;
- f.a.geometry.clone=function(){const copy=clone.call(this);queueMicrotask(()=>{changed=true;if(change==='attribute')this.attributes.position.needsUpdate=true;else if(change==='topology')f.root.add(new THREE.Group());else f.root.position.x=5;});return copy;};
+ f.a.geometry.clone=function(){const copy=clone.call(this);queueMicrotask(()=>{changed=true;if(change==='attribute')this.attributes.position.needsUpdate=true;else if(change==='path')f.b.visible=false;else f.root.position.x=5;});return copy;};
  await assert.rejects(owner.prepare([f.root],{generation:2,sliceMs:0}),/source-changed/);
  assert.equal(changed,true);assert.equal(owner.inspection().generation,1);assert.deepEqual(owner.group.children,live);f.a.geometry.clone=clone;owner.dispose();
+});
+
+for(const change of ['added','shown','hidden','taken away'] as const)test(`a thing ${change} beside the merged ones while they are merged takes no merge away, and is drawn as it is`,async()=>{
+ const f=fixture(),owner=new StaticBatchOwner(f.scene),beside=new THREE.Sprite(),clone=f.a.geometry.clone;let changed=false;
+ // `beside` is never merged: without it the root is hidden whole, with it the root stays and only the merged things are hidden.
+ beside.visible=change!=='shown';if(change!=='added')f.root.add(beside);
+ f.a.geometry.clone=function(){const copy=clone.call(this);queueMicrotask(()=>{changed=true;if(change==='added')f.root.add(beside);else if(change==='taken away')f.root.remove(beside);else beside.visible=change==='shown';});return copy;};
+ await owner.prepare([f.root],{generation:1,sliceMs:0,hideWholeRoots:true});f.a.geometry.clone=clone;
+ assert.equal(changed,true);assert.equal(owner.inspection().batchedMeshes,2);assert.equal(owner.inspection().preparationError,null);
+ owner.withRender(()=>{const drawn=change==='added'||change==='shown';if(drawn){assert.equal(f.root.visible,true);assert.equal(f.a.visible,false);assert.equal(f.b.visible,false);assert.equal(beside.visible,true);}
+  assert.equal(f.root.visible&&(f.a.visible||f.b.visible),false,'nothing is drawn twice');assert.equal(owner.group.visible,true);assert.equal(owner.inspection().usedLastRender,1);},1);
+ assert.ok(f.root.visible&&f.a.visible&&f.b.visible);owner.dispose();
 });
 
 test('a giant first root yields no partial batch and every bounded counter stops at its ceiling',async()=>{
