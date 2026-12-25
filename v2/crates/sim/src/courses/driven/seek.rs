@@ -174,6 +174,11 @@ impl Seek {
         None
     }
 
+    #[cfg(test)]
+    pub(super) fn took(&self) -> (usize, usize) {
+        (self.asked, TRIES_MOST - self.tries)
+    }
+
     /// What the search came to, for the tests' own print.
     #[cfg(test)]
     pub(super) fn why(&self) -> String {
