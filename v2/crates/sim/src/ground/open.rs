@@ -205,7 +205,10 @@ impl Index {
     /// The boxes the ground's waters lie in (µm), each by a metre more: a square none of them meets has no wet piece.
     pub(crate) fn wet(&self) -> Vec<[i64; 4]> {
         let waters = self.parts.values().flat_map(|p| &p.scene.waters);
-        waters.filter_map(water_bb).map(|b| grow(b, 1_000_000)).collect()
+        waters
+            .filter_map(water_bb)
+            .map(|b| grow(b, 1_000_000))
+            .collect()
     }
 
     /// Each child's part of the open ground's scene, in no set order (#6290: the box what stands on it covers).

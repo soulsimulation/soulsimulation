@@ -1289,7 +1289,10 @@ impl Map {
                 .flatten()
                 .copied()
                 .collect();
-            if near.iter().all(|&q| self.pieces[q as usize].water.is_none()) {
+            if near
+                .iter()
+                .all(|&q| self.pieces[q as usize].water.is_none())
+            {
                 continue;
             }
             for &(_, x) in of {

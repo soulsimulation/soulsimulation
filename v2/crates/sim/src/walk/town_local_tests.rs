@@ -613,8 +613,17 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
         let of = |m: &BTreeMap<Id, String>| m.get(k).cloned().unwrap_or_default();
         let (p, q) = (of(&x), of(&y));
         let same = p.bytes().zip(q.bytes()).take_while(|(a, b)| a == b).count();
-        let from = |s: &str| s.chars().skip(same.saturating_sub(60)).take(200).collect::<String>();
-        out.push(format!("the index's parts: {k:?} {} or {}", from(&p), from(&q)));
+        let from = |s: &str| {
+            s.chars()
+                .skip(same.saturating_sub(60))
+                .take(200)
+                .collect::<String>()
+        };
+        out.push(format!(
+            "the index's parts: {k:?} {} or {}",
+            from(&p),
+            from(&q)
+        ));
     }
     // #9584: a floor whose plan is not kept, or too narrow, misses the next change beside it.
     let unwatched = a.index.unwatched(&b.index);
@@ -1755,7 +1764,12 @@ fn numbered_again(c: &Class<'_>) -> (usize, Vec<String>) {
             .filter_map(|q| Some((built.water_of(q)?, built.piece(q).clone())))
             .collect();
         again
-            .replace_squares(c.ground, 1, vec![(*sq, Ready::of((**pieces).clone(), wet))], &link_of)
+            .replace_squares(
+                c.ground,
+                1,
+                vec![(*sq, Ready::of((**pieces).clone(), wet))],
+                &link_of,
+            )
             .expect("the same pieces put back");
     }
     let mut spots = Vec::new();
@@ -1821,7 +1835,11 @@ fn a_building_is_read_again_only_where_the_ground_it_asked_of_reads_otherwise() 
     let behind = Vec3::new((at.0 + 8) * M, 0, (at.1 + 7) * M);
     for (before, read) in [(false, 0), (true, 1)] {
         let mut t = t.duplicate();
-        let p = if before { wall(&t, at) } else { wall_at(&t, behind) };
+        let p = if before {
+            wall(&t, at)
+        } else {
+            wall_at(&t, behind)
+        };
         let (r, _) = rebuilt(&t, &p);
         assert!(!r.whole() && r.squares() > 0, "cut alone ({:?})", r.why);
         assert_eq!(r.buildings(), read, "the buildings read again");
@@ -2368,9 +2386,8 @@ fn groups_away_and_back(
                 pick.extend([all[next(all.len())]]);
             }
         } else {
-            let off = |p: &Vec3| {
-                i128::from(p.x - about.x).pow(2) + i128::from(p.z - about.z).pow(2)
-            };
+            let off =
+                |p: &Vec3| i128::from(p.x - about.x).pow(2) + i128::from(p.z - about.z).pow(2);
             all.sort_by_key(|(id, p)| (off(p), *id));
             pick.extend(all.iter().take(many).copied());
         }
@@ -2398,7 +2415,9 @@ fn groups_away_and_back(
                 let v = guard.judge(&who);
                 unsafe_ += v.len();
                 if v != whole.expect("the whole guard").judge(&who) {
-                    wrong.push(format!("{world} {round} {what}: {size:?}: judged otherwise"));
+                    wrong.push(format!(
+                        "{world} {round} {what}: {size:?}: judged otherwise"
+                    ));
                 }
             }
             let why = r.why;
@@ -2408,7 +2427,11 @@ fn groups_away_and_back(
             let d = differences(&mut t, &mut anew, 60);
             println!(
                 "{world} {round}: {many} {} {what} in {ms:.0} ms, {cut}, whole: {why:?}, {unsafe_} of {} unsafe, {} differences",
-                if spread { "all over" } else { "about one place" },
+                if spread {
+                    "all over"
+                } else {
+                    "about one place"
+                },
                 who.len() * kept.len(),
                 d.len()
             );
@@ -2439,7 +2462,11 @@ fn groups_of_a_whole_worlds_things_taken_away_and_brought_back_equal_the_whole()
     for path in files.split(',') {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
         let world = path.rsplit('/').next().unwrap_or(path);
-        wrong.extend(groups_away_and_back((world, &text), rounds, &[4, 15, 50, 150]));
+        wrong.extend(groups_away_and_back(
+            (world, &text),
+            rounds,
+            &[4, 15, 50, 150],
+        ));
     }
     assert!(wrong.is_empty(), "the towns equal the whole: {wrong:#?}");
 }
