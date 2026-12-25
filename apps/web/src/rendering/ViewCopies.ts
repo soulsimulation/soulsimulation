@@ -38,10 +38,11 @@ const plainBefore = THREE.Object3D.prototype.onBeforeRender, plainAfter = THREE.
 const place = new THREE.Matrix4(), ball = new THREE.Sphere(), projection = new THREE.Matrix4(), facing = new THREE.Quaternion(), at = new THREE.Vector3();
 const trianglesOf = (g: THREE.BufferGeometry) => (g.index ?? g.attributes.position).count / 3;
 
-/** Can the copies of this mesh be left out one by one? */
+/** Can the copies of this mesh be left out one by one? One that three is told never to leave out may have a shader that puts its
+ *  copies elsewhere: `userData.copiesInView` says that each does stand where its matrix says. */
 function sortable(m: THREE.InstancedMesh): boolean {
   const g = m.geometry;
-  return m.isInstancedMesh && m.frustumCulled && !m.morphTexture && !!g?.attributes.position && !Array.isArray(m.material)
+  return m.isInstancedMesh && (m.frustumCulled || m.userData.copiesInView === true) && !m.morphTexture && !!g?.attributes.position && !Array.isArray(m.material)
     && m.onBeforeRender === plainBefore && m.onAfterRender === plainAfter
     && !drawOrder.materials.has(m.material as THREE.Material)   // sorted back to front, copy by copy (InstanceOrder.ts)
     && !Object.values(g.attributes).some((a) => (a as THREE.InstancedBufferAttribute).isInstancedBufferAttribute)   // more is known of each copy than its place and colour

@@ -75,3 +75,10 @@ test('a world with next to nothing to spare keeps no lists, until more copies co
   scene.add(field(many)); for (let i = 0; i < 120; i++) { copies.apply(scene, camera); copies.restore(); }
   copies.apply(scene, camera); assert.equal(drawn().length, 3); assert.equal(copies.stats.kinds, 2); copies.restore();
 });
+test('never to be left out as a whole: only where the drawing says that its copies stand where they are placed', () => {
+  const m = field(many), other = field(many); m.frustumCulled = other.frustumCulled = false; m.userData.copiesInView = true;
+  const { scene, camera, copies, drawn } = world(m); scene.add(other); copies.apply(scene, camera); assert.equal(drawn().length, 3); assert.equal(copies.stats.kinds, 1); copies.restore();
+  // laid anew in place, fewer than before, as the small stones of the ground are
+  m.setMatrixAt(0, new THREE.Matrix4().makeTranslation(1, 0, -9)); m.count = 2; m.instanceMatrix.needsUpdate = true; copies.apply(scene, camera); assert.deepEqual(drawn(), ['1,-9']); copies.restore();
+  m.count = 0; copies.apply(scene, camera); assert.equal(drawn().length, 0); copies.restore();
+});
