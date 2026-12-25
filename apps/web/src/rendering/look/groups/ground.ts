@@ -162,15 +162,23 @@ function readySkyline(renderer: THREE.WebGLRenderer, scene: THREE.Scene, until: 
 const SEEK_MS = 100; let soughtAt = -Infinity, lamp: THREE.DirectionalLight | null = null, behind: (() => void) | null = null;
 
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
- *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. What was merged before it was
- *  dressed is drawn in its old colour until the page merges again: `dressing.count` tells it to, once, and only when something changed. */
+ *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
+const copyOf = (was: THREE.Material, over: boolean, thing = false): THREE.Material => {
+  const now = was.clone(), own = compileUnderLook(was), key = keyUnderLook(was); now.name = 'look ground'; grounds.add(now); if (thing) now.defines = { ...now.defines, GROUND_EARTH: '' };
+  if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; }
+  if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } return now;
+};
+/** Copies nobody wears: their programs were asked for before the first frame, and are kept until the ground that is worn has them. */
+let trials: THREE.Material[] = []; const endTrials = () => { for (const m of trials) m.dispose(); trials = []; };
+/** What was merged before it was dressed is drawn in its old colour until the page merges again: `dressing.count` tells it to, once,
+ *  and only when something changed. */
 export function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], things: readonly THREE.Mesh[]) {
   worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now); let thing = false, put = false;
   for (const mesh of [...meshes, null, ...things]) {
     if (!mesh) { thing = true; continue; }
     if (Array.isArray(mesh.material) || grounds.has(mesh.material)) continue;
     const was = mesh.material, over = !thing && lookMatches(tended, was, mesh), made = thing ? earthen : over ? above : copies; let now = made.get(was);
-    if (!now) { now = was.clone(); now.name = 'look ground'; if (thing) now.defines = { ...now.defines, GROUND_EARTH: '' }; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } grounds.add(now); made.set(was, now); }
+    if (!now) made.set(was, now = copyOf(was, over, thing));
     mesh.material = now; worn.push({ mesh, was, now, thing }); put = true;
   }
   if (put) dressing.count++;
@@ -178,7 +186,7 @@ export function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], 
 /** Gives back what was worn: all of it, or only what things of earth wear. */
 export function undress(things = false) {
   let back = false; worn = worn.filter((w) => { if (things && !w.thing) return true; if (w.mesh.material === w.now) { w.mesh.material = w.was; back = true; } return false; });
-  if (!things) for (const made of [copies, above, earthen]) { for (const m of made.values()) m.dispose(); made.clear(); }
+  if (!things) { endTrials(); for (const made of [copies, above, earthen]) { for (const m of made.values()) m.dispose(); made.clear(); } }
   if (back) dressing.count++;
 }
 function forget(scene?: THREE.Scene) {
@@ -202,11 +210,15 @@ registerLookFrame({
     if (behind) { soughtAt = -Infinity; readySkyline(renderer, scene, performance.now() + BEHIND_MS); skyline?.linked(); } else behind = behindCard('start', (until) => readySkyline(renderer, scene, until));
     return () => { behind?.(); behind = lamp = null; soughtAt = -Infinity; forget(scene); };
   },
+  ahead(material, object, { record: { ground: v }, tier }) {
+    if (tier !== 'full' || !v.of.length || grounds.has(material) || !lookMatches(v.of, material, object)) return null;
+    const m = copyOf(material, lookMatches(v.tended, material, object)); trials.push(m); return m;
+  },
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ earth: worn.filter((w) => w.thing).map((w) => w.mesh.userData.part ?? w.mesh.name), lands: groundUniforms.uGroundEarth.value.map((c) => c.getHexString()), maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot, whole }: LookFrameContext) {
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
-    const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
+    const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180; if (trials.length && arrivalOver()) endTrials();
     detail ??= new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); const grained = detail.draw(renderer, whole); u.uGroundDetail.value = detail.texture;
     map ??= new GroundMap();
     if (changed) {
