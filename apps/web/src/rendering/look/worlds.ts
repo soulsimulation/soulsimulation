@@ -113,6 +113,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
   // Eden: the shared default and green Earth; its published lamps shine in a light volume over canal, market and library, #10238
   'eden-2026-1': {
     on: false,
+    phone: [],
     preset: 'green-earth',
     // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
     tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
@@ -123,6 +124,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
   // Mars College: pale desert on Earth, so the Mars preset without its sky and its ground. Its sand is nearly white: the sky
   // lends it light and no colour, and there is a little less of everything, #10238
   'mars-2027-1': {
+    on: false,
+    phone: [],
     preset: 'mars',
     environment: { ground: '#c9b79a', bounce: 0.2, skyHue: 0 },
     // a dry lake bed: the evening sun shows none of the land's metre-wide waves in full

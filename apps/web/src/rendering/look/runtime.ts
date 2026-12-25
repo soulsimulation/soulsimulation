@@ -13,6 +13,8 @@ import { drawnList, drawnLists, type DrawList } from './drawn-list.ts';
 export type LookNextOptions = { worldId: string; tier: LookTier; search: string; renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   /** False: this view has no look pass at all (`?look=flat`, an old world), and the look cannot be turned on. */
   available: boolean;
+  /** What the page has decided (first-names.ts `lookHere`); without it the address and the world's entry decide. */
+  on?: boolean;
   worlds?: Readonly<Record<string, WorldLookEntry>> };
 type Seen = { generation: number; undo: (() => void)[]; object: WeakRef<THREE.Object3D> | null };
 type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean };
@@ -52,7 +54,7 @@ export class LookNext {
     // a phone's list counts for the shared default and the preset too, or they would reach phones by the back door
     this.layers = lookLayers(world, options.worlds ? {} : DEFAULT_LOOK).map((layer) => entryFor(options.tier, { ...layer, phone: world?.phone }));
     this.record = resolveLook(options.tier, ...this.layers);
-    this.set(lookNextWanted(options.search, world?.on === true));
+    this.set(options.on ?? lookNextWanted(options.search, world?.on === true));
   }
 
   /** Turn the look on or off in the running page. */

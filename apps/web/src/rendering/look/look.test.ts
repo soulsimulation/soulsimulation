@@ -5,7 +5,7 @@ import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js'
 import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFrame, registerLookPatch, tiered, hourOfDay, type LookFrameContext } from './index.ts';
 import { variantOf } from '../../gen-mesh/material-variants.ts';
 import { compileUnderLook, dressing, keyValueUnderLook, versionUnderLook } from './first-load.ts';
-import { LOOK_MANY, LOOK_ON } from './first-names.ts';
+import { LOOK_MANY, LOOK_WORLDS, lookHere } from './first-names.ts';
 import { entryFor, LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { findBodies } from './groups/halos.ts';
@@ -29,7 +29,17 @@ void test('the switch: next is on, off and flat beat a world whose default is on
   assert.deepEqual([lookNextWanted('?look=next', false), lookNextWanted('', false), lookNextWanted('', true)], [true, false, true]);
   assert.deepEqual([lookNextWanted('?look=off', true), lookNextWanted('?look=flat', true)], [false, false]);
   for (const [id, world] of Object.entries(WORLD_LOOKS)) assert.deepEqual([...LOOK_MANY.get(id) ?? []].sort(), [...new Set((['full', 'phone'] as const).flatMap((tier) => resolveLook(tier, entryFor(tier, world)).detail.many.flatMap((m) => m.things)))].sort(), `${id}: \`detail.many\` in worlds.ts and LOOK_MANY in first-load.ts name the same things`);
-  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); assert.equal(LOOK_ON.has(id), world.on === true, `${id}: \`on\` in worlds.ts and LOOK_ON in first-load.ts say the same`); resolveLook('phone', entryFor('phone', world)); }
+  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); assert.deepEqual(LOOK_WORLDS.get(id), { on: world.on === true, phone: !!world.phone?.length }, `${id}: worlds.ts and LOOK_WORLDS in first-names.ts say the same`); assert.ok(!world.on || world.phone, `${id}: a world with its look on says what phones take`); resolveLook('phone', entryFor('phone', world)); }
+});
+
+void test('the site switches a world without a release: off gives a computer what its phones have, and nothing is fetched where they have nothing', () => {
+  const worlds = new Map([['on', { on: true, phone: true }], ['bare', { on: true, phone: false }], ['held', { on: false, phone: true }]]);
+  const here = (world: string, site: 'on' | 'off' | null, search = '') => (['full', 'phone'] as const).map((tier) => lookHere(world, tier, search, site, worlds));
+  assert.deepEqual(here('on', null), ['full', 'phone']); assert.deepEqual(here('bare', null), ['full', null], 'computers only'); assert.deepEqual(here('held', null), [null, null]);
+  assert.deepEqual(here('on', 'off'), ['phone', 'phone'], 'the phones\' part, by their path'); assert.deepEqual(here('bare', 'off'), [null, null]); assert.deepEqual(here('held', 'off'), [null, null]);
+  assert.deepEqual(here('held', 'on'), ['full', 'phone']); assert.deepEqual(here('nobody', 'on'), [null, null], 'a world the page has no values for');
+  for (const site of ['on', 'off', null] as const) { assert.deepEqual(here('bare', site, '?look=next'), ['full', 'phone'], 'the address comes first'); assert.deepEqual(here('on', site, '?look=off'), [null, null]); }
+  assert.equal(LOOK_WORLDS.size, Object.keys(WORLD_LOOKS).length);
 });
 
 void test('a patch runs once per material, in order, over the material\'s own hook, and the key changes with the switch', () => {
