@@ -73,7 +73,7 @@
 //! - **Bound.** The history keeps at most [`KEPT_MOST`] bytes of inverse effects (64 MiB, an eighth of today's 512 MB
 //!   journal cap), measured as their encoded size. What another side than the one that edits or undoes has undone leaves
 //!   first, the furthest from being redone before its next; then the oldest batches, whichever side's they are, which can
-//!   no longer be undone.
+//!   no longer be undone. What the asker's own side has undone stays, also over the bound, until its next edit clears it.
 
 mod left;
 #[cfg(test)]
