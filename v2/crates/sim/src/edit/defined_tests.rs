@@ -1633,3 +1633,49 @@ fn i10175_a_creators_thing_that_borrows_an_entry_keeps_its_own_tops() {
     let tops: Vec<_> = sizes.tops.iter().map(|t| (t.top, t.size)).collect();
     assert_eq!(tops, [(700, [880, 480])], "its own tops");
 }
+
+/// Trial: a removal was checked while the house was empty; before it commits something comes into the house, once as a new
+/// thing and once as one that was there already and is set down in it. Is the removal refused, and does the thing stand?
+#[test]
+fn what_comes_into_a_house_between_the_check_and_the_commit() {
+    use replica::effects::{Body as EffectBody, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    use replica::encode::encode;
+    use replica::pose::{Frame, Pose};
+    use replica::world_model::Audience;
+    for new in [true, false] {
+        let mut w = W::new();
+        let (_, name) = w.define(1, BIRDBATH).expect("defined");
+        let (root, room) = (w.root, w.room);
+        let kind = pinned(&w.header, "souls:room");
+        let house = w.edit(vec![place(1, &kind, Ref::Node(root), BTreeMap::new())]).expect("a house")[&1];
+        let there = w.edit(vec![place(2, &full(&name), Ref::Node(room), BTreeMap::new())]).expect("a thing")[&2];
+        let copy = w.live.frozen();
+        let removal = Edit {
+            intent: w.intents.mint().expect("an id"),
+            actor: Actor::Creator(w.world.creator),
+            planned: w.live.version(),
+            ops: vec![Op::Remove { node: Ref::Node(house) }],
+            claim: None,
+        };
+        let planned = plan(check(removal, &copy, &w.world).expect("empty yet"), &copy, None).expect("planned");
+        let thing = if new {
+            w.edit(vec![place(3, &full(&name), Ref::Node(house), BTreeMap::new())]).expect("placed in it")[&3]
+        } else {
+            w.at += 1_000;
+            let pose = Pose { frame: Frame { node: house, slot: None }, position: Vec3::new(0, 0, 0), orientation: Quat::IDENTITY, support: Support::None };
+            let effect = Effect {
+                envelope: Envelope { sequence: w.live.version(), at: w.at, cause: Cause::Intent(w.intents.mint().expect("an id")), actor: Actor::Creator(w.world.creator), audience: Audience::Everyone, node: there },
+                body: EffectBody::Changes(vec![ChangeRec { change: Change::Reparent { node: there, from: Frame { node: room, slot: None }, pose }, rest: Rest::new() }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            let bytes = encode(&Value::Map(BTreeMap::from([(1, Value::Bytes(w.header.hash().to_bytes())), (2, Value::Array(vec![effect.to_value()]))]))).expect("bytes");
+            w.live.apply(&Part::read(&bytes).expect("a part")).expect("set down in it");
+            there
+        };
+        assert!(w.live.tree().handle(thing).is_some());
+        w.at += 1_000;
+        let said = w.history.edit(&mut w.live, &mut w.minter, &planned, &[], w.at, None).map(|_| ()).map_err(|e| e.name);
+        println!("GAP {}: the removal {:?}, the thing {}", if new { "a new thing" } else { "one set down" }, said, if w.live.tree().handle(thing).is_some() { "STANDS" } else { "IS GONE" });
+    }
+}
