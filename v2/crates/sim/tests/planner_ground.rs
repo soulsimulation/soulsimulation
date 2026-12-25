@@ -306,6 +306,16 @@ fn an_open_ground_edit_under_a_planned_walk_is_answered_from_where_the_walker_st
         .map(|n| (n.id(), n.place().unwrap().position))
         .find_map(|(thing, at)| {
             let edit = move |t: &Town| moved(t, thing, 1_500_000);
+            for dx in [1_500_000, 4_000_000, 20_000_000] {
+                let r = rebuilt(&town, &moved(&town, thing, dx));
+                let n = town.tree.node(town.tree.handle(thing).unwrap()).unwrap();
+                let (cut, same) = match &r.fresh {
+                    sim::walk::town::Fresh::Squares(a, _, b, c) => (a.len(), (b.len(), c.len())),
+                    sim::walk::town::Fresh::Whole(_) => (999, (0, 0)),
+                    sim::walk::town::Fresh::Buildings(b) => (0, (b.len(), 777)),
+                };
+                println!("DIAG {} at {at:?} dx {dx} changed {cut} buildings, same {same:?} solids {:?}", n.kind().as_str(), n.fields().get(&import_eden::F_SOLIDS));
+            }
             let (body, to) = stale_walker(&town, ground, at, &edit(&town))?;
             Some((edit, body, to))
         })
