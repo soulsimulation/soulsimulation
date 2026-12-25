@@ -532,6 +532,15 @@ pub(crate) fn stood(
         .collect()
 }
 
+/// Trial only: a line for the log of the run.
+fn over_line(l: String) {
+    use std::io::Write;
+    if let Some(to) = std::env::var_os("TRIAL_OVER") {
+        let f = std::fs::OpenOptions::new().create(true).append(true).open(to);
+        let _ = f.and_then(|mut f| f.write_all((l + "\n").as_bytes()));
+    }
+}
+
 /// Checks `a` off the clock thread on `copy` and the checker's `town` (its open ground's), with `bodies` the Souls'
 /// bodies as G2 judges them (the controller's where it holds them), `classes` each body's size class where it is not
 /// the standard (the clock's snapshot), and `souls` the copy's. `entries` are the world's, by kind, and
@@ -615,7 +624,7 @@ pub fn check(
         // #8833: a place out of reach, with where to stand for it as a fact beside the words.
         let planned = match (planned, first.take()) {
             (Err(_), Some(r)) => {
-                eprintln!("OVER none left after {} places, {} us: {r:?}", over.len(), began.elapsed().as_micros());
+                over_line(format!("OVER none left after {} places, {} us: {r:?}", over.len(), began.elapsed().as_micros()));
                 return Err(r.into());
             }
             (Err(n), None) => return Err(far_told(n, open)),
@@ -641,7 +650,7 @@ pub fn check(
         match verdict(&v) {
             Ok(()) => {
                 if !over.is_empty() {
-                    eprintln!("OVER {} places passed over, {} us in all, then {place:?}; first {first:?}", over.len(), began.elapsed().as_micros());
+                    over_line(format!("OVER {} places passed over, {} us in all, then {place:?}; first {first:?}", over.len(), began.elapsed().as_micros()));
                 }
                 break (planned, part, guard);
             }

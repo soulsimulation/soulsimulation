@@ -39,11 +39,11 @@ jobs:
           rustup target add wasm32-unknown-unknown
       - name: Leg
         run: |
-          set +e; cd v2; export TRIAL_TURNS=$RUNNER_TEMP/turns.txt; rc=0
+          set +e; cd v2; export TRIAL_OVER=$RUNNER_TEMP/over.txt; rc=0
           case "${{ matrix.leg }}" in
             sim) cargo test --locked -p sim --no-fail-fast 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
             clippy) cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
             *) bash tools/ci.sh ${{ matrix.leg }} 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
           esac
           echo "RESULT ${{ matrix.leg }}: $rc"; grep -aE "^test .* FAILED$|^test result: F|panicked at" /tmp/leg.log | sort | uniq -c | head -60
-          grep -aE "^OVER|^LIES" /tmp/leg.log | cut -c1-600 | head -60; exit $rc
+          cat $TRIAL_OVER 2>/dev/null | sort | uniq -c | sort -rn | cut -c1-400 | head -60; grep -aE "^LIES" /tmp/leg.log | cut -c1-600 | head -60; exit $rc
