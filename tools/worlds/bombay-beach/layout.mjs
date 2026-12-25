@@ -33,7 +33,7 @@ export const STREETS = [['1st', -405], ['2nd', -305], ['3rd', -205], ['4th', -5]
 const W = -410, E = 385, N = -405, S = 190;
 export const TOWN_BOX = [at(W, N), at(E, S)];
 /** The outline of the gravel, metres from the middle of a street: the stones begin some 2 m inside it (soft-ground.ts), at the asphalt. */
-const GRAVEL_AT = 2.5;
+const GRAVEL_AT = 1.9;
 /** The blocks between two streets as one outline: it goes from block to block and back on one and the same line, so nothing lies on the avenues. */
 const inOne = (row) => {
   const [top, right, bottom, left] = [0, 6, 12, 18].map((at_) => (b) => b.slice(at_, at_ + 6)), last = row.length - 1;
