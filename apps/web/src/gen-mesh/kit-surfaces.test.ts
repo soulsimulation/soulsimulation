@@ -11,7 +11,7 @@ import { MaterialLib } from './materials.ts';
 import { KitSurfaceMaterial, KIT_PATTERN_ID, MATERIAL_SURFACE, kitSurface } from './kit-surfaces.ts';
 import { applyWorldRealism, GOD_SURFACE_KEY } from '../WorldEdenRealism.ts';
 /** The shared surface program's text on 25 Dec 2026, before `weathered`. A change to it on purpose changes these. */
-const GOD_TEXT = { vertex: 'TODO', fragment: 'TODO' };
+const GOD_TEXT = { vertex: '0985cb3ff2d3c48d', fragment: '97bbfdc7d8fbaef0' };
 
 type M = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 const kit = (s: Record<string, unknown>[], v = 2, extra: Record<string, unknown> = {}) => kitArgs.parse({ v, round: 0, ...extra, shapes: s.map(sh => ({ kind: 'box', at: [0, 0.5, 0], size: [1, 1, 1], ...sh })) });
@@ -235,7 +235,7 @@ test('#10723: a weathered kit has programs of its own, and no other surface prog
   // Every pattern another world uses compiles to the text and under the key it had before `weathered`.
   const others = ['marble', 'ashlar', 'planks', 'shingles', 'stripes'].map((pattern) => meshes(draw(kit([{ material: 'stone', pattern }])))[0].material);
   for (const m of others) { const s = compile(m); assert.equal(sha(s.vertexShader), GOD_TEXT.vertex); assert.equal(sha(s.fragmentShader), GOD_TEXT.fragment); assert.equal(m.customProgramCacheKey(), GOD_SURFACE_KEY); assert.doesNotMatch(s.fragmentShader, /oldNoise/); }
-  const old = byName(draw(kit([{ material: 'metal', pattern: 'weathered' }, { material: 'wood', pattern: 'weathered', at: [3, 1, 0] }, { material: 'glass', pattern: 'weathered', at: [0, 1, 0.6], size: [1.4, 0.8, 0.03] }, { material: 'leaf', pattern: 'weathered', kind: 'sphere', r: 1 }])));
+  const old = byName(draw(kit([{ material: 'metal', pattern: 'weathered' }, { material: 'wood', pattern: 'weathered', at: [3, 1, 0] }, { material: 'ceramic', pattern: 'weathered', at: [0, 1, 0.6], size: [1.4, 0.8, 0.03] }, { material: 'leaf', pattern: 'weathered', kind: 'sphere', size: undefined, r: 1 }])));
   assert.deepEqual(Object.keys(old).sort(), ['kit:leaf:0:weathered', 'kit:paint:0:weathered'], 'whatever its materials: one draw, and one for leaves');
   const worn = old['kit:paint:0:weathered'], leaves = old['kit:leaf:0:weathered'], keys = new Set([GOD_SURFACE_KEY, worn.material.customProgramCacheKey(), leaves.material.customProgramCacheKey()]); assert.equal(keys.size, 3);
   for (const m of [worn, leaves]) {

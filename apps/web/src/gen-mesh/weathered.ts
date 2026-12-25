@@ -10,17 +10,17 @@ import type { KitShape, Material } from '@souls/generators';
 export const WEATHERED_KEY = '|weathered/1';
 /** The one draw class of a kit's weathered shapes (kit.mesh.ts classOf). */
 export const WEATHERED_CLASS = 'paint:0:weathered';
-/** A material that is not here wears as paint. Glass is a dull dark pane, not seen through. */
-export const WEATHERED_AS: Readonly<Partial<Record<Material, number>>> = { metal: 1, plaster: 2, brick: 2, stone: 2, tile: 2, wood: 3, bark: 3, fabric: 4, glass: 5, rubber: 6, cobble: 7, sand: 7, gravel: 7, dirt: 7, mud: 7, asphalt: 7, leaf: 8, moss: 8, grass: 9 };
+/** A material that is not here wears as paint. `ceramic` is a glazed pane, dull and dark, not seen through: glass itself takes no pattern (kit.ts). */
+export const WEATHERED_AS: Readonly<Partial<Record<Material, number>>> = { metal: 1, plaster: 2, brick: 2, stone: 2, tile: 2, wood: 3, bark: 3, fabric: 4, ceramic: 5, rubber: 6, cobble: 7, sand: 7, gravel: 7, dirt: 7, mud: 7, asphalt: 7, leaf: 8, moss: 8, grass: 9 };
 /** Leaves are a draw and a program apart: their edge is cut out by the pixel, which would slow everything it stood in. */
 export const LEAVES_CLASS = 'leaf:0:weathered', LEAVES_KEY = '|weathered-leaves/1';
 export const isLeaves = (material: string | undefined): boolean => material === 'leaf' || material === 'moss' || material === 'grass';
 /** A thin upright pane: its frame is drawn on it. Its corners carry metres from its middle and its half size, not the kit's metres. */
-const PANE = 10, isPane = (sh: KitShape) => sh.material === 'glass' && sh.kind === 'box' && !!sh.size && Math.min(sh.size[0], sh.size[2]) <= 0.05 && Math.max(sh.size[0], sh.size[2]) >= 0.8 && sh.size[1] >= 0.4;
+const PANE = 10, isPane = (sh: KitShape) => sh.material === 'ceramic' && sh.kind === 'box' && !!sh.size && Math.min(sh.size[0], sh.size[2]) <= 0.05 && Math.max(sh.size[0], sh.size[2]) >= 0.8 && sh.size[1] >= 0.4;
 
 const NOISE = /* glsl */`
 // The noise of what the weather did (#10723): by place, which may be kilometres from the middle, so its cells repeat after
-// 512 to stay exact; `cell` is a cell's size in metres and `px` a pixel's: what is finer than a pixel is its own mean.
+// 512 to stay exact; cell is its size in metres and px a pixel's: what is finer than a pixel is its own mean.
 float oldHash(vec2 p){p=fract(mod(p,512.)*vec2(.1031,.1130));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13+p.y);}
 float oldNoise(vec2 at,vec2 cell,float px){vec2 p=at/cell,i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
  float v=mix(mix(oldHash(i),oldHash(i+vec2(1.,0.)),f.x),mix(oldHash(i+vec2(0.,1.)),oldHash(i+vec2(1.,1.)),f.x),f.y);

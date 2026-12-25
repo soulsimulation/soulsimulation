@@ -110,7 +110,7 @@ const tufts = (n, y, wide, tall, l, w, tints) => Array.from({ length: n }, (_, i
 
 /** What each part is made of, by the name of its colour, so that the page can let it wear (#10723): bleached, rusty, dusty at its foot;
  *  a plant's crown is leaves and not a ball. A colour that is not named here stays as it is. */
-const OF = { wall: 'metal', roof: 'metal', glass: 'glass', floor: 'dirt', post: 'wood', wood: 'wood', plank: 'wood', cloth: 'fabric', load: 'fabric', rope: 'fabric', wire: 'metal', tin: 'metal', rust: 'metal', chrome: 'metal', leg: 'metal', pole: 'wood', tyre: 'rubber', paint: 'paint', trim: 'paint', white: 'paint', blue: 'paint', seat: 'paint', lamp: 'paint', case1: 'wood', case2: 'paint', case3: 'paint', case4: 'paint' };
+const OF = { wall: 'metal', roof: 'metal', glass: 'ceramic', floor: 'dirt', post: 'wood', wood: 'wood', plank: 'wood', cloth: 'fabric', load: 'fabric', rope: 'fabric', wire: 'metal', tin: 'metal', rust: 'metal', chrome: 'metal', leg: 'metal', pole: 'wood', tyre: 'rubber', paint: 'paint', trim: 'paint', white: 'paint', blue: 'paint', seat: 'paint', lamp: 'paint', case1: 'wood', case2: 'paint', case3: 'paint', case4: 'paint' };
 const PLASTERED = { wall: 'plaster', trim: 'wood' }, BOARDS = { wall: 'wood' };
 const OWN = { 'desert-house': PLASTERED, 'fallen-house': PLASTERED, 'yard-hut': BOARDS, 'white-screen': { wall: '' }, 'welcome-board': { board: '', roof: 'wood' }, 'drift-figures': { cloth1: 'fabric', cloth2: 'fabric' } };
 const PLANT = { bark: 'bark', dry: 'grass', leaf: 'leaf', leaf2: 'leaf', leaf3: 'leaf' }, FANS = { bark: 'bark', dry: 'grass', leaf: 'grass', leaf2: 'grass' };

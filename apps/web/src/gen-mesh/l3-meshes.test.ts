@@ -4,6 +4,7 @@
 //   node --test apps/web/src/gen-mesh/l3-meshes.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { centreLine, prepareFor, queryOf, railLine } from '@souls/generators';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
@@ -331,4 +332,14 @@ test('a way that is only a line draws nothing, and the road it runs on is whole 
   const alone = tris(draw(made(null), 'street')), line = made({ surface: false });
   assert.equal(draw(line, 'lane'), null); assert.equal(tris(draw(line, 'street')), alone);
   const seen = made({}); assert.ok(tris(draw(seen, 'lane')) > 0); assert.notEqual(tris(draw(seen, 'street')) + tris(draw(seen, 'lane')), alone);
+});
+
+test('#10723: a road without `wear` is what it was before old asphalt had a surface of its own, to the byte', () => {
+  const hash = createHash('sha256'), looks = [{ material: 'asphalt' }, { material: 'asphalt', lines: true, kerb: true }, { material: 'asphalt', wear: 0 }, { material: 'gravel' }, { material: 'cobble' }, { material: 'dirt', shoulder: 1 }];
+  for (const look of looks) for (const def of ['core/road@1', 'core/street@1']) {
+    const w = world(), all = { width: 8, maxGrade: 0, ...look }; placeP(w, def, 'one', { path: [[-60, 0], [0, 12], [60, 0]] }, all); placeP(w, def, 'cross', { path: [[-30, -40], [-30, 40]] }, all);
+    for (const n of ['one', 'cross']) draw(w, n)!.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; assert.equal(m.geometry.attributes.roadIn, undefined); assert.notEqual((m.material as THREE.Material).name, 'worn road');
+      for (const k of Object.keys(m.geometry.attributes).sort()) { const a = m.geometry.attributes[k].array; hash.update(k); hash.update(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)); } if (m.geometry.index) hash.update(new Uint8Array(new Uint32Array(m.geometry.index.array).buffer)); });
+  }
+  assert.equal(hash.digest('hex').slice(0, 16), '04c0e54b75cb7aea');
 });
