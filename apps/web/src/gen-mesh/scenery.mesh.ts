@@ -479,11 +479,11 @@ void main(){
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-fd * fd));
   ${GRADE_GLSL}
 }`;
-type Range = { from: number; to: number; d: number; h: number; rough: number; c: RGB; c2: RGB | null; bands: number; haze: number; seed: number; profile: number[] | null; foot: number };
-const tmpV = new THREE.Vector3();
 /** #10837: the bearing `to` as the first one after `from`, whole turns further on where it lies before it. Reckoned, never counted up in
  *  steps: a world's data may say 1e9, and the page may not stand still for it. */
 const bearingAfter = (from: number, to: number): number => { if (to > from) return to; const on = to + 360 * (Math.floor((from - to) / 360) + 1); return on > from && on < from + 360 ? on : from + 360; };
+type Range = { from: number; to: number; d: number; h: number; rough: number; c: RGB; c2: RGB | null; bands: number; haze: number; seed: number; profile: number[] | null; foot: number };
+const tmpV = new THREE.Vector3();
 function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   const P = ctx.params, m = ctx.model, seed = (ctx.entity.seed ?? 0) | 0;
   const isHex = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);

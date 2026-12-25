@@ -79,21 +79,6 @@ test('far-land/1: a world of 4 km has its ring 300 m past its farthest corner, a
   assert.ok(Math.abs(near - want) < 0.01 && Math.abs(far - want) < 0.01, `${near} to ${far}, not ${want}`);
 });
 
-test('panorama/1: every range drawn, layered far to near, within budget; sea bearings carry water', () => {
-  const w = world(), { obj } = build(w, 'panorama/1');
-  const mesh = obj.children[0] as THREE.Mesh, st = mesh.userData.panorama as { tris: number; ranges: number };
-  const given = (MARS_PANORAMA.ranges as { foothills?: number }[]).length, withFoot = (MARS_PANORAMA.ranges as { foothills?: number }[]).filter((r) => (r.foothills ?? 0.5) > 0).length;
-  assert.equal(st.ranges, given + withFoot);
-  assert.ok(st.tris < 30000, `tris ${st.tris}`);
-  assert.equal(mesh.frustumCulled, false); assert.ok(mesh.renderOrder < 1e6, 'drawn before the sky dome');
-  assert.equal((mesh.material as THREE.ShaderMaterial).uniforms.uSkyDepth, SKY_DEPTH, 'it stands before the sky, wherever that is (#10191)');
-  const far = mesh.geometry.attributes.far as THREE.BufferAttribute;
-  let layers = 0, waterVerts = 0; for (let i = 0; i < far.count; i++) { layers = Math.max(layers, far.getZ(i)); if (far.getZ(i) < -1.4) waterVerts++; }
-  assert.equal(layers, st.ranges, 'one depth layer per range'); assert.ok(waterVerts > 1000, `water skirt vertices ${waterVerts}`);
-  // no NaN vertices where facet jitter steps past a range's profile (they were dropped facets and a NaN bounding-box warning)
-  for (const name of ['position', 'color'] as const) { const arr = mesh.geometry.attributes[name].array as Float32Array; assert.ok(!arr.some(Number.isNaN), `${name} has NaN`); }
-});
-
 test('#10837: a range spans one turn at most, whatever its bearings say; one that is no number draws nothing', () => {
   const w = world(), entity = [...w.entities.values()].find((e) => (w.resolvedDef(e.def)?.make as { gen?: string } | undefined)?.gen === 'panorama/1')!, water = (entity.params as { water?: unknown }).water;
   const drawn = (from: unknown, to: unknown, wet: unknown = water) => {
@@ -112,6 +97,21 @@ test('#10837: a range spans one turn at most, whatever its bearings say; one tha
   assert.ok(drawn(0, -1e9).tris <= turn.tris);
   // the far sea's bearings are reckoned too: from 3.6e9 + 135 is from 135
   const sea = drawn(0, 90, { from: 135, to: 225 }); for (const wet of [{ from: 3.6e9 + 135, to: 225 }, { from: 135, to: 225 - 3.6e9 }]) assert.deepEqual(drawn(0, 90, wet).color, sea.color, JSON.stringify(wet));
+});
+
+test('panorama/1: every range drawn, layered far to near, within budget; sea bearings carry water', () => {
+  const w = world(), { obj } = build(w, 'panorama/1');
+  const mesh = obj.children[0] as THREE.Mesh, st = mesh.userData.panorama as { tris: number; ranges: number };
+  const given = (MARS_PANORAMA.ranges as { foothills?: number }[]).length, withFoot = (MARS_PANORAMA.ranges as { foothills?: number }[]).filter((r) => (r.foothills ?? 0.5) > 0).length;
+  assert.equal(st.ranges, given + withFoot);
+  assert.ok(st.tris < 30000, `tris ${st.tris}`);
+  assert.equal(mesh.frustumCulled, false); assert.ok(mesh.renderOrder < 1e6, 'drawn before the sky dome');
+  assert.equal((mesh.material as THREE.ShaderMaterial).uniforms.uSkyDepth, SKY_DEPTH, 'it stands before the sky, wherever that is (#10191)');
+  const far = mesh.geometry.attributes.far as THREE.BufferAttribute;
+  let layers = 0, waterVerts = 0; for (let i = 0; i < far.count; i++) { layers = Math.max(layers, far.getZ(i)); if (far.getZ(i) < -1.4) waterVerts++; }
+  assert.equal(layers, st.ranges, 'one depth layer per range'); assert.ok(waterVerts > 1000, `water skirt vertices ${waterVerts}`);
+  // no NaN vertices where facet jitter steps past a range's profile (they were dropped facets and a NaN bounding-box warning)
+  for (const name of ['position', 'color'] as const) { const arr = mesh.geometry.attributes[name].array as Float32Array; assert.ok(!arr.some(Number.isNaN), `${name} has NaN`); }
 });
 
 test('the panorama\'s foot: water by bearing in a world of today\'s size, also where the world\'s own sea is in a large one', () => {
