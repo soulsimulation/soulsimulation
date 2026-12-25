@@ -276,9 +276,9 @@ test('what goes on a course in the larger world is told: whether it goes here, a
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const bringsFloor = (r) => r.op === 'edit' && r.ops.some((o) => o.kind === 'eden:floor' && !String(o.in).startsWith('@'));
 test('an edit whose answer is late is looked for in the world: made, it is not sent again; not made, it is', async () => {
-  for (const made of [true, false]) {
+  for (const [made, code] of [[true, 'act.timed-out'], [false, 'act.timed-out'], [false, 'world.restarting']]) {
     const c = client(small()); let late = 0, step;
-    const call = async (r) => { if (!bringsFloor(r) || late++) return c.call(r); step = r.step; if (made) await c.call(r); return { ok: false, code: 'act.timed-out' }; };
+    const call = async (r) => { if (!bringsFloor(r) || late++) return c.call(r); step = r.step; if (made) await c.call(r); return { ok: false, code }; };
     const said = await send(ext(), go(c, { call })); assert.equal(said.ok, true, JSON.stringify(said)); assert.deepEqual(said.new, { brought: 5, as_planned: 5, to_bring: 5, differ: [] });
     assert.equal(c.log.filter((r) => r.step === step).length, 1); assert.equal(said.edits, c.log.length);
     const back_ = await undo(ext(), go(c)); assert.deepEqual([back_.ok, back_.things_left], [true, 0], 'and it is in the record like the others');
@@ -358,9 +358,9 @@ test('cut short after any edit, or halfway through an undo when the world starts
     const { c, e, before } = await townIn(); let n = 0; await undo(e, go(c, { after: () => { n++; }, stop: () => n >= k })); c.restart();
     const rest = await back(e, go(c, { send: true })); assert.equal(rest.ok, true, `${k}: ${JSON.stringify(rest)}`); asBefore(c, before);
   }
-  for (const made of [true, false]) for (let k = 0; k < all; k++) {
-    const { c, e, before } = await townIn(); c.restart(); let n = 0; const call = async (r) => { if (r.op !== 'edit' || r.check || n++ !== k) return c.call(r); if (made) await c.call(r); return { ok: false, code: 'act.timed-out' }; };
-    const done = await back(e, go(c, { call, send: true })); assert.deepEqual([done.ok, done.edits], [true, all], `${k} ${made}: ${JSON.stringify(done)}`); asBefore(c, before);
+  for (const [made, code] of [[true, 'act.timed-out'], [false, 'act.timed-out'], [false, 'world.restarting']]) for (let k = 0; k < all; k++) {
+    const { c, e, before } = await townIn(); c.restart(); let n = 0; const call = async (r) => { if (r.op !== 'edit' || r.check || n++ !== k) return c.call(r); if (made) await c.call(r); return { ok: false, code }; };
+    const done = await back(e, go(c, { call, send: true })); assert.deepEqual([done.ok, done.edits], [true, all], `${k} ${made} ${code}: ${JSON.stringify(done)}`); asBefore(c, before);
   }
 });
 test('back leaves what somebody changed, shaped, built or put there since, with the land that leads to it, and names it; once that is gone the rest goes', async () => {
@@ -413,7 +413,7 @@ test('back takes only the things where the record is missing or the world can\'t
   }
 });
 test('undo asks again while a Soul is in the way or the client still works on it, and says what stops it', async () => {
-  const answers = ['daemon-not-answering', 'edit.body-stale', 'act.timed-out', 'edit.stale'], c = client(small(), { refuse: (r) => (r.op === 'undo' && answers.length ? { code: answers.shift() } : null) }); await send(ext(), go(c));
+  const answers = ['daemon-not-answering', 'world.restarting', 'edit.body-stale', 'act.timed-out', 'edit.stale'], c = client(small(), { refuse: (r) => (r.op === 'undo' && answers.length ? { code: answers.shift() } : null) }); await send(ext(), go(c));
   const said = await undo(ext(), go(c)); assert.deepEqual([said.ok, said.edits, said.things_left, answers, unchanged(small(), c.world).differ], [true, c.log.length, 0, [], []], JSON.stringify(said));
   let there = true; const held = client(small(), { refuse: (r) => (there && r.op === 'undo' ? { code: 'edit.would-bury', detail: 'a Soul stands there', changed: { names: ['Birch'] } } : null) }); await send(ext(), go(held));
   const stuck = await undo(ext(), go(held)); assert.deepEqual([stuck.ok, stuck.code, stuck.edits, stuck.refused[0].souls], [false, 'edit.would-bury', 0, ['Birch']]); assert.match(stuck.detail, /0 edits are taken back and 5 things of big-town still stand/);
