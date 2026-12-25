@@ -18,6 +18,7 @@ export const GLB_INSTANCING = typeof location === 'undefined' || new URLSearchPa
 // mirror: the part's node is mirrored (negative determinant). three picks the front face from the InstancedMesh's own matrix,
 // not per instance, so such a part's InstancedMesh carries the mirror (scale.x = -1) and its instances undo it.
 type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; castShadow: boolean; receiveShadow: boolean; mirror: boolean };
+const TRIAL_OLD = typeof location !== 'undefined' && new URLSearchParams(location.search).get('seen') === '32'; // trial only
 type Member = { holder: THREE.Object3D; locals: THREE.Matrix4[]; seen: Float64Array; shown: boolean; slot: number; plain?: THREE.Object3D };
 type Pool = { key: string; parts: Part[]; meshes: THREE.InstancedMesh[]; members: Member[]; capacity: number; ready: boolean; dirty: boolean; host: Host };
 type Host = { root: THREE.Object3D; group: THREE.Group; pools: Map<string, Pool>; solos: Map<string, { holder: THREE.Object3D; object: THREE.Object3D }>; frame: number };
@@ -97,7 +98,7 @@ function join(pool: Pool, holder: THREE.Object3D, object: THREE.Object3D) {
   holder.updateWorldMatrix(true, true);
   const hinv = new THREE.Matrix4().copy(holder.matrixWorld).invert();
   const locals: THREE.Matrix4[] = []; object.traverse((o) => { if ((o as THREE.Mesh).isMesh) locals.push(new THREE.Matrix4().multiplyMatrices(hinv, o.matrixWorld)); });
-  const member: Member = { holder, locals, seen: new Float64Array(16).fill(Number.NaN), shown: true, slot: pool.members.length };
+  const member: Member = { holder, locals, seen: (TRIAL_OLD ? new Float32Array(16) as unknown as Float64Array : new Float64Array(16)).fill(Number.NaN), shown: true, slot: pool.members.length };
   if (pool.ready) object.removeFromParent(); else member.plain = object;
   pool.members.push(member);
   if (pool.members.length > pool.capacity) grow(pool, pool.capacity * 2);
@@ -154,7 +155,7 @@ function sync(pool: Pool) {
   }
 }
 
-const allPools = new Set<Pool>();
+const allPools = new Set<Pool>(); (globalThis as { __glbPools?: unknown }).__glbPools = allPools;
 /** Debug and probe numbers: pools, copies, draws (one per part per non-empty pool), copies sharing a pool with another. */
 export function glbInstanceStats() {
   let pools = 0, copies = 0, draws = 0, shared = 0;
