@@ -150,12 +150,10 @@ export const LEFT_ON_LOTS = [
   ['heap-boards', 133, 4.6, 24, 1.9], ['wreck', 133, -3.8, 27, 2.4], ['flat-tire', 133, 2.1, 12.4, 0.5],
   ['wreck-caravan', 221, 1.5, 20, 1.3], ['heap-tyres', 221, -5, 29, 0.9], ['flat-tire', 221, 6.1, 15, 0.2], ['tire', 221, 6.8, 16.4, 1.1],
   ['heap-boat', 198, -2, 16, 2.6], ['heap-boards', 198, 5.5, 26, 1.2],
-  ['fence-fallen', 103, -7.4, 12, 1.5], ['fence-fallen', 91, 7, 24, 1.4], ['pallets', 91, -5.2, 24, 0.35], ['pallets', 133, 5.4, 18, 1.1],
+  ['fence-fallen', 103, -7.4, 12, 1.5], ['fence-fallen', 91, 7, 24, 1.4], ['fence-fallen', 221, -8.4, 9, 1.5], ['fence-fallen', 221, -8.1, 19, 1.66], ['pallets', 91, -5.2, 24, 0.35], ['pallets', 133, 5.4, 18, 1.1],
 ].map(([what, i, a, b, turn]) => { const l = lotOf(i); return { what, p: on(l, a, b), r: r2(l.y + turn) }; });
 /** Where somebody burnt what was left: [place, half its width]. */
 export const BURNT = [[133, -1, 13, 1.5], [198, 5, 12, 1.05]].map(([i, a, b, r]) => [on(lotOf(i), a, b), r]);
-/** What is left of a fence round one of them: posts, none quite in line, some gone. [place, size] */
-export const OLD_POSTS = [0, 1, 2, 4, 5, 7, 8, 9, 11, 12].map((k) => [on(lotOf(221), -8.6 + Math.sin(k * 2.3) * 0.35, 1.5 + k * 2.7 + Math.sin(k * 4.1) * 0.5), [0.8, 1, 0.8, 1.25][k % 4]]);
 /** Ways trodden from the street to a door. */
 export const TRODDEN = [62, 96, 134, 200, 213, 223].map((i) => { const l = lotOf(i), home = houses().find(({ p: [x, z] }) => x > l.box[0] && x < l.box[2] && z > l.box[1] && z < l.box[3]);
   const back = -((home.p[0] - l.p[0]) * Math.sin(l.y) + (home.p[1] - l.p[1]) * Math.cos(l.y)), side = (home.p[0] - l.p[0]) * Math.cos(l.y) - (home.p[1] - l.p[1]) * Math.sin(l.y), door = back - 3.6;
