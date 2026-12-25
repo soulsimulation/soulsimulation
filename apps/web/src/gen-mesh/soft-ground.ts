@@ -4,6 +4,7 @@
 // ground under it needs few triangles and no picture.
 import { areaFrame } from '@souls/generators';
 import * as THREE from 'three';
+import { smallThings } from './small-scatter.ts';
 
 /** The corners carry two distances in these units, since a colour is what they have: to the outline (red), and to the sides
  *  where the ground only runs out, without a streak (green). */
@@ -131,7 +132,7 @@ const COLOUR = /* glsl */`
     c *= 1.0 + uMore.z * (0.36 * sown - 0.21);
     salt = max(salt * (0.7 + 0.45 * sown), uMore.z * uMore.w * (0.06 + 0.3 * strewn + 0.62 * sown) * (1.0 - 0.6 * mud)); mud *= 1.0 - 0.4 * strewn;
     // low plates of crust with ragged edges, a few steps wide: a lit rim, a thin line of shadow below it
-    float plates = smoothstep(0.4, 0.85, uMore.z) * (1.0 - uWet.w) * (1.0 - 0.8 * smoothstep(70.0, 200.0, far));
+    float plates = step(0.01, uMore.w) * smoothstep(0.4, 0.85, uMore.z) * (1.0 - uWet.w) * (1.0 - 0.8 * smoothstep(70.0, 200.0, far));
     if (plates > 0.0) { vec2 at = vSoftAt.xz, lie = mat2(0.8, 0.6, -0.6, 0.8) * at;
       float high = softNoise(at / 5.3 + vec2(0.0, 71.0)) * 0.4 + softNoise(lie / 1.7 + vec2(43.0, 0.0)) * 0.27 + mix(softNoise(at / 0.47 + vec2(5.0, 0.0)), 0.5, smoothstep(0.25, 0.7, m)) * 0.21 + mix(softNoise(lie / 0.15), 0.5, smoothstep(0.06, 0.2, m)) * 0.12;
       if (far < 36.0) { vec2 broke = softPlate(at / 0.62 + 0.35 * vec2(softNoise(at * 1.7), softNoise(at * 1.7 + vec2(0.0, 11.0)))); high += (broke.y - 0.5) * 0.17 * smoothstep(0.0, 0.13 + m, broke.x) * (1.0 - smoothstep(16.0, 34.0, far)); }   // dried crust breaks at angles
@@ -177,7 +178,7 @@ const COLOUR = /* glsl */`
     float tread = mix(0.7 + 0.3 * step(0.5, fract(a.y * 7.0)), 0.85, smoothstep(0.01, 0.04, m)), pressed = a.x * uWet.y;
     salt *= 1.0 - 0.7 * pressed; c *= 1.0 - 0.3 * pressed * tread; softHigh -= 0.025 * pressed * tread;
   }
-  if (uMore.z > 0.0 && m < 0.1) { float trod = max(softSteps(vSoftAt.xz, vec2(0.6, 0.8), 5.0, m), softSteps(vSoftAt.xz, vec2(0.98, -0.2), 17.0, m)); c *= 1.0 - 0.24 * trod; salt *= 1.0 - 0.5 * trod; softHigh -= 0.014 * trod; }
+  if (uMore.z > 0.0 && uMore.w > 0.0 && m < 0.1) { float trod = max(softSteps(vSoftAt.xz, vec2(0.6, 0.8), 5.0, m), softSteps(vSoftAt.xz, vec2(0.98, -0.2), 17.0, m)); c *= 1.0 - 0.24 * trod; salt *= 1.0 - 0.5 * trod; softHigh -= 0.014 * trod; }
   float edge = 1.0;
   if (uWet.w > 0.0) {   // gravel: a low heap that ends ragged against the bare earth, its larger stones along that edge; bald and stained where a car stands
     vec2 at = vSoftAt.xz, cell = floor(at / 13.0), o = at - (cell + 0.25 + 0.5 * vec2(softHash(cell + 3.0), softHash(cell + 8.0))) * 13.0; float t = softHash(cell) * 6.28, has = softHash(cell + 21.0); o = mat2(cos(t), -sin(t), sin(t), cos(t)) * o;
@@ -211,7 +212,7 @@ const made = new Map<string, THREE.MeshStandardMaterial>();
 export function softGround(of: SoftGround): THREE.MeshStandardMaterial {
   const key = JSON.stringify(of), hit = made.get(key); if (hit) return hit;
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, transparent: true, depthWrite: false }); m.name = 'soft ground';
-  const more = softMore(of.more ?? {});
+  const more = softMore(of.more ?? {}); if (!smallThings()) more.close = more.gravel = 0;   // a phone draws nothing of what is only seen from a few steps away
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { uMud: { value: new THREE.Color(more.mud) }, uMore: { value: new THREE.Vector4(more.lines, more.every, more.mosaic, more.close) }, uWet: { value: new THREE.Vector4(more.wet, more.tracks, more.web, more.gravel) }, uWay: { value: Array.from({ length: WAY }, (_, i) => new THREE.Vector3(...(more.way[i] ?? [0, 0, 1]))) }, uWays: { value: more.way.length }, uGround: { value: new THREE.Color(of.color) }, uStreak: { value: new THREE.Color(of.streak) }, uSoft: { value: new THREE.Vector4(of.fade, of.streaks, ...of.along) } });
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSoftAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSoftAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');

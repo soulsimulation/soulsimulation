@@ -32,11 +32,17 @@ export const AVENUES = [['a', -410], ['b', -310], ['c', -210], ['d', -110], ['e'
 export const STREETS = [['1st', -405], ['2nd', -305], ['3rd', -205], ['4th', -5], ['5th', 190]];
 const W = -410, E = 385, N = -405, S = 190;
 export const TOWN_BOX = [at(W, N), at(E, S)];
-/** The ground of the lots, a block at a time: it stops some metres short of the middle of every street, nowhere in a straight line. */
-export const YARDS = STREETS.slice(1).flatMap(([, s1], j) => AVENUES.slice(1).map(([, e1], i) => {
+/** The blocks between two streets as one outline: it goes from block to block and back on one and the same line, so nothing lies on the avenues. */
+const inOne = (row) => {
+  const [top, right, bottom, left] = [0, 6, 12, 18].map((at_) => (b) => b.slice(at_, at_ + 6)), last = row.length - 1;
+  const there = row.flatMap((b, i) => [...(i ? left(b).slice(3) : []), ...top(b), ...(i < last ? right(b).slice(0, 4) : right(b))]), back = row.slice().reverse().flatMap((b, k) => { const i = last - k; return [...(i < last ? right(b).slice(3) : []), ...bottom(b), ...(i ? left(b).slice(0, 4) : left(b))]; });
+  return [...there, ...back];
+};
+/** The ground of the lots, one row of blocks at a time: it stops some metres short of the middle of every street, nowhere in a straight line. */
+export const YARDS = STREETS.slice(1).map(([, s1], j) => inOne(AVENUES.slice(1).map(([, e1], i) => {
   const [x0, z0] = at(AVENUES[i][1] + 6, STREETS[j][1] + 6), [x1, z1] = at(e1 - 6, s1 - 6), by = (v) => Math.sin(v / 9) * 0.7 + Math.sin(v / 23 + i) * 0.8, some = (a, b) => Array.from({ length: 6 }, (_, k) => a + ((b - a) * k) / 6);
   return [...some(x0, x1).map((x) => [r1(x), r1(z0 + by(x))]), ...some(z0, z1).map((z) => [r1(x1 + by(z)), r1(z)]), ...some(x1, x0).map((x) => [r1(x), r1(z1 + by(x))]), ...some(z1, z0).map((z) => [r1(x0 + by(z)), r1(z)])];
-}));
+})));
 export const avenueX = (id) => TOWN[0] + AVENUES.find(([a]) => a === id)[1];
 export const streetZ = (id) => TOWN[1] + STREETS.find(([a]) => a === id)[1];
 
