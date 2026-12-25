@@ -31,8 +31,9 @@
 //!   a mouth or walls a walker in. With neither, it steps back from a body at rest not waiting that is nearer than the
 //!   two keep apart at rest (the world's distance for their sizes, `Host::apart`, #7359). A walker without leave inside [`KEEP`] of the near end steps back out of it,
 //!   or aside where straight back leads nowhere (the ground ends there, or a body stands there), until whoever is carried
-//!   toward it has landed; one in the queue keeps out of the mouth it landed from too, and first of all out of the way
-//!   of a walker let in close by (`Route::out_of_way`, #10258), for on a short piece the two mouths lie together. A wide
+//!   toward it has landed; one in the queue of a step between two floors keeps out of the mouth it landed from too, and
+//!   first of all out of the way of a walker let in close by (`Route::out_of_way`, #10258), for on a short piece the two
+//!   mouths lie together. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it or is inside it (0.133 A2-4, #6719).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
@@ -74,7 +75,7 @@ use replica::effects::{Change, read_id};
 use replica::encode::{Name, Value};
 use replica::host::{
     Answer, Ask, F_CROSSING, F_GIVES_WAY, F_GRANTED, F_HELD, F_ROUTE, F_SETTLED, F_SHORT,
-    F_SHOULDER, F_TURNS, F_WAITING, Host, Near, Progress, Skill,
+    F_SHOULDER, F_TURNS, F_WAITING, Host, Near, Progress, STEP_TURNS, Skill,
 };
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
@@ -971,12 +972,14 @@ impl Skill for Route {
         }
         let gap = len([leg.to.x - p.x, leg.to.z - p.z]);
         // Leave to enter: the link's owner names who it lets in (A3).
-        let (narrow, granted) = match leg.link.and_then(|l| host.read(l)) {
+        let (narrow, granted, at_step) = match leg.link.and_then(|l| host.read(l)) {
             Some(s) if s.fields.contains_key(&F_TURNS) => (
                 true,
                 s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok()) == Some(body),
+                s.fields.get(&F_TURNS) == Some(&Value::Uint(STEP_TURNS)),
             ),
-            _ => (false, false),
+            // Not in turns while somebody is carried over it, only a step is.
+            _ => (false, false, true),
         };
         // A walker near its link's end that one is carried across toward waits out of the mouth, granted or not
         // (#7664): it would stand where that one lands.
@@ -1123,13 +1126,16 @@ impl Skill for Route {
             if queued && self.giving.take().is_some() {
                 self.name_way(host, body, None);
             }
-            if queued && let Some(step) = self.out_of_way(&*host, p, (leg, gap), &near) {
+            // On a deck of steps two mouths lie together. At any other link (a stair, a doorway) those who wait stand as
+            // the queue has them: going out of the way there, they walled in whoever came out (#10258).
+            let deck = queued && at_step;
+            if deck && let Some(step) = self.out_of_way(&*host, p, (leg, gap), &near) {
                 walk(host, step);
                 return Progress::Going;
             }
             // The mouth it keeps out of: its own link's, or, in the queue, the one it landed from where that is nearer
             // (#10258): on a piece hardly longer than a body the two lie together.
-            let came = self.landed.filter(|_| queued);
+            let came = self.landed.filter(|_| deck);
             let mouth = |q: [i64; 2]| {
                 let own = (len([q[0] - leg.to.x, q[1] - leg.to.z]), leg.to);
                 came.map(|m| (len([q[0] - m.x, q[1] - m.z]), m))
@@ -1196,7 +1202,8 @@ impl Skill for Route {
                 // One that waits without leave too and stands nearer a mouth has to come out of it: this one makes room,
                 // straight away from it (#10258).
                 let comes = |n: &&Near| {
-                    dist(n) <= touch
+                    deck
+                        && dist(n) <= touch
                         && mouth([n.position.x, n.position.z]).0 < off
                         && mark_of(host, n.id).is_some_and(|(l, _)| !let_in(host, l, n.id))
                 };

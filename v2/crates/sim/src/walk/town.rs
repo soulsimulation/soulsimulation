@@ -71,7 +71,7 @@ use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
 use replica::encode::{Name, Value, encode};
-use replica::host::{F_GRANTED, F_TURNS, Seen};
+use replica::host::{F_GRANTED, F_TURNS, STEP_TURNS, Seen};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Support, Vec3};
@@ -6716,7 +6716,12 @@ fn link_seen(
         None if state.is_some_and(|s| s.stood) => Name::new(l.kind.move_name())?,
         None => return None,
     };
-    let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(1))]);
+    let turns = if l.kind == Kind::Step {
+        STEP_TURNS
+    } else {
+        1
+    };
+    let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(turns))]);
     if let Some(who) = state.and_then(|s| s.granted) {
         fields.insert(F_GRANTED, who.to_value());
     }
