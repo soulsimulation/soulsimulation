@@ -2,27 +2,26 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { WebGLTextures } from 'three/src/renderers/webgl/WebGLTextures.js';
+import { WebGLProperties } from 'three/src/renderers/webgl/WebGLProperties.js';
 import { holdPicture, keepBytes, ModelPicture, pictureStats, picturesBack, shrunkTo } from './model-pictures.ts';
 
 type Bitmap = { width: number; height: number; closed: boolean; close(): void };
 const bitmap = (width = 1024, height = 1024): Bitmap => ({ width, height, closed: false, close() { this.closed = true; this.width = this.height = 0; } });
-/** A card as three r187 fills one (WebGLTextures.uploadTexture): room by source and sampling, filled only when the data is ready. */
+/** three's own textures (WebGLTextures.js), with a stand-in for the card alone: the rules for what is filled when are three's. */
+type Room = { size?: string; shows: Bitmap | null };
 function card() {
-  type Room = { version: number; shows: unknown };
-  let rooms = new Map<string, Room>(), seen = new WeakMap<THREE.Texture, { version: number; room: Room }>(), uploads = 0;
-  return { get uploads() { return uploads; },
-    /** A lost context comes back empty: three starts again with nothing on the card. */
-    lose() { rooms = new Map(); seen = new WeakMap(); },
-    draw(t: THREE.Texture) {
-      const own = seen.get(t); if (own?.version === t.version || t.version === 0) return own?.room.shows ?? null;
-      const key = `${t.source.id}|${t.wrapS}`; let room = rooms.get(key); if (!room) rooms.set(key, room = { version: -1, shows: null });
-      if (t.source.version !== room.version) {
-        const image = t.image as Bitmap; assert.ok(image.width > 0 && image.height > 0, 'room is made in the right size');
-        if (t.source.dataReady) { assert.equal(image.closed, false, 'never a closed picture'); room.shows = image; uploads++; }
-        room.version = t.source.version; t.onUpdate?.(t);
-      }
-      seen.set(t, { version: t.version, room }); return room.shows;
-    } };
+  let bound: Room | null = null, uploads = 0;
+  const gl = new Proxy({ createTexture: (): Room => ({ shows: null }), TEXTURE_2D: 1, TEXTURE0: 0, getParameter: () => 0 } as Record<string, unknown>, { get: (o, k: string) => (k in o ? o[k] : /^[A-Z0-9_]+$/.test(k) ? k : () => {}) });
+  const state = { bindTexture: (_: unknown, r: Room) => { bound = r; }, activeTexture() {}, pixelStorei() {}, unbindTexture() {},
+    texStorage2D: (_t: unknown, _l: number, _f: unknown, w: number, h: number) => { assert.ok(w > 0 && h > 0); bound!.size = `${w}x${h}`; },
+    texSubImage2D: (_t: unknown, _l: number, _x: number, _y: number, _f: unknown, _g: unknown, image: Bitmap) => { assert.equal(image.closed, false, 'never a closed picture'); assert.equal(`${image.width}x${image.height}`, bound!.size, 'as large as its room'); bound!.shows = image; uploads++; } };
+  const make = () => { const properties = new (WebGLProperties as unknown as new () => { get(o: object): Record<string, unknown> })();
+    const textures = new (WebGLTextures as unknown as new (...a: unknown[]) => { setTexture2D(t: THREE.Texture, slot: number): void })(gl, { has: () => false, get: () => null }, state, properties, { maxTextureSize: 4096, maxCubemapSize: 4096, getMaxAnisotropy: () => 16 }, { convert: (x: unknown) => x }, { memory: { textures: 0 } });
+    return { properties, textures }; };
+  let now = make();
+  return { get uploads() { return uploads; }, lose() { now = make(); },
+    draw(t: THREE.Texture) { now.textures.setTexture2D(t, 0); return (now.properties.get(t).__webglTexture as Room | undefined)?.shows ?? null; } };
 }
 function picture(t: TestContext, decoded: { file: Blob; cap: number }[] = [], fail = { times: 0 }) {
   t.mock.timers.enable({ apis: ['setTimeout'] }); t.after(() => { t.mock.timers.tick(5000); });   // nothing left for the next test's clock
@@ -30,7 +29,10 @@ function picture(t: TestContext, decoded: { file: Blob; cap: number }[] = [], fa
   keepBytes(tex, () => new Blob(['the file']), async (job) => { decoded.push(job); if (fail.times-- > 0) throw new Error('no'); return bitmap() as unknown as ImageBitmap; });
   return { tex, first, decoded };
 }
-const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+/** Draws for a while: pictures, waiting, the sweep. */
+async function frames(t: TestContext, cards: ReturnType<typeof card>[], all: THREE.Texture[], n = 6) { for (let i = 0; i < n; i++) { for (const a of cards) for (const x of all) a.draw(x); await settle(); t.mock.timers.tick(700); await settle(); } }
+const shown = (a: ReturnType<typeof card>, all: THREE.Texture[]) => all.map((x) => !!a.draw(x));
 
 test('the decoded copy goes after the upload; the card keeps drawing it and nothing is decoded again', async (t) => {
   const { tex, first, decoded } = picture(t), a = card(), was = pictureStats.bytes;
@@ -94,4 +96,42 @@ test('a texture without a file keeps its picture', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const image = bitmap(), plain = new ModelPicture(image as unknown as ImageBitmap); plain.needsUpdate = true;
   card().draw(plain); t.mock.timers.tick(5000); assert.equal(image.closed, false);
+});
+
+for (const [name, change] of [['ways of sampling', (x: THREE.Texture) => { x.wrapS = THREE.RepeatWrapping; }], ['colour spaces', (x: THREE.Texture) => { x.colorSpace = THREE.SRGBColorSpace; }]] as const)
+  test(`one picture worn in two ${name} comes back in both after a lost context`, async (t) => {
+    const { tex } = picture(t), a = card(), other = tex.clone(); change(other); const all = [tex, other];
+    await frames(t, [a], all); assert.deepEqual(shown(a, all), [true, true]); assert.equal(tex.source.dataReady, false);
+    a.lose(); await frames(t, [a], all, 20); assert.deepEqual(shown(a, all), [true, true]); assert.equal(tex.source.dataReady, false, 'and its copy goes again');
+  });
+
+test('two views lose their cards at once: both get both ways of sampling', async (t) => {
+  const { tex } = picture(t), a = card(), b = card(), other = tex.clone(); other.wrapS = THREE.RepeatWrapping; const all = [tex, other];
+  await frames(t, [a, b], all); a.lose(); b.lose();
+  for (const x of all) { a.draw(x); b.draw(x); } await settle();
+  assert.deepEqual(shown(a, all), [true, true]); assert.deepEqual(shown(b, all), [true, true]);
+});
+
+test('worn in a second way after the copy went, and then the first changes its own', async (t) => {
+  const { tex, decoded } = picture(t), a = card(); await frames(t, [a], [tex]);
+  const other = tex.clone(), all = [tex, other]; other.wrapS = THREE.RepeatWrapping; await frames(t, [a], all); assert.deepEqual(shown(a, all), [true, true]);
+  tex.wrapT = THREE.RepeatWrapping; tex.needsUpdate = true; await frames(t, [a], all); assert.deepEqual(shown(a, all), [true, true]);
+  const n = decoded.length, up = a.uploads; await frames(t, [a], all, 20); assert.deepEqual([decoded.length, a.uploads], [n, up], 'and then it rests');
+});
+
+test('a decode that fails after a lost context is tried again while the page only draws', async (t) => {
+  const fail = { times: 0 }, { tex, decoded } = picture(t, [], fail), a = card(); await frames(t, [a], [tex]);
+  a.lose(); fail.times = 3; await frames(t, [a], [tex], 3); assert.equal(decoded.length, 2, 'after 1 s, not in every frame');
+  await frames(t, [a], [tex], 10); assert.equal(decoded.length, 4); assert.ok(a.draw(tex));
+});
+
+test('a new view asks just before the copy would go: its first picture is not empty', async (t) => {
+  const { tex, first } = picture(t), a = card(), b = card(); a.draw(tex); t.mock.timers.tick(1990);
+  await picturesBack([tex]); t.mock.timers.tick(20); assert.ok(b.draw(tex)); t.mock.timers.tick(2000); assert.equal(first.closed, true, 'and then it goes');
+});
+
+test('one of two that share a picture is removed, the other stays; the removed one comes back', async (t) => {
+  const { tex } = picture(t), a = card(), twin = tex.clone(); await frames(t, [a], [tex, twin]);
+  twin.dispose(); await frames(t, [a], [tex]); assert.ok(a.draw(tex)); await frames(t, [a], [tex, twin]); assert.ok(a.draw(twin));
+  tex.dispose(); twin.dispose(); await frames(t, [a], [tex, twin]); assert.deepEqual(shown(a, [tex, twin]), [true, true]);
 });
