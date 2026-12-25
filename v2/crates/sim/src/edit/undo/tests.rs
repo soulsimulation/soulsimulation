@@ -1834,7 +1834,10 @@ fn the_creator_and_an_operator_each_undo_and_redo_their_own() {
     let by: Vec<_> = told.iter().map(|e| (e.by, e.turned_by)).collect();
     let creator = Some(w.world.creator);
     let operator = w.as_operator(|w| Some(w.world.creator));
-    assert_eq!(by, [(operator, operator), (creator, creator), (creator, None)]);
+    assert_eq!(
+        by,
+        [(operator, operator), (creator, creator), (creator, None)]
+    );
     // The creator edits on: what the operator undid can still be redone, what the creator undid no more.
     w.set(cr, 4, None);
     assert_eq!(w.redo().unwrap_err().name, "undo.nothing-to-redo");
@@ -1889,7 +1892,8 @@ fn an_undo_or_redo_past_the_other_sides_edits_leaves_what_they_wrote() {
     w.as_operator(|w| w.set(cr, 2, None));
     w.set(cr, 3, None);
     w.undo(&mut ok()).expect("the creator's");
-    w.as_operator(|w| w.undo(&mut ok())).expect("the operator's");
+    w.as_operator(|w| w.undo(&mut ok()))
+        .expect("the operator's");
     w.as_operator(W::redo).expect("the operator's again");
     let r = w.redo().expect("the creator's again");
     assert!(r.stays.is_empty(), "{:?}", r.stays);

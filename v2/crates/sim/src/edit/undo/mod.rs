@@ -1724,7 +1724,11 @@ impl History {
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
         let b = self.one(redo, i).expect("one it names");
-        let all = if redo { self.undone.len() } else { self.done.len() };
+        let all = if redo {
+            self.undone.len()
+        } else {
+            self.done.len()
+        };
         let newer = self.newer(redo, i);
         // One that another side's edits came after is asked as one that is named.
         let named_one = named_one || i + 1 < all || !newer.is_empty();
