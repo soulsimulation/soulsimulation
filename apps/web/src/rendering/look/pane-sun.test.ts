@@ -149,3 +149,14 @@ void test('by night there is no picture: the texture is the lamps\' again', () =
   sun.position.x += 5; frame(1); assert.ok(uVolume.value !== picture); assert.equal(uPaneSunHow.value.x, 0); assert.equal(drawn.length, 1);
   frame(0); assert.ok(uVolume.value === picture); look.dispose(); assert.ok(!uVolume.value);
 });
+
+void test('a pane that another takes the place of, as with levels of detail, leaves the materials: their programs are not linked anew', () => {
+  const a = pane(0, 0.4), b = pane(0, 0.4), { look, scene, frame, drawn } = view('full', a), gone: string[] = [], dispose = THREE.Material.prototype.dispose;
+  THREE.Material.prototype.dispose = function (this: THREE.Material) { gone.push(this.name); dispose.call(this); };
+  try {
+    const before = drawn.length; a.removeFromParent(); scene.add(b); b.updateMatrixWorld(true); look.scan(scene); frame(); frame();
+    assert.ok(drawn.length > before, 'the picture is drawn anew'); assert.equal(gone.join(), '');
+    look.set(false); assert.ok(gone.includes('panes from the sun') && gone.includes('pane colour'), 'none is left over');
+  } finally { THREE.Material.prototype.dispose = dispose; }
+  look.dispose();
+});

@@ -17,7 +17,7 @@ function view(search: string, worlds = {}, tier: 'full' | 'phone' = 'full') {
   const renderer = { renderLists: { get: () => drawn } } as unknown as THREE.WebGLRenderer;
   const look = new LookNext({ worldId: 'w', tier, search, renderer, scene, available: true, worlds });
   const draw = (...meshes: THREE.Mesh[]) => { drawn.opaque = meshes.map((object) => ({ object, material: object.material })); if (look.on) look.collect(); };
-  return { look, scene, draw };
+  return { look, scene, draw, renderer };
 }
 type Shader = Parameters<THREE.Material['onBeforeCompile']>[0];
 /** What three does for a material without a program of its key: its hook over a fresh shader. */
@@ -105,6 +105,16 @@ void test('phones take the groups an entry names for them; the rest of it, and a
   const { phone: _, ...all } = world; assert.equal(view('', { w: all }, 'phone').look.record.glass.rim, 0.123, 'without a list phones take everything');
   assert.deepEqual(resolveLook('full', world), full.record, 'an entry can be read as it stands');
   assert.throws(() => entryFor('full', { phone: ['glas'] } as never), /glas/);
+});
+
+void test('a lost graphics context has come back: the features let go of what they drew and begin again, once', () => {
+  const log: string[] = [], off = registerLookFrame({ id: 'log', start: () => { log.push('start'); return () => log.push('undo'); }, frame: ({ changed }) => log.push(changed ? 'changed' : 'frame') });
+  try {
+    const { look, renderer } = view('?look=next'), pass = () => { (renderer as unknown as { shadowMap: object }).shadowMap = {}; }, now = { light: { setLookScale() {} } } as unknown as LookFrameContext, frame = () => look.frame(now);
+    pass(); frame(); frame(); pass(); frame(); frame();
+    assert.deepEqual(log, ['start', 'changed', 'frame', 'undo', 'start', 'changed', 'frame']);
+    look.dispose();
+  } finally { off(); }
 });
 
 void test('frame features start with the look, hear of a changed record and are undone with it', () => {
