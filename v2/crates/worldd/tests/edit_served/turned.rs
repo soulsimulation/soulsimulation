@@ -1,12 +1,12 @@
 //! #10197: a world made before its tiles were kept in blocks, turned at the one start its operator asked for
-//! (`supervisor::tiles`): it is the same world, wherever the process ends it is the old one or the turned one, whole,
-//! and a world nobody asked for goes on as it was.
+//! (`supervisor::tiles`), and back: it is the same world, wherever the process ends it is the old one or the turned one,
+//! whole, and a world nobody asked for goes on as it was.
 use super::*;
 use replica::effects::{Header, NodeState, Part, State};
 use replica::tree::{F_IN_BLOCKS, mark};
 use sim::log::{FileStore, Log};
 use supervisor::deploy::{as_kept, rollback_check, schemas_said};
-use supervisor::tiles::{self, KEPT, State as Is, Step};
+use supervisor::tiles::{self, Form, KEPT, State as Is, Step};
 
 /// A field of 256 KiB of rows on the ground, kept in blocks where a world keeps its tiles so.
 const FIELD: u64 = 90;
@@ -188,9 +188,28 @@ fn step(w: &Seeded) -> Option<Is> {
 }
 
 fn ask(w: &Seeded) -> std::process::Output {
+    ask_for(w, Form::Blocks)
+}
+
+fn ask_for(w: &Seeded, into: Form) -> std::process::Output {
     let mut c = Command::new(this_build());
-    let c = c.args(["tiles", "--into-blocks", "--dir"]).arg(&w.dir);
+    let into = match into {
+        Form::Blocks => "--into-blocks",
+        Form::OnePiece => "--into-one-piece",
+    };
+    let c = c.args(["tiles", into, "--dir"]).arg(&w.dir);
     c.env_remove("WORLDD_BUILD").output().unwrap()
+}
+
+/// Turns `w` in one start, which ends once it is done.
+fn turn(d: &Path, w: &Seeded, into: Form) -> Step {
+    let said = ask_for(w, into);
+    assert!(said.status.success(), "{said:?}");
+    let up = up(w, &d.join("t"), &[]);
+    let done = ended(w);
+    drop(up);
+    println!("{}: {}", into.name(), done.said);
+    done
 }
 
 /// Whether a rollback to a build from before blocks may take the world.
@@ -313,24 +332,125 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Turned back into one piece it is the same world with everything done since, for the builds from before to go on with;
+/// and once more into blocks, when its operator has taken the first turn's copy away.
+#[test]
+fn i10197_a_turned_world_is_turned_back_and_keeps_what_was_done_since() {
+    let (d, w, actor) = world("turnback");
+    let refused = ask_for(&w, Form::OnePiece);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("tiles.in-one-piece"));
+    assert_eq!(turn(&d, &w, Form::Blocks).state, Is::Turned);
+    let mut e = Edits {
+        w: &w,
+        actor,
+        sequence: 100,
+        planned: 0,
+    };
+    let (s, mut world) = up(&w, &d.join("s"), &[]);
+    let dug = e.rows(vec![row(5, 9), row(63, 9)]);
+    e.done(&mut world, dug);
+    e.done(
+        &mut world,
+        Asked::Batch(vec![wall(&w, -34 * M, 30 * M)], None),
+    );
+    drop((s, world));
+    let was = state(&w);
+    assert!(turned(&w) && !may_go_back(&w));
+
+    assert_eq!(turn(&d, &w, Form::OnePiece).state, Is::Turned);
+    assert!(!turned(&w) && may_go_back(&w));
+    same(&w, "turned back", &was, &state(&w));
+    let copy = tiles::kept(&w.dir);
+    assert!(copy.is_some(), "the first turn's copy stays");
+    // It goes on in one piece.
+    let (s, mut world) = up(&w, &d.join("s"), &[]);
+    let dug = e.rows(vec![row(6, 9)]);
+    e.done(&mut world, dug);
+    e.done(&mut world, Asked::Undo);
+    drop((s, world));
+    same(&w, "turned back and gone on", &was, &state(&w));
+    assert!(!turned(&w) && may_go_back(&w) && step(&w) == Some(Is::Turned));
+
+    let there = turn(&d, &w, Form::Blocks);
+    assert!(there.said.starts_with("tiles.copy-there"), "{}", there.said);
+    assert!(!turned(&w) && may_go_back(&w));
+    std::fs::remove_dir_all(w.dir.join(KEPT)).unwrap();
+    assert_eq!(turn(&d, &w, Form::Blocks).state, Is::Turned);
+    assert!(turned(&w) && !may_go_back(&w));
+    same(&w, "turned a second time", &was, &state(&w));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Tiles that one record cannot hold are not turned back, and it is said how many have to go; nothing changes.
+#[test]
+fn i10197_a_ground_too_large_for_one_piece_is_not_turned_back() {
+    let (d, w, actor) = world("turnlarge");
+    assert_eq!(turn(&d, &w, Form::Blocks).state, Is::Turned);
+    let mut e = Edits {
+        w: &w,
+        actor,
+        sequence: 100,
+        planned: 0,
+    };
+    let (s, mut world) = up(&w, &d.join("s"), &[]);
+    let land = |k: u64| {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(1),
+            Value::Bytes(vec![7; 65_000]),
+        ])
+    };
+    for of in 0..32 {
+        let rows = (0..8).map(|k| land(of * 8 + k)).collect();
+        let laid = e.rows(rows);
+        e.done(&mut world, laid);
+    }
+    drop((s, world));
+    let was = state(&w);
+    let done = turn(&d, &w, Form::OnePiece);
+    assert_eq!(done.state, Is::Refused);
+    assert!(done.said.starts_with("tiles.too-large"), "{}", done.said);
+    assert!(turned(&w) && !may_go_back(&w));
+    same(&w, "too large", &was, &state(&w));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// The process ended at each point of the step: the next start serves the same world, turned where its log says so and
 /// as it was everywhere else, and does not try again by itself.
 #[test]
 fn i10197_a_turn_cut_off_anywhere_leaves_the_world_whole() {
     let (d, w, _) = world("turncut");
-    let was = state(&w);
-    assert!(ask(&w).status.success());
-    let points = [
-        ("begun", false),
-        ("copying", false),
-        ("copied", false),
-        ("tried", false),
-        ("written", false),
-        ("logged", true),
-        ("on-disk", true),
-    ];
-    for (point, done) in points {
-        let t = twin(&d, &w, point);
+    cut_off(
+        &d,
+        &w,
+        Form::Blocks,
+        &["begun", "copying", "copied", "tried", "written"],
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The same of the turn back.
+#[test]
+fn i10197_a_turn_back_cut_off_anywhere_leaves_the_world_whole() {
+    let (d, w, _) = world("backcut");
+    assert_eq!(turn(&d, &w, Form::Blocks).state, Is::Turned);
+    cut_off(
+        &d,
+        &w,
+        Form::OnePiece,
+        &["begun", "copied", "tried", "written"],
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+fn cut_off(d: &Path, w: &Seeded, into: Form, before: &[&str]) {
+    let was = state(w);
+    assert!(ask_for(w, into).status.success());
+    let to = into == Form::Blocks;
+    let points = before.iter().map(|p| (*p, false));
+    for (point, done) in points.chain([("logged", true), ("on-disk", true)]) {
+        let t = twin(d, w, point);
         let stop = format!("stop:{point}");
         let envs = [("WORLDD_TEST_TURN", stop.as_str())];
         let mut s = serve_by(this_build(), &t, &d.join("s"), None, &[], &envs);
@@ -341,29 +461,32 @@ fn i10197_a_turn_cut_off_anywhere_leaves_the_world_whole() {
         }
         drop(s);
         println!("{point}: left {:?}", step(&t));
-        same(&w, point, &was, &state(&t));
-        assert_eq!(turned(&t), done, "{point}: what the log says");
-        assert!(may_go_back(&t) || done || point == "written", "{point}");
+        same(w, point, &was, &state(&t));
+        assert_eq!(turned(&t) == to, done, "{point}: what the log says");
+        assert!(
+            !may_go_back(&t) || !turned(&t),
+            "{point}: a build from before cannot read it"
+        );
         drop(up(&t, &d.join("s"), &[]));
         let is = Step::read(&t.dir).unwrap().unwrap();
         println!("{point}: then {:?}: {}", is.state, is.said);
         assert_eq!(is.state == Is::Turned, done, "{point}");
-        assert_eq!(turned(&t), done, "{point}: not tried again");
-        assert_eq!(may_go_back(&t), !done, "{point}");
-        assert_eq!(tiles::kept(&t.dir).is_some(), done, "{point}: the copy");
-        same(&w, point, &was, &state(&t));
+        assert_eq!(turned(&t) == to, done, "{point}: not tried again");
+        assert_eq!(may_go_back(&t), !turned(&t), "{point}");
+        let copy = tiles::kept(&t.dir).is_some();
+        assert_eq!(copy, done || !to, "{point}: the copy");
+        same(w, point, &was, &state(&t));
         if !done {
             // Asked again, it is done.
-            assert!(ask(&t).status.success(), "{point}");
+            assert!(ask_for(&t, into).status.success(), "{point}");
             let up = up(&t, &d.join("s"), &[]);
             assert_eq!(ended(&t).state, Is::Turned, "{point}");
             drop(up);
-            assert!(turned(&t), "{point}");
-            same(&w, point, &was, &state(&t));
+            assert_eq!(turned(&t), to, "{point}");
+            same(w, point, &was, &state(&t));
         }
         std::fs::remove_dir_all(&t.dir).unwrap();
     }
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// What fails before the word is written, a disk with no room among it, leaves the world serving as it was; and an ask
@@ -392,8 +515,14 @@ fn i10197_a_turn_that_cannot_be_done_is_refused_and_the_world_serves_as_it_was()
     let pin = supervisor::build_hash(&std::fs::read(this_build()).unwrap());
     assert_eq!(asked.build, replica::encode::to_hex(&pin));
     let others = [
-        ("another world's", Step::asked("0-0-1", &asked.build)),
-        ("another build's", Step::asked(&asked.world, "00")),
+        (
+            "another world's",
+            Step::asked(Form::Blocks, "0-0-1", &asked.build),
+        ),
+        (
+            "another build's",
+            Step::asked(Form::Blocks, &asked.world, "00"),
+        ),
     ];
     for (what, other) in others {
         let t = twin(&d, &w, "other");
