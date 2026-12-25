@@ -1042,8 +1042,8 @@ fn rows_change(
             .handle(node)
             .and_then(|h| tree.node(h))
             .and_then(|n| n.fields().get(&on));
-        if let Some(rows) = held.and_then(|now| replica::edit::rows_changed(now, rows)) {
-            return Ok((!rows.is_empty()).then(|| change(rows, None)));
+        if let Some((rows, len)) = held.and_then(|now| tree.rows_changed(on, now, rows)) {
+            return Ok((!rows.is_empty()).then(|| change(rows, len)));
         }
     }
     let now = field(tree, fields, node, on);
@@ -1351,7 +1351,7 @@ mod doorway_lowering_tests {
 
     /// #10197: rows put into a field that nothing else in the batch has to do with are worked out of the rows alone
     /// (`replica::edit::rows_changed`), and come to the same change as where something may read the field later, which
-    /// makes it anew. Rows that replace go the first way, a row added goes the second.
+    /// makes it anew: rows that replace, and rows added (#10541), which only a field in blocks is written as.
     #[test]
     fn a_change_of_rows_is_the_same_whether_the_field_is_made_anew_or_not() {
         let (tree, _, node) = counted();
@@ -1360,7 +1360,8 @@ mod doorway_lowering_tests {
             (vec![count(3, 2), count(0, 1)], true, true),
             (vec![count(2, 0), count(1, 5)], true, true),
             (vec![count(1, 0)], true, false),
-            (vec![count(9, 1)], false, true),
+            (vec![count(9, 1)], true, true),
+            (vec![count(9, 1), count(1, 5)], true, true),
         ] {
             let change = |read_later| {
                 let at = (0, node, COUNTS);
