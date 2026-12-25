@@ -92,7 +92,7 @@ try {
     const a = await run('ada', 'act', 'drive:highway-111'); await sleep(2000);
     let out = null, end = null;
     for (const t = Date.now(); Date.now() - t < 420_000 && !out && !end;) { const r = await at.bo.cli('act', 'rise', '--wait'); if (r.ok) out = r; else await sleep(300); end = await over(a.sequence); }
-    if (out && !/completed/.test(end ?? '')) { await sleep(1500); end ??= await over(a.sequence); }
+    for (let n = 0; out && !end && n < 10; n++) { await sleep(700); end = await over(a.sequence); } // the driver's end comes a beat or two after
     if (out && /completed/.test(end ?? '')) { line('NOT SHOWN: Bo got out at the place itself, there was no stand on the way'); await run('bo', 'act', `board:${car}`, '--wait'); }
     else if (out) {
       line('Bo got out at a stand between two pieces'); for (let n = 0; n < 40 && !end; n++) { await sleep(700); end = await over(a.sequence); }

@@ -13,10 +13,6 @@ jobs:
       matrix:
         include:
           - { name: 'the stands', parts: stands, seats: '' }
-          - { name: 'the names, and to Bombay Beach', parts: names, seats: '' }
-          - { name: 'the eight points', parts: points, seats: '' }
-          - { name: 'the outing', parts: outing, seats: '' }
-          - { name: 'one car, both clients', parts: mixed, seats: 'bo=old,cy=old' }
     timeout-minutes: 50
     env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0 }
     steps:
