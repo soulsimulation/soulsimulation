@@ -30,6 +30,7 @@ use sim::activity::carry::{Carry, Fixed, Quad};
 use sim::controller::Controller;
 
 use crate::assembly::Stated;
+use crate::bodies::ON_PLACE;
 
 use super::{Engine, body_class, body_room, class_radius, holds_on};
 use skills::route::AT_SPOT;
@@ -74,9 +75,9 @@ pub(super) struct Errand {
 enum State {
     /// The way thread has question `number`.
     Asked(u64),
-    /// Walking the way: its poses, the next to go to, and what the crew has done to stand square at the last one: turned
-    /// there, and gone onto its very point.
-    Walking(Vec<Ends>, usize, [bool; 2]),
+    /// Walking the way: its poses, the next to go to, and what the crew has done there: to stand square at the last one
+    /// turned, and gone onto its very point; and been sent to it from beside it ([`ON_PLACE`]).
+    Walking(Vec<Ends>, usize, [bool; 3]),
     /// Proven that there is none, with what the search read.
     Blocked(Stated, Option<Vec3>, Read),
     /// Nothing asked: walked to its end, or the search gave up.
@@ -150,7 +151,7 @@ impl Engine {
         r.state = match way {
             Ok(poses) => {
                 r.found += 1;
-                State::Walking(poses, 1, [false; 2])
+                State::Walking(poses, 1, [false; 3])
             }
             Err(why) => {
                 let stood = match why.tested {
@@ -346,6 +347,34 @@ impl Engine {
         Some((versions.clone(), carries.clone(), standing))
     }
 
+    /// #9142: a walk of `crew`'s front to `off` ended off that point. Where that is the next pose of its way, what keeps a
+    /// body from standing there (a ladder ends near it) need not keep the crew from the pose after: from where it stands it
+    /// goes on to that one, if the walk there is clear. Else, and at the last pose, it waits as anyone off its place.
+    pub(super) fn past_off(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        errand: Errand,
+        at: (Vec3, Vec3),
+        off: Vec3,
+    ) {
+        let walks = self.routes.get(&crew).filter(|r| r.errand == errand);
+        let Some(State::Walking(poses, next, _)) = walks.map(|r| &r.state) else {
+            return;
+        };
+        let Some((&to, &on)) = poses.get(*next).zip(poses.get(*next + 1)) else {
+            return;
+        };
+        if [off.x, off.z] == to.0
+            && self.way_clear(tree, c, crew, errand, at, on) == Some(true)
+            && let Some(State::Walking(_, next, done)) =
+                self.routes.get_mut(&crew).map(|r| &mut r.state)
+        {
+            (*next, *done) = (*next + 1, [false; 3]);
+        }
+    }
+
     /// What `crew`, standing with its part for `errand` and its ends at `at`, does before anything else is asked of it.
     pub(super) fn on_route(
         &mut self,
@@ -371,7 +400,7 @@ impl Engine {
             let back = |e: &Ends| [e.1[0] - e.0[0], e.1[1] - e.0[1]];
             near(back(a), back(b), SQUARE)
         };
-        let to = match &mut r.state {
+        let (mut to, after) = match &mut r.state {
             State::Asked(_) => return Next::Wait,
             State::Free => return Next::Free,
             State::Blocked(why, stood, read) => {
@@ -386,7 +415,7 @@ impl Engine {
             }
             State::Walking(poses, next, done) => {
                 while let Some(e) = poses.get(*next) {
-                    let [turned, gone] = *done;
+                    let [turned, gone, _] = *done;
                     let last = *next + 1 == poses.len();
                     let (askew, beside) = (!square(e, &ends), !near(e.0, ends.0, SQUARE));
                     if !near(e.0, ends.0, AT_SPOT)
@@ -395,10 +424,10 @@ impl Engine {
                     {
                         break;
                     }
-                    (*next, *done) = (*next + 1, [false; 2]);
+                    (*next, *done) = (*next + 1, [false; 3]);
                 }
                 match poses.get(*next) {
-                    Some(e) => *e,
+                    Some(e) => (*e, poses.get(*next + 1).copied()),
                     None => {
                         r.state = State::Free;
                         return Next::Free;
@@ -406,6 +435,27 @@ impl Engine {
                 }
             }
         };
+        // #9142: where nobody may stand at a pose (a ladder ends there), its walk ends beside it, and one sent again ends
+        // there too. From there the crew goes on to the next pose where that is clear; else its way is searched anew.
+        let beside = !near(to.0, ends.0, AT_SPOT) && near(to.0, ends.0, ON_PLACE);
+        let sent = matches!(
+            self.routes.get(&crew).map(|r| &r.state),
+            Some(State::Walking(.., [_, _, true]))
+        );
+        if beside && sent {
+            let on =
+                after.filter(|on| self.way_clear(tree, c, crew, errand, at, *on) == Some(true));
+            match (on, self.routes.get_mut(&crew).map(|r| &mut r.state)) {
+                (Some(on), Some(State::Walking(_, next, done))) => {
+                    (*next, *done) = (*next + 1, [false; 3]);
+                    to = on;
+                }
+                _ => {
+                    self.route_over(crew);
+                    return Next::Free;
+                }
+            }
+        }
         // A walk of the way that was held up (`souls:crew-held-up`) is not sent again: its way is searched from here, or,
         // where a body that may go by held it up, the crew holds and gives up as on a straight walk (#9201).
         let held = matches!(self.build_waits.get(&crew), Some(super::steps::BuildWait::Held(_, p, _)) if [p.x, p.z] == to.0);
@@ -428,15 +478,16 @@ impl Engine {
             }
         };
         if !near(to.0, ends.0, AT_SPOT) {
+            done[2] = near(to.0, ends.0, ON_PLACE);
             return go;
         }
         // It is there: it turns once, then goes onto the very point once.
         match done {
-            [false, _] if !square(&to, &ends) => {
+            [false, ..] if !square(&to, &ends) => {
                 done[0] = true;
                 Next::Turn(h)
             }
-            [_, false] => {
+            [_, false, _] => {
                 done[1] = true;
                 go
             }
@@ -816,6 +867,66 @@ mod tests {
             e.on_route(&tree, &c, crew, errand, at(0, 20_000), 0),
             Next::Free
         ));
+    }
+
+    /// #9142: a walk to a pose where nobody may stand ends 99 mm beside it, however often it is sent. Sent once more from
+    /// there, the crew goes on to the next pose; where a post bars that, its way is searched anew. Before, it was sent to
+    /// the same pose for good, and nothing said so.
+    #[test]
+    fn a_way_goes_on_from_beside_a_pose_where_nobody_may_stand() {
+        let pose = |z: i64| -> Ends { ([1_500_000, z], [-1_500_000, z]) };
+        for (first, goes_on) in [(3 * M, true), (M, false)] {
+            let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
+            let _ = sent(&mut e, &tree, &c, crew, errand);
+            let asked = e.routes_asked();
+            let poses = vec![asked[0].ask.from, pose(first), pose(5 * M)];
+            e.route_back(&tree, &asked[0], Ok(poses));
+            let at = (
+                Vec3::new(1_500_000, 0, first - 99_000),
+                Vec3::new(-1_500_000, 0, first - 99_000),
+            );
+            let mut next = || e.on_route(&tree, &c, crew, errand, at, 0);
+            assert!(matches!(next(), Next::Go(p, _) if [p.x, p.z] == pose(first).0));
+            match next() {
+                Next::Go(p, _) => assert!(goes_on && [p.x, p.z] == pose(5 * M).0, "{p:?}"),
+                Next::Free => assert!(!goes_on, "searched anew"),
+                _ => panic!("neither on nor anew"),
+            }
+        }
+    }
+
+    /// #9142: a walk to a pose near a ladder's end ends 400 mm beside it, farther than one is off its place. Known to have
+    /// ended there, the crew goes on to the next pose. While the walk still goes, where a post bars the next one, and at
+    /// the last pose, it is sent where it was: it waits there as before.
+    #[test]
+    fn i9142_a_way_goes_on_from_where_its_walk_ended_off_a_pose() {
+        let pose = |z: i64| -> Ends { ([1_500_000, z], [-1_500_000, z]) };
+        for (first, more, off, goes_on) in [
+            (3_500_000, true, true, true),
+            (3_500_000, true, false, false),
+            (M, true, true, false),
+            (3_500_000, false, true, false),
+        ] {
+            let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
+            let _ = sent(&mut e, &tree, &c, crew, errand);
+            let asked = e.routes_asked();
+            let mut poses = vec![asked[0].ask.from, pose(first)];
+            poses.extend(more.then(|| pose(5 * M)));
+            e.route_back(&tree, &asked[0], Ok(poses));
+            let at = (
+                Vec3::new(1_500_000, 0, first - 400_000),
+                Vec3::new(-1_500_000, 0, first - 400_000),
+            );
+            if off {
+                let to = Vec3::new(1_500_000, 0, first);
+                e.past_off(&tree, &c, crew, errand, at, to);
+            }
+            let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, at, 0) else {
+                panic!("{first}, {more}, {off}: not sent on");
+            };
+            let to = if goes_on { pose(5 * M) } else { pose(first) };
+            assert_eq!([p.x, p.z], to.0, "{first}, {more}, {off}");
+        }
     }
 
     /// A post put on the way since it was found: the crew is not sent into it, and its way is asked again, three times a
