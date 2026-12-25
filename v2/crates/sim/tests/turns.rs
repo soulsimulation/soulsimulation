@@ -1367,6 +1367,70 @@ fn i10258_a_turn_not_used_at_a_step_passes_on() {
     }
 }
 
+/// #10258: a direction in which nobody can land passes the turn on after [`SHUT`], at a stair, a ladder and a doorway,
+/// narrow or wide, as at a step. Not when nobody could land the other way either: then it changes after `RUN_TIME`, as
+/// ever.
+#[test]
+fn i10258_a_direction_nobody_can_land_in_passes_the_turn_on() {
+    use sim::links::turns::{RUN_TIME, SHUT};
+    let (t, _) = town();
+    let mut l = t
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .find(|l| l.kind == Kind::Doorway)
+        .expect("a doorway")
+        .clone();
+    // Two wait at end 0, so it has the first turn, and one at end 1.
+    let waiting = [
+        vec![(300_000, id(1)), (900_000, id(2))],
+        vec![(300_000, id(3))],
+    ];
+    // When the direction first changes, with the room each end has at a time.
+    let changes = |l: &sim::links::Link, room: &dyn Fn(Micros) -> [bool; 2]| {
+        let mut turns = Turns::new();
+        for k in 0..=RUN_TIME / TICK {
+            let f = Facts {
+                waiting: waiting.clone(),
+                inside: Vec::new(),
+                room: room(k * TICK),
+            };
+            turns.write(l.owner, l, &f, k * TICK).unwrap();
+            let s = turns.state(l).unwrap();
+            if s.dir == Some(1) {
+                return (k * TICK, s.granted);
+            }
+            assert_eq!(s.granted, None, "nobody is let in toward a taken landing");
+        }
+        panic!("it never changes");
+    };
+    for (kind, width) in [
+        (Kind::Stairs, 1_000_000),
+        (Kind::Ladder, 600_000),
+        (Kind::Doorway, 900_000),
+        (Kind::Doorway, 1_600_000),
+        (Kind::Step, 3_200_000),
+    ] {
+        (l.kind, l.width) = (kind, width);
+        let what = format!("{kind:?} {} mm wide", width / 1000);
+        assert_eq!(
+            changes(&l, &|_| [true, false]),
+            (SHUT, Some(id(3))),
+            "{what}: the far end taken all along"
+        );
+        assert_eq!(
+            changes(&l, &|_| [false, false]),
+            (RUN_TIME, None),
+            "{what}: both ends taken"
+        );
+        assert_eq!(
+            changes(&l, &|at| [at >= 5_000_000, false]),
+            (5_000_000, Some(id(3))),
+            "{what}: the near end comes free"
+        );
+    }
+}
+
 /// #6911 (review of #6919): every walker let in at one end is walled in, and more such walkers keep coming there, one
 /// every 15 s; walkers come to the other end too. A turn taken back counts against its run, so the other end, waiting,
 /// is let in within `RUN_TIME` + `HELD` each time, and every walker there that came in time crosses.
@@ -1941,6 +2005,26 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
 /// every change started the walkers' clocks again, and both stood there for ever.
 #[test]
 fn i10258_where_somebody_stays_by_each_end_every_walk_ends() {
+    let told = by_each_end(None);
+    assert!(told > 0, "somebody is told");
+}
+
+/// #10258: as above, and one of the two who stay goes away after 12 to 14 s, whichever end's turn it is then: the walker
+/// who lands there arrives. Before, the turn stayed with the other side, which had nowhere to land, until 20 s, and both
+/// were told at 15 s that they came no nearer.
+#[test]
+fn i10258_a_landing_that_comes_free_is_used_whoevers_turn_it_is() {
+    for end in 0..2 {
+        for after in [12_000_000, 13_000_000, 14_000_000] {
+            by_each_end(Some((end, after)));
+        }
+    }
+}
+
+/// Somebody who stays 0.3 m from each end of every link taken in turns, and one walker over it each way. With `leaves`
+/// the one by that end goes away after that time (µs). Every walk ends, and the walker who lands where nobody stands
+/// arrives; the others are told why. How many were told.
+fn by_each_end(leaves: Option<(usize, Micros)>) -> usize {
     use sim::links::turns::narrow;
     let (first, _) = town();
     let links: Vec<_> = first
@@ -2000,18 +2084,30 @@ fn i10258_where_somebody_stays_by_each_end_every_walk_ends() {
         }
         let mut ticks = 0;
         while ticks < 1_200 && !ladder.done(&c) {
+            if let Some((end, after)) = leaves
+                && ticks == after / TICK
+            {
+                let gone = id(50 + end as u64);
+                c.staying.remove(&gone);
+                c.controller.remove(gone);
+                c.forget(gone);
+                c.fields.remove(&gone);
+            }
             ladder
                 .step(&mut c, &mut t)
                 .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
             ticks += 1;
         }
+        let came = [1, 2].map(|k| arrived(&c, id(k)).is_some());
         println!(
-            "#10258 somebody by each end, {:?} {} mm wide: ended after {ticks} ticks, arrived {:?}",
+            "#10258 somebody by each end, {leaves:?} leaves, {:?} {} mm wide: ended after {ticks} ticks, arrived {came:?}",
             l.kind,
             l.width / 1000,
-            [1, 2].map(|k| arrived(&c, id(k)).is_some())
         );
         assert!(ladder.done(&c), "every walk ends: {:?}", l.kind);
+        // Walker 1 lands at end 1, walker 2 at end 0.
+        let free = [1, 0].map(|end| leaves.is_some_and(|l| l.0 == end));
+        assert_eq!(came, free, "{:?}: arrives where nobody stands", l.kind);
         for e in &ladder.log {
             if let Rung::Ended { detail, .. } = &e.rung {
                 assert!(
@@ -2029,5 +2125,5 @@ fn i10258_where_somebody_stays_by_each_end_every_walk_ends() {
         kinds.contains("Stairs") && kinds.contains("Doorway"),
         "a stair and a doorway tried: {kinds:?}"
     );
-    assert!(told > 0, "somebody is told");
+    told
 }
