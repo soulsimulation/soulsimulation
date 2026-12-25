@@ -52,19 +52,19 @@ const WEATHER = /* glsl */`
     float f=wide/.2,rib=abs(fract(f)-.5)*2.,near2=1.-smoothstep(.03,.1,px),roof=0.,sheet=floor(wide/1.22),one=oldHash(vec2(sheet,floor(dot(vEdenW.xz,vec2(1.))/9.)));
     if(lying>.5){ // which roof this is: where its kit stands in the world, from the turn between the kit's metres and the world's, so that no sheet is cut in two
      vec2 dl=dFdx(L.xz),dw=dFdx(vEdenW.xz),dl2=dFdy(L.xz);if(dot(dl2,dl2)>dot(dl,dl)){dl=dl2;dw=dFdy(vEdenW.xz);}
-     vec2 turn=normalize(vec2(dot(dl,dw),dl.x*dw.y-dl.y*dw.x)+vec2(1e-12,0.)),stand=vEdenW.xz-vec2(turn.x*L.x-turn.y*L.z,turn.y*L.x+turn.x*L.z);roof=oldHash(floor(stand/4.)+5.)*89.;
-     sheet=floor(L.z/1.22)+7.*floor(L.x/1.9);one=oldHash(vec2(sheet,roof));f=L.x/.2;rib=abs(fract(f)-.5)*2.;}
+     vec2 turn=normalize(vec2(dot(dl,dw),dl.x*dw.y-dl.y*dw.x)+vec2(1e-12,0.)),stand=vEdenW.xz-vec2(turn.x*L.x-turn.y*L.z,turn.y*L.x+turn.x*L.z);roof=dot(stand,vec2(.137,.093)); // it is a little uncertain: what follows from it changes smoothly, or a roof speckles
+     sheet=floor(L.z/1.22)+7.*floor(L.x/1.9);one=abs(fract(oldHash(vec2(sheet,3.))+roof)-.5)*2.;f=L.x/.2;rib=abs(fract(f)-.5)*2.;}
     float seam=lying>.5?min(abs(fract(L.z/1.22)-.5),1.):abs(fract(wide/1.22)-.5);seam=smoothstep(.5-.012-px*1.2,.5,seam)*(1.-smoothstep(.05,.3,px));
     c*=.9+.16*one;if(lying>.5&&one>.8)c=mix(c,one>.9?vec3(.035,.033,.032):vec3(.25,.25,.24),.75); // a sheet put on later, or a square of tar
     c*=1.-.22*smoothstep(.55,.95,rib)*near2;edenBump=rib*.006;edenBumpAmt=near*near2;
     rust=smoothstep(.57,.72,runs*.5+broad*.3+mid*.2+seam*.12);rust=max(rust*.85,smoothstep(.5,.62,mid*.5+fine*.3+broad*.2)*(1.-smoothstep(.05,.35,h))*.8*(1.-lying));
     
-    if(lying>.5){float aged=oldHash(vec2(sheet+31.,roof)),run2=oldNoise(L.xz+aged*7.,vec2(.13,1.9),px); // a roof: one sheet more than the next, in long runs down its ribs, never in blots
+    if(lying>.5){float aged=abs(fract(oldHash(vec2(sheet+31.,9.))+roof*1.7)-.5)*2.,run2=oldNoise(L.xz+aged*7.,vec2(.13,1.9),px); // a roof: one sheet more than the next, in long runs down its ribs, never in blots
      rust=.7*smoothstep(.42,.95,aged*.4+run2*.28+broad*.2+mid*.12);}
     c*=1.-.45*seam;shine=1.15;
    }else if(kind<2.5){ // plaster: stains, thin cracks, places where it came off the blocks
     float bend=(mid-.5)*.42+(fine-.5)*.09,line=abs(oldNoise(s+bend,vec2(1.05),px)-.5),crack=(1.-smoothstep(.001+px*.4,.005+px,line))*(.35+.65*grit)*smoothstep(.45,.62,broad)*(1.-smoothstep(.02,.07,px))*(1.-lying);
-    float off=smoothstep(.66,.69,broad*.5+mid*.38+fine*.12)*(1.-lying);vec2 b=vec2(wide/.4+.5*floor(h/.2),h/.2);vec2 j=min(fract(b),1.-fract(b))*vec2(.4,.2);
+    float off=smoothstep(.685,.715,broad*.5+mid*.38+fine*.12)*(1.-lying);vec2 b=vec2(wide/.4+.5*floor(h/.2),h/.2);vec2 j=min(fract(b),1.-fract(b))*vec2(.4,.2);
     vec3 block=vec3(.30,.26,.21)*(.8+.4*fine)*(1.-.35*(1.-smoothstep(.008,.016+px,min(j.x,j.y))));
     c*=.9+.13*runs+.07*grit;c=mix(c,block,off);c*=1.-.45*crack;edenBump=-off*.012-crack*.004+grit*.0012;edenBumpAmt=near;
    }else if(kind<3.5){ // wood: boards gone grey, paint left here and there
