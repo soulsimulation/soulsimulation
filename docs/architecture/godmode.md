@@ -109,6 +109,11 @@ one waits for the owner's review and is not served. A model's walkable tops are 
 child process and answered as `geometry.floors` rows the creator may copy into a kind. The budget: a model at most
 3 MB and 80,000 triangles with every texture inside it and at most 2,048 px, a picture at most 2 MB.
 
+`GET /v2/uploads` lists the world's uploads, each with its `use`: `now` when a kind names it, `past` when only the
+world's recorded past does, else `unused` (`unknown` until the world has said). A file the past needs is not removed
+(`upload.in-past`) unless the creator says that replays may lose it, and takes no room of the world's 200 files. One that
+is gone comes back, under the same hash, when the same file is uploaded again.
+
 ## Kinds of one's own
 
 `define <record.json>` keeps a `souls-entry/1` record (the format of `content/kinds`) in the world as a `souls:kind`

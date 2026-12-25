@@ -20,14 +20,26 @@
 //!   `most_bytes`) before its check's child process starts, its body's length counted as its size (the kept bytes are
 //!   never more). The same file sent again (its body this gateway kept already, or a clean file the folder holds)
 //!   counts nothing and is not refused.
+//! - **What the recorded past needs** (`replica::history::uploads`): the world writes beside this folder which uploads
+//!   a kind ever named, and up to when that is whole. A file the past needs and no kind names now is kept, since a
+//!   replay still draws it, and is counted apart: up to [`MOST_PAST_BYTES`] of them (`--uploads-most-past-bytes <n>`)
+//!   take nothing from the quota, neither files nor bytes, and what they hold over that counts as the quota's bytes, so
+//!   one world still cannot fill the disk. Nothing is removed for it. A file the past needs that is no longer here is
+//!   taken again whatever the quota says. The world is asked which files are only the past's when the quota would
+//!   refuse or the figures are told; while it does not say, every file counts as the present's.
 //! - **`GET /v2/uploads`** (the creator's token): the world's files, each `{"hash", "format", "bytes", "state":
-//!   "allowed" | "held"}`, with the quota's figures. **`DELETE /v2/uploads/<hash>`** (the creator's token) removes one
+//!   "allowed" | "held"}`, an allowed one with its `use`: `now` (a kind names it), `past` (only the recorded past
+//!   does), `unused`, or `unknown` while the world has not said; with the quota's figures, and the past's
+//!   (`past_files`, `past_bytes`, `most_past_bytes`). **`DELETE /v2/uploads/<hash>`** (the creator's token) removes one
 //!   and frees its share of the quota, unless a kind the world defines names it (`looks.model: "upload:<hash>"`, read
 //!   from the world's own definitions over the sync link): `upload.in-use` (409), naming the kind; `upload.unknown`
-//!   (404) for a file the world does not hold; `upload.unchecked` (503) when the world did not say which kinds name it,
-//!   or an edit naming it passed here and may still reach the world, and nothing is removed. A helper's token
-//!   (`/v2/creator-helper`) neither lists nor removes. A removed file is no longer served here, but copies already served may stay in caches
-//!   for up to a year (`GET /v2/uploads/<hash>` is immutable): the answer says so.
+//!   (404) for a file the world does not hold; `upload.in-past` (409) for one only the recorded past needs, unless the
+//!   request's body is `{"past": "lose"}`: replays draw that thing without its model from then on; `upload.unchecked`
+//!   (503) when the world did not say which kinds name it or what its past needs, or not yet since an edit named it
+//!   here or this program started, or an edit naming it passed here and may still reach the world, and nothing is
+//!   removed. A helper's token (`/v2/creator-helper`) neither lists nor removes. A removed file is no longer served
+//!   here, but copies already served may stay in caches for up to a year (`GET /v2/uploads/<hash>` is immutable): the
+//!   answer says so.
 //! - **`GET /v2/uploads/<hash>`** serves an allowed upload's bytes, with their type and a year's immutable caching
 //!   (the bytes are their hash's); held, removed or unknown is 404. No sign-in: a page draws what a world shows.
 //! - **One at a time:** checks run on a blocking thread, one upload at a time per gateway, each logged with its size,
@@ -69,6 +81,7 @@ use replica::edit::Op;
 use replica::edit::wire::{VERB, read as read_edit};
 use replica::effects::Actor;
 use replica::encode::{Value, to_hex};
+use replica::history::uploads::{self as history, Past, is_hash, model_of, named_in};
 use replica::ids::{Minter, Scope};
 use replica::intents::Intent;
 use replica::kinds::defined;
@@ -87,6 +100,8 @@ pub const LIST: &str = "/v2/uploads";
 pub const MOST_FILES: u64 = 200;
 /// The world's quota by default (#6471): bytes, allowed and held together.
 pub const MOST_BYTES: u64 = 200_000_000;
+/// The most bytes of files only the recorded past needs that take nothing from the quota, by default.
+pub const MOST_PAST_BYTES: u64 = 200_000_000;
 /// The most bodies this gateway remembers it kept, to know the same file sent again before its check.
 const SENT_KEPT: usize = 4_096;
 /// What a removal's answer says of the copies already served.
@@ -107,6 +122,9 @@ pub struct Uploads {
     /// The SHA-256 of each body this gateway kept, and the hash it was kept under (at most [`SENT_KEPT`]).
     sent: Mutex<std::collections::BTreeMap<[u8; 32], String>>,
     naming: Mutex<Naming>,
+    /// Where the world writes what its recorded past needs, and the most bytes of that counted apart.
+    past: PathBuf,
+    past_most: u64,
 }
 
 /// The longest an edit naming an upload keeps it from removal after it passed here, µs, whatever its expiry says.
@@ -122,6 +140,9 @@ struct Naming {
     removing: BTreeSet<String>,
     /// Each hash an edit that passed here named, and until when (unix µs) that edit may still reach the world.
     named: BTreeMap<String, i64>,
+    /// The latest such time of those dropped since, or when this gateway started: an edit it knows nothing of may have
+    /// named any upload until then.
+    dropped: i64,
 }
 
 impl Naming {
@@ -131,7 +152,13 @@ impl Naming {
         if hashes.iter().any(|h| self.removing.contains(*h)) {
             return false;
         }
-        self.named.retain(|_, until| *until > now);
+        let dropped = &mut self.dropped;
+        self.named.retain(|_, until| {
+            if *until <= now {
+                *dropped = (*dropped).max(*until);
+            }
+            *until > now
+        });
         let until = expiry
             .min(now.saturating_add(NAMED_MOST_US))
             .saturating_add(NAMED_SLACK_US);
@@ -150,6 +177,13 @@ impl Naming {
     /// Until when an edit that passed here may still name `hash`, when that is after `now`.
     fn named_until(&self, hash: &str, now: i64) -> Option<i64> {
         self.named.get(hash).copied().filter(|u| *u > now)
+    }
+
+    /// The last time (unix µs) an edit naming `hash` may have reached the world, as far as this gateway knows: what
+    /// the world wrote of its past after that holds the hash, if any did.
+    fn known_from(&self, hash: &str) -> i64 {
+        let named = self.named.get(hash).copied().unwrap_or(i64::MIN);
+        named.max(self.dropped)
     }
 }
 
@@ -196,6 +230,10 @@ impl Uploads {
         for folder in [dir.to_owned(), dir.join("held")] {
             count_folder(&folder, &mut store)?;
         }
+        let naming = Naming {
+            dropped: crate::socket::unix_us(),
+            ..Naming::default()
+        };
         Ok(Uploads {
             dir: dir.to_owned(),
             store: Mutex::new(store),
@@ -203,14 +241,16 @@ impl Uploads {
             tops: Mutex::new(tops::Cache::new()),
             measuring: Mutex::new(()),
             sent: Mutex::new(std::collections::BTreeMap::new()),
-            naming: Mutex::new(Naming::default()),
+            naming: Mutex::new(naming),
+            past: history::beside(dir),
+            past_most: MOST_PAST_BYTES,
         })
     }
 
     /// Removes the file at `path` and counts the folders again into a fresh store with the same limits and hold point,
     /// so the quota is what the folder holds (#6583's rule); both under the store's lock, under which every upload is
-    /// counted and written, so no upload is half kept meanwhile. The quota's figures after it.
-    fn remove_file(&self, path: &Path) -> Result<(WorldLimits, WorldLimits), String> {
+    /// counted and written, so no upload is half kept meanwhile. The quota's figures after it, `apart` counted apart.
+    fn remove_file(&self, path: &Path, apart: BTreeSet<String>) -> Result<Figures, String> {
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         std::fs::remove_file(path).map_err(|e| format!("not removed: {e}"))?;
         let minter = Minter::new(Scope([0x55; 16]));
@@ -227,7 +267,29 @@ impl Uploads {
         } else {
             *store = fresh;
         }
-        Ok((store.used(), store.limits))
+        Ok(self.figures(&mut store, apart))
+    }
+
+    /// What the quota counts in `store`, the files `apart` counted apart.
+    fn figures(&self, store: &mut Store, apart: BTreeSet<String>) -> Figures {
+        store.count_apart(apart, self.past_most);
+        Figures {
+            used: store.used(),
+            most: store.limits,
+            past: store.used_apart(),
+            past_most: self.past_most,
+        }
+    }
+
+    /// What the world last wrote of its recorded past; `None` when it wrote nothing whole.
+    fn past(&self) -> Option<Past> {
+        history::read(&std::fs::read_to_string(&self.past).ok()?)
+    }
+
+    /// Whether `past` is new enough to say that no recorded minute needs `hash` when it does not name it.
+    fn settled(&self, past: &Past, hash: &str) -> bool {
+        let naming = self.naming.lock().unwrap_or_else(|e| e.into_inner());
+        past.to > naming.known_from(hash)
     }
 
     /// Whether `body` is a file the world holds already: one this gateway kept (by its body) and still holds, or a
@@ -263,6 +325,15 @@ impl Uploads {
         self
     }
 
+    /// These uploads with at most `bytes` of what only the recorded past needs counted apart, in place of
+    /// [`MOST_PAST_BYTES`].
+    pub fn with_past_most(self, bytes: u64) -> Uploads {
+        Uploads {
+            past_most: bytes,
+            ..self
+        }
+    }
+
     /// What the world's limits count now: files, and their bytes.
     pub fn used(&self) -> WorldLimits {
         self.store.lock().unwrap_or_else(|e| e.into_inner()).used()
@@ -292,15 +363,6 @@ impl Uploads {
             _ => kept.keep(key, answer),
         }
     }
-}
-
-/// Whether `name` is a hash as a file here is named: `1220` and 64 lowercase hex digits.
-fn is_hash(name: &str) -> bool {
-    name.len() == 68
-        && name.starts_with("1220")
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Counts the hash-named regular files of `folder` into `store`, and removes the `<hash>.part` files a crash left. An
@@ -349,12 +411,22 @@ pub fn limits(arg: impl Fn(&str) -> Option<String>) -> Result<WorldLimits, Strin
         ("--uploads-most-bytes", &mut limits.bytes),
     ] {
         if let Some(v) = arg(name) {
-            *to = v
-                .parse()
-                .map_err(|_| format!("{name} is a whole number, not {v:?}"))?;
+            *to = whole(name, &v)?;
         }
     }
     Ok(limits)
+}
+
+/// The most bytes of what only the recorded past needs that are counted apart, from the gateway's arguments:
+/// `--uploads-most-past-bytes <n>`, [`MOST_PAST_BYTES`] when absent.
+pub fn past_most(arg: impl Fn(&str) -> Option<String>) -> Result<u64, String> {
+    let name = "--uploads-most-past-bytes";
+    arg(name).map_or(Ok(MOST_PAST_BYTES), |v| whole(name, &v))
+}
+
+fn whole(name: &str, v: &str) -> Result<u64, String> {
+    v.parse()
+        .map_err(|_| format!("{name} is a whole number, not {v:?}"))
 }
 
 /// `--uploads-hold`: every upload is held for the owner's review (W9 releases it), none served until then.
@@ -431,30 +503,22 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
         );
     };
     let size = body.len();
-    // #6471: over the world's quota, refused before the check's child starts; the same file again counts nothing.
-    let (used, most) = {
-        let store = up.store.lock().unwrap_or_else(|e| e.into_inner());
-        (store.used(), store.limits)
+    // #6471: over the world's quota, refused before the check's child starts; the same file again counts nothing. The
+    // world is asked what only its past needs once every file together is over: until then none need be counted apart.
+    let figures = |apart: BTreeSet<String>| {
+        let mut store = up.store.lock().unwrap_or_else(|e| e.into_inner());
+        let figures = up.figures(&mut store, apart);
+        (figures, store.misses_one())
     };
-    if (used.count >= most.count || used.bytes.saturating_add(size as u64) > most.bytes)
-        && !up.holds(&body)
-    {
-        (gw.log)(&format!(
-            "gatewayd: upload of {size} bytes refused upload.quota ({} files, {} bytes of {} and {})",
-            used.count, used.bytes, most.count, most.bytes
-        ));
-        return json(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!(
-                "{{\"refused\":\"upload.quota\",\"detail\":{},{}}}",
-                quoted(&format!(
-                    "this world holds {} files, {} bytes, of at most {} files and {} bytes; this file is {size} bytes: \
-                     remove one it no longer uses (god uploads remove <hash>)",
-                    used.count, used.bytes, most.count, most.bytes
-                )),
-                figures(used, most)
-            ),
-        );
+    let mut apart = BTreeSet::new();
+    if figures(BTreeSet::new()).0.is_over(size) && !up.holds(&body) {
+        apart = past_only(&gw, up, actor).await;
+        let (now, misses_one) = figures(apart.clone());
+        // A file the past needs that is gone from here comes back whatever the quota says: only the check knows which
+        // file this is, since it may strip it.
+        if now.is_over(size) && !misses_one {
+            return over_quota(&gw, &now, size);
+        }
     }
     let sent = body.clone();
     let gw2 = gw.clone();
@@ -463,7 +527,11 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
         let up = gw2.uploads.get().expect("checked above");
         let mut store = up.store.lock().unwrap_or_else(|e| e.into_inner());
         store.creator = creator;
-        let (receipt, bytes) = store.upload(actor, &body)?;
+        let now = up.figures(&mut store, apart);
+        let (receipt, bytes) = match store.upload(actor, &body) {
+            Ok(kept) => kept,
+            Err(r) => return (now, Err(r)),
+        };
         let record = store.record(receipt.reference).cloned();
         // Written under the store's lock, as it was counted: a removal counts the folders under it (#6471).
         let hash = to_hex(&receipt.hash.to_bytes());
@@ -472,13 +540,16 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
             Kept::Held(_) => write_once(&up.dir.join("held").join(&hash), &bytes),
             _ => Ok(()),
         };
-        Ok::<_, assets::check::Refused>((receipt, record, bytes, wrote))
+        (now, Ok((receipt, record, bytes, wrote)))
     })
     .await;
     let ms = crate::times::stamp().saturating_sub(started) / 1000;
     let (receipt, record, kept, wrote) = match done {
-        Ok(Ok(r)) => r,
-        Ok(Err(r)) => {
+        Ok((_, Ok(r))) => r,
+        Ok((now, Err(r))) if ["upload.world-count", "upload.world-bytes"].contains(&r.code) => {
+            return over_quota(&gw, &now, size);
+        }
+        Ok((_, Err(r))) => {
             (gw.log)(&format!(
                 "gatewayd: upload of {size} bytes refused {} in {ms} ms",
                 r.code
@@ -666,12 +737,81 @@ fn owner_of(gw: &Gateway, headers: &HeaderMap) -> Option<(Actor, replica::ids::I
     creator_of(gw, headers).filter(|(_, id)| !crate::creator::is_helper(gw, *id))
 }
 
-/// The quota's figures as JSON members: `"files", "bytes", "most_files", "most_bytes"`.
-fn figures(used: WorldLimits, most: WorldLimits) -> String {
-    format!(
-        "\"files\":{},\"bytes\":{},\"most_files\":{},\"most_bytes\":{}",
+/// The world's quota: what it counts and at most, and beside it what only the recorded past needs.
+#[derive(Clone, Copy)]
+struct Figures {
+    used: WorldLimits,
+    most: WorldLimits,
+    past: WorldLimits,
+    past_most: u64,
+}
+
+impl Figures {
+    /// Whether one file more, of `size` bytes, is over.
+    fn is_over(&self, size: usize) -> bool {
+        self.used.count >= self.most.count
+            || self.used.bytes.saturating_add(size as u64) > self.most.bytes
+    }
+
+    /// As JSON members: `"files", "bytes", "most_files", "most_bytes"`, and the past's.
+    fn json(&self) -> String {
+        format!(
+            "\"files\":{},\"bytes\":{},\"most_files\":{},\"most_bytes\":{},\
+             \"past_files\":{},\"past_bytes\":{},\"most_past_bytes\":{}",
+            self.used.count,
+            self.used.bytes,
+            self.most.count,
+            self.most.bytes,
+            self.past.count,
+            self.past.bytes,
+            self.past_most
+        )
+    }
+}
+
+/// The refusal of an upload of `size` bytes that is over the quota.
+fn over_quota(gw: &Gateway, now: &Figures, size: usize) -> Response {
+    let (used, most) = (now.used, now.most);
+    (gw.log)(&format!(
+        "gatewayd: upload of {size} bytes refused upload.quota ({} files, {} bytes of {} and {})",
         used.count, used.bytes, most.count, most.bytes
+    ));
+    let mut why = format!(
+        "this world holds {} files, {} bytes, of at most {} files and {} bytes; this file is {size} bytes: remove one \
+         it no longer uses (god uploads remove <hash>)",
+        used.count, used.bytes, most.count, most.bytes
+    );
+    if now.past.bytes > now.past_most {
+        why.push_str(&format!(
+            "; {} bytes more are kept for its recorded past, and what is over {} of them counts here",
+            now.past.bytes, now.past_most
+        ));
+    }
+    json(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        format!(
+            "{{\"refused\":\"upload.quota\",\"detail\":{},{}}}",
+            quoted(&why),
+            now.json()
+        ),
     )
+}
+
+/// The files `past` needs that no kind names in the present world, whose kinds name `now`.
+fn only_past(past: &Past, now: &BTreeMap<String, String>) -> BTreeSet<String> {
+    let gone = past.names.iter().filter(|h| !now.contains_key(*h));
+    gone.cloned().collect()
+}
+
+/// [`only_past`], the world asked as `actor`; none while it does not say, so that every file counts as the present's.
+async fn past_only(gw: &Gateway, up: &Uploads, actor: Actor) -> BTreeSet<String> {
+    let Some(past) = up.past().filter(|p| !p.names.is_empty()) else {
+        return BTreeSet::new();
+    };
+    match models_named(gw, Grant::Actor(actor)).await {
+        Ok(now) => only_past(&past, &now),
+        Err(_) => BTreeSet::new(),
+    }
 }
 
 /// The format a kept file's first bytes say (the check allowed only these three).
@@ -715,38 +855,52 @@ pub async fn list(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Respons
             "this world takes no uploads",
         );
     };
-    if owner_of(&gw, &headers).is_none() {
+    let Some((actor, _)) = owner_of(&gw, &headers) else {
         return refuse(
             StatusCode::UNAUTHORIZED,
             "token.refused",
             "the creator's own token lists the uploads",
         );
-    }
+    };
+    let past = up.past();
+    let now = models_named(&gw, Grant::Actor(actor)).await.ok();
+    let apart = match (&past, &now) {
+        (Some(past), Some(now)) => only_past(past, now),
+        _ => BTreeSet::new(),
+    };
+    let use_of = |hash: &str| match (&now, &past) {
+        (Some(now), _) if now.contains_key(hash) => "now",
+        (Some(_), Some(past)) if past.names.contains(hash) => "past",
+        (Some(_), Some(past)) if up.settled(past, hash) => "unused",
+        _ => "unknown",
+    };
     let dir = up.dir.clone();
-    let rows = tokio::task::spawn_blocking(move || {
-        let mut rows = Vec::new();
-        for (folder, state) in [(dir.clone(), "allowed"), (dir.join("held"), "held")] {
-            for (hash, format, bytes) in files_in(&folder) {
-                rows.push(format!(
-                    "{{\"hash\":\"{hash}\",\"format\":\"{format}\",\"bytes\":{bytes},\"state\":\"{state}\"}}"
-                ));
-            }
-        }
-        rows
+    let files = tokio::task::spawn_blocking(move || {
+        [("allowed", dir.clone()), ("held", dir.join("held"))]
+            .map(|(state, folder)| (state, files_in(&folder)))
     })
     .await
     .unwrap_or_default();
-    let (used, most) = {
-        let store = up.store.lock().unwrap_or_else(|e| e.into_inner());
-        (store.used(), store.limits)
+    let mut rows = Vec::new();
+    for (state, files) in files {
+        for (hash, format, bytes) in files {
+            // A held one waits for its review: no kind can name it, and it is not "unused".
+            let used = match state {
+                "allowed" => format!(",\"use\":\"{}\"", use_of(&hash)),
+                _ => String::new(),
+            };
+            rows.push(format!(
+                "{{\"hash\":\"{hash}\",\"format\":\"{format}\",\"bytes\":{bytes},\"state\":\"{state}\"{used}}}"
+            ));
+        }
+    }
+    let figures = {
+        let mut store = up.store.lock().unwrap_or_else(|e| e.into_inner());
+        up.figures(&mut store, apart)
     };
     json(
         StatusCode::OK,
-        format!(
-            "{{\"uploads\":[{}],{}}}",
-            rows.join(","),
-            figures(used, most)
-        ),
+        format!("{{\"uploads\":[{}],{}}}", rows.join(","), figures.json()),
     )
 }
 
@@ -761,11 +915,22 @@ fn start_removing(gw: &Arc<Gateway>, hash: &str) -> Option<Removing> {
     })
 }
 
-/// `DELETE /v2/uploads/<hash>`: the creator removes a file no kind of the world names (see the module's notes).
+/// Whether a removal's `body` says that replays may lose the file: `{"past": "lose"}`.
+fn loses_past(body: &[u8]) -> bool {
+    let said = std::str::from_utf8(body).ok().and_then(|t| {
+        let v = json::parse(t).ok()?;
+        Some(v.get("past")?.str()? == "lose")
+    });
+    said.unwrap_or(false)
+}
+
+/// `DELETE /v2/uploads/<hash>`: the creator removes a file no kind of the world names, nor its recorded past unless the
+/// request says so (see the module's notes).
 pub async fn remove(
     State(gw): State<Arc<Gateway>>,
     headers: HeaderMap,
     UrlPath(hash): UrlPath<String>,
+    body: Bytes,
 ) -> Response {
     let Some(up) = gw.uploads.get() else {
         return refuse(
@@ -807,19 +972,27 @@ pub async fn remove(
             "another removal of this upload is under way; nothing was removed",
         );
     };
-    // Only an allowed upload can be named by a kind (I2 refuses any other): ask the world which of its kinds name it.
+    let past = up.past();
+    let now = models_named(&gw, Grant::Actor(Actor::Creator(creator))).await;
+    let apart = match (&past, &now) {
+        (Some(past), Ok(now)) => only_past(past, now),
+        _ => BTreeSet::new(),
+    };
+    let lost = state == "allowed" && past.as_ref().is_some_and(|p| p.names.contains(&hash));
+    // Only an allowed upload can be named by a kind (I2 refuses any other): the world says which of its kinds name it.
     if state == "allowed" {
-        match kind_naming(&gw, Grant::Actor(Actor::Creator(creator)), &hash).await {
-            Ok(None) => {}
-            Ok(Some(kind)) => {
-                return json(
-                    StatusCode::CONFLICT,
-                    format!(
-                        "{{\"refused\":\"upload.in-use\",\"kind\":{},\"detail\":{}}}",
-                        quoted(&kind),
-                        quoted(&format!("the kind {kind} names this upload as its model"))
-                    ),
-                );
+        match &now {
+            Ok(now) => {
+                if let Some(kind) = now.get(&hash) {
+                    return json(
+                        StatusCode::CONFLICT,
+                        format!(
+                            "{{\"refused\":\"upload.in-use\",\"kind\":{},\"detail\":{}}}",
+                            quoted(kind),
+                            quoted(&format!("the kind {kind} names this upload as its model"))
+                        ),
+                    );
+                }
             }
             Err(why) => {
                 return refuse(
@@ -830,6 +1003,16 @@ pub async fn remove(
                     ),
                 );
             }
+        }
+        // What the creator loses on purpose needs no word of the world's past.
+        let lose = loses_past(&body);
+        if lost && !lose {
+            return refuse(
+                StatusCode::CONFLICT,
+                "upload.in-past",
+                "no kind names this upload now, but the world's recorded past shows it: without it replays draw that \
+                 thing without its model; nothing was removed ({\"past\": \"lose\"} removes it all the same)",
+            );
         }
         let named = up
             .naming
@@ -846,18 +1029,28 @@ pub async fn remove(
                 ),
             );
         }
+        let settled = past.is_some_and(|p| up.settled(&p, &hash));
+        if !settled && !lose {
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "upload.unchecked",
+                "the world has not said yet what its recorded past needs, which it does once a minute; nothing was \
+                 removed",
+            );
+        }
     }
     // On its own task, which runs to its end though the request is dropped, and the mark with it: an edit naming the
     // file is refused until it is gone.
     let up2 = gw.clone();
     let removed = tokio::task::spawn_blocking(move || {
-        let removed = up2.uploads.get().expect("checked above").remove_file(&path);
+        let up = up2.uploads.get().expect("checked above");
+        let removed = up.remove_file(&path, apart);
         drop(removing);
         removed
     })
     .await
     .unwrap_or_else(|_| Err("the removal stopped".into()));
-    let (used, most) = match removed {
+    let figures = match removed {
         Ok(figures) => figures,
         Err(e) => {
             (gw.log)(&format!("gatewayd: upload {hash} not removed: {e}"));
@@ -868,33 +1061,36 @@ pub async fn remove(
             );
         }
     };
-    (gw.log)(&format!("gatewayd: upload {hash} ({state}) removed"));
+    let (said, past) = if lost {
+        (", and its recorded past loses it", ",\"past\":\"lost\"")
+    } else {
+        ("", "")
+    };
+    (gw.log)(&format!("gatewayd: upload {hash} ({state}) removed{said}"));
     json(
         StatusCode::OK,
         format!(
-            "{{\"removed\":\"{hash}\",\"state\":\"{state}\",\"cached\":{},{}}}",
+            "{{\"removed\":\"{hash}\",\"state\":\"{state}\"{past},\"cached\":{},{}}}",
             quoted(CACHED),
-            figures(used, most)
+            figures.json()
         ),
     )
 }
 
-/// The most records [`kind_naming`] reads from the world, and their bytes: the root's own and its children's.
+/// The most records [`models_named`] reads from the world, and their bytes: the root's own and its children's.
 const READ_MOST: usize = 16_384;
 const READ_BYTES_MOST: usize = 32 << 20;
 
-/// The full name of a kind the world defines whose record names `upload:<hash>` as its model, read from the world's
-/// own definitions (`souls:kind` nodes at its root) over the sync link, as `grant` sees them; each record checked
-/// against the hash that named it. `Err` when the world did not answer whole.
-async fn kind_naming(
+/// Every upload a kind the world defines names as its model (`upload:<hash>`), by its hash, with the full name of
+/// such a kind, read from the world's own definitions (`souls:kind` nodes at its root) over the sync link, as `grant`
+/// sees them; each record checked against the hash that named it. `Err` when the world did not answer whole.
+async fn models_named(
     gw: &Gateway,
     grant: Grant,
-    hash: &str,
-) -> Result<Option<String>, &'static str> {
+) -> Result<BTreeMap<String, String>, &'static str> {
     use replica::encode::decode;
     use replica::ids::{Hash, Purpose};
     use replica::sync::wire;
-    let want = format!("upload:{hash}");
     let ask = |m: BTreeMap<u64, Value>| gw.link.passive(grant, m);
     let records = |hashes: Vec<Vec<u8>>| async move {
         let mut out = Vec::new();
@@ -975,6 +1171,7 @@ async fn kind_naming(
     }
     let definition = defined::kind().0.as_str();
     let mut bytes = 0usize;
+    let mut named = BTreeMap::new();
     for r in children {
         if !matches!(r.get(&2), Some(Value::Text(k)) if k.as_str() == definition) {
             continue;
@@ -1020,11 +1217,11 @@ async fn kind_naming(
         if bytes > READ_BYTES_MOST {
             return Err("the world's definitions are too large to read");
         }
-        if uploaded_model(&entry).as_deref() == Some(want.as_str()) {
-            return Ok(Some(name));
+        if let Some(hash) = named_in(&entry) {
+            named.entry(hash).or_insert(name);
         }
     }
-    Ok(None)
+    Ok(named)
 }
 
 /// The refusal a creator's edit gets when a kind it defines names an uploaded model this gateway does not hold.
@@ -1043,7 +1240,7 @@ pub fn edit_refusal(gw: &Gateway, intent: &Intent) -> Option<&'static str> {
     let named = ops.iter().filter_map(|op| match op {
         Op::Place { kind, fields, .. } if kind.as_str() == definition => {
             match fields.get(&defined::ENTRY) {
-                Some(Value::Bytes(b)) => uploaded_model(b),
+                Some(Value::Bytes(b)) => model_of(b),
                 _ => None,
             }
         }
@@ -1069,13 +1266,6 @@ pub fn edit_refusal(gw: &Gateway, intent: &Intent) -> Option<&'static str> {
     (!naming.passes(&hashes, intent.expiry, crate::socket::unix_us())).then_some(MODEL_UNKNOWN)
 }
 
-/// The entry's `looks.model` when it names an upload (`upload:` and anything after it).
-fn uploaded_model(entry: &[u8]) -> Option<String> {
-    let v = json::parse(std::str::from_utf8(entry).ok()?).ok()?;
-    let m = v.get("looks")?.get("model")?.str()?;
-    m.starts_with("upload:").then(|| m.to_owned())
-}
-
 /// Whether `hash` (`1220` and 64 lowercase hex digits) is an allowed upload kept here, as `GET /v2/uploads/<hash>` serves.
 fn allowed(gw: &Gateway, hash: &str) -> bool {
     is_hash(hash)
@@ -1088,6 +1278,27 @@ fn allowed(gw: &Gateway, hash: &str) -> bool {
 #[cfg(test)]
 mod naming_tests {
     use super::*;
+
+    /// What the world wrote of its past settles a hash once it reaches past the last edit that named it here, and past
+    /// this gateway's start, before which an edit it knows nothing of may have; also once the edit's record lapsed.
+    #[test]
+    fn the_past_settles_a_hash_only_after_the_last_edit_that_named_it() {
+        let (a, b) = (
+            format!("1220{}", "aa".repeat(32)),
+            format!("1220{}", "bb".repeat(32)),
+        );
+        let mut n = Naming {
+            dropped: 100,
+            ..Naming::default()
+        };
+        assert_eq!(n.known_from(&a), 100, "since it started");
+        assert!(n.passes(&[&a], 2_000_000, 200));
+        let until = 2_000_000 + NAMED_SLACK_US;
+        assert_eq!((n.known_from(&a), n.known_from(&b)), (until, 100));
+        assert!(n.passes(&[&b], until + 7, until + 1));
+        assert!(!n.named.contains_key(&a), "lapsed");
+        assert_eq!(n.known_from(&a), until, "and not forgotten");
+    }
 
     /// #6471: while a removal is under way an edit naming the file is refused; one that passed before keeps the file
     /// from removal until its expiry (bounded, with the slack), and the record lapses after it.

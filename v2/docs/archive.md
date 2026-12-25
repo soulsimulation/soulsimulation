@@ -188,6 +188,14 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    the history again, so it finishes what an end in the middle left and brings nothing back. The archive's objects and
    the event index are never thinned: with the mark removed, a start makes every minute again, byte for byte.
    A fork's history is its own: it is made from the fork's checkpoint, never from its parent's minutes.
+   **The uploads the past needs.** A minute shows a creator's kind by its record, which names its model by hash; the
+   file itself is in the world's `uploads` folder, not in the bundle, and a replay asks for it by that hash. So the
+   archiver notes each upload a definition ever named while it makes the history again at a start (`past.rs`; no stored
+   minute is read), and the world writes the names to `<world>/uploads.past`, with the world time up to which they are
+   all there (`replica::history::uploads`): within five seconds of a new name, else once a minute. The gateway removes
+   no file named there unless the creator says that replays may lose it ([install](runbook/install.md)). A world that
+   records no history writes an empty list. The file is made again at each start and is in no backup. An upload that was
+   removed before stays away, and its thing is drawn without its model, until the same bytes are sent again.
 7. **No words.** A record holds text by reference only (`{21: id}`, T8 and K4), so objects and bundles do too. Words
    reach a viewer beside a reference, at delivery ([audience.md](audience.md) rule 8), never from history. The check
    decodes every object, record and bundle, refuses a reference with words beside it, and searches the bytes for every

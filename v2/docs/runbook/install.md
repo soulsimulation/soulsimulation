@@ -50,6 +50,13 @@ change them for one world, and its god lists and removes them (`GET /v2/uploads`
 The gateway counts them from the folder (and its `held` folder) at each start, a file sent twice once, and keeps no
 upload in memory (#6583).
 
+An upload that no kind names any more but that the world's recorded past shows is kept: `DELETE` refuses it
+`upload.in-past`, unless its body is `{"past": "lose"}`, after which replays draw that thing without its model. The world
+writes what its past needs to `<world>/uploads.past`, beside the folder. These files count neither as files nor as bytes
+of the world's 200 and 200 MB, up to 200 MB of their own (`--uploads-most-past-bytes <n>`); what they hold over that
+counts with the others, and nothing is removed for it. A world of a release before this one writes no such file: its
+gateway then answers `upload.unchecked` to a removal without that body, and counts every file as before.
+
 A world placed before 25 Nov 2026 has no `--uploads`, so its creator's uploads are refused `upload.off`. Once a
 release with `assets-check` has moved (it is then at `/usr/local/lib/souls/assets-check`), add it on the host as the
 view key was added, one world at a time, then restart that world's gateway:
