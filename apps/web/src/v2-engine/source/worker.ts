@@ -30,6 +30,7 @@ import { backoffMs } from './backoff.ts';
 import { PollDue } from './poll-due.ts';
 import { PartAsk, varied, WAITS } from './part-ask.ts';
 import { JoinedError, joinedFor, readJoined } from './joined.ts';
+import { askAhead, type Ahead } from './ahead.ts';
 import { FarGround, type GroundMsg, type Tile } from './far-ground.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
@@ -256,10 +257,13 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
 
 type StreamPointer = Pointer & { header: string; baseline?: string; generation?: string; legacyVersion?: number; legacyNext?: number; legacyHash?: string; handoffFrom?: string };
 
-async function run(stream: URL) {
+async function run(stream: URL, early = true) {
   // #4898: the first pointer is asked for while the WASM loads; only reading it needs the WASM.
   refused = false;
   let asked: Promise<Uint8Array | null> | null = get(new URL('pointer', stream), READ_MS).catch(() => null);
+  // #10212: and what it names, as soon as it is here (ahead.ts); the first install takes it.
+  let ahead: Ahead | null = null;
+  if (early) void asked.then((b) => { if (b) ahead = askAhead(b, (file, what, head) => get(new URL(file, stream), what === 'header' ? READ_MS : BASELINE_MS, undefined, head, undefined, what === 'words' ? 'no-store' : 'default')); });
   await init();
   // A starting/restarting world may not have published its pointer yet. Keep one bounded read in flight;
   // parse only after it answers, outside the retry catch, so invalid pointer bytes remain a visible error.
@@ -574,13 +578,17 @@ async function run(stream: URL) {
     const cache = anewNext ? 'reload' : 'default';
     anewNext = true;
     // #4898: a baseline's words are asked for beside it. #7986: if they cannot be had the picture is shown without them.
-    const said = /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream), BASELINE_MS) : null;
+    // #10212: all three may have been asked for already, for this very generation and header
+    const own = ahead && ahead.generation === p.generation && ahead.header === p.header ? ahead : null;
+    ahead = null;
+    const said = own ? own.files.words : /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream), BASELINE_MS) : null;
     said?.catch(() => {});
-    const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS, undefined, undefined, undefined, cache);
+    const header = await (own?.files.header ?? get(new URL(`../../../headers/${p.header}`, stream), READ_MS, undefined, undefined, undefined, cache));
     if (!header) throw new Error('no header');
     if (!p.generation) { player = new StreamPlayer(header); active = undefined; retake = stuck = anewNext = false; return; }
     if (!/^[0-9a-f]{64}$/.test(p.generation) || p.baseline !== p.generation) throw new Error('stream-generation-record');
-    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS, undefined, (b) => refuseFormat(p, b), undefined, cache);
+    const baseline = await (own?.files.baseline.catch((e) => { if (own.unread) refuseFormat(p, own.unread); throw e; })
+      ?? get(new URL(path(p, 'baseline'), stream), BASELINE_MS, undefined, (b) => refuseFormat(p, b), undefined, cache));
     // #6354: refused or not there is not corruption: only bytes that came and do not match are a hash error
     if (!baseline) throw new Error('stream-baseline-refused');
     // Private HTTP viewers may lack SubtleCrypto; keep exact SHA-256 verification on both paths.
@@ -987,8 +995,8 @@ async function run(stream: URL) {
   setInterval(tick, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][] }>) => {
+scope.onmessage = (e: MessageEvent<{ stream: string; /** False: the world's state is asked for after the replica, as before #10212. */ ahead?: boolean } | { hidden: boolean } | { want: [number, number][] }>) => {
   if ('want' in e.data) { land?.want(e.data.want); return; }
   if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }
-  run(new URL(e.data.stream)).catch((err) => post({ t: 'error', message: String(err?.stack ?? err) }));
+  run(new URL(e.data.stream), e.data.ahead !== false).catch((err) => post({ t: 'error', message: String(err?.stack ?? err) }));
 };
