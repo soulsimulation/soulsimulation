@@ -25,12 +25,14 @@ cases = {
   'bodymoved': [lit(C, 'out.extend([Write::Itself(at(*node)), Write::Into(at(pose.frame.node))]);', 'out.extend([Write::Into(at(pose.frame.node))]);')],
   'bodyback': [(C, spaced('Write::Comes(kind, _) if plain(kind) == BODY =>'), 'Write::Comes(kind, _) if false && plain(kind) == BODY =>', 1)],
   'bodywhole': [(C, spaced('|| plain(kind) == BODY {'), '{', 1)],
+  'held': [lit(C, 'let right = of_a_body(tree, id)', 'let right = is_body(tree, id)')],
+  'handout': [lit(C, 'up(tree, id).any(|id| is_body(tree, id))', 'is_body(tree, id)')],
   'bodyof': [(C, spaced('Write::Tie(ty, _) if plain(ty) == BODY_OF'), 'Write::Tie(ty, _) if false && plain(ty) == BODY_OF', 1)],
   'bodykind': [(C, spaced('node.is_some_and(|n| plain(n.kind().as_str()) == BODY) || soul_of(tree, id) != id'), 'let _ = node; soul_of(tree, id) != id', 1)],
   'bodyaway': [lit(C, 'Change::Remove { node } => out.push(Write::Itself(at(*node))),', 'Change::Remove { .. } => {}')],
   'locknumbers': [(C, spaced('self.locks .entry(plain(kind).to_owned()) .or_default() .insert(n);'), 'self.locks.insert(plain(kind).to_owned(), BTreeSet::from([n]));', 1)],
   'bodyend': [(C, spaced('.or_else(|| ends.iter().any(body).then_some(RIGHTS))'), '', 1)],
-  'hand': [(C, spaced('Write::Into(At::There(id)) => {'), 'Write::Into(At::There(_)) if true => None,\n            Write::Into(At::There(id)) => {', 1)],
+  'hand': [lit(C, 'Write::Into(At::There(id)) => of_a_body(tree, *id).then_some(RIGHTS),', 'Write::Into(At::There(_)) => None,')],
   'entrywritten': [lit(C, '[borrows.clone(), to.and_then(entry)]', '[borrows.clone(), None::<String>]')],
   # No repair out, but the first look, at the operations as asked: the second alone has to stop all of them, in
   # whichever words. The rows then ask only that each is refused.
