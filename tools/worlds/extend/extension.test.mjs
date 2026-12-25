@@ -236,7 +236,8 @@ test('back takes away what the extension brought and nothing else; somebody\'s t
   const listed = await back(ext(), { yes: 'dusty', call: c.call }); assert.deepEqual([listed.sent, listed.takes_away, listed.put_there_by_others], [false, 2, []]);
   const hutNow = c.world.nodes.find((n) => n.kind === 'bigtown:hut@1'); c.world.nodes.push({ id: 'a-900', kind: 'eden:chair@1', parent: hutNow.id, fields: {} });
   assert.equal((await back(ext(), { yes: 'dusty', call: c.call, send: true })).code, 'extend.others-things');
-  const done = await back(ext(), { yes: 'dusty', call: c.call, send: true, anyway: true }); assert.equal(done.ok, true); assert.deepEqual(done.differ, []);
+  let stale = 1; const call = async (r) => (r.op === 'edit' && stale-- > 0 ? { ok: false, code: 'edit.stale', detail: 'the train changed its course' } : c.call(r)); // as its rails went
+  const done = await back(ext(), { yes: 'dusty', call, send: true, anyway: true, waitMs: 0 }); assert.deepEqual([done.ok, done.edits], [true, 1]); assert.deepEqual(done.differ, []);
   assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ, []);
   assert.equal(c.world.nodes.length, before.nodes.length + 2, 'the records of its own two kinds stay');
   assert.equal((await back(ext(), { yes: 'dusty', call: c.call })).code, 'extend.not-there');

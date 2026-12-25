@@ -197,7 +197,7 @@ export async function undo(ext, { call, yes = null, after = () => {}, waitMs = W
 }
 
 /** Takes the things of `ext` out of the world again, once undo no longer reaches them. */
-export async function back(ext, { call, yes = null, send: sending = false, anyway = false, after = () => {} }) {
+export async function back(ext, { call, yes = null, send: sending = false, anyway = false, after = () => {}, waitMs = WAIT_MS }) {
   const live = await exported(call); cameFrom(ext, live);
   const mine = broughtBy(ext, live), ids = new Set(mine.map((n) => n.id)), ground = groundOf(live).id;
   const tops = mine.filter((n) => n.parent === ground), others = live.nodes.filter((n) => !ids.has(n.id) && ids.has(n.parent)).map((n) => ({ id: n.id, kind: plain(n.kind), in: n.parent }));
@@ -210,8 +210,9 @@ export async function back(ext, { call, yes = null, send: sending = false, anywa
   for (let k = 0; k < tops.length; k += THINGS_MOST) for (let tries = 1; ; tries++) {
     const a = await call({ op: 'edit', ops: tops.slice(k, k + THINGS_MOST).map((n) => ({ op: 'remove', node: n.id })), build: `${ext.name}-back`, step: `back-${edits + 1}` });
     if (a.ok) { await after(++edits, null, a, tries); break; }
-    if (!SOUL_THERE.has(a.code) || tries === TRIES) return { ok: false, code: a.code, detail: a.detail, edits, ...said };
-    await sleep(WAIT_MS);
+    // `edit.stale`: a train whose rails went in the edit before has just changed its course
+    if (!(SOUL_THERE.has(a.code) || a.code === 'edit.stale') || tries === TRIES) return { ok: false, code: a.code, detail: a.detail, edits, ...said };
+    await sleep(waitMs);
   }
   const gone = new Set([...ids, ...others.map((o) => o.id)]);
   return { ok: true, edits, ...said, ...unchanged({ nodes: live.nodes.filter((n) => !gone.has(n.id)) }, await exported(call)) };
