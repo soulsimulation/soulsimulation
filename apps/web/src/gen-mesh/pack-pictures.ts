@@ -132,7 +132,7 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
   function next() { if (!asked && !ended) { asked = true; frame(step); } }
   function step() {
     asked = false; if (ended || gl.isContextLost()) return;
-    if (packedStats.hold) return next();
+    if (packedStats.hold) { setTimeout(next, 250); return; }
     const t0 = performance.now(); let touched = false;
     try {
       if (!packer.ready()) return next();
