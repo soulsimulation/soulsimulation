@@ -1,7 +1,7 @@
 // #10526: a ground without an outline: where it fades to, and that two halves of one agree.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
+import { EDGE_M, SOFT_LIFT, WAY, softAlong, softAway, softGround, softMore, softOrder, softSides } from './soft-ground.ts';
 import { Soup, drapeAreaSteps } from './soup.ts';
 
 const box = (x0: number, z0: number, x1: number, z1: number): [number, number][] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -26,6 +26,10 @@ test('two halves of one ground say the same at their seam, and their streaks run
 test('the short lists of a block say what all pieces say', () => {
   const poly = Array.from({ length: 60 }, (_, i): [number, number] => { const a = (i / 60) * Math.PI * 2, r = 300 + 40 * Math.sin(a * 7); return [Math.cos(a) * r, Math.sin(a) * r]; }), sides = softSides(poly).fade, away = softAway(sides);
   for (let i = 0; i < 400; i++) { const x = ((i * 97) % 700) - 350, z = ((i * 53) % 700) - 350, all = Math.min(EDGE_M, ...sides.map((s) => softAway([s])(x, z))); assert.ok(Math.abs(away(x, z) - all) < 1e-9, `${x}, ${z}`); }
+});
+test('a web of tracks is drawn along the way it was worn, and only with one', () => {
+  const way = [[0, 0, 4], [50, 10, 9], [90, 60, 4]]; assert.deepEqual(softMore({ web: 0.9, way }).way, way); assert.equal(softMore({ web: 0.9, way }).web, 0.9);
+  for (const bad of [undefined, 'x', [[0, 0, 4]], [[0, 0], [1, 1]], Array.from({ length: WAY + 1 }, (_, i) => [i, 0, 1])]) assert.equal(softMore({ web: 0.9, way: bad }).web, 0);
 });
 test('one material for one look; it is blended, and never hides what lies on it', () => {
   const of = { color: '#aaacaa', fade: 40, streaks: 0.5, streak: '#ffffff', along: [1, 0] as [number, number] }, m = softGround(of);

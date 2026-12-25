@@ -60,7 +60,7 @@ const BANK_EDGE = 4;
 const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
 /** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
  *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
-const TONE = { dark: '#6f6a58', flat: '#aaacaa', beach: '#b0b5b6', salt: '#d3dade', wet: '#6b6558', mud: '#857a6c', worn: '#bdb4a8' };
+const TONE = { dark: '#6f6a58', flat: '#aba79d', beach: '#b3b2ac', salt: '#d6dad9', wet: '#7d776b', mud: '#877c6d', weed: '#6d6b5b', worn: '#bfb6aa' };
 /** The sea: a muted blue, dark from above; nothing of its bed shows. Far out it is as pale as the haze over it. */
 const SEA = '#1f4152', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6d705a';
 /** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
@@ -74,7 +74,8 @@ const SOFT = (() => {
       mosaic: { type: 'number', min: 0, max: 1, default: 0, doc: 'how much of it is a patchwork of crust (the streaks’ colour) and mud' }, mud: { type: 'color', default: TONE.mud },
       close: { type: 'number', min: 0, max: 1, default: 0, doc: 'plates with cracks between them, lumps, grit and broken shells, seen from a few steps away' },
       wet: { type: 'number', min: 0, max: 1, default: 0, doc: 'how dark and shining it is, inward from its edge' }, tracks: { type: 'number', min: 0, max: 1, default: 0, doc: 'how clear the tyre marks are that cross it' },
-      web: { type: 'number', min: 0, max: 1, default: 0, doc: 'it is only what many feet or wheels wore into the ground there: tracks that run along it, cross, split and fade' } } };
+      web: { type: 'number', min: 0, max: 1, default: 0, doc: 'it is only what many feet or wheels wore into the ground along `way`: faint tracks that cross, part and fade' },
+      way: { type: 'json', doc: '[[x, z, half its width], ...], 2 to 24 points: along where it was worn' } } };
 })();
 const past = (poly, m) => { const xs = poly.map(([x]) => x); return `${Math.max(...xs) > BOX[2] + m ? 'e' : ''}${Math.min(...xs) < BOX[0] - m ? 'w' : ''}`; };
 const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
@@ -86,15 +87,15 @@ const land = [
     // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
     wide(100)),
   ...paint('salt-flats', L.FLATS, 'flat', 60, 0.35, { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }, 's', undefined, { mosaic: 0.9, close: 0.8, tracks: 0.6 }),
-  ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.4, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's', undefined, { lines: 0.8, every: 11, mosaic: 0.5, close: 1, tracks: 0.8 }),
+  ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.4, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's', undefined, { lines: 0.75, every: 17, mosaic: 0.7, close: 1, tracks: 0.8 }),
   // wet mud, then a film of water: the land goes on under the sea
-  ...paint('wet-rim', L.WET_RIM, 'wet', 26, 0, undefined, 's', undefined, { close: 0.7, wet: 1 }),
+  ...paint('wet-rim', L.WET_RIM, 'wet', 11, 0, undefined, 's', undefined, { close: 0.7, wet: 1 }),
   ...L.BANK.lines.flatMap((line, i) => area('core/plateau@1', i ? `bank-${i + 1}` : 'the-bank', band(line, L.BANK.width - 2 * BANK_EDGE), { height: L.BANK.height, edge: BANK_EDGE },
     i ? undefined : { title: 'The Bank', what: 'A long low bank of earth between Bombay Beach and its shore. From its top the whole Salton Sea lies open.', aliases: ['bank', 'dike', 'levee'], kind: 'bank', role: 'landmark', salience: 2 })),
   // the old shore: lines of salt and weed, one below the other, none of them whole
-  ...paint('old-salt', L.OLD_SALT, 'flat', 30, 0.2, undefined, '', 'es', { lines: 1, every: 14, mosaic: 0.5, close: 0.8 }),
+  ...paint('old-salt', L.OLD_SALT, 'flat', 42, 0.2, undefined, '', 'es', { lines: 1, every: 14, mosaic: 0.6, close: 0.8, mud: TONE.weed }),
   // no road was ever built from the camp to the town, nor down to the beach
-  ...L.TRACKS.flatMap(({ name, area: a, web }) => paint(name, a, 'worn', name === 'worn-tracks' ? 12 : 5, 0, undefined, '', undefined, { web, close: 0.4 })),
+  ...L.TRACKS.flatMap(({ name, area: a, way, web }) => paint(name, a, 'worn', 5, 0, undefined, '', undefined, { web, way, close: 0.5 })),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
   ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark', 12)),
   ...paint('basin-ground', L.BASIN, 'dark', 40),
