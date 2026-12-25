@@ -160,6 +160,11 @@ const casts=(m:THREE.Mesh)=>m.castShadow||m.userData.shadowProxied===true;
 /** One macrotask's pause: a posted message, not a clamped timer. */
 const yieldMain=()=>new Promise<void>(resolve=>{if(typeof MessageChannel==='undefined'){setTimeout(resolve,0);return;}const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();c.port2.close();resolve();};c.port2.postMessage(0);});
 
+/** Trial only (#9942): what is another thing now than when it was taken. */
+function whyChanged(list:{part:Source[]}[],snapshot:StaticBatchSnapshot,shaderMerge?:StaticShaderMerge){const out:string[]=[];let n=0;try{const cache=validationWindow(),paths=snapshot.refresh();cache.paths=paths;
+ for(const {part} of list)for(const s of part){const m=s.mesh,g=m.geometry,why=paths.get(m)!==true?(()=>{let p:THREE.Object3D|null=m;while(p&&p.parent&&p.parent.children.includes(p)&&p.visible)p=p.parent;return p&&p.parent?`path: ${p.name||p.type} ${p.visible?'gone':'hidden'}`:p&&(p as THREE.Scene).isScene?'path: another place in the list':`path: ${p?.name||p?.type} without a parent`;})():g!==s.geometry?'geometry':materialOf(m,shaderMerge,cache.sources)!==s.material?`material ${s.material.name} now ${(m.material as THREE.Material).name}`:versionUnderLook(s.material)!==s.materialVersion?`version of ${s.material.name}`:!eligible(m,cache.materials,true,true,shaderMerge,cache.derived,cache.sources,false)?'no longer eligible':!m.matrixWorld.elements.every((v,i)=>v===s.matrix[i])?'moved':casts(m)!==s.cast?'casts':m.receiveShadow!==s.receive?'receives':m.renderOrder!==s.order?'order':m.frustumCulled!==s.frustum?'culled':m.layers.mask!==s.layers?'layers':!unchanged(s,cache,s.material,shaderMerge)?'attributes, bounds or program':'';if(!why)continue;n++;let r:THREE.Object3D=m;while(r.parent&&!r.name&&!(r.parent as THREE.Scene).isScene)r=r.parent;const say=`${m.name||r.name||m.type}: ${why}`;if(out.length<12)out.push(say);}
+ if(!snapshot.unchanged())out.push('the snapshot of the tree');
+}catch(e){out.push('why failed: '+String(e).slice(0,80));}return{things:n,out};}
 export class StaticBatchOwner{
  readonly group=new THREE.Group();private scene:THREE.Scene;private limits:StaticBatchLimits;private batches:Batch[]=[];private roots:THREE.Object3D[]=[];private rootInfo=new Map<THREE.Object3D,RootInfo>();private snapshot:StaticBatchSnapshot|null=null;private rootInputs=0;private sourceTruncated=false;private ancestorNodes=0;private topologyLinks=0;private matrixUpdates=0;private disposed=false;private rendering=false;private generation:number|null=null;private latestGeneration=-1;private fallback=0;private used=0;private validationCpuMs=0;private restoreCpuMs=0;private prepareCpuMs=0;private sourceNodes=0;private sourceMeshes=0;private preparationError:string|null=null;private budgetSkippedMeshes=0;private budgetSkippedBatches=0;private workingGeometryPeakBytes=0;private callsSaved=0;private validatedRevision:number|null=null;private validatedLastRender=false;private reusedBatches=0;private sourceMaterials=0;private wholeRootsHidden=0;private sharedMaterials=new Map<string,THREE.MeshStandardMaterial>();private shaderMerge:StaticShaderMerge|undefined;
  /** CPU bytes of merged geometry dropped after upload (PERF-HEAP, #1473), since construction. */
@@ -193,6 +198,7 @@ export class StaticBatchOwner{
   const breathe=()=>{if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');if(!sliced||performance.now()-sliceStart<sliceMs)return null;return yieldMain().then(()=>{for(const [key,cache] of Object.entries(window))if(key!=='paths'&&cache instanceof Map)cache.clear();signatures.clear();sliceStart=performance.now();if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');});};
   let budgetSkippedMeshes=0,budgetSkippedBatches=0,workingGeometryPeakBytes=acceptedBytes,reusedBatches=0,builtBytes=0;
   const inputLength=roots.length,inputStamps:{index:number;root:THREE.Object3D}[]=[];
+  let candidatesSeen:{part:Source[]}[]=[];
   const prepareStart=performance.now(),options=this.limits,buckets=new Map<string,Source[]>(),snapshot=new StaticBatchSnapshot(this.scene,options.maxNodes),nextRoots:THREE.Object3D[]=[],seenRoots=new Set<THREE.Object3D>(),signatures=new Map<THREE.Material,string|null>(),materials=new Set<THREE.Material>();let meshes=0,retained=0,rootInputs=0,sourceTruncated=false;
   try{
    for(let i=0;i<inputLength;i++){
@@ -217,7 +223,7 @@ export class StaticBatchOwner{
    }
    // A single bounded refresh after enumeration also supplies cached parent proofs for incremental reuse.
    snapshot.finishCapture();window.paths=snapshot.refresh();
-   const inverseScene=this.scene.matrixWorld.clone().invert(),candidates:{part:Source[];estimate:number;order:number;key:string}[]=[];
+   const inverseScene=this.scene.matrixWorld.clone().invert(),candidates:{part:Source[];estimate:number;order:number;key:string}[]=[];candidatesSeen=candidates;
    // Bucket insertion follows source traversal, spatial cell, material and draw
    // state. Keep this stable order for equal benefit/byte ratios; UUIDs never
    // determine prioritization. Strict preparation retains its original order.
@@ -272,7 +278,7 @@ export class StaticBatchOwner{
     built.length=0;newMaterials.clear();this.release([...previous.values()],retiredMaterials);
    }finally{this.committing=false;}
    return{generation,status:'ready' as const};
-  }catch(error){this.release(built,newMaterials.values());if(preparation===this.preparation)this.preparationError=error instanceof Error?error.message:'static-batches.prepare-failed';throw error;}finally{if(preparation===this.preparation){this.prepareCpuMs=performance.now()-prepareStart;this.sourceNodes=snapshot.sourceNodes;this.ancestorNodes=snapshot.ancestorNodes;this.topologyLinks=snapshot.linkVisits;this.matrixUpdates=snapshot.matrixUpdates;this.rootInputs=rootInputs;this.sourceTruncated=sourceTruncated;this.sourceMeshes=meshes;this.workingGeometryPeakBytes=workingGeometryPeakBytes;}}
+  }catch(error){(globalThis as {__mergeWhy?:unknown[]}).__mergeWhy=[...((globalThis as {__mergeWhy?:unknown[]}).__mergeWhy??[]),{at:Math.round(performance.now()),after:Math.round(performance.now()-prepareStart),error:String(error).slice(0,90),changed:whyChanged(candidatesSeen,snapshot,shaderMerge)}].slice(-6);this.release(built,newMaterials.values());if(preparation===this.preparation)this.preparationError=error instanceof Error?error.message:'static-batches.prepare-failed';throw error;}finally{if(preparation===this.preparation){this.prepareCpuMs=performance.now()-prepareStart;this.sourceNodes=snapshot.sourceNodes;this.ancestorNodes=snapshot.ancestorNodes;this.topologyLinks=snapshot.linkVisits;this.matrixUpdates=snapshot.matrixUpdates;this.rootInputs=rootInputs;this.sourceTruncated=sourceTruncated;this.sourceMeshes=meshes;this.workingGeometryPeakBytes=workingGeometryPeakBytes;}}
   }finally{finish();if(this.preparing===done)this.preparing=null;}
  }
  /** Semantic originals stay unchanged outside this synchronous draw window.
