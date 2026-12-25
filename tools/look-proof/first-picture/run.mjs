@@ -3,6 +3,7 @@
 // first visit of a world's page as this checkout builds it, then repeat visits, each opened anew. The world, its stream and its
 // files come from the real servers, as for any visitor who only looks; the page's own files come from the build. Nothing is sent.
 //   node tools/look-proof/first-picture/run.mjs --world <address> --dist <built page, with source maps> --out <dir> [--visits 3] [--once] [--trace] [--hour 18:48] [--query '...'] [--card 0]
+// --count: one more visit at the end, slowed, that counts what is worked out, linked or sent more than once.
 // --once: whatever the look works out, it works out at once and lets everybody wait (window.__lookAtOnce), until all is there.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -11,8 +12,8 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { browsersPath, resolvePlaywright } from '../../playtest/lib/platform.mjs';
 import { serveBuild } from '../serve.mjs';
-import { namer, table, until } from './table.mjs';
-const { values: o } = parseArgs({ options: { world: { type: 'string' }, dist: { type: 'string' }, out: { type: 'string' }, name: { type: 'string', default: 'run' }, visits: { type: 'string', default: '3' }, once: { type: 'boolean' }, trace: { type: 'boolean' }, hour: { type: 'string', default: '18:48' }, card: { type: 'string', default: '0' }, query: { type: 'string', default: 'look=next&dpr=1' } } });
+import { counted, inclusive, namer, table, until } from './table.mjs';
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, dist: { type: 'string' }, out: { type: 'string' }, name: { type: 'string', default: 'run' }, visits: { type: 'string', default: '3' }, once: { type: 'boolean' }, trace: { type: 'boolean' }, count: { type: 'boolean' }, hour: { type: 'string', default: '18:48' }, card: { type: 'string', default: '0' }, query: { type: 'string', default: 'look=next&dpr=1' } } });
 const say = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a), OUT = resolve(o.out), dist = resolve(o.dist), mapOf = (f) => { try { return JSON.parse(readFileSync(join(dist, 'assets', `${f}.map`), 'utf8')); } catch { return null; } }, ALL = ['card gone', 'ground, whole', 'far land', 'plants', 'clay'];
 function told(r) {
   const T = r.there, all = ['card gone', 'ground, whole', 'far land', 'plants', 'clay'], end = Math.max(...all.map((k) => T[k] ?? Infinity)), stop = Number.isFinite(end) ? end : r.pictures.at(-1);
@@ -25,6 +26,14 @@ function told(r) {
   return out.join('\n');
 }
 
+/** What ran more than once, by the time it took in the visit before; and what was linked, sent or asked twice with the same content. */
+async function again(page, ran, one) {
+  const src = new Map(), text = (url) => { const f = url.split('/').pop().split('?')[0]; if (!src.has(f)) { try { src.set(f, readFileSync(join(dist, 'assets', f), 'utf8')); } catch { src.set(f, null); } } return src.get(f); }, n = counted(ran, namer(mapOf), text), own = namer(mapOf);
+  const rows = [...spent.ms].map(([name, ms]) => ({ name, ms: Math.round(ms), n: n.get(name) ?? 0 })).filter((x) => x.ms >= 15 && x.n > 1 && /rendering|LiveWorld|World|look|gen-mesh|engine/.test(x.name)).sort((a, b) => b.ms - a.ms).slice(0, 160); one.ran = rows;
+  console.log('\nran more than once: ms with all it calls (the visit before), times'); for (const x of rows) console.log(String(x.ms).padStart(7), String(x.n).padStart(9), x.name.split('/').slice(-3).join('/'));
+  const t = await page.evaluate(() => window.__first.told()); for (const k of Object.keys(t)) for (const x of t[k].most) x.what = x.what.split(' ').map((w) => { const m = /^([\w-]+\.js):(\d+):(\d+)$/.exec(w); return m ? own({ url: m[1], functionName: '', lineNumber: m[2] - 1, columnNumber: m[3] - 1 }).trim().split('/').slice(-2).join('/') : w; }).join(' < ');
+  one.twice = t; for (const [k, x] of Object.entries(t)) { console.log(`\n${k}: ${x.sent} times, ${x.kinds} different; ${(x.bytes / 1e6).toFixed(1)} MB, ${(x.again / 1e6).toFixed(1)} MB of it again`); for (const m of x.most) console.log(`  ${m.n} times ${(m.bytes / 1e6).toFixed(2)} MB  ${m.what}`); }
+}
 /** Every process below this one. */
 function ours() {
   const rows = execFileSync('ps', ['-eo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)), mine = new Set([process.pid]);
@@ -35,26 +44,28 @@ function guard(where) {
   const mine = ours(), on = execFileSync('nvidia-smi', ['-q', '-x'], { encoding: 'utf8' }).split('<gpu id=').slice(1).map((g, i) => ({ card: i, usedMB: Number(/<fb_memory_usage>[\s\S]*?<used>(\d+)/.exec(g)?.[1]), busy: /<gpu_util>([^<]*)/.exec(g)?.[1], mine: [...g.matchAll(/<process_info>[\s\S]*?<pid>(\d+)<\/pid>/g)].filter((m) => mine.has(+m[1])).length }));
   say('cards', where, JSON.stringify(on)); if (on.some((c) => c.mine && c.card !== Number(o.card))) throw Error('our browser is on another card: closed');
 }
-mkdirSync(OUT, { recursive: true }); browsersPath(); const { chromium } = resolvePlaywright(), salt = `${Math.floor(Math.random() * 1e6) + 1e5}.5`, all = [], origin = new URL(o.world).origin; let browser;
+mkdirSync(OUT, { recursive: true }); browsersPath(); const { chromium } = resolvePlaywright(), salt = `${Math.floor(Math.random() * 1e6) + 1e5}.5`, all = [], origin = new URL(o.world).origin; let browser, spent = null;
 const down = async () => { await browser?.close().catch(() => {}); browser = null; }; for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await down(); process.exit(143); });
 try {
   guard('before'); browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'] });
   { const p = await browser.newPage(), by = await p.evaluate(() => { const gl = document.createElement('canvas').getContext('webgl2'), x = gl?.getExtension('WEBGL_debug_renderer_info'); gl?.clear(gl.COLOR_BUFFER_BIT); gl?.finish(); return gl && gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER); }); say('drawn by', by); guard('blank page'); if (!/NVIDIA/.test(by ?? '')) throw Error('not on a graphics card'); await p.close(); }
-  for (let v = 0; v <= Number(o.visits); v++) {
+  for (let v = 0; v <= Number(o.visits) + (o.count ? 1 : 0); v++) {
+    const counts = v > Number(o.visits);
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, serviceWorkers: 'block', locale: 'en-US' }); await serveBuild(ctx, { world: o.world, dist });
     await ctx.route(`${origin}/__blank`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' }));
-    await ctx.addInitScript({ content: `window.__firstSalt=${JSON.stringify(salt)};window.__lookAtOnce=${!!o.once};\n${readFileSync(new URL('./inpage.js', import.meta.url), 'utf8')}` }); const page = await ctx.newPage(); page.on('pageerror', (e) => say('page error', String(e.message).slice(0, 200)));
+    await ctx.addInitScript({ content: `window.__firstSalt=${JSON.stringify(salt)};window.__firstCount=${counts};window.__lookAtOnce=${!!o.once};\n${readFileSync(new URL('./inpage.js', import.meta.url), 'utf8')}` }); const page = await ctx.newPage(); page.on('pageerror', (e) => say('page error', String(e.message).slice(0, 200)));
     await page.goto(`${origin}/__blank`); const cdp = await ctx.newCDPSession(page), whole = await browser.newBrowserCDPSession(), events = []; whole.on('Tracing.dataCollected', ({ value }) => { for (const e of value) if (e.ph === 'X' || e.name === 'thread_name' || e.name === 'process_name') events.push({ pid: e.pid, tid: e.tid, ts: e.ts, dur: e.dur, name: e.name, args: e.ph === 'M' ? e.args : undefined }); });
     if (o.trace) await whole.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['gpu', 'toplevel', 'disabled-by-default-gpu.service'], recordMode: 'recordUntilFull' } });
-    await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); const started = Date.now(), load = +loadavg()[0].toFixed(0);
+    await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); if (counts) await cdp.send('Profiler.startPreciseCoverage', { callCount: true, detailed: false }); const started = Date.now(), load = +loadavg()[0].toFixed(0);
     await page.goto(`${o.world}?appcdn=0&hour=${o.hour}&${o.query}`, { waitUntil: 'commit', timeout: 60_000 });
     const done = () => page.evaluate((all) => all.every((k) => window.__first.there[k] !== undefined), ALL), from = Date.now(); let since = 0;
     while (Date.now() - from < 75_000) { await page.waitForTimeout(250); if (await done()) { since ||= Date.now(); if (Date.now() - since > 2500) break; } else since = 0; }
-    if (!v) guard('page open'); const { profile } = await cdp.send('Profiler.stop'); let gpu = null;
+    if (!v) guard('page open'); const ran = counts ? (await cdp.send('Profiler.takePreciseCoverage')).result : null; const { profile } = await cdp.send('Profiler.stop'); let gpu = null;
     if (o.trace) { const end = new Promise((r) => whole.once('Tracing.tracingComplete', r)); await whole.send('Tracing.end'); await end; gpu = card(events); }
     const r = await page.evaluate(() => { const { there, card, sent, workers, long, pictures, shapes, programs, kinds, origin } = window.__first, drawn = {}; window.__soulsEntity?.scene?.traverse?.((m) => { if (m.isMesh && /^eden-/.test(m.material?.name ?? '')) { const d = drawn[m.material.name] ??= { meshes: 0, corners: 0, triangles: 0 }; d.meshes++; d.corners += m.geometry.attributes.position?.count ?? 0; d.triangles += (m.geometry.index?.count ?? 0) / 3; } });
       return { there, card, sent, workers, long, pictures, shapes, programs, kinds, origin, drawn, marks: performance.getEntriesByType('mark').filter((m) => m.name.startsWith('sim:')).map((m) => [m.name.slice(4), Math.round(m.startTime)]) }; });
-    const one = { name: `${o.name}: ${v ? `repeat visit ${v}` : 'first visit'}`, once: !!o.once, load, offset: Math.round(r.origin - started), rows: table(profile, namer(mapOf)), ...r, gpu }; all.push(one); console.log(told(one)); console.log('the dome drawn:', JSON.stringify(r.drawn));
+    const one = { name: `${o.name}: ${counts ? 'the visit that counts (slowed)' : v ? `repeat visit ${v}` : 'first visit'}`, once: !!o.once, load, offset: Math.round(r.origin - started), rows: table(profile, namer(mapOf)), ...r, gpu }; all.push(one); console.log(told(one)); if (!counts) spent = { ms: inclusive(profile, namer(mapOf)), whole: profile.samples.length };
+    if (counts) await again(page, ran, one); console.log('the dome drawn:', JSON.stringify(r.drawn));
     await page.screenshot({ path: join(OUT, `${o.name}-${v}.jpg`), type: 'jpeg', quality: 80 }).catch((e) => say('no picture', String(e).slice(0, 120))); await ctx.close(); writeFileSync(join(OUT, `${o.name}.json`), JSON.stringify(all));
   }
 } catch (e) { say('FAILED', String(e.stack).slice(0, 700)); process.exitCode = 1; } finally { await down(); say('all closed'); }

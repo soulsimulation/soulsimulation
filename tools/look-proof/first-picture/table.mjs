@@ -23,3 +23,16 @@ export function table(profile, name, step = 500) {
 }
 /** Until `end`, ms from the page's start: `offset` is what the profile began before it. */
 export const until = (rows, end, offset = 0, step = 500) => rows.map((r) => ({ ...r, ms: r.by.slice(0, Math.ceil((end + offset) / step)).reduce((a, b) => a + b, 0) })).filter((r) => r.ms > 5).sort((a, b) => b.ms - a.ms);
+/** For each function its time with all it calls, ms; a function that calls itself counts once. */
+export function inclusive(profile, name) {
+  const nodes = new Map(profile.nodes.map((n) => [n.id, n])), up = new Map(), self = new Map(), all = new Map(); for (const n of profile.nodes) for (const c of n.children ?? []) up.set(c, n.id);
+  profile.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0) / 1000));
+  for (const [id, ms] of self) { const seen = new Set(); for (let k = id; k !== undefined; k = up.get(k)) { const n = name(nodes.get(k).callFrame); if (!seen.has(n)) { seen.add(n); all.set(n, (all.get(n) ?? 0) + ms); } } }
+  return all;
+}
+/** How often each function ran (the browser's own count), under the same names. `text`: a script's source by its address. */
+export function counted(result, name, text) {
+  const out = new Map(); for (const s of result) { const src = text(s.url); if (!src) continue; const lines = [0]; for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) lines.push(i + 1);
+    for (const f of s.functions) { const r = f.ranges[0]; if (!r?.count) continue; const open = src.indexOf('(', r.startOffset), at = open >= 0 && open < r.endOffset ? open : r.startOffset; let lo = 0, hi = lines.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (lines[m] <= at) lo = m; else hi = m - 1; } const n = name({ url: s.url, functionName: f.functionName, lineNumber: lo, columnNumber: at - lines[lo] }); out.set(n, (out.get(n) ?? 0) + r.count); } }
+  return out;
+}
