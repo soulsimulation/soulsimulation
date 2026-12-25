@@ -2010,6 +2010,21 @@ fn a_thing_of_the_other_sides_holds_an_edit_until_it_is_gone() {
     w.as_operator(|w| w.undo(&mut ok())).expect("its own");
     let r = w.undo(&mut ok()).expect("and now the creator's");
     assert!(!r.stands && !there(&w, holds), "{:?}", r.stays);
+    // One that the world put in it and the operator then moved there is the operator's, for as long as that edit stands.
+    let holds = one(&mut w);
+    let moved = w.puts(holds, "souls:key", spot(0, Some(1)));
+    w.as_operator(|w| {
+        let there = Op::Move {
+            node: Ref::Node(moved),
+            at: spot(1, Some(1)),
+        };
+        w.edit(vec![there], None)
+    });
+    let r = w.undo(&mut ok()).expect("nothing to turn");
+    assert_eq!((r.stands, r.stays[0].why), (true, Why::Holds(moved)));
+    w.as_operator(|w| w.undo(&mut ok())).expect("its own");
+    let r = w.undo(&mut ok()).expect("stepped past");
+    assert_eq!((r.stands, r.stays[0].why), (false, Why::Holds(moved)));
     // One that the world put in it, while an edit of the other side's is the newest of all.
     let holds = one(&mut w);
     w.as_operator(|w| w.set(room, 5, None));
