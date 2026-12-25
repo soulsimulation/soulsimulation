@@ -3,7 +3,7 @@ import { sceneFinish } from '../WorldLook.ts';
 import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
-import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
+import { entryFor, resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
 import { DEFAULT_LOOK, lookLayers } from './presets.ts';
 import { drawsHalfFloat, ScenePasses } from './scene-passes.ts';
 import type { LookTier } from './tiered.ts';
@@ -13,6 +13,8 @@ import { drawnList, drawnLists, type DrawList } from './drawn-list.ts';
 export type LookNextOptions = { worldId: string; tier: LookTier; search: string; renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   /** False: this view has no look pass at all (`?look=flat`, an old world), and the look cannot be turned on. */
   available: boolean;
+  /** What the page has decided (first-names.ts `lookHere`); without it the address and the world's entry decide. */
+  on?: boolean;
   worlds?: Readonly<Record<string, WorldLookEntry>> };
 type Seen = { generation: number; undo: (() => void)[]; object: WeakRef<THREE.Object3D> | null };
 type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean };
@@ -43,13 +45,16 @@ export class LookNext {
   private gathered = false;
   private readonly passes = new ScenePasses();
   private halfFloat: boolean | null = null;
+  /** three makes a new one when a lost graphics context has come back. */
+  private shadowPass: THREE.WebGLRenderer['shadowMap'] | null = null;
 
   constructor(options: LookNextOptions) {
     this.options = options;
     const world = (options.worlds ?? WORLD_LOOKS)[options.worldId];
-    this.layers = lookLayers(world, options.worlds ? {} : DEFAULT_LOOK);
+    // a phone's list counts for the shared default and the preset too, or they would reach phones by the back door
+    this.layers = lookLayers(world, options.worlds ? {} : DEFAULT_LOOK).map((layer) => entryFor(options.tier, { ...layer, phone: world?.phone }));
     this.record = resolveLook(options.tier, ...this.layers);
-    this.set(lookNextWanted(options.search, world?.on === true));
+    this.set(options.on ?? lookNextWanted(options.search, world?.on === true));
   }
 
   /** Turn the look on or off in the running page. */
@@ -76,6 +81,7 @@ export class LookNext {
     if (root === this.options.scene) this.beforeLink();
     root.traverse((o) => { const m = (o as THREE.Mesh).material; if (Array.isArray(m)) for (const one of m) this.meet(one, o); else if (m) this.meet(m, o); });
   }
+  private readonly dress = (root: THREE.Object3D) => this.scan(root);
   private beforeLink() {
     const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record };
     for (const f of this.features) if (f.beforeLink) try { const undo = f.beforeLink(ctx); if (undo) this.early.set(f.id, undo); } catch (e) { lookWarn(f.id, e); }
@@ -107,8 +113,9 @@ export class LookNext {
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.meet(material, object); }
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
-  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed'>) {
-    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false };
+  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress'>) {
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress };
+    this.startOver();
     this.watchLists();
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
     const changed = this.recordChanged;
@@ -123,6 +130,12 @@ export class LookNext {
     }
     this.recordChanged = false;
     ctx.changed = changed; this.passes.frame(ctx);
+  }
+  /** #10675: what the features drew for themselves went with a lost context, and three can't bring back a picture that has no
+   *  source. They let go of all of it and begin as on the first day; every program is linked anew after a loss in any case. */
+  private startOver() {
+    const { shadowMap } = this.options.renderer, lost = this.on && this.shadowPass !== null && this.shadowPass !== shadowMap;
+    this.shadowPass = shadowMap; if (lost) { this.set(false); this.set(true); }
   }
   dispose() {
     this.set(false);

@@ -1,13 +1,13 @@
 /** The next look: one switch, one record per world, one list of material patches and per-frame features (#9589).
  *
- *  Switch: `?look=next` on, `?look=off` off, else the world's `on` in worlds.ts (and LOOK_ON in first-load.ts). With it
+ *  Switch: `?look=next` on, `?look=off` off, else the site's word (look-switch.mjs), else the world's `on` in worlds.ts (and LOOK_WORLDS in first-names.ts). With it
  *  off a material keeps its own hooks and programs, and a frame costs one check. It can be switched in a running page; a
  *  `?shot` page has `window.__soulsLookNext = { on, set(on), record, values(patch) }` for that (`values(null)` drops the
  *  overrides). `set` and `values` return a promise: wait for it.
  *
  *  Loading: runtime.ts and all it imports (every group, by way of record.ts) are a chunk of their own, which a page fetches
  *  only when it wants the look. A new file that a group's file imports is in that chunk without more ado. Page code outside
- *  this folder may import values from first-load.ts only, or the look is back in everybody's first load
+ *  this folder may import values from first-load.ts and first-names.ts only, or the look is back in everybody's first load
  *  (first-load.test.ts watches).
  *
  *  Add a value: a field with a neutral default in your group's file (groups/<group>.ts), and the world's own value in
