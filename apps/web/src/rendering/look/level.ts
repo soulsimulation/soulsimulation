@@ -26,20 +26,23 @@ export type LevelStep = {
   shadows?: number;
   /** Numbers of the record that every frame reads anew. */
   set?: (record: LookRecord) => void;
+  /** The same, but going over softly: `left` goes from 1 to 0. */
+  fade?: (record: LookRecord, left: number) => void;
   /** A pass that is left out from here on, once `fade`, its strengths, has taken it to nothing. */
   without?: string;
-  fade?: (record: LookRecord, left: number) => void;
 };
 const beams = ({ air: k }: LookRecord) => k.beams > 0 || k.glow > 0, shade = ({ occlusion: k }: LookRecord) => k.strength > 0;
 /** From what is seen least to what is seen most. Light, the sun's still shadows, colour and the lamps' glow are not here. */
 export const LEVEL_STEPS: readonly LevelStep[] = [
   { id: 'points', points: 1, has: (_record, { points }) => !!points?.enabled && points.pixelRatio > 1.01 },
   { id: 'edges', samples: 2, has: (_record, { edges }) => !!edges },
-  { id: 'shadows', shadows: 2, has: () => true },
   { id: 'air-coarse', has: beams, set: ({ air }) => { air.rows = Math.min(air.rows, 216); } },
   { id: 'shade-coarse', has: shade, set: ({ occlusion }) => { occlusion.quality = 'lean'; occlusion.fine = Math.min(occlusion.fine, 0.25); } },
   { id: 'air', has: beams, without: 'air', fade: ({ air }, left) => { air.beams *= left; air.glow *= left; } },
   { id: 'shade', has: shade, without: 'occlusion', fade: ({ occlusion }, left) => { occlusion.strength *= left; } },
+  // coarser shapes of the grown plants, which are all in memory; as the number goes up they change one after the other
+  { id: 'plants', has: ({ plants }) => plants.kinds.length > 0, fade: ({ plants }, left) => { plants.strayPx *= 1 + 0.6 * (1 - left); } },
+  { id: 'shadows', shadows: 2, has: () => true },
 ];
 
 // ---------------------------------------------------------------- the choice
@@ -99,7 +102,7 @@ export function remember(store: LevelStore | null, world: string, step: string, 
 
 // ---------------------------------------------------------------- in the page
 /** ms: from when the world stands until pictures are timed; one stretch, and one right after a step; the rest between; for a
- *  pass to fade away. All steps together are done ten seconds after the world stands (level.test.ts). */
+ *  step to go over softly. level.test.ts says how long all of it takes. */
 const WAIT = 2000, STRETCH = 1000, NEXT = 500, REST = 200, FADE = 800;
 /** No stretch is judged on fewer pictures than this. */
 const LEAST = 8;
@@ -117,8 +120,8 @@ export class LookLevel {
   private record: LookRecord | null = null;
   /** Steps that are in the record. */
   private done = 0;
-  /** The pass that is fading, since when, and the record's own strengths meanwhile. */
-  private fading: { step: LevelStep; from: number; air: LookRecord['air']; occlusion: LookRecord['occlusion'] } | null = null;
+  /** The step that is going over, since when, and the record's own numbers meanwhile. */
+  private fading: { step: LevelStep; from: number; own: Pick<LookRecord, 'air' | 'occlusion' | 'plants'> } | null = null;
   private times: number[] = [];
   private last = 0; private began = 0; private quietUntil = 0; private stoodAt: number | null = null;
 
@@ -171,14 +174,16 @@ export class LookLevel {
     if (step.samples && this.page.edges) this.page.edges.mostSamples = Math.min(this.mostSamples, step.samples);
     if (step.shadows) this.shadows = step.shadows;
     step.set?.(record);
-    if (step.without && now === null) this.without.add(step.without);
-    else if (step.without) this.fading = { step, from: now!, air: { ...record.air }, occlusion: { ...record.occlusion } };
+    if (step.fade && now !== null) this.fading = { step, from: now, own: { air: { ...record.air }, occlusion: { ...record.occlusion }, plants: { ...record.plants } } };
+    else this.over(step);
     return true;
   }
   private fade(now: number) {
     const f = this.fading; if (!f) return;
-    const t = (now - f.from) / FADE, record = this.record!; Object.assign(record.air, f.air); Object.assign(record.occlusion, f.occlusion);
+    const t = (now - f.from) / FADE, record = this.record!; Object.assign(record.air, f.own.air); Object.assign(record.occlusion, f.own.occlusion); Object.assign(record.plants, f.own.plants);
     if (t < 1) { f.step.fade!(record, Math.max(FAINT, 1 - t * t * (3 - 2 * t))); return; }
-    this.without.add(f.step.without!); this.fading = null; this.quietUntil = now + REST;
+    this.over(f.step); this.fading = null; this.quietUntil = now + REST;
   }
+  /** Where a step ends: its pass is left out, and the strengths are whole again, for the materials are made by them. */
+  private over(step: LevelStep) { if (step.without) this.without.add(step.without); else step.fade?.(this.record!, 0); }
 }

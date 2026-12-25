@@ -81,7 +81,7 @@ void test('a pass the middle level leaves out is not drawn, and the end of the f
 
 void test('the steps for the pictures change the record of this view only, and come off again', () => {
   const { look } = view(), whole = look.record.air.rows; look.values({ air: { beams: 4 } });
-  look.steps(4); assert.deepEqual([look.record.air.rows, look.level.taken], [216, 4]); look.values({ air: { glow: 0.02 } }); assert.equal(look.record.air.rows, 216, 'also in the next record');
+  look.steps(3); assert.deepEqual([look.record.air.rows, look.level.taken], [216, 3]); look.values({ air: { glow: 0.02 } }); assert.equal(look.record.air.rows, 216, 'also in the next record');
   look.steps(0); assert.equal(look.record.air.rows, whole); look.dispose();
 });
 
