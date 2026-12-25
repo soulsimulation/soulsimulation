@@ -34,7 +34,7 @@ const places = [
 const bare = { contract: "soul-catalog/1", worldId: "w", scope: "public", placeVerbs: ["walk"], anywhere: [], places, things, acts: [], kinds: {} };
 // the first three come from the example entries' own card lines; the rest are written in the same shape
 const cards = {
-  "eden-kettle": { purpose: lineOf("kitchen/kettle"), category: "kitchen", synonyms: ["heat", "brew"] },
+  "eden-kettle": { purpose: lineOf("kitchen/kettle"), category: "kitchen", synonyms: ["heat", "brew", "boil water", "tea maker"] },
   "core-bench-seat": { purpose: lineOf("seating/bench"), category: "seating", synonyms: ["rest"] },
   "eden-lecture": { purpose: lineOf("gathering/lecture"), category: "gathering", synonyms: ["lectern", "speech", "talk"] },
   "core-chair": { purpose: "A chair for one to sit on.", category: "seating" },
@@ -87,7 +87,7 @@ test("an entry's card in catalog.entries is the kind's card; catalog.cards wins 
   const kettle = JSON.parse(readFileSync(new URL("../../../content/kinds/kitchen/kettle.json", import.meta.url), "utf8"));
   const thing = { id: "e_k9", name: "run-kettle-1", kind: kettle.kind, place: "g-library", at: [72, 3] };
   const cat = { ...bare, things: [...bare.things, thing], entries: { [kettle.kind]: kettle } };
-  assert.deepEqual(entryCard(kettle), { purpose: kettle.text.card, category: "kitchen", synonyms: ["heat", "brew"] });
+  assert.deepEqual(entryCard(kettle), { purpose: kettle.text.card, category: "kitchen", synonyms: ["heat", "brew", "boil water", "tea maker"] });
   assert.equal(entryCard({ kind: "x:y" }), null);
   // "boils" is in the card only, not in the thing's name or kind
   const ix = indexCatalog(structuredClone(cat)), row = find(ix, "boils", { at: [50, 0] }).found[0];
