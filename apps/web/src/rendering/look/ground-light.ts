@@ -187,8 +187,9 @@ uniform highp sampler3D uGroundLight; uniform vec3 uGroundLightMin, uGroundLight
 ${IN_GRID}${IN_THE_HALL}
 vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   float high = max( world.y - uGroundLightMin.y - ${UNDER.toFixed(1)}, 0.0 );
-  // an upright side looks at the ground in front of it; a wall, past the strip that counts as under its roof
-  float front = min( 1.5 + 0.5 * high, 12.0 ); vec3 at = inGroundLight( world + vec3( n.x, 0.0, n.z ) * front, uGroundLightMin, uGroundLightSize );
+  // an upright side looks at the ground in front of it: at a stone's foot half a metre on, or a lamp's pool beside it is missed;
+  // a wall, past the strip that counts as under its roof
+  float front = min( min( 0.5 + high, 1.5 + 0.5 * high ), 12.0 ); vec3 at = inGroundLight( world + vec3( n.x, 0.0, n.z ) * front, uGroundLightMin, uGroundLightSize );
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
   if ( near <= 0.0 ) return vec3( 0.0 );
   vec4 c = textureLod( uGroundLight, at, 0.0 );

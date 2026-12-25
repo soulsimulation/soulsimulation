@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { HALL_DEEP, hallPlan } from './hall-light.ts';
 import { VolumeFill, volumeGrid, type VolumeBox } from './light-volume.ts';
 import { ShellMask, type ShellPart } from './shell-mask.ts';
-import { commonLevel, FADED, floorLight, GroundLight, groundAhead, groundLight, type GroundLightNow, AHEAD, WALLS_UP, groundMiddle, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, leftAt, lostAt, wideAt } from './ground-light.ts';
+import { commonLevel, FADED, floorLight, GroundLight, groundAhead, groundLight, type GroundLightNow, AHEAD, WALLS_UP, groundMiddle, GROUND_LIGHT_GLSL, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, leftAt, lostAt, wideAt } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -224,4 +224,16 @@ void test('the floor\'s light goes into the picture the ground shows now, once f
   assert.deepEqual([90, 11.8, 0, -5].map(part), [1, 1, 0, 0]); let was = 1; for (let d = 11; d >= 0; d -= 0.5) { const now = part(d); assert.ok(now <= was && was - now < 0.07, `${d}: ${was} to ${now}`); was = now; }
   sun.position.set(0, 1, 0); sun.intensity = 0; assert.equal(frame(), 0, 'at night the floor is lit as the open is'); sun.intensity = 3;
   inner.walled = 0.25; assert.equal(frame(), 0.25, 'comes with the walls\' light'); inner.hall = null; bend.value = a; assert.equal(frame(), 0, 'out of the hall the picture has its own number there'); bend.value = null;
+});
+
+void test('a low side beside a lamp gets from the sand what sand lit like that throws at it, on either side of the lamp', () => {
+  const said = GROUND_LIGHT_GLSL.match(/float front = ([^;]+);/)![1], front = new Function('high', `return ${said.replaceAll('min(', 'Math.min(')}`) as (high: number) => number;
+  // a lamp over level sand, as the lamps' grid has it; the side stands at x = 0 and faces away from it (-1) or to it (1)
+  const sand = (x: number, z: number, lamp: number) => { const d2 = (lamp - x) ** 2 + z * z + 1.6 ** 2, w = (1 - Math.min(1, d2 / 784)) ** 2 / (d2 + 4); return Math.max(0, 0.25 * w + 0.5 * w * 1.6 / Math.sqrt(d2 + 1)); };
+  for (const high of [0.1, 0.25, 0.5]) for (const lamp of [1, 2, 4]) for (const n of [-1, 1]) {
+    const step = 0.05; let all = 0, seen = 0;
+    for (let x = step / 2; x < 20; x += step) for (let z = -10; z < 10; z += step) { const r2 = x * x + z * z + high * high; all += sand(n * x, z, lamp) * x * high / (Math.PI * r2 * r2) * step * step; }
+    for (let i = 0; i < 16; i++) { const part = (i + 0.5) / 16, slant = Math.sqrt(part / (1 - part)) * high, turn = i * 2.39996323; seen += 0.5 * sand(n * front(high) + Math.cos(turn) * slant, Math.sin(turn) * slant, lamp) / 16; }
+    assert.ok(seen / all > 0.85 && seen / all < 1.3, `${high} m up, ${lamp} m from the lamp, ${n}: ${(seen / all).toFixed(2)}`);
+  }
 });
