@@ -798,7 +798,7 @@ pub(super) fn compare_own(copy: &Replica, edited: u64, own: &sim::walk::town::To
 /// A served test's look (`WORLDD_TEST_MAP`): whether the walkers' map about `load` is the one a start builds from the
 /// world as it is, for every class, each 20 mm. `others`: the things still owed theirs, which a start has already.
 #[cfg(debug_assertions)]
-fn compare(live: &Tree, b: &Bodies, load: Id, others: usize) {
+pub(super) fn compare(live: &Tree, b: &Bodies, load: Id, others: usize) {
     let ground = b.town.ground;
     let doors = sim::links::Doors::new(
         b.town.doors.header.clone(),
