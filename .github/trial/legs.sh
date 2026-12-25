@@ -34,6 +34,7 @@ case "$1" in
   entry) cd ..; say entry node --test tools/entry/*.test.mjs; say check node tools/entry/check.mjs content/kinds/vehicles/locomotive.json; say rules pnpm --filter ./packages/form-rules test ;;
   some) say some cargo test --release -p sim --lib --locked --no-fail-fast -- many_lanes_car many_fenced_car many_town_car --nocapture --test-threads=4 ;;
   pick) say pick cargo test --release -p sim --lib --locked --no-fail-fast -- many_ a_plan_over passes_on a_shut --nocapture --test-threads=4 ;;
+  comers) say comers cargo test -p worldd --test driven --locked --no-fail-fast -- a_car_waits_for_whoever a_car_drives whoever_asks_all --nocapture --test-threads=3 ;;
   look) say look cargo test --release -p sim --lib --locked --no-fail-fast -- roads --nocapture ;;
   *) echo "no leg $1"; bad=1 ;;
 esac
