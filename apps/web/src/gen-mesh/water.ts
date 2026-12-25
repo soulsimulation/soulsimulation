@@ -129,7 +129,7 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
           float up = smoothstep(25.0, 140.0, cameraPosition.y - vWaterWorld.y); vec3 shoal = mix(uShallow, mix(diffuseColor.rgb, vec3(0.12, 0.115, 0.095), 0.5), up);
           float film = smoothstep(0.0, mix(4.2, 2.4, up), off), foot = length(fwidth(vWaterWorld.xz)), lanes = mix(calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x, 0.5, smoothstep(300.0, 1200.0, foot)) * 0.65 + mix(calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x, 0.5, smoothstep(100.0, 400.0, foot)) * 0.35;
           // water swallows red within a few metres, green next, blue last: over sand it turns to its own blue, and not by way of a green belt
-          vec3 seen = exp(-off / (vec3(2.8, 3.6, 8.0) * mix(1.0, 0.6, up))) * (1.0 - clamp(vWaterUv.y, 0.0, 1.0));
+          vec3 seen = exp(-off / (vec3(1.8, 2.2, 6.0) * mix(1.0, 0.6, up))) * (1.0 - clamp(vWaterUv.y, 0.0, 1.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * (0.86 + 0.28 * lanes), shoal, seen), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm);
           // where water becomes land: a metre or two of dark wet sand whose edge wanders, moving in and out by a hand's width
           if (reach < 7.0) {
