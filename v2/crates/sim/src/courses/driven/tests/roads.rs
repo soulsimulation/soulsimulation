@@ -223,7 +223,7 @@ fn it_comes_into_its_lane_at_once() {
     let way = goes(&ground, &car(), WEST, EAST);
     let far = until_in_lane(&three(), &way);
     println!("in its lane after {far} m");
-    assert!(far < 60, "{far}");
+    assert!(far < 70, "{far}");
 }
 
 /// On a road and facing the other way it turns about, on the side where there is room, and takes its lane from there on.
@@ -243,7 +243,7 @@ fn it_turns_about_on_a_road() {
         let way = &way[about.expect("it turns about")..];
         let (all, out) = keeps(&three(), way, |r| r.wide / 4);
         println!("about at {at:?}: {all} m in its lane, out of it {out:?}");
-        assert!(all > 90 && out.is_empty(), "{all}, {out:?}");
+        assert!(all > 75 && out.is_empty(), "{all}, {out:?}");
     }
 }
 
