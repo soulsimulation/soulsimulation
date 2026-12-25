@@ -551,7 +551,7 @@ async function scratchDir() {
   return mkdtemp(join(local, 'rack-site-'));
 }
 
-async function simulatedHarness(dir, signal) {
+export async function simulatedHarness(dir, signal, { history = false } = {}) {
   const { startOldPage } = await import('../arena/new-engine/old-page.mjs');
   const { creatorGrantOf, newWorld, pairFolder, testOwner } = await import('./staged.mjs');
   const cleanups = [];
@@ -559,7 +559,7 @@ async function simulatedHarness(dir, signal) {
     async start() {
       const stack = await startOldPage({
         template: 'worlds/templates/empty/genesis.json', dir: join(dir, 'stack'),
-        create: true, history: false, pinnedArtifacts: true, signal,
+        create: true, history, pinnedArtifacts: true, signal,
       });
       cleanups.push(() => stack.stop());
       const owner = testOwner(stack.base);
@@ -615,6 +615,7 @@ async function simulatedHarness(dir, signal) {
       return {
         god,
         page: world,
+        worldDir: join(stack.world.dir, 'world'),
         async addSeat(label) {
           const run = await pair(label, false);
           const cli = async (...words) => (await run(words)).answer;
