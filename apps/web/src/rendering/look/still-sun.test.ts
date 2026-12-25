@@ -20,7 +20,7 @@ function copiesOf(m: THREE.Mesh): string[] {
 function rig() {
   const passes: { light: string; cleared: boolean; drawn: string[] }[] = [], names = new Map<THREE.Light, string>();
   const renderer = { capabilities: { maxTextureSize: 8192 }, clear() { passes.at(-1)!.cleared = true; } } as unknown as THREE.WebGLRenderer;
-  const map = { autoUpdate: false, needsUpdate: false, render(lights: THREE.DirectionalLight[], root: THREE.Object3D) {
+  let map = { autoUpdate: false, needsUpdate: false, render(lights: THREE.DirectionalLight[], root: THREE.Object3D) {
     if (!this.autoUpdate && !this.needsUpdate) return;
     for (const l of lights) {
       if (!l.shadow.autoUpdate && !l.shadow.needsUpdate) continue;
@@ -30,7 +30,9 @@ function rig() {
     }
     this.needsUpdate = false;
   } };
-  Object.assign(renderer, { shadowMap: map });
+  const { render } = map; Object.assign(renderer, { shadowMap: map });
+  /** The graphics context is lost and restored: three has a new shadow pass, as it was made, and the maps are empty. */
+  const lose = () => { map = { ...map, render }; Object.assign(renderer, { shadowMap: map }); };
   const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), baked = new THREE.DirectionalLight(); names.set(sun, 'sun'); names.set(baked, 'page'); baked.shadow.autoUpdate = false; baked.shadow.needsUpdate = true;   // as daylight.ts leaves it
   Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48 }); scene.add(sun, sun.target, baked, baked.target);
   const mesh = (name: string, triangles = 2) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9 * triangles), 3)); const m = new THREE.Mesh(g); m.name = name; m.castShadow = true; scene.add(m); return m; };
@@ -45,7 +47,7 @@ function rig() {
     return passes.map((p) => ({ ...p }));
   };
   let pebble: THREE.Mesh | null = null; const stir = () => { if (!pebble) still.push(pebble = mesh('pebble')); pebble.position.x++; pebble.updateMatrixWorld(); state.revision++; };   // one still thing moves a little
-  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map, stir };
+  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map, stir, lose };
 }
 
 void test('the whole box is in the map from every side, and its grid keeps its size as the sun turns', () => {
@@ -158,6 +160,14 @@ void test('until its first map is complete the page goes on with its own; from t
   const second = frame(16), matrix = baked.shadow.matrix.clone(); assert.equal(keeper.ready, true); assert.equal(baked.shadow.mapSize.x, WIDE); assert.deepEqual(passesInto(second, 'page'), []);
   for (let i = 2; i < 40; i++) assert.deepEqual(frame(i * 16).map((p) => [p.light, p.drawn]), [['sun', ['Soul']]]);
   assert.ok(baked.shadow.matrix.equals(matrix)); assert.equal(cache.stats.bakes, 1);
+});
+
+void test('after a lost and restored graphics context both maps are drawn again, though the sun stands still', () => {
+  const { frame, keeper, still, mesh, lose } = rig(); still.push(heavy(mesh, 'hill', 900_000)); let t = 0; while (t < 500) frame(t += 16);
+  assert.deepEqual(frame(t += 16).map((p) => [p.light, p.drawn]), [['sun', ['Soul']]]); lose();
+  const first = frame(t += 16, false); assert.ok(into(first, 'page').includes('hill'), 'the page\'s own at once, also in a picture without shadows'); assert.deepEqual(into(first, 'sun'), ['Soul']);
+  const again = [...into(first, 'still')]; for (let i = 0; i < 5; i++) { const all = frame(t += 16); again.push(...into(all, 'still')); assert.deepEqual(into(all, 'sun'), ['Soul']); }
+  assert.ok(keeper.ready && ['hill', 'tree'].every((n) => again.some((d) => d.startsWith(n))), again.join()); assert.deepEqual(frame(t += 16).map((p) => [p.light, p.drawn]), [['sun', ['Soul']]]);
 });
 
 void test('complete in the very first frame, it is not drawn over by the pass the page asked for at its start', () => {

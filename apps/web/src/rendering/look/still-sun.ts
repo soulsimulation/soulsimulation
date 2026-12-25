@@ -127,6 +127,7 @@ export class StillSun implements StillShadow {
   private readonly drawnFor = new THREE.Vector3();
   /** Where the round is: the next part, or -1 for none under way. When it was first wanted, ms. */
   private at = -1;
+  private pass: THREE.WebGLRenderer['shadowMap'];
   private since = 0;
   private portion = PORTION;
   private stale = true;
@@ -135,7 +136,12 @@ export class StillSun implements StillShadow {
 
   constructor(renderer: THREE.WebGLRenderer, baked: THREE.DirectionalLight) {
     this.renderer = renderer; this.baked = baked;
-    baked.userData.stillShadow = this satisfies StillShadow;
+    baked.userData.stillShadow = this satisfies StillShadow; this.pass = renderer.shadowMap;
+  }
+  /** The graphics context was lost and is back: three has a new shadow pass and every map is empty. The page's own is drawn at once, and serves until this one is whole again. */
+  private startOver() {
+    this.pass = this.renderer.shadowMap; this.pass.needsUpdate = true; if (this.shown) this.baked.shadow.map = this.was;
+    this.spare ??= this.shown; this.shown = null; this.at = -1; this.stale = this.hurry = true; this.shownOf = NOTHING; this.leaveOut();
   }
   get ready(): boolean { return !!this.shown; }
   private light(): THREE.DirectionalLight {
@@ -148,6 +154,7 @@ export class StillSun implements StillShadow {
   /** Before each draw, when the page has set the sun and before it hides anything. */
   aim(box: Box, sun: THREE.DirectionalLight, now: number, atOnce = false) { const from = performance.now(); this.plan(box, sun, now, atOnce); this.stats.aim = Math.max(this.stats.aim, performance.now() - from); }
   private plan(box: Box, sun: THREE.DirectionalLight, now: number, atOnce: boolean) {
+    if (this.pass !== this.renderer.shadowMap) this.startOver();
     this.dir.copy(sun.position).sub(sun.target.position).normalize();
     const source = this.baked.userData.shadowSource as { statics(): readonly THREE.Object3D[]; revision(): number } | undefined, key = box.join();
     if (!source || !(sun.intensity > 0)) return;
