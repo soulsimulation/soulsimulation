@@ -421,6 +421,20 @@ fn one_gone(tag: &str, which: usize, past: impl Fn(&Vec3) -> bool) {
     one.held_in_reach(start, crew);
 }
 
+/// Two on the ground carry it to the row, and the one who joined as its front is gone: the five go on without a sixth.
+#[test]
+fn i9142_a_joined_build_goes_on_with_its_front_carrier_gone() {
+    let x = testworld::SITE_X * 1000 - 4_000_000;
+    one_gone("upper-gone-front", 0, |p| p.y > 1_000_000 && p.x > x);
+}
+
+/// Two on the ground carry it to the row, and the one who joined as its back is gone.
+#[test]
+fn i9142_a_joined_build_goes_on_with_its_back_carrier_gone() {
+    let x = testworld::SITE_X * 1000 - 4_000_000;
+    one_gone("upper-gone-back", 1, |p| p.y > 1_000_000 && p.x > x);
+}
+
 /// The two above hold it alone, and the first of them is gone.
 #[test]
 fn i9142_a_joined_build_lays_its_sheet_with_the_first_above_gone() {
@@ -553,16 +567,17 @@ fn again_as(tag: &str, bodies: Option<[&str; 5]>, slope: bool) {
     }
 }
 
-/// Bodies 2.00 m tall.
+/// Those above are 2.00 m tall. (Two so tall on the ground never begin it: no place serves them there.)
 #[test]
 fn i9142_tall_bodies_lay_their_sheet_after_a_restart() {
-    again_as("upper-tall", Some(["tall"; 5]), false);
+    again_as("upper-tall", Some(["usual", "usual", "tall", "tall", "tall"]), false);
 }
 
-/// Bodies wider than most.
+/// One of those above is wider than most, and alone holds it in the end. (Three so wide never begin it: the floors have no
+/// room for them.)
 #[test]
 fn i9142_wide_bodies_lay_their_sheet_after_a_restart() {
-    again_as("upper-wide", Some(["wide"; 5]), false);
+    again_as("upper-wide", Some(["usual", "usual", "usual", "usual", "wide"]), false);
 }
 
 /// The ground falls away from the row where the sheet comes down.
