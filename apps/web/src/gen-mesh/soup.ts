@@ -237,6 +237,21 @@ export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receiv
 // ---------- draping ----------
 
 type Sample = (x: number, z: number) => number;
+/** Metres along one square of the land as it is drawn (WorldEntityLayer.ts, `TERRAIN_STEP`). */
+const LAND_M = 2;
+/** The height of the ground, or of the land as it is drawn where that is higher: it is made of squares of `LAND_M`, each halved from
+ *  (x + 2, z) to (x, z + 2), and on a hill it, and what is painted on it, stand over the finer ground here and there. What lies on
+ *  both is laid by this (#10581). */
+export function overLand(sample: Sample): Sample {
+  // the squares asked for last, 16 by 16 of them: a way is made place by place, and comes back to a square within a few steps
+  const at = new Int32Array(512).fill(0x7fffffff), high = new Float64Array(1024);
+  return (x, z) => {
+    const i = Math.floor(x / LAND_M), k = Math.floor(z / LAND_M), u = x / LAND_M - i, v = z / LAND_M - k, n = (i & 15) * 16 + (k & 15), o = n * 4;
+    if (at[n * 2] !== i || at[n * 2 + 1] !== k) { const X = i * LAND_M, Z = k * LAND_M; at[n * 2] = i; at[n * 2 + 1] = k; high[o] = sample(X, Z); high[o + 1] = sample(X + LAND_M, Z); high[o + 2] = sample(X, Z + LAND_M); high[o + 3] = sample(X + LAND_M, Z + LAND_M); }
+    const b = high[o + 1], c = high[o + 2], corner = u + v <= 1 ? high[o] : high[o + 3];
+    return Math.max(sample(x, z), u + v <= 1 ? corner + (b - corner) * u + (c - corner) * v : corner + (c - corner) * (1 - u) + (b - corner) * (1 - v));
+  };
+}
 /** How far (px, pz) is from the piece of an outline from a to c. */
 function pieceAway(px: number, pz: number, a: [number, number], c: [number, number]): number {
   const vx = c[0] - a[0], vz = c[1] - a[1], n = vx * vx + vz * vz; let t = n ? ((px - a[0]) * vx + (pz - a[1]) * vz) / n : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
@@ -329,7 +344,7 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
       let all = true; for (let k = 0; all && k <= W; k++) for (let u = 0; u <= W; u++) if (!ahead[k].inside[i + u]) { all = false; break; }
       if (!all || edgeAt(xs[i] + (W * cell) / 2, gz + (W * cell) / 2, i) < Math.max(W * cell, far!.edge) + W * cell * 0.72) continue;
       const a = P(ahead[0], i), b = P(ahead[W], i), c = P(ahead[W], i + W), d = P(ahead[0], i + W);
-      let flat = true; for (let k = 0; flat && k <= W; k++) for (let u = 0; u <= W; u++) { const p = u / W, q = k / W, y = (a[1] * (1 - p) + d[1] * p) * (1 - q) + (b[1] * (1 - p) + c[1] * p) * q; if (Math.abs(P(ahead[k], i + u)[1] - y) > 0.005) { flat = false; break; } }
+      let flat = true; for (let k = 0; flat && k <= W; k++) for (let u = 0; u <= W; u++) { const p = u / W, q = k / W, y = p + q <= 1 ? a[1] + (d[1] - a[1]) * p + (b[1] - a[1]) * q : c[1] + (b[1] - c[1]) * (1 - p) + (d[1] - c[1]) * (1 - q); if (Math.abs(P(ahead[k], i + u)[1] - y) > 0.005) { flat = false; break; } }
       if (!flat) continue;
       four(ahead[0], ahead[W], i, i + W); one.fill(1, i, i + W);
     }

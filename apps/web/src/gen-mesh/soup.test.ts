@@ -149,4 +149,6 @@ test('a wide flat (#10526): its middle in larger squares, no hole, the same heig
   const at = (s: Soup) => { const out = new Set<string>(); for (let i = 0; i < s.tris * 9; i += 9) { const x = (s.pos[i] + s.pos[i + 3] + s.pos[i + 6]) / 3, z = (s.pos[i + 2] + s.pos[i + 5] + s.pos[i + 8]) / 3; if (distEdge(x, z, flat) < 9) out.add(`${x.toFixed(3)},${z.toFixed(3)}`); } return out; };
   assert.deepEqual([...at(b)].sort(), [...at(a)].sort());
   const c = draw(hills), d = draw(hills, { cells: 4, edge: 10 }); assert.ok(d.tris > c.tris * 0.97, `${d.tris} of ${c.tris} on hills`);
+  // on a saddle the two triangles of a large square leave what its four corners say in the middle: there the squares stay small, or the land would come through
+  const saddle = (x: number, z: number) => x * z / 200, e = draw(saddle, { cells: 4, edge: 0 }); for (let i = 0; i < e.tris * 9; i += 9) { const m = [0, 1, 2].map((k) => (e.pos[i + k] + e.pos[i + 3 + k] + e.pos[i + 6 + k]) / 3); assert.ok(m[1] > saddle(m[0], m[2]), `${m[0].toFixed(1)}, ${m[2].toFixed(1)}: ${((m[1] - saddle(m[0], m[2])) * 100).toFixed(1)} cm over it`); }
 });
