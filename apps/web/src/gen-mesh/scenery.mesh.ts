@@ -114,7 +114,7 @@ function outsideRect(p: V2[], r: [number, number, number, number]): V2[][] {
 const mats = new Map<string, THREE.Material>();
 function landMat(offset = 0): THREE.MeshStandardMaterial {
   const k = `land${offset}`; let m = mats.get(k) as THREE.MeshStandardMaterial | undefined;
-  if (!m) { m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }); if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -4 * offset; } withDetail(m); mats.set(k, m); }
+  if (!m) { m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }); if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = offset < 0 ? 1 : -1; m.polygonOffsetUnits = -4 * offset; } withDetail(m); mats.set(k, m); }
   return m;
 }
 /** Fine ground detail the coarse grid cannot carry: a vertex's `detail` (rgb = its finish's dark mottle, a = amount)
@@ -262,7 +262,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     }
     for (const [of, rows, segs] of [[b, K + 1, SEG], [far, FAR_ROWS, goesOn ? SEG / 2 : 0]] as const) for (let s = 0; s < segs; s++) for (let k = 0; k < rows - 1; k++) { const a = s * rows + k, a2 = (s + 1) * rows + k; of.quad(a, a + 1, a2, a2 + 1); }
     if (goesOn) { past.add(putBeyond(new THREE.Mesh(far.geometry(), beyondMat(base, false)), 0, 'far land: ground beyond')); stats.tris += far.tris; stats.draws++; }
-    const mesh = new THREE.Mesh(b.geometry(), landMat()); mesh.name = 'far land: ground'; mesh.receiveShadow = false; mesh.castShadow = false;
+    const mesh = new THREE.Mesh(b.geometry(), landMat(-1)); mesh.name = 'far land: ground';   // a hair farther than what the world paints past its own edge: from a kilometre up the picture could not tell which lies on top
+    mesh.receiveShadow = false; mesh.castShadow = false;
     group.add(mesh); stats.tris += b.tris; stats.draws++;
   }
   // ---- ribbons: strips (lateral bands with tracks) and roads; triangles inside the extent are dropped (exactly enough:
