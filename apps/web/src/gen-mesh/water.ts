@@ -90,15 +90,13 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
 /** A phone draws nothing of what is only seen from a few steps away; a page without a screen (tests) counts as a computer. */
 const smallThingsHere = (): boolean => { try { return browserQuality().tier !== 'phone'; } catch { return true; } };
 /** Hardly any surf on a salt lake: along the water's edge bits of pale foam like torn lace, a few centimetres to a hand wide, long gaps
- *  between them, that go with the edge; and where the highest water stood, thinner, grains of salt that stay. Never one white stripe.
+ *  between them, that go with the edge. Never one white stripe, and no dried salt: however fine, it read as pale patches.
  *  Widths are measured across the shore, or a flat look along it makes a broad stripe of a thin line; what is finer than a pixel is its mean. */
 const CRUST_GLSL = `
             #define calmBit(cell, seed) mix(0.5, calmNoise(vWaterWorld.xz / cell + seed).x, 1.0 - smoothstep(cell * 0.4, cell * 1.4, px))
             { float across = fwidth(reach) + 0.004, big = calmBit(0.9, 11.0), mid = calmBit(0.24, 5.0), small = calmBit(0.07, 31.0), torn = big * 0.4 + mid * 0.35 + small * 0.25, gaps = smoothstep(0.42, 0.62, bits), wide = 0.02 + 0.09 * gaps * big;
               float foam = (1.0 - smoothstep(wide * 0.4, wide + across, abs(reach - rim - 0.5 * (big - 0.5) - 0.16 * (mid - 0.5)))) * min(1.0, 2.0 * wide / across) * smoothstep(0.42, 0.6, torn) * gaps * (0.8 + 0.2 * cos(beat));
-              float grains = mid * 0.22 + small * 0.78;
-              float salt = (1.0 - smoothstep(0.05, 0.3 + across, abs(reach - max(rim - 0.75 - 0.11 * sin(beat), 0.3) - 0.9 * (big - 0.5)))) * min(1.0, 0.35 / across) * smoothstep(0.54, 0.74, grains) * smoothstep(0.3, 0.6, 1.0 - bits);
-              float pale = clamp(max(0.7 * foam, 0.34 * salt), 0.0, 0.75) * uCalm;
+              float pale = clamp(0.7 * foam, 0.0, 0.75) * uCalm;
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.71, 0.67), pale); diffuseColor.a = max(diffuseColor.a, pale); calmShore *= 1.0 - pale; }
             #undef calmBit
 `;
@@ -127,9 +125,9 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
   put('// soft broken streaks, not a W across the bed', `// soft broken streaks, not a W across the bed
         if (all(greaterThan(vWaterWorld.xz, uWithout.xy)) && all(lessThan(vWaterWorld.xz, uWithout.zw))) discard;
         { float reach = max(vWaterUv.x - ${BED_ABOVE_M}, 0.0), off = reach + (calmNoise(vWaterWorld.xz / vec2(71.0, 47.0)).x - 0.5) * min(reach * 0.7, 34.0) + (calmNoise(vWaterWorld.xz / 19.0 + 7.0).x - 0.5) * min(reach * 0.5, 9.0);
-          // from high above the shallows are a narrow brown seam, in the wet sand's tone: at eye height's green and width they would glow around the lake
-          float up = smoothstep(25.0, 220.0, cameraPosition.y - vWaterWorld.y); vec3 shoal = mix(uShallow, vec3(0.175, 0.155, 0.11), 0.85 * up);
-          float film = smoothstep(0.0, 4.2, off), deep = max(smoothstep(3.0, mix(88.0, 30.0, up), off), clamp(vWaterUv.y, 0.0, 1.0)), lanes = calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x * 0.65 + calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x * 0.35;
+          // from high above the shallows are a narrow seam, half the sea's own blue and half wet sand: at eye height's green and width, or in the sand's tone alone, they glow around the lake
+          float up = smoothstep(25.0, 140.0, cameraPosition.y - vWaterWorld.y); vec3 shoal = mix(uShallow, mix(diffuseColor.rgb, vec3(0.12, 0.115, 0.095), 0.5), up);
+          float film = smoothstep(0.0, mix(4.2, 2.4, up), off), deep = max(smoothstep(3.0, mix(88.0, 22.0, up), off), clamp(vWaterUv.y, 0.0, 1.0)), lanes = calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x * 0.65 + calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x * 0.35;
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(shoal, diffuseColor.rgb * (0.86 + 0.28 * lanes), sqrt(deep)), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm);
           // where water becomes land: a metre or two of dark wet sand whose edge wanders, moving in and out by a hand's width
           if (reach < 7.0) {
