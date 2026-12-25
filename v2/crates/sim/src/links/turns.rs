@@ -18,7 +18,9 @@
 //!   so the other end, waiting, is let in within [`RUN_TIME`] + [`HELD`]. A held walker never holds both ends.
 //! - **A turn.** The direction changes when the link is empty and the other side waits, or, while the other side
 //!   waits, after [`RUN`] walkers or [`RUN_TIME`] in one direction (then no more are let in, and it changes once the
-//!   link is empty).
+//!   link is empty). Nor does a direction last that lets nobody in (#10258): where the far end has had no room for
+//!   [`SHUT`] and the near end has, the other side, waiting, goes first. Else a landing that comes free waits for a
+//!   turn the wrong side holds, and those who would land there are told they came no nearer.
 //! - **Still bodies.** A body staying in the link by its own order is no walker in its facts: it is never inside, and
 //!   walkers pass it as they pass any still body (N7: other bodies are a preference, not a wall).
 //! - **Wide links in turns** (0.133 A2-4, #6719). A wide link is taken in turns too while it is busy
@@ -29,10 +31,9 @@
 //! - **Steps** (#10258). A step between two floors is a wide link most walk over without waiting, and its walkers do
 //!   not go by its turns, until it has stood still [`STEP_HELD`] ([`State::stood`]): from then to the tick nobody waits
 //!   for it they do. A turn not used there passes on after [`STEP_HELD`], for the one let in may be shut in by those
-//!   the next one's turn sets free: on a deck of short pieces the mouths of two steps lie together. Nor does a
-//!   direction last there that lets nobody in: where the far end has had no room for [`STEP_HELD`] and the near end
-//!   has, the other side goes first. A turn or a direction that only passed on is no move of the queue
-//!   ([`State::moved`]), so where nobody gets by the ladder still tells everyone.
+//!   the next one's turn sets free: on a deck of short pieces the mouths of two steps lie together. A turn or a
+//!   direction that only passed on is no move of the queue ([`State::moved`]), so where nobody gets by the ladder
+//!   still tells everyone.
 //!
 //! Integers only: µm and µs. Not here: crowds in the open, rides (N12), the order to stay (E3), a walker that waits
 //! too long (N10, whose rungs come before [`HELD`]).
@@ -67,6 +68,9 @@ pub const RUN_TIME: Micros = 10_000_000;
 pub const HELD: Micros = 20_000_000;
 /// [`HELD`] at a step between two floors, µs: shorter than the ladder's first rung, so the next one is let in before it.
 pub const STEP_HELD: Micros = 2_000_000;
+/// A direction in which nobody has been able to land for this, µs, while the other way somebody could, passes the turn
+/// on.
+pub const SHUT: Micros = 2_000_000;
 /// How much nearer its end a walker let in must come to count as progress, µm.
 pub const NEARER: i64 = 100_000;
 
@@ -140,6 +144,8 @@ pub struct State {
     pub moved: Option<Micros>,
     /// The last turn at a step was taken back, and nobody has been let in since.
     unused: bool,
+    /// When the end the direction leads to last had room, or somebody was let in or inside, µs ([`SHUT`]).
+    open: Micros,
 }
 
 /// The turn states of the narrow links, by owning node and link.
@@ -240,12 +246,17 @@ impl Turns {
         });
         let waits = [!waiting[0].is_empty(), !waiting[1].is_empty()];
         let empty = f.inside.is_empty() && s.granted.is_none();
-        // At a step, one direction shut by who stands where it lands, while the other is not, does not last either.
+        if !empty || s.dir.is_none_or(|d| f.room[usize::from(1 - d)]) {
+            s.open = at;
+        }
+        // One direction shut by who stands where it lands, while the other is not, does not last either. At a step the
+        // time counts from the last one let in, for who stands at its ends comes and goes.
         let shut = |s: &State, d: u8| {
-            step && s.granted.is_none()
+            let since = if step { s.nearer.0 } else { s.open };
+            s.granted.is_none()
                 && !f.room[usize::from(1 - d)]
                 && f.room[usize::from(d)]
-                && at - s.since.max(s.nearer.0) >= STEP_HELD
+                && at - s.since.max(since) >= SHUT
         };
         let spent = |s: &State, d: u8| {
             waits[usize::from(1 - d)]

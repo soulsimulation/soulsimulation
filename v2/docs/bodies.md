@@ -94,9 +94,9 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    at a stair or a doorway a queue stands as before, for there the same rules walled in whoever came out. A step
    between two floors is walked over without turns until it has stood still for 2 s while somebody waited: from then
    until nobody waits for it its walkers go by its turns too (it shows fields 42 and 43), and a turn not used within 2 s
-   passes on to the next; so does a direction in which nobody could land for 2 s, when the other can. Neither starts
-   the ladder's clocks again: at a step only a walker let in does, and at any other link a direction that changes
-   before anybody was let in doesn't, so where somebody stays by each end, those who wait are told. A walk the ladder gave a new route that leads over
+   passes on to the next; so does, at every link, a direction in which nobody could land for 2 s, when the other can.
+   Neither starts the ladder's clocks again: at a step only a walker let in does, and at any other link a direction
+   that changes before anybody was let in doesn't, so where somebody stays by each end, those who wait are told. A walk the ladder gave a new route that leads over
    other links and back to the leg's end it left goes on there with the time it had stood. The ladder's make-way asks
    whoever stands beyond the link a walker stands at the end of, whether the walker waits for a turn or not.
    **N10 and N9 (T9c #3127).** The world sets on a walker's body field

@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{arrived, dist, id, stand, walk};
+use common::{arrived, dist, humanoid, id, route, stand, walk};
 use replica::host::Progress;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
@@ -19,6 +19,7 @@ use sim::ground::{
 use sim::host::Runner;
 use sim::mover::{Body, Surface};
 use sim::unstick::{Ladder, Rung};
+use sim::walk::Leg;
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
 
@@ -1094,6 +1095,59 @@ fn s7557_stepping_back_ends_a_walk_only_near_its_goal() {
         } else {
             assert!(short, "{name}: ended short beside the still body");
         }
+    }
+}
+
+/// #10258: a walk through a point on its way (E10) that is given up before that point says so. Told it was that near
+/// where it was going, the Soul would take the point for the end. The served ladder leaves a new route to the world's
+/// planner, which gives none here, so the walk keeps its two legs.
+#[test]
+fn i10258_a_walk_given_up_before_a_point_on_its_way_says_so() {
+    let (from, goal) = (v(-5_000_000, 3_000_000), v(-5_000_000, -3_000_000));
+    let point = v(-5_000_000, 0);
+    for (points, words, not) in [
+        (
+            vec![point, goal],
+            " m short of the next point on your way; ",
+            "where you were going",
+        ),
+        (
+            vec![goal],
+            " m short of where you were going; ",
+            "the next point on your way",
+        ),
+    ] {
+        let (mut s, n) = Scene::new("walled in on the way to a point");
+        let f0 = n["building/floor-0"];
+        let legs: Vec<Leg> = points.iter().map(|&to| Leg { to, link: None }).collect();
+        let body = stand(&s.t, id(1), f0, from);
+        s.c.add(humanoid(), body, route(&legs, SPEED, TICK))
+            .expect("a walk");
+        s.l = Ladder::served();
+        s.l.add(id(1), id(10_001), SPEED, f0, goal, legs);
+        s.walkers.push(id(1));
+        // Four walls round it, 0.7 m off.
+        let walls = [
+            solid(-5_900_000, 3_700_000, -4_100_000, 3_900_000),
+            solid(-5_900_000, 2_100_000, -4_100_000, 2_300_000),
+            solid(-5_900_000, 2_300_000, -5_700_000, 3_700_000),
+            solid(-4_300_000, 2_300_000, -4_100_000, 3_700_000),
+        ];
+        let patch = rebuilt(&s.t, f0, &walls);
+        s.t.surfaces
+            .insert(f0, Surface::new(f0, patch.pieces.clone()));
+        let (ends, last) = run(&mut s, true);
+        let told = s.l.log.iter().find_map(|r| match &r.rung {
+            Rung::Ended { detail, .. } => Some(detail.clone()),
+            _ => None,
+        });
+        println!(
+            "#10258 {} legs: {:?} at {last} us: {told:?}",
+            points.len(),
+            ends[0].1
+        );
+        let told = told.expect("it is told");
+        assert!(told.contains(words) && !told.contains(not), "{told}");
     }
 }
 
