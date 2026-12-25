@@ -24,6 +24,7 @@ import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from 
 import { resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
+import { GroundDetail, LAYER } from './ground/detail.ts';
 
 const mesh = (name: string, material: THREE.Material = new THREE.MeshStandardMaterial()) => { const m = new THREE.Mesh(new THREE.BoxGeometry(), material); m.name = name; return m; };
 
@@ -340,4 +341,21 @@ void test('what the worker hands over is each in memory of its own, so all of it
   for (const ask of [{ plain: { cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0] } as PlainAsk }, { side: { heights: new Float32Array(64).fill(20), step: 40, rows: 12, seed: 17 } }] as FarAsk[]) {
     const out = whole(farShape(ask)), give = farBuffers(out); assert.equal(new Set(give).size, give.length); assert.ok(structuredClone(out, { transfer: give as ArrayBuffer[] })); assert.ok(give.every((b) => b.byteLength === 0), 'handed over, not copied');
   }
+});
+
+/** What GroundDetail draws, one after another, on a card that can draw to 32-bit numbers or not. */
+function tilesDrawn(exact: boolean) {
+  const seen: { text: string; layer: number; to: THREE.RenderTarget; into: number; once: boolean }[] = []; let to: THREE.RenderTarget | null = null, into = 0;
+  const renderer = { extensions: { has: (name: string) => name !== 'EXT_color_buffer_float' || exact }, shadowMap: {}, info: {}, autoClear: true, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {},
+    setRenderTarget: (t: THREE.RenderTarget | null, layer = 0) => { to = t; into = layer; },
+    render: (scene: THREE.Scene) => { const m = (scene.children[0] as THREE.Mesh).material as THREE.ShaderMaterial; seen.push({ text: m.fragmentShader, layer: m.uniforms.uLayer.value as number, to: to!, into, once: 'AT_ONCE' in m.defines }); } } as unknown as THREE.WebGLRenderer;
+  const tiles = new GroundDetail(16, 1); assert.equal(tiles.draw(renderer), true); const { length } = seen; assert.equal(tiles.draw(renderer), true); assert.equal(seen.length, length, 'once'); return { seen, tiles };
+}
+void test('the tiles of the ground: heights once, then the slope from them, layer by layer; a card without 32-bit targets takes the way in one program', () => {
+  const { seen, tiles } = tilesDrawn(true), slopes = seen[1].text, relief = seen[0].text; assert.equal(seen.length, 11);
+  for (let i = 0; i < LAYER.soft; i++) { const [a, b] = seen.slice(2 * i, 2 * i + 2); assert.deepEqual([a.text === relief, a.layer, b.text === slopes, b.layer, b.into], [true, i, true, i, i]); assert.ok(a.to !== tiles.target && (a.to.texture.type === THREE.FloatType) && b.to === tiles.target); }
+  assert.deepEqual([seen[10].text === relief, seen[10].layer, seen[10].into, seen[10].to === tiles.target], [true, LAYER.soft, LAYER.soft, true]);
+  const main = relief.slice(relief.indexOf('#else')); assert.equal(main.split('relief( at').length - 1, 1, 'a driver works each relief out once'); assert.ok(!slopes.includes('fbm(') && slopes.includes('& ( textureSize( uRelief, 0 ) - 1 )'), 'and the tile closes at its edge');
+  assert.ok(!/\( p % n/.test(relief) && relief.includes('( p + 8 * n ) % n'), 'no % of a number below zero: GLSL leaves open what that is');
+  const old = tilesDrawn(false); assert.deepEqual(old.seen.map((d) => [d.layer, d.into, d.once, d.to === old.tiles.target]), [0, 1, 2, 3, 4, 5].map((i) => [i, i, true, true]));
 });
