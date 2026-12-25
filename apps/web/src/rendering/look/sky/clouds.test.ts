@@ -42,3 +42,11 @@ void test('the map is the same every time, tiles, and spreads each channel evenl
     for (let y = 0; y < size; y++) { seam += Math.abs(at(-1, y, c) - at(0, y, c)); inside += Math.abs(at(31, y, c) - at(32, y, c)); for (let x = 0; x < size; x++) sum += at(x, y, c); }
     assert.ok(seam < inside * 2 + size * 4, `channel ${c}: no seam`); assert.ok(Math.abs(sum / size / size - 127.5) < 3, `channel ${c}: mean`); }
 });
+
+void test('where the drift starts again from 0, no lookup jumps', () => {
+  const text = (() => { const s = { fragmentShader: material().fragmentShader, vertexShader: '', uniforms: {} } as unknown as LookShader; drawClouds(s); return s.fragmentShader; })();
+  const number = (pattern: RegExp) => { const m = pattern.exec(text); assert.ok(m, String(pattern)); return m.slice(1).map(Number); };
+  const ROUND = 1000 * 2.2, whole = (x: number) => assert.ok(Math.abs(x * ROUND - Math.round(x * ROUND)) < 1e-6, String(x)); // WorldAtmosphere: driftX % 1000, times 2.2
+  const [c, s] = number(/turn=mat2\((\.\d+),(\.\d+),-/), [one] = number(/uCloudMap,r\*([\d.]+)/), [two] = number(/uCloudMap,turn\*r\*([\d.]+)/), [field] = number(/uNoise,p\*([\d.]+)\)\.r,wide/), [large] = number(/at=p\*([\d.]+)/);
+  for (const x of [field, large, c * one, s * one, (c * c - s * s) * two, 2 * c * s * two]) whole(x);
+});

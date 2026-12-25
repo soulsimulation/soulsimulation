@@ -15,10 +15,11 @@ const CLOUDS = /* glsl */` if(d.y>0.0&&uCloud.x>0.0){
   float cover=uCloud.x,day=uCloud.w,low=1.0-smoothstep(.06,.4,uSunDir.y),closed=clamp(cover*2.5-1.0,0.0,1.0);
   vec2 q=d.xz/(d.y+.2)*1.5,p=q+uCloud.yz,away=normalize(d.xz+1e-5);
   // how much there has to be for a cloud: as much of the sky is covered as by the page's own
-  float field=texture2D(uNoise,p*.15).r,wide=field*.4-max(.984-1.21*cover,.06);
+  float field=texture2D(uNoise,p*.15).r,wide=field*.4-max(1.1-1.34*cover,.06);
   // what shifts the rims, never by more than a part of their width: small heaps and soft threads, each turned against the last
-  const mat2 turn=mat2(.83,.557,-.557,.83);vec2 r=turn*p;
-  vec4 near=texture2D(uCloudMap,r*.83+.37)-.5,fine=texture2D(uCloudMap,turn*r*2.3+.11)-.5;
+  // (these two turns and sizes fit into the drift's own round of 2200, where it starts again from 0)
+  const mat2 turn=mat2(.8,.6,-.6,.8);vec2 r=turn*p;
+  vec4 near=texture2D(uCloudMap,r*.85+.37)-.5,fine=texture2D(uCloudMap,turn*r*2.25+.11)-.5;
   float heaps=near.g*.07+fine.g*.04,threads=near.a*.12+fine.a*.042;
   // the same place at its foot, half way up and at its top; r: with heaps on it, b: without
   vec2 rise=away*min(length(q)*.2,.42)*.2,at=p*.2;
@@ -45,11 +46,11 @@ const CLOUDS = /* glsl */` if(d.y>0.0&&uCloud.x>0.0){
   cc+=uDusk.rgb*uDusk.w*pow(max(dot(away,normalize(uSun.xz+1e-5)),0.0),2.0)*thin*.45;
   cc+=vec3(.55,.6,.72)*uMoonLight.x*uMoonLight.y*uMoon.w*pow(max(dot(d,uMoon.xyz),0.0),10.0)*thin*.35;
   // thin veils between them, in fair weather
-  float veil=.3*clamp(cover*4.0-.5,0.0,1.0)*(1.0-closed)*smoothstep(.12,.6,near.b*.75+fine.b*.25+threads*.6+(field-.5)*.9),all=c+(1.0-c)*veil;
+  float veil=.25*clamp(cover*4.0-.5,0.0,1.0)*(1.0-closed)*smoothstep(.12,.6,near.b*.75+fine.b*.25+threads*.6+(field-.5)*.9),all=c+(1.0-c)*veil;
   cc=mix(mix(dark,bright,.72-.3*low),cc,c/max(all,1e-3));
   // the air before what is far away; they go out in it, not all at one height
   cc=mix(uHorizon,cc,smoothstep(-.02,.26,d.y));
-  col=mix(col,cc,all*smoothstep(.0,.12,d.y+(field-.5)*.05)*mix(.55,.94,day));
+  col=mix(col,cc,all*smoothstep(.0,.02,d.y)*smoothstep(.0,.12,d.y+(field-.5)*.05)*mix(mix(.55,.94,day),1.0,closed));
  }`;
 /** An even sky shows the steps of 8 bits; a grain of one step hides them. */
 const ENCODE = '#include <colorspace_fragment>', GRAIN = 'gl_FragColor.rgb+=(h(gl_FragCoord.xy*.017)-.5)/255.0;';
