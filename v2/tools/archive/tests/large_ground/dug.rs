@@ -6,7 +6,7 @@ use archive::{WINDOW, seek};
 use replica::history::DayIndex;
 
 const DIGS: i64 = 200;
-/// Its first dig, in a minute of its own.
+/// Its first dig; the others but the last follow in the same minute.
 const FIRST: i64 = 60 * MINUTE;
 /// The largest that stays in a bundle as its tiles, so nothing but the digs keeps the minute small.
 const WIDE: i64 = 7;
@@ -48,11 +48,13 @@ fn a_copied_worlds_minute_of_two_hundred_digs_is_kept_and_plays_as_the_ground_st
 
     let day = store.get(&format!("{PREFIX}bundles/00000000/index"));
     let day = DayIndex::read(&day.expect("get").expect("a day").bytes).expect("reads");
-    let (_, key, _) = day
+    // A copied world's minutes count from its own first change.
+    let (start, key, _) = day
         .bundles
         .iter()
-        .find(|b| b.0 == FIRST)
+        .rfind(|b| b.0 <= FIRST)
         .expect("the minute");
+    assert!(dug[DIGS as usize - 1].0 < start + WINDOW && dug[DIGS as usize].0 >= start + WINDOW);
     let minute = store.get(key).expect("get").expect("there").bytes;
     let minute = bundle_body(&minute).expect("inflates").len();
     let whole = encode(&Value::Array(rows.clone())).expect("bytes").len();
