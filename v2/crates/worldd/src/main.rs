@@ -43,12 +43,53 @@ fn memory() -> Option<(u64, u64)> {
     Some((in_use as u64, held as u64))
 }
 
+/// TRIAL, never merged: the process's time sampled, each phase's stacks written when the bench asks (`<dir>/ask` names it).
+fn sampled(dir: &std::path::Path) {
+    let start = || {
+        pprof::ProfilerGuardBuilder::default()
+            .frequency(1999)
+            .blocklist(&["libc", "libgcc", "pthread", "vdso"])
+            .build()
+            .expect("samples")
+    };
+    let mut guard = start();
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let Ok(what) = std::fs::read_to_string(dir.join("ask")) else {
+            continue;
+        };
+        let _ = std::fs::remove_file(dir.join("ask"));
+        if what != "-" {
+            let mut by: std::collections::BTreeMap<String, isize> = Default::default();
+            if let Ok(r) = guard.report().build() {
+                for (f, n) in &r.data {
+                    let mut line = f.thread_name.clone();
+                    for frame in f.frames.iter().rev() {
+                        for sym in frame.iter().rev() {
+                            line.push(';');
+                            line.push_str(&sym.name().replace(';', ","));
+                        }
+                    }
+                    *by.entry(line).or_default() += n;
+                }
+            }
+            let text: String = by.iter().map(|(l, n)| format!("{l} {n}\n")).collect();
+            let _ = std::fs::write(dir.join(format!("{what}.stacks")), text);
+        }
+        drop(guard);
+        guard = start();
+    }
+}
+
 fn main() {
     #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
     heap::start();
     #[cfg(not(any(feature = "heap-count", feature = "heap-profile")))]
     let _ = worldd::measures::MEMORY.set(memory);
     let args: Vec<String> = std::env::args().collect();
+    if let Some(dir) = std::env::var_os("WORLDD_PROF") {
+        std::thread::spawn(move || sampled(&std::path::PathBuf::from(dir)));
+    }
     match args.get(1).map(String::as_str) {
         Some("gateway-link") => std::process::exit(gateway_link::run(&args)),
         Some("fork") => std::process::exit(fork::run(&args)),
