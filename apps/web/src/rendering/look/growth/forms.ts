@@ -370,7 +370,8 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
       const c = d.fork(`far${n}`), full = b.r[0], spots = Array.from({ length: 120 }, () => c.between(-1, 1)); let nth = 0;
       g.grid(7, b.r[0] > 1.7 ? 12 : 9, true, SKIN.leaf, c(), (u, v, p) => {
         const a = v * TURN + n, s = sin(PI * u), y = -cos(PI * u), x = cos(a) * s, z = sin(a) * s, f = reach(x, y, z); p.x = b.at[0] + x * f; p.y = b.at[1] + y * f; p.z = b.at[2] + z * f;
-        const spot = u > 0 && u < 1 && v < 1 ? spots[nth++ % 120] : 0, light = clamp(0.5 + 0.36 * y + 0.7 * (f / full - 0.95) + 0.2 * spot), h = own(tufts[n][0] ?? { colour: b.colour } as Tuft, p.y, light); p.r = h[0]; p.g = h[1]; p.b = h[2]; p.open = mix(0.62, 1, light); p.thin = 0.2; p.upper = 0.5; p.along = 0; p.across = 0.3;
+        const spot = u > 0 && u < 1 && v < 1 ? spots[nth++ % 120] : 0, gap = min(...balls.map((o, m) => m === n ? 9 : abs(hypot((p.x - o.at[0]) / o.r[0], (p.y - o.at[1]) / o.r[1], (p.z - o.at[2]) / o.r[2]) - 1.05) * o.r[0])), shut = 1 - smooth(0, 0.55, gap);   // where two balls meet it is dark, as between the tufts
+        const light = clamp(0.5 + 0.36 * y + 0.7 * (f / full - 0.95) + 0.2 * spot - 0.5 * shut), h = own(tufts[n][0] ?? { colour: b.colour } as Tuft, p.y, light); p.r = h[0]; p.g = h[1]; p.b = h[2]; p.open = mix(0.5, 1, light) * (1 - 0.3 * shut); p.thin = 0.2; p.upper = 0.5; p.along = 0; p.across = 0.3;
       });
       yield;
     }
