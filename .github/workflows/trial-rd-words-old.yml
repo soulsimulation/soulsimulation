@@ -1,0 +1,29 @@
+# Trial, never merged: a world made with the words of before takes those of after, and goes back.
+name: trial-rd-words-old
+on: { push: { branches: [trial/rd-words-old] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: trial-rd-words-old, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  take:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: a1d6ba88a041995ad726474fb6934ac06db08457, path: .local/t/words-old }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The two programs
+        working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          cargo build --release --locked -p worldd --bin worldd 2>&1 | tail -2; cargo build --release --locked -p templates --bin templates 2>&1 | tail -2; ls -la target/release/worldd target/release/templates
+      - name: The checkouts
+        run: |
+          O=$RUNNER_TEMP/rd; mkdir -p "$O"; mv .local/t/words-old "$O/"; pnpm install --frozen-lockfile | tail -1; (cd "$O/words-old" && pnpm install --frozen-lockfile | tail -1)
+      - name: Take and go back
+        run: bash .local/rd/old.sh
