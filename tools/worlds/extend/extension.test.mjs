@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { arrived, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, onNewLand, originFor, outside, plain, rowHash, THINGS_MOST, textOf, tilesOf, underWay } from './extension.mjs';
-import { back, groundRefuses, planOf, send, unchanged, undo } from './extend.mjs';
+import { back, groundRefuses, planOf, probeOf, send, unchanged, undo } from './extend.mjs';
 import { inMemory, onDisk } from './record.mjs';
 
 const N = 4, SIDE = 64_000, UP = [1073741824, 0, 0, 0];
@@ -40,7 +40,7 @@ const PINNED = { 'eden:world@1': { admits: [] }, 'eden:floor@1': { admits: ['thi
 
 /** The creator's client over a world held here: its edits and its undos by name as the world takes them, and the list of those it keeps, two a page.
  *  `by.edit(ops)` is an edit of the creator's own from another window, `by.act(id, change)` what a Soul does to a thing, `by.put(node)` what one puts down. */
-function client(w, { refuse = () => null, names = true, asks = true, inOnePiece = false, out = true } = {}) {
+function client(w, { refuse = () => null, names = true, asks = true, out = true } = {}) {
   let k = 100, first = 1, kept = []; const kinds = { ...PINNED }, log = [], undos = [], by = (id) => w.nodes.find((n) => n.id === id), touched = new Set();
   const within = (id) => { const all = new Set([id]); for (const n of w.nodes) if (all.has(n.parent)) all.add(n.id); return all; };
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), standsOn = (tiles) => w.nodes.find((n) => n.parent === w.nodes[1].id && n.pose && !n.fields[F.LINE] && tiles.has(JSON.stringify([0, 2].map((i) => Math.floor(n.pose.at[i] / 1000 / SIDE)))));
@@ -90,8 +90,9 @@ function client(w, { refuse = () => null, names = true, asks = true, inOnePiece 
     if (req.op === 'describe') return { ok: true, kinds };
     if (req.op === 'status') return { ok: true, connected: true };
     if (req.op === 'check' && req.ops[0].op === 'rows-out') return out === false ? { ok: false, code: 'edit.batch' } : { ok: true, local: true };
+    if (req.op === 'edit' && req.check && req.ops[0].op === 'rows') return { ok: true, sent: false };
     if (req.op === 'edit' && req.check) return out === 'late' ? { ok: false, code: 'edit.unanswered' } : out === 'old world' ? { ok: false, code: 'edit.cannot-take-out' } : { ok: false, code: 'edit.terrain-stands-on' };
-    if (req.op === 'check') return inOnePiece ? { ok: false, code: 'edit.too-large' } : { ok: true, local: true };
+    if (req.op === 'check') return { ok: true, local: true }; // the copy can't tell
     if (req.op === 'kept') {
       if (!asks) return { ok: false, code: 'unknown-op' };
       const all = [...kept.filter((e) => e.state === 'undone').toReversed(), ...kept.filter((e) => e.state !== 'undone').toReversed()], from = req.before === undefined ? 0 : all.findIndex((e) => e.first === req.before) + 1;
@@ -312,12 +313,20 @@ test('nothing is sent where the world can\'t name the edit an undo means, or kee
     const c = client(small(), old), no = await send(ext(), go(c)); assert.deepEqual([no.ok, no.code, c.log.length], [false, 'extend.no-way-back', 0]);
     assert.equal((await send(ext(), go(c, { anyway: true }))).ok, true); const u = await undo(ext(), go(c)).catch((e) => e); assert.equal(u.code, code); assert.deepEqual(c.undos, [], 'no plain undo is ever sent');
   }
-  // what a real one is asked, at its true size: 8 MiB there, 12 to come
-  const row = (x, mib) => [x, 0, { hex: 'ab'.repeat(16) }, { hex: { length: mib * 2 * (1 << 20) } }], live = small(), plan = { ground: 'a-2', land: { rows: Array.from({ length: 12 }, (_, k) => row(k + 9, 1)) } }; groundOf(live).fields[F.TILES] = [row(0, 8.5)];
-  const asked = [], call = (a) => async (r) => { asked.push(r); return a; };
-  assert.equal((await groundRefuses(live, plan, call({ ok: false, code: 'edit.too-large' }))).code, 'extend.ground-in-one');
-  assert.equal(await groundRefuses(live, plan, call({ ok: true, local: true })), null); assert.deepEqual(asked.map((r) => [r.op, r.ops[0].rows.length]), [['check', 8], ['check', 8]], 'asked of the copy, no more than it takes to know');
-  assert.equal(await groundRefuses(small(), planOf(ext(), small(), new Map(Object.entries(PINNED).map(([k, v]) => [plain(k), v.admits])), library), call(null)), null, 'a small ground needs no asking');
+  // what a real one is asked: the world itself, by an edit that it checks and doesn't make; counted here as the engine counts it, for grounds of 1 to 1023 tiles of 21 KB
+  const MOST = 16 << 20, TILE = 21_005, tile = (k) => [k, 0, { hex: { length: 2 * 16_900 } }, { hex: { length: 2 * 4_096 } }], live = small(), many = Array.from({ length: 1600 }, (_, k) => tile(k)), told = [];
+  const world = (had, blocks) => async (r) => {
+    assert.deepEqual([r.op, r.check], ['edit', true]); let now = had, written = 0; r.ops.forEach((o, k) => { now += o.rows.length; written += (blocks && k === 0 ? o.rows.length : now) * TILE; }); told.push(r.ops.flatMap((o) => o.rows).length);
+    return written > MOST ? { ok: false, code: 'edit.too-large' } : { ok: true, sent: false };
+  };
+  for (let had = 100; had < 795; had += 3) {
+    groundOf(live).fields[F.TILES] = many.slice(0, had); const plan = { ground: 'a-2', land: { rows: many.slice(0, had + 800) } };
+    assert.equal((await groundRefuses(live, plan, world(had, false), 0)).code, 'extend.ground-in-one', `${had} tiles in one piece`); assert.equal(await groundRefuses(live, plan, world(had, true), 0), null, `${had} tiles in blocks`);
+  }
+  assert.ok(Math.max(...told) < 60, `a small edit asks it: ${Math.max(...told)} tiles`);
+  groundOf(live).fields[F.TILES] = many.slice(0, 400); const plan = { ground: 'a-2', land: { rows: many.slice(400, 1200) } }, says = [{ ok: false, code: 'edit.checker-busy' }, { ok: false, code: 'edit.refused-so', detail: 'why' }];
+  assert.deepEqual(await groundRefuses(live, plan, async () => says.shift(), 0), { code: 'edit.refused-so', detail: 'asked whether its ground can take the new land, the world said: why. Nothing was sent' }); assert.equal(probeOf(many.slice(0, 1), 1, () => 1), null);
+  assert.equal(await groundRefuses(small(), planOf(ext(), small(), new Map(Object.entries(PINNED).map(([k, v]) => [plain(k), v.admits])), library), async () => assert.fail('asked')), null, 'a small ground needs no asking');
 });
 test('a row\'s hash is the engine\'s own', () => {
   // the same row and hash as in `v2/crates/replica/src/edit/mod.rs`
