@@ -33,7 +33,8 @@
 //! - **Safe, by G2's one function.** [`judge`] hands the would-be part to the safety rule (`crate::edit::safety`)
 //!   with the bodies as they stand: a set-down that would bury a body or leave it no way out is refused by the rule's
 //!   name (`edit.would-bury`, `edit.would-cut-off`), naming the Soul, before it commits; it is judged again on the
-//!   commit tick against the bodies as they are then.
+//!   commit tick against the bodies as they are then. A place on the ground so refused is passed over for the next
+//!   nearest ([`plan_over`], by the caller); the refusal is given only where none is left.
 //! - **Through another thing** (#8001): a thing that would rest inside another thing's box is refused
 //!   `edit.overlaps-thing`, naming both, by the rule creator edits use (`crate::edit::safety::overlaps`); on a top it
 //!   touches the top and is set down.
@@ -171,6 +172,13 @@ pub struct Chosen {
     pub surface: Id,
     pub ring: u16,
     pub k: u16,
+}
+
+impl Chosen {
+    /// The node it goes into and its point there: a place, for [`plan_over`].
+    pub fn place(&self) -> (Id, Vec3) {
+        (self.parent, self.pose.position)
+    }
 }
 
 /// A set-down worked out: the choice, the entries of its one part, the hand-off to rest (none for a thing made at
@@ -1858,6 +1866,8 @@ struct Held {
     feet: Vec<Foot>,
     /// What the thing the words name stands on, when they put it beside that ([`stands_on`], #10338).
     beside: Option<Beside>,
+    /// The places on the ground passed over ([`plan_over`]).
+    over: Vec<(Id, Vec3)>,
 }
 
 impl Held {
@@ -2226,7 +2236,8 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
             outline: outline_at(w.tree, thing, o, p, q, parent)?,
             rest: Some(into(&root_of(w.tree, parent)?, floor)?.y),
         };
-        if !choice.within(w.tree, within.as_ref(), me.on(a))? {
+        if !choice.within(w.tree, within.as_ref(), me.on(a))? || held.over.contains(&choice.chosen.place())
+        {
             continue;
         }
         return Ok(choice);
@@ -2859,6 +2870,18 @@ impl NoPlan {
 /// written on what it plans; `clock` is the time the clock has got to, later than `at` when the world owes ticks: what
 /// moves by a formula of world time is read there, as the bodies it is given are (#8906).
 pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<SetDown, NoPlan> {
+    plan_over(w, a, at, clock, &[])
+}
+
+/// [`plan_told`], passing `over` places on the ground ([`Chosen::place`]) at which G2's rule refused it: the nearest of
+/// the others is taken.
+pub fn plan_over(
+    w: &mut World,
+    a: &Ask,
+    at: Micros,
+    clock: Micros,
+    over: &[(Id, Vec3)],
+) -> Result<SetDown, NoPlan> {
     let tree = w.tree;
     let (thing, (o, bulk), now, held) = match &a.what {
         What::Held(t) => {
@@ -2903,6 +2926,7 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<Se
         now,
         feet: Vec::new(),
         beside: None,
+        over: over.to_vec(),
     };
     if held {
         what.beside = beside_now(w, a, &what, clock)?;
@@ -3113,6 +3137,7 @@ pub fn plan_left(
                 if sized { &by } else { &[] },
             )?,
             beside: None,
+            over: Vec::new(),
         })
     };
     let held = as_held(w, true)?;
