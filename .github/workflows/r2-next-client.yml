@@ -4,10 +4,10 @@ name: r2-owner-box
 on: { push: { branches: ['trial/r2-owner-box'] } }
 permissions: { contents: read, actions: read }
 concurrency: { group: 'trial/r2-owner-box', cancel-in-progress: true }
-env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 2d733b0eddf0e7aeffc95740083869c305555f7b, ENGINE: ac759cdd716aee6d0a53d59fa2516c5655b69177, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.38, KIT: '2.49' }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 2d733b0eddf0e7aeffc95740083869c305555f7b, ENGINE: 8ca92a4e7a36a6214e93fac0cb7c419f89a8c170, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.38, KIT: '2.49' }
 jobs:
   box:
-    name: the owner's box with the pinned client ${{ matrix.pin }}
+    name: the owner's box as mended, and what follows it, client ${{ matrix.pin }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -28,18 +28,20 @@ jobs:
           bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
           npm ci --prefix v2/web --no-audit --no-fund
           (cd v2/web && V2_REPLICA_PKG="$P" npx vite build --logLevel warn)
-      - name: The test as it is, its answers printed
+      - name: The owner's box as this commit has it
         timeout-minutes: 10
         run: |
           if [ "${{ matrix.pin }}" = 0.6.37 ]; then git fetch -q --depth 1 origin 530fe39048ca44384d2ff0c5806222c7a956d136 && git checkout -q FETCH_HEAD -- v2/client/release.json; fi
           grep -m1 '"version"' v2/client/release.json
-          export GATEWAYD="$V2_BIN/gatewayd" WORLDD="$V2_BIN/worldd" DIRECTORYD="$V2_BIN/directoryd" SOULS_REPLICA_PKG="$V2_REPLICA_PKG" W10_REPORT=1
-          perl -0pi -e "s/assert\\.equal\\(\\(await ask\\((\\{ op: 'act'[^}]*\\})\\)\\)\\.ok, true\\);/{ const a = await ask(\$1); console.error('ACT ' + JSON.stringify(a)); assert.equal(a.ok, true); }/g" v2/web/src/owner/box.e2e.ts
-          grep -c "'ACT '" v2/web/src/owner/box.e2e.ts
-          cd v2 && node --test web/src/owner/box.e2e.ts
-      - name: The other steps behind it that use this client and need no Rust
+          mkdir -p v2/target/debug v2/target/wasm-load && cp "$V2_BIN"/* v2/target/debug/ && ln -sfn "$V2_REPLICA_PKG" v2/target/wasm-load/pkg
+          cd v2 && W10_REPORT=1 node --test web/src/owner/box.e2e.ts
+      - name: The rest of the client's steps, from ci.sh, each run whatever the one before said
         if: ${{ !cancelled() }}
-        timeout-minutes: 10
+        timeout-minutes: 14
         run: |
-          export GATEWAYD="$V2_BIN/gatewayd" WORLDD="$V2_BIN/worldd" DIRECTORYD="$V2_BIN/directoryd" SOULS_REPLICA_PKG="$V2_REPLICA_PKG"
-          cd v2 && node --test tools/ops/fountain-rim-seats.test.mjs
+          cd v2
+          npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7
+          mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground && ln -sfn ../../generators ../packages/node_modules/@souls/generators
+          { echo 'red=0; step() { local n=$1; shift; echo "::group::$n"; if "$@"; then echo "::endgroup::"; echo "STEP ok $n"; else echo "::endgroup::"; echo "STEP RED $n"; red=1; fi; }'
+            awk '/^step web-owner-box /{p=1; next} p && /^}/{exit} p' tools/ci.sh; echo 'exit $red'; } > "$RUNNER_TEMP/rest.sh"
+          grep -c '^step ' "$RUNNER_TEMP/rest.sh"; bash "$RUNNER_TEMP/rest.sh"
