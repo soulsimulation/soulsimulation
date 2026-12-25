@@ -33,7 +33,8 @@
 //! - **Safe, by G2's one function.** [`judge`] hands the would-be part to the safety rule (`crate::edit::safety`)
 //!   with the bodies as they stand: a set-down that would bury a body or leave it no way out is refused by the rule's
 //!   name (`edit.would-bury`, `edit.would-cut-off`), naming the Soul, before it commits; it is judged again on the
-//!   commit tick against the bodies as they are then.
+//!   commit tick against the bodies as they are then. A place on the ground so refused is passed over for the next
+//!   nearest ([`plan_from`], by the caller); the refusal is given only where none is left.
 //! - **Through another thing** (#8001): a thing that would rest inside another thing's box is refused
 //!   `edit.overlaps-thing`, naming both, by the rule creator edits use (`crate::edit::safety::overlaps`); on a top it
 //!   touches the top and is set down.
@@ -1858,6 +1859,8 @@ struct Held {
     feet: Vec<Foot>,
     /// What the thing the words name stands on, when they put it beside that ([`stands_on`], #10338).
     beside: Option<Beside>,
+    /// How many of the places round the spot are passed over ([`plan_from`]).
+    from: usize,
 }
 
 impl Held {
@@ -1875,6 +1878,8 @@ struct Choice {
     chosen: Chosen,
     outline: Vec<Quad>,
     rest: Option<i64>,
+    /// Where a search that passes it over goes on ([`plan_from`]); none on a top.
+    next: Option<usize>,
 }
 
 impl Choice {
@@ -2168,10 +2173,10 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     let passes: &[bool] = if level { &[true, false] } else { &[false] };
     // #9062: computed once, its error passed up (never read as `setdown.no-room`).
     let points = rings(PITCH, RINGS)?;
-    for (same, &(ring, k, off)) in passes
+    let tries = passes
         .iter()
-        .flat_map(|s| points.iter().map(move |r| (*s, r)))
-    {
+        .flat_map(|s| points.iter().map(move |r| (*s, r)));
+    for (n, (same, &(ring, k, off))) in tries.enumerate().skip(held.from) {
         let p = Vec3::new(target.x + off[0], target.y, target.z + off[1]);
         let Some((at, _)) = w.ground.stand(node, into(&fx, p)?) else {
             continue;
@@ -2186,7 +2191,8 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
             at.y = y;
         }
         let floor = fx.point(at).map_err(err)?;
-        if same && (floor.y - target.y).abs() > LEVEL_SLACK {
+        // Each point in one of the two passes: a place refused in the first is not tried again in the second.
+        if level && same != ((floor.y - target.y).abs() <= LEVEL_SLACK) {
             continue;
         }
         let mut p = floor;
@@ -2225,6 +2231,7 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
             },
             outline: outline_at(w.tree, thing, o, p, q, parent)?,
             rest: Some(into(&root_of(w.tree, parent)?, floor)?.y),
+            next: Some(n + 1),
         };
         if !choice.within(w.tree, within.as_ref(), me.on(a))? {
             continue;
@@ -2619,6 +2626,7 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<By>) -> R<Choice> {
                 },
                 outline: outline_at(tree, thing, o, p, q, parent)?,
                 rest: None,
+                next: None,
             };
             if choice.within(tree, a.reach.as_ref(), a.body)? {
                 return Ok(choice);
@@ -2859,6 +2867,18 @@ impl NoPlan {
 /// written on what it plans; `clock` is the time the clock has got to, later than `at` when the world owes ticks: what
 /// moves by a formula of world time is read there, as the bodies it is given are (#8906).
 pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<SetDown, NoPlan> {
+    plan_from(w, a, at, clock, 0).map(|p| p.0)
+}
+
+/// [`plan_told`], its search for a place on the ground going on from `from`: 0, or what it gave beside a place that G2's
+/// rule then refused, so the nearest of those not yet tried is taken. None beside a place on a top: nothing goes on.
+pub fn plan_from(
+    w: &mut World,
+    a: &Ask,
+    at: Micros,
+    clock: Micros,
+    from: usize,
+) -> Result<(SetDown, Option<usize>), NoPlan> {
     let tree = w.tree;
     let (thing, (o, bulk), now, held) = match &a.what {
         What::Held(t) => {
@@ -2885,7 +2905,9 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<Se
         }
     };
     if a.word == Word::Facing {
-        return face(w, a, thing, &o, at).map_err(NoPlan::from);
+        return face(w, a, thing, &o, at)
+            .map(|s| (s, None))
+            .map_err(NoPlan::from);
     }
     if held && let Some(r) = not_ones_to_use(w, a) {
         return Err(r.into());
@@ -2903,6 +2925,7 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<Se
         now,
         feet: Vec::new(),
         beside: None,
+        from,
     };
     if held {
         what.beside = beside_now(w, a, &what, clock)?;
@@ -3008,6 +3031,7 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<Se
         chosen,
         outline,
         rest,
+        next,
     } = choice;
     let entries = if held {
         let transfer = mint(w.mint)?;
@@ -3065,14 +3089,15 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<Se
         linear: Vec3::ZERO,
         angular: Vec3::ZERO,
     });
-    Ok(SetDown {
+    let planned = SetDown {
         chosen,
         entries,
         hand_off,
         walk: o.walk.is_some(),
         outline,
         rest,
-    })
+    };
+    Ok((planned, next))
 }
 
 /// Works out where a thing nobody holds is put down by the world (#8926: what a Soul left on a seat that carried it
@@ -3113,6 +3138,7 @@ pub fn plan_left(
                 if sized { &by } else { &[] },
             )?,
             beside: None,
+            from: 0,
         })
     };
     let held = as_held(w, true)?;
@@ -3136,6 +3162,7 @@ pub fn plan_left(
         chosen,
         outline,
         rest,
+        ..
     } = match on_ground(w, &a, &me, &held) {
         // It comes down somewhere all the same (#9948): clear of what has no boxes only where it can be.
         Err(r) if r.name == NO_ROOM => {
