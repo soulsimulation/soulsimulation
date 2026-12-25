@@ -7,11 +7,7 @@ old=$RUNNER_TEMP/old; keep=$new/v2/target/older/worldd-$(git -C "$old" rev-parse
 export CARGO_INCREMENTAL=0
 if [ ! -x "$keep" ]; then (cd "$old/v2" && cargo build --release --locked -p worldd --bin worldd) && cp "$old/v2/target/release/worldd" "$keep" || exit 1; rm -rf "$old/v2/target"; fi
 cutter=$new/v2/target/older/cutter-$(git -C "$old" rev-parse HEAD)
-if [ ! -x "$cutter" ]; then
-  sed -i 's/^pub const TARGET: usize = 64 << 20;$/pub const TARGET: usize = 64 << 10;/' "$old/v2/tools/archive/src/lib.rs"
-  grep -q '^pub const TARGET: usize = 64 << 10;$' "$old/v2/tools/archive/src/lib.rs" || exit 1
-  (cd "$old/v2" && cargo build --release --locked -p worldd --bin worldd) && cp "$old/v2/target/release/worldd" "$cutter" || exit 1; rm -rf "$old/v2/target"
-fi
+cp "$keep" "$cutter"
 maker=$keep; kinds=$old/content/kinds
 if [ "$OLD" != v0.197 ] && [[ $GITHUB_REF_NAME = *tonight* ]]; then
   # That build makes its own worlds in blocks: this one is made by 0.197, from 0.197's kinds.
@@ -27,7 +23,7 @@ cargo test --release --locked -p worldd --test turned_there --no-run || exit 1
 export THERE_OLD="$keep" THERE_NEW="$out/bin/worldd" THERE_BIN="$out/bin" THERE_OUT="$out" THERE_CUTTER="$cutter"
 export THERE_MAKER="$maker" THERE_OLD_KINDS="$kinds" THERE_NEW_KINDS="$new/content/kinds"
 failed=0
-for t in ${TESTS:-a_small_world_is_turned a_world_whose_log_was_cut_is_turned a_world_with_a_ground_of_8_mb_is_turned}; do
+for t in rdt_round_small rdt_round_large; do
   timeout 2400 cargo test --release --locked -p worldd --test turned_there -- --ignored --nocapture --exact "$t" 2>&1 | tee "$RUNNER_TEMP/kept/$t.txt" || failed=1
   grep -q '^test result: ok. 1 passed' "$RUNNER_TEMP/kept/$t.txt" || { echo "failed: $t"; failed=1; }
 done

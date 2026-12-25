@@ -3207,3 +3207,84 @@ fn a_small_world_is_turned() {
 fn a_world_with_a_ground_of_8_mb_is_turned() {
     turned("r");
 }
+
+/// Trial, never merged: a turned world taken "forward" to the first build with blocks, which knows no turned one: by the
+/// rollback, by `reads`, and by a plain `deploy`; and what that build makes of it, small and with a town's land.
+fn round_about(tag: &str) {
+    let library = library(tag);
+    let mut things = chests_and_bowls();
+    things.push(thing("crate_a", "crate", A));
+    let mut p = Place::new(tag, &library, &things, 12, &[]);
+    let (old, new) = (p.old.clone(), p.new.clone());
+    p.has_a_creator();
+    p.switched(Place::restart);
+    p.answers("0 old", &old);
+    let before = p.seen_still();
+    let ok = p.forward();
+    p.arrived("1 new", &new, ok, &before, &[]);
+    let before = p.seen_still();
+    let ok = p.switched(|p| p.tiles_command(&["--into-blocks", "--window-s", "10"]).0);
+    p.arrived("2 turned", &new, ok, &before, &[]);
+    let (edits, no) = p.lay("2 turned", if tag.starts_with('r') { 60 } else { 8 });
+    p.ask("2 turned: the land", no.is_none(), (edits, no));
+    println!("SEEN 2 turned: ground {:?}", p.ground(&p.state()));
+    let went = p.rolled_back(&[]);
+    p.ask("3: a rollback is refused", !went, went);
+    let (name, deploy) = (p.name.clone(), given("THERE_BIN").join("deploy"));
+    let (reads, said) = p.run(&deploy, &["reads", &name, &old, "--wrote", &new]);
+    p.ask("3: `reads` refuses it", !reads && said.contains("kept-unread"), said);
+    // The folder without its step, as a store gives it back, before a start of the new build has said it.
+    let step = p.w.dir.join("tiles.step");
+    let had = std::fs::read(&step).unwrap();
+    std::fs::remove_file(&step).unwrap();
+    let (reads, said) = p.run(&deploy, &["reads", &name, &old, "--wrote", &new]);
+    println!("SEEN 3: without its step `reads` says {reads}: {said}");
+    std::fs::write(&step, had).unwrap();
+    let before = p.seen_still();
+    let mut said = String::new();
+    let went = p.switched(|p| {
+        let (ok, all) = p.deployed("THERE_OLD", &p.old, &[]);
+        said = all;
+        ok
+    });
+    println!("SEEN 4: a plain deploy to the older build: {went}: {}", said.lines().rev().take(6).collect::<Vec<_>>().join(" / "));
+    if !went {
+        p.answers("4", &new);
+        p.done();
+        return;
+    }
+    p.arrived("4 on the older build", &old, went, &before, &[]);
+    p.nothing_else("4 on the older build", &before.state, &[]);
+    println!("SEEN 4: ground {:?}, its process at most {}", p.ground(&p.state()), p.peak());
+    p.dig("4 on the older build", 1100);
+    p.walk_and_talk("4 on the older build", 11, TALK);
+    println!("SEEN 4: checkpoints {}, archive {}, stream {}, said {}", p.health_of("checkpoint"), p.health_of("archive"), p.health_of("stream"), {
+        let log = std::fs::read_to_string(p.base.join("unit/log")).unwrap_or_default();
+        log.lines().filter(|l| l.contains("refus") || l.contains("fail") || l.contains("large")).rev().take(8).collect::<Vec<_>>().join(" / ")
+    });
+    let before = p.seen_still();
+    let ok = p.switched(Place::restart);
+    p.arrived("5 there, started again", &old, ok, &before, &[]);
+    p.nothing_else("5 there, started again", &before.state, &[]);
+    let before = p.seen_still();
+    let ok = p.forward();
+    p.arrived("6 new again", &new, ok, &before, &[]);
+    p.nothing_else("6 new again", &before.state, &[]);
+    p.dig("6 new again", 1300);
+    println!("SEEN 6: {}; archive {}, stream {}", p.tiles_command(&[]).1, p.health_of("archive"), p.health_of("stream"));
+    let went = p.rolled_back(&[]);
+    p.ask("6: a rollback is refused again", !went, went);
+    p.done();
+}
+
+#[test]
+#[ignore = "needs two builds"]
+fn rdt_round_small() {
+    round_about("w");
+}
+
+#[test]
+#[ignore = "needs two builds"]
+fn rdt_round_large() {
+    round_about("r");
+}

@@ -1,7 +1,7 @@
 name: trial n40
 on:
   push:
-    branches: ["trial/n40-**"]
+    branches: ["trial/rdt2-tonight-round"]
 permissions:
   contents: read
 concurrency:
