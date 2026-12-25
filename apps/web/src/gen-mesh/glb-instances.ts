@@ -17,7 +17,7 @@ export const GLB_INSTANCING = typeof location === 'undefined' || new URLSearchPa
 
 // mirror: the part's node is mirrored (negative determinant). three picks the front face from the InstancedMesh's own matrix,
 // not per instance, so such a part's InstancedMesh carries the mirror (scale.x = -1) and its instances undo it.
-type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; castShadow: boolean; receiveShadow: boolean; mirror: boolean };
+type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; castShadow: boolean; receiveShadow: boolean; mirror: boolean; /** Where a packed mesh stands in its model (static-merge.ts). */ place?: number[] };
 type Member = { holder: THREE.Object3D; locals: THREE.Matrix4[]; seen: Float32Array; shown: boolean; slot: number; plain?: THREE.Object3D };
 type Pool = { key: string; parts: Part[]; meshes: THREE.InstancedMesh[]; members: Member[]; capacity: number; ready: boolean; dirty: boolean; host: Host };
 type Host = { root: THREE.Object3D; group: THREE.Group; pools: Map<string, Pool>; solos: Map<string, { holder: THREE.Object3D; object: THREE.Object3D }>; frame: number };
@@ -76,7 +76,7 @@ export function adoptInstance(sha: string, holder: THREE.Object3D, object: THREE
     }
     host.solos.delete(key);
     holder.updateWorldMatrix(true, true);
-    pool = { key, parts: meshes.map((m) => ({ geometry: m.geometry, material: m.material, castShadow: m.castShadow, receiveShadow: m.receiveShadow, mirror: m.matrixWorld.determinant() < 0 })), meshes: [], members: [], capacity: 0, ready: false, dirty: true, host };
+    pool = { key, parts: meshes.map((m) => ({ geometry: m.geometry, material: m.material, castShadow: m.castShadow, receiveShadow: m.receiveShadow, mirror: m.matrixWorld.determinant() < 0, place: m.userData.place })), meshes: [], members: [], capacity: 0, ready: false, dirty: true, host };
     host.pools.set(key, pool); allPools.add(pool);
     for (const g of pool.parts) g.geometry.boundingSphere ?? g.geometry.computeBoundingSphere();
     grow(pool, 4);
@@ -116,7 +116,7 @@ function grow(pool: Pool, capacity: number) {
   const old = pool.meshes;
   pool.meshes = pool.parts.map((part, k) => {
     const m = new THREE.InstancedMesh(part.geometry, part.material, capacity);
-    if (part.mirror) m.scale.x = -1;
+    if (part.mirror) m.scale.x = -1; if (part.place) m.userData.place = part.place;
     m.castShadow = part.castShadow; m.receiveShadow = part.receiveShadow; m.name = `glb-instances:${pool.key.slice(0, 8)}:${k}`;
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0;
     if (old[k]) { old[k].removeFromParent(); old[k].dispose(); }

@@ -12,6 +12,7 @@
 // The picture is the same: transforms are baked into positions and normals (mirrored nodes flip winding), and the
 // merged meshes keep shadows on. `?merge=0` turns this off for A/B measurement.
 import * as THREE from 'three';
+import { windModeOf } from '../atmosphere/wind.ts';
 import { bakeColors, computeBounds, copyComponents, transformNormals, transformPoints } from './fast-geometry.ts';
 
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('merge') === '0';
@@ -53,7 +54,10 @@ export function mergeStatic(root: THREE.Object3D, animated: boolean): { before: 
     meshes++;
     if (Object.keys(m.geometry.morphAttributes).length || !m.geometry.attributes.position) ok = false;
   });
-  if (!ok || meshes < 3 || largePieces(root)) return null;
+  if (!ok || meshes < 3) return null;
+  // The wind bends a plant or a cloth by its geometry's own height (atmosphere/wind.ts), which a packed mesh counts in other
+  // units, and pieces that share a material share that measure: what the wind would move is merged, whatever its size.
+  const moved = windModeOf(`${root.name} > merged`) !== null, large = !moved && largePieces(root), keeps = large ? 0 : moved ? Infinity : ALONE_KEEPS;
   root.updateMatrixWorld(true);
   const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const parts: { roof: boolean; buckets: Map<string, Bucket> }[] = [{ roof: false, buckets: new Map() }, { roof: true, buckets: new Map() }];
@@ -66,7 +70,7 @@ export function mergeStatic(root: THREE.Object3D, animated: boolean): { before: 
     groups.forEach((g, gi) => {
       const mat = mats[g.materialIndex ?? 0]; if (!mat) return;
       const plain = plainOf(mat), s = mat as THREE.MeshStandardMaterial;
-      const key = plain ? `plain|${s.side}|${r2(s.roughness)}|${r2(s.metalness)}|${s.emissive.getHexString()}|${r2(s.emissiveIntensity)}|${s.flatShading}|${s.polygonOffset}` : `mat|${mat.uuid}`;
+      const key = large ? `own|${m.uuid}|${gi}` : plain ? `plain|${s.side}|${r2(s.roughness)}|${r2(s.metalness)}|${s.emissive.getHexString()}|${r2(s.emissiveIntensity)}|${s.flatShading}|${s.polygonOffset}` : `mat|${mat.uuid}`;
       const b = parts[roof ? 1 : 0].buckets;
       let bucket = b.get(key); if (!bucket) b.set(key, bucket = { key, plain, mat, items: [] });
       bucket.items.push({ mesh: m, mat, matrix, group: Array.isArray(m.material) ? gi : -1 });
@@ -77,7 +81,7 @@ export function mergeStatic(root: THREE.Object3D, animated: boolean): { before: 
   for (const part of parts) {
     const holder = part.roof ? new THREE.Group() : null; if (holder) holder.name = 'roof';
     for (const bucket of part.buckets.values()) {
-      const made = build(bucket);
+      const made = build(bucket, keeps, large);
       for (const mesh of made) { (holder ?? root).add(mesh); after++; }
       if (!holder) out.push(...made);
     }
@@ -107,12 +111,19 @@ function mergedMaterial(s: THREE.MeshStandardMaterial): THREE.MeshStandardMateri
 /** Merged materials made so far (tests and probes). */
 export const mergedMaterialCount = () => mergedMaterials.size;
 
-function build(bucket: Bucket): THREE.Mesh[] {
+/** `keeps`: a mesh that is alone in its bucket stays packed from this many points on; `large`: untextured ones too. */
+function build(bucket: Bucket, keeps: number, large: boolean): THREE.Mesh[] {
   // attribute set: plain → position, normal, color; others → what the first geometry has (all must match, else unmerged)
   const attrs = (g: THREE.BufferGeometry) => Object.keys(g.attributes).filter((k) => k !== 'normal').sort().join();
   const names = bucket.plain ? ['position', 'normal', 'color'] : [...new Set(['position', 'normal', ...Object.keys(bucket.items[0].mesh.geometry.attributes)])];
-  const [first] = bucket.items, alone = bucket.items.length === 1 && first.mesh.geometry.attributes.position.count >= ALONE_KEEPS && !!first.mesh.geometry.attributes.normal && holdsInNode(first.matrix);
-  if (!bucket.plain && (alone || names.includes('tangent') || bucket.items.some((it) => attrs(it.mesh.geometry) !== attrs(bucket.items[0].mesh.geometry) || it.group >= 0))) {
+  const [first] = bucket.items, alone = bucket.items.length === 1 && first.mesh.geometry.attributes.position.count >= keeps && !!first.mesh.geometry.attributes.normal && holdsInNode(first.matrix);
+  if (alone && first.group < 0 && (large || !bucket.plain)) {
+    // Drawn as a merged mesh would be, under the same name; its place in the model stands in the node, and for those who read
+    // the geometry by itself in `userData.place`.
+    const m = new THREE.Mesh(first.mesh.geometry, first.mat); m.name = 'merged'; m.castShadow = true; m.receiveShadow = true;
+    first.matrix.decompose(m.position, m.quaternion, m.scale); m.userData.place = first.matrix.toArray(); return [m];
+  }
+  if (!bucket.plain && (names.includes('tangent') || bucket.items.some((it) => attrs(it.mesh.geometry) !== attrs(bucket.items[0].mesh.geometry) || it.group >= 0))) {
     // cannot merge safely: keep each mesh as it was (re-parented with its baked transform)
     return bucket.items.map((it) => {
       let g = it.mesh.geometry; if (it.group >= 0) { const gr = g.groups[it.group]; g = g.clone(); g.clearGroups(); g.setDrawRange(gr.start, gr.count); }

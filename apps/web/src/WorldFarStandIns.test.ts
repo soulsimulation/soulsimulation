@@ -84,3 +84,20 @@ test('P2 churn: a moved parent (world matrix) is re-read without a string key; r
   for(let i=0;i<3;i++){frame(w);assert.equal(w.standIns.stats.cards,before);}
   w.standIns.restore();assert.equal(w.bushes.visible,true);
 });
+
+test('a packed mesh with its place written down gets the same cards as the same shape in plain numbers', () => {
+  const place=new THREE.Matrix4().compose(new THREE.Vector3(0.2,1.5,-0.1),new THREE.Quaternion(),new THREE.Vector3(1/500,1/500,1/500));
+  const seen:THREE.Box3[]=[],watch:Snapshotter=(g,_m,p)=>{seen.push(g.boundingBox!.clone().applyMatrix4(p));return stub(g,_m,p);};
+  const cards=(packed:boolean)=>{
+    const w=world(),bushes=w.bushes,g=bushes.geometry,un=place.clone().invert(),m=new THREE.Matrix4();
+    g.applyMatrix4(place).scale(1,2,1).translate(0,1,0);   // not round, not at the origin
+    if(packed){g.applyMatrix4(un);g.boundingBox=null;bushes.userData.place=place.toArray();for(let i=0;i<100;i++){bushes.getMatrixAt(i,m);bushes.setMatrixAt(i,m.multiply(place));}}
+    else g.boundingBox=null;
+    const s=new WorldFarStandIns({...PHONE_STAND_INS,cardRadiusPx:1e6},watch);w.scene.add(s.group);s.apply(w.scene,w.camera,844);
+    const card=s.group.children[0] as THREE.InstancedMesh;card.geometry.computeBoundingBox();
+    return {count:card.count,box:card.geometry.boundingBox!,at:Array.from(card.instanceMatrix.array.slice(0,16*card.count))};
+  };
+  const plain=cards(false),packed=cards(true);assert.equal(plain.count,100);assert.equal(packed.count,plain.count);
+  plain.at.forEach((v,i)=>assert.ok(Math.abs(v-packed.at[i])<1e-4,`${i}: ${v} ${packed.at[i]}`));
+  for(const [a,b] of [[plain.box,packed.box],[seen[0],seen[1]]])for(const e of ['min','max'] as const)assert.ok(a[e].distanceTo(b[e])<1e-4);
+});

@@ -18,10 +18,14 @@ const pictured = () => new THREE.MeshStandardMaterial({ map: new THREE.Texture()
 const model = (...meshes: THREE.Object3D[]) => { const root = new THREE.Group(); root.add(...meshes); return root; };
 const meshes = (root: THREE.Object3D) => { const out: THREE.Mesh[] = []; root.traverse((o) => { if ((o as THREE.Mesh).isMesh) out.push(o as THREE.Mesh); }); return out; };
 
+const same = (a: THREE.Box3, b: THREE.Box3) => { for (const k of ['x', 'y', 'z'] as const) { assert.ok(Math.abs(a.min[k] - b.min[k]) < 1e-5); assert.ok(Math.abs(a.max[k] - b.max[k]) < 1e-5); } };
+
 test('large pieces keep their meshes, their packing and their materials, and get no shadow copy', () => {
-  const named = new THREE.MeshStandardMaterial({ name: 'clay' }), parts = [packed(9000, named), packed(8000, named, 2), packed(300, named, 4)], root = model(...parts);
-  assert.equal(mergeStatic(root, false), null); assert.equal(addShadowProxy(root), 0);
-  assert.deepEqual(meshes(root), parts); assert.ok(parts.every((m) => m.material === named && m.castShadow && m.geometry.attributes.position.array instanceof Int16Array));
+  const named = new THREE.MeshStandardMaterial({ name: 'clay' }), parts = [packed(9000, named), packed(8000, named, 2), packed(300, named, 4)], root = model(...parts),
+    was = preciseBounds(root)!.clone(), shapes = parts.map((m) => m.geometry);
+  assert.deepEqual(mergeStatic(root, false), { before: 3, after: 3 }); assert.equal(addShadowProxy(root), 0);
+  assert.deepEqual(meshes(root).map((m) => m.geometry), shapes); assert.ok(meshes(root).every((m) => m.material === named && m.castShadow && m.geometry.attributes.position.array instanceof Int16Array));
+  same(was, preciseBounds(root)!);
 });
 
 test('many small pieces are merged and share one shadow copy, as before', () => {
@@ -35,7 +39,7 @@ test('a mesh with a picture of its own stays packed when it is not small, in the
   const root = model(packed(3000, pictured()), packed(3000, pictured(), 2), packed(500, pictured(), 4)), was = preciseBounds(root)!.clone();
   assert.deepEqual(mergeStatic(root, false), { before: 3, after: 3 });
   assert.deepEqual(meshes(root).map((m) => m.geometry.attributes.position.array.constructor.name), ['Int16Array', 'Int16Array', 'Float32Array']);
-  const now = preciseBounds(root)!; for (const k of ['x', 'y', 'z'] as const) { assert.ok(Math.abs(was.min[k] - now.min[k]) < 1e-5); assert.ok(Math.abs(was.max[k] - now.max[k]) < 1e-5); }
+  same(was, preciseBounds(root)!);
   assert.ok(meshes(root).every((m) => m.castShadow));
 });
 
@@ -50,4 +54,16 @@ test('a side with one caster gets no copy of it; a side with two does', () => {
   assert.equal(addShadowProxy(alone), 0); assert.ok(meshes(alone).every((m) => m.castShadow && !m.userData.shadowProxy));
   const three = model(packed(300, pictured()), packed(300, both(), 1), packed(300, both(), 2)); assert.equal(addShadowProxy(three), 2);
   assert.deepEqual(meshes(three).map((m) => [m.castShadow, !!m.userData.shadowProxy]), [[true, false], [false, false], [false, false], [true, true]]);
+});
+
+test('what the wind would move is merged as before, whatever its size', () => {
+  const root = model(packed(9000, pictured()), packed(8000, pictured(), 2), packed(9000, pictured(), 4)); root.name = 'Palm leaves';
+  mergeStatic(root, false); assert.ok(meshes(root).every((m) => m.geometry.attributes.position.array instanceof Float32Array && !m.userData.place));
+});
+
+test('kept pieces look to the rest of the page like merged ones: same parent, name and shadows, and their place written down', () => {
+  const inner = new THREE.Group(), piece = packed(9000, pictured()); piece.name = 'flag of leaves'; piece.castShadow = false; inner.position.y = 2; inner.add(piece);
+  const root = model(inner, packed(8000, pictured(), 2), packed(8000, pictured(), 3)); mergeStatic(root, false);
+  for (const m of meshes(root)) { m.updateMatrix(); assert.deepEqual([m.parent, m.name, m.castShadow, m.receiveShadow], [root, 'merged', true, true]); m.matrix.elements.forEach((v, i) => assert.ok(Math.abs(v - m.userData.place[i]) < 1e-9)); }
+  const copy = root.clone(); assert.deepEqual(meshes(copy)[0].userData.place, meshes(root)[0].userData.place);
 });

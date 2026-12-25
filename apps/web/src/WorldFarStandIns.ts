@@ -14,13 +14,15 @@ import * as THREE from 'three';
  * dropped (and its siblings disposed) when it leaves the scene or its instance count changes shape. */
 export type StandInOptions={cardRadiusPx:number;minInstances:number;minTriangles:number;maxRadius:number;rescanFrames:number;snapshotsPerFrame:number;moveEpsilon:number};
 export const PHONE_STAND_INS:StandInOptions=Object.freeze({cardRadiusPx:7,minInstances:12,minTriangles:40,maxRadius:6,rescanFrames:120,snapshotsPerFrame:2,moveEpsilon:0.5});
-/** Renders an albedo snapshot of one instance's geometry (side view, transparent background); null if impossible. */
-export type Snapshotter=(geometry:THREE.BufferGeometry,material:THREE.Material)=>THREE.Texture|null;
+/** Renders an albedo snapshot of one instance's geometry, standing at `place` (side view, transparent background); null if impossible. */
+export type Snapshotter=(geometry:THREE.BufferGeometry,material:THREE.Material,place:THREE.Matrix4)=>THREE.Texture|null;
 
-type Source={mesh:THREE.InstancedMesh;near:THREE.InstancedMesh;cards:THREE.InstancedMesh;texture:THREE.Texture|null;
+type Source={mesh:THREE.InstancedMesh;/** The mesh's box in its model's units and upright, and what takes an instance's matrix there. */box:THREE.Box3;unplace:THREE.Matrix4;near:THREE.InstancedMesh;cards:THREE.InstancedMesh;texture:THREE.Texture|null;
   centres:Float32Array;radii:Float32Array;cardMatrices:Float32Array;version:number;count:number;world:Float64Array;activeFrame:number;lastCam:THREE.Vector3|null;nearCount:number;farCount:number};
 
 const tmpM=new THREE.Matrix4(),tmpW=new THREE.Matrix4(),tmpP=new THREE.Vector3(),tmpQ=new THREE.Quaternion(),tmpS=new THREE.Vector3(),one=new THREE.Quaternion();
+/** A packed mesh holds its points in units and a turn of its own; `userData.place` puts them into the model (gen-mesh/static-merge.ts). */
+const placeOf=(m:THREE.Object3D)=>{const p=new THREE.Matrix4();return m.userData.place?p.fromArray(m.userData.place):p;};
 /** A unit card: x in [-0.5, 0.5], y in [0, 1], normal straight up so it is lit like the ground cover around it. */
 function cardGeometry(box:THREE.Box3){
   const g=new THREE.PlaneGeometry(1,1).translate(0,0.5,0);
@@ -65,23 +67,23 @@ export class WorldFarStandIns{
   private scan(root:THREE.Object3D){
     const seen=new Set<THREE.InstancedMesh>();
     root.traverse(o=>{const m=o as THREE.InstancedMesh;if(!m.isInstancedMesh||o.parent===this.group||o.userData.farStandIn||!this.eligible(m))return;
-      if(!m.geometry.boundingBox)m.geometry.computeBoundingBox();const box=m.geometry.boundingBox!;if(box.isEmpty())return;
+      if(!m.geometry.boundingBox)m.geometry.computeBoundingBox();if(m.geometry.boundingBox!.isEmpty())return;const box=m.geometry.boundingBox!.clone().applyMatrix4(placeOf(m));
       if(box.getSize(tmpP).length()/2>this.o.maxRadius)return;
-      seen.add(m);if(!this.sources.has(m))this.add(m);});
+      seen.add(m);if(!this.sources.has(m))this.add(m,box);});
     for(const s of [...this.sources.values()])if(!seen.has(s.mesh)||!inScene(s.mesh,root))this.drop(s);
     // The per-frame passes walk this array: a Map iterator allocated a result object per source per pass.
     const list=this.list;list.length=0;for(const s of this.sources.values())list.push(s);
   }
-  private add(m:THREE.InstancedMesh){
+  private add(m:THREE.InstancedMesh,box:THREE.Box3){
     const cap=m.instanceMatrix.count,near=new THREE.InstancedMesh(m.geometry,m.material,cap);
     near.name=`${m.name} near`;near.userData.farStandIn=true;near.raycast=()=>{};near.visible=false;near.count=0;near.frustumCulled=false;
     if(m.instanceColor)near.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(cap*3),3);
-    const cards=new THREE.InstancedMesh(cardGeometry(m.geometry.boundingBox!),new THREE.MeshBasicMaterial({visible:false}),cap);
+    const cards=new THREE.InstancedMesh(cardGeometry(box),new THREE.MeshBasicMaterial({visible:false}),cap);
     cards.name=`${m.name} far cards`;cards.userData.farStandIn=true;cards.raycast=()=>{};   // derived drawing only: picking and occlusion queries use the original
     cards.frustumCulled=false;cards.castShadow=false;cards.receiveShadow=false;cards.count=0;
     if(m.instanceColor)cards.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(cap*3),3);
     m.parent!.add(near);this.group.add(cards);
-    this.sources.set(m,{mesh:m,near,cards,texture:null,centres:new Float32Array(cap*3),radii:new Float32Array(cap),cardMatrices:new Float32Array(cap*16),version:-1,count:-1,world:new Float64Array(16).fill(NaN),activeFrame:-1,lastCam:null,nearCount:0,farCount:0});
+    this.sources.set(m,{mesh:m,box,unplace:placeOf(m).invert(),near,cards,texture:null,centres:new Float32Array(cap*3),radii:new Float32Array(cap),cardMatrices:new Float32Array(cap*16),version:-1,count:-1,world:new Float64Array(16).fill(NaN),activeFrame:-1,lastCam:null,nearCount:0,farCount:0});
   }
   private drop(s:Source){
     this.sources.delete(s.mesh);s.near.removeFromParent();s.near.dispose();s.cards.removeFromParent();s.cards.geometry.dispose();
@@ -92,9 +94,9 @@ export class WorldFarStandIns{
     // P2 phones: compare the world matrix element by element; joining it into a string key was ~10 KB a frame of churn.
     const m=s.mesh,e=m.matrixWorld.elements,world=s.world;
     if(s.version===m.instanceMatrix.version&&s.count===m.count&&sameMatrix(world,e))return;
-    const box=m.geometry.boundingBox!,c=box.getCenter(new THREE.Vector3()),r=box.getSize(new THREE.Vector3()).length()/2,base=new THREE.Vector3(c.x,0,c.z);
+    const box=s.box,c=box.getCenter(new THREE.Vector3()),r=box.getSize(new THREE.Vector3()).length()/2,base=new THREE.Vector3(c.x,0,c.z);
     for(let i=0;i<m.count;i++){
-      m.getMatrixAt(i,tmpM);tmpW.multiplyMatrices(m.matrixWorld,tmpM);tmpW.decompose(tmpP,tmpQ,tmpS);
+      m.getMatrixAt(i,tmpM);tmpW.multiplyMatrices(m.matrixWorld,tmpM).multiply(s.unplace);tmpW.decompose(tmpP,tmpQ,tmpS);
       const k=Math.max(tmpS.x,tmpS.y,tmpS.z);s.radii[i]=r*k;
       tmpP.copy(c).applyMatrix4(tmpW);s.centres[i*3]=tmpP.x;s.centres[i*3+1]=tmpP.y;s.centres[i*3+2]=tmpP.z;
       tmpP.copy(base).applyMatrix4(tmpW);tmpM.compose(tmpP,one,tmpS.set(Math.max(tmpS.x,tmpS.z),tmpS.y,1));tmpM.toArray(s.cardMatrices,i*16);
@@ -127,7 +129,7 @@ export class WorldFarStandIns{
     const list=this.list;
     for(let i=0;i<list.length;i++){
       const s=list[i],m=s.mesh;if(!m.visible||!m.parent)continue;
-      if(!s.texture&&snaps<this.o.snapshotsPerFrame){snaps++;try{s.texture=this.snapshot(m.geometry,m.material as THREE.Material);}catch{s.texture=null;}
+      if(!s.texture&&snaps<this.o.snapshotsPerFrame){snaps++;try{s.texture=this.snapshot(m.geometry,m.material as THREE.Material,placeOf(m));}catch{s.texture=null;}
         if(s.texture){const old=s.cards.material as THREE.Material;s.cards.material=cardMaterial(s.texture);old.dispose();s.lastCam=null;}else{m.userData.keepDetail=true;continue;}}   // a mesh that cannot be photographed keeps its full detail
       if(!s.texture)continue;
       this.refresh(s);this.split(s,camera.position,pxPerUnit);
@@ -150,14 +152,14 @@ export class WorldFarStandIns{
 /** Albedo snapshot of one instance from the side into a small transparent texture, with the world's renderer. */
 export function rendererSnapshotter(renderer:THREE.WebGLRenderer,size=96):Snapshotter{
   const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-1,1,1,-1,0.01,100);scene.add(new THREE.AmbientLight(0xffffff,Math.PI));   // physically based materials reflect ambient·albedo/π: π gives the albedo
-  return (geometry,material)=>{
-    if(!geometry.boundingBox)geometry.computeBoundingBox();const box=geometry.boundingBox!,size3=box.getSize(new THREE.Vector3()),c=box.getCenter(new THREE.Vector3());
+  return (geometry,material,place)=>{
+    if(!geometry.boundingBox)geometry.computeBoundingBox();const box=geometry.boundingBox!.clone().applyMatrix4(place),size3=box.getSize(new THREE.Vector3()),c=box.getCenter(new THREE.Vector3());
     const w=Math.max(size3.x,size3.z,1e-3)/2,h=Math.max(size3.y,1e-3)/2;
     // the card spans the bounding box exactly: frame it edge to edge so texture and card line up
     Object.assign(camera,{left:-w,right:w,top:h,bottom:-h,near:0.01,far:Math.max(size3.x,size3.z)*2+10});camera.updateProjectionMatrix();
     camera.position.set(c.x,c.y,c.z+Math.max(size3.x,size3.z)+5);camera.lookAt(c);
     const target=new THREE.WebGLRenderTarget(size,Math.max(16,Math.round(size*Math.min(2,h/w))),{depthBuffer:true});target.texture.colorSpace=THREE.SRGBColorSpace;target.texture.generateMipmaps=true;target.texture.minFilter=THREE.LinearMipmapLinearFilter;
-    const mesh=new THREE.Mesh(geometry,material);scene.add(mesh);
+    const mesh=new THREE.Mesh(geometry,material);mesh.matrixAutoUpdate=false;mesh.matrix.copy(place);scene.add(mesh);
     const previous=renderer.getRenderTarget(),clear=renderer.getClearColor(new THREE.Color()),alpha=renderer.getClearAlpha(),viewport=renderer.getViewport(new THREE.Vector4()),scissor=renderer.getScissor(new THREE.Vector4()),scissorTest=renderer.getScissorTest(),autoClear=renderer.autoClear,shadows=renderer.shadowMap.enabled;
     try{renderer.setRenderTarget(target);renderer.setScissorTest(false);renderer.setClearColor(0x000000,0);renderer.autoClear=true;renderer.shadowMap.enabled=false;renderer.render(scene,camera);}
     finally{renderer.setRenderTarget(previous);renderer.setClearColor(clear,alpha);renderer.setViewport(viewport);renderer.setScissor(scissor);renderer.setScissorTest(scissorTest);renderer.autoClear=autoClear;renderer.shadowMap.enabled=shadows;mesh.removeFromParent();}
