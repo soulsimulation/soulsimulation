@@ -634,7 +634,8 @@ impl ByRoad {
                     self.does = Does::Joins(by, true);
                 }
                 Some(f) => {
-                    println!("DIAG NOT: over the ground from {:?} to {by}: {f:?}, lane {:?}", self.last(), self.track.pose(*by));
+                    let by = *by;
+                    println!("DIAG NOT: over the ground from {:?} to {by}: {f:?}, lane {:?}", self.last(), self.track.pose(by));
                     return Step::Not;
                 }
             },
