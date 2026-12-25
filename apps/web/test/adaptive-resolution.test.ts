@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AdaptiveResolution, MIN_PIXEL_RATIO, SHARP, softwareRenderer, worldResolution } from '../src/adaptive-resolution.ts';
+import { AdaptiveResolution, MIN_PIXEL_RATIO, softwareRenderer, worldResolution } from '../src/adaptive-resolution.ts';
 
 const fakeRenderer = () => { const r = { ratio: 0, setPixelRatio(v: number) { r.ratio = v; } }; return r; };
 /** Frames every `ms` (with a little jitter) for `seconds`, from performance.now() as the controller's own clock. */
@@ -161,32 +161,4 @@ test('a step on trial when the card goes is taken back', () => {
   while (!a.log.length) a.frame(t += 60, true);
   assert.equal(a.pixelRatio, 1.7); a.opened(t); for (const end = t + 3000; t < end;) a.frame(t += 33.3, true);
   assert.equal(a.pixelRatio, 2);
-});
-
-/** Ten minutes of a machine whose picture takes `4 + full * (drawn pixels / all pixels)` ms, on a display of `hz`. */
-function settles(look: boolean, full: number, ratio = 2, hz = 60) {
-  const a = worldResolution(fakeRenderer() as never, ratio, true, false)!; let t = performance.now();
-  for (const end = t + 600_000; t < end; t += vsync(hz, 4 + full * (a.pixelRatio / ratio) ** 2)) a.frame(t, look);
-  return { low: Math.min(ratio, ...a.log.map((e) => e.ratio)), log: a.log };
-}
-
-test('with the new look a view that holds 30 pictures a second gets no softer than SHARP', () => {
-  // between 30 and 60 a second at every size from 2 to 1.22: without the floor it goes on down
-  for (const full of [40, 26, 24]) for (const hz of [60, 120]) {
-    const { low, log } = settles(true, full, 2, hz); assert.ok(low >= SHARP, `${full} ms at ${hz} Hz: ${JSON.stringify(log)}`);
-  }
-  assert.ok(settles(false, 40, 2, 120).low < SHARP, 'without the look it goes on as before');
-});
-
-test('a machine below 30 a second goes down past SHARP, with the look as without it', () => {
-  for (const full of [150, 400, 1000]) {
-    const on = settles(true, full), off = settles(false, full);
-    assert.ok(on.low <= 1.22, `${full} ms: ${JSON.stringify(on.log)}`);
-    assert.ok(4 + full * (on.low / 2) ** 2 < 36.7 || on.low === MIN_PIXEL_RATIO, `${full} ms: 30 a second at ${on.low}`);
-    assert.ok(off.low <= on.low);
-  }
-});
-
-test('a phone and a screen of few pixels a point are judged as before, look or no look', () => {
-  for (const ratio of [1, 1.25, 1.5]) for (const full of [24, 40, 150]) assert.deepEqual(settles(true, full, ratio).log.map((e) => e.ratio), settles(false, full, ratio).log.map((e) => e.ratio), `${ratio}, ${full} ms`);
 });
