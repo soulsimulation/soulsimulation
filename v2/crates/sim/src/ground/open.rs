@@ -256,10 +256,23 @@ impl Index {
     }
 
     /// Each child's part of the scene, by child, as text: for tests, which hold an index cut alone against a whole one.
+    /// Without those that give the scene nothing: such a thing placed is no change of the ground, and no index lists it
+    /// before the next whole one.
     #[cfg(test)]
     pub fn parts(&self) -> BTreeMap<Id, String> {
         let text = |p: &Part| format!("{:?} {:?}", p.bb, p.scene);
-        self.parts.iter().map(|(k, p)| (*k, text(p))).collect()
+        let nothing = Part {
+            scene: Arc::new(Scene {
+                open: true,
+                ..Scene::default()
+            }),
+            bb: None,
+            about: None,
+        };
+        let nothing = text(&nothing);
+        (self.parts.iter().map(|(k, p)| (*k, text(p))))
+            .filter(|(_, p)| *p != nothing)
+            .collect()
     }
 
     /// The children whose floors that may depend on what stands about them, as `whole` has them, reach past what is
