@@ -172,6 +172,12 @@ impl Seek {
         None
     }
 
+    /// For how many poses the ground was asked.
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> usize {
+        self.asked
+    }
+
     fn none(&self, near: Option<Xz>) -> Found {
         if self.cut {
             Found::Unsure(near)
