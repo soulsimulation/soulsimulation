@@ -5169,7 +5169,8 @@ fn motion_start_preserves_moving_keyframe_cadence_and_standing_turns() {
             (1_550_000, true),
             (1_750_000, true),
             (1_950_000, true),
-            (2_050_000, false)
+            (2_050_000, false),
+            (2_100_000, false)
         ]
     );
     let position = b.runner.controller.body(w1()).unwrap().pose.position;

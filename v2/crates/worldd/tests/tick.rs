@@ -2001,3 +2001,46 @@ fn a_stuck_disk_keeps_the_clock_and_every_tick() {
         "the restart has the last state"
     );
 }
+
+/// Trial only: a world's log written with the rule off, then opened with it on.
+#[test]
+fn trial_an_old_log() {
+    let Ok(file) = std::env::var("TRIAL_LOG") else {
+        return;
+    };
+    let stroller = pairs()[2].0;
+    let (_, ground) = town();
+    if std::env::var_os("TRIAL_OFF").is_some() {
+        let store = Mem::with(Vec::new());
+        let w = start(store.clone(), false);
+        let to = |x: i64, z: i64| Some(Vec3::new(x * 1_000_000, 0, z * 1_000_000));
+        let first = at(&w, 4, intent(stroller, 1, "eden:walk", Some(ground), to(-44, 34)));
+        run_to(&w, 600);
+        answer(&first).expect("the first walk lands");
+        let second = at(&w, 601, intent(stroller, 2, "eden:walk", Some(ground), to(-48, 30)));
+        run_to(&w, 1_200);
+        answer(&second).expect("the second walk lands");
+        w.stop();
+        std::fs::write(&file, bytes(&store)).unwrap();
+        println!("OLDLOG written: {} bytes, state {}", bytes(&store).len(), hex(&last_state(&bytes(&store))));
+        return;
+    }
+    let old = std::fs::read(&file).unwrap();
+    let store = Mem::with(old.clone());
+    let w = start(store.clone(), false);
+    let opened = run_to(&w, 0);
+    let on = run_to(&w, opened.tick + 1_000);
+    w.stop();
+    let now = bytes(&store);
+    println!(
+        "OLDLOG read: {} of {} old bytes the same, state {} at its start, {} after 1000 ticks, {} bytes more",
+        now.iter().zip(&old).take_while(|(a, b)| a == b).count(),
+        old.len(),
+        hex(&opened.state),
+        hex(&on.state),
+        now.len() - old.len()
+    );
+    assert!(now.starts_with(&old), "what was written stays");
+    assert_eq!(opened.state.to_vec(), last_state(&old), "it opens as it was left");
+    assert_eq!(on.state, opened.state, "and nobody turns");
+}

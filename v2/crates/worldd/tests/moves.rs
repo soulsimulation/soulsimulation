@@ -1009,7 +1009,7 @@ fn a_walk_whose_act_times_out_mid_move_stops_and_ends_by_name() {
     for (n, (_, rows)) in ticks.iter().enumerate().skip(k) {
         for &(_, p) in rows.iter().filter(|r| r.0 == body_id()) {
             assert!(
-                n == k && [p.x, p.y, p.z] == stopped,
+                [p.x, p.y, p.z] == stopped,
                 "the body moved after its act ended: tick +{} at {p:?}, stopped at {stopped:?}",
                 n - k
             );

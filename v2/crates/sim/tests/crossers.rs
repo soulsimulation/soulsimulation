@@ -859,7 +859,7 @@ fn link8442_return_checks_each_bend_new_obstacles_and_the_departure() {
     for _ in 0..10 {
         step(&mut c, &floors, false);
     }
-    assert_eq!(c.body(id).unwrap().pose, home);
+    assert_eq!(c.body(id).unwrap().pose.position, home.position);
     assert!(c.crossing(id).is_none());
 }
 

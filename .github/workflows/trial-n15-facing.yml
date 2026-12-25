@@ -29,6 +29,8 @@ jobs:
             cargo test --locked -p worldd --test moves -- a_walk_to_a_thing_or_a_soul_ends_facing_it; say "$1 moves" $?; }
           set +e
           TRIAL_OFF=1 rows off 2>&1 | tee /tmp/off.log; rows on 2>&1 | tee /tmp/on.log
+          export TRIAL_LOG=$RUNNER_TEMP/old.log
+          TRIAL_OFF=1 cargo test --locked -p worldd --test tick -- --nocapture trial_an_old_log 2>&1 | grep -E "^OLDLOG|^test |panicked" ; cargo test --locked -p worldd --test tick -- --nocapture trial_an_old_log 2>&1 | grep -E "^OLDLOG|^test |panicked|left|right"
           grep -hE "^RESULT|^test .*(ok|FAILED)$" /tmp/off.log | sed 's/^/OFF /'; grep -hE "^RESULT|^test .*(ok|FAILED)$" /tmp/on.log | sed 's/^/ON /'
           [ "$(grep -c '^RESULT.*: 0$' /tmp/on.log)" = 3 ] && [ "$(grep -c '^RESULT.*: 0$' /tmp/off.log)" = 0 ]
   legs:
