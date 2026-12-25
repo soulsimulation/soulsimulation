@@ -79,7 +79,10 @@ let walls: ShellMask | null = null, building: ShellMask | null = null, shellFoun
 export const volumeShell = { wanted: false, get now(): ShellMask | null { return walls; } };
 /** For the features that light the same lamps in another way: what the volume shows (on phones: what is painted for
  *  it). `version` goes up with every change of the lamps. */
-export const volumeLamps = { get all() { return lamps; }, get version() { return version; }, clusters: (size: number): LampCluster[] => lampClusters(lamps, size) };
+export const volumeLamps = { get all() { return lamps; }, get version() { return version; },
+  /** What all of them give together, by night, as it is drawn; null while that is still being added up or coming up. */
+  get given(): number | null { return filling || building || over || !(uniforms.uVolume.value && fade === 1) ? null : lamps.reduce((sum, l) => sum + l.weight, 0); },
+  clusters: (size: number): LampCluster[] => lampClusters(lamps, size) };
 
 const sphere = new THREE.Sphere(), matrix = new THREE.Matrix4(), point = new THREE.Vector3();
 /** The space inside a house that publishes it (`userData.innerBox`, in that group's own measure), as it stands in the world. */
