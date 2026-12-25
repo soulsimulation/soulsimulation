@@ -111,6 +111,10 @@ const land = [
   // dry bushes on the open lots; none grows on a street or against a house
   ...area('core/desert-scrub@1', 'town-bushes', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.0005, cluster: 0.5, minHeight: 0.3, maxHeight: 1.1, grass: 6 }),
   ...area('core/desert-scrub@1', 'basin-fan', L.FAN, { density: 0.003, ...thick }),
+  // where people come down to the shore: dry tufts in loose groups with bare ground between them, and stones the water left
+  ...area('core/desert-scrub@1', 'flats-tufts', L.NEAR_FLATS, { density: 0.00014, cluster: 1, veins: 0.2, minHeight: 0.2, maxHeight: 0.55, grass: 14, gradient: 0 }),
+  ...area('core/rock-field@1', 'flats-stones', L.NEAR_FLATS, { density: 0.0022, cluster: 0.8, minSpacing: 0.6, palette: [{ kind: 'rock', weight: 1, scale: [0.06, 0.22] }] }),
+  ...area('core/rock-field@1', 'town-stones', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.003, cluster: 0.7, minSpacing: 0.6, palette: [{ kind: 'rock', weight: 1, scale: [0.06, 0.2] }] }),
 ];
 // A later batch of mars-two speaks of this scrub by its name: where no wash is inside the box, its old patch stays.
 if (!land.some((o) => o.name === 'scrub-toward-the-wash')) land.push({ ...was('scrub-toward-the-wash'), shape: { area: cut([[300, -600], [600, -600], [600, 500], [300, 500]]) } });
@@ -118,10 +122,11 @@ if (!land.some((o) => o.name === 'scrub-toward-the-wash')) land.push({ ...was('s
 /** Highway 111: dark asphalt, a yellow line in the middle and white ones at the edges. */
 const HIGHWAY = { color: '#474c53', middle: '#c79a1e' };
 // What is seen past the bounds: mars-two's own far land, with this file's highway, flats, wash and shore.
+const FAR_SHELL = '#b8bec4';   // the white beach as it looks from above at the world's edge
 const far = was('core/far-land@1'), rel = (l) => l.map(([x, z]) => [r3(x - far.p[0]), r3(z - far.p[1])]);
 far.params = {
   radius: 2400,
-  areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
+  areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.FAR_BEACH), m: 'beach', c: FAR_SHELL, edge: 200 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
   strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'wash', shrubs: 60 })), ...L.OLD_SHORE_PIECES.map(({ line, w }) => ({ pts: rel(line), w, edge: 6, m: 'delta', c: TONE.dark, shrubs: 60 }))],
   roads: [{ pts: rel([[-3127, 737], ...L.HIGHWAY]), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
   sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, beach: L.CRUST, pts: rel([...L.COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
@@ -145,12 +150,6 @@ const lanes = T.LANES.flatMap(([[, z]], i) => L.AVENUES.slice(1).flatMap(([to], 
 const poles = T.POLES.flatMap(({ line, spacing }, i) => path('core/power-line@1', `town-poles-${i + 1}`, line, { spacing, height: 9, wires: 2 }));
 /** Only a line to go along, over open ground: what is seen of it are the worn tracks of the land (`L.TRACKS`). */
 const OPEN = { surface: false, shoulder: 0, maxGrade: 0 };
-/** The ways on foot to the train's halts. Laid a step before the highway they cross, so that they lie under it: what is laid later is seen. */
-const haltPaths = [
-  ...L.HALT_PATHS.flatMap(([id, line]) => path('core/track@1', `halt-path-${id}`, line, { width: 2.5, material: 'gravel', color: DIRT, shoulder: 0, maxGrade: 0 },
-    id === 'town' ? { title: 'Halt Path', what: 'The short path from the highway, at the top of Avenue A, to the train’s halt.', aliases: ['way to the train'], kind: 'path', role: 'minor', salience: 1 }
-      : { title: 'Halt Track', what: 'The straight track from the tyre ring over the flats and the highway to the train’s halt.', aliases: ['way to the train', 'way to the camp halt'], kind: 'path', role: 'minor', salience: 1 })),
-];
 const roads = [
   ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true, ...HIGHWAY },
     { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }, TILES),
@@ -172,6 +171,9 @@ const roads = [
   // rails, sleepers and bed in one: the way the train goes along
   ...path('core/railway@1', 'railway-bed', L.RAILWAY, { width: 4, maxGrade: 0.02 },
     { title: 'Railway', what: 'The railway line that runs beside the highway on its far side. A small train goes there and back on it.', aliases: ['railroad', 'train tracks', 'rails'], kind: 'railway', role: 'landmark', salience: 2 }),
+  ...L.HALT_PATHS.flatMap(([id, line]) => path('core/track@1', `halt-path-${id}`, line, { width: 2.5, material: 'gravel', color: DIRT, shoulder: 0, maxGrade: 0 },
+    id === 'town' ? { title: 'Halt Path', what: 'The short path from the highway, at the top of Avenue A, to the train’s halt.', aliases: ['way to the train'], kind: 'path', role: 'minor', salience: 1 }
+      : { title: 'Halt Track', what: 'The straight track from the tyre ring over the flats and the highway to the train’s halt.', aliases: ['way to the train', 'way to the camp halt'], kind: 'path', role: 'minor', salience: 1 })),
   ...path('core/power-line@1', 'power-line', L.POWER, { spacing: 60, height: 11, wires: 3 },
     { title: 'Power Line', what: 'A line of wooden poles with wires, beside the railway.', aliases: ['power poles', 'electric line'], kind: 'line', role: 'minor', salience: 1 }),
   ...poles, ...lanes, ...campingTrack,
@@ -332,7 +334,6 @@ const template = {
   batches: [
     ...(centred ? [] : [{ note: 'the world’s bounds', group: 'land', ops: [{ op: 'expand', bounds: BOX }] }]),
     ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, panorama] } : b)),
-    { note: 'the ways on foot to the train’s halts, under the highway', group: 'roads', ops: haltPaths },
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     { note: 'the train and its two halts', group: 'rails', ops: [...halts, ...train] },
     { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops', group: 'town', ops: [...KINDS, MAST, ...Object.values(signs)].map((def) => ({ op: 'define', def })).concat(places, inn, driveIn, stops, bus) },

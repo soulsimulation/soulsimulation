@@ -81,6 +81,10 @@ vec2 softGrit(vec2 p, float per, float m, float many){ vec2 l = mat2(0.83, -0.56
   vec2 q = l - i - 0.5 - 0.24 * vec2(sin(h * 311.0), cos(h * 173.0)); q = mat2(cos(t), -sin(t), sin(t), cos(t)) * q;
   float size = 0.14 + 0.22 * fract(h * 57.0), r = max(length(q * vec2(1.0, 1.2 + 1.4 * fract(h * 91.0))) / size, (q.x * 0.8 + q.y * 1.7) / size + 0.35 + 0.5 * fract(h * 37.0));
   return vec2(step(fract(h * 13.0), many) * (1.0 - smoothstep(0.8, 1.0 + per * m, r)) * (1.0 - smoothstep(0.25, 0.8, m * per)), fract(h * 71.0)); }
+// somebody walked here, long ago: a wandering line of footprints, left and right in turn, that stops and starts
+float softSteps(vec2 p, vec2 d, float seed, float m){ float t = dot(p, d), s = dot(p, vec2(-d.y, d.x)) + 5.0 * softNoise(vec2(t / 29.0, seed)) + 1.1 * softNoise(vec2(t / 7.0, seed + 9.0)), one = floor(s / 41.0), n = floor(t / 0.68);
+  vec2 q = vec2(t - (n + 0.5) * 0.68, s - (one + 0.5) * 41.0 - (mod(n, 2.0) - 0.5) * 0.2);
+  return (1.0 - smoothstep(0.8, 1.15 + 8.0 * m, length(q / vec2(0.14, 0.052)))) * smoothstep(0.42, 0.55, softNoise(vec2(t / 31.0 + one * 5.3, seed))) * (1.0 - smoothstep(0.03, 0.1, m)); }
 // how far a point lies to one side of a piece of uWay
 float softBeside(vec2 p, int i){ vec2 a = uWay[i - 1].xy, v = uWay[i].xy - a, w = p - a; return (v.x * w.y - v.y * w.x) / max(length(v), 0.01); }
 // what was worn along uWay: .x paler tracks, .y darker ones, .z the two ruts of a pair of wheels, .w dust over all of it
@@ -123,8 +127,16 @@ const COLOUR = /* glsl */`
     // broken white shell over it, thick in drifts, thin between them, washed out of the hollows
     float strewn = smoothstep(0.25, 0.7, softNoise(q / 11.0 + 83.0) * 0.6 + mix(softNoise(vSoftAt.xz / vec2(2.7, 5.3) + vec2(57.0, 0.0)), 0.5, smoothstep(1.0, 3.0, m)) * 0.4);
     float sown = smoothstep(0.3, 0.7, softNoise(vSoftAt.xz / 27.0 + vec2(47.0, 0.0)) * 0.55 + softNoise(vSoftAt.xz / 9.0 + vec2(0.0, 53.0)) * 0.45);   // much of it here, hardly any there: paler and darker places some 5 to 30 m wide
+    float far = length(vViewPosition), air = smoothstep(50.0, 220.0, far); sown = mix(0.58 + 0.45 * (sown - 0.58), sown, air); strewn = mix(0.5 + 0.6 * (strewn - 0.5), strewn, air);   // soft shapes are for the air: seen flat they are a smear
     c *= 1.0 + uMore.z * (0.36 * sown - 0.21);
     salt = max(salt * (0.7 + 0.45 * sown), uMore.z * uMore.w * (0.06 + 0.3 * strewn + 0.62 * sown) * (1.0 - 0.6 * mud)); mud *= 1.0 - 0.4 * strewn;
+    // low plates of crust with ragged edges, a few steps wide: a lit rim, a thin line of shadow below it
+    float plates = smoothstep(0.4, 0.85, uMore.z) * (1.0 - uWet.w) * (1.0 - 0.8 * smoothstep(70.0, 200.0, far));
+    if (plates > 0.0) { vec2 at = vSoftAt.xz, lie = mat2(0.8, 0.6, -0.6, 0.8) * at;
+      float high = softNoise(at / 5.3 + vec2(0.0, 71.0)) * 0.42 + softNoise(lie / 1.7 + vec2(43.0, 0.0)) * 0.33 + mix(softNoise(at / 0.47 + vec2(5.0, 0.0)), 0.5, smoothstep(0.25, 0.7, m)) * 0.17 + mix(softNoise(lie / 0.15), 0.5, smoothstep(0.06, 0.2, m)) * 0.08;
+      float soft = 0.012 + 0.16 * min(m, 0.8), top = smoothstep(0.5 - soft, 0.5 + soft, high), close = 1.0 - smoothstep(14.0, 32.0, far);
+      float under = smoothstep(0.455, 0.485, high) * (1.0 - smoothstep(0.488, 0.502, high)) * close, lit = smoothstep(0.5, 0.512, high) * (1.0 - smoothstep(0.52, 0.56, high)) * close;
+      salt = clamp(salt + plates * (0.3 * top - 0.12 + 0.22 * lit), 0.0, 1.0); c *= 1.0 - plates * (0.34 * under + 0.07 * (1.0 - top)); softHigh += plates * 0.016 * top * close; }
   }
   if (uMore.x > 0.0) {   // the shores of other years, a bundle of thin pale lines of salt with dark weed between them, no two as wide or as far apart
     float at = (away + (softNoise(vSoftAt.xz / 88.0 + 7.0) - 0.5) * 18.0 + (softNoise(vSoftAt.xz / 23.0 + 3.0) - 0.5) * 3.2 + (softNoise(vSoftAt.xz / 6.0) - 0.5) * 0.9) / uMore.y, blur = px / uMore.y;
@@ -153,9 +165,22 @@ const COLOUR = /* glsl */`
     softHigh += near * (calm * ((lump - 0.5) * 0.011 + (mid - 0.5) * 0.012) + (sand - 0.5) * 0.002 - rim * (1.0 - smoothstep(0.012, 0.045, m)) * mix(0.012, 0.002, up) - crack * 0.006 * (1.0 - up) + a.x * 0.0022 + b.x * 0.0009);
   }
   if (uWet.y > 0.0 && m < 0.5) {   // tyre marks press the crust in and turn up the damp ground under it
-    vec2 a = softTrack(vSoftAt.xz, vec2(0.94, 0.34), 3.0, m), b = softTrack(vSoftAt.xz, vec2(-0.5, 0.866), 11.0, m); if (b.x > a.x) a = b;
+    vec2 a = softTrack(vSoftAt.xz, vec2(0.94, 0.34), 3.0, m), b = softTrack(vSoftAt.xz, vec2(-0.5, 0.866), 11.0, m); if (b.x > a.x) a = b; b = softTrack(vSoftAt.xz, vec2(-0.93, 0.37), 23.0, m); if (b.x > a.x) a = b;
     float tread = mix(0.7 + 0.3 * step(0.5, fract(a.y * 7.0)), 0.85, smoothstep(0.01, 0.04, m)), pressed = a.x * uWet.y;
     salt *= 1.0 - 0.7 * pressed; c *= 1.0 - 0.3 * pressed * tread; softHigh -= 0.025 * pressed * tread;
+  }
+  if (uMore.z > 0.0 && m < 0.1) { float trod = max(softSteps(vSoftAt.xz, vec2(0.6, 0.8), 5.0, m), softSteps(vSoftAt.xz, vec2(0.98, -0.2), 17.0, m)); c *= 1.0 - 0.24 * trod; salt *= 1.0 - 0.5 * trod; softHigh -= 0.014 * trod; }
+  float edge = 1.0;
+  if (uWet.w > 0.0) {   // gravel: a low heap that ends ragged against the bare earth, its larger stones along that edge; bald and stained where a car stands
+    vec2 at = vSoftAt.xz, cell = floor(at / 13.0), o = at - (cell + 0.25 + 0.5 * vec2(softHash(cell + 3.0), softHash(cell + 8.0))) * 13.0; float t = softHash(cell) * 6.28, has = softHash(cell + 21.0); o = mat2(cos(t), -sin(t), sin(t), cos(t)) * o;
+    float rag = (softNoise(at / 1.9 + vec2(3.0, 0.0)) - 0.5) * 1.7 + (softNoise(at / 0.45) - 0.5) * 0.5 + (softNoise(at / 0.13) - 0.5) * 0.16;
+    float bald = has < 0.45 ? 99.0 : (length(o / vec2(2.5, 1.15)) - 1.0) * 1.1, line = min(away - 1.8, bald) + rag * 0.6, w = 0.03 + m;
+    edge = smoothstep(-w, w, line); softHigh += uWet.w * 0.03 * smoothstep(-0.02, 0.22, line);
+    float brim = smoothstep(-0.25, 0.0, line) * (1.0 - smoothstep(0.1, 0.5, line)); vec2 g = softGrit(at + vec2(0.0, 5.3), 9.0, m, uWet.w * (0.2 + 0.7 * brim)), k = softGrit(at + vec2(2.7, 0.0), 21.0, m, uWet.w * 0.75);
+    if (k.x > 0.1) softShell = vec2(max(softShell.x, 0.6 * k.x), k.y);
+    if (g.x > 0.1) softShell = vec2(max(softShell.x, 0.85 * g.x), g.y);
+    softHigh += 0.012 * g.x + 0.004 * k.x;
+    float oil = step(0.7, has) * (1.0 - smoothstep(0.5, 1.0, length(o / vec2(0.75, 0.5)) + rag * 0.35)); c *= 1.0 - 0.55 * oil; salt *= 1.0 - oil; softShell.x *= 1.0 - 0.7 * oil; edge = max(edge, 0.8 * oil);
   }
   float worn = 1.0;
   if (uWet.z > 0.0) { vec4 w = softWorn(vSoftAt.xz, patches, m); float by = 1.0 - smoothstep(0.03, 0.3, m);   // close by the packed ground itself is seen
@@ -165,6 +190,7 @@ const COLOUR = /* glsl */`
   diffuseColor.rgb = c * (1.0 - 0.26 * softShine);
   diffuseColor.a = smoothstep(0.1, 0.9, away / uSoft.x + (patches - 0.5) * 0.9 + (wide - 0.5) * 0.3) * smoothstep(0.0, 0.15, away / uSoft.x)
     * smoothstep(0.1, 0.9, vColor.g * ${EDGE_M}.0 / 45.0 + (patches - 0.5) * 0.9 * step(vColor.g, 0.9)) * smoothstep(0.0, 7.0, vColor.g * ${EDGE_M}.0) * worn;
+  if (uWet.w > 0.0) diffuseColor.a = mix(diffuseColor.a, edge, uWet.w);
 }`;
 /** What stands up from it takes the light: from its height at the points beside this one, as a bump map does. */
 const LIGHT = /* glsl */`

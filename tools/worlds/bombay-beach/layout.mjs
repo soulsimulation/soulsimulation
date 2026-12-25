@@ -262,3 +262,7 @@ export function clip(path, [x0, z0, x1, z1]) {
   const len = (p) => p.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - p[i][0], q[1] - p[i][1]), 0);
   return runs.sort((a, b) => len(b) - len(a))[0] ?? [];
 }
+/** The flats between the town's shore road and the ways to the camp, down to the beach: where people walk. */
+export const NEAR_FLATS = [[-1880, 1500], [-1060, 1500], [-1010, 1190], [-860, 1000], [-600, 860], [-250, 760], [-250, 1500], ...COAST.filter(([x]) => x > -1880 && x < -250).map(([x, z]) => [x, z - 45]).reverse()];
+/** The beach where the world's bounds cut it, carried on past them. */
+export const FAR_BEACH = BEACH_GROUND.filter(([x]) => x < -1900);
