@@ -122,6 +122,8 @@ pub struct State {
     pub timeline: Vec<Turn>,
     /// Each walker waiting: since when, µs, and how many times one that came to wait after it was let in first.
     pub waits: BTreeMap<Id, (Micros, u32)>,
+    /// Whether it has stood still: somebody waited and for a while the one let in came no nearer, nor was anyone let in.
+    pub stuck: bool,
 }
 
 /// The turn states of the narrow links, by owning node and link.
@@ -201,6 +203,11 @@ impl Turns {
         }
         s.taken
             .retain(|w| f.waiting.iter().flatten().any(|x| x.1 == *w));
+        if let Some(first) = s.waits.values().map(|w| w.0).min()
+            && at - s.nearer.0.max(first) >= skills::route::n42w()
+        {
+            s.stuck = true;
+        }
         // Those whose turn was taken back wait behind every other at their end.
         let waiting: [Vec<(i64, Id)>; 2] = f.waiting.clone().map(|v| {
             let rest: Vec<(i64, Id)> = v
