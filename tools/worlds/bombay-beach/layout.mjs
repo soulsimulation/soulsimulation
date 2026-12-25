@@ -163,6 +163,10 @@ export const SHORE = [[-2900, 1390], [-2480, 1520], [-2050, 1680], [-1860, 1768]
   [-230, 1738], [0, 1750], [270, 1690], [500, 1704], [740, 1680], [930, 1740], [1120, 1790], [1580, 1890], [2020, 1920], [2600, 2000]];
 /** Where the shore lies at `x`, metres south of the camp. */
 export const shoreZ = (x) => { const i = Math.max(1, SHORE.findIndex(([a]) => a > x)), [a, b] = [SHORE[i - 1], SHORE[i]]; return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]); };
+/** The water's edge as it is drawn: the shore with small points and shallow bays, never more than 6 m from it. What stands on the
+ *  beach is laid by the plain line (`shoreZ`), so nothing moves with them. */
+export const COAST = (() => { const [w, e] = [Math.min(...Object.values(STAGES).map((b) => b[0])) - 100, Math.max(...Object.values(STAGES).map((b) => b[2])) + 100];
+  return dense(SHORE, 22).map(([x, z]) => (x < w || x > e ? [r1(x), r1(z)] : [r1(x), r1(z + 3.4 * Math.sin(x / 47) + 1.7 * Math.sin(x / 19 + 2) + 0.7 * Math.sin(x / 8.3 + 1))])); })();
 /** The long low bank of earth between the town and its beach, open where the beach road and the beach path go through. It is low
  *  enough that the sea shows over it from 5th Street. */
 export const BANK = { height: 1.1, width: 13, lines: [[[-1925, 1450], [-1800, 1468], [-1588, 1478]], [[-1552, 1478], [-1484, 1480]], [[-1456, 1480], [-1200, 1484], [-1078, 1482]]] };
@@ -188,11 +192,13 @@ export const OLD_SHORE_GROUND = band([-10, 10]), OLD_SALT = band([12, 150]);
 /** The salt crust: how far up the beach it reaches from the water. */
 export const CRUST = 16;
 const upBeach = (d) => SHORE.map(([x, z]) => [x, z - d]), townSide = dense([[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1800, 1486], [-1075, 1494]], 60).map(([x, z], i) => whole([x, z + sway(i, 2) * 5]));
-/** Pale ground by the water, streaked with salt and damp earth, and the wet rim at the water itself. */
-export const BEACH_GROUND = [...SHORE, ...upBeach(170).reverse()], WET_RIM = [...SHORE, ...upBeach(9).reverse()];
+/** Pale ground by the water, streaked with salt and damp earth, and the wet mud at the water itself. */
+const UNDER = 7;   // the painted ground goes on so far into the water: its bed is still above the water for the first few metres
+const outInto = COAST.map(([x, z]) => [x, r1(z + UNDER)]);
+export const BEACH_GROUND = [...outInto, ...upBeach(170).reverse()], WET_RIM = [...outInto, ...COAST.map(([x, z]) => [x, r1(z - 34 - 6 * Math.sin(x / 31))]).reverse()];
 /** The flats: all the open ground between the town, the old shore and the water, in one outline. */
 export const FAR_FLATS = [[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1075, 1490], ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [3200, 880], [3200, 2400], [-2900, 2400]];
-export const FLATS = [...townSide, ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [2700, 890], ...SHORE.slice().reverse()];
+export const FLATS = [...townSide, ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [2700, 890], ...COAST.slice().reverse()];
 /** Between Avenue G and H, from the dry shore out over the water. */
 export const PIER = { from: [avenueX('g') + 30, 1805], to: [avenueX('g') + 42, 1925] };
 export const BEACH = [avenueX('e') - 60, 1765];

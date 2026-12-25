@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
-import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
+import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softMore, softOrder, softSides } from './soft-ground.ts';
 import { Soup, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
@@ -85,7 +85,7 @@ registerMesh({
       const sides = softSides(poly, String(ctx.params.whole ?? ''), String(ctx.params.out ?? '')), away = softAway(sides.fade), past = softAway(sides.past);
       yield* drapeAreaSteps(soup, poly, 2, G(ctx), SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 4, edge: 0 });
       const mesh = soupMesh(soup, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }); if (!mesh) return null;
-      mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly) });
+      mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly), more: softMore(ctx.params) });
       const { hl, hw } = areaFrame(poly); mesh.renderOrder = softOrder(fade, 4 * hl * hw);
       return mesh;
     }
