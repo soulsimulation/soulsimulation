@@ -32,14 +32,16 @@ use std::thread::JoinHandle;
 
 use directoryd::directory::store::{Store, Tag, When};
 use miniz_oxide::deflate::compress_to_vec;
-use miniz_oxide::inflate::decompress_to_vec_with_limit;
+use miniz_oxide::inflate::stream::{InflateState, inflate};
+use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_with_limit};
+use miniz_oxide::{DataFormat, MZFlush, MZStatus};
 use replica::audience::{REFERENCE, WORDS};
 use replica::effects::{Effect, Header, Part, Refusal, State, read_id};
 use replica::encode::{Name, Value, decode, encode};
 use replica::history::events::{ClosedKinds, HOUR, Indexer, KeptFields, PUBLIC, YEAR_DAYS};
 use replica::history::shown::Shown;
 use replica::history::{Bundle, DAY, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
-use replica::ids::{Hash, Id, sha256};
+use replica::ids::{Hash, Id, Sha256, sha256};
 use replica::kinds::defined::defines;
 use replica::stream::far::File;
 use replica::stream::named::Named;
@@ -159,7 +161,7 @@ impl Segment {
             return refuse("archive-crc", "the checksum does not match the bytes");
         }
         decompress_to_vec_with_limit(z, INFLATE_MOST)
-            .or_else(|e| refuse("archive-inflate", format!("{e:?}")))
+            .or_else(|e| refuse("archive-inflate", format!("{:?}", e.status)))
     }
 
     pub fn read(bytes: &[u8]) -> R<Segment> {
@@ -953,6 +955,12 @@ pub struct Bundler {
     stale: bool,
     /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry.
     grounds: Option<Named>,
+    /// What the open window came to when it was last weighed, and the bytes of the records fed since.
+    weight: usize,
+    /// The window left out last: while it is open nothing of it is gathered.
+    left_out: Option<i64>,
+    /// The windows left out that [`Archiver::left_out`] has not given yet.
+    unsaid: Vec<i64>,
 }
 
 impl Bundler {
@@ -970,6 +978,9 @@ impl Bundler {
             public: None,
             stale: false,
             grounds: None,
+            weight: 0,
+            left_out: None,
+            unsaid: Vec::new(),
         }
     }
 
@@ -1000,6 +1011,9 @@ impl Bundler {
             public: None,
             stale: false,
             grounds: None,
+            weight: 0,
+            left_out: None,
+            unsaid: Vec::new(),
         })
     }
     /// A bundler not yet fed, to tell nothing of what is inside a thing of a `closed` kind (#8861).
@@ -1057,6 +1071,44 @@ impl Bundler {
             self.before.next = sequence;
             self.after.next = sequence;
         }
+    }
+
+    /// `made`, unless it is as large as no stored bundle may be: none could read it, and a world ended at each start on
+    /// one that was stored. That window is left out of the history: what it gathered is let go, and it gathers nothing
+    /// more. Those around it stand alone, each with the whole public state at its start. A window only grows, so the
+    /// same ones are left out each time the history is made again.
+    fn fitting(&mut self, made: Option<Bundle>) -> Option<Bundle> {
+        let made = made?;
+        self.weight = made.bytes().len();
+        if self.weight < BUNDLE_MOST {
+            return Some(made);
+        }
+        let start = made.start;
+        self.left_out = Some(start);
+        self.unsaid.push(start);
+        let key = Key {
+            node: self.root,
+            level: Level::Sampled,
+            audience: Audience::Everyone,
+        };
+        let nothing = View::new(key, self.header.as_ref()?, &self.redactions);
+        let based = self.based.as_mut().and_then(|b| b.open.as_mut());
+        if let Some(open) = based.filter(|o| o.start == start) {
+            (open.view, open.rows) = (nothing, Vec::new());
+        } else if let Some(open) = self.open.as_mut().filter(|o| o.0 == start) {
+            open.2 = nothing;
+        }
+        None
+    }
+    /// Counts `fed` more bytes of records. Once the open window may be too large it is made, to see
+    /// ([`Bundler::fitting`]): so it never gathers much more than a bundle may hold, also at a start, which feeds it
+    /// whole.
+    fn weigh(&mut self, fed: usize) -> R<()> {
+        self.weight += fed;
+        if self.weight >= BUNDLE_MOST {
+            self.open_bundle()?;
+        }
+        Ok(())
     }
 
     fn projected(&self, header: &Header, state: &State) -> R<Value> {
@@ -1180,7 +1232,10 @@ impl Bundler {
                         probe.as_mut().expect("candidate view")
                     };
                     let prior = view.output().records.len();
-                    view.step(&self.before, e, &self.after, &self.redactions)?;
+                    let gathers = self.left_out != Some(start);
+                    if gathers {
+                        view.step(&self.before, e, &self.after, &self.redactions)?;
+                    }
                     let kept = view.output().records.len() != prior;
                     let thinned = matches!(&e.body,replica::effects::Body::Changes(cs) if !cs.is_empty() && cs.iter().all(|c|matches!(&c.change,replica::effects::Change::Motion(_))))
                         && !kept;
@@ -1231,8 +1286,11 @@ impl Bundler {
                             let old = public.value()?;
                             let observed_digest = public.digest();
                             if let Some(open) = mode.open.take() {
-                                done.extend(self.close_based(header, &open)?);
+                                let made = self.close_based(header, &open)?;
+                                drop(open);
+                                done.extend(self.fitting(made));
                             }
+                            self.weight = 0;
                             mode.open = Some(BasedWindow {
                                 start,
                                 snapshot: public_snapshot(
@@ -1253,15 +1311,17 @@ impl Bundler {
                         let next = public.digest();
                         let open = mode.open.as_mut().expect("observation window");
                         let prior = std::mem::replace(&mut open.observed_digest, next.clone());
-                        open.rows.push(Value::Array(vec![
-                            Value::Uint(record),
-                            Value::Uint(offset as u64 + 1),
-                            Value::Uint(e.envelope.sequence),
-                            int(e.envelope.at),
-                            Value::Bytes(prior),
-                            Value::Bytes(next),
-                            delta,
-                        ]));
+                        if gathers {
+                            open.rows.push(Value::Array(vec![
+                                Value::Uint(record),
+                                Value::Uint(offset as u64 + 1),
+                                Value::Uint(e.envelope.sequence),
+                                int(e.envelope.at),
+                                Value::Bytes(prior),
+                                Value::Bytes(next),
+                                delta,
+                            ]));
+                        }
                     } else {
                         self.public.as_mut().expect("projected").commit(rows);
                     }
@@ -1272,6 +1332,9 @@ impl Bundler {
             Ok(done)
         })();
         self.based = Some(mode);
+        if result.is_ok() {
+            self.weigh(bytes.len())?;
+        }
         result
     }
 
@@ -1283,7 +1346,8 @@ impl Bundler {
         if out.records.is_empty() {
             return Ok(None);
         }
-        Bundle::new(h.hash().to_bytes(), start, WINDOW, snapshot, out.to_value()).map(Some)
+        let made = Bundle::new(h.hash().to_bytes(), start, WINDOW, snapshot, out.to_value())?;
+        Ok(self.fitting(Some(made)))
     }
 
     /// Feeds one record (a T6 part, named by `header`); returns the bundles it closed.
@@ -1312,20 +1376,29 @@ impl Bundler {
                     let view = View::new(key, header, &self.redactions);
                     let snap = public_snapshot(&self.before, &self.redactions);
                     self.open = Some((start, snap, view));
+                    self.weight = 0;
                 }
                 self.after.apply_entry(header, e)?;
-                if let Some((_, _, v)) = &mut self.open {
+                if let Some((start, _, v)) = &mut self.open
+                    && self.left_out != Some(*start)
+                {
                     v.step(&self.before, e, &self.after, &self.redactions)?;
                 }
                 self.before.apply_entry(header, e)?;
             }
             self.next(whole.envelope.sequence + 1);
         }
+        self.weigh(bytes.len())?;
         Ok(done)
     }
 
-    /// The open window as a bundle, left open: a running world's latest minute, published before it closes.
-    pub fn open_bundle(&self) -> R<Option<Bundle>> {
+    /// The open window as a bundle, left open: a running world's latest minute, published before it closes. None where
+    /// it is left out ([`Bundler::fitting`]).
+    pub fn open_bundle(&mut self) -> R<Option<Bundle>> {
+        let made = self.clone_open()?;
+        Ok(self.fitting(made))
+    }
+    fn clone_open(&self) -> R<Option<Bundle>> {
         if self.based.is_some() {
             return self.clone_based_open();
         }
@@ -1355,7 +1428,7 @@ impl Bundler {
     /// Closes the open window (at shutdown).
     pub fn finish(&mut self) -> R<Option<Bundle>> {
         if self.based.is_some() {
-            return self.clone_based_open();
+            return self.open_bundle();
         }
         self.close()
     }
@@ -1371,10 +1444,45 @@ pub fn bundle_stored(b: &Bundle) -> Vec<u8> {
     compress_to_vec(b.bytes(), 6)
 }
 
+/// The refusal of a stored bundle that is whole and holds more than one may: an older build's, for none is made now
+/// ([`Bundler::fitting`]). A start passes over it; a damaged one, `history-inflate`, ends it.
+pub const TOO_LARGE: &str = "history-too-large";
+
 /// A bundle's bytes from its stored bytes, inflated up to a limit; check them by the hash its index names.
 pub fn bundle_body(stored: &[u8]) -> R<Vec<u8>> {
-    decompress_to_vec_with_limit(stored, BUNDLE_MOST)
-        .or_else(|e| refuse("history-inflate", format!("{e:?}")))
+    bundle_body_named(stored, None)
+}
+
+/// [`bundle_body`], of a bundle whose key says its SHA-256, in hex. Only one that reaches the limit is asked for it: it
+/// is [`TOO_LARGE`] when it is whole and the one its key names, else as damaged as any other.
+pub fn bundle_body_named(stored: &[u8], named: Option<&str>) -> R<Vec<u8>> {
+    // Of the fault only its name is said: it holds all that was inflated too.
+    let fault = match decompress_to_vec_with_limit(stored, BUNDLE_MOST) {
+        Ok(body) => return Ok(body),
+        Err(e) => e.status,
+    };
+    let is = |hash: [u8; 32]| named.is_none_or(|n| replica::encode::to_hex(&hash) == n);
+    if fault == TINFLStatus::HasMoreOutput && inflated_hash(stored).is_some_and(is) {
+        return refuse(TOO_LARGE, format!("it holds more than {BUNDLE_MOST} bytes"));
+    }
+    refuse("history-inflate", format!("{fault:?}"))
+}
+
+/// The SHA-256 of what `stored` inflates to, however much, a piece at a time and none kept; none when it is damaged or
+/// ends too early.
+fn inflated_hash(stored: &[u8]) -> Option<[u8; 32]> {
+    let mut state = InflateState::new_boxed(DataFormat::Raw);
+    let (mut rest, mut piece, mut hash) = (stored, vec![0; 1 << 16], Sha256::default());
+    loop {
+        let did = inflate(&mut state, rest, &mut piece, MZFlush::None);
+        hash.update(&piece[..did.bytes_written]);
+        rest = &rest[did.bytes_consumed..];
+        match did.status {
+            Ok(MZStatus::StreamEnd) => return Some(hash.finish()),
+            Ok(_) if did.bytes_written + did.bytes_consumed > 0 => {}
+            _ => return None,
+        }
+    }
 }
 
 /// The start of a bundle stored under its content's hash, `<start>-<hash>`; none of one under its start alone.
@@ -2219,6 +2327,11 @@ impl<S: Store> Archiver<S> {
             self.feed_public(n, &bytes)?;
         }
         self.packer.push(n, bytes)
+    }
+
+    /// The starts of the minutes too large for the public history, and so left out of it, since the last call.
+    pub fn left_out(&mut self) -> Vec<i64> {
+        std::mem::take(&mut self.bundler.unsaid)
     }
 
     /// Closes what is open: the object, the window and the day's index.

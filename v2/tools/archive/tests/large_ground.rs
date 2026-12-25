@@ -27,6 +27,8 @@ type At = (i64, i64);
 
 #[path = "large_ground/thinned.rs"]
 mod thinned;
+#[path = "large_ground/too_large.rs"]
+mod too_large;
 
 fn int(n: i64) -> Value {
     match u64::try_from(n) {
