@@ -549,7 +549,7 @@ uniform vec3 uGroundLit;
 varying vec3 vColor;
 varying float vD, vHz, vW, vThere, vGoes, vRises;
 varying vec3 vFarTo;
-${relief ? 'varying vec3 vStands;\nuniform vec3 uSunLit, uSkyLit, uSunAt, uRock;\n' : ''}${sea ? `varying vec3 vWater;
+${relief ? 'varying vec3 vStands;\nuniform vec3 uSunFar, uSkyLit, uSunAt, uRock;\n' : ''}${sea ? `varying vec3 vWater;
 uniform vec2 uSea[${sea}];
 uniform float uBase, uK;
 // how much of the place where this ray meets the smooth earth is sea: 0 to 1, soft over the ground that one point covers
@@ -573,10 +573,10 @@ void main(){
 ${relief ? `  vec3 air = uHaze * uLight;
   if (dot(vStands, vStands) > 0.01) {
     // rock under the sun shows the colour of the land it stands in, in its own shade the colour the world gives the range; the air
-    // before it is half what the world says and half the sky low down, as that is just now
+    // before it has something of the sky low down, as that is just now
     vec3 n = normalize(vStands); float grey = dot(vColor, vec3(0.2126, 0.7152, 0.0722));
-    c = vColor * uSkyLit * (0.55 + 0.45 * n.y) + (0.3 * vColor + 1.5 * uRock * grey) * uSunLit * max(dot(n, uSunAt), 0.0);
-    if (uFarReach > 0.0) air = mix(air, farSky(vFarTo), 0.5);
+    c = vColor * uSkyLit * (0.38 + 0.42 * n.y) + (0.3 * vColor + 1.6 * uRock * grey) * uSunFar * max(dot(n, uSunAt), 0.0);
+    if (uFarReach > 0.0) air = mix(air, farSky(vFarTo), 0.3);
   }
 ` : ''}  // the long-range haze, then the scene's own air (the same exp² fog as every lit thing, up to the view's reach)
   float farF = (1.0 - exp(-vD / uVis)) * vHz;
@@ -642,7 +642,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     for (let c = 0; c < m.columns; c++) for (let j = 0; j < m.rows; j++) {
       const i = c * m.rows + j, b = r.from + ((r.to - r.from) * c) / (m.columns - 1), [x, z] = dir(b), al = -m.along[i] * 2.2, inn = -m.into[i] * 2.2, l = Math.hypot(al, inn, 1);
       // slopes are drawn twice as steep as they are, or so far off they would hardly show; gullies lie deeper in shade than ridges; the air is thickest in the valleys and before what lies farther in
-      const tone = 0.35 + 1.5 * m.ridge[i], air = r.haze * (0.5 + 0.8 * m.deep[i] + 1.2 * Math.exp(-m.high[i] / 0.12)), base = r.c2 ? mix(r.c, r.c2, strata(m.high[i] * r.h, b)) : r.c;
+      const tone = 0.35 + 1.5 * m.ridge[i], air = r.haze * (0.5 + 0.3 * m.deep[i] + 1.3 * Math.exp(-m.high[i] / 0.09)), base = r.c2 ? mix(r.c, r.c2, strata(m.high[i] * r.h, b)) : r.c;
       place(b, m.up[i], mul(base, tone), r.d, air, layer, j || held ? 3 : 2 + FOOT, undefined, [(-z * al + x * inn) / l, 1 / l, (x * al + z * inn) / l]);
     }
     for (let c = 0; c < m.columns - 1; c++) for (let j = 0; j < m.rows - 1; j++) { const a = first + c * m.rows + j, b = a + m.rows; drawn.push(a, a + 1, b, b, a + 1, b + 1); }
@@ -650,18 +650,15 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   ranges.forEach((r, li) => {
     const layer = li + 1, span = r.to - r.from, ang = (2200 / r.d) / DEG;   // a ridge every ~2.2 km, as an angle
     const n = Math.max(8, Math.ceil(span / 0.3)), bAt = (i: number) => r.from + (span * i) / n;
-    const body = (b: number) => {
+    const height = (b: number) => {
       // clamp: facet jitter can push a bearing just past either end, where a profile lookup would read outside its array (NaN facets)
       const t = Math.max(0, Math.min(1, (b - r.from) / span)), env = sstep(0, 0.06, t) * sstep(0, 0.06, 1 - t);
       let prof: number;
       if (r.profile && r.profile.length > 1) { const u = t * (r.profile.length - 1), k = Math.min(r.profile.length - 2, Math.floor(u)); prof = r.profile[k] + (r.profile[k + 1] - r.profile[k]) * (u - k); }
       else prof = 0.5 + 0.5 * vn1(b / (ang * 3), r.seed);
-      return r.h * env * prof;
-    };
-    const height = (b: number) => {
       let ridge = 0, amp = 0.5, f = 1, sum = 0;
       for (let o = 0; o < 6; o++) { ridge += Math.pow(1 - Math.abs(vn1((b / ang) * f, r.seed + o * 3) * 2 - 1), 1.6) * amp; sum += amp; amp *= 0.55; f *= 2.05; }
-      return body(b) * Math.max(0.05, 1 - r.rough + r.rough * ((ridge / sum) * 1.7 - 0.3));
+      return r.h * env * prof * Math.max(0.05, 1 - r.rough + r.rough * ((ridge / sum) * 1.7 - 0.3));
     };
     const relief = goesOn && r.rough >= WALL, grid: { b: number; y: number; rr: number }[][] = [];
     if (!relief) for (let i = 0; i <= n; i++) {
@@ -686,8 +683,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
       for (const [v, k] of [[a, ka], [b2, kb], [c, kc]] as const) vert(v.b, v.y, tone(k), r.d, hzOf(k), layer, goesOn ? (k || held ? 3 : 2 + FOOT) : 1);
     };
     if (relief) {
-      let mean = 0; for (let i = 0; i <= n; i++) mean += height(bAt(i)) / (n + 1);
-      raise(r, reliefOf(r, body, mean), layer, held, strata);
+      raise(r, reliefOf(r, Float32Array.from({ length: n + 1 }, (_, i) => height(bAt(i)))), layer, held, strata);
     } else for (let i = 0; i < n; i++) for (let k = 0; k < FR.length - 1; k++) {
       const a = grid[i][k], b2 = grid[i + 1][k], c = grid[i][k + 1], d = grid[i + 1][k + 1];
       facet(a, c, b2, k, k + 1, k); facet(b2, c, d, k, k + 1, k + 1);
@@ -696,7 +692,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     // does not end in a line (#10677). It reaches out as far as the range is high there, here more, there less.
     const FAN = [0, 0.3, 0.65, 1], cover = held ? [1, 0.85, 0.4, 0] : [FOOT, FOOT * 0.7, FOOT * 0.26, 0], fan = (i: number) => { const b = bAt(i), h = height(b), wide = held ? r.d * 0.11 * sstep(0, r.h * 0.3, h) : Math.min(r.d * 0.3, h * (3 + 7 * vn1((b / ang) * 1.7, r.seed + 61) * vn1((b / ang) * 6.1, r.seed + 67) * 2)); return { b, wide, thick: sstep(0, r.h * 0.12, h), c: mul(r.c, 0.86 * (0.93 + 0.14 * vn1((b / ang) * 7, r.seed + 11))) }; };
     if (goesOn) for (let i = 0; i < n; i++) for (let k = 0; k < FAN.length - 1; k++) {
-      if (i % 3) continue; const p = fan(i), q = fan(Math.min(i + 3, n)), at = (e: typeof p, j: number) => vert(e.b, 0, e.c, r.d - e.wide * FAN[j], relief ? r.haze * 1.7 : hzOf(0), layer, cover[j] * e.thick, undefined, relief ? up : none);
+      if (i % 3) continue; const p = fan(i), q = fan(Math.min(i + 3, n)), at = (e: typeof p, j: number) => vert(e.b, 0, e.c, r.d - e.wide * FAN[j], relief ? r.haze * 1.8 : hzOf(0), layer, cover[j] * e.thick, undefined, relief ? up : none);
       at(p, k); at(q, k); at(p, k + 1); at(q, k); at(q, k + 1); at(p, k + 1);
     }
   });
@@ -705,7 +701,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);
   const haze = rgb(isHex(P.haze) ? P.haze : '#c6d6e2');
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uBase: { value: m.constants.base }, uK: { value: FALLS }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: num(P.visibility, 70000) }, uLight: { value: 1 }, uNearCap: { value: AIR_CAP_M }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
-  const hour = { uSunLit: { value: new THREE.Color() }, uSkyLit: { value: new THREE.Color(1, 1, 1) }, uSunAt: { value: new THREE.Vector3(0, 1, 0) }, uRock: { value: new THREE.Vector3(...mul(ground, 1 / Math.max(1e-3, ground[0] * 0.2126 + ground[1] * 0.7152 + ground[2] * 0.0722))) } }; if (goesOn) Object.assign(uniforms, hour);
+  const hour = { uSunLit: { value: new THREE.Color() }, uSunFar: { value: new THREE.Color() }, uSkyLit: { value: new THREE.Color(1, 1, 1) }, uSunAt: { value: new THREE.Vector3(0, 1, 0) }, uRock: { value: new THREE.Vector3(...mul(ground, 1 / Math.max(1e-3, ground[0] * 0.2126 + ground[1] * 0.7152 + ground[2] * 0.0722))) } }; if (goesOn) Object.assign(uniforms, hour);
   if (sea) (uniforms as Record<string, { value: unknown }>).uSea = { value: sea.map(([x, z]) => new THREE.Vector2(x, z)) };
   Object.assign(uniforms, FAR_SKY, { uSkyDepth: SKY_DEPTH }); (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
   const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT(sea?.length ?? 0, goesOn), fragmentShader: PANO_FRAG(sea?.length ?? 0, goesOn), uniforms, fog: true, side: THREE.DoubleSide, ...(goesOn && { blending: THREE.CustomBlending, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }) });   // solid (drawn before the sky), but thin at the ranges' foot
@@ -725,9 +721,9 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     uniforms.uLight.value = LONG_AIR.uFarLight.value = Math.max(0.05, Math.min(1.1, l));
     const now = performance.now();
     if (now - found > 1000) { found = now; lights = []; scene.traverse((o) => { const L = o as THREE.Light; if (L.isLight && L.visible) lights.push(L); }); }
-    lit.setRGB(0, 0, 0); hour.uSunLit.value.setRGB(0, 0, 0); let most = 0;
+    lit.setRGB(0, 0, 0); hour.uSunLit.value.setRGB(0, 0, 0); hour.uSunFar.value.setRGB(0, 0, 0); let most = 0;   // uSunFar: a low sun's light is twice as warm out there, having come and gone through the air
     for (const L of lights) {
-      if ((L as THREE.DirectionalLight).isDirectionalLight) { const d = L as THREE.DirectionalLight; sun.setFromMatrixPosition(d.matrixWorld).sub(tmpV.setFromMatrixPosition(d.target.matrixWorld)).normalize(); lit.add(tmp.copy(d.color).multiplyScalar(d.intensity * Math.max(0, sun.y))); if (d.castShadow && d.intensity > most) { most = d.intensity; hour.uSunAt.value.copy(sun); hour.uSunLit.value.copy(d.color).multiplyScalar(d.intensity / Math.PI); } }
+      if ((L as THREE.DirectionalLight).isDirectionalLight) { const d = L as THREE.DirectionalLight; sun.setFromMatrixPosition(d.matrixWorld).sub(tmpV.setFromMatrixPosition(d.target.matrixWorld)).normalize(); lit.add(tmp.copy(d.color).multiplyScalar(d.intensity * Math.max(0, sun.y))); if (d.castShadow && d.intensity > most) { most = d.intensity; hour.uSunAt.value.copy(sun); hour.uSunLit.value.copy(d.color).multiplyScalar(d.intensity / Math.PI); hour.uSunFar.value.copy(hour.uSunLit.value).multiply(d.color); } }
       else if ((L as THREE.HemisphereLight).isHemisphereLight) lit.add(tmp.copy(L.color).multiplyScalar(L.intensity));
       else if ((L as THREE.AmbientLight).isAmbientLight) lit.add(tmp.copy(L.color).multiplyScalar(L.intensity));
     }
