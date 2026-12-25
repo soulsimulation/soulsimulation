@@ -637,7 +637,10 @@ impl Engine {
             Some(got)
         })?;
         let above = who.get(crew..)?;
-        Some(self.in_turn_above(tree, b, goes, above, &places).unwrap_or(places))
+        Some(
+            self.in_turn_above(tree, b, goes, above, &places)
+                .unwrap_or(places),
+        )
     }
 
     /// `places` for those of `above` who go there, each its own ([`one_behind_another`]). None, and they stay as they are,
