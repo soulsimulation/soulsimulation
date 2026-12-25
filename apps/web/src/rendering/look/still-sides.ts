@@ -16,7 +16,7 @@ const BLOCK = 48;
 const OVER = 0.4, BUILDING = 20, PART = 0.1;
 
 /** Copies on both sides. Of an InstancedMesh: a mesh of the ones inside, and those outside in blocks; of a BatchedMesh: their numbers. */
-export type Sides = { inside?: THREE.InstancedMesh; blocks: readonly THREE.InstancedMesh[]; in: readonly number[]; out: readonly number[] };
+export type Sides = { inside?: THREE.InstancedMesh; blocks: readonly THREE.InstancedMesh[]; /** Of each block, the ball round it in the world. */ balls: readonly THREE.Sphere[]; in: readonly number[]; out: readonly number[] };
 export type Side = 'in' | 'out' | Sides;
 
 const at = new THREE.Matrix4(), ball = new THREE.Sphere(), bounds = new THREE.Box3();
@@ -42,10 +42,11 @@ function some(m: THREE.InstancedMesh, which: readonly number[]): THREE.Instanced
 function sideOf(m: THREE.Mesh, box: Box): Side {
   if (isMany(m)) {
     const { inside, outside } = sort(m, box); if (!outside.length) return 'in';
-    if ((m as THREE.BatchedMesh).isBatchedMesh) return inside.length ? { blocks: [], in: inside, out: outside } : 'out';
+    if ((m as THREE.BatchedMesh).isBatchedMesh) return inside.length ? { blocks: [], balls: [], in: inside, out: outside } : 'out';
     const many = m as unknown as THREE.InstancedMesh, cells = new Map<string, number[]>();
     for (const i of outside) { many.getMatrixAt(i, at); at.premultiply(m.matrixWorld); const key = `${Math.floor(at.elements[12] / BLOCK)},${Math.floor(at.elements[14] / BLOCK)}`, of = cells.get(key); if (of) of.push(i); else cells.set(key, [i]); }
-    return { inside: inside.length ? some(many, inside) : undefined, blocks: [...cells.values()].map((of) => some(many, of)), in: inside, out: outside };
+    const blocks = [...cells.values()].map((of) => some(many, of));
+    return { inside: inside.length ? some(many, inside) : undefined, blocks, balls: blocks.map((b) => b.boundingSphere!.clone().applyMatrix4(b.matrixWorld)), in: inside, out: outside };
   }
   if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
   const { min, max } = bounds.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld); if (!(max.x >= min.x)) return 'in';   // no corners, or none that say where
