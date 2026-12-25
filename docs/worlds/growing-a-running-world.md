@@ -62,7 +62,8 @@ What it holds to:
   before, between or after stays, and is never undone for a moment either. Before it starts it says what somebody has
   changed, moved or put there since. That stays, with what it stands in or on and the land under it, and is named at the
   end; all the rest goes, the things first and the land last. The land goes from the outside in, down to the first piece
-  that something stands on. Once those things are gone, a second `undo` takes the rest. It waits for a Soul who sits or
+  that something stands on. The looks, with the colours that came in the same edit, stay while a thing of somebody's own
+  is drawn by one of them (`looks_stay`). Once those things are gone, a second `undo` takes the rest. It waits for a Soul who sits or
   stands in the way, and says who does when it gives up. An undo that was cut short goes on when it is asked again.
 - **After a restart** no undo reaches an edit from before it. `back` then takes the town out from the record, in the same
   order and by the same rule: the things, known by the names the extension gave them; the land from the outside in, each
