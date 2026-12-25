@@ -32,6 +32,7 @@ case "$1" in
   seats) say seats cargo test -p worldd --test stage_restart --locked --no-fail-fast -- --nocapture --test-threads=4 ;;
   slots) say slots cargo test --release -p sim --lib --locked --no-fail-fast -- slots; say engine cargo test -p worldd --lib --locked --no-fail-fast; say hauled cargo test -p worldd --test edit_served --locked --no-fail-fast -- line_hauled held_entries --test-threads=4 ;;
   entry) cd ..; say entry node --test tools/entry/*.test.mjs; say check node tools/entry/check.mjs content/kinds/vehicles/locomotive.json; say rules pnpm --filter ./packages/form-rules test ;;
+  some) say some cargo test --release -p sim --lib --locked --no-fail-fast -- many_lanes_car many_fenced_car many_town_car --nocapture --test-threads=4 ;;
   pick) say pick cargo test --release -p sim --lib --locked --no-fail-fast -- many_ a_plan_over passes_on a_shut --nocapture --test-threads=4 ;;
   look) say look cargo test --release -p sim --lib --locked --no-fail-fast -- roads --nocapture ;;
   *) echo "no leg $1"; bad=1 ;;
