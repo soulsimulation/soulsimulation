@@ -89,15 +89,22 @@ async function run(o) {
   for (const h of HOMES) {
     const [where, y] = h.in ? [await floorOf(h.in, h.level), h.at[1]] : [ground, 0], x0 = h.at[0], z0 = h.at.at(-1);
     let got = null, at;
-    for (let i = 0; i < 20 && !got?.ok; i++) {
-      at = [x0 + (i ? roll() * 2 - 1 : 0), y, z0 + (i ? roll() * 2 - 1 : 0)].map((v) => +v.toFixed(2));
+    const about = h.in ? [3.5, 2.5] : [1, 1];
+    for (let i = 0; i < 60 && !got?.ok; i++) {
+      at = [x0 + (i ? (roll() * 2 - 1) * about[0] : 0), y, z0 + (i ? (roll() * 2 - 1) * about[1] : 0)].map((v) => +v.toFixed(2));
       got = await god('place', KIND, '--in', where, '--at', at.join(','));
       if (!got.ok) continue;
-      // one put where the world finds it no open ground (its own words, field 113) lives elsewhere
-      const now = ((await god('describe', got.names[1])).fields ?? {})['113'] ?? [], no = now.find(([k]) => k === 8)?.[1];
-      if (no) { ev('elsewhere', { say: h.say, at, no }); await god('remove', got.names[1]); got = { ok: false, no }; }
+      // One put between two desks has nowhere to go, and stands: such a one lives elsewhere. The places it goes to are the
+      // first entry of the walk the world gave it (field 112); that it has none is said in field 113.
+      let places = 0, no = null;
+      for (let k = 0; k < 20 && !places && !no; k++) {
+        await sleep(300);
+        const f = (await god('describe', got.names[1])).fields ?? {};
+        places = (f['112'] ?? []).find(([n]) => n === 1)?.[1].length ?? 0; no = (f['113'] ?? []).find(([n]) => n === 8)?.[1] ?? null;
+      }
+      if (places < 3) { ev('elsewhere', { say: h.say, at, places, no }); await god('remove', got.names[1]); got = { ok: false, places, no }; } else got.places = places;
     }
-    ev('placed', { say: h.say, at, in: where, ok: !!got.ok, id: got.names?.[1] ?? null, ...(got.ok ? {} : { got }) });
+    ev('placed', { say: h.say, at, in: where, ok: !!got.ok, id: got.names?.[1] ?? null, places: got.places, ...(got.ok ? {} : { got }) });
     if (!got.ok) throw Error(`nothing is placed at ${h.say}`);
     things.push({ id: got.names[1], say: h.say, at, ground: !h.in });
   }
