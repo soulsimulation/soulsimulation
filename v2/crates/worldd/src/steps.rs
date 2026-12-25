@@ -6858,6 +6858,31 @@ fn carry_places(load: &Load, crew: Option<&replica::kinds::crew::Crew>) -> R<[[i
     })
 }
 
+/// Where on the plan (µm) the two stand who take `load` up by its ends, its middle at `middle` and its long axis along
+/// `axis`: on its line, or where its `entry` stands them off it, on either side of it; one `handed` on is taken on its
+/// line alone (#9142, [`stations`]). Each a whole answer.
+pub(crate) fn takers(
+    load: &Load,
+    entry: Option<&Json>,
+    (middle, axis): ([i64; 2], [i64; 2]),
+    handed: bool,
+) -> R<Vec<[[i64; 2]; 2]>> {
+    let crew = crew_of(entry)?;
+    let [back, front] = carry_places(load, crew.as_ref())?;
+    let off = crew.and_then(|c| c.put_off_mm);
+    let two = match off {
+        _ if handed => vec![[[back[0], 0], [front[0], 0]]],
+        None => vec![[back, front]],
+        Some(mm) => {
+            let off = mm.checked_mul(1000).ok_or_else(invalid_station)?;
+            let on = |s: i64| [[back[0], -s], [front[0], s]];
+            vec![on(off), on(-off)]
+        }
+    };
+    let at = |p: [i64; 2]| Load::stand_at(middle, axis, p);
+    Ok(two.into_iter().map(|ends| ends.map(at)).collect())
+}
+
 /// End stations follow the lying load's own axis: its back and front carriers as far along it as its entry's
 /// `crew.carry_mm` says (along its own long axis from its middle, as a Soul's client reads it), each `crew.put_off_mm`
 /// off its line on opposite sides, the front on its left (else across as `carry_mm` says), unless one side of the place

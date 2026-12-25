@@ -94,6 +94,7 @@ mod route;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
 pub mod steps;
+mod taken_up;
 mod turning;
 mod wait_told;
 pub(crate) use wait_told::told_of;
@@ -8068,8 +8069,10 @@ impl Engine {
             // on one end, use the same geometry for a search beside it.
             if why != LIFT_RETURN {
                 let fixed = Fixed::of(tree, carry.ground).ok();
-                if !fixed.as_ref().is_some_and(|f| carry.release_borne(f, here)) {
-                    return self.down_beside(c, tree, carry, here, why, by, (fixed, false));
+                let borne = fixed.as_ref().is_some_and(|f| carry.release_borne(f, here));
+                // #9142: nor is a build's load left where nobody can take it up again.
+                if !borne || !self.taken_up_below(tree, &carry, here, fixed.as_ref()) {
+                    return self.down_beside(c, tree, carry, here, why, by, (fixed, borne));
                 }
             }
             let now = by.0;
@@ -8227,6 +8230,7 @@ impl Engine {
         let borne = fixed.as_ref().is_some_and(|f| carry.release_borne(f, here));
         if !straight
             && borne
+            && self.taken_up_below(tree, &carry, here, fixed.as_ref())
             && self
                 .release_onto(c, tree, &carry, here.map(|h| h.0), by.0)
                 .is_empty()
@@ -8326,8 +8330,12 @@ impl Engine {
         let (activity, load) = (carry.activity, carry.board);
         let straight = in_way.is_empty() && borne;
         // Said once judged: where it goes down, or that nowhere is clear.
-        let rule = if !borne && in_way.is_empty() {
+        let rule = if !in_way.is_empty() {
+            replica::edit::BURIES
+        } else if !borne {
             sim::activity::carry::UNBALANCED
+        } else if !self.taken_up_below(tree, &carry, here, fixed.as_ref()) {
+            taken_up::NO_ROOM_TO_TAKE
         } else {
             replica::edit::BURIES
         };
@@ -8408,7 +8416,8 @@ impl Engine {
     }
 
     /// Where `carry`'s load goes down: straight down first when `straight`, then the nearest places beside, each judged
-    /// in turn by its landing's own guard off the clock. Says and keeps nothing.
+    /// in turn by its landing's own guard off the clock. Says and keeps nothing. A build's load goes where it can be
+    /// taken up again before it goes anywhere else, straight down too (#9142, [`Engine::taken_up_at`]).
     #[allow(clippy::too_many_arguments)]
     fn place_beside(
         &mut self,
@@ -8456,14 +8465,17 @@ impl Engine {
         // first clear one is where it goes down; while one is out, the load is kept held.
         let named_places = places;
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
-        if straight {
-            places.push(None);
-        }
+        let up = self.taken_up_at(tree, &carry, here);
+        let below = self.taken_up_below(tree, &carry, here, fixed.as_ref());
         let mut checked_offset = false;
         let mut bends = BTreeMap::new();
         let between = self.between.get(&activity).copied();
-        let mut look = |shift: Option<[i64; 2]>| {
+        // `freely`: as where several hold it, wherever its one holder reaches.
+        let mut look = |shift: Option<[i64; 2]>, up: Option<&taken_up::TakenUp>, freely: bool| {
             fixed.as_ref().and_then(|f| {
+                let seen = up.map(|up| (up, f.seen_from(up.floor)));
+                let room = |d: [i64; 2]| seen.as_ref().is_none_or(|(up, f)| up.room(f, d));
+                let reached = |[low, _]: [i64; 2]| up.is_none_or(|up| up.reached(low));
                 // The leave can be judged before it has removed the old hand.
                 // A later retry sees the actual remaining assignments instead.
                 let mut held = holds_on(tree, activity);
@@ -8480,22 +8492,34 @@ impl Engine {
                     .map(|h| h.at)
                     .or_else(|| carry.track.last().map(|t| (t.1, t.2)))
                     .or(from);
-                let selected = held
-                    .filter(|h| h.holds.len() == 1 && h.load == load && h.phase == grips::CARRY);
+                let selected = held.filter(|h| {
+                    !freely && h.holds.len() == 1 && h.load == load && h.phase == grips::CARRY
+                });
                 let Some((h, start)) = selected
                     .zip(start)
                     .filter(|(_, (_, q))| matches!(q.parts(), [_, 0, _, 0]))
                 else {
-                    return match shift {
-                        None => carry.clear_asides(here, f, bodies, rests, PROBE_PLACES),
-                        Some(by) => carry.asides_between(here, f, bodies, rests, PROBE_PLACES, by),
+                    return match (shift, up) {
+                        (None, None) => carry.clear_asides(here, f, bodies, rests, PROBE_PLACES),
+                        (None, Some(up)) => {
+                            let rests = |_, q: &sim::activity::carry::Quad, band| {
+                                reached(band) && rests(q, band)
+                            };
+                            let (most, far) = (PROBE_PLACES, up.far);
+                            carry.asides_where(here, f, bodies, rests, most, far, &room)
+                        }
+                        (Some(by), _) => {
+                            carry.asides_between(here, f, bodies, rests, PROBE_PLACES, by)
+                        }
                     }
                     .ok();
                 };
                 checked_offset = true;
                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
                 let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
-                    holder.leg([0, 0], d)
+                    room(d)
+                        && reached(band)
+                        && holder.leg([0, 0], d)
                         && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)
                         && rests(q, band)
                 };
@@ -8529,16 +8553,36 @@ impl Engine {
                     .ok()
             })
         };
-        let mut found = |shift| {
-            let found = look(shift);
+        let mut found = |shift, up, freely| {
+            let found = look(shift, up, freely);
             // A look that could not be made says nothing of what barred it.
             barred.borrow_mut().more |= found.is_none();
             found.into_iter().flatten().map(Some)
         };
-        places.extend(found(None));
+        if straight && below {
+            places.push(None);
+        }
+        if up.is_some() {
+            places.extend(found(None, up.as_ref(), false));
+            // A restart takes it out of everybody's hands. One who alone had it, being handed up, may reach no place
+            // where it can be taken up again: it goes there all the same, past nobody.
+            if places.is_empty() && why == RESTARTED {
+                places.extend(found(None, up.as_ref(), true));
+            }
+        }
+        if straight && !below {
+            places.push(None);
+        }
+        if places.len() < PROBE_PLACES {
+            for more in found(None, None, false) {
+                if !places.contains(&more) {
+                    places.push(more);
+                }
+            }
+        }
         let rings = places.len();
         if let Some(n) = between {
-            places.extend(found(Some(shift_of(n))));
+            places.extend(found(Some(shift_of(n)), None, false));
         }
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
@@ -20024,13 +20068,19 @@ mod kept_reads_tests {
 
     /// `more` boxes standing on `carry`'s ground, 500 m from it and farther off, each of its load's kind.
     pub(super) fn far_boxes(e: &Engine, tree: &mut Tree, carry: &Carry, more: i64) {
+        let far = |k| Vec3::new(500_000_000 + 3_000_000 * k, 0, 0);
+        boxes_at(e, tree, carry, (0..more).map(far).collect());
+    }
+
+    /// A box 0.4 m wide both ways and 1.2 m high at each of `places` on `carry`'s ground, of its load's kind.
+    pub(super) fn boxes_at(e: &Engine, tree: &mut Tree, carry: &Carry, places: Vec<Vec3>) {
         let ground = carry.ground;
         let board = tree.node(tree.handle(carry.board).unwrap()).unwrap();
         let kind = board.kind().clone();
         let mut mint = Minter::new(Scope([0x73; 16]));
         let row = Value::Array([0, 0, 400, 400, 0, 0, 1200].map(Value::Uint).to_vec());
-        let creates: Vec<ChangeRec> = (0..more)
-            .map(|k| ChangeRec {
+        let creates: Vec<ChangeRec> = (places.into_iter())
+            .map(|position| ChangeRec {
                 change: Change::Create {
                     node: mint.mint().unwrap(),
                     kind: kind.clone(),
@@ -20039,7 +20089,7 @@ mod kept_reads_tests {
                             node: ground,
                             slot: None,
                         },
-                        position: Vec3::new(500_000_000 + 3_000_000 * k, 0, 0),
+                        position,
                         orientation: Quat::IDENTITY,
                         support: Support::Surface {
                             surface: ground,
@@ -20055,7 +20105,7 @@ mod kept_reads_tests {
                 rest: Rest::new(),
             })
             .collect();
-        if more > 0 {
+        if !creates.is_empty() {
             let effect = Effect {
                 envelope: Envelope {
                     sequence: tree.next(),
