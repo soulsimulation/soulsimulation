@@ -372,8 +372,10 @@ fn i10197_a_turned_world_is_turned_back_and_keeps_what_was_done_since() {
     same(&w, "turned back and gone on", &was, &state(&w));
     assert!(!turned(&w) && may_go_back(&w) && step(&w) == Some(Is::Turned));
 
-    let there = turn(&d, &w, Form::Blocks);
-    assert!(there.said.starts_with("tiles.copy-there"), "{}", there.said);
+    let there = ask(&w);
+    assert!(!there.status.success());
+    assert!(String::from_utf8_lossy(&there.stderr).contains("tiles.copy-there"));
+    assert_eq!(step(&w), Some(Is::Turned), "nothing was asked");
     assert!(!turned(&w) && may_go_back(&w));
     std::fs::remove_dir_all(w.dir.join(KEPT)).unwrap();
     assert_eq!(turn(&d, &w, Form::Blocks).state, Is::Turned);
@@ -467,8 +469,9 @@ fn cut_off(d: &Path, w: &Seeded, into: Form, before: &[&str]) {
             !may_go_back(&t) || !turned(&t),
             "{point}: a build from before cannot read it"
         );
-        drop(up(&t, &d.join("s"), &[]));
-        let is = Step::read(&t.dir).unwrap().unwrap();
+        let up_again = up(&t, &d.join("s"), &[]);
+        let is = ended(&t);
+        drop(up_again);
         println!("{point}: then {:?}: {}", is.state, is.said);
         assert_eq!(is.state == Is::Turned, done, "{point}");
         assert_eq!(turned(&t) == to, done, "{point}: not tried again");
@@ -487,6 +490,69 @@ fn cut_off(d: &Path, w: &Seeded, into: Form, before: &[&str]) {
         }
         std::fs::remove_dir_all(&t.dir).unwrap();
     }
+}
+
+/// Whether the newest checkpoint of `w` is in blocks, which no build from before starts from.
+fn newest_in_blocks(w: &Seeded) -> bool {
+    let newest = sim::checkpoint::restore(&w.dir.join("checkpoints")).unwrap();
+    newest.expect("a checkpoint").tree.cuts_fields()
+}
+
+/// Cut off once the entry that turns it back is on the disk and before a checkpoint in one piece is, the world is said to
+/// be turned back, by which a rollback is allowed, only when such a checkpoint is there: where the disk takes it, where it
+/// takes none, and where the folder came back from a store without its step.
+#[test]
+fn i10197_a_turn_back_is_said_only_with_its_checkpoint_on_the_disk() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (d, w, _) = world("backword");
+    assert_eq!(turn(&d, &w, Form::Blocks).state, Is::Turned);
+    assert!(ask_for(&w, Form::OnePiece).status.success());
+    let envs = [("WORLDD_TEST_TURN", "stop:logged")];
+    let mut s = serve_by(this_build(), &w, &d.join("s"), None, &[], &envs);
+    let end = Instant::now() + Duration::from_secs(60);
+    while s.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "it ends there");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(s);
+    assert!(!turned(&w) && newest_in_blocks(&w) && !may_go_back(&w));
+    for how in ["goes", "full", "from a store"] {
+        let t = twin(&d, &w, how);
+        let checkpoints = t.dir.join("checkpoints");
+        let writes = |mode| {
+            let to = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&checkpoints, to).unwrap();
+        };
+        if how == "full" {
+            writes(0o555);
+            let s = serve_by(this_build(), &t, &d.join("s"), None, &[], &[]);
+            let end = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < end {
+                assert!(!may_go_back(&t), "{how}: {:?}", step(&t));
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            drop(s);
+            assert_eq!(step(&t), Some(Is::Turning), "{how}");
+            assert!(newest_in_blocks(&t), "{how}: it took none");
+            writes(0o755);
+        }
+        if how == "from a store" {
+            std::fs::remove_file(t.dir.join(tiles::STEP)).unwrap();
+        }
+        let s = serve_by(this_build(), &t, &d.join("s"), None, &[], &[]);
+        s.line("listening ", 60);
+        let end = Instant::now() + Duration::from_secs(60);
+        while !may_go_back(&t) {
+            assert!(Instant::now() < end, "{how}: {:?}", step(&t));
+        }
+        assert!(!newest_in_blocks(&t), "{how}: said before it was there");
+        drop(s);
+        let is = Step::read(&t.dir).unwrap().unwrap();
+        println!("{how}: {}", is.said);
+        assert_eq!((is.into, is.state), (Form::OnePiece, Is::Turned), "{how}");
+        same(&w, how, &state(&w), &state(&t));
+    }
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// What fails before the word is written, a disk with no room among it, leaves the world serving as it was; and an ask
@@ -545,5 +611,10 @@ fn i10197_a_turn_that_cannot_be_done_is_refused_and_the_world_serves_as_it_was()
     drop(s);
     assert!(t.dir.join(KEPT).join("mine").exists());
     assert!(!turned(&t) && may_go_back(&t));
+    // Nor is it asked for by hand beside one, and what was said last stands.
+    let there = ask(&t);
+    assert!(!there.status.success());
+    assert!(String::from_utf8_lossy(&there.stderr).contains("tiles.copy-there"));
+    assert_eq!(Step::read(&t.dir).unwrap(), Some(is));
     let _ = std::fs::remove_dir_all(&d);
 }
