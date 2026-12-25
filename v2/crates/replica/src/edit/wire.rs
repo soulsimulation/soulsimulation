@@ -74,7 +74,7 @@ pub enum Asked {
     Redo,
     /// An undo of the edit of this `first`, wherever it is among those that stand ([`OF`]).
     UndoOf(u64),
-    /// A redo of the undone edit of this `first`, if it is the one a redo brings back now ([`OF`]).
+    /// A redo of the undone edit of this `first`, wherever it is among those undone ([`OF`]).
     RedoOf(u64),
     /// The edits kept for undo, before this one's `first` (none: the newest).
     Kept(Option<u64>),

@@ -1590,7 +1590,15 @@ impl History {
         at: Micros,
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
-        self.turn((false, None), live, world, actor, at, &Found::default(), rule)
+        self.turn(
+            (false, None),
+            live,
+            world,
+            actor,
+            at,
+            &Found::default(),
+            rule,
+        )
     }
 
     /// Redoes the newest undo, giving back the same ids, or refuses and changes nothing.
@@ -1602,7 +1610,15 @@ impl History {
         at: Micros,
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
-        self.turn((true, None), live, world, actor, at, &Found::default(), rule)
+        self.turn(
+            (true, None),
+            live,
+            world,
+            actor,
+            at,
+            &Found::default(),
+            rule,
+        )
     }
 
     /// [`History::undo`], or with `redo` [`History::redo`], with what its check `found`; `of` the newest, or of the one

@@ -1840,7 +1840,11 @@ fn i10541_an_undo_takes_back_the_edit_it_names_and_no_other() {
     // A redo names one of those undone: here the older of two, with the same thing back.
     w.undo_of(third).expect("undone");
     let [town_undone, bench_undone] = [0, 1].map(|i| w.history.undone[i].first);
-    assert_eq!(w.redo_of(third).unwrap_err().name, NOT_KEPT, "by its new number");
+    assert_eq!(
+        w.redo_of(third).unwrap_err().name,
+        NOT_KEPT,
+        "by its new number"
+    );
     w.redo_of(town_undone).expect("redone");
     assert!(there(&w, town) && !there(&w, bench));
     w.redo_of(bench_undone).expect("redone");

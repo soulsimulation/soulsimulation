@@ -315,13 +315,13 @@ fn reads(unset: &Unset<'_>, change: &Change, beside: &Beside) -> Reads {
             len,
         } => {
             let n = tree.handle(*node).and_then(|h| tree.node(h));
-            let now = n.and_then(|n| n.fields().get(k).cloned());
+            let now = n.as_ref().and_then(|n| n.fields().get(k));
             let rows: Vec<&Value> = rows.iter().collect();
             // Only the rows it writes and, where it cuts the field to a length, those after it and how many there are: every
             // other stays as it is, so land laid on goes again though the land before it was shaped since (#10541).
             let own = now.and_then(|now| match len {
-                None => rows_written(&now, &now, &rows).map(|(own, _)| own),
-                Some(len) => rows_cut(&now, &rows, *len),
+                None => rows_written(now, now, &rows).map(|(own, _)| own),
+                Some(len) => rows_cut(now, &rows, *len),
             });
             Reads::Field(match own {
                 Some(own) => Some(hash(&own)),
