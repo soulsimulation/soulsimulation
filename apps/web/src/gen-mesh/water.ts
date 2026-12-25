@@ -106,7 +106,7 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
   put('// soft broken streaks, not a W across the bed', `// soft broken streaks, not a W across the bed
         if (all(greaterThan(vWaterWorld.xz, uWithout.xy)) && all(lessThan(vWaterWorld.xz, uWithout.zw))) discard;
         { float reach = vWaterUv.x, off = reach + (calmNoise(vWaterWorld.xz / vec2(71.0, 47.0)).x - 0.5) * min(reach * 0.7, 34.0) + (calmNoise(vWaterWorld.xz / 19.0 + 7.0).x - 0.5) * min(reach * 0.5, 9.0);
-          float film = smoothstep(0.0, 4.2, off), deep = max(smoothstep(3.0, 88.0, off), vWaterUv.y), lanes = calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x * 0.65 + calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x * 0.35;
+          float film = smoothstep(0.0, 4.2, off), deep = max(smoothstep(3.0, 88.0, off), clamp(vWaterUv.y, 0.0, 1.0)), lanes = calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x * 0.65 + calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x * 0.35;
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(uShallow, diffuseColor.rgb * (0.86 + 0.28 * lanes), sqrt(deep)), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm);
           // where water becomes land: a metre or two of dark wet sand that it comes over and leaves again, now and then with a thin pale line
           if (reach < 6.0) {

@@ -1,6 +1,7 @@
 // A still sea's shape knows its distance to the shore (#10681, water.ts `shoreWater`): it covers the same water, and only a real shore counts.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as THREE from 'three';
 import { seaCalm, shoreWater, waterMaterial } from './water.ts';
 
 const facts = (area: [number, number][], world: [number, number, number, number]) => {
@@ -45,4 +46,9 @@ test('the shallow runs out where the shore leaves this water for another surface
   const line = Array.from({ length: 41 }, (_, i): [number, number] => [-600 + i * 30, 0]), ends = (g: ReturnType<typeof shoreWater>) => { const p = g.attributes.position, u = g.attributes.waterUv; return Array.from({ length: p.count }, (_, i) => ({ x: p.getX(i), z: p.getZ(i), end: u.getY(i) })); };
   for (const v of ends(shoreWater([...line, [600, 700], [-600, 700]], [-500, -500, 500, 500]))) if (v.z < 4) { if (Math.abs(v.x) < 280) assert.equal(v.end, 0, `${v.x}`); if (Math.abs(v.x) > 530) assert.ok(v.end > 0.9, `${v.x} ${v.end}`); }
   for (const v of ends(shoreWater([[0, 0], [40, 0], [40, 40], [0, 40]], [-500, -500, 500, 500]))) assert.equal(v.end, 0);
+});
+test('a surface that fills both of its water coordinates with one large number, for `far from any shore`, keeps its colour', () => {
+  const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+  waterMaterial({ color: '#17527a', opacity: 0.9, still: { calm: 1, shallow: '#6f7f6c' } }).onBeforeCompile(shader as never, undefined as never);
+  assert.ok(shader.fragmentShader.includes('off), clamp(vWaterUv.y, 0.0, 1.0))')); assert.ok(!shader.fragmentShader.includes('off), vWaterUv.y)'));
 });
