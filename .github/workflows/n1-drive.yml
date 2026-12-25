@@ -1,0 +1,71 @@
+# Trial, never merged: three made-up Souls and a car on a world this job starts; every answer of the client printed. Today's client,
+# the next one, and both in one car. Publishes nothing.
+name: n1-drive
+on: { push: { branches: ['trial/n1-drive'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: n1-drive, cancel-in-progress: true }
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env: { GH_TOKEN: '${{ github.token }}', HUSKY: 0 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The world's programs and its kit
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          cd v2; rustup target add wasm32-unknown-unknown
+          cargo build --release --locked -q -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -q -p assets --bin assets-check
+          cargo build --release --locked -q -p directoryd --bin register-world
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked --root target/tools --quiet
+          cargo build -q -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          cd ..; mkdir out
+          node tools/kit/pack.mjs pack --version 2.900 --commit "$(git rev-parse HEAD)" --platform linux-x64 --bin "$PWD/v2/target/release" --pkg "$PWD/v2/target/wasm-load/pkg" --out out
+          tar czf out/engine.tgz -C v2/target $(cd v2/target && find release -maxdepth 1 -type f -perm -u+x) wasm-load/pkg; ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: engine, path: out, if-no-files-found: error, retention-days: 1 }
+  drive:
+    needs: engine
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'the eight points, client 0.6.37', parts: points, seats: 'ada=old,bo=old,cy=old' }
+          - { name: 'the eight points, the next client', parts: points, seats: '' }
+          - { name: 'the outing, the next client', parts: outing, seats: '' }
+          - { name: 'one car, both clients', parts: mixed, seats: 'bo=old,cy=old' }
+    timeout-minutes: 50
+    env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name engine --dir "$RUNNER_TEMP/engine"
+      - name: The world, the page, and the two clients with their own kits
+        run: |
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          mkdir -p v2/target && tar xzf "$RUNNER_TEMP/engine/engine.tgz" -C v2/target
+          { echo "V2_BIN=$PWD/v2/target/release"; echo "SOULS_REPLICA_PKG=$PWD/v2/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$PWD/../target/wasm-load/pkg" npx vite build --logLevel warn)
+          git clone -q https://github.com/soulsimulation/soul.git "$RUNNER_TEMP/new"; cp -r "$RUNNER_TEMP/new" "$RUNNER_TEMP/old"
+          (cd "$RUNNER_TEMP/new" && git checkout -q 2f233d8c8bd5b69fb32be8b83b44d250d9284f03 && npm ci --no-audit --no-fund --silent && SOULS_KIT="$(ls "$RUNNER_TEMP"/engine/*.tar.gz)" node tools/kit.mjs fetch && git log -1 --format='next client %H %s')
+          (cd "$RUNNER_TEMP/old" && git checkout -q v0.6.37 && npm ci --no-audit --no-fund --silent && node tools/kit.mjs fetch && git log -1 --format='client 0.6.37 %H')
+          test -f "$RUNNER_TEMP/new/kit/lib/replica.js" && test -f "$RUNNER_TEMP/old/kit/lib/replica.js"
+      - name: Drive
+        timeout-minutes: 30
+        env: { PARTS: '${{ matrix.parts }}', SEATS: '${{ matrix.seats }}', MOST: 2600 }
+        run: OUT="$RUNNER_TEMP/out" NEW="$RUNNER_TEMP/new" OLD="$RUNNER_TEMP/old" node .github/trial/words.mjs
