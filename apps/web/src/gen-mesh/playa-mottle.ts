@@ -5,11 +5,11 @@ import * as THREE from 'three';
 import { fbm, playaPatch, playaVein } from '../../../../packages/generators/src/desert.ts';
 
 type Tones = { crust: string; dust: string; vein: string; grass: string; bare?: boolean; veins?: number };
-/** The palettes that are mottled so, each in its own tones: the pale crusted playa, and the reddish clay above an old shore;
+/** The palettes that are mottled so, each in its own tones: the pale crusted playa, and the grey clay above an old shore;
  *  `veins`: how strongly the veins are drawn, 1 where none is said. */
 const TONES: Record<string, Tones> = {
   playa: { crust: '#c5c6c6', dust: '#aaa392', vein: '#a69c87', grass: '#a89d78' },
-  clay: { crust: '#c0b9ae', dust: '#8f8478', vein: '#7f7366', grass: '#7f7c68', bare: true, veins: 0.15 },
+  clay: { crust: '#b5b5b3', dust: '#86817c', vein: '#77716a', grass: '#7a7a6c', bare: true, veins: 0.15 },
 };
 const sstep = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 export const isBare = (palette: string | undefined) => !!TONES[palette ?? '']?.bare;
