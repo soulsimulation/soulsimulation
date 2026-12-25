@@ -36,7 +36,7 @@ function view(t: import('node:test').TestContext, gltf: GLTF, { finer = true, le
   const feature = detailLevels(), detail = { levels, edgePx: 8, hysteresis: 0.25, ahead: 1.5, finer }, ctx = { renderer, scene, camera, record: { detail }, changed: true } as unknown as LookFrameContext;
   let stop = feature.start!(ctx) as () => void; t.after(() => { stop(); object.removeFromParent(); levelSource.load = null; });
   const run = async (x: number, frames = 80) => { camera.position.set(x, 0, 0); for (let i = 0; i < frames; i++) { feature.frame!(ctx); ctx.changed = false; if (i % 10 === 0) await new Promise((r) => setTimeout(r)); } };
-  return { scene, thing, object, model, run, off: () => stop(), on: () => { stop = feature.start!(ctx) as () => void; ctx.changed = true; }, fed: () => fed, drawn: () => object.children[0] };
+  return { scene, thing, object, model, run, off: () => stop(), on: () => { stop = feature.start!(ctx) as () => void; ctx.changed = true; }, fed: () => fed, drawn: () => object.children.find((o) => o.name !== 'shadow of the placed file')! };
 }
 
 void test('the near level is fetched ahead, drawn near, left when far, and rays meet the placed file', async (t) => {
@@ -44,16 +44,16 @@ void test('the near level is fetched ahead, drawn near, left when far, and rays 
   const near = file(new THREE.BoxGeometry(200, 60, 200, 80, 24, 80), new THREE.MeshStandardMaterial({ name: 'clay' }));
   levelSource.load = async (s) => { asked.push(s); return near; };
   const v = view(t, file(room(), clay), { levels: [{ of: 'cl*', levels: [{ file: sha('a'), triangles: 16 * 2 * (4 * 20 * 6 + 2 * 20 * 20) }] }] });
-  let told = 0; v.object.addEventListener('childadded', () => told++);
+  let told = 0; v.object.addEventListener('childadded', ({ child }) => { if (!child.userData.takesPlace) told++; });
   await v.run(9000); assert.deepEqual(asked, []); assert.equal(v.drawn(), v.model);
-  await v.run(4500); assert.deepEqual(asked, [sha('a')]); assert.equal(v.drawn(), v.model, 'fetched ahead, not drawn'); assert.ok(v.fed() > 0); assert.equal(told, 0);
-  await v.run(2000, 3); assert.notEqual(v.drawn(), v.model); assert.equal(v.object.children.length, 1); assert.equal(told, 1, 'the thing is told, so its shadow is redrawn');
+  await v.run(4500); assert.deepEqual(asked, [sha('a')]); assert.equal(v.drawn(), v.model, 'fetched ahead, not drawn'); assert.ok(v.fed() > 0); assert.equal(told, 1, 'once, that its shadow stands beside it now');
+  await v.run(2000, 3); assert.notEqual(v.drawn(), v.model); assert.equal(v.object.children.length, 2, 'and the shadow'); assert.equal(told, 1, 'the thing need not know: its shadow stays');
   const mesh = v.drawn().children[0] as THREE.Mesh; assert.equal(mesh.material, clay, 'a bare level wears the material of its name');
   assert.equal(mesh.geometry.drawRange.count, Infinity); assert.equal(Object.keys(mesh.geometry.attributes).length, 3); assert.ok(mesh.geometry.index);
   const hits = new THREE.Raycaster(new THREE.Vector3(1000, 1, 1), new THREE.Vector3(-1, 0, 0)).intersectObject(v.thing, true);
   assert.ok(hits.length && hits.every((h) => h.object === mesh)); assert.ok(Math.abs(hits[0].point.x - 200) < 1e-3); assert.ok(hits[0].faceIndex! < 2 * (4 * 20 * 6 + 2 * 20 * 20));
-  v.off(); assert.equal(v.drawn(), v.model); v.on(); await v.run(2000, 2); assert.notEqual(v.drawn(), v.model, 'switched on again without a load'); assert.equal(asked.length, 1);
-  await v.run(9000, 3); assert.equal(v.drawn(), v.model); assert.equal(told, 4);
+  v.off(); assert.equal(v.drawn(), v.model); assert.deepEqual(v.object.children, [v.model]); assert.equal(told, 2, 'the file has its shadow back'); v.on(); await v.run(2000, 2); assert.notEqual(v.drawn(), v.model, 'switched on again without a load'); assert.equal(asked.length, 1);
+  await v.run(9000, 3); assert.equal(v.drawn(), v.model); assert.equal(told, 3);
 });
 
 void test('a phone takes coarser levels only; a second copy, a failed load and a missing declaration keep the file', async (t) => {
@@ -76,8 +76,9 @@ void test('a file whose casters were merged into one shadow casts it again when 
   const gltf = file(room(), new THREE.MeshStandardMaterial({ name: 'clay' })); gltf.scene.add(new THREE.Mesh(room(), new THREE.MeshStandardMaterial()));
   gltf.scene.traverse((o) => { o.castShadow = true; }); assert.equal(addShadowProxy(gltf.scene), 2);
   levelSource.load = async () => file(room(), new THREE.MeshStandardMaterial());
-  const v = view(t, gltf, { levels: [{ of: 'clay', levels: [{ file: sha('a'), triangles: 1e6 }] }] }); trackShadowProxies(v.object); const proxy = v.model.getObjectByName('shadow-proxy')!, hook = v.scene.getObjectByName('shadow-proxy hook')!;
+  const v = view(t, gltf, { levels: [{ of: 'clay', levels: [{ file: sha('a'), triangles: 1e6 }] }] }); trackShadowProxies(v.object); const order = [...v.model.children], proxy = v.model.getObjectByName('shadow-proxy')!, hook = v.scene.getObjectByName('shadow-proxy hook')!;
   const shadow = () => { (hook.onBeforeShadow as () => void)(); const cast = proxy.visible; (hook.onBeforeRender as () => void)(); return cast; };
-  assert.ok(shadow()); await v.run(500); assert.notEqual(v.drawn(), v.model); shadow();
+  assert.ok(shadow()); await v.run(500); assert.notEqual(v.drawn(), v.model); assert.ok(shadow(), 'its own, also while another level is drawn');
   await v.run(90000, 3); assert.equal(v.drawn(), v.model); assert.ok(shadow()); assert.ok(!proxy.visible);
+  v.off(); assert.deepEqual(v.model.children, order); assert.ok(shadow()); assert.ok(!proxy.visible);
 });
