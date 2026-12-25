@@ -65,8 +65,8 @@ void test('the page: the hall and its lamps are ready before the first frame, wh
     const values: LookValues = { subjects: { box: BOX, lamps: ['orb'] }, volume: { strength: 2, shell: ['shell'], cell: 2, seal: 6 } }, renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
     const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: values } }), wait = () => new Promise((r) => { setTimeout(r, 5); });
     const frame = (night = 1) => look.frame({ camera: null as never, light: { setLookScale() {} } as never, daylight: 1 - night, night, hour: 22, dt: 0.016, seconds: 0, target: null as never, shot: false, groundHeight: () => null });
-    for (let i = 0; i < 5; i++) await wait(); assert.equal(w.seen.made, 0, 'the world does not stand yet');
-    arrivalMark('entity-built'); for (let i = 0; i < 400 && w.seen.ended < 2; i++) await wait();
+    for (let i = 0; i < 400 && w.seen.ended < 2; i++) await wait();   // the rest of the world does not stand yet: only its own file counts
+    arrivalMark('entity-built'); await wait(); assert.equal(w.seen.made, 2, 'not again for the rest of the world');
     const first = volumeShell.now!; assert.ok(first?.closed && first.plan); assert.deepEqual(w.seen.asked.map((a) => a.what), ['shell', 'fill']); assert.equal(volumeLamps.all.length, 0, 'nothing is shown yet');
     await wait(); await wait(); frame(); assert.equal(volumeLamps.all.length, 1); assert.equal(volumeShell.now, first); for (let i = 0; i < 20; i++) { frame(); await wait(); } assert.equal(w.seen.made, 2, 'nothing is asked twice');
     arrivalMark('first-live-frame'); shell.position.x += 4; scene.updateMatrixWorld(true); look.values({});

@@ -1,7 +1,8 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { arrivalMark } from '../../arrival-marks.ts';
-import { BEHIND_MS, behindCard, frameShare, shotPage } from './behind-card.ts';
+import { BEHIND_MS, behindCard, frameShare, LookAgain, shotPage } from './behind-card.ts';
+import { placeModel, type PlacedModel } from '../../gen-mesh/placed-models.ts';
 
 void test('several who work behind the card share its turns, each in its time, and one that ends leaves them to the others', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] }); let now = performance.now(); const from = now; t.mock.method(performance, 'now', () => now);
@@ -12,6 +13,10 @@ void test('several who work behind the card share its turns, each in its time, a
 void test('a frame\'s share: a whole turn while the card hides it; which page is a ?shot page', () => {
   assert.deepEqual([frameShare(2, 0.016), frameShare(2, 0.05), frameShare(24, 0.016)], [BEHIND_MS, BEHIND_MS, 24]);
   assert.deepEqual(['?look=next&shot=1', '?shot', '?look=next', ''].map((s) => shotPage(s)), [true, true, false, false]);
+});
+void test('the scene is walked again when a file came, and else every so often', () => {
+  const again = new LookAgain(2000), file = () => placeModel({ gltf: {} } as PlacedModel); assert.equal(again.due(0), true); assert.deepEqual([again.due(1000), again.dueForFile(1000)], [false, false]);
+  file(); assert.equal(again.due(1000), true, 'at once'); file(); assert.deepEqual([again.due(1100), again.due(1250)], [false, true], 'not for each of many'); assert.deepEqual([again.dueForFile(9000), again.due(3249), again.due(3250)], [false, false, true]); again.forget(); assert.equal(again.due(3251), true);
 });
 void test('work behind the arrival card: in turns, from when the world stands, and not once the page is live', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
