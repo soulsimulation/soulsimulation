@@ -41,10 +41,13 @@ const PINNED = { 'eden:world@1': { admits: [] }, 'eden:floor@1': { admits: ['thi
 /** The creator's client over a world held here: its edits and its undos by name as the world takes them, and the list of those it keeps, two a page.
  *  `by.edit(ops)` is an edit of the creator's own from another window, `by.act(id, change)` what a Soul does to a thing, `by.put(node)` what one puts down. */
 function client(w, { refuse = () => null, names = true, asks = true, out = true } = {}) {
-  let k = 100, first = 1, kept = []; const kinds = { ...PINNED }, log = [], undos = [], by = (id) => w.nodes.find((n) => n.id === id), touched = new Set();
+  let k = 100, first = 1, kept = []; const kinds = { ...PINNED }, log = [], undos = [], by = (id) => w.nodes.find((n) => n.id === id), touched = new Set(), stamps = new Map(); let version = 1;
+  const stamp = (...ids) => { version++; for (const id of ids) stamps.set(id, version); };
   const within = (id) => { const all = new Set([id]); for (const n of w.nodes) if (all.has(n.parent)) all.add(n.id); return all; };
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), standsOn = (tiles) => w.nodes.find((n) => n.parent === w.nodes[1].id && n.pose && !n.fields[F.LINE] && tiles.has(JSON.stringify([0, 2].map((i) => Math.floor(n.pose.at[i] / 1000 / SIDE)))));
-  const edit = (ops, more = {}) => {
+  const edit = (ops, { at, ...more } = {}) => {
+    // made of an export: refused where what it touches, or anything in what it takes away, is another since
+    const later = at !== undefined && ops.flatMap((o) => (o.op === 'remove' ? [...within(o.node)] : o.op === 'set' ? [o.node] : [])).find((id) => (stamps.get(id) ?? 0) > at); if (later) return { ok: false, code: 'edit.stale', detail: `${later} is another since` };
     // rows go out all or none: each as it was laid, and no tile from under what stands on it
     for (const o of ops.filter((x) => x.op === 'rows-out')) {
       if (!out) return { ok: false, code: 'edit.batch', detail: 'op is place, move, set, remove, doorway, link or rows' };
@@ -65,7 +68,7 @@ function client(w, { refuse = () => null, names = true, asks = true, out = true 
         w.nodes.push({ id, kind: `${o.kind}@1`, parent: ref(o.in), pose: { frame: ref(o.in), at: o.atUm, orientation: UP, support: { which: 1, node: ref(o.in), height: 0 } }, fields: { ...o.fields } }); e.placed.push(id);
       } else if (o.op === 'remove') { const gone = within(o.node); e.gone.push(...w.nodes.filter((n) => gone.has(n.id))); w.nodes = w.nodes.filter((n) => !gone.has(n.id)); }
     }
-    kept.push(e); return { ok: true, names: names_ };
+    kept.push(e); stamp(...e.placed, ...e.sets.map((x) => x.node)); return { ok: true, names: names_ };
   };
   /** The one edit named, taken back: what a newer edit or a Soul has changed since stays, and what holds something, and land that something stands on. One of which all stays is not undone. */
   const undoOf = (of) => {
@@ -86,7 +89,7 @@ function client(w, { refuse = () => null, names = true, asks = true, out = true 
     w.nodes.push(...e.gone); took += e.gone.length; if (took || !stays.some((s) => s.why !== 'gone')) e.state = 'undone'; undos.push(e.step ?? null); return { ok: true, undone: true, ...(stays.length ? { stays } : {}) };
   };
   const call = async (req) => {
-    if (req.op === 'export') { writeFileSync(req.file, JSON.stringify(w)); return { ok: true }; }
+    if (req.op === 'export') { writeFileSync(req.file, JSON.stringify({ ...w, at: version })); return { ok: true }; }
     if (req.op === 'describe') return { ok: true, kinds };
     if (req.op === 'status') return { ok: true, connected: true };
     if (req.op === 'check' && req.ops[0].op === 'rows-out') return out === false ? { ok: false, code: 'edit.batch' } : { ok: true, local: true };
@@ -103,10 +106,10 @@ function client(w, { refuse = () => null, names = true, asks = true, out = true 
       const no = req.of && refuse(req, undos.length); return no ? { ok: false, ...no } : undoOf(req.of);
     }
     assert.equal(req.op, 'edit'); const no = refuse(req, log.length); if (no) return { ok: false, ...no };
-    const a = edit(req.ops, { build: req.build, step: req.step }); if (a.ok) log.push(req); return a;
+    const a = edit(req.ops, { at: req.at, build: req.build, step: req.step }); if (a.ok) log.push(req); return a;
   };
   return { call, log, undos, get world() { return w; }, records: inMemory(), restart: () => { kept = []; }, standing: () => kept.filter((e) => e.state !== 'undone'), find: (kind) => w.nodes.find((n) => plain(n.kind) === kind),
-    by: { edit, act: (id, change) => { touched.add(id); change(by(id)); }, put: (n) => { const id = `a-${k++}`; w.nodes.push({ id, fields: {}, ...n }); return id; } } };
+    by: { edit, act: (id, change) => { touched.add(id); stamp(id); change(by(id)); }, put: (n) => { const id = `a-${k++}`; stamp(id); w.nodes.push({ id, fields: {}, ...n }); return id; } } };
 }
 /** What each call gets in these tests. */
 const go = (c, more = {}) => ({ call: c.call, records: c.records, importOf, library, yes: 'dusty', lateMs: 0, waitMs: 0, ...more });
@@ -507,4 +510,67 @@ test('an old area that ends at the old edge does not hold the new land; one that
   const live = large(), g = groundOf(live), area = (id, x) => ({ id, kind: 'eden:place@1', parent: g.id, fields: { [F.OUTLINE]: [[x, -64_000], [64_000, -64_000], [64_000, 64_000], [x, 64_000]] } }); live.nodes = live.nodes.slice(0, 2);
   live.nodes.push(area('ends', -64_000), area('past', -64_001)); const on = onNewLand(live, [-1, -1, 1, 1], library, new Set(['ends', 'past']));
   assert.deepEqual(on.map((n) => [n.id, n.tiles]), [['past', ['-2,-1', '-2,0']]]);
+});
+
+// ---- whose a thing is: by the edits, not by the origin that a copy has too
+/** The creator's own copy of the town's hut, set down in the old camp: `clone` keeps where the original came from. */
+const copied = (c) => { const { id: _, ...n } = structuredClone(c.find('bigtown:hut')); return c.by.put({ ...n, pose: chairAt(c, 5, 5).pose }); };
+const has = (c, id) => c.world.nodes.some((n) => n.id === id);
+test('a creator\'s own copy of a thing of the town is theirs: undo and back leave it, and the town can come again beside it', async () => {
+  for (const [way, wake] of [[undo, false], [back, true]]) {
+    const { c, e, before } = await townIn(), id = copied(c); if (wake) c.restart();
+    const a = await way(e, go(c, { send: true })); assert.deepEqual([a.ok, a.things_left, a.changed_that_should_not], [true, 0, []]); assert.ok(has(c, id)); assert.equal(c.world.nodes.length, before.nodes.length + 2, 'the copy, and the kind it is of');
+    const again = await send(e, go(c, { landBytes: 300, anyway: true })); assert.equal(again.ok, true, JSON.stringify(again)); c.restart();
+    const gone = await back(e, go(c, { send: true })); assert.deepEqual([gone.ok, gone.things_left, has(c, id)], [true, 0, true]);
+  }
+});
+test('without the record the first made of two is the town\'s, also once it is gone', async () => {
+  const { c, e } = await townIn(), id = copied(c); c.restart(); const a = await back(e, go(c, { send: true, records: inMemory() })); assert.deepEqual([a.ok, a.things_left, has(c, id)], [true, 0, true]); assert.match((await back(e, go(c, { records: inMemory() }))).not_known ?? '', /copied/);
+});
+test('send goes on into its own hut, not into the creator\'s copy of it, and an edit whose answer never came is known again', async () => {
+  const c = client(small()), e = ext(); assert.equal((await send(e, go(c, { stop: () => !!c.find('bigtown:hut') }))).code, 'extend.stopped'); const own = c.find('bigtown:hut').id, id = copied(c);
+  assert.equal((await send(e, go(c))).ok, true); const kids = (p) => c.world.nodes.filter((n) => n.parent === p).length; assert.deepEqual([kids(own), kids(id)], [1, 0]); assert.equal((await undo(e, go(c))).things_left, 0); assert.ok(has(c, id));
+  // the hut came, its answer did not, and the tool was gone before it could look; the creator copies it, and the same command goes on
+  const d = client(small()); let lost = false; const call = async (r) => { if (lost) throw new Error('gone'); const a = await d.call(r); if (r.op === 'edit' && !r.check && d.find('bigtown:hut')) { lost = true; throw new Error('gone'); } return a; };
+  await assert.rejects(async () => { const a = await send(e, go(d, { call })); if (!a.ok) throw new Error(a.detail); }); const mine = d.find('bigtown:hut').id, theirs = copied(d);
+  const on = await send(e, go(d)); assert.equal(on.ok, true, JSON.stringify(on)); assert.equal(d.world.nodes.filter((n) => plain(n.kind) === 'bigtown:hut').length, 2, 'the hut is not sent twice'); assert.ok(d.records.read('dusty').edits.every((x) => x.state === 'made')); d.restart();
+  assert.equal((await back(e, go(d, { send: true }))).things_left, 0); assert.deepEqual([has(d, mine), has(d, theirs)], [false, true]);
+});
+test('what somebody moves or changes while the town still comes, or before it was whole, stays', async () => {
+  const c = client(small()), e = ext(); let id = null; const said = await send(e, go(c, { after: () => { const b = c.find('eden:bed'); if (b && !id) { id = b.id; c.by.act(id, (n) => { n.parent = 'a-2'; n.pose = chairAt(c, 5, 5).pose; }); } } })); assert.equal(said.ok, true); c.restart();
+  const a = await back(e, go(c, { send: true })); assert.deepEqual([a.ok, a.stays.map((s) => [s.id, s.why]), has(c, id)], [true, [[id, 'somebody moved it']], true]);
+  for (const [change, why] of [[(n) => { n.pose = chairAt(c, 5, 5).pose; }, 'somebody moved it'], [(n) => { n.fields[F.TINT] = [1, 2, 3]; }, 'somebody changed it']]) {
+    const d = client(small()); await send(e, go(d, { stop: () => !!d.find('bigtown:hut') })); const hut_ = d.find('bigtown:hut').id; d.by.act(hut_, change); d.restart();
+    const cut = await back(e, go(d, { send: true })); assert.deepEqual([cut.ok, cut.stays.map((s) => [s.id, s.why]), has(d, hut_)], [true, [[hut_, why]], true]);
+  }
+});
+test('what is put into a house a moment before it goes keeps the house, and is not taken with it', async () => {
+  for (const [way, wake] of [[back, true], [undo, false]]) {
+    const { c, e } = await townIn(); let id = null, held = null; if (wake) c.restart(); else { held = c.by.put(chairAt(c, 5, 5)); c.by.act(held, (n) => { n.parent = c.find('bigtown:hut').id; }); }
+    // the undo leaves the hut for the chair in it; that gone, the tool takes the hut away itself, by an edit
+    const call = async (r) => { if (held && r.op === 'kept') { const all = c.standing(); if (!all.some((x) => x.step?.startsWith('things'))) { held = null; } } if (r.op === 'edit' && !r.check && r.ops.some((o) => o.op === 'remove') && !id) id = c.by.put({ kind: 'eden:basket@1', parent: c.find('bigtown:hut').id }); return c.call(r); };
+    const a = await way(e, go(c, { call, send: true })); if (id) { assert.ok(has(c, id), 'the basket'); assert.ok(a.stays.some((s) => s.kind === 'bigtown:hut' && s.with.some((w) => w.id === id)), JSON.stringify(a.stays)); } else assert.equal(wake, false);
+  }
+});
+test('a thing of the town that somebody has joined to their own stays with what it is joined to, whichever of them owns the link', async () => {
+  for (const owner of [0, 1]) {
+    const { c, e } = await townIn(); c.restart(); const hut_ = c.find('bigtown:hut'), id = c.by.put(chairAt(c, 5, 5)), ends = [id, hut_.id];
+    c.world.nodes.find((n) => n.id === ends[owner]).links = [{ id: 'l-1', type: 'joint', ends, owner }];
+    const a = await back(e, go(c, { send: true })); assert.deepEqual([a.ok, has(c, hut_.id), a.stays.find((s) => s.id === hut_.id)?.with.map((w) => w.id)], [true, true, [id]]);
+  }
+});
+test('what somebody makes of the backdrop while the land comes, or a moment before its own edit, is theirs, there and on the way back', async () => {
+  for (const late of [false, true]) {
+    const c = client(small()), e = ext(), far_ = () => c.world.nodes.find((n) => plain(n.kind) === 'eden:far_land'), mine = hex('{"mine":1}'); let done = false;
+    const theirs = () => { done = true; c.by.edit([{ op: 'set', node: far_().id, field: F.PARAMS, value: mine }]); };
+    const call = async (r) => { if (late && !done && r.op === 'edit' && !r.check && r.ops[0].op === 'set' && r.ops[0].node === far_().id) theirs(); return c.call(r); };
+    const a = await send(e, go(c, { call, after: (k, ops) => { if (!late && !done && ops[0].op === 'rows' && ops[0].field === F.TILES) theirs(); } })); assert.deepEqual([done, far_().fields[F.PARAMS]], [true, mine]);
+    // a moment before: the edit is refused whole and says so; the same command goes on
+    if (late) { assert.deepEqual([a.ok, a.code], [false, 'edit.stale']); const on = await send(e, go(c)); assert.deepEqual([on.ok, on.changed_that_should_not.map((d) => d.what)], [true, []], JSON.stringify(on)); }
+    else assert.deepEqual([a.ok, a.changed_that_should_not.map((d) => d.what)], [true, [`field ${F.PARAMS}`]]);
+    c.restart(); const b = await back(e, go(c, { send: true })); assert.deepEqual([b.ok, b.things_left, far_().fields[F.PARAMS]], [true, 0, mine]);
+  }
+});
+test('an edit is written down before it is sent', async () => {
+  const c = client(small()), e = ext(); let seen = 0; const call = async (r) => { if (r.op === 'edit' && !r.check) { const last = c.records.read('dusty').edits.at(-1); assert.deepEqual([last.step, last.state], [r.step, 'sent']); seen++; } return c.call(r); }; assert.equal((await send(e, go(c, { call }))).ok, true); assert.ok(seen > 3);
 });
