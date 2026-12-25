@@ -71,7 +71,7 @@ pub fn this_build() -> Result<String, String> {
         return Ok(own);
     }
     let own = std::env::current_exe().and_then(std::fs::read);
-    own.map(|b| to_hex(&replica::ids::sha256(&b)))
+    own.map(|b| to_hex(&supervisor::build_hash(&b)))
         .map_err(|e| format!("this build's own bytes: {e}"))
 }
 
