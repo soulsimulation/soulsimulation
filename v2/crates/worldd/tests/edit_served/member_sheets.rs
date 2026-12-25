@@ -204,6 +204,11 @@ fn open_plan(
     if bodies.iter().flatten().any(tall) {
         row.reach = row.reach * 2_000 / 1_750;
     }
+    // One who is wider reaches farther on the plan, as far from its edge as any.
+    let wide = |b: &&str| ["wide", "medium"].contains(b);
+    let more = replica::kinds::sizes::Size::Medium.reach_more_mm() * 1_000;
+    let of = row.bodies.iter().zip(bodies.iter().flatten());
+    row.more = of.filter(|(_, b)| wide(b)).map(|(id, _)| (*id, more)).collect();
     Floor {
         build,
         first,
