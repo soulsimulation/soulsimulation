@@ -67,7 +67,7 @@ export class SpaceWorkerState {
 /** The arrays an update can hand over without copying. */
 export function transferables(u: TileUpdate): ArrayBuffer[] {
   const out: ArrayBuffer[] = [];
-  for (const t of u.tiles) for (const a of [t.ground, t.bottom, t.top, t.flags, t.room, t.c2, t.c8, t.rooms]) out.push(a.buffer as ArrayBuffer);
+  for (const t of u.tiles) for (const a of [t.ground, t.bottom, t.top, t.flags, t.room, t.c2, t.c8, t.rooms]) if (typeof a !== 'number') out.push(a.buffer as ArrayBuffer);
   return out;
 }
 
