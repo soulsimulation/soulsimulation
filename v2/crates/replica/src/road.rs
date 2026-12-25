@@ -5,7 +5,9 @@
 //! The field holds `[ways]` or `[ways, side]`, whole numbers: `ways` is 2 for a road driven in both directions and 1 for
 //! one driven only as its line runs, from its first point to its last; `side` is 0 where one keeps to the right, as where
 //! it is left out, and 1 where one keeps to the left. The empty list is no road, as an undo of the field leaves it.
-//! Anything else is refused `edit.road-malformed`. It names no kind: a creator may set it on any way.
+//! Whole numbers after those two are kept and not read: what a later engine says of a road there leaves this one driving
+//! it as the first two say. Anything else is refused `edit.road-malformed`. It names no kind: a creator may set it on any
+//! way.
 
 use crate::encode::Value;
 
@@ -33,7 +35,11 @@ pub fn read(v: &Value) -> Result<Option<Road>, String> {
     let (ways, side) = match says.as_slice() {
         [] => return Ok(None),
         [Value::Uint(ways)] => (*ways, 0),
-        [Value::Uint(ways), Value::Uint(side)] => (*ways, *side),
+        [Value::Uint(ways), Value::Uint(side), more @ ..]
+            if more.iter().all(|v| matches!(v, Value::Uint(_))) =>
+        {
+            (*ways, *side)
+        }
         _ => return Err(bad()),
     };
     if !(1..=2).contains(&ways) || side > 1 {
@@ -67,9 +73,13 @@ mod tests {
         assert_eq!(read(&says(&[1])), road(false, false));
         assert_eq!(read(&says(&[2, 1])), road(true, true));
         assert_eq!(read(&says(&[])), Ok(None), "taken back");
-        for bad in [&[0][..], &[3], &[2, 2], &[2, 0, 0]] {
+        assert_eq!(read(&says(&[2, 1, 25_000])), road(true, true), "a later one");
+        for bad in [&[0][..], &[3], &[2, 2], &[2, 2, 0]] {
             assert!(check(F_ROAD, &says(bad)).is_err(), "{bad:?}");
         }
+        let text = Value::Bytes(b"fast".to_vec());
+        let more = Value::Array(vec![Value::Uint(2), Value::Uint(0), text]);
+        assert!(check(F_ROAD, &more).is_err());
         assert!(check(F_ROAD, &Value::Uint(2)).is_err());
         assert!(check(F_ROAD + 1, &Value::Uint(2)).is_ok(), "another field");
     }
