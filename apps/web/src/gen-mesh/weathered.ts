@@ -35,6 +35,9 @@ const WEATHER = /* glsl */`
    float axis=floor(ring/16.),kind=ring-axis*16.;bool pane=kind>9.5;vec2 half2=vec2(0.);
    if(pane){float q=floor(L.z+.5);half2=vec2(mod(q,1000.),floor(q/1000.))*.01;kind=5.;}
    float h=pane?L.y+1.4:L.y,lying=smoothstep(.55,.8,abs(n.y));
+#ifdef OLD_NIGHT
+   oldRoof=1.-.94*lying*step(0.,n.y)*smoothstep(1.9,2.3,L.y);
+#endif
    vec2 s=mix(vec2(dot(vEdenW.xz,vec2(.8,.6)),vEdenW.y),vEdenW.xz,step(.5,lying));
    float broad=oldNoise(s,vec2(2.3),px),mid=oldNoise(s+31.,vec2(.55),px),fine=oldNoise(s+7.,vec2(.09),px),grit=oldNoise(s+3.,vec2(.018),px);
    float runs=oldNoise(s+13.,mix(vec2(.07,1.3),vec2(.3),lying),px); // what the rain drew down a wall
@@ -144,9 +147,11 @@ export function weatherShader(shader: { fragmentShader: string; uniforms?: Recor
   if (from < 0 || to < 0 || main < 0 || main > from) throw new Error('weathered: the surface program has no patterns to stand in for');
   // the evening's strength and how many rooms are lit at this hour, where the page has its night (WorldNightLights.ts), as building-windows.ts reads them
   const night = !leaves && !!shader.uniforms?.uEdenNight && !!shader.uniforms.uEdenWindows;
-  shader.fragmentShader = `${f.slice(0, main)}${NOISE}${leaves ? LEAF : ''}${night ? '#define OLD_NIGHT\nuniform vec4 uEdenWindows;\n' : ''}vec3 oldGlow=vec3(0.);\n${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
+  shader.fragmentShader = `${f.slice(0, main)}${NOISE}${leaves ? LEAF : ''}${night ? '#define OLD_NIGHT\nuniform vec4 uEdenWindows;\nfloat oldRoof=1.;\n' : ''}vec3 oldGlow=vec3(0.);\n${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
   if (leaves && shader.uniforms) shader.uniforms.uLeafCut = SOFT_CUT;
-  if (night) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=oldGlow;');
+  if (night) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=oldGlow;')
+    // a lamp by the door hangs under the roof's edge: the page's map of lights knows no roofs, so a roof takes next to nothing of it
+    .replace('#include <lights_fragment_end>', 'vec4 oldNight=vec4(uEdenNight.x*oldRoof,uEdenNight.yzw);\n#define uEdenNight oldNight\n#include <lights_fragment_end>\n#undef uEdenNight');
 }
 
 /** The surface attribute of a weathered shape, once it is placed: metres in the kit's own frame, so that y is the height over its
