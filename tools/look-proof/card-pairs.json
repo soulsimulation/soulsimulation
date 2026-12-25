@@ -1,0 +1,1231 @@
+{
+ "cu17": {
+  "hour": "17:10",
+  "arms": {
+   "now": "main",
+   "new": "close"
+  },
+  "views": [
+   {
+    "name": "30cm",
+    "over": true,
+    "eye": [
+     -7,
+     0.3,
+     80.405
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "80cm",
+    "over": true,
+    "eye": [
+     -7,
+     0.8,
+     81.08
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "3m",
+    "over": true,
+    "eye": [
+     -7,
+     3,
+     84.05
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "r2",
+    "eye": [
+     -23.69,
+     -1,
+     -40.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r5",
+    "eye": [
+     -22.8,
+     -0.6,
+     -43.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r15",
+    "eye": [
+     -20.05,
+     -0.5,
+     -52.4
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   }
+  ]
+ },
+ "cu12": {
+  "hour": "12:00",
+  "arms": {
+   "now": "main",
+   "new": "close"
+  },
+  "views": [
+   {
+    "name": "30cm",
+    "over": true,
+    "eye": [
+     -7,
+     0.3,
+     80.405
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "80cm",
+    "over": true,
+    "eye": [
+     -7,
+     0.8,
+     81.08
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "3m",
+    "over": true,
+    "eye": [
+     -7,
+     3,
+     84.05
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "r2",
+    "eye": [
+     -23.69,
+     -1,
+     -40.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r5",
+    "eye": [
+     -22.8,
+     -0.6,
+     -43.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r15",
+    "eye": [
+     -20.05,
+     -0.5,
+     -52.4
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   }
+  ]
+ },
+ "feet15": {
+  "hour": "15:00",
+  "arms": {
+   "foot2": "once"
+  },
+  "views": [
+   {
+    "name": "shade",
+    "eye": [
+     -32,
+     -0.6,
+     8
+    ],
+    "at": [
+     -27,
+     -1.75,
+     7
+    ],
+    "fov": 50
+   },
+   {
+    "name": "near",
+    "eye": [
+     -32,
+     -0.6,
+     8
+    ],
+    "at": [
+     -30.2,
+     -1.8,
+     7.6
+    ],
+    "fov": 45
+   }
+  ]
+ },
+ "feet22": {
+  "hour": "22:30",
+  "arms": {
+   "was": "before",
+   "foot": "feet"
+  },
+  "views": [
+   {
+    "name": "shade",
+    "eye": [
+     -32,
+     -0.6,
+     8
+    ],
+    "at": [
+     -27,
+     -1.75,
+     7
+    ],
+    "fov": 50
+   },
+   {
+    "name": "near",
+    "eye": [
+     -32,
+     -0.6,
+     8
+    ],
+    "at": [
+     -30.2,
+     -1.8,
+     7.6
+    ],
+    "fov": 45
+   }
+  ]
+ },
+ "sky17": {
+  "hour": "17:10",
+  "arms": {
+   "was": {
+    "page": "feet",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   },
+   "once": {
+    "page": "once",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "east",
+    "eye": [
+     -55,
+     2.5,
+     -150
+    ],
+    "at": [
+     -6,
+     34,
+     0
+    ],
+    "fov": 40.8
+   },
+   {
+    "name": "sun",
+    "eye": [
+     -150,
+     3,
+     70
+    ],
+    "at": [
+     -240,
+     38,
+     110
+    ],
+    "fov": 60
+   }
+  ]
+ },
+ "sky18": {
+  "hour": "18:20",
+  "arms": {
+   "off": {
+    "page": "feet"
+   },
+   "was": {
+    "page": "feet",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   },
+   "once": {
+    "page": "once",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "east",
+    "eye": [
+     -55,
+     2.5,
+     -150
+    ],
+    "at": [
+     -6,
+     34,
+     0
+    ],
+    "fov": 40.8
+   },
+   {
+    "name": "sun",
+    "eye": [
+     -150,
+     3,
+     70
+    ],
+    "at": [
+     -240,
+     38,
+     110
+    ],
+    "fov": 60
+   },
+   {
+    "name": "wide",
+    "eye": [
+     190,
+     3,
+     70
+    ],
+    "at": [
+     -90,
+     34,
+     -45
+    ],
+    "fov": 55,
+    "over": true
+   }
+  ]
+ },
+ "sky1848": {
+  "hour": "18:48",
+  "arms": {
+   "was": {
+    "page": "before",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   },
+   "haze": {
+    "page": "once",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "east",
+    "eye": [
+     -55,
+     2.5,
+     -150
+    ],
+    "at": [
+     -6,
+     34,
+     0
+    ],
+    "fov": 40.8
+   },
+   {
+    "name": "wide",
+    "eye": [
+     190,
+     3,
+     70
+    ],
+    "at": [
+     -90,
+     34,
+     -45
+    ],
+    "fov": 55,
+    "over": true
+   }
+  ]
+ },
+ "sky22": {
+  "hour": "22:30",
+  "arms": {
+   "off": {
+    "page": "feet"
+   },
+   "was": {
+    "page": "feet",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   },
+   "once": {
+    "page": "once",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "north",
+    "eye": [
+     -27,
+     -0.6,
+     -107
+    ],
+    "at": [
+     -20,
+     30,
+     -40
+    ],
+    "fov": 50
+   },
+   {
+    "name": "sun",
+    "eye": [
+     -150,
+     3,
+     70
+    ],
+    "at": [
+     -240,
+     38,
+     110
+    ],
+    "fov": 60
+   }
+  ]
+ },
+ "lamp22": {
+  "hour": "22:30",
+  "arms": {
+   "was": "before",
+   "foot": "once"
+  },
+  "views": [
+   {
+    "name": "lamp",
+    "eye": [
+     -26.5,
+     -0.7,
+     9.5
+    ],
+    "at": [
+     -23.2,
+     -1.8,
+     8.2
+    ],
+    "fov": 50
+   },
+   {
+    "name": "tree",
+    "eye": [
+     -8,
+     -0.6,
+     4
+    ],
+    "at": [
+     -3,
+     -1.8,
+     3
+    ],
+    "fov": 50
+   }
+  ]
+ },
+ "diag": {
+  "hour": "12:00",
+  "diag": true,
+  "arms": {
+   "before": "before",
+   "main": "main"
+  },
+  "views": [
+   {
+    "name": "80cm",
+    "over": true,
+    "eye": [
+     -7,
+     0.8,
+     81.08
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "r15",
+    "eye": [
+     -20.05,
+     -0.5,
+     -52.4
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   }
+  ]
+ },
+ "front": {
+  "hour": "12:00",
+  "views": [
+   {
+    "name": "80cm",
+    "over": true,
+    "eye": [
+     -7,
+     0.8,
+     81.08
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   }
+  ],
+  "arms": {
+   "main": "main"
+  },
+  "front": {
+   "noterrain": "const L = []; scene.traverse((o) => { if (/^entity-terrain/.test(o.name)) L.push(o); }); for (const o of L) o.visible = false; return L.length;",
+   "again": "const L = []; scene.traverse((o) => { if (/^entity-terrain/.test(o.name)) L.push(o); }); for (const o of L) { o.visible = true; o.material.needsUpdate = true; } return L[0].material.version;",
+   "nofar": "let n = 0; scene.traverse((o) => { if (/outside-ground|far land|far plain/.test(o.name)) { o.visible = false; n++; } }); return n;",
+   "oldshade": "await window.__soulsLookNext.values({ light: { placedReads: false } }); return 1;",
+   "noshade": "await window.__soulsLookNext.values({ light: { wholeShadows: false } }); return 1;"
+  }
+ },
+ "proof17": {
+  "hour": "17:10",
+  "arms": {
+   "now": "main",
+   "fix": "here"
+  },
+  "views": [
+   {
+    "name": "80cm",
+    "over": true,
+    "eye": [
+     -7,
+     0.8,
+     81.08
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "3m",
+    "over": true,
+    "eye": [
+     -7,
+     3,
+     84.05
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "r2",
+    "eye": [
+     -23.69,
+     -1,
+     -40.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r5",
+    "eye": [
+     -22.8,
+     -0.6,
+     -43.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r15",
+    "eye": [
+     -20.05,
+     -0.5,
+     -52.4
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   }
+  ],
+  "lines": {
+   "undrawn": "(async()=>{const e=__soulsEntity,L=[];let s=e.layer.group;while(s.parent)s=s.parent;s.traverse(o=>{if(o.isMesh&&o.visible&&/^(lawn|entity-terrain) /.test(o.name)){L.push([o,o.frustumCulled]);o.frustumCulled=false}});await new Promise(f=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(f))));const D=new Set(e.renderer.renderLists.get(s,0).opaque.map(i=>i.object));for(const[o,c]of L)o.frustumCulled=c;return L.map(l=>l[0]).filter(o=>!D.has(o)).map(o=>o.name)})()",
+   "copies": "(()=>{let s=__soulsEntity.layer.group;while(s.parent)s=s.parent;const out=[];s.traverse(o=>{if(o.name==='Derived static cell'&&o.visible){const b=o.geometry.boundingBox;out.push([o.material.name,Math.round(b.max.x-b.min.x),+(b.max.y-b.min.y).toFixed(1),Math.round(b.max.z-b.min.z),o.geometry.attributes.position.count,o.material.side,o.material.roughness])}});return out.filter(x=>x[1]>60||x[3]>60)})()",
+   "keys": "JSON.stringify(Object.keys(__soulsEntity).filter(k=>/batch/i.test(k)).map(k=>[k,typeof __soulsEntity[k]]))"
+  }
+ },
+ "proof12": {
+  "hour": "12:00",
+  "arms": {
+   "now": "main",
+   "fix": "here"
+  },
+  "views": [
+   {
+    "name": "80cm",
+    "over": true,
+    "eye": [
+     -7,
+     0.8,
+     81.08
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "3m",
+    "over": true,
+    "eye": [
+     -7,
+     3,
+     84.05
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   },
+   {
+    "name": "r2",
+    "eye": [
+     -23.69,
+     -1,
+     -40.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r5",
+    "eye": [
+     -22.8,
+     -0.6,
+     -43.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r15",
+    "eye": [
+     -20.05,
+     -0.5,
+     -52.4
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   }
+  ],
+  "lines": {
+   "undrawn": "(async()=>{const e=__soulsEntity,L=[];let s=e.layer.group;while(s.parent)s=s.parent;s.traverse(o=>{if(o.isMesh&&o.visible&&/^(lawn|entity-terrain) /.test(o.name)){L.push([o,o.frustumCulled]);o.frustumCulled=false}});await new Promise(f=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(f))));const D=new Set(e.renderer.renderLists.get(s,0).opaque.map(i=>i.object));for(const[o,c]of L)o.frustumCulled=c;return L.map(l=>l[0]).filter(o=>!D.has(o)).map(o=>o.name)})()",
+   "copies": "(()=>{let s=__soulsEntity.layer.group;while(s.parent)s=s.parent;const out=[];s.traverse(o=>{if(o.name==='Derived static cell'&&o.visible){const b=o.geometry.boundingBox;out.push([o.material.name,Math.round(b.max.x-b.min.x),+(b.max.y-b.min.y).toFixed(1),Math.round(b.max.z-b.min.z),o.geometry.attributes.position.count,o.material.side,o.material.roughness])}});return out.filter(x=>x[1]>60||x[3]>60)})()",
+   "keys": "JSON.stringify(Object.keys(__soulsEntity).filter(k=>/batch/i.test(k)).map(k=>[k,typeof __soulsEntity[k]]))"
+  }
+ },
+ "rock17": {
+  "hour": "17:10",
+  "arms": {
+   "was": "before",
+   "rock": "here"
+  },
+  "views": [
+   {
+    "name": "r2",
+    "eye": [
+     -23.69,
+     -1,
+     -40.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r5",
+    "eye": [
+     -22.8,
+     -0.6,
+     -43.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r15",
+    "eye": [
+     -20.05,
+     -0.5,
+     -52.4
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "open4",
+    "over": true,
+    "eye": [
+     -98.9,
+     1.5,
+     -2.9
+    ],
+    "at": [
+     -96.1,
+     0.3,
+     -6.6
+    ],
+    "fov": 45
+   },
+   {
+    "name": "open9",
+    "over": true,
+    "eye": [
+     -103,
+     1.6,
+     0.6
+    ],
+    "at": [
+     -96.1,
+     0.2,
+     -6.6
+    ],
+    "fov": 45
+   },
+   {
+    "name": "south5",
+    "over": true,
+    "eye": [
+     13.6,
+     1.5,
+     54.6
+    ],
+    "at": [
+     17.8,
+     0.3,
+     51.5
+    ],
+    "fov": 45
+   }
+  ]
+ },
+ "rock12": {
+  "hour": "12:00",
+  "arms": {
+   "was": "before",
+   "rock": "here"
+  },
+  "views": [
+   {
+    "name": "r2",
+    "eye": [
+     -23.69,
+     -1,
+     -40.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r5",
+    "eye": [
+     -22.8,
+     -0.6,
+     -43.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r15",
+    "eye": [
+     -20.05,
+     -0.5,
+     -52.4
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "open4",
+    "over": true,
+    "eye": [
+     -98.9,
+     1.5,
+     -2.9
+    ],
+    "at": [
+     -96.1,
+     0.3,
+     -6.6
+    ],
+    "fov": 45
+   },
+   {
+    "name": "open9",
+    "over": true,
+    "eye": [
+     -103,
+     1.6,
+     0.6
+    ],
+    "at": [
+     -96.1,
+     0.2,
+     -6.6
+    ],
+    "fov": 45
+   },
+   {
+    "name": "south5",
+    "over": true,
+    "eye": [
+     13.6,
+     1.5,
+     54.6
+    ],
+    "at": [
+     17.8,
+     0.3,
+     51.5
+    ],
+    "fov": 45
+   }
+  ]
+ },
+ "eve17": {
+  "hour": "17:10",
+  "arms": {
+   "was": "before",
+   "new": {
+    "page": "here",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "east",
+    "eye": [
+     -55,
+     2.5,
+     -150
+    ],
+    "at": [
+     -6,
+     34,
+     0
+    ],
+    "fov": 40.8
+   },
+   {
+    "name": "sun",
+    "eye": [
+     -150,
+     3,
+     70
+    ],
+    "at": [
+     -240,
+     38,
+     110
+    ],
+    "fov": 60
+   }
+  ]
+ },
+ "eve1820": {
+  "hour": "18:20",
+  "arms": {
+   "was": "before",
+   "new": {
+    "page": "here",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "east",
+    "eye": [
+     -55,
+     2.5,
+     -150
+    ],
+    "at": [
+     -6,
+     34,
+     0
+    ],
+    "fov": 40.8
+   },
+   {
+    "name": "sun",
+    "eye": [
+     -150,
+     3,
+     70
+    ],
+    "at": [
+     -240,
+     38,
+     110
+    ],
+    "fov": 60
+   },
+   {
+    "name": "wide",
+    "eye": [
+     190,
+     3,
+     70
+    ],
+    "at": [
+     -90,
+     34,
+     -45
+    ],
+    "fov": 55,
+    "over": true
+   }
+  ]
+ },
+ "eve1848": {
+  "hour": "18:48",
+  "arms": {
+   "was": "before",
+   "new": {
+    "page": "here",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "east",
+    "eye": [
+     -55,
+     2.5,
+     -150
+    ],
+    "at": [
+     -6,
+     34,
+     0
+    ],
+    "fov": 40.8
+   },
+   {
+    "name": "wide",
+    "eye": [
+     190,
+     3,
+     70
+    ],
+    "at": [
+     -90,
+     34,
+     -45
+    ],
+    "fov": 55,
+    "over": true
+   }
+  ]
+ },
+ "eve22": {
+  "hour": "22:30",
+  "arms": {
+   "was": "before",
+   "new": {
+    "page": "here",
+    "values": {
+     "sky": {
+      "high": 1,
+      "bands": 1,
+      "after": 1
+     },
+     "ground": {
+      "dusty": 1
+     }
+    }
+   }
+  },
+  "views": [
+   {
+    "name": "north",
+    "eye": [
+     -27,
+     -0.6,
+     -107
+    ],
+    "at": [
+     -20,
+     30,
+     -40
+    ],
+    "fov": 50
+   },
+   {
+    "name": "sun",
+    "eye": [
+     -150,
+     3,
+     70
+    ],
+    "at": [
+     -240,
+     38,
+     110
+    ],
+    "fov": 60
+   },
+   {
+    "name": "lamp",
+    "eye": [
+     -26.5,
+     -0.7,
+     9.5
+    ],
+    "at": [
+     -23.2,
+     -1.8,
+     8.2
+    ],
+    "fov": 50
+   },
+   {
+    "name": "tree",
+    "eye": [
+     -8,
+     -0.6,
+     4
+    ],
+    "at": [
+     -3,
+     -1.8,
+     3
+    ],
+    "fov": 50
+   }
+  ]
+ }
+}
