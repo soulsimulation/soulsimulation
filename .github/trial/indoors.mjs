@@ -57,18 +57,18 @@ try {
     for (const [sort, l] of Object.entries(SORTS)) {
       const c = { asked: 0, in: 0, in_a_doorway: 0 }, eg = {}; let ms = 0;
       for (const [words, room] of l) {
-        const b = Date.now(), r = await god('check', 'place', 'eden:lamp_post', ...words), o = r.ops?.[0]; ms += Date.now() - b; c.asked++;
-        if (o && Array.isArray(o.at)) { const j = judge(String(o.in), [o.at[0], o.at[2]], ((o.yaw ?? 0) / 1000) * (Math.PI / 180), room); c[j.where] = (c[j.where] ?? 0) + 1; if (j.door) c.in_a_doorway++; if (!r.ok) { const k = `then refused: ${r.code}`; c[k] = (c[k] ?? 0) + 1; } else if (src === HEAD && j.where === 'in' && live.filter((x) => x.sort === sort).length < 3) live.push({ sort, words, room: room.id }); }
+        const b = Date.now(), r = await god('check', 'place', 'eden:lamp_post', ...words), h = r.chose, o = Array.isArray(h?.at) ? { in: h.in, at: (h.at.length === 3 ? h.at : [h.at[0], 0, h.at[1]]).map((v) => v * 1000), yaw: (h.yaw ?? 0) * 1000 } : null; ms += Date.now() - b; c.asked++;
+        if (o && Array.isArray(o.at)) { const j = judge(String(o.in), [o.at[0], o.at[2]], ((o.yaw ?? 0) / 1000) * (Math.PI / 180), room); c[j.where] = (c[j.where] ?? 0) + 1; if (j.door) c.in_a_doorway++; if (!r.ok) { const k = `then refused: ${r.code}`; c[k] = (c[k] ?? 0) + 1; } else if (src === HEAD && j.where === 'in' && live.filter((x) => x.sort === sort).length < 10) live.push({ sort, words, room: room.id }); }
         else { const k = `refused: ${r.code ?? 'no answer'}`; c[k] = (c[k] ?? 0) + 1; eg[k] ??= String(r.detail ?? r.raw).slice(0, 160); }
       }
       note(`${name}, ${sort}`, { ...c, msEach: Math.round(ms / Math.max(1, l.length)), ...(Object.keys(eg).length ? { eg } : {}) });
     }
   }
-  const made = [];
-  for (const x of live) { const r = await god('place', 'eden:lamp_post', ...x.words); if (!r.ok) { note(`placing ${x.words.join(' ')}`, { code: r.code, detail: r.detail }); continue; } made.push({ ...x, id: Object.values(r.names)[0] }); }
+  const made = [], refusedLive = {};
+  for (const x of live) { const r = await god('place', 'eden:lamp_post', ...x.words); if (!r.ok) { refusedLive[`${x.sort}: ${r.code}`] = (refusedLive[`${x.sort}: ${r.code}`] ?? 0) + 1; say('  refused by the world', x.words.join(' '), r.code, String(r.detail).slice(0, 200)); continue; } made.push({ ...x, id: Object.values(r.names)[0] }); }
   await sleep(1500); const s1 = await snap(); const c = {};
   for (const m of made) { const n = s1.get(m.id), j = n ? judge(n.parent, at2(n), yawOf(n.pose.orientation), s0.get(m.room)) : { where: 'gone' }; const k = `${m.sort}: ${j.where}${j.door ? ', in a doorway' : ''}`; c[k] = (c[k] ?? 0) + 1; }
-  note('really placed, as the world has them', { placed: made.length, of: live.length, ...c });
+  note('really placed, as the world has them', { placed: made.length, of: live.length, ...c, refused: refusedLive });
   for (const _ of made) await god('undo'); await sleep(1500); note('after undoing each', { nodes: (await snap()).size, before: s0.size });
 } catch (e) { facts.failed = String(e.stack ?? e).slice(0, 1200); say('FAILED', facts.failed); }
 await god('quit').catch(() => {}); if (world) await Promise.race([stopWorld(world).catch(() => {}), sleep(15_000)]);
