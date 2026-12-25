@@ -124,7 +124,7 @@ import { setFleeSources, AFLOAT } from './gen-mesh/motion.ts';
 import { WorldLightning } from './WorldLightning.ts';
 import { worldArrivalPose } from './arrival-shot.ts';
 import { anyPersonInView } from './people-in-view.ts';
-import { setAssetLoader } from './gen-mesh/gltf-assets.ts';import { worldResolution, rendererName, softwareRenderer } from './adaptive-resolution.ts';import { browserQuality, stillMayFreeze } from './quality-tier.ts';import { WorldDistanceDetail } from './WorldDistanceDetail.ts';import { WorldMeshLod, PHONE_MESH_LOD, DESKTOP_MESH_LOD, workerSimplifier, type Simplifier } from './WorldMeshLod.ts';import { WorldFarStandIns, PHONE_STAND_INS, rendererSnapshotter } from './WorldFarStandIns.ts';import { captureTexturePreparation, fitTextures, compileSceneAsync, setTextureRenderer, warmReadyProgramMetadata } from './gen-mesh/texture-budget.ts';
+import { pictureLoader, setAssetLoader } from './gen-mesh/gltf-assets.ts';import { worldResolution, rendererName, softwareRenderer } from './adaptive-resolution.ts';import { browserQuality, stillMayFreeze } from './quality-tier.ts';import { WorldDistanceDetail } from './WorldDistanceDetail.ts';import { WorldMeshLod, PHONE_MESH_LOD, DESKTOP_MESH_LOD, workerSimplifier, type Simplifier } from './WorldMeshLod.ts';import { WorldFarStandIns, PHONE_STAND_INS, rendererSnapshotter } from './WorldFarStandIns.ts';import { captureTexturePreparation, compileSceneAsync, setTextureRenderer, warmReadyProgramMetadata } from './gen-mesh/texture-budget.ts';
 // P1 phones: the god panel and the constitution card are lazy chunks, mounted once the arrival card has gone (20 s cap), or
 // at once when the landing URL carries something for the panel (#join, #approve/…, an offer or pairing link, a preview)
 import { GodPanel } from './god-ui/god-panel-part.tsx';   // #6356: in its own boundary
@@ -764,14 +764,15 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // #5957: programs linked by the card's end and ten seconds later (one made after the card links alone and can stall a
     // frame); read by tools/speed/profile-arrival.mjs.
     void whenMarked('card-done').then(()=>{if(abort.signal.aborted)return;const out={atCard:renderer.info.programs?.length??0,later:null as number|null,checkShaderErrors:renderer.debug.checkShaderErrors};(window as unknown as {__arrivalPrograms?:typeof out}).__arrivalPrograms=out;setTimeout(()=>{if(!abort.signal.aborted)out.later=renderer.info.programs?.length??0;},10_000);});
-    const floaters = new FloaterView(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures });
-    const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;
+    const bodyLoader = pictureLoader(loader);   // Souls' pictures, once and not kept decoded (#10667)
+    const floaters = new FloaterView(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader: bodyLoader });
+    const bodyModels=new WorldBodyModels(bodyLoader,problem);bodyModels.held=peopleLater;
     let capturedPlatforms:readonly PlatformFloor[]|null=null;
     let currentPlatforms:{worldId:string;platforms:PlatformFloor[]}|null=null;
     if(oldViews())void fetch(apiPath('/v1/edge/platforms'),{signal:abort.signal}).then(r=>r.ok?r.json():null).then(meta=>{
       if(!abort.signal.aborted&&meta?.contract==='eden-edge/1'&&meta.active===true&&meta.provenance?.contract==='render-platforms/1'&&typeof meta.worldId==='string')currentPlatforms={worldId:meta.worldId,platforms:parsePlatformFloors(meta.platforms)};
     }).catch(()=>{});
-    const kin = new KinScenery(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures });
+    const kin = new KinScenery(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader: bodyLoader });
     let templates: Awaited<ReturnType<typeof loadTemplates>> = Object.assign([],{stableOrder:PEOPLE});
     type TemplateLoad={promise:Promise<void>;resolve:()=>void;reject:(error:Error)=>void;failed:boolean};
     const templateLoads=new Map<string,TemplateLoad>();
