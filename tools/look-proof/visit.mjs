@@ -12,7 +12,7 @@ import { browsersPath, resolvePlaywright } from '../playtest/lib/platform.mjs';
 import { serveBuild } from './serve.mjs';
 import { WALKS } from './visit-places.mjs';
 
-const { values: o } = parseArgs({ options: { world: { type: 'string' }, form: { type: 'string', default: 'computer' }, hours: { type: 'string', default: '12:00,17:10,18:15,22:30' }, arms: { type: 'string', default: 'live,here' }, out: { type: 'string' }, limit: { type: 'string', default: '440' }, survey: { type: 'boolean', default: false } } });
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, form: { type: 'string', default: 'computer' }, hours: { type: 'string', default: '12:00,17:10,18:15,22:30' }, arms: { type: 'string', default: 'live,here' }, out: { type: 'string' }, limit: { type: 'string', default: '460' }, survey: { type: 'boolean', default: false } } });
 const here = (p) => fileURLToPath(new URL(p, import.meta.url)), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a.map((x) => typeof x === 'string' ? x : JSON.stringify(x))), out = resolve(o.out), phone = o.form === 'phone'; mkdirSync(out, { recursive: true });
 browsersPath(); const { chromium } = resolvePlaywright(); let browser = null;
 const stop = setTimeout(async () => { say('time is up'); await browser?.close().catch(() => {}); process.exit(3); }, Number(o.limit) * 1000);
@@ -28,20 +28,23 @@ const place = (p) => { const w = window.__soulsEntity; w.camera.position.set(...
 const W = WALKS[o.world], notes = [];
 try {
   browser = await chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'] });
+  let first = true;
   for (const hour of o.hours.split(',')) for (const arm of o.arms.split(',')) {
     const ctx = await browser.newContext({ ...FORMS[o.form], serviceWorkers: 'block', colorScheme: 'light', reducedMotion: 'no-preference' }), served = arm === 'here' ? await serveBuild(ctx, { world: W.address, dist: here('../../apps/web/dist') }) : null, tab = await ctx.newPage(), errors = []; tab.setDefaultTimeout(90_000);
     tab.on('pageerror', (e) => errors.push(`error ${String(e).slice(0, 200)}`)); tab.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
     // the look: on in this build on a computer; a phone gets what the build gives it by itself
-    const q = new URLSearchParams({ hour, weather: 'clear', ...(arm === 'here' && !phone ? { look: 'next' } : {}) }), began = Date.now();
-    await tab.goto(`${W.address}?${q}`.replaceAll('%3A', ':'), { waitUntil: 'commit', timeout: 60_000 }); await tab.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0 && window.__soulsEntity, null, { polling: 100 });
-    const card = await tab.evaluate(() => Math.round(performance.getEntriesByName('sim:card-done')[0].startTime)); await tab.waitForTimeout(1200);
-    const name = (p) => join(out, `${o.world}-${o.form}-${hour.replace(':', '')}-${p}-${arm}.jpg`), pic = (p) => tab.screenshot({ path: name(p), type: 'jpeg', quality: 88 }); await pic('0-first'); await tab.waitForTimeout(5000); await pic('1-arrival');
+    const q = { hour, weather: 'clear', ...(arm === 'here' && !phone ? { look: 'next' } : {}) }, began = Date.now(), open = async (more) => {
+    await tab.goto(`${W.address}?${new URLSearchParams({ ...q, ...more })}`.replaceAll('%3A', ':').replaceAll('%2C', ','), { waitUntil: 'commit', timeout: 60_000 }); await tab.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0 && window.__soulsEntity, null, { polling: 100 });
+      return tab.evaluate(() => Math.round(performance.getEntriesByName('sim:card-done')[0].startTime)); };
+    const name = (p) => join(out, `${o.world}-${o.form}-${hour.replace(':', '')}-${p}-${arm}.jpg`), pic = (p) => tab.screenshot({ path: name(p), type: 'jpeg', quality: 88 }); let card = null; const shown = W.places.filter((p) => !p.hours || p.hours.includes(hour));
+    if (first || o.survey) { card = await open({}); await tab.waitForTimeout(1200); await pic('0-first'); await tab.waitForTimeout(5000); await pic('1-arrival'); }
     if (o.survey) { say(o.world, 'camera', await tab.evaluate(() => { const w = window.__soulsEntity, r = (v) => v.toArray().map((x) => +x.toFixed(1)); return { eye: r(w.camera.position), at: r(w.controls.target), layer: Object.keys(w.layer).slice(0, 60) }; }));
       const list = await tab.evaluate(() => { const w = window.__soulsEntity, m = w.layer.model, all = []; for (const e of m.entities.values()) { const p = m.worldPose(e), d = m.resolvedDef(e.def); all.push([e.id, e.name ?? '', e.def, +p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1), +(p.yaw ?? 0).toFixed(2), e.in?.parent ?? '', (d?.tags ?? []).slice(0, 4).join(' ')]); } return { extent: m.ground().extent, all }; });
       writeFileSync(join(out, `${o.world}-layout.json`), JSON.stringify(list)); say(o.world, 'things', list.all.length, 'extent', list.extent); }
     const row = { world: o.world, form: o.form, hour, arm, card, ready: Date.now() - began, places: {} };
-    for (const p of W.places) { if (p.hours && !p.hours.includes(hour)) continue; await tab.evaluate(place, p); await tab.waitForTimeout(1600); await pic(p.name); row.places[p.name] = await tab.evaluate(flicker); }
+    row.placed = await open({ eye: shown[0].eye.join(','), at: shown[0].at.join(',') }); await tab.waitForTimeout(3000);
+    for (const p of shown) { await tab.evaluate(place, p); await tab.waitForTimeout(1600); await pic(p.name); row.places[p.name] = await tab.evaluate(flicker); const off = await tab.evaluate((p) => Math.hypot(...window.__soulsEntity.camera.position.toArray().map((v, i) => v - p.eye[i])), p); if (off > 1) row.places[p.name].off = +off.toFixed(1); }
     row.look = await tab.evaluate(() => { let n = 0; let s = window.__soulsEntity.layer.group; while (s.parent) s = s.parent; s.traverse((x) => { if (/^look/.test(x.name)) n++; }); return n; });
-    row.errors = [...new Set(errors)].slice(0, 6); if (served?.fromSite.length) row.fromSite = [...new Set(served.fromSite)].slice(0, 5); notes.push(row); writeFileSync(join(out, `${o.world}-${o.form}-${o.hours.replaceAll(/[:,]/g, '')}.json`), JSON.stringify(notes, null, 1)); say('VISIT', row, 'load', loadavg()[0].toFixed(0)); await ctx.close();
+    row.errors = [...new Set(errors)].slice(0, 6); if (served?.fromSite.length) row.fromSite = [...new Set(served.fromSite)].slice(0, 5); notes.push(row); writeFileSync(join(out, `${o.world}-${o.form}-${o.hours.replaceAll(/[:,]/g, '')}.json`), JSON.stringify(notes, null, 1)); say('VISIT', row, 'load', loadavg()[0].toFixed(0)); await ctx.close(); if (arm === o.arms.split(',').at(-1)) first = false;
   }
 } catch (e) { say('FAILED', String(e?.stack ?? e).slice(0, 900)); process.exitCode = 1; } finally { clearTimeout(stop); await browser?.close().catch(() => {}); }
