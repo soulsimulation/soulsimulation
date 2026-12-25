@@ -44,8 +44,9 @@ export class StreamPlayer {
 registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: pathToFileURL(fake).href, shortCircuit: true } : next(s, c)) });
 
 const HOUR = 3600e6, node = (k: number, kind: string) => new Map<number, unknown>([[1, [new Uint8Array(16).fill(k), 1]], [2, kind]]);
-/** Part 1 takes the old thing away: the copy after it has the world alone. */
-(globalThis as { __copy?: (n: number) => Uint8Array }).__copy = (n) => encode(n < 2 ? [node(7, 'world'), node(8, 'old')] : [node(7, 'world')]);
+/** Part `takes` takes the old thing away: the copy after it has the world alone. */
+let takes = 1;
+(globalThis as { __copy?: (n: number) => Uint8Array }).__copy = (n) => encode(n <= takes ? [node(7, 'world'), node(8, 'old')] : [node(7, 'world')]);
 type Told = { at: number; t: string; kinds?: string[]; number?: number; message?: string };
 let pages = 0;
 
@@ -85,6 +86,21 @@ test('a world where little happens: the first picture has nothing the world took
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.pictures.map((m) => m.kinds), [['world']], 'one picture, without the old thing');
   assert.deepEqual(r.parts, [2], 'the newest part is played as a part: from it the page has its time');
+});
+
+test('the last thing that happened, hours ago, took a thing away: the first picture has it no more', async () => {
+  takes = 2;
+  try {
+    const r = await open([1 * HOUR, 2 * HOUR, 3 * HOUR], 8 * HOUR, played(2));
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(r.told.filter((m) => m.t === 'snapshot' || m.t === 'part').map((m) => m.kinds ?? m.number), [['world'], 2], 'the picture first, then the part it is from');
+    const late = await open([1 * HOUR, 2 * HOUR, 3 * HOUR], 8 * HOUR, played(2), (n) => (n === 2 ? new Promise((go) => setTimeout(go, 3000)) : undefined));
+    assert.deepEqual(late.pictures.map((m) => m.kinds), [['world', 'old']], 'that part does not come: the picture as far as the others came');
+    assert.ok(late.pictures[0]!.at >= 1900 && late.pictures[0]!.at < 2900, `after two seconds (${Math.round(late.pictures[0]!.at)} ms)`);
+    assert.deepEqual(late.parts, [2], 'which says what it changed once it is there');
+    const now = 3 * HOUR, recent = await open([1 * HOUR, 2 * HOUR, now], now, played(2));
+    assert.deepEqual(recent.pictures.map((m) => m.kinds), [['world', 'old']], 'taken away just now: the page sees it go');
+  } finally { takes = 1; }
 });
 
 test('something happens again after hours: the old parts are in the first picture, the last seconds are played', async () => {

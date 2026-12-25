@@ -15,6 +15,7 @@ jobs:
         with: { node-version: 24 }
       - run: |
           corepack enable; pnpm install --frozen-lockfile > /tmp/i.log 2>&1 || { tail -30 /tmp/i.log; exit 1; }
+          node tools/assets/pull.mjs --set web,runtime --quiet > /tmp/a.log 2>&1 || { tail -30 /tmp/a.log; exit 1; }
           bad=0; (cd apps/web; npx tsc --noEmit -p .) || bad=1
           node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/*.test.ts apps/web/src/v2-engine/source/*.test.ts apps/web/src/god-ui/fresh-build.test.ts apps/web/src/camera/*.test.ts > /tmp/t.log 2>&1 || bad=1
           grep -E '^(not ok|# (tests|pass|fail)|✖|ℹ (tests|pass|fail))' /tmp/t.log | sort -u | head -60; sed -n '/failing tests/,$p' /tmp/t.log | head -150
