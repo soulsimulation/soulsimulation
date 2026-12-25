@@ -1,9 +1,10 @@
 //! Served: an undo of land that an edit shaped asks what an edit of it is asked, of what stands there by now (#10541). It
 //! raises no ground through a building in a pit and takes none from under a thing on a hill: that ground stays, named with
-//! what stands there, and so does what the edit had lifted with it.
+//! what stands there, and so does what the edit had lifted with it. Nor does an undo put a thing back into a hill that a
+//! newer edit made where it stood, or over a pit.
 use super::undo_after::{Yard, does, walks};
 use super::*;
-use sim::ground::scene::F_TILES;
+use sim::ground::scene::{F_OUTLINE, F_TILES};
 use std::collections::BTreeSet;
 
 /// The middle of the land that is shaped, m: open ground far from what the test world has.
@@ -194,5 +195,104 @@ fn an_undo_by_name_sinks_nothing_into_land_that_a_newer_edit_shaped() {
     y.undone(&Asked::UndoOf(first));
     assert!(y.tiles() == flat, "the old ground, to the bit");
     assert_eq!(high(), 0, "and it stands on it");
+    drop(y.served);
+}
+
+/// Two stools, one moved off and one taken away; then a hill where they stood. The undos that name the older edits leave
+/// both as they are, named with the ground: neither is in the hill. The hill gone, the same undos put them back.
+#[test]
+fn an_undo_by_name_puts_nothing_back_into_a_newer_hill() {
+    let y = yard("undo-into-hill");
+    let [x, z] = HERE.map(|v| v * 1000);
+    let [moved, taken] = [3_000, -3_000].map(|dx| y.place("eden:stool", [x + dx, z]));
+    let flat = y.tiles();
+    let one = |op: Op| {
+        let got = y.ask(&Asked::Batch(vec![op], None));
+        assert_eq!(got.kind, 1, "{got:?}");
+        got.entries[0]
+    };
+    let was = where_is(&y.w, moved).2;
+    let away = v3(was.x, 0, was.z + (WIDE + 4) * 1_000_000);
+    let at = Spot {
+        slot: None,
+        position: away,
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: y.w.ground,
+            height: 0,
+        },
+    };
+    let node = Ref::Node(moved);
+    let moves = one(Op::Move { node, at });
+    let node = Ref::Node(taken);
+    let takes = one(Op::Remove { node });
+    let (hill, _) = y.shapes(600);
+    let high = y.tiles();
+    assert!(high != flat);
+
+    let ground = y.w.ground;
+    for (edit, left) in [
+        (moves, (moved, "place", None, "with", Some(ground))),
+        (takes, (taken, "there", None, "with", Some(ground))),
+    ] {
+        let got = y.ask(&Asked::UndoOf(edit));
+        println!("SHAPED back into a hill: {got:?}");
+        assert_eq!((got.kind, said(&got)), (1, [left].into()));
+    }
+    assert!(y.tiles() == high && where_is(&y.w, moved).2 == away);
+    y.undone(&Asked::UndoOf(hill));
+    assert!(y.tiles() == flat, "the old ground, to the bit");
+    y.undone(&Asked::UndoOf(moves));
+    y.undone(&Asked::UndoOf(takes));
+    assert_eq!(where_is(&y.w, moved).2, was);
+    assert_eq!(where_is(&y.w, taken).2.y, 0, "both stand on it");
+    drop(y.served);
+}
+
+/// An edit of a landform that is there already: its land, and its place's outline. A newer hill on that land keeps the
+/// land, and so the outline, which says what the land is, stays too; the hill gone, both go back.
+#[test]
+fn a_places_shape_stays_with_the_ground_it_was_changed_with() {
+    let y = yard("undo-outline");
+    let (_, place) = y.shapes(300);
+    let outline = || {
+        let (copy, _) = served_copy(&y.w);
+        let tree = copy.tree();
+        let n = tree.node(tree.handle(place).unwrap()).unwrap();
+        n.fields()[&F_OUTLINE].clone()
+    };
+    let (first, narrow) = (y.tiles(), outline());
+    let (copy, _) = served_copy(&y.w);
+    let (ops, _) = slow_edit::land_ops(&copy, y.w.ground, HERE.into(), WIDE, 300, None);
+    let mut ops: Vec<Op> = ops.into_iter().skip(1).collect();
+    let Value::Array(mut wide) = narrow.clone() else {
+        panic!("corners")
+    };
+    let Value::Array(corner) = &mut wide[0] else {
+        panic!("a corner")
+    };
+    corner[0] = Value::Uint(((HERE[0] - WIDE - 2) * 1000) as u64);
+    ops.push(Op::Set {
+        node: Ref::Node(place),
+        field: F_OUTLINE,
+        to: Value::Array(wide.clone()),
+    });
+    let got = y.ask(&Asked::Batch(ops, None));
+    assert_eq!(got.kind, 1, "{got:?}");
+    let grown = got.entries[0];
+    let (hill, _) = y.shapes_at([HERE[0] + 13, HERE[1]], 5, 400);
+
+    let got = y.ask(&Asked::UndoOf(grown));
+    println!("SHAPED a place's outline with its ground: {got:?}");
+    let ground = y.w.ground;
+    let left = [
+        (ground, "field", Some(F_TILES), "changed", None),
+        (place, "field", Some(F_OUTLINE), "with", Some(ground)),
+    ];
+    assert_eq!((got.kind, said(&got)), (1, left.into()));
+    assert!(outline() == Value::Array(wide), "it says what is there");
+    y.undone(&Asked::UndoOf(hill));
+    y.undone(&Asked::UndoOf(grown));
+    assert!(y.tiles() == first && outline() == narrow);
     drop(y.served);
 }
