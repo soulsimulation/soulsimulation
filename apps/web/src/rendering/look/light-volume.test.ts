@@ -76,6 +76,10 @@ void test('a lamp that bobs stays where it was counted, across any line and in a
   assert.ok(moves > 15 && moves < 21, `${moves}`);
   assert.equal(atRest([{ ...counted[2], x: 5.1 }], counted)[0].x, 5.1, 'a published light by its exact place');
   assert.equal(atRest([at(0, 1.24, 2)], counted)[0].weight, 2, 'a larger body is another lamp');
+  // each weighs what it is against the mean of those there: while they come in one after another, no old weight may stay
+  const size = (i: number) => 2 - i * 0.012, weigh = (n: number) => { const mean = Array.from({ length: n }, (_, i) => size(i) ** 2).reduce((s, v) => s + v, 0) / n; return Array.from({ length: n }, (_, i) => at(i * 3, 0, size(i) ** 2 / mean)); };
+  let come: VolumeLamp[] = []; for (let n = 10; n <= 110; n += 10) come = atRest(weigh(n), come); const sum = (l: VolumeLamp[]) => l.reduce((s, x) => s + x.weight, 0);
+  assert.ok(Math.abs(sum(come) / sum(weigh(110)) - 1) < 0.005);
   assert.equal(atRest([at(0, 1.24), at(0, 1.3)], counted).filter((l) => l === counted[0]).length, 1, 'each place once');
 });
 

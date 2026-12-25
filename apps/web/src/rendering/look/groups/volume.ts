@@ -169,13 +169,13 @@ const STILL = 0.15;
 /** Each lamp where it was `counted`, for as long as it is that near: one that bobs or sways is not added up again and again. The
  *  order may differ (InstanceOrder.ts). A published light goes by its exact place, the one the painted map knows it by. */
 export function atRest(all: readonly VolumeLamp[], counted: readonly VolumeLamp[]): VolumeLamp[] {
-  const left: (VolumeLamp | null)[] = [...counted], near = (a: VolumeLamp, b: VolumeLamp | null | undefined) => !!b && a.from === 'subject' && b.from === 'subject' && Math.abs(a.weight - b.weight) <= 0.1 && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= STILL;
+  const left: (VolumeLamp | null)[] = [...counted], near = (a: VolumeLamp, b: VolumeLamp | null | undefined) => !!b && a.from === 'subject' && b.from === 'subject' && Math.abs(a.weight - b.weight) <= 0.005 && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= STILL;
   const take = (i: number) => { const l = left[i]!; left[i] = null; return l; }, out = all.map((l, i) => near(l, left[i]) ? take(i) : l);
   return out.map((l, i) => { if (l !== all[i] || l.from !== 'subject') return l; const k = left.findIndex((c) => near(l, c)); return k < 0 ? l : take(k); });
 }
 let counted: VolumeLamp[] = [];
 const standing = (all: readonly VolumeLamp[]) => (counted = atRest(all, counted));
-const lampsKey = (of: readonly VolumeLamp[]) => of.map((l) => `${lightKey(l)},${l.weight.toFixed(1)}`).sort().join(' ');
+const lampsKey = (of: readonly VolumeLamp[]) => of.map((l) => `${lightKey(l)},${l.weight.toFixed(2)}`).sort().join(' ');
 function forget() {
   uniforms.uVolume.value?.dispose(); uniforms.uVolume.value = null; uniforms.uVolumeLight.value.setRGB(0, 0, 0);
   if (lamps.length) version++;
