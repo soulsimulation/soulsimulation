@@ -9,8 +9,8 @@
 //
 // Without --slugs it walks every listed world whose page config carries `v2Stream` (moved to the new engine).
 // A world fails on any failed step, any console error on the page's own origin, or any 4xx/5xx answered by the page's own
-// origin (ALLOW below is the only exception). Per world: <out>/<slug>/verdict.json and one screenshot per step;
-// <out>/summary.json for the run. Exit 0 = every world and site probe passed, 1 = something failed, 2 = usage.
+// origin. The only exceptions: ALLOW below, and a file of the world's own that its creator took away (settleUploads).
+// Per world: <out>/<slug>/verdict.json and one screenshot per step; <out>/summary.json for the run. Exit 0 = every world and site probe passed, 1 = something failed, 2 = usage.
 // Playwright comes from apps/web (ship/browser.mjs; SHIP_PLAYWRIGHT_FROM overrides). SHIP_GPU=<label> uses the release
 // eyes' hardware GL launch; unset, Playwright's own Chromium, headless.
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
+import { keepNodes, namesOf, sortErrors, uploadOf } from '../../world-launcher/deploy/ship/walk.mjs';
 import { changelogAnchors, releaseAnchor } from '../../world-launcher/feed.mjs';
 import { ARRIVAL_CATCH_MS } from '../../../apps/web/src/arrival-catching.ts';
 
@@ -89,6 +90,19 @@ export async function settleMisses(held, reads, { nowDay = Infinity, eventful })
   }
   return out;
 }
+
+/** A step's 404s for uploads of the world's own, and the browser's own lines about them (`met`: walk.mjs sortErrors), settled
+ *  against the world as it is now: `ask(files)` says who names each of them there (walk.mjs namesOf). A file that nothing names
+ *  any more was taken away by the world's creator: a moment of the past still asks for it, and there is nothing to mend in
+ *  the page. It comes back in `retired`, a loud note. One that is still named, or that nobody could be asked about, stays an error.
+ *  What this cannot tell apart: a file that was never there and that only the replayed moment names is a note as well. */
+export async function settleUploads(met, ask) {
+  const files = [...new Set(met.filter((x) => x.status === 404).map((x) => x.file))];
+  return sortErrors(met, files.length ? await ask(files).catch(() => null) : {});
+}
+
+/** The note about files a creator took away, in one line. */
+export const retiredLine = (files) => `${files.length} file(s) of the world's own not there (404) that the world as it is now names nowhere: ${files.join(', ')}`;
 
 /** #6555: what a served asset manifest must not hold: a key named sourcePath or localPath, or a string value that
  *  starts with `/` or `~` (a folder path). Names what was found, never the value. */
@@ -253,7 +267,8 @@ async function walkWorld(browser, origin, slug, dir) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });   // #9874: the link button says Copied only when the link was copied
   const host = new URL(origin).host;
-  let errs = [], held = [];
+  let errs = [], held = [], uploads = [];
+  const ownUpload = (url) => uploadOf(url, `${origin}/w/${slug}/`);
   // Day indexes read, per history base: day -> the last status. A 404 for one is held to the step's end (walkBackMiss).
   const reads = new Map(), events = new Map();
   const dayPath = (url) => { try { const u = new URL(url); return u.host === host && DAY_INDEX.test(u.pathname) ? u.pathname : null; } catch { return null; } };
@@ -266,8 +281,8 @@ async function walkWorld(browser, origin, slug, dir) {
     page.on('console', (m) => {
       if (m.type() !== 'error' || new URL(page.url()).host !== host) return;
       const line = `console: ${m.text().slice(0, 200)}${m.location()?.url ? ` (${m.location().url.replace(origin, '').slice(0, 120)})` : ''}`;
-      const p = /^Failed to load resource/.test(m.text()) && dayPath(m.location()?.url ?? '');
-      if (p) held.push({ path: p, line }); else errs.push(line);
+      const p = /^Failed to load resource/.test(m.text()) && dayPath(m.location()?.url ?? ''), file = ownUpload(m.location()?.url ?? '');
+      if (p) held.push({ path: p, line }); else if (file) uploads.push({ say: line, console: m.text(), file }); else errs.push(line);
     });
     page.on('pageerror', (e) => { if (new URL(page.url()).host === host) errs.push(`pageerror: ${String(e?.message ?? e).slice(0, 200)}`); });
     page.on('response', (r) => {
@@ -280,7 +295,9 @@ async function walkWorld(browser, origin, slug, dir) {
         reads.get(d[1]).set(Number(d[2]), x.status);
         if (x.status === 404) { held.push({ path: x.path, line: `${x.status} ${x.method} ${x.path}` }); return; }
       }
-      if (badResponse(x)) errs.push(`${x.status} ${x.method} ${x.path}`);
+      const file = x.method === 'GET' && x.status === 404 ? ownUpload(r.url()) : null;
+      if (file) uploads.push({ say: `${x.status} ${x.method} ${x.path}`, status: x.status, file });
+      else if (badResponse(x)) errs.push(`${x.status} ${x.method} ${x.path}`);
     });
   };
   ctx.on('page', watch);
@@ -296,6 +313,22 @@ async function walkWorld(browser, origin, slug, dir) {
   const view = async (p = page) => { const v = await look(p); if (v.tick != null && (!seen || v.tick > seen.tick)) seen = { tick: v.tick, at: Date.now() }; return v; };
   const notLoaded = (p = page) => p.evaluate(() => [...document.querySelectorAll('.warn, [role=status], .explore-note')].map((e) => e.textContent?.trim() ?? '').find((t) => /could not be loaded|temporarily unavailable/i.test(t)) ?? null).catch(() => null);
   const until = async (fn, ms, every = 250) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await sleep(every); } return null; };
+  // Who names these files in the world as it is now: asked of a page of its own, opened live, for this one may show the past.
+  // It opens from the world's last base state and is then told what changed since: asked once it is Live, and while a name stands, again.
+  const namedNow = async (files) => {
+    const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      await c.addInitScript(keepNodes);
+      const now = await c.newPage(); await now.goto(`${origin}/w/${slug}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      if (!await until(async () => { const v = await look(now); return v.pres === 'live' && v.pill === 'Live'; }, 90000)) return null;
+      let names = null;
+      for (const end = Date.now() + 30000; Date.now() < end;) {
+        await sleep(5000); names = await Promise.race([now.evaluate(namesOf, files).catch(() => null), sleep(20000).then(() => null)]);
+        if (names && files.every((f) => !names[f].length)) break;
+      }
+      return names;
+    } finally { await c.close().catch(() => {}); }
+  };
   // A world whose page never loaded has nothing to click: its remaining steps are skipped (and fail the world) instead
   // of each waiting out its own timeouts, so one stuck world costs its load step, not 20 minutes.
   let loadFailed = false;
@@ -306,16 +339,20 @@ async function walkWorld(browser, origin, slug, dir) {
       steps.push(s); console.log(`[${slug}] skip ${name}: ${why}`);
       return s;
     }
-    current = name; errs = []; held = []; const t0 = Date.now(); let detail = null, ok = true;
+    current = name; errs = []; const t0 = Date.now(); let detail = null, ok = true;
     try { detail = (await fn()) ?? null; } catch (e) { ok = false; detail = String(e?.message ?? e).split('\n')[0].slice(0, 240); }
     await sleep(300);
     const h = held; held = [];
     errs.push(...await settleMisses(h, reads, { nowDay: nowDay(), eventful }));
+    const u = uploads; uploads = [];
+    const { errors: missing, retired } = await settleUploads(u, namedNow);
+    errs.push(...missing);
     const shot = `${String(steps.length + 1).padStart(2, '0')}-${name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.png`;
     await page.screenshot({ path: join(dir, shot) }).catch(() => {});
-    const s = { name, ok: ok && errs.length === 0, ms: Date.now() - t0, detail, errors: [...new Set(errs)], shot };
+    const s = { name, ok: ok && errs.length === 0, ms: Date.now() - t0, detail, errors: [...new Set(errs)], ...(retired.length ? { retired } : {}), shot };
     steps.push(s); const shown = brief(s.errors);
     console.log(`[${slug}] ${s.ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}${shown.length ? ` [${shown.join(' | ')}]` : ''}`);
+    if (retired.length) console.log(`[${slug}] NOTE ${name}: ${retiredLine(retired)}`);
     if (glLost === name) console.log(`[${slug}] ${GL_LOST} during "${name}"`);
     return s;
   };
@@ -531,6 +568,7 @@ export async function main(argv = process.argv.slice(2)) {
   console.log(`\ncontrols: ${ok ? 'PASS' : 'FAIL'}`);
   for (const p of site) if (!p.ok) console.log(`  site: ${p.method} ${p.path} -> ${p.status}, want ${p.want}`);
   for (const w of worlds) for (const f of w.failures) console.log(`  ${w.slug}: ${f}`);
+  for (const w of worlds) for (const x of w.steps ?? []) if (x.retired) { const line = `${w.slug}, ${x.name}: ${retiredLine(x.retired)}`; console.log(`  NOTE ${line}`); if (process.env.GITHUB_ACTIONS) console.log(`::warning::${line}`); }
   // in the release run, the annotation says it in one line: a runner fault, not a code fault
   if (process.env.GITHUB_ACTIONS) for (const w of worlds) if (w.glLost) console.log(`::error::${w.failures[0]}`);
   console.log(`summary: ${join(out, 'summary.json')}`);
