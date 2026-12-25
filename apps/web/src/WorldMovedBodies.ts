@@ -21,12 +21,12 @@ const JUMP = 1_000;
 const LAID_AGAIN = 2_000;
 /** A look that did not load is asked for again after so long, ms of the viewer's time. */
 const LOOK_AGAIN = 30_000;
-/** How far the drawn ground may be from the world's, m, for a body to be in the picture. */
+/** How far the ground may be from where it was last read, m, for a body to be in the picture. */
 const UNEVEN = 1;
 /** One without a walk that was put this much over the ground, m, is on something: a table, a roof. The world's own measure. */
 const UP = 0.25;
 
-type Drawn = { root: THREE.Group; look: string | null; size: string; stand: THREE.Object3D | null; creature: Creature | null; seen: boolean; ask: number; floor: boolean; placed: boolean; ground: Ground };
+type Drawn = { root: THREE.Group; look: string | null; size: string; stand: THREE.Object3D | null; creature: Creature | null; seen: boolean; ask: number; floor: boolean; placed: boolean; ground: Ground; /** How far over the world's height it is drawn, m, and when and at what height that was read. */ off: number; offAt: number; offY: number };
 
 export class WorldMovedBodies {
   readonly group = new THREE.Group();
@@ -66,13 +66,16 @@ export class WorldMovedBodies {
       let d = this.drawn.get(b.id);
       if (d && (d.look !== b.look || d.size !== size)) { this.drop(b.id, d); d = undefined; }
       if (!d) this.drawn.set(b.id, d = this.begin(b, size));
-      if (d.floor !== !!b.floor) { d.floor = !!b.floor; d.seen = false; }
-      if (d.placed !== !!b.placed) { d.placed = !!b.placed; d.seen = false; }
+      if (d.floor !== !!b.floor) { d.floor = !!b.floor; d.seen = false; d.offAt = -Infinity; }
+      if (d.placed !== !!b.placed) { d.placed = !!b.placed; d.seen = false; d.offAt = -Infinity; }
       if (now >= d.ask) this.dress(d, b);
       const tall = Math.max(...b.size_mm) / 1000;
-      // one put into a hill by a wrong height stands on the hill, as high as that is
-      this.ball.center.set(x, (d.placed ? d.ground(x, z, s.y / 1000) : s.y / 1000) + tall / 2, z); this.ball.radius = tall + UNEVEN;
-      const visible = this.ball.center.distanceTo(this.eye) < FAR && this.view.intersectsSphere(this.ball);
+      // In the picture or not by where it is drawn: the world's height may be metres off that (a sand patch lying high over
+      // the flat, a thing put into a hill). By how much is read now and then, not in every frame for all of them.
+      const near = this.ball.center.set(x, s.y / 1000, z).distanceTo(this.eye) < FAR;
+      if (near && (now - d.offAt >= LAID_AGAIN || Math.abs(s.y / 1000 - d.offY) > UP)) { d.offAt = now; d.offY = s.y / 1000; d.off = d.ground(x, z, d.offY) - d.offY; }
+      this.ball.center.y += d.off + tall / 2; this.ball.radius = tall + UNEVEN;
+      const visible = near && this.view.intersectsSphere(this.ball);
       d.root.visible = visible;
       if (!visible) { d.seen = false; continue; }
       if (d.creature) {
@@ -100,7 +103,7 @@ export class WorldMovedBodies {
     // On a floor of its own the world's height, as for a Soul's feet: the page knows only the terrain, under it or over it.
     // Asked at each call, by the body and by its feet, so both follow when it is put on another.
     const ground: Ground = (x, z, y) => { if (d.floor) return y; const on = this.ground(x, z, y); return d.placed && y - on > UP ? y : on; };
-    const root = new THREE.Group(), d: Drawn = { root, look: b.look, size, stand: this.standIn(b), creature: null, seen: false, ask: b.look ? 0 : Infinity, floor: !!b.floor, placed: !!b.placed, ground };
+    const root = new THREE.Group(), d: Drawn = { root, look: b.look, size, stand: this.standIn(b), creature: null, seen: false, ask: b.look ? 0 : Infinity, floor: !!b.floor, placed: !!b.placed, ground, off: 0, offAt: -Infinity, offY: 0 };
     root.name = `moved:${b.kind}`; root.add(d.stand!); this.group.add(root);
     return d;
   }
