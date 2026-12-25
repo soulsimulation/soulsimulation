@@ -4,10 +4,17 @@
 import * as THREE from 'three';
 import { fbm, playaPatch, playaVein } from '../../../../packages/generators/src/desert.ts';
 
-const PLAYA = { crust: '#c5c6c6', dust: '#aaa392', vein: '#a69c87', grass: '#a89d78' };
+type Tones = { crust: string; dust: string; vein: string; grass: string };
+/** The palettes that are mottled so, each in its own tones: the pale crusted playa, and the reddish clay above an old shore. */
+const TONES: Record<string, Tones> = {
+  playa: { crust: '#c5c6c6', dust: '#aaa392', vein: '#a69c87', grass: '#a89d78' },
+  clay: { crust: '#b39c83', dust: '#8e735a', vein: '#87705a', grass: '#857b58' },
+};
+export const mottled = (palette: string | undefined) => !!palette && palette in TONES;
 const C = new Map<string, THREE.Color>();
 export const col = (h: string) => { let c = C.get(h); if (!c) { c = new THREE.Color(h); C.set(h, c); } return c; };
-export function playaMottle(c: THREE.Color, x: number, z: number) {
+export function playaMottle(c: THREE.Color, x: number, z: number, palette = 'playa') {
+  const PLAYA = TONES[palette];
   const p = playaPatch(x, z);
   if (p > 0) c.lerp(col(PLAYA.crust), Math.min(1, p * 1.3) * 0.45); else c.lerp(col(PLAYA.dust), Math.min(1, -p * 1.3) * 0.2);
   const v = playaVein(x, z);
@@ -15,12 +22,12 @@ export function playaMottle(c: THREE.Color, x: number, z: number) {
   const k = 1 + (fbm(x, z, 7, 2, 61) - 0.5) * 0.09; c.r = Math.min(1, c.r * k); c.g = Math.min(1, c.g * k); c.b = Math.min(1, c.b * k);
 }
 /** Mottle `n` vertices: rgb (doubles, the unmottled colours) and xz in, float colours out (what sectorMesh stores). */
-export function mottleColors(rgb: Float64Array, xz: Float64Array, out: Float32Array, idx: Uint32Array) {
+export function mottleColors(rgb: Float64Array, xz: Float64Array, out: Float32Array, idx: Uint32Array, palette = 'playa') {
   const c = new THREE.Color();
   for (let k = 0; k < idx.length; k++) {
     const i = idx[k];
     c.r = rgb[i * 3]; c.g = rgb[i * 3 + 1]; c.b = rgb[i * 3 + 2];
-    playaMottle(c, xz[i * 2], xz[i * 2 + 1]);
+    playaMottle(c, xz[i * 2], xz[i * 2 + 1], palette);
     out[i * 3] = c.r; out[i * 3 + 1] = c.g; out[i * 3 + 2] = c.b;
   }
 }
