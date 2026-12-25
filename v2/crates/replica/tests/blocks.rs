@@ -556,7 +556,7 @@ fn a_refused_change_is_not_what_a_later_one_gives() {
 }
 
 /// #10197: two copies of a world take one land edit, and its undo: they hold one ground, and each one's hashes are those
-/// worked out from nothing.
+/// worked out from nothing. So after a small field beside the ground changed, land was laid on and taken off (#10541).
 #[test]
 fn copies_that_take_one_change_share_its_ground_and_hash_alike() {
     let mut w = World::new(Audience::Everyone, true, ground(8, &hills));
@@ -580,8 +580,19 @@ fn copies_that_take_one_change_share_its_ground_and_hash_alike() {
     for n in 0..20 {
         let was: &dyn Fn(i64, i64) -> i64 = if n % 2 == 0 { &flat } else { &hills };
         let to = vec![tile(1, 1, was), tile(2, -3, was)];
-        w.write(to.clone(), None);
-        other.write(to, None);
+        let len = 64 + n % 3;
+        let laid: Vec<Value> = (64..len).map(|k| tile(k as i64, 9, was)).collect();
+        for w in [&mut w, &mut other] {
+            w.write(to.clone(), None);
+            let beside = Change::Set {
+                node: w.ground,
+                field: 31,
+                to: Value::Uint(n),
+                by: None,
+            };
+            w.apply(w.ground, w.audience(), vec![beside]).unwrap();
+            w.write(laid.clone(), Some(len));
+        }
         shared += usize::from(one(&w, &other));
         assert_eq!(w.tiles(), other.tiles());
         assert_eq!(w.seal().hashes(), other.seal().hashes());

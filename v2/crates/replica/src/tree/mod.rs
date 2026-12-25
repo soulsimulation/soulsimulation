@@ -1526,9 +1526,17 @@ impl Tree {
                 own.check(*node)?;
                 let slot = self.live(*node)?;
                 own.audience(self.nodes[slot as usize].audience, *node)?;
-                let fields = &self.nodes[slot as usize].fields;
-                match rowed::fields_with(fields, *field, rows, *len)? {
-                    Some(to) => self.set_fields(slot, *field, to, blocks::touched(rows)),
+                let rec = &self.nodes[slot as usize];
+                let of = self.cut.then(|| seal::of(rec, *field));
+                let fields = &rec.fields;
+                match rowed::fields_with(fields, *field, rows, *len, of)? {
+                    Some(to) => {
+                        self.set_fields(slot, *field, to.fields(), blocks::touched(rows));
+                        let kept = self.cuts.get_mut(&slot).and_then(|c| c.get_mut(field));
+                        if let (Some(kept), Some(cut)) = (kept, to.cut()) {
+                            kept.take(cut);
+                        }
+                    }
                     None => {
                         let to = crate::effects::rows_into(fields.get(field), rows, *len)?;
                         self.set_rows(slot, *field, to, blocks::touched(rows));
