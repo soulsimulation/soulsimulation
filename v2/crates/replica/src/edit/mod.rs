@@ -1971,6 +1971,22 @@ mod doorway_geometry_tests {
             let kept = (0..5).filter(|x| !gone.contains(x)).map(|x| named(x, 1));
             assert_eq!(rows_left(Some(&all), &left), list(kept.collect()));
         }
+        // The hash of one row, as a creator's own tools work it out: SHA-256 of 84 29 19012c 44 00010000 41 04.
+        let row = list(vec![
+            Value::Nint(9),
+            Value::Uint(300),
+            Value::Bytes(vec![0, 1, 0, 0]),
+            Value::Bytes(vec![4]),
+        ]);
+        let hex: String = row_hash(&row)
+            .expect("a row")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            hex,
+            "3d241dd36871d4e5bc0aa9d8835f748255e707f04a3880a06b47820ba84a6138"
+        );
         let why = |out: &[Value]| rows_out(Some(&all), out).expect_err("refused");
         let (name, words) = why(&[out(&named(1, 1)), out(&named(2, 9))]);
         assert_eq!(name, ROWS_CHANGED);
