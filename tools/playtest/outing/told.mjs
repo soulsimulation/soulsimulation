@@ -13,7 +13,7 @@ const CLIENT = /^(?:sleep [\d.]+; *)?node \S*\.souls\/soul\.mjs(?: |$)/;
 
 /** One agent's events → {commands, help, foreign, refusals, silent}. */
 export function toldOf(events) {
-  const calls = new Map(), out = { commands: 0, help: [], foreign: [], refusals: [], silent: [] };
+  const calls = new Map(), out = { commands: 0, help: [], foreign: [], refusals: [], stands: [], silent: [] };
   let last = null;
   for (const e of events) {
     for (const c of Array.isArray(e.message?.content) ? e.message.content : []) {
@@ -28,6 +28,7 @@ export function toldOf(events) {
           let j = null; try { j = JSON.parse(line.slice(line.indexOf('{'))); } catch { /* cut short */ }
           out.refusals.push([k?.at ?? e.at, k?.cmd.replace(/^.*soul\.mjs /, '').slice(0, 220) ?? '', j?.code ?? j?.receipt?.code ?? j?.plan?.reason ?? '', String(j?.detail ?? j?.plan?.detail ?? j?.say ?? line).slice(0, 400), j?.try ? `try: ${j.try}` : '']);
         }
+        for (const m of said.matchAll(/\{"v":1,"kind":"member","what":"ride-[^\n]*/g)) out.stands.push([e.at, m[0].slice(0, 400)]);
         // a listener's line that ends an act or a plan badly
         for (const m of said.matchAll(/\{"v":1,"kind":"(?:act-end|plan)[^\n]*/g)) if (/"phase":"(?:refused|failed)"|"paused"/.test(m[0])) out.refusals.push([e.at, '(told by the listener)', '', m[0].slice(0, 500), '']);
       }
@@ -44,7 +45,7 @@ if (isMain(import.meta.url)) {
   for (const n of names) {
     const t = toldOf(lines(join(dir, `${n}.jsonl`)));
     console.log(`\n${n.toUpperCase()}: ${t.commands} client commands; help: ${t.help.map(([a, h]) => `${h || '(index)'} ${a}`).join(', ')}`);
-    for (const [k, v] of [['not the client', t.foreign], ['refused', t.refusals], ['nothing came for (from, seconds)', t.silent]]) { console.log(`  ${k}:`); for (const r of v) console.log(`    ${r.filter((x) => x !== '').join(' | ')}`); }
+    for (const [k, v] of [['not the client', t.foreign], ['refused', t.refusals], ['told that the ride stands', t.stands], ['nothing came for (from, seconds)', t.silent]]) { console.log(`  ${k}:`); for (const r of v) console.log(`    ${r.filter((x) => x !== '').join(' | ')}`); }
     console.log('  to its owner:'); for (const s of said.filter((x) => x.who === n && x.words.length > 120)) console.log(`    ${s.at} ${s.words.replace(/\s+/g, ' ')}`);
   }
 }
