@@ -3156,8 +3156,8 @@ enum Taken {
     Form(Act),
     Move(Asked),
     Edit(Edit),
-    /// An undo (false) or a redo (true).
-    Undo(bool),
+    /// An undo (false) or a redo (true), and the `first` of the edit it means when it names one.
+    Undo(bool, Option<u64>),
     Engine(engine::Act),
     SetDown(crate::setdown::Ask),
 }
@@ -5233,8 +5233,10 @@ impl Clock {
             (None, None, None, Ok(Kind::Edit)) => {
                 match (self.editing, edit::wire::asked(&intent.parameters)) {
                     (false, _) => Err("edit.not-the-creator"),
-                    (true, Ok(edit::wire::Asked::Undo)) => Ok(Taken::Undo(false)),
-                    (true, Ok(edit::wire::Asked::Redo)) => Ok(Taken::Undo(true)),
+                    (true, Ok(edit::wire::Asked::Undo)) => Ok(Taken::Undo(false, None)),
+                    (true, Ok(edit::wire::Asked::Redo)) => Ok(Taken::Undo(true, None)),
+                    (true, Ok(edit::wire::Asked::UndoOf(f))) => Ok(Taken::Undo(false, Some(f))),
+                    (true, Ok(edit::wire::Asked::RedoOf(f))) => Ok(Taken::Undo(true, Some(f))),
                     (true, Ok(edit::wire::Asked::Batch(_, step))) => {
                         match edit::wire::edit_of(&intent, id) {
                             Some(e) => {
@@ -5382,7 +5384,7 @@ impl Clock {
                 Actor::Soul(a) | Actor::Creator(a) => a,
                 Actor::World => self.zone,
             },
-            Taken::Undo(_) => match actor {
+            Taken::Undo(..) => match actor {
                 Actor::Soul(a) | Actor::Creator(a) => a,
                 Actor::World => self.zone,
             },
@@ -5485,7 +5487,7 @@ impl Clock {
         // A creator's edit, undo or redo is answered while its creator still waits (#6285, [`EDIT_ANSWERED_WITHIN`]).
         // A bulk edit (over the agents' frame limit, a landform) is waited for 120 s: it keeps the act's deadline.
         let edit =
-            matches!(&taken, Taken::Edit(_) | Taken::Undo(_)) && bytes.len() as u64 <= INTENT_MOST;
+            matches!(&taken, Taken::Edit(_) | Taken::Undo(..)) && bytes.len() as u64 <= INTENT_MOST;
         let due = intent.expiry.min(
             self.opened(now)
                 .saturating_add(open_for(edit, self.deadline)),
@@ -5584,10 +5586,10 @@ impl Clock {
             }
             Taken::Engine(a) => self.engine_acts.push(a),
             // #10197: who asks is looked at before the line, as for a check-only edit: a creator or a creator's helper.
-            Taken::Edit(_) | Taken::Undo(_) if !matches!(actor, Actor::Creator(_)) => {
+            Taken::Edit(_) | Taken::Undo(..) if !matches!(actor, Actor::Creator(_)) => {
                 // In the checker's words.
                 let detail = match &taken {
-                    Taken::Undo(_) => "only the world's creator undoes",
+                    Taken::Undo(..) => "only the world's creator undoes",
                     _ => "only the world's creator edits it, or a claim's helper under that claim",
                 };
                 let r = Refused {
@@ -5599,7 +5601,7 @@ impl Clock {
             }
             // #5216: the checker's line has its own limit; past it an edit, an undo or a redo is refused by name, never
             // left to wait. Nothing of it is kept, so it is sent again as it was.
-            Taken::Edit(_) | Taken::Undo(_) if self.edits.as_ref().is_some_and(EditQueue::full) => {
+            Taken::Edit(_) | Taken::Undo(..) if self.edits.as_ref().is_some_and(EditQueue::full) => {
                 measures::EDIT_CHECKS.refused();
                 let r = Refused {
                     op: None,
@@ -5627,7 +5629,7 @@ impl Clock {
                 Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
             },
             // Previewed on the history here (lookups only), judged and mapped off the clock, written at a tick.
-            Taken::Undo(redo) => {
+            Taken::Undo(redo, of) => {
                 let world = edit::World {
                     creator: match actor {
                         Actor::Creator(c) => c,
@@ -5635,9 +5637,10 @@ impl Clock {
                     },
                     kinds: BTreeMap::new(),
                 };
-                match self
-                    .history
-                    .preview(redo, &self.replica, &world, actor, now)
+                let history = &self.history;
+                match of
+                    .map_or(Ok(()), |f| history.is_next(redo, f, actor))
+                    .and_then(|()| history.preview(redo, &self.replica, &world, actor, now))
                 {
                     Ok(would) => {
                         let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
@@ -7943,7 +7946,7 @@ impl Clock {
                         .all(|c| self.forms.lets_go(tree, c.this, a.body, &c.form))
             }
             // (an engine act that lets go names nothing: [`Clock::crew_step`])
-            Taken::Engine(_) | Taken::Edit(_) | Taken::Undo(_) => false,
+            Taken::Engine(_) | Taken::Edit(_) | Taken::Undo(..) => false,
         }
     }
 

@@ -54,6 +54,9 @@
 //!   brought back, though the public index keeps silent on a closed container ([`History::told`]). It is in memory only,
 //!   as the rest of the history: a start has none. A creator who edited before the start and asks for an undo or a redo
 //!   when none was made since is told so by a name of its own, [`BEFORE_START`] (#10099).
+//! - **The one that is meant (#10541).** An undo or a redo may name its edit by its number in that list. When another is
+//!   next by then ([`History::is_next`]), it is refused [`NOT_THE_NEWEST`] and turns nothing: one that is sent twice, or
+//!   after an edit from the creator's other window, never reaches an edit that was not meant.
 //! - **Bound.** The history keeps at most [`KEPT_MOST`] bytes of inverse effects (64 MiB, an eighth of today's 512 MB
 //!   journal cap), measured as their encoded size; the oldest batches leave first and can no longer be undone.
 
@@ -94,6 +97,8 @@ pub const KEPT_MOST: usize = 64 << 20;
 /// The refusal of an undo or a redo by a creator whose edits are all from before the world's start (#10099): they
 /// stand, and the history a start begins with has none of them.
 pub const BEFORE_START: &str = "undo.before-start";
+/// An undo or a redo that names its edit, when another is next ([`History::is_next`], #10541).
+pub const NOT_THE_NEWEST: &str = "undo.not-the-newest";
 const BEFORE_START_SAYS: &str = "the world has started again since: undo and redo reach only edits made after its last \
      start. What was edited before stands: change it by hand, naming the thing to move, set or remove";
 
@@ -1444,6 +1449,27 @@ impl History {
     /// ([`Why::Changed`]). A lookup for each change, and none while no batch is kept.
     pub fn saw(&mut self, part: &Part) {
         self.since.saw(part);
+    }
+
+    /// Whether the edit an undo (or, with `redo`, a redo) that `actor` asks for would turn now is the one of this `first`
+    /// ([`History::told`]); the refusal when it is another, or when there is none. One that becomes next between this and
+    /// the commit is no danger: the effects judged name the batch they reverse, and the commit writes no others.
+    pub fn is_next(&self, redo: bool, first: u64, actor: Actor) -> Result<(), Refused> {
+        let next = match redo {
+            true => self.undone.last(),
+            false => self.done.back(),
+        };
+        let next = next.ok_or_else(|| self.none(redo, actor))?;
+        if next.first == first {
+            return Ok(());
+        }
+        Err(Refused {
+            op: None,
+            name: NOT_THE_NEWEST,
+            detail: "another edit is next, so nothing was turned: ask which edits are kept, and name \
+                     the first of them that is meant"
+                .into(),
+        })
     }
 
     /// The effects an undo (or, with `redo`, a redo) would write on `live` now, after G1's gate and as its facts

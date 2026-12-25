@@ -4460,6 +4460,8 @@ mod two_bays;
 mod undo_after;
 #[path = "edit_served/undo_first.rs"]
 mod undo_first;
+#[path = "edit_served/undo_named.rs"]
+mod undo_named;
 #[path = "edit_served/undo_places.rs"]
 mod undo_places;
 

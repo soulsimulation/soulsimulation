@@ -11,7 +11,8 @@
 //!   millimetres/millidegrees in the owning building's frame.
 //!
 //! An undo or a redo (G4) is the same verb with `{5: 1}` (undo) or `{5: 2}` (redo) and nothing else (not 2: an edit
-//! that carries `{2: ...}` and no batch stays refused, `edit-not-a-batch`); a batch may carry
+//! that carries `{2: ...}` and no batch stays refused, `edit-not-a-batch`), or with [`OF`], `{9: first}`, the edit it
+//! means: then that one is turned or none is; a batch may carry
 //! its build's name and its step's (`{3: build, 4: step}`, both UTF-8 bytes, 1 to [`STEP_NAME_MOST`] each: words are
 //! bytes, T8) so the world keeps it as that build's step.
 //!
@@ -58,6 +59,12 @@ pub const CHECK: u64 = 7;
 /// for it.
 pub const KEPT: u64 = 8;
 
+/// The parameter that names the edit an undo or a redo means (#10541), by its number in the list of those kept
+/// ([`super::kept::Edit`]'s `first`), as `{5: 1, 9: first}`. When another one is next by then, nothing is turned
+/// (`undo.not-the-newest`), so one sent twice, or after somebody else's edit, never reaches a second edit. Left out,
+/// whichever is next is meant.
+pub const OF: u64 = 9;
+
 /// What an edit intent asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
@@ -65,6 +72,10 @@ pub enum Asked {
     Batch(Vec<Op>, Option<(String, String)>),
     Undo,
     Redo,
+    /// An undo of the edit of this `first`, if it is the newest that stands ([`OF`]).
+    UndoOf(u64),
+    /// A redo of the undone edit of this `first`, if it is the one a redo brings back now ([`OF`]).
+    RedoOf(u64),
     /// The edits kept for undo, before this one's `first` (none: the newest).
     Kept(Option<u64>),
 }
@@ -420,6 +431,12 @@ pub fn parameters_of(asked: &Asked) -> BTreeMap<u64, Value> {
     match asked {
         Asked::Undo => BTreeMap::from([(UNDO, Value::Uint(UNDO_ONE))]),
         Asked::Redo => BTreeMap::from([(UNDO, Value::Uint(REDO_ONE))]),
+        Asked::UndoOf(f) => {
+            BTreeMap::from([(UNDO, Value::Uint(UNDO_ONE)), (OF, Value::Uint(*f))])
+        }
+        Asked::RedoOf(f) => {
+            BTreeMap::from([(UNDO, Value::Uint(REDO_ONE)), (OF, Value::Uint(*f))])
+        }
         Asked::Kept(before) => BTreeMap::from([(
             KEPT,
             Value::Array(before.iter().map(|f| Value::Uint(*f)).collect()),
@@ -506,9 +523,9 @@ fn step_name(b: &[u8]) -> Option<String> {
         .flatten()
 }
 
-/// Reads what an edit intent's parameters ask for: `{5: 1}` an undo, `{5: 2}` a redo, `{8: []}` or `{8: [first]}` the
-/// kept edits, else a batch
-/// (`{1: [...]}`, with `{3: build, 4: step}` both or neither).
+/// Reads what an edit intent's parameters ask for: `{5: 1}` an undo, `{5: 2}` a redo, either with `{9: first}` of that
+/// edit alone, `{8: []}` or `{8: [first]}` the kept edits, else a batch (`{1: [...]}`, with `{3: build, 4: step}` both
+/// or neither).
 pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
     if let Some(v) = parameters.get(&KEPT) {
         return match (v, parameters.len()) {
@@ -527,10 +544,16 @@ pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
         if check {
             return Err("a check only is a batch's, never an undo's or a redo's".into());
         }
-        return match (u, parameters.len() - extra) {
-            (Value::Uint(UNDO_ONE), 1) => Ok(Asked::Undo),
-            (Value::Uint(REDO_ONE), 1) => Ok(Asked::Redo),
-            _ => Err("an undo is {5: 1} and a redo {5: 2}, alone but for a claim".into()),
+        return match (u, parameters.get(&OF), parameters.len() - extra) {
+            (Value::Uint(UNDO_ONE), None, 1) => Ok(Asked::Undo),
+            (Value::Uint(REDO_ONE), None, 1) => Ok(Asked::Redo),
+            (Value::Uint(UNDO_ONE), Some(Value::Uint(f)), 2) => Ok(Asked::UndoOf(*f)),
+            (Value::Uint(REDO_ONE), Some(Value::Uint(f)), 2) => Ok(Asked::RedoOf(*f)),
+            _ => Err(
+                "an undo is {5: 1} and a redo {5: 2}, alone but for the edit it means, {9: first}, \
+                 and a claim"
+                    .into(),
+            ),
         };
     }
     let step = match (parameters.get(&BUILD), parameters.get(&STEP)) {
@@ -618,6 +641,34 @@ mod tests {
         ] {
             assert!(asked(&BTreeMap::from([(KEPT, bad)])).is_err());
         }
+    }
+
+    /// #10541: an undo or a redo that names its edit reads as that and as nothing else; a batch names none.
+    #[test]
+    fn an_undo_may_name_the_edit_it_means() {
+        for (of, plain) in [
+            (Asked::UndoOf(0), Asked::Undo),
+            (Asked::UndoOf(41), Asked::Undo),
+            (Asked::RedoOf(41), Asked::Redo),
+        ] {
+            let p = parameters_of(&of);
+            assert_eq!(asked(&p), Ok(of));
+            let claimed = with_claim(p.clone(), Name::new("c:house").as_ref());
+            assert_eq!(asked(&claimed), asked(&p));
+            assert!(asked(&with_check(p.clone(), true)).is_err());
+            let mut unnamed = p.clone();
+            unnamed.remove(&OF);
+            assert_eq!(asked(&unnamed), Ok(plain));
+            let mut wrong = p;
+            wrong.insert(OF, Value::Array(vec![Value::Uint(41)]));
+            assert!(asked(&wrong).is_err(), "an edit's number is a whole number");
+        }
+        let mut batch = parameters(&[Op::Remove { node: Ref::New(1) }]);
+        batch.insert(OF, Value::Uint(41));
+        assert!(asked(&batch).is_err(), "a batch turns no edit");
+        let mut kept = parameters_of(&Asked::Kept(None));
+        kept.insert(OF, Value::Uint(41));
+        assert!(asked(&kept).is_err(), "nor does the question");
     }
 
     /// #8271: a batch marked check only reads as the batch it marks, with or without a claim; parameter 7 is `{7: 1}`

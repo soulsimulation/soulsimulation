@@ -1774,6 +1774,39 @@ fn i10099_a_creator_who_edited_before_the_start_is_told_so() {
     assert!(BEFORE_START_SAYS.len() <= replica::intents::DETAIL_MOST);
 }
 
+/// #10541: the edit an undo or a redo names is the one that is next, or nothing is turned.
+#[test]
+fn i10541_an_undo_names_the_edit_that_is_next_or_is_refused() {
+    use replica::edit::kept::State;
+    let mut w = W::new(KEPT_MOST);
+    let me = w.creator();
+    let (_, cr, _, _) = w.furnish(None);
+    w.set(cr, 2, None);
+    w.set(cr, 3, None);
+    let named = |w: &W, redo: bool, first: u64| {
+        let r = w.history.is_next(redo, first, me);
+        r.map_err(|e| e.name)
+    };
+    let (told, _) = w.history.told(None, 64);
+    assert_eq!(named(&w, false, told[0].first), Ok(()));
+    for older in &told[1..] {
+        assert_eq!(named(&w, false, older.first), Err(NOT_THE_NEWEST));
+    }
+    assert_eq!(
+        named(&w, true, told[0].first),
+        Err("undo.nothing-to-redo"),
+        "there is no undone one"
+    );
+    w.undo(&mut ok()).expect("undone");
+    // The same undo again would reach the one before it: its name no longer fits.
+    assert_eq!(named(&w, false, told[0].first), Err(NOT_THE_NEWEST));
+    assert_eq!(named(&w, false, told[1].first), Ok(()));
+    let (now, _) = w.history.told(None, 64);
+    assert_eq!(now[0].state, State::Undone);
+    assert_eq!(named(&w, true, now[0].first), Ok(()));
+    assert_eq!(named(&w, true, now[1].first), Err(NOT_THE_NEWEST));
+}
+
 #[test]
 fn a5_the_kept_before_values_are_bounded() {
     assert_eq!(KEPT_MOST, 64 * 1024 * 1024);
