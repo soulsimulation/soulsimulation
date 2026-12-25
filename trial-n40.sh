@@ -1,0 +1,13 @@
+# fmt, names, clippy, then the tests of what changed; every result printed, exit 1 if any failed.
+cd v2; bad=0
+step() { local n=$1; shift; echo "=== $n"; "$@"; local c=$?; echo "=== $n: exit $c"; [ $c = 0 ] || bad=1; }
+step fmt cargo fmt --all --check
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+step clippy cargo clippy -p replica -p sim -p supervisor -p worldd -p archive -p ops --all-targets --locked -- -D warnings
+step blocks cargo test -p replica --test blocks
+step replica-lib cargo test -p replica --lib
+step checkpoint cargo test -p sim --lib checkpoint
+step supervisor cargo test -p supervisor --lib
+step large_ground cargo test -p archive --test large_ground
+step far_ground cargo test -p worldd --lib far_ground
+exit $bad
