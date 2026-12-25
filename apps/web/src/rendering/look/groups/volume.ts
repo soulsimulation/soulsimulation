@@ -43,13 +43,20 @@ export const volume = {
   poolSize: 5,
 };
 
-/** Height of the sun, in degrees, between which the lamps come up, where its own light ends at the horizon (`light.sunsetFrom`).
- *  They begin while it still shines and are all there when it is gone, or a hall would have its darkest minutes in between. */
-export const LAMPS_COME = [2, -0.5] as const;
+/** Heights of the sun, in degrees, and the lamps' share of their full strength there. As its last light goes they come up to
+ *  half, or a hall would have its darkest minutes then; with all of it, beside a sky that is still bright and drawn so, it
+ *  would be brighter than before sunset. From there the lamps make up for what the sky loses, and the hall stays as bright as at
+ *  night. Measured in the served world's own hall, every five minutes. */
+export const LAMPS_COME = [[2, 0], [0.8, 0.15], [-0.4, 0.46], [-4, 0.62], [-6.8, 0.64], [-10, 1]] as const;
 /** The lamps' share of their full strength. By the page's night lights they would come up with the dark and, on the screen,
  *  with the opening eye too, and a hall they light would be brightest at night. So where sunset is known they come up with it,
  *  and then look the same all night. */
-export const lampsUp = (night: number, height: number | null, toNight: number) => height === null ? night : THREE.MathUtils.smoothstep(-height, -LAMPS_COME[0], -LAMPS_COME[1]) * toNight;
+export function lampsUp(night: number, height: number | null, toNight: number): number {
+  if (height === null) return night;
+  const at = LAMPS_COME.findIndex(([h]) => height >= h); if (at === 0) return 0; if (at < 0) return toNight;
+  const [h0, s0] = LAMPS_COME[at - 1], [h1, s1] = LAMPS_COME[at];
+  return THREE.MathUtils.mapLinear(height, h0, h1, s0, s1) * toNight;
+}
 
 const uniforms = {
   uVolume: { value: null as THREE.Data3DTexture | null },

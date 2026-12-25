@@ -24,12 +24,11 @@
 //   0.55         18:19  the texture changes hands. Nobody reads it at this moment: the picture's share and the lamps' are 0.
 //   0.55 to 0.75 18:27  the lamps' light comes up while the daylight goes down.
 // Where the sun's light fades to nothing at the horizon, the sun's height says when instead: the patches go over to the mean
-// colour from 4 to 2 degrees (17:45 to 17:53), and there the lamps begin (groups/volume.ts, `LAMPS_COME`), while the sun still shines.
+// colour from 4 to 2 degrees (17:45 to 17:53), and a little later the lamps begin (groups/volume.ts, `LAMPS_COME`), while the sun still shines.
 // At dawn the same, backwards. Whoever reads the lamps or the panes elsewhere (./air-light.ts) gets the same shares.
 import * as THREE from 'three';
 import { isPane } from './glass-film.ts';
 import { volumeUniforms } from './air-light.ts';
-import { LAMPS_COME } from './groups/volume.ts';
 import { CORNER, PARS, paneUniforms, panesNow, SHARED } from './pane-glass.ts';
 import { lookPatches, registerLookFrame, registerLookPatch } from './registry.ts';
 
@@ -44,8 +43,9 @@ const MOVED = 3e-4;
 const LOW_TO_HIGH = [0.34, 0.48] as const;
 /** Strength of the lamps between which the picture gives way to the mean colour, and between which the lamps are let in. */
 const PICTURE_ENDS = [0.38, 0.55] as const, LAMPS_BEGIN = [0.55, 0.75] as const;
-/** The same by the sun's height in degrees, where its light ends at the horizon: from here down to where the lamps begin. */
-const PICTURE_UNTIL = 4;
+/** The same by the sun's height in degrees, where its light ends at the horizon: from the first to the second, before
+ *  the lamps begin (`LAMPS_COME`). */
+const PICTURE_GOES = [4, 2] as const;
 /** For another shader that lights something with the sun (shafts in the air): spread these into its uniforms, put PANE_SUN_GLSL
  *  after its precision lines, and multiply the sun's colour at a place of the world by `paneSunlight( place )`. Runs after order
  *  61 in the frame: before that the volume's unit still holds the lamps. */
@@ -284,18 +284,19 @@ registerLookFrame({
     const { meshes: panes, version } = panesNow, lamps = volumeUniforms();
     if (!(v.sunlight > 0) || !(v.thickness > 0) || !subjects.box || !(volume.strength > 0) || tier !== 'full' || !panes.length || !lamps) { if (drawnFor >= 0) letGo(); return; }
     const dark = night || 0, height = sunsetFrom > 0 ? light.elevation ?? null : null, anew = version !== drawnFor || changed;
-    const picture = height === null ? 1 - THREE.MathUtils.smoothstep(dark, ...PICTURE_ENDS) : THREE.MathUtils.smoothstep(height, LAMPS_COME[0], PICTURE_UNTIL);
+    const picture = height === null ? 1 - THREE.MathUtils.smoothstep(dark, ...PICTURE_ENDS) : THREE.MathUtils.smoothstep(height, PICTURE_GOES[1], PICTURE_GOES[0]);
     if (anew) { setUp(panes); paneSunUniforms.uPaneSunMin.value.copy(box.min); paneSunUniforms.uPaneSunMax.value.copy(box.max); turnedBox(panes, paneSunUniforms.uPaneSunTurned.value); paneMean(panes, v.thickness, paneSunUniforms.uPaneSunMean.value, v.lowSunBright, v.lowSunHue, (v.lowSunMiddle + v.rimDepth) / 2); ripple.value = v.ripple; drawnFor = version; drawnAt.setScalar(0); }
     paneSunUniforms.uPaneSunHow.value.set(picture, 0, Math.min(1, v.sunlight));
     if (height === null) lamps.uVolumeLight.value.multiplyScalar(THREE.MathUtils.smoothstep(dark, ...LAMPS_BEGIN)); // one texture, one content; else the lamps wait for the sun's height themselves
-    if (!(picture > 0)) return;
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize();
+    // these also say how the mean colour lies on things, so a page opened after the picture has gone needs them too
+    const high = THREE.MathUtils.smoothstep(sun.y, ...LOW_TO_HIGH), at = (low: number, noon: number) => THREE.MathUtils.lerp(low, noon, high);
+    bright.value = at(v.lowSunBright, v.sunBright); hue.value = at(v.lowSunHue, v.sunHue); paneSunUniforms.uPaneSunPale.value = at(v.lowSunPale, v.sunPale); paneSunUniforms.uPaneSunRed.value.set(at(v.lowSunRed, 0), v.lowSunRed > 0 ? 1 - high : 0);
+    const middle = at(v.lowSunMiddle, v.sunMiddle), thinner = v.sunOnThings !== 0 && middle > v.sunOnThings;
+    paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, thinner ? v.sunBright / Math.max(bright.value, 1e-3) - 1 : 0, 1 - bright.value || 1e-3);
+    if (!(picture > 0)) return;
     if (!target || sun.distanceToSquared(drawnAt) > MOVED ** 2) {
       deep = lookFromSun(box, sun, eye); paneSunUniforms.uPaneSun.value.multiplyMatrices(UNIT, eye.projectionMatrix).multiply(eye.matrixWorldInverse);
-      const high = THREE.MathUtils.smoothstep(sun.y, ...LOW_TO_HIGH), at = (low: number, noon: number) => THREE.MathUtils.lerp(low, noon, high);
-      bright.value = at(v.lowSunBright, v.sunBright); hue.value = at(v.lowSunHue, v.sunHue); paneSunUniforms.uPaneSunPale.value = at(v.lowSunPale, v.sunPale); paneSunUniforms.uPaneSunRed.value.set(at(v.lowSunRed, 0), v.lowSunRed > 0 ? 1 - high : 0);
-      const middle = at(v.lowSunMiddle, v.sunMiddle), thinner = v.sunOnThings !== 0 && middle > v.sunOnThings;
-      paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, thinner ? v.sunBright / Math.max(bright.value, 1e-3) - 1 : 0, 1 - bright.value || 1e-3);
       depth.value.set(middle, v.rimDepth, Math.max(v.sunRimWidth, 1e-3));
       toSun.value.copy(sun); draw(renderer, v.sunSoft); drawnAt.copy(sun);
     }

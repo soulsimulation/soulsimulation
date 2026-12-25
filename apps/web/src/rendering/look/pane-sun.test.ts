@@ -79,8 +79,15 @@ void test('where the sun\'s light ends at the horizon, its patches go over to on
   const at = (height: number) => { const lamps = volumeUniforms()!.uVolumeLight.value; frame(0.4, height); return [uPaneSunHow.value.x as number, lamps.r]; };
   assert.deepEqual(at(9), [1, 0]); assert.deepEqual(at(4), [1, 0]); assert.deepEqual(at(3), [0.5, 0]); assert.deepEqual(at(2), [0, 0]);
   for (let h = 6; h > -3; h -= 0.05) { const [picture, lamps] = at(h); assert.ok(picture === 0 || lamps === 0, `one texture, one content, also at ${h}`); }
-  const [, full] = at(-1), [, some] = at(0.75); assert.ok(full > 0 && at(-9)[1] === full); assert.ok(some > 0.4 * full && some < 0.6 * full, `${some} of ${full}`);
-  assert.deepEqual(at(9), [1, 0], 'and backwards at sunrise'); look.dispose();
+  const [, full] = at(-12), [, beside] = at(-4); assert.ok(full > 0 && at(-20)[1] === full); assert.ok(beside > 0.5 * full && beside < 0.75 * full && at(-1)[1] < beside, `${beside} of ${full}: less beside a bright sky`);
+  assert.deepEqual(at(9), [1, 0], 'and backwards at sunrise');
+  look.dispose();
+});
+
+void test('a page opened after the patches have gone shows the same light as one that ran through', () => {
+  const glass = { ...world.glass, sunMiddle: 0.33, lowSunMiddle: 2.2, sunBright: 1.05, sunOnThings: 0.7 }, things = () => paneSunUniforms.uPaneSunOnThings.value.toArray(), page = () => viewOf({ ...world, glass, light: { sunsetFrom: 1 } }, 'full', pane(0, 0.5));
+  const ran = page(); ran.sun.position.set(40, 5, 5); ran.frame(0.4, 9); ran.frame(0.4, 1.5); const said = things(); ran.look.dispose();
+  paneSunUniforms.uPaneSunOnThings.value.set(1, 0, 1); const late = page(); late.sun.position.set(40, 5, 5); late.frame(0.4, 1.5); assert.deepEqual(things(), said); assert.notEqual(said[0], 1); late.look.dispose();
 });
 
 void test('with soft edges the panes go into a picture of their own first, and one more draw brings it to the volume, only when it is drawn anew', () => {
