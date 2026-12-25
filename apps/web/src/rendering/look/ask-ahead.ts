@@ -9,10 +9,11 @@ import * as THREE from 'three';
 import { kindOf } from './first-picture.ts';
 
 type Program = { isReady?(): boolean };
-/** So many programs at most are with the driver at a time: the world's own pictures and shapes still go through the same hands. */
-const AT_ONCE = 6;
+/** So many programs at most are with the driver at a time: the world's own pictures and shapes still go through the same hands. The page is busy with
+ *  the building, seconds can lie between two turns here, and with six Eden's driver had nothing to do for most of them. */
+const AT_ONCE = 16;
 /** So long a turn may ask, and so long it then leaves the page to the building of the world. */
-const TURN_MS = 4, EVERY_MS = 50;
+const TURN_MS = 10, EVERY_MS = 50;
 /** So many corners of a shape say roughly how large it is; and a thing so far beside the picture still counts as in it. */
 const CORNERS = 64, MARGIN_M = 2;
 
