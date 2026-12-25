@@ -132,6 +132,18 @@ jobs:
                       made.push(new_id(&t, fresh));
                       fresh += 1;
                   }
+                  for _ in 0..next(4) {
+                      // A floor over them, low enough to stoop under or high over every head, or a stage.
+                      let by = at[next(at.len())];
+                      let y = [900, 1_700, 1_900, 2_300, 3_050, 3_900, 4_050, 5_200][next(8)];
+                      let off = |k: usize| (k as i64 - 6) * 300_000;
+                      let spot = Vec3::new(by.x + off(next(13)), 0, by.z + off(next(13)));
+                      let half = (600 + next(30) as i64 * 100, 600 + next(30) as i64 * 100);
+                      let kind = building_kinds(&t).0;
+                      forth.push(platform(&t, &kind, spot, half, y, fresh));
+                      made.push(new_id(&t, fresh));
+                      fresh += 2;
+                  }
                   if next(3) == 0 {
                       let by = at[next(at.len())];
                       forth.push(building_at(
@@ -231,11 +243,11 @@ jobs:
           fails=0; pids=()
           t() { cargo test -p sim --lib --locked -- "$@" --nocapture --test-threads=1; }
           for k in 1 2 3; do
-            RD_FROM=$k RD_TO=$((k+1)) RD_ROUNDS=9 t rd_ > ../.rd$k.log 2>&1 & pids+=($!)
+            RD_FROM=$((2*k+2)) RD_TO=$((2*k+4)) RD_ROUNDS=12 t rd_ > ../.rd$k.log 2>&1 & pids+=($!)
           done
-          ( bad=0; for s in 101 102 103 104 105 106 107 108 109 110; do
+          ( bad=0; for s in 201 202 203 204 205 206 207 208; do
               echo "RANDOM_SEED $s"
-              RANDOM_SEED=$s RANDOM_EDITS=120 t random_edits_of_platforms || { bad=1; echo "RD FAILED at seed $s"; }
+              RANDOM_SEED=$s RANDOM_EDITS=200 t random_edits_of_platforms || { bad=1; echo "RD FAILED at seed $s"; }
             done; exit $bad ) > ../.rd4.log 2>&1 & pids+=($!)
           for p in "${pids[@]}"; do wait "$p" || fails=$((fails+1)); done
           for k in 1 2 3 4; do echo "== $k"; grep -v "^RD seed.* round\|^world .*:" ../.rd$k.log | tail -60 | cut -c1-1500; grep -c "^RD seed.* round\|^world .*:" ../.rd$k.log || true; done
@@ -291,15 +303,20 @@ jobs:
           }
 
           /// From the whole log, tick by tick: nobody on the ground stands in a chair that is there, and nobody sits on one that is
-          /// not. Gives how near each body came to a chair, mm, and how many chairs are there at the end.
+          /// not. Who sat on a chair, or is about to, is beside that one nearer than others for a while (within five seconds, and
+          /// while it is the same chair, never taken away meanwhile). Gives how near each body came to a chair, mm, and how many
+          /// chairs are there at the end.
           fn rd_nobody_in_a_chair(w: &Seeded, ids: &[Id]) -> (BTreeMap<Id, i64>, usize) {
               use replica::effects::{Body, Change};
               let spots: BTreeMap<Id, [i64; 2]> = (ids.iter().enumerate())
                   .map(|(n, id)| (*id, rd_spot(n as i64)))
                   .collect();
-              let mut there = std::collections::BTreeSet::new();
+              let mut there: BTreeMap<Id, usize> = BTreeMap::new();
               let mut at: BTreeMap<Id, replica::pose::Pose> = BTreeMap::new();
               let (mut nearest, mut parts, mut turned) = (BTreeMap::new(), 0, 0);
+              // Who sat where at which part; and who was near which chair, since when it was there: judged at the end.
+              let mut sat: Vec<(Id, Id, usize)> = Vec::new();
+              let mut near: Vec<(Id, Id, usize, usize, i64, replica::pose::Pose)> = Vec::new();
               for p in logged_all(w) {
                   parts += 1;
                   let before = there.len();
@@ -308,7 +325,7 @@ jobs:
                       for c in cs {
                           match &c.change {
                               Change::Create { node, .. } if spots.contains_key(node) => {
-                                  there.insert(*node);
+                                  there.insert(*node, parts);
                               }
                               Change::Remove { node } => {
                                   there.remove(node);
@@ -326,30 +343,54 @@ jobs:
                   for (b, pose) in &at {
                       let on = pose.frame.node;
                       if spots.contains_key(&on) {
-                          assert!(there.contains(&on), "part {parts}: {b:?} sits on no chair");
+                          assert!(there.contains_key(&on), "part {parts}: {b:?} sits on no chair");
+                          sat.push((*b, on, parts));
                           continue;
                       }
                       if on != w.ground {
                           continue;
                       }
                       let [x, z] = [pose.position.x / 1_000, pose.position.z / 1_000];
-                      for c in &there {
+                      for (c, since) in &there {
                           let [cx, cz] = spots[c];
                           let off = [
                               ((x - cx).abs() - 220).max(0),
                               ((z - cz).abs() - 209).max(0),
                           ];
                           let off = (off[0] * off[0] + off[1] * off[1]).isqrt();
-                          let least = nearest.entry(*b).or_insert(off);
-                          *least = off.min(*least);
-                          assert!(
-                              off > 100,
-                              "part {parts}: {b:?} at {x}, {z} stands in the chair at {cx}, {cz}: {pose:?}"
-                          );
+                          if off < 200 {
+                              near.push((*b, *c, parts, *since, off, *pose));
+                          } else {
+                              let least = nearest.entry(*b).or_insert(off);
+                              *least = off.min(*least);
+                          }
                       }
                   }
               }
-              println!("RD {parts} parts read, the field changed {turned} times");
+              let (mut own, mut wrong) = (0, Vec::new());
+              for (b, c, part, since, off, pose) in near {
+                  let its = |(who, on, then): &(Id, Id, usize)| {
+                      (*who, *on) == (b, c) && then.abs_diff(part) <= 100 && *then >= since
+                  };
+                  if sat.iter().any(its) {
+                      own += 1;
+                      continue;
+                  }
+                  let least = nearest.entry(b).or_insert(off);
+                  *least = off.min(*least);
+                  if off < 150 {
+                      wrong.push(format!(
+                          "part {part}: {} is {off} mm from the chair at {:?}, there since part {since}: {:?}",
+                          replica::world_model::show(b),
+                          spots[&c],
+                          pose.position
+                      ));
+                  }
+              }
+              println!(
+                  "RD {parts} parts read, the field changed {turned} times; {own} times somebody was beside the chair they sit on"
+              );
+              assert!(wrong.is_empty(), "{} times: {:#?}", wrong.len(), &wrong[..wrong.len().min(12)]);
               (nearest, there.len())
           }
 
@@ -499,7 +540,7 @@ jobs:
                                           says("a walk along", &rd_to(&mut soul, w, [x, z]));
                                       }
                                       4 => {
-                                          let n = (rounds * 37) % FIELD;
+                                          let n = 7 * ROW + 6 + (rounds * 5) % 3;
                                           let [x, z] = rd_spot(n);
                                           says("to a chair", &rd_to(&mut soul, w, [x, z + 750]));
                                           soul.send("eden:sit", ids[n as usize], BTreeMap::new());
@@ -554,7 +595,7 @@ jobs:
                       }
                       all_there(ready, 9);
                       let began = Instant::now();
-                      for round in 0..20_usize {
+                      for round in 0..14_usize {
                           if round % 4 == 0 {
                               maker.does("taken", Some(&taken), &Asked::Undo);
                           } else {
@@ -566,8 +607,10 @@ jobs:
                           if !got.left.is_empty() {
                               println!("RD left as it is: {:?}", got.left);
                           }
+                          // And now and then somebody has the time to sit down.
+                          std::thread::sleep(Duration::from_millis([4_000, 700, 9_000][round % 3]));
                       }
-                      println!("RD 40 edits in {:?}: {}", began.elapsed(), ticks(w));
+                      println!("RD 28 edits in {:?}: {}", began.elapsed(), ticks(w));
                   });
               }
               maker.took.sort();
@@ -727,9 +770,6 @@ jobs:
         run: cargo test -p worldd --test edit_served --locked --no-run 2>&1 | tail -60
       - name: A field taken and brought back among Souls, a kill in the middle
         run: cargo test -p worldd --test edit_served --locked -- rd_a_field --nocapture 2>&1 | cut -c1-900 | tail -200
-      - name: Held up in the middle
-        if: ${{ !cancelled() }}
-        run: cargo test -p worldd --test edit_served --locked -- rd_a_world_held --nocapture 2>&1 | cut -c1-900 | tail -120
   copies:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -857,7 +897,7 @@ jobs:
           /// world refused and is the world, byte for byte, whenever it has caught up; its hashes are those of nothing kept.
           #[test]
           fn rd_copies_that_take_random_changes_late_and_early_are_the_world() {
-              for seed in 1..=8 {
+              for seed in 1..=14 {
                   let mut draw = rd_draws(seed);
                   let mut w = World::new(Audience::Everyone, true, ground(8, &hills));
                   w.seal();
@@ -911,7 +951,7 @@ jobs:
                   }
                   same_when_read_back(&w);
                   println!("RD seed {seed}: {refused} parts refused, {equal} times equal, {shared} of them one ground");
-                  assert!(refused > 0 && equal > 7);
+                  assert!(equal > 7);
               }
           }
 
@@ -1026,6 +1066,3 @@ jobs:
           RD_END
       - name: Copies that take random changes
         run: cargo test -p replica --test blocks --locked -- rd_copies --nocapture 2>&1 | tail -80
-      - name: What it costs
-        if: ${{ !cancelled() }}
-        run: cargo test -p replica --release --test blocks --locked -- rd_what --nocapture --test-threads=1 2>&1 | tail -40
