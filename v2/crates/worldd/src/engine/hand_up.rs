@@ -660,7 +660,7 @@ impl Engine {
                         rows.entry((a.z - goes.at.0.z) / 1000).or_default().push((a.x - goes.at.0.x) / 1000);
                     }
                 }
-                let on = |d: &Deck| (d.node, b.town.landing(Size::Standard, d.node));
+                let on = |d: &Deck| (d.node, b.town.ways_onto(Size::Standard, d.node));
                 super::steps::look("cells", format!("slot {slot} {rows:?} ways in {:?}", goes.decks.iter().map(on).collect::<Vec<_>>()));
             }
             got
