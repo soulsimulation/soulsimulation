@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {templateFromGltf,type Template} from './people.ts';
+import {createRig,templateFromGltf,type Template} from './people.ts';
 import {CHARACTER_WIRE} from './character-wire.ts';
 import {HumanViews,setHumanGround,type SampledHuman} from './humans.ts';
 import {TakePeople} from './take-replay.ts';
@@ -168,3 +168,15 @@ test('the readout tells the pose of this draw, also of a body that the draw left
   assert(left>=3);
 }));
 const rounded=(v:unknown)=>JSON.parse(JSON.stringify(v,(_k,x)=>typeof x==='number'?+x.toFixed(5)+0:x));
+
+test('the bones are left out of the walks for a picture, the meshes are not, and the skin still follows them',()=>{
+  const rig=createRig(woman),all:THREE.Object3D[]=[],walked:THREE.Object3D[]=[];
+  rig.holder.traverse(o=>all.push(o));rig.holder.traverseVisible(o=>walked.push(o));
+  const meshes=(l:THREE.Object3D[])=>l.filter(o=>(o as THREE.Mesh).isMesh).length,visibleBones=walked.filter(o=>(o as THREE.Bone).isBone).length;
+  assert.equal(meshes(walked),meshes(all));assert(meshes(all)>0);
+  assert.equal(visibleBones,0);assert(walked.length<all.length/2,`${walked.length} of ${all.length}`);
+  const head=rig.model.getObjectByName('Head')!,skin=all.find(o=>(o as THREE.SkinnedMesh).isSkinnedMesh) as THREE.SkinnedMesh;
+  rig.holder.updateMatrixWorld();const before=head.getWorldPosition(new THREE.Vector3());head.parent!.position.y+=.5;rig.holder.updateMatrixWorld();
+  assert(head.getWorldPosition(new THREE.Vector3()).distanceTo(before)>.01,'a bone that is not visible still moves');
+  assert(skin.skeleton.bones.includes(head as THREE.Bone));
+});
