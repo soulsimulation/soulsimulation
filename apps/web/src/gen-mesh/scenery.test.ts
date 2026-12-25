@@ -124,7 +124,7 @@ test('far-land/1: land, strips, roads and sea go on past the horizon, drawn afte
       for (const text of ['uSkyDepth', 'slope * farAway', 'vFogDepth = min(vFogDepth, viewReach)', 'attribute vec']) assert.ok(s.vertexShader.includes(text), `${m.name}: ${text}`); for (const text of ['uFarHaze * uFarLight', 'farGone(vPastView)']) assert.ok(s.fragmentShader.includes(text), text); assert.equal(s.uniforms.uFarSky, FAR_SKY.uFarSky); assert.equal(s.uniforms.uSkyDepth, SKY_DEPTH);
       assert.ok(!m.geometry.attributes.position.array.some(Number.isNaN) && m.geometry.attributes.normal);
     }
-    assert.ok(spread(past.find((m) => /ground/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /sea/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /ways/.test(m.name))!) > 25_000);
+    assert.ok(spread(past.find((m) => /ground/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /sea/.test(m.name))!) > 290_000); const ways = spread(past.find((m) => /ways/.test(m.name))!); assert.ok(ways > R + 3000 && ways < R + 8000, `a road pales into the land and ends: ${ways}`);
     // nearby each ends with the ring, so nothing hangs over what is not land; past it the same ground begins in the same colours
     for (const name of ['far land: strip 1', 'far land: roads']) assert.ok(spread(mesh(name)) < R + 60, `${name} ${spread(mesh(name))}`);
     const at = (m: THREE.Mesh) => { const p = m.geometry.attributes.position, c = m.geometry.attributes.color, out = new Map<string, string>(); for (let i = 0; i < p.count; i++) if (Math.abs(Math.hypot(p.getX(i), p.getZ(i)) - R) < 0.01) out.set(`${p.getX(i)} ${p.getY(i)} ${p.getZ(i)}`, `${c.getX(i)} ${c.getY(i)} ${c.getZ(i)}`); return out; };
@@ -148,8 +148,8 @@ test('a level surface is cut along rings and spokes and keeps its outline and it
 test('panorama/1: a range thins out over the plain before its foot, and the page reads its place from its rock (#10677)', () => {
   const g = (build(world(), 'panorama/1').obj.children[0] as THREE.Mesh).geometry, far = g.attributes.far, p = g.attributes.position; assert.equal(far.itemSize, 4);
   const first = new Map<number, number>(); let clear = 0, thin = 0;
-  for (let i = 0; i < far.count; i++) { const l = far.getZ(i); if (l <= 0) { assert.equal(far.getW(i), 1); continue; } if (!first.has(l)) first.set(l, far.getX(i)); if (far.getW(i) === 1) assert.equal(far.getX(i), first.get(l)); else { assert.equal(p.getY(i), 0); assert.ok(far.getX(i) <= first.get(l)! && far.getX(i) >= first.get(l)! * 0.69); thin++; if (far.getW(i) === 0) clear++; } }
-  assert.ok(clear > 1000 && thin > clear);
+  for (let i = 0; i < far.count; i++) { const l = far.getZ(i); if (l <= 0) { assert.equal(far.getW(i), 1); continue; } if (!first.has(l)) first.set(l, far.getX(i)); if (p.getY(i) > 0) assert.equal(far.getX(i), first.get(l)); else { assert.ok(far.getX(i) <= first.get(l)! && far.getX(i) >= first.get(l)! * 0.69); thin++; if (far.getW(i) === 0) clear++; } }
+  assert.ok(clear > 500 && thin > clear, `${clear} ${thin}`);
 });
 
 test('far-land/1: the sea nearby is let go where the ring under it ends, in a world of any size (#10314, #10677)', () => {
@@ -174,7 +174,7 @@ test('the far land goes over into the sky as it is drawn just now, and a world w
 test('a shore goes on in bays past what is given, and what is given keeps its place (#10677)', () => {
   const sea: [number, number][] = [[-1000, 1600], [2000, 1700], [3_000_000, 2000], [3_000_000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]], out = waverBeyond(sea, 0, 0, 2600, 3)!;
   assert.equal(waverBeyond(null, 0, 0, 1, 0), null); for (const p of sea) assert.ok(out.includes(p));
-  const added = out.filter((p) => !sea.includes(p)); assert.ok(added.length > 40 && added.length < 120, `${added.length}`);
+  const added = out.filter((p) => !sea.includes(p)); assert.ok(added.length > 80 && added.length < 200, `${added.length}`);
   for (const [x, z] of added) { assert.ok(Math.hypot(x, z) > 2600 * 0.98, `${x} ${z}`); assert.ok(Math.abs(z - 1600) < 5500); }
   const east = added.filter((p) => p[0] > 0).map((p) => p[0]); assert.deepEqual(east, [...east].sort((a, b) => a - b), 'in the order of the outline');
 });

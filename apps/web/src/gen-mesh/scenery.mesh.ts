@@ -133,7 +133,11 @@ function withDetail(m: THREE.MeshStandardMaterial) {
 ${wide ? `// from high up the tile of 173 m would show again and again: thicker here, thinner there over a kilometre, and softer far off
         float n0 = texture2D(uFarNoise, q2 * (1.0 / 1190.0) + 0.19).g, off = smoothstep(150.0, 900.0, length(vFarXZ - cameraPosition.xz) + cameraPosition.y);
         float n = n1 * 0.5 + n2 * 0.38 + n3 * 0.12 + (n0 - 0.5) * 0.42 * off, w = mix(0.09, 0.2, off);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.55 - w, 0.55 + w, n) * vFarDetail.a * mix(1.0, 0.8, off));` : `diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.46, 0.64, n1 * 0.5 + n2 * 0.38 + n3 * 0.12) * vFarDetail.a);`}
+        diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.55 - w, 0.55 + w, n) * vFarDetail.a * mix(1.0, 0.8, off));
+        if (off > 0.0) {   // from up there a plain is no one tone: paler and darker flats, a few hundred metres to some kilometres wide
+          float flats = texture2D(uFarNoise, vFarXZ / 4700.0).r * 0.5 + texture2D(uFarNoise, mat2(0.8, 0.6, -0.6, 0.8) * vFarXZ / 11300.0 + 0.4).b * 0.5;
+          diffuseColor.rgb *= 1.0 - off * min(vFarDetail.a * 3.3, 1.0) * (vec3(0.17, 0.15, 0.17) * (smoothstep(0.3, 0.7, flats) - 0.35) + 0.07 * (smoothstep(0.25, 0.7, n0) - 0.4));
+        }` : `diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.46, 0.64, n1 * 0.5 + n2 * 0.38 + n3 * 0.12) * vFarDetail.a);`}
         diffuseColor.rgb *= 1.0 + (n3 - 0.5) * 0.1 * vFarDetail.a;
       }`);
   };
@@ -229,6 +233,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
 
   const group = new THREE.Group(); group.name = 'far land'; group.userData.cameraTransparent = true;
   const past = new THREE.Group(); past.name = 'far land: beyond'; const over = new Buf(), OVER_M = R * 0.4;   // what goes on past the view's end; strips and roads there, in the order they lie
+  const ink: Det = [groundP.det[0], groundP.det[1], groundP.det[2], groundP.da];   // the plain's own
   const stats = { tris: 0, draws: 0, shrubs: 0, poles: 0 };
   // ---- the ground ring: spokes from the extent edge outward, geometric radial spacing (8 m at the edge, ~85 m out); past R in
   // ever longer steps to beyond the horizon, each place there the mean of a few round it
@@ -297,13 +302,13 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         const o0 = cuts[k - 1], o1 = cuts[k], mid = (o0 + o1) / 2, track = s.tracks.some((t) => Math.abs(t - mid) < s.trackW / 2 + 1e-6);
         bands.push({ o0, o1, det: track ? NO_DET : [s.p.det[0], s.p.det[1], s.p.det[2], s.p.da], col: track ? (x, z) => mix(s.trackC, paintAt(s.p, x, z, mottle), 0.45) : (x, z, o) => { const c = paintAt(s.p, x, z, mottle); return mix(c, colourAt(x, z, 0), sstep(hw * 0.55, hw * 1.05, Math.abs(o)) * 0.6); } });
       }
-      ribbon(b, s.path, bands, 0.05, s.w * 0.3, seed + 101 + i);
+      ribbon(b, s.path, bands, 0.05, s.w * 0.3, seed + 101 + i, rect, 18, (x, z) => s.ends.reduce((w, [at]) => w * (0.3 + 0.7 * sstep(0, 420, Math.hypot(x - at[0], z - at[1]))), 1));   // towards an end that nobody gave, it runs out into the bed
       if (goesOn) over.add(b, cx, cz, OVER_M);
       // past what is given: on in bends, narrower and more and more as the land it crosses, and gone after a few kilometres
       for (const run of s.ends) {
         const [x0, z0] = run[0], gone = (x: number, z: number, to: number) => sstep(0, to, Math.hypot(x - x0, z - z0)), plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3);
         const col = (x: number, z: number, o: number) => mix(colourAt(x, z, 0, farSea, [], 1), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
-        ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col }, { o0: 0, o1: hw, col }], 0.05, 0, 0, rect, Infinity, (x, z) => 1 - 0.75 * gone(x, z, 3500));
+        ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col, det: ink }, { o0: 0, o1: hw, col, det: ink }], 0.05, 0, 0, rect, Infinity, (x, z) => 0.5 - 0.3 * gone(x, z, 3500));
       }
       if (goesOn) b.within(cx, cz, R); if (!b.tris) return;
       const mesh = new THREE.Mesh(b.geometry(), landMat(1 + i)); mesh.name = `far land: strip ${i + 1}`; group.add(mesh); stats.tris += b.tris; stats.draws++;
@@ -328,7 +333,11 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         for (let i = 1, k = 0; i < pts.length; i = k) { k = i + 1; const fine = near(pts[i]); if (!fine) while (k < pts.length && !near(pts[k])) k++; ribbon(b, pts.slice(i - 1, k), [{ o0: -0.07, o1: 0.07, col: tone(fine && i % 2 ? r.middle : dark) }], 0.08, 0, 0, box); }
       } else ribbon(b, r.path, bands, 0.08, 0, 0);
       const worn = r.dashed ? r.c : mix(asphalt, gravel, 0.3);
-      for (const run of r.ends) ends.push(() => ribbon(over, run, [{ o0: -hw, o1: hw, col: () => worn }], 0.08, 0, 0, rect, Infinity));
+      // from afar a road is as pale as the land round it: a dark line to the horizon would read as a scratch
+      for (const run of r.ends) {
+        const [x0, z0] = run[0], from = (x: number, z: number) => Math.hypot(x - x0, z - z0), col = (x: number, z: number) => mix(worn, colourAt(x, z, 0, farSea, [], 1), sstep(0, 5000, from(x, z)));
+        ends.push(() => ribbon(over, run.filter(([x, z]) => from(x, z) < 7000), [{ o0: -hw, o1: hw, col, det: ink }], 0.08, 0, 0, rect, Infinity));
+      }
       if (r.poles) {
         const off = r.poles.side * (hw + 4), H = r.poles.h;
         const pts = resample(r.path, 5); let acc = 0, next = 0, prevTop: [number, number, number][] | null = null;
@@ -603,6 +612,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
       }));
     }
     const P3 = (g: { b: number; y: number; rr: number }, out: THREE.Vector3) => { const [dx, dz] = dir(g.b); return out.set(dx * g.rr, g.y, dz * g.rr); };
+    const held = goesOn && r.foot > 0 && !r.front;   // it stands on the slope of the hills before it: no plain shows between the two
     const hzOf = (k: number) => [1.15, 1.05, 1.0, 0.94, 0.88][k] * r.haze;
     const strata = (y: number, b: number) => r.c2 ? sstep(0.15, 0.85, 0.5 + 0.5 * Math.sin((y / Math.max(30, r.h * 0.11)) * 6.283 + vn1(b / (ang * 0.7), r.seed + 5) * 4)) * r.bands : 0;
     const facet = (a: { b: number; y: number; rr: number }, b2: { b: number; y: number; rr: number }, c: { b: number; y: number; rr: number }, ka: number, kb: number, kc: number) => {
@@ -612,7 +622,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
       let base = mix(r.c, mul(r.c, 1.15), Math.min(1, my / r.h));
       if (r.c2) base = mix(base, r.c2, strata(my, mb));
       const tone = (k: number): RGB => mul(base, lit * gully * (k === 0 ? 0.9 : 1));
-      for (const [v, k] of [[a, ka], [b2, kb], [c, kc]] as const) vert(v.b, v.y, tone(k), r.d, hzOf(k), layer, k ? 1 : FOOT);
+      for (const [v, k] of [[a, ka], [b2, kb], [c, kc]] as const) vert(v.b, v.y, tone(k), r.d, hzOf(k), layer, k || held ? 1 : FOOT);
     };
     for (let i = 0; i < n; i++) for (let k = 0; k < FR.length - 1; k++) {
       const a = grid[i][k], b2 = grid[i + 1][k], c = grid[i][k + 1], d = grid[i + 1][k + 1];
@@ -620,7 +630,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     }
     // what the range has shed lies before its foot, ever thinner over the plain, so that from high up it stands on the land and
     // does not end in a line (#10677). It reaches out as far as the range is high there, here more, there less.
-    const FAN = [0, 0.3, 0.65, 1], cover = [FOOT, FOOT * 0.7, FOOT * 0.26, 0], fan = (i: number) => { const b = bAt(i), h = height(b), wide = Math.min(r.d * 0.3, h * (3 + 7 * vn1((b / ang) * 1.7, r.seed + 61) * vn1((b / ang) * 6.1, r.seed + 67) * 2)); return { b, wide, thick: sstep(0, r.h * 0.12, h), c: mul(r.c, 0.86 * (0.93 + 0.14 * vn1((b / ang) * 7, r.seed + 11))) }; };
+    const FAN = [0, 0.3, 0.65, 1], cover = held ? [1, 1, 0.9, 0.5] : [FOOT, FOOT * 0.7, FOOT * 0.26, 0], fan = (i: number) => { const b = bAt(i), h = height(b), wide = held ? r.d * 0.11 : Math.min(r.d * 0.3, h * (3 + 7 * vn1((b / ang) * 1.7, r.seed + 61) * vn1((b / ang) * 6.1, r.seed + 67) * 2)); return { b, wide, thick: sstep(0, r.h * 0.12, h), c: mul(r.c, 0.86 * (0.93 + 0.14 * vn1((b / ang) * 7, r.seed + 11))) }; };
     if (goesOn) for (let i = 0; i < n; i++) for (let k = 0; k < FAN.length - 1; k++) {
       if (i % 3) continue; const p = fan(i), q = fan(Math.min(i + 3, n)), at = (e: typeof p, j: number) => vert(e.b, 0, e.c, r.d - e.wide * FAN[j], hzOf(0), layer, cover[j] * e.thick);
       at(p, k); at(q, k); at(p, k + 1); at(q, k); at(q, k + 1); at(p, k + 1);

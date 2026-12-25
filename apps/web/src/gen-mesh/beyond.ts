@@ -44,15 +44,15 @@ vec3 farSky(vec3 d) {
 float farGone(float metres) { return uFarReach > 0.0 ? 1.0 - exp(-pow(max(metres, 0.0) / uFarReach, 1.5)) : 0.0; }`;
 
 /** A copy of `near` that is drawn beyond the view. `over`: laid over the ground there. `wide`: how much darker the ground is where its
- *  broad patches are. */
-export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: number, over: boolean, wide = 0.2): M {
+ *  broad patches are, for one that brings none of its own. */
+export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: number, over: boolean, wide = 0): M {
   const m = near.clone(), own = near.onBeforeCompile, key = near.customProgramCacheKey();
   // see-through things are drawn after everything solid; this has to lie under the mountains, so it mixes among the solid ones
   if (near.transparent) { m.transparent = false; m.blending = THREE.CustomBlending; m.blendSrc = THREE.SrcAlphaFactor; m.blendDst = m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor; m.blendSrcAlpha = THREE.OneFactor; }
   m.depthWrite = !over; m.polygonOffset = false; m.name = 'far land beyond';
   m.onBeforeCompile = (sh, renderer) => {
     own.call(m, sh, renderer);
-    Object.assign(sh.uniforms, LONG_AIR, FAR_SKY, { uSkyDepth: SKY_DEPTH, uBase: { value: base } }, over ? {} : { uWide: NOISE_MAP });
+    Object.assign(sh.uniforms, LONG_AIR, FAR_SKY, { uSkyDepth: SKY_DEPTH, uBase: { value: base } }, wide ? { uWide: NOISE_MAP } : {});
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uSkyDepth, uBase;\nvarying float vPastView;\nvarying vec3 vFarTo;')
       .replace('#include <project_vertex>', /* glsl */`float farP = projectionMatrix[3][2] / (projectionMatrix[2][2] + 1.0), farAway = max(length(transformed.xz - cameraPosition.xz), 1.0), eyeUp = max(cameraPosition.y - uBase, 0.5), falls = farAway * farAway * ${FALLS.toExponential(5)};
   float slope = (transformed.y - uBase - falls - eyeUp) / farAway; if (falls > eyeUp) slope = max(slope, -2.0 * sqrt(eyeUp * ${FALLS.toExponential(5)})); // past the horizon: at its line
@@ -63,15 +63,15 @@ export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: numb
       .replace('#include <fog_vertex>', `#include <fog_vertex>\n#ifdef USE_FOG\nif (uSkyDepth < 0.999995) vFogDepth = min(vFogDepth, viewReach); // in a long view the air ends by itself (chunks.ts)\n#endif`);
     // the page's sky ends with its grade as everything in the fog does: so does the sky that comes in here
     const graded = THREE.ShaderChunk.fog_pars_fragment.includes('uEdenGradeA') ? GRADE_GLSL : '';
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', () => `#include <common>\nuniform vec3 uFarHaze;\nuniform float uFarVis, uFarLight;\nvarying float vPastView;\nvarying vec3 vFarTo;\n${over ? '' : 'uniform sampler2D uWide;\n'}${FAR_SKY_GLSL}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', () => `#include <common>\nuniform vec3 uFarHaze;\nuniform float uFarVis, uFarLight;\nvarying float vPastView;\nvarying vec3 vFarTo;\n${wide ? 'uniform sampler2D uWide;\n' : ''}${FAR_SKY_GLSL}`)
       .replace('#include <opaque_fragment>', 'if (uFarVis > 0.0) outgoingLight = mix(outgoingLight, uFarHaze * uFarLight, min(1.0 - exp(-vPastView / uFarVis), 0.94));\n#include <opaque_fragment>')
       .replace('#include <fog_fragment>', () => `#include <fog_fragment>\n#ifdef USE_FOG\n  { vec4 land = gl_FragColor; gl_FragColor = linearToOutputTexel(vec4(farSky(vFarTo), 1.0)); ${graded} gl_FragColor = vec4(mix(land.rgb, gl_FragColor.rgb, farGone(vPastView)), land.a); }\n#endif`);
     // the ground itself: woods, fields, darker flats some hundred metres to a few kilometres wide, that grow even with distance
-    if (!over) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', () => /* glsl */`#include <color_fragment>
+    if (wide) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', () => /* glsl */`#include <color_fragment>
   { vec2 at = vFarTo.xz + cameraPosition.xz; float lies = texture2D(uWide, at / 3170.0).r * 0.55 + texture2D(uWide, mat2(0.8, 0.6, -0.6, 0.8) * at / 7430.0 + 0.4).b * 0.45;
     diffuseColor.rgb *= 1.0 - ${wide.toFixed(2)} * vec3(1.0, 0.8, 1.1) * smoothstep(0.38, 0.68, lies) * smoothstep(0.0, 900.0, vPastView); }`);
   };
-  m.customProgramCacheKey = () => `${key} beyond${over ? ' over' : ` ${wide}`}`;
+  m.customProgramCacheKey = () => `${key} beyond${over ? ' over' : ''} ${wide}`;
   return m;
 }
 /** Whether the page draws land past its view's end. A phone doesn't: it gets no triangle, draw or texture read more than it had (#10677). */
@@ -135,11 +135,11 @@ export function pathBeyond(path: readonly V2[], cx: number, cz: number, reach: n
 }
 
 /** How far a line that nobody gave strays to one side after `d` metres: in bends that grow with the way. */
-const stray = (d: number, seed: number) => { const t = Math.log(d) * 2.6 + seed; return (Math.sin(t) * 0.6 + Math.sin(t * 2.7 + 1.3) * 0.28 + Math.sin(t * 6.1 + 4) * 0.12) * d; };
+const stray = (d: number, seed: number) => { const t = Math.log(d) * 2.6 + seed; return (Math.sin(t) * 0.64 + Math.sin(t * 2.7 + 1.3) * 0.36) * d; };
 /** A dry stream bed's straight run (`pathBeyond`) in bends, as far as anything of it is seen. */
 export function strayBeyond(run: readonly V2[], seed: number, to = 4000): V2[] {
   const [x0, z0] = run[0], [x1, z1] = run[run.length - 1], l = Math.hypot(x1 - x0, z1 - z0) || 1, ux = (x1 - x0) / l, uz = (z1 - z0) / l, out: V2[] = [[x0, z0]], from = stray(60, seed) * 0.16;
-  for (let d = 60; d < to; d *= 1.17) { const off = stray(d, seed) * 0.16 - from * Math.min(1, 200 / d); out.push([x0 + ux * d - uz * off, z0 + uz * d + ux * off]); }
+  for (let d = 60; d < to; d *= 1.08) { const off = stray(d, seed) * 0.16 - from * Math.min(1, 200 / d); out.push([x0 + ux * d - uz * off, z0 + uz * d + ux * off]); }
   return out;
 }
 /** A shore as it goes on past what is given: not ruled to the horizon, but in ever wider bays. `from`: metres from the middle inside
@@ -151,7 +151,7 @@ export function waverBeyond(poly: V2[] | null, cx: number, cz: number, from: num
     const b = poly[(i + 1) % poly.length], [near, far] = away(a) <= away(b) ? [a, b] : [b, a], dx = far[0] - near[0], dz = far[1] - near[1], l = Math.hypot(dx, dz); out.push(a);
     if (away(near) > LAND_TO_M * 0.5 || away(far) < LAND_TO_M) return;   // only what runs from here to past the horizon
     const start = Math.max(0, from - away(near)), run: V2[] = [];
-    for (let d = Math.max(300, start * 0.2); d < LAND_TO_M; d *= 1.19) {
+    for (let d = Math.max(300, start * 0.2); d < LAND_TO_M; d *= d < 30_000 ? 1.08 : 1.25) {   // round bays, as far as one can tell
       const off = stray(d, seed) * Math.min(0.13, 5000 / d), at = start + d;
       run.push([near[0] + (dx * at - dz * off) / l, near[1] + (dz * at + dx * off) / l]);
     }
