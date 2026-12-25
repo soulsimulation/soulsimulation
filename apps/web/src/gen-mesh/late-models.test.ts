@@ -35,6 +35,11 @@ test('a model that something stands with already is not waited for', (t) => {
   page(t); assetShown(sha('a')); late(thing(sha('a'), [0, 0, 0])); assert.equal(arrivalGate.pending(), false, 'nobody would tell the card');
   late(thing(sha('b'), [0, 0, 0])); assert.equal(arrivalGate.pending(), true);
 });
+test('of two things with one model, one stands and the other has put it off: the other gets it now', async (t) => {
+  page(t); let asked = 0; const holder = new THREE.Group(); assetShown(sha('a'));
+  holder.add(deferLoad(sha('a'), () => { asked++; }, () => new THREE.Object3D(), holder)); late(thing(sha('a'), [0, 0, 0]));
+  await new Promise((done) => setImmediate(done)); assert.equal(asked, 1); assert.equal(arrivalGate.pending(), true); assetShown(sha('a')); assert.equal(arrivalGate.pending(), false);
+});
 test('2 s after all else is ready the card goes, however slow the line', (t) => {
   const clock = page(t); late(thing(sha('a'), [0, 0, 0])); clock.wait(9000); assert.equal(arrivalGate.pending(), true, 'the rest of the page is not ready yet');
   arrivalGate.ready(); clock.wait(1800); arrivalGate.ready(); assert.equal(arrivalGate.pending(), true);

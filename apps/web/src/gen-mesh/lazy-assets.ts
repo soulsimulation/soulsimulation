@@ -77,7 +77,7 @@ const inFlight = new Set<Promise<unknown>>();
 let eager: Set<string> | null = null;            // null: no plan, everything is eager
 const waiting = new Map<string, { start: () => void; at: THREE.Vector3 }[]>();
 const started = new Set<string>();
-/** Files some thing stands with: nobody needs to wait for one of these again. */
+/** Files some thing stands with: another thing's wait for one of these is over at once. */
 const stands = new Set<string>();
 const camera = new THREE.Vector3(0, 30, 60);
 let background: ReturnType<typeof setTimeout> | null = null, running = 0;
@@ -175,10 +175,11 @@ export function planLate(things: readonly { def: StoredDef; at: readonly [number
   }
   for (const [sha] of [...looks].sort((a, b) => b[1] - a[1])) {
     if (plannedBytes + UNKNOWN_BYTES > EAGER_BYTES) break;
-    if (plan.has(sha) || stands.has(sha)) continue;
+    const held = [...waiting.get(sha) ?? []];
+    if (plan.has(sha) || stands.has(sha) && !held.length) continue;
     plan.add(sha); lateLeft.add(sha); plannedBytes += UNKNOWN_BYTES;
     // a thing drawn before this has put its load off until the card is gone, and the card would wait for it: now, then
-    for (const w of [...waiting.get(sha) ?? []]) void w.start();
+    for (const w of held) void w.start();
   }
   notifyGate();
 }
