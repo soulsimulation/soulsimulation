@@ -4706,10 +4706,11 @@ fn a_landing_off_the_ground_reads_the_ground_about_it_alone() {
 }
 
 /// #10541: a long road, a lane that crosses it, a lawn and a path that ends in it, a shade that the road goes under and
-/// six lamps of one thing far apart, each removed and placed again: only the squares along the road and the lane are cut
-/// again, and those about each lamp, not those of the box between their ends, and each time the town equals the whole
+/// six posts of one thing far apart, each removed and placed again: only the squares along the road and the lane are cut
+/// again, and those about each post, not those of the box between their ends, and each time the town equals the whole
 /// in each class. The room under the shade is entered on squares beside the road too. Of a named place's outline, which
-/// only says how far the ground goes, two corners are.
+/// only says how far the ground goes, two corners are; and a place that alone holds the ground's edge for the largest
+/// bodies moves it, so their ground is built whole.
 #[test]
 fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_whole() {
     let thing = |id: &str, at: [i64; 2], more: String| {
@@ -4769,7 +4770,7 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
     }));
     let shade = r#""solids": [[0, 0, 24000, 24000, 0, 2100, 2300, 0, 0]]"#.to_owned();
     things.push(thing("e_shade", [64_000, 68_000], shade));
-    let lamps = [
+    let posts = [
         [-130, -100],
         [-40, 0],
         [30, 60],
@@ -4777,8 +4778,8 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
         [130, -20],
         [-90, 130],
     ];
-    let lamps = lamps.map(|[x, z]| [x * 1000, z * 1000, 300, 300, 0, 0, 3000, 0, 0]);
-    things.push(thing("e_lamps", [0, 0], format!(r#""solids": {lamps:?}"#)));
+    let posts = posts.map(|[x, z]| [x * 1000, z * 1000, 300, 300, 0, 0, 3000, 0, 0]);
+    things.push(thing("e_posts", [0, 0], format!(r#""solids": {posts:?}"#)));
     let tile = |x: i64, z: i64| {
         format!(
             r#"{{"tx": {x}, "tz": {z}, "heights": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "classes": "AAAAAA=="}}"#
@@ -4789,7 +4790,9 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
   "kinds": [{{"ref": "core-path@1", "hash": "bb", "name": "core:path", "form": "point"}}],
   "things": [{}], "doors": [],
   "places": [{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
-              "polygon": [[-157000, -157000], [157000, -157000], [157000, 157000], [-157000, 157000]]}}],
+              "polygon": [[-157000, -157000], [157000, -157000], [157000, 157000], [-157000, 157000]]}},
+             {{"id": "p_rim", "name": "rim", "kind": "zone", "of": "area",
+              "polygon": [[-158000, -158000], [158000, -158000], [158000, 158000], [-158000, 158000]]}}],
   "ground": {{"tileM": 160, "tiles": [{}, {}, {}, {}]}},
   "bake": {{"things": 14, "doors": 0, "rooms": 0, "floors": 4, "floor surfaces": 4, "solids": 15, "slots": 0,
            "windows": 0, "doorways": 0}},
@@ -4811,8 +4814,9 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
         ("e_lawn", 10, 49),
         ("e_spur", 3, 15),
         ("e_shade", 4, 16),
-        ("e_lamps", 6, 40),
+        ("e_posts", 6, 40),
         ("p_yard", 2, 8),
+        ("p_rim", 0, usize::MAX),
     ] {
         let thing = nodes[id];
         let again = placed_again(&t, thing);
@@ -4820,11 +4824,8 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
         for p in [Some(gone), None] {
             let p = p.unwrap_or_else(|| part(&t, again.clone()));
             let (r, _) = rebuilt(&t, &p);
-            assert!(
-                !r.whole() && r.whole_classes().is_empty(),
-                "{id} is cut alone ({:?})",
-                r.why
-            );
+            let alone = !r.whole() && r.whole_classes().is_empty();
+            assert_eq!(alone, id != "p_rim", "{id} is cut alone ({:?})", r.why);
             assert!(
                 (least..=most).contains(&r.squares()),
                 "{id}: {} squares cut again",
