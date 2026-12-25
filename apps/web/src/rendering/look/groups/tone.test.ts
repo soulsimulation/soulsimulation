@@ -96,9 +96,9 @@ void test('a dark brown ceiling stays brown through Neutral and gets no brighter
   const olive = share(curve([0.05, 0.045, 0.02])); assert.ok(olive[2] < 0.05, String(olive));
 });
 
-void test('Eden keeps the colours of its rooms by day and nothing else; Little Martians draws with the text it had', () => {
+void test('Eden keeps the colours of its rooms by day and nothing else; Mars College half the dim ones by night too; Little Martians draws with the text it had', () => {
   const of = (id: string) => resolveLook('full', ...lookLayers(WORLD_LOOKS[id])), eden = of('eden-2026-1'), mars = of('mars-2027-1'), martians = of('verdelis-eden-1');
-  assert.deepEqual([eden, mars, martians].map((r) => [r.bounce.roomColour, r.tone.nightColour]), [[1, 0], [1, 0], [0, 0]]);
+  assert.deepEqual([eden, mars, martians].map((r) => [r.bounce.roomColour, r.tone.nightColour]), [[1, 0], [1, 0.5], [0, 0]]);
   const { look, scene } = page({ curve: 'neutral' }, ''), lit = new THREE.MeshStandardMaterial(); scene.add(new THREE.Mesh(new THREE.BufferGeometry(), lit)); look.set(true);
   assert.ok(!text(lit).includes('uToneDark'));
   look.values({ tone: { nightColour: 0.5 } }); const t = text(lit), at = t.indexOf('float keep = uToneDark;');
