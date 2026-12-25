@@ -4,7 +4,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import * as
 
 type E={id:string;def:string;state?:Record<string,unknown>;in:{parent:string};p:[number,number,number]};
 function world(entities:E[],floors:THREE.Object3D[]=[]){
- const map=new Map(entities.map(e=>[e.id,e])),defs:Record<string,unknown>={campfire:{tags:['fire'],components:{light:{color:'#ffb060',range:8}}},lamp:{tags:['lighting'],components:{light:{color:'#ffd99a',range:3,on:true}}},desk:{tags:[],components:{}}};
+ const map=new Map(entities.map(e=>[e.id,e])),defs:Record<string,unknown>={campfire:{tags:['fire'],components:{light:{color:'#ffb060',range:8}}},torch:{tags:[],components:{light:{color:'#ff7f30',range:3.6}}},hearth:{tags:[],components:{light:{color:'#ffb36a',range:6}}},lamp:{tags:['lighting'],components:{light:{color:'#ffd99a',range:3,on:true}}},desk:{tags:[],components:{}}};
  const model={entities:map,state:{},constants:{extent:200},ground:()=>({extent:[-100,-100,100,100]}),resolvedDef:(ref:string)=>defs[ref],
   worldPose:(e:E)=>{let x=0,y=0,z=0;for(let c:E|undefined=e;c;c=map.get(c.in.parent)){x+=c.p[0];y+=c.p[1];z+=c.p[2];}return{x,y,z,yaw:0,s:1};}};
  const layer={active:true,seq:0,group:new THREE.Group(),model,groundAt:()=>0};for(const f of floors)layer.group.add(f);layer.group.updateMatrixWorld(true);
@@ -37,6 +37,8 @@ test('#10850: a campfire lights the ground warm and close by, flickers, and leav
  assert.equal(firelight('#ffffff'),'#ffffff','a white fire lights white');const blue=new THREE.Color(firelight('#4060ff'));assert.ok(blue.b>blue.g&&blue.g>=blue.r,'a blue one blue');
  fire.state={on:false};w.step();
  assert.equal(w.living.lights,0,'put out: no pool');assert.equal(w.halos()?.length??0,0,'and no glow');w.living.dispose();
+ const kept=world(['torch','hearth'].map((def,i)=>({id:def,def,in:{parent:'world'},p:[9*i,0,0]})));kept.step();
+ assert.deepEqual((kept.pools() as unknown as (typeof pool)[]).map(p=>[p.intensity,p.color,+p.radius.toFixed(2),+p.halo.toFixed(2)]),[[1.1,'#ff7f30',1.44,1.44],[1.1,'#ffb36a',2.4,2.4]],'a torch and a hearth light as they did');kept.living.dispose();
 });
 
 test('two lamps stacked on two storeys: each pool lights its own floor, on its own layer; the halo is kept',()=>{
