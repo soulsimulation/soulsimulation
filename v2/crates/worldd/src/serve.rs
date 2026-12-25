@@ -119,6 +119,8 @@
 // The process reads the wall clock once for the stream's anchor (V1 rule 5); the engine never does.
 #![allow(clippy::disallowed_methods)]
 
+mod past_uploads;
+
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
@@ -4732,6 +4734,8 @@ fn archive_parts(
     let (mut kept, mut looked) = (false, None);
     // The history's limit, when it was last weighed, and whether the last step was refused ([`thinned`]).
     let (most, mut weighed, mut refused) = (history_most(), None, false);
+    // Which uploads the recorded past needs, for the gateway (`past_uploads`).
+    let mut uploads = past_uploads::Told::beside(&feed.log.path);
     loop {
         // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
         // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
@@ -4808,6 +4812,10 @@ fn archive_parts(
             a.publish_open()?;
             feed.place.published();
             (fresh, viewed) = (false, std::time::Instant::now());
+        }
+        // None while a record waits to be taken, so what is written holds every name the world had until then.
+        if let (Some(to), Some(names)) = (feed.handover.taken_to(), a.past_uploads()) {
+            uploads.tell(to, names);
         }
         if looked.is_none_or(|at: std::time::Instant| at.elapsed() >= OLDER_EVERY) {
             older_go(&mut a, std::time::Instant::now(), &mut kept);
@@ -6217,7 +6225,10 @@ fn serve(args: &[String]) -> R<()> {
             )?;
             (Some(off), with)
         }
-        None => (None, directoryd::backup::With::default()),
+        None => {
+            past_uploads::none(&dir);
+            (None, directoryd::backup::With::default())
+        }
     };
     let off_floors = off.as_ref().map(|o| (o.mark.clone(), o.floor.clone()));
     let (tx, synced) = channel();
@@ -6615,6 +6626,7 @@ fn serve(args: &[String]) -> R<()> {
     // At most [`STREAM_WINDOW`] of records wait in that channel; past it they stay in the log for the stream to read.
     let stream_hand = Handover::gauged(STREAM_WINDOW, &measures::STREAM_QUEUE);
     let stream_handed = Arc::clone(&stream_hand);
+    let archive_handed = off.as_ref().map(|o| Arc::clone(&o.handover));
     let mut stream_log = LogReader {
         path: disk.path.clone(),
         at: disk.tail,
@@ -6652,6 +6664,9 @@ fn serve(args: &[String]) -> R<()> {
                         worldd::stalled::remove(&dir);
                     }
                     stream_handed.handed_to(to);
+                    if let Some(archive) = &archive_handed {
+                        archive.handed_to(to);
+                    }
                 }
             }
         })
