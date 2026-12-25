@@ -1,0 +1,36 @@
+# Trial, never merged: an undo puts nothing back into a newer hill: format, tests, clippy.
+name: trial-n6-hill
+on: { push: { branches: [trial/n6-hill] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-hill, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { working-directory: v2, shell: 'bash -eo pipefail {0}' } }
+jobs:
+  green:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: The pinned toolchain
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -c rustfmt -c clippy -t wasm32-unknown-unknown
+      - name: Format
+        run: git log -1 --format='%H of %P'; cargo fmt --all --check
+      - name: sim, the edits and the ground
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test -p sim --lib --locked -- edit:: ground:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
+      - name: worldd, the served undos
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test -p worldd --test edit_served --locked -- undo kept_edits land_is_taken 2>&1 | tail -150
+      - name: worldd, its history of edits
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test -p worldd --lib --locked -- edit_places undo:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -40
