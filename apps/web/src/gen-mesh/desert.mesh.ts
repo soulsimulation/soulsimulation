@@ -11,7 +11,7 @@ import { terrainColorFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { Soup, h01, mix, rgb, scale, vertexMaterial, type RGB, type V3 } from './soup.ts';
 import { scatterSight } from './scatter-sight.ts';
-import { smallMaterial, smallThings } from './small-scatter.ts';
+import { leafMaterial, smallMaterial, smallThings } from './small-scatter.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const str = (v: unknown, d: string) => (typeof v === 'string' && v ? v : d);
@@ -198,7 +198,7 @@ registerMesh({
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), sc = new THREE.Vector3();
       byK.forEach((list, k) => {
         if (!list.length) return;
-        const im = new THREE.InstancedMesh(ctx.params.twigs === true ? twigGeometry(k) : scrubGeometry(k), small ? smallMaterial(1) : vertexMaterial(), list.length);
+        const im = new THREE.InstancedMesh(ctx.params.twigs === true ? twigGeometry(k) : scrubGeometry(k), small ? smallMaterial(1) : ctx.params.twigs === true && k <= 2 ? leafMaterial() : vertexMaterial(), list.length);
         list.forEach((p, i) => {
           q.setFromAxisAngle(up, p.yaw); const wide = 0.9 + p.tone * 0.35;
           pos.set(p.x, ctx.model.terrain.sample(p.x, p.z) - 0.03 * p.s, p.z); sc.set(p.s * wide, p.s, p.s * wide);
