@@ -165,3 +165,16 @@ void test('a lamp that is moved takes its shades along softly; one that comes an
   }
   assert.ok(seen.size >= 12, `${seen.size} shades`); assert.ok(turned < 0.04, `a shade turned by ${turned.toFixed(3)} from one picture to the next`); assert.ok(stepped < 0.05, `a shade changed by ${stepped.toFixed(3)}`);
 });
+
+void test('a new list of lamps changes nothing but the lamps that changed: near ones do not swap, each keeps its channel, one that comes or goes does so softly', () => {
+  const things = Array.from({ length: 12 }, (_, i) => thing(0.4, 0.4, 0.4, [(i % 4) * 1.2 - 1.8, 0.2, Math.floor(i / 4) * 1.2 - 1])), scene = sceneOf(...things), cast = new LampCast('', {}), camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 100); camera.position.set(0, 3, 7); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true);
+  const still = [lamp(-3.5, 1, 0), lamp(-3.5, 1, 1.1), lamp(3.5, 1, 1), lamp(4.4, 1, 1.8), lamp(0, 1.2, -4), lamp(9, 1, 9)]; let lamps = still, last = new Map<string, number>(), channel = new Map<string, number>(), stepped = 0, moved = 0;
+  for (let k = 0; k < 400; k++) {
+    if (k === 100) lamps = [lamp(12, 1, 12), ...[...still].reverse()]; if (k === 180) lamps = [lamp(-1, 1, 4), ...still]; if (k === 290) lamps = still.map((l) => ({ ...l }));
+    cast.bodies.look(scene, camera.position, () => false, k * 33, true); const n = cast.plan({ camera, dt: 0.033, shot: false, groundHeight: () => 0 }, lamps, law, 48), now = new Map<string, number>(), [, balls, from, more, to] = (cast as unknown as { parts: THREE.InstancedBufferAttribute[] }).parts;
+    for (let i = 0; i < n; i++) { const key = [balls.getX(i), balls.getZ(i), from.getX(i), from.getZ(i)].map((v) => v.toFixed(2)).join(' '), c = [to.getX(i), to.getY(i), to.getZ(i), to.getW(i)].indexOf(1); now.set(key, more.getW(i)); if (channel.has(key) && channel.get(key) !== c) moved++; channel.set(key, c); }
+    if (k > 60) for (const key of new Set([...now.keys(), ...last.keys()])) stepped = Math.max(stepped, Math.abs((now.get(key) ?? 0) - (last.get(key) ?? 0)));
+    last = now;
+  }
+  assert.ok(last.size >= 12, `${last.size} shades`); assert.equal(moved, 0, `${moved} shades went over to another channel`); assert.ok(stepped < 0.05, `a shade changed by ${stepped.toFixed(3)} from one picture to the next`);
+});
