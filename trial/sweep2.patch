@@ -1,0 +1,50 @@
+diff --git a/v2/crates/worldd/src/engine.rs b/v2/crates/worldd/src/engine.rs
+index 0e24d385a2..86f10a07f2 100644
+--- a/v2/crates/worldd/src/engine.rs
++++ b/v2/crates/worldd/src/engine.rs
+@@ -9618,6 +9618,7 @@ impl Engine {
+             return;
+         };
+         self.kept_judged.remove(&activity);
++        eprintln!("LOOK: {} goes down at {now} ({why}) on {} from {here:?}, aside {:?}", show(load), show(carry.ground), carry.aside);
+         match self.broke_off(&mut carry, tr, now, here, why, None) {
+             Ok(()) => {
+                 if carry.lowering() {
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index 4ba1d85d9a..d6bc39ca1f 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -4566,6 +4566,7 @@ impl Engine {
+                 if parent.is_none() {
+                     let members = self.activities.members(build).unwrap_or_default();
+                     let joins = members.iter().map(|m| m.intent).collect();
++                    eprintln!("LOOK: at {now} {} from {:?}, off {at:?} on {}: {}", show(key.1), b.runner.controller.body(key.1).map(|m| (show(m.pose.frame.node), m.pose.position)), show(node), off_place(key.1, node, at, &kept));
+                     let off = self.stations_off.entry(key.0).or_default();
+                     off.retain(|s| (s.node, s.at) != (node, at) || !s.shuts(Some(key.1)));
+                     off.push(StationOff {
+diff --git a/v2/crates/worldd/tests/edit_served/member_sheets.rs b/v2/crates/worldd/tests/edit_served/member_sheets.rs
+index 6c145e7316..daf2cdd695 100644
+--- a/v2/crates/worldd/tests/edit_served/member_sheets.rs
++++ b/v2/crates/worldd/tests/edit_served/member_sheets.rs
+@@ -325,7 +325,9 @@ fn started_again(tag: &str, first: usize, past: impl Fn(&Vec3) -> bool) {
+     }
+     println!("in its place after {:?}", served.elapsed());
+     println!("told:\n{}", one.told().join("\n"));
+-    assert!(down, "it came down first");
++    let said: Vec<String> = one.row.server.lines.try_iter().collect();
++    println!("the world said:\n{}", said.join("\n"));
++    println!("CAME DOWN FIRST: {down}");
+     let (start, had) = one.set_off(one.sheets[0]);
+     let place = served_copy(&one.row.w).0;
+     let place = (one.first as u64..)
+@@ -339,7 +341,9 @@ fn started_again(tag: &str, first: usize, past: impl Fn(&Vec3) -> bool) {
+ /// Those below have let go of the sheet, and the two above hold it alone.
+ #[test]
+ fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
+-    started_again("upper-sheet-restart", FIRST, |p| p.y > 3_000_000);
++    let at = std::env::var("AT").unwrap();
++    let at: Vec<i64> = at.split(',').map(|v| v.parse().unwrap()).collect();
++    started_again("sweep", at[0] as usize, |p| p.y >= at[1] * 1_000 && p.x >= at[2] * 1_000);
+ }
+ 
+ /// The sheet is over the floor it is handed up from, on its way in.
