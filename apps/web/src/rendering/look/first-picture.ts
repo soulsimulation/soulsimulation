@@ -50,7 +50,9 @@ export class FirstPicture {
   private left = false; /** In the last frame something that is kept, or that the look lays on the ground, was still without its program or its turn. */ unfinished = false;
   private renderer: THREE.WebGLRenderer | null = null;
   private undo: (() => void) | null = null;
-  private busy = () => false; private mark = () => {};
+  private busy = () => false; private mark = () => {}; private meet = () => {};
+  /** Programs whose uniforms three knows. */
+  private readonly met = new WeakSet<Program>();
   private readonly drawnInto = new WeakMap<Program, Set<string>>(); private readonly askedIn = new WeakMap<Program, number>();
   /** What was laid out later and has been drawn once: from then on it is never left out. */
   private readonly shown = new WeakSet<THREE.Material>();
@@ -82,6 +84,7 @@ export class FirstPicture {
     const gl = renderer.getContext() as WebGL2RenderingContext; let fence: WebGLSync | null = null;
     this.busy = () => !!fence && gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.UNSIGNALED;
     this.mark = () => { if (fence) gl.deleteSync(fence); fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); };
+    this.meet = () => { for (const p of [...programs]) if (owns.has(p) && !this.met.has(p) && p.isReady!()) { this.met.add(p); p.getUniforms(); } };
     this.undo = () => {
       if (fence) gl.deleteSync(fence); fence = null; if (renderer.renderBufferDirect === patient) renderer.renderBufferDirect = draw;
       if (Object.hasOwn(programs, 'push')) delete (programs as { push?: unknown }).push; for (const p of programs) { const own = owns.get(p); if (own) p.getUniforms = own; }
@@ -100,7 +103,7 @@ export class FirstPicture {
     let into = this.drawnInto.get(p); if (into?.has(this.kind)) return true;
     if (!this.waiting && this.begun >= this.most) return false;
     if (this.askedIn.get(p) === this.turn) { this.lacks = !this.late; return false; }
-    if (this.late || !p.isReady!()) { this.askedIn.set(p, this.turn); this.lacks = !this.late; return false; }
+    if (this.late || !(this.waiting ? this.met.has(p) : p.isReady!())) { this.askedIn.set(p, this.turn); this.lacks = !this.late; return false; }
     this.begun += p.type === 'ShaderMaterial' ? SHORT : 1; if (!into) this.drawnInto.set(p, into = new Set()); into.add(this.kind); return true;
   }
   /** Is the graphics process still at the programs it was given last? */
@@ -116,8 +119,9 @@ export class FirstPicture {
   };
   /** The same, but what has no program yet is not asked for and not missed. */
   readonly roughly: Whole = (draw) => { this.rough = true; try { return this.whole(draw); } finally { this.rough = false; } };
-  /** A frame begins, before the page looks which shadows are due. */
-  frame() { this.frameAt = performance.now(); this.missed = 0; this.shade.missed = this.shade.drawn = 0; this.late = this.behind(); }
+  /** A frame begins, before the page looks which shadows are due. Behind the cover three gets to know the uniforms of all new programs here, while the
+   *  graphics process has nothing to do: it asks for them just before a program's first draw, and waited there for the first draws of those before it. */
+  frame() { this.frameAt = performance.now(); this.missed = 0; this.shade.missed = this.shade.drawn = 0; this.late = this.behind(); if (this.waiting && !this.late) this.meet(); }
   /** After `frame`, behind the cover: the graphics process is still at the last new programs. True: this frame is not drawn, and `over` not called.
    *  Nobody would see it, a weak card would pay for the whole scene again, and the page would stand until the graphics process comes to that
    *  frame. When `LONGEST_MS` are over it is drawn all the same. */
