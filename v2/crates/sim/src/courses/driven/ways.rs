@@ -773,7 +773,7 @@ impl Search {
         let begun = std::time::Instant::now();
         let step = by.step(&mut self.seek, slice);
         if is(by) != was || !matches!(step, Step::On) {
-            self.said.push(format!("{was} at {:?} asked {} {} us", by.last().at.map(|v| v / 100_000), self.seek.asked_all(), begun.elapsed().as_micros()));
+            self.said.push(format!("{was} at {:?} asked {} {} us", by.way.last().map(|p| p.at.map(|v| v / 100_000)), self.seek.asked_all(), begun.elapsed().as_micros()));
         }
         match step {
             Step::On => None,
