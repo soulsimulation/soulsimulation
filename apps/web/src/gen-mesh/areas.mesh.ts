@@ -73,6 +73,8 @@ registerMesh({
 
 // ---------- lawn / ground paint ----------
 const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
+/** From this size on (a flat, a shore; no garden) its middle is drawn in squares of 6 m where the ground is flat. */
+const WIDE_M2 = 20_000;
 registerMesh({
   gen: 'lawn/1', world: true,
   *buildSteps(ctx) {
@@ -87,7 +89,7 @@ registerMesh({
       if (stripes) { const a = (x - fr.c[0]) * fr.u[0] + (z - fr.c[1]) * fr.u[1]; c = scale(c, Math.floor(a / 3.5) % 2 === 0 ? 1.2 : 0.9); }
       if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, d / edge * (0.7 + hf(x, z, 2) * 0.6)));
       return c;
-    });
+    }, fr.hl * fr.hw > WIDE_M2 / 4 && !stripes && mat !== 'rock' ? { cells: 4, edge: edge / 0.7 } : undefined);
     const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false });
     // On Eden's meadow, unstriped turf lawns take the same realism ground shader as the terrain around them. W2b: a grass
     // lawn is mown like old Eden's commons (the shader's 3.2 m bands along its long side). Authored stripes keep their own

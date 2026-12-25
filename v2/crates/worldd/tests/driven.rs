@@ -1350,7 +1350,10 @@ fn a_car_steered_in_its_last_second_goes_there_from_where_it_stands() {
         let end = to[k - 1].map(|v| v * 1_000);
         assert!(beside([down.1.x, down.1.z], end, 300), "{:?}", down.1);
         let off: Vec<Micros> = since.filter(|l| l.3.is_some()).map(|l| l.0).collect();
-        println!("{what}: asked at {asked}, put down at {}, off at {off:?}", down.0);
+        println!(
+            "{what}: asked at {asked}, put down at {}, off at {off:?}",
+            down.0
+        );
         assert_eq!(off.len(), 1, "it stands once, and goes");
     }
     let ride = place.stands(Duration::from_secs(90));
@@ -1426,8 +1429,8 @@ fn two_cars_steered_toward_each_other_both_come_to_a_stand() {
         let short = matches!(last, Some(Does::Stops { on: Some(on) }) if on == ids[1 - k]);
         assert!(there || short, "there, or put down before the other");
         for (at, does) in &ride.said {
-            if let Some(does) = does {
-                waits_an_end(does, ids[1 - k], &format!("car {k} at {at}"));
+            if let Some(Does::Waits { since, until, .. }) = does {
+                assert!(until - since <= 4_000_000, "car {k} at {at}: {does:?}");
             }
         }
     }
@@ -1468,10 +1471,13 @@ fn two_cars_that_cannot_pass_wait_for_each_other_and_all_get_out() {
     for (k, ride) in rides.iter().enumerate() {
         ride.check(&[]);
         for (at, does) in &ride.said {
-            if let Some(Does::Waits { on, .. }) = does {
+            if let Some(Does::Waits {
+                since, until, on, ..
+            }) = does
+            {
                 println!("car {k} at {at}: it waits for {on:?}");
                 waited += usize::from(*on == Some(ids[1 - k]));
-                waits_an_end(&does.unwrap(), ids[1 - k], &format!("car {k} at {at}"));
+                assert!(until - since <= 4_000_000, "car {k} at {at}: {does:?}");
             }
         }
         let last = ride.said.iter().rev().find_map(|(_, does)| *does);
@@ -1492,17 +1498,6 @@ fn two_cars_that_cannot_pass_wait_for_each_other_and_all_get_out() {
     }
     drop(served);
     place.end();
-}
-
-/// What it waits for has an end: 20 s in all for `other`, a vehicle that may drive by or go first, 4 s for anything else.
-fn waits_an_end(does: &Does, other: Id, tag: &str) {
-    if let Does::Waits {
-        since, until, on, ..
-    } = does
-    {
-        let most = if *on == Some(other) { 20 } else { 4 };
-        assert!(until - since <= most * 1_000_000, "{tag}: {does:?}");
-    }
 }
 
 /// How near the outline of one of two things came to the other's at any tick from the first's setting off to the last's

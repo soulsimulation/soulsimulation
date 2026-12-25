@@ -9,8 +9,8 @@
 //!   each rider steps off to must hold a body as well, so wherever it stops everybody can get out. Only the ground its
 //!   own standing cut out of that map is judged by what else is about it.
 //! - **Level enough** ([`SLOPE`], [`EDGE`]), over its own length and width.
-//! - **The way** ([`Seek`]). Bends no tighter than its turning circle, and wider for its speed where there is room, and
-//!   straights, backing where it must, searched in slices off the clock along a line over the open ground. There is said to be no way only where the ground does not join
+//! - **The way** ([`Seek`]). Bends no tighter than its turning circle and straights, backing where it must, searched in
+//!   slices off the clock along a line over the open ground. There is said to be no way only where the ground does not join
 //!   the two; then the nearest it can come to is found and said.
 //! - **The course** ([`course`]): the way with its headings and its paces, from a stand to a stand, slower in a bend
 //!   ([`BRAKE`], [`SIDEWAYS`]).
