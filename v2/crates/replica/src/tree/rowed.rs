@@ -13,7 +13,7 @@
 //! again from there on.
 
 use super::R;
-use super::blocks::{Cut, Of, touched};
+use super::blocks::{Cut, Of};
 use crate::encode::{Value, encoded_len};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
@@ -145,7 +145,7 @@ pub(super) fn fields_with(
     let to = crate::effects::rows_into(Some(now), rows, len)?;
     // A tree alone (a log read again) may change many times before it is sealed.
     let of = of.filter(|_| Arc::strong_count(fields) > 1);
-    let cut = of.and_then(|of| Cut::new(of, &to, &touched(rows)?));
+    let cut = of.and_then(|of| Cut::new(of, now, &to, rows));
     Ok(Some(Changed(keep(Made {
         of: Arc::downgrade(fields),
         field,

@@ -365,17 +365,22 @@ pub struct Cut {
 }
 
 impl Cut {
-    /// Those of `touched` in the field `v`; none when the field is not cut into blocks.
-    pub fn new(of: Of, v: &Value, touched: &BTreeSet<At>) -> Option<Cut> {
-        let Value::Array(rows) = v else { return None };
+    /// Those of the field `to` that `rows` made of `now`: where the rows it names lie, and those past its new length,
+    /// which are gone. None when the field is not cut into blocks.
+    pub fn new(of: Of, now: &Value, to: &Value, rows: &[Value]) -> Option<Cut> {
+        let (Value::Array(was), Value::Array(is)) = (now, to) else {
+            return None;
+        };
+        let mut touched = self::touched(rows)?;
+        touched.extend(self::touched(was.get(is.len()..).unwrap_or_default())?);
         let mut places: BTreeMap<At, Vec<u64>> = BTreeMap::new();
-        for (i, at) in squares(of.field, v)?.into_iter().enumerate() {
+        for (i, at) in squares(of.field, to)?.into_iter().enumerate() {
             if touched.contains(&at) {
                 places.entry(at).or_default().push(i as u64);
             }
         }
         let block = |(at, places): (At, Vec<u64>)| {
-            let record = Record::block(&of, rows, &places).ok()?;
+            let record = Record::block(&of, is, &places).ok()?;
             Some((at, (places, record)))
         };
         let blocks = places.into_iter().map(block).collect::<Option<_>>()?;
