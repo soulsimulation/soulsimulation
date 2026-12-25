@@ -48,11 +48,11 @@ export function landColours(meshes: readonly THREE.Mesh[], into: readonly THREE.
   into.forEach((c, i) => c.copy(found[i] ?? found[0] ?? c)); return found;
 }
 const known = new WeakMap<THREE.BufferGeometry, Map<string, boolean>>();
-/** Is a good part of this thing of the land's earth? Asked once for each shape, colour and land. */
+/** Is a good part of this thing of the land's earth? Asked once for each shape, colour and land (its colours to 8 steps: not again for a hair's difference). */
 export function ofEarth(mesh: THREE.Mesh, lands: readonly THREE.Color[]): boolean {
   const m = mesh.material as THREE.MeshStandardMaterial; if (Array.isArray(m) || !plain(m)) return false;
   let had = known.get(mesh.geometry); if (!had) known.set(mesh.geometry, had = new Map());
-  const key = `${m.vertexColors}${m.color.getHex()}/${lands.map((l) => l.getHex())}`; let is = had.get(key);
+  const key = `${m.vertexColors}${m.color.getHex()}/${lands.map((l) => l.getHex() & 0xf8f8f8)}`; let is = had.get(key);
   if (is === undefined) { let like = 0; const count = corners(mesh, (c) => { if (lands.some((land) => likeLand(c, land) > 0.5)) like++; }); had.set(key, is = like >= count * 0.25); }
   return is;
 }

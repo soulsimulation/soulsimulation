@@ -14,7 +14,8 @@ import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
 import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
-import { findGround, ground, laidOn, overPicture } from './groups/ground.ts';
+import { dressing } from './first-load.ts';
+import { dress, findGround, ground, laidOn, overPicture, undress } from './groups/ground.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import { chooseSubjects } from './groups/reflections.ts';
@@ -73,6 +74,16 @@ void test('a mound in the colour of the land is told as earth, by no name; a sla
   const into = Array.from({ length: 4 }, () => new THREE.Color()); landColours([made(painted('#5c6066')), made(painted('#a57747')), made(painted('#a67847'))], into); assert.deepEqual(into.map((c) => c.getHexString()), ['5c6066', 'a57747', '5c6066', '5c6066']);
   // the shader asks the same, and only where a thing of earth wears the ground: all other ground keeps its text
   assert.ok(GROUND_MAIN.includes(`#ifdef GROUND_EARTH\n${EARTH_IS}`)); assert.equal(GROUND_MAIN.split('#ifdef GROUND_EARTH').length, GROUND_MAIN.split('#endif').length - (GROUND_MAIN.split('#ifdef GROUND_TAIL').length - 1));
+});
+
+void test('the page is told to merge anew once when something is dressed or undressed, and not when nothing changed', () => {
+  // a mound merged before it is dressed is drawn in its old colour until the page's revision, which counts this, goes up
+  const group = new THREE.Group(), own = new THREE.MeshStandardMaterial(), make = () => { const m = new THREE.Mesh(new THREE.BoxGeometry(), own); group.add(m); return m; }, land = make(), mounds = [make(), make()];
+  const rises = (what: () => void) => { const before = dressing.count; what(); return dressing.count - before; };
+  assert.equal(rises(() => dress([land], [], [])), 1); assert.equal(rises(() => dress([land], [], [])), 0, 'every two seconds, with nothing new');
+  assert.equal(rises(() => dress([land], [], mounds)), 1, 'once for two mounds'); assert.notEqual(mounds[0].material, own); assert.equal(rises(() => dress([land], [], mounds)), 0);
+  assert.equal(rises(() => undress(true)), 1, 'the value goes off'); assert.equal(mounds[1].material, own); assert.notEqual(land.material, own, 'the land keeps its dress'); assert.equal(rises(() => undress(true)), 0);
+  assert.equal(rises(() => dress([land], [], mounds)), 1); assert.equal(rises(() => undress()), 1, 'the look goes off'); assert.equal(land.material, own); assert.equal(mounds[0].material, own); assert.equal(rises(() => undress()), 0);
 });
 
 void test('nothing is drawn by default, nor on phones; the shader text it edits is there', () => {
