@@ -1,0 +1,92 @@
+diff --git a/v2/crates/worldd/tests/edit_served/member_variants.rs b/v2/crates/worldd/tests/edit_served/member_variants.rs
+index 14a2237..ba793a8 100644
+--- a/v2/crates/worldd/tests/edit_served/member_variants.rs
++++ b/v2/crates/worldd/tests/edit_served/member_variants.rs
+@@ -343,6 +343,25 @@ fn variant_shade_lies_at_an_odd_angle() {
+     );
+ }
+ 
++fn n30(k: &str, or: i64) -> i64 {
++    std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
++}
++
++/// N30: a sweep of where somebody stands, with no way aside for the crew.
++#[test]
++fn n30_sweep() {
++    let listed = n30("N30_LISTED", 0) == 1;
++    let v = Variant {
++        stock: if listed { Stock::Listed } else { Stock::Off(n30("N30_OFF", 200), n30("N30_TURNS", 3) as usize) },
++        clears: !listed,
++        first: n30("N30_FIRST", 1) == 1,
++        back_taken: n30("N30_ALONG", 1829) >= 0,
++        no_aside: n30("N30_NO_ASIDE", 1) == 1,
++        ..PLAIN
++    };
++    run("sweep", "n30", v);
++}
++
+ fn off(name: &'static str, tag: &str, turns: usize) {
+     let (stock, clears) = (Stock::Off(200, turns), turns % 2 == 1);
+     let v = Variant {
+@@ -1156,6 +1175,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+     let mut lifted_at: Option<(Id, Vec3, usize)> = None;
+     // #6503: the first part lifted, and where it lay.
+     let mut first_lifted: Option<(Id, Vec3)> = None;
++    let mut n30_box = false;
+     // What the build last said of a place it passes over (it says so only until its next piece of work), and what was
+     // taken aside for it.
+     let mut passed = String::new();
+@@ -1442,6 +1462,20 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+             ));
+             break;
+         }
++        // The trial's own: a low box just past the end of where each frame is laid down to be raised.
++        if n30("N30_EDGE", -1) >= 0 && lifted_at.is_some() && !n30_box {
++            n30_box = true;
++            let (edge, high, off) = (n30("N30_EDGE", 0) * 1000, n30("N30_HIGH", 600), n30("N30_X", 0) * 1000);
++            for (k, z) in [-25_505_000 + edge + 50_000, -22_495_000 - edge - 50_000].into_iter().enumerate() {
++                let mut op = super::wall(&w, 65_000_000 + off, z);
++                if let Op::Place { fields, .. } = &mut op {
++                    let solid = Value::Array([0, 0, 200, 50, 0, 0, high, 5, 0].iter().map(|&v| int(v)).collect());
++                    *fields = BTreeMap::from([(import_eden::F_SOLIDS, Value::Array(vec![solid]))]);
++                }
++                let got = super::member_bay::try_edit_from(&w, &socket, author, 700 + 20 * k as u64, &[op], true);
++                eprintln!("{name}: tick {now}: a box at z {z}: {got:?}");
++            }
++        }
+         // What this variant changes on the way.
+         if v.clears
+             && first_lifted.is_none()
+@@ -1452,7 +1486,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+             first_lifted = Some((load, lay.position));
+             if v.back_taken {
+                 // The middle of where it lay: at its foot a carrier would stand in that Soul's way.
+-                let middle = lay.orientation.rotate(v3(0, 1_829_000, 0)).unwrap();
++                let along = n30("N30_ALONG", 1829) * 1000;
++                let middle = lay.orientation.rotate(v3(0, along, 0)).unwrap();
+                 let at = lay.position.plus(middle).unwrap();
+                 hands[5].walk_to(w.ground, v3(at.x, 0, at.z));
+             }
+@@ -1514,7 +1549,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+             let said = std::mem::take(&mut passed);
+             if !was_down {
+                 was_down = true;
+-                put_down(name, t, (load, lay), (&bodies, &feet), v.back_taken);
++                if n30("N30_ALONG", 1829) == 1829 {
++                    put_down(name, t, (load, lay), (&bodies, &feet), v.back_taken);
++                }
++                eprintln!("{name}: tick {now}: the first frame lies again");
+                 if v.back_taken {
+                     hands[5].walk_to(w.ground, point(-10_000, -5_500));
+                 }
+@@ -1553,6 +1591,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+                 last_place = world_tick(&w);
+             }
+         }
++        if n30("N30_LISTED", 0) == 1 && placed.len() >= 3 {
++            eprintln!("{name}: three places filled");
++            return;
++        }
+         if v.first && !aside.is_empty() && !placed.is_empty() {
+             eprintln!("{name}: its first place is filled");
+             return;

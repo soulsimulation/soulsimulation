@@ -1,0 +1,22 @@
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index 5cb6a95..17c7eb7 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -10291,6 +10291,17 @@ impl Engine {
+         {
+             self.led_near.remove(&crew);
+         }
++        // N30 probe: the crew, its leader and each follower, once a second of world time.
++        if carry.is_some() && now.rem_euclid(1_000_000) < 50_000 {
++            let mm = |v: Vec3| (v.x / 1000, v.z / 1000);
++            let rows: Vec<String> = hands.iter().skip(1).map(|h| {
++                let here = c.body(h.body).map(|p| p.pose.position).unwrap_or(Vec3::ZERO);
++                let gap = b.orders.open(h.body).map(|o| follow_gap(&o.what, m.body, front, here, false).map(|g| (g.0 / 1000, mm(g.1))));
++                format!("{} at {:?} open {gap:?} ended {:?}", show(h.body), mm(here), b.orders.ended(h.body).map(|e| e.1.to_string()))
++            }).collect();
++            eprintln!("N30T {} s walks {} lead {:?} goal {:?} given_up {} {}", now / 1_000_000, walking.contains(&(crew, m.body)), mm(front),
++                self.led.get(&crew).and_then(|l| l.goal).map(mm), given_up.is_some(), rows.join(" "));
++        }
+         if given_up.is_none()
+             && walking.contains(&(crew, m.body))
+             && let Some(led) = self
