@@ -23,6 +23,9 @@ export const bounce = {
   walls: 1,
   /** How much of the panes' tint that light keeps: 1 is physical; less, as an eye used to the room sees it. */
   wallsTint: 1,
+  /** How much a side in a closed hall keeps of what the open sky's map gives it for facing the horizon: 1 all of it, as in the open; 0
+   *  none, for there are walls where it would be. By day that is pale blue, and on an upright side it hides the floor's warm light. */
+  wallsSky: 1,
   /** That light by day, times this were all light on the floor the sun's; less by as much of it as is the sky's, so with a low sun it
    *  goes and shade stays shade. A stand-in, set by hand: patches of sun on ribs and sills light what is near them more than a mean
    *  over the hall says, and how much that is has not been measured. 1 is physical. */
@@ -68,9 +71,9 @@ if ( uGroundLightOn > 0.0 ) {
 	vec3 groundN = transformNormalByInverseViewMatrix( normal, viewMatrix );
 	#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM ) && ( defined( STANDARD ) || defined( LAMBERT ) || defined( PHONG ) )
 	// the page has light from below already, in the sky's map and its hemisphere light: this puts the ground's own in its place
-	iblIrradiance = max( vec3( 0.0 ), iblIrradiance + groundLightFor( vEdenNightWorld, groundN, true ) );
+	iblIrradiance = max( vec3( 0.0 ), iblIrradiance + groundLightFor( vEdenNightWorld, groundN, true, iblIrradiance ) );
 	#else
-	irradiance = max( vec3( 0.0 ), irradiance + groundLightFor( vEdenNightWorld, groundN, false ) );
+	irradiance = max( vec3( 0.0 ), irradiance + groundLightFor( vEdenNightWorld, groundN, false, vec3( 0.0 ) ) );
 	#endif
 }
 #endif`, 'before'),

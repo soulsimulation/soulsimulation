@@ -27,7 +27,7 @@ import { UNDO_TONE } from './inside-mirror.ts';
 import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
 
-export type GroundLightTuning = { strength: number; lamps: number; lampsFar?: number; lampsHigh?: number; lampsTint?: string; walls: number; wallsTint?: number; wallsDay?: number; floor?: number; floorDay?: number; floorColour?: number; across: number; cut: number; roof: number; high: number };
+export type GroundLightTuning = { strength: number; lamps: number; lampsFar?: number; lampsHigh?: number; lampsTint?: string; walls: number; wallsTint?: number; wallsSky?: number; wallsDay?: number; floor?: number; floorDay?: number; floorColour?: number; across: number; cut: number; roof: number; high: number };
 /** Pixels along a side: drawn from above; lit; cells of the grid, and its layers. */
 const DRAWN = 512, LIT = 256, CELLS = 96;
 export const LAYERS = 12;
@@ -136,7 +136,7 @@ type Grid = { target: THREE.WebGL3DRenderTarget; min: THREE.Vector3; size: THREE
 /** What the materials read. `uGroundLight` rgb is what the grid adds to the light from below (less than 0 where the ground
  *  sends back less than the page takes for granted); a: how deep in a hall it is there (HallPlan.deep), 0 where there is none. Its
  *  last layer is no place: its first pixel is what the sky's map alone takes for granted from below, for materials without
- *  that map; its second, in a hall, what the walls send down less what the open sky does; its third what is added to that at the
+ *  that map; its second, in a hall, what the walls send down less what the open sky does (of its map `wallsSky`); its third what is added to that at the
  *  floor, less than 0 where the floor has less of it. */
 export const groundLight = {
   uGroundLight: { value: null as THREE.Data3DTexture | null },
@@ -145,6 +145,8 @@ export const groundLight = {
   uGroundLightAround: { value: new THREE.Vector4() },
   /** 0: nothing is looked up; it comes up to 1 once the ground is known. */
   uGroundLightOn: { value: 0 },
+  /** `wallsSky`. */
+  uGroundLightSky: { value: 1 },
 };
 /** The hall's light for the ground, whose shader has no texture left for the grid: it lies in the corner texel of a picture the
  *  ground reads anyway and never up to its rim (`uGroundBend`, ground/surface.ts), with the hall's outline from above
@@ -181,11 +183,11 @@ export const AHEAD = 3.5;
  *  under whatever hangs over it, and at a window's edge or a door it goes over in some metres, never in a line. */
 export const IN_THE_HALL = /* glsl */`
 float inTheHall( float deep ) { return smoothstep( ${(HALL_DEEP - 2).toFixed(1)}, ${(HALL_DEEP + 2).toFixed(1)}, deep ); }`;
-/** For a material's fragment shader: the light from below at `world` for a side facing `n`, to add to `irradiance`. */
+/** For a material's fragment shader: the light from below at `world` for a side facing `n`, to add to `irradiance`. `has`: what the sky's map gives it. */
 export const GROUND_LIGHT_GLSL = /* glsl */`
-uniform highp sampler3D uGroundLight; uniform vec3 uGroundLightMin, uGroundLightSize; uniform vec4 uGroundLightAround; uniform float uGroundLightOn;
+uniform highp sampler3D uGroundLight; uniform vec3 uGroundLightMin, uGroundLightSize; uniform vec4 uGroundLightAround; uniform float uGroundLightOn, uGroundLightSky;
 ${IN_GRID}${IN_THE_HALL}
-vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
+vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap, vec3 has ) {
   float high = max( world.y - uGroundLightMin.y - ${UNDER.toFixed(1)}, 0.0 );
   // an upright side looks at the ground in front of it; a wall, past the strip that counts as under its roof
   float front = min( 1.5 + 0.5 * high, 12.0 ); vec3 at = inGroundLight( world + vec3( n.x, 0.0, n.z ) * front, uGroundLightMin, uGroundLightSize );
@@ -197,7 +199,9 @@ vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   vec3 granted = hasSkyMap ? vec3( 0.0 ) : texelFetch( uGroundLight, ivec3( 0, 0, ${LAYERS} ), 0 ).rgb, walls = hall > 0.0 ? texelFetch( uGroundLight, ivec3( 1, 0, ${LAYERS} ), 0 ).rgb : vec3( 0.0 );
   // what stands on a floor that has its own measure of that light has it, too, down there: or a stone shines on the sand it lies in
   if ( hall > 0.0 && high < ${LOW.toFixed(1)} ) walls += texelFetch( uGroundLight, ivec3( 2, 0, ${LAYERS} ), 0 ).rgb * ( 1.0 - smoothstep( 0.0, ${LOW.toFixed(1)}, high ) );
-  return ( ( c.rgb + granted ) * ( 0.5 - 0.5 * n.y ) + walls * hall * ( 0.5 + 0.5 * n.y ) ) * near * uGroundLightOn;
+  // the sky's map is brightest and bluest at its horizon, and an upright side gets more of it than of what is over and under it: in a hall there are walls there
+  if ( hasSkyMap && hall > 0.0 && uGroundLightSky < 1.0 ) c.rgb += hall * ( 1.0 - uGroundLightSky ) * texelFetch( uGroundLight, ivec3( 0, 0, ${LAYERS} ), 0 ).rgb; else has = vec3( 0.0 );
+  return ( ( c.rgb + granted ) * ( 0.5 - 0.5 * n.y ) - has * hall * ( 1.0 - uGroundLightSky ) + walls * hall * ( 0.5 + 0.5 * n.y ) ) * near * uGroundLightOn;
 }`;
 
 const farLight = new THREE.Color(), farTint = new THREE.Color();
@@ -571,7 +575,7 @@ export class GroundLight {
       v.uTimes.value.set(tuning.wallsDay ?? 1, tuning.floorDay ?? tuning.wallsDay ?? 1);
       this.blend(renderer, this.sends, this.sent, !h.lit || shot ? 1 : over ? 1 - Math.exp(-4 * dt / GOES_OVER) : FOLLOWS); h.lit = this.sentNew = true;
     }
-    n.uLow.value = (tuning.floor ?? 1) * byDay(light.sun);
+    n.uKeeps.value = tuning.wallsSky ?? 1; n.uLow.value = (tuning.floor ?? 1) * byDay(light.sun);
     this.fill(renderer, this.notes, this.grid.target, LAYERS); this.noted = this.grid;
   }
   private readonly sums = screen({ uSeen: { value: null }, uVeil: { value: 0 }, uNeutral: { value: 0 } }, /* glsl */`
@@ -595,12 +599,12 @@ export class GroundLight {
       gl_FragColor = vec4( c, 1.0 );
     }`));
   /** The grid's last layer: see `groundLight`. */
-  private readonly notes = screen({ uFacts: { value: null }, uSent: { value: null }, uPlainSky: { value: new THREE.Color() }, uWalls: { value: 0 }, uLow: { value: 0 } }, /* glsl */`
-    uniform sampler2D uFacts, uSent; uniform vec3 uPlainSky; uniform float uWalls, uLow;
+  private readonly notes = screen({ uFacts: { value: null }, uSent: { value: null }, uPlainSky: { value: new THREE.Color() }, uWalls: { value: 0 }, uLow: { value: 0 }, uKeeps: groundLight.uGroundLightSky }, /* glsl */`
+    uniform sampler2D uFacts, uSent; uniform vec3 uPlainSky; uniform float uWalls, uLow, uKeeps;
     void main() {
       ivec2 at = ivec2( gl_FragCoord.xy ); vec3 c = vec3( 0.0 );
       if ( at.y == 0 && at.x == 0 ) c = texelFetch( uFacts, ivec2( 2, 0 ), 0 ).rgb;
-      if ( at.y == 0 && at.x == 1 && uWalls > 0.0 ) c = ( texelFetch( uSent, ivec2( 0 ), 0 ).rgb - texelFetch( uFacts, ivec2( 1, 0 ), 0 ).rgb - uPlainSky ) * uWalls;
+      if ( at.y == 0 && at.x == 1 && uWalls > 0.0 ) c = ( texelFetch( uSent, ivec2( 0 ), 0 ).rgb - uKeeps * texelFetch( uFacts, ivec2( 1, 0 ), 0 ).rgb - uPlainSky ) * uWalls;
       if ( at.y == 0 && at.x == 2 ) c = ( texelFetch( uSent, ivec2( 1, 0 ), 0 ).rgb - texelFetch( uSent, ivec2( 0 ), 0 ).rgb ) * uWalls * uLow;
       gl_FragColor = vec4( c, 0.0 );
     }`);
