@@ -394,9 +394,9 @@ const STREAM_RETRY_MS: [u64; 7] = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 6
 /// shipper's refused push while the world runs). The process
 /// ends with it by name (`worldd serve: <refusal>`, exit 1) as a refused start did before; the unit restarts it.
 fn refused_at_start(e: Refusal) -> ! {
-    // R18: start-up errors are written so that a closed stderr cannot panic the thread that says them.
-    let _ = writeln!(std::io::stderr(), "worldd serve: {}", refusal(e));
-    std::process::exit(1)
+    // R18: a closed stderr cannot panic the thread that says it; #6395: after the lines still queued.
+    let line = format!("worldd serve: {}", refusal(e));
+    worldd::said::exit(1, vec![(worldd::said::To::Err, line)])
 }
 
 /// R18: the shipping thread (the claim, then the forwarding of records) or the shipper's own thread panicked. Before
@@ -404,9 +404,8 @@ fn refused_at_start(e: Refusal) -> ! {
 /// marks would freeze, the log would grow for ever and acts with stakes would wait for ever. The process ends by name,
 /// `worldd serve: shipping-panicked: <message>`, exit 1, and the unit restarts it.
 fn shipping_panicked(panic: &(dyn std::any::Any + Send)) -> ! {
-    let said = panic_said(panic);
-    let _ = writeln!(std::io::stderr(), "worldd serve: shipping-panicked: {said}");
-    std::process::exit(1)
+    let line = format!("worldd serve: shipping-panicked: {}", panic_said(panic));
+    worldd::said::exit(1, vec![(worldd::said::To::Err, line)])
 }
 
 /// What a caught panic said; empty when it said no words.

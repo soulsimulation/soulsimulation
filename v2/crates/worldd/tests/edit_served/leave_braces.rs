@@ -301,7 +301,8 @@ fn frames_and(beams: i64, w: &Seeded, stock: &BTreeMap<String, Id>) -> Vec<Op> {
 }
 
 /// `one` asks to leave where there is room to lay its frame down: that happens as it always did. From its ask on nobody
-/// is sent to what lies there, begins to carry it or takes it up, and it is told of no wait for the others.
+/// is sent to what lies there, begins to carry it or takes it up while it is a member, and it is told of no wait for the
+/// others.
 fn laid_down_first(mut up: Up) {
     let one = up.held[0];
     let since = logged_all(&up.b.w).len();
@@ -314,11 +315,22 @@ fn laid_down_first(mut up: Up) {
         }
         let now = worked_on(&up.b.w, up.b.site);
         assert!(now.iter().all(|k| at_work.contains(k)), "{now:?} begun");
-        let rows = logged_all(&up.b.w);
-        let events = rows[since..].iter().flat_map(|p| p.effects.iter());
-        let sent = events
-            .flat_map(|e| e.events.iter().flatten().map(|v| (v, e.envelope.at)))
-            .find(|(v, _)| v.name.as_str() == "souls:member-step");
+        // Once it is out, the three go on with what lies there.
+        let (mut n, mut sent) = (0, None);
+        served_copy_by(&up.b.w, &mut |copy, p| {
+            n += 1;
+            let build = copy.tree().handle(up.b.parent);
+            let node = build.and_then(|h| copy.tree().node(h));
+            let build = node.and_then(|n| replica::activity::Node::from_fields(n.fields()).ok());
+            let there = build.is_some_and(|b| b.members.iter().any(|m| m.body == one.body));
+            if n <= since || !there || sent.is_some() {
+                return;
+            }
+            let events = (p.effects.iter())
+                .flat_map(|e| e.events.iter().flatten().map(|v| (v, e.envelope.at)));
+            let mut steps = events.filter(|(v, _)| v.name.as_str() == "souls:member-step");
+            sent = steps.next().map(|(v, at)| (v.clone(), at));
+        });
         assert!(sent.is_none(), "somebody was sent: {sent:?}");
     });
     let told = up.told(one.crew, since);
