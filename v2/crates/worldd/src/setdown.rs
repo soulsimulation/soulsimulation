@@ -27,7 +27,7 @@
 //! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
 use replica::apply::Replica;
-use replica::edit::{BURIES, CUTS_OFF};
+use replica::edit::{BURIES, CUTS_OFF, Unsafe};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Refusal, Rest, Told, TransferRec,
 };
@@ -550,11 +550,12 @@ pub fn check(
 ) -> Result<Checked, Told> {
     let town = town.ok_or_else(|| refusal("setdown.no-ground", "the zone has no open ground"))?;
     let pose = bodies.iter().find(|w| w.body == a.body).map(|w| w.pose);
-    // Whether it stands: a seat it was in is no point to send it back to (#8827).
-    let stands = match pose {
-        Some(p) => p.frame.slot.is_none(),
-        None => placed(copy.tree(), a.body)?.0.slot.is_none(),
+    let held = match pose {
+        Some(p) => p.frame,
+        None => placed(copy.tree(), a.body)?.0,
     };
+    // Whether it stands: a seat it was in is no point to send it back to (#8827).
+    let stands = held.slot.is_none();
     // #8833: a rider refused while what it rides is under way is told where it gets off next as a fact too.
     let tree = standing(copy, entries, a.body, pose, a.clock).map_err(|r| {
         let frame = pose.map(|p| p.frame);
@@ -589,13 +590,14 @@ pub fn check(
         facing: a.facing,
         bodies: &standing,
         reach: Some(reach),
+        ahead: ahead_in(copy.tree(), entries, held),
     };
     let header = copy.header();
     let none = |_: &Name| None;
     let unseen = |id| closed.hidden_from(&tree, id, a.body);
     // A place where G2's rule refuses it is passed over for the next nearest; the first one's refusal is said only
     // where none is left.
-    let (mut from, mut first): (usize, Option<Refusal>) = (0, None);
+    let (mut from, mut first): (usize, Option<Unsafe>) = (0, None);
     let (planned, part, guard) = loop {
         // #8843: a body of another class out of reach is sent to a point on its own class's ground.
         let planned = town.with_grounds(reach.size, |_, ground, sized| {
@@ -613,10 +615,10 @@ pub fn check(
         });
         // #8833: a place out of reach, with where to stand for it as a fact beside the words.
         let (planned, next) = match (planned, first.take()) {
-            (Err(_), Some(r)) => return Err(r.into()),
+            (Err(_), Some(u)) => return Err(in_the_way(&u, a.body, true).into()),
             (Err(n), None) => return Err(far_told(n, open)),
-            (Ok(p), r) => {
-                first = r;
+            (Ok(p), u) => {
+                first = u;
                 p
             }
         };
@@ -633,14 +635,17 @@ pub fn check(
         // G2's rule as `sim::setdown::judge_on` calls it, its guard kept for the commit's lookups.
         let (guard, v) = safety::check_on(&tree, header, &part, bodies, &Known::of(town))
             .map_err(|e| refusal("setdown.unsafe-check", e))?;
-        match (verdict(&v), next) {
-            (Ok(()), _) => break (planned, part, guard),
-            (Err(r), Some(next)) if [BURIES, CUTS_OFF].contains(&r.name) => {
-                from = next;
-                first.get_or_insert(r);
-            }
-            (Err(r), _) => return Err(first.unwrap_or(r).into()),
+        let Some(u) = v.first() else {
+            break (planned, part, guard);
+        };
+        if ![BURIES, CUTS_OFF].contains(&u.name) {
+            verdict(&v)?;
         }
+        let Some(next) = next else {
+            return Err(in_the_way(u, a.body, false).into());
+        };
+        from = next;
+        first.get_or_insert_with(|| u.clone());
     };
     // Then a thing that would rest inside another thing's solid (#8001), as `sim::setdown::judge_on` refuses it.
     let found = safety::overlaps(&tree, header, town.ground, &part)
@@ -766,6 +771,17 @@ fn placed(tree: &Tree, body: Id) -> R<(Frame, Vec3)> {
             Some((frame, n.place()?.position))
         })
         .ok_or_else(|| refusal("intent.no-body", show(body)))
+}
+
+/// The way a body in `frame` faces, in its own pose's axes ([`e4::Ask::ahead`]): in a slot of a thing, that slot's front.
+fn ahead_in(tree: &Tree, entries: &Json, frame: Frame) -> Vec3 {
+    let seat = || {
+        let n = tree.node(tree.handle(frame.node)?)?;
+        let entry = crate::acts::entry_in(entries, tree, &n)?;
+        let yaw = replica::kinds::defined::slot_yaw(n.fields(), &entry, frame.slot?);
+        sim::slots::slot_front(yaw).ok()
+    };
+    seat().unwrap_or(e4::AHEAD)
 }
 
 /// The reach of a body of class `size` (the standard when `None`) at a place of `tree` at world time `at`: a form's
@@ -897,6 +913,11 @@ pub fn check_makes(
         .find(|w| w.body == a.body)
         .map(|w| w.pose)
         .or(a.pose);
+    let held = match pose {
+        Some(p) => p.frame,
+        None => placed(copy.tree(), a.body)?.0,
+    };
+    let ahead = ahead_in(copy.tree(), entries, held);
     let before = standing(copy, entries, a.body, pose, a.clock)?;
     let standing = stood(&before, entries, bodies, classes, a.clock);
     let mut reach = reach_from(
@@ -923,6 +944,7 @@ pub fn check_makes(
                 facing: Facing::AsItWas,
                 bodies: &standing,
                 reach: Some(reach),
+                ahead,
             };
             let planned = {
                 let mut w = e4::World {
@@ -991,6 +1013,27 @@ pub fn check_makes(
         guard,
         souls,
     })
+}
+
+/// Why what `body` sets down has no place, by G2's name for `u`: whom it would bury or shut in, `all` when every other
+/// place near was passed over too, and one next step.
+fn in_the_way(u: &Unsafe, body: Id, all: bool) -> Refusal {
+    let who = if u.soul == body {
+        "you".to_owned()
+    } else {
+        show(u.soul)
+    };
+    let why = if u.name == BURIES {
+        format!("it would come down on {who}")
+    } else {
+        format!("it would leave {who} no way out")
+    };
+    let all = if all {
+        ", or has no room, at every place near"
+    } else {
+        ""
+    };
+    refusal(u.name, format!("{why}{all}; next: {}", e4::WALK_TO_ROOM))
 }
 
 /// The first unsafe body's refusal, by the rule's name, naming the Soul.
@@ -1289,6 +1332,48 @@ mod tests {
     use super::*;
     use replica::effects::Envelope;
     use replica::world_model::Audience;
+
+    /// A body in a seat faces the seat's way, not its own +x: what it sets down lands in front of the seat.
+    #[test]
+    fn a_body_in_a_slot_faces_the_way_of_the_slot() {
+        let chair = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+        let tree = Tree::start(chair, Name::new("test:chair").unwrap());
+        let entries = r#"{"test:chair":{"slots":{"seat":{},"side":{"yaw_mdeg":90000}}}}"#;
+        let entries = replica::rules::json::parse(entries).unwrap();
+        let ahead = |slot| ahead_in(&tree, &entries, Frame { node: chair, slot });
+        assert_eq!(ahead(None), e4::AHEAD);
+        assert_eq!(ahead(Some(1)), Vec3::new(0, 0, 1_000_000));
+        assert_eq!(ahead(Some(2)), Vec3::new(1_000_000, 0, 0));
+    }
+
+    /// A set-down with no place left says whom it would come down on or shut in, and one next step.
+    #[test]
+    fn what_is_in_the_way_is_said_with_one_next_step() {
+        let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+        let at = |name, soul| Unsafe {
+            name,
+            soul,
+            node: id(1),
+            at: Vec3::ZERO,
+            slot: None,
+            thing: None,
+            place_unknown: false,
+        };
+        let said = |u: &Unsafe, all| {
+            let r = in_the_way(u, id(4), all);
+            assert_eq!(r.name, u.name);
+            let (why, next) = r.detail.split_once("; next: ").expect("a next step");
+            assert_eq!(next, e4::WALK_TO_ROOM);
+            why.to_owned()
+        };
+        let other = show(id(5));
+        let bury = at(BURIES, id(5));
+        assert_eq!(said(&bury, false), format!("it would come down on {other}"));
+        assert_eq!(
+            said(&at(CUTS_OFF, id(4)), true),
+            "it would leave you no way out, or has no room, at every place near"
+        );
+    }
 
     /// #10498: what the world puts down from a ride waits while something else comes to rest there in the same tick, and
     /// not for what comes to rest farther off, or is the same thing.
