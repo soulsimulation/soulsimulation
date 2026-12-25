@@ -1463,9 +1463,13 @@ fn a_car_and_a_bicycle_keep_to_the_right_of_the_road_and_pass_each_other() {
     b.done("eden:walk", place.ground, on_foot([181_500, -123_000]));
     a.form("ride", ids[0]);
     b.form("ride", ids[1]);
-    let to = [[170_000, -128_000], [30_000, 5_000]];
+    // Each comes onto the road, and leaves it, on the side its own lane is on where the other is near: neither crosses the
+    // other's lane before it, where one would have to wait.
+    let to = [[170_000, -128_000], [110_000, 5_000]];
     let back = [[30_000, 12_000], [180_000, -125_000]];
+    let mut trips = Vec::new();
     for to in [to, back] {
+        trips.push(answers::now());
         a.done("carrier:steer", ids[0], there(to[0]));
         b.done("carrier:steer", ids[1], there(to[1]));
         for k in [0, 1] {
@@ -1487,22 +1491,31 @@ fn a_car_and_a_bicycle_keep_to_the_right_of_the_road_and_pass_each_other() {
         });
         waits.count()
     });
+    trips.push(answers::now());
     for (k, ride) in rides.iter().enumerate() {
         ride.check(&[]);
-        let (from, to) = (ride.legs[1].0, ride.legs.last().unwrap().0);
-        let on: Vec<(i64, i64)> = (from..to)
-            .step_by(50_000)
-            .filter_map(|t| right_of_middle(ride.at(t)))
-            .collect();
-        let lane = |(right, off): &&(i64, i64)| (right - 2_000_000).abs() < 350_000 && *off < 5_000;
-        let good = on.iter().filter(lane).count();
-        println!("{k}: {good} of {} ticks on the road in its lane", on.len());
-        assert!(on.len() > 500, "{k}: {} ticks on the road", on.len());
-        assert!(good * 100 >= on.len() * 85, "{k}: {good} of {}", on.len());
+        for (n, trip) in trips.windows(2).enumerate() {
+            // From where it is first in its lane to where it is last: before, it comes onto the road, and after, it leaves it.
+            let on = (trip[0]..trip[1]).step_by(50_000);
+            let on = on.filter_map(|t| right_of_middle(ride.at(t)));
+            let lane =
+                |(right, off): (i64, i64)| (right - 2_000_000).abs() < 350_000 && off < 5_000;
+            let on: Vec<bool> = on.map(lane).collect();
+            let first = on.iter().position(|is| *is).unwrap_or(0);
+            let last = on.iter().rposition(|is| *is).unwrap_or(0);
+            let out = on.iter().take(last).skip(first).filter(|is| !**is).count();
+            let all = last - first;
+            println!("{k}, trip {n}: {all} ticks from lane to lane, {out} out of it");
+            assert!(all > 150 && out == 0, "{k}, trip {n}: {all}, {out}");
+        }
     }
     assert_eq!(waited, [0, 0], "neither waits for anybody");
     let near = nearest(&rides);
     println!("nearest to each other {:.3} m", near as f64 / 1e6);
+    assert!(
+        (1_000_000..4_000_000).contains(&near),
+        "they pass each other, each in its lane: {near}"
+    );
     drop(served);
     place.end();
 }
