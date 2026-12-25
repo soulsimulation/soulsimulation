@@ -58,14 +58,16 @@ export class CameraGlide {
 }
 
 /** The speed at the eye, without a step where the ground under it jumps. The eye's own rise counts at once; only the ground's
- * jump fades, in the speed's logarithm, over CLIFF_EASE. */
+ * jump fades, in the speed's logarithm, over CLIFF_EASE. Uphill the page lifts the eye with the ground: both together are no
+ * change of height. Counting the ground's part alone would add speed in every frame, and more speed takes longer steps. */
 export class HeightSpeed {
   private ground: number | null = null; private carry = 0;
   reset() { this.ground = null; this.carry = 0; }
-  /** `ground` null (nothing drawn there): the last known ground counts, else 0. */
-  frame(eyeY: number, ground: number | null, dt: number): (rise: number) => number {
-    const now = ground ?? this.ground ?? 0, before = this.ground ?? now;
-    if (now !== before) this.carry += Math.log(cameraSpeed(eyeY - before) / cameraSpeed(eyeY - now));
+  /** `ground` null (nothing drawn there): the last known ground counts, else 0. `lifted`: metres of `eyeY` that did not come
+   * from the camera's own movement since the last frame (the page keeps the eye over the ground). */
+  frame(eyeY: number, ground: number | null, dt: number, lifted = 0): (rise: number) => number {
+    const now = ground ?? this.ground ?? 0;
+    if (this.ground !== null && (now !== this.ground || lifted)) this.carry += Math.log(cameraSpeed(eyeY - lifted - this.ground) / cameraSpeed(eyeY - now));
     this.ground = now;
     const mean = Math.exp(this.carry * Math.exp(-dt / 2 / CLIFF_EASE)); this.carry *= Math.exp(-dt / CLIFF_EASE);
     return rise => cameraSpeed(eyeY + rise - now) * mean;

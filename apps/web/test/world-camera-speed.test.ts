@@ -53,6 +53,25 @@ test('a 10 m cliff, up and down: no step in the speed, settled within two second
  for(const [ground,y] of [[(x:number,z:number)=>z<-2?0:10,12],[(x:number,z:number)=>z<-2?10:0,12]] as [Ground,number][]){
   const f=rig(y,ground);try{f.down('KeyW');f.run(.5);const v=f.run(5),want=cameraSpeed(y-ground(0,-99)!);assert.ok(jerk(v)<.06,`jump ${jerk(v)}`);assert.ok(Math.abs(v.at(-1)!-want)<want*.01,`${v.at(-1)} ${want}`);}finally{f.done();}}
 });
+/** One frame as the page draws it: your camera, then the clamp that lifts the eye over the ground (LiveWorld's order). */
+const pageFrame=(f:ReturnType<typeof rig>,dt:number)=>{f.rts.update(dt);if(cameraGround.apply(f.camera,new THREE.Scene())>0)f.camera.lookAt(f.controls.target);};
+/** Speed over the map (m/s) of each frame, and where the eye is after each. */
+const pageRun=(f:ReturnType<typeof rig>,seconds:number,dt:number)=>{const v:number[]=[],z:number[]=[];for(let i=0;i<Math.round(seconds/dt);i++){const was=f.camera.position.z;pageFrame(f,dt);v.push((was-f.camera.position.z)/dt);z.push(-f.camera.position.z);}return {v,z};};
+const GEAR_KEYS=[['KeyW'],['KeyW','ShiftLeft']] as const,asked=(keys:readonly string[],h:number)=>keys.length>1?4*cameraSpeed(h)+3:cameraSpeed(h);
+for(const degrees of [30,35,60])test(`uphill at ${degrees} degrees, forward and backward: the page lifts the eye with the ground, so it stays walking pace (Shift: 9 m/s) at every frame rate`,()=>{
+ const rise=Math.tan(degrees*Math.PI/180);
+ for(const [way,to] of [['KeyW',-1],['KeyS',1]] as const)for(const shift of [false,true]){const hill=(_x:number,z:number)=>Math.max(0,z*to)*rise,want=shift?9:1.5,ends=[30,60,144].map(fps=>{const f=rig(1.2,hill);try{f.down(way,...(shift?['ShiftLeft']:[]));const {v,z}=pageRun(f,4,1/fps),late=v.slice(fps).map(Math.abs);
+   assert.ok(late.every(x=>Math.abs(x/want-1)<.02),`${way} ${fps}/s: ${Math.min(...late)} to ${Math.max(...late)}, asked ${want}`);return Math.abs(z.at(-1)!);}finally{f.done();}});
+  assert.ok(Math.max(...ends)/Math.min(...ends)<1.01,`${way}: ${ends}`);}
+});
+test('a 10 m cliff met from below: lifted onto it in one frame, no step and no surge in the speed at any frame rate',()=>{
+ for(const keys of GEAR_KEYS)for(const fps of [30,60,144]){const cliff=(_x:number,z:number)=>z<-12?10:0,f=rig(1.7,cliff);try{f.down(...keys);pageRun(f,.5,1/fps);const {v}=pageRun(f,10,1/fps);
+  assert.ok(f.camera.position.y>=11.2&&f.camera.position.z<-12,'it is on the cliff');assert.ok(jerk(v)<.06*60/Math.min(60,fps),`${keys} ${fps}/s: jump ${jerk(v)}`);const want=asked(keys,f.camera.position.y-10);assert.ok(Math.max(...v)<want*1.2,`${Math.max(...v)}, asked ${want}`);assert.ok(Math.abs(v.at(-1)!/want-1)<.01);}finally{f.done();}}
+});
+test('a lift while the world stands (a frame of no time) or before the keys are held leaves nothing in the speed',()=>{
+ let level=0;const f=rig(1.7,()=>level);try{f.down('KeyW');f.run(1);level=10;cameraGround.apply(f.camera,new THREE.Scene());f.rts.update(0);const v=f.run(3);assert.ok(Math.max(...v)<cameraSpeed(1.7)*1.02&&jerk(v)<.06,`${Math.max(...v)}`);
+  f.up('KeyW');f.run(1);level=40;cameraGround.apply(f.camera,new THREE.Scene());f.down('KeyW');const w=f.run(1);assert.ok(Math.max(...w)<=cameraSpeed(1.2)*1.001,`${Math.max(...w)}`);}finally{f.done();}
+});
 test('roofs under the open sky do not count: flying over houses changes nothing',()=>{
  const f=rig(14,()=>0,[slab(10,6,0,-20),slab(5,6,0,-40)]);try{f.down('KeyW');f.run(.6);const v=f.run(6);assert.ok(Math.max(...v)-Math.min(...v)<.01);}finally{f.done();}
 });

@@ -173,6 +173,9 @@ export class WorldRtsCamera {
   private glide = new CameraGlide();
   private heightSpeed = new HeightSpeed();
   private indoorFloor = new IndoorFloor();
+  /** The eye's height as update() last left it, and the metres it was moved up or down from outside since the last movement frame. */
+  private leftAt: number | null = null;
+  private lifted = 0;
   private columnCaster = new THREE.Raycaster();
   private touchHeld = false;
   private touchFlewAt = -Infinity;
@@ -446,6 +449,7 @@ export class WorldRtsCamera {
   /** Per frame, before controls.update(). Returns true when it moved the camera. */
   update(seconds: number): boolean {
     const dt = Number.isFinite(seconds) ? Math.max(0, Math.min(.1, seconds)) : 0;
+    if(this.leftAt!==null)this.lifted+=this.camera.position.y-this.leftAt;
     const mode=this.o.mode();let c=this.adopt();const pivot=this.pivot;
     let changed = false;
     if (mode !== 'manual' && this.lookActive()) { this.look = { yaw: 0, pitch: 0 }; this.lookBlend = null; }
@@ -461,7 +465,7 @@ export class WorldRtsCamera {
     const asked=!!(direction.forward||direction.right||direction.up)||this.walking||!!this.riseBy;
     // #10724: what is left of a movement never outlives your camera: a flight, Follow or Broadcast ends it, and it never takes them over
     if(this.enabledNow()===false||(!asked&&(mode!=='manual'||this.flight)))this.glide.stop();
-    const moving=dt>0&&(asked||this.glide.moving);if(!moving&&dt>0){this.heightSpeed.reset();this.indoorFloor.reset();}
+    const moving=dt>0&&(asked||this.glide.moving);if(!moving&&dt>0){this.heightSpeed.reset();this.indoorFloor.reset();this.lifted=0;}
     if((moving||turn.yaw||turn.pitch)&&this.enabledNow()!==false){
       const movement=moving?this.moveStep(direction,dt):{forward:0,right:0,up:0};
       c=this.startManualInput();
@@ -487,12 +491,18 @@ export class WorldRtsCamera {
       const scale = Math.max(.5, this.camera.position.distanceTo(pivot) * .035);
       this.marker.position.copy(pivot).add(new THREE.Vector3(0, .04, 0)); this.marker.scale.setScalar(scale);
     }
-    this.write(c); if (mode === 'manual' && this.applyLook()) changed = true;
+    this.write(c); this.leftAt = this.camera.position.y; if (mode === 'manual' && this.applyLook()) changed = true;
     // Diagnostics for proofs/tests (read-only): where the camera and its pivot are.
     (globalThis as { __soulsCamera?: unknown }).__soulsCamera = { p: this.camera.position.toArray().map(v => +v.toFixed(2)), pivot: pivot.toArray().map(v => +v.toFixed(2)), look: [+this.look.yaw.toFixed(3), +this.look.pitch.toFixed(3)], marker: this.marker.visible, far: this.farLimit() };
     return changed;
   }
   private landUnderEye(){const p=this.camera.position,scene=this.o.scene();return scene?cameraGround.heightAt(scene,p.x,p.z):null;}
+  /** #10724: the ground the page keeps the eye above (CameraGroundClamp.apply): under it or 1.5 m ahead, the higher. Counting only
+   * the one under it, an eye lifted in front of a cliff would be high over the land for those 1.5 m, and surge. */
+  private groundToClear(){
+    const p=this.camera.position,scene=this.o.scene(),under=this.landUnderEye(),d=this.camera.getWorldDirection(new THREE.Vector3());d.y=0;if(!scene||d.lengthSq()<=1e-6)return under;
+    d.normalize();const ahead=cameraGround.heightAt(scene,p.x+d.x*1.5,p.z+d.z*1.5);return under===null?ahead:ahead===null?under:Math.max(under,ahead);
+  }
   /** #10724: the first thing straight above or below the eye. A large mesh whose triangle cells are not made yet: not known. */
   private columnRay:ColumnRay=(up,far)=>{
     const p=this.camera.position,at=this.o.columnAt?.(p.x,p.z);if(!at?.length)return null;
@@ -502,7 +512,7 @@ export class WorldRtsCamera {
   };
   /** #10724: this frame's metres for the keys, the stick and the two-finger rise. */
   private moveStep(direction:{forward:number;right:number;up:number},dt:number){
-    const y=this.camera.position.y,land=this.landUnderEye(),speedAt=this.heightSpeed.frame(y,this.indoorFloor.ground(y,land,dt,this.columnRay),dt);
+    const y=this.camera.position.y,land=this.groundToClear(),speedAt=this.heightSpeed.frame(y,this.indoorFloor.ground(y,land,dt,this.columnRay),dt,this.lifted);this.lifted=0;
     const move=this.glide.step(moveWish(direction,GEARS[manualGear(this.keys)],this.stick),dt,speedAt);
     if(this.riseBy){const left=this.riseBy*Math.exp(-dt/KEY_EASE),rest=Math.abs(left)<1e-3?0:left;move.up+=this.riseBy-rest;this.riseBy=rest;}
     if(move.up<0&&land!==null)move.up=Math.max(move.up,Math.min(0,land+CAMERA_GROUND_MARGIN-y));  // held at the ground, down does not drag the pivot under it (which tilted the view)
