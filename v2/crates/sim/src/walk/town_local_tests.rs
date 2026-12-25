@@ -2316,7 +2316,8 @@ fn groups_of_things_taken_away_and_brought_back_equal_the_whole() {
                 let p = part(&t, changes);
                 let (whole, why, ms) = apply(&mut t, &p);
                 local += usize::from(!whole);
-                let d = differences(&mut t, &mut whole_of(&t), 60);
+                let mut anew = whole_of(&t);
+                let d = differences(&mut t, &mut anew, 60);
                 println!(
                     "{world} {round}: {many} {} {what} in {ms:.0} ms, whole: {why:?}, {} differences",
                     if spread { "all over" } else { "about one place" },
