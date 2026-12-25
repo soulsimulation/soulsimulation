@@ -9739,21 +9739,27 @@ sim::laps::lap("let go");
             self.structure = Arc::clone(&catalog.structure);
         }
         let tree = self.replica.tree();
+        sim::laps::lap("def: start");
         let fulls = definition_basis(tree);
         if fulls == self.defined_seen {
             return;
         }
         let previous = std::mem::replace(&mut self.defined_seen, fulls);
         let definitions = crate::activity_kinds::definitions(tree);
+        sim::laps::lap("def: definitions");
         let made = crate::activity_kinds::of_definitions(&definitions);
+        sim::laps::lap("def: made");
         let every = crate::activity_kinds::of_definitions(&crate::activity_kinds::revisions(tree));
+        sim::laps::lap("def: every");
         let Some(e) = self.engine.as_mut() else {
             return;
         };
         let new = e.add_activities(tree, &definitions, every.clone(), import_eden::GROUND);
+        sim::laps::lap("def: added");
         if let Some(catalog) = update {
             e.physical(tree, &catalog, &previous);
         }
+        sim::laps::lap("def: physical");
         let names: BTreeSet<Name> = every.iter().map(|a| a.name.clone()).collect();
         let withdrawn: Vec<Name> = self.defined_kinds.difference(&names).cloned().collect();
         if !withdrawn.is_empty() {
@@ -9777,14 +9783,17 @@ sim::laps::lap("let go");
         if let Some((define, _)) = self.define.as_mut() {
             define.extend(pins);
         }
+        sim::laps::lap("def: pins");
         self.role_parts.0 = crate::parts::Parts::read(&self.boot);
         self.role_parts.0.extend(crate::parts::Parts::read(
             &replica::rules::json::Value::Obj(definitions.clone()),
         ));
+        sim::laps::lap("def: parts");
         // A kind defined or redefined may time things or stop timing them: the next tick reads them again.
         let (ends, kept) = (&mut self.entry_ends.0, &mut self.entry_ends.1);
         *ends = crate::entry_ends::Ends::read(&self.boot);
         kept.redefined(ends, &replica::rules::json::Value::Obj(definitions.clone()));
+        sim::laps::lap("def: ends");
         if !new.is_empty() {
             println!(
                 "activities defined in the world: {}",
