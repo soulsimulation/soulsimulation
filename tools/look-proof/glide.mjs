@@ -3,6 +3,7 @@
 //   node tools/look-proof/glide.mjs --world mars-two --out <folder> [--hour 12:00] [--query look=next] [--lines walk,drive] [--wide]
 // The page freezes and merges still things as a visitor's does (?shot&merged). All models are loaded before the way begins, so what
 // comes late from the net does not show here. No frame times.
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,9 +12,9 @@ import { startOldPage } from '../playtest/arena/new-engine/old-page.mjs';
 import { resolvePlaywright } from '../playtest/lib/platform.mjs';
 import { waitLive, watchConsole } from '../first-day/page.mjs';
 import { serveBuild } from './serve.mjs';
-import { LINES, PLACES, PLANTS } from './glide-lines.mjs';
+import { LINES, PLACES, PLANTS, SHEETS } from './glide-lines.mjs';
 
-const { values: o } = parseArgs({ options: { world: { type: 'string' }, out: { type: 'string', default: process.env.LOOKS_OUT }, hour: { type: 'string', default: '12:00' }, query: { type: 'string', default: '' }, arms: { type: 'string', default: '' }, lines: { type: 'string' }, wide: { type: 'boolean', default: false }, live: { type: 'boolean', default: false }, mbit: { type: 'string' }, site: { type: 'string' }, things: { type: 'boolean', default: false }, film: { type: 'boolean', default: false }, plants: { type: 'boolean', default: false }, pairs: { type: 'string' }, ride: { type: 'string' }, size: { type: 'string', default: '1920x1080' } } });
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, out: { type: 'string', default: process.env.LOOKS_OUT }, hour: { type: 'string', default: '12:00' }, query: { type: 'string', default: '' }, arms: { type: 'string', default: '' }, lines: { type: 'string' }, wide: { type: 'boolean', default: false }, live: { type: 'boolean', default: false }, mbit: { type: 'string' }, site: { type: 'string' }, things: { type: 'boolean', default: false }, film: { type: 'boolean', default: false }, plants: { type: 'boolean', default: false }, pairs: { type: 'string' }, sheets: { type: 'boolean', default: false }, ride: { type: 'string' }, size: { type: 'string', default: '1920x1080' } } });
 const out = resolve(o.out), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a.map((x) => typeof x === 'string' ? x : JSON.stringify(x))); mkdirSync(join(out, 'world'), { recursive: true });
 let world = null, browser = null, turn = null;
 const down = async () => { const b = browser, w = world; browser = world = null; await b?.close().catch(() => {}); turn?.release('done'); turn = null; await w?.stop().catch(() => {}); };
@@ -33,9 +34,14 @@ try {
   const settle = async (ms) => { const t = Date.now(); let was = '', since = t; while (Date.now() - t < ms) { const now = await page.evaluate(() => { const s = window.__soulsEntity, i = s.renderer.info; return `${s.layer?.drawn?.size} ${i.memory.geometries} ${i.memory.textures} ${s.layer?.freezeSettled}`; }); if (now !== was) { was = now; since = Date.now(); } if (Date.now() - since > 4000) return now; await new Promise((r) => setTimeout(r, 250)); } return `not settled: ${was}`; };
   if (o.ride) {   // --ride 0,0.075,0.05: ten seconds of a walk (3 m/s) and of a flight (16 m/s), 30 pictures a second, once for each width of the shadows' soft end
     const rims = o.ride.split(',').map(Number), L = Object.fromEntries(LINES[o.world].map((l) => [l.name, l]));
-    for (const [name, speed] of [['walk', 3], ['flight', 16]]) { const l = L[name], len = Math.hypot(...l.to.map((v, i) => v - l.from[i])), k = Math.min(1, speed * 10 / len), line = { ...l, to: l.from.map((v, i) => v + (l.to[i] - v) * k) };
-      await page.evaluate((l) => window.__glide.place(l), line); say('RIDE', name, await settle(40_000)); let light = null; for (const r of rims) mkdirSync(join(out, `${name}-${r}`), { recursive: true });
-      for (let f = 0; f < 300; f += 20) { const got = await page.evaluate((a) => window.__glide.ride(a.line, a), { line, from: f, n: 20, all: 300, rims }); light = got.light; for (const p of got.out) save(`${name}-${p.r}/${String(p.i).padStart(4, '0')}.jpg`, p.u); }
+    for (const [name, speed] of [['walk', 3], ['flight', 16]].filter(([n]) => !o.lines || o.lines.split(',').includes(n))) { const l = L[name], len = Math.hypot(...l.to.map((v, i) => v - l.from[i])), k = Math.min(1, speed * 10 / len), line = { ...l, to: l.from.map((v, i) => v + (l.to[i] - v) * k) };
+      await page.evaluate((l) => window.__glide.place(l), line); say('RIDE', name, await settle(40_000)); let light = null; const logs = [], said = [], long = [], profiles = []; let threw = null; const cdp = await ctx.newCDPSession(page); await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 1000 }); for (const r of ['own', 'late']) mkdirSync(join(out, `${name}-${r}`), { recursive: true });
+      for (let f = 0; f < 300; f += 20) { await cdp.send('Profiler.start'); const got = await page.evaluate((a) => window.__glide.ride(a.line, a), { line, from: f, n: 20, all: 300, rims }); light = got.light; threw = got.threw; said.push(...got.said); long.push(...got.long); const { profile } = await cdp.send('Profiler.stop'), self = {}, by = new Map(profile.nodes.map((n) => [n.id, n])); profile.samples.forEach((s, k) => { const n = by.get(s).callFrame, key = `${n.functionName || '(anonymous)'} ${n.url.split('/').pop()}:${n.lineNumber + 1}:${n.columnNumber + 1}`; self[key] = (self[key] ?? 0) + (profile.timeDeltas[k] ?? 0) / 1000; });
+        profiles.push({ from: f, ms: Math.round((profile.endTime - profile.startTime) / 1000), top: Object.entries(self).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => [k, Math.round(v)]) });
+        for (const p of got.out) { const h = (u) => createHash('md5').update(u).digest('hex'), e = { i: p.i, r: p.r, late: h(p.u), own: h(p.v), black: p.u.length < 12_000, ...p.log }, again = logs.length && logs.at(-1).late === e.late; logs.push(e); if (p.r === rims[0]) save(`${name}-own/${String(p.i).padStart(4, '0')}.jpg`, p.v); if (again && p.i % 5 === 0 || p.i % 50 === 0) save(`${name}-late/${String(p.i).padStart(4, '0')}-${p.r}.jpg`, p.u); } }
+      writeFileSync(join(out, `still-${name}.json`), JSON.stringify({ logs, said, long, profiles, threw, errors: con.errors }));
+      const same = (k) => { const runs = []; let s = 0; for (let n = 1; n <= logs.length; n++) if (n === logs.length || logs[n][k] !== logs[s][k]) { if (n - s > 1) runs.push(`${logs[s].i}-${logs[n - 1].i} (${n - s})`); s = n; } return runs; };
+      say('STILL', name, 'copied in the drawing task, the same as the one before:', same('own'), '| copied later, the same:', same('late'), 'black:', logs.filter((l) => l.black).length, 'copied in another frame than drawn:', logs.filter((l) => l.copiedAt !== l.drawnAt).length, '|', 'tick the same:', same('tick').length, 'lost:', logs.filter((l) => l.lost).length, 'nothing drawn to the canvas:', logs.filter((l) => !l.canvas).length, 'errors', con.errors.length, con.errors.slice(0, 3), 'threw', threw, 'said', said.slice(0, 4));
       say('RIDDEN', name, `${(len * k).toFixed(0)} m`, light); }
     await page.close(); continue;
   }
@@ -43,11 +49,11 @@ try {
     for (const hour of o.pairs.split(',')) {
       if (hour !== o.hour) { await page.goto(`${world.page}?shot=1&merged=1&hour=${hour}&weather=clear&eye=${first.from}&at=${first.look}&${o.query}`); await waitLive(page, 90); await page.waitForFunction(() => window.__soulsEntity?.camera && window.__glide.renderer, null, { timeout: 60_000 }); }
       await settle(40_000);
-      for (const [place, [from, look]] of Object.entries((o.plants ? PLANTS : PLACES)[o.world])) {
+      for (const [place, [from, look]] of Object.entries((o.sheets ? SHEETS : o.plants ? PLANTS : PLACES)[o.world])) {
         await page.evaluate((l) => window.__glide.place(l), { from, to: from, look, ahead: Math.min(100, Math.max(12, from[1] * 2)) }); await settle(8_000);
         if (o.plants) { for (const [n, on] of [['0-was', false], ['1-new', true]]) { const said = await page.evaluate((on) => window.__glide.plants(on), on); await new Promise((r) => setTimeout(r, 2500)); save(`plants-${o.world}-${hour.replace(':', '')}-${place}${/look=next/.test(o.query) ? '-look' : ''}-${n}.jpg`, await page.evaluate(() => window.__glide.still())); say('PLANTS', hour, place, n, said); } continue; }
-        for (const [n, rim, contact] of [['0-was', false, 0], ['1-soft', true, 0], ['2-both', true, 1]]) { const u = await page.evaluate(({ rim, contact }) => { globalThis.__rim = rim; if (globalThis.__contact) globalThis.__contact.value = contact; return window.__glide.still(); }, { rim, contact }); save(`pair-${o.world}-${hour.replace(':', '')}-${place}-${n}.jpg`, u); }
-        say('PAIR', hour, place, await page.evaluate(() => ({ contact: !!globalThis.__contact, shadows: window.__glide.lightsNow() })));
+        for (const [n, rim, contact] of o.sheets ? [['0-was', false, 0], ['1-foot', false, 1]] : [['0-was', false, 0], ['1-soft', true, 0], ['2-both', true, 1]]) { const u = await page.evaluate(({ rim, contact }) => { globalThis.__rim = rim; if (globalThis.__contact) globalThis.__contact.value = contact; return window.__glide.still(); }, { rim, contact }); save(`pair-${o.world}-${hour.replace(':', '')}-${place}-${n}.jpg`, u); }
+        say('PAIR', hour, place, await page.evaluate(() => ({ contact: !!globalThis.__contact, shadows: window.__glide.lightsNow(), sun: window.__glide.sunNow() })));
       }
     }
     await page.close(); continue;

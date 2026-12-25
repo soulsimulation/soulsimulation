@@ -2,7 +2,7 @@
 // came or went between two pictures at a size that shows. `window.__glide`.
 (() => {
   if (window.top !== window) return;
-  const G = window.__glide = { on: false, draws: 0, frame: 0, events: [], squares: [], pics: [], scene: null };
+  const G = window.__glide = { on: false, threw: {}, said: [], long: [], toCanvas: 0, toOther: 0, draws: 0, frame: 0, events: [], squares: [], pics: [], scene: null };
   const hook = window.__THREE_DEVTOOLS__ ??= new EventTarget();
   let drawn = new Map(), casts = new Map();   // this picture's: object -> geometry; shadow camera -> casters
   hook.addEventListener('observe', (ev) => {
@@ -12,10 +12,20 @@
       if (G.on) { if (scene === null) { let s = casts.get(camera); if (!s) casts.set(camera, s = new Set()); s.add(object); } else if (camera === window.__soulsEntity?.camera && scene === G.scene) drawn.set(object, geometry.id); }
       return direct.call(this, camera, scene, geometry, material, object, group);
     };
-    r.render = function (scene, camera) { if (camera === window.__soulsEntity?.camera && scene.children.length > 5) { G.scene = scene; G.renderer = r; G.draws++; } return render.call(this, scene, camera); };
+    r.render = function (scene, camera) { if (camera === window.__soulsEntity?.camera && scene.children.length > 5) { G.scene = scene; G.renderer = r; G.draws++; }
+      try { return render.call(this, scene, camera); } catch (e) { const k = String(e?.stack ?? e).slice(0, 700); G.threw[k] = (G.threw[k] ?? 0) + 1; throw e; } };
+    // what reaches the canvas itself: draws while no frame buffer is bound
+    const gl = r.getContext(), bind = gl.bindFramebuffer.bind(gl); let to = null; gl.bindFramebuffer = (t, f) => { if (t !== gl.READ_FRAMEBUFFER) to = f; bind(t, f); };
+    for (const k of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) { const d = gl[k].bind(gl); gl[k] = (...a) => { if (to === null) G.toCanvas++; else G.toOther++; d(...a); }; }
+    for (const k of ['webglcontextlost', 'webglcontextrestored']) r.domElement.addEventListener(k, () => G.said.push([Math.round(performance.now()), k]));
+    G.direct = () => { const was = to; gl.bindFramebuffer(gl.FRAMEBUFFER, null); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, p = new Uint8Array(w * 4); let s = 0; for (let y = 1; y < 24; y++) { gl.readPixels(0, Math.floor(h * y / 24), w, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); for (let i = 0; i < p.length; i++) s = (Math.imul(s, 31) + p[i]) | 0; } gl.bindFramebuffer(gl.FRAMEBUFFER, was); return s; };
   });
+  addEventListener('error', (e) => G.said.push([Math.round(performance.now()), `error: ${String(e.error?.stack ?? e.message).slice(0, 700)}`])); addEventListener('unhandledrejection', (e) => G.said.push([Math.round(performance.now()), `rejected: ${String(e.reason?.stack ?? e.reason).slice(0, 500)}`]));
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) G.long.push([Math.round(e.startTime), Math.round(e.duration)]); }).observe({ type: 'longtask', buffered: true }); } catch { /* none */ }
   const raf = window.requestAnimationFrame.bind(window);
-  window.requestAnimationFrame = (cb) => raf((t) => { const b = G.draws; cb(t); if (G.draws > b) after(); });
+  // `own`: the canvas copied in the very task that drew it, the only time its content is sure (the page keeps no drawing buffer)
+  const own = document.createElement('canvas'); own.width = 1280; own.height = 720; const og = own.getContext('2d');
+  window.requestAnimationFrame = (cb) => raf((t) => { const b = G.draws, c = G.toCanvas; G.frameAt = t; cb(t); if (G.draws > b) { if (G.watch) { og.drawImage(G.renderer.domElement, 0, 0, 1280, 720); G.drew = { canvas: G.toCanvas - c, drawnAt: t }; } after(); } });
   const W = 960, H = 540, small = document.createElement('canvas'); small.width = W; small.height = H; const sg = small.getContext('2d', { willReadFrequently: true });
   const big = [0, 1].map(() => { const c = document.createElement('canvas'); c.width = 1920; c.height = 1080; return c; }); let turn = 0, last = null, lastDrawn = null, lastCasts = new Map(), lastLight = null, spare = null;
   const luma = () => { sg.drawImage(G.renderer.domElement, 0, 0, W, H); const d = sg.getImageData(0, 0, W, H).data, l = new Uint8Array(W * H); for (let i = 0, k = 0; i < l.length; i++, k += 4) l[i] = d[k] * 0.3 + d[k + 1] * 0.59 + d[k + 2] * 0.11; return l; };
@@ -120,11 +130,12 @@
   G.run = (line, o) => new Promise((ok) => { last = null; lastDrawn = null; lastCasts = new Map(); lastLight = null; Object.assign(G, { line, frame: 0, events: [], squares: [], pics: [], skip: 6, reach: 3, over: 9, keep: 10, ground: line.ground ?? 0, ...o, finished: ok, t0: performance.now() }); pin(0); G.on = true; });
   /** Pictures `from`..`from + n` of `all` along a line, each once for every width of the soft end (0: hard), at the same place and as good as the same moment. */
   G.ride = async (line, { from, n, all, rims }) => { const small = document.createElement('canvas'); small.width = 1280; small.height = 720; const out = []; Object.assign(G, { line, steps: all, ground: line.ground ?? 0 });
-    for (let i = from; i < Math.min(all, from + n); i++) { pin(i); if (i === from) await frames(12); for (const r of rims) { globalThis.__rim = r > 0; globalThis.__rimWide = r; await frames(3); small.getContext('2d').drawImage(await grab(), 0, 0, 1280, 720); out.push({ i, r, u: small.toDataURL('image/jpeg', 0.9) }); } } return { out, light: suns().map((l) => [l.shadow.camera.right, l.shadow.intensity]) }; };
+    for (let i = from; i < Math.min(all, from + n); i++) { pin(i); if (i === from) await frames(12); for (const r of rims) { globalThis.__rim = r > 0; globalThis.__rimWide = r; const d0 = G.draws, o0 = G.toOther; G.watch = true; await frames(3); small.getContext('2d').drawImage(await grab(), 0, 0, 1280, 720); const log0 = { drawnAt: G.drew.drawnAt, copiedAt: G.copiedAt }, u = small.toDataURL('image/jpeg', 0.9), v = own.toDataURL('image/jpeg', 0.9), w = window.__soulsEntity, a = window.__shotCamera?.eye;
+      out.push({ i, r, u, v, log: { ...log0, t: Math.round(performance.now()), tick: w.depictedTick, eye: w.camera.position.toArray().map((v) => +v.toFixed(2)), asked: a?.map((v) => +v.toFixed(2)), lost: G.renderer.getContext().isContextLost(), draws: G.draws - d0, other: G.toOther - o0, canvas: G.drew.canvas } }); } } return { out, threw: G.threw, said: G.said.splice(0), long: G.long.splice(0), light: suns().map((l) => [l.shadow.camera.right, l.shadow.intensity]) }; };
   const url = (b) => new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); });
   G.take = async () => { const out = []; for (const p of G.pics.sort((a, b) => a.f - b.f)) { await Promise.all(p.wait); out.push({ f: p.f, score: p.score, a: await url(p.a), b: await url(p.b) }); } return out; };
   const frames = (n) => new Promise((ok) => { const to = G.draws + n, look = () => (G.draws >= to ? ok() : raf(look)); look(); });
-  const grab = async () => { const c = big[0]; await new Promise((ok) => { const b = G.draws, look = window.requestAnimationFrame; const go = () => look(() => { if (G.draws > b) { c.getContext('2d').drawImage(G.renderer.domElement, 0, 0, 1920, 1080); ok(); } else go(); }); go(); }); return c; };
+  const grab = async () => { const c = big[0]; await new Promise((ok) => { const b = G.draws, look = window.requestAnimationFrame; const go = () => look(() => { if (G.draws > b) { c.getContext('2d').drawImage(G.renderer.domElement, 0, 0, 1920, 1080); G.copiedAt = G.frameAt; ok(); } else go(); }); go(); }); return c; };
   /** The camera stands: the picture as it is, and with the sun's square as wide as it ever gets. What only the second has is missing today. */
   G.wide = async (line, t) => { G.place(line, t); G.ground = line.ground ?? 0; await frames(140); const shot = async () => { let ok; const p = new Promise((r) => { ok = r; }); snap = ok; return p; }; const a = await shot(); const sun = suns()[0], cam = sun.shadow.camera, was = { left: cam.left, right: cam.right, top: cam.top, bottom: cam.bottom }, r = sun.shadow.radius, nb = sun.shadow.normalBias; Object.assign(cam, { left: -160, right: 160, top: 160, bottom: -160 }); cam.updateProjectionMatrix(); sun.shadow.normalBias = 0.3125; sun.shadow.radius = 1.25; await frames(40); const b = await shot(); Object.assign(cam, was); cam.updateProjectionMatrix(); sun.shadow.radius = r; sun.shadow.normalBias = nb; await frames(10); return { half: was.right, eye: window.__shotCamera.eye.map((v) => +v.toFixed(1)), ...changed(a.l, b.l, new Uint8Array(H).fill(2), 9), a: a.url, b: b.url }; };
   /** A film from the card on: the first view for `wait` s, then the camera turns round on its place in `turn` s and stays. */
@@ -143,7 +154,7 @@
         for (const m of p.meshes) { m.userData.__cast ??= m.castShadow; m.castShadow = on && m.userData.__cast; if (m.castShadow) n++; }
         casters += n; kinds[p.def?.name] = [p.slots.size, n, p.meshes.map((m) => `${m.material.name}:${m.userData.undrawn ? 'covered' : ''}`).join()]; if (p.meshes.some((m) => m.userData.undrawn)) drawnTwice++; } });
     for (const l of suns()) l.userData.stillChanged = (l.userData.stillChanged ?? 0) + 1; return { pools, copies, casters, covered: drawnTwice, kinds }; };
-  G.still = async () => { await frames(12); return (await grab()).toDataURL('image/jpeg', 0.93); }; G.lightsNow = () => suns().map((l) => [l.shadow.camera.right, l.shadow.intensity, l.shadow.normalBias]);
+  G.still = async () => { await frames(12); return (await grab()).toDataURL('image/jpeg', 0.93); }; G.sunNow = () => { const l = suns()[0], d = l.position.clone().sub(l.target.position).normalize(), sheets = []; G.scene.traverse((o) => { if (o.isMesh && /^(pitch|road) /.test(o.name)) sheets.push([o.name, o.castShadow]); }); return { degrees: +(Math.asin(d.y) * 180 / Math.PI).toFixed(1), to: [-d.x, -d.z].map((v) => +v.toFixed(2)), sheets: sheets.length, casting: sheets.filter((s) => s[1]).map((s) => s[0]).slice(0, 12) }; }; G.lightsNow = () => suns().map((l) => [l.shadow.camera.right, l.shadow.intensity, l.shadow.normalBias]);
   let snap = null; const tick = () => { raf(tick); }; tick();
   const orig = window.requestAnimationFrame; window.requestAnimationFrame = (cb) => orig((t) => { const b = G.draws; cb(t); if (snap && G.draws > b) { const s = snap; snap = null; s({ l: luma(), url: G.renderer.domElement.toDataURL('image/jpeg', 0.92) }); } });
 })();
