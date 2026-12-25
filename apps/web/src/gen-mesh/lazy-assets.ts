@@ -3,11 +3,11 @@
 // usable. Now:
 //   - the snapshot plans an EAGER set: the GLBs of things nearest the arrival (the world's centre), up to ~24 MB; the
 //     loading bar expects only those;
-//   - what a creator placed since the world began comes just after that snapshot: planLate plans what the first view shows
-//     of it, and the card waits for it a little longer (#10759);
 //   - after arrival, nearby GLBs load in view-first, nearest-first order, two asset SHAs at a time through attachment;
 //     after a short delay, far assets join the same queue so the complete world fills in;
 //   - `?shot` pages (god `look`, thumbnails) and `?assets=eager` load everything at once, as before.
+//   - what a creator placed since the world began comes just after that snapshot: planLate plans what the first view shows
+//     of it, and the card waits for it a little longer (#10759);
 // Content-addressed URLs stay immutable (/assets/<sha>.glb): each GLB is fetched once per browser, whenever it is.
 import * as THREE from 'three';
 import type { Entity, StoredDef } from '@souls/world-compiler';
