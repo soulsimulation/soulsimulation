@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { onePixel } from './one-pixel.ts';
 import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
 import { beforeLink } from '../../gen-mesh/texture-budget.ts';
 import type { StillShadow } from '../SunShadowCache.ts';
@@ -61,7 +62,7 @@ export class LookNext {
   /** Programs of things beside the first picture are still to come; and which arrival that is about. */
   private behind = false; /** Frames begun since the cover went; 0: it is up. */ private uncovered = 0; private arrival = 0;
   /** No frame of the world was drawn yet: it is being built, or stands and waits for its first data. What stands is dressed and asked for (ask-ahead.ts). */
-  private unseen = false; private scans = 0;
+  private unseen = false; private scans = 0; private trial: ReturnType<typeof onePixel> = null;
   private halfFloat: boolean | null = null; private camera: THREE.Camera | null = null; private light: LookFrameContext['light'] | null = null;
   /** three makes a new one when a lost graphics context has come back. */
   private shadowPass: THREE.WebGLRenderer['shadowMap'] | null = null;
@@ -88,7 +89,7 @@ export class LookNext {
   private askAhead() {
     const { renderer, scene, tier, firstView } = this.options; if (!firstView || tier !== 'full' || arrivalOver() || !this.first.attach(renderer)) return;
     this.unseen = true; const mine = this.arrival, instead = (m: THREE.Material, o: THREE.Object3D) => { for (const f of this.features) if (f.ahead) try { const worn = f.ahead(m, o, { record: this.record, tier }); if (worn) return worn; } catch (e) { lookWarn(f.id, e); } return null; };
-    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), instead, round: () => this.scans, going: () => this.unseen && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
+    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), instead, round: () => this.scans, trial: (this.trial = onePixel(renderer, scene))?.turn, going: () => this.unseen && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {
@@ -132,7 +133,7 @@ export class LookNext {
     of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; for (const one of undo.values()) one(); drawnLists.delete(scene); } };
   }
   /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
-  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled)) this.linkRest(); }
+  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled)) { this.trial?.tell(); this.trial = null; this.linkRest(); } }
   /** The first picture lacks shadows, or nobody knows yet: the page draws them in the next frame, those of still things too when `anew` (SunShadowCache.ts). */
   private readonly shadeAgain = (anew: boolean) => {
     const still = this.light?.baked?.userData; this.options.renderer.shadowMap.needsUpdate = true;

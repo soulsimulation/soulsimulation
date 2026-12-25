@@ -7,6 +7,7 @@
 // was made in vain and the draw asks for its own, as ever. Too much or too little, never wrong.
 import * as THREE from 'three';
 import { kindOf } from './first-picture.ts';
+import type { Made } from './one-pixel.ts';
 
 type Program = { isReady?(): boolean };
 /** So many programs at most are with the driver at a time: the world's own pictures and shapes still go through the same hands. */
@@ -25,13 +26,16 @@ export type Ahead = { renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   /** Another number: the world has come to stand, and what was out of the picture before is looked at once more. */
   round?: () => number;
   /** False once the first frame begins: from then on the frames ask for themselves. */
-  going: () => boolean };
+  going: () => boolean;
+  /** Trial (one-pixel.ts): what was asked for so far and not dealt with; gives back what is to come again. */
+  trial?: (made: Made[], camera: THREE.Camera) => Made[] };
 
-export async function askAhead({ renderer, scene, view, dress, going, instead = () => null, round = () => 0 }: Ahead): Promise<void> {
+export async function askAhead({ renderer, scene, view, dress, going, instead = () => null, round = () => 0, trial }: Ahead): Promise<void> {
   const programs = renderer.info.programs as unknown as Program[] | null; if (!programs) return;
-  let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [], stood = round();
+  let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [], stood = round(), made: Made[] = [];
   for (;;) {
     await new Promise((r) => { setTimeout(r, EVERY_MS); }); if (!going()) return;
+    if (trial && made.length) { const by = view(); if (by) made = trial(made, by); }
     making = making.filter((p) => programs.includes(p) && p.isReady?.() === false); if (making.length >= AT_ONCE) continue;
     const from = view(); if (!from) continue;
     if (stood !== round()) { stood = round(); known = new WeakMap(); }
@@ -58,7 +62,7 @@ export async function askAhead({ renderer, scene, view, dress, going, instead = 
       try { renderer.compile(Object.create(object, { children: { value: [] }, material: { value: worn } }) as THREE.Object3D, from, scene); } catch { /* the draw asks */ }
       if (had?.version !== material.version) asked.set(material, had = { version: 0, kinds: new Set() });
       had.kinds.add(kind); had.version = material.version; // dressing it and three itself count it up
-      making.push(...programs.slice(length));
+      making.push(...programs.slice(length)); if (trial) for (const program of programs.slice(length)) made.push({ program: program as unknown as Made['program'], object, material: worn });
     }
   }
 }
