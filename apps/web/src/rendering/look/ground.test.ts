@@ -356,5 +356,6 @@ void test('the tiles of the ground: heights once, then the slope from them, laye
   for (let i = 0; i < LAYER.soft; i++) { const [a, b] = seen.slice(2 * i, 2 * i + 2); assert.deepEqual([a.text === relief, a.layer, b.text === slopes, b.layer, b.into], [true, i, true, i, i]); assert.ok(a.to !== tiles.target && (a.to.texture.type === THREE.FloatType) && b.to === tiles.target); }
   assert.deepEqual([seen[10].text === relief, seen[10].layer, seen[10].into, seen[10].to === tiles.target], [true, LAYER.soft, LAYER.soft, true]);
   const main = relief.slice(relief.indexOf('#else')); assert.equal(main.split('relief( at').length - 1, 1, 'a driver works each relief out once'); assert.ok(!slopes.includes('fbm(') && slopes.includes('& ( textureSize( uRelief, 0 ) - 1 )'), 'and the tile closes at its edge');
+  assert.ok(!/\( p % n/.test(relief) && relief.includes('( p + 8 * n ) % n'), 'no % of a number below zero: GLSL leaves open what that is');
   const old = tilesDrawn(false); assert.deepEqual(old.seen.map((d) => [d.layer, d.into, d.once, d.to === old.tiles.target]), [0, 1, 2, 3, 4, 5].map((i) => [i, i, true, true]));
 });

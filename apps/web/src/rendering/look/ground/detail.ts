@@ -13,7 +13,8 @@ export const SLOPE = 1.6;
 
 /** Noise, strewn bodies and plates that all close into a tile. */
 export const TILE_NOISE = /* glsl */`float hash( ivec2 p, int s ) { uint h = uint( p.x ) * 374761393u + uint( p.y ) * 668265263u + uint( s ) * 1442695041u; h = ( h ^ ( h >> 13u ) ) * 1274126177u; h ^= h >> 16u; h *= 2246822519u; h ^= h >> 13u; return float( h & 0xffffffu ) / 16777215.0; }
-ivec2 wrap( ivec2 p, int n ) { return ( p % n + n ) % n; }
+/** The cell on the other side of the tile. What % gives for a number below zero is left open, and one card gives another cell: a stone cut off at the edge. */
+ivec2 wrap( ivec2 p, int n ) { return ( p + 8 * n ) % n; }
 /** Smooth noise that repeats after n cells. */
 float noise( vec2 uv, int n, int s ) {
   vec2 p = uv * float( n ); ivec2 i = ivec2( floor( p ) ); vec2 f = fract( p ), u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
