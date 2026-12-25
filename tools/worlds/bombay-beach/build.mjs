@@ -11,6 +11,7 @@ import { resolve } from 'node:path';
 import * as L from './layout.mjs';
 import * as T from './town.mjs';
 import { KINDS } from './kinds.mjs';
+import { lights } from './lights.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -232,8 +233,8 @@ const signs = {}, sign = (name, lines, board = '#efe2c0') => {
 /** What stands on the lots. Few shapes in few colours: the page draws all things of one kind and colour together, so a hundred
  *  trailers in eight colours cost eight, and a colour more costs as much as a hundred trailers. Most are pale, few are loud. */
 const COLORS = {
-  trailer: [['#e8e6df', '#d9d8d2', '#8d9a98'], ['#e8e6df', '#d9d8d2', '#8d9a98'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#cdbfa6', '#bfa58a', '#7d5a44'], ['#a3b8b0', '#d9d8d2', '#e8e6df'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#c2a68c', '#cfcdc6', '#8a6a54']],
-  house: [['#e4dccb', '#a9a59b', '#8a7a66'], ['#d8cdb8', '#9d9a92', '#6b5a48'], ['#a9bcc4', '#b5b2a9', '#e8e6df'], ['#e4dccb', '#a9a59b', '#8a7a66'], ['#cbab98', '#b5a99b', '#e4dccb']],
+  trailer: [['#e8e6df', '#d9d8d2', '#8d9a98'], ['#e8e6df', '#d9d8d2', '#8d9a98'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#cdbfa6', '#bfa58a', '#7d5a44'], ['#85b5af', '#d9d8d2', '#e8e6df'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#c7926f', '#cfcdc6', '#8a6a54']],
+  house: [['#e4dccb', '#a9a59b', '#8a7a66'], ['#d8cdb8', '#9d9a92', '#6b5a48'], ['#a9bcc4', '#b5b2a9', '#e8e6df'], ['#e4dccb', '#a9a59b', '#8a7a66'], ['#d28c76', '#b5a99b', '#e4dccb']],
 };
 /** Which colour goes with which front: a set list, so that the looks stay countable. */
 const LOOKS = {
@@ -281,7 +282,7 @@ const stops = L.STOPS.map(({ id, at, dir }) => ({ op: 'place', def: 'core/tram-s
  *  stops beside it, and its timetable with it; nothing of that is written here. */
 const bus = L.STOPS.filter((s) => s.id === 'camp').map(({ at, dir }) => ({ op: 'place', def: 'core/open-bus@1', name: 'the-bus', p: [r3(at[0] + dir[1] * L.STOP), r3(at[1] - dir[0] * L.STOP)], r: r3(Math.atan2(dir[0], dir[1])),
   about: { title: 'The Bus', what: 'An open bus that goes round by itself: from the camp to the inn, the beach, the café and back.', aliases: ['bus', 'the town bus'], kind: 'bus', role: 'landmark', salience: 3 } }));
-const THING = { 'flat-tire': ['core/tire@1', { pose: 'flat', burial: 0.1 }], wreck: ['old-car@1', { shape: 'sedan', paint: '#8f7058', state: 'wreck' }], 'heap-boards': ['yard-heap-boards@1'], 'heap-tyres': ['yard-heap-tyres@1'], 'heap-boat': ['yard-heap-boat@1'], boat: ['core/mars-boat-1@2'], swings: ['core/swings@1'], log: ['core/log@1'], tire: ['core/tire@1'],
+const THING = { 'fence-fallen': ['lot-fence-fallen@1'], pallets: ['pallet-stack@1'], 'flat-tire': ['core/tire@1', { pose: 'flat', burial: 0.1 }], wreck: ['old-car@1', { shape: 'sedan', paint: '#8f7058', state: 'wreck' }], 'heap-boards': ['yard-heap-boards@1'], 'heap-tyres': ['yard-heap-tyres@1'], 'heap-boat': ['yard-heap-boat@1'], boat: ['core/mars-boat-1@2'], swings: ['core/swings@1'], log: ['core/log@1'], tire: ['core/tire@1'],
   'wreck-caravan': ['core/caravan@1', { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' }], debris: ['core/debris-pile@1'] };
 const thing = (what, p, r = 0) => { const [def, params] = THING[what]; return { op: 'place', def, p: p.map(r3), r: r3(r), ...(params ? { params } : {}) }; };
 const shore = [...T.POSTS.map((line, i) => place('core/fence@1', undefined, { path: line }, { style: 'wire', height: 1.6 - i * 0.2, postSpacing: 3, color: '#6b5a48' })), ...T.LEFT_THERE.map(([what, p, r]) => thing(what, p, r)), ...T.LEFT_ON_LOTS.map(({ what, p, r }) => thing(what, p, r)),
@@ -313,14 +314,15 @@ const driveIn = [
       : { op: 'place', p: p.map(r3), r: r3(-Math.PI / 2 + ((k * 5) % 7 - 3) * 0.05), ...(k % 5 === 2 ? SEATED : k % 3 ? WRECKS[k % WRECKS.length] : CARS[k % CARS.length]) })),
 ];
 const places = [
-  { op: 'place', def: 'core/bar@1', name: 'the-inn', p: T.INN.at, r: r3(yawOf[T.INN.front]), params: { ...PLAIN, roofPitch: 5, floorHeight: 2.8, windows: 0.3, wear: 0.4, porch: 2, wall: '#cc8562', trim: '#8a5a44', roofColor: '#b3a390', material: 'plaster' },
+  { op: 'place', def: 'core/bar@1', name: 'the-inn', p: T.INN.at, r: r3(yawOf[T.INN.front]), params: { ...PLAIN, roof: 'hip', roofPitch: 5, floorHeight: 2.8, windows: 0.3, wear: 0.4, porch: 2, wall: '#cc8562', trim: '#8a5a44', roofColor: '#b3a390', material: 'plaster' },
     about: { title: 'The Inn', what: 'The town’s low roadside bar and kitchen, on Avenue A near 2nd Street, where people sit at the counter.', aliases: ['inn', 'the bar'], kind: 'inn', role: 'landmark', salience: 3 } },
   { op: 'place', def: 'core/cafe@1', name: 'the-cafe', p: T.CAFE.at, r: r3(yawOf[T.CAFE.front]), params: { ...PLAIN, roofPitch: 8, wear: 0.3, wall: '#ece6d8', trim: '#8a7a66', roofColor: '#b5a893' },
     about: { title: 'The Café', what: 'The town’s small café on 2nd Street, with tables inside and a porch.', aliases: ['cafe', 'the cafe', 'coffee'], kind: 'cafe', role: 'landmark', salience: 3 } },
   { op: 'place', def: sign('cafe-sign', ['The Cafe', 'open'], '#9db8b2'), p: [T.CAFE.at[0] - 9, T.CAFE.at[1] - 11.5], r: r3(Math.PI - 0.5), s: 2 },
   // the height counts from the water: 0.2 m above the beach, a step a walker takes from the sand
-  place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: r3(0.2 - L.SEA_LEVEL), rails: false, platform: 6 },
+  place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: r3(0.2 - L.SEA_LEVEL), rails: false, platform: 6, color: '#938c81' },
     { title: 'The Pier', what: 'A wooden pier out over the Salton Sea, south of the town.', aliases: ['pier', 'jetty'], kind: 'pier', role: 'landmark', salience: 3 }),
+  { op: 'place', def: 'pier-landing@1', p: L.PIER.from, r: r3(Math.atan2(L.PIER.to[0] - L.PIER.from[0], L.PIER.to[1] - L.PIER.from[1])) },
   { op: 'place', def: 'core/corner-shop@1', name: 'the-market', p: T.MARKET.at, r: r3(yawOf[T.MARKET.front]), params: { ...PLAIN, roof: 'flat', roofPitch: 0, wall: '#d47a5a', trim: '#8f5040', roofColor: '#a98a78', porch: 1.2 },
     about: { title: 'The Market', what: 'The town’s one shop, a low orange-red box on Avenue A at 3rd Street with a wide bare forecourt.', aliases: ['market', 'shop', 'store', 'the shop'], kind: 'shop', role: 'landmark', salience: 3 } },
   { op: 'place', def: sign('market-sign', ['The Market', 'cold drinks'], '#f1e3c2'), p: [T.MARKET.at[0] - 14, T.MARKET.at[1] + 13], r: r3(-Math.PI / 2 - 0.5), s: 2 },
@@ -363,7 +365,7 @@ const template = {
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     { note: 'the train and its two halts', group: 'rails', ops: [...halts, ...train] },
     { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops', group: 'town', ops: [...KINDS, MAST, ...Object.values(signs)].map((def) => ({ op: 'define', def })).concat(places, inn, driveIn, stops, bus) },
-    ...some([...onLots, ...trees, ...shore]).map((ops, i) => ({ note: `the homes and what stands on their lots, the trees and the beach, part ${i + 1}`, group: 'town', ops })),
+    ...some([...onLots, ...trees, ...shore, ...lights]).map((ops, i) => ({ note: `the homes and what stands on their lots, the trees and the beach, part ${i + 1}`, group: 'town', ops })),
   ],
 };
 writeFileSync(OUT, JSON.stringify(template) + '\n');

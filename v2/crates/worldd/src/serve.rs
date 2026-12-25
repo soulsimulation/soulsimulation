@@ -1327,6 +1327,23 @@ pub(crate) fn added_kinds(
     out
 }
 
+/// The pins by which this world's forms make things of the kinds the release added to it ([`added_kinds`]): those an
+/// earlier start defined in it (`tree`) and those this start defines at its first tick (`define`). An entry's `create`
+/// names its kind plainly. The header's kinds are pinned where the world starts (`answers::start`), and it holds none
+/// of these, so a make of one would name no revision and be refused (`name-not-pinned`). Each is the revision whose
+/// rules this build has: the world's own, where [`added_kinds`] took one.
+fn added_pins(built: &Built, tree: &replica::tree::Tree, define: &[Name]) -> Vec<Name> {
+    let in_header = |k: &str| (built.header.kinds.iter()).any(|h| plain(h.as_str()) == plain(k));
+    replica::kinds::defined::nodes(tree)
+        .into_iter()
+        // A creator's own definition keeps its record, and is made by its full name.
+        .filter(|(_, _, record)| record.is_empty())
+        .filter_map(|(_, full, _)| Name::new(&full))
+        .chain(define.iter().cloned())
+        .filter(|k| built.rules.kinds.contains_key(k.as_str()) && !in_header(k.as_str()))
+        .collect()
+}
+
 /// Exact release-marker bindings (#7848), from the entries handed to this start's Rules. A marker with no
 /// admitted revision, multiple revisions, or authored bytes never borrows a plain-name entry.
 fn served_kind_bindings(
@@ -5851,6 +5868,7 @@ fn serve(args: &[String]) -> R<()> {
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
     // rules as they are now, a changed added kind at the world's revision included.
     let mut define = added_kinds(&mut built, &town.tree, &kinds);
+    let added = added_pins(&built, &town.tree, &define);
     {
         use worldd::closed::kept::{Lost, Read, start};
         let places = match lost {
@@ -6092,7 +6110,7 @@ fn serve(args: &[String]) -> R<()> {
     // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
     // keep this copy, never their own.
     let rules = Rules {
-        kinds: Arc::new(Json::Obj(kinds)),
+        kinds: Arc::new(worldd::acts::pin_made(Json::Obj(kinds), &added)),
         moves,
     };
     // The joined-part rule the world checks every write on (B18, B20 #3356), read from its entries.

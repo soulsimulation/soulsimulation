@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {WorldRtsCamera,farLimit,clickPivotPose,CLICK_PIVOT_DELAY_MS,LOOK_BLEND_SECONDS,NEAR_LIMIT} from '../src/WorldRtsCamera.ts';
 import {liftHorizon,BROADCAST_HORIZON_LIFT} from '../src/broadcast-horizon.ts';
-import {manualCameraStep,MANUAL_FAR_LIMIT} from '../src/WorldNavigation.ts';
+import {MANUAL_FAR_LIMIT} from '../src/WorldNavigation.ts';
 import {CAMERA_GROUND_MARGIN} from '../src/WorldCameraGround.ts';
 
 /** A manual camera over a flat 2000 m ground plane at y = 0, looking down ~24° at a pivot 76 m away. */
@@ -105,13 +105,9 @@ test('CAMERA-PIVOT: Follow and Broadcast ignore a click', async () => {
   }
 });
 
-test('C1: Home/H goes to the overview; WASD speed grows with height; the pivot stays over the map', () => {
+test('C1: Home/H goes to the overview; the pivot stays over the map', () => {
   const f=rig();try{
     f.fire('keydown',{code:'KeyH'},f.win);assert.equal(f.homes(),1);f.fire('keydown',{code:'Home'},f.win);assert.equal(f.homes(),2);
-    const w=new Set(['KeyW']);
-    assert.ok(Math.abs((manualCameraStep(w,1).forward??0)-.1*3)<1e-9,'dt is capped at .1 s');
-    assert.ok(Math.abs((manualCameraStep(w,.1,10).forward??0)-3)<1e-9);
-    assert.ok(Math.abs((manualCameraStep(w,.1,.2).forward??0)-.3)<1e-9,'never slower than the base');
     // #660: the guard holds the eye one far limit (here 500 m) beyond the map, not the pivot 100 m out: a lost-camera guard
     f.controls.target.set(5000,0,0);f.camera.position.set(5000,31,70);f.rts.update(1/60);
     assert.equal(f.controls.target.x,700);assert.equal(f.camera.position.x,700);

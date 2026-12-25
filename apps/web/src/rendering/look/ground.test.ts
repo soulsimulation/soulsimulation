@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { regionFor } from './ground/map.ts';
+import { EARTH_IS, landColour, landColours, likeLand, ofEarth } from './ground/earth.ts';
 import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
@@ -13,9 +14,11 @@ import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
 import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
-import { findGround, ground, laidOn, overPicture } from './groups/ground.ts';
+import { dressing } from './first-load.ts';
+import { dress, findGround, ground, laidOn, overPicture, undress } from './groups/ground.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
+import './groups/bounce.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -62,10 +65,32 @@ void test('ground is what the record names; glass, bodies that walk and its own 
   assert.deepEqual(found.ground, [plain]); assert.deepEqual(found.standing.map((t) => [t.object.name, t.plant]), [['wall', false], ['fern', true]]);
 });
 
+void test('a mound in the colour of the land is told as earth, by no name; a slab, wood, clay, brick, skin and glass are not', () => {
+  const land = new THREE.Color('#a57747'), grey = new THREE.Color('#5c6066'), painted = (...colours: string[]) => { const g = new THREE.SphereGeometry(1, 24, 16), n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) new THREE.Color(colours[Math.floor(i / n * colours.length)]).toArray(c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
+  const kind = (over: object = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, ...over }), made = (g: THREE.BufferGeometry, m = kind()) => new THREE.Mesh(g, m);
+  assert.ok(ofEarth(made(painted('#a57747', '#26282a', '#26282a')), [grey, land]), 'with a dark slab on top it is a mound all the same'); assert.ok(ofEarth(made(painted('#aa7a4b', '#9d7048', '#bf8d58', '#b58450')), [grey, land]), 'light and dark sand');
+  for (const colour of ['#26282a', '#8b8f92', '#4f6b3a', '#f1e4cf', /* oak, a plank, leather, skin */ '#a0703c', '#b08a5a', '#7d5230', '#c68642', /* clay, brick, a brown roof */ '#a65e3a', '#8a3f2c', '#7a4a30']) assert.equal(ofEarth(made(painted(colour)), [grey, land]), false, colour);
+  for (const over of [{ roughness: 0.85 }, { metalness: 0.5 }, { transparent: true }, { map: new THREE.Texture() }, { name: 'look ground strewn' }]) assert.equal(ofEarth(made(painted('#a57747'), kind(over)), [grey, land]), false, JSON.stringify(over).slice(0, 40));
+  assert.equal(likeLand(land, land), 1); assert.equal(landColour(made(painted('#a57747')), new THREE.Color()).getHexString(), 'a57747');
+  const into = Array.from({ length: 4 }, () => new THREE.Color()); landColours([made(painted('#5c6066')), made(painted('#a57747')), made(painted('#a67847'))], into); assert.deepEqual(into.map((c) => c.getHexString()), ['5c6066', 'a57747', '5c6066', '5c6066']);
+  // the shader asks the same, and only where a thing of earth wears the ground: all other ground keeps its text
+  assert.ok(GROUND_MAIN.includes(`#ifdef GROUND_EARTH\n${EARTH_IS}`)); assert.equal(GROUND_MAIN.split('#ifdef GROUND_EARTH').length, GROUND_MAIN.split('#endif').length - (GROUND_MAIN.split('#ifdef GROUND_TAIL').length - 1));
+});
+
+void test('the page is told to merge anew once when something is dressed or undressed, and not when nothing changed', () => {
+  // a mound merged before it is dressed is drawn in its old colour until the page's revision, which counts this, goes up
+  const group = new THREE.Group(), own = new THREE.MeshStandardMaterial(), make = () => { const m = new THREE.Mesh(new THREE.BoxGeometry(), own); group.add(m); return m; }, land = make(), mounds = [make(), make()];
+  const rises = (what: () => void) => { const before = dressing.count; what(); return dressing.count - before; };
+  assert.equal(rises(() => dress([land], [], [])), 1); assert.equal(rises(() => dress([land], [], [])), 0, 'every two seconds, with nothing new');
+  assert.equal(rises(() => dress([land], [], mounds)), 1, 'once for two mounds'); assert.notEqual(mounds[0].material, own); assert.equal(rises(() => dress([land], [], mounds)), 0);
+  assert.equal(rises(() => undress(true)), 1, 'the value goes off'); assert.equal(mounds[1].material, own); assert.notEqual(land.material, own, 'the land keeps its dress'); assert.equal(rises(() => undress(true)), 0);
+  assert.equal(rises(() => dress([land], [], mounds)), 1); assert.equal(rises(() => undress()), 1, 'the look goes off'); assert.equal(land.material, own); assert.equal(mounds[0].material, own); assert.equal(rises(() => undress()), 0);
+});
+
 void test('nothing is drawn by default, nor on phones; the shader text it edits is there', () => {
   assert.deepEqual(ground.of, []); installNightLighting();
   const patch = lookPatches().find((p) => p.id === 'ground')!, record = resolveLook('phone', { ground: { of: ['*'] } });
-  assert.ok(lookFrames().some((x) => x.id === 'ground')); assert.equal(patch.applies(new THREE.MeshStandardMaterial(), null, record, 'phone'), false);
+  const order = lookFrames().map((x) => x.id); assert.ok(order.includes('ground')); assert.ok(order.indexOf('ground') < order.indexOf('bounce'), 'after the cover the ground has the first turn'); assert.equal(patch.applies(new THREE.MeshStandardMaterial(), null, record, 'phone'), false);
   assert.equal(patch.applies(new THREE.MeshStandardMaterial(), null, record, 'full'), false, 'only the copies the feature made');
   const lib = THREE.ShaderLib.standard, shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: {} } as unknown as LookShader;
   assert.notEqual(patch.patch!(shader, {} as LookPatchContext), false);

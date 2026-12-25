@@ -23,7 +23,10 @@ import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
 import { plainly, programsThere, type Whole } from './first-picture.ts';
+import { lookWarn } from './material-hooks.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
+import { arrivalMark } from '../../arrival-marks.ts';
+import { AsPage } from './as-page.ts';
 import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
 
@@ -102,12 +105,18 @@ const OWN = /* glsl */`uniform float uVeil, uNeutral;
 /** Whether a place is in the hall, and how high that is over its foot. */
 const IN_HALL = 'uniform sampler2D uHall; uniform vec2 uHallMin, uHallSize; uniform float uHallFoot; uniform sampler2D uHallSent;\nvec3 hallLight() { return texelFetch( uHallSent, ivec2( 0 ), 0 ).rgb; }\nvec2 hallAt( vec2 xz ) { return uHallSize.x > 0.0 ? textureLod( uHall, ( xz - uHallMin ) / uHallSize, 0.0 ).rg : vec2( 0.0 ); }';
 const inHall = () => ({ uHall: { value: null }, uHallMin: { value: new THREE.Vector2() }, uHallSize: { value: new THREE.Vector2() }, uHallFoot: { value: 0 }, uHallSent: { value: null } });
-const map = (size: number, mipmaps: boolean, type: THREE.TextureDataType = THREE.HalfFloatType, count = 1) => {
-  const t = new THREE.WebGLRenderTarget(size, size, { type, count, depthBuffer: false, generateMipmaps: mipmaps, minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, magFilter: THREE.LinearFilter, colorSpace: THREE.NoColorSpace });
+const map = (size: number, mipmaps: boolean, type: THREE.TextureDataType = THREE.HalfFloatType, count = 1, format: THREE.PixelFormat = THREE.RGBAFormat) => {
+  const t = new THREE.WebGLRenderTarget(size, size, { type, count, format, depthBuffer: false, generateMipmaps: mipmaps, minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, magFilter: THREE.LinearFilter, colorSpace: THREE.NoColorSpace });
   return t;
 };
-/** The height of whatever is drawn, and the lowest of it: the depth test runs backwards. */
-const lowest = () => new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthFunc: THREE.GreaterDepth, blending: THREE.NoBlending, toneMapped: false,
+/** Metres over `cut` up to which the drawing of roofs sees: a house of five storeys. What is lowest counts only as far as `roof`. */
+export const TALL = 20;
+/** What a surface at `vHigh` leaves in that drawing, where the largest of each number stays (none: 0): how far the lowest one under
+ *  `roof` is below that, 1 where there is one, and how high the highest of all is over `cut`. */
+export const HEIGHTS_GLSL = ['vHigh < uRoof ? uRoof - vHigh : 0.0', 'vHigh < uRoof ? 1.0 : 0.0', 'max( 0.0, vHigh - uCut )'] as const;
+/** The lowest and the highest of whatever is drawn, in one go: nothing hides anything, and the card keeps the largest. */
+export const heights = () => new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false, toneMapped: false, uniforms: { uRoof: { value: 0 }, uCut: { value: 0 } },
+  blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
   vertexShader: /* glsl */`
     #include <common>
     #include <batching_pars_vertex>
@@ -125,10 +134,10 @@ const lowest = () => new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthFun
       #endif
       vHigh = ( modelMatrix * highAt ).y;
     }`,
-  fragmentShader: 'varying float vHigh;\nvoid main() { gl_FragColor = vec4( vHigh, 1.0, 0.0, 1.0 ); }' });
+  fragmentShader: `varying float vHigh;\nuniform float uRoof, uCut;\nvoid main() { gl_FragColor = vec4( ${HEIGHTS_GLSL.join(', ')}, 1.0 ); }` });
 
 type Place = { x: number; z: number; level: number };
-type Seen = { place: Place; colour: THREE.WebGLRenderTarget; ground: THREE.WebGLRenderTarget };
+type Seen = { place: Place; colour: THREE.WebGLRenderTarget; ground: THREE.WebGLRenderTarget; tops: THREE.WebGLRenderTarget };
 type Grid = { target: THREE.WebGL3DRenderTarget; min: THREE.Vector3; size: THREE.Vector3 };
 
 /** What the materials read. `uGroundLight` rgb is what the grid adds to the light from below (less than 0 where the ground
@@ -148,6 +157,9 @@ export const groundLight = {
  *  roof counts where it really covers, not in the strip along the outside of the walls; its height and not a share of it,
  *  for the layers are wide apart up there. */
 export const HIGH_GLSL = 'walled > 0.0 ? walled * max( 0.0, hallHigh ) : - uRoofs * covered * max( 0.0, roofHigh )';
+/** That roof's height: rooms are found by the lowest ceiling, but a house is one up to its top, or all its upper floors stand in
+ *  the open, on a roof (#10238). */
+export const ROOF_HIGH_GLSL = 'max( lowest, highest ) - uMin.y';
 /** Cells of the grid in front of an upright side at which it asks for a roof. Heights fade out over a cell past the edge, along
  *  a slant over more: asked nearer, a wall's outer foot is dark in arcs, one for every cell. */
 export const ASKED = 1.5;
@@ -175,7 +187,10 @@ float inTheHall( float there, float ahead, float high ) {
 /** For a material's fragment shader, beside `GROUND_LIGHT_GLSL`: how far a side facing `n` at `world` is in a room, under a
  *  roof; an upright side asks a little way in front of it, so the outside of a wall is outside. */
 export const ROOFS_GLSL = /* glsl */`
-uniform float uGroundLightRoofs; uniform vec2 uRoomLight;
+#define LOOK_ROOMS
+uniform float uGroundLightRoofs; uniform vec3 uRoomLight;
+const vec3 LOOK_LUMA = vec3( 0.2126, 0.7152, 0.0722 );
+float lookRoom = 0.0; // how far this side stands in the light of a room (groups/bounce.ts)
 float roofOver( vec3 world, vec3 n ) {
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
   if ( near <= 0.0 ) return 0.0;
@@ -207,6 +222,8 @@ export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene
   shell: { mask: ShellMask; is: (mesh: THREE.Mesh) => boolean } | null;
   /** How the scene is drawn: what was left out for want of a program is drawn again in the next frame. */
   whole?: Whole;
+  /** The first map from above, while the rest of the programs is still being linked: without what has none. `renew` once they are there. */
+  roughly?: Whole | null;
   /** No closed hall is to come here: the record names none, or it was looked for and is not there. */
   noHall: boolean;
   /** The height of the ground, null where there is none. */
@@ -223,6 +240,8 @@ const PLAN_MS = 1.5;
 const SETTLE = 30;
 /** How far a layer goes towards its new value each time it is worked out. */
 const EASE = 0.3;
+/** So many seconds the first map waits for the programs of its roofs; then it is made without those that are missing, and the light comes. */
+const ROOFS_AT_MOST = 10;
 /** Seconds in which the light comes up after a page has opened. */
 const COMES_UP = 1.5;
 /** Frames between two times the hall's light is worked out, and how far it goes towards the new value each time. */
@@ -252,6 +271,7 @@ export class GroundLight {
   drawings = 0;
   private readonly lit = map(LIT, true, THREE.HalfFloatType, 2);
   private readonly roof = map(LIT, false);
+  private readonly asPage = new AsPage(DRAWN / 2);
   private readonly flat = map(LIT / 2, false);
   private readonly wide = map(LIT / 2, false);
   private readonly house = map(LIT, false);
@@ -261,7 +281,7 @@ export class GroundLight {
   private readonly quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
   private readonly flatScene = new THREE.Scene();
   private readonly flatCamera = new THREE.Camera();
-  private readonly fromUnder = lowest();
+  private readonly fromUnder = heights();
   private work: { part: number; middle: Spot; level: number; sorted: ReturnType<typeof sortScene> } | null = null;
   private ready = false;
   private layer = 0;
@@ -296,7 +316,7 @@ export class GroundLight {
   private readonly eye = new THREE.PerspectiveCamera(90, 1, 0.3, 600);
 
   constructor() {
-    const seen = (): Seen => ({ place: { x: 0, z: 0, level: 0 }, colour: this.colourTarget(), ground: map(LIT, true) });
+    const seen = (): Seen => ({ place: { x: 0, z: 0, level: 0 }, colour: this.colourTarget(), ground: map(LIT, true), tops: map(LIT / 2, false, THREE.HalfFloatType, 1, THREE.RedFormat) });
     const grid = (): Grid => {
       const target = new THREE.WebGL3DRenderTarget(CELLS, CELLS, LAYERS + 1, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
       return { target, min: new THREE.Vector3(), size: new THREE.Vector3(1, 1, 1) };
@@ -316,8 +336,24 @@ export class GroundLight {
 
   /** Are the programs of its own passes there? Asks for all of them the first time. */
   there(renderer: THREE.WebGLRenderer): boolean {
-    return this.made ||= programsThere(renderer, [[this.smooth, this.flat], [this.closed, this.wide], [this.together, this.house], [this.strip, this.next.ground], [this.carry, this.other.target],
-      [this.shine, this.lit], [this.rays, this.grid.target], [this.asks, this.facts], [this.notes, this.grid.target], [this.sums, this.shell], [this.sends, this.sent]]);
+    return this.made ||= programsThere(renderer, this.passes());
+  }
+  /** Draws each of them once, a few in a frame, before there is anything to see: in the first frame with the light the driver would finish all of
+   *  them in one go. True once that is done, and what they left in the targets that are only ever blended into is gone. Nothing of it is seen, so an
+   *  error in one costs nothing: it is said, and the next follows. */
+  tried(renderer: THREE.WebGLRenderer, whole: Whole): boolean {
+    if (this.clean) return true;
+    const all = this.passes(), was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
+    try { while (this.tries < all.length) { const [using, to] = all[this.tries]; try { if (!whole(() => this.fill(renderer, using, to as THREE.WebGLRenderTarget))) return false; } catch (e) { lookWarn("a draw of the ground's light beforehand", e); } this.tries++; } this.wipe(renderer); return this.clean = true; } finally { renderer.setRenderTarget(was, face, level); }
+  }
+  private tries = 0; private clean = false;
+  private wipe(renderer: THREE.WebGLRenderer) {
+    const colour = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha(); renderer.setClearColor(0, 0);
+    try { for (const t of [this.sent, this.grid.target, this.other.target]) { renderer.setRenderTarget(t as THREE.WebGLRenderTarget, 0); renderer.clear(true, false, false); } } finally { renderer.setClearColor(colour, alpha); }
+  }
+  private passes(): (readonly [THREE.ShaderMaterial, THREE.RenderTarget])[] {
+    return [[this.smooth, this.flat], [this.closed, this.wide], [this.together, this.house], [this.strip, this.next.ground], [this.tops, this.next.tops], [this.carry, this.other.target],
+      [this.shine, this.lit], [this.rays, this.grid.target], [this.asks, this.facts], [this.notes, this.grid.target], [this.sums, this.shell], [this.sends, this.sent], [this.asPage.copying, this.next.colour]];
   }
   private made = false;
   /** Once a frame, before the page draws. */
@@ -345,7 +381,7 @@ export class GroundLight {
       if (this.going && this.walled <= 0) this.leave();
       const u = groundLight; u.uGroundLight.value = this.grid.target.texture as THREE.Data3DTexture; u.uGroundLightMin.value.copy(this.grid.min); u.uGroundLightSize.value.copy(this.grid.size);
       const around = groundAhead(now.eye, now.target, tuning.across); u.uGroundLightAround.value.set(around.x, 0, around.z, FADED * tuning.across);
-      this.here = shot ? 1 : Math.min(1, this.here + now.dt / COMES_UP); u.uGroundLightOn.value = this.here;
+      this.here = shot ? 1 : Math.min(1, this.here + now.dt / COMES_UP); u.uGroundLightOn.value = this.here; arrivalMark('ground-light');
     } finally { renderer.setRenderTarget(was, face, level); }
   }
   private nextLayer(now: GroundLightNow, ease: number) { this.gather(now, this.layer, ease); this.layer = (this.layer + 1) % LAYERS; }
@@ -367,6 +403,8 @@ export class GroundLight {
   /** Draw it all anew: the values changed. */
   forget() { this.leave(); this.planning = null; this.noHall = null; this.ready = this.filled = false; this.work = null; this.frames = this.here = 0; this.lookedAt = this.drawnAt = -Infinity; groundLight.uGroundLightOn.value = 0; }
 
+  /** Draw the map from above anew when it is next looked at: the light goes over to it as it does when things change. */
+  renew() { this.key = NaN; this.work = null; this.lookedAt = this.drawnAt = -Infinity; }
   private movedOn({ eye, target, tuning }: GroundLightNow) { const at = this.seen.place; return this.ready && groundMiddle(eye, target, tuning.across, at) !== at; }
   private plan(now: GroundLightNow) {
     const { scene, eye, target, seconds, tuning, shot } = now, was = this.ready ? this.seen.place : null, middle = groundMiddle(eye, target, tuning.across, was);
@@ -381,15 +419,15 @@ export class GroundLight {
   }
 
   private step(now: GroundLightNow) {
-    const w = this.work!, { renderer, tuning, whole = plainly } = now, half = tuning.across / 2;
-    // a quarter at a time: first what lies on the ground, then the roofs over it
+    const w = this.work!, { renderer, tuning, seconds } = now, whole = now.whole ?? plainly, half = tuning.across / 2;
+    // a quarter at a time: first what lies on the ground, then the roofs over it. Only the first may be rough: no one but this map asks for the roofs' programs, and without them every room is open ground
     const quarter = w.part % 4, px = (w.part < 4 ? DRAWN : LIT) / 2, i = quarter % 2, j = quarter >> 1, top = w.level + tuning.cut;
     const left = -half + i * half, bottom = -half + j * half, part = [i * px, j * px, px, px] as const;
-    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!whole(() => this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked))) return; }
-    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!whole(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked))) return; }
+    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!(now.roughly ?? whole)(() => this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked))) return; }
+    else { this.fromUnder.uniforms.uRoof.value = top + tuning.roof; this.fromUnder.uniforms.uCut.value = top; const tall = Math.max(tuning.roof, TALL); this.aim(w.middle.x, w.middle.z, top + tall, tall, left, left + half, bottom, bottom + half); const up = seconds - this.drawnAt > ROOFS_AT_MOST; if (!whole(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked), false, up) && !up) return; }
     if (++w.part < 8) return;
     this.understand(renderer, tuning);
-    this.work = null; this.drawings++; this.ready = true;
+    this.work = null; this.drawings++; this.ready = true; if (!now.roughly) arrivalMark('ground-light-whole');
     [this.seen, this.next] = [this.next, this.seen];
     this.move(renderer, tuning);
   }
@@ -421,7 +459,8 @@ export class GroundLight {
       shadowMap.autoUpdate = shadowMap.needsUpdate = false;
       renderer.toneMappingExposure = DIMMED; renderer.autoClear = true; renderer.setClearColor(0, 0); if (over) depth.setClear(0);
       to.viewport.set(...(part ?? [0, 0, to.width, to.height])); to.scissor.copy(to.viewport); to.scissorTest = part !== null;
-      renderer.setRenderTarget(to); renderer.render(scene, by);
+      if (over) { renderer.setRenderTarget(to); renderer.render(scene, by); }
+      else { renderer.setRenderTarget(this.asPage.target(renderer, scene, to.viewport.z, to.viewport.w)); renderer.render(scene, by); this.asPage.copy(renderer, to); }
     } finally {
       left.forEach((o, i) => { o.layers.mask = masks[i]; });
       hooked.forEach((o, i) => { const had = hooks[i]; if (had) Object.defineProperty(o, 'onBeforeRender', had); else delete (o as Partial<THREE.Object3D>).onBeforeRender; });
@@ -446,12 +485,13 @@ export class GroundLight {
   // A roof is wide and closed, and flat (its ridge aside) or level: leaves are neither, and a broad rib is round.
   private readonly smooth = screen({ uRoof: { value: null }, uStep: { value: 0 } }, /* glsl */`
     uniform sampler2D uRoof; uniform float uStep;
-    vec2 high( vec2 by ) { return texture2D( uRoof, vAt + by * uStep ).rg; }
+    vec4 high( vec2 by ) { return texture2D( uRoof, vAt + by * uStep ); }
     // how far three points in a row are off a straight line; at the roof's own edge there are no three
-    float bend( float c, vec2 way ) { vec2 a = high( way ), b = high( - way ); return a.g * b.g > 0.5 ? abs( a.r + b.r - 2.0 * c ) : 0.0; }
+    // (x: the lowest, y: the highest)
+    vec2 bend( vec4 c, vec2 way ) { vec4 a = high( way ), b = high( - way ); return a.g * b.g > 0.5 ? abs( a.rb + b.rb - 2.0 * c.rb ) : vec2( 0.0 ); }
     void main() {
-      vec2 c = high( vec2( 0.0 ) );
-      gl_FragColor = vec4( c.g > 0.5 && max( bend( c.r, vec2( 1.0, 0.0 ) ), bend( c.r, vec2( 0.0, 1.0 ) ) ) < 0.1 ? 1.0 : 0.0, c.g, c.r, 1.0 );
+      vec4 c = high( vec2( 0.0 ) ); vec2 most = max( bend( c, vec2( 1.0, 0.0 ) ), bend( c, vec2( 0.0, 1.0 ) ) );
+      gl_FragColor = vec4( c.g > 0.5 && most.x < 0.1 ? 1.0 : 0.0, c.g, c.r, c.g > 0.5 && most.y < 0.25 ? 1.0 : 0.0 );
     }`);
   private readonly closed = screen({ uFlat: { value: null }, uReach: { value: 0 } }, /* glsl */`
     uniform sampler2D uFlat; uniform float uReach;
@@ -468,13 +508,13 @@ export class GroundLight {
       gl_FragColor = vec4( covered > 41.0 && ( smoothly > 34.0 || level > 23.0 ) ? 1.0 : 0.0, all[ 24 ].g, all[ 24 ].b, 1.0 );
     }`);
   /** r height of the ground, g 1 under a roof and three steps round it (six where something covers it), b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
-  private readonly together = screen({ uDepth: { value: null }, uWide: { value: null }, uRoof: { value: null }, uReach: { value: 0 }, uTop: { value: 0 }, uFar: { value: 0 }, uLevel: { value: 0 } }, /* glsl */`
-    uniform sampler2D uDepth, uWide, uRoof; uniform float uReach, uTop, uFar, uLevel;
+  private readonly together = screen({ uDepth: { value: null }, uWide: { value: null }, uRoof: { value: null }, uReach: { value: 0 }, uTop: { value: 0 }, uFar: { value: 0 }, uLevel: { value: 0 }, uHighest: { value: 0 } }, /* glsl */`
+    uniform sampler2D uDepth, uWide, uRoof; uniform float uReach, uTop, uFar, uLevel, uHighest;
     void main() {
       vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float d = texture2D( uDepth, at ).x, roof = 0.0, low = uTop + 100.0; vec2 over = texture2D( uRoof, at ).rg;
       if ( over.g > 0.5 ) for ( int j = -4; j <= 4; j ++ ) for ( int i = -4; i <= 4; i ++ ) // a cluttered ceiling beside a clear one is of the same house
         if ( texture2D( uWide, at + vec2( i, j ) * uReach / 2.0 ).r > 0.5 ) roof = 1.0;
-      gl_FragColor = vec4( d < 1.0 ? uTop - d * uFar : uLevel, roof, over.g > 0.5 ? over.r : low, over.g );
+      gl_FragColor = vec4( d < 1.0 ? uTop - d * uFar : uLevel, roof, over.g > 0.5 ? uHighest - over.r : low, over.g );
     }`);
   /** The strip along the outside of a house's walls belongs to it, whichever part of its ceiling was found first. */
   private readonly strip = screen({ uHouse: { value: null }, uReach: { value: 0 } }, /* glsl */`
@@ -487,13 +527,45 @@ export class GroundLight {
       }
       gl_FragColor = c;
     }`);
-  private understand(renderer: THREE.WebGLRenderer, { across, cut }: GroundLightTuning) {
+  /** The top of what covers a place, by itself and not by a chimney or a rim; along the outside of the walls the lowest of theirs. No top is
+   *  known (`uCut`, less than any roof's), and the lowest ceiling counts alone, where it is ragged, for there a tree stands over the house;
+   *  over what sticks out of a house, an awning, a balcony or an outer stair: no wide roof of about that height is near; and between two
+   *  houses up to some 2.5 m apart and a metre into them, or a wall there, which asks 2 m in front of itself, is in the other's rooms.
+   *  Every read names its level: without one, Direct3D has to write these loops out, some 2300 reads, while the page opens. */
+  private readonly tops = screen({ uFlat: { value: null }, uWide: { value: null }, uRoof: { value: null }, uStep: { value: 0 }, uTexel: { value: 0 }, uCut: { value: 0 } }, /* glsl */`
+    uniform sampler2D uFlat, uWide, uRoof; uniform float uStep, uTexel, uCut;
+    float topAt( vec2 at ) {
+      vec4 c = textureLod( uRoof, at, 0.0 ); if ( c.g < 0.5 ) return - 1.0;
+      float there = 0.0, evenly = 0.0, house = 0.0, top = c.b;
+      for ( int j = -2; j <= 2; j ++ ) for ( int i = -2; i <= 2; i ++ ) {
+        vec2 by = at + vec2( i, j ) * 1.25 * uStep; vec4 f = textureLod( uFlat, by, 0.0 ); if ( f.g < 0.5 ) continue;
+        there ++; evenly += f.a; if ( textureLod( uWide, by, 0.0 ).r > 0.5 && abs( textureLod( uRoof, by, 0.0 ).b - c.b ) < 1.5 ) house = 1.0;
+      }
+      if ( evenly < 0.55 * there || house < 0.5 ) return 0.0;
+      for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) { vec4 n = textureLod( uRoof, at + vec2( i, j ) * uTexel, 0.0 ); if ( n.g > 0.5 ) top = min( top, n.b ); }
+      return top;
+    }
+    bool between( vec2 at, vec2 way ) {
+      float one = 0.0, other = 0.0;
+      for ( int k = 1; k <= 4; k ++ ) { vec2 by = way * float( k ) * 0.5 * uStep; one = max( one, textureLod( uRoof, at + by, 0.0 ).g ); other = max( other, textureLod( uRoof, at - by, 0.0 ).g ); }
+      return min( one, other ) > 0.5;
+    }
+    // open, and a house within 2 m on two sides facing each other; on all four it is a hole in one roof, over a stair
+    bool gap( vec2 at ) { return textureLod( uRoof, at, 0.0 ).g < 0.5 && between( at, vec2( 1.0, 0.0 ) ) != between( at, vec2( 0.0, 1.0 ) ); }
+    void main() {
+      vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float top = topAt( at );
+      for ( int i = 0; i < 5; i ++ ) if ( gap( at + uStep * vec2( i == 1 ? 1.0 : i == 2 ? - 1.0 : 0.0, i == 3 ? 1.0 : i == 4 ? - 1.0 : 0.0 ) ) ) top = 0.0;
+      if ( top < 0.0 ) { float least = 1e3; for ( int j = -2; j <= 2; j ++ ) for ( int i = -2; i <= 2; i ++ ) { float n = topAt( at + vec2( i, j ) * 1.25 * uStep ); if ( n >= 0.0 ) least = min( least, n ); } top = least < 1e3 ? least : 0.0; }
+      gl_FragColor = vec4( uCut + top, 0.0, 0.0, 1.0 );
+    }`);
+  private understand(renderer: THREE.WebGLRenderer, { across, cut, roof }: GroundLightTuning) {
     const { level } = this.next.place;
     this.smooth.uniforms.uRoof.value = this.roof.texture; this.smooth.uniforms.uStep.value = 1 / across; this.fill(renderer, this.smooth, this.flat);
     this.closed.uniforms.uFlat.value = this.flat.texture; this.closed.uniforms.uReach.value = 1.5 / across; this.fill(renderer, this.closed, this.wide);
     const u = this.together.uniforms; u.uDepth.value = this.next.colour.depthTexture; u.uWide.value = this.wide.texture; u.uRoof.value = this.roof.texture;
-    u.uReach.value = 2.5 / across; u.uTop.value = level + cut; u.uFar.value = cut + DEEP; u.uLevel.value = level; this.fill(renderer, this.together, this.house);
+    u.uReach.value = 2.5 / across; u.uTop.value = level + cut; u.uFar.value = cut + DEEP; u.uLevel.value = level; u.uHighest.value = level + cut + roof; this.fill(renderer, this.together, this.house);
     this.strip.uniforms.uHouse.value = this.house.texture; this.strip.uniforms.uReach.value = 2.5 / across; this.fill(renderer, this.strip, this.next.ground);
+    const t = this.tops.uniforms; t.uFlat.value = this.flat.texture; t.uWide.value = this.wide.texture; t.uRoof.value = this.roof.texture; t.uStep.value = 1 / across; t.uTexel.value = 1 / LIT; t.uCut.value = level + cut; this.fill(renderer, this.tops, this.next.tops);
   }
 
   /** The shell of the hall has come, gone or changed. */
@@ -527,7 +599,7 @@ export class GroundLight {
     this.eye.up.set(...upFor(n)); this.eye.lookAt(new THREE.Vector3(...LOOKS[n]).add(this.eye.position)); this.eye.updateMatrixWorld(true);
     if (!(now.whole ?? plainly)(() => this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye))) return;
     if (++h.next < 12) return;
-    h.thick = thickPanes(glass, now.glass ?? {}); h.seen = true;
+    h.thick = thickPanes(glass, now.glass ?? {}); h.seen = true; arrivalMark('ground-light-walls');
     const u = this.sums.uniforms; u.uSeen.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.sums, this.shell); this.frames = 0;
     if (h !== this.coming) return;
     h.lit = this.hall!.lit; this.drop(this.hall); this.hall = h; this.coming = null; this.changing = GOES_OVER; // what the last one sent is still there, and changes from that
@@ -577,7 +649,7 @@ export class GroundLight {
   private readonly asks = screen({
     uOpen: { value: null }, uUnder: { value: null }, uMin: { value: new THREE.Vector2() }, uAcross: { value: 1 }, uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 },
     uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) },
-    uHall: { value: null }, uHallMin: { value: null }, uHallSize: { value: null }, uHallFoot: { value: 0 },
+    uHall: { value: null }, uHallMin: { value: new THREE.Vector2() }, uHallSize: { value: new THREE.Vector2() }, uHallFoot: { value: 0 },
   }, /* glsl */`
     uniform sampler2D uOpen, uUnder, uHall; uniform vec2 uMin, uHallMin, uHallSize; uniform float uAcross, uSkyLod, uSkyPower, uHallFoot; uniform samplerCube uSky;
     uniform highp sampler3D uVolume; uniform vec3 uVolumeMin, uVolumeSize, uVolumeLight;
@@ -668,11 +740,11 @@ export class GroundLight {
   }
 
   private readonly rays = eased(screen({
-    uOpen: { value: null }, uUnder: { value: null }, uGround: { value: null }, uMin: { value: new THREE.Vector3() }, uAcross: { value: 1 }, uHigh: { value: 0 }, uStrength: { value: 1 }, uRoofs: { value: 0 },
+    uOpen: { value: null }, uUnder: { value: null }, uGround: { value: null }, uTops: { value: null }, uMin: { value: new THREE.Vector3() }, uAcross: { value: 1 }, uHigh: { value: 0 }, uStrength: { value: 1 }, uRoofs: { value: 0 },
     uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 }, uPlainGround: { value: new THREE.Color() }, ...inHall(),
   }, /* glsl */`
     ${IN_HALL}
-    uniform vec3 uPlainGround; uniform sampler2D uOpen, uUnder, uGround; uniform vec3 uMin; uniform float uAcross, uHigh, uStrength, uRoofs, uSkyLod, uSkyPower; uniform samplerCube uSky;
+    uniform vec3 uPlainGround; uniform sampler2D uOpen, uUnder, uGround, uTops; uniform vec3 uMin; uniform float uAcross, uHigh, uStrength, uRoofs, uSkyLod, uSkyPower; uniform samplerCube uSky;
     // a level of the map without its squares showing: a B-spline over 4 by 4 texels, in four lookups
     vec4 litAt( sampler2D uLit, vec2 at, float lod ) {
       lod = max( 0.0, floor( lod + 0.5 ) ); if ( lod < 1.0 ) return textureLod( uLit, at, 0.0 );
@@ -700,23 +772,23 @@ export class GroundLight {
       vec3 granted = uSkyPower > 0.0 ? textureLod( uSky, vec3( 0.0, -1.0, 0.0 ), uSkyLod ).rgb * uSkyPower : vec3( 0.0 );
       gl_FragColor = vec4( known * ( uStrength * sum.rgb / max( sum.a, 1e-3 ) - granted - uPlainGround ), 0.0 );
       // mip 2 reaches 4 texels past a roof, 2 m at 256 m across: past 2.5 m, the strip that has the house's height in b, it must not
-      float hallHigh = uHallFoot + hall.g - uMin.y, roofHigh = here.b - uMin.y, covered = uRoofs > 0.0 ? inside * smoothstep( 0.2, 0.8, textureLod( uGround, vAt, 2.0 ).a ) : 0.0;
+      float hallHigh = uHallFoot + hall.g - uMin.y, lowest = here.b, highest = textureLod( uTops, vAt, 0.0 ).r, roofHigh = ${ROOF_HIGH_GLSL}, covered = uRoofs > 0.0 ? inside * smoothstep( 0.2, 0.8, textureLod( uGround, vAt, 2.0 ).a ) : 0.0;
       gl_FragColor.a = ${HIGH_GLSL};
     }`));
   private gather(now: GroundLightNow, layer: number, ease: number) {
     const { tuning, renderer, light } = now;
     const u = this.rays.uniforms, s = this.shine.uniforms;
-    [u.uOpen.value, u.uUnder.value] = this.lit.textures; u.uGround.value = this.seen.ground.texture; u.uMin.value.copy(this.grid.min); u.uAcross.value = tuning.across; u.uHigh.value = this.grid.min.y + layerHeight(layer, tuning.high); u.uStrength.value = tuning.strength; u.uRoofs.value = this.rooms(now) ? 1 : 0;
+    [u.uOpen.value, u.uUnder.value] = this.lit.textures; u.uGround.value = this.seen.ground.texture; u.uTops.value = this.seen.tops.texture; u.uMin.value.copy(this.grid.min); u.uAcross.value = tuning.across; u.uHigh.value = this.grid.min.y + layerHeight(layer, tuning.high); u.uStrength.value = tuning.strength; u.uRoofs.value = this.rooms(now) ? 1 : 0;
     u.uSky.value = s.uSky.value; u.uSkyLod.value = s.uSkyLod.value; u.uSkyPower.value = s.uSkyPower.value;
     (u.uPlainGround.value as THREE.Color).copy(light.hemi.groundColor).multiplyScalar(light.hemi.intensity);
     this.blend(renderer, this.rays, this.grid.target, ease, layer);
   }
 
   dispose() {
-    if (this.over) return; this.over = true; this.forget(); groundLight.uGroundLight.value = null;
-    for (const s of [this.seen, this.next]) { s.colour.depthTexture?.dispose(); s.colour.dispose(); s.ground.dispose(); }
+    if (this.over) return; this.over = true; this.forget(); this.asPage.dispose(); groundLight.uGroundLight.value = null;
+    for (const s of [this.seen, this.next]) { s.colour.depthTexture?.dispose(); s.colour.dispose(); s.ground.dispose(); s.tops.dispose(); }
     for (const t of [this.lit, this.roof, this.flat, this.wide, this.house, this.facts, this.shell, this.sent, this.grid.target, this.other.target]) t.dispose();
-    for (const m of [this.fromUnder, this.smooth, this.closed, this.together, this.strip, this.carry, this.shine, this.rays, this.asks, this.sums, this.sends, this.notes]) m.dispose();
+    for (const m of [this.fromUnder, this.smooth, this.closed, this.together, this.strip, this.tops, this.carry, this.shine, this.rays, this.asks, this.sums, this.sends, this.notes]) m.dispose();
     this.quad.geometry.dispose();
   }
 }

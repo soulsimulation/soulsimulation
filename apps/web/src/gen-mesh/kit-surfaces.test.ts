@@ -2,13 +2,16 @@
 import { rippleMaterial } from '../fx/water.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { kitArgs, materialEnum, KIT_PATTERNS, type KitProgramArgs } from '@souls/generators';
 import { CORE_KIT, WorldModel } from '@souls/world-compiler';
 import { buildKit } from './kit.mesh.ts';
 import { MaterialLib } from './materials.ts';
 import { KitSurfaceMaterial, KIT_PATTERN_ID, MATERIAL_SURFACE, kitSurface } from './kit-surfaces.ts';
-import { applyWorldRealism } from '../WorldEdenRealism.ts';
+import { applyWorldRealism, GOD_SURFACE_KEY } from '../WorldEdenRealism.ts';
+/** The shared surface program's text on 25 Dec 2026, before `weathered`. A change to it on purpose changes these. */
+const GOD_TEXT = { vertex: '0985cb3ff2d3c48d', fragment: '97bbfdc7d8fbaef0' };
 
 type M = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 const kit = (s: Record<string, unknown>[], v = 2, extra: Record<string, unknown> = {}) => kitArgs.parse({ v, round: 0, ...extra, shapes: s.map(sh => ({ kind: 'box', at: [0, 0.5, 0], size: [1, 1, 1], ...sh })) });
@@ -225,4 +228,62 @@ test('?surfaces=0 turns every god surface off', async () => {
     assert.equal(off.kitSurface('stone', 0, 'marble'), null); assert.equal(off.kitSurface('wood', 0, undefined, true), null);
     assert.equal(off.kitSurfaceSuffix({ kind: 'box', at: [0, 0, 0], material: 'stone', pattern: 'marble' }), '');
   } finally { (globalThis as { location?: unknown }).location = saved; }
+});
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
+test('#10723: a weathered kit has programs of its own, and no other surface program changes by a letter', () => {
+  // Every pattern another world uses compiles to the text and under the key it had before `weathered`.
+  const others = ['marble', 'ashlar', 'planks', 'shingles', 'stripes'].map((pattern) => meshes(draw(kit([{ material: 'stone', pattern }])))[0].material);
+  for (const m of others) { const s = compile(m); assert.equal(sha(s.vertexShader), GOD_TEXT.vertex); assert.equal(sha(s.fragmentShader), GOD_TEXT.fragment); assert.equal(m.customProgramCacheKey(), GOD_SURFACE_KEY); assert.doesNotMatch(s.fragmentShader, /oldNoise/); }
+  const old = byName(draw(kit([{ material: 'metal', pattern: 'weathered' }, { material: 'wood', pattern: 'weathered', at: [3, 1, 0] }, { material: 'ceramic', pattern: 'weathered', at: [0, 1, 0.6], size: [1.4, 0.8, 0.03] }, { material: 'leaf', pattern: 'weathered', kind: 'sphere', size: undefined, r: 1 }])));
+  assert.deepEqual(Object.keys(old).sort(), ['kit:leaf:0:weathered', 'kit:paint:0:weathered'], 'whatever its materials: one draw, and one for leaves');
+  const worn = old['kit:paint:0:weathered'], leaves = old['kit:leaf:0:weathered'], keys = new Set([GOD_SURFACE_KEY, worn.material.customProgramCacheKey(), leaves.material.customProgramCacheKey()]); assert.equal(keys.size, 3);
+  for (const m of [worn, leaves]) {
+    const god = preprocess(compile(m.material).fragmentShader, new Set(['EDEN_GOD_SURFACE'])); assert.match(god, /float oldNoise\(/); assert.doesNotMatch(god, /pat<1\.5|texture2D\(eden/);
+    let deep = 0; for (const c of god) { deep += c === '{' ? 1 : c === '}' ? -1 : 0; assert.ok(deep >= 0); } assert.equal(deep, 0, 'its brackets close');
+    assert.equal(m.material.userData.batchSafeShader, true); assert.equal(m.geometry.attributes.edenSurf.itemSize, 4);
+  }
+  assert.doesNotMatch(compile(worn.material).fragmentShader, /hole<mix/); assert.match(compile(leaves.material).fragmentShader, /discard/);
+  // Where the page has its night, a pane may be lit; elsewhere it reads nothing of it.
+  assert.doesNotMatch(compile(worn.material).fragmentShader, /#define OLD_NIGHT/);
+  const lib = THREE.ShaderLib.standard, dusk = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: { ...THREE.UniformsUtils.clone(lib.uniforms), uEdenNight: { value: new THREE.Vector4() }, uEdenWindows: { value: new THREE.Vector4() } } } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  worn.material.onBeforeCompile(dusk, {} as THREE.WebGLRenderer); assert.match(dusk.fragmentShader, /#define OLD_NIGHT\nuniform vec4 uEdenWindows;/); assert.match(dusk.fragmentShader, /totalEmissiveRadiance\+=oldGlow;/);
+  // A pane carries metres from its own middle and its half size in centimetres; the rest the kit's metres.
+  const S = worn.geometry.attributes.edenSurf, P = worn.geometry.attributes.position; let panes = 0;
+  for (let i = 0; i < S.count; i++) if (Math.floor(S.getW(i)) === 10) { panes++; assert.equal(S.getZ(i), 70 + 1000 * 40); assert.ok(Math.abs(Math.abs(S.getX(i)) - 0.7) < 1e-6); } else assert.ok(Math.abs(S.getY(i) - P.getY(i)) < 1e-6);
+  assert.equal(panes, 36);
+});
+
+test('#10723: a flat spray of leaves carries its own plane and reach, and is lit as a part of a round bush', async () => {
+  const { weatheredAttribute } = await import('./weathered.ts'), sh = { kind: 'cone', material: 'leaf', pattern: 'weathered', at: [2.25, 1, -0.1], r: 1.55, h: 0.03, segments: 4, yaw: -0.3, pitch: 1.77 } as never as Parameters<typeof weatheredAttribute>[0];
+  const g = new THREE.ConeGeometry(1.55, 0.03, 4, 1).toNonIndexed(); g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(2.25, 1, -0.1), new THREE.Quaternion().setFromEuler(new THREE.Euler(1.77, -0.3, 0, 'YXZ')), new THREE.Vector3(1, 1, 1)));
+  const a = weatheredAttribute(sh, g), normal = g.attributes.normal; let most = 0; assert.ok(a.count / 3 <= 12, `${a.count / 3} triangles`);
+  for (let i = 0; i < a.count; i++) { most = Math.max(most, Math.hypot(a.getX(i), a.getY(i))); assert.ok(Math.abs(a.getZ(i) - 1.55 * Math.SQRT1_2) < 1e-5); assert.equal(Math.floor(a.getW(i)), 11); assert.ok(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 1e-5); }
+  assert.ok(Math.abs(most - 1.55) < 1e-3, 'its corners lie outside the round it is cut to'); assert.ok(normal.getY(0) !== normal.getY(1), 'not lit as a flat plate');
+});
+
+test('#10723: leaves give their pixels samples to share, in clones too, and leave the alpha of the picture alone; nothing else does', async () => {
+  const { KitSurfaceMaterial, kitClassSurface: surface } = await import('./kit-surfaces.ts'), of = (cls: string) => { const m = new KitSurfaceMaterial(); m.userData.kitSurface = { ...surface(cls, true)! }; return m; };
+  const leaf = of('leaf:0:weathered');
+  for (const m of [leaf, leaf.clone()]) { assert.equal(m.alphaToCoverage, true); assert.equal(m.transparent, false); assert.deepEqual([m.blending, m.blendSrc, m.blendDst, m.blendSrcAlpha, m.blendDstAlpha], [THREE.CustomBlending, THREE.OneFactor, THREE.ZeroFactor, THREE.ZeroFactor, THREE.OneFactor]); }
+  for (const m of [of('paint:0:weathered'), new KitSurfaceMaterial()]) { assert.equal(m.alphaToCoverage, false); assert.equal(m.blending, THREE.NormalBlending); }
+});
+
+test('#10723: the fan of a palm points away from the trunk, and its corners say that it is a fan', async () => {
+  const { weatheredAttribute } = await import('./weathered.ts'), up = 0.4, a = 1.1, out = new THREE.Vector3(Math.cos(up) * Math.sin(a), Math.sin(up), Math.cos(up) * Math.cos(a));
+  const sh = { kind: 'cone', material: 'grass', pattern: 'weathered', at: out.toArray(), r: 0.9, h: 0.03, segments: 4, yaw: a, pitch: -up } as never as Parameters<typeof weatheredAttribute>[0];
+  const g = new THREE.ConeGeometry(0.9, 0.03, 4, 1).toNonIndexed(); g.applyMatrix4(new THREE.Matrix4().compose(out, new THREE.Quaternion().setFromEuler(new THREE.Euler(-up, a, 0, 'YXZ')), new THREE.Vector3(1, 1, 1)));
+  const at = weatheredAttribute(sh, g), p = g.attributes.position;
+  for (let i = 0; i < at.count; i++) { assert.equal(Math.floor(at.getW(i)), 12); assert.ok(Math.abs(new THREE.Vector3().fromBufferAttribute(p, i).dot(out) - 1 - at.getY(i)) < 1e-4, 'its own y is the way out from the trunk'); }
+});
+
+test('#10723: a phone draws a weathered kit with the program every plain kit has, letter by letter, in one draw; leaves are blobs and blades there, not flat squares', () => {
+  const page = globalThis as unknown as { window?: unknown; location?: unknown }, was = [page.window, page.location];
+  const shapes = [{ material: 'metal' }, { material: 'wood', color: '#8a7a66', at: [3, 1, 0] }, ...[0, 1, 2, 3, 4, 5].map((t) => ({ kind: 'cone', material: 'leaf', at: [0, 3, 0], size: undefined, r: 1.4, h: 0.03, segments: 4, yaw: t / 2, pitch: t % 3 === 1 ? 0.62 : 1.4 })), { kind: 'cone', material: 'grass', at: [0, 5, 1], size: undefined, r: 0.9, h: 0.03, segments: 4, pitch: -0.4 }].map((s) => ({ ...s, pattern: 'weathered' }));
+  const computer = meshes(draw(kit(shapes))); let phone: M[];
+  try { page.window = globalThis; page.location = { search: '?quality=phone' }; phone = meshes(draw(kit(shapes))); } finally { [page.window, page.location] = was; if (was[0] === undefined) delete page.window; if (was[1] === undefined) delete page.location; }
+  assert.deepEqual(computer.map((m) => m.name).sort(), ['kit:leaf:0:weathered', 'kit:paint:0:weathered']); assert.deepEqual(phone.map((m) => m.name), ['kit:paint:0']);
+  const [m] = phone, plain = meshes(draw(kit([{}])))[0]; assert.equal(surfaced(m), false); assert.equal(m.geometry.attributes.edenSurf, undefined); assert.equal(m.material.customProgramCacheKey(), plain.material.customProgramCacheKey());
+  const text = compile(m.material), same = compile(plain.material); assert.equal(sha(text.fragmentShader), sha(same.fragmentShader)); assert.equal(sha(text.vertexShader), sha(same.vertexShader)); assert.equal(m.material.alphaToCoverage, false); assert.equal(m.material.transparent, false);
+  m.geometry.computeBoundingBox(); const p = m.geometry.attributes.position; assert.ok(p.count / 3 <= 90, `${p.count / 3} triangles`); for (let i = 0; i < p.count * 3; i++) assert.ok(Number.isFinite(p.array[i]));
 });
