@@ -197,14 +197,14 @@ fn moving(fork: bool) -> (How, Vec<Vec<u8>>, Vec<usize>) {
             let c = cups[(second % 4) as usize];
             parts.push(laid(&mut w, at, vec![set(c, 200, Value::Uint(t as u64))]));
         }
-        if (minute == 2 || minute == 5) && (10..16).contains(&second) {
+        if (minute == 2 || minute == 5) && (48..53).contains(&second) {
             let much = Value::Bytes(vec![second as u8; 30 << 20]);
             parts.push(laid(&mut w, at, vec![set(room, 200, much)]));
         }
-        if minute == 2 && second == 30 {
+        if minute == 2 && second == 57 {
             parts.push(laid(&mut w, at, vec![set(room, 200, Value::Uint(2))]));
         }
-        let cut = [(2, 5), (2, 12), (2, 40), (3, 0), (3, 30), (5, 40), (7, 59)];
+        let cut = [(2, 5), (2, 48), (2, 55), (3, 0), (3, 30), (5, 55), (7, 59)];
         if cut.contains(&(minute, second)) {
             cuts.push(parts.len());
         }
@@ -239,7 +239,7 @@ fn listed(store: &Memory) -> Vec<String> {
 /// What the minutes around are, whole and with starts at bad moments.
 #[test]
 fn around() {
-    for fork in [false, true] {
+    for fork in [true, false] {
         let name = if fork { "around-fork" } else { "around-placed" };
         let (how, parts, cuts) = moving(fork);
         println!("RD {name}: {} parts, cuts {cuts:?}", parts.len());

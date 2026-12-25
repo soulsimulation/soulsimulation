@@ -2,7 +2,7 @@
 name: trial-rd-minute-big
 on: { push: { branches: [trial/rd-minute-big] } }
 permissions: { contents: read }
-concurrency: { group: trial-rd-minute-big-3, cancel-in-progress: false }
+concurrency: { group: trial-rd-minute-big-4, cancel-in-progress: false }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
