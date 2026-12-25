@@ -357,6 +357,32 @@ pub struct Kept {
     given: BTreeSet<u64>,
 }
 
+/// The blocks of the squares a change touched, cut once for every copy of a tree that makes the change
+/// ([`super::rowed`]).
+pub struct Cut {
+    of: Of,
+    blocks: BTreeMap<At, (Vec<u64>, Record)>,
+}
+
+impl Cut {
+    /// Those of `touched` in the field `v`; none when the field is not cut into blocks.
+    pub fn new(of: Of, v: &Value, touched: &BTreeSet<At>) -> Option<Cut> {
+        let Value::Array(rows) = v else { return None };
+        let mut places: BTreeMap<At, Vec<u64>> = BTreeMap::new();
+        for (i, at) in squares(of.field, v)?.into_iter().enumerate() {
+            if touched.contains(&at) {
+                places.entry(at).or_default().push(i as u64);
+            }
+        }
+        let block = |(at, places): (At, Vec<u64>)| {
+            let record = Record::block(&of, rows, &places).ok()?;
+            Some((at, (places, record)))
+        };
+        let blocks = places.into_iter().map(block).collect::<Option<_>>()?;
+        Some(Cut { of, blocks })
+    }
+}
+
 /// Where a seal puts what it gives: the records, whose each is, and the places that hold none any more.
 pub struct Giving<'a> {
     pub nodes: &'a mut Vec<(Hash, Vec<u8>)>,
@@ -389,6 +415,15 @@ impl Kept {
         match squares {
             Some(s) => self.blocks.retain(|at, _| !s.contains(at)),
             None => self.blocks.clear(),
+        }
+    }
+
+    /// Takes the blocks that were `cut` of the field as it now is, where these are of the same one: [`Kept::cut`] packs them
+    /// no more.
+    pub fn take(&mut self, cut: &Cut) {
+        if self.of == Some(cut.of) {
+            let blocks = cut.blocks.iter();
+            self.blocks.extend(blocks.map(|(at, b)| (*at, b.clone())));
         }
     }
 

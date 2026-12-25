@@ -215,7 +215,7 @@ fn field_record(rec: &NodeRec, n: u64, v: &Value) -> R<(Hash, Vec<u8>)> {
 }
 
 /// Whose blocks a field's are (`blocks`).
-fn of(rec: &NodeRec, field: u64) -> Of {
+pub(super) fn of(rec: &NodeRec, field: u64) -> Of {
     Of {
         id: rec.id,
         audience: rec.audience,

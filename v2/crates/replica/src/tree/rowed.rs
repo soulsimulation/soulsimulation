@@ -13,6 +13,7 @@
 //! again from there on.
 
 use super::R;
+use super::blocks::{Cut, Of, touched};
 use crate::encode::{Value, encoded_len};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
@@ -35,6 +36,8 @@ struct Made {
     /// A value set is the one in `to`.
     by: By<Vec<Value>, ()>,
     to: Arc<Fields>,
+    /// Of a field kept in blocks, those that the rows changed, packed and hashed.
+    cut: Option<Cut>,
 }
 
 /// The changes kept: an edit makes one or two of the ground, and a tree may take them some edits later.
@@ -87,12 +90,12 @@ impl Made {
 }
 
 /// What `by` makes of `field` of `fields`, where a tree made it before.
-fn made(fields: &Arc<Fields>, field: u64, by: &By<&[Value], &Value>) -> Option<Arc<Fields>> {
+fn made(fields: &Arc<Fields>, field: u64, by: &By<&[Value], &Value>) -> Option<Arc<Made>> {
     // Compared with the lock free: the clock may ask meanwhile.
     let kept: Vec<Arc<Made>> = last().iter().rev().cloned().collect();
     crate::laps::lap("rowed: before");
-    let found = kept.iter().find(|m| m.is(fields, field, by));
-    let how = match found {
+    let found = kept.iter().find(|m| m.is(fields, field, by)).cloned();
+    let how = match &found {
         Some(m) if std::ptr::eq(m.of.as_ptr(), Arc::as_ptr(fields)) => "SAME",
         Some(_) => "READS",
         None => "MISS",
@@ -105,47 +108,68 @@ fn made(fields: &Arc<Fields>, field: u64, by: &By<&[Value], &Value>) -> Option<A
         kept.len()
     );
     crate::laps::lap("rowed: looked");
-    found.map(|m| Arc::clone(&m.to))
+    found
 }
 
-/// Keeps that `field` of `of` changed `by` this gives `to`, for the other trees.
-fn keep(of: &Arc<Fields>, field: u64, by: By<Vec<Value>, ()>, to: &Arc<Fields>) {
+/// Keeps a change made for the other trees.
+fn keep(made: Made) -> Arc<Made> {
     forget();
+    let made = Arc::new(made);
     let mut kept = last();
     let oldest = (kept.len() == KEPT).then(|| kept.pop_front());
-    kept.push_back(Arc::new(Made {
-        of: Arc::downgrade(of),
-        field,
-        by,
-        to: Arc::clone(to),
-    }));
+    kept.push_back(Arc::clone(&made));
     drop(kept);
     drop(oldest);
+    made
+}
+
+/// What a change of a large field gave.
+pub(super) struct Changed(Arc<Made>);
+
+impl Changed {
+    /// All the node's fields after it.
+    pub(super) fn fields(&self) -> Arc<Fields> {
+        Arc::clone(&self.0.to)
+    }
+
+    /// The field's blocks that changed, where it is kept in blocks and its maker shared it.
+    pub(super) fn cut(&self) -> Option<&Cut> {
+        self.0.cut.as_ref()
+    }
 }
 
 /// `fields` with `rows` put into `field` ([`crate::effects::rows_into`], its refusals too), shared with every tree that
-/// makes the same change of the same fields; none where the field is small or the rows are many.
+/// makes the same change of the same fields; none where the field is small or the rows are many. In a world that keeps
+/// such a field in blocks, `of` says whose they are.
 pub(super) fn fields_with(
     fields: &Arc<Fields>,
     field: u64,
     rows: &[Value],
     len: Option<u64>,
-) -> R<Option<Arc<Fields>>> {
+    of: Option<Of>,
+) -> R<Option<Changed>> {
     let Some(now) = fields.get(&field) else {
         return Ok(None);
     };
     if encoded_len(now) < LARGE || rows.iter().map(encoded_len).sum::<usize>() > ROWS_MOST {
         return Ok(None);
     }
-    if let Some(to) = made(fields, field, &By::Rows(rows, len)) {
-        return Ok(Some(to));
+    if let Some(made) = made(fields, field, &By::Rows(rows, len)) {
+        return Ok(Some(Changed(made)));
     }
     let to = crate::effects::rows_into(Some(now), rows, len)?;
-    let to = Arc::new(but(fields, field, to));
     crate::laps::lap("rowed: MADE");
-    keep(fields, field, By::Rows(rows.to_vec(), len), &to);
-    crate::laps::lap("rowed: kept");
-    Ok(Some(to))
+    // A tree alone (a log read again) may change many times before it is sealed.
+    let of = of.filter(|_| Arc::strong_count(fields) > 1);
+    let cut = of.and_then(|of| Cut::new(of, &to, &touched(rows)?));
+    crate::laps::lap(if cut.is_some() { "rowed: CUT" } else { "rowed: no cut" });
+    Ok(Some(Changed(keep(Made {
+        of: Arc::downgrade(fields),
+        field,
+        by: By::Rows(rows.to_vec(), len),
+        to: Arc::new(but(fields, field, to)),
+        cut,
+    }))))
 }
 
 /// Whether these are the only `fields` there are, and may be written in place.
@@ -163,14 +187,16 @@ pub(super) fn fields_but(fields: &Arc<Fields>, field: u64, to: Value) -> Arc<Fie
     if !large(fields) {
         return Arc::new(but(fields, field, to));
     }
-    if let Some(to) = made(fields, field, &By::Set(&to)) {
-        return to;
-    }
-    let to = Arc::new(but(fields, field, to));
-    crate::laps::lap("rowed: SET MADE");
-    keep(fields, field, By::Set(()), &to);
-    crate::laps::lap("rowed: kept");
-    to
+    let made = made(fields, field, &By::Set(&to)).unwrap_or_else(|| {
+        keep(Made {
+            of: Arc::downgrade(fields),
+            field,
+            by: By::Set(()),
+            to: Arc::new(but(fields, field, to)),
+            cut: None,
+        })
+    });
+    Arc::clone(&made.to)
 }
 
 fn large(fields: &Fields) -> bool {
@@ -205,6 +231,11 @@ mod tests {
         Arc::new(Fields::from([(24, Value::Uint(64_000)), (25, field)]))
     }
 
+    fn with(of: &Arc<Fields>, field: u64, rows: &[Value], len: Option<u64>) -> Arc<Fields> {
+        let made = fields_with(of, field, rows, len, None).unwrap();
+        made.expect("a large field").fields()
+    }
+
     #[test]
     fn a_change_of_a_large_field_is_made_once_and_is_what_each_would_make() {
         let was = fields(300);
@@ -214,7 +245,7 @@ mod tests {
             all.insert(25, to);
             all
         };
-        let made = |rows: &[Value]| fields_with(&was, 25, rows, None).unwrap().unwrap();
+        let made = |rows: &[Value]| with(&was, 25, rows, None);
         let (seventh, ninth) = ([row(7, 2, 4096)], [row(9, 3, 100)]);
         // Another test of this process may push the change out between two tries, never all of them.
         assert!((0..100).any(|_| Arc::ptr_eq(&made(&seventh), &made(&seventh))));
@@ -226,7 +257,7 @@ mod tests {
         );
         // The same rows into fields that were changed since are put into those.
         let next = made(&seventh);
-        let both = fields_with(&next, 25, &ninth, None).unwrap().unwrap();
+        let both = with(&next, 25, &ninth, None);
         assert_eq!(both.get(&24), Some(&Value::Uint(64_000)));
         let Some(Value::Array(rows)) = both.get(&25) else {
             panic!("a field of rows")
@@ -248,13 +279,13 @@ mod tests {
         let was = fields(300);
         let again = Arc::new((*was).clone());
         let rows = [row(7, 2, 4096), row(301, 5, 4096)];
-        let made = |of: &Arc<Fields>| fields_with(of, 25, &rows, Some(301)).unwrap().unwrap();
+        let made = |of: &Arc<Fields>| with(of, 25, &rows, Some(301));
         assert!(shared(|| (made(&was), made(&again))), "rows put in");
         let set = |of: &Arc<Fields>| fields_but(of, 24, Value::Uint(1));
         assert!(shared(|| (set(&was), set(&again))), "a small field set");
         // One that differs in a row, in another field or in how many fields it has is given its own.
         for (n, to) in [
-            (25, fields_with(&was, 25, &[row(8, 9, 4096)], None).unwrap().unwrap()[&25].clone()),
+            (25, with(&was, 25, &[row(8, 9, 4096)], None)[&25].clone()),
             (26, Value::Uint(3)),
         ] {
             let mut other = (*was).clone();
@@ -279,9 +310,7 @@ mod tests {
         let was = fields(300);
         let both = |of: &Arc<Fields>| {
             let next = fields_but(of, 24, Value::Uint(7));
-            fields_with(&next, 25, &[row(9, 4, 4096)], None)
-                .unwrap()
-                .unwrap()
+            with(&next, 25, &[row(9, 4, 4096)], None)
         };
         assert!(shared(|| (both(&was), both(&was))), "one, then the other");
         let two = both(&was);
@@ -305,14 +334,14 @@ mod tests {
     fn a_small_field_and_many_rows_are_each_trees_own_and_a_refusal_is_told() {
         let (small, large) = (fields(10), fields(300));
         let own =
-            |f: &Arc<Fields>, rows: &[Value]| fields_with(f, 25, rows, None).unwrap().is_none();
+            |f: &Arc<Fields>, rows: &[Value]| fields_with(f, 25, rows, None, None).unwrap().is_none();
         assert!(own(&small, &[row(7, 2, 10)]));
         let many = |bytes| (0..300).map(|at| row(at, 2, bytes)).collect::<Vec<_>>();
         assert!(own(&large, &many(ROWS_MOST / 300)));
         assert!(!own(&large, &many(4096)), "a wide edit is shared too");
         assert!(!own(&large, &[row(7, 2, 10)]));
-        let refused = fields_with(&large, 25, &[row(900, 2, 10)], None).expect_err("no such row");
-        assert_eq!(refused.name, crate::edit::ROWS_SHAPE);
+        let refused = fields_with(&large, 25, &[row(900, 2, 10)], None, None).err();
+        assert_eq!(refused.expect("refused").name, crate::edit::ROWS_SHAPE);
     }
 
     #[test]
@@ -324,7 +353,7 @@ mod tests {
             let mut alone = (*was).clone();
             let to = crate::effects::rows_into(was.get(&field), &rows, len);
             alone.insert(field, to.unwrap());
-            let made = fields_with(&was, field, &rows, len).unwrap().unwrap();
+            let made = with(&was, field, &rows, len);
             assert!(*made == alone, "field {field}, length {len:?}");
         }
     }
@@ -334,8 +363,7 @@ mod tests {
         let mut tree = fields(300);
         let mut seen = Vec::new();
         for k in 0..3 {
-            let next = fields_with(&tree, 25, &[row(k, 2, 4096)], None);
-            tree = next.unwrap().unwrap();
+            tree = with(&tree, 25, &[row(k, 2, 4096)], None);
             seen.push(Arc::downgrade(&tree));
         }
         // Another test of this process may be letting go of it at this moment.
