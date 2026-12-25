@@ -250,6 +250,12 @@ who joined first, unless those find no place: then others of a different size or
 carrier needs the room of its own body on its way, not that of the widest of the crew. Where nobody of the build fits, it
 says so before anybody lifts (`member.nobody-reaches`), with who could make way for one no wider or taller than most.
 
+**A part that lies on a floor above is fetched down (#9142).** A part that a joined build could use may lie on one of
+its floors: let down there when nobody could take it on, or put there by somebody. Once no part that lies on the ground
+does for the place, two of the crew stand under the floor's edge, slide the part out along its length to whichever side is
+clear, set it down there, and then carry it to its place as any other. Whoever is up on the build comes down first. While
+it cannot be slid out, the build says why (`member.part-above`) and looks again. Only parts carried by two are fetched.
+
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
 break-off, led or not, a member's leave), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight
 down, then for a carrier gone the four nearest clear places beside, in order. The crew holds the load meanwhile, and

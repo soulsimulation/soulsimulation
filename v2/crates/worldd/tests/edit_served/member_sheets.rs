@@ -698,9 +698,10 @@ impl Floor {
             };
         }
         let ids = super::member_bay::edit_from(w, socket, author, 1_000_000, &[op], true);
-        self.sheets = ids.values().copied().collect();
+        self.sheets.extend(ids.values());
         self.from = world_tick(w);
-        println!("it lies {:?}", self.row.lies(self.sheets[0]));
+        let lies = ids.values().map(|id| self.row.lies(*id));
+        println!("it lies {:?}", lies.collect::<Vec<_>>());
     }
 }
 
@@ -722,23 +723,15 @@ fn i9142_a_sheet_let_down_on_the_floor_above_is_fetched_down_and_laid() {
     lies_above("upper-lies-1", 1, true);
 }
 
-/// The two above hold it alone, and both are gone at once.
+/// The next sheet lies on the floor from which they took over the first, and some of them are still up there.
 #[test]
-fn trial_both_gone() {
-    let mut one = floor("trial-both-gone", 6, 1);
-    let crew = one.goes(|p| p.y > 3_000_000 && p.x > testworld::SITE_X * 1000 - 500_000);
-    let hold = one.holders(crew);
-    println!("Souls {hold:?} are gone");
-    for k in &hold {
-        let hand = &mut one.row.hands[*k];
-        hand.send_to(answers::LEAVE, None, BTreeMap::new());
-    }
-    for k in 0..60 {
-        pass(&one.row.w, Duration::from_secs(5));
-        if k < 6 || k % 10 == 0 {
-            println!("LIES {:?}", one.row.lies(one.sheets[0]));
-        }
-    }
+fn i9142_a_sheet_that_lies_on_the_floor_above_is_fetched_down_past_those_up_there() {
+    let mut one = floor("upper-lies-2", 5, 1);
+    one.lay(1, Duration::from_secs(300));
+    let up = |b: &&Id| one.row.mm(**b)[1] > 1_000;
+    assert!(one.row.bodies.iter().any(|b| up(&b)), "nobody is up there");
+    one.lay_above(2, true);
+    one.lay(2, Duration::from_secs(400));
     println!("told:\n{}", one.told().join("\n"));
 }
 
