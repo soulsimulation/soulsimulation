@@ -15,5 +15,5 @@ PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH
 mkdir -p /tmp/co
 # The client soul.game hands out today, in the pin's place.
 node -e "const fs=require('fs'),f='v2/client/release.json',p=JSON.parse(fs.readFileSync(f)),o=p.supported.find((x)=>x.version==='0.6.35');Object.assign(p,o);fs.writeFileSync(f,JSON.stringify(p,null,2)+'\\n')"
-timeout 1800 node client-made.mjs "$new" "$RUNNER_TEMP/new/bin" "$RUNNER_TEMP/new/pkg" - - - /tmp/co; c=$?
+timeout 1800 node client-made.mjs "$new" "$RUNNER_TEMP/new/bin" "$RUNNER_TEMP/new/pkg" "$new" - - /tmp/co; c=$?
 cp -r /tmp/co/made-released/logs "$RUNNER_TEMP/kept/logs"; exit $c
