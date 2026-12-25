@@ -2,7 +2,7 @@
  *  first-load.ts. It names no other code of the look: a page that only draws a thing would then be cut into more files for it. */
 import type * as THREE from 'three';
 import { browserQuality } from '../../quality-tier.ts';
-import { siteLook } from '../../inline-config.ts';
+import { pageWorldId, siteLook } from '../../inline-config.ts';
 import type { LookTier } from './tiered.ts';
 
 /** The worlds with an entry in worlds.ts, named here too because the page must know before it has that file; look.test.ts holds
@@ -47,10 +47,7 @@ export const ownMayWait = (tier: 'phone' | 'full', search: string): boolean => t
 const many = { names: null as readonly string[] | null, hold: false };
 export function manyIn(world: string, wanted: boolean) { many.names = LOOK_MANY.get(world) ?? []; many.hold = wanted && !!many.names.length; if (!many.hold) for (const o of ownModels.values()) letOwn(o); }
 function manyNames(): readonly string[] {
-  if (!many.names && LOOK_MANY.size && typeof window !== 'undefined') {
-    const world = (window as unknown as { __simConfig?: { worldId?: string } }).__simConfig?.worldId, { search } = location;
-    if (world) { const tier = lookHere(world, browserQuality().tier, search); manyIn(world, !!tier && ownMayWait(tier, search)); }
-  }
+  if (!many.names && LOOK_MANY.size && pageWorldId) { const { search } = location, tier = lookHere(pageWorldId, browserQuality().tier, search); manyIn(pageWorldId, !!tier && ownMayWait(tier, search)); }
   return many.names ?? [];
 }
 export const mayBeMany = (name: string) => manyNames().includes(name);
