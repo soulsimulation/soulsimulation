@@ -68,6 +68,44 @@ test('a square drawn for the first time while the ground is made is of the new g
   more.placeSector('-1,0', more.sectorMesh(-1, 0, more.tileRange(), true)); assert.equal(drawn('-1,0'), 0); await settle(null); assert.deepEqual([drawn('0,0'), drawn('-1,0')], [7, 7]); layer.dispose();
 });
 
+test('the land grows while the page is open: the new squares, the bounds, the horizon and the sea, with no reload; and it goes again', async () => {
+  const { layer, self, heights, drawn, settle } = await layerOf(300), more = self as unknown as { horizon: THREE.Mesh; waterGroup: THREE.Group }, n = self.sectors.size;
+  const sea = () => { const b = new THREE.Box3().setFromObject(more.waterGroup.children[0]); return Math.round((b.min.x + b.max.x) / 2); };
+  self.model.ground().seaLevel = -1; (layer as unknown as { rebuildWater(): boolean }).rebuildWater(); const edge = more.horizon; assert.equal(sea(), 0);
+  assert.deepEqual(layer.groundExtent(), [-300, -300, 300, 300]); assert.ok(!self.sectors.has('2,0'));
+  // 256 m to the east, 2 m high; the stream names the ground's tiles as it does for any edit
+  const grown = new Map(heights), high = new Float32Array(TILE_N * TILE_N).fill(2); for (let z = -5; z < 5; z++) for (let x = 5; x < 9; x++) grown.set(`${x},${z}`, high);
+  groundTime.now = grown; await settle(null);
+  assert.deepEqual(layer.groundExtent(), [-300, -300, 576, 300]); assert.equal(layer.groundAt(500, 10), 2); assert.equal(layer.worldExtent(), 876);
+  assert.deepEqual([drawn('1,0'), drawn('2,0')], [2, 2], 'the square the old edge cut, and one that was not there'); assert.equal(self.sectors.size, n + 4);
+  assert.notEqual(more.horizon, edge); assert.equal(sea(), 138); assert.deepEqual(layer.groundChangedSince(0), [320, -320, 576, 320]);
+  groundTime.now = heights; await settle(null); // undone
+  assert.deepEqual(layer.groundExtent(), [-300, -300, 300, 300]); assert.equal(self.sectors.size, n); assert.equal(drawn('1,0'), 0); assert.equal(sea(), 0); layer.dispose();
+});
+
+test('back from a moment whose land was that of now: the bounds the world itself says are there again', async () => {
+  const { layer, self, heights, settle } = await layerOf(300), more = self as unknown as { horizon: THREE.Mesh }, grown = new Map(heights), high = new Float32Array(TILE_N * TILE_N).fill(3);
+  for (let z = -5; z < 5; z++) for (let x = 5; x < 7; x++) grown.set(`${x},${z}`, high);
+  try {
+    groundTime.bounds = [-320, -320, 448, 320]; groundTime.now = grown; await settle(null); assert.deepEqual(layer.groundExtent(), [-320, -320, 448, 320]);
+    const past = new GroundPast(); groundTime.past = past; past.window(0, 100, [{ at: 0, span: { base: heights, steps: [{ at: 50, tiles: [...grown].filter(([k]) => !heights.has(k)) }] } }]);
+    await settle(10); assert.deepEqual(layer.groundExtent(), [-300, -300, 300, 300], 'before the land came'); await settle(60); const edge = more.horizon, n = layer.groundChanges.count;
+    await settle(null); assert.deepEqual(layer.groundExtent(), [-320, -320, 448, 320]); assert.equal(layer.worldExtent(), 768); assert.notEqual(more.horizon, edge, 'the far land begins there'); assert.equal(layer.groundChanges.count, n, 'no height is another');
+  } finally { groundTime.bounds = null; groundTime.past = null; layer.dispose(); }
+});
+
+test('a large world made larger within its outermost squares: the simple ground has the new strip too', async () => {
+  const { layer, self, heights, settle } = await layerOf(1500), high = new Float32Array(TILE_N * TILE_N).fill(2); let land = heights;
+  /** Triangles of the simple ground that lie past x. */
+  const past = (x: number) => { const g = self.far!.mesh.geometry, ix = g.index!.array, p = g.attributes.position; let n = 0; for (let t = 0; t < ix.length; t += 3) { const [a, b, c] = [ix[t], ix[t + 1], ix[t + 2]]; if (a !== b && b !== c && a !== c && (p.getX(a) + p.getX(b) + p.getX(c)) / 3 > x) n++; } return n; };
+  try {
+    for (const x of [24, 25, 26]) { // 64 m each time: the first needs new squares, the others lie in them
+      const more = new Map(land); for (let z = -24; z < 24; z++) more.set(`${x},${z}`, high); groundTime.now = land = more; groundTime.bounds = [-1536, -1536, (x + 1) * 64, 1536]; await settle(null);
+      assert.equal(layer.groundExtent()[2], (x + 1) * 64); assert.ok(past(x * 64) > 0, `drawn from ${x * 64} to ${(x + 1) * 64} m`);
+    }
+  } finally { groundTime.bounds = null; layer.dispose(); }
+});
+
 test('200 edits leave nothing behind', async () => {
   const { layer, self, heights, settle } = await layerOf(300), children = () => { let n = 0; layer.group.traverse(() => n++); return n; }, n = children(), squares = self.sectors.size; let made = 0, gone = 0;
   const watch = () => { for (const m of self.sectors.values()) if (!m.userData.watched) { m.userData.watched = true; made++; m.geometry.addEventListener('dispose', () => gone++); } }; watch();
