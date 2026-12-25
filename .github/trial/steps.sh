@@ -42,9 +42,12 @@ case "$1" in
     say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=2 ;;
   way) say sim-lib cargo test -p sim --lib --locked --no-fail-fast ;;
   ride) nproc
+    two() { say "two-$1-$N8_SHIFT" cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_two_that_come --nocapture; }
     for by in 0 400 800 1200 1600 2000 2400 2800 3200 3600 4000 4400; do
-      N8_SHIFT=$by say two-wide-$by cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_two_that_come --nocapture
-      N8_SHIFT=$by N8_TIGHT=1 say two-tight-$by cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_two_that_come --nocapture
+      N8_SHIFT=$by two wide
+      N8_SHIFT=$by N8_TIGHT=1 two tight
+      N8_SHIFT=$((by + 4800)) N8_TIGHT=1 N8_OLD=1 two main
+      N8_SHIFT=$((by + 4800)) two wide
     done ;;
   sits)
     gunzip -c ../.github/trial/town.facts.json.gz > "${RUNNER_TEMP:-target}/town.facts.json"
