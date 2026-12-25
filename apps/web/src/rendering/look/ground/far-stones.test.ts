@@ -38,3 +38,11 @@ void test('no ring: copies as far away as each other change their shape at diffe
   let part = 0; for (let lens = 200; lens < 6000; lens *= 1.05) { const n = share(0, lens); if (n > 8 && n < 72) part++; } assert.ok(part >= 3, `${part}`);
   assert.equal(share(0, 200), 0); assert.equal(share(0, 6000), 80); strewn.dispose();
 });
+void test('from every side it covers as much of the picture as the shape it stands for, no slivers', () => {
+  // seen level from `way`: which points of a fine grid the triangles cover, above the ground
+  const seen = (g: THREE.BufferGeometry, way: number) => { const p = g.attributes.position, index = g.index!, on = new Set<number>(), c = Math.cos(way), s = Math.sin(way), step = 0.02;
+    for (let t = 0; t < index.count; t += 3) { const [A, B, C] = [0, 1, 2].map((e) => { const i = index.getX(t + e); return [p.getX(i) * c + p.getZ(i) * s, p.getY(i)]; }), area = (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]); if (Math.abs(area) < 1e-9) continue;
+      for (let u = Math.ceil(Math.min(A[0], B[0], C[0]) / step); u * step <= Math.max(A[0], B[0], C[0]); u++) for (let v = Math.max(0, Math.ceil(Math.min(A[1], B[1], C[1]) / step)); v * step <= Math.max(A[1], B[1], C[1]); v++) { const x = u * step, y = v * step, k = ((B[0] - A[0]) * (y - A[1]) - (x - A[0]) * (B[1] - A[1])) / area, l = ((x - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (y - A[1])) / area; if (k >= 0 && l >= 0 && k + l <= 1) on.add(u * 10000 + v); } }
+    return on.size; };
+  for (const size of [40, 120, 400]) { const mid = restone(heap(), [], size, undefined, 0.025), far = coarse(mid); for (let k = 0; k < 6; k++) { const way = k / 6 * Math.PI, share = seen(far, way) / seen(mid, way); assert.ok(share > 0.8 && share < 1.2, `${size} triangles, side ${k}: ${share.toFixed(2)}`); } }
+});
