@@ -101,7 +101,7 @@ try {
   const lie = async (p) => { const h = []; for (const q of far) h.push(await height(p, q)); return h; };
   const key = (s) => s.replace(/^v2_/, '').replace(/[^0-9a-z]/gi, '_'); const names = async () => page.evaluate(() => window.__soulsEntity?.residents().map((r) => ({ id: r.id, body: r.body, p: [...r.p] })) ?? null);
   await until(async () => (await names())?.length >= 2, 60); const all = await names(); console.log(`SEEN the page's Souls ${JSON.stringify(all)}`);
-  const by = new Map([a, b].map((who) => [who, (all ?? []).find((x) => key(x.body) === key(who.body) || key(x.body).endsWith(`_${who.body.split('-').pop()}`) || key(x.id).includes(key(who.body)))?.body])); const drawn = (who) => by.get(who); let there = false, first = null; const raised = [];
+  const by = new Map([a, b].map((who) => [who, (all ?? []).find((x) => key(x.body) === key(who.body) || key(x.body).startsWith(`${key(who.body)}_`) || key(x.body).endsWith(`_${who.body.split('-').pop()}`) || key(x.id).includes(key(who.body)))?.body])); const drawn = (who) => by.get(who); let there = false, first = null; const raised = [];
   async function look(name) {
     stage = name;
     for (const who of [a, b]) {
