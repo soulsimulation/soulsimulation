@@ -44,7 +44,8 @@ function rig() {
     if (shadows) map.needsUpdate = true; cache.prepare(map.needsUpdate, now); map.render([sun, baked], scene); tree.visible = tree.castShadow = true;
     return passes.map((p) => ({ ...p }));
   };
-  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map };
+  let pebble: THREE.Mesh | null = null; const stir = () => { if (!pebble) still.push(pebble = mesh('pebble')); pebble.position.x++; pebble.updateMatrixWorld(); state.revision++; };   // one still thing moves a little
+  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map, stir };
 }
 
 void test('the whole box is in the map from every side, and its grid keeps its size as the sun turns', () => {
@@ -91,10 +92,10 @@ const heavy = (mesh: ReturnType<typeof rig>['mesh'], name: string, triangles: nu
 const into = (all: { light: string; drawn: string[] }[], light: string) => all.filter((p) => p.light === light).flatMap((p) => p.drawn);
 
 void test('a change in between begins the round again, in large portions; changes without end do not hold it up', () => {
-  const { frame, keeper, state, still, mesh } = rig(); still.push(heavy(mesh, 'hill', 900_000), heavy(mesh, 'ridge', 900_000)); for (let t = 0; t < 64; t += 16) frame(t); assert.equal(keeper.stats.rounds, 1);
+  const { frame, keeper, state, still, mesh, stir } = rig(); still.push(heavy(mesh, 'hill', 900_000), heavy(mesh, 'ridge', 900_000)); for (let t = 0; t < 64; t += 16) frame(t); assert.equal(keeper.stats.rounds, 1);
   still.push(mesh('stone')); state.revision++; const first = frame(80, false); assert.deepEqual(first.map((p) => p.cleared).indexOf(true), 0); assert.ok(into(first, 'still').length > 1);
-  let t = 80; while (t + 16 <= 80 + 300) { state.revision++; assert.equal(frame(t += 16, false)[0].cleared, true, 'from the start'); }
-  for (let i = 0; i < 3; i++) { state.revision++; frame(t += 16, false); } assert.equal(keeper.stats.rounds, 2, 'then it is finished all the same');
+  let t = 80; while (t + 16 <= 80 + 300) { stir(); assert.equal(frame(t += 16, false)[0].cleared, true, 'from the start'); }
+  for (let i = 0; i < 3; i++) { stir(); frame(t += 16, false); } assert.equal(keeper.stats.rounds, 2, 'then it is finished all the same');
 });
 
 void test('what comes is in the sun\'s own map at once, and leaves it when this map has it', () => {
@@ -136,10 +137,10 @@ void test('a copy that takes the place of another inside a group the page lists 
 
 void test('the shadow of what goes is out of the map a few frames later, also while other things keep changing', () => {
   for (const restless of [false, true]) {
-    const { frame, keeper, state, still, mesh, scene } = rig(), hill = heavy(mesh, 'hill', 900_000), tower = heavy(mesh, 'tower', 900_000); still.push(hill, tower); for (let t = 0; t < 64; t += 16) frame(t); assert.equal(keeper.stats.rounds, 1);
-    let t = 64; if (restless) for (let i = 0; i < 8; i++) { state.revision++; frame(t += 16); }
+    const { frame, keeper, state, still, mesh, scene, stir } = rig(), hill = heavy(mesh, 'hill', 900_000), tower = heavy(mesh, 'tower', 900_000); still.push(hill, tower); for (let t = 0; t < 64; t += 16) frame(t); assert.equal(keeper.stats.rounds, 1);
+    let t = 64; if (restless) for (let i = 0; i < 8; i++) { stir(); frame(t += 16); }
     scene.remove(tower); still.splice(still.indexOf(tower), 1); state.revision++; const went = t; let clean = false;   // a map begun after it went, and shown
-    while (!clean) { const rounds = keeper.stats.rounds, all = frame(t += 16); if (restless) state.revision++; assert.ok(!into(all, 'still').some((n) => n.startsWith('tower')), 'not drawn again'); clean = keeper.stats.rounds > rounds; }
+    while (!clean) { const rounds = keeper.stats.rounds, all = frame(t += 16); if (restless) stir(); assert.ok(!into(all, 'still').some((n) => n.startsWith('tower')), 'not drawn again'); clean = keeper.stats.rounds > rounds; }
     assert.ok(t - went <= (restless ? 350 : 33), `${restless}: ${t - went} ms`);
   }
 });
@@ -179,9 +180,15 @@ void test('a large model that begins to move leaves the still ones, and its shad
 
 void test('a large model the page takes out of its still things for a moment keeps its shadow', () => {
   const { frame, state, still, keeper } = rig(); frame(0); const [house] = still.splice(0, 1); state.revision++;
-  const all = [16, 33, 50, 66].flatMap((t) => frame(t)); assert.equal(keeper.stats.rounds, 2);
-  assert.equal(all.filter((p) => p.light === 'still').flatMap((p) => p.drawn).filter((n) => n.startsWith(house.name)).length, 3);
+  const all = [16, 33, 50, 66].flatMap((t) => frame(t)); assert.equal(keeper.stats.rounds, 1, 'the map holds it already');
   assert.ok(all.filter((p) => p.light === 'sun').every((p) => !p.drawn.some((n) => n.startsWith(house.name))), 'and is not drawn into the square as well');
+});
+
+void test('a thing let go and held again, which casts as before, asks for no new map; one that comes or goes asks for one', () => {
+  const { frame, state, still, mesh, keeper, scene } = rig(), stone = mesh('stone'); still.push(stone); frame(0); let t = 0; const rounds = (change: () => void) => { const was = keeper.stats.rounds; change(); state.revision++; for (let i = 0; i < 12; i++) frame(t += 16); return keeper.stats.rounds - was; };
+  assert.equal(rounds(() => {}), 0); assert.equal(rounds(() => { still.pop(); }), 0, 'let go'); assert.equal(rounds(() => { still.push(stone); }), 0, 'held again');
+  assert.equal(rounds(() => { stone.geometry.attributes.position.needsUpdate = true; }), 1, 'another shape'); assert.equal(rounds(() => { stone.castShadow = false; }), 1); assert.equal(rounds(() => { stone.castShadow = true; }), 1);
+  assert.equal(rounds(() => { still.push(mesh('moss')); }), 1); assert.equal(rounds(() => { scene.remove(still.pop()!); }), 1);
 });
 
 void test('given back, the page keeps its own map again', () => {
@@ -208,7 +215,7 @@ void test('copies the page draws together throw their shadow in the whole box to
 
 /** Once the map is shown: which copies stand in it, and which in the page's square, in the same picture. */
 function thrown({ frame, keeper, state }: ReturnType<typeof rig>, from: number) {
-  let t = from, map: string[] = []; const { rounds } = keeper.stats; state.revision++;
+  let t = from, map: string[] = []; const { rounds } = keeper.stats; state.up += SUN_STEP * 1.2;
   while (keeper.stats.rounds === rounds) { const all = frame(t += 16); if (all.some((p) => p.light === 'still' && p.cleared)) map = []; map.push(...all.filter((p) => p.light === 'still').flatMap((p) => copiesIn.get(p.drawn)!)); assert.ok(t < from + 1000); }
   return { map, square: frame(t += 16).filter((p) => p.light === 'sun').flatMap((p) => copiesIn.get(p.drawn)!), t };
 }

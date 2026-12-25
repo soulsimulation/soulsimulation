@@ -11,7 +11,7 @@ export type PlacedModel = { gltf: GLTF; object: THREE.Group; model: THREE.Object
 let refs: WeakRef<PlacedModel>[] = [];
 let version = 0, pruneAt = 256;
 export const placedVersion = () => version;
-/** Per file whose only copy draws something else in `object` than `model`: puts `model` back. */
+/** Per file whose only copy draws something else in `object` than `model`, or has its shadow beside it: puts both back. */
 const putBack = new WeakMap<GLTF, () => void>();
 export function drawnInstead({ gltf }: PlacedModel, back: (() => void) | null) { if (back) putBack.set(gltf, back); else putBack.delete(gltf); }
 export function placeModel(placed: PlacedModel) {
