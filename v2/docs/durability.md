@@ -116,6 +116,8 @@ and rolling builds (O1, O7) are not here.
     world is in stands in its own header (`effects.md`, rule 7), written once when it is made, and every copy asks it. A
     world from before goes on in its form, one record for the field: a build from before format 2 reads its checkpoints,
     its log and its page's stream as ever, so it can go back to one. A world made since cannot (`rollback.kept-unread`).
+    A world from before is turned to this form by its operator's command, once, and back by another
+    ([the runbook](runbook/deploy-and-roll-back.md#a-worlds-tiles-in-blocks)); no start does it by itself.
     A log that holds fewer records than the header says the world began with is refused (`log-import-cut-short`).
     A served checkpoint may include field 11 of that carry for a lift that changes tilt (#9359). Version 1
     records the crew, load, accepted order and hands, the pickup and slot poses, the admitted track's interval

@@ -56,6 +56,7 @@ fn say(step: &Step) {
 
 fn tell(step: &Step) {
     let of = Json::object([
+        ("into", Json::s(step.into.name())),
         ("state", Json::s(step.state.name())),
         ("said", Json::s(&step.said)),
     ]);
