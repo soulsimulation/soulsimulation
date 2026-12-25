@@ -3004,7 +3004,7 @@ fn values_brought(brought: Option<String>) -> Option<crate::undo::said::Said> {
 }
 
 /// Only creator records affect this projection. Empty activity and release pins are independent.
-fn definition_basis(tree: &replica::tree::Tree) -> Vec<String> {
+pub(crate) fn definition_basis(tree: &replica::tree::Tree) -> Vec<String> {
     use replica::kinds::defined;
     tree.children(tree.root())
         .unwrap_or_default()
@@ -7098,10 +7098,12 @@ impl Clock {
                         maps,
                         places,
                         found,
+                        defined,
                         would,
                     } = k;
                     let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
-                    let rest = (effects, guard, classes, land, souls, maps, places, found);
+                    let held = (guard, classes, land, souls, maps, places);
+                    let rest = (effects, held, found, defined);
                     spent.push(Box::new(rest));
                     if self.asks_in_turn(job, true) {
                         continue;
@@ -7126,11 +7128,12 @@ impl Clock {
                     maps,
                     places,
                     found,
+                    defined,
                     would,
                 } = k;
                 let of = would.of();
-                let (guard, classes, land, maps, places, _) =
-                    held.insert((guard, classes, land, maps, Some(places), would));
+                let over = (guard, classes, land, maps, Some(places), defined, would);
+                let (guard, classes, land, maps, places, defined, _) = held.insert(over);
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -7182,8 +7185,21 @@ impl Clock {
                         preview
                             .apply(&crate::undo::part_on(live, list.to_vec())?)
                             .map_err(refused)?;
-                        if definition_basis(live.tree()) != definition_basis(preview.tree()) {
-                            let catalog = engine::Physical::current(&self.boot, preview.tree());
+                        let then = definition_basis(preview.tree());
+                        if definition_basis(live.tree()) != then {
+                            // The check's reading of them, where they are the same ones still.
+                            let read = defined.take().filter(|(of, _)| *of == then);
+                            let catalog = read.map_or_else(
+                                || engine::Physical::current(&self.boot, preview.tree()),
+                                |(_, read)| read,
+                            );
+                            debug_assert!(
+                                catalog.reads(&engine::Physical::current(
+                                    &self.boot,
+                                    preview.tree()
+                                )),
+                                "the check read the definitions otherwise"
+                            );
                             catalog.preserves(&self.structure)?;
                             catalog
                                 .structure

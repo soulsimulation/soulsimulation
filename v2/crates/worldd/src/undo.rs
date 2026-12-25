@@ -9,8 +9,10 @@
 //! At the next tick the clock writes the undo through the history, whose rule
 //! finds the same effects and judges the bodies as they stand.
 
+use crate::answers::definition_basis;
 use crate::buildsafe::{self, PreparedMaps, TownCopy};
 use crate::edit_places::Projection;
+use crate::engine::Physical;
 use crate::measures;
 use aside::Settled;
 use replica::apply::Replica;
@@ -45,6 +47,9 @@ pub struct Checked {
     /// What of `effects` stands beside its place and what is not among them, for another thing stands there by now, and
     /// what the things they move, remove or reshape stand through before them.
     pub found: Found,
+    /// What the definitions it brings back or takes away leave the world with, by which of them there are then: the clock
+    /// need not read them all again (#10541). None where it changes none.
+    pub defined: Option<(Vec<String>, Physical)>,
     /// What it was found from, to be looked at again whole when the walkers' map changed meanwhile (#10418): on the world
     /// as it is then, another thing may stand in the way, or none.
     pub would: Preview,
@@ -230,6 +235,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     }
     let mut places = Projection::of_undo(a.copy, &part, a.entries)?;
     a.stages.end(measures::EDIT_PLACES);
+    let defined = defined_by(a.copy, a.entries, &part);
     let part = Arc::new(part);
     let maps = a
         .source
@@ -264,8 +270,18 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
             held,
             stood,
         },
+        defined,
         would: a.would,
     })
+}
+
+/// The definitions `part` leaves the world of `copy` with, and their reading; none where it leaves those there are. One
+/// that does not apply is refused by the clock, which applies it again.
+fn defined_by(copy: &Replica, entries: &Arc<Json>, part: &Part) -> Option<(Vec<String>, Physical)> {
+    let mut after = copy.tree().frozen();
+    after.apply(copy.header(), part).ok()?;
+    let then = definition_basis(&after);
+    (then != definition_basis(copy.tree())).then(|| (then, Physical::current(entries, &after)))
 }
 
 #[cfg(test)]
