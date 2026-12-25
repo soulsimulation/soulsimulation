@@ -30,7 +30,7 @@ function plain(s: Soup, poly: Outline, cell: number, sample: (x: number, z: numb
   const V = (x: number, z: number): V3 => [x, sample(x, z) + lift, z], C = (x: number, z: number) => color(x, z, distEdge(x, z, poly));
   for (let gz = Math.floor(z0 / cell) * cell; gz < z1; gz += cell) for (let gx = Math.floor(x0 / cell) * cell; gx < x1; gx += cell) {
     const corners: Outline = [[gx, gz], [gx + cell, gz], [gx + cell, gz + cell], [gx, gz + cell]];
-    if (corners.every(([x, z]) => inPoly(x, z, poly)) && distEdge(gx + cell / 2, gz + cell / 2, poly) > cell * 0.72) { s.topQuad(V(gx, gz), V(gx, gz + cell), V(gx + cell, gz + cell), V(gx + cell, gz), [C(gx, gz), C(gx, gz + cell), C(gx + cell, gz + cell), C(gx + cell, gz)]); continue; }
+    if (corners.every(([x, z]) => inPoly(x, z, poly)) && distEdge(gx + cell / 2, gz + cell / 2, poly) > cell * 0.72) { s.topQuad(V(gx + cell, gz), V(gx, gz), V(gx, gz + cell), V(gx + cell, gz + cell), [C(gx + cell, gz), C(gx, gz), C(gx, gz + cell), C(gx + cell, gz + cell)]); continue; }
     const piece = clip(gx, gz, gx + cell, gz + cell); if (piece.length < 3) continue;
     for (let k = 1; k < piece.length - 1; k++) {
       const a = piece[0], b = piece[k], c = piece[k + 1], A = V(a[0], a[1]), B = V(b[0], b[1]), Cc = V(c[0], c[1]);
@@ -54,7 +54,7 @@ function same(name: string, poly: Outline, cell: number) {
   if (!/crosses|closes|empty middle|uneven/.test(name)) assert.ok(Math.abs(wide - all) <= all * 1e-5 + 1e-4, `${name}, ${cell} m: ${wide} of ${all} m2`);
   for (const f of now) for (const k of [0, 6, 12]) {
     const gx = Math.floor((f[0] + f[6] + f[12]) / 3 / cell) * cell, gz = Math.floor((f[2] + f[8] + f[14]) / 3 / cell) * cell, u = (f[k] - gx) / cell, v = (f[k + 2] - gz) / cell, h = (i: number, j: number) => hills(gx + i * cell, gz + j * cell) + 0.02;
-    const y = v >= u ? h(0, 0) + (h(0, 1) - h(0, 0)) * v + (h(1, 1) - h(0, 1)) * u : h(0, 0) + (h(1, 0) - h(0, 0)) * u + (h(1, 1) - h(1, 0)) * v; assert.ok(Math.abs(f[k + 1] - y) < 1e-6, `${name}, ${cell} m: ${f[k]} ${f[k + 2]} is ${f[k + 1] - y} m off the grid's own triangles`);
+    const y = u + v <= 1 ? h(0, 0) + (h(1, 0) - h(0, 0)) * u + (h(0, 1) - h(0, 0)) * v : h(1, 1) + (h(0, 1) - h(1, 1)) * (1 - u) + (h(1, 0) - h(1, 1)) * (1 - v); assert.ok(Math.abs(f[k + 1] - y) < 1e-6, `${name}, ${cell} m: ${f[k]} ${f[k + 2]} is ${f[k + 1] - y} m off the grid's own triangles`);
   }
   return a.tris;
 }

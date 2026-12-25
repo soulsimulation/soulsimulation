@@ -89,7 +89,7 @@ export class Soup {
     else {
       const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
       let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
-      const f: V3 = [nx, ny, nz]; n = [f, f, f];
+      const f: V3 = [nx + 0, ny + 0, nz + 0]; n = [f, f, f];   // + 0: no minus zero, or equal corners of flat ground would not be found equal
     }
     const cs = (Array.isArray(color[0]) ? color : [color, color, color]) as [RGB, RGB, RGB];
     for (let k = 0; k < 3; k++) { const p = [a, b, c][k]; this.pos.push(p[0], p[1], p[2]); this.nor.push(n[k][0], n[k][1], n[k][2]); this.col.push(cs[k][0], cs[k][1], cs[k][2]); }
@@ -253,9 +253,9 @@ function clipSide(inp: Outline, axis: 0 | 1, at: number, up: boolean): Outline {
   }
   return out;
 }
-/** What of `inp` lies on one side of the line through (x, z) an eighth of a turn round: where z grows no slower than x, or the rest. */
-function clipSlant(inp: Outline, x: number, z: number, upper: boolean): Outline {
-  const out: Outline = [], over = ([px, pz]: [number, number]) => (upper ? pz - z - (px - x) : px - x - (pz - z));
+/** What of `inp` lies in one half of the square of `cell` m at (x, z), halved from (x + cell, z) to (x, z + cell): the one farther out, or the other. */
+function clipSlant(inp: Outline, x: number, z: number, cell: number, upper: boolean): Outline {
+  const out: Outline = [], over = ([px, pz]: [number, number]) => (upper ? px - x + (pz - z) - cell : cell - (px - x) - (pz - z));
   for (let i = 0; i < inp.length; i++) {
     const cur = inp[i], prev = inp[(i + inp.length - 1) % inp.length], c = over(cur), p = over(prev);
     if ((c >= 0) !== (p >= 0)) { const t = p / (p - c); out.push([prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t]); }
@@ -313,10 +313,11 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
   const V = (x: number, z: number): V3 => [x, sample(x, z) + lift, z];
   const P = (l: Points, i: number) => (l.at[i] ??= V(xs[i], l.z)), K = (l: Points, i: number) => (l.col[i] ??= color(xs[i], l.z, edgeAt(xs[i], l.z, i)));
   const net = s.facets ? s.net() : null, I = (l: Points, i: number) => (l.id[i] ??= net!.corner(P(l, i), K(l, i)));
-  /** The ground between two lines and two columns, as two triangles. */
+  /** The ground between two lines and two columns, as two triangles: halved as the land's own squares are (WorldEntityLayer.ts,
+   *  `sectorMeshSteps`), so ground laid in squares of that size lies `lift` over the land everywhere and is never pierced by it. */
   const four = (a: Points, b: Points, i: number, j: number) => {
-    if (net) { const p = I(a, i), t = I(b, j); net.face(p, I(b, i), t); net.face(p, t, I(a, j)); }
-    else s.topQuad(P(a, i), P(b, i), P(b, j), P(a, j), [K(a, i), K(b, i), K(b, j), K(a, j)]);
+    if (net) { const p = I(a, j), t = I(b, i); net.face(p, I(a, i), t); net.face(p, t, I(b, j)); }
+    else s.topQuad(P(a, j), P(a, i), P(b, i), P(b, j), [K(a, j), K(a, i), K(b, i), K(b, j)]);
   };
   const W = far?.cells ?? 1, one = new Uint8Array(nx); let ahead: Points[] = [];
   /** The next `W` lines, and which of their squares are drawn as one. */
@@ -351,8 +352,8 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
       if (wideOf(piece) > cell * cell * 0.99999) { four(a, b, i, i + 1); continue; }
       const pa = P(a, i), pb = P(b, i), pc = P(b, i + 1), pd = P(a, i + 1);
       for (const upper of [true, false]) {
-        const part = clipSlant(piece, xs[i], gz, upper); if (part.length < 3 || wideOf(part) < 1e-6) continue;
-        const at = part.map(([x, z]): V3 => { const u = (x - xs[i]) / cell, v = (z - gz) / cell; return [x, upper ? pa[1] + (pb[1] - pa[1]) * v + (pc[1] - pb[1]) * u : pa[1] + (pd[1] - pa[1]) * u + (pc[1] - pd[1]) * v, z]; }), col = part.map(([x, z]) => color(x, z, edgeAt(x, z, i)));
+        const part = clipSlant(piece, xs[i], gz, cell, upper); if (part.length < 3 || wideOf(part) < 1e-6) continue;
+        const at = part.map(([x, z]): V3 => { const u = (x - xs[i]) / cell, v = (z - gz) / cell; return [x, upper ? pc[1] + (pb[1] - pc[1]) * (1 - u) + (pd[1] - pc[1]) * (1 - v) : pa[1] + (pd[1] - pa[1]) * u + (pb[1] - pa[1]) * v, z]; }), col = part.map(([x, z]) => color(x, z, edgeAt(x, z, i)));
         const ids = net && at.map((p, k) => net.corner(p, col[k]));
         for (let k = 1; k < part.length - 1; k++) {
           const A = at[0], B = at[k], C = at[k + 1], up = (B[2] - A[2]) * (C[0] - A[0]) >= (B[0] - A[0]) * (C[2] - A[2]);
