@@ -33,6 +33,9 @@ export function makeAtmosphereNoise(size=128){
  t.clone=()=>t;return t;
 }
 export const NOISE_MAP={value:null as THREE.Texture|null};
+/** How much of the ground lies in cloud shadow on average, by the coverage threshold (uEdenAtmos.y, .32 to .74): the tile's own mean. */
+export const cloudMean=(y:number)=>.205+(.74-y)*(1.72-.85*(.74-y));
+const CLOUD_MEAN='(.205+(.74-uEdenAtmos.y)*(1.72-.85*(.74-uEdenAtmos.y)))';
 const NOISE=/* glsl */`
 float edenAtmosHash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float edenAtmosNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
@@ -79,6 +82,8 @@ export function installAtmosphereChunks(){
 if(uEdenAtmos.x>0.0){
  float edenCn=texture2D(uEdenNoise,vEdenAtmosW.xz*(1.0/364.0)+uEdenAtmos.zw*.25).r;
  float edenShade=smoothstep(uEdenAtmos.y-.1,uEdenAtmos.y+.1,edenCn);
+ // one tile of 364 m over and over: from high up a grid of blots, so far off its mean takes over (#10725)
+ edenShade=mix(edenShade,${CLOUD_MEAN},smoothstep(800.0,2000.0,vFogDepth));
  float edenK=1.0-uEdenAtmos.x*edenShade;
  reflectedLight.directDiffuse*=edenK;reflectedLight.directSpecular*=edenK;
 }
