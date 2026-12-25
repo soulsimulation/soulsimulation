@@ -21,7 +21,7 @@ const text = (b) => new TextDecoder().decode(b);
 export default async function init() {}
 export const readPointer = (b) => text(b);
 export class StreamPlayer {
-  static fromBaseline() { return new StreamPlayer(); }
+  static fromBaseline(h, b) { if (text(h) !== 'header') throw new Error('header-bytes'); globalThis.__shown = b; return new StreamPlayer(); }
   constructor() { this.n = 0; }
   next() { return BigInt(this.n); }
   play(b) {
@@ -44,7 +44,7 @@ registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: pathToFileURL
 (globalThis as { __snapshot?: Uint8Array }).__snapshot = encode([new Map<number, unknown>([[1, [new Uint8Array(16).fill(7), 1]], [2, 'world']])]);
 
 const BASE = 'https://stream.example.invalid/a/b/c/d/';
-type Read = { path: string; signal?: AbortSignal };
+type Read = { path: string; signal?: AbortSignal; cache?: string };
 /** What the stream answers for one read: a Response, or a promise of one (a read that does not answer yet). */
 type Edge = (read: Read, n: number, plain: () => Response) => Response | Promise<Response>;
 
@@ -65,7 +65,7 @@ async function firstLoad(name: string, edge: Edge, o: { baseline?: Uint8Array; u
     globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
       const path = new URL(String(input)).pathname, n = seen.get(path) ?? 0;
       seen.set(path, n + 1);
-      const read = { path, signal: init?.signal ?? undefined };
+      const read = { path, signal: init?.signal ?? undefined, cache: init?.cache };
       o.onRead?.(read);
       await new Promise((r) => setTimeout(r, 1));
       return edge(read, n, () => { const b = files(path); return b === null ? new Response(null, { status: 404 }) : new Response(b as BodyInit); });
@@ -136,6 +136,51 @@ test('A3: a baseline that never answers is given up after BASELINE_MS (90 s) and
   assert.equal([...r.seen].find(([p]) => p.endsWith('/baseline'))?.[1], 2, 'the baseline is asked for again');
 });
 
+/** A browser's cache in front of the stream: a request that may use it is answered from what is kept; every whole answer
+ *  that may be stored is. `kept` starts as an earlier visit left it. `asked`: what went on to the server. */
+const browser = (kept: Map<string, Uint8Array>, asked: string[]): Edge => async (read, _n, plain) => {
+  const have = read.cache === 'default' ? kept.get(read.path) : undefined;
+  if (have) return new Response(have as BodyInit);
+  asked.push(read.path);
+  const res = plain();
+  if (res.ok && read.cache !== 'no-store') kept.set(read.path, new Uint8Array(await res.clone().arrayBuffer()));
+  return res;
+};
+const state = (n: number) => encode(new Map([[3, new Map([[1, n]])]])), nameOf = (b: Uint8Array) => `/a/b/c/d/g/${createHash('sha256').update(b).digest('hex')}/baseline`;
+const shown = () => (globalThis as { __shown?: Uint8Array }).__shown;
+
+test('#10596: a second visit to the same state downloads neither header nor baseline again, but asks which state it is', async () => {
+  const kept = new Map<string, Uint8Array>(), asked: string[] = [];
+  await firstLoad('kept-1', browser(kept, asked), { baseline: state(1) });
+  assert.deepEqual([asked.includes('/a/headers/h'), asked.includes(nameOf(state(1)))], [true, true]);
+  asked.length = 0;
+  const r = await firstLoad('kept-2', browser(kept, asked), { baseline: state(1) });
+  assert.ok(r.posted.some((m) => m.t === 'snapshot')); assert.deepEqual(r.errors, []);
+  assert.deepEqual([asked.includes('/a/headers/h'), asked.includes(nameOf(state(1)))], [false, false]);
+  assert.ok(asked.includes('/a/b/c/d/pointer'), 'which state is the present one is read past the cache');
+  assert.ok(![...kept.keys()].some((k) => k.endsWith('/pointer') || k.endsWith('.text')));
+});
+
+test('#10596: a world that has moved on never shows the state the browser kept', async () => {
+  const kept = new Map<string, Uint8Array>(), asked: string[] = [];
+  await firstLoad('moved-1', browser(kept, asked), { baseline: state(1) });
+  const r = await firstLoad('moved-2', browser(kept, asked), { baseline: state(2) });
+  assert.ok(r.posted.some((m) => m.t === 'snapshot')); assert.deepEqual(r.errors, []);
+  assert.deepEqual(shown(), state(2)); assert.ok(asked.includes(nameOf(state(2))));
+});
+
+test('#10596: old or broken bytes kept under a present name are refused, and fetched anew at the next try', async () => {
+  for (const [name, path, bad] of [['old-state', nameOf(state(2)), state(1)], ['broken-header', '/a/headers/h', new Uint8Array([1])]] as const) {
+    const kept = new Map([[path as string, bad as Uint8Array]]), asked: string[] = [];
+    (globalThis as { __shown?: Uint8Array }).__shown = undefined;
+    const r = await firstLoad(name, browser(kept, asked), { baseline: state(2) });
+    assert.equal(r.errors.length, 1, r.errors.join(" | ")); assert.match(r.errors[0], name === 'old-state' ? /stream-baseline-hash/ : /header-bytes/);
+    assert.ok(r.posted.some((m) => m.t === 'snapshot')); assert.deepEqual(shown(), state(2));
+    assert.equal(asked.filter((p) => p === path).length, 1); assert.notDeepEqual(kept.get(path), bad, 'the good copy took its place');
+  }
+});
+
+// Last: its reader goes on trying, and would read from the stream of a test after it.
 test('A4: a baseline in a format this page cannot read is read once, and said as its format at each try', async () => {
   const r = await firstLoad('format', (_, __, plain) => plain(), { baseline: encode(new Map<number, unknown>([[1, 9], [3, new Map([[1, 0]])]])), untilMs: 1500 });
   // #8808: again at each try, ever less often: the page may reload once more when a minute has passed (reloadForFormat)
