@@ -393,7 +393,9 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
     // What another side's newer edit holds is still the asker's next one: the words say how to go past it.
     let held = vec![stays(a, Fact::Field(31), Why::Edited)];
     let mut held = Reversed {
-        part: crate::undo::part_on(&live, Vec::new()).expect("a part").into(),
+        part: crate::undo::part_on(&live, Vec::new())
+            .expect("a part")
+            .into(),
         reverses: 0,
         weather_stays: false,
         stays: held,
@@ -406,12 +408,19 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
     let boot = parse(ENTRIES).unwrap();
     for (redo, next) in [(false, STILL_STANDS), (true, STILL_UNDONE)] {
         let told = said(live.tree(), &boot, &open, &held, redo).expect("it stays");
-        assert!(told.words.ends_with(&format!("{a_is}'s wind up{next}")), "{}", told.words);
+        assert!(
+            told.words.ends_with(&format!("{a_is}'s wind up{next}")),
+            "{}",
+            told.words
+        );
         assert_eq!(told.stays[0].why, name("changed"));
     }
     held.stands = false;
     let told = said(live.tree(), &boot, &open, &held, false).expect("it stays");
-    assert!(told.words.ends_with("next: change by hand what should be otherwise"));
+    assert!(
+        told.words
+            .ends_with("next: change by hand what should be otherwise")
+    );
     // One that is not for everyone is counted with its kind of reason.
     let never = vec![stays(a, Fact::Field(199), Why::Never)];
     let none = left(&live, &|_, _| true, never);
