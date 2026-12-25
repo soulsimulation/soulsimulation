@@ -137,6 +137,13 @@ const RUIN = { schema: 'def/1', name: 'roofless-house', version: 1, extends: 'co
   params: { ...Object.fromEntries(Object.entries({ w: 6, d: 6 }).map(([k, v]) => [k, { type: 'number', min: 2, max: 6, default: v }])), roof: { type: 'enum', values: ['none'], default: 'none' }, material: { type: 'enum', values: ['plaster', 'brick', 'stone', 'wood'], default: 'plaster' }, windows: { type: 'number', min: 0, max: 1, default: 0.6 }, flowerBoxes: { type: 'bool', default: false }, doorLamp: { type: 'bool', default: false }, wear: { type: 'number', min: 0, max: 1, default: 1 } } };
 /** The library's sign with its words in the kind: a template's own state carries no words into a world. */
 const SIGN = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/signage.json`, 'utf8')).find((d) => d.name === 'core-sign' && d.version === 1);
+/** The library's mast stands in a fence that is closed all round, so nobody comes to its foot. In this town the fence has lost its front. */
+const MAST = (() => {
+  const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/vocab-w2.json`, 'utf8')).find((d) => d.name === 'core-antenna-mast');
+  const shapes = core.make.args.shapes.filter((q) => !(q.tint === 'fence' && q.at[2] > 1));
+  if (shapes.length !== core.make.args.shapes.length - 1) throw new Error('the mast of the library has another fence now');
+  return { ...core, name: 'old-mast', version: 1, extends: 'core/antenna-mast@1', description: 'A slim old lattice mast, 18 m, on a base whose fence has lost its front.', make: { ...core.make, args: { ...core.make.args, shapes } } };
+})();
 const signs = {}, sign = (name, lines, board = '#efe2c0') => {
   const def = structuredClone(SIGN); Object.assign(def, { name, description: `A wooden sign on a post that says ${lines.join(', ')}.`, components: { sign: { lines } } });
   def.params.board.default = def.palette.board = board; def.make.args.faces[0].bg = board; def.size.scale = [0.5, 3]; signs[name] = def; return `${name}@1`;
@@ -186,7 +193,7 @@ const inn = [
   ...[0, 1, 2, 3, 4].map((k) => ({ op: 'place', def: 'core/mailbox@1', p: byInn(14 + k * 0.55, 28), r: r3(-Math.PI / 2), params: { box: '#8d9092', post: '#6b5a48' } })),
   { op: 'place', def: 'core/tree@1', p: byInn(-12, 2), s: 1.15, params: { leaf: '#35542c', leaf2: '#3f6133', leaf3: '#486b39' } },
   ...[[-7.5, 7], [8.5, 10]].map(([b, a]) => ({ op: 'place', def: 'core/palm@1', p: byInn(b, a), s: 1.35 })),
-  { op: 'place', def: 'core/antenna-mast@1', p: byInn(30, 4), params: { condition: 'worn' } },
+  { op: 'place', def: 'old-mast@1', p: byInn(30, 4), params: { condition: 'worn' } },
   place('core/deck@1', 'inn-terrace', { area: [[8, -4], [20, -4], [20, 5], [8, 5]].map(([b, a]) => byInn(b, a)) }, { height: 0.15, rails: false, color: '#9a7650' }),
   ...[[11, 2], [16.5, 2], [13.5, -1.5]].flatMap(([b, a], t) => [{ op: 'place', def: 'core/round-table@1', p: byInn(b, a) }, ...[0, 1, 2].map((k) => { const w = (k * 2 * Math.PI) / 3 + t, c = BRIGHT[(t * 3 + k) % BRIGHT.length]; return { op: 'place', def: 'core/chair@1', p: byInn(b + 0.85 * Math.cos(w), a - 0.85 * Math.sin(w)), r: r3(-Math.PI / 2 - w), params: { wood: c, cushion: c } }; })]),
 ];
@@ -225,7 +232,7 @@ const template = {
     ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, was('core/panorama@1')] } : b)),
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     { note: 'the train and its two halts', group: 'rails', ops: [...halts, ...train] },
-    { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops and the houses', group: 'town', ops: [{ op: 'define', def: RUIN }, ...Object.values(signs).map((def) => ({ op: 'define', def })), ...places, ...inn, ...driveIn, ...stops, ...bus, ...town] },
+    { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops and the houses', group: 'town', ops: [{ op: 'define', def: RUIN }, { op: 'define', def: MAST }, ...Object.values(signs).map((def) => ({ op: 'define', def })), ...places, ...inn, ...driveIn, ...stops, ...bus, ...town] },
     { note: 'what stands in the yards, along the streets and on the beach', group: 'town', ops: [...yards, ...palms, ...shore] },
   ],
 };
