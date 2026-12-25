@@ -1,7 +1,8 @@
 // #10526: a ground without an outline: where it fades to, and that two halves of one agree.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { EDGE_M, SOFT_LIFT, WAY, softAlong, softAway, softCell, softGround, softMore, softOrder, softPieces, softSides } from './soft-ground.ts';
+import { EDGE_M, SOFT_LIFT, WAY, softAlong, softAway, softCell, softGround, softMore, softOrder, softPieces, softRich, softSides, softStrip, softText } from './soft-ground.ts';
 import { Soup, drapeAreaSteps } from './soup.ts';
 
 const box = (x0: number, z0: number, x1: number, z1: number): [number, number][] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -60,4 +61,16 @@ test('a patch three metres wide has corners well inside it, so it is seen', () =
 test('a ground in several pieces comes apart where its outline meets itself, and one in a single piece stays as it is', () => {
   const a = box(0, 0, 4, 4), b = box(10, 0, 12, 2), joined = [a[0], a[1], b[0], b[1], b[2], b[3], b[0], a[1], a[2], a[3], a[0]], size = (p: number[][]) => Math.abs(p.reduce((t, [x, z], i) => { const [u, v] = p[(i + 1) % p.length]; return t + x * v - u * z; }, 0) / 2);
   assert.deepEqual(softPieces(a), [a]); assert.deepEqual(softPieces(joined).map(size).sort((x, y) => x - y), [4, 16]);
+});
+test('a phone gets the plain program, letter by letter as it was before crust, gravel and tracks: no picture looked up, 8 sums of noise at a point', () => {
+  const { head, colour, light } = softText(false), text = head + colour;
+  assert.equal(createHash('sha256').update(text).digest('hex'), '1ac28bc31ec8efeb043e319faefa17bc740cc126b055404f24edf5cfc13ee783');
+  assert.equal(light, ''); assert.equal(text.split('softNoise(').length - 2, 8); assert.doesNotMatch(text, /texture|for \(/);
+  const of = { color: '#aaacaa', fade: 40, streaks: 0.5, streak: '#ffffff', along: [1, 0] as [number, number] }, all = { ...of, more: softMore({ mosaic: 1, close: 1, tracks: 1 }) };
+  assert.equal(softRich(of), false, 'nor does a computer need more for a plain ground'); assert.equal(softRich(all), true);
+  assert.equal(softGround(all, false).customProgramCacheKey(), softGround(of).customProgramCacheKey()); assert.notEqual(softGround(all, true).customProgramCacheKey(), softGround(of).customProgramCacheKey());
+});
+test('a way is a narrow strip along its middle where only the plain program draws it', () => {
+  const strip = softStrip([[0, 0, 9], [100, 0, 9], [200, 0, 1]]), wide = (x: number) => { const z = strip.filter((p) => Math.abs(p[0] - x) < 1).map((p) => p[1]); return Math.max(...z) - Math.min(...z); };
+  assert.equal(strip.length, 6); assert.equal(wide(0), 5); assert.equal(wide(100), 5); assert.equal(wide(200), 2);
 });

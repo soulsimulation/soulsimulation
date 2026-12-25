@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
-import { EDGE_M, SOFT_LIFT, softAlong, softAway, softCell, softEnd, softGround, softMore, softOrder, softPieces, softSides } from './soft-ground.ts';
+import { EDGE_M, SOFT_LIFT, softAlong, softAway, softCell, softEnd, softGround, softMore, softOrder, softPieces, softSides, softStrip } from './soft-ground.ts';
 import { smallThings } from './small-scatter.ts';
 import { Soup, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
@@ -78,11 +78,12 @@ const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', grave
 registerMesh({
   gen: 'lawn/1', world: true,
   *buildSteps(ctx) {
-    const poly = areaOf(ctx); if (!poly) return null;
+    let poly = areaOf(ctx); if (!poly) return null;
     const mat = String(ctx.params.material ?? 'grass'), base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
-    const fade = num(ctx.params.fade, 0);
+    let fade = num(ctx.params.fade, 0);
     if (fade > 0 && ctx.params.fine === true && !smallThings()) return null;   // only seen from near by: not on a phone
     if (fade > 0) {   // no outline to be seen (soft-ground.ts): the corners say how far it is, in squares of 8 m where the ground is flat
+      const more = softMore(ctx.params); if (more.web > 0 && !smallThings()) { poly = softStrip(more.way); fade = 1.5; }
       const soup = new Soup(), color = typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass;
       const end = softEnd(ctx.params.end), whole = areaFrame(poly);
       for (const piece of softPieces(poly)) {
@@ -90,7 +91,7 @@ registerMesh({
         yield* drapeAreaSteps(soup, piece, softCell(hl, hw), G(ctx), SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 4, edge: 0 });
       }
       const mesh = soupMesh(soup, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }); if (!mesh) return null;
-      mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly), more: softMore(ctx.params) });
+      mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly), more });
       mesh.renderOrder = softOrder(fade, 4 * whole.hl * whole.hw);
       return mesh;
     }
