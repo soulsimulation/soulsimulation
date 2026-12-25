@@ -27,6 +27,9 @@ export const ground = {
   plants: [] as string[],
   /** Which of them people rake and tread: no ripples or bedrock there, few stones, and more of the ground's own colour. */
   tended: [] as string[],
+  /** Tracks of wheels and feet that the page lays over the ground as strips: ground too (they need not be in `of`), pressed flat,
+   *  the crust broken, and worn away in places. */
+  tracks: [] as string[],
   /** Rocks the world has strewn about, to be drawn as real stone where they lie; and drawings of ripples and the like on the
    *  ground, which makes its own. */
   rocks: [] as string[], instead: [] as string[],
@@ -48,8 +51,9 @@ export const ground = {
   /** 1: the ground is made of the mesh's own colour; the three colours above then say what dust, sand and rock are beside it
    *  (white: the same). For a world that keeps its ground's colour. */
   self: 0,
-  /** A dry lake bed, 0 to 1: the crust is mud split into plates; places that are still damp, darker and smooth. */
-  mud: 0, damp: 0,
+  /** A dry lake bed, 0 to 1: the crust is mud split into plates; places that are still damp, darker and smooth; round what
+   *  stands there feet have broken the plates to dust. */
+  mud: 0, damp: 0, trodden: 0,
   /** How light tended ground is beside open land of the same make. */
   tendedLight: 1,
   /** Fine dust near things, 0 to 1. */
@@ -96,7 +100,7 @@ let strewn: Strewn | null = null, breaking = false, still = new Still(), changes
 let stood = -1, drawn = 0, began = 0, since = 0, came = '';
 const smoothed = (t: number) => t * t * (3 - 2 * t);
 let took = 0, why = '';
-const copies = new Map<THREE.Material, THREE.Material>(), above = new Map<THREE.Material, THREE.Material>();
+const copies = new Map<THREE.Material, THREE.Material>(), above = new Map<THREE.Material, THREE.Material>(), pressed = new Map<THREE.Material, THREE.Material>();
 let worn: Worn[] = [], lookedAt = -Infinity, standing: MapThing[] = [];
 const forward = new THREE.Vector3(), sun = new THREE.Vector3();
 
@@ -165,16 +169,16 @@ const SEEK_MS = 100; let soughtAt = -Infinity, lamp: THREE.DirectionalLight | nu
 
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
  *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
-function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]) {
+function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], tracks: readonly string[]) {
   worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now);
   for (const mesh of meshes) {
     if (Array.isArray(mesh.material) || grounds.has(mesh.material)) continue;
-    const was = mesh.material, over = lookMatches(tended, was, mesh), made = over ? above : copies; let now = made.get(was);
-    if (!now) { now = was.clone(); now.name = 'look ground'; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } grounds.add(now); made.set(was, now); }
+    const was = mesh.material, track = lookMatches(tracks, was, mesh), over = !track && lookMatches(tended, was, mesh), made = track ? pressed : over ? above : copies; let now = made.get(was);
+    if (!now) { now = was.clone(); now.name = 'look ground'; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } if (track) now.defines = { ...now.defines, GROUND_TRACK: '' }; grounds.add(now); made.set(was, now); }
     mesh.material = now; worn.push({ mesh, was, now });
   }
 }
-function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
+function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above, pressed]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
 function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null;
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
@@ -203,7 +207,7 @@ registerLookFrame({
     if (!detail) { detail = new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy()), v.mud > 0); detail.draw(renderer); u.uGroundDetail.value = detail.texture; }
     map ??= new GroundMap();
     if (changed) {
-      u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, v.self, v.sand); u.uGroundDry.value.set(v.mud, v.damp, 0, 0); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
+      u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, v.self, v.sand); u.uGroundDry.value.set(v.mud, v.damp, v.trodden, 0); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); lookedAt = -Infinity; afresh = true;
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
@@ -211,7 +215,7 @@ registerLookFrame({
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
       if (now - lookedAt >= LOOK_AGAIN_MS) {
-        lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground, v.tended); paintSkyline(scene, v.skyline > 0);
+        lookedAt = now; const found = findGround(scene, [...v.of, ...v.tracks], v.plants); dress(found.ground, v.tended, v.tracks); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }
@@ -221,7 +225,7 @@ registerLookFrame({
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
       if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
         why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
-        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position);
+        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind, trodden: v.trodden > 0 }, detail.texture, changes, camera.position);
         if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); }
         if (!drift) { drift = new Drift(wear); scene.add(drift.group); }
         drift.touch(changes); still.drew(); changes = [];

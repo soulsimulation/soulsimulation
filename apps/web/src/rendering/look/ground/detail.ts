@@ -15,7 +15,8 @@ const FRAGMENT = /* glsl */`
 precision highp float; precision highp int;
 in vec2 at; out vec4 result; uniform int uLayer; uniform float uTexel;
 float hash( ivec2 p, int s ) { uint h = uint( p.x ) * 374761393u + uint( p.y ) * 668265263u + uint( s ) * 1442695041u; h = ( h ^ ( h >> 13u ) ) * 1274126177u; h ^= h >> 16u; h *= 2246822519u; h ^= h >> 13u; return float( h & 0xffffffu ) / 16777215.0; }
-ivec2 wrap( ivec2 p, int n ) { return ( p % n + n ) % n; }
+/** The remainder of a number below 0 is left open by the language, and a tile would not close on some cards: none is asked for. */
+ivec2 wrap( ivec2 p, int n ) { return ( p + 64 * n ) % n; }
 /** Smooth noise that repeats after n cells. */
 float noise( vec2 uv, int n, int s ) {
   vec2 p = uv * float( n ); ivec2 i = ivec2( floor( p ) ); vec2 f = fract( p ), u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );

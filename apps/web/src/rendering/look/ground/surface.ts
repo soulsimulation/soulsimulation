@@ -17,7 +17,7 @@ export const groundUniforms = {
   uGroundDry: { value: new THREE.Vector4() },
   /** Sparkle, the wind's direction, bedrock. */
   uGroundMore: { value: new THREE.Vector4() },
-  /** The land's slow parts, seen from above: loose sand, bedrock, dark sand, rubble. */
+  /** The land's slow parts, seen from above: loose sand, bedrock, dark sand, rubble; on a lake bed, where feet go. */
   uGroundLand: { value: null as THREE.Texture | null },
   /** The same for the wide land around, coarse. */
   uGroundFar: { value: null as THREE.Texture | null },
@@ -182,20 +182,26 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   }
 
   // thin crust, broken into flakes and clods
-  float dry = uGroundDry.x, split = 0.0; vec4 crust = vec4( 0.0 ), broad = vec4( 0.0, 0.0, 0.8, 0.5 );
+  float dry = uGroundDry.x, split = 0.0, trod = uGroundDry.z * open * smoothstep( 0.30, 0.72, land.w + ( fine.x - 0.5 ) * 0.30 + ( soft.y - 0.5 ) * 0.35 );
+  #ifdef GROUND_TRACK
+  { // worn away in places, down to the grain; far off, where no grain can be seen, whole again
+    float worn_ = ( lumps.z - 0.45 ) * 0.9 + ( lumps2.z - 0.45 ) * 1.2 + ( fine.y - 0.5 ) * 1.1 + ( grains.w - 0.4 ) * 0.25; if ( worn_ > 0.20 ) discard;
+    trod = max( trod, 0.85 ); }
+  #endif
+  vec4 crust = vec4( 0.0 ), broad = vec4( 0.0, 0.0, 0.8, 0.5 );
   // a lake bed dries out in some places before others: there it stays dark, smooth and whole for longer
-  float damp = uGroundDry.y * open * ( 1.0 - dune ) * smoothstep( 0.48, 0.66, land.y + ( fine.x - 0.5 ) * 0.22 + ( lumps2.z - 0.45 ) * 0.16 );
-  float crusted = uGroundRelief.y * packed_ * ( 1.0 - steep ) * smoothstep( 0.46 - 0.20 * dry, 0.62 - 0.12 * dry, soft.x * 0.40 + fine.x * 0.40 + lumps2.z * 0.22 ) * SEEN( 0.10 );
+  float damp = uGroundDry.y * open * ( 1.0 - dune ) * ( 1.0 - trod ) * smoothstep( 0.48, 0.66, land.y + ( fine.x - 0.5 ) * 0.22 + ( lumps2.z - 0.45 ) * 0.16 );
+  float crusted = uGroundRelief.y * packed_ * ( 1.0 - steep ) * smoothstep( 0.46 - 0.20 * dry, 0.62 - 0.12 * dry, soft.x * 0.40 + fine.x * 0.40 + lumps2.z * 0.22 ) * ( 1.0 - trod ) * SEEN( 0.10 );
   if ( crusted > 0.01 ) { crust = groundAt( gp, ${per(TILE.crust)}, ${f(LAYER.crust)}, vec2( 0.7431, 0.6691 ), vec2( 0.0 ) ); gS += crust.xy * crusted * 0.85; }
-  if ( dry > 0.0 ) { // its plates again some three times as wide, faint: what is left of them from ten metres on
-    float wide_ = dry * packed_ * SEEN( 0.32 ); if ( wide_ > 0.0 ) { broad = mix( broad, groundAt( gp, ${per(TILE.crust * 3.3)}, ${f(LAYER.crust)}, vec2( 0.3420, 0.9397 ), vec2( 0.17, 0.59 ) ), wide_ ); gS += broad.xy * 0.18 * wide_; }
+  if ( dry > 0.0 ) { // its plates again some three times as wide, faint, from some eight metres on: what is left of them there
+    float wide_ = dry * packed_ * ( 1.0 - trod ) * SEEN( 0.32 ) * smoothstep( 0.006, 0.020, gPixel ); if ( wide_ > 0.0 ) { broad = mix( broad, groundAt( gp, ${per(TILE.crust * 3.3)}, ${f(LAYER.crust)}, vec2( 0.3420, 0.9397 ), vec2( 0.17, 0.59 ) ), wide_ ); gS += broad.xy * 0.18 * wide_; }
     split = dry * crusted; crusted *= 1.0 - dry;
   }
   float settled = uGroundRelief.z * ( 1.0 - 0.55 * gather ) * ( 1.0 - 0.45 * dune ) * ( 1.0 - 0.75 * rocky );
   gS += lumps.xy * 0.58 * settled + lumps2.xy * 0.62 * settled + grains.xy * 0.55 * uGroundRelief.w * ( 1.0 - 0.7 * rocky );
 
   // rubble: stones of a hand to a forearm, as a pattern where real ones (stones.ts) are no longer drawn; in loose fields
-  float strewn = 0.0, far_ = smoothstep( 0.015, 0.05, gPixel ) * SEEN( 0.55 ) * packed_ * smoothstep( 0.36, 0.58, land.w );
+  float strewn = 0.0, far_ = smoothstep( 0.015, 0.05, gPixel ) * SEEN( 0.55 ) * packed_ * smoothstep( 0.36, 0.58, land.w ) * ( 1.0 - dry );
   if ( far_ > 0.0 ) { vec4 r = groundAt( gp, 1.0 / 29.0, ${f(LAYER.lumps)}, vec2( 0.5592, 0.8290 ), vec2( 0.13, 0.41 ) ); strewn = far_ * smoothstep( 0.32, 0.52, r.w ); gS += r.xy * 0.75 * far_; }
   gS = mix( gS, rock.xy * 0.95 * SEEN( 0.14 ) + gS * 0.35, rocky );
   vec3 gBent = normalize( gN - ( vec3( gS.x, 0.0, gS.y ) - gN * dot( vec3( gS.x, 0.0, gS.y ), gN ) ) );
@@ -214,6 +220,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   float share = 0.20 + 0.50 * wild * smoothstep( 0.05, 0.95, land.z + ( wisp - 0.5 ) * 0.7 + ( fine.x - 0.5 ) * 0.35 + ( lumps2.z - 0.45 ) * 0.25 ) + 0.26 * dune + ( wisp - 0.5 ) * 0.40 - facing * 0.10
     + ( large.z - 0.45 ) * 0.45 * swell + ( ripple.z - 0.45 ) * 0.42 * rippled - ( lumps2.z < 0.45 ? 0.08 : 0.0 ) * settled;
   share = mix( share, 0.44 + ( soft.x - 0.5 ) * 0.55 + ( fine.x - 0.5 ) * 0.35 + ( lumps.z - 0.5 ) * 0.35, tended );
+  share += trod * ( 0.22 + ( fine.z - 0.5 ) * 0.5 ); // where feet go the crust is broken to dust
   share -= 0.60 * gather * uGroundMix.y + 0.10 * crusted * crust.w;
   #ifdef GROUND_TAIL
   share -= 0.30;
@@ -222,7 +229,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   float gDark = clamp( uGroundMix.w * smoothstep( 0.10, 0.92, share + ( grains.w - 0.5 ) * 0.55 * gSee + ( lumps.z - 0.5 ) * 0.16 ), 0.0, 0.92 );
   gBase = mix( dust, dark, gDark );
   // dust is not one colour either: redder and paler places, metres wide
-  gBase *= mix( vec3( 0.95, 0.99, 1.06 ), vec3( 1.07, 1.0, 0.91 ), smoothstep( 0.30, 0.70, land.w * 0.4 + soft.x * 0.3 + fine.x * 0.3 ) );
+  gBase *= mix( vec3( 0.95, 0.99, 1.06 ), vec3( 1.07, 1.0, 0.91 ), smoothstep( 0.30, 0.70, mix( land.w, soft.z, dry ) * 0.4 + soft.x * 0.3 + fine.x * 0.3 ) );
 
   float gLight = 1.0 + 0.14 * ( ripple.z - 0.42 ) * rippled;
   gLight *= ( 1.0 + 0.30 * ( lumps.z - 0.45 ) * settled ) * ( 1.0 + 0.34 * ( lumps2.z - 0.45 ) * settled );
@@ -237,10 +244,10 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   }
   gBase = mix( gBase, gSand * 0.80, strewn * 0.62 );
   if ( dry > 0.0 ) { // plates of slightly different tone, dark in the gaps; blown sand lies in the gaps of some
-    float gap = smoothstep( 0.55, 0.12, crust.z ), filled = smoothstep( 0.35, 0.75, gDark + 0.5 * ( fine.z - 0.5 ) );
-    gLight *= mix( 1.0, ( 0.93 + 0.16 * crust.w ) * ( 1.0 - 0.62 * gap * ( 1.0 - 0.8 * filled ) ), split );
+    float gap = smoothstep( 0.55, 0.12, crust.z ), filled = smoothstep( 0.30, 0.70, 0.6 * gDark + 0.9 * ( fine.z - 0.5 ) + 0.7 * ( soft.z - 0.5 ) + 0.18 );
+    gLight *= mix( 1.0, ( 0.93 + 0.16 * crust.w ) * ( 1.0 - 0.56 * gap * ( 1.0 - 0.8 * filled ) ), split );
     gLight *= mix( 1.0, ( 0.94 + 0.12 * broad.w ) * ( 1.0 - 0.22 * smoothstep( 0.55, 0.12, broad.z ) ), 1.0 - filled );
-    gBase *= mix( vec3( 1.0 + 0.14 * dry ), vec3( 0.76, 0.73, 0.70 ), damp ); // the dry crust is a little paler than the whole, which keeps its brightness
+    gBase *= mix( vec3( 1.0 + 0.14 * dry ), vec3( 0.82, 0.79, 0.76 ), damp ); // the dry crust is a little paler than the whole, which keeps its brightness
   }
   gBase *= gLight * mix( 1.0, uGroundOwn.w, tended );
   gBase *= 1.0 - 0.30 * smoothstep( 0.16, 0.50, field.r ); // where a thing stands on it, little of the sky reaches the ground
