@@ -3,7 +3,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Entity, StoredDef } from '@souls/world-compiler';
 import { arrivalMark } from '../arrival-marks.ts';
-import { arrivalGate, assetShown, eagerShas, EAGER_BYTES, isEager, planEager, planLate } from './lazy-assets.ts';
+import { arrivalGate, assetShown, covered, eagerShas, EAGER_BYTES, isEager, planEager, planLate } from './lazy-assets.ts';
 
 const sha = (c: string) => c.repeat(64), EYE = [0, 20, 60], AT = [0, 0, 0];
 const thing = (asset: string, at: [number, number, number], size = 6) => ({ def: { ref: `${asset[0]}@1`, make: { kind: 'mesh', asset }, size: { box: [size, size, size] } } as unknown as StoredDef, at, scale: 1 });
@@ -26,7 +26,7 @@ test('a world of nothing but later things: the card waits until the models of th
 });
 test('2 s after all else is ready the card goes, however slow the line', (t) => {
   const clock = page(t); late(thing(sha('a'), [0, 0, 0])); clock.wait(9000); assert.equal(arrivalGate.pending(), true, 'the rest of the page is not ready yet');
-  arrivalGate.ready(); clock.wait(1900); arrivalGate.ready(); assert.equal(arrivalGate.pending(), true);
+  arrivalGate.ready(); clock.wait(1800); arrivalGate.ready(); assert.equal(arrivalGate.pending(), true);
   let told = 0; t.after(arrivalGate.subscribe(() => told++)); clock.wait(200); assert.equal(arrivalGate.pending(), false); assert.ok(told > 0, 'and the card is told');
   late(thing(sha('b'), [0, 0, 0])); assert.equal(arrivalGate.pending(), false, 'what comes after that holds nothing');
 });
@@ -35,5 +35,5 @@ test('a world whose own models fill the plan opens as before', (t) => {
   assert.deepEqual(eagerShas(), before); assetShown(sha('e')); assert.equal(arrivalGate.pending(), false);
 });
 test('a card that has gone never comes back', async (t) => {
-  page(t); arrivalMark('card-done'); await Promise.resolve(); late(thing(sha('a'), [0, 0, 0])); assert.equal(arrivalGate.pending(), false); assert.deepEqual(eagerShas(), []);
+  page(t); assert.equal(covered(), true); arrivalMark('card-done'); await Promise.resolve(); assert.equal(covered(), false); late(thing(sha('a'), [0, 0, 0])); assert.equal(arrivalGate.pending(), false); assert.deepEqual(eagerShas(), []);
 });
