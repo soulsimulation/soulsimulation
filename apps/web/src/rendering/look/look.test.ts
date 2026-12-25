@@ -42,6 +42,16 @@ void test('the site switches a world without a release: off gives a computer wha
   assert.equal(LOOK_WORLDS.size, Object.keys(WORLD_LOOKS).length);
 });
 
+void test('a computer without a graphics card has what the phones have, unless its address asks for the look; with a card nothing changes', () => {
+  const worlds = new Map([['on', { on: true, phone: true }], ['bare', { on: true, phone: false }], ['held', { on: false, phone: true }]]);
+  for (const world of ['on', 'bare', 'held', 'nobody']) for (const site of ['on', 'off', null] as const) for (const tier of ['full', 'phone'] as const) {
+    const here = (search: string, ...card: boolean[]) => lookHere(world, tier, search, site, worlds, ...card);
+    for (const search of ['', '?look=next', '?look=off', '?look=flat']) assert.equal(here(search, true), here(search), 'with a card: as without the word');
+    assert.equal(here('', false), lookHere(world, 'phone', '', site, worlds), `${world}, ${site}: a phone's`); assert.equal(here('?look=next', false), here('?look=next')); assert.equal(here('?look=off', false), null);
+  }
+  assert.deepEqual([lookHere('bare', 'full', '', null, worlds, false), lookHere('bare', 'full', '', 'on', worlds, false), lookHere('on', 'full', '', null, worlds, false), lookHere('on', 'full', '?look=next', null, worlds, false)], [null, null, 'phone', 'full']);
+});
+
 void test('a patch runs once per material, in order, over the material\'s own hook, and the key changes with the switch', () => {
   const offs = [comment('second', 2), comment('first', 1)];
   try {

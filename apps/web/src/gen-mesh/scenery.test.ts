@@ -10,13 +10,16 @@ import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
-import { openSea } from './scenery.mesh.ts';
+import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, roundPast, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
+import { openSea, withinBox } from './scenery.mesh.ts';
+import { seaMurk, waterMaterial } from './water.ts';
+import { patchWaterSurface } from '../WorldWaterDetail.ts';
 import { MARS_FAR_LAND, MARS_PANORAMA } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
 
-function world(extent = 1200, farLand: unknown = MARS_FAR_LAND) {
+function world(extent = 1200, farLand: unknown = MARS_FAR_LAND, panorama: unknown = MARS_PANORAMA) {
   const w = new WorldModel({ constants: { extent, ground: 'land' }, seed: 'far', state: { ground: { palette: 'desert' } } as never });
   for (const d of CORE_KIT as DefInput[]) w.defineDef(d, 'core', 0);
-  const r = applyBatch(w, { ops: [{ op: 'place', def: 'core/far-land@1', p: [0, 0], params: farLand as never }, { op: 'place', def: 'core/panorama@1', p: [0, 0], params: MARS_PANORAMA as never }] } as never, 'god', 1);
+  const r = applyBatch(w, { ops: [{ op: 'place', def: 'core/far-land@1', p: [0, 0], params: farLand as never }, { op: 'place', def: 'core/panorama@1', p: [0, 0], params: panorama as never }] } as never, 'god', 1);
   assert.equal(r.result.accepted, true, JSON.stringify(r.result));
   return w;
 }
@@ -34,8 +37,9 @@ test('far-land/1: Mars data within budget, nothing on the walkable terrain, join
   const w = world(), { obj, def, baked, builder } = build(w, 'far-land/1');
   assert.equal(def.layer, 'decor'); assert.ok(def.tags.includes('horizon')); assert.equal(baked.colliders.length, 0); assert.ok(builder.world);
   const st = obj.userData.farLand as { tris: number; draws: number; shrubs: number; poles: number };
-  assert.ok(st.tris > 20000 && st.tris < 75000, `tris ${st.tris}`);
-  assert.ok(st.draws <= 10, `draws ${st.draws}`);
+  // with what goes on past the view's end (#10677): ground, sea and, in one, strips and roads
+  assert.ok(st.tris > 20000 && st.tris < 110_000, `tris ${st.tris}`);
+  assert.ok(st.draws <= 13, `draws ${st.draws}`);
   assert.ok(st.poles > 20 && st.shrubs > 200, JSON.stringify(st));
   const [ex0, ez0, ex1, ez1] = w.ground().extent, R = [Math.floor(ex0 / TILE_M) * TILE_M, Math.floor(ez0 / TILE_M) * TILE_M, Math.ceil(ex1 / TILE_M) * TILE_M, Math.ceil(ez1 / TILE_M) * TILE_M];
   const inside = (x: number, z: number) => x > R[0] + 0.01 && x < R[2] - 0.01 && z > R[1] + 0.01 && z < R[3] - 0.01;
@@ -44,7 +48,7 @@ test('far-land/1: Mars data within budget, nothing on the walkable terrain, join
     const m = o as THREE.Mesh; if (!m.isMesh || !m.geometry?.index) return;
     const p = m.geometry.attributes.position, idx = m.geometry.index;
     if (o.name === 'far land: ground') { for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); ringMin = Math.min(ringMin, Math.max(Math.abs(x), Math.abs(z))); if (Math.abs(Math.max(Math.abs(x), Math.abs(z)) - R[2]) < 0.01) ringEdge++; } return; }
-    if (!/strip|roads/.test(o.name)) return;
+    if (!/strip|roads|ways/.test(o.name)) return;
     // ribbons: no triangle's centroid on the walkable terrain (straddling quads are split; at most a sliver remains)
     for (let t = 0; t < idx.count; t += 3) { const a = idx.getX(t), b = idx.getX(t + 1), c = idx.getX(t + 2); const cx = (p.getX(a) + p.getX(b) + p.getX(c)) / 3, cz = (p.getZ(a) + p.getZ(b) + p.getZ(c)) / 3; assert.ok(!inside(cx, cz) || Math.min(cx - R[0], R[2] - cx, cz - R[1], R[3] - cz) < 3, `${o.name} triangle at ${cx.toFixed(1)},${cz.toFixed(1)} on the terrain`); }
   });
@@ -94,31 +98,145 @@ test('panorama/1: every range drawn, layered far to near, within budget; sea bea
   for (const name of ['position', 'color'] as const) { const arr = mesh.geometry.attributes[name].array as Float32Array; assert.ok(!arr.some(Number.isNaN), `${name} has NaN`); }
 });
 
-test('the panorama\'s foot: water by bearing in a world of today\'s size, also where the world\'s own sea is in a large one', () => {
-  const pano = (w: WorldModel) => { let mesh!: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; build(w, 'panorama/1').obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) mesh = o as typeof mesh; }); return mesh; };
-  const pts = [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], sea = { pts, level: -1.2 }, land = { ...(MARS_FAR_LAND as object), sea };
-  for (const small of [world(1200, land), world(3000, { ...land, sea: null })]) {
-    const m = pano(small); assert.equal(openSea(small), null); assert.equal(m.geometry.attributes.water, undefined); assert.ok(!('uSea' in m.material.uniforms)); assert.doesNotMatch(m.material.fragmentShader + m.material.vertexShader, /sea|vRay|undefined/i);
+test('the sea of a world, past the end of its drawing too, whatever the world\'s size (#10191, #10677)', () => {
+  const pts = [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], land = { ...(MARS_FAR_LAND as object), sea: { pts, level: -1.2 } };
+  assert.equal(openSea(world(3000, { ...land, sea: null })), null);
+  for (const extent of [1200, 3000]) {
+    // where the drawing stops, 30 km out, the sea and its shore go on; the shore keeps its places
+    const w = world(extent, land), open = [[-1000, 1600], [2000, 1700], [2000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]]; assert.deepEqual(openSea(w), open);
+    // its east border leaves the shore straight out to sea: no shore where the bearings say that there is water beside it; the west one runs along them and is one
+    const wider = openSea(w, { from: 100, to: 262 })!; assert.equal(wider.length, 6); assert.deepEqual([...wider.slice(0, 2), ...wider.slice(3)], open); assert.ok(wider[2][0] > 2_900_000 && Math.abs(wider[2][1] - 520_944) < 1, `${wider[2]}`);
+    assert.deepEqual(openSea(w, { from: 185, to: 262 }), open, 'no water by bearing there: a shore');
   }
-  // where the drawing stops, 30 km out, the sea and its shore go on; the shore keeps its places
-  const large = world(3000, land), open = [[-1000, 1600], [2000, 1700], [2000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]]; assert.deepEqual(openSea(large), open);
-  // its east border leaves the shore straight out to sea: no shore where the bearings say that there is water beside it; the west one runs along them and is one
-  const wider = openSea(large, { from: 100, to: 262 })!; assert.equal(wider.length, 6); assert.deepEqual([...wider.slice(0, 2), ...wider.slice(3)], open); assert.ok(wider[2][0] > 2_900_000 && Math.abs(wider[2][1] - 520_944) < 1, `${wider[2]}`);
-  assert.deepEqual(openSea(large, { from: 185, to: 262 }), open, 'no water by bearing there: a shore');
-  const m = pano(large), water = m.geometry.attributes.water, far = m.geometry.attributes.far, n = m.material.uniforms.uSea.value.length; assert.ok(n >= 5 && m.material.fragmentShader.includes(`uniform vec2 uSea[${n}]`)); assert.equal(water.count, m.geometry.attributes.position.count);
-  for (let i = 0; i < far.count; i++) assert.equal(water.getX(i) >= 0, far.getX(i) < 0, 'the foot has a water colour, a range none');
-  // a shore of many corners: those that change it least go
-  const fine = Array.from({ length: 200 }, (_, i) => [-1000 + i * 15, 1600 + (i === 100 ? 90 : i % 2)]), many = openSea(world(3000, { ...land, sea: { ...sea, pts: [...fine, ...pts.slice(2)] } }))!;
-  assert.equal(many.length, 48); assert.ok(many.some(([x, z]) => x === 500 && z === 1690), 'the headland stays');
 });
 
-test('far-land/1: a large world\'s sea is let go before the view ends, a world of today\'s size keeps its water (#10314)', () => {
+test('far-land/1: land, strips, roads and sea go on past the horizon, drawn after everything near and before the mountains (#10677)', () => {
+  for (const extent of [1200, 4000]) {
+    const { obj } = build(world(extent), 'far-land/1'), side = Math.ceil(extent / 2 / TILE_M) * TILE_M, R = extent > 1200 ? Math.hypot(side, side) + 300 : 2300;
+    const mesh = (name: string) => obj.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>, spread = (m: THREE.Mesh) => { const p = m.geometry.attributes.position, i = m.geometry.index; let most = 0; for (let k = 0; k < (i?.count ?? p.count); k++) { const v = i ? i.getX(k) : k; most = Math.max(most, Math.hypot(p.getX(v), p.getZ(v))); } return most; };
+    assert.equal(obj.children.find((o) => (o as THREE.Mesh).isMesh)?.name, 'far land: ground', 'the look finds the ring first');
+    const past = obj.getObjectByName('far land: beyond')!.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    assert.deepEqual([...past].sort((a, b) => a.renderOrder - b.renderOrder).map((m) => m.name), ['far land: ground beyond', 'far land: ways beyond', 'far land: sea beyond']);
+    for (const m of past) {
+      assert.ok(m.renderOrder > 1e5 && m.renderOrder < 1e6 - 1); assert.equal(m.material.transparent, false, 'among the solid ones, under the mountains'); assert.equal(m.frustumCulled, false); assert.ok(m.userData.cameraTransparent);
+      assert.equal(m.material.depthWrite, m.name === 'far land: ground beyond');
+      const s = { ...THREE.ShaderLib.standard, uniforms: { ...THREE.ShaderLib.standard.uniforms } as Record<string, unknown> }; m.material.onBeforeCompile(s as never, null as never);
+      for (const text of ['uSkyDepth', 'slope * farAway', 'vFogDepth = min(vFogDepth, viewReach)', 'attribute vec']) assert.ok(s.vertexShader.includes(text), `${m.name}: ${text}`); for (const text of ['uFarHaze * uFarLight', 'farGone(vPastView)']) assert.ok(s.fragmentShader.includes(text), text); assert.equal(s.uniforms.uFarSky, FAR_SKY.uFarSky); assert.equal(s.uniforms.uSkyDepth, SKY_DEPTH);
+      assert.ok(!m.geometry.attributes.position.array.some(Number.isNaN) && m.geometry.attributes.normal);
+    }
+    assert.ok(spread(past.find((m) => /ground/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /sea/.test(m.name))!) > 290_000); const ways = spread(past.find((m) => /ways/.test(m.name))!); assert.ok(ways > R + 3000 && ways < R + 8000, `a road pales into the land and ends: ${ways}`);
+    // nearby each ends with the ring, so nothing hangs over what is not land; past it the same ground begins in the same colours
+    for (const name of ['far land: strip 1', 'far land: roads']) assert.ok(spread(mesh(name)) < R + 60, `${name} ${spread(mesh(name))}`);
+    const at = (m: THREE.Mesh) => { const p = m.geometry.attributes.position, c = m.geometry.attributes.color, out = new Map<string, string>(); for (let i = 0; i < p.count; i++) if (Math.abs(Math.hypot(p.getX(i), p.getZ(i)) - R) < 0.01) out.set(`${p.getX(i)} ${p.getY(i)} ${p.getZ(i)}`, `${c.getX(i)} ${c.getY(i)} ${c.getZ(i)}`); return out; };
+    const near = at(mesh('far land: ground')); const there = at(mesh('far land: ground beyond')); assert.ok(near.size >= 300 && there.size >= 150); for (const [place, colour] of there) assert.equal(near.get(place), colour);
+  }
+});
+
+test('a path that leaves the drawn land runs straight on; what was given out there and turns back is left out (#10677)', () => {
+  const { path, ends } = pathBeyond([[-3100, 770], [-3400, 490], [-3100, 595], [-2000, 560], [0, 0], [500, 10]], 0, 0, 2400);
+  assert.deepEqual(path, [[-3400, 490], [-3100, 595], [-2000, 560], [0, 0], [500, 10]]); assert.equal(ends.length, 1, 'an end inside stays an end');
+  const [run] = ends, last = run.at(-1)!; assert.deepEqual(run[0], [-3400, 490]); assert.ok(last[0] < -25_000 && last[1] < 490, `${last}`);
+  assert.deepEqual(pathBeyond([[3000, 0], [3000, 900]], 0, 0, 2400), { path: [[3000, 0], [3000, 900]], ends: [] });
+  assert.equal(pathBeyond([[-3000, 0], [0, 0], [3000, 0]], 0, 0, 2400).ends.length, 2);
+});
+test('a level surface is cut along rings and spokes and keeps its outline and its size (#10677)', () => {
+  const bent: [number, number][] = [[1000, 0], [9000, 0], [9000, 7000], [5000, 2000], [1000, 7000]], g = levelBeyond(bent, 0, 0, 500, -1), p = g.attributes.position;
+  let area = 0; for (let i = 0; i < p.count; i += 3) area += Math.abs((p.getX(i + 1) - p.getX(i)) * (p.getZ(i + 2) - p.getZ(i)) - (p.getZ(i + 1) - p.getZ(i)) * (p.getX(i + 2) - p.getX(i))) / 2;
+  const want = Math.abs(bent.reduce((s, [x, z], i) => { const [u, v] = bent[(i + 1) % bent.length]; return s + x * v - u * z; }, 0)) / 2; assert.ok(Math.abs(area / want - 1) < 1e-4, `${area} of ${want}`);
+  for (let i = 0; i < p.count; i++) assert.equal(p.getY(i), -1);
+});
+test('panorama/1: a range thins out over the plain before its foot, and the page reads its place from its rock (#10677)', () => {
+  const g = (build(world(), 'panorama/1').obj.children[0] as THREE.Mesh).geometry, far = g.attributes.far, p = g.attributes.position; assert.equal(far.itemSize, 4);
+  const first = new Map<number, number>(); let clear = 0, thin = 0;
+  for (let i = 0; i < far.count; i++) { const l = far.getZ(i); if (l <= 0) { assert.equal(far.getW(i), 1); continue; } if (!first.has(l)) first.set(l, far.getX(i)); if (p.getY(i) > 0) { assert.equal(far.getX(i), first.get(l)); assert.equal(far.getW(i), 3, 'rock says that it is rock'); } else { assert.ok(far.getX(i) <= first.get(l)! && far.getX(i) >= first.get(l)! * 0.69); thin++; if (far.getW(i) === 0) clear++; } }
+  assert.ok(clear > 500 && thin > clear, `${clear} ${thin}`);
+});
+
+test('what a world states of its air counts, for its mountains and for the end of its land; the page\'s own sky only where it states nothing (#10677)', () => {
+  const real = [{ name: 'red canyon', panorama: { visibility: 45_000, haze: '#c49a72', ranges: [[42_600, 8088], [43_800, 8293], [63_400, 10_255], [113_600, 9225]] } }, { name: 'desert basin and beach town', panorama: { visibility: 90_000, haze: '#9fbdd8', ranges: [[11_000, 800], [22_000, 1150], [40_000, 1900], [60_000, 700], [90_000, 1500]] } }];
+  for (const { name, panorama: { ranges, ...air } } of real) {
+    const obj = build(world(1000, MARS_FAR_LAND, { ...air, ranges: ranges.map(([d, h], i) => ({ from: i * 40, to: i * 40 + 30, d, h })) }), 'panorama/1').obj, m = (obj.children[0] as THREE.Mesh).material as THREE.ShaderMaterial;
+    assert.match(m.vertexShader, /vGoes = far\.z > 0\.0 \? 0\.0 : D;/, `${name}: nothing of a mountain goes over into the sky`); assert.match(m.fragmentShader, /farEnd\(vFarTo, uHaze \* uLight, uVis, vGoes\)[^;]*farGone\(vGoes\)/);
+    assert.equal(m.uniforms.uVis.value, air.visibility); assert.equal(LONG_AIR.uFarVis.value, air.visibility, `${name}: the land has the same sight`); assert.equal(`#${LONG_AIR.uFarHaze.value.getHexString()}`, air.haze);
+    obj.dispatchEvent({ type: 'removed' } as never); assert.equal(LONG_AIR.uFarVis.value, 0, 'a green world without a panorama states nothing: farEnd is the sky itself');
+  }
+  assert.match(FAR_SKY_GLSL, /vec3 farEnd\([^{]*\{ return mix\(farSky\(d\), haze, seen > 0\.0 \? 1\.0 - exp\(-max\(metres, 0\.0\) \/ seen\) : 0\.0\); \}/);
+});
+
+test('far-land/1: the sea nearby is let go where the ring under it ends, in a world of any size (#10314, #10677)', () => {
   const land = { ...(MARS_FAR_LAND as object), sea: { pts: [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], level: -1.2 } };
   const sea = (extent: number) => {
     let mat!: THREE.Material; build(world(extent, land), 'far-land/1').obj.traverse((o) => { if (o.name === 'far land: sea') mat = (o as THREE.Mesh).material as THREE.Material; });
     const s = { vertexShader: '', fragmentShader: '', uniforms: {} as Record<string, { value: unknown }> }; mat.onBeforeCompile(s as never, null as never); return { key: mat.customProgramCacheKey(), bed: s.uniforms.uBed?.value as THREE.Vector3 | undefined };
   };
   const small = sea(1200), large = sea(3000), side = Math.ceil(1500 / TILE_M) * TILE_M;
-  assert.equal(small.key, 'l3-water-still'); assert.equal(small.bed, undefined);
+  assert.equal(small.key, 'l3-water-still-let-go'); assert.equal(small.bed!.z, 2300);
   assert.equal(large.key, 'l3-water-still-let-go'); assert.ok(Math.abs(large.bed!.z - (Math.hypot(side, side) + 300)) < 0.01, `the bed ends where the ring does, ${large.bed!.z}`);
+});
+
+test('the far land goes over into the sky as it is drawn just now, and a world without a panorama has its own air (#10677)', () => {
+  const sky = { uHorizon: { value: new THREE.Color(0.2, 0.4, 0.8) }, uSunColor: { value: new THREE.Color() }, uDusk: { value: new THREE.Vector4(1, 0.5, 0, 0.3) }, uSun: { value: new THREE.Vector4(1, 0, 0, 0.5) } }, scene = new THREE.Scene(), mesh = putBeyond(new THREE.Mesh(), 0, 'x');
+  const draw = () => mesh.onBeforeRender(null as never, scene, null as never, null as never, null as never, null as never);
+  draw(); assert.equal(FAR_SKY.uFarReach.value, 0, 'no sky: the land stays as it is');
+  const panorama = build(world(), 'panorama/1').obj; scene.userData.skyNow = () => sky; draw(); const far = FAR_SKY.uFarReach.value; assert.ok(far > 0); assert.deepEqual(FAR_SKY.uFarSky.value.toArray(), [0.2, 0.4, 0.8]); assert.equal(FAR_SKY.uFarDusk.value.w, 0.3);
+  const next = build(world(), 'panorama/1').obj; panorama.dispatchEvent({ type: 'removed' } as never); assert.ok(LONG_AIR.uFarVis.value > 0, 'the new one stands before the old one goes'); next.dispatchEvent({ type: 'removed' } as never); assert.equal(LONG_AIR.uFarVis.value, 0);
+  assert.ok(FAR_SKY_GLSL.includes('vec3 farSky(') && FAR_SKY_GLSL.includes('float farGone('));
+});
+test('a shore goes on in bays past what is given, and what is given keeps its place (#10677)', () => {
+  const sea: [number, number][] = [[-1000, 1600], [2000, 1700], [3_000_000, 2000], [3_000_000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]], out = waverBeyond(sea, 0, 0, 2600, 3)!;
+  assert.equal(waverBeyond(null, 0, 0, 1, 0), null); for (const p of sea) assert.ok(out.includes(p));
+  const added = out.filter((p) => !sea.includes(p)); assert.ok(added.length > 80 && added.length < 200, `${added.length}`);
+  for (const [x, z] of added) { assert.ok(Math.hypot(x, z) > 2600 * 0.98, `${x} ${z}`); assert.ok(Math.abs(z - 1600) < 5500); }
+  const east = added.filter((p) => p[0] > 0).map((p) => p[0]); assert.deepEqual(east, [...east].sort((a, b) => a - b), 'in the order of the outline');
+});
+
+test('the far sea is worked on once, also where the world has water of its own at the sea\'s level: a name said twice in its shader and it is not drawn (#10677)', () => {
+  const { sea } = MARS_FAR_LAND as unknown as { sea: { c: string; murk?: number } }; patchWaterSurface(waterMaterial({ color: sea.c, opacity: seaMurk(sea) }));   // WorldEntityLayer.rebuildWater draws that water with it
+  const w = world(), seas = () => { const found: THREE.MeshStandardMaterial[] = []; build(w, 'far-land/1').obj.traverse((o) => { if (/far land: sea/.test(o.name)) found.push((o as THREE.Mesh).material as THREE.MeshStandardMaterial); }); assert.ok(found.length >= 2); return found; };
+  for (let again = 0; again < 3; again++) for (const m of seas()) {
+    patchWaterSurface(m);   // as the page does with every water it finds
+    const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader } as THREE.WebGLProgramParametersWithUniforms; m.onBeforeCompile(sh, null as never);
+    for (const text of [sh.vertexShader, sh.fragmentShader]) for (const name of ['varying vec3 vWaterSurfW', 'varying float vPastView', 'uniform vec4 uEdenWaterSky']) assert.ok(text.split(name).length <= 2, `${name}, built ${again + 1} times`);
+  }
+});
+
+test('of a sea only what lies near is cut out, and its bays stay as they are (#10677)', () => {
+  const sea: [number, number][] = [[-1000, 1600], [2000, 1700], [3_000_000, 2000], [3_000_000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]], out = withinBox(sea, 100, 0, 5000);
+  for (const p of sea.slice(0, 2)) assert.ok(out.some((q) => q[0] === p[0] && q[1] === p[1]));
+  assert.deepEqual([Math.min(...out.map((p) => p[0])), Math.max(...out.map((p) => p[0])), Math.max(...out.map((p) => p[1]))].map(Math.round), [-4900, 5100, 5000]);
+  assert.deepEqual(withinBox(sea, 0, -9000, 5000), []);
+});
+
+test('past the world\'s edge a shore has no corners, and inside it keeps its place (#10677)', () => {
+  const sea: [number, number][] = [[-2889, 1420], [-2469, 1550], [-2039, 1710], [-1849, 1798], [-300, 1750], [900, 1700], [3600, 2150], [3600, 30_000], [-30_000, 30_000], [-30_000, 1420]], rect = [-1950, -1500, 1000, 1900] as const, out = roundPast(sea, rect);
+  for (const p of [sea[3], sea[4], sea[5], sea[7], sea[8], sea[9]]) assert.ok(out.some((q) => q[0] === p[0] && q[1] === p[1]), `${p} keeps its place`);
+  const n = out.length, outside = out.map((_, i) => i).filter((i) => out[i][0] < -2000 && out[i][0] > -3700 && out[i][1] < 3000); assert.ok(outside.length > 30, `${outside.length}`);
+  for (const i of outside) {
+    const a = out[(i + n - 1) % n], b = out[i], c = out[(i + 1) % n], turn = Math.abs(Math.atan2((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]), (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1])));
+    assert.ok(turn < 0.06, `${b}: ${turn.toFixed(3)}`);
+  }
+});
+test('a road given in straight pieces bends past the world\'s edge, and its ends stay (#10677)', () => {
+  const road: [number, number][] = [[-3419, 490], [-3119, 595], [-2859, 645], [-2669, 660], [-1700, 395], [-700, -365]], out = roundPast(road, [-1950, -1500, 1000, 1900], false);
+  assert.deepEqual([out[0], out.at(-1), out.at(-2)], [road[0], road[5], road[4]]); assert.ok(out.length > 40 && out.length < 70, `${out.length}`);
+  for (let i = 1; out[i + 1][0] < -2100; i++) { const [a, b, c] = out.slice(i - 1, i + 2), turn = Math.abs(Math.atan2((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]), (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]))); assert.ok(turn < 0.06, `${b}: ${turn.toFixed(3)}`); }
+});
+test('the wet strip that a world states goes on past its edge, in its colour; a world that states none has no such thing (#10677)', () => {
+  const land = (wet?: object) => ({ ...(MARS_FAR_LAND as object), sea: { pts: [[-3000, 1400], [-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1400]], level: -0.3, beach: 16, ...(wet && { wet }) } });
+  const strip = (wet?: object) => { const found: THREE.Mesh[] = []; build(world(1200, land(wet)), 'far-land/1').obj.traverse((o) => { if (o.name === 'far land: wet strip') found.push(o as THREE.Mesh); }); return found; };
+  assert.equal(strip().length, 0); const [mesh] = strip({ c: '#7d776b', up: 4, under: 8 }); assert.ok(mesh);
+  const p = mesh.geometry.attributes.position, c = mesh.geometry.attributes.color; let own = 0; const wet = new THREE.Color('#7d776b');
+  for (let i = 0; i < p.count; i++) if (Math.abs(c.getX(i) - wet.r) < 0.01) own++;
+  assert.ok(own > p.count * 0.4, `${own} of ${p.count}`);
+});
+
+test('past what is given a way goes straight on, and only a stream bed in bends (#10677)', () => {
+  const run: [number, number][] = [[0, 0], [250, 0], [40_000, 0]], side = (p: [number, number][]) => Math.max(...p.map(([, z]) => Math.abs(z)));
+  assert.equal(side(straightBeyond(run)), 0); assert.ok(straightBeyond(run).at(-1)![0] > 2400); assert.ok(side(strayBeyond(run, 7)) > 100);
+  // in a world: what lies past the ring keeps the strip's line, or leaves it
+  const off = (m: string) => {
+    const plain = { ...(MARS_FAR_LAND as object), strips: [], roads: [], sea: null }, ways = (land: object) => { const found: THREE.Mesh[] = []; build(world(1200, land), 'far-land/1').obj.traverse((o) => { if (/strips and roads|ways/.test(o.name)) found.push(o as THREE.Mesh); }); return found[0]; };
+    const p = ways({ ...plain, strips: [{ pts: [[-2600, 700], [2600, 700]], w: 40, m }] }).geometry.attributes.position; let far = 0; for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getZ(i)) > 3000) far = Math.max(far, Math.abs(p.getZ(i) - 700)); return far;
+  };
+  assert.ok(off('scrub') <= 21, `${off('scrub')}`); assert.ok(off('wash') > 60, `${off('wash')}`);
 });
