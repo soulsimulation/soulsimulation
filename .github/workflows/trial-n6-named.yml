@@ -1,0 +1,45 @@
+# Trial, never merged: an undo takes the one edit it names, older ones too.
+name: trial-n6-named
+on: { push: { branches: [trial/n6-named] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-named, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -c rustfmt -c clippy -t wasm32-unknown-unknown
+      - name: Format
+        working-directory: v2
+        run: git rev-parse HEAD; git log -1 --format=%P; cargo fmt --all; echo FMT-BEGIN; git diff -- crates; echo FMT-END; test -z "$(git status --porcelain crates)"
+      - name: The wire's, the history's and the served undos
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          set -o pipefail
+          cargo test -p replica --lib --locked -- edit:: 2>&1 | tail -30
+          cargo test -p sim --lib --locked -- edit::undo 2>&1 | grep -v "\.\.\. ok$" | tail -30
+          cargo test -p worldd --test edit_served --locked -- undo kept_edits 2>&1 | tail -80
+      - name: Clippy, also for the client's library
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          set -o pipefail
+          cargo clippy -p replica -p sim -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -40
+          cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings 2>&1 | tail -20
+      - name: Without the look at the name, and without what newer edits wrote, the new tests fail
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          cp crates/sim/src/edit/undo/mod.rs /tmp/mod.rs
+          for how in 's/let Some(first) = of else {/let Some(first) = of.filter(|_| false) else {/' 's/if redo || i + 1 >= self.done.len() {/if redo || i < usize::MAX {/'; do
+            cp /tmp/mod.rs crates/sim/src/edit/undo/mod.rs; sed -i "$how" crates/sim/src/edit/undo/mod.rs; git diff -- crates/sim | grep "^[-+]"
+            if git diff --quiet -- crates/sim; then echo "nothing was changed"; exit 1; fi
+            if cargo test -p sim --lib --locked -- i10541 > /tmp/without.log 2>&1; then tail -8 /tmp/without.log; echo "it passes without it"; exit 1; fi; grep "panicked\|test result\|FAILED" -A2 /tmp/without.log | cut -c1-400 | head -20; done
