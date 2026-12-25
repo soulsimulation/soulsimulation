@@ -13,7 +13,7 @@ export const WEATHERED_CLASS = 'paint:0:weathered';
 /** A material that is not here wears as paint. `ceramic` is a glazed pane, dull and dark, not seen through: glass itself takes no pattern (kit.ts). */
 export const WEATHERED_AS: Readonly<Partial<Record<Material, number>>> = { metal: 1, plaster: 2, brick: 2, stone: 2, tile: 2, wood: 3, bark: 3, fabric: 4, ceramic: 5, rubber: 6, cobble: 7, sand: 7, gravel: 7, dirt: 7, mud: 7, asphalt: 7, leaf: 8, moss: 8, grass: 9 };
 /** Leaves are a draw and a program apart: their edge is cut out by the pixel, which would slow everything it stood in. */
-export const LEAVES_CLASS = 'leaf:0:weathered', LEAVES_KEY = '|weathered-leaves/2';
+export const LEAVES_CLASS = 'leaf:0:weathered', LEAVES_KEY = '|weathered-leaves/3';
 /** From how much of a pixel on a leaf is drawn: little where the pixel has samples to share out, half where it has not (KitSurfaceMaterial). */
 export const LEAF_CUT = { value: 0.5 };
 export const isLeaves = (material: string | undefined): boolean => material === 'leaf' || material === 'moss' || material === 'grass';
@@ -21,8 +21,8 @@ export const isLeaves = (material: string | undefined): boolean => material === 
 const PANE = 10, isPane = (sh: KitShape) => sh.material === 'ceramic' && sh.kind === 'box' && !!sh.size && Math.min(sh.size[0], sh.size[2]) <= 0.05 && Math.max(sh.size[0], sh.size[2]) >= 0.8 && sh.size[1] >= 0.4;
 
 /** A flat square of leaves: a cone of four sides and hardly any height. It is cut out as a round spray whose rim runs out in single
- *  leaves, and lit as a part of a round bush. Its corners carry metres from its middle, in its own plane, and how far it reaches. */
-const SPRAY = 11, isSpray = (sh: KitShape) => isLeaves(sh.material) && sh.kind === 'cone' && sh.segments === 4 && (sh.h ?? 1) <= 0.06;
+ *  leaves, and lit as a part of a round bush. Of `grass` it is the fan of a palm, whose stalk points back along its own z. Its corners carry metres from its middle, in its own plane, and how far it reaches. */
+const SPRAY = 11, FAN = 12, isSpray = (sh: KitShape) => isLeaves(sh.material) && sh.kind === 'cone' && sh.segments === 4 && (sh.h ?? 1) <= 0.06;
 
 const NOISE = /* glsl */`
 // The noise of what the weather did (#10723): by place, which may be kilometres from the middle, so its cells repeat after
@@ -109,13 +109,21 @@ vec3 leafCover(vec2 q,float size,float full,float px){float best=-1.,cover=0.,sh
 `;
 const LEAVES = /* glsl */`
    float kind=ring-floor(ring/16.)*16.;vec3 c=diffuseColor.rgb;
-   if(kind>10.5){
+   if(kind>11.5){
+    // the fan of a palm: a stalk from the trunk, then pointed blades that part from half their length on, each folded along its middle
+    float size=L.z*1.41421,way=atan(L.x,L.y+.35*size),along=length(vec2(L.x,L.y+.35*size)),id=floor(way/.15),h=oldHash(vec2(id+40.,floor(fract(ring)*97.))),u=way/.15-id-.5;
+    float end=along/(size*mix(.93,.46,smoothstep(1.2,1.95,abs(way)))*(.86+.14*h)),open2=.5*(1.-smoothstep(.45,1.,end)),wide=.15*along,soft=clamp(px/max(wide,.001),.02,1.);
+    float blade=mix(smoothstep(-.5,.5,(open2-abs(u))/soft)*step(end,1.),2.*open2,smoothstep(.45,1.,soft));if(abs(way)>2.)blade=0.;
+    float stalk=(1.-smoothstep(.013,.013+px,abs(L.x)))*step(L.y,-.3*size),face=abs(dot(normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))),normalize(vViewPosition)));
+    float cover=max(blade,stalk)*smoothstep(.08,.2,face);if(cover<uLeafCut)discard;diffuseColor.a=cover;
+    c*=mix(1.,.72+.5*step(0.,u)+.12*(h-.5),(1.-smoothstep(.4,1.,soft))*(1.-stalk))*(.72+.4*smoothstep(.1,.8,end));c=mix(c,vec3(.62,.53,.36),.55*smoothstep(.72,1.,end)*(1.-stalk)+.3*stalk);edenBump=0.;edenBumpAmt=0.;
+   }else if(kind>10.5){
     // the edge is cut softly (alpha to coverage); with distance the leaves grow larger and then run together, so that nothing crumbles
     float face=abs(dot(normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))),normalize(vViewPosition)));vec2 q=L.xy+fract(ring)*97.;
     float body=oldNoise(q+9.,vec2(.36),px),small=oldNoise(q+31.,vec2(.13),px),full=1.-smoothstep(.6,.9,length(L.xy)/L.z+(body-.5)*.55+(small-.5)*.22);
     float f1=smoothstep(.0045,.01,px),f2=smoothstep(.02,.05,px);vec3 a=f1<1.?leafCover(q,.062,full,px):vec3(0.),b=f1>0.&&f2<1.?leafCover(q+7.,.15,full,px):vec3(0.);
     float w=.07+px*2.,mean=smoothstep(.4-w,.4+w,full*(.68+.5*(small-.5)+.3*(body-.5))),core=smoothstep(.96,1.,full)*smoothstep(.34,.44,small);
-    float got=mix(mix(a.x,b.x,f1),mean,f2),cover=max(got,mix(core,mean,f2))*smoothstep(.2,.42,face);if(cover<uLeafCut)discard;
+    float got=mix(mix(a.x,b.x,f1),mean,f2),cover=max(got,mix(core,mean,f2))*smoothstep(.26,.52,face);if(cover<uLeafCut)discard;
     float shade=mix(mix(a.y,b.y,f1),.5,f2),rib=mix(a.z,b.z,f1)*(1.-f2);diffuseColor.a=cover;
     c*=mix(.27,.62+.6*shade,smoothstep(.1,.6,got))*(.64+.66*body)*(1.+.25*rib);edenBump=.012*got+.01*rib;edenBumpAmt=near*(1.-f1);
    }else if(kind<8.5){float t=.5*oldNoise(L.xy+L.z*.6,vec2(.09),px)+.5*oldNoise(L.zy+L.x*.6+19.,vec2(.22),px);c*=.55+.85*t;edenBump=t*.03;edenBumpAmt=near;
@@ -139,7 +147,7 @@ export function weatherShader(shader: { fragmentShader: string; uniforms?: Recor
 export function weatheredAttribute(sh: KitShape, g: THREE.BufferGeometry, offset?: THREE.Vector3): THREE.BufferAttribute {
   const p = g.attributes.position, n = p.count, out = new Float32Array(n * 4), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], from = offset ? offset.toArray() : [0, 0, 0];
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const v = p.array[i * 3 + k] + from[k]; out[i * 4 + k] = v; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
-  const reach = hi.map((v, k) => v - lo[k]), axis = reach.indexOf(Math.max(...reach)), pane = isPane(sh), word = pane ? PANE + (Math.round(Math.abs(sh.at[0] * 7 + sh.at[1] * 13 + sh.at[2] * 29)) % 97) / 100 : isSpray(sh) ? SPRAY + (Math.round(Math.abs(sh.at[0] * 7 + sh.at[1] * 13 + sh.at[2] * 29)) % 97) / 100 : axis * 16 + (WEATHERED_AS[(sh.material ?? 'paint') as Material] ?? 0);
+  const reach = hi.map((v, k) => v - lo[k]), axis = reach.indexOf(Math.max(...reach)), pane = isPane(sh), word = pane ? PANE + (Math.round(Math.abs(sh.at[0] * 7 + sh.at[1] * 13 + sh.at[2] * 29)) % 97) / 100 : isSpray(sh) ? (sh.material === 'grass' ? FAN : SPRAY) + (Math.round(Math.abs(sh.at[0] * 7 + sh.at[1] * 13 + sh.at[2] * 29)) % 97) / 100 : axis * 16 + (WEATHERED_AS[(sh.material ?? 'paint') as Material] ?? 0);
   // `turn`: x runs to the right of one who looks out of it, so that the shader finds the window's middle in the world
   if (pane) { const u = reach[0] > reach[2] ? 0 : 2, turn = (u === 0 ? sh.at[2] < 0 : sh.at[0] > 0) ? -1 : 1, size = Math.round(reach[u] * 50) + 1000 * Math.round(reach[1] * 50); for (let i = 0; i < n; i++) { const x = (out[i * 4 + u] - (lo[u] + hi[u]) / 2) * turn, y = out[i * 4 + 1] - (lo[1] + hi[1]) / 2; out.set([x, y, size], i * 4); } }
   if (isSpray(sh)) {

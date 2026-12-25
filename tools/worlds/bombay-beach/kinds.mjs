@@ -78,8 +78,8 @@ const RUIN = [[-2.9, 0, 0.16, 6, 2.3], [2.9, -1.4, 0.16, 3.2, 1.7], [2.9, 1.9, 0
 
 const shed = room({ w: 10, d: 12, h: 3.8, door: ['s', 0.6], wide: 3.6, top: 3.1, panes: [['s', -3.4, 1.4, 1.6, 0.9], ['e', -2, 1.6, 2.4, 0.8], ['w', 2, 1.6, 2.4, 0.8]] });
 /** A wheel of a car, its axle across. */
-const roller = (x, z) => ({ kind: 'cyl', at: [x, 0.36, z], r: 0.36, h: 0.24, segments: 8, tint: 'tyre', roll: 1.571, ...thin });
-const wheel = (x, y, z, flat) => ({ kind: 'cyl', at: [x, y, z], r: 0.33, h: 0.22, segments: 6, tint: 'tyre', ...(flat ? {} : { pitch: 1.571 }) });
+const roller = (x, z) => ({ kind: 'cyl', at: [x, 0.36, z], r: 0.36, h: 0.24, segments: 16, tint: 'tyre', roll: 1.571, ...thin });
+const wheel = (x, y, z, flat) => ({ kind: 'cyl', at: [x, y, z], r: 0.33, h: 0.22, segments: 12, tint: 'tyre', ...(flat ? {} : { pitch: 1.571 }) });
 const JUNK = { wood: color('#8f7c63'), rust: color('#8a5236'), white: color('#dcd9d0'), tyre: color('#2b2826'), blue: color('#4f7f96') };
 
 const when = (w, shapes) => shapes.map((s) => ({ ...s, when: w })), solid = { collide: true };
@@ -100,8 +100,9 @@ const OLD_CAR = (() => {
     ...when('shape=van', [box([0, 1.08, 0], [1.82, 1.4, 4.5], 'paint', solid), box([0, 1.45, 0.05], [1.86, 0.42, 3.9], 'glass', thin), box([0, 1.45, 0.02], [1.6, 0.46, 4.54], 'glass', thin), ...[-1.2, 0.9].map((z) => box([0, 1.45, z], [1.88, 0.44, 0.14], 'paint', thin)), box([0, 0.5, 2.28], [1.8, 0.14, 0.08], 'chrome', thin), box([0, 0.8, 2.26], [1.5, 0.16, 0.04], 'lamp', thin), box([0, 0.44, 0], [1.85, 0.14, 4.3], 'rust', thin)]), ...wheels(4.5, 'van')];
 })();
 
-/** Leaves of a fan palm: flat fans that open outward from the head, `up` radians above level. */
-const fans = (n, up, turn, y, h, tint, r = 0.34) => Array.from({ length: n }, (_, i) => { const a = turn + (i * 2 * Math.PI) / n, l = 0.3 + h / 2, c = Math.cos(up); return { kind: 'cone', at: [round(l * c * Math.sin(a)), round(y + l * Math.sin(up)), round(l * c * Math.cos(a))], r, h, segments: 3, tint, pitch: round(-(Math.PI / 2 + up)), yaw: round(a), scale: [1, 1, 0.16], ...thin }; });
+/** Leaves of a fan palm: flat squares that the page cuts into a stalk and a fan of pointed blades (weathered.ts); they stand out from
+ *  [0, y, 0] all round, `up` radians above level, each a little off the even turn. */
+const fans = (n, up, turn, y, r, tint) => Array.from({ length: n }, (_, i) => { const a = turn + (i * 2 * Math.PI) / n + ((i * 5) % 7 - 3) * 0.05, lift = up + ((i * 3) % 5 - 2) * 0.07, l = r + 0.08, c = Math.cos(lift); return { kind: 'cone', at: [round(l * c * Math.sin(a)), round(y + l * Math.sin(lift)), round(l * c * Math.cos(a))], r, h: 0.03, segments: 4, tint, pitch: round(-lift), yaw: round(a), ...thin }; });
 /** A loose clump of leaves: uneven blobs, [x, y, z, radius, width, height, turn]. */
 const clump = (list, tints) => list.map(([x, y, z, r, w, h, yaw], i) => ({ kind: 'sphere', at: [x, y, z], r, segments: 5, tint: tints[i % tints.length], scale: [w, h, 1], yaw, pitch: round(((i * 5) % 7 - 3) * 0.12), roll: round(((i * 3) % 5 - 2) * 0.14), ...thin }));
 
@@ -109,9 +110,6 @@ const clump = (list, tints) => list.map(([x, y, z, r, w, h, yaw], i) => ({ kind:
 const sprays = (list, tints) => list.map(([x, y, z, r, yaw, lean], i) => ({ kind: 'cone', at: [x, y, z], r, h: 0.03, segments: 4, tint: tints[i % tints.length], yaw, pitch: round(Math.PI / 2 - lean), ...thin }));
 /** A round crown of them, [x, y, z, reach, height over width]: two that stand and one that leans far over, so that it is full from above too. */
 const crowns = (list, turns, tints) => sprays(list.flatMap(([x, y, z, reach, tall = 1], k) => Array.from({ length: turns }, (_, t) => { const flat = t % 3 === 1, a = k * 0.83 + (t * Math.PI) / turns; return [round(x + 0.2 * reach * Math.sin(a * 5)), round(y + (flat ? 0.3 : 0) * reach * tall), round(z + 0.2 * reach * Math.cos(a * 7)), round(reach * 1.41 * (flat ? 0.85 : 1)), round(a), flat ? 0.95 : t % 2 ? -0.22 : 0.18]; })), tints);
-
-/** Tufts that stand out of a crown all round, so that its edge is leaves and not balls: on an egg round [0, y, 0], `wide` by `tall`. */
-const tufts = (n, y, wide, tall, l, w, tints) => Array.from({ length: n }, (_, i) => { const up = Math.asin(1 - (1.45 * (i + 0.5)) / n), a = i * 2.4, tilt = up * 0.6 + ((i % 3) - 1) * 0.3, c = Math.cos(tilt), out = wide * Math.cos(up); return { kind: 'cone', at: [round(out * Math.sin(a) + (l / 2 - 0.4) * c * Math.sin(a)), round(y + tall * Math.sin(up) + (l / 2 - 0.4) * Math.sin(tilt)), round(out * Math.cos(a) + (l / 2 - 0.4) * c * Math.cos(a))], r: w, h: l, segments: 3, tint: tints[i % tints.length], pitch: round(Math.PI / 2 - tilt), yaw: round(a), scale: [1, 1, 0.7], ...thin }; });
 
 /** What each part is made of, by the name of its colour, so that the page can let it wear (#10723): bleached, rusty, dusty at its foot;
  *  a plant's crown is leaves and not a ball. A colour that is not named here stays as it is. */
@@ -150,7 +148,7 @@ export const KINDS = [
   def('old-car', 'A long low car of long ago, its paint gone dull in the sun. It comes as a sedan, a wagon, a coupe or a van, and whole or as a wreck without some of its wheels.', ['vehicle', 'scenery'], OLD_CAR,
     { paint: color('#d8d2c2'), rust: color('#7d5a44'), chrome: color('#a9aaa6'), glass: color('#3a444a'), tyre: color('#2b2826'), lamp: color('#d8d3c0'), shape: { type: 'enum', values: ['sedan', 'wagon', 'coupe', 'van'], default: 'sedan' }, state: { type: 'enum', values: ['whole', 'wreck'], default: 'whole' } }),
   def('fan-palm', 'A fan palm of the desert, about 8 m: a slim straight trunk, a dense round head, and under it a thick skirt of its own dry leaves.', ['plant', 'tree', 'palm'],
-    [cyl([0, 3.3, 0], 0.24, 6.6, 'bark', { r2: 0.16, segments: 6 }), cyl([0, 5.75, 0], 0.34, 1.7, 'dry', { r2: 0.62, segments: 6, ...thin }), ...fans(7, -1.4, 0.2, 6.75, 1.9, 'dry', 0.55), { kind: 'sphere', at: [0, 6.95, 0], r: 0.85, segments: 6, tint: 'leaf2', ...thin }, ...fans(9, -0.55, 0.5, 6.8, 1.45, 'leaf2'), ...fans(11, 0.05, 0, 6.9, 1.6, 'leaf'), ...fans(9, 0.55, 0.3, 7, 1.55, 'leaf2'), ...fans(5, 1.1, 0.4, 7.05, 1.35, 'leaf')], { bark: color('#8a7763'), dry: color('#a08a66'), leaf: color('#8d9a62'), leaf2: color('#78864f') }),
+    [cyl([0, 3.3, 0], 0.24, 6.6, 'bark', { r2: 0.16, segments: 6 }), cyl([0, 5.75, 0], 0.34, 1.7, 'dry', { r2: 0.62, segments: 6, ...thin }), ...fans(7, -1.32, 0.2, 6.3, 0.8, 'dry'), ...fans(7, -1.15, 0.6, 6.75, 0.84, 'dry'), { kind: 'sphere', at: [0, 6.85, 0], r: 0.34, segments: 5, tint: 'leaf2', ...thin }, ...fans(8, -0.72, 0.5, 6.85, 0.9, 'leaf2'), ...fans(9, -0.2, 0, 6.95, 0.95, 'leaf'), ...fans(7, 0.4, 0.3, 7, 0.92, 'leaf2'), ...fans(4, 1, 0.4, 7.05, 0.82, 'leaf')], { bark: color('#8a7763'), dry: color('#a08a66'), leaf: color('#8d9a62'), leaf2: color('#78864f') }),
   def('desert-tree', 'A loose low tree of the desert, about 6 m: a few crooked stems and grey-green leaves in clumps, with sky between them.', ['plant', 'tree', 'shade'],
     [cyl([0, 1.1, 0], 0.2, 2.2, 'bark', { r2: 0.15, segments: 5 }), cyl([0.75, 2.5, 0.25], 0.12, 2.4, 'bark', { r2: 0.06, segments: 4, roll: -0.6, ...thin }), cyl([-0.7, 2.6, -0.3], 0.12, 2.4, 'bark', { r2: 0.06, segments: 4, roll: 0.55, ...thin }),
       ...crowns([[1.5, 3, 0.7, 1.3], [-1.5, 3.3, -0.5, 1.35], [0.1, 4.3, -0.4, 1.45], [-0.7, 2.6, 1.6, 1.2], [0.9, 2.5, -1.7, 1.2]], 6, ['leaf', 'leaf2', 'leaf3'])], { bark: color('#6b5a48'), leaf: color('#697046'), leaf2: color('#7a8152'), leaf3: color('#8a8d5f') }),

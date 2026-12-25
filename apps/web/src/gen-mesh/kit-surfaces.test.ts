@@ -261,3 +261,18 @@ test('#10723: a flat spray of leaves carries its own plane and reach, and is lit
   for (let i = 0; i < a.count; i++) { most = Math.max(most, Math.hypot(a.getX(i), a.getY(i))); assert.ok(Math.abs(a.getZ(i) - 1.55 * Math.SQRT1_2) < 1e-5); assert.equal(Math.floor(a.getW(i)), 11); assert.ok(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 1e-5); }
   assert.ok(Math.abs(most - 1.55) < 1e-3, 'its corners lie outside the round it is cut to'); assert.ok(normal.getY(0) !== normal.getY(1), 'not lit as a flat plate');
 });
+
+test('#10723: leaves give their pixels samples to share, in clones too, and leave the alpha of the picture alone; nothing else does', async () => {
+  const { KitSurfaceMaterial, kitClassSurface: surface } = await import('./kit-surfaces.ts'), of = (cls: string) => { const m = new KitSurfaceMaterial(); m.userData.kitSurface = { ...surface(cls, true)! }; return m; };
+  const leaf = of('leaf:0:weathered');
+  for (const m of [leaf, leaf.clone()]) { assert.equal(m.alphaToCoverage, true); assert.equal(m.transparent, false); assert.deepEqual([m.blending, m.blendSrc, m.blendDst, m.blendSrcAlpha, m.blendDstAlpha], [THREE.CustomBlending, THREE.OneFactor, THREE.ZeroFactor, THREE.ZeroFactor, THREE.OneFactor]); }
+  for (const m of [of('paint:0:weathered'), new KitSurfaceMaterial()]) { assert.equal(m.alphaToCoverage, false); assert.equal(m.blending, THREE.NormalBlending); }
+});
+
+test('#10723: the fan of a palm points away from the trunk, and its corners say that it is a fan', async () => {
+  const { weatheredAttribute } = await import('./weathered.ts'), up = 0.4, a = 1.1, out = new THREE.Vector3(Math.cos(up) * Math.sin(a), Math.sin(up), Math.cos(up) * Math.cos(a));
+  const sh = { kind: 'cone', material: 'grass', pattern: 'weathered', at: out.toArray(), r: 0.9, h: 0.03, segments: 4, yaw: a, pitch: -up } as never as Parameters<typeof weatheredAttribute>[0];
+  const g = new THREE.ConeGeometry(0.9, 0.03, 4, 1).toNonIndexed(); g.applyMatrix4(new THREE.Matrix4().compose(out, new THREE.Quaternion().setFromEuler(new THREE.Euler(-up, a, 0, 'YXZ')), new THREE.Vector3(1, 1, 1)));
+  const at = weatheredAttribute(sh, g), p = g.attributes.position;
+  for (let i = 0; i < at.count; i++) { assert.equal(Math.floor(at.getW(i)), 12); assert.ok(Math.abs(new THREE.Vector3().fromBufferAttribute(p, i).dot(out) - 1 - at.getY(i)) < 1e-4, 'its own y is the way out from the trunk'); }
+});
