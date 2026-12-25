@@ -144,7 +144,7 @@ price are the owner's (C4 on #2636).
 7. **A large world's ground in files of its own (#10197).** A generation's baseline holds the world's whole public state,
    and with it the ground: 86 MB at 4 km a side, more than a page can unpack. A world whose ground lies in more than 49
    squares of 256 m (above 1.5 to 1.8 km a side, as it lies on them) and which keeps tiles in blocks writes its
-   generations in format 4 (a world that is turned to blocks begins the next generation there): the state names the ground's **sheets** in place of its tiles, with the box the ground
+   generations in format 4 (a world that is turned to blocks or back begins the next generation there): the state names the ground's **sheets** in place of its tiles, with the box the ground
    covers, a sheet names its **squares**,
    and both are files beside the generation's parts. Every other world's stream is as it was, byte for byte
    (`replica::stream::far`, `worldd::view_out::grounds`).

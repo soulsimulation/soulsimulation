@@ -1730,8 +1730,10 @@ impl Config {
 }
 
 /// #10197: a world made before its tiles were kept in blocks is turned in this start's first tick
-/// ([`Clock::put_blocks`]), and a checkpoint in the new form is taken at once.
+/// ([`Clock::put_blocks`]), or back, and a checkpoint in the new form is taken at once.
 pub struct TilesTurn {
+    /// Into blocks, else into one piece.
+    pub blocks: bool,
     /// Told what comes of it: [`Turned::Written`] and then [`Turned::OnDisk`], or [`Turned::Refused`].
     pub told: Sender<Turned>,
     /// A test's end of the process at a named point; nothing in a release.
@@ -9886,7 +9888,7 @@ impl Clock {
     }
 
     /// Step 1 at a start's first tick, in a world its operator had turned ([`Config::turn`], #10197): the word on its root
-    /// that its tiles are in blocks from here on ([`replica::tree::F_IN_BLOCKS`]).
+    /// that its tiles are in blocks from here on ([`replica::tree::F_IN_BLOCKS`]), or in one piece again.
     fn put_blocks(&mut self, now: Micros) {
         let Some(turn) = self.turn.take() else { return };
         let world = self.replica.tree();
@@ -9898,7 +9900,10 @@ impl Clock {
             body: Body::Changes(recs_of(vec![Change::Set {
                 node: world,
                 field: replica::tree::F_IN_BLOCKS,
-                to: replica::tree::mark(),
+                to: match turn.blocks {
+                    true => replica::tree::mark(),
+                    false => replica::tree::unmark(),
+                },
                 by: None,
             }])),
             events: None,
@@ -9916,8 +9921,7 @@ impl Clock {
     /// After [`Clock::put_blocks`]: a checkpoint in the new form is due as soon as its record is on the disk, and is told
     /// when it is there too.
     fn turned(&mut self, durable: u64) {
-        let (Some((turn, record, before)), Some(c)) = (&mut self.turned, &mut self.checkpoints)
-        else {
+        let (Some((turn, record, before)), Some(c)) = (&mut self.turned, &mut self.checkpoints) else {
             return;
         };
         if durable <= *record {

@@ -167,7 +167,8 @@ does it for one world, on the machine:
 ```sh
 /usr/local/lib/souls/deploy tiles <world>                    # how it stands; changes nothing
 /usr/local/lib/souls/deploy tiles <world> --into-blocks      # turns it
-/usr/local/lib/souls/deploy tiles <world> --remove-copy      # takes away the copy that the turn left
+/usr/local/lib/souls/deploy tiles <world> --into-one-piece   # turns it back
+/usr/local/lib/souls/deploy tiles <world> --remove-copy      # takes away the copy the first turn left
 ```
 
 - **What it does.** The build the world is pinned to does it, so a build that can goes in first
@@ -184,7 +185,13 @@ does it for one world, on the machine:
   old world, or the turned one if the record was written; it is never tried again by itself, so ask again.
 - **Which builds read it.** After the turn only builds that read blocks. A rollback to one from before is refused,
   `rollback.kept-unread`.
-- **The way back is a copy**: `before-blocks` in the world's folder holds the world as it
+- **The way back** is `--into-one-piece`, and then the rollback. It loses nothing: what was done since stays, in the world
+  and in its public history. It is refused, with nothing changed, once the ground is over 15 MiB or lies on more than 49
+  squares of 256 m (`tiles.too-large` says how many tiles have to go first), and in a world that was made in blocks
+  (`tiles.made-in-blocks`). An older build cannot read the records between the two turns. It starts from the checkpoint
+  after them; its archive goes on where the newer build's stopped, so let that one stop properly, with its store in reach
+  (`health.json`: `archive` is `current`), before the rollback.
+- **The copy** is for a world that no build can serve after the turn: `before-blocks` in the world's folder holds it as it
   stood at that start. Nothing ships, serves or counts it; its owner and rights are the folder's. **By going back to it
   everything since the turn is lost:** what Souls did, said and made, every edit, who joined, and the public history. The
   store's log is ahead of the copy, so the world needs a fresh `generation` label there, and its archive begins anew.

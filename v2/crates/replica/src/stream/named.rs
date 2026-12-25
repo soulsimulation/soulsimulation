@@ -11,12 +11,12 @@
 //! ([`super::far::large`]). It follows from the ground alone, whatever it was before, so a history made again from the
 //! log says the same. An entry that ends it tells the tiles whole again, and the entry that turns a world made before
 //! there were blocks ([`crate::tree::F_IN_BLOCKS`]) tells the names of the grounds that are large already
-//! ([`Named::turned`]): the copy holds their tiles until then, also in the middle of a minute.
+//! ([`Named::turned`]): the copy holds their tiles until then, also in the middle of a minute. One that turns it back
+//! tells those grounds' tiles whole, and none is named from there on.
 
 use super::far::{Far, File, TILE_SIZE, TILES};
 use crate::effects::{
-    Body, Change, ChangeRec, Effect, Envelope, NodeState, Refusal, State, TransferRec,
-};
+    Body, Change, ChangeRec, Effect, Envelope, NodeState, Refusal, State, TransferRec};
 use crate::encode::Value;
 use crate::ids::{Hash, Id};
 use crate::tree::F_IN_BLOCKS;
@@ -33,6 +33,8 @@ pub struct Named {
     of: BTreeMap<Id, (Arc<Fields>, Far)>,
     /// Files of grounds no longer large, not taken yet.
     left: Vec<File>,
+    /// The world was turned back: no ground is named.
+    off: bool,
 }
 
 /// A node's tiles and their size, all that a large ground is told by.
@@ -54,40 +56,50 @@ impl Named {
         Ok(())
     }
 
-    /// Whether `e` is the entry that turns the world whose root is `root`.
-    pub fn turns(e: &Effect, root: Id) -> bool {
-        changes(&e.body).iter().any(|c| {
-            matches!(&c.change, Change::Set { node, field: F_IN_BLOCKS, to, .. }
-                if *node == root && *to == crate::tree::mark())
+    /// Whether `e` is the entry that turns the world whose root is `root`: to tiles in blocks, or back.
+    pub fn turns(e: &Effect, root: Id) -> Option<bool> {
+        changes(&e.body).iter().find_map(|c| match &c.change {
+            Change::Set {
+                node,
+                field: F_IN_BLOCKS,
+                to,
+                ..
+            } if *node == root => Some(*to == crate::tree::mark()),
+            _ => None,
         })
     }
 
     /// What is told after `e`, the entry that turns the world, to `public`, the copy before it, at the same place in the
     /// log: an entry for every ground that is large, for an entry writes its own node alone. It holds the ground's names
-    /// in place of the tiles that the copy holds.
-    pub fn turned(&mut self, e: &Effect, public: &State) -> R<Vec<Effect>> {
-        let mut told = Vec::new();
-        for (id, n) in &public.nodes {
-            if n.audience != Audience::Everyone || !n.fields.contains_key(&TILES) {
-                continue;
+    /// in place of the tiles that the copy holds; turned back (`on` not), the tiles in place of the names.
+    pub fn turned(&mut self, e: &Effect, public: &State, on: bool) -> R<Vec<Effect>> {
+        self.off = !on;
+        let mut now = Vec::new();
+        if self.off {
+            for (id, (fields, mut far)) in std::mem::take(&mut self.of) {
+                self.left.extend(far.take());
+                // One that is on its way comes with its tiles.
+                if public.nodes.contains_key(&id) {
+                    now.extend(fields.get(&TILES).map(|v| (id, v.clone())));
+                }
             }
-            let Some(names) = self.now(*id, &Arc::new(tiles(&n.fields)))? else {
-                continue;
-            };
-            told.push(Effect {
-                envelope: Envelope {
-                    node: *id,
-                    ..e.envelope
-                },
-                body: Body::Changes(vec![ChangeRec {
-                    change: set(*id, names),
-                    rest: BTreeMap::new(),
-                }]),
-                events: None,
-                rest: BTreeMap::new(),
-            });
         }
-        Ok(told)
+        for (id, n) in public.nodes.iter().filter(|_| on) {
+            if n.audience == Audience::Everyone && n.fields.contains_key(&TILES) {
+                let named = self.now(*id, &Arc::new(tiles(&n.fields)))?;
+                now.extend(named.map(|v| (*id, v)));
+            }
+        }
+        let told = now.into_iter().map(|(node, v)| Effect {
+            envelope: Envelope { node, ..e.envelope },
+            body: Body::Changes(vec![ChangeRec {
+                change: set(node, v),
+                rest: BTreeMap::new(),
+            }]),
+            events: None,
+            rest: BTreeMap::new(),
+        });
+        Ok(told.collect())
     }
 
     fn node(&mut self, id: Id, n: &mut NodeState) -> R<()> {
@@ -112,6 +124,9 @@ impl Named {
 
     /// The names of the ground `id`, whose tiles are `now`; none when it is not large.
     fn now(&mut self, id: Id, now: &Arc<Fields>) -> R<Option<Value>> {
+        if self.off {
+            return Ok(None);
+        }
         let (_, mut far) = self.of.remove(&id).unwrap_or_default();
         let named = far.field(id, now, false)?;
         match &named {
