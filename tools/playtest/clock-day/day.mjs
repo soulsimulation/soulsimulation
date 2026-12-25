@@ -5,9 +5,11 @@
 // pages play the public stream (viewer.mjs): A from the first minute to the last, B opened anew every hour, as a visitor
 // who comes by. Every hour what they saw is counted into <out>/hours.md, which needs nothing else to be read.
 //
-//   node tools/playtest/clock-day/day.mjs run --out <dir> [--hours 24] [--hour-ms 3600000] [--restart <hour, default the middle>] [--port 7900]
+//   node tools/playtest/clock-day/day.mjs run --out <dir> [--hours 24] [--hour-ms 3600000] [--restart <hour, default the middle>] [--port 7900] [--client <dir>]
 //   node tools/playtest/clock-day/day.mjs count <dir>          hours.md again, from what was written down
 //
+// `--client`: the client the world serves, in place of the pinned one, as run.sh takes it: the world's page draws with its
+// replica, and one from before such things walked leaves them standing in a browser.
 // V2_BIN and V2_REPLICA_PKG name the engine's programs and the replica, as for run.sh. Fake minds, loopback only. `touch
 // <out>/STOP` ends it and everything it started; so does SIGTERM.
 import { execFile, spawn } from 'node:child_process';
@@ -61,7 +63,7 @@ async function run(o) {
 
   /** The world: run.sh's throwaway copy of the template, drawn by this checkout's page. */
   const serve = () => new Promise((ok, no) => {
-    const child = spawn('bash', [join(REPO_ROOT, 'v2/tools/dev/run.sh'), '--copy', TEMPLATE, '--page', '--port', String(port)], { cwd: REPO_ROOT, env: { PATH, HOME, TMPDIR, V2_BIN, V2_REPLICA_PKG }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('bash', [join(REPO_ROOT, 'v2/tools/dev/run.sh'), '--copy', TEMPLATE, '--page', '--port', String(port), ...(o.client ? ['--client', resolve(o.client)] : [])], { cwd: REPO_ROOT, env: { PATH, HOME, TMPDIR, V2_BIN, V2_REPLICA_PKG }, stdio: ['ignore', 'pipe', 'pipe'] });
     let said = '';
     const hear = (d) => { said += d; appendFileSync(join(out, 'world.log'), d); };
     child.stdout.on('data', (d) => { hear(d); const word = (k) => new RegExp(`^${k} +(\\S+)`, 'm').exec(said)?.[1]; if (/^end /m.test(said) && word('god')) ok({ child, god: word('god'), page: word('page'), dir: dirname(word('god')), said: () => said }); });
@@ -168,7 +170,7 @@ if (isMain(import.meta.url)) {
   const [what, ...rest] = process.argv.slice(2);
   if (what === 'count' && rest[0]) console.log(report(resolve(rest[0])));
   else if (what === 'run') {
-    const { values } = parseArgs({ args: rest, options: { out: { type: 'string' }, hours: { type: 'string', default: '24' }, 'hour-ms': { type: 'string', default: '3600000' }, restart: { type: 'string' }, port: { type: 'string', default: '7900' } } });
+    const { values } = parseArgs({ args: rest, options: { out: { type: 'string' }, hours: { type: 'string', default: '24' }, 'hour-ms': { type: 'string', default: '3600000' }, restart: { type: 'string' }, port: { type: 'string', default: '7900' }, client: { type: 'string' } } });
     if (!values.out) throw Error('--out <dir>');
     await run(values).then(() => process.exit(0), (e) => { console.error(e.stack); process.emit('SIGTERM'); });
   } else { console.error('usage: day.mjs run --out <dir> [--hours 24] | count <dir>'); process.exit(2); }
