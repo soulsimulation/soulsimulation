@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { WorldCameraMode } from './WorldBroadcast.ts';
-import { editableEvent,manualCameraKeys,manualCameraStep,stickStep,MANUAL_FAR_LIMIT } from './WorldNavigation.ts';
+import { editableEvent,manualCameraKeys,manualDirection,manualGear,manualTurn,MANUAL_FAR_LIMIT } from './WorldNavigation.ts';
+import { CameraGlide,GEARS,HeightSpeed,IndoorFloor,KEY_EASE,SPEED_TOP_HEIGHT,moveWish,type ColumnRay } from './WorldCameraSpeed.ts';
 import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 
 /** One manual camera: default drag orbits, RMB looks in place, WASD moves horizontally (faster the higher the eye),
- * arrows rotate the head, Q/E (or F/R) lower/raise, Shift boosts and Alt gives precision. C1: the wheel zooms
+ * arrows rotate the head, Q/E (or F/R) lower/raise, Shift boosts and Alt gives precision (speeds, start and stop: WorldCameraSpeed.ts). C1: the wheel zooms
  * toward/away from the point under the cursor without turning the view (stopping at the ground, never re-tilting),
  * out to the edge of the map; B1: a click (or tap) on the ground or a thing makes that point the pivot and the view turns
  * to it without the eye moving; B2: arrows and right-drag turn the head over the fixed pivot (LOOK_MODEL); Home/H shows
@@ -34,6 +35,8 @@ export type RtsOptions = {
   shotAt?:(point:THREE.Vector3)=>{p:readonly number[];target:readonly number[]}|null;
   /** C1: the world's ground rectangle [x0, z0, x1, z1] (far zoom limit, pivot bounds); null when unknown. */
   extent?: () => readonly [number, number, number, number] | null;
+  /** #10724: what stands above and below a point, for the ray that tells an upstairs room; absent: only the land counts. */
+  columnAt?: (x: number, z: number) => readonly THREE.Object3D[];
   /** C1: Home or H: back to the overview ("see everything"). */
   home?: () => void;
 };
@@ -82,14 +85,16 @@ export function orbitEye(eye: THREE.Vector3, pivot: THREE.Vector3, yaw: number, 
   const d = toPivot(eye, pivot), r = eye.distanceTo(pivot);
   return pivot.clone().addScaledVector(gazeFrom(yawOf(d) + yaw, Math.max(-PITCH_LIMIT, Math.min(0, pitchOf(d) + pitch))), -r);
 }
-/** #891 touch: a two-finger vertical drag rises this many metres per pixel (times the WASD height scale); a pinch's spread
+/** #891 touch: a two-finger vertical drag rises this many metres per pixel near the ground, as many again for
+ * every RISE_HEIGHT m higher (riseScale); a pinch's spread
  * ratio r zooms like a wheel by -ln(r) × PINCH_GAIN (spreading the fingers glides in toward the point between them). */
 export const RISE_PER_PIXEL = .02, PINCH_GAIN = 1;
 /** #891: a browser's own dblclick that follows a touch double-tap is the same gesture (it does not fly twice). */
 const TOUCH_DBLCLICK_MS = 800;
 const unit = (v: number) => Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
-/** C1: metres the eye must be above the ground to move at the base WASD speed; higher multiplies it (up to 40x). */
-const SPEED_HEIGHT = 8, SPEED_MAX = 40;
+const RISE_HEIGHT = 8;
+/** #10724: what counts as a floor or a ceiling: not a label, nor what the camera sees through. */
+const stands = (o: THREE.Object3D) => o.visible && !(o as THREE.Sprite).isSprite && !o.userData.cameraTransparent;
 
 /** Where the view ray from `camera` through the screen centre meets the drawn ground (or y = 0). */
 export function centreGround(camera: THREE.Camera, scene: THREE.Object3D | null, maxDistance = 600): THREE.Vector3 | null {
@@ -164,6 +169,11 @@ export class WorldRtsCamera {
    * down (one take-over per gesture, as the right button keeps), and when a double-tap last flew. */
   private stick = { forward: 0, right: 0 };
   private riseBy = 0;
+  /** #10724: the eased movement, the speed at the eye's height and the floor of an upstairs room. */
+  private glide = new CameraGlide();
+  private heightSpeed = new HeightSpeed();
+  private indoorFloor = new IndoorFloor();
+  private columnCaster = new THREE.Raycaster();
   private touchHeld = false;
   private touchFlewAt = -Infinity;
   private onStart = () => { this.dragging = true; this.markerAge = 0; this.dragFrom = this.boundControls?.target.clone() ?? null; this.startLookBlend(); };
@@ -241,7 +251,7 @@ export class WorldRtsCamera {
     const id=this.rightPointer;this.rightHeld=false;this.rightPointer=null;this.lookPoint=null;
     if(id!==null&&this.canvas.hasPointerCapture?.(id))this.canvas.releasePointerCapture(id);
   }
-  private clearInput(){this.keys.clear();this.releaseLook();this.manualInput=false;this.flight=null;this.stopZoom();this.cancelClick();this.stick={forward:0,right:0};this.riseBy=0;}
+  private clearInput(){this.keys.clear();this.releaseLook();this.manualInput=false;this.flight=null;this.stopZoom();this.cancelClick();this.stick={forward:0,right:0};this.riseBy=0;this.glide.stop();}
   /** #891: touch drives your camera only (Follow and Broadcast keep OrbitControls' touch mapping). */
   private touchable(){return this.enabledNow()!==false&&this.o.mode()==='manual';}
   /** #891: the floating stick's deflection, forward/right in -1..1; WASD's path moves the eye (and pivot) each frame. */
@@ -280,7 +290,7 @@ export class WorldRtsCamera {
   touchRise(dy:number){
     if(!this.touchable()||!Number.isFinite(dy)||!dy)return;
     this.flight=null;this.cancelClick();
-    this.riseBy=Math.max(-4,Math.min(4,this.riseBy-dy*RISE_PER_PIXEL*this.speedScale()));
+    const scale=this.riseScale();this.riseBy=Math.max(-4*scale,Math.min(4*scale,this.riseBy-dy*RISE_PER_PIXEL*scale));
   }
   /** #891: pinch, as the wheel: zoom toward the point between the fingers (fixed from the gesture's start). */
   touchPinch(x:number,y:number,ratio:number,start:boolean){
@@ -447,20 +457,20 @@ export class WorldRtsCamera {
     }
     if(this.zoomLog&&mode==='manual'&&this.enabledNow()!==false&&!this.flight)changed=this.stepZoom(dt,pivot)||changed;
     if((this.walking||this.riseBy)&&(mode!=='manual'||this.enabledNow()===false)){this.stick={forward:0,right:0};this.riseBy=0;}
-    const touch=this.walking||!!this.riseBy,scale=this.keys.size||touch?this.speedScale():1;
-    const movement=manualCameraStep(this.keys,dt,scale);
-    if(touch){  // #891: the stick and the two-finger rise take WASD's and Q/E's path (same clamps after it)
-      const s=stickStep(this.stick.forward,this.stick.right,dt,scale);
-      movement.forward=(movement.forward??0)+(s.forward??0);movement.right=(movement.right??0)+(s.right??0);const up=Math.max(-1,Math.min(1,this.riseBy));this.riseBy=Math.abs(this.riseBy-up)<1e-6?0:this.riseBy-up;movement.up=(movement.up??0)+up;  // at most 1 m a frame
-    }
-    if(Object.values(movement).some(Boolean)&&this.enabledNow()!==false){
+    const direction=manualDirection(this.keys),turn=manualTurn(this.keys,dt);
+    const asked=!!(direction.forward||direction.right||direction.up)||this.walking||!!this.riseBy;
+    // #10724: what is left of a movement never outlives your camera: a flight, Follow or Broadcast ends it, and it never takes them over
+    if(this.enabledNow()===false||(!asked&&(mode!=='manual'||this.flight)))this.glide.stop();
+    const moving=dt>0&&(asked||this.glide.moving);if(!moving&&dt>0){this.heightSpeed.reset();this.indoorFloor.reset();}
+    if((moving||turn.yaw||turn.pitch)&&this.enabledNow()!==false){
+      const movement=moving?this.moveStep(direction,dt):{forward:0,right:0,up:0};
       c=this.startManualInput();
       const forward=this.camera.getWorldDirection(new THREE.Vector3());forward.y=0;
       if(forward.lengthSq()<1e-8)forward.set(0,0,-1);else forward.normalize();
       const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0));
-      const delta=forward.multiplyScalar(movement.forward??0).addScaledVector(right,movement.right??0);delta.y=movement.up??0;
+      const delta=forward.multiplyScalar(movement.forward).addScaledVector(right,movement.right);delta.y=movement.up;
       this.camera.position.add(delta);pivot.add(delta);this.write(c);
-      this.turnHead(movement.yaw??0,movement.pitch??0);
+      this.turnHead(turn.yaw,turn.pitch);
       this.markerAge=0;this.idle=0;this.moved=false;changed=true;
     }else{this.idle+=dt;if(!this.rightHeld&&!this.touchHeld)this.manualInput=false;}
     if(mode==='manual'&&this.enabledNow()!==false&&!this.flight)changed=this.keepPivotInBounds(pivot)||changed;
@@ -482,11 +492,24 @@ export class WorldRtsCamera {
     (globalThis as { __soulsCamera?: unknown }).__soulsCamera = { p: this.camera.position.toArray().map(v => +v.toFixed(2)), pivot: pivot.toArray().map(v => +v.toFixed(2)), look: [+this.look.yaw.toFixed(3), +this.look.pitch.toFixed(3)], marker: this.marker.visible, far: this.farLimit() };
     return changed;
   }
-  /** WASD speed factor: the eye's height above the ground under it over SPEED_HEIGHT, 1–SPEED_MAX. */
-  private speedScale(){
-    const p=this.camera.position,scene=this.o.scene(),ground=(scene?cameraGround.heightAt(scene,p.x,p.z):null)??0;
-    return Math.max(1,Math.min(SPEED_MAX,(p.y-ground)/SPEED_HEIGHT));
+  private landUnderEye(){const p=this.camera.position,scene=this.o.scene();return scene?cameraGround.heightAt(scene,p.x,p.z):null;}
+  /** #10724: the first thing straight above or below the eye. A large mesh whose triangle cells are not made yet: not known. */
+  private columnRay:ColumnRay=(up,far)=>{
+    const p=this.camera.position,at=this.o.columnAt?.(p.x,p.z);if(!at?.length)return null;
+    const ray=this.columnCaster;ray.camera=this.camera;ray.near=0;ray.far=far;ray.ray.origin.copy(p);ray.ray.direction.set(0,up?1:-1,0);
+    if(!RAYS.ready(at,ray,2))return undefined;
+    let first=Infinity;RAYS.under(at,ray,stands,h=>{first=Math.min(first,h.distance);});return first===Infinity?null:first;
+  };
+  /** #10724: this frame's metres for the keys, the stick and the two-finger rise. */
+  private moveStep(direction:{forward:number;right:number;up:number},dt:number){
+    const y=this.camera.position.y,land=this.landUnderEye(),speedAt=this.heightSpeed.frame(y,this.indoorFloor.ground(y,land,dt,this.columnRay),dt);
+    const move=this.glide.step(moveWish(direction,GEARS[manualGear(this.keys)],this.stick),dt,speedAt);
+    if(this.riseBy){const left=this.riseBy*Math.exp(-dt/KEY_EASE),rest=Math.abs(left)<1e-3?0:left;move.up+=this.riseBy-rest;this.riseBy=rest;}
+    if(move.up<0&&land!==null)move.up=Math.max(move.up,Math.min(0,land+CAMERA_GROUND_MARGIN-y));  // held at the ground, down does not drag the pivot under it (which tilted the view)
+    return move;
   }
+  /** Two-finger rise: 1 near the ground, one more for every RISE_HEIGHT metres. */
+  private riseScale(){return 1+Math.max(0,Math.min(SPEED_TOP_HEIGHT,this.camera.position.y-(this.landUnderEye()??0))-CAMERA_GROUND_MARGIN)/RISE_HEIGHT;}
   /** One frame of the eased wheel zoom: scale eye and pivot about the anchor (the view does not turn). Stops at the
    * near/far limits and where the eye would come within the ground margin, rather than lifting and re-aiming it. */
   private stepZoom(dt:number,target:THREE.Vector3):boolean{
