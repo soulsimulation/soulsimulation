@@ -1,4 +1,4 @@
 ---
 type: perf
 ---
-Keeping the bodies' feet on the ground takes the processor about half the time it did; nothing looks different.
+Keeping the feet of walking and standing Souls on the ground costs less than half the work it did; nothing looks different.
