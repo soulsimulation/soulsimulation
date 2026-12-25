@@ -11,7 +11,7 @@ import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
 import { landColours, ofEarth } from '../ground/earth.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
-import { GroundStones, quiet, stoneStandIns } from '../ground/stones.ts';
+import { GROW_MS, GroundStones, quiet, stoneStandIns, tailGrows } from '../ground/stones.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from '../behind-card.ts';
 import { farBy } from '../ground/far-desk.ts';
@@ -195,15 +195,24 @@ function forget(scene?: THREE.Scene) {
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
   undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
   detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; laying = false; lookedAt = -Infinity; stood = -1; since = 0; came = '';
-  const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
+  const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0; u.uGroundWas.value.set(0, 0, 1, 1); cutAt = -Infinity; cut = false; wasAt.set(NaN, NaN, NaN);
 }
 /** What loose sand wears that the look lays on the ground. */
-function sandWear(name: string, tail = false): THREE.MeshStandardMaterial { const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); m.name = name; if (tail) m.defines = { ...m.defines, GROUND_TAIL: '' }; grounds.add(m); return m; }
+function sandWear(name: string, tail = false): THREE.MeshStandardMaterial { const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); m.name = name; if (tail) { m.defines = { ...m.defines, GROUND_TAIL: '' }; tailGrows(m); } grounds.add(m); return m; }
 /** Never in the scene (`later`): they keep the programs until the real things are there. */
 let ins: THREE.Mesh[] = [];
 /** The first pictures of the ground come seconds after the page shows the world: laid on over this time, not from one frame to the next. */
 const LAID_MS = 1500; let laidAt = 0, laying = false;
-export const laidOn = (ms: number, atOnce: boolean) => atOnce ? 1 : THREE.MathUtils.smoothstep(ms, 0, LAID_MS);
+/** #10830: the camera is this many metres on from one frame to the next: a cut to another place. For the stones there the page works as it does
+ *  for the first, `FIRST_MS` a frame and two pieces of the map, and no longer on what was wanted where it was. */
+const CUT = 40, CUT_PIECES = 2; let cutAt = -Infinity, cut = false, onAt = 0; const wasAt = new THREE.Vector3(NaN, NaN, NaN);
+export const laidOn = (ms: number, atOnce: boolean, over = LAID_MS) => atOnce ? 1 : THREE.MathUtils.smoothstep(ms, 0, over);
+/** Another square is about to be shown: `was` keeps the one before (`had`), so that only what lies outside it comes in. While it still does, what is
+ *  new goes along, unless the two squares have nothing in common. Says whether it begins. */
+export function fromSquare(was: THREE.Vector4, had: THREE.Vector4, now: { x: number; z: number; size: number }): boolean {
+  const gone = Math.max(Math.abs(now.x - had.x), Math.abs(now.z - had.y)); if (!gone || was.w < 1 && gone < now.size) return false;
+  was.set(had.x, had.y, had.z, 0); return true;
+}
 const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * k;
 
 registerLookFrame({
@@ -247,10 +256,11 @@ registerLookFrame({
       }
     }
     strewn?.nearest(camera.position, anew);
+    if (!shot && wasAt.distanceTo(camera.position) > CUT) { cut = true; cutAt = now; } wasAt.copy(camera.position);
     // the pictures from above, a piece a frame: when the camera has gone on, and when something was built, moved or taken away
-    if (worn.length && !map.busy && !breaking && grained) {
-      const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
-      if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
+    if (worn.length && (!map.busy || cut) && !breaking && grained) {
+      const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2, making = map.busy ? map.aim : null; cut = false;
+      if (making && making.x === region.x && making.z === region.z) { /* it is being drawn already */ } else if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
         why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
         map.start(renderer, region, worn.filter((w) => !w.thing).map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position);
         wear ??= sandWear('look ground drift');
@@ -258,16 +268,19 @@ registerLookFrame({
         drift.touch(changes); still.drew(); changes = [];
       }
     }
-    const first = !laidAt || now - laidAt < LAYS_MS; // the first stones wait for the notes as well
+    const hurry = now - cutAt < LAYS_MS, first = !laidAt || now - laidAt < LAYS_MS || hurry; // the first stones wait for the notes as well
     const covered = !early && !arrivalOver(); // the first picture is whole, and the page's cover waits for this
-    map.step(shot ? Infinity : now + (covered ? COVERED_MS : first ? FIRST_MS : NOTES_MS), whole, covered ? PIECES : 1);
+    map.step(shot ? Infinity : now + (covered ? COVERED_MS : first ? FIRST_MS : NOTES_MS), whole, covered ? PIECES : hurry ? CUT_PIECES : 1);
     if (map.version !== shown) {
-      shown = map.version; const r = map.region;
+      shown = map.version; const r = map.region, had = u.uGroundRegion.value, was = u.uGroundWas.value;
+      // what the square before showed stays; what is new comes in softly, the slabs before all
+      if (r && laidAt && !shot && !covered && fromSquare(was, had, r)) onAt = now;
       if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); laidAt ||= now; }
     }
     if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot || covered);
+    if (u.uGroundWas.value.w < 1) u.uGroundWas.value.w = laidOn(now - onAt, shot || covered, GROW_MS);
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
-    const until = Math.max(performance.now() + (covered ? COVERED_MS : WORK_MS), first ? now + FIRST_MS : 0); drift?.update(map, v.drift, camera.position, until);
+    const until = Math.max(performance.now() + (covered ? COVERED_MS : WORK_MS), first ? now + FIRST_MS : 0); drift?.rise(now, shot || !arrivalOver()); drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
       const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture
@@ -283,7 +296,7 @@ registerLookFrame({
     u.uGroundOwn.value.z = skyline?.plainReady ? 0 : 1;
     if (v.stones > 0) {
       if (!stones) { tail = sandWear('look ground tail', true); stones = new GroundStones(tail); scene.add(stones.group); }
-      stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
+      stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value); stones.grow(now, shot || !arrivalOver());
       do stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until); while (covered && map.ready && !stones.settled && performance.now() < until);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
     laying = worn.length > 0 && (!laidAt || u.uGroundRegion.value.w < 1 || !!stones && !stones.settled);

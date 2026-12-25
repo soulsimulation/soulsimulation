@@ -210,7 +210,7 @@ export class GroundMap {
     yield* pass(this.lee, this.drop);
     const l = this.lay.uniforms; l.uGroundDetail.value = detail; l.uWind.value.copy(wind); l.uRegion.value.set(x, z, 1 / size); l.uWhat.value = 0; yield* pass(to.land, this.lay, STRIPS);
     l.uWhat.value = 2; yield* pass(to.bend, this.lay, 2);
-    if (this.farOld || Math.max(Math.abs(x - this.farAt.x), Math.abs(z - this.farAt.y)) > FAR_STEP) { l.uWhat.value = 1; l.uRegion.value.set(x, z, 1 / FAR); this.farAt.set(x, z); this.farOld = false; yield* pass(this.far, this.lay); }
+    if (this.farOld || Math.max(Math.abs(x - this.farAt.x), Math.abs(z - this.farAt.y)) > FAR_STEP) { l.uWhat.value = 1; l.uRegion.value.set(x, z, 1 / FAR); this.farAt.set(x, z); this.farOld = true; yield* pass(this.far, this.lay); this.farOld = false; } // given up half way, it is still to do
     this.notes.turn(); this.next = this.shown; this.shown = to; this.next.region = null; this.version++;
   }
   get ready() { return !!this.shown.region; }

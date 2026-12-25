@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { GroundMap } from './map.ts';
 import { meets, type Square } from './still.ts';
-import { noise, quiet, smooth } from './stones.ts';
+import { GROW_MS, noise, quiet, smooth } from './stones.ts';
 
 /** Height of the sand gathered at a place, as a share of the most there is. */
 export const gathered = (mark: number) => smooth(0.08, 0.85, mark);
@@ -58,7 +58,7 @@ export function* driftTile(map: GroundMap, most: number, i0: number, j0: number,
 /** The whole map at once. */
 export function driftGeometry(map: GroundMap, most: number): THREE.BufferGeometry | null { const w = driftTile(map, most, 0, 0, map.side, map.side); for (;;) { const s = w.next(); if (s.done) return s.value; } }
 
-type Tile = { at: Square; mesh: THREE.Mesh | null; /** Something near it changed since. */ old: boolean };
+type Tile = { at: Square; mesh: THREE.Mesh | null; /** Something near it changed since. */ old: boolean; /** Since when it rises out of the ground; 0: it stands. */ since: number };
 export class Drift {
   readonly group = new THREE.Group();
   private tiles = new Map<string, Tile>();
@@ -72,6 +72,9 @@ export class Drift {
   }
   /** Something changed in these squares of the world; the map that shows it comes later. */
   touch(where: readonly Square[]) { this.touched.push(...where); }
+  private now = 0; private atOnce = true;
+  /** Every frame: tiles that were not there before rise out of the ground (#10830). `atOnce`: they stand from the first. */
+  rise(now: number, atOnce: boolean) { this.now = now; this.atOnce = atOnce; for (const t of this.tiles.values()) if (t.since) { const by = atOnce ? 1 : smooth(0, GROW_MS, now - t.since); if (t.mesh) t.mesh.position.y = (by - 1) * AT_WALL; if (by >= 1) t.since = 0; } }
   /** Works until `until`, on the tile nearest to `eye` first; true while something is left to do. */
   update(map: GroundMap, most: number, eye: { x: number; z: number }, until = Infinity): boolean {
     const r = map.region; if (!r || !map.ready) return false;
@@ -79,7 +82,7 @@ export class Drift {
     while (!this.settled) {
       if (!this.work && !this.begin(map, eye)) { if (this.waits) break; this.settled = true; for (const [k, t] of this.tiles) if (!meets(t.at, { x0: r.x - r.size / 2, z0: r.z - r.size / 2, x1: r.x + r.size / 2, z1: r.z + r.size / 2 })) { this.drop(t); this.tiles.delete(k); } break; }
       const { key, at, rows } = this.work!, s = rows.next();
-      if (s.done) { const had = this.tiles.get(key); if (had) this.drop(had); let mesh: THREE.Mesh | null = null; if (s.value) { mesh = new THREE.Mesh(s.value, this.wear); quiet(mesh, 'look ground drift'); mesh.frustumCulled = true; this.group.add(mesh); } this.tiles.set(key, { at, mesh, old: false }); this.work = null; }
+      if (s.done) { const had = this.tiles.get(key); if (had) this.drop(had); let mesh: THREE.Mesh | null = null; if (s.value) { mesh = new THREE.Mesh(s.value, this.wear); quiet(mesh, 'look ground drift'); mesh.frustumCulled = true; this.group.add(mesh); } const since = had ? had.since : this.atOnce || !mesh ? 0 : this.now; if (mesh && since) mesh.position.y = had?.mesh?.position.y ?? -AT_WALL; this.tiles.set(key, { at, mesh, old: false, since }); this.work = null; }
       if (performance.now() >= until) break;
     }
     return !this.settled;
