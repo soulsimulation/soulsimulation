@@ -1,0 +1,30 @@
+# Trial, never merged: the release's walk over a local world of today's page, its own model files there, retired, missing.
+name: trial-n54-walknew
+on: { push: { branches: [trial/n54-walknew] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: |
+          V=2.10.0; B=https://github.com/caddyserver/caddy/releases/download/v$V; T=caddy_${V}_linux_amd64.tar.gz; curl -sSfLO "$B/$T"; curl -sSfLO "$B/caddy_${V}_checksums.txt"; grep " $T\$" caddy_${V}_checksums.txt | sha512sum -c -; mkdir -p ../bin; tar -xzf "$T" -C ../bin caddy; rm caddy_*; export CADDY=$(cd ../bin; pwd)/caddy; "$CADDY" version
+          corepack enable; c=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml); rustup toolchain install "$c" --profile minimal --no-self-update --target wasm32-unknown-unknown
+          export FARM_DATA=$RUNNER_TEMP/data FARM_LANE=page IN=$RUNNER_TEMP/data/page/in SOUL=341637f7691b529abc6b388f132cf5ad41277454; mkdir -p "$IN"; cp .local/page/* "$IN/"
+          export MINUTES=50
+          env -u CI bash "$IN/page-job.sh"
+      - if: always()
+        run: mkdir -p /tmp/built; [ ! -d .local/engine-builds ] || tar czf /tmp/built/built.tgz .local/engine-builds || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: built, path: /tmp/built, retention-days: 3, if-no-files-found: ignore }
+      - if: always()
+        run: ls -la "$RUNNER_TEMP/data/page/in/out" || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: page, path: "${{ runner.temp }}/data/page/in/out", retention-days: 3, if-no-files-found: ignore }
