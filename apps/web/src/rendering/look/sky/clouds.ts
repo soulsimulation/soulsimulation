@@ -27,7 +27,7 @@ const CLOUDS = /* glsl */` if(d.y>0.0&&uCloud.x>0.0){
   vec3 a=smoothstep(vec3(-.06,-.02,.0),vec3(.24,.18,.15),vec3(foot.b*.45+foot.r*.15+threads,middle.r*.6+heaps*.8+threads*.4-.03,peak*.6+heaps-.09)+wide);
   // the light: is there less cloud a little nearer to the sun? A low sun reaches the rims alone
   vec4 before=texture2D(uCloudMap,at+rise*.5+uSunDir.xz/max(length(uSunDir.xz),1e-3)*.022,1.0);
-  float lit=clamp(.62-.27*low+(middle.b-before.b)*(1.0+1.2*low)+(middle.r-before.r)*1.3+heaps*1.5,0.0,1.0);
+  float lit=clamp(.62-.27*low+(middle.b-before.b)*(1.0+1.2*low)+(middle.r-before.r)*(1.3-.85*low)+heaps*(1.5-1.05*low),0.0,1.0);
   // the shade below: deeper under more cloud, in a few wide patches
   float patches=((foot.b-.5)*.55+(foot.r-.5)*.22+threads*.9)*closed+(field-.5)*.35+threads*.35;
   float thick=(1.0-exp(-max(foot.b*.6+wide+.04,0.0)*(7.0-3.0*closed)))*max(1.0-.34*closed+patches,0.0);
@@ -44,9 +44,12 @@ const CLOUDS = /* glsl */` if(d.y>0.0&&uCloud.x>0.0){
   cc+=uCloudLit*pow(max(dot(d,uSunDir),0.0),6.0)*.25*day*thin;
   cc+=uDusk.rgb*uDusk.w*pow(max(dot(away,normalize(uSun.xz+1e-5)),0.0),2.0)*thin*.45;
   cc+=vec3(.55,.6,.72)*uMoonLight.x*uMoonLight.y*uMoon.w*pow(max(dot(d,uMoon.xyz),0.0),10.0)*thin*.35;
-  // the air before what is far away
-  cc=mix(uHorizon,cc,smoothstep(-.02,.2,d.y));
-  col=mix(col,cc,c*smoothstep(.0,.05,d.y)*mix(.55,.94,day));
+  // thin veils between them, in fair weather
+  float veil=.3*clamp(cover*4.0-.5,0.0,1.0)*(1.0-closed)*smoothstep(.12,.6,near.b*.75+fine.b*.25+threads*.6+(field-.5)*.9),all=c+(1.0-c)*veil;
+  cc=mix(mix(dark,bright,.72-.3*low),cc,c/max(all,1e-3));
+  // the air before what is far away; they go out in it, not all at one height
+  cc=mix(uHorizon,cc,smoothstep(-.02,.26,d.y));
+  col=mix(col,cc,all*smoothstep(.0,.12,d.y+(field-.5)*.05)*mix(.55,.94,day));
  }`;
 /** An even sky shows the steps of 8 bits; a grain of one step hides them. */
 const ENCODE = '#include <colorspace_fragment>', GRAIN = 'gl_FragColor.rgb+=(h(gl_FragCoord.xy*.017)-.5)/255.0;';
