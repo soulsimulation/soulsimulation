@@ -1,15 +1,16 @@
 // The page (apps/web, as soul.game serves it) opened once and left open, with Souls of two released clients in view, while
 // its world, made and first served by the older program, goes to the new one, is turned into blocks, and back. Fake minds only.
-// node page-over.mjs small|large <checkout> <older worldd> <older checkout> <out>
+// `own`: the served client carries the library built from this tree (as the next release's will); `released`: 0.6.37's as it is.
+// node page-over.mjs small|large <checkout> <older worldd> <older checkout> <out> own|released
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const size = process.argv[2], [at, oldWorldd, oldAt, out] = process.argv.slice(3).map((p) => resolve(p));
+const size = process.argv[2], lib = process.argv[7], [at, oldWorldd, oldAt, out] = process.argv.slice(3, 7).map((p) => resolve(p));
 const from = (f) => import(pathToFileURL(join(at, f)).href), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const { startOldPage } = await from('tools/playtest/arena/new-engine/old-page.mjs'), { served, readPin } = await from('v2/client/pin.mjs');
+const { startOldPage } = await from('tools/playtest/arena/new-engine/old-page.mjs'), { served, readPin, fetchRelease, PIN } = await from('v2/client/pin.mjs');
 const { resolvePlaywright, launchArgs } = await from('tools/playtest/lib/platform.mjs'), { worldArrived } = await from('tools/playtest/lib/arrival.mjs');
 mkdirSync(out, { recursive: true });
 const no = []; const ask = (what, yes, detail = '') => { console.log(`ASK ${yes ? 'yes' : 'NO '}  ${what}  ${JSON.stringify(detail)?.slice(0, 500)}`); if (!yes) no.push(what); };
@@ -23,6 +24,16 @@ cpSync(c37, own, { recursive: true });
 const says = JSON.parse(readFileSync(join(own, 'soul-client.json'), 'utf8'));
 for (const f of (says.files ?? says.soulClient?.files)) if (/^replica/.test(f.name)) { const b = readFileSync(join(pkg, f.name)); writeFileSync(join(own, f.name), b); f.bytes = b.length; f.sha256 = createHash('sha256').update(b).digest('hex'); }
 writeFileSync(join(own, 'soul-client.json'), JSON.stringify(says));
+// Packed as a release file and put in the pin's place, in this checkout only.
+if (lib === 'own') {
+  const raw = join(out, 'raw'), tar = join(out, 'own.tar'), had = await fetchRelease(pin); mkdirSync(raw);
+  const run = (...a) => { const r = spawnSync('tar', a, { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  run('-xf', had, '-C', raw); const m = JSON.parse(readFileSync(join(raw, 'soul-client.json'), 'utf8'));
+  for (const f of m.files) if (/^replica/.test(f.name)) { const b = readFileSync(join(pkg, f.name)); writeFileSync(join(raw, f.name), b); f.bytes = b.length; f.sha256 = createHash('sha256').update(b).digest('hex'); }
+  writeFileSync(join(raw, 'soul-client.json'), JSON.stringify(m, null, 2)); run('-cf', tar, '-C', raw, 'soul-client.json', ...m.files.map((f) => f.name));
+  const b = readFileSync(tar); writeFileSync(PIN, JSON.stringify({ ...pin, sha256: createHash('sha256').update(b).digest('hex'), bytes: b.length }, null, 2)); process.env.SOUL_RELEASE_FROM = tar;
+  process.on('exit', () => writeFileSync(PIN, JSON.stringify(pin, null, 2) + '\n'));
+}
 mkdirSync(bin, { recursive: true });
 for (const b of ['gatewayd', 'directoryd', 'testworld', 'assets-check', 'register-world']) copyFileSync(join(rel, b), join(bin, b));
 const put = (file) => { copyFileSync(file, join(bin, 'next')); chmodSync(join(bin, 'next'), 0o755); renameSync(join(bin, 'next'), join(bin, 'worldd')); };
@@ -57,7 +68,7 @@ function person(name, client) {
 }
 const short = (a) => ({ ok: a.ok, phase: a.phase, code: a.code, error: a.error, reason: a.reason, raw: a.raw });
 
-let stack, browser;
+let stack, browser, stage = 'older';
 try {
   stack = await startOldPage({ dir: join(out, 's'), facts: join(out, 'facts.json'), bin, pkg, log: (l) => console.log(`SEEN ${l}`), timeoutMs: 400_000 });
   let said = ''; stack.world.child.stdout.on('data', (d) => { said += d; });
@@ -82,28 +93,27 @@ try {
     await p.goto(stack.page, { waitUntil: 'domcontentloaded' }); await p.waitForFunction(worldArrived, null, { timeout: 240_000 });
     return p;
   };
-  let stage = 'older';
   const page = await open();
   await page.evaluate(() => { window.__stays = 'the same page'; });
   const seen = (p) => p.evaluate(() => { const e = window.__soulsEntity; return e && { mark: window.__stays, souls: Object.fromEntries(e.residents().map((r) => [r.body, r.p])), draws: e.stats().draws, entities: e.stats().entities }; });
   const height = (p, [x, z]) => p.evaluate(([x, z]) => window.__soulsEntity?.layer?.groundAt(x, z) ?? null, [x, z]);
-  const far = [[-100, 60], [120, -120], [0, 0], [150, 150], ...(size === 'large' ? [[-500, 300], [560, 560]] : [])];
+  const far = [[-70, 60], [70, -70], [0, 0], [60, 40], ...(size === 'large' ? [[-500, 300], [560, 560]] : [])];
   const lie = async (p) => { const h = []; for (const q of far) h.push(await height(p, q)); return h; };
-  let there = false, first = null; const raised = [];
+  const drawn = (who) => `v2_${who.body.replace(/[^0-9a-z]/gi, '_')}`; let there = false, first = null; const raised = [];
   async function look(name) {
     stage = name;
     for (const who of [a, b]) {
       const back = await until(() => who.say('status').connected === true, 120); ask(`${name}: ${who.name}'s client is connected by itself`, back !== null, back);
-      const before = (await seen(page))?.souls[who.body] ?? null, to = there ? 'bank-bench' : '2,30';
+      const before = (await seen(page))?.souls[drawn(who)] ?? null, to = there ? 'bank-bench' : '2,30';
       const w = to === 'bank-bench' && who === a ? who.say('act', to, '--wait') : who.say('walk', who === a ? to : (there ? '6,34' : '-4,34'), '--wait'); ask(`${name}: ${who.name} walks`, w.phase === 'done', short(w));
-      const moved = await until(async () => { const now = (await seen(page))?.souls[who.body]; return now && before && Math.hypot(now[0] - before[0], now[2] - before[2]) > 1; }, 120);
-      ask(`${name}: the open page draws ${who.name} walk`, moved !== null, { before, now: (await seen(page))?.souls[who.body], ms: moved });
+      const moved = await until(async () => { const now = (await seen(page))?.souls[drawn(who)]; return now && before && Math.hypot(now[0] - before[0], now[2] - before[2]) > 1; }, 120);
+      ask(`${name}: the open page draws ${who.name} walk`, moved !== null, { before, now: (await seen(page))?.souls[drawn(who)], ms: moved });
     }
     there = !there;
     const s = await seen(page); ask(`${name}: it is the page opened first, never loaded again`, s?.mark === 'the same page' && s.draws > 0 && s.entities > 0, { mark: s?.mark, draws: s?.draws, entities: s?.entities, loads });
     const h = await lie(page); first ??= h; ask(`${name}: its ground lies as it lay`, JSON.stringify(h) === JSON.stringify(first) && h.every((x) => x !== null), h);
     for (const [q, to] of raised) { const now = await height(page, q); ask(`${name}: land raised before is there`, Math.abs(now - to) < 0.02, { q, now, to }); }
-    await page.screenshot({ path: join(out, `${name.replace(/\W+/g, '-')}.png`), timeout: 180_000 }).catch((e) => console.log(`SEEN no picture: ${e.message.slice(0, 100)}`));
+    const pill = await page.evaluate(() => document.body.innerText.slice(0, 200)); ask(`${name}: the page does not say its stream is gone`, !/stream is not available|out of step/i.test(pill), pill.slice(0, 90)); await page.screenshot({ path: join(out, `${name.replace(/\W+/g, '-')}.png`), timeout: 180_000 }).catch((e) => console.log(`SEEN no picture: ${e.message.slice(0, 100)}`));
   }
   async function raise(name, who, x, must = true) {
     const q = [x, 80], was = await height(page, q), k = who.say('god', 'land', 'knoll', '--at', q.join(','), '--height', '1', '--radius', '6');
@@ -115,9 +125,9 @@ try {
   put(join(rel, 'worldd')); await again('new program'); await look('new program'); await raise('new program', a, 40);
   const into = await turn('into blocks', '--into-blocks'); ask('into blocks: the world says so', into?.state === 'turned', into);
   await look('into blocks'); await raise('into blocks, by the released client', a, 60, false);
-  const c = await person('c', own).god(); await raise('into blocks, by a client with this library', c, 60);
+  const c = await person('c', own).god(); await raise('into blocks, by a client with this library', c, 60, lib === 'own');
   await again('into blocks, started again'); await look('into blocks, started again');
-  stage = 'a page opened in blocks'; const second = await open(); const h2 = await lie(second); ask(`${stage}: the same ground`, JSON.stringify(h2) === JSON.stringify(first), h2);
+  stage = 'a page opened in blocks'; const second = await open(); console.log(`SEEN its ground came after ${await until(async () => (await lie(second)).every((x) => x !== null), 120)} ms`); await second.screenshot({ path: join(out, 'opened-in-blocks.png'), timeout: 180_000 }).catch(() => {}); const h2 = await lie(second); ask(`${stage}: the same ground`, JSON.stringify(h2) === JSON.stringify(first), h2);
   for (const [q, to] of raised) { const now = await height(second, q); ask(`${stage}: the raised land`, Math.abs(now - to) < 0.02, { q, now, to }); } await second.close();
   const back = await turn('one piece', '--into-one-piece');
   if (size === 'large') ask('one piece: refused, too large', back?.state === 'refused' && /tiles.too-large/.test(back.said), back);
