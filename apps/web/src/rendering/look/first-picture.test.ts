@@ -358,7 +358,7 @@ function shadows(t: TestContext, { gap = false } = {}) {
   let shade = false, cast = 0; const drawn = new Set<THREE.Object3D>(), draw = gl.drawElements as () => void; gl.drawElements = () => { if (shade) { cast++; now += 4; } draw(); }; begin(first, renderer); const patient = renderer.renderBufferDirect;
   renderer.renderBufferDirect = (c, s, g, m, o, ...r) => { shade = !s; const was = seen.drawn; try { return patient.call(renderer, c, s, g, m, o, ...r); } finally { if (s && seen.drawn > was) drawn.add(o); shade = false; } };
   if (gap) behind[3].material = [behind[3].material, undefined] as never;
-  const frame = (late = false) => { now += 16; cast = 0; drawn.clear(); let again: boolean | null = null; first.frame(); const resting = first.resting; first.drawing(scene); if (resting || late) beside.begin(camera, late); try { renderer.render(scene, camera); } finally { beside.end(); first.drawing(null); } const over = first.over((anew) => { again = anew; }, () => true, () => resting ? beside.left : true); return { over, resting, cast, again: again as boolean | null, along: behind.filter((o) => drawn.has(o)).length }; };
+  const frame = () => { now += 16; cast = 0; drawn.clear(); let again: boolean | null = null; first.frame(); const resting = first.resting; first.drawing(scene); if (resting) beside.begin(camera); try { renderer.render(scene, camera); } finally { beside.end(); first.drawing(null); } const over = first.over((anew) => { again = anew; }, () => true, () => resting ? beside.left : true); return { over, resting, cast, again: again as boolean | null, along: behind.filter((o) => drawn.has(o)).length }; };
   return { first, beside, behind, frame, scene, seen, time: () => now };
 }
 void test('a thing drawn along throws its shadow all the same: no map is drawn without one of them unless it is drawn again; and the shadows do not take the things their turn', (t) => {
@@ -370,10 +370,6 @@ void test('a thing drawn along throws its shadow all the same: no map is drawn w
     if (rests === 5) seen.ready = true; if (at.cast < 16) late++; assert.ok(at.cast === 16 || at.again, `${at.cast} of 16 in the map, asked for again: ${at.again}`);
   } while (!at.over && time() - from < 20_000);
   assert.ok(late > 0, 'its shadow did come late'); assert.ok(at.over); assert.equal(along, 13, 'all had their turn, the late one too'); assert.ok(time() - from < 2400, `${time() - from} ms: it did not take the limit to end it`);
-});
-void test('what is left when the cover goes is drawn along afterwards, one new program in a frame, and the shadows are left alone', (t) => {
-  const { first, beside, frame } = shadows(t); let at: ReturnType<typeof frame>; let before = 0; do { at = frame(); before += at.along; } while (!at.over && !at.resting); assert.ok(before > 0 && before < 12, `${before}`); first.stop(); beside.left = true; first.goesOn = true;
-  let along = 0, n = 0; for (; beside.left && n < 400; n++) { const f = frame(true); assert.ok(f.along <= 1, `${f.along} in one frame`); along += f.along; } assert.equal(along + before, 12, `${n} frames`); assert.ok(n < 400); first.goesOn = false;
 });
 void test('something that cannot be looked at, or not be drawn, costs neither the look nor the frame', (t) => {
   const told = t.mock.method(console, 'warn', () => {}), broken = shadows(t, { gap: true }); let at: ReturnType<typeof broken.frame>, n = 0; broken.behind[5].onBeforeRender = () => {}; (broken.behind[6].material as THREE.Material).onBeforeCompile = () => { throw new Error('no'); };

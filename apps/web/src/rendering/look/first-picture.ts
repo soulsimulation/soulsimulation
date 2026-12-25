@@ -60,7 +60,6 @@ export class FirstPicture {
   private readonly shown = new WeakSet<THREE.Material>();
   /** What is drawn along although it is out of the picture, while the cover is up: the picture is whole without it. */
   beside: { has(o: THREE.Object3D): boolean; drew(o: THREE.Object3D, shade: boolean): void; lacks(o: THREE.Object3D): void; /** No time left for more in this frame; then it has its turn in another. */ full(): boolean; passes(o: THREE.Object3D): void; /** It can't be drawn at all. */ fails(o: THREE.Object3D, why: unknown): void } | null = null;
-  /** The cover is gone, and some of these are left: they go on, one new program in a frame that has no other. */ goesOn = false;
   /** The first picture has been whole since then, and the cover stays a little for the rest; 0: not yet. */
   private wholeAt = 0;
   private kindOf: THREE.WebGLRenderTarget | null = null; private kind = '';
@@ -83,9 +82,9 @@ export class FirstPicture {
       const later = !this.waiting && !this.kept && !!scene && !!object.userData.lookLater && !this.shown.has(material);
       const shade = !scene; // three draws the map of a shadow without a scene
       // its shadow is no thing beside the picture: it may fall into it, and the maps of still things are kept. So it is waited for like any other
-      const beside = !this.out && !this.kept && (this.waiting || this.goesOn && !shade) && this.beside?.has(object) ? this.beside : null, along = shade ? null : beside;
+      const beside = !this.out && !this.kept && this.waiting && this.beside?.has(object) ? this.beside : null, along = shade ? null : beside;
       if (this.out || !along && (shade ? !this.waiting : !this.kept && !later && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; return; }
-      if (along && (along.full() || !this.waiting && this.begun)) return along.passes(object);
+      if (along?.full()) return along.passes(object);
       if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
       this.inside = true; this.lacks = false;
       try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; beside?.drew(object, shade); if (later) this.shown.add(material); } catch (e) { if (e !== NOT_YET) { if (along) return along.fails(object, e); throw e; } if (along) return along.lacks(object); if (shade) beside?.passes(object); if (this.rough && this.lacks) return; if (later) this.left = true; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
@@ -103,7 +102,7 @@ export class FirstPicture {
   /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
   start(): boolean {
     if (!this.undo) return false;
-    this.from = this.wholeAt = this.worked = 0; this.most = FIRST; this.waited = this.out = this.goesOn = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
+    this.from = this.wholeAt = this.worked = 0; this.most = FIRST; this.waited = this.out = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
     return this.waiting = true;
   }
   /** May this program be drawn with now? */
@@ -157,7 +156,7 @@ export class FirstPicture {
     if (!this.out && !up) { const rest = more(); if (rest) { this.wholeAt ||= now; return false; } }
     this.waiting = this.out = false; this.wholeAt = 0; this.most = 1; return true;
   }
-  stop() { this.waiting = this.out = this.goesOn = false; this.wholeAt = 0; this.open = null; }
+  stop() { this.waiting = this.out = false; this.wholeAt = 0; this.open = null; }
   detach() { this.stop(); this.undo?.(); this.undo = null; this.renderer = null; this.marked = this.begun = 0; }
 }
 /** How a pixel and its depth are stored, and how many samples it has. */

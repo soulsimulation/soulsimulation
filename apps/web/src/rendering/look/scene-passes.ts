@@ -208,7 +208,7 @@ export class ScenePasses implements SceneFinish {
   private contactOwned() { this.ownContact = this.wanted.some((p) => p.ownContact && !this.dropped.has(p)); }
   /** What the frame features were told: the passes of the same frame are told the same. */
   frame(now: LookFrameContext) { this.now = now; }
-  begin() { share.value = 1; this.first?.drawing(this.scene); if (this.now && (this.first?.resting || this.first?.goesOn)) this.beside?.begin(this.now.camera, this.first.goesOn); }
+  begin() { share.value = 1; this.first?.drawing(this.scene); if (this.now && this.first?.resting) this.beside?.begin(this.now.camera); }
   end() { share.value = 0; this.beside?.end(); this.first?.drawing('any'); } // what is drawn from here to the end of `finish` is drawn in every frame
 
   finish({ renderer, camera, target, output, contact, strength }: SceneDrawn): boolean {

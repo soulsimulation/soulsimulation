@@ -37,8 +37,6 @@ const QUIET_MS = 250;
 /** And it stays at all only where the driver was so long at the first picture: there each new program is a stop. On a second visit none is, and the page
  *  opens as it always did. */
 const HARD_MS = 1000;
-/** What was left when the cover went is drawn along for so many frames, no longer. */
-const LATER_FRAMES = 1800;
 
 /** The look of one live view. While `on` is false the page asks nothing else of it. */
 export class LookNext {
@@ -183,7 +181,7 @@ export class LookNext {
   frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress' | 'early' | 'whole' | 'roughly'>) {
     if (this.unseen) { this.unseen = false; this.generation++; } // some patches go by what came to a thing later: all are looked at as if for the first time
     const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress, early: this.behind && this.uncovered <= FIRST_FRAMES && !this.rested, roughly: !now.shot && this.behind && (this.uncovered > FIRST_FRAMES || this.rested) ? this.first.roughly : null, whole: now.shot ? plainly : this.first.whole };
-    if (this.uncovered) this.uncovered++; this.camera = now.camera; this.light = now.light; this.first.goesOn = this.rested && this.uncovered > FIRST_FRAMES && this.uncovered < LATER_FRAMES && this.beside.left; this.first.frame();
+    if (this.uncovered) this.uncovered++; this.camera = now.camera; this.light = now.light; this.first.frame();
     this.startOver();
     this.watchLists();
     if (this.registry !== lookRegistryVersion()) this.reevaluate();

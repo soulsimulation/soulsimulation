@@ -11,8 +11,6 @@ import { lookWarn } from './material-hooks.ts';
 
 /** So many things at most are tried in one frame, and so many programs newly asked for; and so long the page may work on their draws, ms. */
 const TRIED = 80, NEW = 6, WORK_MS = 25;
-/** Once the cover is gone: so few, so seldom. */
-const LATE_TRIED = 4, LATE_MS = 100;
 /** What stands farther away than this, metres, has its turn after the rest; and on either side what would be the longest stop goes first. */
 const NEAR = 40;
 /** One that three passes over for a reason of its own (nothing of it is to be drawn) is not tried for ever. */
@@ -28,16 +26,16 @@ export class BesidePicture {
   private done = new WeakMap<THREE.Material, Set<string>>();
   private passed = new WeakMap<THREE.Object3D, number>(); private readonly shaded = new Set<string>();
   private readonly now = new Map<THREE.Object3D, Tried>();
-  private broken = false; private lately = 0; private spent = 0; private since = 0; private had = 0;
+  private broken = false; private spent = 0; private since = 0; private had = 0;
   private readonly renderer: THREE.WebGLRenderer; private readonly scene: THREE.Scene;
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene) { this.renderer = renderer; this.scene = scene; }
 
-  /** Before the page draws its scene, when all that hides things for this frame has done so. `end` must follow. `late`: the cover is gone. */
-  begin(camera: THREE.Camera, late = false) {
-    if (this.broken) return; try { this.choose(camera, late); } catch (e) { this.end(); this.broken = true; this.left = this.shades = false; lookWarn('beside', e); }
+  /** Before the page draws its scene, when all that hides things for this frame has done so. `end` must follow. */
+  begin(camera: THREE.Camera) {
+    if (this.broken) return; try { this.choose(camera); } catch (e) { this.end(); this.broken = true; this.left = this.shades = false; lookWarn('beside', e); }
   }
-  private choose(camera: THREE.Camera, late: boolean) {
-    this.end(); const most = late ? LATE_TRIED : TRIED, now = performance.now(); if (late && now - this.lately < LATE_MS) return; this.lately = now; this.spent = 0; this.had = this.renderer.info.programs?.length ?? 0; if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld(); camera.updateMatrixWorld(); // one that came just now stands nowhere yet
+  private choose(camera: THREE.Camera) {
+    this.end(); this.spent = 0; this.had = this.renderer.info.programs?.length ?? 0; if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld(); camera.updateMatrixWorld(); // one that came just now stands nowhere yet
     const { scene, done } = this, seen = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
     const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld), at = new THREE.Vector3(), out: { object: THREE.Object3D; keys: Tried['keys']; turn: number; away: number }[] = [];
     scene.traverseVisible((object) => {
@@ -50,11 +48,11 @@ export class BesidePicture {
     const chosen = new WeakMap<THREE.Material, Set<string>>(), throws = this.renderer.shadowMap.enabled; this.left = this.shades = false;
     for (const { object, keys } of out.sort((a, b) => a.turn - b.turn || a.away - b.away)) {
       if (keys.every(([m, k]) => done.get(m)?.has(k))) continue; // another like it is in the picture
-      this.left = true; if (this.now.size >= most) break;
+      this.left = true; if (this.now.size >= TRIED) break;
       if (keys.every(([m, k]) => chosen.get(m)?.has(k))) continue; // one of a kind is enough
       for (const [m, k] of keys) note(chosen, m, k);
       const b = object as THREE.BatchedMesh, batch = b.isBatchedMesh === true && b.perObjectFrustumCulled; if (batch) b.perObjectFrustumCulled = false;
-      const shade = throws && !late && object.castShadow ? shadeOf(object, keys) : null, wants = shade !== null && !this.shaded.has(shade); this.shades ||= wants;
+      const shade = throws && object.castShadow ? shadeOf(object, keys) : null, wants = shade !== null && !this.shaded.has(shade); this.shades ||= wants;
       object.frustumCulled = false; this.now.set(object, { keys, shade: wants ? shade : null, batch, drawn: false, shaded: false, lacks: false });
     }
   }
