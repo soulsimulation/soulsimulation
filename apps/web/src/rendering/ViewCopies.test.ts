@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { WebGLGeometries } from 'three/src/renderers/webgl/WebGLGeometries.js';
+import { WebGLObjects } from 'three/src/renderers/webgl/WebGLObjects.js';
+import { MotionPatches } from '../atmosphere/motion.ts';
+import { WindPatches } from '../atmosphere/wind.ts';
 import { ViewCopies } from './ViewCopies.ts';
 
 const field = (places: readonly THREE.Vector3[], colour = false): THREE.InstancedMesh => {
@@ -81,4 +85,39 @@ test('never to be left out as a whole: only where the drawing says that its copi
   // laid anew in place, fewer than before, as the small stones of the ground are
   m.setMatrixAt(0, new THREE.Matrix4().makeTranslation(1, 0, -9)); m.count = 2; m.instanceMatrix.needsUpdate = true; copies.apply(scene, camera); assert.deepEqual(drawn(), ['1,-9']); copies.restore();
   m.count = 0; copies.apply(scene, camera); assert.equal(drawn().length, 0); copies.restore();
+});
+
+/** The part of three that brings shapes and lists to the graphics card; what is there now. */
+function card() {
+  const there = new Set<object>(), attributes = { get: (a: object) => there.has(a) ? {} : undefined, update: (a: object) => { there.add(a); }, remove: (a: object) => { there.delete(a); } };
+  const info = { memory: { geometries: 0 }, render: { frame: 0 } }, bind = { releaseStatesOfGeometry() {}, releaseStatesOfObject() {} }, gl = { ARRAY_BUFFER: 1, ELEMENT_ARRAY_BUFFER: 2 };
+  const geometries = new (WebGLGeometries as new (...a: unknown[]) => unknown)(gl, attributes, info, bind), objects = new (WebGLObjects as new (...a: unknown[]) => { update(o: THREE.Object3D): void })(gl, geometries, attributes, bind, info);
+  return { there, info, draw: (scene: THREE.Object3D) => { info.render.frame++; scene.traverseVisible((o) => { if ((o as THREE.Mesh).isMesh) objects.update(o); }); } };
+}
+
+const left = (g: THREE.BufferGeometry, c: ReturnType<typeof card>) => [...Object.values(g.attributes), g.index].filter((a) => a && c.there.has(a)).length;
+test('a freed shape does not go back to the graphics card, whether its thing is taken away or wears another', () => {
+  for (const goes of [true, false]) {
+    const m = field(many), g = m.geometry, { scene, drawn, copies, camera } = world(m), c = card(), picture = () => { copies.apply(scene, camera); drawn(); copies.restore(); c.draw(scene); }; picture(); assert.ok(left(g, c) > 0);
+    if (goes) m.removeFromParent(); else m.geometry = new THREE.IcosahedronGeometry(0.5, 8);
+    g.dispose(); if (goes) m.dispose(); for (let i = 0; i < 300; i++) picture();
+    assert.equal(left(g, c), 0);
+  }
+});
+test('colours given after the copies were found, and another list of colours', () => {
+  const m = field(many), { scene, camera, copies } = world(m); let seen = -1;
+  const picture = () => { copies.apply(scene, camera); (m.onBeforeRender as unknown as (...a: unknown[]) => void)(null, scene, camera); seen = m.instanceColor?.array[0] ?? -1; const n = m.count; (m.onAfterRender as unknown as () => void)(); copies.restore(); return n; };
+  assert.ok(picture() < many.length); many.forEach((_, i) => m.setColorAt(i, new THREE.Color(0.25, 1, 0))); picture(); assert.equal(seen, 0.25); assert.ok(picture() < many.length, 'sorted out again'); assert.equal(seen, 0.25);
+  const next = new THREE.InstancedBufferAttribute(new Float32Array(m.instanceColor!.array.length).fill(0.75), 3); next.version = m.instanceColor!.version; m.instanceColor = next; picture(); assert.equal(seen, 0.75);
+});
+test('copies that are hidden, their places drawn by somebody else, get no list', () => {
+  const m = field(many); m.visible = false; const { scene, camera, copies } = world(m); copies.apply(scene, camera); copies.restore(); assert.equal(copies.group.children.length, 0);
+});
+test('what the wind bends into the picture is on the list, also when the wind gets it later; what a shader takes elsewhere always is', () => {
+  // trees of sixteen metres whose feet stand beside the view: the wind bends the tops some five metres
+  const tree = new THREE.CylinderGeometry(0.2, 0.2, 16, 40, 20).translate(0, 8, 0), m = new THREE.InstancedMesh(tree, new THREE.MeshStandardMaterial(), 8); m.name = 'forest: branches'; let first = 0;
+  for (let i = 0; i < 8; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(26 + i * 6, 0, -20)); m.computeBoundingSphere();
+  const { drawn, copies, scene, camera } = world(m), at = () => { copies.apply(scene, camera); const n = drawn().length; copies.restore(); return n; };
+  first = at(); const wind = new WindPatches(); assert.equal(wind.scan(m.parent!, 0), 1); const bent = at(); assert.ok(bent > first, `${first}, then ${bent}`); assert.ok(bent < 8); wind.dispose(); assert.equal(at(), first);
+  const sky = new THREE.Group(); sky.name = 'cloud family'; scene.add(sky); sky.add(m); m.material = new THREE.MeshStandardMaterial(); new MotionPatches().scan(scene, () => false); assert.equal(at(), 8);
 });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shaderReach } from '../atmosphere/shader-reach.ts';
 import { drawOrder } from '../draw-order.ts';
 /** Copies drawn together (a world's trees, stones, chairs of one kind: one InstancedMesh) are drawn or left out together:
  *  three asks only whether one ball round them all is in view. So one stone at the edge of the picture had the card work
@@ -22,13 +23,16 @@ const WORTH = 300_000;
 const SEARCH = 120;
 /** A list serves until the camera has gone this far (m) or turned this far (radians); what the camera may so come to see is on it. */
 const STEP = 0.5, TURN = 0.04;
-/** Leaves sway and a growing plant reaches past its shape: a copy counts as this much larger, and by so many metres. */
-const SWAY = 1.25, OVER = 0.25;
+/** A growing plant reaches past its shape: a copy counts as this much larger, and by so many metres. What the wind bends or
+ *  a shader moves reaches further yet (`shaderReach`). */
+const GROWN = 1.25, OVER = 0.25;
 
 type Kind = {
   mesh: THREE.InstancedMesh; carrier: THREE.InstancedMesh; matrix: THREE.InstancedBufferAttribute; colour: THREE.InstancedBufferAttribute | null; triangles: number;
   /** Of the whole list the shorter one was made from. */
-  source: THREE.InstancedBufferAttribute | null; shape: THREE.BufferGeometry | null; version: number; colourVersion: number; count: number; world: THREE.Matrix4;
+  source: THREE.InstancedBufferAttribute | null; tint: THREE.InstancedBufferAttribute | null; shape: THREE.BufferGeometry | null; version: number; colourVersion: number; count: number; world: THREE.Matrix4;
+  /** How far the shader moves a point one metre above the root: tells when that changes, or another material is worn. */
+  moves: number;
   /** Middle and radius of each copy, in the world. */
   balls: Float32Array; kept: number; listed: number;
   /** While the picture draws the shorter list: the whole one. */
@@ -57,6 +61,7 @@ export class ViewCopies {
   /** Draw them all, as without this (`?copies=all`; `__soulsQuality.copies(true)`). */
   all = OFF;
   private readonly kinds = new Map<THREE.InstancedMesh, Kind>();
+  private readonly dot = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
   private readonly unseen = new THREE.MeshBasicMaterial({ name: 'copies in view: never drawn', visible: false });
   private readonly frustum = new THREE.Frustum();
   private readonly eye = new THREE.Vector3(Infinity, 0, 0);
@@ -82,23 +87,24 @@ export class ViewCopies {
     camera.updateMatrixWorld(); this.look(camera); this.camera = camera;
     for (const k of this.kinds.values()) {
       const m = k.mesh; if (!m.visible || !m.parent) continue;
+      if (!k.colour !== !m.instanceColor || m.instanceMatrix.count * 4 > k.balls.length) { this.drop(k); if (sortable(m)) this.add(m); continue; }   // coloured, or grown, since it was found: from the next picture on
       this.sort(k); s.kinds++; s.copies += k.count; s.drawn += k.kept;
     }
   }
   /** Right after it, also when drawing failed. */
   restore() { if (!this.camera) return; this.camera = null; for (const k of this.kinds.values()) this.back(k); }
-  dispose() { this.restore(); for (const k of [...this.kinds.values()]) this.drop(k); this.unseen.dispose(); this.group.removeFromParent(); }
+  dispose() { this.restore(); for (const k of [...this.kinds.values()]) this.drop(k); this.unseen.dispose(); this.dot.dispose(); this.group.removeFromParent(); }
 
   private search(scene: THREE.Object3D) {
     for (const k of [...this.kinds.values()]) { let top: THREE.Object3D = k.mesh; while (top.parent) top = top.parent; if (top !== scene || drawOrder.materials.has(k.mesh.material as THREE.Material)) this.drop(k); }
-    scene.traverse((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && o.parent !== this.group && !this.kinds.has(m) && sortable(m)) this.add(m); });
+    scene.traverse((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && o.parent !== this.group && m.visible && !this.kinds.has(m) && sortable(m)) this.add(m); });
     let all = 0; for (const { mesh: m } of this.kinds.values()) all += m.count * trianglesOf(m.geometry);
     this.few = all < this.worth;
   }
   private add(m: THREE.InstancedMesh) {
-    const room = m.instanceMatrix.count, carrier = new THREE.InstancedMesh(m.geometry, this.unseen, 0);
+    const room = m.instanceMatrix.count, carrier = new THREE.InstancedMesh(this.dot, this.unseen, 0);
     const list = (like: THREE.InstancedBufferAttribute) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(room * like.itemSize), like.itemSize); a.setUsage(THREE.DynamicDrawUsage); return a; };
-    const k: Kind = { mesh: m, carrier, matrix: list(m.instanceMatrix), colour: m.instanceColor && list(m.instanceColor), triangles: 0, source: null, shape: null, version: -1, colourVersion: -1, count: 0, world: new THREE.Matrix4(), balls: new Float32Array(room * 4), kept: 0, listed: -1, whole: null };
+    const k: Kind = { mesh: m, carrier, matrix: list(m.instanceMatrix), colour: m.instanceColor && list(m.instanceColor), triangles: 0, source: null, tint: null, shape: null, version: -1, colourVersion: -1, count: 0, world: new THREE.Matrix4(), moves: 0, balls: new Float32Array(room * 4), kept: 0, listed: -1, whole: null };
     carrier.name = 'copies in view'; carrier.instanceMatrix = k.matrix; carrier.instanceColor = k.colour; carrier.frustumCulled = false; carrier.castShadow = carrier.receiveShadow = false; carrier.raycast = () => {}; carrier.matrixAutoUpdate = false; carrier.userData.undrawn = true;
     this.group.add(carrier); this.kinds.set(m, k);
     m.onBeforeRender = (_renderer, _scene, camera) => { if (camera === this.camera) this.shorten(k); };
@@ -121,7 +127,7 @@ export class ViewCopies {
     const w = k.whole; if (!w) return; k.whole = null;
     k.mesh.instanceMatrix = w.matrix; k.mesh.instanceColor = w.colour; k.mesh.count = w.count;
   }
-  private current(k: Kind) { const m = k.mesh; return k.source === m.instanceMatrix && k.shape === m.geometry && k.version === m.instanceMatrix.version && k.count === m.count && (m.instanceColor?.version ?? -1) === k.colourVersion && k.world.equals(m.matrixWorld); }
+  private current(k: Kind) { const m = k.mesh; return k.source === m.instanceMatrix && k.tint === m.instanceColor && k.shape === m.geometry && k.version === m.instanceMatrix.version && k.count === m.count && (m.instanceColor?.version ?? -1) === k.colourVersion && k.moves === shaderReach(m.material as THREE.Material, 1) && k.world.equals(m.matrixWorld); }
 
   /** Has the camera gone far enough for new lists? The planes stand still in between. */
   private look(camera: THREE.PerspectiveCamera) {
@@ -152,11 +158,12 @@ export class ViewCopies {
   }
   private measure(k: Kind) {
     const m = k.mesh, g = m.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
-    k.source = m.instanceMatrix; k.shape = g; k.triangles = trianglesOf(g); k.version = m.instanceMatrix.version; k.colourVersion = m.instanceColor?.version ?? -1; k.count = m.count; k.world.copy(m.matrixWorld);
+    k.source = m.instanceMatrix; k.tint = m.instanceColor; k.shape = g; k.triangles = trianglesOf(g); k.version = m.instanceMatrix.version; k.colourVersion = m.instanceColor?.version ?? -1; k.count = m.count; k.world.copy(m.matrixWorld); k.moves = shaderReach(m.material as THREE.Material, 1);
+    const { center, radius } = g.boundingSphere!, high = Math.max(2, (center.y + radius) / Math.max(radius, 1e-9));   // the top of a copy above its root, in its own radius
     for (let i = 0; i < m.count; i++) {
       m.getMatrixAt(i, place); const e = place.elements, none = !(e[0] || e[1] || e[2] || e[5] || e[10]);
       ball.copy(g.boundingSphere!).applyMatrix4(place.premultiply(m.matrixWorld));
-      k.balls[i * 4] = ball.center.x; k.balls[i * 4 + 1] = ball.center.y; k.balls[i * 4 + 2] = ball.center.z; k.balls[i * 4 + 3] = none ? -1 : ball.radius * SWAY + OVER;
+      k.balls[i * 4] = ball.center.x; k.balls[i * 4 + 1] = ball.center.y; k.balls[i * 4 + 2] = ball.center.z; k.balls[i * 4 + 3] = none ? -1 : ball.radius * GROWN + OVER + (k.moves && shaderReach(m.material as THREE.Material, high * ball.radius));
     }
   }
 }
