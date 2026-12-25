@@ -1166,8 +1166,8 @@ pub struct Engine {
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
     /// The working places of each joined build that a body kept a member off (#9185).
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
-    /// By plan, the part its joined build's crew is on its way to lift (#9142).
-    choices: BTreeMap<Id, steps::Choice>,
+    /// The part each joined build's crew is on its way to lift (#9142).
+    choices: steps::Choices,
     /// #9983: the builds in which what a leaving member holds could not be laid down, and what each goes on to bring
     /// instead ([`Engine::decide_bracing`]).
     bracing: BTreeMap<Id, steps::Bracing>,
@@ -4437,7 +4437,7 @@ impl Engine {
             counted: BTreeMap::new(),
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
-            choices: BTreeMap::new(),
+            choices: steps::Choices::default(),
             bracing: BTreeMap::new(),
             turns: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
@@ -13409,6 +13409,11 @@ impl Engine {
         )
     }
 
+    /// Whether no part of crew `activity` waits to be written after a try that went stale ([`Engine::retry`]).
+    pub(crate) fn first_try(&self, activity: Id) -> bool {
+        !self.retried.contains_key(&activity) && !self.seat_since.contains_key(&activity)
+    }
+
     /// A part `r` (not a take) whose walkers' maps went stale before its commit (0.135 A2: a retiring holder's body
     /// left meanwhile; #5067: a raise's or a seating's end while bodies walk): prepared again from the world as it is
     /// then, once a tick, at most [`RETRIES`] times; `false` when it has been, and it is refused. A seating at the end
@@ -13434,7 +13439,6 @@ impl Engine {
                 // A raise stops held where it stands; a set-in's seating is refused as before.
                 return self.raise_busy(&r, now, live);
             }
-            self.raise_waits(r.activity);
         } else {
             let n = self.retried.entry(r.activity).or_insert(0);
             *n += 1;
@@ -13443,6 +13447,8 @@ impl Engine {
                 return false;
             }
         }
+        // It came back: a raise waits anew for its take, as for its end (#10418).
+        self.raise_waits(r.activity);
         if matches!(
             r.step,
             crate::assembly::Step::GenericLift | crate::assembly::Step::GenericLanding
@@ -13492,6 +13498,11 @@ impl Engine {
         };
         refused.append(&mut self.interrupted_landings);
         (ready, refused)
+    }
+
+    /// The crews' parts that go to the edit checker's thread as this tick ends ([`Engine::assembled`]); no carry's.
+    pub fn to_assemble(&self) -> &[crate::assembly::Ready] {
+        self.asm.as_ref().map_or(&[], |s| s.ready.as_slice())
     }
 
     /// A crew's load at its lowering track's last sample (#7128): its final move out of the crew's slot onto the
@@ -14026,7 +14037,7 @@ impl Engine {
 
     /// The bodies holding crew `activity`'s load (#7128): its members, who cannot change while it carries
     /// ([`carrying`]).
-    fn holders(&self, activity: Id) -> Vec<Id> {
+    pub(crate) fn holders(&self, activity: Id) -> Vec<Id> {
         self.activities
             .members(activity)
             .unwrap_or_default()
@@ -14446,6 +14457,13 @@ impl Engine {
                 "the part was being laid down again before its seating was written",
             ));
         }
+        // #10418: nor is a take whose raise was given up meanwhile: nothing would go on with the part.
+        if ready.step == crate::assembly::Step::Taken && !self.take_awaited(ready) {
+            return Err(refusal(
+                "part.turned-back",
+                "its raise was given up before the part was taken; next: ask again",
+            ));
+        }
         // A holder gone from its crew meanwhile (left, or left the world) cancels its lift too.
         let members = self.activities.members(ready.activity).unwrap_or_default();
         if ready.step == crate::assembly::Step::GenericLift
@@ -14460,6 +14478,12 @@ impl Engine {
             ));
         }
         Ok(())
+    }
+
+    /// Whether what crew `take.activity` does still waits for its `take` (#10418): a part it takes up, or the raise or
+    /// lowering that asked for it.
+    fn take_awaited(&self, take: &crate::assembly::Ready) -> bool {
+        self.taking.contains_key(&take.activity) || self.raises_by(take.activity, take.by)
     }
 
     /// A lift's own entries moved to `now` when it is written after the tick it was prepared for (#7128): its
@@ -14662,6 +14686,10 @@ impl Engine {
         // Written or refused for good: its retries of stale maps are over.
         self.retried.remove(&r.activity);
         self.seat_since.remove(&r.activity);
+        // #10418: a take nobody waits for any more: what its crew does since is not touched.
+        if r.step == crate::assembly::Step::Taken && !self.take_awaited(r) {
+            return;
+        }
         // #7773: the part a member was kept for lies on the ground, so the world asks again to let that member go. Not
         // under its own kept leave, which goes through now and is answered as its Soul's.
         if r.step == crate::assembly::Step::Laid
