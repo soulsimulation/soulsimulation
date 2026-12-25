@@ -9,10 +9,10 @@ use crate::assembly::HOLD_BELOW;
 use crate::bodies::Bodies;
 use replica::activity::Member;
 use replica::ids::Id;
+use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
 use replica::tree::Tree;
 use replica::world_model::plain;
-use replica::kinds::sizes::Size;
 use sim::activity::carry::{Carry, GRIP_REACH, Load, node_bears, node_way, yaw_toward};
 use sim::ground::scene::{FLOOR, Surface, Xform, floors_held, slot_point, stood_on, xform_to};
 use std::collections::BTreeMap;
@@ -159,8 +159,8 @@ impl Way {
 
     /// At how many of its points, from the first on, the part is held by those who stand at `feet`: by `crew` of them,
     /// or by one where it rests ([`crate::held_way::enough`]). As the put judges it, each takes the nearest free of its
-    /// `grips` as soon as one is within `far`, and keeps it while it is, once. Those who raise it let go of `theirs`
-    /// only when it is up.
+    /// `grips` as soon as one is within `far`, and keeps it while it is, once. Those who raise it hold `theirs` until it
+    /// is out of their reach: as it comes up the others are taken first.
     fn held(
         &self,
         (grips, theirs): (&[Vec3], &[usize]),
@@ -181,21 +181,22 @@ impl Way {
                     *h = (None, true);
                 }
             }
-            for (i, f) in feet.iter().enumerate() {
-                if has.get(i) != Some(&(None, false)) {
-                    continue;
-                }
-                let free = |g: &usize| {
-                    has.iter().all(|h| h.0 != Some(*g)) && (k > 0 || !theirs.contains(g))
-                };
-                let near = (grips.iter().enumerate())
-                    .filter(|(g, _)| free(g))
-                    .map(|(g, at)| (gap(f, at), g))
-                    .min();
-                if let Some((_, g)) = near.filter(|n| n.0 <= far)
-                    && let Some(h) = has.get_mut(i)
-                {
-                    h.0 = Some(g);
+            for up in [k > 0, true] {
+                for (i, f) in feet.iter().enumerate() {
+                    if has.get(i) != Some(&(None, false)) {
+                        continue;
+                    }
+                    let free =
+                        |g: &usize| has.iter().all(|h| h.0 != Some(*g)) && (up || !theirs.contains(g));
+                    let near = (grips.iter().enumerate())
+                        .filter(|(g, _)| free(g))
+                        .map(|(g, at)| (gap(f, at), g))
+                        .min();
+                    if let Some((_, g)) = near.filter(|n| n.0 <= far)
+                        && let Some(h) = has.get_mut(i)
+                    {
+                        h.0 = Some(g);
+                    }
                 }
             }
             let n = has.iter().filter(|h| h.0.is_some()).count();
@@ -207,9 +208,18 @@ impl Way {
     }
 }
 
-/// What a plan was made for: the part's kind and turn in its place, the ground there, how many parts stand in the
-/// build, and the sizes of those who would do it. The same again gives the same plan.
-type Asked = (String, Quat, u64, usize, Vec<Size>);
+/// What a plan was made for. The same again gives the same plan.
+#[derive(PartialEq, Eq)]
+struct Asked {
+    /// The part's kind and turn in its place.
+    part: (String, Quat),
+    /// The ground there, and how many parts stand in the build.
+    built: (u64, usize),
+    /// The sizes of those who would do it.
+    sizes: Vec<Size>,
+    /// Where others stand on the floors there: nobody is sent to stand in them.
+    others: Vec<Vec3>,
+}
 
 /// The places of those above for each place of a build that a part is handed up to, kept while nothing changes there.
 #[derive(Default)]
@@ -478,25 +488,34 @@ impl Engine {
 
     /// Where members go to take the part over on the floors of the build: as many as it takes to hold it from where it
     /// comes level with its place to the place itself. `crew` carry it, the first two of `who` its front and back, who
-    /// stand `ends` along it from its middle; the rest of `who` go up. None where no such place is.
+    /// stand `ends` along it from its middle; the rest of `who` go up. Nobody is sent to where one who is none of the
+    /// build's `members` stands. None where no such place is.
     pub(super) fn hand_up(
         &self,
         (tree, b): (&Tree, &Bodies),
         (plan, slot): (Id, u64),
         goes: &Goes,
         (crew, ends): (usize, [i64; 2]),
-        who: &[Id],
+        (who, members): (&[Id], &[Member]),
     ) -> Option<Stations> {
-        let sizes = who.iter().map(|m| body_class(&b.runner.controller, *m));
-        let stand = tree.children(tree.handle(plan)?)?.iter();
-        let stand = stand.filter(|c| tree.node(**c).is_some_and(|n| n.slot().is_some()));
-        let asked = (
-            goes.kind.clone(),
-            goes.at.1,
-            b.town.versions.of(goes.ground),
-            stand.count(),
-            sizes.collect(),
-        );
+        let c = &b.runner.controller;
+        let parts = tree.children(tree.handle(plan)?)?.iter();
+        let parts = parts.filter(|p| tree.node(**p).is_some_and(|n| n.slot().is_some()));
+        let others: Vec<Vec3> = c
+            .bodies()
+            .filter(|m| m.linear == Vec3::ZERO && !members.iter().any(|k| k.body == m.id))
+            .filter(|m| {
+                let on = sim::index::place_of(m).0;
+                goes.decks.iter().any(|d| d.node == on)
+            })
+            .filter_map(|m| stands_on(tree, c, goes.ground, m.id).ok())
+            .collect();
+        let asked = Asked {
+            part: (goes.kind.clone(), goes.at.1),
+            built: (b.town.versions.of(goes.ground), parts.count()),
+            sizes: who.iter().map(|m| body_class(c, *m)).collect(),
+            others: others.clone(),
+        };
         self.hand_up_plans.of((plan, slot), asked, || {
             let began = std::time::Instant::now();
             let got = (|| {
@@ -507,7 +526,7 @@ impl Engine {
             });
             let (hands, above) = who.split_at_checked(crew)?;
             let (grips, theirs) = self.taken_at(goes)?;
-            let mut stands = Stands::on(b, goes);
+            let mut stands = Stands::on(b, goes, &others);
             let (_, got) = self.ways_in((tree, b), goes, (hands, under), |way| {
                 stands.over(way, (&grips, &theirs), crew, above)
             })?;
@@ -578,7 +597,9 @@ struct Stands<'a> {
 }
 
 impl<'a> Stands<'a> {
-    fn on(b: &'a Bodies, goes: &'a Goes) -> Self {
+    /// The places clear of `others`, who stand there.
+    fn on(b: &'a Bodies, goes: &'a Goes, others: &[Vec3]) -> Self {
+        let room = i128::from(Size::Standard.apart_mm(Size::Standard) * 1000).pow(2);
         let mut cells = Vec::new();
         for (deck, d) in goes.decks.iter().enumerate() {
             for top in &d.tops {
@@ -592,7 +613,9 @@ impl<'a> Stands<'a> {
                 for i in steps(0, x) {
                     for k in steps(1, z) {
                         let at = Vec3::new(x + i * STAND_STEP, top.y, z + k * STAND_STEP);
-                        if stood_on(std::slice::from_ref(top), at, 0) {
+                        if stood_on(std::slice::from_ref(top), at, 0)
+                            && others.iter().all(|o| off(*o, at) >= room)
+                        {
                             cells.push(Cell { deck, at });
                         }
                     }
@@ -664,8 +687,9 @@ impl<'a> Stands<'a> {
                 all.push((std::cmp::Reverse(n), gap.unwrap_or(i128::MAX), k));
             }
             all.sort_unstable();
-            let (std::cmp::Reverse(n), _, k) =
-                all.into_iter().find(|(.., k)| self.spot(*k, body).is_some())?;
+            let (std::cmp::Reverse(n), _, k) = all
+                .into_iter()
+                .find(|(.., k)| self.spot(*k, body).is_some())?;
             if n == 0 || (got.len() >= crew && n <= held) {
                 return None;
             }
@@ -673,7 +697,10 @@ impl<'a> Stands<'a> {
             feet.push(self.cells.get(k)?.at);
             held = if got.len() < crew { 0 } else { n };
             if held == way.rests.len() {
-                return got.into_iter().map(|(k, b)| self.station(way, k, b)).collect();
+                return got
+                    .into_iter()
+                    .map(|(k, b)| self.station(way, k, b))
+                    .collect();
             }
         }
         None
@@ -687,5 +714,67 @@ impl<'a> Stands<'a> {
         let out = Vec3::new(c.at.x + way.from.x, c.at.y, c.at.z + way.from.z);
         let look = d.to.back(out).ok()?.minus(d.to.back(c.at).ok()?).ok()?;
         Some((d.node, spot, yaw_toward([look.x, look.z]).ok()?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MM: i64 = 1_000;
+
+    fn way(out: i64, rests: impl Fn(i64) -> bool) -> Way {
+        let from = Vec3::new(out * MM, 0, 0);
+        let n = (out * MM / BESIDE_STEP) as usize + 1;
+        let rests = (0..=n)
+            .map(|k| rests(Way::point(from, k, n).x / MM))
+            .collect();
+        Way { from, rests }
+    }
+
+    fn at(x: i64, z: i64) -> Vec3 {
+        Vec3::new(x * MM, 0, z * MM)
+    }
+
+    /// A long part goes in 1.85 m along its length over an edge 0.6 m from its place's middle and rests on that from
+    /// then on. Two at the edge hold its near end until it is out of their reach, and nobody takes it a second time.
+    /// With a third beyond the middle it is held all the way.
+    #[test]
+    fn a_part_that_slides_far_is_held_by_one_beyond_too() {
+        let grips = [(-890, -20), (-890, 20), (890, -20), (890, 20)].map(|(x, z)| at(x, z));
+        let all = (&grips[..], &[][..]);
+        let w = way(1_850, |x| x - 1_200 < 600);
+        let edge = [at(570, -280), at(570, 280)];
+        let two = w.held(all, 2, &edge, GRIP_REACH);
+        // They let go of its near end 0.65 m past them, where its middle is 0.81 m from its place.
+        let left = w.at(two).x / MM;
+        assert!((750..=810).contains(&left), "{left} mm before its place");
+        let three = [edge[0], edge[1], at(-300, -150)];
+        assert_eq!(w.held(all, 2, &three, GRIP_REACH), w.rests.len());
+        // Resting on nothing it takes two to its place.
+        let bare = way(1_850, |_| false);
+        assert!(bare.held(all, 2, &three, GRIP_REACH) < bare.rests.len());
+    }
+
+    /// As a part comes up, one above takes a grip nobody has, not a nearer one of those who raise it; where there is no
+    /// other, theirs as they let go.
+    #[test]
+    fn a_grip_of_those_below_is_taken_last() {
+        let (grips, foot) = ([at(-1_000, 0), at(50, 0)], [at(0, 0)]);
+        let w = way(450, |_| false);
+        let held = |theirs: &[usize]| w.held((&grips, theirs), 1, &foot, GRIP_REACH);
+        assert_eq!(held(&[]), w.rests.len(), "the nearer one, all the way");
+        assert!(held(&[1]) < w.rests.len(), "the other, until it is too far");
+        assert_eq!(held(&[0, 1]), w.rests.len(), "the nearer one of theirs");
+    }
+
+    /// The nearest place beside comes first: to a side of the part's length before one as far beyond its end.
+    #[test]
+    fn a_part_is_tried_beside_its_place_the_nearest_first() {
+        let all = tries([0, 1], 500 * MM);
+        let far = |v: &Vec3| off(*v, Vec3::ZERO);
+        assert_eq!(all.first().map(far), Some(i128::from(BESIDE_STEP).pow(2)));
+        assert!(all.windows(2).all(|p| far(&p[0]) <= far(&p[1])));
+        assert!(all.contains(&at(500, 300)) && all.contains(&at(300, -500)));
     }
 }

@@ -2094,7 +2094,8 @@ impl Engine {
         self.stations_off.retain(|a, _| active(a));
         self.choices.0.retain(|a, _| active(a));
         self.hand_ups.retain(|a, _| active(a));
-        self.hand_up_plans.retain(|plan| live.handle(*plan).is_some());
+        self.hand_up_plans
+            .retain(|plan| live.handle(*plan).is_some());
         self.beside.retain(|a, _| self.carries.contains_key(a));
         self.counted.retain(|a, _| active(a));
         self.bracing.retain(|a, _| active(a));
@@ -4484,7 +4485,7 @@ impl Engine {
                     who.extend(more);
                     who.truncate(carry + hand_up::MOST_ABOVE);
                     let ends = (carry, [front, back]);
-                    (self.hand_up((tree, b), (plan, slot), g, ends, &who)).ok_or_else(|| {
+                    (self.hand_up((tree, b), (plan, slot), g, ends, (&who, members))).ok_or_else(|| {
                         let said = format!(
                             "nobody on the ground reaches {} into its place, and no place on the floors here serves to \
                              take it over from there",
