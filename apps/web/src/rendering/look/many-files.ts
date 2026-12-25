@@ -18,8 +18,7 @@
  *  Where nothing was drawn yet, those in view are enough, and the rest joins them. A file that does not come leaves the thing
  *  its own model, and the console says so. While the look is on, a thing's own file is not asked for before its record has been
  *  heard (first-load.ts, HOLD_MS): whoever arrives when the files are worn never loads it. Pictures (`?shot`) load both,
- *  and show the own model until the files are ready. The coarsest level answers rays, and throws the shadow where one level
- *  throws it for all. */
+ *  and show the own model until the files are ready. Rays meet the level that is drawn. */
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
@@ -30,7 +29,7 @@ import { addShadowProxy, trackShadowProxies } from '../../gen-mesh/shadow-proxy.
 import { captureTexturePreparation, compileObject } from '../../gen-mesh/texture-budget.ts';
 import { streamRecords } from '../../v2-engine/held-kind.ts';
 import { behindCard } from './behind-card.ts';
-import { eachMesh, Feeder, inScene, measureShape, namedAs, type LevelFile } from './detail-levels.ts';
+import { apart, eachMesh, Feeder, inScene, measureShape, namedAs, type LevelFile } from './detail-levels.ts';
 import { askOwn, holdOwn, letOwn, ownModels, type OwnModel } from './first-load.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
@@ -72,8 +71,6 @@ const start = (entry: ManyFiles): Many => {
     const [a, b, c, d, e, f] = of.box; return { of, first: of.levels.reduce((x, y) => y.edge > x.edge ? y : x), state: 'waiting', object, box: new THREE.Box3(new THREE.Vector3(a, b, c), new THREE.Vector3(d, e, f)).applyMatrix4(object.matrix), placed: null, inView: true, far: 0 }; });
   return { entry, parts, failed: false, tries: 0, again: 0, value: undefined, print: '', group, wear: new Map(), feeder: null, making: [], shown: [], marks: [], swapping: false };
 };
-/** One mesh, one draw, or none out of view: StaticBatchOwner merges no mesh that has a hook, and rays still go by its cells. */
-const apart = () => {};
 const texturesOf = (m: THREE.Material) => Object.values(m).filter((v): v is THREE.Texture => !!(v as THREE.Texture | null)?.isTexture);
 /** A part's file is here. Each is a task of its own, and nothing of this is left for the frame of the change. */
 function make(p: Part, gltf: GLTF, wear: Map<string, THREE.Material>) {

@@ -28,13 +28,16 @@ const HOLD_MS = 10_000;
 /** This page's world. `hold`: own files wait. A layer may be built before its view is there (early-layer.ts): the page's own word then. */
 const many = { names: null as readonly string[] | null, hold: false };
 export function manyIn(world: string, wanted: boolean) { many.names = LOOK_MANY.get(world) ?? []; many.hold = wanted && !!many.names.length; if (!many.hold) for (const o of ownModels.values()) letOwn(o); }
-export function mayBeMany(name: string): boolean {
+function manyNames(): readonly string[] {
   if (!many.names && LOOK_MANY.size && typeof window !== 'undefined') {
     const world = (window as unknown as { __simConfig?: { worldId?: string } }).__simConfig?.worldId, { search } = location;
     if (world) manyIn(world, !new URLSearchParams(search).has('shot') && lookNextWanted(search, LOOK_ON.has(world)));
   }
-  return !!many.names?.includes(name);
+  return many.names ?? [];
 }
+export const mayBeMany = (name: string) => manyNames().includes(name);
+/** The things whose own files are not to be asked for ahead of the look's word. */
+export const waitingThings = () => manyNames().filter(() => many.hold);
 export function holdOwn(hold: boolean) { many.hold = hold; }
 /** Loads a thing's own model, once. */
 export const askOwn = (o: OwnModel) => o.asked ??= o.load().then(() => { o.loaded = true; });

@@ -2,12 +2,13 @@ import { beforeEach, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { levelSource, placedModels } from '../../gen-mesh/placed-models.ts';
+import { levelSource, placedModels, placeModel } from '../../gen-mesh/placed-models.ts';
 import type { MeshCtx } from '../../gen-mesh/registry.ts';
 import { setHeldKindResolver } from '../../v2-engine/held-kind.ts';
 import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import { StaticBatchOwner } from '../StaticBatchOwner.ts';
-import { addOwn, holdOwn, letOwn, LOOK_MANY, LookSwitch, manyIn, ownModels, type OwnModel } from './first-load.ts';
+import { addOwn, holdOwn, letOwn, LOOK_MANY, LookSwitch, manyIn, ownModels, waitingThings, type OwnModel } from './first-load.ts';
+import { detailLevels, measureShape } from './detail-levels.ts';
 import { manyFiles, printOf, type ManyFiles } from './many-files.ts';
 import type { LookFrameContext } from './registry.ts';
 
@@ -96,6 +97,7 @@ void test('own models wait only where the look is wanted, only so long, and neve
 void test('a stored model of a named thing waits, any other is built as before', async () => {
   (globalThis as { location?: unknown }).location ??= new URL('https://world.example/w/w/'); const { meshFor } = await import('../../gen-mesh/registry.ts'); await import('../../gen-mesh/mesh.mesh.ts');
   const ctx = (name: string) => ({ def: { name, make: { kind: 'mesh', asset: 'f'.repeat(64) }, size: { box: [1, 1, 1] }, components: {} }, entity: { id: `e_${name}` }, model: {}, materials: {} }) as unknown as MeshCtx;
+  assert.deepEqual(waitingThings(), ['tower', 'tower-panes']); holdOwn(false); assert.deepEqual(waitingThings(), []); holdOwn(true);
   const holder = meshFor(ctx('tower').def)!.build!(ctx('tower')) as THREE.Group; assert.equal(ownModels.get('e_tower')?.holder, holder); assert.equal(holder.children.length, 0);
 });
 
@@ -114,4 +116,13 @@ void test('for one who arrives, what is in view comes first, the nearest first, 
   const there = () => v.scene.getObjectByName('many files')?.children.length ?? 0;
   v.come.get('0,-30')!.yes(); v.come.get('0,9')!.yes(); await v.frames(); assert.equal(there(), 0, 'a hole in view'); v.come.get('0,-60')!.yes(); await v.frames(); assert.equal(there(), 3);
   camera.rotation.y = Math.PI; await v.frames(); assert.equal(there(), 4, 'what comes into view is drawn at once'); for (const f of ['0,20', '1,200', '2,200', '3,200']) { v.come.get(f)?.yes(); await v.frames(); } assert.equal(there(), 8); assert.deepEqual(v.own, []);
+});
+
+void test('rays meet the level that is drawn, by three\'s own way', async (t) => {
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000), renderer = { domElement: { clientHeight: 1000 }, getRenderTarget: () => null, setRenderTarget: () => {}, render: () => {} } as unknown as THREE.WebGLRenderer;
+  const object = new THREE.Group(), scene = new THREE.Scene(), coarse = file('b'), fine = file('b'), gltf = { ...coarse } as GLTF; (fine.scene.children[0] as THREE.Mesh).geometry = new THREE.BoxGeometry(3, 3, 3, 9, 9, 9); object.add(gltf.scene); scene.add(object);
+  placeModel({ gltf, object, model: gltf.scene, levels: { files: [{ file: 'fine', triangles: 972, edge: 0.1 }], shape: { ...measureShape(gltf.scene), edge: 2 } } }); levelSource.load = async () => fine; t.after(() => { levelSource.load = null; });
+  const feature = detailLevels(), ctx = { renderer, scene, camera, record: { detail: { levels: [], edgePx: 8, hysteresis: 0.2, ahead: 1.6, finer: false } }, changed: true } as unknown as LookFrameContext, stop = feature.start!(ctx) as () => void; t.after(stop); camera.position.z = 30;
+  for (let i = 0; i < 200; i++) { feature.frame!(ctx); ctx.changed = false; await tick(); }
+  const hit = new THREE.Raycaster(new THREE.Vector3(0.4, 0.4, 9), new THREE.Vector3(0, 0, -1)).intersectObject(scene, true)[0]; assert.ok(Math.abs(hit.point.z - 1.5) < 1e-6, 'on a phone too: every level is one of its own'); assert.equal((hit.object as THREE.Mesh).raycast, THREE.Mesh.prototype.raycast);
 });

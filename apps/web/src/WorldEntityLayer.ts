@@ -55,6 +55,7 @@ import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
 import { eagerShas, planEager } from './gen-mesh/lazy-assets.ts';
+import { waitingThings } from './rendering/look/first-load.ts';
 import { progressiveNearM } from './quality-tier.ts';
 import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
@@ -687,7 +688,8 @@ export class WorldEntityLayer {
     // Phone arrival (lane d3): start the eager GLBs now, nearest first, so they download while the terrain and every
     // thing's holder are built (~2 s of main thread on a 4x phone) instead of after; each thing's own loadAsset(sha)
     // then joins the same cached promise. The arrival card still waits for them to be drawn.
-    for (const sha of eagerShas()) void loadAsset(sha).catch(() => {});
+    const wait = waitingThings(), waits = new Set(wait.length ? snap.entities.flatMap((e) => { const d = m0.resolvedDef(e.def); return d?.make.kind === 'mesh' && wait.includes(d.name) ? [d.make.asset] : []; }) : []);   // #10653: mesh.mesh.ts asks for these, if need be
+    for (const sha of eagerShas()) if (!waits.has(sha)) void loadAsset(sha).catch(() => {});
     await nextTask(); if (signal.aborted || this.model !== m0) return;
     this.seq = snap.seq;
     this.sites.reset(snap.builds ?? [], snap.buildsRev ?? 0, snap.now);

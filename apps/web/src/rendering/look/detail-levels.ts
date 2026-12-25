@@ -113,8 +113,10 @@ function draw(s: Subject, index: number) {
   if (next === model) trackShadowProxies(model);   // out of the scene it was forgotten, and would cast nothing
   drawnInstead(s.placed, index === s.own ? null : () => draw(s, s.own));
 }
+/** One mesh, one draw, or none out of view: StaticBatchOwner merges no mesh that has a hook. */
+export const apart = () => {};
 /** A level's copy for this asset: in the model's place, wearing its materials where it has none, answering rays as it does. */
-function levelObject(gltf: GLTF, { object, model }: PlacedModel): THREE.Object3D {
+function levelObject(gltf: GLTF, { object, model, levels }: PlacedModel): THREE.Object3D {
   const level = cloneSkinned(gltf.scene), own = new Map<string, THREE.Material>();
   level.position.copy(model.position); level.name = 'detail level';
   eachMesh(model, (m) => { for (const x of materialsOf(m)) if (x.name) own.set(x.name, x); });
@@ -123,6 +125,7 @@ function levelObject(gltf: GLTF, { object, model }: PlacedModel): THREE.Object3D
     const [x, ...more] = materialsOf(m), bare = !more.length && !m.geometry.attributes.color && !Object.values(x).some((v) => (v as THREE.Texture | null)?.isTexture);
     if (bare && own.has(x.name)) m.material = own.get(x.name)!;
     m.userData.keepDetail = true;   // WorldMeshLod and WorldDistanceDetail leave it alone
+    if (levels) { m.onBeforeRender = apart; return; }   // no level is before the others: rays meet the one that is seen, by its cells
     m.raycast = first ? (ray, hits) => {
       const from = hits.length;
       model.matrixWorld.multiplyMatrices(object.matrixWorld, model.matrix); for (const c of model.children) c.updateMatrixWorld(true);
