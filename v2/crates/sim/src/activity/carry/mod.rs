@@ -350,6 +350,9 @@ struct Detour<'a> {
     corner: &'a mut Corner<'a>,
 }
 
+/// How far beside to look, between which rings if not on them, and which places are wanted by where they are.
+type Among<'a> = (i64, Option<Xz>, Option<&'a dyn Fn(Xz) -> bool>);
+
 /// Longest path that can be timed on a single hoist leg without speeding it up.
 const LEG_LIMIT: i64 = HOIST_PACE * HOIST_TICK * HOIST_MOST / 1_000_000;
 fn leg_distance(x: i64, z: i64) -> i64 {
@@ -4813,7 +4816,8 @@ impl Carry {
     ) -> R<Vec<Xz>> {
         let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
         let rests = |_, q: &Quad, band| rests(q, band);
-        self.search_asides(here, fixed, bodies, rests, most, (far, Some(shift), None), None)
+        let among = (far, Some(shift), None);
+        self.search_asides(here, fixed, bodies, rests, most, among, None)
     }
 
     /// As [`Carry::clear_asides`], allowing a caller to check a
@@ -4919,7 +4923,7 @@ impl Carry {
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
         mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
         most: usize,
-        (far, shift, wanted): (i64, Option<Xz>, Option<&dyn Fn(Xz) -> bool>),
+        (far, shift, wanted): Among<'_>,
         mut detour: Option<Detour<'_>>,
     ) -> R<Vec<Xz>> {
         let (Some(landing), Some((under, turn))) = (

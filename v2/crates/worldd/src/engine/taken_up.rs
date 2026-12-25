@@ -69,7 +69,8 @@ impl Engine {
             far: two.iter().flatten().map(out).max()? + ROOM + load.half_length,
             two,
             floor: under.y,
-            high: carry.load.carried,
+            // As its entry has it: a carry found by a restart has its load at the height it was found at.
+            high: load.carried,
         })
     }
 
@@ -100,7 +101,10 @@ mod tests {
 
     /// Two who hold a rail of 2.5 m at rest, 1.5 m either side of its middle, for a `build` or by themselves, with a box
     /// 0.4 m wide and 1.2 m high at each of `boxes`, mm on the plan. What the world lets down, and what it said.
-    fn let_down(build: bool, boxes: &[[i64; 2]]) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
+    fn let_down(
+        build: bool,
+        boxes: &[[i64; 2]],
+    ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
         let_down_as(build, None, boxes)
     }
 
@@ -127,8 +131,10 @@ mod tests {
             crews_fixture(None, 300_000, 0, &[0], false, false, Some(&rail), None);
         let crew = acts.remove(0).target.unwrap();
         let mut carry = e.carries.remove(&crew).unwrap();
-        if here.is_some() {
+        if let Some(((at, _), Some(floor))) = here {
+            // As a restart finds it ([`Engine::rider_held`]).
             carry.track.clear();
+            carry.load = carry.load.at_height(at.y, floor);
         }
         let at = |p: &[i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
         boxes_at(&e, &mut tree, &carry, boxes.iter().map(at).collect());
@@ -195,14 +201,20 @@ mod tests {
     /// beam 0.57 m west of it. Nobody can stand between them; 0.3 m farther out both can.
     #[test]
     fn i9142_a_sheet_let_down_beside_a_beam_lies_too_near_it() {
-        let kinds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/construction/");
+        let kinds = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../content/kinds/construction/"
+        );
         let entry = |name: &str| {
             let text = std::fs::read_to_string(format!("{kinds}{name}.json")).unwrap();
             parse(&text).unwrap()
         };
         let sheet = entry("plywood_sheet");
         let load = Load::of(&sheet).unwrap();
-        let along = load.lies_along(replica::pose::Quat::IDENTITY).unwrap().unwrap();
+        let along = load
+            .lies_along(replica::pose::Quat::IDENTITY)
+            .unwrap()
+            .unwrap();
         let lies = ([-1_960_000, -2_057_000], along);
         let beam = [
             [-597_500, -2_819_500],
