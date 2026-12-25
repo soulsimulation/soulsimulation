@@ -248,11 +248,11 @@ down only if they reach it both where it sets off and where it comes to rest; ot
 
 **Whoever fits hands it up (#9142).** Who of a joined build raises a part from below, and who takes it over above, follows
 who joined first, unless those find no place: then others of a different size or height are asked for in their stead. Each
-carrier needs the room of its own body on its way, not that of the widest of the crew. The two who raise it have to bring it
-as high as the floor above and hold it over both their heads, and each of those above has to reach it from there: how high
-the others of the build reach does not count. Where nobody of the build fits, it says so before anybody lifts
-(`member.nobody-reaches`), with who could make way for one no wider, taller or shorter than most; where they are too few, how
-many it takes.
+carrier needs the room of its own body on its way, not that of the widest of the crew. The two who raise it have to bring
+it as high as the floor above and, where it goes in over their heads, reach it over both, and each of those above has to
+reach it from there: how high the others of the build reach does not count. Where nobody of the build fits, it says so
+before anybody lifts (`member.nobody-reaches`), with who could make way for one no wider, taller or shorter than most;
+where they are too few, how many it takes.
 
 **A part that lies on a floor above is fetched down (#9142).** A part that a joined build could use may lie on one of
 its floors: let down there when nobody could take it on, or put there by somebody. Once no part that lies on the ground

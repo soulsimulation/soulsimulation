@@ -893,6 +893,23 @@ fn i9142_a_sheet_goes_up_with_a_still_shorter_one() {
     );
 }
 
+/// These two can't raise it: it goes in over the head of the one, higher than the other reaches. Others do.
+#[test]
+fn i9142_a_sheet_goes_up_with_a_tall_and_a_short_one_first() {
+    at_the_first_try(
+        "upper-tall-shorter",
+        ["tall", "shorter", "usual", "usual", "usual"],
+    );
+}
+
+/// One who reaches it neither from the floor above nor over the heads of those who raise it: it takes another in that
+/// one's place, or a sixth.
+#[test]
+fn i9142_those_with_one_too_short_for_it_are_told_before_they_lift() {
+    let bodies = ["shortest", "usual", "usual", "usual", "usual"];
+    told_before("upper-shortest", bodies, "shorter");
+}
+
 /// The sheet goes in over their heads lower than one of them is tall, below as above: nobody lifts it with that one.
 #[test]
 fn i9142_those_with_one_too_tall_for_it_are_told_before_they_lift() {
