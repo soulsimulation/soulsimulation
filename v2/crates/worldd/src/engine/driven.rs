@@ -5,7 +5,11 @@
 //! - **`carrier:steer`** from the drive seat, parameter 1 a point on the ground as for a boat. Its way is searched off
 //!   the clock ([`DriveAsk`], [`sim::courses::driven::Seek`]) and is one it has room for and that is level enough, all
 //!   along. None: `no-way-for-its-size`, nothing moved, and the nearest place a way was found to. Asked under way, it brakes
-//!   first and goes on from where it stands.
+//!   first and goes on from where it stands. Asked within [`ON_FROM`] of the end of its way, for a place onward of that end,
+//!   it goes on there without a stand: the way is searched from that end while it goes, and laid on to its course
+//!   ([`way::join`]). One that comes back too late for that is as any asked under way, and one asked so late that it comes
+//!   to the end of its way first is gone to from there; where there is none, the steer is refused and it goes to the end
+//!   of its way.
 //! - **On its way** it is on a course ([`F_COURSE`]) with its headings, its paces and a clock of its own; its riders'
 //!   frames are its slots, so they go with it, and nothing is written per tick.
 //! - **It books the ground it needs to come to a stand** ([`Moving::span`]) at every step of the bodies, before they step
@@ -34,13 +38,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use replica::effects::{Actor, Body, Cause, Change, Effect, Refusal, TransferRec};
+use replica::effects::{Actor, Body, Cause, Change, Effect, Refusal, TransferRec, read_id};
 use replica::encode::Value;
+use replica::host::F_LETS_BY;
 use replica::ids::Id;
 use replica::kinds::sizes::Build;
 use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
-use replica::schedule::course::{Course, FULL_RATE};
+use replica::schedule::course::{Course, FULL_RATE, Table};
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky::{as_int, int};
 use replica::time::Micros;
@@ -51,7 +56,7 @@ use sim::controller::{Controller, Stance};
 use sim::courses::driven::{self as way, Found, Ground, Make, Moving, Pose, Seek, Swept};
 use sim::courses::punts::STEER_RANGE;
 use sim::ground::scene::{Solid, Terrain, Xz, solids_there, solids_under};
-use sim::mover::Surface;
+use sim::mover::{self, Surface};
 use sim::slots::Slots;
 use sim::walk::town::Town;
 
@@ -72,6 +77,11 @@ const LOOKS: Micros = 500_000;
 /// them to count anew, µs of its course.
 const WAYS_MOST: u32 = 3;
 const GONE_ON: Micros = 10_000_000;
+/// How long before the end of its way a steer onward of it is one to go on from there, µs of its course; one given sooner
+/// brakes it, and it goes there from where it stands.
+const ON_FROM: Micros = 10_000_000;
+/// How much of what it has gone a course that is laid on keeps, µs: a page still draws what was a moment ago.
+const KEPT: Micros = 2_000_000;
 /// How many ticks in a row the world does not take what a thing on its way does before it is put down where it is.
 const TRIES: u32 = 3;
 /// How often what a driven thing does was not taken by the world since this process began, for `health.json`.
@@ -89,6 +99,8 @@ pub(crate) fn json(o: &mut String) {
 /// has booked, more than that, so nobody who waits beside its way stops it.
 const ROOM: i64 = 20_000;
 const KEEPS: i64 = 150_000;
+/// The longest step of a walker, µm: one kept from its next stands no farther than this from what keeps it.
+const STEP: i64 = 150_000;
 
 /// What a driven thing does, as its F_STEER field says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,7 +165,7 @@ impl Order {
 
     fn read(v: &Value) -> Option<Order> {
         let Value::Map(m) = v else { return None };
-        let id = |k: u64| m.get(&k).and_then(|v| replica::effects::read_id(v).ok());
+        let id = |k: u64| m.get(&k).and_then(|v| read_id(v).ok());
         let Some(Value::Array(to)) = m.get(&5) else {
             return None;
         };
@@ -224,6 +236,8 @@ enum Looks {
     Ask(Xz, Option<Id>),
     /// Being searched, for the same.
     Out(Option<Id>),
+    /// The way on from the end of the one it is on is searched for this steer: it goes on meanwhile.
+    On(Id),
 }
 
 /// One thing on its way.
@@ -267,6 +281,24 @@ impl Drive {
         self.does(Does::Stops { on });
     }
 
+    /// Whether it brakes and stands for the way it looks for.
+    fn halts(&self) -> bool {
+        matches!(self.looks, Looks::Ask(..) | Looks::Out(_))
+    }
+
+    /// Where a steer to `to` given at `now` goes on from without a stand: the end of its present way, when it goes, comes
+    /// there within [`ON_FROM`] and `to` is onward of it there. None where it brakes for that steer and turns, and where it
+    /// brakes or stands already: the way is searched from there.
+    fn on_from(&self, to: Xz, now: Micros) -> Option<Pose> {
+        let runs = self.course.going.clock.is_none_or(|k| k.to > 0);
+        let goes = runs && !self.halts() && !self.ends && self.order.does == Does::Goes;
+        let [phase, _] = self.going.span(now);
+        let end = self.course.within;
+        let near = phase < end && end - phase <= ON_FROM;
+        let from = way::pose_of(&self.going.table, self.going.placed, end);
+        (goes && near && way::onward(from, to)).then_some(from)
+    }
+
     /// Whether it stands at `at`, having braked.
     fn still(&self, at: Micros) -> bool {
         let clock = self.course.going.clock.filter(|k| k.to == 0);
@@ -308,8 +340,19 @@ pub(super) struct Road {
     /// Those of which something the engine wrote last was not taken, and how often in a row that is so by now.
     refused: BTreeSet<Id>,
     tries: BTreeMap<Id, u32>,
+    /// The bodies kept where they stand by ground a thing on its way has booked.
+    holds: BTreeMap<Id, Hold>,
     /// Nobody searches ways any more.
     off: bool,
+}
+
+/// A body kept where it stands: for which thing, since when, until when at most (none: no end of it is known), and what
+/// of it it last said ([`F_LETS_BY`]): for which thing, and until when.
+struct Hold {
+    by: Id,
+    since: Micros,
+    until: Option<Micros>,
+    said: Option<(Id, Option<Micros>)>,
 }
 
 /// What stops a thing: the course's own time it has to stand by, and whom or what it is (none: the ground).
@@ -335,6 +378,19 @@ pub fn late() -> Refusal {
 fn away(town: &Town, thing: Id) -> bool {
     let n = town.tree.handle(thing).and_then(|h| town.tree.node(h));
     n.is_some_and(|n| sim::ground::scene::under_way(n.fields()))
+}
+
+/// The bodies on `ground` about a way.
+fn near_way<'a>(
+    c: &'a Controller,
+    ground: Id,
+    way: &Swept,
+) -> impl Iterator<Item = &'a mover::Body> {
+    let [lo, hi] = way.bounds;
+    let middle = [0, 1].map(|k| lo[k] + (hi[k] - lo[k]) / 2);
+    let far = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 2_000_000;
+    let near = c.near().bodies_within(ground, middle, far);
+    near.into_iter().filter_map(move |(id, _)| c.body(id))
 }
 
 /// The boxes of thing `id` where it stands on `ground` in `tree`; none where it does not.
@@ -825,12 +881,7 @@ impl Engine {
     fn met(&self, c: &Controller, thing: Id, way: &Swept, at: Micros) -> Met {
         let ground = self.road.ground.as_ref()?.0;
         let mut met: Met = None;
-        let [lo, hi] = way.bounds;
-        let middle = [0, 1].map(|k| lo[k] + (hi[k] - lo[k]) / 2);
-        let far = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 2_000_000;
-        let near = c.near().bodies_within(ground, middle, far);
-        let near = near.into_iter().filter_map(|(id, _)| c.body(id));
-        for b in near.chain(c.crossers()) {
+        for b in near_way(c, ground, way).chain(c.crossers()) {
             let (node, q) = sim::index::place_of(b);
             if node == ground {
                 for q in stands_on(c, b, q) {
@@ -1049,7 +1100,7 @@ impl Engine {
         if let Some((by, _)) = self.walled(d, &way) {
             nearest(&mut met, Some(by), None);
         }
-        let halts = stops(d) || d.looks != Looks::No;
+        let halts = stops(d) || d.halts();
         if d.course.going.clock.is_some_and(|k| k.to == 0) {
             // Braking: harder, when something has come nearer than where it would stand.
             if let Some((by, who)) = met
@@ -1103,7 +1154,7 @@ impl Engine {
         phase: Micros,
         at: Micros,
     ) {
-        if d.looks != Looks::No {
+        if d.halts() {
             return;
         }
         let Does::Waits {
@@ -1163,6 +1214,103 @@ impl Engine {
                 .chain(self.lines.booked(at, None))
                 .collect(),
         }
+    }
+
+    /// Whom something that goes by keeps where they stand, as long as an end of that is known: their walks do not stall
+    /// meanwhile. After it they do as before anything else in their way.
+    pub(crate) fn let_by(&self) -> BTreeSet<Id> {
+        let known = self.road.holds.iter().filter(|(_, h)| h.until.is_some());
+        known.map(|(&id, _)| id).collect()
+    }
+
+    /// Who wants to go on and stands before ground that something on its way has booked says so, once it has stood a
+    /// while: for which thing, since when and, where that is known, until when at most. Said anew only where that has
+    /// changed.
+    /// Not whoever has a part in an activity: its steps lead them, and say themselves what they wait for.
+    fn drives_hold(&mut self, live: &Tree, c: &Controller, now: Micros) {
+        let mut held: BTreeMap<Id, (Id, Xz, i64)> = BTreeMap::new();
+        if let Some(ground) = self.road.ground.as_ref().map(|g| g.0) {
+            let lines = self.lines.booked(now, None);
+            let on = self.road.on.iter();
+            let on = on.map(|(&id, d)| (id, self.span_of(id, d, now)));
+            for (id, way) in on.chain(lines.iter().map(|(id, s)| (*id, Cow::Borrowed(s)))) {
+                for b in near_way(c, ground, &way) {
+                    let wants = c.input(b.id).is_some_and(|i| i.velocity != Vec3::ZERO);
+                    let (node, q) = sim::index::place_of(b);
+                    let room = radius(c, b.id) + KEEPS + STEP;
+                    if wants
+                        && self.activities.works_in(b.id).is_none()
+                        && node == ground
+                        && b.linear == Vec3::ZERO
+                        && way.nearer(q, room).is_some()
+                    {
+                        held.entry(b.id).or_insert((id, q, room));
+                    }
+                }
+            }
+        }
+        let gone: Vec<Id> = (self.road.holds.keys().copied())
+            .filter(|id| !held.contains_key(id))
+            .collect();
+        let mut says: Vec<(Id, Value)> = Vec::new();
+        for id in gone {
+            if self
+                .road
+                .holds
+                .remove(&id)
+                .is_some_and(|h| h.said.is_some())
+            {
+                says.push((id, Value::Map(BTreeMap::new())));
+            }
+        }
+        for (id, (by, q, room)) in held {
+            let was = self.road.holds.get(&id);
+            let since = was.map_or(now, |h| h.since);
+            let known = was.filter(|h| h.by == by).and_then(|h| h.until);
+            let until = (known.filter(|&t| now < t)).or_else(|| self.gone_by(by, now, q, room));
+            let mut said = was.and_then(|h| h.said);
+            if now - since >= LOOKS && said != Some((by, until)) {
+                said = Some((by, until));
+                let told = self.told_to_all(live, Some(by));
+                let told = told.map(|by| (1, by.to_value()));
+                let until = until.map(|t| (3, int(t)));
+                let what = [(2, int(since))].into_iter().chain(told).chain(until);
+                says.push((id, Value::Map(what.collect())));
+            }
+            let hold = Hold {
+                by,
+                since,
+                until,
+                said,
+            };
+            self.road.holds.insert(id, hold);
+        }
+        for (id, what) in says {
+            let what = vec![set(id, F_LETS_BY, what)];
+            // One that has left the world meanwhile says nothing.
+            self.out
+                .extend(entry(live, id, what, now, Cause::World, Actor::World));
+        }
+    }
+
+    /// Until when at most the thing `by` keeps whoever stands at `q` from going on: as long as it waits itself, else
+    /// until the last of it is farther than `room` from there. None where no end of it is known: it has waited as long as
+    /// it said, and looks for another way.
+    fn gone_by(&self, by: Id, now: Micros, q: Xz, room: i64) -> Option<Micros> {
+        let until = match self.road.on.get(&by) {
+            None => self.lines.gone_by(by, now, q, room)? + way::AHEAD,
+            Some(d) => match d.order.does {
+                Does::Waits { until, .. } => until,
+                Does::Goes | Does::Stops { .. } => {
+                    let [phase, stands] = d.going.span(now);
+                    let to = phase.saturating_add(GONE_ON).min(d.course.within);
+                    let on = d.going.over([phase, to.max(stands)]);
+                    let near = way::while_near(&d.going.make, on.poses(), q, room)?;
+                    now + near - phase + d.going.late(now) + way::AHEAD
+                }
+            },
+        };
+        (now < until).then_some(until)
     }
 
     /// Whether anything is driven or was just put down, or goes from stop to stop: what is written then is asked of
@@ -1276,6 +1424,9 @@ impl Engine {
         now: Micros,
     ) {
         self.drives_again(live, slots, now);
+        if !self.road.on.is_empty() || !self.lines.is_empty() || !self.road.holds.is_empty() {
+            self.drives_hold(live, c, now);
+        }
         if self.road.on.is_empty() && self.road.parked.is_empty() {
             return;
         }
@@ -1311,10 +1462,21 @@ impl Engine {
                 d.looks = Looks::No;
                 d.does(Does::Stops { on: None });
             }
+            // The same of one that goes on meanwhile: it goes to the end of the way it is on.
+            if let Looks::On(i) = d.looks
+                && !self.waiting.contains_key(&i)
+                && !self.road.found.contains_key(&i)
+            {
+                d.looks = Looks::No;
+            }
             self.drive_looks(live, c, town, (id, &mut d), now);
             if d.ends {
                 match self.drive_ends(live, slots, id, &d, now) {
                     Ok(()) => {
+                        // It came to its end before it stood for a steer elsewhere: that is asked again from there.
+                        if let Looks::Ask(_, Some(i)) = d.looks {
+                            self.rerun.extend(self.waiting.remove(&i));
+                        }
                         self.road.down.insert(id, d);
                         continue;
                     }
@@ -1547,6 +1709,93 @@ impl Engine {
         Ok(())
     }
 
+    /// Thing `id`, on its way, goes on along `poses` from the end of it, as `order` says: its course laid on and written.
+    /// Not where it is about to stand at that end already, nor where what it would then book is not free: false.
+    #[allow(clippy::too_many_arguments)]
+    fn goes_on(
+        &mut self,
+        live: &Tree,
+        c: &Controller,
+        slots: &mut Slots,
+        (id, order): (Id, Order),
+        poses: &[Pose],
+        now: Micros,
+        (cause, actor): (Cause, Actor),
+    ) -> R<bool> {
+        self.look_upon(live, c, now);
+        // One that has given up its way meanwhile, for whoever was in it, is put down where it stands.
+        let stops = |d: &Drive| d.ends || matches!(d.order.does, Does::Stops { .. });
+        if self.road.on.get(&id).is_none_or(stops) {
+            return Ok(false);
+        }
+        let Some(mut d) = self.road.on.remove(&id) else {
+            return Ok(false);
+        };
+        let went = self.laid_on(c, id, &d, poses, now);
+        let Some((course, table, gone)) = went else {
+            self.road.on.insert(id, d);
+            return Ok(false);
+        };
+        let was = std::mem::replace(&mut d.course, course);
+        let order = Order {
+            does: d.order.does,
+            ..order
+        };
+        let what = vec![
+            set(id, F_COURSE, d.course.to_value()),
+            set(id, F_STEER, order.to_value()),
+        ];
+        let written = entry(live, id, what, now, cause, actor)
+            .and_then(|e| slots.drives(id, &d.course).map(|()| e));
+        let done = match written {
+            Ok(e) => {
+                self.out.push(e);
+                (d.going.table, d.order) = (table, order);
+                // Its own time is counted from where its course begins now; the ground from here on is judged anew.
+                let [phase, _] = d.going.span(now);
+                d.judged.1 = (d.judged.1 - gone).min(phase);
+                (d.looks, d.unwritten) = (Looks::No, false);
+                self.road.spans.1.remove(&id);
+                Ok(true)
+            }
+            Err(r) => {
+                d.course = was;
+                Err(r)
+            }
+        };
+        self.road.on.insert(id, d);
+        done
+    }
+
+    /// The course of `d`, which is thing `id`, with `poses` laid on from its end, its table, and how much of the time of
+    /// its own it had counted falls away. None where it is too late for that, or what it would book then is not free.
+    fn laid_on(
+        &self,
+        c: &Controller,
+        id: Id,
+        d: &Drive,
+        poses: &[Pose],
+        now: Micros,
+    ) -> Option<(Course, Table, Micros)> {
+        let table = &d.going.table;
+        let [phase, stands] = d.going.span(now);
+        // One that brakes or stands does so where it was to; one that goes has two steps to go as it was.
+        let brakes = table.clock.is_some_and(|k| k.to == 0);
+        let by = if brakes { stands } else { phase + way::AHEAD };
+        let height = |p| d.ground.height(p);
+        let on = way::join(&d.course, table, by, poses, &d.going.make, height)?;
+        let on = way::since(&on, &on.load().ok()?, now - KEPT);
+        let going = Moving {
+            table: on.load().ok()?,
+            ..d.going.clone()
+        };
+        let [is, by] = going.span(now);
+        let books = going.over([is, by]);
+        let clear = |(_, p): (Micros, Pose)| d.ground.clear(&going.make, p);
+        let free = brakes || (self.met(c, id, &books, now).is_none() && books.poses().all(clear));
+        free.then_some((on, going.table, phase - is))
+    }
+
     /// `a`, a steer, stop or land of driven thing `id`.
     pub(super) fn drive_act(
         &mut self,
@@ -1609,11 +1858,19 @@ impl Engine {
         }
         let to = crate::carrier::point(&a.params)?;
         let m = |v: i64| v as f64 / 1e6;
-        // Under way it brakes first, and the way there is searched from where it then stands.
+        // Under way it goes on there from the end of its way, when it is about to come to that and does not turn back for
+        // it; else it brakes first, and the way there is searched from where it then stands.
         let moving = self.road.on.get(&id).map(|d| d.going.at(now));
-        let from = moving.unwrap_or(driven.at);
+        let on = self
+            .road
+            .on
+            .get(&id)
+            .is_some_and(|d| d.looks == Looks::On(a.id));
+        let onward = self.road.on.get(&id).and_then(|d| d.on_from(to, now));
+        let from = onward.or(moving).unwrap_or(driven.at);
         let far = |k: usize| i128::from(to[k] - from.at[k]) * i128::from(to[k] - from.at[k]);
-        if far(0) + far(1) > i128::from(STEER_RANGE) * i128::from(STEER_RANGE) {
+        // Asked once: a way on that has come back was within it from the end it goes on from.
+        if !on && far(0) + far(1) > i128::from(STEER_RANGE) * i128::from(STEER_RANGE) {
             return Err(refusal(
                 "out-of-bounds",
                 format!(
@@ -1639,7 +1896,26 @@ impl Engine {
                 ),
             ));
         }
-        let Some((asked, found)) = found.filter(|(p, _)| *p == from) else {
+        let order = Order {
+            by: a.body,
+            to,
+            does: Does::Goes,
+            ways: 0,
+        };
+        let by = (Cause::Intent(a.id), Actor::Soul(a.soul));
+        if on
+            && let Some((_, Found::Way(poses))) = &found
+            && self.goes_on(live, c, slots, (id, order), poses, now, by)?
+        {
+            return Ok(());
+        }
+        // A way on that came too late is as one that never came; that there is none holds as long as it is on its way.
+        let of_use = |(p, f): &(Pose, Found)| match (on, f) {
+            (true, Found::Way(_)) => false,
+            (true, _) => true,
+            (false, _) => *p == from,
+        };
+        let Some((asked, found)) = found.filter(of_use) else {
             if self.road.off {
                 return Err(refusal("way-search-off", "no way can be searched for now"));
             }
@@ -1651,10 +1927,20 @@ impl Engine {
                         format!("{} is stopping; next: ask again once it stands", show(id)),
                     ));
                 }
-                d.looks = Looks::Ask(to, Some(a.id));
-            } else {
+                // The way on is searched once: one that came back too late to be laid on is not asked for so again.
+                d.looks = match onward {
+                    Some(_) if !on => Looks::On(a.id),
+                    _ => Looks::Ask(to, Some(a.id)),
+                };
+            }
+            let stands = !self.road.on.contains_key(&id);
+            if stands || onward.is_some() && !on {
                 let mut ground = self.ground_for(town, id, &driven.make, from)?;
                 ground.about = self.standing_about(live, c, id, town, now);
+                // They got on where it set off, not at the end of its way: there they step off as anywhere.
+                if let Some(d) = self.road.on.get(&id) {
+                    ground.from = d.ground.from;
+                }
                 let seek = Seek::new(ground, driven.make, from, to);
                 self.road.ask(id, Some(a.id), (from, to), seek);
             }
@@ -1663,14 +1949,7 @@ impl Engine {
         };
         let refused = match found {
             Found::Way(poses) => {
-                let order = Order {
-                    by: a.body,
-                    to,
-                    does: Does::Goes,
-                    ways: 0,
-                };
                 let what = (id, driven.make, order);
-                let by = (Cause::Intent(a.id), Actor::Soul(a.soul));
                 match self.set_off(live, c, slots, town, what, &poses, now, by) {
                     Ok(()) => return Ok(()),
                     Err(r) => r,
@@ -1701,7 +1980,7 @@ impl Engine {
             Found::None(near) => {
                 let size = [0, 1].map(|k| driven.make.half[k] * 2);
                 let next = near.map_or_else(
-                    || "it has no room to move off from where it stands; next: rise, and wheel it to open ground".to_owned(),
+                    || "it has no room to move off now: something or somebody stands too close to it; next: have them make room, or rise and wheel it to open ground".to_owned(),
                     |p| {
                         if p == asked.at {
                             return "no way nearer than where it stands was found; next: rise, and go on on foot".to_owned();
@@ -1716,7 +1995,7 @@ impl Engine {
                 refusal(
                     "no-way-for-its-size",
                     format!(
-                        "from ({:.1}, {:.1}) m there is no way to ({:.1}, {:.1}) m wide and level enough for {} ({:.1} m by {:.1} m): {next}",
+                        "from ({:.1}, {:.1}) m there is no way to ({:.1}, {:.1}) m wide and level enough for {} ({:.1} m by {:.1} m; it needs a way {:.1} m wide, so that its riders can step off beside it): {next}",
                         m(asked.at[0]),
                         m(asked.at[1]),
                         m(to[0]),
@@ -1724,16 +2003,28 @@ impl Engine {
                         show(id),
                         m(size[0]),
                         m(size[1]),
+                        m(driven.make.lane()),
                     ),
                 )
             }
         };
-        // One that braked for this steer stands on its way: it is put down there.
+        // One that braked for this steer stands on its way: it is put down there. One that went on goes to the end of it.
         if let Some(d) = self.road.on.get_mut(&id) {
             d.looks = Looks::No;
-            d.does(Does::Stops { on: None });
+            if !on {
+                d.does(Does::Stops { on: None });
+            }
         }
-        Err(refused)
+        Err(match on {
+            true => Refusal {
+                detail: format!(
+                    "{}; meanwhile it goes on to where it was steered",
+                    refused.detail
+                ),
+                ..refused
+            },
+            false => refused,
+        })
     }
 
     /// The ways asked for since the last call, to be searched off the clock.
@@ -1782,6 +2073,20 @@ impl Engine {
             let Some(n) = live.node(h) else { continue };
             if order_of(n.fields()).is_some() {
                 self.drive_restored(live, slots, town, n.id());
+            }
+            // Whoever was kept standing is so still, or says at the next tick that it is not.
+            if let Some(Value::Map(m)) = n.fields().get(&F_LETS_BY)
+                && !m.is_empty()
+            {
+                let when = |k: u64| m.get(&k).and_then(as_int);
+                let by = m.get(&1).and_then(|v| read_id(v).ok()).unwrap_or(n.id());
+                let hold = Hold {
+                    by,
+                    since: when(2).unwrap_or(now),
+                    until: when(3),
+                    said: Some((by, when(3))),
+                };
+                self.road.holds.insert(n.id(), hold);
             }
         }
         for id in self.road.on.keys().copied().collect::<Vec<_>>() {
@@ -1887,7 +2192,9 @@ impl Road {
                     let seek = Seek::new(d.ground.clone(), d.going.make.clone(), from, to);
                     self.ask(id, Some(intent), (from, to), seek);
                 }
-                Looks::Out(Some(intent)) if intent != later => d.looks = Looks::No,
+                Looks::Out(Some(intent)) | Looks::On(intent) if intent != later => {
+                    d.looks = Looks::No;
+                }
                 _ => {}
             }
         }

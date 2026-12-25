@@ -20,6 +20,8 @@ use sim::controller::Controller;
 use sim::slots::{PLACE_JUDGING, PLACE_NO_GROUND, PlaceAt, Slots};
 use sim::walk::town::Town;
 
+mod filed_tests;
+
 /// One thing of the world: its name, its kind (`wall`, or a file of `content/kinds`), its place on the ground, mm, its
 /// turn, millidegrees, and its boxes.
 #[derive(Clone)]
@@ -285,7 +287,7 @@ impl World {
             &self.c,
             &tree,
             &self.entries,
-            moved,
+            (moved, &BTreeSet::new()),
         );
         let judged = self.judge(&again, false);
         again.extend(judged);
@@ -356,13 +358,14 @@ fn a_creators_seat_by_a_door_between_two_rooms_is_taken_from_its_own_side() {
             let mut edit = super::Projection(
                 vec![(
                     Ref::Node(thing),
-                    vec![(at, Ref::Node(floor))],
+                    vec![(at, Ref::Node(floor), 0)],
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
                 None,
             );
             edit.passages(&town.view(), reach)
@@ -1198,9 +1201,10 @@ fn eden_judging_cost_a_tick() {
                 {
                     continue;
                 }
-                let moved = BTreeSet::from([*thing]);
+                let (moved, none) = (BTreeSet::from([*thing]), BTreeSet::new());
                 let tree = w.town.tree.frozen();
-                let again = follow(&mut w.slots, &mut w.town, &w.c, &tree, &w.entries, &moved);
+                let (slots, town) = (&mut w.slots, &mut w.town);
+                let again = follow(slots, town, &w.c, &tree, &w.entries, (&moved, &none));
                 // Following it is as on main; judging is what this bounds, timed alone.
                 let (_, took) = w.judge_timed(&again, false, GROUND_LOOKS);
                 firsts.push(took);

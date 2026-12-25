@@ -9,7 +9,7 @@ const WATER: u64 = 28;
 
 /// A made-up stand of six places, with water in it. `swap` takes two things: one in the hand and one that lies here.
 /// `fill` pours into a jug near it, `draw` walks to a jug and pours from it, `rest` puts one down in a place that takes
-/// anything, `hook` in one that takes jugs alone, and `smash` leaves nothing of it.
+/// anything, `hook` in one that takes jugs alone, and `smash` leaves nothing of it. `polish` changes the stand alone.
 const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
   "motion": { "how": "fixed" }, "loose": { "ever": true },
   "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
@@ -58,6 +58,8 @@ const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner
         "anchor": "me", "order": "nearest", "rank": 1 } } },
       "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
       "effects": [{ "change": "reparent", "what": { "arg": "jug" }, "into": "hook", "event": "hooked" }] },
+    "polish": { "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "set", "field": "water", "to": 1, "event": "polished" }] },
     "smash": { "who": "anyone", "starts": "act",
       "takes": { "jug": { "type": "thing", "select": { "of": "things", "kind": "test:jug", "in": "here",
         "anchor": "me", "order": "nearest", "rank": 1 } } },
@@ -70,6 +72,41 @@ const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "
   "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } }, "geometry": { "bounds_mm": [150, 200, 150] },
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
+
+/// A made-up perch with a seat and a role.
+const PERCH: &str = r#"{ "format": "souls-entry/1", "kind": "test:perch", "owner": "thing",
+  "motion": { "how": "fixed" }, "loose": { "ever": true },
+  "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
+    "audience": { "rule": "everyone" } } },
+  "links": { "player": { "n": 1, "from": "soul", "most": 1, "audience": { "rule": "everyone" } } },
+  "points": { "front": { "role": "stand", "at_mm": [0, 0, 480], "yaw_mdeg": 180000 } },
+  "slots": { "seat": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 470, 0], "stand": "front" } },
+  "geometry": { "bounds_mm": [360, 475, 360] },
+  "forms": {
+    "sit": { "who": "anyone", "starts": "act",
+      "takes": { "seat": { "type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me",
+        "order": "nearest", "rank": 1 } } },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
+      "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }] },
+    "get_up": { "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "rise" }],
+      "effects": [{ "change": "reparent", "what": "actor", "into": "here", "event": "got_up" }] },
+    "join": { "who": "anyone", "starts": "act", "needs": [{ "need": "unlinked", "link": "player" }], "steps": [],
+      "effects": [{ "change": "link", "link": "player", "from": "actor", "event": "joined" }] },
+    "leave": { "who": { "link": "player" }, "starts": "act", "needs": [{ "need": "linked", "link": "player" }],
+      "steps": [], "effects": [{ "change": "unlink", "link": "player", "from": "actor", "event": "left" }] },
+    "polish": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "set", "field": "water", "to": 1, "event": "polished" }] } } }"#;
+/// A bell that stands beside a seat: its form seats the asker there.
+const BELL: &str = r#"{ "format": "souls-entry/1", "kind": "test:bell", "owner": "thing",
+  "motion": { "how": "one_hand" }, "loose": { "ever": true },
+  "points": { "grip": { "role": "grip", "at_mm": [0, 30, 0] } }, "geometry": { "bounds_mm": [60, 60, 60] },
+  "forms": { "sit_by": { "who": "anyone", "starts": "act",
+    "takes": { "seat": { "type": "slot", "select": { "of": "free_slots", "in": "parent", "anchor": "this",
+      "order": "nearest", "rank": 1 } } },
+    "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+    "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
+    "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }] } } }"#;
 
 /// A kind the world's creator defines: a pot that holds water, in a timed field. No form lists it.
 const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner": "thing",
@@ -124,6 +161,7 @@ pub(super) async fn room_of(
         "containers/hollow_stump.json",
         "containers/wall_niche.json",
         "furniture/display_case.json",
+        "rest/sleeping_mat.json",
     ] {
         let to = shipped.join(Path::new(file).file_name().unwrap());
         std::fs::copy(root.join(file), to).unwrap();
@@ -670,6 +708,244 @@ async fn a_thing_moved_before_the_act_lands_is_asked_again() {
         "{got:?}"
     );
     assert_eq!(r.places(), put, "it stays where it was put");
+}
+
+/// A thing given to an act is asked whose it is, like the act's own thing: one private to another is not taken by the
+/// body's own forms, not taken out of a thing that is everybody's, and nothing is poured out of it or into it; and not
+/// one made private on the way. The world picks another where there is one. Its owner takes it by the same forms.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thing_given_to_an_act_is_asked_whose_it_is() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let mug = "eden:coffee_mug";
+    let mut r = room(
+        "named-whose",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("shut", "eden:chest", At::Ground(-26, 27)),
+            ("barrel", "eden:barrel", At::Ground(-28, 32)),
+            ("mug", mug, At::Ground(-29, 31)),
+            ("plain", mug, At::Ground(-30, 31)),
+            ("there", mug, At::In("stand", 1)),
+            ("locked_up", mug, At::In("shut", 0)),
+            ("jug", "test:jug", At::Ground(-30, 28)),
+            ("far_jug", "test:jug", At::Ground(-30, 56)),
+        ],
+    )
+    .await;
+    let other = r.w.souls[1];
+    for thing in ["mug", "barrel", "there", "jug", "locked_up"] {
+        r.set(thing, F_OWNER, other.to_value()).await;
+        r.set(thing, F_ACCESS, Value::Uint(2)).await;
+    }
+    let whose = format!(
+        "Soul {}'s and private; next: ",
+        replica::world_model::show(other)
+    );
+    let private = "object.private";
+    r.refused("eden:take", "mug", &[], private, "");
+    r.refused("eden:pick_up", "me", &[("thing", "mug")], private, &whose);
+    r.refused("eden:push", "me", &[("thing", "barrel")], private, &whose);
+    // One in a closed chest is a thing that never was, whoever's it is.
+    let locked = [("thing", "locked_up")];
+    r.refused("eden:pick_up", "me", &locked, "thing-missing", "");
+    // Before any walk: the Soul stays where it stands, 12 m off. With none named the world passes over it for another.
+    r.walk(0, -30, 40);
+    let stood = r.stands(0);
+    r.refused("test:draw", "stand", &[("jug", "jug")], private, &whose);
+    assert_eq!(r.stands(0), stood, "no walk");
+    r.done(0, "test:draw", "stand", &[]);
+    assert_eq!(r.places()["far_jug"].2, Some(int(4)), "drawn there");
+    r.walk(0, -30, 29);
+    r.refused(
+        "test:take_off",
+        "stand",
+        &[("thing", "there")],
+        private,
+        &whose,
+    );
+    for form in ["test:draw", "test:fill", "test:smash"] {
+        r.refused(form, "stand", &[("jug", "jug")], private, &whose);
+        // The world's own pick, with no other near.
+        r.refused(form, "stand", &[], private, &whose);
+    }
+    r.refused("test:take_off", "stand", &[], private, &whose);
+    // Nobody's to ask.
+    r.set("jug", F_OWNER, Value::Uint(0)).await;
+    let nobodys = "it is private; next: choose another";
+    r.refused("test:draw", "stand", &[("jug", "jug")], private, nobodys);
+    r.set("jug", F_OWNER, other.to_value()).await;
+    // One nobody marked, by the same form; its owner's, by its owner.
+    r.done(0, "eden:pick_up", "me", &[("thing", "plain")]);
+    r.holds(0, "plain");
+    r.done(1, "eden:pick_up", "me", &[("thing", "mug")]);
+    r.holds(1, "mug");
+    r.done(1, "hands:set-down", "mug", &[]);
+    r.walk(1, -29, 29);
+    r.done(1, "test:draw", "stand", &[("jug", "jug")]);
+    r.done(1, "test:take_off", "stand", &[]);
+    r.holds(1, "there");
+}
+
+/// The same asked again as the act lands: a jug made private to another while a Soul walks to it is not poured from, and
+/// a mug not taken. The act's own thing too: a stand made private by then is not changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thing_made_private_before_the_act_lands_is_asked_again() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let mut r = room(
+        "named-whose-later",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("jug", "test:jug", At::Ground(-32, 27)),
+            ("there", "eden:coffee_mug", At::In("stand", 1)),
+        ],
+    )
+    .await;
+    let other = r.w.souls[1];
+    for (form, key, thing) in [
+        ("test:draw", "jug", "jug"),
+        ("test:take_off", "thing", "there"),
+        ("test:polish", "", "stand"),
+    ] {
+        r.walk(0, -30, 44);
+        let before = r.places();
+        let named = [(key, thing)];
+        let named = if key.is_empty() { &[][..] } else { &named[..] };
+        let (args, on) = (r.args(named), r.made["stand"]);
+        r.hands[0].send(form, on, args);
+        // (on its way: 17 m to walk)
+        pass(&r.w, Duration::from_secs(3));
+        r.set(thing, F_OWNER, other.to_value()).await;
+        r.set(thing, F_ACCESS, Value::Uint(2)).await;
+        let got = socket_end(&mut r.hands[0].s);
+        println!("named: {form} of one made private: {got:?}");
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "object.private"),
+            "{got:?}"
+        );
+        assert_eq!(r.places(), before, "nothing taken, nothing poured");
+    }
+}
+
+/// A place to sit or lie on that is made private on the way is not taken: refused, the body stands on the ground, whether
+/// the place is of the act's own thing or of another. Once it is anyone's again the same act seats it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_place_made_private_before_the_body_is_in_it_is_not_taken() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let mut r = room_of(
+        "named-whose-seat",
+        &[("perch", PERCH), ("bell", BELL)],
+        &[
+            ("perch", "test:perch", At::Ground(-30, 27)),
+            ("bell", "test:bell", At::Ground(-31, 27)),
+            ("mat", "eden:sleeping_mat", At::Ground(-33, 27)),
+        ],
+    )
+    .await;
+    let other = r.w.souls[1];
+    for (form, on, marked) in [
+        ("test:sit", "perch", "perch"),
+        ("test:sit_by", "bell", "perch"),
+        ("eden:lie", "mat", "mat"),
+    ] {
+        r.walk(0, -30, 44);
+        let (args, node) = (r.args(&[]), r.made[on]);
+        r.hands[0].send(form, node, args);
+        // (on its way: 17 m to walk)
+        pass(&r.w, Duration::from_secs(3));
+        r.set(marked, F_OWNER, other.to_value()).await;
+        r.set(marked, F_ACCESS, Value::Uint(2)).await;
+        let got = socket_end(&mut r.hands[0].s);
+        println!("named: {form} at one made private: {got:?}");
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "object.private"),
+            "{form}: {got:?}"
+        );
+        let next = "next: ask its owner, or choose another";
+        assert!(got.detail.ends_with(next), "{got:?}");
+        pass(&r.w, Duration::from_secs(3));
+        assert_eq!(r.stands(0).0, Some(r.w.ground), "{form}: it stands");
+        r.set(marked, F_ACCESS, Value::Uint(1)).await;
+        r.done(0, form, on, &[]);
+        assert_eq!(r.stands(0).0, Some(r.made[marked]), "{form}: in its place");
+        if marked == "perch" {
+            r.done(0, "eden:stand", "me", &[]);
+        }
+    }
+}
+
+/// On ground that is another's alone a Soul's own body stays its own: it does the body's forms and picks up its own mug.
+/// What the place holds stays the owner's, a mug nobody marked that the Soul let go of there too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_is_its_souls_own_on_anothers_ground() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let mug = "eden:coffee_mug";
+    let mut r = room(
+        "named-own-body",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("mine", mug, At::Ground(-30, 31)),
+            ("held", mug, At::Ground(-29, 31)),
+            ("theirs", mug, At::Ground(-31, 31)),
+        ],
+    )
+    .await;
+    let [me, other] = [0, 1].map(|n| r.w.souls[n]);
+    r.made.insert("ground", r.w.ground);
+    r.set("mine", F_OWNER, me.to_value()).await;
+    r.done(0, "eden:take", "held", &[]);
+    r.set("ground", F_OWNER, other.to_value()).await;
+    r.set("ground", F_ACCESS, Value::Uint(2)).await;
+    let private = "object.private";
+    r.done(0, "eden:nod", "me", &[]);
+    r.refused("eden:pick_up", "me", &[("thing", "theirs")], private, "");
+    r.refused("eden:take", "theirs", &[], private, "");
+    r.refused("test:rest", "stand", &[("jug", "held")], private, "");
+    r.done(0, "eden:pick_up", "me", &[("thing", "mine")]);
+    r.holds(0, "mine");
+    r.done(0, "hands:set-down", "held", &[]);
+    r.refused("eden:pick_up", "me", &[("thing", "held")], private, "");
+}
+
+/// Leaving is never refused for whose the thing or the place is by then: on ground that has become another's alone a Soul
+/// gives up its role at a thing and gets up from it, by the thing's own form, by the body's and by a bare `rise` aimed at
+/// it. What else the thing does is its owner's, sitting down again too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leave_is_taken_whoever_the_thing_is_by_then() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let perch = At::Ground(-30, 27);
+    let mut r = room_of(
+        "private-leave",
+        &[("perch", PERCH)],
+        &[("perch", "test:perch", perch)],
+    )
+    .await;
+    let other = r.w.souls[1];
+    r.made.insert("ground", r.w.ground);
+    r.set("ground", F_OWNER, other.to_value()).await;
+    let seat = r.made["perch"];
+    let private = "object.private";
+    for way in ["test:get_up", "eden:stand", "eden:rise"] {
+        r.set("ground", F_ACCESS, Value::Uint(1)).await;
+        r.done(0, "test:sit", "perch", &[]);
+        r.done(0, "test:join", "perch", &[]);
+        assert_eq!(r.stands(0).0, Some(seat), "sits");
+        r.set("ground", F_ACCESS, Value::Uint(2)).await;
+        r.refused("test:polish", "perch", &[], private, "");
+        r.done(0, "test:leave", "perch", &[]);
+        r.done(
+            0,
+            way,
+            if way == "eden:stand" { "me" } else { "perch" },
+            &[],
+        );
+        assert_eq!(r.stands(0).0, Some(r.w.ground), "{way}: up");
+        // Up already, it is no leave any more.
+        r.refused("test:get_up", "perch", &[], private, "");
+        r.refused("test:sit", "perch", &[], private, "");
+        r.refused("test:join", "perch", &[], private, "");
+    }
 }
 
 /// A barrel is pushed, never carried: no form takes it into the hand but one that needs to push it.
