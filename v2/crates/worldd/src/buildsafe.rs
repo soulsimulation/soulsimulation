@@ -1213,13 +1213,14 @@ fn not_placed(r: sim::walk::town::NotPlaced) -> replica::edit::Refused {
 impl Moving {
     /// Clock thread: a shared map basis, never a geometry build or whole-tree copy. The first offer, at boot before the
     /// first tick, also hands the edit checker a memory copy of the town to seed its own with (#3743).
-    /// `tick` is the tick whose bodies these are: the snapshot is that tick's.
-    pub fn offer_map(&self, bodies: &Bodies, version: u64, tick: u64) {
+    /// `tick` is the tick whose bodies these are: the snapshot is that tick's. Gives the one it takes the place of, often
+    /// the last to hold the ground from before an edit of land, for its caller to let go of off the clock (#10541).
+    pub fn offer_map(&self, bodies: &Bodies, version: u64, tick: u64) -> Option<Arc<BodySnapshot>> {
         // Seeded already and nobody asked since the last: nothing to build (S10).
         if self.3.load(Ordering::Acquire) && !self.4.wanted.swap(false, Ordering::AcqRel) {
-            return;
+            return None;
         }
-        self.build(bodies, version, tick);
+        Some(self.build(bodies, version, tick))
     }
 
     /// Clock thread, as it stops (its queue to the checker dropped, for any reason): no snapshot comes any more, so a
@@ -1258,7 +1259,7 @@ impl Moving {
         self.4.wanted.store(true, Ordering::Release);
     }
 
-    fn build(&self, bodies: &Bodies, version: u64, tick: u64) {
+    fn build(&self, bodies: &Bodies, version: u64, tick: u64) -> Arc<BodySnapshot> {
         if !self.3.swap(true, Ordering::AcqRel) {
             let town = bodies.town.duplicate();
             let mut taken = self.1.lock().unwrap_or_else(|e| e.into_inner());
@@ -1281,7 +1282,7 @@ impl Moving {
                 (size != Size::Standard).then_some((id, size))
             })
             .collect();
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(BodySnapshot {
+        let now = Arc::new(BodySnapshot {
             bodies: Arc::new(moving(bodies)),
             classes,
             movers: bodies
@@ -1292,9 +1293,14 @@ impl Moving {
                 .collect(),
             map: Some(map),
         });
+        let was = std::mem::replace(
+            &mut *self.0.lock().unwrap_or_else(|e| e.into_inner()),
+            now,
+        );
         let mut built = self.4.built.lock().unwrap_or_else(|e| e.into_inner());
         *built = (*built).max(tick);
         self.4.done.notify_all();
+        was
     }
 
     /// Edit checker: the bodies as the clock had them at tick `need` or later (S10): a check job's sending tick. With

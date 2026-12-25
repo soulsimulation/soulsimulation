@@ -93,6 +93,8 @@ struct World {
     ground: Id,
     records: Records,
     copy: Copy,
+    /// The parts it took, as its log has them.
+    log: Vec<Vec<u8>>,
 }
 
 impl World {
@@ -112,6 +114,7 @@ impl World {
             ground: Id::new(root.scope(), 10).unwrap(),
             records: Records::default(),
             copy: Copy::default(),
+            log: Vec::new(),
         };
         w.create(
             root,
@@ -179,7 +182,9 @@ impl World {
             (1, Value::Bytes(self.header_hash.clone())),
             (2, Value::Array(vec![e.to_value()])),
         ]));
-        self.replica.apply_bytes(&encode(&v).unwrap())?;
+        let part = encode(&v).unwrap();
+        self.replica.apply_bytes(&part)?;
+        self.log.push(part);
         self.seq += 1;
         Ok(())
     }
@@ -556,7 +561,8 @@ fn a_refused_change_is_not_what_a_later_one_gives() {
 }
 
 /// #10197: two copies of a world take one land edit, and its undo: they hold one ground, and each one's hashes are those
-/// worked out from nothing. So after a small field beside the ground changed, land was laid on and taken off (#10541).
+/// worked out from nothing. So after a small field beside the ground changed, land was laid on and taken off (#10541);
+/// and a world that reads the log again, alone, comes to the same records.
 #[test]
 fn copies_that_take_one_change_share_its_ground_and_hash_alike() {
     let mut w = World::new(Audience::Everyone, true, ground(8, &hills));
@@ -566,8 +572,10 @@ fn copies_that_take_one_change_share_its_ground_and_hash_alike() {
         header_hash: w.header_hash.clone(),
         records: Records::default(),
         copy: Copy::default(),
+        log: Vec::new(),
         ..w
     };
+    let mut again = w.replica.frozen();
     let one = |a: &World, b: &World| {
         let of = |w: &World| {
             let t = w.replica.tree();
@@ -598,6 +606,12 @@ fn copies_that_take_one_change_share_its_ground_and_hash_alike() {
         assert_eq!(w.seal().hashes(), other.seal().hashes());
     }
     assert!(shared > 0, "no change was made once for both");
+    // The copies are past all but its last changes: it makes the others by itself.
+    for part in &other.log {
+        again.apply_bytes(part).unwrap();
+    }
+    let sealed = again.tree_for_seal().seal().unwrap();
+    assert_eq!(sealed.hashes(), other.seal().hashes());
 }
 
 /// #10197: the copies of a world share one ground, and an edit gives those that take it another. One that reads on, on
