@@ -55,7 +55,7 @@ const shaderOf = (m: THREE.Material) => { const s = { uniforms: {}, vertexShader
 test('the hills round a green world stay one ring of 1,152 triangles on a phone, with the strip that joins it to the land, and nothing lies behind them (#10677)', () => {
   const layer = new WorldEntityLayer((p: string) => p) as unknown as { model: unknown; horizon: THREE.Mesh; buildHorizon(): void }, tris = () => { const n: number[] = []; layer.horizon.traverse((o) => n.push((o as THREE.Mesh).geometry.index!.count / 3)); return n; };
   layer.model = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'green', state: { ground: { palette: 'grass' } } as never }); layer.buildHorizon(); layer.buildHorizon(); assert.deepEqual(tris(), [1152 + 4096]); assert.doesNotMatch(shaderOf(layer.horizon.material as THREE.Material), /texture2D/);
-  location.search = '?quality=full'; try { layer.buildHorizon(); assert.deepEqual(tris(), [8064, 4608]); for (const m of [layer.horizon, layer.horizon.children[0] as THREE.Mesh]) assert.match(shaderOf(m.material as THREE.Material), /float wood = /, 'woods on green land, and they go on past the hills'); } finally { location.search = '?quality=phone'; }
+  location.search = '?quality=full'; try { layer.buildHorizon(); assert.deepEqual(tris(), [8064 + 4096, 4608]); for (const m of [layer.horizon, layer.horizon.children[0] as THREE.Mesh]) assert.match(shaderOf(m.material as THREE.Material), /float wood = /, 'woods on green land, and they go on past the hills'); } finally { location.search = '?quality=phone'; }
 });
 
 test('far-land/1: a large world\'s sea is let go before the view ends, a world of today\'s size keeps its water (#10314)', () => {
