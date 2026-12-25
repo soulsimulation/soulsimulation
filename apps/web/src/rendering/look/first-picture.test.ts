@@ -6,9 +6,13 @@ import { SkyLight } from './environment/sky-light.ts';
 import { FirstPicture, linkRest, plainly, programThere, type Whole } from './first-picture.ts';
 import { GroundDetail } from './ground/detail.ts';
 import { ScenePasses } from './scene-passes.ts';
-import { WorldPost, sceneFinish } from '../WorldLook.ts';
+import { pageTarget, WorldPost, sceneFinish } from '../WorldLook.ts';
 import { resolveLook } from './record.ts';
 import { LookNext } from './runtime.ts';
+import { GroundLight, type GroundLightNow } from './ground-light.ts';
+import { quiet } from './ground/stones.ts';
+import { registerLookFrame } from './registry.ts';
+import { arrivalMark } from '../../arrival-marks.ts';
 import './index.ts';
 import { compileSceneAsync } from '../../gen-mesh/texture-budget.ts';
 
@@ -192,4 +196,48 @@ void test('a full-screen material is asked for beside the page, for the very tar
   const { seen, renderer } = canvas(), material = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, toneMapped: false }), to = new THREE.WebGLRenderTarget(4, 4), quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(9, 3)), material), flat = new THREE.Scene(); quad.frustumCulled = false; flat.add(quad);
   assert.equal(programThere(renderer, material, to), false); assert.equal(programThere(renderer, material, to), false); assert.deepEqual([seen.linked, seen.held, renderer.getRenderTarget()], [1, 0, null]);
   seen.ready = true; assert.equal(programThere(renderer, material, to), true); renderer.setRenderTarget(to); renderer.render(flat, new THREE.Camera()); assert.deepEqual([seen.linked, seen.held], [1, 0]);
+});
+
+void test('drawn roughly, what has no program is neither asked for nor missed, what is still being made neither; what the driver has only to finish is', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), to = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType }), into = () => { renderer.setRenderTarget(to); renderer.render(scene, camera); renderer.setRenderTarget(null); };
+  for (let i = 0; i < 6; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
+  seen.ready = true; into(); const { linked } = seen, new1 = new THREE.MeshPhongMaterial(), new2 = new THREE.MeshToonMaterial(); first.attach(renderer);
+  for (const m of [new1, new2, new2]) scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); const before = seen.drawn;
+  first.frame(); let whole = first.roughly(into); first.over(); assert.equal(seen.linked, linked, 'nothing new is asked for'); let n = 0; while (!whole && n < 9) { n++; first.frame(); whole = first.roughly(into); first.over(); } assert.ok(whole && n > 0 && n < 9, `${n}: a few at a time`); assert.ok(seen.drawn > before); assert.equal(seen.held, 0);
+  seen.ready = false; first.frame(); assert.equal(first.whole(into), false, 'the whole of it asks'); first.over(); assert.ok(seen.linked > linked); first.frame(); assert.equal(first.roughly(into), true, 'three things of two programs that are being made'); first.over(); assert.equal(seen.held, 0);
+  seen.ready = true; for (n = 0, whole = false; !whole && n < 9; n++) { first.frame(); whole = first.whole(into); first.over(); } assert.ok(whole); first.detach();
+});
+
+void test('the map from above is drawn into the page\'s own kind of target, for which the driver has finished the programs already', () => {
+  const took: number[] = [];
+  for (const own of [false, true]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), page = own ? pageTarget(renderer, 64, 64, false) : new THREE.WebGLRenderTarget(64, 64, { type: THREE.HalfFloatType }), hemi = new THREE.HemisphereLight(); scene.add(hemi);
+    for (let i = 0; i < 12; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.position.set(i % 4, 0, i >> 2); scene.add(o); } scene.updateMatrixWorld(true);
+    seen.ready = true; begin(first, renderer); let n = 0; do { first.frame(); first.drawing(scene); renderer.setRenderTarget(page); renderer.render(scene, camera); renderer.setRenderTarget(null); first.drawing(null); } while (!first.over() && ++n < 40); assert.ok(n < 40);
+    const light = new GroundLight(), now = { renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(1, 0, 0), light: { sun: scene.children[0], baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, lamps: 1, walls: 1, across: 128, cut: 2.4, roof: 6, high: 60 }, lamps: null, shell: null, groundHeight: () => -1, whole: first.whole } as unknown as GroundLightNow;
+    assert.equal(light.there(renderer), true); for (n = 0; ; n++) { first.frame(); const done = light.tried(renderer, first.whole); first.over(); if (done) break; assert.ok(n < 30); } assert.ok(n >= 2, `${n}: its own passes a few at a time`);
+    for (n = 0; !light.drawings && n < 200; n++) { first.frame(); light.frame(now); first.over(); } assert.equal(light.drawings, 1); assert.equal(seen.held, 0); took.push(n); light.dispose(); first.detach();
+  }
+  assert.ok(took[1] < took[0], `${took}: from a page drawn into another kind it takes longer`);
+});
+
+void test('what the look lays on the ground after the cover appears when its program is there, and never goes again', () => {
+  for (const laid of [false, true]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), wear = new THREE.MeshPhongMaterial(), drift = new THREE.Mesh(new THREE.BoxGeometry(), wear), other = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()); if (laid) quiet(drift, 'drift');
+    seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; const { linked, held } = seen; seen.drawn = 0; frame(); const all = seen.drawn;
+    seen.ready = false; scene.add(drift); for (let i = 0; i < 3; i++) { seen.drawn = 0; frame(); if (laid) assert.equal(seen.drawn, all, 'the rest of the picture is there'); } assert.deepEqual([seen.linked - linked, seen.held - held], [1, laid ? 0 : 1], 'a thing of the world is waited for');
+    seen.ready = true; for (let i = 0; i < 3; i++) { seen.drawn = 0; frame(); } assert.equal(seen.drawn, all + 1, 'there');
+    seen.ready = false; wear.defines = { A: 1 }; wear.needsUpdate = true; seen.drawn = 0; frame(); assert.equal(seen.drawn, all + 1, 'a new program for it later: waited for, it does not blink');
+    const was = seen.held; scene.add(other); frame(); assert.equal(seen.held, was + 1, 'a thing of the world is waited for, as ever'); first.detach();
+  }
+});
+
+// last: it ends the arrival of this file's page
+void test('what waits for the end of the arrival begins a few frames after the cover, before the rest is linked', async () => {
+  const told: boolean[] = []; registerLookFrame({ id: 'probe' as never, order: 0, frame: ({ early }) => { told.push(early); } });
+  const { seen, renderer } = canvas(), { scene, camera } = world(), sun = new THREE.DirectionalLight(); seen.ready = true;
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: {} } }), at = look as unknown as { behind: boolean; camera: THREE.Camera; linkRest(): void }; at.behind = true; at.camera = camera; at.linkRest();
+  const frame = () => { look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); return told.at(-1); };
+  for (let i = 0; i < 6; i++) assert.equal(frame(), true, 'the cover is up'); arrivalMark('card-done'); seen.ready = false; await Promise.resolve(); await Promise.resolve();
+  for (let i = 0; i < 3; i++) assert.equal(frame(), true, 'the first frames are for what comes into view'); assert.equal(frame(), false); assert.equal(at.behind, true, 'the rest is still being linked'); look.dispose();
 });

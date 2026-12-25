@@ -23,6 +23,10 @@ export type LookNextOptions = { worldId: string; tier: LookTier; search: string;
 type Seen = { generation: number; undo: (() => void)[]; object: WeakRef<THREE.Object3D> | null };
 type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean };
 
+/** So many frames after the cover belong to what comes into view in them: the light, which begins then too, would ask for a dozen programs in the
+ *  same moment, and the page would wait behind all of them. */
+const FIRST_FRAMES = 3;
+
 /** The look of one live view. While `on` is false the page asks nothing else of it. */
 export class LookNext {
   on = false;
@@ -50,7 +54,7 @@ export class LookNext {
   private readonly first = new FirstPicture();
   private readonly passes: ScenePasses;
   /** Programs of things beside the first picture are still to come; and which arrival that is about. */
-  private behind = false; private arrival = 0;
+  private behind = false; /** Frames begun since the cover went; 0: it is up. */ private uncovered = 0; private arrival = 0;
   private halfFloat: boolean | null = null; private camera: THREE.Camera | null = null; private light: LookFrameContext['light'] | null = null;
   /** three makes a new one when a lost graphics context has come back. */
   private shadowPass: THREE.WebGLRenderer['shadowMap'] | null = null;
@@ -127,12 +131,12 @@ export class LookNext {
    *  and nothing is held up for one; `waiting` ends with the first whole picture. False: link the scene as ever. */
   asksItself(): boolean {
     if (!this.on || this.options.tier !== 'full' || arrivalOver() || sceneFinish.get(this.options.scene) !== this.passes || !this.first.start()) return false;
-    this.shadeAgain(false); return this.behind = true;
+    this.shadeAgain(false); this.uncovered = 0; return this.behind = true;
   }
   get waiting(): boolean { return this.first.waiting; }
   private linkRest() {
     const mine = ++this.arrival, { renderer, scene } = this.options, current = () => this.on && mine === this.arrival, done = () => { if (current()) this.behind = false; };
-    void whenMarked('card-done').then(() => { if (current() && this.camera) return linkRest(renderer, scene, this.camera, (m, o) => this.meet(m, o), current); }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
+    void whenMarked('card-done').then(() => { this.uncovered = 1; if (current() && this.camera) return linkRest(renderer, scene, this.camera, (m, o) => this.meet(m, o), current); }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
   }
   /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into a batch. */
   private gather(list: DrawList) {
@@ -141,9 +145,9 @@ export class LookNext {
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.meet(material, object); }
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
-  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress' | 'early' | 'whole'>) {
-    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress, early: this.behind, whole: now.shot ? plainly : this.first.whole };
-    this.camera = now.camera; this.light = now.light; this.first.frame();
+  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress' | 'early' | 'whole' | 'roughly'>) {
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress, early: this.behind && this.uncovered <= FIRST_FRAMES, roughly: !now.shot && this.behind && this.uncovered > FIRST_FRAMES ? this.first.roughly : null, whole: now.shot ? plainly : this.first.whole };
+    if (this.uncovered) this.uncovered++; this.camera = now.camera; this.light = now.light; this.first.frame();
     this.startOver();
     this.watchLists();
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
