@@ -73,6 +73,8 @@ const STRETCH: Micros = 2_000_000;
 const ABOUT: i64 = 4_000_000;
 /// How often at most it says anew for whom it waits, µs: many go by in front of it one after the other.
 const SAYS: Micros = 1_000_000;
+/// How many stretches of a way are looked at together when two ways are compared ([`come_near`]).
+const TOGETHER: usize = 16;
 
 fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     Refusal {
@@ -529,6 +531,37 @@ fn laps(going: &Moving, [from, to]: [Micros; 2]) -> Vec<(Micros, Swept)> {
     out
 }
 
+/// The line a thing goes along, without its stops, and how far about it the thing reaches, µm.
+type Way = (Vec<Xz>, i64);
+
+/// A way in pieces of [`TOGETHER`] stretches, each with its least and its greatest corner.
+fn pieces(line: &[Xz]) -> Vec<(&[Xz], [Xz; 2])> {
+    let from = (0..line.len().saturating_sub(1)).step_by(TOGETHER);
+    from.map(|k| {
+        let piece = &line[k..line.len().min(k + TOGETHER + 1)];
+        let corners = piece.iter().fold([piece[0]; 2], |[lo, hi], p| {
+            [
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            ]
+        });
+        (piece, corners)
+    })
+    .collect()
+}
+
+/// Whether two ways come nearer each other than both their things reach. Only pieces whose corners come that near are
+/// compared point by point: no two points are nearer than the corners about them.
+fn come_near((a, far): &Way, (b, reach): &Way) -> bool {
+    let (room, others) = (far + reach, pieces(b));
+    pieces(a).iter().any(|(p, [lo, hi])| {
+        others.iter().any(|(q, [least, most])| {
+            (0..2).all(|i| least[i] - hi[i] < room && lo[i] - most[i] < room)
+                && lines::apart(p, q) < room
+        })
+    })
+}
+
 /// A thing that says it goes on a line that does not have it.
 #[derive(Clone, Copy, Debug)]
 struct Stray {
@@ -553,6 +586,9 @@ pub struct Lines {
     left: BTreeSet<Id>,
     /// When it was last asked whether the world has to stay awake for them, and the answer ([`Lines::awake`]).
     awake: std::sync::Mutex<Option<(Micros, bool)>>,
+    /// The ways of all under way as they were compared last, and whether two of them come near each other
+    /// ([`Lines::meet`]).
+    met: std::sync::Mutex<Option<(Vec<Vec<Way>>, bool)>>,
     /// The time of the last tick.
     now: Micros,
 }
@@ -1169,7 +1205,8 @@ impl Lines {
     }
 
     /// Whether two of them come so near each other on their ways that one could stand in the other's: asleep each goes by
-    /// its course alone, so the world stays awake for them.
+    /// its course alone, so the world stays awake for them. It is asked once a second, and worked out again only when the
+    /// ways are others than they were then, whatever changed them.
     fn meet(&self) -> bool {
         let way = |(going, _): (&Moving, i64)| {
             let legs = going.table.legs.iter().filter(|l| l.stop.is_none());
@@ -1178,13 +1215,19 @@ impl Lines {
                 .collect();
             (line, going.make.reach())
         };
-        let ways: Vec<Vec<(Vec<Xz>, i64)>> = (self.under_way())
+        let ways: Vec<Vec<Way>> = (self.under_way())
             .map(|(_, u)| u.goings().map(way).collect())
             .collect();
-        ways.iter().enumerate().any(|(k, own)| {
+        let mut last = self.met.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, meet)) = last.as_ref().filter(|(of, _)| *of == ways) {
+            return *meet;
+        }
+        let meet = ways.iter().enumerate().any(|(k, own)| {
             let mut others = ways[k + 1..].iter().flatten();
-            others.any(|(b, r)| own.iter().any(|(a, far)| lines::apart(a, b) < far + r))
-        })
+            others.any(|b| own.iter().any(|a| come_near(a, b)))
+        });
+        *last = Some((ways, meet));
+        meet
     }
 
     fn under_way(&self) -> impl Iterator<Item = (Id, &Under)> {
