@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import type { ShellMask } from './shell-mask.ts';
 
-export type HallPlan = { nx: number; nz: number; /** two numbers a column: how much of the hall it is, 0 to 1, and the height of the hall there over the box's foot */ data: Float32Array; /** in the hall, not on its floor */ middle: THREE.Vector3; /** m² */ floor: number; /** the highest place, metres over the floor */ high: number };
+export type HallPlan = { nx: number; nz: number; /** two numbers a column: how much of the hall it is, 0 to 1, and the height of the hall there over the box's foot */ data: Float32Array; /** in the hall, not on its floor */ middle: { x: number; y: number; z: number }; /** m² */ floor: number; /** the highest place, metres over the floor */ high: number };
 /** Metres: this high and more is hall for certain; walls are looked for this far up from the foot; and so far to either side of
  *  a door the hall and the open run into one another. */
 const HALL = 10, KNEE = 4, FADES = 15;
@@ -46,7 +46,7 @@ export function* planHall(mask: MaskToPlan): Generator<void, HallPlan | null> {
   const share = (c: (typeof columns)[number]) => data[c.n * 2], all = columns.reduce((s, c) => s + share(c), 0), mean = (of: (c: (typeof columns)[number]) => number) => columns.reduce((s, c) => s + share(c) * of(c), 0) / all;
   const x = mean((c) => c.x), z = mean((c) => c.z), sure = columns.filter((c) => share(c) > 0.9);
   const at = (sure.length ? sure : columns).reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
-  return { nx, nz, data, middle: new THREE.Vector3(at.x, box[1] + at.low + 0.3 * (at.top - at.low), at.z), floor: all * dx * dz, high: Math.max(...columns.map((c) => c.top - c.low)) };
+  return { nx, nz, data, middle: { x: at.x, y: box[1] + at.low + 0.3 * (at.top - at.low), z: at.z }, floor: all * dx * dz, high: Math.max(...columns.map((c) => c.top - c.low)) };
 }
 /** Metres from the nearest 0, up to a wall's columns and not through them. */
 function* onFoot(d: Float32Array, wall: Uint8Array, nx: number, nz: number, dx: number, dz: number): Generator<void, void> {

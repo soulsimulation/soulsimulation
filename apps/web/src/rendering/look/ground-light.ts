@@ -459,7 +459,7 @@ export class GroundLight {
     this.strip.uniforms.uHouse.value = this.house.texture; this.strip.uniforms.uReach.value = 2.5 / across; this.fill(renderer, this.strip, this.next.ground);
   }
 
-  /** The shell of the hall has come, gone or changed. */
+  /** The shell of the hall has come, gone or changed. Its plan may have come with it (hall-away.ts). */
   private enter({ shell, tuning, shot }: GroundLightNow) {
     if (!shell || shell.mask === this.noHall || !(tuning.walls > 0)) {
       this.planning = null; this.drop(this.coming); this.coming = null;
@@ -467,7 +467,7 @@ export class GroundLight {
       return;
     }
     this.going = false;
-    if (this.planning?.mask !== shell.mask) { this.planning = { mask: shell.mask, work: planHall(shell.mask) }; }
+    if (this.planning?.mask !== shell.mask) { this.planning = { mask: shell.mask, work: planned(shell.mask) }; }
     const until = performance.now() + PLAN_MS; let r = this.planning.work.next(); while (!r.done && (shot || performance.now() < until)) r = this.planning.work.next();
     if (!r.done) return;
     const plan = r.value; this.planning = null; if (!plan) { this.noHall = shell.mask; return; }
@@ -679,4 +679,6 @@ export class GroundLight {
     this.quad.geometry.dispose();
   }
 }
+/** The plan of a hall: the one that came with its cells, or worked out here. */
+const planned = (mask: ShellMask): ReturnType<typeof planHall> => mask.plan === undefined ? planHall(mask) : (function* () { return mask.plan!; }());
 const toSun = new THREE.Vector3(), some = new THREE.Color(), NONE = new THREE.Color(0, 0, 0);

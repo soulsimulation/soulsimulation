@@ -4,6 +4,7 @@
 // triangles for each.
 import * as THREE from 'three';
 import { sceneFinish } from '../../WorldLook.ts';
+import { LookAgain } from '../behind-card.ts';
 import { crowdShare, LampHalos, neighbours } from '../lamp-halos.ts';
 import { registerLookFrame, type LookFrameContext } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
@@ -56,9 +57,9 @@ export function placeBodies(lamps: readonly Lamp[], at: Float32Array, box: LookF
   }
 }
 
-let drawn: LampHalos | null = null, lamps: Lamp[] = [], lookedAt = -Infinity;
+let drawn: LampHalos | null = null, lamps: Lamp[] = []; const again = new LookAgain(LOOK_AGAIN_MS);
 const hide = () => { if (drawn?.mesh) drawn.mesh.visible = false; };
-const forget = () => { drawn?.dispose(); drawn = null; lamps = []; lookedAt = -Infinity; };
+const forget = () => { drawn?.dispose(); drawn = null; lamps = []; again.forget(); };
 registerLookFrame({
   id: 'halos', order: 1, // after the volume has looked at the lamps
   start: () => forget,
@@ -66,10 +67,10 @@ registerLookFrame({
     const { halos: v, volume, subjects } = record;
     const strength = v.strength * (record.bloom.strength > 0 && sceneFinish.has(scene) ? record.bloom.halos : 1); // a lens that glows needs no drawn halo
     if (tier !== 'full' || !(strength > 0) || !subjects.lamps.length) { if (drawn) forget(); return; }
-    if (!(night > 0)) { hide(); lookedAt = -Infinity; return; } // by day nothing is walked, copied or drawn
+    if (!(night > 0)) { hide(); again.forget(); return; } // by day nothing is walked, copied or drawn
     drawn ??= new LampHalos(scene);
-    const now = performance.now(), look = changed || now - lookedAt >= LOOK_AGAIN_MS;
-    if (look) { lookedAt = now; lamps = findBodies(scene, record); drawn.resize(lamps.length); }
+    if (changed) again.forget(); const look = again.due();
+    if (look) { lamps = findBodies(scene, record); drawn.resize(lamps.length); }
     if (!drawn.mesh || !lamps.length) { hide(); return; }
     placeBodies(lamps, drawn.at, subjects.box);
     if (look) { const near = neighbours(drawn.at, lamps.length, v.crowdReach); for (let i = 0; i < lamps.length; i++) drawn.share[i] = crowdShare(near[i], v.crowd); }

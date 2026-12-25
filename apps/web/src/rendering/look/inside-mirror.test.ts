@@ -71,8 +71,8 @@ void test('round glass gets the picture in place of the sky\'s light once it is 
     const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer: fake(() => drawn++), scene, available: true, worlds: { w: world } });
     look.scan(scene); const map = () => (ball.material as THREE.MeshStandardMaterial).envMap;
     frame(look, 0); assert.equal(drawn, 0, 'not before what stands there has been the same twice');
-    for (let i = 0; i < 6; i++) { frame(look, 3 + i / 60); assert.equal(map(), null); }
-    frame(look, 3.11);
+    for (let i = 0; i < 6; i++) { frame(look, 0.3 + i / 60); assert.equal(map(), null); }   // soon after, for the first one
+    frame(look, 0.41);
     if (tier === 'phone') { assert.equal(drawn, 0); assert.equal(map(), null); look.dispose(); continue; }
     assert.equal(drawn, 6); assert.equal(map()?.name, 'light of the inside'); assert.equal((pane.material as THREE.MeshStandardMaterial).envMap, null); assert.equal(scene.environment, sky);
     for (let i = 1; i < 20; i++) frame(look, 3 + i * 3);

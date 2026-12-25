@@ -6,6 +6,7 @@ import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
 import { volumeShell } from './volume.ts';
+import { arrivalOver } from '../../../arrival-marks.ts';
 
 export const bounce = {
   /** Strength of the light from below; 1 is physical, 0: no map, no lookup. */
@@ -57,11 +58,19 @@ if ( uGroundLightOn > 0.0 ) {
 #endif`, 'before'),
 });
 
-let mine: GroundLight | null = null;
+let mine: GroundLight | null = null, opening = 0;
+/** The frames under the arrival card, and the one that lifts it, work it all out at once, as a still picture does: the light came up over the first
+ *  seconds, and the walls' over six, in front of whoever arrives (#10597). The mark is there before that frame is drawn, and the sun's shadow only
+ *  from the second frame on: so one more counts than the mark says. */
+const OPENING = 2;
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
   start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
-  frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, groundHeight, record: { bounce: k, tone, volume: v, glass } }) {
+  frame(ctx) {
+    const { renderer, scene, camera, target, light, dt, seconds, changed, tier, daylight, groundHeight, record: { bounce: k, tone, volume: v, glass } } = ctx;
+    opening = arrivalOver() ? Math.max(0, opening - 1) : OPENING;
+    // where a draw may be put off until its programs are linked (`whole`), "all at once" could wait for ever: there it stays by the frame
+    const shot = ctx.shot || (opening > 0 && !('whole' in ctx));
     if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; volumeShell.wanted = false; return; }
     volumeShell.wanted = k.walls > 0;
     mine ??= new GroundLight();

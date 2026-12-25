@@ -69,6 +69,8 @@ registerLookPatch({
 
 /** Seconds between two looks at what stands there. */
 const LOOK_AGAIN = 2;
+/** The same until there is a first picture: whoever arrives sees round glass without it (#10597). */
+const FIRST_AGAIN = 0.25;
 const sphere = new THREE.Sphere(), size = new THREE.Vector3(), toSun = new THREE.Vector3(), plain = THREE.Object3D.prototype.onBeforeRender;
 /** What of the scene is in the picture. `left` is not drawn; `still` is drawn without its own hook; `key` names the large
  *  things, so that another one is noticed, but not another level of detail of one. */
@@ -138,7 +140,7 @@ registerLookFrame({
     mirror ??= new InsideMirror(v.size);
     if (!mirror.busy) {
       // a still picture holds the clock: there frames count, and the picture is taken whole, again until the page has settled
-      if (shot ? ++settled % (settled > 60 ? 60 : 2) : seconds - lookedAt < LOOK_AGAIN) return show(record);
+      if (shot ? ++settled % (settled > 60 ? 60 : 2) : seconds - lookedAt < (taken ? LOOK_AGAIN : FIRST_AGAIN)) return show(record);
       lookedAt = seconds;
       subjects = chooseSubjects(scene, record, mirrorPlace.uMirrorAt.value);
       const still = subjects.key === seenKey; seenKey = subjects.key;
