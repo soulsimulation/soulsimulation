@@ -63,7 +63,7 @@ use crate::host::Links;
 use crate::links::climb::{Climb, KindHolds};
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
-    Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, ground_doors,
+    Asked, Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, ground_doors,
     steps_from,
 };
 use crate::mover::{Body, Surface};
@@ -318,6 +318,9 @@ pub struct Basis {
     /// Where each building's crossings run that the room check held against what stands about them
     /// ([`crate::links::about::Room::near`], #8498): a change there reads it again. Empty with the check off.
     crossed: Arc<BTreeMap<Id, Vec<[i64; 4]>>>,
+    /// What each building asked of the open ground's pieces as it was read ([`Asked`]): one whose every
+    /// answer stands after a change of them is not read again for it (#10130).
+    asked: Arc<BTreeMap<Id, Arc<[Asked]>>>,
     /// The buildings that share a step with another's floor (#3227): never read again alone.
     joined: Arc<BTreeSet<Id>>,
     /// Whether the buildings were read with the room check (#8412, [`Building::read_checked`]): a building read
@@ -361,6 +364,7 @@ impl Basis {
             && Arc::ptr_eq(&self.ends, &other.ends)
             && Arc::ptr_eq(&self.steps, &other.steps)
             && Arc::ptr_eq(&self.crossed, &other.crossed)
+            && Arc::ptr_eq(&self.asked, &other.asked)
             && Arc::ptr_eq(&self.joined, &other.joined)
             && self.classes.len() == other.classes.len()
             && self
@@ -2098,6 +2102,7 @@ impl Town {
                 let mut reaches = (*basis.reach).clone();
                 let mut ends = (*basis.ends).clone();
                 let mut steps = (*basis.steps).clone();
+                let mut asked = (*basis.asked).clone();
                 for (building, surfaces) in buildings {
                     // Removed floors are absent from the canonical tree; stale immutable sources cannot be selected.
                     floors.retain(|id, _| base.handle(*id).is_some());
@@ -2109,7 +2114,9 @@ impl Town {
                         reaches.remove(&building.thing);
                         ends.remove(&building.thing);
                         steps.remove(&building.thing);
+                        asked.remove(&building.thing);
                     } else if building.thing != ground {
+                        asked.insert(building.thing, Arc::clone(&building.asked));
                         known.insert(building.thing, own_links(building));
                         match reach(building) {
                             Some(r) => reaches.insert(building.thing, r),
@@ -2132,6 +2139,7 @@ impl Town {
                 after.reach = Arc::new(reaches);
                 after.ends = Arc::new(ends);
                 after.steps = Arc::new(steps);
+                after.asked = Arc::new(asked);
                 if basis.room {
                     let crossed = Arc::make_mut(&mut after.crossed);
                     for (building, _) in buildings {
@@ -2311,10 +2319,12 @@ impl Town {
         drop(lp);
         let lp = crate::laps::on("recut: squares put");
         let mut squares = Vec::new();
-        // The links whose meets on a square cut again changed, and every link that meets a square whose pieces changed:
-        // a meet joins the ground only where its middle lies on a piece, so the same meet may gain the ground or lose
-        // it (#8213). Their buildings are read again on the new meets and pieces.
+        // The links whose meets on a square cut again changed: their buildings are read again on the new meets.
         let mut moved = BTreeSet::new();
+        // And every link that meets a square whose pieces changed: a meet joins the ground only where its middle lies on
+        // a piece, so the same meet may gain the ground or lose it (#8213). Its building is read again where a piece it
+        // asked about is another now.
+        let mut beside = BTreeSet::new();
         // A link whose door on the open ground came, went or is another: the building that holds it names its door.
         for l in open.doors.keys().chain(cut_open.doors.keys()) {
             if open.doors.get(l) != cut_open.doors.get(l) {
@@ -2342,8 +2352,10 @@ impl Town {
                         .cloned()
                         .collect::<Vec<_>>()
                 };
-                if !same || of(&old) != of(&meets) {
+                if of(&old) != of(&meets) {
                     moved.insert(l);
+                } else if !same {
+                    beside.insert(l);
                 }
             }
             if old != meets {
@@ -2367,26 +2379,35 @@ impl Town {
         things.extend(crossed_at(after, &basis, filled));
         // A building near the change whose treads read otherwise for it: its floors are read again (#8213).
         things.extend(r.near.iter().filter(|&&k| is_building(after, k)));
+        // Whether the pieces answer a building otherwise than when it was read. Most in a square that changed stand well
+        // apart from what changed there: a tree taken from a yard moves no step into the house (#10130).
+        let now = &basis.open;
+        let on =
+            |sq: (i32, i32), p: [i64; 2]| now.squares.get(&sq).is_some_and(|ps| on_pieces(ps, p));
+        let square = |sq: (i32, i32)| now.squares.get(&sq).map(|ps| &ps[..]);
+        let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
+        let otherwise = |t: &Id| {
+            let asked = basis.asked.get(t);
+            asked.is_none_or(|asked| !asked.iter().all(|a| a.stands(&on, &near)))
+        };
         let mut unowned = BTreeSet::new();
-        for l in moved {
-            match basis
-                .known
-                .iter()
-                .find(|(t, ls)| **t != ground && ls.contains(&l))
-            {
-                Some((t, _)) => {
-                    things.insert(*t);
+        let holder = |l: Id| {
+            let mut known = basis.known.iter();
+            let of = known.find(|(t, ls)| **t != ground && ls.contains(&l));
+            // A floor's outline step that met no open ground before (another thing stood there) is known to no
+            // building: its building is read again on the new meets, as a whole build reads it (#8213).
+            of.map(|(t, _)| *t)
+                .or_else(|| step_holder(after, &basis.index, l))
+        };
+        for (l, moved) in (moved.iter().map(|l| (*l, true))).chain(beside.iter().map(|l| (*l, false))) {
+            match holder(l) {
+                Some(t) if moved || otherwise(&t) => {
+                    things.insert(t);
                 }
-                // A floor's outline step that met no open ground before (another thing stood there) is known to no
-                // building: its building is read again on the new meets, as a whole build reads it (#8213).
-                None => match step_holder(after, &basis.index, l) {
-                    Some(t) => {
-                        things.insert(t);
-                    }
-                    None => {
-                        unowned.insert(l);
-                    }
-                },
+                Some(_) => {}
+                None => {
+                    unowned.insert(l);
+                }
             }
         }
         let cut: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
@@ -2403,7 +2424,7 @@ impl Town {
         // link's end there is read again on them, as a whole build reads it (#8213: a cabin removed beside another's
         // step moved where that step lands by millimetres).
         for (t, r) in basis.ends.iter() {
-            if reshaped.iter().any(|b| overlap(*r, *b)) {
+            if reshaped.iter().any(|b| overlap(*r, *b)) && otherwise(t) {
                 things.insert(*t);
             }
         }
@@ -2758,6 +2779,7 @@ impl Town {
                     loose: Vec::new(),
                     feet: Vec::new(),
                     room: None,
+                    asked: Arc::default(),
                 };
                 out.push((gone, BTreeMap::new()));
                 continue;
@@ -3361,6 +3383,9 @@ impl Town {
             .filter(|(_, s)| !s.is_empty())
             .collect();
         let crossed = (buildings.iter().filter_map(crossings)).collect();
+        let asked = (buildings.iter().filter(|b| b.thing != ground))
+            .map(|b| (b.thing, Arc::clone(&b.asked)))
+            .collect();
         let basis = Basis {
             layout: Arc::new(SurfaceLayout {
                 count: surfaces[&ground].pieces().len() as u32,
@@ -3392,6 +3417,7 @@ impl Town {
             ends: Arc::new(ends),
             steps: Arc::new(steps),
             crossed: Arc::new(crossed),
+            asked: Arc::new(asked),
             joined: Arc::new(joined),
         };
         Ok((map, surfaces, buildings, basis, square_pieces))
@@ -7050,6 +7076,7 @@ mod prepared_transport_tests {
             loose: Vec::new(),
             feet: Vec::new(),
             room: None,
+            asked: Arc::default(),
         };
         let facts = testworld::generate(1, 0).unwrap();
         let imported = import_eden::load(&facts.text).unwrap();
@@ -7171,6 +7198,7 @@ mod passage_tests {
             loose: Vec::new(),
             feet: Vec::new(),
             room: None,
+            asked: Arc::default(),
         }
     }
 

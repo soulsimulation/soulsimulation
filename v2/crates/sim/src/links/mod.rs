@@ -90,7 +90,9 @@ use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
 use replica::tree::{Rules, Tree};
 use replica::world_model::plain;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// A door's field: 1 open, 0 shut (N1's `F_OPEN`).
 pub const F_OPEN: u64 = 6;
@@ -258,6 +260,31 @@ pub struct Building {
     pub feet: Vec<End>,
     /// What it was read with for the room check ([`about::Room`]); none with the check off.
     pub room: Option<Box<about::Room>>,
+    /// What it asked of the open ground's pieces as it was read, in the order asked (#10130).
+    pub asked: Arc<[Asked]>,
+}
+
+/// A question a building asked of the open ground's pieces as it was read ([`Open::on`], [`Open::near`]), with its
+/// answer. That is all a read takes from them: from the same tree and meets, with every answer as it was, a building
+/// reads as it did, so an edit that changes none need not read it again (#10130).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    On((i32, i32), [i64; 2], bool),
+    Near([i64; 2], Option<[i64; 2]>),
+}
+
+impl Asked {
+    /// Whether `on` and `near` answer it as it was answered.
+    pub fn stands(
+        &self,
+        on: &dyn Fn((i32, i32), [i64; 2]) -> bool,
+        near: &dyn Fn([i64; 2]) -> Option<[i64; 2]>,
+    ) -> bool {
+        match *self {
+            Asked::On(sq, p, was) => on(sq, p) == was,
+            Asked::Near(p, was) => near(p) == was,
+        }
+    }
 }
 
 /// An outline step of a building's floor whose far side meets no open ground: its link, its end on the floor (the
@@ -911,6 +938,22 @@ impl Building {
         radius: i64,
         reading: Reading,
     ) -> Result<Building, String> {
+        let asked = RefCell::new(Vec::new());
+        let on = |sq: (i32, i32), p: [i64; 2]| {
+            let is = open.is_some_and(|o| (o.on)(sq, p));
+            asked.borrow_mut().push(Asked::On(sq, p, is));
+            is
+        };
+        let near = |p: [i64; 2]| {
+            let at = open.and_then(|o| (o.near)(p));
+            asked.borrow_mut().push(Asked::Near(p, at));
+            at
+        };
+        let open = open.map(|o| Open {
+            on: &on,
+            near: &near,
+            ..o
+        });
         let th = tree.handle(thing).ok_or("no such thing")?;
         let mut floors = BTreeMap::new();
         let mut doors: BTreeMap<Id, Id> = BTreeMap::new();
@@ -1495,6 +1538,7 @@ impl Building {
             loose,
             feet,
             room,
+            asked: asked.take().into(),
         })
     }
 
@@ -1592,6 +1636,7 @@ impl Building {
             loose: Vec::new(),
             feet: Vec::new(),
             room: None,
+            asked: Arc::default(),
         })
     }
 }

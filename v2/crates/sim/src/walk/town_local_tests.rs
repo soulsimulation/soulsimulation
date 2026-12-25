@@ -592,6 +592,9 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
     if a.joined != b.joined {
         out.push("joined".into());
     }
+    if a.asked != b.asked {
+        out.push("what the buildings asked of the pieces".into());
+    }
     // #8213: what the next edit reads besides, so a stale one shows at this edit, not the next.
     if a.ends != b.ends {
         out.push("ends".into());

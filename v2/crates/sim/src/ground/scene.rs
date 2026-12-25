@@ -2037,6 +2037,18 @@ pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
 /// a water lies beyond (`waters`: a pier's edge over the sea) the edge is left as it is. Each stretch runs from the last
 /// sample before it to the first after, every 250 mm.
 pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface) -> Vec<(Xz, Xz)> {
+    high_edges_by(raw, lifted, waters, c, &|_| true)
+}
+
+/// [`high_edges`] of the sides of the cover's ring alone whose bounds `asked` takes (#10130): a side's stretches lie on
+/// that side, so a cut of a few squares reads no more of a long road than passes them.
+pub fn high_edges_by(
+    raw: &Terrain,
+    lifted: &Terrain,
+    waters: &[Water],
+    c: &Surface,
+    asked: &dyn Fn([i64; 4]) -> bool,
+) -> Vec<(Xz, Xz)> {
     const EVERY: i64 = 250_000;
     const BEYOND: i64 = 50_000;
     let mut out = Vec::new();
@@ -2044,6 +2056,9 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface
     let n = c.ring.len();
     for k in 0..n {
         let (a, b) = (c.ring[k], c.ring[(k + 1) % n]);
+        if !asked(xz_bounds(&[a, b])) {
+            continue;
+        }
         let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
         let len = i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt())
             .unwrap_or(i64::MAX);

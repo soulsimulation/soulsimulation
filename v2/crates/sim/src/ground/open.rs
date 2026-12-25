@@ -27,10 +27,10 @@
 use super::Turn;
 use super::scene::{
     Doorway, F_LINE, F_LINE_WIDTH, F_OUTLINE, F_WHILE_JOINED, FLOOR, Scene, Solid, Surface,
-    TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges, kind_of, looks_about, may_fill,
+    TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges_by, kind_of, looks_about, may_fill,
     ring_mm, span_of, surfaces_held, um, xform_to,
 };
-use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, jambs, prepare_on};
+use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, jambs, prepare_on, read_by};
 use replica::ids::Id;
 use replica::pose::Vec3;
 use replica::tree::{Handle, Tree};
@@ -340,6 +340,11 @@ impl<'a> Edges<'a> {
     }
 
     fn high(&self, c: &Surface) -> Vec<(Xz, Xz)> {
+        self.high_by(c, &|_| true)
+    }
+
+    /// [`Edges::high`] of the sides alone whose bounds `asked` takes.
+    fn high_by(&self, c: &Surface, asked: &dyn Fn([i64; 4]) -> bool) -> Vec<(Xz, Xz)> {
         let Some(raw) = self.raw else {
             return Vec::new();
         };
@@ -349,7 +354,7 @@ impl<'a> Edges<'a> {
             let waters = scenes().flat_map(|s| s.waters.iter().cloned()).collect();
             (raw.with_tops(&covers), waters)
         });
-        high_edges(raw, lifted, waters, c)
+        high_edges_by(raw, lifted, waters, c, asked)
     }
 }
 
@@ -1131,11 +1136,11 @@ impl Index {
             });
         }
         // Each change, grown, with each doorway near it that reads otherwise for it (a box beside one sets its depth, one
-        // in its passage its width), as the squares they meet (least i, least j, most i, most j). Changes that share a square are cut together, from one scene of the box
-        // about them; changes apart are cut apart. The squares that no change meets are left as they are, between two
-        // changes (#5216) and beside a long one (#10541).
         drop(lp);
         let lp = crate::laps::on("index: groups");
+        // in its passage its width), as the squares they meet (least i, least j, most i, most j). Changes that share a
+        // square are cut together, from one scene of the box about them; changes apart are cut apart. The squares that
+        // no change meets are left as they are, between two changes (#5216) and beside a long one (#10541).
         let doors = index.doorways(gh, after);
         let sq = SQUARE * 1000;
         type Group = ([i64; 4], BTreeSet<(i64, i64)>);
@@ -1222,6 +1227,9 @@ impl Index {
             };
             drop(lp);
             let lp = crate::laps::on("cut: scene");
+            // Whether a box comes into a square of the group (by a few millimetres more than a cut's window).
+            let boxes: Vec<_> = (squares.iter().map(|s| grow(square_bb(*s), 8_000))).collect();
+            let near = |b: &[i64; 4]| boxes.iter().any(|s| meets(s, b));
             // Each water of this scene's index in the whole scene's waters, which lists every child's in order.
             let (mut all_waters, mut water_at) = (0u32, Vec::new());
             for &c in after.children(gh).ok_or("no ground")? {
@@ -1248,13 +1256,17 @@ impl Index {
             drop(lp);
             let lp = crate::laps::on("cut: prepare");
             let terrain = scene.terrain.clone();
+            read_by(&mut scene, &near, radius).map_err(|_| "the scene")?;
+            crate::laps::n("solids read", scene.solids.len());
             let only = squares.iter().copied().collect();
             let mut open = OpenGround(
                 prepare_on(
                     &scene,
                     radius,
                     Turn::NONE,
-                    Some((&only, &|c| edges.high(c))),
+                    Some((&only, &|c| {
+                        edges.high_by(c, &|side| near(&grow(side, affect(radius))))
+                    })),
                 )
                 .map_err(|_| "the scene")?,
                 None,
