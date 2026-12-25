@@ -1,0 +1,36 @@
+# Trial, never merged: a dug ground in a saved minute told by its rows, against the way before it.
+name: trial-rd-rows
+on: { push: { branches: [trial/rd-rows] } }
+permissions: { contents: read }
+concurrency: { group: trial-rd-rows, cancel-in-progress: true }
+env: { BRAIN_MODE: fake, CARGO_TERM_COLOR: never }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: { include: [ { what: forms, on: alone, ref: '8b67584ef9b76aa055c5e592e93435cce927722e' }, { what: forms, on: three, ref: '9ae1ee9ae6e732bc2f12da59d77cb1538860c4e6' }, { what: breaks, on: alone, ref: '8b67584ef9b76aa055c5e592e93435cce927722e' } ] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: trial, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: at, persist-credentials: false, ref: '${{ matrix.ref }}' }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm', package_json_file: at/package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: |
+          cd at; pnpm install --frozen-lockfile 2>&1 | tail -2
+          cd v2; rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - if: matrix.what == 'forms'
+        run: |
+          cd at; cp ../trial/.local/rd/rd.rs v2/tools/archive/tests/large_ground/rd.rs; python3 -I ../trial/.local/rd/switch.py; mkdir -p /tmp/rd
+          (cd v2; RD_OUT=/tmp/rd cargo test --release --locked -q -p archive --test large_ground -- --nocapture 2>&1) > /tmp/t.txt || bad=1
+          grep -E '^RD|panicked|^test |^error|^  *-->|FAILED|^seed|^assertion|^old way|^first' -A3 /tmp/t.txt | cut -c1-500 | head -120
+          ls /tmp/rd | wc -l; du -sh /tmp/rd | cut -f1
+          node --import=./tools/test-harness/web-loader.mjs ../trial/.local/rd/page.mjs /tmp/rd || bad=1
+          [ -z "${bad:-}" ]
+      - if: matrix.what == 'breaks'
+        run: cd at; bash ../trial/.local/rd/breaks.sh

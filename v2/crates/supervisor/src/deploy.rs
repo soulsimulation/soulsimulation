@@ -995,8 +995,6 @@ fn watch_inner(
 /// What a rehearsal did, for the deploy's record.
 #[derive(Clone, Debug)]
 pub struct Rehearsal {
-    /// The most memory the build held at once, bytes; none where the system does not say.
-    pub peak: Option<u64>,
     pub scratch: PathBuf,
     /// Records copied onto the scratch log, and the recorded intents fed after them.
     pub copied: usize,
@@ -1239,7 +1237,7 @@ fn support(state: &Path, entries: &Path) -> Vec<(&'static str, PathBuf)> {
 }
 
 /// Copies [`support`] into `scratch`.
-pub(crate) fn copy_support(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
+fn copy_support(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
     for (name, from) in support(state, entries) {
         copy_tree(&from, &scratch.join(name)).map_err(|e| format!("scratch: {name}: {e}"))?;
     }
@@ -1255,7 +1253,7 @@ pub const ROOM_LEFT: u64 = 1 << 30;
 /// there room to write. On another disk (`worldd entries take`'s temporary folder, which may be a small one in memory)
 /// the copy alone has to fit. The log counts by what it holds on the disk (nothing in a compacted one's hole), which
 /// its copy never passes. A disk whose room cannot be read refuses nothing.
-pub(crate) fn room_for(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
+fn room_for(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt as _;
     fn bytes(p: &Path) -> u64 {
         match std::fs::metadata(p) {
@@ -1291,17 +1289,17 @@ pub(crate) fn room_for(state: &Path, scratch: &Path, entries: &Path) -> Result<(
 
 /// A world's log as it was found, and the records of it that a scratch copy holds: from the first the log still has up
 /// to `to`.
-pub(crate) struct Copied {
+struct Copied {
     found: Recovered,
     from: u64,
-    pub(crate) to: u64,
+    to: u64,
 }
 
 /// Copies the log in the world's folder `state` into `scratch` as it stood `window` records before its end, with the
 /// checkpoints that log reaches, so the copy starts as the world itself would: from its newest checkpoint and the log
 /// after it. The log is read as a start reads it ([`look`]), only its whole records are copied, and a compacted one
 /// begins at its cut, each record at the offset it had, where a checkpoint names it (#9726). `state` is only read.
-pub(crate) fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, String> {
+fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, String> {
     let bad = |what: &dyn std::fmt::Display| format!("scratch: {what}");
     let (served, copy) = (log_path(state), log_path(scratch));
     // The checkpoints before the log, so the log reaches every one copied; the cut after it, since a compaction under
@@ -1370,13 +1368,6 @@ fn own_header(state: &Path) -> Option<replica::effects::Header> {
     replica::effects::Header::read(&std::fs::read(state.join("header")).ok()?).ok()
 }
 
-/// The most memory the process `pid` has held at once, bytes.
-pub(crate) fn peak(pid: u32) -> Option<u64> {
-    let said = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    let kb = said.lines().find_map(|l| l.strip_prefix("VmHWM:"))?;
-    Some(kb.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? << 10)
-}
-
 /// Whether the log at `served`, once `found` in it over `len` bytes, still holds every record of it. A compaction that
 /// ran since gave back only records before its cut.
 fn still_holds(served: &Path, found: &Recovered, len: u64) -> bool {
@@ -1397,33 +1388,6 @@ pub fn rehearse(
     window: usize,
     c: &Canary,
     probe: &mut Probe,
-) -> Result<Rehearsal, String> {
-    rehearse_after(build, state, scratch, window, c, probe, &After::default())
-}
-
-/// Something done to a rehearsal's scratch copy.
-type ToCopy<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
-
-/// What a rehearsal does beside what a deploy's does.
-#[derive(Default)]
-pub(crate) struct After<'a> {
-    /// The scratch copy, before the build starts on it.
-    pub(crate) copied: Option<ToCopy<'a>>,
-    /// The same once it answered everything, before the build is ended.
-    pub(crate) served: Option<ToCopy<'a>>,
-    /// The program that runs the build and its arguments, before the build's own: one that holds it to less of the
-    /// machine than the worlds beside it have.
-    pub(crate) under: Vec<String>,
-}
-
-pub(crate) fn rehearse_after(
-    build: &Path,
-    state: &Path,
-    scratch: &Path,
-    window: usize,
-    c: &Canary,
-    probe: &mut Probe,
-    after: &After<'_>,
 ) -> Result<Rehearsal, String> {
     let receipt = scratch.join("operator.probe");
     let mut dropped_probe = false;
@@ -1472,19 +1436,9 @@ pub(crate) fn rehearse_after(
         }
     }
     let total: usize = fed.iter().map(Vec::len).sum();
-    if let Some(copied) = after.copied {
-        copied(scratch).map_err(named)?;
-    }
     let err = std::fs::File::create(scratch.join("worldd.err"))
         .map_err(|e| format!("rehearsal.scratch: {e}"))?;
-    let mut serve = match after.under.split_first() {
-        Some((program, args)) => {
-            let mut c = Command::new(program);
-            c.args(args).arg(build);
-            c
-        }
-        None => Command::new(build),
-    };
+    let mut serve = Command::new(build);
     // Only the settings in [`REHEARSAL_ENV`]: never the live store, backup, socket, pin or service manager.
     serve.env_clear();
     for k in REHEARSAL_ENV {
@@ -1504,7 +1458,7 @@ pub(crate) fn rehearse_after(
         .stderr(err)
         .spawn()
         .map_err(|e| format!("rehearsal.no-start: {e}"))?;
-    let child = Killed(child);
+    let _child = Killed(child);
     let mut s = connect(&socket_path(scratch), c.start_within)
         .ok_or("rehearsal.no-start: the build did not serve the scratch copy")?;
     let (mut receipts, mut refused) = (0, std::collections::BTreeMap::new());
@@ -1582,11 +1536,7 @@ pub(crate) fn rehearse_after(
         (Err(e), Err(cleanup)) => Err(format!("{e}; {cleanup}")),
     }
     .map_err(|e| format!("rehearsal.{e}"))?;
-    if let Some(served) = after.served {
-        served(scratch).map_err(|e| format!("rehearsal.{e}"))?;
-    }
     Ok(Rehearsal {
-        peak: peak(child.0.id()),
         scratch: scratch.to_path_buf(),
         copied: (copied.to - copied.from) as usize,
         fed: total,
@@ -1666,32 +1616,18 @@ pub fn schemas_said(text: &str) -> Schemas {
 /// What a build that cuts a field of tiles into blocks says it may keep a world in, and what one from before it reads.
 const IN_BLOCKS: &str = "checkpoint 2";
 const IN_ONE: &str = "checkpoint 1";
-/// What a build says that knows a world by its root's word too, not by its header alone: one made before blocks and turned
-/// to them since. The first builds with blocks ask the header, and would go on with such a world as one in one piece.
-const TURNED: &str = crate::tiles::TURNED_KEPT;
 /// The public stream's format for a large ground, which only a world kept in blocks has.
 const FAR_STREAM: u64 = replica::stream::public::FAR_FORMAT;
 
 /// `new` as it keeps this world, in `state` (#10197). A build's word ([`Schemas::kept_writes`]) is what it may write; the
 /// world's own header says what it writes here ([`replica::effects::Header::tiles_in_blocks`]): a world made before
-/// blocks holds none however long it ran on a build that has them, and goes back as it always did, unless its operator
-/// had it turned ([`crate::tiles::turned`]). One turned goes back only to a build that knows one ([`TURNED`]), which the
-/// first builds with blocks do not. The folder is read only when `old` does not read one of the two; where it keeps no
-/// header, the build's word stands.
+/// blocks holds none however long it ran on a build that has them, and goes back as it always did. The folder is read
+/// only when `old` does not read blocks; where it keeps no header, the build's word stands.
 pub fn as_kept(mut new: Schemas, old: &Schemas, state: &Path) -> Schemas {
-    let unread = |f: &str| new.kept_writes.contains(f) && !old.kept_reads.contains(f);
-    let (blocks, turns) = (unread(IN_BLOCKS), unread(TURNED));
-    if !blocks && !turns {
-        return new;
-    }
-    let Some(made_so) = own_header(state).map(|h| h.tiles_in_blocks()) else {
-        return new;
-    };
-    let turned = !made_so && crate::tiles::turned(state);
-    if !turned {
-        new.kept_writes.remove(TURNED);
-    }
-    if blocks && !made_so && !turned {
+    if new.kept_writes.contains(IN_BLOCKS)
+        && !old.kept_reads.contains(IN_BLOCKS)
+        && own_header(state).is_some_and(|h| !h.tiles_in_blocks())
+    {
         new.kept_writes.remove(IN_BLOCKS);
         new.kept_writes.insert(IN_ONE.to_owned());
         // Such a world's ground is given to viewers whole, never in files of its own.
@@ -2041,12 +1977,6 @@ pub fn public_view_after_rollback(old: &Schemas, new: &Schemas) -> Option<String
 pub trait Unit {
     fn restart(&mut self) -> Result<(), String>;
 
-    /// Ends the world's process, for good until [`Unit::restart`]: it has ended when this returns. Asked only by a step
-    /// that must know its start writes nothing more (`crate::tiles`).
-    fn stop(&mut self) -> Result<(), String> {
-        Err("stop: this unit cannot be stopped".into())
-    }
-
     /// `canary.exited` with what it saw once the world's process has ended since [`Unit::restart`], so the canary
     /// waiting for a slow start fails at once on an exit (R17); `None` while it runs, or where it cannot tell.
     fn exited(&mut self) -> Option<String> {
@@ -2094,17 +2024,6 @@ impl Unit for Systemd {
         st.success()
             .then_some(())
             .ok_or_else(|| format!("restart: systemctl restart {unit}: {st}"))
-    }
-
-    fn stop(&mut self) -> Result<(), String> {
-        let unit = self.unit();
-        let st = Command::new("systemctl")
-            .args(["stop", &unit])
-            .status()
-            .map_err(|e| format!("stop: {e}"))?;
-        st.success()
-            .then_some(())
-            .ok_or_else(|| format!("stop: systemctl stop {unit}: {st}"))
     }
 
     fn exited(&mut self) -> Option<String> {
@@ -2196,9 +2115,8 @@ impl Deploy<'_> {
     /// begins. It reads neither the store nor the pin, restarts nothing and writes only under `rehearsals/`. The copy
     /// of a build that passed is removed, and one that was never whole; a refused build's stays for whoever looks into
     /// it, until that build is rehearsed again, in a release on the next world: so the refusal ends with the last the
-    /// build said there ([`with_last_said`]). A world turned to blocks is copied only for a build that knows one.
+    /// build said there ([`with_last_said`]).
     pub fn rehearse(&self, new: &[u8], probe: &mut Probe) -> Result<Rehearsal, String> {
-        self.knows_turned(new)?;
         // Short, so its socket's path fits (104 bytes on macOS): one rehearsal of a build at a time on a machine.
         let scratch = self.root.join("rehearsals").join(&to_hex(new)[..16]);
         let r = rehearse(
@@ -2217,25 +2135,6 @@ impl Deploy<'_> {
             let _ = std::fs::remove_dir_all(&scratch);
         }
         r
-    }
-
-    /// Whether `new` may be given this world as it keeps its tiles (#10197): one its operator had turned to blocks goes only
-    /// to a build that knows such a world ([`TURNED`]), by a deploy as by a rollback ([`as_kept`]). The first builds with
-    /// blocks would serve it for one in one piece, and pass every rehearsal, and refuse its land edits from then on.
-    fn knows_turned(&self, new: &[u8]) -> Result<(), String> {
-        let state = state_path(self.root, &self.world);
-        let made_so = own_header(&state).is_some_and(|h| h.tiles_in_blocks());
-        if made_so || !crate::tiles::turned(&state) {
-            return Ok(());
-        }
-        if schemas(&self.path(new))?.kept_reads.contains(TURNED) {
-            return Ok(());
-        }
-        Err(format!(
-            "deploy.kept-unread: the world was turned to blocks, and this build does not know such a world (its `worldd \
-             schemas` does not say `kept-reads {TURNED}`): there its land edits would be refused; `deploy tiles <world> \
-             --into-one-piece` first, then this deploy"
-        ))
     }
 
     /// Rehearses `new`, pins it, restarts the world and watches it; rolls back to the build it replaced on a fault. A
@@ -3050,8 +2949,7 @@ mod tests {
         let line = |k: &str| format!("kept-reads {k}\nkept-writes {k}\n");
         let old = says(&FIRST_KEPT.map(line).concat());
         let new = says(
-            "kept-writes carry 1\nkept-writes checkpoint 2\nkept-writes cut 1\nkept-writes log 1\nkept-writes turned 1\n\
-             stream-writes 3 4\n",
+            "kept-writes carry 1\nkept-writes checkpoint 2\nkept-writes cut 1\nkept-writes log 1\nstream-writes 3 4\n",
         );
         let root = std::env::temp_dir().join(format!("in-blocks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -3076,58 +2974,14 @@ mod tests {
         for name in ["since", "unread", "gone"] {
             let e = back(name).unwrap_err();
             assert!(e.starts_with("rollback.kept-unread"), "{name}: {e}");
-            assert!(e.contains("[\"checkpoint 2\""), "{name}: {e}");
+            assert!(e.contains("[\"checkpoint 2\"]"), "{name}: {e}");
         }
-        // One from before, once its operator had it turned; and one whose word of that does not read.
-        use crate::tiles::{Form, STEP, State, Step};
-        let before = root.join("before");
-        let (into, back_again) = (Form::Blocks, Form::OnePiece);
-        for (into, state, may) in [
-            (into, State::Asked, true),
-            (into, State::Begun, true),
-            (into, State::Refused, true),
-            (into, State::Turning, false),
-            (into, State::Turned, false),
-            // Turned back: in blocks until its folder says that it is done.
-            (back_again, State::Asked, false),
-            (back_again, State::Begun, false),
-            (back_again, State::Turning, false),
-            (back_again, State::Refused, false),
-            (back_again, State::Turned, true),
-        ] {
-            Step::asked(into, "w", "b")
-                .now(state, "")
-                .write(&before)
-                .unwrap();
-            assert_eq!(back("before").is_ok(), may, "{}", state.name());
-            let far = streams("before").contains(&4);
-            assert_eq!(far, !may, "{}", state.name());
-        }
-        std::fs::write(before.join(STEP), "torn").unwrap();
-        assert!(back("before").is_err());
-        std::fs::remove_file(before.join(STEP)).unwrap();
-        assert_eq!(back("before"), Ok(()));
-        // The first builds with blocks take every world but one that was turned; one that knows a turned one takes it too.
-        let first = "kept-reads checkpoint 1\nkept-reads checkpoint 2\nkept-reads carry 1\nkept-reads cut 1\nkept-reads log 1\n";
-        let (first, next) = (says(first), says(&format!("{first}kept-reads turned 1\n")));
-        let to = |old: &Schemas, name: &str| {
-            rollback_check(old, &as_kept(new.clone(), old, &root.join(name)), true)
-        };
-        for name in ["before", "since"] {
-            assert_eq!(to(&first, name), Ok(()), "{name}");
-            assert_eq!(to(&next, name), Ok(()), "{name}");
-        }
-        let step = |into, state| {
-            let step = Step::asked(into, "w", "b").now(state, "");
-            step.write(&before).unwrap();
-        };
-        step(into, State::Turned);
-        let e = to(&first, "before").unwrap_err();
-        assert!(e.starts_with("rollback.kept-unread"), "{e}");
-        assert!(e.contains("[\"turned 1\"]"), "{e}");
-        assert_eq!(to(&next, "before"), Ok(()));
-        step(back_again, State::Turned);
-        assert_eq!(to(&first, "before"), Ok(()));
+        // A build that reads blocks takes every world.
+        let next = says(
+            "kept-reads checkpoint 1\nkept-reads checkpoint 2\nkept-reads carry 1\nkept-reads cut 1\nkept-reads log 1\n",
+        );
+        let made = as_kept(new.clone(), &next, &root.join("since"));
+        assert_eq!(rollback_check(&next, &made, true), Ok(()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3753,207 +3607,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// #10197: a world turned to blocks is not deployed onto a build that does not know one, as no rollback takes it there:
-    /// nothing is copied, pinned or restarted. Any other world, and any build that knows a turned one, goes on to the
-    /// rehearsal (which ends at once here: these worlds have no log).
-    #[test]
-    fn i10197_a_turned_world_is_not_deployed_onto_a_build_that_does_not_know_one() {
-        use crate::tiles::{Form, STEP, State, Step};
-        use directoryd::directory::store::Memory;
-        struct Never;
-        impl Unit for Never {
-            fn restart(&mut self) -> Result<(), String> {
-                panic!("nothing is restarted here")
-            }
-        }
-        let root = std::env::temp_dir().join(format!("kt-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let world = World {
-            lineage: [7; 16],
-            zone: Id::new(Scope([8; 16]), 1).unwrap(),
-        };
-        let state = state_path(&root, &world);
-        std::fs::create_dir_all(&state).unwrap();
-        let says = |name: &[u8], kept: &str| {
-            let text = format!("printf 'reads s\\nwrites s\\n{kept}'");
-            scripted(&root, name, &text)
-        };
-        let blocks = "kept-reads checkpoint 1\\nkept-reads checkpoint 2\\n";
-        let before = says(b"before", "");
-        let first = says(b"first", blocks);
-        let knows = says(b"knows", &format!("{blocks}kept-reads turned 1\\n"));
-        let store = Memory::default();
-        let own = crate::build_hash(b"own");
-        set_pin(&store, &world, &own).unwrap();
-        let short = Duration::from_millis(100);
-        let deploy = Deploy {
-            store: &store,
-            root: &root,
-            world,
-            canary: Canary {
-                window: short,
-                start_within: short,
-                answer_within: short,
-                every: short,
-            },
-            window: 2,
-            leave_asleep: false,
-        };
-        let refused = |new: &[u8]| {
-            let alone = deploy.rehearse(new, &mut Probe::Ask(0)).unwrap_err();
-            let (ended, tl, _) = deploy.run(new, &mut Never, &mut Probe::Ask(0));
-            let Ended::NotDeployed { why } = ended else {
-                panic!("{ended:?}: {tl:?}")
-            };
-            assert_eq!(pin(&store, &root, &world).unwrap().0, own, "{why}");
-            let named = |why: &str| why.starts_with("deploy.kept-unread: ");
-            assert_eq!(named(&alone), named(&why), "{alone}; {why}");
-            assert!(named(&why) || why.starts_with("rehearsal."), "{why}");
-            named(&why)
-        };
-        let h = fixture_header();
-        let header = |bytes: Vec<u8>| std::fs::write(state.join("header"), bytes).unwrap();
-        let step = |into, now| {
-            let step = Step::asked(into, "w", "b").now(now, "");
-            step.write(&state).unwrap();
-        };
-        header(h.stored().to_vec());
-        for build in [&before, &first, &knows] {
-            assert!(!refused(build), "never turned");
-        }
-        for (into, now, turned) in [
-            (Form::Blocks, State::Refused, false),
-            (Form::Blocks, State::Turning, true),
-            (Form::Blocks, State::Turned, true),
-            (Form::OnePiece, State::Refused, true),
-            (Form::OnePiece, State::Turned, false),
-        ] {
-            step(into, now);
-            assert_eq!(refused(&before), turned, "{} {}", into.name(), now.name());
-            assert_eq!(refused(&first), turned, "{} {}", into.name(), now.name());
-            assert!(!refused(&knows), "{} {}", into.name(), now.name());
-        }
-        std::fs::write(state.join(STEP), "torn").unwrap();
-        assert!(refused(&first) && !refused(&knows));
-        // One made in blocks is known by its header.
-        step(Form::Blocks, State::Turned);
-        header(h.beginning(1).unwrap().stored().to_vec());
-        assert!(!refused(&first));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// #10197: `deploy tiles` judges the world by its own start: a service manager restarts it while the process that
-    /// leaves still answers, and that one's answers count for nothing, nor does the time until the new one has the ask.
-    #[test]
-    fn i10197_deploy_tiles_waits_for_the_start_that_has_the_ask() {
-        use crate::tiles::{Form, State, Step};
-        use directoryd::directory::store::Memory;
-        /// Answers every ask on every connection, from before the restart on.
-        fn leaving(sock: &Path) {
-            let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
-            std::thread::spawn(move || {
-                for mut s in listener.incoming().flatten() {
-                    std::thread::spawn(move || {
-                        while let Ok(frame) = read_or_closed(&mut s, Duration::from_secs(30)) {
-                            let Value::Map(m) = decode(&frame).unwrap().value else {
-                                panic!("a map")
-                            };
-                            let answer = Value::Map(BTreeMap::from([
-                                (1, Value::Uint(1)),
-                                (wire::ASK, m[&wire::ASK].clone()),
-                                (wire::IDS, Value::Array(vec![Value::Bytes(vec![1])])),
-                            ]));
-                            if !send(&mut s, &encode(&answer).unwrap()) {
-                                break;
-                            }
-                        }
-                    });
-                }
-            });
-        }
-        /// Says that it restarted at once; the start takes up the ask a second later, and has done it a while after.
-        struct Later(PathBuf);
-        impl Unit for Later {
-            fn restart(&mut self) -> Result<(), String> {
-                let state = self.0.clone();
-                std::thread::spawn(move || {
-                    for (after, now) in [(1000, State::Begun), (300, State::Turned)] {
-                        std::thread::sleep(Duration::from_millis(after));
-                        let step = Step::read(&state).unwrap().unwrap();
-                        step.now(now, "by the start").write(&state).unwrap();
-                    }
-                });
-                Ok(())
-            }
-        }
-        // Short: the world's socket has the world's whole name, and must fit 104 bytes on macOS.
-        let dir = Path::new("/tmp").join(format!("tu-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let root = dir.join("w");
-        std::fs::create_dir_all(dir.join("run")).unwrap();
-        let world = World {
-            lineage: [7; 16],
-            zone: Id::new(Scope([8; 16]), 1).unwrap(),
-        };
-        let state = state_path(&root, &world);
-        std::fs::create_dir_all(state.join("entries")).unwrap();
-        std::fs::write(state.join("header"), fixture_header().stored()).unwrap();
-        std::fs::write(state.join("world.json"), "{\"name\":\"a world\"}").unwrap();
-        let (mut log, _) = Log::open(FileStore::open(&log_path(&state)).unwrap(), 1).unwrap();
-        log.append(encode(&Value::Map(BTreeMap::new())).unwrap())
-            .unwrap();
-        log.wait_durable(1).unwrap();
-        drop(log.close());
-        // The build: on the scratch copy it says that it turned it, and answers as the catch-up test's fake.
-        let exe = std::env::current_exe().unwrap();
-        let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
-        let build = scripted(
-            &root,
-            b"turns",
-            &format!(
-                "[ \"$1\" != schemas ] || {{ echo '{}'; exit 0; }}\n\
-                 sed 's/\"asked\"/\"turned\"/' \"$3/tiles.step\" > \"$3/said\" && mv \"$3/said\" \"$3/tiles.step\"\n\
-                 export {CHILD}=\"$5\" SOULS_REHEARSAL_DELAY_MS=0\n\
-                 exec {quoted} --exact {NAME} --nocapture",
-                crate::tiles::SAYS
-            ),
-        );
-        leaving(&served_socket(&root, &world));
-        let store = Memory::default();
-        let deploy = Deploy {
-            store: &store,
-            root: &root,
-            world,
-            canary: Canary {
-                window: Duration::from_millis(300),
-                start_within: Duration::from_secs(20),
-                answer_within: Duration::from_secs(1),
-                every: Duration::from_millis(100),
-            },
-            window: 2,
-            leave_asleep: false,
-        };
-        let mut served = None;
-        let done = deploy.turn(
-            Form::Blocks,
-            &build,
-            1 << 30,
-            &mut Later(state.clone()),
-            &mut Probe::Ask(0),
-            &mut |line| {
-                println!("{line}");
-                if line.starts_with("serving again after ") {
-                    served = Some(Step::read(&state).unwrap().unwrap().state);
-                }
-            },
-        );
-        println!("{done:?}");
-        let served = served.expect("it says when the world serves again");
-        assert_ne!(served, State::Asked, "by the process that leaves");
-        assert!(done.unwrap().starts_with("Turned. "));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// #9726: a copy on the world's own disk leaves [`ROOM_LEFT`] free there. On another one, as `worldd entries take`'s
     /// temporary folder may be, the copy alone has to fit: on a small disk in memory that room is never there.
     #[test]
@@ -4440,17 +4093,12 @@ mod tests {
     /// A build at `<root>/builds/<its hash>/worldd`: the shell script `text` after a `schemas` that reads and writes
     /// one schema.
     fn planted(root: &Path, name: &[u8], text: &str) -> Vec<u8> {
-        let schemas = "if [ \"$1\" = schemas ]; then echo 'reads s1'; echo 'writes s1'; exit 0; fi";
-        scripted(root, name, &format!("{schemas}\n{text}"))
-    }
-
-    /// A build named `name` that is the script `text`, which answers `schemas` itself.
-    fn scripted(root: &Path, name: &[u8], text: &str) -> Vec<u8> {
         use std::os::unix::fs::PermissionsExt;
         let hash = crate::build_hash(name);
         let build = build_path(root, &hash);
         std::fs::create_dir_all(build.parent().unwrap()).unwrap();
-        std::fs::write(&build, format!("#!/bin/sh\n{text}\n")).unwrap();
+        let schemas = "if [ \"$1\" = schemas ]; then echo 'reads s1'; echo 'writes s1'; exit 0; fi";
+        std::fs::write(&build, format!("#!/bin/sh\n{schemas}\n{text}\n")).unwrap();
         std::fs::set_permissions(&build, std::fs::Permissions::from_mode(0o755)).unwrap();
         hash
     }

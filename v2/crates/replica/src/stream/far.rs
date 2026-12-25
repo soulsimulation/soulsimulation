@@ -34,8 +34,6 @@ pub const TILES: u64 = 25;
 pub const SQUARES_MOST: usize = 49;
 /// Squares along a sheet's side.
 pub const SQUARES: i64 = 8;
-/// A square's tiles along one side.
-pub const SQUARE_TILES: i64 = blocks::SIDE;
 /// A tile's side, in metres and in the field's mm: the only one with a point every 32 m.
 const TILE_M: i64 = 64;
 /// A sheet's points and cells along a side, one every [`STEP`] metres; the points at its edges are its neighbours' too.
