@@ -121,7 +121,7 @@ try {
   ask('with the next library served: the Souls come back', (await until(() => a.say('status').connected && b.say('status').connected, 120)) !== null);
   const c = await person('c', own).god();
   builds('turned, by a client with the new library', c, 80, 256);
-  const e = c.say('god', 'land', 'extend', '--bounds', '-960,-960,960,960'); ask('turned: its creator lays the land of a town', e.ok === true, short(e));
+  for (const b4 of ['-832,-832,832,832', '-960,-960,960,960']) { const e = c.say('god', 'land', 'extend', '--bounds', b4); ask(`turned: its creator lays land to ${b4}`, e.ok === true, short(e)); }
   acts('turned, with the land of a town', a); acts('turned, with the land of a town: the second Soul', b);
   for (const p of [a, b, c]) { p.say('quit'); p.say('god', 'quit'); }
   await down();
@@ -129,7 +129,7 @@ try {
   // A world the new release makes, in blocks from its start.
   for (const [name, served] of [['released', client], ['new', own]]) {
     dir = join(out, `made-${name}`); mkdirSync(dir, { recursive: true });
-    await up(newAt, newBin, newPkg, served, null);
+    await up(newAt, newBin, newPkg, served);
     const p = await person(`m-${name}`, served).soul(); await p.god(); p.say('act', 'life:join', '--wait');
     const k = p.say('god', 'land', 'knoll', '--at', '40,40', '--height', '1', '--radius', '6');
     console.log(`SEEN a world made new, the ${name} library: its creator raises land: ${JSON.stringify(short(k))}`);
