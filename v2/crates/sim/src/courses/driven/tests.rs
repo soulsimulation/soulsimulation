@@ -684,25 +684,21 @@ fn a_bend_is_no_wider_than_there_is_room() {
     }
 }
 
-/// Beside somebody it bends as tightly as it can, however slight the bend is, so it is past them soonest; the same bend
-/// with them farther off is a wide one.
+/// A way round somebody has the tightest bends, however slight they are; the same way of a steer has wide ones.
 #[test]
-fn beside_somebody_a_bend_is_as_tight_as_it_can() {
+fn a_way_round_somebody_is_as_tight_as_it_can() {
     let (from, to) = (at(0, -18, 0), [4 * M, 16 * M]);
-    for (who, least, most) in [
-        ([-4 * M, -16 * M], 2_500_000, 2_800_000),
-        ([-14 * M, -16 * M], 7_000_000, 8_000_000),
-    ] {
-        let mut ground = yard(30, &[]);
-        ground.about = vec![(who, 300_000)];
-        let Found::Way(way) = seek(&ground, &car(), from, to) else {
-            panic!("a way past {who:?}")
-        };
-        drives(&ground, &car(), &way);
-        let slow = in_bend(&car(), &way);
-        println!("driven: somebody at {who:?}: {slow} um/s in its bend");
-        assert!((least..=most).contains(&slow), "{who:?}: {slow} um/s");
-    }
+    let ground = yard(30, &[]);
+    let of = |mut s: Seek| match (0..10_000).find_map(|_| s.go(16)) {
+        Some(Found::Way(way)) => in_bend(&car(), &way),
+        _ => panic!("a way to {to:?}"),
+    };
+    let steered = Seek::new(ground.clone(), car(), from, to);
+    let round = Seek::new(ground, car(), from, to).tight();
+    let [steered, round] = [steered, round].map(of);
+    println!("driven: {steered} um/s in a bend of a steer, {round} um/s in a way round");
+    assert!((7_000_000..=8_000_000).contains(&steered), "{steered} um/s");
+    assert!((2_500_000..=2_800_000).contains(&round), "{round} um/s");
 }
 
 /// What lies up to 120 degrees off its front is onward, what lies behind it is not.

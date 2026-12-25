@@ -1547,7 +1547,10 @@ impl Engine {
         match self.ground_for(town, id, &d.going.make, from) {
             Ok(mut ground) if !self.road.off => {
                 ground.about = self.standing_about(live, c, id, town, now);
-                let seek = Seek::new(ground, d.going.make.clone(), from, to);
+                let mut seek = Seek::new(ground, d.going.make.clone(), from, to);
+                if intent.is_none() {
+                    seek = seek.tight();
+                }
                 self.road.ask(id, intent, (from, to), seek);
                 d.looks = Looks::Out(intent);
             }
