@@ -14,6 +14,8 @@ export type Packing = 'bc7' | 'bc5';
 export const PACKED_FORMAT = { bc7: { plain: 0x8E8C, shown: 0x8E8D }, bc5: { plain: 0x8DBD, shown: 0x8DBD } } as const;
 export const levelsOf = (w: number, h: number) => 1 + Math.floor(Math.log2(Math.max(w, h)));
 
+/** A block is far off when its 48 colour numbers differ by more than this in squares together: about 32 dB. */
+const FAR = 1970;
 const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 uniform sampler2D from; uniform int level; uniform bool shown; out uvec4 block;
@@ -166,61 +168,142 @@ void main() {
 	block = uvec4( one( x ), one( y ) );
 }`;
 
+/** What came of a picture: the squared difference of each block's 48 colour numbers, added up over the picture. */
+const MEASURE = HEAD + `
+uniform sampler2D packed;
+void main() {
+	float e = 0.0, a = 0.0;
+	for ( int i = 0; i < 16; i ++ ) {
+		vec4 c = texelFetch( packed, min( ivec2( gl_FragCoord.xy ) * 4 + ivec2( i & 3, i >> 2 ), textureSize( packed, level ) - 1 ), level );
+		if ( shown ) c.rgb = mix( c.rgb * 12.92, 1.055 * pow( max( c.rgb, vec3( 0.0031308 ) ), vec3( 1.0 / 2.4 ) ) - 0.055, step( 0.0031308, c.rgb ) );
+		vec4 d = point( i ) - c * 255.0; e += dot( d.rgb, d.rgb ); a += d.a * d.a;
+	}
+	uint n = uint( min( e, 65535.0 ) );   // so that no sum over the picture's blocks runs over and looks small
+	block = uvec4( n, n > ${FAR}u ? 1u : 0u, n, uint( min( a, 65535.0 ) ) );
+}`;
+const ADD = `#version 300 es
+precision highp float; precision highp int; precision highp usampler2D;
+uniform usampler2D from; uniform ivec4 span; out uvec4 sum;   // how much of it there is, and where the drawing begins
+void main() {
+	ivec2 at = ( ivec2( gl_FragCoord.xy ) - span.zw ) * 16; sum = uvec4( 0u );
+	for ( int y = 0; y < 16; y ++ ) for ( int x = 0; x < 16; x ++ ) { ivec2 q = at + ivec2( x, y ); if ( q.x < span.x && q.y < span.y ) { uvec4 v = texelFetch( from, q, 0 ); sum = uvec4( sum.xy + v.xy, max( sum.z, v.z ), sum.w + v.w ); } }
+}`;
+const TEXT = { bc7: BC7, bc5: BC5, measure: MEASURE, add: ADD };
+type Use = keyof typeof TEXT;
+type Made = { program: WebGLProgram; notes: WebGLShader[]; checked: boolean; at: Record<string, WebGLUniformLocation | null> };
+
+/** A plain picture on the card, complete with its smaller steps, and room for the packed one (texStorage2D, `levels` steps). */
+export type Task = { from: WebGLTexture; to: WebGLTexture; w: number; h: number; levels: number; shown: boolean };
+/** One step of a picture: how close it came in dB (all points), the share of blocks further off than FAR, and the worst block in dB. */
+export type Closeness = { dB: number; far: number; worst: number; alpha: number };
+const dBOf = (sum: number, numbers: number) => (sum ? 10 * Math.log10(65025 * numbers / sum) : 99);
+/** The longest side the measuring takes. */
+export const LARGEST = 1024;
+const MEASURED = 8;
+
 /** One per card. Leaves the card's settings changed: with three, renderer.resetState() afterwards, and never while it draws. */
 export class CardPacker {
   private gl: WebGL2RenderingContext;
-  private programs = new Map<Packing, { program: WebGLProgram; level: WebGLUniformLocation | null; shown: WebGLUniformLocation | null }>();
-  private target: { texture: WebGLTexture; frame: WebGLFramebuffer; w: number; h: number } | null = null;
-  private buffer: WebGLBuffer | null = null; private room = 0; private corners: WebGLVertexArrayObject | null = null;
+  private programs = new Map<Use, Made>();
+  private targets: { texture: WebGLTexture; frame: WebGLFramebuffer; w: number; h: number }[] = [];
+  private buffer: WebGLBuffer | null = null; private room = 0; private corners: WebGLVertexArrayObject | null = null; private answer: WebGLBuffer | null = null;
   constructor(gl: WebGL2RenderingContext) { this.gl = gl; }
   /** What this card reads; asking also turns the format on. */
   reads(p: Packing): boolean { return !!this.gl.getExtension(p === 'bc7' ? 'EXT_texture_compression_bptc' : 'EXT_texture_compression_rgtc'); }
-  private programOf(p: Packing) {
-    const hit = this.programs.get(p); if (hit) return hit;
-    const gl = this.gl, program = gl.createProgram()!, notes: string[] = [];
-    for (const [type, text] of [[gl.VERTEX_SHADER, '#version 300 es\nvoid main() { gl_Position = vec4( gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0 ); }'], [gl.FRAGMENT_SHADER, p === 'bc7' ? BC7 : BC5]] as const) {
-      const s = gl.createShader(type)!; gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(program, s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) notes.push(gl.getShaderInfoLog(s) ?? '');
-      gl.deleteShader(s);
+  private make(u: Use): Made {
+    const hit = this.programs.get(u); if (hit) return hit;
+    const gl = this.gl, program = gl.createProgram()!, notes: WebGLShader[] = [];
+    for (const [type, text] of [[gl.VERTEX_SHADER, '#version 300 es\nvoid main() { gl_Position = vec4( gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0 ); }'], [gl.FRAGMENT_SHADER, TEXT[u]]] as const) {
+      const s = gl.createShader(type)!; gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(program, s); notes.push(s);
     }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { gl.deleteProgram(program); throw new Error('packing shader: ' + notes.join(' ')); }
-    gl.useProgram(program); gl.uniform1i(gl.getUniformLocation(program, 'from'), 0);
-    const made = { program, level: gl.getUniformLocation(program, 'level'), shown: gl.getUniformLocation(program, 'shown') };
-    this.programs.set(p, made); return made;
+    gl.linkProgram(program); const made = { program, notes, checked: false, at: {} }; this.programs.set(u, made); return made;
   }
-  /** `from`: complete with all its smaller steps. `to`: made with texStorage2D in the packed format, with `levels` steps. */
-  pack(p: Packing, from: WebGLTexture, to: WebGLTexture, w: number, h: number, levels: number, shown: boolean): void {
-    const gl = this.gl, use = this.programOf(p), blocks = (n: number, i: number) => Math.ceil(Math.max(1, n >> i) / 4), bytes = (i: number) => blocks(w, i) * blocks(h, i) * 16;
-    let all = 0; for (let i = 0; i < levels; i++) all += bytes(i);
-    if (!this.target || this.target.w < blocks(w, 0) || this.target.h < blocks(h, 0)) {
-      const tw = Math.max(blocks(w, 0), this.target?.w ?? 0), th = Math.max(blocks(h, 0), this.target?.h ?? 0);
-      if (this.target) { gl.deleteTexture(this.target.texture); gl.deleteFramebuffer(this.target.frame); }
+  /** Has the programs built, beside the page where the browser can; true once they are there. Throws when one cannot be built. */
+  ready(uses: readonly Use[] = ['bc7', 'measure', 'add']): boolean {
+    const all = uses.map((u) => this.make(u)), beside = this.gl.getExtension('KHR_parallel_shader_compile');
+    if (beside && !all.every((m) => m.checked || this.gl.getProgramParameter(m.program, beside.COMPLETION_STATUS_KHR))) return false;
+    for (const u of uses) this.use(u); return true;
+  }
+  private use(u: Use): Made {
+    const gl = this.gl, m = this.make(u);
+    if (!m.checked) {
+      if (!gl.getProgramParameter(m.program, gl.LINK_STATUS)) throw new Error(`${u} shader: ` + m.notes.map((s) => gl.getShaderInfoLog(s) ?? '').join(' '));
+      m.checked = true; for (const s of m.notes) gl.deleteShader(s);
+      for (const n of ['from', 'packed', 'level', 'shown', 'span']) m.at[n] = gl.getUniformLocation(m.program, n);
+      gl.useProgram(m.program); gl.uniform1i(m.at.from, 0); if (u === 'measure') gl.uniform1i(m.at.packed, 1);
+    }
+    gl.useProgram(m.program); return m;
+  }
+  /** Drawing whole numbers into target `n`, which has room for w x h; nothing else about the card's settings matters. */
+  private into(n: number, w: number, h: number): void {
+    const gl = this.gl; let t = this.targets[n];
+    if (!t || t.w < w || t.h < h) {
+      const tw = Math.max(w, t?.w ?? 0), th = Math.max(h, t?.h ?? 0);
+      if (t) { gl.deleteTexture(t.texture); gl.deleteFramebuffer(t.frame); }
       const texture = gl.createTexture()!, frame = gl.createFramebuffer()!;
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, tw, th);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, frame); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-      this.target = { texture, frame, w: tw, h: th };
+      t = this.targets[n] = { texture, frame, w: tw, h: th };
     }
-    this.buffer ??= gl.createBuffer(); this.corners ??= gl.createVertexArray();
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buffer);
-    if (this.room < all) { gl.bufferData(gl.PIXEL_PACK_BUFFER, all, gl.STREAM_COPY); this.room = all; }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.target.frame); gl.bindVertexArray(this.corners); gl.useProgram(use.program); gl.uniform1i(use.shown, shown ? 1 : 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.frame); gl.bindVertexArray(this.corners ??= gl.createVertexArray());
     for (const x of [gl.DEPTH_TEST, gl.STENCIL_TEST, gl.SCISSOR_TEST, gl.CULL_FACE, gl.BLEND, gl.RASTERIZER_DISCARD, gl.SAMPLE_ALPHA_TO_COVERAGE]) gl.disable(x);
-    gl.colorMask(true, true, true, true); gl.pixelStorei(gl.PACK_ALIGNMENT, 4); gl.pixelStorei(gl.PACK_ROW_LENGTH, 0);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from); gl.bindSampler(0, null);
-    let at = 0;
+    gl.colorMask(true, true, true, true); gl.pixelStorei(gl.PACK_ALIGNMENT, 4); gl.pixelStorei(gl.PACK_ROW_LENGTH, 0); gl.pixelStorei(gl.PACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.PACK_SKIP_ROWS, 0);
+    gl.bindSampler(0, null); gl.bindSampler(1, null); gl.viewport(0, 0, w, h);
+  }
+  private leave(): void {
+    const gl = this.gl; gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null); gl.disable(gl.SCISSOR_TEST);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
+  }
+  /** Packs a picture in parts of about `most` blocks; between two parts the page may draw. One picture at a time. */
+  *parts(p: Packing, { from, to, w, h, levels, shown }: Task, most = Infinity): Generator<void> {
+    const gl = this.gl, across = (n: number, i: number) => Math.ceil(Math.max(1, n >> i) / 4), bytes = (i: number) => across(w, i) * across(h, i) * 16;
+    const starts: number[] = []; let all = 0; for (let i = 0; i < levels; i++) { starts.push(all); all += bytes(i); }
+    const format = PACKED_FORMAT[p][shown ? 'shown' : 'plain']; let left = most;
     for (let i = 0; i < levels; i++) {
-      gl.viewport(0, 0, blocks(w, i), blocks(h, i)); gl.uniform1i(use.level, i); gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.readPixels(0, 0, blocks(w, i), blocks(h, i), gl.RGBA_INTEGER, gl.UNSIGNED_INT, at); at += bytes(i);
+      const bw = across(w, i), bh = across(h, i);
+      for (let y = 0; y < bh;) {
+        if (left < bw) { yield; left = most; }
+        const rows = Math.min(bh - y, Math.max(1, Math.floor(left / bw))), m = this.use(p); this.into(0, across(w, 0), across(h, 0));
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buffer ??= gl.createBuffer()); if (this.room < all) { gl.bufferData(gl.PIXEL_PACK_BUFFER, all, gl.STREAM_COPY); this.room = all; }
+        gl.uniform1i(m.at.shown, shown ? 1 : 0); gl.uniform1i(m.at.level, i); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from);
+        gl.viewport(0, 0, bw, bh); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, y, bw, rows); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.readPixels(0, y, bw, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, starts[i] + y * bw * 16);
+        this.leave(); y += rows; left -= rows * bw;
+      }
     }
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, this.buffer); gl.bindTexture(gl.TEXTURE_2D, to);
-    at = 0; const format = PACKED_FORMAT[p][shown ? 'shown' : 'plain'];
-    for (let i = 0; i < levels; i++) { gl.compressedTexSubImage2D(gl.TEXTURE_2D, i, 0, 0, Math.max(1, w >> i), Math.max(1, h >> i), format, bytes(i), at); at += bytes(i); }
-    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null); gl.bindTexture(gl.TEXTURE_2D, null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
+    if (left < most) yield;
+    gl.activeTexture(gl.TEXTURE0); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, this.buffer); gl.bindTexture(gl.TEXTURE_2D, to);
+    for (let i = 0; i < levels; i++) gl.compressedTexSubImage2D(gl.TEXTURE_2D, i, 0, 0, Math.max(1, w >> i), Math.max(1, h >> i), format, bytes(i), starts[i]);
+    this.leave();
+  }
+  pack(p: Packing, task: Task): void { for (const _ of this.parts(p, task)) { /* all at once */ } }
+  /** The card compares the packed picture with the plain one. The answer (a few numbers) is taken with `closeness`, once the card
+   *  says that it is through (fenceSync): asked for sooner, the page would wait for it. */
+  *measure({ from, to, w, h, levels, shown }: Task, most = Infinity): Generator<void> {
+    const gl = this.gl, across = (n: number, i: number) => Math.ceil(Math.max(1, n >> i) / 4); let left = most;
+    for (let i = 0; i < Math.min(levels, MEASURED); i++) {
+      const bw = across(w, i), bh = across(h, i), mw = Math.ceil(bw / 16), mh = Math.ceil(bh / 16);
+      if (left < bw * bh && left < most) { yield; left = most; } left -= bw * bh;
+      const m = this.use('measure'); this.into(0, bw, bh); gl.uniform1i(m.at.level, i); gl.uniform1i(m.at.shown, shown ? 1 : 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, to); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const a = this.use('add'); this.into(1, 16, 16); gl.viewport(0, 0, mw, mh); gl.uniform4i(a.at.span, bw, bh, 0, 0); gl.bindTexture(gl.TEXTURE_2D, this.targets[0].texture); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      this.into(2, MEASURED, 1); gl.viewport(i, 0, 1, 1); gl.uniform4i(a.at.span, mw, mh, i, 0); gl.bindTexture(gl.TEXTURE_2D, this.targets[1].texture); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      this.leave();
+    }
+    this.into(2, MEASURED, 1); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.answer ??= gl.createBuffer()); gl.bufferData(gl.PIXEL_PACK_BUFFER, MEASURED * 16, gl.STREAM_READ);
+    gl.readPixels(0, 0, MEASURED, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0); this.leave();
+  }
+  closeness({ w, h, levels }: Task): Closeness[] {
+    const gl = this.gl, got = new Uint32Array(MEASURED * 4); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.answer); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, got); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    return Array.from({ length: Math.min(levels, MEASURED) }, (_, i) => {
+      const n = Math.ceil(Math.max(1, w >> i) / 4) * Math.ceil(Math.max(1, h >> i) / 4), [sum, far, most, alpha] = got.subarray(i * 4, i * 4 + 4);
+      return { dB: dBOf(sum, n * 48), far: far / n, worst: dBOf(most, 48), alpha: dBOf(alpha, n * 16) };
+    });
   }
   dispose(): void {
     const gl = this.gl; for (const { program } of this.programs.values()) gl.deleteProgram(program); this.programs.clear();
-    if (this.target) { gl.deleteTexture(this.target.texture); gl.deleteFramebuffer(this.target.frame); this.target = null; }
-    gl.deleteBuffer(this.buffer); this.buffer = null; this.room = 0; gl.deleteVertexArray(this.corners); this.corners = null;
+    for (const t of this.targets) { gl.deleteTexture(t.texture); gl.deleteFramebuffer(t.frame); } this.targets = [];
+    gl.deleteBuffer(this.buffer); gl.deleteBuffer(this.answer); this.buffer = this.answer = null; this.room = 0; gl.deleteVertexArray(this.corners); this.corners = null;
   }
 }

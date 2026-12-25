@@ -11,12 +11,12 @@
 //     added, so no frame takes the whole batch.
 //   - larger maps for subjects a world's look names (#9609) are rendering/look/larger-maps.ts, which uses the worker, the
 //     queue and the record of files here.
-// `?tex=full` keeps the original sizes; the pacing still applies. Old worlds never come here (gen-mesh is the entity layer).
+// `?tex=packed` lets the card pack them once they are on it (pack-pictures.ts). `?tex=full` keeps the original sizes; the pacing still applies. Old worlds never come here (gen-mesh is the entity layer).
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { arrivalGate } from './lazy-assets.ts';
 import { isShrunk, shrunkTo } from './model-pictures.ts';
-import { CAP, FULL } from './picture-sizes.ts';
+import { CAP, FULL, PACKED } from './picture-sizes.ts';
 
 const SLOTS = Object.keys(CAP);
 
@@ -27,6 +27,8 @@ export type TexturePreparation = {
   scene: THREE.Scene | null;
   camera: THREE.Camera | null;
   abort: AbortController;
+  /** Gives the packed pictures back plain (pack-pictures.ts). */
+  unpack?: () => void;
 };
 let current: TexturePreparation | null = null;
 export function captureTexturePreparation(): TexturePreparation | null { return current; }
@@ -36,10 +38,12 @@ export function setTextureRenderer(r: THREE.WebGLRenderer | null, s: THREE.Scene
   if (current) releaseTexturePreparation(current);
   const owner: TexturePreparation | null = r ? { renderer: r, scene: s, camera: c, abort: new AbortController() } : null;
   current = owner;
+  if (PACKED && owner && r) import('./pack-pictures.ts').then((m) => { if (current === owner) owner.unpack = m.packPictures(r); }, () => { /* they stay plain */ });
   return () => { if (owner) releaseTexturePreparation(owner); };
 }
 function releaseTexturePreparation(owner: TexturePreparation) {
   if (current === owner) current = null;
+  owner.unpack?.(); owner.unpack = undefined;
   owner.renderer = null; owner.scene = null; owner.camera = null;
   owner.abort.abort();
   for (let i = queue.length - 1; i >= 0; i--) if (queue[i].owner === owner) queue.splice(i, 1)[0].done();
