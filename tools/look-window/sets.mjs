@@ -9,7 +9,7 @@ try {
   await page.goto(w.first(), { waitUntil: 'commit' }); await page.waitForFunction(() => window.__lookWindow?.open, null, { timeout: 110_000 });
   if (job.ask) console.log(JSON.stringify(await page.evaluate(job.ask)));
   for (const [label, values] of Object.entries(job.sets)) {
-    await page.evaluate(async (v) => { await window.__soulsLookNext.values(null); if (v) await window.__soulsLookNext.values(v); }, values);
+    await page.evaluate(async (v) => { const L = window.__soulsLookNext; await L.set(v !== 'off'); if (v === 'off') return; await L.values(null); if (v) await L.values(v); }, values); await page.waitForTimeout(2500);
     for (const [name, eye, at] of job.places) {
       await page.evaluate(([e, a]) => { const s = window.__soulsEntity; s.camera.position.fromArray(e); s.controls.target.fromArray(a); s.controls.update?.(); }, [eye, at]);
       for (const [hour, minute] of Object.entries(job.hours)) {
