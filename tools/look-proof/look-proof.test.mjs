@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import { median, p95, pagesOf, parseArgs, parseValues, SETS, shotUrl, summary, timed, usual, VIEWS } from './plan.mjs';
-import { buildFile, servedHead, splicePage, typeOf } from './serve.mjs';
+import { buildFile, servedHead, serveBuild, splicePage, typeOf } from './serve.mjs';
 import { STALE_MS, tryLock } from './lock.mjs';
 import { difference } from './compare.mjs';
-import { clockAt, isAsset, isPointer, keyOf, Kept } from './kept.mjs';
+import { answerFrom, clockAt, fillFrom, isAsset, isPointer, keyOf, Kept } from './kept.mjs';
 
 const temp = (t) => { const d = mkdtempSync(join(tmpdir(), 'look-proof-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
 
@@ -99,4 +99,26 @@ test('a kept world: the first answer to each address, one time for every clock, 
   assert.equal(String(a.body), 'first'); assert.deepEqual(a.headers, { 'content-type': 'x' }); assert.equal(again.index.at, 4000); assert.equal(again.get('other'), null); assert.throws(() => Kept.open(join(d, 'none')), /no kept world/);
   const w = vm.createContext({}); vm.runInContext(clockAt(4000).repeat(2), w); assert.deepEqual(vm.runInContext('[Date.now(), +new Date, +new Date(7), new Date instanceof Date, Date.UTC(1970, 0, 1), typeof Date()]', w).join(), '4000,4000,7,true,0,string');
   assert.throws(() => parseArgs(['--keep', 'a', '--kept', 'b']), /not both/);
+});
+
+test('a page is loaded once from the site into a folder, then again from it, with a build of our own in front', async (t) => {
+  const d = temp(t), world = 'https://a.b/w/x/', site = { [`${world}?eye=1`]: ['document', '<head><script>window.__simConfig={}</script><title>X</title></head>'], 'https://a.b/assets/scene-worker-1.js': ['script', 'old()'], 'https://s.b/s/w/1/views/2/everyone/pointer': ['fetch', '7'], 'https://a.b/w/x/feed': ['fetch', 'news'] };
+  /** A browser context as far as these two ask one: the newest matching route answers, `fallback` goes on to the one before. */
+  const context = () => { const routes = [], scripts = []; let asked = 0; return { scripts, get asked() { return asked; }, async route(match, handle) { routes.unshift([match, handle]); }, async addInitScript(s) { scripts.push(s.content); }, async routeWebSocket() {},
+    async load(url, { method = 'GET', type = site[url]?.[0] ?? 'fetch' } = {}) {
+      const request = { url: () => url, method: () => method, resourceType: () => type, headers: () => ({}) }, fits = routes.filter(([m]) => m(new URL(url)));
+      const from = async (i) => { let end = { status: 'site' }; if (!fits[i]) return end; await fits[i][1]({ request: () => request, fulfill: async (a) => { end = { ...a, body: String(a.body ?? '') }; }, continue: async () => {}, abort: async () => { end = { status: 'aborted' }; }, fallback: async () => { end = await from(i + 1); },
+        fetch: async () => { asked++; const a = site[url]; return { ok: () => !!a, status: () => (a ? 200 : 404), headers: () => ({ 'content-type': 'x', 'content-length': '9' }), body: async () => Buffer.from(a?.[1] ?? '') }; } }); return end; };
+      return from(0); } }; };
+  const first = context(), filled = Kept.make(join(d, 'kept'), world); await fillFrom(first, filled);
+  for (const url of Object.keys(site)) { const a = await first.load(url); assert.equal(a.body, site[url][1]); assert.ok(!('content-length' in (a.headers ?? {}))); }
+  assert.equal((await first.load('https://a.b/w/x/feed', { method: 'POST' })).status, 'site', 'what is sent goes on as usual'); filled.save();
+
+  mkdirSync(join(d, 'dist/assets'), { recursive: true }); writeFileSync(join(d, 'dist/index.html'), '<html><head><title>Souls</title></head><body>new</body></html>'); writeFileSync(join(d, 'dist/assets/mine-worker-2.js'), 'mine()');
+  const again = context(), kept = Kept.open(join(d, 'kept')), { answer, clock } = await answerFrom(again, kept), stats = await serveBuild(again, { world, dist: join(d, 'dist'), ask: answer, clock });
+  assert.deepEqual(again.scripts, [clock]); const page = await again.load(`${world}?eye=2`, { type: 'document' }); assert.match(page.body, /__simConfig/); assert.match(page.body, /new/);
+  assert.equal((await again.load('https://a.b/assets/mine-worker-2.js')).body, `${clock}mine()`); assert.equal((await again.load('https://a.b/assets/scene-worker-1.js')).body, `${clock}old()`);
+  assert.equal((await again.load('https://a.b/w/x/feed')).body, 'news'); assert.equal((await again.load('https://a.b/w/x/feed', { method: 'POST' })).status, 204, 'nothing is sent');
+  assert.equal((await again.load('https://a.b/never-seen')).status, 404); assert.deepEqual([...kept.missing], ['https://a.b/never-seen']); assert.equal((await again.load('https://c.d/new.glb')).status, 'site', 'a file by its name is fetched when the folder lacks it');
+  assert.deepEqual([again.asked, kept.from.folder, kept.from.site, stats.fromBuild, stats.fromSite], [0, 3, 1, 2, ['/assets/scene-worker-1.js']]);
 });
