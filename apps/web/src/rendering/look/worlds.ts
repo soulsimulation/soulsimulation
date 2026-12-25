@@ -27,7 +27,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     },
 
     // the sun against the fill, #9592
-    light: { sun: 1.45, hemi: 0.72, wholeShadows: true, sunsetFrom: tiered(10.7, 0), sunsetSky: 1 }, // shadows: #10211; the sun fades from 17:15 on
+    light: { sun: 1.45, hemi: 0.72, wholeShadows: true, sunsetFrom: tiered(10.7, 0), sunsetSky: 1, sunsetWest: 1 }, // shadows: #10211; the sun fades from 17:15 on
 
     // light from the sky and the ground, #9591
     environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, nightColour: '#6f9cff', nightCool: 0.5, ground: '#b79a6f', bounce: 0.4, nightLeast: 0.098, anisotropy: tiered(8, 0) },

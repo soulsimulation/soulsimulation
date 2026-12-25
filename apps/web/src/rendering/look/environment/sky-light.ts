@@ -20,6 +20,8 @@ export function duskShare(x: number, y: number, z: number): number {
   const flat = Math.hypot(x, z), side = flat > 1e-4 ? Math.max(x / flat, 0) : 0;
   return Math.exp(-(y + 0.02) * 6) * (0.2 + 0.8 * side * side);
 }
+/** Light on level ground under that band at strength 1: `duskShare` over the sky, by the cosine. */
+export const DUSK_ON_GROUND = 0.0609;
 function shapeMap(shares: (x: number, y: number, z: number) => readonly number[]): THREE.DataTexture {
   const W = 256, H = 128, data = new Uint16Array(W * H * 4);
   for (let j = 0, o = 0; j < H; j++) for (let i = 0; i < W; i++, o += 4) {

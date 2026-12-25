@@ -8,7 +8,7 @@ import { createEdenDaylight } from '../../atmosphere/visual-transitions.ts';
 import { setEquatorSun, sunSite } from '../../sun-site.ts';
 import { lookExposure } from '../WorldLook.ts';
 import { readSky, skyColours } from './environment/sky-colours.ts';
-import { sunLeft } from './groups/light.ts';
+import { sunLeft, westGlow } from './groups/light.ts';
 import { lookedExposure, nightOver } from './groups/tone.ts';
 import { lampsUp } from './groups/volume.ts';
 import { resolveLook } from './record.ts';
@@ -83,7 +83,7 @@ void test('from 17:15 on the sun fades evenly to nothing at 18:05, and open grou
     const time = `2026-06-21T${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}:00`, { daylight } = days(time, { daylight: 0, warmth: 0, blueHour: 0 }), record = { ...world, light: { ...world.light, ...own } };
     for (let i = 0; i < 4; i++) { light.update(time); frame({ scene, light, daylight, record } as never); } light.update(time);
     const up = Math.max(0, light.sun.position.clone().sub(light.sun.target.position).normalize().y);
-    return { sun: light.sun.intensity, flat: luma(light.sun.color) * light.sun.intensity * up + luma(light.hemi.color) * light.hemi.intensity, daylight };
+    return { sun: light.sun.intensity, flat: luma(light.sun.color) * light.sun.intensity * up + luma(light.hemi.color) * light.hemi.intensity + westGlow.ground * luma(westGlow.colour), daylight };
   };
   try {
     for (const m of [12 * 60, 16 * 60, 17 * 60 + 10, 17 * 60 + 14]) assert.equal(at(m).sun, at(m, { sunsetFrom: 1 }).sun, `${m}: as it was until 17:15`);

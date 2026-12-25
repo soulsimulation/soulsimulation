@@ -1,11 +1,13 @@
 // #9591: the sky and the ground light the scene.
+import { Color } from 'three';
 import type * as THREE from 'three';
 import type { SkyDome } from '../../../atmosphere/sky.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { applyAnisotropy, raiseAnisotropy } from '../environment/anisotropy.ts';
 import { readSky, skyColours } from '../environment/sky-colours.ts';
 import { roughReadsOnce } from '../environment/rough.ts';
-import { SkyLight } from '../environment/sky-light.ts';
+import { DUSK_ON_GROUND, SkyLight } from '../environment/sky-light.ts';
+import { westGlow } from './light.ts';
 import { toNight } from './tone.ts';
 
 export const environment = {
@@ -37,7 +39,7 @@ export const environment = {
 };
 
 type Lit = { map: SkyLight; environment: THREE.Texture | null; intensity: number };
-const lit = new WeakMap<THREE.Scene, Lit>(), colours = skyColours();
+const lit = new WeakMap<THREE.Scene, Lit>(), colours = skyColours(), glow = new Color();
 
 registerLookFrame({
   id: 'environment', order: -50,
@@ -51,7 +53,9 @@ registerLookFrame({
     const { map } = hang(renderer, scene, k.strength);
     light.setSkyShare(k.hemi);
     const dome = (scene.userData.skyNow as (() => SkyDome['uniforms'] | null) | undefined)?.() ?? null;
-    map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1, toNight: toNight(renderer, daylight, tone) }, k, colours), map.draws === 0 || changed || shot);
+    const sky = readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1, toNight: toNight(renderer, daylight, tone) }, k, colours);
+    if (westGlow.ground > 0 && k.strength > 0) sky.dusk.add(glow.copy(westGlow.colour).multiplyScalar(westGlow.ground / (DUSK_ON_GROUND * k.strength)));   // light the fading sun hands on
+    map.update(renderer, sky, map.draws === 0 || changed || shot);
   },
 });
 function hang(renderer: THREE.WebGLRenderer, scene: THREE.Scene, strength: number): Lit {

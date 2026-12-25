@@ -7,7 +7,7 @@ import { WORLD_LOOKS } from '../worlds.ts';
 import { LookNext, type LookFrameContext } from '../index.ts';
 import { applyAnisotropy, raiseAnisotropy } from './anisotropy.ts';
 import { readSky, skyColours, type SkyNow } from './sky-colours.ts';
-import { duskShare, skyShares } from './sky-light.ts';
+import { DUSK_ON_GROUND, duskShare, skyShares } from './sky-light.ts';
 
 (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');  // world-path.ts reads it on import
 const { Daylight } = await import('../../../daylight.ts');
@@ -24,6 +24,11 @@ void test('every direction is some of the sky and the ground, and all of it toge
   assert.deepEqual([skyShares(1), skyShares(0)], [[1, 0, 0], [0, 1, 0]]);
   assert.ok(skyShares(-0.5)[2] > 0.99);
   assert.ok(duskShare(1, 0, 0) > 4 * duskShare(-1, 0, 0)); assert.equal(duskShare(0, -1, 0), 0);
+});
+
+void test('what the band under a low sun lays on level ground, and three times as much on a wall that faces the sun', () => {
+  const on = (nx: number, ny: number) => { let sum = 0; const N = 200; for (let i = 0; i < N; i++) for (let j = 0; j < 2 * N; j++) { const up = ((i + 0.5) / N - 0.5) * Math.PI, round = (j + 0.5) / N * Math.PI, x = Math.cos(up) * Math.cos(round), y = Math.sin(up); sum += duskShare(x, y, Math.cos(up) * Math.sin(round)) * Math.max(0, x * nx + y * ny) * Math.cos(up) * (Math.PI / N) ** 2; } return sum; };
+  assert.ok(Math.abs(on(0, 1) / DUSK_ON_GROUND - 1) < 0.01, String(on(0, 1))); assert.ok(on(1, 0) > 3 * DUSK_ON_GROUND); assert.ok(on(-1, 0) < DUSK_ON_GROUND);
 });
 
 void test('the ground throws back its own colour by the sun that falls on it, and next to nothing at night', () => {
