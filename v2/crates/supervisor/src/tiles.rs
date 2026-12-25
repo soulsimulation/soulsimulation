@@ -609,15 +609,7 @@ impl Deploy<'_> {
             Form::Blocks => self.window,
             Form::OnePiece => 0,
         };
-        let r = rehearse_after(
-            of,
-            &state,
-            &scratch,
-            window,
-            &self.canary,
-            probe,
-            &after,
-        );
+        let r = rehearse_after(of, &state, &scratch, window, &self.canary, probe, &after);
         if r.is_ok() {
             let _ = std::fs::remove_dir_all(&scratch);
         }
