@@ -263,6 +263,8 @@ pub struct Closed {
     /// The fields a kind keeps to some, by plain kind and field number, each with who is told it: a `state` field
     /// whose `audience` is not everyone's, and each field the `closed` section names, by that section's audience.
     kept: Kept,
+    /// What ties people to a thing and what locks it: neither is an operator's to change.
+    rights: operator::Rights,
 }
 
 /// Who a field's `audience` keeps it to; none when it is everyone's. Closed, never open, on a doubt: a rule this
@@ -445,7 +447,15 @@ impl Closed {
                 of.entry(n).or_insert(to);
             }
         }
-        Closed { kinds, kept }
+        let mut rights = operator::Rights::default();
+        for (kind, entry) in entries {
+            rights.learn(kind, entry);
+        }
+        Closed {
+            kinds,
+            kept,
+            rights,
+        }
     }
 
     /// Whether no kind is a closed container. A world with none may still keep fields ([`Closed::keeps_none`]).
@@ -3090,7 +3100,7 @@ mod tests {
         let first = vec![
             make(crate_, BOX, pose(zone, None)),
             make(hider, BODY, pose(zone, None)),
-            make(other, BODY, pose(zone, None)),
+            make(other, THING, pose(zone, None)),
             make(looker, BODY, pose(zone, None)),
             make(ring, THING, pose(zone, None)),
             link(id(11), BODY_OF, [hider, soul(1)]),
@@ -3293,6 +3303,320 @@ mod tests {
         b.apply(hand(&b.h, id(20), open, pose(crate_, Some(2))));
         assert_eq!(still(&b, actor), not_open);
         assert_eq!(still(&b, creator), Ok(()));
+    }
+
+    #[test]
+    /// The ways round what an operator may not write, each by the operation asked for and by the effects about to be
+    /// written: a link's row, a link that ties somebody to a thing, a lock, a mark, a borrowed entry, a kind that a creator
+    /// defined, a new revision of one, a thing placed with it. The creator is held to none of it.
+    fn an_operator_changes_who_may_by_no_side_way() {
+        use replica::edit::claims::F_CLAIMS;
+        use replica::edit::{Op, Ref, Spot};
+        use replica::kinds::defined;
+        use replica::tree::F_BORROWS;
+        use replica::who_may::{F_ACCESS, F_OWNER};
+        const LOCKED: u64 = 40;
+        const NOTES: u64 = 41;
+        const COINS: u64 = 28;
+        const OPEN: u64 = 60;
+        let mut b = Both::new();
+        let shut = r#"{"closed": {"audience": {"rule": "linked", "link": "opener"}, "fields": []},
+            "state": {"locked": {"n": 40, "type": "bool", "audience": {"rule": "everyone"}},
+                "notes": {"n": 41, "type": "list", "audience": {"rule": "linked", "link": "organizer"}}}}"#;
+        let entry = replica::rules::json::parse(shut).unwrap();
+        b.closed = Closed::of(&[("souls:crate".to_owned(), entry)]);
+        let zone = b.h.zone;
+        let id = |n: u64| Id::new(zone.scope(), 9_980_000 + n).unwrap();
+        let (chest, post, other, purse) = (id(1), id(2), id(3), id(4));
+        let (looks, keeps, plain_tie) = (id(5), id(6), id(7));
+        // A creator's kind: its coins are its treasurer's to see, and it has a lock and a keeper.
+        let record = |coins: &str, more: &str| {
+            format!(
+                r#"{{"format":"souls-entry/1","kind":"garden:purse","owner":"thing","state":{{
+                    "coins":{{"n":28,"type":"int","unit":"count","default":0,"min":0,"max":99,"audience":{coins}}},
+                    "locked":{{"n":29,"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}{more}}},
+                    "links":{{"treasurer":{{"n":1,"from":"soul","most":1,"audience":{{"rule":"everyone"}}}},
+                        "keeper":{{"n":2,"from":"body","most":1,"audience":{{"rule":"everyone"}}}}}},
+                    "geometry":{{"bounds_mm":[200,200,200]}},"text":{{"name":"purse"}}}}"#
+            )
+        };
+        let define = |node: Id, record: &str| {
+            let d = defined::read(record.as_bytes(), &|_| false).expect("a record");
+            let fields = [
+                (defined::NAME, Value::Text(Name::new(&d.full).unwrap())),
+                (defined::ENTRY, Value::Bytes(d.bytes.clone())),
+            ];
+            let made = Change::Create {
+                node,
+                kind: Name::new(&defined::kind().0).unwrap(),
+                pose: pose(zone, None),
+                audience: Audience::Everyone,
+                fields: fields.into(),
+            };
+            (made, d.full)
+        };
+        let (first, full) = define(
+            id(20),
+            &record(r#"{"rule":"linked","link":"treasurer"}"#, ""),
+        );
+        b.apply(vec![changes(zone, vec![first])]);
+        b.apply(vec![changes(
+            zone,
+            vec![
+                make(chest, BOX, pose(zone, None)),
+                make(post, THING, pose(zone, None)),
+                make(other, THING, pose(zone, None)),
+                make(purse, &full, pose(zone, None)),
+                link(looks, "souls:opener", [chest, post]),
+                link(keeps, "garden:keeper", [purse, post]),
+                link(plain_tie, "garden:beside", [post, other]),
+            ],
+        )]);
+        let person = Id::new(Scope([9; 16]), 1).unwrap();
+        let actor = Actor::Creator(replica::operator::of_principal(person).unwrap());
+        let (closed, claims, rights) = (
+            Err("operator.not-in-the-open"),
+            Err("operator.claims"),
+            Err("operator.rights"),
+        );
+
+        let node = Ref::Node;
+        let set = |id: Id, field: u64, to: Value| Op::Set {
+            node: node(id),
+            field,
+            to,
+        };
+        let tie = |ty: &str, ends: [Ref; 2], field: Option<u64>| Op::Link {
+            name: 9,
+            ty: Name::new(ty).unwrap(),
+            ends,
+            owner: End::First,
+            field: field.unwrap_or(0),
+            row: field.map(|_| Value::Uint(1)).into_iter().collect(),
+            door: None,
+            bare: field.is_none(),
+        };
+        let place = |kind: &str, fields: &[(u64, Value)]| Op::Place {
+            name: 1,
+            kind: Name::new(kind).unwrap(),
+            parent: node(zone),
+            at: Spot {
+                slot: None,
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields: fields.iter().cloned().collect(),
+        };
+        let (no, one) = (Value::Bool(false), Value::Uint(1));
+        let mug = Value::Text(Name::new("eden:coffee_mug").unwrap());
+        let row = || vec![Value::Array(vec![one.clone(), one.clone()])];
+        let new = Ref::New(1);
+        for (what, asked, says) in [
+            (
+                "the claims, by a link's row",
+                vec![tie("garden:beside", [node(zone), node(post)], Some(F_CLAIMS))],
+                claims,
+            ),
+            (
+                "a kept field, by a link's row",
+                vec![tie("garden:beside", [node(chest), node(post)], Some(NOTES))],
+                closed,
+            ),
+            (
+                "a kept field of its own, by a link's row",
+                vec![
+                    place(BOX, &[]),
+                    tie("garden:beside", [new, node(post)], Some(NOTES)),
+                ],
+                closed,
+            ),
+            (
+                "an open field, by a link's row",
+                vec![tie("garden:beside", [node(post), node(chest)], Some(OPEN))],
+                Ok(()),
+            ),
+            (
+                "one who sees in",
+                vec![tie("souls:opener", [node(chest), node(post)], None)],
+                closed,
+            ),
+            (
+                "one who will see into its own",
+                vec![place(BOX, &[]), tie("souls:opener", [new, node(post)], None)],
+                closed,
+            ),
+            (
+                "one who reads a kept field",
+                vec![tie("garden:treasurer", [node(purse), node(post)], None)],
+                closed,
+            ),
+            (
+                "one who may unlock",
+                vec![tie("garden:keeper", [node(purse), node(post)], None)],
+                rights,
+            ),
+            (
+                "a thing to a thing",
+                vec![tie("garden:beside", [node(post), node(chest)], None)],
+                Ok(()),
+            ),
+            ("unlocked", vec![set(chest, LOCKED, no.clone())], rights),
+            (
+                "unlocked, a creator's kind",
+                vec![set(purse, 29, no.clone())],
+                rights,
+            ),
+            (
+                "given away",
+                vec![set(post, F_OWNER, one.clone())],
+                rights,
+            ),
+            ("made public", vec![set(post, F_ACCESS, one.clone())], rights),
+            (
+                "another entry on a chest",
+                vec![set(chest, F_BORROWS, mug.clone())],
+                rights,
+            ),
+            (
+                "another entry on a post",
+                vec![set(post, F_BORROWS, mug.clone())],
+                Ok(()),
+            ),
+            (
+                "what a creator's kind keeps",
+                vec![set(purse, COINS, one.clone())],
+                closed,
+            ),
+            (
+                "a kept field, by rows",
+                vec![Op::Rows {
+                    node: node(chest),
+                    field: NOTES,
+                    rows: row(),
+                }],
+                closed,
+            ),
+            (
+                "a kept field, by rows out",
+                vec![Op::RowsOut {
+                    node: node(chest),
+                    field: NOTES,
+                    rows: row(),
+                }],
+                closed,
+            ),
+            (
+                "a new thing with a kept field",
+                vec![place(BOX, &[(NOTES, one.clone())])],
+                closed,
+            ),
+            (
+                "a new thing, then its kept field",
+                vec![
+                    place(BOX, &[]),
+                    Op::Set {
+                        node: new,
+                        field: NOTES,
+                        to: one.clone(),
+                    },
+                ],
+                closed,
+            ),
+            (
+                "a new thing, locked and marked",
+                vec![place(
+                    BOX,
+                    &[(LOCKED, Value::Bool(true)), (F_ACCESS, one.clone())],
+                )],
+                Ok(()),
+            ),
+            (
+                "a list of who is told",
+                vec![place(replica::audience::AUDIENCE_KIND, &[])],
+                closed,
+            ),
+        ] {
+            let sent = b.closed.unseen_to_operator(&b.tree, &mut asked.clone());
+            assert_eq!(sent.map(|_| ()).map_err(|r| r.name), says, "{what}");
+        }
+
+        // The same by what is about to be written, whichever operation or turn it comes from.
+        let wrote = |node: Id, field: u64, to: &Value| Change::Set {
+            node,
+            field,
+            to: to.clone(),
+            by: None,
+        };
+        let (made, ends) = (id(30), Change::Remove { node: chest });
+        for (what, effects, says) in [
+            ("the claims", vec![wrote(zone, F_CLAIMS, &one)], claims),
+            ("a kept field", vec![wrote(chest, NOTES, &one)], closed),
+            (
+                "what a creator's kind keeps",
+                vec![wrote(purse, COINS, &one)],
+                closed,
+            ),
+            ("a lock", vec![wrote(chest, LOCKED, &no)], rights),
+            ("a mark", vec![wrote(post, F_ACCESS, &one)], rights),
+            ("another entry", vec![wrote(chest, F_BORROWS, &mug)], rights),
+            (
+                "one who sees in",
+                vec![link(id(31), "souls:opener", [chest, other])],
+                closed,
+            ),
+            (
+                "one who sees in no more",
+                vec![Change::Unlink { link: looks }],
+                closed,
+            ),
+            (
+                "one who may unlock",
+                vec![link(id(31), "garden:keeper", [purse, other])],
+                rights,
+            ),
+            (
+                "one who may unlock no more",
+                vec![Change::Unlink { link: keeps }],
+                rights,
+            ),
+            (
+                "a thing from a thing",
+                vec![Change::Unlink { link: plain_tie }],
+                Ok(()),
+            ),
+            (
+                "a chest brought back, with who saw in",
+                vec![
+                    make(made, BOX, pose(zone, None)),
+                    link(id(31), "souls:opener", [made, post]),
+                ],
+                Ok(()),
+            ),
+            (
+                "a chest taken away, with who saw in",
+                vec![Change::Unlink { link: looks }, ends],
+                Ok(()),
+            ),
+        ] {
+            let effects = [changes(zone, effects)];
+            let asked = |a| b.closed.open_to_operator(a, &b.tree, &effects);
+            assert_eq!(asked(actor).map_err(|r| r.name), says, "{what}");
+            let creator = Actor::Creator(person);
+            assert_eq!(asked(creator), Ok(()), "{what}, by the creator");
+        }
+
+        // Another revision of the creator's kind, which would show the coins to all, opens nothing.
+        let (second, _) = define(id(21), &record(r#"{"rule":"everyone"}"#, r#","shown":{"n":30,"type":"bool","default":true,"audience":{"rule":"everyone"}}"#));
+        b.apply(vec![changes(zone, vec![second])]);
+        let mut stranger = Withhold::new(b.closed.clone());
+        stranger.seed(&b.tree);
+        let told = stranger.closed.kept_from(&b.tree, None, purse);
+        assert_eq!(told, [COINS], "the coins stay the treasurer's");
+        let coins = &mut [set(purse, COINS, one.clone())];
+        let sent = b.closed.unseen_to_operator(&b.tree, coins);
+        assert_eq!(sent.map(|_| ()).map_err(|r| r.name), closed);
     }
 
     #[test]

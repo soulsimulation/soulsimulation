@@ -657,6 +657,235 @@ async fn an_operator_neither_changes_nor_learns_what_is_in_a_closed_container() 
     assert!(!strangers.contains(&hidden));
 }
 
+/// An operator lets nobody into what is closed or kept, by none of the ways an edit has: not by a link that makes its own
+/// Soul one of those who see in, nor by the row that a link writes, a lock, a mark or a borrowed entry, nor by an undo or
+/// a redo of what the creator did so. The creator does all of it, and an operator ties a thing to a thing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
+    use replica::edit::claims::F_CLAIMS;
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    const NOTES: u64 = 30;
+    const LOCKED: u64 = 29;
+    const OPEN: u64 = 60;
+    let d = scratch("operator-ways");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    for (folder, file) in [
+        ("storage", "chest.json"),
+        ("signup", "sheet.json"),
+        ("food", "coffee_mug.json"),
+    ] {
+        let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        std::fs::copy(kinds.join(folder).join(file), entries.join(file)).unwrap();
+    }
+    // A sheet whose notes are in the field where a link names itself on its door: no operation says that it writes there.
+    let sheet = std::fs::read_to_string(entries.join("sheet.json")).unwrap();
+    let odd = sheet
+        .replace("\"eden:signup_sheet\"", "\"eden:odd_sheet\"")
+        .replace("\"n\": 30, \"type\": \"list\"", "\"n\": 7, \"type\": \"list\"");
+    assert!(odd.contains("\"n\": 7, "), "{odd}");
+    std::fs::write(entries.join("odd_sheet.json"), odd).unwrap();
+    let facts = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &facts, 1, (-40, 30), Some(&entries));
+    let bucket = d.join("bucket");
+    let site = Site::open(&bucket);
+    let (maker, ada) = (site.person("Maker"), site.person("Ada"));
+    record(&bucket, &w, maker.1);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let (url, base) = exchanging(&socket, &site, maker.1).await;
+    site.give(&ada);
+    let mut theirs = signed(&url, &base, "test:Maker").await;
+    let mut ops = signed(&url, &base, &site.connect("Ada")).await;
+    let creator = Actor::Creator(maker.1);
+    let operator = Actor::Creator(of_site::of_principal(ada.1).unwrap());
+    let sequences = [std::cell::Cell::new(0), std::cell::Cell::new(0)];
+    let ask = |a: Actor, asked: &Asked| {
+        let of = &sequences[usize::from(a == operator)];
+        of.set(of.get() + 1);
+        asked_intent(&w, a, of.get(), served_copy(&w).0.version(), asked)
+    };
+    // A body's own moves make an edit at it stale: it is asked again then.
+    macro_rules! asks {
+        ($ws:expr, $actor:expr, $asked:expr) => {
+            loop {
+                let (got, _) = send(&mut $ws, ask($actor, &$asked)).await;
+                if got.reason != "edit.stale" {
+                    break got;
+                }
+            }
+        };
+    }
+    let name = |n: &str| Name::new(n).unwrap();
+    let (_, rules) = served_copy(&w);
+    let place = |plain: &str, x: i64| {
+        let full = |k: &&String| replica::world_model::plain(k) == plain;
+        let op = Op::Place {
+            name: 1,
+            kind: name(rules.kinds.keys().find(full).expect("pinned")),
+            parent: Ref::Node(w.ground),
+            at: Spot {
+                slot: None,
+                position: Vec3::new(x * M, 0, 24 * M),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: w.ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        Asked::Batch(vec![op], None)
+    };
+    let mut things = Vec::new();
+    for (kind, x) in [
+        ("eden:chest", -20),
+        ("eden:signup_sheet", -24),
+        ("eden:coffee_mug", -28),
+        ("eden:coffee_mug", -30),
+        ("eden:odd_sheet", -32),
+    ] {
+        let got = asks!(theirs, creator, place(kind, x));
+        assert_eq!(got.kind, 1, "{kind}: {got:?}");
+        things.push(got.names[&1]);
+    }
+    let (chest, sheet, mug, other, odd) = (things[0], things[1], things[2], things[3], things[4]);
+    // The Soul the operator would let in is its own, for all the world knows.
+    let body = body_of(&w, w.souls[0]);
+    let set = |id: Id, field: u64, to: Value| {
+        let node = Ref::Node(id);
+        Asked::Batch(vec![Op::Set { node, field, to }], None)
+    };
+    let row = || vec![Value::Uint(1)];
+    let link = |ty: &str, ends: [Id; 2], row: Option<(u64, Vec<Value>)>| {
+        let bare = row.is_none();
+        let (field, row) = row.unwrap_or_default();
+        let op = Op::Link {
+            name: 1,
+            ty: name(ty),
+            ends: ends.map(Ref::Node),
+            owner: replica::world_model::End::First,
+            field,
+            row,
+            door: None,
+            bare,
+        };
+        Asked::Batch(vec![op], None)
+    };
+    let mut on_a_door = link("eden:follows", [mug, other], Some((OPEN, row())));
+    if let Asked::Batch(ops, _) = &mut on_a_door
+        && let [Op::Link { door, .. }] = &mut ops[..]
+    {
+        *door = Some(Ref::Node(odd));
+    }
+    let looks_in = || link("eden:looker", [chest, body], None);
+    let locks = |to: bool| set(chest, LOCKED, Value::Bool(to));
+    let claim = [
+        Value::Text(name("c:part")),
+        Value::Text(name("part:one")),
+        int(200_000),
+        int(200_000),
+        int(210_000),
+        int(210_000),
+    ];
+    let claims = set(w.root, F_CLAIMS, Value::Array(vec![Value::Array(claim.into())]));
+    let got = asks!(theirs, creator, claims);
+    assert_eq!(got.kind, 1, "the creator's claim: {got:?}");
+
+    let chest_as = |to: &str| set(chest, replica::tree::F_BORROWS, Value::Text(name(to)));
+    let ways = [
+        (
+            "the claims, by a link's row",
+            link("eden:follows", [w.root, mug], Some((F_CLAIMS, row()))),
+            "operator.claims",
+        ),
+        (
+            "a kept field, by a link's row",
+            link("eden:follows", [sheet, mug], Some((NOTES, row()))),
+            "operator.not-in-the-open",
+        ),
+        (
+            "a kept field, by what a link writes on its door",
+            on_a_door,
+            "operator.not-in-the-open",
+        ),
+        ("a looker", looks_in(), "operator.not-in-the-open"),
+        (
+            "an organizer",
+            link("eden:organizer", [sheet, w.souls[0]], None),
+            "operator.not-in-the-open",
+        ),
+        (
+            "a keeper",
+            link("eden:keeper", [chest, body], None),
+            "operator.rights",
+        ),
+        ("unlocked", locks(false), "operator.rights"),
+        (
+            "made public",
+            set(chest, F_ACCESS, Value::Uint(1)),
+            "operator.rights",
+        ),
+        (
+            "given to nobody",
+            set(chest, F_OWNER, Value::Uint(0)),
+            "operator.rights",
+        ),
+        (
+            "another entry's",
+            chest_as("eden:coffee_mug"),
+            "operator.rights",
+        ),
+    ];
+    for (what, asked, says) in ways {
+        let got = asks!(ops, operator, asked);
+        assert_eq!((got.kind, got.reason.as_str()), (2, says), "{what}: {got:?}");
+        assert!(got.detail.contains("nothing was changed"), "{got:?}");
+    }
+
+    // What the creator did so, by its number: neither taken back nor done again by an operator.
+    for (what, does, says) in [
+        ("locked", locks(true), "operator.rights"),
+        ("a looker", looks_in(), "operator.not-in-the-open"),
+    ] {
+        let got = asks!(theirs, creator, does);
+        assert_eq!(got.kind, 1, "the creator's, {what}: {got:?}");
+        for undo in [true, false] {
+            // Turned, an edit has another number: the newest is the one just done.
+            let list = kept(&mut theirs, ask(creator, &Asked::Kept(None))).await;
+            let first = list.iter().map(|e| e.first).max().expect("kept");
+            let turn = || match undo {
+                true => Asked::UndoOf(first),
+                false => Asked::RedoOf(first),
+            };
+            let got = asks!(ops, operator, turn());
+            assert_eq!(
+                (got.kind, got.reason.as_str()),
+                (2, says),
+                "{what}, {:?}: {got:?}",
+                turn()
+            );
+            let got = asks!(theirs, creator, turn());
+            assert_eq!(got.kind, 1, "the creator's own turn, {what}: {got:?}");
+        }
+    }
+    let by_operator = || {
+        let of = |e: &replica::effects::Effect| e.envelope.actor == operator;
+        let parts = logged(&w);
+        parts.iter().flat_map(|p| &p.effects).filter(|e| of(e)).count()
+    };
+    assert_eq!(by_operator(), 0, "it changed nothing");
+    let live = replica::edit::claims::live(&served_copy(&w).0);
+    assert_eq!(live.len(), 1, "the claim stands");
+
+    // A thing tied to a thing is a builder's, and an operator's too.
+    let got = asks!(ops, operator, link("eden:follows", [mug, other], None));
+    assert_eq!(got.kind, 1, "one thing to another: {got:?}");
+    assert_eq!(by_operator(), 1);
+}
+
 /// A world with an operator's edits in its log goes back to an engine that knows no operators: the rollback's check lets
 /// it, the older build itself starts in the state this one starts a copy in, takes the creator's edits and refuses the
 /// operator's as any stranger's, and this build goes on from there with both.
