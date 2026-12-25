@@ -15,6 +15,10 @@ export type SpaceIn =
   | { t: 'scene'; scene: Pick<SpatialScene, 'obstacles'> };
 export type SpaceOut = { t: 'tiles'; u: TileUpdate; ms: number };
 
+/** What the things on a node read of it (`worldPose`). The rest of its record is its own: the world's holds its clock, and
+ *  the whole world stands on it (#10639). */
+const frame = (n: MapNode) => [n.kind, n.soul, n.parent, n.slot, n.slots, n.pos, n.rot];
+
 /** The map's state in a worker (or anywhere): feed it messages, get updates. */
 export class SpaceWorkerState {
   readonly nodes = new Map<string, MapNode>();
@@ -32,11 +36,12 @@ export class SpaceWorkerState {
     for (const n of c.nodes) {
       // the stream names a record again with nothing other in it (the world's own frame, with half the pieces of a busy
       // town): redrawing what stands on it would redraw the whole world
-      if (same(this.nodes.get(n.id), n)) continue;
+      const was = this.nodes.get(n.id);
+      if (same(was, n)) continue;
       this.unlink(n.id); this.nodes.set(n.id, n);
       if (n.parent) { let s = this.children.get(n.parent); if (!s) this.children.set(n.parent, (s = new Set())); s.add(n.id); }
       if (n.tiles?.length && n.tileSize) terrain = true;
-      this.subtree(n.id, touched);
+      if (was && same(frame(was), frame(n))) touched.add(n.id); else this.subtree(n.id, touched);
     }
     const land = c.nodes.find((n) => n.farBox || (n.tiles?.length && n.tileSize));
     if (land) this.builder.setWorld(worldOf(land), dirty);   // before the things that come with it
@@ -67,7 +72,7 @@ export class SpaceWorkerState {
 /** The arrays an update can hand over without copying. */
 export function transferables(u: TileUpdate): ArrayBuffer[] {
   const out: ArrayBuffer[] = [];
-  for (const t of u.tiles) for (const a of [t.ground, t.bottom, t.top, t.flags, t.room, t.c2, t.c8, t.rooms]) out.push(a.buffer as ArrayBuffer);
+  for (const t of u.tiles) for (const a of [t.ground, t.bottom, t.top, t.flags, t.room, t.c2, t.c8, t.rooms]) if (typeof a !== 'number') out.push(a.buffer as ArrayBuffer);
   return out;
 }
 

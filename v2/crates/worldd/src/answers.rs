@@ -3156,8 +3156,8 @@ enum Taken {
     Form(Act),
     Move(Asked),
     Edit(Edit),
-    /// An undo (false) or a redo (true).
-    Undo(bool),
+    /// An undo (false) or a redo (true), and the `first` of the edit it means when it names one.
+    Undo(bool, Option<u64>),
     Engine(engine::Act),
     SetDown(crate::setdown::Ask),
 }
@@ -5233,8 +5233,10 @@ impl Clock {
             (None, None, None, Ok(Kind::Edit)) => {
                 match (self.editing, edit::wire::asked(&intent.parameters)) {
                     (false, _) => Err("edit.not-the-creator"),
-                    (true, Ok(edit::wire::Asked::Undo)) => Ok(Taken::Undo(false)),
-                    (true, Ok(edit::wire::Asked::Redo)) => Ok(Taken::Undo(true)),
+                    (true, Ok(edit::wire::Asked::Undo)) => Ok(Taken::Undo(false, None)),
+                    (true, Ok(edit::wire::Asked::Redo)) => Ok(Taken::Undo(true, None)),
+                    (true, Ok(edit::wire::Asked::UndoOf(f))) => Ok(Taken::Undo(false, Some(f))),
+                    (true, Ok(edit::wire::Asked::RedoOf(f))) => Ok(Taken::Undo(true, Some(f))),
                     (true, Ok(edit::wire::Asked::Batch(_, step))) => {
                         match edit::wire::edit_of(&intent, id) {
                             Some(e) => {
@@ -5382,7 +5384,7 @@ impl Clock {
                 Actor::Soul(a) | Actor::Creator(a) => a,
                 Actor::World => self.zone,
             },
-            Taken::Undo(_) => match actor {
+            Taken::Undo(..) => match actor {
                 Actor::Soul(a) | Actor::Creator(a) => a,
                 Actor::World => self.zone,
             },
@@ -5485,7 +5487,7 @@ impl Clock {
         // A creator's edit, undo or redo is answered while its creator still waits (#6285, [`EDIT_ANSWERED_WITHIN`]).
         // A bulk edit (over the agents' frame limit, a landform) is waited for 120 s: it keeps the act's deadline.
         let edit =
-            matches!(&taken, Taken::Edit(_) | Taken::Undo(_)) && bytes.len() as u64 <= INTENT_MOST;
+            matches!(&taken, Taken::Edit(_) | Taken::Undo(..)) && bytes.len() as u64 <= INTENT_MOST;
         let due = intent.expiry.min(
             self.opened(now)
                 .saturating_add(open_for(edit, self.deadline)),
@@ -5584,10 +5586,10 @@ impl Clock {
             }
             Taken::Engine(a) => self.engine_acts.push(a),
             // #10197: who asks is looked at before the line, as for a check-only edit: a creator or a creator's helper.
-            Taken::Edit(_) | Taken::Undo(_) if !matches!(actor, Actor::Creator(_)) => {
+            Taken::Edit(_) | Taken::Undo(..) if !matches!(actor, Actor::Creator(_)) => {
                 // In the checker's words.
                 let detail = match &taken {
-                    Taken::Undo(_) => "only the world's creator undoes",
+                    Taken::Undo(..) => "only the world's creator undoes",
                     _ => "only the world's creator edits it, or a claim's helper under that claim",
                 };
                 let r = Refused {
@@ -5599,7 +5601,9 @@ impl Clock {
             }
             // #5216: the checker's line has its own limit; past it an edit, an undo or a redo is refused by name, never
             // left to wait. Nothing of it is kept, so it is sent again as it was.
-            Taken::Edit(_) | Taken::Undo(_) if self.edits.as_ref().is_some_and(EditQueue::full) => {
+            Taken::Edit(_) | Taken::Undo(..)
+                if self.edits.as_ref().is_some_and(EditQueue::full) =>
+            {
                 measures::EDIT_CHECKS.refused();
                 let r = Refused {
                     op: None,
@@ -5627,7 +5631,7 @@ impl Clock {
                 Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
             },
             // Previewed on the history here (lookups only), judged and mapped off the clock, written at a tick.
-            Taken::Undo(redo) => {
+            Taken::Undo(redo, of) => {
                 let world = edit::World {
                     creator: match actor {
                         Actor::Creator(c) => c,
@@ -5635,10 +5639,8 @@ impl Clock {
                     },
                     kinds: BTreeMap::new(),
                 };
-                match self
-                    .history
-                    .preview(redo, &self.replica, &world, actor, now)
-                {
+                let history = &self.history;
+                match history.preview(redo, of, &self.replica, &world, actor, now) {
                     Ok(would) => {
                         let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
                         self.ask_edit(job, id, None, (actor, sequence));
@@ -7091,6 +7093,7 @@ impl Clock {
                         effects,
                         guard,
                         classes,
+                        land,
                         souls,
                         maps,
                         places,
@@ -7098,7 +7101,7 @@ impl Clock {
                         would,
                     } = k;
                     let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
-                    let rest = (effects, guard, classes, souls, maps, places, found);
+                    let rest = (effects, guard, classes, land, souls, maps, places, found);
                     spent.push(Box::new(rest));
                     if self.asks_in_turn(job, true) {
                         continue;
@@ -7118,14 +7121,16 @@ impl Clock {
                     effects,
                     guard,
                     classes,
+                    land,
                     souls,
                     maps,
                     places,
                     found,
                     would,
                 } = k;
-                let (guard, classes, maps, places, _) =
-                    held.insert((guard, classes, maps, Some(places), would));
+                let of = would.of();
+                let (guard, classes, land, maps, places, _) =
+                    held.insert((guard, classes, land, maps, Some(places), would));
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -7192,6 +7197,9 @@ impl Clock {
                             .check(live.tree(), list)
                             .map_err(refused)?;
                         crate::undo::judge(guard, classes, &sizes, &bodies)?;
+                        if let Some(land) = &*land {
+                            land.judge(&bodies)?;
+                        }
                         if let Some(engine) = self.engine.as_ref() {
                             engine
                                 .clear_of_loads(live.tree(), preview.tree(), list)
@@ -7199,7 +7207,8 @@ impl Clock {
                         }
                         Ok(())
                     };
-                    let r = history.turn(redo, replica, &world, actor, now, &found, &mut rule);
+                    let turn = (redo, of);
+                    let r = history.turn(turn, replica, &world, actor, now, &found, &mut rule);
                     r.map(|r| {
                         let hidden =
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
@@ -7943,7 +7952,7 @@ impl Clock {
                         .all(|c| self.forms.lets_go(tree, c.this, a.body, &c.form))
             }
             // (an engine act that lets go names nothing: [`Clock::crew_step`])
-            Taken::Engine(_) | Taken::Edit(_) | Taken::Undo(_) => false,
+            Taken::Engine(_) | Taken::Edit(_) | Taken::Undo(..) => false,
         }
     }
 
@@ -10042,6 +10051,25 @@ impl Clock {
         }
     }
 
+    /// After the tick's acts: the refill of each stock that is low and has none on its way ([`crate::refill`]).
+    fn set_refills(&mut self, now: Micros) {
+        let timers = (self.forms).refills(self.replica.tree(), &self.effects, now);
+        if timers.is_empty() {
+            return;
+        }
+        if self.try_own(timers.clone()).is_ok() {
+            self.forms.effect_timers(&timers);
+            return;
+        }
+        // One the world refuses takes no other's with it.
+        for one in timers.chunks(1) {
+            match self.try_own(one.to_vec()) {
+                Ok(()) => self.forms.effect_timers(one),
+                Err(r) => eprintln!("worldd: a stock's refill was not set: {r}"),
+            }
+        }
+    }
+
     /// After the tick's acts: where each thing the world itself moves goes on, written when that changes (#10179).
     fn roams(&mut self, now: Micros) {
         let (Some(b), Some(e)) = (self.bodies.as_mut(), self.engine.as_ref()) else {
@@ -10774,6 +10802,11 @@ impl Clock {
         let mut acts = Vec::new();
         if let Some(e) = self.engine.as_mut() {
             for (ask, way) in std::mem::take(&mut self.ways_back) {
+                // #7793: a take-apart crew's own way, no lift's.
+                if ask.back_to.is_some() {
+                    e.lay_way_back(&ask, way);
+                    continue;
+                }
                 if !self.open.contains_key(&ask.intent) {
                     e.way_late(ask.intent);
                     continue;
@@ -10801,6 +10834,7 @@ impl Clock {
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
         if std::mem::take(&mut self.ways_gone) {
             if let Some(e) = self.engine.as_mut() {
+                e.lay_ways_gone();
                 e.routes_off();
                 e.drives_off();
             }
@@ -10947,6 +10981,7 @@ impl Clock {
             .unwrap_or_default();
         for ask in asked {
             let id = ask.intent;
+            let crews = ask.back_to.is_some();
             if self
                 .ways
                 .as_ref()
@@ -10957,6 +10992,10 @@ impl Clock {
                 continue;
             }
             if let Some(e) = self.engine.as_mut() {
+                if crews {
+                    e.lay_ways_gone();
+                    continue;
+                }
                 e.way_late(id);
             }
             if let Some(o) = self.open.get(&id) {
@@ -11028,13 +11067,14 @@ impl Clock {
             effects.extend(e.out());
             assembled = e.assembled();
         }
+        let counted = self.recounted(&mut effects, now);
         // #5730: a run's entries keep the time their step was due (#3991: a timer's at its own due time, even after a
         // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
         // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
         // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
         // ([`Clock::commit_forms`]: so is each part of its own when the acts are written one by one, and a refused
         // one's end.)
-        if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
+        if !effects.is_empty() && self.commit_free(counted).is_err() {
             // Whose intent an effect belongs to, or, #4932, the thing on its way whose own the world writes it for: what is
             // written of one such thing stands or falls by itself.
             type Of = (Option<Id>, Option<Id>);
@@ -11052,7 +11092,9 @@ impl Clock {
                 }
             }
             for ((of, _), group) in groups {
-                let Err(r) = self.commit_free(group.clone()) else {
+                // #10484: a count is worked out without what a refused act before this one would have made of it.
+                let counted = (self.forms.forms).recount(self.replica.tree(), &group);
+                let Err(r) = (counted.map_err(|(_, r)| r)).and_then(|c| self.commit_free(c)) else {
                     continue;
                 };
                 // #8867: a give refused here keeps its offer.
@@ -11062,6 +11104,7 @@ impl Clock {
                 self.group_refused(of, group, &r, false, now);
             }
         }
+        self.forms.forms.counts_written();
         if let Some(e) = self.engine.as_mut() {
             e.gives_written();
         }
@@ -11146,6 +11189,24 @@ impl Clock {
         }
     }
 
+    /// The forms' `effects` as they are to be written, each count they move worked out again where it was changed since
+    /// ([`sim::forms::Forms::recount`]); an act its count has no room for any more is refused, and taken out of `effects`.
+    fn recounted(&mut self, effects: &mut Vec<Effect>, now: Micros) -> Vec<Effect> {
+        loop {
+            let (id, r) = match (self.forms.forms).recount(self.replica.tree(), effects) {
+                Ok(counted) => return counted,
+                Err(refused) => refused,
+            };
+            let its = |e: &Effect| e.envelope.cause == Cause::Intent(id);
+            let (group, rest) = std::mem::take(effects).into_iter().partition(its);
+            *effects = rest;
+            if let Some(e) = self.engine.as_mut() {
+                e.give_unwritten(id);
+            }
+            self.group_refused(Some(id), group, &r, false, now);
+        }
+    }
+
     /// #7820: the forms' entries of each intent whose entries move a thing walkers go round
     /// ([`sim::ground::moves_solid`]: a form's take of it from the ground, its put of it) are held, and its walkers'
     /// maps prepared from them off the clock ([`CheckJob::Held`]), as a set-down's are; they are written at a later tick
@@ -11207,14 +11268,27 @@ impl Clock {
                 }
                 continue;
             }
-            // #8725: taken by a body while the maps were prepared: refused, not prepared again.
-            if checked.is_ok()
-                && let Err(r) = self.still_free(&h.first, &[])
-            {
-                if let Ok(Some(m)) = &mut checked {
-                    kept.push(std::mem::take(&mut m.surfaces));
+            // Held over ticks: the entries happen at their commit, as a delayed part's do (`crews_parts`).
+            let mut effects = h.first.clone();
+            for e in &mut effects {
+                e.envelope.at = e.envelope.at.max(now);
+            }
+            // #8725: taken by a body while the maps were prepared: refused, not prepared again. So is one whose thing
+            // no longer has what the act needs of it; a count it moves is the one there is now (`Forms::landing`).
+            if checked.is_ok() {
+                let landing = self.still_free(&h.first, &[]).and_then(|()| {
+                    let (tree, bodies) = (self.replica.tree(), self.bodies.as_mut());
+                    self.forms.landing(tree, bodies, id, &effects, now)
+                });
+                match landing {
+                    Ok(landing) => effects = landing,
+                    Err(r) => {
+                        if let Ok(Some(m)) = &mut checked {
+                            kept.push(std::mem::take(&mut m.surfaces));
+                        }
+                        checked = Err(r);
+                    }
                 }
-                checked = Err(r);
             }
             let stale = match (&checked, &self.bodies) {
                 (Ok(Some(maps)), Some(b)) => b.check_map(maps).err().map(|r| Refusal {
@@ -11239,11 +11313,8 @@ impl Clock {
             let done = checked.and_then(|maps| {
                 outside_lowering(self.engine.as_ref(), &self.replica, &first, None, now)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
-                let mut effects = first.clone();
                 for (k, e) in effects.iter_mut().enumerate() {
                     e.envelope.sequence = replica.version() + k as u64;
-                    // Held over ticks: the entries happen at their commit, as a delayed part's do (`crews_parts`).
-                    e.envelope.at = e.envelope.at.max(now);
                 }
                 let write = || {
                     sim::commit::write_guarded(replica, &effects, structure)
@@ -12575,6 +12646,10 @@ impl Clock {
         // others are on their way to.
         if let Some(e) = self.engine.as_ref() {
             let mut ends = BTreeMap::new();
+            let mut put_up = BTreeMap::new();
+            let going: Vec<(Id, (Id, [i64; 2]))> = (b.runner.asks.iter())
+                .map(|(who, (t, _))| (*who, (t.node, [t.point().x, t.point().z])))
+                .collect();
             for (id, a) in &asks {
                 let replica::move_check::Ask::Walk {
                     node, point: None, ..
@@ -12582,13 +12657,19 @@ impl Clock {
                 else {
                     continue;
                 };
-                let others = (b.runner.asks.iter())
-                    .filter(|(who, _)| **who != a.body)
-                    .map(|(_, (t, _))| (t.node, t.point()));
+                let tree = self.replica.tree();
+                let up = put_up
+                    .entry(node)
+                    .or_insert_with(|| e.put_up(tree, &b.town, node));
+                let Some(up) = up else {
+                    continue;
+                };
+                let others = going.iter().filter(|(who, _)| *who != a.body).map(|g| g.1);
                 let now = ends.values().map(|(_, to): &(Id, (Id, Vec3))| *to);
-                let taken: Vec<_> = others.chain(now).map(|(n, p)| (n, [p.x, p.z])).collect();
+                let now = now.map(|(n, p)| (n, [p.x, p.z]));
+                let taken: Vec<_> = others.chain(now).collect();
                 let on = (&b.runner.controller, &b.town);
-                if let Some(to) = e.beside_work(self.replica.tree(), on, a.body, node, &taken) {
+                if let Some(to) = e.beside_work(tree, on, a.body, up, &taken) {
                     ends.insert(*id, (node, to));
                 }
             }
@@ -13239,6 +13320,7 @@ impl Clock {
         self.makes_out(now);
         // 4. What the tick's acts made loose or kept: its timers, in the same tick (F10b, #3476).
         self.set_loose(now);
+        self.set_refills(now);
         // E14b: a body that left the seat or standing place its form put it in, by any act but a form of that same
         // thing, leaves that form's links too, in this tick (a listener who rises is no longer in the lecture's
         // audience; a dancer who steps off the floor is no longer a dancer).

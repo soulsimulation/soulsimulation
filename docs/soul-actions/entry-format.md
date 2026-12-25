@@ -299,8 +299,9 @@ vectors in the entry's own frame, added to the grip's `at_mm`; the vectors sum t
 `[[-100, 0, 0], [100, 0, 0]]` puts the hands across a crossbar while keeping the named grip at its center. Each vector
 must convert to signed micrometres without overflow. Two zero vectors put both hands at the grip's own point: the grip
 takes one hand, any other takes two, and each carrier of a lift or a take needs that many free (`hands-full` otherwise,
-[#8800](https://github.com/soulsimulation/soulsimulation/issues/8800)). A malformed pair or a pair on a point whose role is not `grip`
-is refused. The canonical point value stores the pair at key 7, so changing it changes the entry hash; omission
+[#8800](https://github.com/soulsimulation/soulsimulation/issues/8800)). A malformed pair or a pair on a point whose role is neither `grip` nor `hand_over`
+is refused. A point's `role` may be `hand_over` too: where only a member apart from the crew takes the load on its way
+(below, #9142). The canonical point value stores the pair at key 7, so changing it changes the entry hash; omission
 preserves the old point bytes and fallback contacts. These authored offsets govern lying carry grips; the existing
 standing and raise contacts keep their own geometry. Both hands of an authored pair must be within each carrier's reach
 wherever the world admits the crew; default contacts are judged at their middle, as the load's own places are made.
@@ -384,14 +385,24 @@ standing reach above its feet. No carrier is exempt, at any step:
   is blocked, it tries one first leg that also aligns the node's position and turn to the slot's lengthwise line at
   its current longitudinal position, then slides level along that line. The first leg takes time even when it only
   turns, and both hands of every carrier remain within reach while the carriers stand. A reach, support or
-  carrier-walk refusal does not select another path. Both legs are checked against everything fixed on the ground at the part's own
+  carrier-walk refusal does not select another path, but where members apart from the crew stand on the level it goes to
+  (below). Both legs are checked against everything fixed on the ground at the part's own
   height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
   carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
   (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from
   then on and another carrier holds it to the end (`part.unheld`). A member apart from the crew (a role with
   `crew: false`, on the level the part comes to) takes a grip nobody holds once it reaches one, and counts as a
   holder from then on: the way is judged whole, tick by tick, and is admitted when at every tick as many hold the
-  part as its crew, or it rests on a fixed part and one holds it (#9131). Once a carrier lets go on the slide, the
+  part as its crew, or it rests on a fixed part and one holds it (#9131). A `hand_over` point is where only such a
+  member takes the part: no carrier holds it there, and it moves no carrier's grip or place. A long or wide part has
+  two near each end, so two can take its end while its carrier still holds the middle of it (#9142). Where the way straight up is not
+  held so, the part goes up in steps: to just over its carriers' heads, in level as far as each of them reaches it and
+  it is clear, up to the slot's height, where the members apart take it over, and in level. What decides is the part's
+  size, the reach of those who hold it and the opening, so a crate goes onto a stage by it as a sheet onto a floor. The
+  place a refusal names to put it from is then one it is held from the whole way, with room for a walk's end where there
+  is any. Where there is no such place with those members where they stand, it names none for the crew: `it is held the
+  whole way from no place beside it`, and its next step says where they are to stand: by the grips as the part comes up on
+  their level, and on to its slot. Once a carrier lets go on the slide, the
   world walks it 0.6 m off the part's line, to a side it can stand on, before the carrier walking the part in comes
   that near, so the two never end in one place (`part.way-blocked`, naming it, when neither side is ground or there
   is no time). A part held across its
@@ -527,9 +538,12 @@ steer is refused `no-way-for-its-size`, naming its size, how wide a way it needs
 the nearest place a way was found to, and nothing moves; where none was found by the act's deadline, or within what one search may read, it is refused
 `no-way-in-time`, which says that there may be one all the same. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
-waits up to 4 s, looks for a way round, and after three of those is put down where it stands. No walker steps onto the
-ground it needs: whoever is kept standing by it says so on their body (field 52, `v2/docs/bodies.md`) and their walk goes on
-once it has gone by. Nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
+waits up to 4 s, or 20 s for another vehicle that drives by or, of two in each other's way, goes first; then it looks for
+a way round, and after three of those is put down where it stands. No walker steps onto the ground it needs: whoever is
+kept standing by it says so on their body (field 52, `v2/docs/bodies.md`) and their walk goes on once it has gone by. Nothing can be put down where it stands or is about to go (`ground-in-use`). Steered elsewhere
+on its way it brakes and goes there from where it stands. Steered on in the last 10 s of its way, to a place that is not behind
+it there, it goes on without a stand; one steered so too late stands first, and where there is no way on the steer is refused
+and it goes to the end of its way. Any rider stops it
 (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
 where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
 everybody may be told of that one. It has no other memory of its ride: started again in
@@ -594,7 +608,7 @@ engine binds the take as the make, then the stock's count by -1, [#6369](https:/
 so each take leaves one fewer and nothing is made from nothing. A world's stock file starts each copy at its row's `count`.
 A stock fills again only by a form, never by a key (a `refill` key is refused): its take arms a world form by the `timer`
 change, and that form sets the count; arming it again moves its time, so it comes a fixed time after the last take (the
-market stall's `restock`, 600 s). A take from an empty stock is refused by its need. So a copy may start at 0 only when something other than its own take refills it (a Soul's act, a world form another form arms, or another kind's act that moves some in): a restock only the take arms never starts from empty (`refillFromEmpty`, checked over every kind and world stock file by `tools/entry/stock.test.mjs`, #8421). The check gate's `makes` rule counts the stock as what pays for it. Stock is free to
+market stall's `restock`, 600 s). A take from an empty stock is refused by its need. A stock at 0 whose take arms such a restock is filled by the world itself, as late as if one had just been taken ([#10483](https://github.com/soulsimulation/soulsimulation/issues/10483), under "A form"); one begun low but not at 0 stays as it was set until somebody takes from it. The library's own kinds and world stock files still start a copy at 0 only when something other than its own take refills it (a Soul's act, a world form another form arms, or another kind's act that moves some in), so that nobody finds it empty at first (`refillFromEmpty`, checked by `tools/entry/stock.test.mjs`, #8421). The check gate's `makes` rule counts the stock as what pays for it. Stock is free to
 take; buying, lending and debts are not here. A kind whose contents are
 closed lists `count` in `closed.fields` and shows its stock only once opened (`stockOf` answers `null` until then; a shelf
 or a stall is always open). The cases are `packages/form-rules/cases/stock/stock.json`. On the new engine
@@ -1236,6 +1250,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   it sets one. Watering a planter arms its growth steps this way, so watering again never moves the next step later
   ([#6372](https://github.com/soulsimulation/soulsimulation/issues/6372)). Its event is written either way. The
   timer's form still checks its own needs when it fires.
+  A stock's refill needs no act to begin ([#10483](https://github.com/soulsimulation/soulsimulation/issues/10483)): where
+  an act takes from a whole number and sets the timer of a world form that fills it again (no steps, no need but counts
+  `at_most` so many, `set` to a number or `by` more), the world sets that timer itself where the count is no more than
+  the form's `at_most` needs say, or, for a form with no need, at its `min`, and none is pending: after an edit or an undo
+  as after the act, and in a world that starts so. It is due after the least `after_us` its acts say, one second at least.
+  A count with no such need that is above its `min` stays as it was set until an act takes from it.
 - **effects**, each a generic change plus a named event (contract T6): `set`, `reparent` (the actor, this thing or a
   `thing` argument, into a slot, the actor's hand or `here`, loose in the actor's place: holding is a change of
   parent), `link` (`from`: `actor`, or `{"next": <role>}`, #6485: the holder of that role who joined next after the

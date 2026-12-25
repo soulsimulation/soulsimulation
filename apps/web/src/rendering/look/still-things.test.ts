@@ -33,10 +33,22 @@ test('so are different models that the page draws in one batch', () => {
 });
 
 test('copies that move all the time are let go, and held again once they rest', () => {
-  const w = world(), balls = w.copies('balls'); w.changed(); assert.deepEqual(w.held(), ['balls']);
-  let told = 0; for (let i = 0; i < 60; i++) { balls.setMatrixAt(0, at.makeTranslation(i, 0, 0)); balls.instanceMatrix.needsUpdate = true; if (w.changed()) told++; }
+  const w = world(), balls = w.copies('balls', 100); w.changed(); assert.deepEqual(w.held(), ['balls']);
+  let told = 0; for (let i = 0; i < 60; i++) { for (let k = 0; k < 100; k++) balls.setMatrixAt(k, at.makeTranslation(i, k, 0)); balls.instanceMatrix.needsUpdate = true; if (w.changed()) told++; }
   assert.deepEqual(w.held(), []); assert.ok(told <= 11, `asked to draw anew ${told} times, not in every frame`);
-  assert.equal(w.changed(900), false); assert.equal(w.changed(200), true); assert.deepEqual(w.held(), ['balls']);
+  assert.equal(w.changed(900), false); assert.equal(w.changed(200), true); assert.deepEqual(w.held(), ['balls']); assert.equal(w.changed(), false);
+});
+
+test('a copy that moves leaves alone, at its first step, and comes back after some quiet seconds: one map each', () => {
+  const w = world(), carts = w.copies('carts', 5), moveTo = (i: number, x: number) => { carts.setMatrixAt(i, at.makeTranslation(x, 0, 0)); carts.instanceMatrix.needsUpdate = true; }, on = () => [...w.things.of(carts)!.loose];
+  for (let i = 0; i < 5; i++) moveTo(i, i); w.changed(); assert.deepEqual(w.held(), ['carts']); assert.deepEqual(on(), []);
+  moveTo(2, 2.1); assert.equal(w.changed(), true, 'at once'); assert.deepEqual(w.held(), ['carts'], 'the others stay'); assert.deepEqual(on(), [2]); const { version } = w.things.of(carts)!;
+  let told = 0; for (let i = 0; i < 300; i++) { if (i % 5 === 0) moveTo(2, 2.1 + i / 100); if (w.changed(33)) told++; } assert.equal(told, 0, 'however long it is on its way'); assert.equal(w.things.of(carts)!.version, version);
+  moveTo(4, 9); assert.equal(w.changed(), true); assert.deepEqual(on(), [2, 4]);
+  for (let i = 0; i < 28; i++) assert.equal(w.changed(100), false); told = 0; for (let i = 0; i < 4; i++) if (w.changed(100)) told++; assert.ok(told >= 1 && told <= 2, 'they rest'); assert.deepEqual(on(), []); assert.equal(w.changed(500), false);
+  carts.instanceMatrix.needsUpdate = true; assert.equal(w.changed(), false, 'sent again as they were: nobody moved');
+  // one that comes or goes is no step of anybody
+  carts.count = 4; assert.equal(w.changed(), true); assert.deepEqual(on(), []);
 });
 
 test('a thing the page takes out for some frames keeps its shadow while it stays where it was', () => {

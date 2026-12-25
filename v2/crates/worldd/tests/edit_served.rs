@@ -4329,6 +4329,8 @@ mod closed_public;
 mod creator_timed;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
+#[path = "edit_served/hand_up.rs"]
+mod hand_up;
 #[path = "edit_served/heard.rs"]
 mod heard;
 #[path = "edit_served/held_entries.rs"]
@@ -4424,8 +4426,12 @@ mod member_join;
 mod member_onlooker;
 #[path = "edit_served/member_shade.rs"]
 mod member_shade;
+#[path = "edit_served/member_sheets.rs"]
+mod member_sheets;
 #[path = "edit_served/member_steps.rs"]
 mod member_steps;
+#[path = "edit_served/member_storeys.rs"]
+mod member_storeys;
 #[path = "edit_served/member_unloaded.rs"]
 mod member_unloaded;
 #[path = "edit_served/member_variants.rs"]
@@ -4448,6 +4454,8 @@ mod roams;
 mod state_values;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
+#[path = "edit_served/take_apart.rs"]
+mod take_apart;
 #[path = "edit_served/take_entry.rs"]
 mod take_entry;
 #[path = "edit_served/two_bays.rs"]
@@ -4456,8 +4464,12 @@ mod two_bays;
 mod undo_after;
 #[path = "edit_served/undo_first.rs"]
 mod undo_first;
+#[path = "edit_served/undo_named.rs"]
+mod undo_named;
 #[path = "edit_served/undo_places.rs"]
 mod undo_places;
+#[path = "edit_served/undo_shaped.rs"]
+mod undo_shaped;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
@@ -7660,8 +7672,11 @@ fn left_the_world(w: &Seeded, body: Id, what: &str) {
 
 /// The crews on part `id` (its children of the crew's kind) and how many of them are kept holds (B18's `F_KEPT`).
 fn crews_on(w: &Seeded, id: Id) -> (usize, usize) {
-    let (copy, _) = served_copy(w);
-    let t = copy.tree();
+    crews_in(served_copy(w).0.tree(), id)
+}
+
+/// [`crews_on`] in `t`, a copy of the world.
+fn crews_in(t: &replica::tree::Tree, id: Id) -> (usize, usize) {
     let crews: Vec<_> = t
         .children(t.handle(id).unwrap())
         .unwrap_or(&[])

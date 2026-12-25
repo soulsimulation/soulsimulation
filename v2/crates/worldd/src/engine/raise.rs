@@ -29,7 +29,8 @@
 //!   part does not move and its lifter stands with it. It is said ([`RAISE_WAITS`] why [`ARC_BLOCKED`], naming the body),
 //!   and said again as it goes on. Still blocked after [`WAIT`] ticks, a raise turns back; a lowering stops held where
 //!   it is, as a part given up over a body does (below): its crew asks `part:lower` again, refused while somebody would
-//!   stop it at once, or `part:raise`, which stands it up again. A member's leave is kept meanwhile, never refused.
+//!   stop it at once, or `part:raise`, which stands it up again. A joined build asks both by itself: first the
+//!   lowering, and while that is refused the raise, [`AGAIN`] times at most (#9242). A member's leave is kept meanwhile, never refused.
 //!   A body in a place whose point is not known (#9097) is in nobody's way.
 //! - **A raise given up** ([`RAISE_GIVEN_UP`], #9144): its ticks failed [`WAIT`] times in a row. It is said, and the
 //!   part is lowered from where it is, as a restart lowers it: by itself, toward where it lay, said `souls:lower` why
@@ -157,6 +158,9 @@ const STILL: u32 = 100;
 /// [`Engine::opened`]): on time, these ticks; in a world catching up, these ticks and the world time it was behind
 /// by, so the work has had the same time on the machine's clock either way. See [`Out`].
 const WAIT: u32 = 200;
+
+/// How often a build stands a part up again that a body stopped on its way down, in one raise (#9242).
+const AGAIN: u32 = 3;
 /// A wait for a commit that is out with the checker's thread (#8305), counted a tick at a time.
 #[derive(Default)]
 struct Out {
@@ -391,6 +395,8 @@ pub struct Raising {
     parked: bool,
     /// #9144: given up (its ticks failed): it is only laid down from here, never raised.
     given_up: bool,
+    /// #9242: how often its build stood it up again from where a body stopped it on its way down.
+    again: u32,
     /// #8500: the body in its arc, while it waits for it.
     blocked: Option<Blocked>,
     /// #9152: the lead lifter's place, and each further lifter of a crew of more than two, in the order of
@@ -951,6 +957,7 @@ impl Engine {
             slide: None,
             parked: false,
             given_up: false,
+            again: 0,
             blocked: None,
             lead: places[0],
             more,
@@ -1320,6 +1327,7 @@ impl Engine {
             slide: None,
             parked: false,
             given_up: false,
+            again: 0,
             blocked: None,
             lead: Place::lead(&geo.spec),
             more: Vec::new(),
@@ -1544,7 +1552,14 @@ impl Engine {
                 eprintln!("worldd: a raise's holds were not said as it went up again: {e}");
             }
             self.raising.insert(activity, ra);
-            self.answered.push(a.id);
+            // A build's own step answers no join, as for the lowering above.
+            let joined = self
+                .activities
+                .members(activity)
+                .is_some_and(|ms| ms.iter().any(|m| m.intent == a.id));
+            if !joined {
+                self.answered.push(a.id);
+            }
             self.collect(Some((a.id, a.soul)));
             return Ok(());
         }
@@ -1613,6 +1628,57 @@ impl Engine {
             .get(&activity)
             .filter(|ra| ra.parked && (ra.given_up || ra.r != 0))
             .map(|ra| ra.part)
+    }
+
+    /// #7794: the body that keeps crew `activity`'s part from coming down, in its arc or where it would lie: the part,
+    /// its ground, that body, and the line it comes down on, from its foot to its far end, with half its width.
+    pub(super) fn lowering_held_by(
+        &self,
+        c: &Controller,
+        activity: Id,
+    ) -> Option<(Id, Id, Id, super::steps::Way)> {
+        let ra = self.raising.get(&activity).filter(|ra| !ra.up)?;
+        let spec = &ra.geo.spec;
+        let body = match ra.blocked {
+            Some(b) => b.body,
+            None => in_the_way(c, ra)?,
+        };
+        let (foot, lie) = ra.geo.node(spec.height).ok()?;
+        let far = foot
+            .plus(lie.rotate(Vec3::new(0, spec.height, 0)).ok()?)
+            .ok()?;
+        Some((ra.part, ra.ground, body, ([foot, far], spec.half_width)))
+    }
+
+    /// #9242: whether crew `activity`'s part, stopped by a body on its way down and leaning over it, is stood up again by
+    /// its build: nobody in the space it turns through as it begins, and at most [`AGAIN`] times in one raise, so that
+    /// it never goes up and down for good. Counted here.
+    pub(super) fn rises_again(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        activity: Id,
+        now: Micros,
+    ) -> R<bool> {
+        let Some(ra) = self.raising.get(&activity) else {
+            return Ok(false);
+        };
+        if !ra.parked || ra.given_up || ra.r == 0 || ra.again >= AGAIN {
+            return Ok(false);
+        }
+        let samples = [
+            ra.geo.node(ra.r)?,
+            ra.geo.node(ra.geo.spec.toward(ra.r, 0))?,
+        ];
+        let places = carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
+        let met = body_in_arc(tree, c, ra.ground, &ra.geo.spec, samples, &places, &[])?;
+        if met.is_none()
+            && let Some(ra) = self.raising.get_mut(&activity)
+        {
+            ra.again += 1;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Why crew `activity`'s part waits on its way (#8500): a refusal naming the body in its arc (or the closed
@@ -2896,6 +2962,7 @@ mod not_at_slot_tests {
                     slide: None,
                     parked: true,
                     given_up: false,
+                    again: 0,
                     blocked: None,
                     lead: Place::lead(&spec),
                     more: Vec::new(),
@@ -3082,6 +3149,7 @@ mod take_tests {
             slide: None,
             parked: false,
             given_up: false,
+            again: 0,
             blocked: None,
             lead: Place::lead(&spec),
             more: Vec::new(),
