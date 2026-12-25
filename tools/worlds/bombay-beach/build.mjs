@@ -85,6 +85,9 @@ const LOW = (() => {
   const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/desert.json`, 'utf8')).find((d) => d.name === 'core-desert-scrub' && d.version === 1);
   return { ...core, name: 'low-scrub', version: 1, extends: 'core/desert-scrub@1', description: 'Low dry bushes and tufts in loose groups.', params: { ...core.params, twigs: { type: 'bool', default: true, doc: 'its bushes are thin twigs with small leaves' }, small: { type: 'bool', default: false, doc: 'drawn only as far as a tuft can be made out, and not on a phone' } } };
 })();
+/** The ground cut down to a bed, and no water of its own: `core/plateau` with a height below 0. The bed keeps the shore's line, whatever the water's outline does. */
+const BED = { schema: 'def/1', name: 'sea-bed', version: 1, extends: 'core/plateau@1', description: 'The bed of a shallow sea. Area shape.', tags: ['landform'], layer: 'decor', form: 'area', make: { kind: 'gen', gen: 'landform/1' }, size: { box: [400, 60, 400] },
+  params: { height: { type: 'number', min: -20, max: -0.1, default: -1, doc: 'metres above the land, below 0' }, edge: { type: 'number', min: 1, max: 100, default: 10 } } };
 const past = (poly, m) => { const xs = poly.map(([x]) => x); return `${Math.max(...xs) > BOX[2] + m ? 'e' : ''}${Math.min(...xs) < BOX[0] - m ? 'w' : ''}`; };
 const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' || tone === 'yard' || tone === 'open' || tone === 'burnt' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
 /** A small patch with a torn edge. */
@@ -93,9 +96,11 @@ const ragged = ([x, z], r, seed) => Array.from({ length: 22 }, (_, k) => {
   return [r3(x + u * Math.cos(turn) - v * Math.sin(turn)), r3(z + u * Math.sin(turn) + v * Math.cos(turn))];
 });
 const land = [
-  { op: 'define', def: SOFT }, { op: 'define', def: LOW },
+  { op: 'define', def: SOFT }, { op: 'define', def: LOW }, { op: 'define', def: BED },
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
-  ...area('core/lake@1', 'salton-sea', [...L.FAR_COAST, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: L.SEA_DEPTH, edge: L.SEA_EDGE },
+  ...area('sea-bed@1', 'salton-sea-bed', [...L.COAST, [2600, 2600], [-2800, 2600]], { height: L.SEA_LEVEL - L.SEA_DEPTH, edge: L.SEA_EDGE }, undefined, wide(100)),
+  // only the water: the least bed a lake can have, so gentle that it changes nothing where the shore is
+  ...area('core/lake@1', 'salton-sea', [...L.WATERLINE, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: 0.3, edge: 60 },
     { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
     // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
     wide(100)),
@@ -158,7 +163,7 @@ far.params = {
   // its radius a bed bends away; the thread ends before that
   strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), { pts: rel(L.DAMP[0].filter(([x, z]) => Math.hypot(x - (BOX[0] + BOX[2]) / 2, z - (BOX[1] + BOX[3]) / 2) < far.params.radius - 150)), w: 9, edge: 4, m: 'mud', c: TONE.damp }],
   roads: [{ pts: rel(L.HIGHWAY), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
-  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 5.5, under: 8 }, beach: L.CRUST, pts: rel([...L.FAR_COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
+  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 5.5, under: 8 }, beach: L.CRUST, pts: rel([...L.WATERLINE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
 
 const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: SEA_FAR };
