@@ -46,5 +46,6 @@ It prints who has the role, since when and by whose word, and every giving and t
 |---|---|
 | `account.unknown` | Nobody signed in on this site with that account yet, or the id is misspelt |
 | `directory-unreachable` | The directory isn't running, or listens elsewhere: `--directory` |
+| `not-an-operator` for an account that `list` shows | The running directory has no worlds of its own (`DIRECTORYD_TEMPLATES` isn't set), or the command wrote to another store: give it the unit's own `--env-file` |
 | `store-unreachable` | The store can't be reached: nothing was changed. While that lasts operators are refused, and creators as well |
 | `operators-unreadable` | The object isn't what this version writes. Nothing was changed; nobody is an operator until it reads again |
