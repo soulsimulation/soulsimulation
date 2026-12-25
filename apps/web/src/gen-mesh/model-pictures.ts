@@ -72,7 +72,8 @@ function again(s: Source, k: Kept): Promise<void> {
       const image = await decode!({ file: k.bytes(), cap: k.cap });
       s.data = image; s.dataReady = true; pictureStats.again++;
       // Of several that wear the picture alike, three tells only of the first that their common room is empty. That one may
-      // never be drawn again, so all of them bring the picture.
+      // never be drawn again, so all of them bring the picture. With one way of sampling the others upload nothing; with
+      // two or more, wearers that come into view by turns cost a decode and an upload each time, only after a lost context.
       const ways = new Set([...k.asked].map(wayOf));
       for (const x of k.worn) { const t = x.deref(); if (!t) k.worn.delete(x); else if (t.source === s && ways.has(wayOf(t))) t.needsUpdate = true; }
       k.asked.clear(); k.failed = 0;
