@@ -5712,27 +5712,26 @@ impl<S: ObjectStore> PublicWriter<S> {
     ) -> R<(Vec<(Id, Option<Value>)>, bool)> {
         let mut sure = true;
         let given = self.grounds.borrow_mut().given(self.rules(), tree)?;
-        let rows = ids
-            .iter()
-            .filter_map(|id| match tree.node_state_of_with(*id, &given) {
-                Some(mut n) => {
-                    (n.audience == Audience::Everyone && !self.hidden(tree, *id)).then(|| {
-                        if self.unnames {
-                            unname(&mut n.fields, &|id| self.hidden(tree, id));
-                        }
-                        if self.keeps {
-                            self.inside.unkept(n.kind.as_str(), &mut n.fields);
-                        }
-                        (*id, Some(n.to_value()))
-                    })
-                }
-                None if self.gone.contains(id) || self.made.contains(id) => Some((*id, None)),
-                None => {
-                    sure = false;
-                    None
-                }
-            })
-            .collect();
+        let rows =
+            ids.iter()
+                .filter_map(|id| match tree.node_state_of_with(*id, &given) {
+                    Some(mut n) => (n.audience == Audience::Everyone && !self.hidden(tree, *id))
+                        .then(|| {
+                            if self.unnames {
+                                unname(&mut n.fields, &|id| self.hidden(tree, id));
+                            }
+                            if self.keeps {
+                                self.inside.unkept(n.kind.as_str(), &mut n.fields);
+                            }
+                            (*id, Some(n.to_value()))
+                        }),
+                    None if self.gone.contains(id) || self.made.contains(id) => Some((*id, None)),
+                    None => {
+                        sure = false;
+                        None
+                    }
+                })
+                .collect();
         Ok((rows, sure))
     }
     /// What the creators' edits of the open cut changed, as its part will say it, written beside the pointer at once for
@@ -5761,9 +5760,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         let tree = self.canonical.tree();
         let mut left = early::MOST;
         let small = self.edited.iter().all(|id| {
-            tree.handle(*id).and_then(|h| tree.node(h)).is_none_or(|n| {
-                n.fields().values().all(|v| early::fits(v, &mut left))
-            })
+            tree.handle(*id)
+                .and_then(|h| tree.node(h))
+                .is_none_or(|n| n.fields().values().all(|v| early::fits(v, &mut left)))
         });
         if !small {
             return Ok(None);
@@ -5772,9 +5771,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         if !sure {
             return Ok(None);
         }
-        let delta =
-            self.player
-                .row_delta(tree.next(), rows, Vec::new(), Vec::new(), &self.made)?;
+        let delta = self
+            .player
+            .row_delta(tree.next(), rows, Vec::new(), Vec::new(), &self.made)?;
         let Some(delta @ Value::Map(_)) = delta else {
             return Ok(None);
         };

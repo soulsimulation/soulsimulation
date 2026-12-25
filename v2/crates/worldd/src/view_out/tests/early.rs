@@ -63,8 +63,7 @@ impl World {
             clock_seed: None,
             history: None,
         };
-        let out =
-            PublicWriter::open_hiding(start, &Store::default(), i3948_closed(&h)).unwrap();
+        let out = PublicWriter::open_hiding(start, Store::default(), i3948_closed(&h)).unwrap();
         let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
         let viewer = PublicPlayer::start(&header_bytes, &out.baseline).unwrap();
         World {
@@ -182,7 +181,10 @@ fn an_undo_right_after_the_edit_is_told_too() {
     let e = changes(w.seq, id(10), Change::Remove { node: id(10) });
     w.push(vec![of(creator(1), 2, e)]);
     let (_, _, later, rows) = w.now().unwrap();
-    assert!(later > version && rows.is_empty(), "as the last part left it");
+    assert!(
+        later > version && rows.is_empty(),
+        "as the last part left it"
+    );
     // a thing the parts have shown: its removal says that it is gone
     let e = changes(w.seq, id(3), Change::Remove { node: id(3) });
     w.push(vec![of(creator(1), 3, e)]);
