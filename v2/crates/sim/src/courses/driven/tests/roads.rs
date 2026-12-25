@@ -188,8 +188,9 @@ fn it_stands_in_its_lane_at_a_point_on_a_road() {
         "{end:?}"
     );
     assert!(turn(0, end.yaw).abs() < 2_000, "{end:?}");
+    // About 150 m of lane, away from where the two roads meet: four poses a metre.
     let (all, out) = keeps(&three(), &way, |r| r.wide / 4);
-    assert!(all > 800 && out.is_empty(), "{all}, {out:?}");
+    assert!(all > 500 && out.is_empty(), "{all}, {out:?}");
     // From there on to a point of the third, on its own right, so in the other lane as it comes: beside it again.
     let way = comes(&ground, &car(), end, [100 * M, 48 * M]);
     let end = way[way.len() - 1];
