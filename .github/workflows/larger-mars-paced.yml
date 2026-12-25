@@ -1,0 +1,52 @@
+# Trial, never merged: a larger Mars world and what it holds in memory, step by step.
+name: larger-mars-paced
+on: { push: { branches: [trial/larger-mars-paced] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: larger-mars-paced, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arm: paced-10, max: 2G, hour: 60, history: '1', pace: 10 }
+          - { arm: paced-30, max: 2G, hour: 60, history: '1', pace: 30 }
+          - { arm: unpaced, max: 2G, hour: 60, history: '1', pace: 0 }
+          - { arm: unpaced-free, max: max, hour: 60, history: '1', pace: 0 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: engine, run-id: '51755052682', github-token: '${{ github.token }}' }
+      - run: mkdir -p out .local/mem/w && tar xzf engine.tgz -C out && cp out/mem/ext.json .local/mem/w/ && cp -r out/import-eden .local/ && free -m && nproc && uname -r
+      - name: Start
+        run: |
+          mkdir -p wrap; for p in out/bin/*; do [ "$(basename "$p")" = worldd ] || ln -s "$PWD/$p" wrap/; done; install -m 755 .local/mem/worldd-wrap.sh wrap/worldd
+          sudo mkdir /sys/fs/cgroup/worlds; echo +memory | sudo tee /sys/fs/cgroup/worlds/cgroup.subtree_control
+          export SHORT=1 PACE_S=${{ matrix.pace }} CG=/sys/fs/cgroup/worlds REAL=$PWD/out/bin MORE=$PWD/more.txt MEM_MAX=${{ matrix.max }} HISTORY=${{ matrix.history }} HOUR_S=${{ matrix.hour }} V2_BIN=$PWD/wrap V2_REPLICA_PKG=$PWD/out/pkg
+          mkdir -p .local/mem/r/${{ matrix.arm }}; nohup node .local/mem/measure.mjs ${{ matrix.arm }} > .local/mem/r/${{ matrix.arm }}/measure.log 2>&1 < /dev/null &
+      - name: Until the long run
+        run: |
+          D=.local/mem/r/${{ matrix.arm }}; for i in $(seq 1440); do [ ! -f $D/before-the-hour ] || break; sleep 5; done
+          cut -c1-1600 $D/measure.log; node .local/mem/table.mjs $D/samples.jsonl; mkdir -p up1; cp $D/{measure.log,report.json,samples.jsonl} up1/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: '${{ matrix.arm }}-1', path: up1, retention-days: 7 }
+      - name: The long run
+        run: |
+          D=.local/mem/r/${{ matrix.arm }}; for i in $(seq 1200); do [ ! -f $D/done ] || break; sleep 5; done
+          tail -40 $D/measure.log | cut -c1-1200; node .local/mem/table.mjs $D/samples.jsonl; mkdir -p up2; cp $D/{measure.log,report.json,samples.jsonl,worldd.log} up2/ || true
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: '${{ matrix.arm }}-2', path: up2, retention-days: 7 }
