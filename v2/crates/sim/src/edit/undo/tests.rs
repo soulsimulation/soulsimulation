@@ -1802,6 +1802,124 @@ fn i10099_a_creator_who_edited_before_the_start_is_told_so() {
     assert!(BEFORE_START_SAYS.len() <= replica::intents::DETAIL_MOST);
 }
 
+impl W {
+    /// `f` with an operator of the site as the one who edits ([`replica::operator`]).
+    fn as_operator<T>(&mut self, f: impl FnOnce(&mut W) -> T) -> T {
+        let id = Id::new(Scope([0x0e; 16]), replica::operator::OPERATORS + 4).expect("an id");
+        let creator = std::mem::replace(&mut self.world.creator, id);
+        let out = f(self);
+        self.world.creator = creator;
+        out
+    }
+}
+
+/// An undo and a redo with no name are of the asker's own newest edit, whatever the other side did since; and a new edit
+/// clears its own side's redo alone.
+#[test]
+fn the_creator_and_an_operator_each_undo_and_redo_their_own() {
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, key, _) = w.furnish(None);
+    let read = |w: &W| [cr, key].map(|id| field(w, id, FIELD));
+    let are = |a: u64, b: u64| [a, b].map(|n| Some(Value::Uint(n)));
+    w.set(cr, 2, None);
+    w.as_operator(|w| w.set(key, 9, None));
+    assert_eq!(read(&w), are(2, 9));
+    let r = w.undo(&mut ok()).expect("the creator's own");
+    assert!(r.stays.is_empty(), "{:?}", r.stays);
+    assert_eq!(read(&w), are(1, 9), "the operator's stands");
+    w.as_operator(|w| w.undo(&mut ok())).expect("its own");
+    assert_eq!(read(&w), are(1, 0));
+    // Told whose each was, and by whom it was turned.
+    let (told, _) = w.history.told(None, 9);
+    let by: Vec<_> = told.iter().map(|e| (e.by, e.turned_by)).collect();
+    let creator = Some(w.world.creator);
+    let operator = w.as_operator(|w| Some(w.world.creator));
+    assert_eq!(by, [(operator, operator), (creator, creator), (creator, None)]);
+    // The creator edits on: what the operator undid can still be redone, what the creator undid no more.
+    w.set(cr, 4, None);
+    assert_eq!(w.redo().unwrap_err().name, "undo.nothing-to-redo");
+    w.as_operator(W::redo).expect("its own is still there");
+    assert_eq!(read(&w), are(4, 9));
+    // Past its own there is nothing for the operator, though the creator's are kept; by name it turns one of those.
+    w.as_operator(|w| w.undo(&mut ok())).expect("its own");
+    let none = w.as_operator(|w| w.undo(&mut ok())).unwrap_err();
+    assert_eq!((none.name, &*none.detail), ("undo.nothing", OTHERS_SAYS));
+    let newest = standing(&w)[0];
+    w.as_operator(|w| w.undo_of(newest)).expect("by its name");
+    assert_eq!(read(&w), are(1, 0));
+    // One whose edits are all from before the start is told so, whoever edited since.
+    w.history = History::default().after(BTreeSet::from_iter(operator));
+    w.set(cr, 2, None);
+    let none = w.as_operator(|w| w.undo(&mut ok())).unwrap_err();
+    assert_eq!(none.name, BEFORE_START);
+}
+
+/// What the other side wrote since stays, for an undo and a redo with no name as for one by name: of an edit of which all
+/// stays by that nothing is turned, and it is the next one still, once the other's is gone.
+#[test]
+fn an_undo_or_redo_past_the_other_sides_edits_leaves_what_they_wrote() {
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    let now = |w: &W| field(w, cr, FIELD);
+    let is = |n: u64| Some(Value::Uint(n));
+    w.set(cr, 2, None);
+    w.as_operator(|w| w.set(cr, 3, None));
+    let was = (standing(&w), w.live.version());
+    let r = w.undo(&mut ok()).expect("nothing to turn");
+    assert_eq!(facts(&r), [(cr, Fact::Field(FIELD))]);
+    assert_eq!((standing(&w), w.live.version()), was, "it stands as before");
+    w.as_operator(|w| w.undo(&mut ok())).expect("its own");
+    w.undo(&mut ok()).expect("and now the creator's");
+    assert_eq!(now(&w), is(1));
+    // The operator writes something else there, and then again what the undo left: the redo leaves that.
+    w.as_operator(|w| w.set(cr, 5, None));
+    w.as_operator(|w| w.set(cr, 1, None));
+    let r = w.redo().expect("nothing to turn");
+    assert_eq!(facts(&r), [(cr, Fact::Field(FIELD))]);
+    assert_eq!(now(&w), is(1), "the operator's");
+    for _ in 0..2 {
+        w.as_operator(|w| w.undo(&mut ok())).expect("its own");
+    }
+    let r = w.redo().expect("redone");
+    assert!(r.stays.is_empty(), "{:?}", r.stays);
+    assert_eq!(now(&w), is(2));
+    // A redo after the other side's redo of an older one is whole: only what was made since holds it.
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    w.as_operator(|w| w.set(cr, 2, None));
+    w.set(cr, 3, None);
+    w.undo(&mut ok()).expect("the creator's");
+    w.as_operator(|w| w.undo(&mut ok())).expect("the operator's");
+    w.as_operator(W::redo).expect("the operator's again");
+    let r = w.redo().expect("the creator's again");
+    assert!(r.stays.is_empty(), "{:?}", r.stays);
+    assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(3)));
+}
+
+/// A rewind to a step goes through its asker's own edits, and never one further for each of the other side's.
+#[test]
+fn a_rewind_leaves_the_other_sides_edits() {
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, key, _) = w.furnish(Some("frame"));
+    let walls = w.set(cr, 2, Some("walls"));
+    w.as_operator(|w| w.set(key, 9, None));
+    let roof = w.set(cr, 3, Some("roof"));
+    let step = Step {
+        build: "house".to_owned(),
+        name: "frame".to_owned(),
+    };
+    let actor = w.creator();
+    let r = w
+        .history
+        .rewind(&mut w.live, &w.world, actor, &step, 50_000, &mut ok())
+        .expect("rewound");
+    assert_eq!(r.stopped, None);
+    let turned: Vec<u64> = r.parts.iter().map(|p| p.reverses).collect();
+    assert_eq!(turned, [first(&roof.part), first(&walls.part)]);
+    assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(1)));
+    assert_eq!(field(&w, key, FIELD), Some(Value::Uint(9)));
+}
+
 /// The names of the edits that can be undone, the newest first.
 fn standing(w: &W) -> Vec<u64> {
     w.history.done.iter().rev().map(|b| b.first).collect()
