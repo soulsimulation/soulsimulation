@@ -3148,8 +3148,7 @@ impl Engine {
                     let mut next = work(&free);
                     // #9142: a part that those who come first find no way to hand up is asked for with others of them in
                     // their stead: who fits where it is raised, and who above, is not alike for a wide or a tall one.
-                    if self.hand_up_plans.found_none()
-                        && self.hand_up_plans.asks_others(plan, now)
+                    if self.hand_up_plans.found_none() && self.hand_up_plans.asks_others(plan, now)
                     {
                         let all: Vec<_> =
                             free.iter().map(|m| hand_up::frame_of(c, m.body)).collect();
