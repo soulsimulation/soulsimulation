@@ -1,6 +1,6 @@
 /** When the page's still things are merged into fewer pieces: a quiet moment after they changed. A state (`revision`) counts as merged only
  *  once its merge has succeeded. The merge runs over several frames and is given up whole when a thing changes meanwhile; it is then tried
- *  again after a second, and after twice as long each time it fails again, so that a thing that never rests costs next to nothing. */
+ *  again after five seconds, and after twice as long each time it fails again: the world is seldom at rest sooner, and each try holds the page. */
 export class MergeClock {
   private merged = -1; private tried = -1; private seen = -1;
   private changedAt = 0; private stillAt = 0; private again = 0; private failed = 0; private attempt = 0; private running = false;
@@ -17,7 +17,7 @@ export class MergeClock {
     this.tried = this.seen = state; this.running = true; const attempt = ++this.attempt;
     return (held, now) => {
       if (attempt !== this.attempt) return;
-      this.running = false; if (held) this.merged = state; else this.again = now + 1000 * 2 ** this.failed++;
+      this.running = false; if (held) this.merged = state; else this.again = now + 5000 * 2 ** this.failed++;
     };
   }
   /** The merged pieces are gone: whatever state it is, it is to be merged again, once it rests. */
