@@ -103,7 +103,7 @@ const land = [
   ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.4, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's', undefined, { lines: 0.75, every: 17, mosaic: 0.7, close: 1, tracks: 0.8, streak: TONE.shell }),
   // wet mud, then a film of water: the land goes on under the sea
   ...paint('wrack', L.WRACK, 'beach', 4, 0, undefined, '', undefined, { fine: true, lines: 1, every: 3, mosaic: 0.5, close: 1, mud: TONE.weed, streak: TONE.shell }),
-  ...paint('wet-rim', L.WET_RIM, 'wet', 3, 0, undefined, 's', undefined, { close: 0.7, wet: 1 }),
+  ...paint('wet-rim', L.WET_RIM, 'wet', 3, 0, undefined, '', undefined, { close: 0.7, wet: 1 }),
   ...L.BANK.lines.flatMap((line, i) => area('core/plateau@1', i ? `bank-${i + 1}` : 'the-bank', band(line, L.BANK.width - 2 * BANK_EDGE), { height: L.BANK.height, edge: BANK_EDGE },
     i ? undefined : { title: 'The Bank', what: 'A long low bank of earth between Bombay Beach and its shore. From its top the whole Salton Sea lies open.', aliases: ['bank', 'dike', 'levee'], kind: 'bank', role: 'landmark', salience: 2 })),
   // the old shore: lines of salt and weed, one below the other, none of them whole
