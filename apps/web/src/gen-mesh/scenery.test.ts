@@ -11,7 +11,7 @@ import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-co
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
 import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, waverBeyond } from './beyond.ts';
-import { openSea } from './scenery.mesh.ts';
+import { openSea, withinBox } from './scenery.mesh.ts';
 import { seaMurk, waterMaterial } from './water.ts';
 import { patchWaterSurface } from '../WorldWaterDetail.ts';
 import { MARS_FAR_LAND, MARS_PANORAMA } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
@@ -187,4 +187,11 @@ test('the far sea is worked on once, also where the world has water of its own a
     const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader } as THREE.WebGLProgramParametersWithUniforms; m.onBeforeCompile(sh, null as never);
     for (const text of [sh.vertexShader, sh.fragmentShader]) for (const name of ['varying vec3 vWaterSurfW', 'varying float vPastView', 'uniform vec4 uEdenWaterSky']) assert.ok(text.split(name).length <= 2, `${name}, built ${again + 1} times`);
   }
+});
+
+test('of a sea only what lies near is cut out, and its bays stay as they are (#10677)', () => {
+  const sea: [number, number][] = [[-1000, 1600], [2000, 1700], [3_000_000, 2000], [3_000_000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]], out = withinBox(sea, 100, 0, 5000);
+  for (const p of sea.slice(0, 2)) assert.ok(out.some((q) => q[0] === p[0] && q[1] === p[1]));
+  assert.deepEqual([Math.min(...out.map((p) => p[0])), Math.max(...out.map((p) => p[0])), Math.max(...out.map((p) => p[1]))].map(Math.round), [-4900, 5100, 5000]);
+  assert.deepEqual(withinBox(sea, 0, -9000, 5000), []);
 });

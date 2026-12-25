@@ -78,6 +78,16 @@ function paintAt(p: Paint, x: number, z: number, amount: number): RGB {
 
 // ---------------------------------------------------------------- geometry helpers
 const pointsOf = (v: unknown): V2[] => (Array.isArray(v) ? v.filter((p): p is V2 => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])) : []);
+/** What of a face lies within `half` metres of a middle, to both sides. */
+export function withinBox(poly: readonly V2[], cx: number, cz: number, half: number): V2[] {
+  let out = [...poly];
+  for (const [i, sign, at] of [[0, 1, cx + half], [0, -1, half - cx], [1, 1, cz + half], [1, -1, half - cz]] as const) {
+    const was = out; out = [];
+    was.forEach((b, k) => { const a = was[(k || was.length) - 1], da = at - sign * a[i], db = at - sign * b[i]; if ((da < 0) !== (db < 0)) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } if (db >= 0) out.push(b); });
+  }
+  return out;
+}
+const NEAR_SEA_M = 12_000;   // farther than any view of things reaches
 function inPoly(px: number, pz: number, poly: V2[]) { let inside = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > pz) !== (zj > pz) && px < ((xj - xi) * (pz - zi)) / (zj - zi) + xi) inside = !inside; } return inside; }
 function segDist(px: number, pz: number, a: V2, b: V2) { const vx = b[0] - a[0], vz = b[1] - a[1], n = vx * vx + vz * vz; let t = n ? ((px - a[0]) * vx + (pz - a[1]) * vz) / n : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; return Math.hypot(px - a[0] - vx * t, pz - a[1] - vz * t); }
 function lineDist(px: number, pz: number, path: V2[], closed: boolean) { let d = Infinity; for (let i = 1; i < path.length; i++) d = Math.min(d, segDist(px, pz, path[i - 1], path[i])); if (closed && path.length > 2) d = Math.min(d, segDist(px, pz, path[path.length - 1], path[0])); return d; }
@@ -129,11 +139,12 @@ function withDetail(m: THREE.MeshStandardMaterial) {
       .replace('#include <color_fragment>', `#include <color_fragment>
       if (uFarNoiseOn > 0.5 && vFarDetail.a > 0.001) {
         vec2 q1 = mat2(0.866, 0.5, -0.5, 0.866) * vFarXZ, q2 = mat2(0.6, -0.8, 0.8, 0.6) * vFarXZ;   // rotated taps: no lattice-aligned blocks
-        float n1 = texture2D(uFarNoise, vFarXZ * (1.0 / 173.0)).r, n2 = texture2D(uFarNoise, q1 * (1.0 / 41.0) + 0.37).b, n3 = texture2D(uFarNoise, q2 * (1.0 / 13.0) + 0.71).g;
-${wide ? `// from high up the tile of 173 m would show again and again: thicker here, thinner there over a kilometre, and softer far off
-        float n0 = texture2D(uFarNoise, q2 * (1.0 / 1190.0) + 0.19).g, off = smoothstep(150.0, 900.0, length(vFarXZ - cameraPosition.xz) + cameraPosition.y);
-        float n = n1 * 0.5 + n2 * 0.38 + n3 * 0.12 + (n0 - 0.5) * 0.42 * off, w = mix(0.09, 0.2, off);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.55 - w, 0.55 + w, n) * vFarDetail.a * mix(1.0, 0.8, off));
+${wide ? `vec4 far4 = texture2D(uFarNoise, q2 * (1.0 / 1190.0) + 0.19); vec2 q0 = vFarXZ + (far4.gb - 0.5) * 120.0;   // bent, or the tile of 173 m would show again and again from high up` : 'vec2 q0 = vFarXZ;'}
+        float n1 = texture2D(uFarNoise, q0 * (1.0 / 173.0)).r, n2 = texture2D(uFarNoise, q1 * (1.0 / 41.0) + 0.37).b, n3 = texture2D(uFarNoise, q2 * (1.0 / 13.0) + 0.71).g;
+${wide ? `// from high up: thicker here, thinner there over a kilometre, and softer far off
+        float n0 = far4.g, off = smoothstep(150.0, 900.0, length(vFarXZ - cameraPosition.xz) + cameraPosition.y);
+        float n = n1 * 0.5 + n2 * 0.38 + n3 * 0.12 + (n0 - 0.5) * 0.6 * off, w = mix(0.09, 0.24, off);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.55 - w, 0.55 + w, n) * vFarDetail.a * mix(1.0, 0.65, off));
         if (off > 0.0) {   // from up there a plain is no one tone: paler and darker flats, a few hundred metres to some kilometres wide
           float flats = texture2D(uFarNoise, vFarXZ / 4700.0).r * 0.5 + texture2D(uFarNoise, mat2(0.8, 0.6, -0.6, 0.8) * vFarXZ / 11300.0 + 0.4).b * 0.5;
           diffuseColor.rgb *= 1.0 - off * min(vFarDetail.a * 3.3, 1.0) * (vec3(0.17, 0.15, 0.17) * (smoothstep(0.3, 0.7, flats) - 0.35) + 0.07 * (smoothstep(0.25, 0.7, n0) - 0.4));
@@ -337,7 +348,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       // from afar a road is as pale as the land round it: a dark line to the horizon would read as a scratch
       for (const run of r.ends) {
         const [x0, z0] = run[0], from = (x: number, z: number) => Math.hypot(x - x0, z - z0), col = (x: number, z: number) => mix(worn, colourAt(x, z, 0, farSea, [], 1), sstep(0, 5000, from(x, z)));
-        ends.push(() => ribbon(over, run.filter(([x, z]) => from(x, z) < 7000), [{ o0: -hw, o1: hw, col, det: ink }], 0.08, 0, 0, rect, Infinity));
+        const all = resample(run.filter(([x, z]) => from(x, z) < 7000), 150), wet = farSea ? all.findIndex(([x, z]) => inPoly(x, z, farSea.poly)) : -1, dry = wet < 0 ? all : all.slice(0, wet);   // it ends at a shore
+        if (dry.length > 1) ends.push(() => ribbon(over, dry, [{ o0: -hw, o1: hw, col, det: ink }], 0.08, 0, 0, rect, Infinity));
       }
       if (r.poles) {
         const off = r.poles.side * (hw + 4), H = r.poles.h;
@@ -388,7 +400,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   // ---- the sea: one water polygon at its level (past the view's reach it goes on as `beyond`). In a world that says how
   // murky its sea is, it is one with the lake inside: named as water, so that the sky lies on both alike (WorldWaterDetail.ts)
   if (sea) {
-    const shape = new THREE.Shape(sea.poly.map(([x, z]) => new THREE.Vector2(x, z)));
+    // up to the view's end it has the same bays as past it
+    const shape = new THREE.Shape((open ? withinBox(open, cx, cz, NEAR_SEA_M) : sea.poly).map(([x, z]) => new THREE.Vector2(x, z)));
     const geo = new THREE.ShapeGeometry(shape); geo.rotateX(Math.PI / 2); geo.translate(0, sea.level, 0);
     const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, letGo: goesOn || largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
