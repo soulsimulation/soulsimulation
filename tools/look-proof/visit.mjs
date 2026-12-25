@@ -31,7 +31,8 @@ const flicker = () => new Promise((res) => {
 /** Has all of this view come? No model on its way, by the page's own word, nothing left to build near the camera, and no new file for 1.5 s. */
 const loaded = () => { const now = performance.now(), n = performance.getEntriesByType('resource').filter((x) => !x.name.includes('/s/w/')).length /* not the world's own stream */, l = window.__soulsEntity.layer, was = window.__visitFiles; if (was?.n !== n) window.__visitFiles = { n, at: now };
   return !/Art loading/.test(document.body.innerText) && !l.streamQueue?.length && !l.streamPending?.size && now - window.__visitFiles.at > 1500; };
-const place = (p) => { const w = window.__soulsEntity; w.camera.position.set(...p.eye); w.controls.target.set(...p.at); w.controls.update?.(); };
+/** One lens for every place: the page keeps the one its last film shot had, wide on one visit and long on the next. */
+const place = (p) => { const w = window.__soulsEntity; if (!window.__visitLens) { window.__visitLens = true; Object.defineProperty(w.camera, 'fov', { configurable: true, get: () => 50, set() {} }); w.camera.updateProjectionMatrix(); } w.camera.position.set(...p.eye); w.controls.target.set(...p.at); w.controls.update?.(); };
 /** Where everything stands that the world says anything of, so that two pages can be told to show one state of the world. */
 const stands = () => Object.fromEntries([...window.__soulsEntity.layer.model.entities.values()].filter((e) => !e.in?.parent).map((e) => { const p = window.__soulsEntity.layer.model.worldPose(e); return [e.id, [p.x, p.y, p.z].map((v) => +v.toFixed(2))]; }));
 const W = WALKS[o.world], notes = []; let before = null;
