@@ -41,3 +41,8 @@ test('the sea beyond the world takes the same air as the lake inside it, the loo
     }
   } finally { THREE.ShaderChunk.fog_pars_fragment = was; }
 });
+test('the shallow runs out where the shore leaves this water for another surface, and never where the shore is whole', () => {
+  const line = Array.from({ length: 41 }, (_, i): [number, number] => [-600 + i * 30, 0]), ends = (g: ReturnType<typeof shoreWater>) => { const p = g.attributes.position, u = g.attributes.waterUv; return Array.from({ length: p.count }, (_, i) => ({ x: p.getX(i), z: p.getZ(i), end: u.getY(i) })); };
+  for (const v of ends(shoreWater([...line, [600, 700], [-600, 700]], [-500, -500, 500, 500]))) if (v.z < 4) { if (Math.abs(v.x) < 280) assert.equal(v.end, 0, `${v.x}`); if (Math.abs(v.x) > 530) assert.ok(v.end > 0.9, `${v.x} ${v.end}`); }
+  for (const v of ends(shoreWater([[0, 0], [40, 0], [40, 40], [0, 40]], [-500, -500, 500, 500]))) assert.equal(v.end, 0);
+});
