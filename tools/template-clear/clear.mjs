@@ -39,10 +39,10 @@ export const LIMITS = {
 
 // --- Plan geometry, metres (x, z); a box is {x, z, hx, hz, a, y0, y1} ------------------------------------------------
 const turn = (a, u, v) => [u * Math.cos(a) + v * Math.sin(a), -u * Math.sin(a) + v * Math.cos(a)];
-const corners = (b) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => { const [x, z] = turn(b.a, u * b.hx, v * b.hz); return [b.x + x, b.z + z]; });
+export const corners = (b) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => { const [x, z] = turn(b.a, u * b.hx, v * b.hz); return [b.x + x, b.z + z]; });
 const bounds = (p) => [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))];
 const meet = (a, b, m = 0) => a[0] < b[2] + m && b[0] < a[2] + m && a[1] < b[3] + m && b[1] < a[3] + m;
-function inside(p, x, z) {
+export function inside(p, x, z) {
   let r = false;
   for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < ((p[j][0] - p[i][0]) * (z - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) r = !r;
   return r;
@@ -68,7 +68,7 @@ export function into(a, b) {
 }
 
 // --- The facts, read as metres ----------------------------------------------------------------------------------------
-function groundOf(g) {
+export function groundOf(g) {
   const tiles = new Map(g.tiles.map((t) => { const b = Buffer.from(t.heights, 'base64'); return [`${t.tx},${t.tz}`, new Int32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength))]; }));
   const M = g.tileM;
   return (x, z) => {
@@ -80,6 +80,12 @@ function groundOf(g) {
   };
 }
 
+/** One solid part `b` of the thing `t`, as it stands in the world. */
+export function boxOf(t, b, ground) {
+  const [X, Y, Z, W] = t.world, a = (W / 1000) * (Math.PI / 180), [u, v] = turn(a, b[0], b[1]), x = (X + u) / 1000, z = (Z + v) / 1000, y = t.worldShape ? (b[8] ? 0 : ground(x, z)) : Y / 1000;
+  return { x, z, hx: b[2] / 1000, hz: b[3] / 1000, a: a + (b[4] / 1000) * (Math.PI / 180), y0: y + b[5] / 1000, y1: y + b[6] / 1000 };
+}
+
 /** Everything of `facts` that lies where it can't. `sizes`: each thing's drawn size by its id, [across, up, along] in metres. */
 export function wrong(facts, sizes = new Map()) {
   const ground = groundOf(facts.ground), kind = new Map(facts.kinds.map((k) => [k.ref, k])), byId = new Map(facts.things.map((t) => [t.id, t]));
@@ -87,7 +93,7 @@ export function wrong(facts, sizes = new Map()) {
   const things = facts.things.map((t) => {
     const [X, Y, Z, W] = t.world, a = (W / 1000) * (Math.PI / 180), s = (t.scale_ppm ?? 1e6) / 1e6;
     const at = ([x, z]) => { const [u, v] = turn(a, x, z); return [(X + u) / 1000, (Z + v) / 1000]; };
-    const boxes = (t.solids ?? []).map((b) => { const [x, z] = at(b), y = t.worldShape ? (b[8] ? 0 : ground(x, z)) : Y / 1000; return { x, z, hx: b[2] / 1000, hz: b[3] / 1000, a: a + (b[4] / 1000) * (Math.PI / 180), y0: y + b[5] / 1000, y1: y + b[6] / 1000 }; });
+    const boxes = (t.solids ?? []).map((b) => boxOf(t, b, ground));
     const floors = (t.floors ?? []).map((f) => ({ ...f, p: f.polygon.map(at), up: f.y / 1000, abs: !!f.abs }));
     const size = sizes.get(t.id), k = kind.get(t.ref);
     let top = t; while (top.parent && byId.has(top.parent)) top = byId.get(top.parent);
@@ -211,9 +217,12 @@ export function wrong(facts, sizes = new Map()) {
 
   // What a path can lead to: another path or a deck, an area (not one that is only a name for a place), a building, a thing.
   const strips = things.filter((t) => t.worldShape && t.line && t.floors.length);
+  // Where the world's own ground ends (a point at its rim), the far land takes a road on.
+  const M = facts.ground.tileM, own = new Set(facts.ground.tiles.map((t) => `${t.tx},${t.tz}`)), rim = (x, z) => [-0.5, 0.5].some((d) => [-0.5, 0.5].some((e) => !own.has(`${Math.floor((x + d) / M)},${Math.floor((z + e) / M)}`)));
   for (const p of paths) {
     if (Math.hypot(p.line[0][0] - p.line.at(-1)[0], p.line[0][1] - p.line.at(-1)[1]) < 0.5) continue;
     for (const [x, z] of [p.line[0], p.line.at(-1)]) {
+      if (own.size && rim(x, z)) continue;
       let near = Infinity; const see = (q) => { if (near > LIMITS.end && meet([x, z, x, z], bounds(q), 8)) near = Math.min(near, inside(q, x, z) ? 0 : toEdge(q, x, z)); };
       for (const s of strips) if (s.id !== p.id) s.floors.forEach((f) => see(f.p));
       for (const t of things) if (t.area) { if (t.layer !== 'volume' || t.water) see(t.area); } else if (t.point && !indoors(t) && t.id !== p.id && !(t.size && t.size[1] > 30)) near = Math.min(near, Math.max(0, Math.hypot(t.x - x, t.z - z) - 1.5));

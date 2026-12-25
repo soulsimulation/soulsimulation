@@ -44,11 +44,13 @@ const KEEP = 600;
 const COMES_US = 3_000_000;
 const MDEG = 180_000 / Math.PI;
 
-/** What a body's rows are placed by: how it looks and its parent's frame, also when that is under way (`ride`, by world time µs). */
-export type MovedOn = { look: MovedLook; frame: Frame; floor?: boolean; ride?: (us: number) => Frame | null };
+/** What a body's rows are placed by: how it looks, what it is `in` and the frame of that, also when that is under way (`ride`, by
+ *  world time µs). */
+export type MovedOn = { look: MovedLook; in?: string | null; frame: Frame; floor?: boolean; ride?: (us: number) => Frame | null };
 
-/** `on`: the frames a live world's rows are in, each from its moment on, newest last; the rows of the past are placed as they come. */
-type Held = { look: MovedLook; floor: boolean; seed: number; from: number; rows: Float64Array; gone: number; on: ({ from: number } & MovedOn)[] };
+/** `on`: the frames a live world's rows are in, each from its moment on, newest last, and where one under way was `seen` last; the rows of
+ *  the past are placed as they come. */
+type Held = { look: MovedLook; floor: boolean; seed: number; from: number; rows: Float64Array; gone: number; on: ({ from: number; seen?: Frame } & MovedOn)[] };
 
 /** A whole number from an id (FNV-1a, 32 bits). */
 export function seedOf(id: string): number {
@@ -97,8 +99,9 @@ export class MovedBodies {
   /** A live world's: what it stands on was itself moved, set out or was put down, as the world is from `at` on, µs. Its rows
    *  stay as they are, in that frame. */
   carried(id: string, at: number, is: MovedOn): void {
-    const h = this.held.get(id);
-    if (h) { h.on = since(h.on, at, is); h.floor = !!is.floor; }
+    const h = this.held.get(id), was = h?.on.at(-1);
+    if (!h || was && was.in !== is.in) return; // it was itself put on another: its next rows are in the frame of that
+    h.on = since(h.on, at, is); h.floor = !!is.floor;
   }
   ids(): Iterable<string> { return this.held.keys(); }
 
@@ -116,6 +119,7 @@ export class MovedBodies {
     for (const [id, h] of this.held) {
       if (us >= h.gone + 60_000_000 && this.most < Infinity) { this.held.delete(id); continue; }
       if (us >= h.gone || us < h.from - comes || Number.isNaN(h.rows[rowAt(h, us) * ROW])) continue;
+      const on = under(h, us); if (on?.ride) on.seen = on.ride(us) ?? on.seen;
       out.push({ id, seed: h.seed, ...h.look, floor: h.floor, at: (when) => read(this.held.get(id) ?? h, when * 1000) });
     }
     return out;
@@ -125,7 +129,7 @@ export class MovedBodies {
 /** `on` with what the rows are placed by from `from` on, if that is another than before. */
 function since(on: Held['on'], from: number, is: MovedOn): Held['on'] {
   const was = on.at(-1), same = (k: 'p' | 'q') => was!.frame[k].every((v, i) => v === is.frame[k][i]);
-  return was && !was.ride === !is.ride && same('p') && same('q') ? on : [...on.filter((o) => o.from < from), { from, ...is }];
+  return was && was.in === is.in && !was.ride === !is.ride && same('p') && same('q') ? on : [...on.filter((o) => o.from < from), { from, ...is }];
 }
 
 /** Puts row `i` of `rows`, said in the frame `f`, into the world's. */
@@ -133,6 +137,12 @@ function place(rows: Float64Array, i: number, { p, q }: Frame): void {
   const at = turn(q, rows[i], rows[i + 1], rows[i + 2]), face = turn(q, rows[i + 3], 0, rows[i + 4]);
   rows[i] = at[0] + p[0]; rows[i + 1] = at[1] + p[1]; rows[i + 2] = at[2] + p[2]; rows[i + 3] = face[0]; rows[i + 4] = face[2];
   if (rows[i + 8] || rows[i + 9]) { const sees = turn(q, rows[i + 8], 0, rows[i + 9]); rows[i + 8] = sees[0]; rows[i + 9] = sees[2]; }
+}
+/** What a live world's stands on at `us`. */
+function under(h: Held, us: number): Held['on'][number] | undefined {
+  let k = h.on.length - 1;
+  while (k > 0 && h.on[k].from > us) k--;
+  return h.on[k];
 }
 /** The two rows a reading lies between, placed: read and done with at once. */
 const TWO = new Float64Array(2 * ROW);
@@ -145,10 +155,9 @@ function read(h: Held, us: number): MovedState {
   let r = h.rows, i = now;
   while (i > 0 && Number.isNaN(r[i * ROW])) i--; // asked for a time after it ceased: as it last was
   let a = i * ROW, b = i < last && !Number.isNaN(r[a + ROW]) ? a + ROW : a;
-  if (h.on.length) {
-    let k = h.on.length - 1;
-    while (k > 0 && h.on[k].from > us) k--;
-    const frame = h.on[k].ride?.(us) ?? h.on[k].frame;
+  const on = under(h, us);
+  if (on) {
+    const frame = on.ride ? on.ride(us) ?? on.seen ?? on.frame : on.frame; // taken from the world under way: where it was drawn last
     for (let j = 0; j < ROW; j++) { TWO[j] = r[a + j]; TWO[ROW + j] = r[b + j]; }
     r = TWO; a = 0; b = ROW;
     place(r, a, frame); place(r, b, frame);

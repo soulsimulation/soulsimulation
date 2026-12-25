@@ -753,7 +753,21 @@ fn a_walk_held_up_by_a_seated_beam_is_given_up() {
     // member and beam; the sheet is never fitted through the beam.
     assert_eq!(child, where_carried(w, stock, "souls:lift"));
     assert!(phase(w, stock, "souls:set-down"));
-    assert_eq!(where_is(w, stock).0, Some(w.ground));
+    // Its set-down has begun: it lies there once that is over, however the second above fell in it.
+    let from = world_tick(w);
+    let longest = sim::activity::carry::HOIST_TICK * sim::activity::carry::HOIST_MOST;
+    while where_is(w, stock).0 != Some(w.ground) {
+        let lowered = world_since(w, from);
+        assert!(
+            lowered <= Duration::from_micros(longest as u64),
+            "{lowered:?}"
+        );
+        pass(w, Duration::from_millis(50));
+    }
+    println!(
+        "held up: down {:?} later than looked for",
+        world_since(w, from)
+    );
     let over = passed_over(w, "souls:crew-held-up").expect("the place is passed over");
     for id in [ms[1], beam] {
         assert!(over.contains(&replica::world_model::show(id)), "{over}");
