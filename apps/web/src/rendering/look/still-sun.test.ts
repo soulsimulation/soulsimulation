@@ -34,17 +34,17 @@ function rig() {
   const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), baked = new THREE.DirectionalLight(); names.set(sun, 'sun'); names.set(baked, 'page'); baked.shadow.autoUpdate = false; baked.shadow.needsUpdate = true;   // as daylight.ts leaves it
   Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48 }); scene.add(sun, sun.target, baked, baked.target);
   const mesh = (name: string, triangles = 2) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9 * triangles), 3)); const m = new THREE.Mesh(g); m.name = name; m.castShadow = true; scene.add(m); return m; };
-  const tree = mesh('tree'), still = [mesh('house', 400_000), tree], state = { revision: 1, up: 60 }; mesh('Soul');
+  const tree = mesh('tree'), still = [mesh('house', 400_000), tree], state = { revision: 1, up: 60 as number }; mesh('Soul');
   const cache = new SunShadowCache(renderer, scene, sun, baked, { enabled: () => true, statics: () => still, revision: () => state.revision });
   const keeper = new StillSun(renderer, baked), was = baked.shadow.map;
   const frame = (now: number, shadows = true) => {
-    passes.length = 0; sun.position.set(...sunAt(state.up)).multiplyScalar(80); keeper.aim(BOX, sun, now);
+    passes.length = 0; if (!Number.isNaN(state.up)) sun.position.set(...sunAt(state.up)).multiplyScalar(80); keeper.aim(BOX, sun, now);
     tree.visible = false; tree.castShadow = false;   // as the page does for a draw, for what is far from the camera
     // the page asks for its shadows in every second frame
     if (shadows) map.needsUpdate = true; cache.prepare(map.needsUpdate, now); map.render([sun, baked], scene); tree.visible = tree.castShadow = true;
     return passes.map((p) => ({ ...p }));
   };
-  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map };
+  return { frame, keeper, state, still, scene, sun, baked, was, mesh, passes, cache, map };
 }
 
 void test('the whole box is in the map from every side, and its grid keeps its size as the sun turns', () => {
@@ -239,4 +239,27 @@ void test('a world\'s stones outside are drawn in blocks, so that the square dra
   thrown(r, 0); const back = keeper.outside(scene); const blocks = scene.children.filter((c) => c !== stones && c.name === 'stones') as THREE.InstancedMesh[]; back();
   assert.equal(blocks.reduce((n, b) => n + b.count, 0), 400); assert.ok(blocks.length >= 100 && blocks.length < 160, `${blocks.length} blocks`); assert.ok(blocks.every((b) => b.frustumCulled && b.boundingSphere!.radius < 40));
   assert.deepEqual({ ...keeper.stats.outside, triangles: 0 }, { things: 0, copies: 400, blocks: blocks.length, triangles: 0 });
+});
+
+void test('with the sun at nothing no map is drawn, but while the glow of the sunset asks for one; a page opened after sunset gives the light of one that was open before', async () => {
+  (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');
+  await import('./index.ts');
+  const [{ lookFrames }, { resolveLook }, { WORLD_LOOKS }, { Daylight }, { setEquatorSun }, { westGlowUniforms, setWestGlow }] = await Promise.all([import('./registry.ts'), import('./record.ts'), import('./worlds.ts'), import('../../daylight.ts'), import('../../sun-site.ts'), import('./west-glow.ts')]);
+  const world = resolveLook('full', Object.values(WORLD_LOOKS).find((w) => (w.light?.sunsetWest ?? 0) > 0)!), look = lookFrames().find((f) => f.id === 'light')!.frame!;
+  const page = (from: number, to: number) => {
+    const r = rig(), light = new Daylight(new THREE.Scene()), clock = (m: number) => `2026-06-21T${Math.floor(m / 60)}:${String(Math.floor(m % 60)).padStart(2, '0')}:00`; light.setNightLighting(true); r.state.up = NaN; let now = 0;
+    const lights = new Proxy(light, { get: (o, k) => k === 'baked' ? r.baked : k === 'sun' ? r.sun : typeof Reflect.get(o, k) === 'function' ? (Reflect.get(o, k) as () => void).bind(o) : Reflect.get(o, k) });
+    const step = (m: number) => { light.update(clock(m)); r.sun.position.copy(light.sun.position); r.sun.target.position.copy(light.sun.target.position); r.sun.color.copy(light.sun.color); r.sun.intensity = light.sun.intensity;
+      look({ scene: r.scene, light: lights, daylight: light.daylight, tier: 'full', record: world } as never); r.sun.intensity = light.sun.intensity; r.frame(now += 16); };
+    for (let m = from; m <= to; m++) step(m); for (let i = 0; i < 8; i++) step(to);
+    return { rounds: r.keeper.stats.rounds, sun: light.sun.intensity, sky: light.hemi.intensity, glow: westGlowUniforms.uWestGlow.value.toArray(), dir: westGlowUniforms.uWestDir.value.toArray(), aside: westGlowUniforms.uWestSide.value.toArray(), wanted: r.sun.userData.shadowWanted === true };
+  };
+  setEquatorSun(true);
+  try {
+    const { rounds, aside, ...late } = page(18 * 60 + 10, 18 * 60 + 10), { rounds: many, aside: was, ...open } = page(17 * 60 + 30, 18 * 60 + 10);
+    assert.equal(late.sun, 0); assert.ok(rounds > 0 && many > rounds); assert.ok(late.glow[0] > 0); assert.deepEqual(late, open);
+    assert.ok(aside.every((v, i) => Math.abs(v - was[i]) < 1e-6), 'the map may be a step of the sun behind');
+    const night = page(22 * 60 + 30, 22 * 60 + 30); assert.equal(night.rounds, 0, 'a night draws none'); assert.equal(night.wanted, false); assert.deepEqual(night.glow, [0, 0, 0]);
+    const through = page(18 * 60 + 10, 19 * 60 + 30); assert.equal(through.wanted, false, 'and it ends with the daylight'); assert.deepEqual(through.glow, [0, 0, 0]);
+  } finally { setWestGlow(0); setEquatorSun(false); }
 });

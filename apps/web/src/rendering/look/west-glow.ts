@@ -28,6 +28,8 @@ const uniforms = {
 /** Is there a map to ask, now? A page opened after sunset has none: then that light comes from all of the sky. */
 export const westKnown = (baked: THREE.DirectionalLight | null | undefined): boolean => (baked?.userData.stillShadow as { ready: boolean } | undefined)?.ready === true;
 const side = new THREE.Vector3(), up = new THREE.Vector3();
+/** While there is a glow to give the map is kept, though the sun itself is at nothing by then: a page opened after sunset draws its own. */
+export function wantWestGlow(sun: THREE.DirectionalLight | undefined, on: boolean) { if (!sun) return; if (on) sun.userData.shadowWanted = true; else delete sun.userData.shadowWanted; }
 /** `ground`: the light the strip owes level ground that sees all of it, times the sun's colour. */
 export function setWestGlow(ground: number, lights?: { sun: THREE.DirectionalLight; baked: THREE.DirectionalLight | null }) {
   if (!(ground > 0) || !lights?.baked) { uniforms.uWestGlow.value.setRGB(0, 0, 0); return; }

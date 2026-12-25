@@ -140,7 +140,7 @@ export class StillSun implements StillShadow {
   private plan(box: Box, sun: THREE.DirectionalLight, now: number, atOnce: boolean) {
     this.dir.copy(sun.position).sub(sun.target.position).normalize();
     const source = this.baked.userData.shadowSource as { statics(): readonly THREE.Object3D[]; revision(): number } | undefined, key = box.join();
-    if (!source || !(sun.intensity > 0)) return;
+    if (!source || !(sun.intensity > 0 || sun.userData.shadowWanted === true)) return;   // wanted: light from around the sunset asks it a while longer (west-glow.ts)
     const top = topOf(this.baked), revision = source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0), other = key !== this.box, anew = this.things.changed(top, now) || revision !== this.revision || other;
     if (other) this.shownOf = NOTHING;   // of another box: the page draws all until this one's map is there
     if (anew) {
