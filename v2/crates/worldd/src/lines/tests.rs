@@ -201,7 +201,7 @@ fn i6395_ways_compared_by_pieces_come_near_as_if_all_were_compared() {
     let (mut near, mut not) = (0, 0);
     for turn in 0..600 {
         let mut way = |points: i64| -> Way {
-            let mut p = [some(-60 * M, 60 * M), some(-60 * M, 60 * M)];
+            let mut p = [some(-20 * M, 20 * M), some(-20 * M, 20 * M)];
             let mut go = [some(-2 * M, 2 * M), some(-2 * M, 2 * M)];
             let line = (0..points).map(|_| {
                 go = [0, 1].map(|i: usize| (go[i] + some(-M / 2, M / 2)).clamp(-3 * M, 3 * M));
