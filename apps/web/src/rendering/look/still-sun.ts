@@ -246,9 +246,11 @@ export function stillSun(): LookFrame {
   return {
     id: 'still-sun', order: -95, // after the sun's own strength, before whoever reads its maps
     start() { const unask = lookProbe('__stillSun', () => still?.stats); return () => { unask(); stop(); sunAtUniforms.tSunStill.value = null; }; },
-    frame({ renderer, light, tier, shot, record: { light: { wholeShadows }, subjects: { box } } }: LookFrameContext) {
+    frame({ renderer, light, daylight, tier, shot, record: { light: { wholeShadows }, subjects: { box } } }: LookFrameContext) {
       tellSunAt(light); tellSunRim(light.sun.shadow);
       if (!wholeShadows || !box || tier !== 'full' || !light.baked || renderer.capabilities.maxTextureSize < WIDE) { if (still) stop(); return; }
+      // until the world has a clock the page puts up a sun of its own (../../daylight.ts): a map for that one would hold half a world, and at night nothing would be added to it. A world without a clock keeps the page's own map
+      if (daylight === null && !still?.ready) return;
       (still ??= new StillSun(renderer, light.baked)).aim(box, light.sun, performance.now(), shot);
     },
   };
