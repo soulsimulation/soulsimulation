@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { HALL_DEEP, hallPlan } from './hall-light.ts';
 import { VolumeFill, volumeGrid, type VolumeBox } from './light-volume.ts';
 import { ShellMask, type ShellPart } from './shell-mask.ts';
-import { commonLevel, FADED, floorLight, GroundLight, groundAhead, groundLight, type GroundLightNow, AHEAD, WALLS_UP, groundMiddle, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, leftAt, lostAt, wideAt } from './ground-light.ts';
+import { commonLevel, FADED, floorLight, GROUND_LIGHT_GLSL, GroundLight, groundAhead, groundLight, type GroundLightNow, AHEAD, WALLS_UP, groundMiddle, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, leftAt, lostAt, wideAt } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -224,4 +224,24 @@ void test('the floor\'s light goes into the picture the ground shows now, once f
   assert.deepEqual([90, 11.8, 0, -5].map(part), [1, 1, 0, 0]); let was = 1; for (let d = 11; d >= 0; d -= 0.5) { const now = part(d); assert.ok(now <= was && was - now < 0.07, `${d}: ${was} to ${now}`); was = now; }
   sun.position.set(0, 1, 0); sun.intensity = 0; assert.equal(frame(), 0, 'at night the floor is lit as the open is'); sun.intensity = 3;
   inner.walled = 0.25; assert.equal(frame(), 0.25, 'comes with the walls\' light'); inner.hall = null; bend.value = a; assert.equal(frame(), 0, 'out of the hall the picture has its own number there'); bend.value = null;
+});
+
+void test('an upright side in a hall gets the mean of what is over and under it, not the open sky\'s horizon; without wallsSky, and outside, all is as it was', () => {
+  // one colour channel of the shader's own lines: what is added to the sky map's light, and what the grid's last layer holds of the walls
+  const sum = GROUND_LIGHT_GLSL.match(/if \( hasSkyMap && hall[\s\S]*?return ([\s\S]*?);\n/)![0].replace(/texelFetch\([^;]*?\)\.rgb/g, 'under').replace(/c\.rgb/g, 'c').replace(/vec3\( 0\.0 \)/g, '0').replace(/n\.y/g, 'ny').replace(/uGroundLightSky/g, 'keeps');
+  const added = new Function('c', 'granted', 'under', 'walls', 'hall', 'ny', 'keeps', 'has', 'hasSkyMap', 'near', 'uGroundLightOn', sum) as (...of: (number | boolean)[]) => number;
+  const notes = (new GroundLight() as unknown as { notes: THREE.ShaderMaterial }).notes.fragmentShader.match(/uWalls > 0\.0 \) c = ([^;]*);/)![1].replace(/texelFetch\( uSent[^)]*\)[^)]*\)\.rgb/, 'sent').replace(/texelFetch\( uFacts[^)]*\)[^)]*\)\.rgb/, 'over').replace('uPlainSky', 'plain').replace('uWalls', '1').replace('uKeeps', 'keeps');
+  const walls = new Function('sent', 'over', 'plain', 'keeps', `return ${notes};`) as (...of: number[]) => number;
+  const over = 0.56, under = 0.3, plain = 0.13, sent = 0.25, floor = -0.2;   // `floor`: what the grid knows of the ground, less what is taken for granted
+  const light = (ny: number, hall: number, keeps: number, has: number) => has + plain * (0.5 + 0.5 * ny) + added(floor, 0, under, walls(sent, over, plain, keeps), hall, ny, keeps, has, true, 1, 1);
+  const horizon = 0.62;   // an upright side's light from the map: more than the mean, 0.43
+  assert.ok(Math.abs(light(0, 1, 0, horizon) - (sent + under + floor) / 2) < 1e-12, 'in the hall the mean of its light and the floor\'s');
+  assert.ok(Math.abs(light(0, 1, 1, horizon) - light(0, 1, 0, horizon) - (horizon - (over + under) / 2)) < 1e-12, 'what went is the horizon alone');
+  for (const [ny, has] of [[1, over], [-1, under]] as const) assert.ok(Math.abs(light(ny, 1, 0, has) - light(ny, 1, 1, has)) < 1e-12, 'what looks straight up or down has no horizon to lose');
+  for (const ny of [-1, -0.3, 0, 0.7, 1]) {
+    assert.ok(added(floor, 0, under, walls(sent, over, plain, 0), 0, ny, 0, horizon, true, 1, 1) === added(floor, 0, under, walls(sent, over, plain, 1), 0, ny, 1, horizon, true, 1, 1), 'outside not a bit of difference');
+    assert.ok(added(floor, 0, under, walls(sent, over, plain, 1), 1, ny, 1, horizon, true, 1, 1) === floor * (0.5 - 0.5 * ny) + (sent - over - plain) * (0.5 + 0.5 * ny), 'with 1 as before');
+  }
+  assert.ok(Math.abs(plain / 2 + added(floor, under, under, walls(sent, over, plain, 0), 1, 0, 0, 0, false, 1, 1) - (sent + under + floor) / 2) < 1e-12, 'a material without the sky\'s map gets the same');
+  assert.equal(resolveLook('full', {}).bounce.wallsSky, 1);
 });
