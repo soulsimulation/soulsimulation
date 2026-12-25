@@ -430,7 +430,7 @@ fn held_from(
     (places, sizes): (&Places, &[Size]),
     mut stands: impl FnMut(usize, usize) -> bool,
 ) -> Option<Vec<usize>> {
-    let far = GRIP_REACH - SPARE;
+    let far = GRIP_REACH - SPARE + reach_all(sizes);
     let at = &places.at;
     // The places from which a grip is reached as the part is at point `k` of its way, for the n-th.
     let mut near = |k: usize, n: usize| -> Vec<usize> {
@@ -1128,10 +1128,13 @@ impl Engine {
         // The finer places are the others too.
         let [_, fine] = &stands;
         let open = fine.open_to(*above.first()?);
+        let c = &b.runner.controller;
+        let sizes: Vec<Size> = above.iter().map(|m| body_class(c, *m)).collect();
+        let far = GRIP_REACH - SPARE + reach_all(&sizes);
         let reached = |from: Vec3| {
             let there = |g: &Vec3| Vec3::new(g.x + from.x, 0, g.z + from.z);
             let mut grips = grips.iter().map(there);
-            grips.any(|g| open.any_about(g, GRIP_REACH - SPARE))
+            grips.any(|g| open.any_about(g, far))
         };
         let (_, got) = self.ways_in((tree, b), goes, (hands, under), reached, |way| {
             let mut all = stands.iter();
@@ -1214,17 +1217,20 @@ impl Engine {
             return None;
         }
         let mut goes = self.goes_in(tree, (plan, slot), (part, turned))?;
-        let feet: Vec<Vec3> = (all.iter())
-            .filter(|m| !hands.contains(&m.body))
-            .filter_map(|m| stands_on(tree, c, goes.ground, m.body).ok())
-            .collect();
+        let above = all.iter().filter(|m| !hands.contains(&m.body));
+        let (feet, sizes): (Vec<Vec3>, Vec<Size>) = above
+            .filter_map(|m| {
+                let at = stands_on(tree, c, goes.ground, m.body).ok()?;
+                Some((at, body_class(c, m.body)))
+            })
+            .unzip();
         goes.decks = self.decks(tree, &goes, hands.iter().map(|h| b.slots.reach_of(*h)));
         if feet.is_empty() || goes.decks.is_empty() {
             return None;
         }
         let (grips, theirs) = self.taken_at(&goes)?;
         // Each ended its walk a little off its place.
-        let far = GRIP_REACH - SPARE / 3;
+        let far = GRIP_REACH - SPARE / 3 + reach_all(&sizes);
         let (at, turn) = carry.load.lying(goes.at).ok()?;
         let from = |d: i64| turn.rotate(carry.place_from_node([d, 0]).ok()?).ok();
         let under = [from(carry.span / 2)?, from(-carry.span / 2)?];
@@ -1239,6 +1245,11 @@ impl Engine {
         })?;
         Some((Vec3::new(at.x + d.x, at.y, at.z + d.z), turn))
     }
+}
+
+/// How much farther than most everyone of `sizes` reaches (#6521), µm: as the least wide of them does.
+fn reach_all(sizes: &[Size]) -> i64 {
+    sizes.iter().map(|s| s.reach_more_mm()).min().unwrap_or(0) * 1000
 }
 
 /// How large `body` is.

@@ -2526,6 +2526,11 @@ fn class_radius(c: &Controller, body: Id) -> i64 {
     body_class(c, body).radius_mm()
 }
 
+/// How much farther than most `body` reaches on the plan (#6521), µm: as it is wider.
+fn reach_more(c: &Controller, body: Id) -> i64 {
+    body_class(c, body).reach_more_mm() * 1000
+}
+
 /// The room `body` takes where it stands: its class's radius, and to its own head (#8145).
 fn body_room(c: &Controller, body: Id) -> sim::ground::scene::Room {
     c.build(body).map_or(sim::ground::HUMAN_RADIUS.into(), |b| {
@@ -3141,8 +3146,8 @@ fn reach_leg(
     if from.1 != to.1 {
         return false;
     }
-    let limit = i128::from(sim::activity::carry::GRIP_REACH).pow(2);
     carriers.iter().all(|c| {
+        let limit = i128::from(c.plan_reach()).pow(2);
         let start = old
             .iter()
             .find(|(body, _)| *body == c.body)
@@ -3190,7 +3195,7 @@ fn reach_leg(
             let steps = if start.x == c.feet.x || start.z == c.feet.z {
                 0
             } else if let Some(step) = stride.filter(|v| *v > 2) {
-                2 * i128::from(sim::activity::carry::GRIP_REACH) / (step - 2)
+                2 * i128::from(c.plan_reach()) / (step - 2)
             } else {
                 return false;
             };
@@ -3212,7 +3217,6 @@ fn reach_leg(
 /// #9169: the first carrier of `taken` who does not reach its grip on the plan where the part is seated (the crew's
 /// node at `taken.from`), with where it stands to reach it: on its own line to that grip, [`PLACED`] inside the reach.
 fn off_seat(taken: &crate::assembly::Taken, front: Id, back: Id) -> Option<(Id, OffGrip)> {
-    use sim::activity::carry::GRIP_REACH;
     let node = taken.from;
     for c in &taken.carriers {
         let mut far: Option<(i128, [i64; 2])> = None;
@@ -3226,10 +3230,10 @@ fn off_seat(taken: &crate::assembly::Taken, front: Id, back: Id) -> Option<(Id, 
             }
         }
         let (off, grip) = far?;
-        if off <= i128::from(GRIP_REACH) {
+        if off <= i128::from(c.plan_reach()) {
             continue;
         }
-        let near = i128::from(GRIP_REACH - crate::assembly::PLACED);
+        let near = i128::from(c.plan_reach() - crate::assembly::PLACED);
         let k = |g: i64, f: i64| g + (i128::from(f - g) * near / off) as i64;
         let who = if c.body == front {
             Holder::Front
@@ -3248,7 +3252,7 @@ fn off_seat(taken: &crate::assembly::Taken, front: Id, back: Id) -> Option<(Id, 
                     off / 1000,
                     grip[0] / 1000,
                     grip[1] / 1000,
-                    GRIP_REACH / 1000,
+                    c.plan_reach() / 1000,
                 ),
                 who,
                 to: [k(grip[0], c.feet.x), k(grip[1], c.feet.z)],
@@ -6632,6 +6636,7 @@ impl Engine {
                             Some(crate::held_way::Stands {
                                 body: m.body,
                                 feet: stands_on(&tree, bodies, ground, m.body).ok()?,
+                                more: reach_more(bodies, m.body),
                                 reach: crate::assembly::reach_standing(
                                     stands,
                                     slots.reach_of(m.body),
@@ -6891,6 +6896,7 @@ impl Engine {
                     let stood = |body: Id, feet: Vec3| crate::assembly::Stood {
                         body,
                         feet,
+                        more: reach_more(c, body),
                         reach: slots.reach_of(body),
                     };
                     let beside = members[2..]
@@ -9227,6 +9233,7 @@ impl Engine {
                 Some(crate::assembly::Carrier {
                     feet,
                     reach,
+                    more: reach_more(c, carrier.body),
                     ..carrier
                 })
             })
@@ -9251,7 +9258,8 @@ impl Engine {
 
     /// Each contact of holds `h` with crew `activity`'s part, before where its body stands is read
     /// ([`Engine::reaches_of`]; #6300: the controller's tick asks with where its step would stand it): the crew's
-    /// ground, where its feet must be for the contact to count, and the contact with no feet yet.
+    /// ground, where its feet must be for the contact to count, and the contact with no feet yet, nor how much farther its body
+    /// reaches than most.
     fn holds_reach(
         &self,
         tree: &Tree,
@@ -9308,6 +9316,7 @@ impl Engine {
                     },
                     body: hold.body,
                     feet: Vec3::ZERO,
+                    more: 0,
                     reach: reach(hold.body),
                     grip: Vec3::new(
                         at.position.x + g.x,
@@ -12640,6 +12649,7 @@ impl Engine {
             let stood = |body: Id, feet: Vec3| crate::assembly::Stood {
                 body,
                 feet,
+                more: reach_more(c, body),
                 reach: slots.reach_of(body),
             };
             let beside: Vec<_> = sides.iter().map(|(b, at)| stood(*b, *at)).collect();
@@ -12900,6 +12910,7 @@ impl Engine {
         let stood = |body: Id, feet: Vec3| crate::assembly::Stood {
             body,
             feet,
+            more: reach_more(c, body),
             reach: slots.reach_of(body),
         };
         let beside: Vec<_> = sides.iter().map(|(b, at)| stood(*b, *at)).collect();
@@ -19877,6 +19888,7 @@ mod apart_tests {
                     feet: *feet,
                     grip: Vec3::ZERO,
                     hands: None,
+                    more: 0,
                     reach: 2_000_000,
                 })
                 .collect(),
@@ -20046,6 +20058,7 @@ mod apart_tests {
         let on_deck = |reach: i64| Carrier {
             body,
             feet: Vec3::new(300_000, 2_400_000, 0),
+            more: 0,
             reach,
             grip: Vec3::ZERO,
             hands: None,

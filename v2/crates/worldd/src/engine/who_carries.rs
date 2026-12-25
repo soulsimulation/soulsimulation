@@ -58,9 +58,11 @@ impl Failed {
 
     /// A crew of those `who` found no way to `place`, with `built` parts in the build. How often such a one has.
     fn went(&mut self, place: (Id, u64), who: &[Frame], said: Stated, built: usize) -> u32 {
-        let times = BTreeMap::new();
-        let new = || Went { times, said: said.clone(), built };
-        let went = self.0.entry(place).or_insert_with(new);
+        let went = self.0.entry(place).or_insert_with(|| Went {
+            times: BTreeMap::new(),
+            said: said.clone(),
+            built,
+        });
         if went.built != built {
             went.times.clear();
         }
@@ -82,6 +84,7 @@ impl Failed {
 impl Engine {
     /// `crew` of build `parent` found no way to `place` with its part, for `reason`, and `skip` passes the place over. What
     /// the build says of it. Nobody who stands in the way is any narrower for another crew, nor is what can be carried off.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn went_there(
         &mut self,
         tree: &Tree,
@@ -107,7 +110,8 @@ impl Engine {
         let apart = frames(self.activities.everyone(crew)).len() > who.len();
         let mut minutes = 1;
         if !clears && !apart && !who.is_empty() {
-            if who.iter().any(|f| is_large(*f)) && least(&all, who.len()) == least(&who, who.len()) {
+            let least_go = least(&all, who.len()) == least(&who, who.len());
+            if least_go && who.iter().any(|f| is_large(*f)) {
                 let ms = self.activities.members(crew).unwrap_or_default().iter();
                 let large = ms.filter(|m| is_large(hand_up::frame_of(c, m.body)));
                 let large: Vec<_> = large.map(|m| seen_as(tree, &self.closed, m.body)).collect();

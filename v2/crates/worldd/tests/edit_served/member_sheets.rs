@@ -909,19 +909,19 @@ fn i9142_others_carry_it_where_two_tall_ones_find_no_way() {
     println!("told:\n{}", one.told().join("\n"));
 }
 
-/// Two tall ones alone find no way under the stage with a chest. They try it ever more seldom, and the build says who
+/// Five who are all tall find no way under the stage with a chest. They try it ever more seldom, and the build says who
 /// could do it in their stead.
 #[test]
-fn i9142_two_tall_ones_try_a_low_way_ever_more_seldom() {
+fn i9142_five_tall_ones_try_a_low_way_ever_more_seldom() {
     let bodies = ["tall"; 5];
     let plan = ("stage_plan", &stage(2_010)[..]);
-    let one = open_plan(plan, 3, "stage-tall-two", (2, 1), Some(bodies), false);
+    let one = open_plan(plan, 3, "stage-tall-five", (5, 1), Some(bodies), false);
     pass(&one.row.w, Duration::from_secs(900));
     let told = one.told();
     println!("told:\n{}", told.join("\n"));
-    let lifts = told.iter().filter(|t| t.starts_with("souls:lifted"));
-    let lifts = lifts.count();
-    assert!((2..=5).contains(&lifts), "lifted {lifts} times in 15 minutes");
+    let lifted = told.iter().filter(|t| t.starts_with("souls:lifted"));
+    let times = lifted.count();
+    assert!((2..=5).contains(&times), "{times} times in 15 minutes");
     let next = "; next: one no wider or taller than most joins, or takes the place of ";
     let said = told.iter().rfind(|t| t.contains(" is passed over until "));
     assert!(said.is_some_and(|t| t.contains(next)), "{said:?}");

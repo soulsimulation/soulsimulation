@@ -41,6 +41,8 @@ pub struct Member {
     pub body: Id,
     /// Its standing reach above its feet, µm (`i64::MIN`: it stands on no floor and reaches nothing).
     pub reach: i64,
+    /// How much farther than most it reaches ([`Carrier::more`]), µm.
+    pub more: i64,
     /// A carrier's own hold as the way starts, in the node's frame, µm; None for one apart from the crew.
     pub grip: Option<Vec3>,
     /// A carrier's two hands there, when its grip's entry authors them.
@@ -56,6 +58,8 @@ pub struct Stands {
     pub body: Id,
     pub feet: Vec3,
     pub reach: i64,
+    /// How much farther than most it reaches ([`Carrier::more`]), µm.
+    pub more: i64,
     /// The most hands a grip may need for it to take that grip: 2, 1, or 0 with none free.
     pub spare: usize,
 }
@@ -156,6 +160,7 @@ fn at_hold(m: &Member, feet: Vec3, (grip, hands): (Vec3, Option<[Vec3; 2]>)) -> 
     Carrier {
         body: m.body,
         feet,
+        more: m.more,
         reach: m.reach,
         grip,
         hands,
@@ -328,6 +333,7 @@ mod tests {
         ];
         let member = |n: u64, grip: Option<Vec3>, spare: usize| Member {
             body: id(n),
+            more: 0,
             reach: REACH,
             grip,
             hands: None,
@@ -501,6 +507,7 @@ mod tests {
         let carrier = |n: u64, x: i64, grip: Vec3| Carrier {
             body: id(n),
             feet: Vec3::new(x * MM, 0, -600 * MM),
+            more: 0,
             reach: REACH,
             grip,
             hands: None,
@@ -509,6 +516,7 @@ mod tests {
         let stay = |n: u64, x: i64| Stands {
             body: id(n),
             feet: Vec3::new(x * MM, floor, 640 * MM),
+            more: 0,
             reach: REACH,
             spare: 2,
         };
@@ -574,6 +582,7 @@ mod tests {
     fn beside(grips: &[Grip]) -> Vec<(Id, Vec3)> {
         let carrier = |n: u64, x: i64, z: i64| Member {
             body: id(n),
+            more: 0,
             reach: REACH,
             grip: Some(Vec3::new(x * MM, 0, z * MM)),
             hands: None,
@@ -587,6 +596,7 @@ mod tests {
         ];
         members.push(Member {
             body: id(4),
+            more: 0,
             reach: REACH,
             grip: None,
             hands: None,

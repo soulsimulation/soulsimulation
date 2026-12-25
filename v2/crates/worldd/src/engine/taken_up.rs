@@ -129,7 +129,11 @@ impl Engine {
         let hands = self.contact_carriers(tree, carry.ground, activity, &on, reach);
         hands.into_iter().any(|(ground, hand)| {
             let reaches = |feet| {
-                let hand = crate::assembly::Carrier { feet, ..hand };
+                let hand = crate::assembly::Carrier {
+                    feet,
+                    more: reach_more(c, hand.body),
+                    ..hand
+                };
                 let there = |at| crate::assembly::out_of_reach(&[hand], at).is_ok();
                 there(h.from) && there(h.to)
             };

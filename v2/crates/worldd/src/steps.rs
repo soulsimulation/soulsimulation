@@ -2995,6 +2995,8 @@ impl Engine {
             {
                 self.joined_clearances.remove(&activity);
             }
+            // #9142: whether others go to a place now that some had no way to.
+            let mut others_go = false;
             let work = match child {
                 Some(a) => self
                     .member_landing_clearance(&tree, b, a, &mut free, now)
@@ -3302,8 +3304,12 @@ impl Engine {
                             .collect();
                         let whose = self.failed.whose((plan, *slot), &who, true);
                         if let Some(asm) = self.asm.as_mut() {
-                            if matches!(whose, Whose::Theirs) {
-                                asm.others_go(plan, *slot);
+                            // Those who had no way there make room, as those do whose turn is over.
+                            if matches!(whose, Whose::Theirs) && asm.others_go(plan, *slot) {
+                                for m in free.iter().skip(places.len()) {
+                                    self.turns.entry(m.body).or_default().stays = true;
+                                    others_go = true;
+                                }
                             }
                             asm.taken_up(plan, *slot, *part, now);
                         }
@@ -3336,7 +3342,8 @@ impl Engine {
                 }
             };
             // Those whose turn is over stand back from the build while others go: nobody is in the way of the next part.
-            if child.is_none() && job.is_some() && free.len() + stepping >= 2 * places.len() {
+            let turns = others_go || free.len() + stepping >= 2 * places.len();
+            if child.is_none() && job.is_some() && turns {
                 let mut over = free[places.len()..].to_vec();
                 over.retain(|m| {
                     let turn = self.turns.get_mut(&m.body);
