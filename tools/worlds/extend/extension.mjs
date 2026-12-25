@@ -292,7 +292,7 @@ export function kindsFor(ext, pinned, library) {
     if (has && children.every((c) => has.includes(c) || (c === 'thing' && has.includes('thing')))) continue;
     if (!has && entry) { missing.push(kind); continue; }
     const own = `${ns}:${kind.split(':').at(-1)}`; names.set(kind, own);
-    if (pinned.has(own)) continue;
+    if ([...pinned].some(([k, admits]) => plain(k) === own && children.every((c) => admits.includes(c)))) continue; // from an earlier time, still there
     defines.push({ format: 'souls-entry/1', kind: own, owner: 'thing', state: {},
       ...Object.fromEntries(['ground', 'looks', 'text', 'card'].filter((k) => entry?.[k]).map((k) => [k, entry[k]])), ...(entry?.geometry?.bounds_mm ? { geometry: { bounds_mm: entry.geometry.bounds_mm } } : {}),
       ...(slots ? { slots: Object.fromEntries(Array.from({ length: slots }, (_, k) => [`s${String(k + 1).padStart(3, '0')}`, { admits: 'thing' }])) } : {}),

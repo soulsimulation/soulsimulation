@@ -32,7 +32,7 @@ import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { F, THINGS_MOST, anyOf, arrived, bound, broughtBy, cameFrom, changesOf, compile, editsOf, groundOf, guard, heldIn, inTheWay, kindsFor, kindsToGo, laidBy, landed, landEdits, landOf, landToGo, looksFor, looksToGo, nameOf, onNewLand, plain, rowsOut, sealsOf, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
+import { F, THINGS_MOST, anyOf, arrived, bound, broughtBy, cameFrom, changesOf, compile, editsOf, groundOf, guard, heldIn, inTheWay, kindsFor, kindsToGo, laidBy, landed, landEdits, landOf, landToGo, looksFor, looksToGo, nameOf, onNewLand, plain, rowName, rowsOut, sealsOf, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
 import { begun, inMemory, onDisk, runName } from './record.mjs';
 
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
@@ -320,33 +320,39 @@ export async function undo(ext, { call, yes = null, library = libraryKinds(), af
     ...(left.length ? { stays } : {}), ...(beyond ? { land_stays: { tiles: beyond, under: on.map(({ tiles, ...n }) => n) } } : {}), ...(old.length ? { not_as_it_was: old } : {}), ...(refused.length ? { refused } : {}), was_there, the_same, changed_that_should_not: differ };
 }
 
-/** Whether this creator's client and world know how to take rows out of a field: asked of the client's copy; nothing is sent. */
-const takesRowsOut = async (call, live, field) => { const r = groundOf(live).fields[field]?.[0]; return !!r && (await call({ op: 'check', ops: [rowsOut(groundOf(live).id, field, [r])] })).code !== 'edit.batch'; };
+/** Whether this creator's client and then the world know how to take rows out of a field: each checks it for one tile, and nothing is changed. Null when the world gives no answer. */
+async function takesRowsOut(call, live) {
+  const ground = groundOf(live), r = ground.fields[F.TILES]?.[0]; if (!r) return false;
+  const ops = [rowsOut(ground.id, F.TILES, [r])]; if ((await call({ op: 'check', ops })).code === 'edit.batch') return false;
+  for (let k = 0; k < 3; k++) { const a = await call({ op: 'edit', check: true, ops }); if (!NO_ANSWER.has(a.code)) return !['edit.batch', 'edit.check-unavailable', 'edit.cannot-take-out'].includes(a.code); }
+  return null;
+}
 
 /** Takes `ext` out of the world again once undo no longer reaches its edits: its things by their origins, the rest by the record of this world, in the order
  *  that `undo` keeps and by its rule. What somebody changed or put there stays, with the land it stands on, and is named. */
 export async function back(ext, { call, yes = null, library = libraryKinds(), send: sending = false, after = () => {}, records = UNKEPT, stop = () => false, lateMs = LATE_MS, waitMs = WAIT_MS }) {
   const live = await exported(call); cameFrom(ext, live);
   const rec = records.read(live.world), mine = broughtBy(ext, live), { free, stays } = heldIn(ext, live, rec?.seals), tops = topsOf(free), taken = new Set(free.map((n) => n.id));
-  const can = !!rec && await takesRowsOut(call, live, F.TILES), then = { ...live, nodes: live.nodes.filter((n) => !taken.has(n.id)) }, land = can ? landToGo(then, rec, library) : null;
+  const can = !!rec && await takesRowsOut(call, live), then = { ...live, nodes: live.nodes.filter((n) => !taken.has(n.id)) }, land = can ? landToGo(then, rec, library) : null;
   const own = (w, ground) => rec.old.filter((c) => (c.id === rec.ground) === ground && c.from !== null && c.to !== undefined && JSON.stringify(w.nodes.find((n) => n.id === c.id)?.fields[c.field]) === JSON.stringify(c.to));
   const rest = rec ? { ...(land?.stays ? { land_stays: land.stays } : {}), and: can ? 'the land that nothing stands on; when all of it goes, the backdrop, kinds, colours and looks too' : 'the land, its colours and its backdrop stay: this creator\'s client or world can\'t take rows out of the ground yet, both need a later release' } : { and: 'the land, its colours and its backdrop stay: what was laid is not written down' };
   const said = { world: live.world, extension: ext.name, takes_away: tops.length, with_what_is_in_them: free.length, ...(land ? { takes_land: land.pieces.reduce((n, p) => n + p.rows.length, 0) } : {}), stays, ...rest, ...(rec?.seals ? {} : { not_known: 'whether somebody has changed or moved a thing since it came' }) };
+  if (can === null) return { ok: false, code: 'extend.no-answer', detail: 'the world did not say whether it can take rows out of its ground; nothing is sent, ask again' };
   if (!mine.length && !(rec && anyOf(ext, live, rec))) return { ok: false, code: 'extend.not-there', detail: `nothing of ${ext.name} is in this world` };
   if (!sending) return { ok: true, sent: false, ...said };
   const other = meant(live, yes); if (other) return { ...said, ...other, edits: Math.ceil(tops.length / THINGS_MOST) + (land?.pieces.length ?? 0) };
   const way = waysBack(ext, { call, after, stop, waitMs, lateMs }), ground = groundOf(live).id;
   let bad = await takeAway(way, free, live), now = await exported(call), bare = false;
   if (!bad && can) {
-    const undone = new Set(), { pieces } = landToGo(now, rec, library);
+    const { pieces } = landToGo(now, rec, library);
     for (const { step } of pieces) {
       // read again for each: somebody may have come to stand there while the ones before it went
       bad = await way.one('land', (w) => { const p = landToGo(w, rec, library).pieces.find((x) => x.step === step); return p ? [rowsOut(ground, F.TILES, p.rows)] : []; }, now); now = await exported(call);
       if (bad || landToGo(now, rec, library).stays) break;
     }
-    const left = landToGo(now, rec, library); for (const e of rec.edits) if (e.tiles?.length && !left.pieces.some((p) => p.step === e.step) && !left.stays) undone.add(e.step);
+    const left = landToGo(now, rec, library), there = new Set(groundOf(now).fields[F.TILES].map((r) => rowName(F.TILES, r)));
     bare = !bad && !left.stays && !left.pieces.length && !broughtBy(ext, now).length;
-    for (const e of rec.edits) if (undone.has(e.step)) e.state = 'undone'; records.write(rec);
+    for (const e of rec.edits) if (e.tiles?.length && !e.tiles.some((t) => there.has(t))) e.state = 'undone'; records.write(rec);
   }
   const back_ = (w, on) => own(w, on).map((c) => ({ op: 'set', node: c.id, field: c.field, value: c.from }));
   for (const [what, ops] of bare ? [['backdrop', (w) => back_(w, false)], ['kinds', (w) => kindsToGo(ext, w).map((n) => ({ op: 'remove', node: n.id }))], ['ground', (w) => { const looks = looksToGo(w, rec); return [...back_(w, true), ...(looks.length ? [rowsOut(ground, F.LOOKS, looks)] : [])]; }]] : []) bad ??= await way.one(what, ops);
