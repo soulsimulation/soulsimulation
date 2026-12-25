@@ -3184,6 +3184,86 @@ mod tests {
     }
 
     #[test]
+    /// What an operator of the site may write, by the effects of an undo or a redo and by the operations of an edit: in
+    /// the open all, a whole container among it, and else nothing. The creator is held to none of it.
+    fn an_operator_writes_nothing_that_is_not_in_the_open() {
+        use replica::edit::claims::F_CLAIMS;
+        use replica::edit::{Op, Ref};
+        let mut b = Both::new();
+        let zone = b.h.zone;
+        let id = |n: u64| Id::new(zone.scope(), 9_990_000 + n).unwrap();
+        let (crate_, inside, open, tie) = (id(1), id(2), id(3), id(4));
+        b.apply(vec![changes(
+            zone,
+            vec![
+                make(crate_, BOX, pose(zone, None)),
+                make(inside, THING, pose(crate_, Some(1))),
+                make(open, THING, pose(zone, None)),
+                link(tie, "souls:owns", [open, inside]),
+            ],
+        )]);
+        let person = Id::new(Scope([9; 16]), 1).unwrap();
+        let creator = Actor::Creator(person);
+        let actor = Actor::Creator(replica::operator::of_principal(person).unwrap());
+        let set = |node, field| Change::Set {
+            node,
+            field,
+            to: Value::Uint(1),
+            by: None,
+        };
+        let moved = |node, from, to| Change::Reparent {
+            node,
+            from: Frame {
+                node: from,
+                slot: None,
+            },
+            pose: to,
+        };
+        let mut kept_to_one = make(id(9), THING, pose(zone, None));
+        if let Change::Create { audience, .. } = &mut kept_to_one {
+            *audience = Audience::Of(person);
+        }
+        let not_open = Err("operator.not-in-the-open");
+        let brought = vec![
+            make(id(7), BOX, pose(zone, None)),
+            make(id(8), THING, pose(id(7), Some(1))),
+            link(id(10), "souls:owns", [open, id(8)]),
+        ];
+        for (what, wrote, says) in [
+            ("into it", vec![make(id(9), THING, pose(crate_, Some(2)))], not_open),
+            ("under it", vec![make(id(9), THING, pose(inside, Some(1)))], not_open),
+            ("kept to one", vec![kept_to_one], not_open),
+            ("beside it", vec![make(id(9), THING, pose(zone, None))], Ok(())),
+            ("a container with what it holds", brought, Ok(())),
+            ("a thing in it", vec![set(inside, 30)], not_open),
+            ("a thing in the open", vec![set(open, 30)], Ok(())),
+            ("the claims", vec![set(zone, F_CLAIMS)], Err("operator.claims")),
+            ("put in", vec![moved(open, zone, pose(crate_, Some(2)))], not_open),
+            ("moved in it", vec![moved(inside, crate_, pose(crate_, Some(2)))], not_open),
+            ("moved", vec![moved(open, zone, pose(zone, None))], Ok(())),
+            ("out of it", vec![Change::Remove { node: inside }], not_open),
+            ("the container", vec![Change::Remove { node: crate_ }], Ok(())),
+            ("tied to it", vec![link(id(9), "souls:owns", [open, inside])], not_open),
+            ("let go of it", vec![Change::Unlink { link: tie }], not_open),
+        ] {
+            let effects = [changes(zone, wrote)];
+            let asked = |a| b.closed.open_to_operator(a, &b.tree, &effects);
+            assert_eq!(asked(actor).map_err(|r| r.name), says, "{what}");
+            assert_eq!(asked(creator), Ok(()), "{what}, by the creator");
+        }
+
+        // An edit checked while its thing stood in the open, the thing put away before the tick that writes it.
+        let away = [Op::Remove {
+            node: Ref::Node(open),
+        }];
+        let still = |b: &Both, a| b.closed.still_open(a, &b.tree, &away).map_err(|r| r.name);
+        assert_eq!(still(&b, actor), Ok(()));
+        b.apply(hand(&b.h, id(20), open, pose(crate_, Some(2))));
+        assert_eq!(still(&b, actor), not_open);
+        assert_eq!(still(&b, creator), Ok(()));
+    }
+
+    #[test]
     /// A field its kind keeps to some is told to them alone, on each way out: the sync copy's records, an entry sent
     /// live, and what nobody (the public) is told. The creator is told all; a rule this build does not know keeps the
     /// field to the creator; the link as it is now decides, so one who lets go is told no more and one who takes hold
