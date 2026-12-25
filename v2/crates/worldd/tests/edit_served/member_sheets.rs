@@ -293,11 +293,18 @@ fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
             println!("down after {:?}", served.elapsed());
             down = true;
         }
-        assert!(
-            served.elapsed() < Duration::from_secs(400),
-            "down {down}; the build told:\n{}",
-            one.told().join("\n")
-        );
+        if served.elapsed() >= Duration::from_secs(300) {
+            let w = &one.row.w;
+            let feet = one.row.bodies.iter().map(|b| super::deck::body_on(w, *b));
+            let feet: Vec<_> = feet.collect();
+            let said: Vec<String> = one.row.server.lines.try_iter().collect();
+            panic!(
+                "down {down}, {:?} in the build at {feet:?}; it told:\n{}\nthe world said:\n{}",
+                tree_members(w, one.build),
+                one.told().join("\n"),
+                said.join("\n")
+            );
+        }
         std::thread::sleep(Duration::from_millis(500));
     }
     println!("in its place after {:?}", served.elapsed());
