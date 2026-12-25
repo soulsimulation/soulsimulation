@@ -85,6 +85,25 @@
     "default": true,
     "doc": "false: only a line to go along; nothing is drawn, and the ground or the road under it shows"
    },
+   "drive": {
+    "type": "enum",
+    "values": [
+     "no",
+     "both",
+     "along"
+    ],
+    "default": "no",
+    "doc": "a road that driven things keep to: both: in both directions, each on its own side; along: only as its line runs"
+   },
+   "side": {
+    "type": "enum",
+    "values": [
+     "right",
+     "left"
+    ],
+    "default": "right",
+    "doc": "which side of it a driven thing keeps to"
+   },
    "grade": {
     "type": "json",
     "doc": "frozen by prepareRoad: {sig, h[], spans[]} — profile per centre-line point and bridge spans"
@@ -177,6 +196,25 @@
     "default": true,
     "doc": "false: only a line to go along; nothing is drawn, and the ground or the road under it shows"
    },
+   "drive": {
+    "type": "enum",
+    "values": [
+     "no",
+     "both",
+     "along"
+    ],
+    "default": "no",
+    "doc": "a road that driven things keep to: both: in both directions, each on its own side; along: only as its line runs"
+   },
+   "side": {
+    "type": "enum",
+    "values": [
+     "right",
+     "left"
+    ],
+    "default": "right",
+    "doc": "which side of it a driven thing keeps to"
+   },
    "grade": {
     "type": "json",
     "doc": "frozen by prepareRoad: {sig, h[], spans[]} — profile per centre-line point and bridge spans"
@@ -268,6 +306,25 @@
     "type": "bool",
     "default": true,
     "doc": "false: only a line to go along; nothing is drawn, and the ground or the road under it shows"
+   },
+   "drive": {
+    "type": "enum",
+    "values": [
+     "no",
+     "both",
+     "along"
+    ],
+    "default": "no",
+    "doc": "a road that driven things keep to: both: in both directions, each on its own side; along: only as its line runs"
+   },
+   "side": {
+    "type": "enum",
+    "values": [
+     "right",
+     "left"
+    ],
+    "default": "right",
+    "doc": "which side of it a driven thing keeps to"
    },
    "grade": {
     "type": "json",
