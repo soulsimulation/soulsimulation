@@ -19,6 +19,9 @@ const REFUSED_FOR: Micros = 10_000_000;
 /// lifted from the ground.
 const ABOVE: i64 = 500_000;
 
+/// What a build can do next about a part that stays up there.
+const ANOTHER: &str = "; next: another such part is brought, or its sides are cleared";
+
 /// The loose things that hang on the floors of the parts seated in `plan`.
 pub(in crate::engine) fn on_floors(tree: &Tree, plan: Id) -> Vec<replica::tree::Handle> {
     let of = |h: replica::tree::Handle| tree.children(h).unwrap_or(&[]).iter().copied();
@@ -120,7 +123,8 @@ impl Engine {
         let unread = || refusal("part-nowhere", show(part));
         let [front, back] = hands else {
             let many = format!(
-                "{} is carried by {}: not taken down yet",
+                "{} lies on a floor of this build and is carried by {}, and only two take a part down from there; next: \
+                 another such part is brought",
                 show(part),
                 hands.len()
             );
@@ -157,6 +161,10 @@ impl Engine {
                 }
             }
         };
+        // Where these two have no way with it, others of the build may.
+        if old.is_err() {
+            self.hand_up_plans.takes_more();
+        }
         let middle = x.point(Vec3::ZERO).map_err(|_| unread())?;
         let faces = |p: Vec3| Ok((ground, p, yaw_toward([middle.x - p.x, middle.z - p.z])?));
         old?.into_iter().map(faces).collect::<R<_>>().map(Some)
@@ -270,6 +278,12 @@ impl Engine {
                 Err(why) => first.get_or_insert(why),
             };
         }
+        // What they could do next by themselves is not for a crew of a build: that is let go by the build.
+        let lies = |why: Refusal| {
+            let at = why.detail.find("; next: ").unwrap_or(why.detail.len());
+            refusal(why.name, format!("{}{ANOTHER}", &why.detail[..at]))
+        };
+        let first = first.map(lies);
         let why = first.unwrap_or_else(|| refusal("member.work-changed", show(crew)));
         let since = self.fetches.refused.get(&crew).map_or(now, |r| r.0);
         self.fetches.refused.insert(crew, (since, why.clone()));
@@ -307,9 +321,9 @@ impl Engine {
 /// Why a part stays where it lies on a floor of a build.
 fn stays_up(part: Id, why: &str) -> Refusal {
     let part = show(part);
+    let why = why.split("; next: ").next().unwrap_or(why);
     let said = format!(
-        "{part} lies on a floor of this build and cannot be taken down from there ({why}); next: another such part is \
-         brought, or its sides are cleared"
+        "{part} lies on a floor of this build and cannot be taken down from there ({why}){ANOTHER}"
     );
     refusal("member.part-above", said)
 }
