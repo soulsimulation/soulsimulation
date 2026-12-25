@@ -429,9 +429,10 @@ where it stepped off.
     on them (`with`). Nor does it put a thing back into ground that was shaped since, or over it in the air: that
     thing stays where it is, or away (`with` the ground); and what something was set on since is not taken from under
     it (`holds`), nor what a newer edit joined from where it was joined. While a Soul stands where it would do so, it
-    is refused `edit.terrain-under-soul`, as an edit is. One that is not there to turn, for it was turned already, is
-    refused `undo.not-kept`. So one sent a second time after a late answer, or after an edit from the creator's other
-    window, never reaches an edit that was not meant. A world before it refuses `9` unread, as above.
+    is refused `edit.terrain-under-soul`, as an edit is, or `edit.would-bury` where the ground it stands on would go;
+    both name the Soul. One that is not there to turn, for it was turned already, is refused `undo.not-kept`. So one
+    sent a second time after a late answer, or after an edit from the creator's other window, never reaches an edit that
+    was not meant. A world before it refuses `9` unread, as above.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body

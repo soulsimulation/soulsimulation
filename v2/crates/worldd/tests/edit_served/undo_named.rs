@@ -336,6 +336,9 @@ fn an_undo_by_name_takes_no_land_from_under_a_wall_or_a_soul() {
         refused,
         "a Soul stands there"
     );
+    let who = replica::world_model::show(w.souls[0]);
+    let words = format!("would bury Soul {who} where it stands");
+    assert!(got.detail.contains(&words), "it says who: {}", got.detail);
     assert!(asks.ground() == all, "it stands on");
     walk(&mut soul, &w, w.souls[0], 2, 24 * M, 8 * M);
     let got = socket_end(&mut soul);
