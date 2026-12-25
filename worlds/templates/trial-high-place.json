@@ -1,0 +1,84 @@
+{
+ "schema": "genesis/1",
+ "name": "Trial high place",
+ "description": "Flat ground 40 m up with things close by.",
+ "constants": {
+  "extent": 800,
+  "ground": "land"
+ },
+ "state": {
+  "constitution": "# Trial\nA high place to look from."
+ },
+ "batches": [
+  {
+   "note": "ground",
+   "ops": [
+    {
+     "op": "place",
+     "def": "core/plateau@1",
+     "name": "high",
+     "shape": {
+      "area": [
+       [
+        -45,
+        -45
+       ],
+       [
+        45,
+        -45
+       ],
+       [
+        45,
+        45
+       ],
+       [
+        -45,
+        45
+       ]
+      ]
+     },
+     "params": {
+      "height": 40,
+      "edge": 15
+     }
+    }
+   ]
+  },
+  {
+   "note": "things",
+   "ops": [
+    {
+     "op": "place",
+     "def": "core/box@1",
+     "name": "near-box",
+     "p": [
+      0.6,
+      -1.35
+     ],
+     "r": 0,
+     "s": 1.5
+    },
+    {
+     "op": "place",
+     "def": "core/bench@1",
+     "name": "bench",
+     "p": [
+      -2.2,
+      -4.5
+     ],
+     "r": 0
+    },
+    {
+     "op": "place",
+     "def": "core/cottage@3",
+     "name": "cottage",
+     "p": [
+      4,
+      -20
+     ],
+     "r": 0
+    }
+   ]
+  }
+ ]
+}
