@@ -403,6 +403,68 @@ impl Yard {
         }
     }
 
+    /// The Souls `ks` ask to leave the take-down, and are out of it, however long the others take to let them go.
+    fn are_out(&mut self, ks: &[usize]) {
+        for k in ks {
+            self.hands[*k].send("activity:leave", self.apart, BTreeMap::new());
+        }
+        let asked = world_tick(&self.w);
+        loop {
+            let there = who(&self.w, self.apart);
+            if ks.iter().all(|k| !there.contains(&self.bodies[*k])) {
+                break;
+            }
+            assert!(
+                world_since(&self.w, asked) < Duration::from_secs(240),
+                "Souls {ks:?} (from 0) out of the take-down:{}",
+                self.seen()
+            );
+            pass(&self.w, Duration::from_secs(1));
+        }
+        println!("out after {:?}", world_since(&self.w, asked));
+        for k in ks {
+            let got = socket_end(&mut self.hands[*k].s);
+            assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
+        }
+    }
+
+    /// Soul `k`, out of the take-down at `from`, walks at least a metre off, by itself.
+    fn steps_clear(&self, k: usize, from: Vec3) {
+        let out = world_tick(&self.w);
+        loop {
+            let p = body_at(&self.w, self.bodies[k]);
+            let off = i128::from(p.x - from.x).pow(2) + i128::from(p.z - from.z).pow(2);
+            if off >= 1_000_000_i128.pow(2) {
+                println!("it is {} mm off", off.isqrt() / 1000);
+                return;
+            }
+            assert!(
+                world_since(&self.w, out) < Duration::from_secs(20),
+                "Soul {} steps clear:{}",
+                k + 1,
+                self.seen()
+            );
+            pass(&self.w, Duration::from_millis(500));
+        }
+    }
+
+    /// `parts`, which stood, lie on the ground in nobody's hands within three minutes.
+    fn lies(&self, parts: &[Id]) {
+        let from = world_tick(&self.w);
+        let lies = |id: &Id| {
+            where_is(&self.w, *id).0 == Some(self.w.ground) && crews_on(&self.w, *id).0 == 0
+        };
+        while !parts.iter().all(lies) {
+            assert!(
+                world_since(&self.w, from) < Duration::from_secs(180),
+                "what stood is down:{}",
+                self.seen()
+            );
+            pass(&self.w, Duration::from_secs(1));
+        }
+        println!("what stood is down {:?} later", world_since(&self.w, from));
+    }
+
     /// The Souls `ks` leave the take-down; both are out, and answered so, within a minute.
     fn leave(&mut self, ks: &[usize]) {
         for k in ks {
@@ -801,17 +863,9 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
 
 /// One who holds what still has parts hanging in it asks to leave, with a part in two others' hands (`in_hand`) or
 /// between two parts: the others go on taking them out, it is told that and nothing of bringing any, and goes once the
-/// last is out and one of them has hold of the standing part too.
-fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) -> (Yard, Vec<Id>) {
-    use sim::activity::carry::grips;
-    let all = |y: &Yard, phase: &str| -> Vec<(Id, grips::Holds)> {
-        let (copy, _) = served_copy(&y.w);
-        let t = copy.tree();
-        (nodes(t, y.w.ground).into_iter())
-            .filter_map(|a| Some((a, worldd::engine::holds_on(t, a)?)))
-            .filter(|(_, h)| h.phase == phase)
-            .collect()
-    };
+/// last is out and one of them has hold of the standing part too. It steps clear, and the three who are left take down
+/// what stands.
+fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
     let from = world_tick(&y.w);
     let ks = match in_hand {
         true => y.in_hands(down).2,
@@ -827,7 +881,7 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) -> (Yard, Vec<Id>) {
             Vec::new()
         }
     };
-    let stood = all(&y, grips::HELD);
+    let stood = holders(&y.w);
     let (crew, held) = stood[0].clone();
     let k = y.bodies.iter().position(|b| *b == held.holds[0].body);
     let k = k.unwrap();
@@ -857,6 +911,7 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) -> (Yard, Vec<Id>) {
         world_since(&y.w, asked),
         y.seen()
     );
+    let left_at = body_at(&y.w, y.bodies[k]);
     let down = y.down();
     assert!(hang.iter().all(|b| down.contains(b)), "{hang:?}: {down:?}");
     let got = socket_end(&mut y.hands[k].s);
@@ -865,26 +920,51 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) -> (Yard, Vec<Id>) {
     println!("told {told:?}");
     assert!(told.iter().any(|n| n == "member.leave-unloading"));
     assert!(!told.iter().any(|n| n == "member.leave-bracing"));
-    (y, stood.into_iter().map(|(_, h)| h.load).collect())
+    // Its last move for this work: clear of where the others go on.
+    y.steps_clear(k, left_at);
+    y.lies(&stood.iter().map(|(_, h)| h.load).collect::<Vec<_>>());
 }
 
-/// Gap: the three who are left take down one of the two standing parts and then wait for the other: its next holder
-/// does not reach its place (`member.place-unreachable`), so the work stops there. Red in each of the three rows
-/// below, on the bay and on the shade, while they asked this too.
-#[test]
-#[ignore = "gap: after a holder's leave the last standing part is left waiting"]
-fn gap_i7793_the_three_who_are_left_after_a_holders_leave_take_down_what_stands() {
-    let (y, stood) = a_holder_leaves(Yard::built("take-apart-left"), 1, true);
-    let gone = world_tick(&y.w);
-    let lies = |id: &Id| where_is(&y.w, *id).0 == Some(y.w.ground) && crews_on(&y.w, *id).0 == 0;
-    while !stood.iter().all(lies) {
-        assert!(
-            world_since(&y.w, gone) < Duration::from_secs(180),
-            "what stood is down:{}",
-            y.seen()
-        );
-        pass(&y.w, Duration::from_secs(1));
+/// Those who stand and hold a part of the take-apart, by the crew's node.
+fn holders(w: &Seeded) -> Vec<(Id, sim::activity::carry::grips::Holds)> {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    (nodes(t, w.ground).into_iter())
+        .filter_map(|a| Some((a, worldd::engine::holds_on(t, a)?)))
+        .filter(|(_, h)| h.phase == sim::activity::carry::grips::HELD)
+        .collect()
+}
+
+/// Both who hold what stands ask to leave at once, a rail or a beam in the other two's hands; once they are out, the two
+/// who stay leave as well, `at_once` or one after the other, the second then being all there is of the crew. Everybody
+/// gets out, what stood lies on the ground, nobody lies under it or is shut in by it.
+fn everybody_leaves(mut y: Yard, at_once: bool) {
+    y.in_hands(1);
+    let stood = holders(&y.w);
+    let hand = |b: Id| y.bodies.iter().position(|x| *x == b).unwrap();
+    let first: Vec<usize> = stood.iter().map(|(_, h)| hand(h.holds[0].body)).collect();
+    assert_eq!(first.len(), 2, "{first:?}:{}", y.seen());
+    let last: Vec<usize> = (0..4).filter(|k| !first.contains(k)).collect();
+    y.are_out(&first);
+    println!("Souls {first:?} (from 0) out:{}", y.seen());
+    for ks in last.chunks(if at_once { 2 } else { 1 }) {
+        y.are_out(ks);
+        println!("Souls {ks:?} (from 0) out:{}", y.seen());
     }
+    y.lies(&stood.iter().map(|(_, h)| h.load).collect::<Vec<_>>());
+    let away = [0, 1, 2, 3].map(|k| (k, at(-7_500, -6_000 + 1_500 * k as i64)));
+    walk_all(&mut y.hands, y.w.ground, &away, "nobody is shut in");
+}
+
+#[test]
+fn i7794_two_holders_of_a_bay_leave_at_once_and_the_two_who_stay_leave_one_by_one() {
+    everybody_leaves(Yard::built("take-apart-all-leave"), false);
+}
+
+#[test]
+fn i7794_two_holders_of_a_shade_leave_at_once_and_the_two_who_stay_as_well() {
+    let y = Yard::prepare("take-apart-shade-leave", BeforeJoining::Shade);
+    everybody_leaves(y, true);
 }
 
 #[test]

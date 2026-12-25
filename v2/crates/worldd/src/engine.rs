@@ -6074,6 +6074,7 @@ impl Engine {
                     .then(|| {
                         self.carried_way(&tree, activity)
                             .or_else(|| self.released_way(&tree, activity, a))
+                            .or_else(|| self.stood_way(&tree, activity, a.body))
                     })
                     .flatten();
                 self.carrier_leaves(
@@ -13301,7 +13302,10 @@ impl Engine {
             return Err(refusal("part.out-of-reach", show(part)).into());
         }
         let fixed = Fixed::of(tree, ground).map_err(|e| refusal("laydown.geometry", e))?;
-        // Every other part the rule reads, at any height, as a square about its middle as wide as it is long.
+        // Every other part the rule reads, at any height, as a square about its middle as wide as it is long; by its
+        // own outline where nobody else can take the part over (#7794).
+        let close = (self.activities.holder(holder))
+            .is_some_and(|crew| self.nobody_takes_over(tree, crew));
         let is_part = |k: &str| self.asm.as_ref().is_some_and(|s| s.is_part(k));
         let mut others: Vec<Quad> = Vec::new();
         let mut stack = vec![tree.root()];
@@ -13319,6 +13323,10 @@ impl Engine {
                 .for_kind(n.kind().as_str())
                 .copied()
                 .unwrap_or_else(Load::board);
+            if let Some(own) = close.then(|| steps::own_outline(&l, &o)).flatten() {
+                others.push(own);
+                continue;
+            }
             let m = o
                 .rot
                 .rotate(l.middle)
@@ -13363,6 +13371,7 @@ impl Engine {
             load.half_length.max(load.half_width),
             load.half_width.min(load.half_length),
         );
+        let own_plan = close.then(|| steps::own_outline(&load, &x)).flatten();
         let unit = |v: Vec3| x.rot.rotate(v).map(|r| [r.x, r.z]);
         let to_holder = [at.x - x.pos.x, at.z - x.pos.z];
         let bay_at = pn
@@ -13414,7 +13423,13 @@ impl Engine {
                 &load,
             );
             // The sweep: from the part's far edge behind where it stands to the far edge of where it rests, as wide as
-            // the larger of the two.
+            // the larger of the two. Read by its own outline, it stands only as deep as it is.
+            let lz = own_plan.as_ref().map_or(lz, |q| {
+                let behind = |p: &[i64; 2]| {
+                    -dot(&d, [p[0] - x.pos.x, p[1] - x.pos.z]) / i128::from(LAY_OUT)
+                };
+                q.iter().map(behind).max().map_or(lz, |b| b.max(0) as i64)
+            });
             let (from, to) = (scaled(d, -lz), scaled(d, LAY_OUT + load.half_width));
             let mid = [
                 x.pos.x + (from[0] + to[0]) / 2,
