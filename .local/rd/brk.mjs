@@ -120,6 +120,12 @@ async function stands() {
   say('stands', J(await where())); for (const x of [150, 300, 450, 590, 660]) { const r = await seat.cli('walk', `${x},-90`, '--wait'); say('walk', x, J(r, 240)); } await sleep(4000); say('stands', J(facts.stood = await where())); await aim(A.p, { eye: [640, 12, -70], at: [660, 2, -90] }); await shot(A.p, join(out, 'stands-before.png'));
   const u = await undo(); facts.undoUnder = [u.ok, J(u.answer ?? u.out, 600)]; await sleep(6000); say('after the undo', J(facts.after = await where())); await shot(A.p, join(out, 'stands-after.png')); await compare('1-with-somebody-there', A, { view: edge }); const w = await seat.cli('walk', '560,-90', '--wait'); say('walks on', J(w, 240)); await sleep(3000); say('stands', J(facts.end = await where()));
 }
+/** Small enlargements: most of a creator's steps are no whole tile, and some add none. */
+async function small() {
+  const A = await open('the open page'); await compare('0-start', A);
+  for (let k = 1; k <= 6; k++) { await extend('e', 50); await sleep(4000); await compare(`${k}-e50`, A, { view: edge, pics: k > 3 }); }
+  await undo(); await sleep(4000); await compare('7-one-undone', A, { view: edge }); await extend('e', 10); await sleep(4000); await compare('8-e10', A, { view: edge });
+}
 /** Hours: many edits on one page, its memory after each round. */
 async function hours() {
   const A = await open('the open page'); await aim(A.p, 'mid'); await calm(A.p); facts.heap = [['start', ...await heap(A)]]; say('heap MB, buffers MB, geometries, textures', J(facts.heap.at(-1))); const N = Number(process.env.ROUNDS ?? 5);
@@ -129,7 +135,7 @@ async function hours() {
   await round('n512 and undo', 6, async () => { await extend('n', 512); await sleep(3500); await undo(); await sleep(2500); }); await compare('after-it-all', A);
 }
 try {
-  await start(); await ({ turns, phone: turns, large, phonelarge: large, line, past, stands, hours, old: async () => { await turns(); }, oldlarge: large, onepiece: async () => { await extend('e', 64); await undo(); await large(); } }[CASE])(); facts.done = true;
+  await start(); await ({ turns, phone: turns, large, phonelarge: large, line, past, stands, hours, small, old: async () => { await turns(); }, oldlarge: large, onepiece: async () => { await extend('e', 64); await undo(); await large(); } }[CASE])(); facts.done = true;
 } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 1500)); facts.wrong.push('failed ' + String(e).slice(0, 300)); }
 save(); try { copyFileSync(join(world.world.dir, 'logs/worldd.log'), join(out, 'worldd.log')); } catch { /* none */ }
 say('END', facts.done ? 'done' : 'NOT done', 'other:', J(facts.wrong)); await down(); process.exit(0);
