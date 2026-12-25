@@ -138,6 +138,19 @@ fn worst(p: Vec3, hold: Vec3, beside: Vec3) -> i128 {
 /// Whether floor `top` is over any of a part, or nearer to it than [`BESIDE_STEP`], whose middle is at `at` and whose
 /// halves along `axis` and across it are `half`: as near to its ends as to its sides, however wide it is.
 fn reaches_over(top: &Surface, at: [i64; 2], axis: [i64; 2], [long, wide]: [i64; 2]) -> bool {
+    // Most lie well beside each other: seen from how far each goes to either side.
+    let corners = [[-long, -wide], [-long, wide], [long, -wide], [long, wide]];
+    let corners = corners.map(|c| Load::stand_at(at, axis, c));
+    let beside = (0..2).any(|k| {
+        let part = corners.map(|c| c[k]);
+        let floor = || top.ring.iter().map(|p| p[k]);
+        let far = 2 * BESIDE_STEP;
+        floor().all(|f| part.iter().all(|p| *p > f + far))
+            || floor().all(|f| part.iter().all(|p| *p < f - far))
+    });
+    if beside {
+        return false;
+    }
     let tried = |half: i64| [-half, -half / 2, 0, half / 2, half];
     tried(long).into_iter().any(|along| {
         tried(wide).into_iter().any(|across| {
@@ -250,6 +263,8 @@ struct Places {
     at: Vec<Vec3>,
     /// Those at each x, by z.
     rows: BTreeMap<i64, Vec<usize>>,
+    /// From which z to which they lie.
+    from_to: [i64; 2],
 }
 
 impl Places {
@@ -261,7 +276,15 @@ impl Places {
         for row in rows.values_mut() {
             row.sort_by_key(|i| at[*i].z);
         }
-        Places { at, rows }
+        let z = || at.iter().map(|p| p.z);
+        let from_to = [z().min().unwrap_or(0), z().max().unwrap_or(0)];
+        Places { at, rows, from_to }
+    }
+
+    /// Whether one of them is within `far` of `p` on the plan.
+    fn any_about(&self, p: Vec3, far: i64) -> bool {
+        let [from, to] = self.from_to;
+        (from - far..=to + far).contains(&p.z) && self.about(p, far).next().is_some()
     }
 
     /// Those within `far` of `p` on the plan.
@@ -713,10 +736,15 @@ impl Engine {
                 let p = Vec3::new(middle.x + d.x + foot.x, goes.level, middle.z + d.z + foot.z);
                 let body = b.runner.controller.body(*who);
                 let at = |p: Vec3| {
-                    *known.borrow_mut().entry((*who, p.x, p.z)).or_insert_with(|| {
-                        let spot = body.and_then(|m| b.town.walk_spot(m, goes.ground, p));
-                        spot.is_some_and(|q| off(p, q) <= i128::from(skills::route::AT_SPOT).pow(2))
-                    })
+                    *known
+                        .borrow_mut()
+                        .entry((*who, p.x, p.z))
+                        .or_insert_with(|| {
+                            let spot = body.and_then(|m| b.town.walk_spot(m, goes.ground, p));
+                            spot.is_some_and(|q| {
+                                off(p, q) <= i128::from(skills::route::AT_SPOT).pow(2)
+                            })
+                        })
                 };
                 let round = [(room, 0), (-room, 0), (0, room), (0, -room)];
                 at(p)
@@ -880,7 +908,12 @@ impl Engine {
         let stands = [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, near, step));
         // The finer places are the others too.
         let [_, fine] = &stands;
-        let reached = |from: Vec3| fine.reached(from, &grips, above);
+        let open = fine.open_to(*above.first()?);
+        let reached = |from: Vec3| {
+            let there = |g: &Vec3| Vec3::new(g.x + from.x, 0, g.z + from.z);
+            let mut grips = grips.iter().map(there);
+            grips.any(|g| open.any_about(g, GRIP_REACH - SPARE))
+        };
         let (_, got) = self.ways_in((tree, b), goes, (hands, under), reached, |way| {
             let mut all = stands.iter();
             all.find_map(|s| s.over(way, (&grips, &theirs), crew, above))
@@ -1053,16 +1086,12 @@ impl<'a> Stands<'a> {
         *known.get_or_insert_with(read)
     }
 
-    /// Whether the first of `who` reaches one of `grips` from one of the places as the part is `from` beside its place.
-    fn reached(&self, from: Vec3, grips: &[Vec3], who: &[Id]) -> bool {
-        let Some(first) = who.first() else {
-            return false;
-        };
-        let first = (*first, body_class(&self.b.runner.controller, *first));
-        let there = |g: &Vec3| Vec3::new(g.x + from.x, 0, g.z + from.z);
-        let about = |g: &Vec3| self.places.about(there(g), GRIP_REACH - SPARE);
-        let mut all = grips.iter().flat_map(about);
-        all.any(|cell| self.spot(cell, first).is_some())
+    /// Those of the places where `body` can stand.
+    fn open_to(&self, body: Id) -> Places {
+        let who = (body, body_class(&self.b.runner.controller, body));
+        let open = |cell: &usize| self.spot(*cell, who).is_some();
+        let cells = (0..self.places.at.len()).filter(open);
+        Places::new(cells.map(|cell| self.places.at[cell]).collect())
     }
 
     /// Where the first of `who` stand to hold the part all along `way` ([`held_from`]).
@@ -1225,7 +1254,8 @@ mod tests {
         let bare = way.rests.iter().rposition(|rests| !rests);
         let enough = |all: Vec<usize>| {
             crew.min(sizes.len()) < 2
-                || (all.iter()).any(|i| all.iter().any(|j| off(at[*i], at[*j]) >= room_least(sizes)))
+                || (all.iter())
+                    .any(|i| all.iter().any(|j| off(at[*i], at[*j]) >= room_least(sizes)))
         };
         if near(way.rests.len() - 1, 0).is_empty() || bare.is_some_and(|k| !enough(near(k, 0))) {
             return None;
@@ -1321,10 +1351,16 @@ mod tests {
             let sizes = [Size::Standard; MOST_ABOVE];
             let sizes = &sizes[..any(1, 4) as usize];
             let shut = any(2, 9) as usize;
-            let stands = |i: usize, _: usize| i % shut != 0;
+            let stands = |i: usize, _: usize| !i.is_multiple_of(shut);
             let crew = any(1, 3) as usize;
             let grips = (&grips[..], &[0, 1][..]);
-            let set = held_from(&w, grips, crew, (&Places::new(floor.clone()), sizes), stands);
+            let set = held_from(
+                &w,
+                grips,
+                crew,
+                (&Places::new(floor.clone()), sizes),
+                stands,
+            );
             assert_eq!(set, plainly_from(&w, grips, crew, (&floor, sizes), stands));
             found += usize::from(set.is_some());
         }
