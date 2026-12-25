@@ -46,7 +46,7 @@ export class HiddenGround {
     if (this.frame++ % LOOK === 0) this.look(root);
     for (const s of this.sheets.values()) {
       const m = s.mesh, g = m.geometry;
-      if (g !== s.geometry || g.attributes.position !== s.pos || g.index !== s.index || s.pos.version !== s.versions[0] || s.index.version !== s.versions[1] || (s.order && m.renderOrder !== s.order) || !still(m) || !within(m, root)) { this.uncover(s); this.drop(s); this.sheets.delete(m); this.frame = 0; continue; }
+      if (g !== s.geometry || g.attributes.position !== s.pos || g.index !== s.index || s.pos.version !== s.versions[0] || s.index.version !== s.versions[1] || (s.order && m.renderOrder !== s.order) || !still(m) || !within(m, root)) { this.uncover(s); this.drop(s, !within(m, root) || g.attributes.position !== s.pos); this.sheets.delete(m); this.frame = 0; continue; }
       if (!s.can) continue; const covers = solid(m) && shownIn(m, root); if (covers === s.cover) continue;
       if (covers) { s.cover = true; this.again(); } else this.uncover(s);
     }
@@ -67,8 +67,8 @@ export class HiddenGround {
     this.stats.sheets = this.sheets.size;
   }
   private again() { this.stale = true; this.rested = 0; this.work = null; }
-  /** Its corners are the mesh's own and stay on the card: only the list goes. */
-  private drop(s: Sheet) { const g = s.short; s.short = null; if (!g || g === 'none') return; for (const k of Object.keys(g.attributes)) g.deleteAttribute(k); g.dispose(); }
+  /** Its corners are the mesh's own and stay on the card: only the list goes. When the mesh goes too, or gets other corners, they go: three frees them only for a list it has drawn, and that may be this one alone. */
+  private drop(s: Sheet, gone = false) { const g = s.short; s.short = null; if (!g || g === 'none') return; if (!gone) for (const k of Object.keys(g.attributes)) g.deleteAttribute(k); g.dispose(); }
   /** What it covered is whole again at once. */
   private uncover(s: Sheet) {
     this.again(); if (!s.cover) return; s.cover = false;
@@ -142,5 +142,5 @@ export class HiddenGround {
   }
   /** Right after it. */
   restore() { for (const s of this.swapped) s.mesh.geometry = s.geometry; for (const m of this.off) m.visible = true; this.swapped.length = this.off.length = 0; }
-  dispose() { this.restore(); for (const s of this.sheets.values()) this.drop(s); this.sheets.clear(); this.work = null; }
+  dispose() { this.restore(); for (const s of this.sheets.values()) this.drop(s, true); this.sheets.clear(); this.work = null; }
 }

@@ -89,3 +89,15 @@ test('an off-thread simplifier: originals are drawn until levels arrive, at most
   frame(lod,scene,camera,1);assert.equal(lod.stats.coarser,3);
   lod.restore();lod.dispose();
 });
+
+test('the corners on the card go with a mesh that was only ever drawn in its levels, and stay while the mesh draws them with another list (#10581)', async () => {
+  const freed=(g:THREE.BufferGeometry)=>{const out={corners:false};g.addEventListener('dispose',()=>{out.corners=!!g.attributes.position;});return out;},camera=new THREE.PerspectiveCamera(45,1,0.1,4000);camera.position.set(0,400,900);camera.updateMatrixWorld();
+  for(const how of ['taken away','another list'] as const){
+    const scene=new THREE.Scene(),m=new THREE.Mesh<THREE.BufferGeometry>(terrain(),new THREE.MeshBasicMaterial());scene.add(m);scene.updateMatrixWorld(true);
+    const lod=new WorldMeshLod(PHONE_MESH_LOD,async()=>simplifier);await new Promise(r=>setTimeout(r));frame(lod,scene,camera,8);
+    const base=m.geometry;assert.ok(lod.stats.coarser===1,'drawn in a level');const level=freed(m.geometry);lod.restore();assert.notEqual(m.geometry,base);
+    if(how==='taken away')scene.remove(m);else{const g=new THREE.BufferGeometry();for(const [k,v] of Object.entries(m.geometry.attributes))g.setAttribute(k,v);g.setIndex([...m.geometry.index!.array].slice(0,30000));m.geometry=g;}
+    for(let i=0;i<200;i++){lod.apply(scene,camera,844);lod.restore();}
+    assert.equal(level.corners,how==='taken away',how);lod.dispose();
+  }
+});

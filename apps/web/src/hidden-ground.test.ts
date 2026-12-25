@@ -80,3 +80,10 @@ test('a cut piece of a lower sheet goes only where the upper one lies on it, #10
   const p = low.geometry.attributes.position as THREE.BufferAttribute; let bent = 0; for (let i = 0; i < p.count; i++) if (p.getX(i) % 2 || p.getZ(i) % 2) { p.setY(i, p.getY(i) + 0.05); bent++; } assert.ok(bent > 50);
   const again = new HiddenGround(); settle(again, root); again.apply(); assert.equal(low.visible, true, 'its rim stands out of the upper one'); again.restore(); again.dispose();
 });
+
+test('the corners on the card go with a sheet that was only ever drawn with its short list, and stay while the sheet is there, #10581', () => {
+  for (const gone of [true, false]) {
+    const low = paint(box(-60, -60, 10, 10), 2), high = paint(box(-60, -60, 0, 0), 5), root = scene(low, high), h = new HiddenGround(); settle(h, root); h.apply(); const short = low.geometry; h.restore(); assert.notEqual(short, low.geometry);
+    let corners: boolean | null = null; short.addEventListener('dispose', () => { corners = !!short.attributes.position; }); (gone ? low : high).removeFromParent(); h.follow(root); assert.equal(corners, gone); h.dispose();
+  }
+});

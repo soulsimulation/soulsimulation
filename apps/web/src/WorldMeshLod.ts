@@ -54,13 +54,15 @@ export class WorldMeshLod{
   private scan(root:THREE.Object3D){
     const seen=new Set<THREE.Mesh>();
     root.traverse(o=>{const m=o as THREE.Mesh;if(!m.isMesh||!suitable(m,this.o.minTriangles))return;seen.add(m);
-      const e=this.entries.get(m);if(e&&e.base===m.geometry)return;if(e)this.drop(e);
+      const e=this.entries.get(m);if(e&&e.base===m.geometry)return;if(e)this.drop(e,true);
       const g=m.geometry;if(!g.boundingSphere)g.computeBoundingSphere();if(!g.boundingSphere||!Number.isFinite(g.boundingSphere.radius))return;
       this.entries.set(m,{mesh:m,base:g,centre:g.boundingSphere.center.clone(),radius:g.boundingSphere.radius,levels:null});});
     for(const e of [...this.entries.values()])if(!seen.has(e.mesh))this.drop(e);
   }
-  // A dropped entry's base is no longer drawn by its mesh: free the level index buffers. The corners belong to the base, which may be a part of what is still drawn (hidden-ground.ts), and stay on the card until it goes.
-  private drop(e:Entry){this.entries.delete(e.mesh);e.cancel?.();e.cancel=undefined;for(const l of e.levels??[]){for(const k of Object.keys(l.geometry.attributes))l.geometry.deleteAttribute(k);l.geometry.dispose();}e.levels=null;}
+  // A dropped entry's base is no longer drawn by its mesh: free what its levels hold on the card. Its corners go with them (three only frees them for a geometry it has drawn itself, and a mesh may have been
+  // drawn in its levels alone), unless the mesh is still there and draws the same corners with another list (hidden-ground.ts).
+  private drop(e:Entry,there=false){this.entries.delete(e.mesh);e.cancel?.();e.cancel=undefined;const shared=there&&e.mesh.geometry.attributes.position===e.base.attributes.position;
+    for(const l of e.levels??[]){if(shared)for(const k of Object.keys(l.geometry.attributes))l.geometry.deleteAttribute(k);l.geometry.dispose();}e.levels=null;}
   private build(e:Entry){
     const el=e.mesh.matrixWorld.elements,scale=Math.sqrt(Math.max(el[0]*el[0]+el[1]*el[1]+el[2]*el[2],el[4]*el[4]+el[5]*el[5]+el[6]*el[6],el[8]*el[8]+el[9]*el[9]+el[10]*el[10]))||1;
     const s=this.simplifier!;
