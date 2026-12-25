@@ -23,6 +23,7 @@ export const LINES = {
     { name: 'run', from: [105, 0, -36], to: [105, 0, 90], look: [105, 2, 300], above: [1.7, 1.7], step: 0.15, speed: 9 },
     { name: 'descent', from: [-220, 0, 260], to: [40, 0, 60], look: [40, 0, 40], lookTo: [60, 0, 30], above: [100, 2], step: 0.6, speed: 25, ahead: 60 }],
   'mars-college-2027': [
+    ...[0, 1, 2].map((k) => ({ name: `figure${k}`, figure: k, open: { eye: [9.6, 26.5, -29.7], at: [49.9, 5.8, -79] }, from: [-10, 0, -10], to: [28, 0, -56], look: [50, 4, -79], above: [1.7, 1.7], step: 0.12, speed: 3 })),
     { name: 'stroll', from: [-10, 0, -10], to: [28, 0, -56], look: [50, 4, -79], lookTo: [60, 3, -92], above: [1.7, 1.7], step: 0.12, speed: 3 },
     { name: 'run', from: [-90, 0, 60], to: [-10, 0, -10], look: [50, 4, -79], lookTo: [60, 3, -92], above: [1.7, 1.7], step: 0.15, speed: 9 },
     { name: 'descent', from: [-200, 0, 170], to: [20, 0, -40], look: [50, 4, -79], lookTo: [60, 3, -92], above: [100, 2], step: 0.6, speed: 25, ahead: 60 }],
