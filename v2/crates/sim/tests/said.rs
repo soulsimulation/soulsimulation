@@ -11,7 +11,9 @@ use sim::said::{self, QUEUED, To};
 const CHILD: &str = "SIM_SAID_CHILD";
 
 fn line(k: usize) -> String {
-    format!("line {k} of what the clock says, long enough that a pipe holds only some hundreds of them")
+    format!(
+        "line {k} of what the clock says, long enough that a pipe holds only some hundreds of them"
+    )
 }
 
 fn child(test: &str) -> Child {
@@ -34,7 +36,9 @@ fn clock_says(n: usize) {
     clock.join().expect("the clock says it all");
     println!("\nall said");
     let mut go = String::new();
-    std::io::stdin().read_line(&mut go).expect("the parent's word");
+    std::io::stdin()
+        .read_line(&mut go)
+        .expect("the parent's word");
 }
 
 /// The child's stderr, read from when it has said everything.
