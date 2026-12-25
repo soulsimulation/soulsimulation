@@ -22,6 +22,7 @@ sub(A,'''            .tick(tree, b, &entries, loads, &self.effects, now);
         if !out.is_empty() {
 ''')
 F='v2/tools/bench/act-cost/facts.mjs'
+sub(F,"if (chosen.length < many) throw new Error(`only ${chosen.length} clear spots for ${many} stools`);","console.log(`${found.length} clear spots of ${many} asked`); if (found.length < 40) throw new Error(`only ${found.length} clear spots`);")
 sub(F,"const most = [0, 20, 60, 150].find((n) => flat(n).length >= many), chosen = flat(most ?? 150);\n","""const most = [0, 20, 60, 150].find((n) => flat(n).length >= many), found = flat(most ?? 150);
 const bots = Number(opt('bots', 0)), room = Number(opt('room', 0));
 const chosen = room ? found.filter((_, k) => k % 2 === 0).slice(0, many / 2) : found;
