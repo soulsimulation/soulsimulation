@@ -271,7 +271,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         const y = k === 0 ? hEdge : heightAt(x, z) + (hEdge - base) * join;
         const c = k === 0 ? cEdge : mix(colourAt(x, z, step * 0.6, sea, strips, sstep(R * 0.55, R, r)), cEdge, join * 0.85);
         const dd = detailAt(x, z, step * 0.6), det: Det = k === 0 ? NO_DET : [dd[0], dd[1], dd[2], dd[3] * (1 - join)];
-        b.v(x, y, z, c, det); if (goesOn && s % 2 === 0 && (k >= FIRST || k % 4 === 0)) far.v(x, y, z, k === K ? landAt(x, z, step * 0.6) : c, k === K ? detailAt(x, z, step * 0.6, farSea, [], true) : det);
+        b.v(x, y, z, c, det); if (goesOn && s % 2 === 0 && (k >= FIRST || k % 4 === 0)) { const under = k === K && farSea && inPoly(x, z, farSea.poly) && lineDist(x, z, farSea.poly, true) > 30; far.v(x, y, z, under ? landAt(x, z, step * 0.6) : c, under ? detailAt(x, z, step * 0.6, farSea, [], true) : det); }
       }
       if (goesOn && s % 2 === 0) for (let k = K + 1; k < ROWS; k++) {
         const r = R * Math.pow(WIDER, k - K), x = cx + ca * r, z = cz + sa * r, wide = r * (WIDER - 1), soft = Math.min(wide * 0.3, 400); let c: RGB = [0, 0, 0];
