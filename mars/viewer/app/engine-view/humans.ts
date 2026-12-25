@@ -283,6 +283,7 @@ type View = {
   /** Diagnostics: per arm, shoulder→grip point distance / arm length at the last frame (null = no point). */
   reachRatio: (number | null)[];
   diag?: Diag;
+  water?: WaterMotion;
   layered: boolean;
   gaze?: { prev: number; cur: number };
   /** Body activity layer (activity-poses.ts): the engine's prop, sitting on the ground, running, and the prop mesh. */
@@ -854,12 +855,14 @@ export class HumanViews {
     this.poseStats.late = late.length;
     return late;
   }
+  private telling = false;
   /** The readout of a body's pose at the last draw: by posing it once more, also one that draw left out (its last pose is an
    *  older moment's). Where the page has moved a posed body since (a boat under it), it stays. */
   private tell(id: string, v: View) {
     if (!v.posedOnce) return;
     const h = v.rig.holder, p = h.position.clone(), q = h.quaternion.clone(), posed = this.posedNow.has(v);
-    if (posed) this.pose(v, this.drawing.alpha, this.drawing.reach); else this.poseLate(id, v);
+    this.telling = true;
+    try { if (posed) this.pose(v, this.drawing.alpha, this.drawing.reach); else this.poseLate(id, v); } finally { this.telling = false; }
     if (posed) { h.position.copy(p); h.quaternion.copy(q); h.updateMatrixWorld(true); }
   }
   /** #8116: asked while a body's sample for the next draw is put together: false when that draw will not pose it, so what
@@ -1727,7 +1730,7 @@ export class HumanViews {
     for (const [x, { time, weight }] of mixWant) { x.time = time; x.setEffectiveWeight(weight); }
     walk.setEffectiveWeight(w - runW);
     idle.setEffectiveWeight(Math.max(0, 1 - w - waveW - interactW - neutralW - variantW - curW - prevW - talkW));
-    v.diag = undefined;
+    v.diag = undefined; v.water = undefined;
     v.stairGoals=undefined;
     v.stairResiduals=undefined;
     mixer.update(0);
@@ -2364,6 +2367,8 @@ export class HumanViews {
     // #8876: those two moved the arms: what is drawn in place of a thing the page has no picture of goes with the hand, as the thing itself does
     if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
     this.drawHeld(v);
+    v.water=water||undefined;
+    if(!this.telling)return; // the readout is put together when somebody asks for it (bones()), not with every pose
     v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
     if(expression)v.diag.expression=expression;
     if(water)v.diag.water=water;
@@ -2890,7 +2895,7 @@ export class HumanViews {
   cameraSubjects(){
     const out:Record<string,{p:Vec3;yaw:number;height:number;points:Vec3[]}>={};
     for(const [id,v]of this.views){
-      if(v.diag?.water?.kind!=='surface-swim'||!v.spine?.head)continue;
+      if(v.water?.kind!=='surface-swim'||!v.spine?.head)continue;
       const bones=[v.spine.body,v.spine.head,...v.legs.map(l=>l.foot),...v.arms.map(a=>a.hand)];
       const points=bones.map(b=>b.getWorldPosition(V()).toArray() as Vec3);
       const min=points.reduce((a,p)=>a.map((n,i)=>Math.min(n,p[i])) as Vec3,[Infinity,Infinity,Infinity]);
