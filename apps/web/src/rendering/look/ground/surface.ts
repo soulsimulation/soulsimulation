@@ -211,7 +211,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   #ifdef GROUND_TRACK
   crusted = 0.55 * dry * pressed * ( 1.0 - rim ) * smoothstep( 0.35, 0.60, fine.z ) * SEEN( 0.05 ); plate = 0.42; // what is left of the plates under a wheel
   #endif
-  if ( crusted > 0.01 ) { crust = groundAt( gp, ${per(TILE.crust)} / plate, ${f(LAYER.crust)}, vec2( 0.7431, 0.6691 ), vec2( 0.0 ) ); gS += crust.xy * crusted * 0.85; }
+  if ( crusted > 0.01 ) { crust = groundAt( gp, ${per(TILE.crust)} / plate, ${f(LAYER.crust)}, vec2( 0.7431, 0.6691 ), vec2( 0.0 ) ); gS += crust.xy * crusted * ( 0.85 - 0.50 * dry * smoothstep( 0.65, 0.25, uGroundSun.y ) ); }
   if ( dry > 0.0 ) { // its plates again some three times as wide, faint, from some eight metres on: what is left of them there
     float wide_ = dry * packed_ * cracked * ( 1.0 - trod ) * SEEN( 0.32 ) * smoothstep( 0.006, 0.020, gPixel ); if ( wide_ > 0.0 ) { broad = mix( broad, groundAt( gp, ${per(TILE.crust * 3.3)}, ${f(LAYER.crust)}, vec2( 0.3420, 0.9397 ), vec2( 0.17, 0.59 ) ), wide_ ); gS += broad.xy * 0.18 * wide_; }
     split = dry * crusted; crusted *= 1.0 - dry;
@@ -265,7 +265,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   gBase = mix( gBase, gSand * 0.80, strewn * 0.62 );
   if ( dry > 0.0 ) { // plates of slightly different tone, dark in the gaps; blown sand lies in the gaps of some
     float gap = smoothstep( 0.55, 0.12, crust.z ), filled = smoothstep( 0.30, 0.70, 0.6 * gDark + 0.9 * ( fine.z - 0.5 ) + 0.7 * ( soft.z - 0.5 ) + 0.18 );
-    groundTouch = max( groundTouch, 0.85 * split * gap * ( 1.0 - 0.5 * filled ) * smoothstep( 0.65, 0.25, uGroundSun.y ) ); // a low sun does not reach down into them
+    groundTouch = max( groundTouch, 0.90 * split * smoothstep( 0.80, 0.30, crust.z ) * ( 1.0 - 0.35 * filled ) * smoothstep( 0.65, 0.25, uGroundSun.y ) ); // a low sun does not reach down into them
     gLight *= mix( 1.0, ( 0.93 + 0.16 * crust.w ) * ( 1.0 - 0.55 * gap * ( 1.0 - 0.8 * filled ) ), split );
     gLight *= mix( 1.0, ( 0.94 + 0.12 * broad.w ) * ( 1.0 - 0.22 * smoothstep( 0.55, 0.12, broad.z ) ), 1.0 - filled );
     gBase *= mix( vec3( 1.0 + 0.14 * dry ), vec3( 0.82, 0.79, 0.76 ), damp ); // the dry crust is a little paler than the whole, which keeps its brightness
