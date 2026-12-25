@@ -56,11 +56,11 @@ export class FirstPicture {
     };
     programs.forEach(watch); programs.push = (...more) => { more.forEach(watch); return push.apply(programs, more); };
     const patient: typeof draw = (camera, scene, geometry, material, object, group) => {
+      if ((object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return; // none of it is there: nothing would be drawn, and three asks for the program all the same
       // a picture three itself makes in the middle of a draw (a material's surroundings, in three's own form) is kept: it waits
       if (this.inside) { this.inside = false; try { draw.call(renderer, camera, scene, geometry, material, object, group); } finally { this.inside = true; } return; }
       const shade = !scene; // three draws the map of a shadow without a scene
       if (shade ? !this.waiting : !this.kept && this.open !== 'any' && this.open !== scene) { draw.call(renderer, camera, scene, geometry, material, object, group); return; }
-      if ((object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return; // none of it is there: nothing is missing
       this.inside = true;
       try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; } catch (e) { if (e !== NOT_YET) throw e; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
     };

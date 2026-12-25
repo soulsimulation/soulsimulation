@@ -80,9 +80,10 @@ void test('where nothing throws a shadow the cover does not wait for one', () =>
   for (; n < 9; n++) { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); if (first.over(() => { asked++; })) break; } assert.ok(n < 5, `${n}`); assert.equal(asked, 0);
 });
 
-void test('copies of which there are none yet are not missing', () => {
+void test('copies of which there are none ask for no program, behind the cover or after it', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), none = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial(), 4), frame = frames(first, renderer, scene, camera);
   none.count = 0; none.frustumCulled = false; seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; begin(first, renderer); scene.add(none); const { linked } = seen; seen.ready = false; assert.equal(frame(), true); assert.equal(seen.linked, linked);
+  const { held } = seen; assert.equal(first.waiting, false); frame(); assert.deepEqual([seen.linked, seen.held], [linked, held], 'nor after it'); none.count = 1; frame(); assert.equal(seen.linked, linked + 1, 'the first one there does');
 });
 
 void test('the cover does not stay for ever: after fifteen seconds the page waits for what is missing, and says so once', (t) => {
