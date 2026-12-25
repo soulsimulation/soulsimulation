@@ -309,6 +309,17 @@ test('the land never rises through a wide painted ground: at a mound\'s foot too
   assert.ok(seen > 5000, `${seen}`);
 });
 
+test('a road over hills is not pierced by the painted ground it crosses (#10581)', () => {
+  const w = world(); applyBatch(w, { ops: [[-60, -40], [30, -50], [0, 20], [70, 30], [-50, 60]].map((p, i) => ({ op: 'place', def: 'core/hill@1', name: `h${i}`, p, params: { height: 10, radius: 40 } })) } as never, 'god', 0);
+  placeP(w, 'core/road@1', 'road', { path: [[-100, -70], [-20, -10], [60, 5], [100, 80]] }); placeP(w, 'core/footpath@1', 'footpath', { path: [[-90, 60], [-30, 40], [40, -30], [90, -80]] });
+  const h = (x: number, z: number) => w.terrain.sample(x, z), paint = (x: number, z: number) => { const i = Math.floor(x / 2) * 2, j = Math.floor(z / 2) * 2, u = (x - i) / 2, v = (z - j) / 2, b = h(i + 2, j), c = h(i, j + 2), a = u + v <= 1 ? h(i, j) : h(i + 2, j + 2); return 0.02 + (u + v <= 1 ? a + (b - a) * u + (c - a) * v : a + (c - a) * (1 - u) + (b - a) * (1 - v)); };
+  for (const name of ['road', 'footpath']) {
+    let all = 0, under = 0; draw(w, name)!.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; const p = m.geometry.attributes.position, n = m.geometry.attributes.normal, g = m.geometry.index, at = [0, 0, 0].map(() => new THREE.Vector3());
+      for (let i = 0; i < (g?.count ?? p.count); i += 3) { const ids = [0, 1, 2].map((k) => g ? g.getX(i + k) : i + k); if (ids.some((k) => n.getY(k) < 0.8)) continue; at.forEach((v, k) => v.fromBufferAttribute(p, ids[k])); const area = Math.abs((at[1].x - at[0].x) * (at[2].z - at[0].z) - (at[2].x - at[0].x) * (at[1].z - at[0].z));
+        for (const [a, b, c] of [[1 / 3, 1 / 3, 1 / 3], [0.6, 0.2, 0.2], [0.2, 0.6, 0.2], [0.2, 0.2, 0.6]]) { const q = new THREE.Vector3().addScaledVector(at[0], a).addScaledVector(at[1], b).addScaledVector(at[2], c); all += area; if (q.y < paint(q.x, q.z)) under += area; } } });
+    assert.ok(all > 100 && under < all * 0.006, `${name}: ${(under / all * 100).toFixed(2)} % of it lies under the paint`);
+  }
+});
 test('a way that is only a line draws nothing, and the road it runs on is whole and has no crossing with it', () => {
   const made = (lane: Record<string, unknown> | null) => {
     const w = world(), plain = { kerb: false, lines: false, shoulder: 0, maxGrade: 0 };
