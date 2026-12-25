@@ -4,12 +4,12 @@ name: n44-indoors
 on: { push: { branches: ['trial/n44-indoors'] } }
 permissions: { contents: read }
 concurrency: { group: 'trial/n44-indoors', cancel-in-progress: true }
-env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 27348d6836e636d463990d224aed42c576dffcd0, ENGINE: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 0d924d129d5d38600776e7f23084a68ddbd7922f, ENGINE: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a }
 jobs:
   rooms:
     name: ${{ matrix.world }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix: { world: [eden-2026] }
@@ -33,7 +33,7 @@ jobs:
           npm ci --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch
           cp -R "$RUNNER_TEMP/client" "$RUNNER_TEMP/old"; cd "$RUNNER_TEMP/old"; git checkout -q --detach v0.6.37; git log -1 --format='before %H'; npm ci --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch; echo "OLD_DIR=$RUNNER_TEMP/old" >> "$GITHUB_ENV"
       - name: The trial
-        timeout-minutes: 25
+        timeout-minutes: 50
         run: |
           cp .github/trial/indoors.mjs tools/playtest/arena/n44-indoors.mjs
           node --max-old-space-size=6000 tools/playtest/arena/n44-indoors.mjs "worlds/templates/${{ matrix.world }}.json" "$RUNNER_TEMP/out" "$RUNNER_TEMP/w" | sed -e "s#$RUNNER_TEMP#<temp>#g"

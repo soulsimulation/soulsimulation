@@ -42,34 +42,73 @@ try {
   note('the world', { nodes: all.length, rooms: all.filter((n) => ringOf(n)).length, chairs_in_rooms: inRooms((k) => k === 'eden:chair').length, picked: { chairs: chairs.length, rooms: rooms.length, pairs: pairs.length, of_beds: beds }, lampHalfMm: half });
   const turn = ([x, z], a) => [x * Math.cos(a) + z * Math.sin(a), -x * Math.sin(a) + z * Math.cos(a)], yawOf = (q) => 2 * Math.atan2(Number(q?.[2] ?? 0), Number(q?.[0] ?? 1));
   const doors = new Map(); for (const n of all) if (K(n) === 'eden:room' && Array.isArray(n.fields?.[22])) doors.set(n.parent, [...(doors.get(n.parent) ?? []), ...n.fields[22].map((r) => ({ c: [Number(r[2]), Number(r[3])], a: (Number(r[4]) / 1000) * (Math.PI / 180), w: Number(r[5]) }))]);
+  // stairs of each storey, in the building's frame (as doorways are): 0.9 m round foot or head, and the flight
+  const stairsOf = (nodes, floor) => { const f = nodes.get(floor), level = Number(f?.fields?.[5] ?? 0), out = []; for (const n of nodes.values()) if (K(n) === 'eden:floor' && n.parent === f?.parent) for (const r of n.fields?.[21] ?? []) { const path = r[6].map((q) => q.map(Number)), own = n.id === floor; if (!own && Number(r[2]) !== level) continue; out.push({ ends: path.at(own ? 0 : -1), path, w: Number(r[3]) }); } return out; };
+  const segFar = ([a, b], [x, z]) => { const v = [b[0] - a[0], b[1] - a[1]], L = v[0] ** 2 + v[1] ** 2, t = L ? Math.max(0, Math.min(1, ((x - a[0]) * v[0] + (z - a[1]) * v[1]) / L)) : 0; return Math.hypot(x - a[0] - t * v[0], z - a[1] - t * v[1]); };
   /** Where a lamp at `p` (mm, its parent's frame) stands to `room`: 'in', 'over its wall', 'outside'; and whether in a doorway of that storey. */
-  const judge = (parent, p, a, room) => {
+  const judge = (parent, p, a, room, nodes = s0, hw = half) => {
     const ring = ringOf(room); if (parent !== room.id) return { where: 'another parent' };
     if (!inRing(ring, ...p)) return { where: 'outside' };
-    const need = half * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a))), q = turn(p, yawOf(room.pose?.orientation)).map((v, i) => v + at2(room)[i]);
+    const need = hw * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a))), q = turn(p, yawOf(room.pose?.orientation)).map((v, i) => v + at2(room)[i]);
     const door = (doors.get(room.parent) ?? []).some((d) => { const [u, k] = turn([q[0] - d.c[0], q[1] - d.c[1]], -d.a); return Math.abs(u) < d.w / 2 && Math.abs(k) < 800; });
-    return { where: toEdge(ring, ...p) < need - 1 ? 'over its wall' : 'in', door };
+    const f = nodes.get(room.parent), b = f?.pose ? q.map((v, i) => v + at2(f)[i]) : q, stairs = stairsOf(nodes, room.parent).some((k) => (Math.abs(k.ends[0] - b[0]) < 900 && Math.abs(k.ends[1] - b[1]) < 900) || k.path.slice(1).some((c, i) => segFar([k.path[i], c], b) < k.w / 2));
+    return { where: toEdge(ring, ...p) < need - 1 ? 'over its wall' : 'in', door, stairs };
   };
   const SORTS = { near: chairs.map((n) => [['--near', n.id], s0.get(n.parent)]), against: chairs.map((n) => [['--against', n.id], s0.get(n.parent)]), 'against the room itself': rooms.map((n) => [['--against', n.id], n]), 'between two': pairs.map(([a, b]) => [['--between', a.id, b.id], s0.get(a.parent)]) };
   const live = [];
   for (const [name, src] of [['0.6.37', OLD], ['this head', HEAD]]) {
     if (src !== which) { await god('quit'); await sleep(3000); which = src; for (let i = 0; i < 60; i++) { const s = await god('status'); if (s?.connected && s?.ok) break; await sleep(1000); } await god('describe'); }
     for (const [sort, l] of Object.entries(SORTS)) {
-      const c = { asked: 0, in: 0, in_a_doorway: 0 }, eg = {}; let ms = 0;
+      const c = { asked: 0, in: 0, in_a_doorway: 0, on_the_stairs: 0 }, eg = {}; let ms = 0;
       for (const [words, room] of l) {
         const b = Date.now(), r = await god('check', 'place', 'eden:lamp_post', ...words), h = r.chose, o = Array.isArray(h?.at) ? { in: h.in, at: (h.at.length === 3 ? h.at : [h.at[0], 0, h.at[1]]).map((v) => v * 1000), yaw: (h.yaw ?? 0) * 1000 } : null; ms += Date.now() - b; c.asked++;
-        if (o && Array.isArray(o.at)) { const j = judge(String(o.in), [o.at[0], o.at[2]], ((o.yaw ?? 0) / 1000) * (Math.PI / 180), room); c[j.where] = (c[j.where] ?? 0) + 1; if (j.door) c.in_a_doorway++; if (!r.ok) { const k = `then refused: ${r.code}`; c[k] = (c[k] ?? 0) + 1; } else if (src === HEAD && j.where === 'in' && live.filter((x) => x.sort === sort).length < 10) live.push({ sort, words, room: room.id }); }
+        if (o && Array.isArray(o.at)) { const j = judge(String(o.in), [o.at[0], o.at[2]], ((o.yaw ?? 0) / 1000) * (Math.PI / 180), room); c[j.where] = (c[j.where] ?? 0) + 1; if (j.door) c.in_a_doorway++; if (j.stairs) c.on_the_stairs++; if (!r.ok) { const k = `then refused: ${r.code}`; c[k] = (c[k] ?? 0) + 1; } else if (src === HEAD && j.where === 'in' && live.filter((x) => x.sort === sort).length < 10) live.push({ sort, words, room: room.id }); }
         else { const k = `refused: ${r.code ?? 'no answer'}`; c[k] = (c[k] ?? 0) + 1; eg[k] ??= String(r.detail ?? r.raw).slice(0, 160); }
       }
       note(`${name}, ${sort}`, { ...c, msEach: Math.round(ms / Math.max(1, l.length)), ...(Object.keys(eg).length ? { eg } : {}) });
     }
   }
   const made = [], refusedLive = {};
-  for (const x of live) { const r = await god('place', 'eden:lamp_post', ...x.words); if (!r.ok) { refusedLive[`${x.sort}: ${r.code}`] = (refusedLive[`${x.sort}: ${r.code}`] ?? 0) + 1; say('  refused by the world', x.words.join(' '), r.code, String(r.detail).slice(0, 200)); continue; } made.push({ ...x, id: Object.values(r.names)[0] }); }
+  for (const x of live) { const r = await god('place', 'eden:lamp_post', ...x.words); if (!r.ok) { refusedLive[`${x.sort}: ${r.code}`] = (refusedLive[`${x.sort}: ${r.code}`] ?? 0) + 1; const h = (await god('check', 'place', 'eden:lamp_post', ...x.words)).chose; say('  refused', x.words.join(' '), r.code, String(r.detail).slice(0, 330), 'chose', JSON.stringify(h)); continue; } made.push({ ...x, id: Object.values(r.names)[0] }); }
   await sleep(1500); const s1 = await snap(); const c = {};
-  for (const m of made) { const n = s1.get(m.id), j = n ? judge(n.parent, at2(n), yawOf(n.pose.orientation), s0.get(m.room)) : { where: 'gone' }; const k = `${m.sort}: ${j.where}${j.door ? ', in a doorway' : ''}`; c[k] = (c[k] ?? 0) + 1; }
+  for (const m of made) { const n = s1.get(m.id), j = n ? judge(n.parent, at2(n), yawOf(n.pose.orientation), s0.get(m.room)) : { where: 'gone' }; const k = `${m.sort}: ${j.where}${j.door ? ', in a doorway' : ''}${j.stairs ? ', on the stairs' : ''}`; c[k] = (c[k] ?? 0) + 1; }
   note('really placed, as the world has them', { placed: made.length, of: live.length, ...c, refused: refusedLive });
   for (const _ of made) await god('undo'); await sleep(1500); note('after undoing each', { nodes: (await snap()).size, before: s0.size });
+  // A house of two storeys and several rooms, copied and turned by 30 degrees on open ground
+  const kidsOf = new Map(); for (const n of all) kidsOf.set(n.parent, [...(kidsOf.get(n.parent) ?? []), n]);
+  const under = (id, kids = kidsOf) => { const o = []; for (const todo = [id]; todo.length;) for (const c of kids.get(todo.pop()) ?? []) { o.push(c); todo.push(c.id); } return o; };
+  const houses = all.filter((n) => K(n) === 'eden:building').map((n) => { const u = under(n.id), floors = u.filter((c) => K(c) === 'eden:floor' && (kidsOf.get(c.id) ?? []).some(ringOf)), chairsIn = u.filter((c) => /(chair|stool)$/.test(K(c)) && ringOf(s0.get(c.parent) ?? {})); return { n, u, floors, chairs: chairsIn, rooms: u.filter(ringOf), low: new Set(chairsIn.map((c) => s0.get(c.parent).parent)).size }; })
+    .filter((h) => h.floors.length >= 2 && h.low >= 2 && h.rooms.length >= 4 && h.u.length < 400).sort((a, b) => a.u.length - b.u.length);
+  note('houses to turn', { of: houses.length, picked: houses[0] ? { nodes: houses[0].u.length, floors: houses[0].floors.length, rooms: houses[0].rooms.length, chairs: houses[0].chairs.length } : null });
+  if (houses[0]) {
+    const free = await god('free', '34x34', '--near', '0,-160'), spot = free.at ?? free.free?.at; say('free ground', JSON.stringify(free).slice(0, 300));
+    const cl = await god('clone', houses[0].n.id, '--at', spot.join(','), '--yaw', String(Math.PI / 6)); say('clone', JSON.stringify(cl).slice(0, 500)); await sleep(3000);
+    const s2 = await snap(), fresh = [...s2.values()].filter((n) => !s0.has(n.id)), kids2 = new Map(); for (const n of s2.values()) kids2.set(n.parent, [...(kids2.get(n.parent) ?? []), n]);
+    const b = fresh.find((n) => K(n) === 'eden:building'); if (!b) throw new Error('no copied house');
+    for (const n of fresh) if (K(n) === 'eden:room' && Array.isArray(n.fields?.[22])) doors.set(n.parent, [...(doors.get(n.parent) ?? []), ...n.fields[22].map((r) => ({ c: [Number(r[2]), Number(r[3])], a: (Number(r[4]) / 1000) * (Math.PI / 180), w: Number(r[5]) }))]);
+    const rooms2 = fresh.filter(ringOf), stands = fresh.filter((n) => n.pose && n.pose.slot === undefined && ringOf(s2.get(n.parent) ?? {}) && !/(window|door|picture|painting|clock|curtain|rug)/.test(K(n))), seats = stands.filter((n) => /(chair|stool)$/.test(K(n)));
+    note('the turned house', { degrees: Math.round((yawOf(b.pose.orientation) * 180) / Math.PI), nodes: fresh.length, rooms: rooms2.length, chairs: seats.length, things: stands.length });
+    for (const [name, src] of [['0.6.37', OLD], ['this head', HEAD]]) {
+      if (src !== which) { await god('quit'); await sleep(3000); which = src; for (let i = 0; i < 60; i++) { const s = await god('status'); if (s?.connected && s?.ok) break; await sleep(1000); } await god('describe'); }
+      const put = [];
+      for (const [sort, l] of Object.entries({ near: some(seats).map((n) => [['--near', n.id], s2.get(n.parent)]), against: some(stands).map((n) => [['--against', n.id], s2.get(n.parent)]), 'against the room itself': rooms2.map((n) => [['--against', n.id], n]), inside: rooms2.map((n) => [['--inside', n.id], n]) })) {
+        const c = {}; for (const [words, room] of l) { const r = await god('check', 'place', 'eden:lamp_post', ...words), h = r.chose; const k = Array.isArray(h?.at) ? (() => { const p = (h.at.length === 3 ? [h.at[0], h.at[2]] : h.at).map((v) => v * 1000), j = judge(String(h.in), p, (h.yaw ?? 0) * (Math.PI / 180), room, s2); if (r.ok) put.push([sort, words, room]); return `${j.where}${j.door ? ', in a doorway' : ''}${j.stairs ? ', on the stairs' : ''}${r.ok ? '' : `, refused by the world: ${r.code}`}`; })() : `refused: ${r.code}`; c[k] = (c[k] ?? 0) + 1; }
+        note(`turned, ${name}, ${sort}`, { asked: l.length, ...c });
+      }
+      if (src !== HEAD) continue;
+      const stood = {}; for (const [sort, words, room] of put.filter((x, i) => i % Math.max(1, Math.floor(put.length / 16)) === 0)) { const r = await god('place', 'eden:lamp_post', ...words); if (!r.ok) { stood[`${sort}: ${r.code}`] = (stood[`${sort}: ${r.code}`] ?? 0) + 1; continue; } await sleep(300); const n = (await snap()).get(Object.values(r.names)[0]), j = n ? judge(n.parent, at2(n), yawOf(n.pose.orientation), room, s2) : { where: 'gone' }; const k = `${sort}: ${j.where}`; stood[k] = (stood[k] ?? 0) + 1; await god('undo'); }
+      note('turned, really placed, one at a time', stood);
+    }
+    // Moves, really made: from its room to another of the storey, to one upstairs or down, and out of doors; then undone
+    const floorOf = (n) => s2.get(n.parent).parent, moves = { 'to another room of the storey': [], 'to another storey': [], 'out of doors': [] }, outside = all.find((n) => K(n) === 'eden:bench' && K(s0.get(n.parent)) === 'eden:ground');
+    for (const n of seats) { const same = stands.filter((o) => o.parent !== n.parent && floorOf(o) === floorOf(n)), other = stands.filter((o) => floorOf(o) !== floorOf(n)); for (let i = 0; i < 4; i++) { if (same.length) moves['to another room of the storey'].push([n, same[(i * 7 + moves['to another room of the storey'].length) % same.length], ['--near', '--against'][i % 2]]); if (other.length) moves['to another storey'].push([n, other[(i * 5 + moves['to another storey'].length) % other.length], ['--near', '--against'][i % 2]]); } if (outside) moves['out of doors'].push([n, outside, '--near']); }
+    for (const [sort, l] of Object.entries(moves)) { const c = {}, eg = {}; for (const [n, o, how] of l.slice(0, 14)) {
+      const r = await god('move', n.id, how, o.id); let k;
+      if (!r.ok) { k = `refused: ${r.code}`; eg[k] ??= String(r.detail).slice(0, 260); }
+      else { await sleep(500); const now = await snap(), got = [...now.values()].filter((x) => !s2.has(x.id) && K(x) === K(n)), x = got[0] ?? now.get(n.id), room = ringOf(s2.get(o.parent) ?? {}) ? s2.get(o.parent) : null; const j = room ? judge(x.parent, at2(x), yawOf(x.pose.orientation), room, s2, 200) : { where: K(now.get(x.parent)) === 'eden:ground' ? 'on the open ground' : `in ${K(now.get(x.parent))}` }; k = `${j.where}${j.door ? ', in a doorway' : ''}${j.stairs ? ', on the stairs' : ''}, ${Math.round(Number(x.pose.at[1]) / 10000)} cm up`; if (now.size !== s2.size) k += `, ${now.size - s2.size} nodes more`; if (String(r.chose?.in ?? '') !== x.parent) k += ', the answer says another parent'; await god('undo'); await sleep(300); }
+      c[k] = (c[k] ?? 0) + 1; } note(`moved, ${sort}`, { ...c, ...(Object.keys(eg).length ? { eg } : {}) }); }
+    const end = await snap(); note('after the moves were undone', { nodes: end.size, before: s2.size, chairs_back: seats.filter((n) => end.has(n.id) && end.get(n.id).parent === n.parent).length, of: seats.length });
+  }
 } catch (e) { facts.failed = String(e.stack ?? e).slice(0, 1200); say('FAILED', facts.failed); }
 await god('quit').catch(() => {}); if (world) await Promise.race([stopWorld(world).catch(() => {}), sleep(15_000)]);
 say('done'); process.exit(facts.failed ? 1 : 0);
