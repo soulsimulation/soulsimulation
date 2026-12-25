@@ -1,0 +1,39 @@
+# Trial, never merged: the same requests of `find` with the words and the client of before and after, side by side.
+name: trial-rd-words-pace
+on: { push: { branches: [trial/rd-words-pace] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: trial-rd-words-pace, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  ask:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { arm: [pace] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: a1d6ba88a041995ad726474fb6934ac06db08457, path: .local/t/words-old }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: 9afeec9c48c2f3d2259db4e32098fec030e1c73a, path: .local/t/words-new }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: 1527ad50c4d86524427dc4a8adafab97590ed4be, path: .local/t/client }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: 2d733b0eddf0e7aeffc95740083869c305555f7b, path: .local/t/client-old }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { path: got, name: engine-new, run-id: '51765281251', github-token: '${{ github.token }}' }
+      - name: Everything outside the checkout
+        run: |
+          O=$RUNNER_TEMP/rd; mkdir -p "$O/new"; tar xzf got/engine.tgz -C "$O/new"; rm -rf got; mv .local/t/* "$O/"; pnpm install --frozen-lockfile | tail -2; ls "$O" "$O/new/bin"; nproc; free -m | sed -n 2p
+      - name: Ask
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: export ROOT=$PWD; bash .local/rd/pace.sh
+      - if: ${{ !cancelled() && false }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'asked-${{ matrix.arm }}', path: '${{ runner.temp }}/rd/out/*.json', retention-days: 3 }

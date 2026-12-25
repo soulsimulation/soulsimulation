@@ -1,0 +1,13 @@
+{"written": "before any of the new words was read; from names and kinds of the two templates alone",
+ "bombay": [
+  ["b1", "where can I get a beer", "bar$|inn\\b|the inn"], ["b2", "the thing the firemen connect their hose to", "hydrant"], ["b3", "somewhere to post a letter", "mailbox|postbox|post_box"],
+  ["b4", "the big screen where they show films outside", "white_screen|drive_in|cinema|drive-in"], ["b5", "a wrecked car", "old_car|old_pickup"], ["b6", "the pole with the electric wires", "power_pole|power_line"],
+  ["b7", "the swing in the water", "sea_swing|swing"], ["b8", "a place to pray", "church|chapel"], ["b9", "the train", "train|rail_wagon|locomotive"], ["b10", "the wall made of televisions", "wall_of_old_sets|television|tv"],
+  ["b11", "the fire station", "fire_hall|fire station|fire hall"], ["b12", "a shop to buy food", "corner_shop|shop|market|store"], ["b13", "an old boat on dry land", "boat"], ["b14", "the tower that holds the water", "water_tower|water tower"],
+  ["b15", "a trailer someone lives in", "mobile_home|caravan|desert_trailer|trailer"], ["b16", "a pile of old tyres", "tyre|tire"], ["b17", "the jetty", "pier"], ["b18", "a palm tree", "palm"], ["b19", "the airport", null], ["b20", "the welcome sign", "welcome"]],
+ "eden": [
+  ["e1", "where can I buy bread", "bakery|bread"], ["e2", "I need a doctor", "clinic|doctor|medical"], ["e3", "somewhere to look at the stars", "observatory|telescope"], ["e4", "a place to drink a beer", "pub|bar\\b|beer"],
+  ["e5", "where do I catch the tram", "tram_stop|tram stop|tram"], ["e6", "the tower with the clock", "clock"], ["e7", "somewhere to sleep", "bed$|bed\\b|sleeping|mattress|hammock|bedroom|hotel|inn\\b|bunk"], ["e8", "an instrument I can play", "guitar|piano|drum|cello|violin|bass|flute|harp|viola|keyboard|organ|bell|marimba|instrument|music"],
+  ["e9", "the circus tent", "big top|big_top|circus"], ["e10", "where to fill up the car", "petrol|gas station|fuel"], ["e11", "the lighthouse", "lighthouse"], ["e12", "where they keep the wine", "wine|cellar"],
+  ["e13", "a tennis racket", null], ["e14", "somewhere to throw this away", "bin|trash|rubbish|recycl|litter"], ["e15", "a game of chess", "chess"], ["e16", "the castle", "castle"],
+  ["e17", "a boat I can row", "row|boat|canoe|punt|dinghy"], ["e18", "somewhere to swim", "beach|pool|pond|lake|swim|sea|cove"], ["e19", "a hairdresser", null], ["e20", "somewhere to sit by a fire", "fire|hearth|stove"]]}
