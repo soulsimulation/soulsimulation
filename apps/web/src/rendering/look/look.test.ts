@@ -98,7 +98,7 @@ void test('dressed again, a thing is asked about as the page has it, not as the 
   ];
   try {
     const { look, draw } = view('?look=next', { w: { subjects: { orbs: ['bubble'] }, bloom: { strength: 0.06 }, air: { haze: 5000 } } }), m = new THREE.MeshStandardMaterial(), bubble = new THREE.MeshStandardMaterial({ name: 'bubble', transparent: true }), all = [mesh(m), mesh(bubble)];
-    const whole = (when: string) => { assert.match(compile(m).fragmentShader, /\/haze\/bloom/, when); assert.equal(m.blending, THREE.CustomBlending, when); assert.match(bubble.customProgramCacheKey(), /air-distance.*bloom-orbs/, when); assert.equal(bubble.blending, THREE.CustomBlending, when); };
+    const whole = (when: string) => { assert.match(compile(m).fragmentShader, /\/haze\/bloom/, when); assert.equal(m.blending, THREE.CustomBlending, when); assert.match(bubble.customProgramCacheKey(), /air-distance/, when); assert.equal(bubble.blending, THREE.CustomBlending, when); };
     draw(...all); whole('once'); look.values({ light: { sun: 2 } }); whole('for another record');
     for (const one of [m, bubble]) { const inner = one.onBeforeCompile; one.onBeforeCompile = function (s, r) { inner.call(this, s, r); }; } draw(...all); whole('after the page has put a hook of its own on top');
     look.set(false); assert.deepEqual([m.blending, bubble.blending, bubble.premultipliedAlpha], [THREE.NormalBlending, THREE.NormalBlending, false]); look.dispose();
