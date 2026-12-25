@@ -11,6 +11,7 @@ import { terrainColorFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { Soup, h01, mix, rgb, scale, vertexMaterial, type RGB, type V3 } from './soup.ts';
 import { scatterSight } from './scatter-sight.ts';
+import { smallMaterial, smallThings } from './small-scatter.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const str = (v: unknown, d: string) => (typeof v === 'string' && v ? v : d);
@@ -168,7 +169,7 @@ const bbox = (p: [number, number][]) => { let x0 = Infinity, z0 = Infinity, x1 =
 registerMesh({
   gen: 'desert-scrub/1', world: true,
   build(ctx) {
-    const e = ctx.entity; if (!e.shape || !('area' in e.shape)) return null;
+    const e = ctx.entity, small = ctx.params.small === true; if (!e.shape || !('area' in e.shape) || (small && !smallThings())) return null;
     const area = e.shape.area as [number, number][], seed = seedOf(e);
     const group = new THREE.Group(); group.name = `desert-scrub ${e.name ?? e.id}`;
     const water = (x: number, z: number) => { const g = ctx.model.ground(); for (const w of g.waters) if (w.area && w.level > ctx.model.terrain.sample(x, z) && inside(x, z, w.area as [number, number][])) return true; return false; };
@@ -179,7 +180,7 @@ registerMesh({
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), sc = new THREE.Vector3();
       byK.forEach((list, k) => {
         if (!list.length) return;
-        const im = new THREE.InstancedMesh(scrubGeometry(k), vertexMaterial(), list.length);
+        const im = new THREE.InstancedMesh(scrubGeometry(k), small ? smallMaterial(1) : vertexMaterial(), list.length);
         list.forEach((p, i) => {
           q.setFromAxisAngle(up, p.yaw); const wide = 0.9 + p.tone * 0.35;
           pos.set(p.x, ctx.model.terrain.sample(p.x, p.z) - 0.03 * p.s, p.z); sc.set(p.s * wide, p.s, p.s * wide);
@@ -187,7 +188,7 @@ registerMesh({
           const t = 0.82 + p.tone * 0.3; tint.setRGB(t, t * (0.98 + p.tone * 0.04), t * 0.94); im.setColorAt(i, tint);
         });
         im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
-        im.castShadow = k <= 2; im.receiveShadow = true; im.name = `scrub:${k}`; im.computeBoundingSphere(); scatterSight(im);
+        im.castShadow = k <= 2 && !small; im.receiveShadow = true; im.name = `scrub:${k}`; im.computeBoundingSphere(); scatterSight(im);
         group.add(im);
       });
       group.userData.points = pts.length;
