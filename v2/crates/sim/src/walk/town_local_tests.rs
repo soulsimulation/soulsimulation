@@ -5166,3 +5166,121 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
         }
     }
 }
+
+/// Trial only: each world's ground in every size as short digests, before, between and after groups of its things
+/// taken away and brought back, to be held against another build's.
+#[test]
+#[ignore = "trial"]
+fn trial_digests_of_worlds() {
+    let number = |n: &str, or: u64| std::env::var(n).ok().map_or(or, |v| v.parse().unwrap());
+    let hex = |t: &str| -> String {
+        let h = replica::ids::sha256(t.as_bytes());
+        h.iter().take(6).map(|b| format!("{b:02x}")).collect()
+    };
+    let say = |t: &mut Town, what: &str| {
+        let sizes: Vec<Size> = std::iter::once(Size::Standard).chain(t.classes.keys().copied()).collect();
+        for size in sizes {
+            let x = class_of(t, size);
+            let b = x.basis;
+            let sorted = |mut v: Vec<String>| { v.sort_unstable(); hex(&v.join("\n")) };
+            let squares = hex(&format!("{:?}", b.open.squares));
+            let meets = sorted(b.open.meets.iter().map(|m| format!("{m:?}")).collect());
+            let kept = hex(&format!("{:?} {:?} {:?} {:?} {:?} {:?} {:?}", b.known, b.reach, b.joined, b.ends, b.steps, b.open.doors, b.flags));
+            let pieces = sorted((0..x.map.counts().0 as u32).filter(|&q| !x.map.piece(q).triangles.is_empty()).map(|q| format!("{} {:?} {:?}", piece_key(x.map, q), x.map.water_of(q), x.map.piece(q))).collect());
+            let rows = x.map.links().into_iter().zip(x.map.link_pieces());
+            let links = sorted(rows.map(|(l, on)| {
+                let mut on: Vec<String> = on.into_iter().map(|q| piece_key(x.map, q)).collect();
+                on.sort_unstable();
+                let first = l.pieces.map(|q| q.map(|q| piece_key(x.map, q)));
+                format!("{:?} {:?} {} {:?} {:?} {first:?} {on:?}", l.id, l.kind, l.door, l.blocked, l.ends)
+            }).collect());
+            let buildings = sorted(x.buildings.iter().map(building_key).collect());
+            let surfaces = sorted(x.surfaces.iter().filter(|(n, _)| **n != x.ground).map(|(n, s)| format!("{n:?} {:?}", s.pieces())).collect());
+            let mut spots = Vec::new();
+            for q in 0..x.map.counts().0 as u32 {
+                let node = x.map.patch_of(q).node;
+                spots.extend(x.map.standing(q).into_iter().map(|s| (node, Vec3::new(s[0] * 1000, s[1] * 1000, s[2] * 1000))));
+            }
+            spots.sort_unstable_by_key(|(n, p)| (*n, p.x, p.y, p.z));
+            let mut seed = 0x10_130u64;
+            let mut next = |n: usize| {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (seed >> 33) as usize % n.max(1)
+            };
+            let mut let_by = String::new();
+            for _ in 0..4000 {
+                let p = spots[next(spots.len())].1;
+                let q = [p.x + next(6_000_000) as i64 - 3_000_000, p.z + next(6_000_000) as i64 - 3_000_000];
+                let h = [1_750_000, 2_100_000, 2_600_000, 3_300_000, 4_000_000, 6_500_000][next(6)];
+                let_by.push(if b.open.headroom.permits(b.open.tops.as_deref(), h, [p.x, p.z], q) { 'y' } else { 'n' });
+            }
+            let mut routes = Vec::new();
+            for _ in 0..number("ROUTES", 60) {
+                let (a, z) = (spots[next(spots.len())], spots[next(spots.len())]);
+                routes.push(match (x.map.spot(a.0, a.1), x.map.spot(z.0, z.1)) {
+                    (Some(f), Some(g)) => match x.map.route(x.tree, f, g, HANDS) {
+                        Ok(r) => route_key(x.map, &r),
+                        Err(e) => e.name.to_string(),
+                    },
+                    _ => "no spot".into(),
+                });
+            }
+            println!("DIGEST {what} {size:?}: squares {squares} meets {meets} kept {kept} pieces {pieces} links {links} buildings {buildings} floors {surfaces} heads {} {} routes {} {}",
+                hex(&let_by), let_by.matches('n').count(), hex(&routes.join("\n")), routes.iter().filter(|r| r.len() > 40).count());
+        }
+    };
+    let world = std::env::var("WORLD_FACTS").unwrap();
+    let text = std::fs::read_to_string(&world).unwrap();
+    let mut t = town_of(&text);
+    t.prepare_classes([Size::Small, Size::Medium, Size::Large, Size::Giant]).unwrap();
+    say(&mut t, "at the start");
+    let mut state = 0xd1_6e57 ^ number("SEED", 1);
+    let mut next = move |n: usize| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) as usize % n.max(1)
+    };
+    for round in 0..number("ROUNDS", 6) as usize {
+        let gh = t.tree.handle(t.ground).unwrap();
+        let terrain = t.basis.open.terrain.clone();
+        let mut all: Vec<(Id, Vec3)> = Vec::new();
+        for &c in t.tree.children(gh).unwrap() {
+            let n = t.tree.node(c).unwrap();
+            let scene = crate::ground::Scene::of_child(&t.tree, gh, c, terrain.as_deref());
+            let plain = scene.is_ok_and(|s| s.waters.is_empty() && s.areas.is_empty());
+            if let Some(p) = n.place().filter(|_| plain && n.slot().is_none()) {
+                all.push((n.id(), p.position));
+            }
+        }
+        all.sort_unstable_by_key(|(id, _)| *id);
+        let many = [5, 20, 60, 160][round % 4].min(all.len() / 2);
+        let mut pick: BTreeSet<Id> = BTreeSet::new();
+        if round % 3 != 1 {
+            while pick.len() < many { pick.insert(all[next(all.len())].0); }
+        } else {
+            let about = all[next(all.len())].1;
+            all.sort_by_key(|(id, p)| (i128::from(p.x - about.x).pow(2) + i128::from(p.z - about.z).pow(2), *id));
+            pick.extend(all.iter().take(many).map(|(id, _)| *id));
+        }
+        let (mut nodes, mut links, mut linked) = (Vec::new(), Vec::new(), BTreeSet::new());
+        for c in pick.iter().flat_map(|&b| placed_again(&t, b)) {
+            match c {
+                Change::Link { link, .. } if linked.insert(link) => links.push(c),
+                Change::Link { .. } => {}
+                c => nodes.push(c),
+            }
+        }
+        nodes.extend(links);
+        let mut gone = part_on(&t, *pick.iter().next().unwrap(), vec![Change::Remove { node: *pick.iter().next().unwrap() }]);
+        for &node in pick.iter().skip(1) {
+            gone.effects.extend(part_on(&t, node, vec![Change::Remove { node }]).effects);
+        }
+        for (k, e) in gone.effects.iter_mut().enumerate() { e.envelope.sequence = t.doors.next + k as u64; }
+        let (_, why, ms) = apply(&mut t, &gone);
+        eprintln!("round {round}: {many} away in {ms:.0} ms, whole {why:?}");
+        say(&mut t, &format!("round {round} away"));
+        let back = part(&t, nodes);
+        let (_, why, ms) = apply(&mut t, &back);
+        eprintln!("round {round}: {many} back in {ms:.0} ms, whole {why:?}");
+        say(&mut t, &format!("round {round} back"));
+    }
+}
