@@ -9,7 +9,8 @@ const NOT_YET = new Error('look: this program is not ready');
  *  otherwise as many as it does in `SHARE_MS`, `SEEN_MS` once the cover is gone; and with none while it is still at the last, `BEHIND_MS` at most. How long the page itself took
  *  between two frames says nothing about the driver: a page that is busy with the world does not begin with fewer. */
 const FIRST = 4, SHARE_MS = 300, SEEN_MS = 100, BEHIND_MS = 3000;
-/** After this long the page waits for what is missing, as it does without all this. */
+/** After this long nothing is left out any more: the page waits for what is missing, as it does without all this, and the cover goes with that
+ *  picture, never with the one before it. So too when the page comes back after a while in the background. */
 const LONGEST_MS = 15_000;
 /** The page draws the shadow of still things again this long after the last time (BAKE_REVISION_MS in ../SunShadowCache.ts), and the look's
  *  own keeper of them (still-sun.ts) is waited for so long. */
@@ -38,7 +39,7 @@ export class FirstPicture {
   /** When the cover began to wait, when this frame began, and since when the graphics process has been at the last programs. */
   private from = 0; private frameAt = 0; private marked = 0;
   private readonly shade = { missed: 0, drawn: 0, /** The last time one was left out (-Infinity: not looked at yet); 0: they are whole. */ since: 0, /** A pass was asked for. */ asked: false, whole: 0 };
-  private late = false; private waited = false;
+  private late = false; private waited = false; /** The time is up. */ private out = false;
   private renderer: THREE.WebGLRenderer | null = null;
   private undo: (() => void) | null = null;
   private busy = () => false; private mark = () => {};
@@ -61,7 +62,7 @@ export class FirstPicture {
       // a picture three itself makes in the middle of a draw (a material's surroundings, in three's own form) is kept: it waits
       if (this.inside) { this.inside = false; try { draw.call(renderer, camera, scene, geometry, material, object, group); } finally { this.inside = true; } return; }
       const shade = !scene; // three draws the map of a shadow without a scene
-      if (shade ? !this.waiting : !this.kept && this.open !== 'any' && this.open !== scene) { draw.call(renderer, camera, scene, geometry, material, object, group); return; }
+      if (this.out || (shade ? !this.waiting : !this.kept && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; return; }
       this.inside = true;
       try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; } catch (e) { if (e !== NOT_YET) throw e; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
     };
@@ -78,7 +79,7 @@ export class FirstPicture {
   /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
   start(): boolean {
     if (!this.undo) return false;
-    this.from = 0; this.most = FIRST; this.waited = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
+    this.from = 0; this.most = FIRST; this.waited = this.out = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
     return this.waiting = true;
   }
   /** May this program be drawn with now? */
@@ -95,7 +96,7 @@ export class FirstPicture {
     this.marked = 0; if (this.waited) this.most = Math.max(1, Math.round((this.waiting ? SHARE_MS : SEEN_MS) * this.last / took)); else if (this.last >= this.most) this.most *= 2; return this.waited = false;
   }
   readonly whole: Whole = (draw, needed = false) => {
-    if (!this.undo || needed && !this.waiting) { draw(); return true; }
+    if (!this.undo || this.out || needed && !this.waiting) { draw(); return true; }
     if (this.late) { if (needed) this.needed++; return false; } // nothing new could be begun: do not draw the rest in vain
     const { kept, missed } = this; this.kept = true; this.missed = 0;
     try { draw(); if (needed) this.needed += this.missed; return !this.missed; } finally { this.kept = kept; this.missed = missed; }
@@ -112,11 +113,13 @@ export class FirstPicture {
     const now = performance.now(), { shade } = this; this.from ||= now;
     if (shade.missed) shade.since = now; else if (shade.since && (shade.drawn ? this.frameAt - shade.since >= SHADE_MS : shade.asked)) { shade.since = 0; shade.whole = now; } // asked for and none drawn: nothing throws one
     if (shade.asked = !!shade.since) again(shade.missed > 0);
-    if ((missed || shade.since || !settled() && now - shade.whole < SETTLES_MS) && now - this.from <= LONGEST_MS) return false;
-    if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`);
-    this.waiting = false; this.most = 1; return true;
+    if (missed || shade.since || !settled() && now - shade.whole < SETTLES_MS) {
+      if (!this.out && now - this.from > LONGEST_MS) { this.out = true; if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); }
+      return false;
+    }
+    this.waiting = this.out = false; this.most = 1; return true;
   }
-  stop() { this.waiting = false; this.open = null; }
+  stop() { this.waiting = this.out = false; this.open = null; }
   detach() { this.stop(); this.undo?.(); this.undo = null; this.renderer = null; this.marked = this.begun = 0; }
 }
 /** How a pixel and its depth are stored, and how many samples it has. */

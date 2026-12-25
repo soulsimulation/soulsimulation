@@ -21,7 +21,7 @@ function canvas() {
     getShaderPrecisionFormat: () => ({ precision: 23, rangeMin: 127, rangeMax: 127 }), getShaderInfoLog: () => '', getProgramInfoLog: () => '', getError: () => 0, checkFramebufferStatus: () => 0x8cd5,
     linkProgram: () => { seen.linked++; }, getAttribLocation: () => 0,
     deleteProgram: (p: object) => { gone.add(p); },
-    getProgramParameter: (p: object, what: number) => { if (gone.has(p)) { seen.askedGone++; return null; } if (what === 0x91b1) { if (seen.ready) ready.add(p); return ready.has(p); } if (what === 0x8b82) { if (!ready.has(p)) seen.held++; ready.add(p); return true; } return 0; },
+    getProgramParameter: (p: object, what: number) => { if (gone.has(p)) { seen.askedGone++; return null; } if (what === 0x91b1) { if (seen.ready) ready.add(p); return ready.has(p); } if (what === 0x8b82) { if (!ready.has(p) && !seen.ready) seen.held++; ready.add(p); return true; } return 0; },
     drawElements: () => { seen.drawn++; }, drawArrays: () => { seen.drawn++; },
   };
   const gl = new Proxy(known, { get: (all, k: string) => k in all ? all[k] : k in GL ? GL[k as keyof typeof GL] : /^[A-Z]/.test(k) ? 0 : /^create/.test(k) ? () => ({}) : () => null, has: () => true });
@@ -101,9 +101,26 @@ void test('copies of which there are none ask for no program, behind the cover o
   const { held } = seen; assert.equal(first.waiting, false); frame(); assert.deepEqual([seen.linked, seen.held], [linked, held], 'nor after it'); none.count = 1; frame(); assert.equal(seen.linked, linked + 1, 'the first one there does');
 });
 
-void test('the cover does not stay for ever: after fifteen seconds the page waits for what is missing, and says so once', (t) => {
-  const { renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), told = t.mock.method(console, 'warn', () => {}), frame = frames(first, renderer, scene, camera); let now = 1000; t.mock.method(performance, 'now', () => now);
-  begin(first, renderer); assert.equal(frame(), false); now += 14_900; assert.equal(frame(), false); now += 200; assert.equal(frame(), true); assert.equal(first.waiting, false); assert.equal(told.mock.calls.length, 1);
+void test('the cover does not stay for ever: after fifteen seconds the page waits for what is missing, says so once, and the cover goes with that picture, never with a part of it', (t) => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), told = t.mock.method(console, 'warn', () => {}), frame = frames(first, renderer, scene, camera); let now = 1000; t.mock.method(performance, 'now', () => now);
+  const own = canvas(), a = world(); own.renderer.render(a.scene, a.camera); const { drawn } = own.seen;
+  begin(first, renderer); assert.equal(frame(), false); now += 14_900; assert.equal(frame(), false); now += 200; assert.equal(frame(), false, 'nothing of it was there'); assert.deepEqual([seen.held, seen.drawn, first.waiting], [0, 0, true]);
+  assert.equal(frame(), true); assert.equal(first.waiting, false); assert.ok(seen.held >= 3, 'behind the cover'); assert.equal(seen.drawn, drawn, 'all of it'); assert.equal(told.mock.calls.length, 1);
+  const { held } = seen; assert.equal(frame(), false); assert.deepEqual([seen.held, seen.drawn], [held, 2 * drawn], 'and no hold after it');
+});
+
+void test('a page that was in the background behind its cover: the cover goes with the whole picture, not with the few that a frame begins with', (t) => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera); let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {});
+  for (let i = 0; i < 6; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
+  begin(first, renderer); assert.equal(frame(), false); now += 60_000; seen.ready = true; let before = 0, n = 0; for (; n < 9; n++) { before = seen.drawn; if (frame()) break; now += 16; }
+  assert.ok(n < 9); const last = seen.drawn - before; before = seen.drawn; frame(); assert.equal(last, seen.drawn - before, 'as many as in every frame after it'); assert.equal(seen.held, 0);
+});
+
+void test('when the time is up the shadows are there as well before the cover goes, those of still things too, which the page draws again only after a while', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {});
+  const { renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), { shadowMap } = renderer; shadowMap.enabled = true; shadowMap.autoUpdate = false; shadowMap.needsUpdate = true; begin(first, renderer);
+  const frame = () => { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); return first.over(() => { shadowMap.needsUpdate = true; }); };
+  assert.equal(frame(), false); now += 15_100; assert.equal(frame(), false); const last = now; let n = 0; do { now += 50; n++; } while (!frame() && n < 20); assert.ok(n < 20); assert.ok(now - last >= 200 && now - last <= 400, `${now - last}`);
 });
 
 void test('nothing new is begun while the graphics process is still at the last', () => {
