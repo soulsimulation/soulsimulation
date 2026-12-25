@@ -399,7 +399,7 @@ export class WorldRtsCamera {
    * framing from outside) stays on it instead. False: not this camera's frame, or its target is somebody else's. */
   raised(metres: number): boolean {
     const w = this.written, eye = this.camera.position;
-    if (this.o.mode() !== 'manual' || this.enabledNow() === false || !w || !this.o.controls().target.equals(w.target)) return false;
+    if (this.o.mode() !== 'manual' || this.enabledNow() === false || !w || this.o.controls().target.distanceTo(w.target) > 1e-6) return false;  // OrbitControls rounds its target anew
     const orbited = Math.hypot(eye.x - w.eye.x, eye.y - metres - w.eye.y, eye.z - w.eye.z) > 1e-5;
     if (this.moving || !this.aimed && !orbited) this.pivot.y += metres;
     else { this.camera.up.set(0, 1, 0); this.camera.lookAt(this.pivot); this.applyLook(); }

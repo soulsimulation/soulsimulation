@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
-import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {authoredBoundaryDeclarationV1} from '../../../packages/engine-contract/src/authored-boundaries-v1.ts';
 import {cameraGround,CAMERA_GROUND_MARGIN} from '../src/WorldCameraGround.ts';
 import {WorldRtsCamera} from '../src/WorldRtsCamera.ts';
@@ -15,8 +15,9 @@ function rig(ground:Ground,{y=1.2,gaze=0,head=0}={}){
  let land=ground;const provider=(x:number,z:number)=>land(x,z);cameraGround.bindGround(provider,provider);
  const win=new EventTarget(),doc=Object.assign(new EventTarget(),{defaultView:win,activeElement:null as unknown,hidden:false,querySelector:()=>null});
  const canvas=Object.assign(new EventTarget(),{ownerDocument:doc,focus(){doc.activeElement=canvas;},setPointerCapture(){},hasPointerCapture(){return false;}}) as unknown as HTMLCanvasElement;
- const camera=new THREE.PerspectiveCamera(45,16/9,.1,2400),scene=new THREE.Scene(),rad=Math.PI/180;camera.position.set(0,y,0);
- const controls=Object.assign(new THREE.EventDispatcher(),{target:new THREE.Vector3(0,y+10*Math.sin((gaze-head)*rad),-10*Math.cos((gaze-head)*rad))}) as unknown as OrbitControls;camera.lookAt(controls.target);canvas.focus();
+ const camera=new THREE.PerspectiveCamera(45,16/9,.1,2400),scene=new THREE.Scene(),rad=Math.PI/180,controls=new OrbitControls(camera,null);Object.assign(controls,{enableDamping:true,minDistance:2,maxDistance:1400,maxPolarAngle:Math.PI*.99});  // the real one: its update() changes the target's last digits
+ camera.position.set(0,y,0);
+ controls.target.set(0,y+10*Math.sin((gaze-head)*rad),-10*Math.cos((gaze-head)*rad));camera.lookAt(controls.target);canvas.focus();
  let mode:'manual'|'follow'='manual';
  const rts=new WorldRtsCamera(canvas,camera,{controls:()=>controls,mode:()=>mode,takeOver:()=>{mode='manual';},scene:()=>scene,pickRoots:()=>[]});
  const send=(to:EventTarget,type:string,o:object)=>to.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),o));
@@ -26,7 +27,7 @@ function rig(ground:Ground,{y=1.2,gaze=0,head=0}={}){
    send(canvas,'pointerdown',{button:2,pointerId:1,clientX:0,clientY:0});send(canvas,'pointermove',{pointerId:1,clientX:dx,clientY:dy});send(doc,'pointerup',{pointerId:1});},
   follow:()=>{mode='follow';},land:(g:Ground)=>{land=g;},
   /** One frame in LiveWorld's order; `orbit` stands for what OrbitControls does to the eye. Returns the lift. */
-  frame(dt=1/60,orbit?:()=>void){rts.update(dt);orbit?.();camera.lookAt(controls.target);rts.afterControls();const raised=cameraGround.apply(camera,scene);
+  frame(dt=1/60,orbit?:()=>void){rts.update(dt);orbit?.();controls.update();rts.afterControls();const raised=cameraGround.apply(camera,scene);
    if(raised>0&&!rts.raised(raised))camera.lookAt(controls.target);if(raised>0)lifts++;return raised;},
   /** Runs `seconds`; the greatest turn from `from` in degrees, the deepest the eye came under its margin and the frames that lifted it add up in `seen`. */
   run(seconds:number,from=view()){for(let i=0;i<Math.round(seconds*60);i++){f.frame();const v=view();turned=Math.max(turned,Math.abs(v.pitch-from.pitch),Math.abs(v.yaw-from.yaw));under=Math.max(under,land(camera.position.x,camera.position.z)+CAMERA_GROUND_MARGIN-camera.position.y);}return from;},
