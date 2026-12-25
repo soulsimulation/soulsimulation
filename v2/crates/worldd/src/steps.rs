@@ -5230,13 +5230,10 @@ impl Engine {
         let next = self.next_stations(tree, now, (build, plan), (members, free), among);
         let kind = self.kinds.iter().find(|k| &k.name == kind);
         let roles = kind.map_or(&[][..], |k| k.roles.as_slice());
-        // A standing holder still fills their parent role. Only the unoccupied
-        // workers may join the fresh child, whose roles are checked at start_work.
-        let unfilled = roles.iter().map(|r| {
-            let filled = members.iter().filter(|m| m.role == r.name).count();
-            r.least.saturating_sub(filled) as u64
-        });
-        let short: u64 = unfilled.sum();
+        // By how many they are, a standing holder with them (#9142): one who is gone may have joined in any place, and the
+        // others go on in theirs. Only the unoccupied may join the fresh child, whose roles are checked at start_work.
+        let least: usize = roles.iter().map(|r| r.least).sum();
+        let short = least.saturating_sub(members.len()) as u64;
         match next {
             next if short == 0 => next,
             Ok((None, places)) if places.is_empty() => Ok((None, places)),
