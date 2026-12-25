@@ -119,27 +119,31 @@ const COLOUR = /* glsl */`
     q = vec2(dot(q, uSoft.zw) / 2.1, dot(q, vec2(-uSoft.w, uSoft.z)));
     float fine = mix(softNoise(q / 7.0 + 23.0), 0.5, smoothstep(1.5, 5.0, m)), here = softNoise(q / 95.0 + 61.0) * 0.4 + softNoise(q / 34.0 + 37.0) * 0.28 + fine * 0.18 + grain * 0.14;
     salt = max(salt, uMore.z * smoothstep(0.47, 0.66, here) * (0.62 + 0.38 * grain)); mud = uMore.z * (1.0 - smoothstep(0.36, 0.52, here)) * (0.35 + 0.65 * smoothstep(0.25, 0.7, grain * 0.6 + fine * 0.4));
+    // broken white shell over it, thick in drifts, thin between them, washed out of the hollows
+    float strewn = smoothstep(0.25, 0.7, softNoise(q / 11.0 + 83.0) * 0.6 + mix(softNoise(vSoftAt.xz / vec2(2.7, 5.3) + vec2(57.0, 0.0)), 0.5, smoothstep(1.0, 3.0, m)) * 0.4);
+    salt = max(salt, uMore.z * uMore.w * (0.3 + 0.55 * strewn) * (1.0 - 0.6 * mud)); mud *= 1.0 - 0.4 * strewn;
   }
   if (uMore.x > 0.0) {   // the shores of other years, a bundle of thin pale lines of salt with dark weed between them, no two as wide or as far apart
     float at = (away + (softNoise(vSoftAt.xz / 88.0 + 7.0) - 0.5) * 18.0 + (softNoise(vSoftAt.xz / 23.0 + 3.0) - 0.5) * 3.2 + (softNoise(vSoftAt.xz / 6.0) - 0.5) * 0.9) / uMore.y, blur = px / uMore.y;
-    float f = softNoise(vec2(at * 1.25, 5.0)) * 0.55 + mix(softNoise(vec2(at * 3.6, 9.0)), 0.5, smoothstep(0.1, 0.35, blur)) * 0.45, held = smoothstep(0.3, 0.62, softNoise(vec2(vSoftAt.x / 76.0 + at * 0.35, vSoftAt.z / 76.0)) * 0.7 + softNoise(vSoftAt.xz / 9.0 + 3.0) * 0.3);
-    float seen = uMore.x * (1.0 - smoothstep(4.5, 10.5, away / uMore.y + (patches - 0.5) * 5.0)) * (1.0 - smoothstep(0.5, 1.2, blur)), crest = smoothstep(0.52, 0.66, f) * held, weed = (1.0 - smoothstep(0.33, 0.47, f)) * smoothstep(0.3, 0.6, softNoise(vSoftAt.xz / 19.0) * 0.6 + grain * 0.4);
+    float f = softNoise(vec2(at * 1.25, 5.0)) * 0.55 + mix(softNoise(vec2(at * 3.6, 9.0)), 0.5, smoothstep(0.1, 0.35, blur)) * 0.45, held = smoothstep(0.42, 0.66, softNoise(vec2(vSoftAt.x / 76.0 + at * 0.35, vSoftAt.z / 76.0)) * 0.55 + softNoise(vSoftAt.xz / 27.0 + at * 1.7) * 0.3 + softNoise(vSoftAt.xz / 9.0 + 3.0) * 0.15);
+    float broad = 0.5 + 0.09 * softNoise(vSoftAt.xz / 33.0 + 19.0);   // a line is broad here, thin there, and runs out
+    float seen = uMore.x * (1.0 - smoothstep(4.5, 10.5, away / uMore.y + (patches - 0.5) * 5.0)) * (1.0 - smoothstep(0.5, 1.2, blur)), crest = smoothstep(broad, broad + 0.13, f) * held, weed = (1.0 - smoothstep(0.33, 0.47, f)) * smoothstep(0.4, 0.68, softNoise(vSoftAt.xz / 19.0) * 0.6 + grain * 0.4);
     salt = mix(salt, max(salt * 0.4, crest * (0.7 + 0.3 * grain)), seen); mud = mix(mud, max(mud * 0.5, weed * 0.9), seen);
     softHigh += crest * 0.045 * seen * (1.0 - smoothstep(0.04, 0.35, m));   // seen as a rise from near by only
   }
-  softShine = uWet.x * smoothstep(0.3, 1.0, away / uSoft.x + (patches - 0.5) * 0.8 + (wide - 0.5) * 0.5);
+  softShine = uWet.x * smoothstep(0.3, 1.0, away / uSoft.x + (patches - 0.5) * 0.8 + (wide - 0.5) * 0.5) * (0.45 + 0.55 * smoothstep(0.3, 0.65, softNoise(vSoftAt.xz / vec2(3.1, 2.3) + 11.0) * 0.6 + grain * 0.4));   // wet in patches: a broken shimmer, no mirror
   if (uMore.w > 0.0 && m < 0.22) {   // from a few steps away
     float near = uMore.w * (1.0 - smoothstep(0.06, 0.22, m)), thin = m * 1.2; vec2 at = vSoftAt.xz, lie = mat2(0.8, 0.6, -0.6, 0.8) * at;
     vec2 bent = at + 0.16 * vec2(softNoise(at * 2.1), softNoise(at * 2.1 + vec2(0.0, 19.0))) + 0.05 * vec2(softNoise(at * 7.3 + vec2(3.0, 0.0)), softNoise(at * 7.3 + vec2(0.0, 41.0)));
     vec2 big = softPlate(bent / 0.37), small = softPlate(bent / 0.115 + vec2(31.0, 0.0));
-    // it has dried into plates here and there only; their borders are nowhere equally wide and often stop
-    float dried = smoothstep(0.43, 0.64, softNoise(at / 6.1 + vec2(71.0, 0.0)) * 0.62 + softNoise(at / 1.7 + vec2(13.0, 0.0)) * 0.38) * (1.0 - softShine), fine2 = smoothstep(0.45, 0.65, softNoise(at / 1.9 + vec2(27.0, 0.0))) * dried, gape = smoothstep(0.22, 0.8, softNoise(at * 2.6 + vec2(9.0, 0.0)));
-    float rim = (1.0 - smoothstep(0.02 * gape, 0.015 + 0.075 * gape + thin / 0.37, big.x)) * dried * smoothstep(0.02, 0.25, gape) * (1.0 - smoothstep(0.03, 0.12, m)), crack = (1.0 - smoothstep(0.03, 0.05 + 0.12 * gape + thin / 0.115, small.x)) * fine2 * (1.0 - smoothstep(0.01, 0.035, m));
+    // only a few damp hollows have dried into plates; their borders are nowhere equally wide, often stop, and sand has run into them
+    float dried = smoothstep(0.43, 0.64, softNoise(at / 6.1 + vec2(71.0, 0.0)) * 0.62 + softNoise(at / 1.7 + vec2(13.0, 0.0)) * 0.38) * smoothstep(0.56, 0.72, softNoise(at / 17.0 + vec2(5.0, 0.0))) * (1.0 - softShine), fine2 = smoothstep(0.45, 0.65, softNoise(at / 1.9 + vec2(27.0, 0.0))) * dried, gape = smoothstep(0.22, 0.8, softNoise(at * 2.6 + vec2(9.0, 0.0)));
+    float rim = (1.0 - smoothstep(0.02 * gape, 0.012 + 0.045 * gape + thin / 0.37, big.x)) * dried * smoothstep(0.02, 0.25, gape) * (0.35 + 0.65 * softNoise(at * 9.0 + vec2(0.0, 23.0))) * (1.0 - smoothstep(0.015, 0.06, m)), crack = (1.0 - smoothstep(0.03, 0.05 + 0.08 * gape + thin / 0.115, small.x)) * fine2 * (1.0 - smoothstep(0.01, 0.035, m));
     float lump = softNoise(at * 5.0) * 0.55 + softNoise(lie * 13.0) * 0.45, sand = mix(softNoise(lie * 95.0) * 0.55 + softNoise(lie * 41.0) * 0.45, 0.5, smoothstep(0.008, 0.03, m)), mid = softNoise(at * 1.3 + vec2(3.0, 0.0));
     // shells lie in drifts; from farther away a drift is a paler patch
     float drift = smoothstep(0.42, 0.72, softNoise(at / vec2(2.7, 5.3) + vec2(57.0, 0.0)) * 0.6 + softNoise(at * vec2(1.9, 1.1) + vec2(7.0, 0.0)) * 0.4) * (1.0 - 0.75 * mud);
     vec2 a = softGrit(at, 24.0, m, 0.05 + 0.5 * drift * drift), b = softGrit(at + vec2(3.1, 0.0), 61.0, m, 0.07 + 0.2 * drift + 0.7 * drift * drift); float up = smoothstep(0.15, 0.6, salt), shell = near * 0.75 * max(a.x, b.x * 0.8);
-    c *= 1.0 + near * ((big.y - 0.5) * 0.1 * dried + (sand - 0.5) * 0.4 + (lump - 0.5) * 0.2 + (mid - 0.5) * 0.22 - (1.0 - up) * (rim * 0.42 + crack * 0.3));
+    c *= 1.0 + near * ((big.y - 0.5) * 0.1 * dried + (sand - 0.5) * 0.4 + (lump - 0.5) * 0.2 + (mid - 0.5) * 0.22 - 0.12 * dried - (rim * 0.34 + crack * 0.22));
     salt = max(salt * (1.0 - near * (0.3 * (1.0 - lump) + 0.22 * (1.0 - sand) + 0.25 * (1.0 - mid) + 0.3 * rim)), near * drift * 0.3);
     softShell = vec2(shell, a.x > 0.1 ? a.y : b.y);
     softHigh += near * ((lump - 0.5) * 0.03 + (mid - 0.5) * 0.05 + (sand - 0.5) * 0.0025 - rim * (1.0 - smoothstep(0.012, 0.045, m)) * mix(0.012, 0.002, up) - crack * 0.006 * (1.0 - up) + a.x * 0.0022 + b.x * 0.0009);
@@ -173,7 +177,7 @@ export function softGround(of: SoftGround): THREE.MeshStandardMaterial {
     Object.assign(shader.uniforms, { uMud: { value: new THREE.Color(more.mud) }, uMore: { value: new THREE.Vector4(more.lines, more.every, more.mosaic, more.close) }, uWet: { value: new THREE.Vector3(more.wet, more.tracks, more.web) }, uWay: { value: Array.from({ length: WAY }, (_, i) => new THREE.Vector3(...(more.way[i] ?? [0, 0, 1]))) }, uWays: { value: more.way.length }, uGround: { value: new THREE.Color(of.color) }, uStreak: { value: new THREE.Color(of.streak) }, uSoft: { value: new THREE.Vector4(of.fade, of.streaks, ...of.along) } });
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSoftAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSoftAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${HEAD}`).replace('#include <color_fragment>', COLOUR)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.58, softShine);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${LIGHT}`);
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.7, softShine);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${LIGHT}`);
   };
   m.customProgramCacheKey = () => 'soft-ground';
   made.set(key, m); return m;
