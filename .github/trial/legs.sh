@@ -29,6 +29,9 @@ case "$1" in
     say export node --test v2/tools/import-eden/export/road.test.ts ;;
   redright) say sim cargo test --release -p sim --lib --locked --no-fail-fast -- roads
     say roads cargo test -p worldd --test driven --locked --no-fail-fast -- a_car_and_a_bicycle_keep --nocapture ;;
+  seats) say seats cargo test -p worldd --test stage_restart --locked --no-fail-fast -- --nocapture --test-threads=4 ;;
+  slots) say slots cargo test --release -p sim --lib --locked --no-fail-fast -- slots; say engine cargo test -p worldd --lib --locked --no-fail-fast; say hauled cargo test -p worldd --test edit_served --locked --no-fail-fast -- line_hauled held_entries --test-threads=4 ;;
+  entry) cd ..; say entry node --test tools/entry/*.test.mjs; say check node tools/entry/check.mjs content/kinds/vehicles/locomotive.json; say rules pnpm --filter ./packages/form-rules test ;;
   look) say look cargo test --release -p sim --lib --locked --no-fail-fast -- roads --nocapture ;;
   *) echo "no leg $1"; bad=1 ;;
 esac
