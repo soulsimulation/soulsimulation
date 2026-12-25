@@ -3071,15 +3071,17 @@ function skinnedPoints(rig: Rig, stride: number, out: (p: THREE.Vector3, part: B
   });
 }
 
-/** Skinned vertices of a mesh (indices). */
-type VertexRefs = { mesh: THREE.SkinnedMesh; idx: number[] }[];
+/** Skinned vertices of a mesh (indices). Bodies of one template share the lists, so nothing may write to them. */
+type VertexRefs = { mesh: THREE.SkinnedMesh; idx: readonly number[] }[];
+/** The same while its lists are being gathered. */
+type GatheredRefs = { mesh: THREE.SkinnedMesh; idx: number[] }[];
 
-type StoredRefs={mesh:number;idx:number[]}[];
+type StoredRefs={mesh:number;idx:readonly number[]}[];
 type ShapeStamp={geometry:THREE.BufferGeometry;attributes:(THREE.BufferAttribute|THREE.InterleavedBufferAttribute)[];versions:number[]};
 type StandingShape={stamps:ShapeStamp[];front:ReturnType<typeof frontDepths>;body:StoredRefs;leg:Map<number,StoredRefs>;foot:Map<number,StoredRefs>;hand:Map<number,StoredRefs>};
 const standingShapes=new WeakMap<Template,StandingShape>();
 /** The same immutable template in Idle0 has the same surface measurements for every actor. Cache numbers and vertex
- * indices only (the lists are shared, nothing writes to them): mesh references are rebound to this actor, never retained
+ * indices only: mesh references are rebound to this actor, never retained
  * from the actor that first measured them.
  * Attribute replacement/version changes invalidate the cache (kit shape edits and geometry updates). */
 function standingShape(rig:Rig,limbSides:ReadonlyMap<THREE.Object3D,number>,measureFront:()=>ReturnType<typeof frontDepths>){
@@ -3110,7 +3112,7 @@ function standingShape(rig:Rig,limbSides:ReadonlyMap<THREE.Object3D,number>,meas
 
 /** Foot and hand vertices of a rig, per side (+1 = the person's left: z < 0 with the holder at the origin facing +x). */
 function surfaceRefs(rig: Rig, limbSides: ReadonlyMap<THREE.Object3D, number>) {
-  const out: { leg: Map<number, VertexRefs>; foot: Map<number, VertexRefs>; hand: Map<number, VertexRefs>; body: VertexRefs } = { leg:new Map(), foot: new Map(), hand: new Map(), body: [] };
+  const out: { leg: Map<number, GatheredRefs>; foot: Map<number, GatheredRefs>; hand: Map<number, GatheredRefs>; body: GatheredRefs } = { leg:new Map(), foot: new Map(), hand: new Map(), body: [] };
   const p = V(), idx = new THREE.Vector4(), wt = new THREE.Vector4();
   rig.holder.updateMatrixWorld(true);
   rig.model.traverse((o) => {
@@ -3158,7 +3160,7 @@ export function restNeed(v: View, layout: string, bench: number, floor: number):
   const scored: { mesh: THREE.SkinnedMesh; i: number; n: number }[] = [];
   for (const r of v.surf.body ?? []) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const n = under(p.x, p.z) - p.y; scored.push({ mesh: r.mesh, i: r.idx[k++], n }); if (n > need) need = n; }); }
   scored.sort((a, b) => b.n - a.n);
-  const refs: VertexRefs = [];
+  const refs: GatheredRefs = [];
   for (const s of scored.slice(0, REST_KEEP)) { let r = refs.find((q) => q.mesh === s.mesh); if (!r) refs.push((r = { mesh: s.mesh, idx: [] })); r.idx.push(s.i); }
   v.restCache = { key, n: 0, refs };
   return need;
