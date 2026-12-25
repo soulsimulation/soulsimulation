@@ -23,11 +23,10 @@ export const bounce = {
   walls: 1,
   /** How much of the panes' tint that light keeps: 1 is physical; less, as an eye used to the room sees it. */
   wallsTint: 1,
-  /** That light while the sun shines, times this. A stand-in, set by hand: the sun that lies on ribs and sills is not in what is
-   *  reckoned here, and how much that is has not been measured. 1 is physical. */
+  /** That light by day, times this were all light on the floor the sun's; less by as much of it as is the sky's, so with a low sun it
+   *  goes and shade stays shade. A stand-in, set by hand: patches of sun on ribs and sills light what is near them more than a mean
+   *  over the hall says, and how much that is has not been measured. 1 is physical. */
   wallsDay: 1,
-  /** And its colour, times this. */
-  wallsHue: '#ffffff',
   /** Metres of ground in the map, along a side. The light from it fades out a third of that away from the viewer; there
    *  the sky's light keeps its one colour of ground (#9591). */
   across: 128,
