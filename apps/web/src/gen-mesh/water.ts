@@ -96,9 +96,9 @@ const CRUST_GLSL = `
             #define calmBit(cell, seed) mix(0.5, calmNoise(vWaterWorld.xz / cell + seed).x, 1.0 - smoothstep(cell * 0.4, cell * 1.4, px))
             { float across = fwidth(reach) + 0.004, big = calmBit(0.9, 11.0), mid = calmBit(0.24, 5.0), small = calmBit(0.07, 31.0), torn = big * 0.4 + mid * 0.35 + small * 0.25, gaps = smoothstep(0.42, 0.62, bits), wide = 0.02 + 0.09 * gaps * big;
               float foam = (1.0 - smoothstep(wide * 0.4, wide + across, abs(reach - rim - 0.5 * (big - 0.5) - 0.16 * (mid - 0.5)))) * min(1.0, 2.0 * wide / across) * smoothstep(0.42, 0.6, torn) * gaps * (0.8 + 0.2 * cos(beat));
-              float grains = mid * 0.45 + small * 0.55;
-              float salt = (1.0 - smoothstep(0.05, 0.3 + across, abs(reach - max(rim - 0.75 - 0.11 * sin(beat), 0.3) - 0.9 * (big - 0.5)))) * min(1.0, 0.35 / across) * smoothstep(0.5, 0.68, grains) * smoothstep(0.3, 0.6, 1.0 - bits);
-              float pale = clamp(max(0.7 * foam, 0.42 * salt), 0.0, 0.75) * uCalm;
+              float grains = mid * 0.22 + small * 0.78;
+              float salt = (1.0 - smoothstep(0.05, 0.3 + across, abs(reach - max(rim - 0.75 - 0.11 * sin(beat), 0.3) - 0.9 * (big - 0.5)))) * min(1.0, 0.35 / across) * smoothstep(0.54, 0.74, grains) * smoothstep(0.3, 0.6, 1.0 - bits);
+              float pale = clamp(max(0.7 * foam, 0.34 * salt), 0.0, 0.75) * uCalm;
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.71, 0.67), pale); diffuseColor.a = max(diffuseColor.a, pale); calmShore *= 1.0 - pale; }
             #undef calmBit
 `;
