@@ -68,4 +68,8 @@ test('steps go from one busy stretch to the one before or after, over quiet days
   assert.equal(await h.step(1, then + MIN, first, now), tonight);
   assert.equal(await h.step(1, tonight, first, now), null);
   assert.equal(asked.length, new Set(asked).size, 'nothing is read twice');
+  // a world on its own clock is in its day 0: no day before that is asked for
+  const own: string[] = [], young = new HistoryActivity('https://x.test/', async (k) => { own.push(k); return ({ [yearCountsKey(0)]: one([[0, 1, 9]]), [dayCountsKey(0)]: one([[2, 1, 9]]) } as Record<string, Uint8Array>)[k] ?? null; }, () => 0);
+  assert.equal(await young.step(-1, HOUR, 0, HOUR), 2 * SLOT_US);
+  assert.deepEqual(own, [yearCountsKey(0), dayCountsKey(0), dayIndexKey(0)]);
 });

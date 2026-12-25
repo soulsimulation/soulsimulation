@@ -117,7 +117,7 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
     if (follow) await page.evaluate((id) => window.dispatchEvent(new CustomEvent('sim:follow-soul', { detail: { soulId: id } })), follow);
     origin = await page.waitForFunction(() => window.__soulsCameraLog && performance.timeOrigin + window.__soulsCameraLog.start, null, { timeout: 60_000, polling: 250 }).then((h) => h.jsonValue());
     if (seek !== null) {
-      // #5365 (run.mjs --past): back to tick `seek` as a viewer goes, on the time panel's bar, Follow kept; the live
+      // #5365 (run.mjs --past): back to tick `seek` as a viewer goes, on the time panel's timeline, Follow kept; the live
       // frames before are dropped from the log, so the take starts in the past
       // Follow on first, every flight to the Soul ended (the chip says Following during a flight too; a seek during one
       // ends it in the past and leaves the camera free; the page's link and the take each ask for one): the camera log
@@ -130,9 +130,13 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
         return true;
       }, null, { timeout: 90_000, polling: 500 });
       await page.locator('button.time-pill').click();
-      const bar = page.locator('input[aria-label="Every moment since the world began"]');
-      await bar.waitFor({ timeout: 60_000 });
-      await bar.fill(String(seek));
+      // #10682: the timeline's arrow key goes back a minute, and presses add up. Pressed when the page's tick is whole
+      // minutes after `seek` (at most half a second more), they end on it; a moment link would take Follow's place in the address
+      const line = page.locator('.time-panel [role="slider"]'), MIN_TICKS = 1200;
+      await line.waitFor({ timeout: 60_000 });
+      await line.focus();
+      const back = await page.waitForFunction(([t, min]) => { const k = window.__reelTicks?.at(-1)?.tick, by = k - t; return by >= min && by % min < 10 ? Math.floor(by / min) : false; }, [seek, MIN_TICKS], { timeout: 150_000, polling: 50 }).then((h) => h.jsonValue());
+      for (let i = 0; i < back; i++) await page.keyboard.press('ArrowLeft');
       await page.waitForFunction((t) => { const k = window.__reelTicks?.at(-1)?.tick; return k != null && k >= t && k < t + 200; }, seek, { timeout: arrivalMs, polling: 250 });
       await page.keyboard.press('Escape');
       await page.evaluate(() => window.__soulsCameraLog?.drain());
