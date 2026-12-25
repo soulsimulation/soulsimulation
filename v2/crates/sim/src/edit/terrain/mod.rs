@@ -16,6 +16,8 @@
 //!   - [`UNDER_BUILDING`]: a thing holding a floor with a room stands where the ground changes (the box round its
 //!     floors' surfaces, on the open ground): the ground is not re-terraced under a building (today's server does not
 //!     re-check a joined or load-bearing part under a terrain edit either, `docs/architecture/godmode.md`).
+//!   - [`STANDS_ON`]: a thing stands on a tile that a rows-out operation takes away, by the rule an undo keeps to
+//!     (`crate::ground::open::standing_on`), and stays there. Each such thing is named with its tiles.
 //!   - [`UNSETTLED`]: a thing resting on the open ground whose origin's ground the edit raises or lowers, and which the
 //!     batch does not move by exactly that change (a pose change written in the batch, never a silent move).
 //!   - [`MALFORMED`]: the tiles cannot be read, their size changes, or their sample counts differ.
@@ -23,7 +25,8 @@
 //! - **An undo and a redo are asked the same** ([`undone`], #10541), of what stands there by now: a Soul's body refuses
 //!   them for as long as it does; a building, or a thing at rest that they don't move, keeps the ground as it is, named
 //!   with it. Then what the edit had put on the ground as it had shaped it, and the places it had laid there, stay as
-//!   well ([`lies_otherwise`]): none of them hangs over the ground or is in it, and the edit can be undone later, whole.
+//!   well ([`lies_otherwise`]): none of them hangs over the ground or is in it. Where the undo named its edit and all of
+//!   it stayed, the same undo takes it back later, whole; else the edit counts as undone, and it takes a redo first.
 //!
 //! Not here: erosion, tides, weather that changes movement, a terrain edit under a body that is not standing on the
 //! open ground (a body in a seat is judged by G2's in-use rule, as the seat's move is), a landform that only adds a
@@ -33,6 +36,7 @@
 mod tests;
 
 use super::safety::Who;
+use crate::ground::open::stands_where;
 use crate::ground::scene::{
     F_SURFACES, F_TILE_SIZE, F_TILES, FLOOR, PLACE, ROOM, Terrain, tile_box, tile_key, tiles_box,
     xform_to,
@@ -44,6 +48,7 @@ use replica::effects::{Body, Change, ChangeRec, Header, Part};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::pose::Vec3;
+use replica::read::Read;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{plain, show};
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,6 +60,8 @@ pub const UNDER_SOUL: &str = "edit.terrain-under-soul";
 pub const UNDER_BUILDING: &str = "edit.terrain-under-building";
 /// A thing resting where the ground changes is not moved with it.
 pub const UNSETTLED: &str = "edit.terrain-unsettled";
+/// A thing stands on ground that the edit takes out.
+pub const STANDS_ON: &str = "edit.terrain-stands-on";
 /// The tiles cannot be read, or their size or sample counts change.
 pub const MALFORMED: &str = "edit.terrain-malformed";
 /// The ground would reach farther than [`GROUND_MOST`].
@@ -62,9 +69,10 @@ pub const TOO_LARGE: &str = "edit.ground-too-large";
 /// New tiles touch neither the ground that is there nor, tile by tile, each other up to it.
 pub const APART: &str = "edit.ground-apart";
 /// Every refusal a terrain edit has of its own (A3's list).
-pub const REFUSED: [&str; 6] = [
+pub const REFUSED: [&str; 7] = [
     UNDER_SOUL,
     UNDER_BUILDING,
+    STANDS_ON,
     UNSETTLED,
     MALFORMED,
     TOO_LARGE,
@@ -91,6 +99,11 @@ pub struct Guard {
     ground: Id,
     cell: i64,
     cells: BTreeSet<(i64, i64)>,
+    /// The things that stand on tiles that are taken out, each with those tiles. Who stands there is the tick's to say
+    /// ([`UNDER_SOUL`]): an edit is tried out before it with nobody named.
+    on: Vec<(Id, BTreeSet<(i64, i64)>)>,
+    /// The tiles that are taken out, and a tile's side (µm).
+    gone: (i64, BTreeSet<(i64, i64)>),
     unsettled: Vec<(Id, i64)>,
 }
 
@@ -243,6 +256,27 @@ impl Guard {
         self.cells.len()
     }
 
+    /// On the commit tick: nothing was put on a tile that is taken out since the edit was looked at, at `version`; else
+    /// it is `edit.stale`, and asked again it names that thing. Only the things that changed since are looked at, and none
+    /// where something stood there already: [`Guard::judge`] refuses that, with its name.
+    pub fn still(&self, live: &Replica, version: u64) -> Result<(), Refused> {
+        let (side, gone) = &self.gone;
+        if gone.is_empty() || !self.on.is_empty() {
+            return Ok(());
+        }
+        let tree = live.tree();
+        let new = |id: Id| live.stamp(id) > version && !super::is_body(tree, id);
+        let on = stands_where(tree, self.ground, (*side, gone), &new)
+            .map_err(|why| refused(MALFORMED, why))?;
+        match on.first() {
+            Some((id, _)) => Err(refused(
+                "edit.stale",
+                format!("{} came to stand where ground is taken out", show(*id)),
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// On the commit tick, lookups only: refuses the edit by the first Soul whose body stands on the open ground within
     /// its radius of a changed cell ([`UNDER_SOUL`]), then by the things it leaves where they were ([`UNSETTLED`]).
     pub fn judge(&self, bodies: &[Who]) -> Result<(), Refused> {
@@ -269,6 +303,18 @@ impl Guard {
                 })
                 .collect();
             return Err(refused(UNDER_SOUL, text.join("\n")));
+        }
+        let stands: Vec<String> = self
+            .on
+            .iter()
+            .map(|(t, tiles)| {
+                let tiles = tiles.iter().map(|(x, z)| format!("({x}, {z})"));
+                let tiles = tiles.collect::<Vec<_>>().join(" ");
+                format!("{} stands on ground that is taken out: {tiles}", show(*t))
+            })
+            .collect();
+        if !stands.is_empty() {
+            return Err(refused(STANDS_ON, stands.join("\n")));
         }
         let left: Vec<String> = self
             .unsettled
@@ -386,7 +432,9 @@ pub fn guard(
         return Ok(None);
     };
     let sets_tiles = checked.edit.ops.iter().any(|op| {
-        matches!(op, Op::Set { node: Ref::Node(n), field, .. } | Op::Rows { node: Ref::Node(n), field, .. }
+        matches!(op, Op::Set { node: Ref::Node(n), field, .. }
+            | Op::Rows { node: Ref::Node(n), field, .. }
+            | Op::RowsOut { node: Ref::Node(n), field, .. }
             if *n == ground && (*field == F_TILES || *field == F_TILE_SIZE))
     });
     if !sets_tiles {
@@ -417,11 +465,36 @@ pub fn guard(
             "the tile size changes from {size0:?} to {size} mm"
         )));
     }
-    let (n, cells) = changed(&old, &new).map_err(bad)?;
+    let (n, mut cells) = changed(&old, &new).map_err(bad)?;
+    // Ground that is taken out goes from under who stands on it, however flat it lies.
+    let takes_out = checked.edit.ops.iter().any(
+        |op| matches!(op, Op::RowsOut { node: Ref::Node(n), field: F_TILES, .. } if *n == ground),
+    );
+    let gone: BTreeSet<(i64, i64)> = match takes_out {
+        true => old
+            .keys()
+            .filter(|k| !new.contains_key(k))
+            .copied()
+            .collect(),
+        false => BTreeSet::new(),
+    };
+    let n = n as i64;
+    for (tx, tz) in &gone {
+        cells.extend((0..n * n).map(|c| (tx * n + c % n, tz * n + c / n)));
+    }
+    let on = match gone.is_empty() {
+        true => Vec::new(),
+        false => {
+            let thing = |id: Id| !super::is_body(&after, id);
+            stands_where(&after, ground, (size * 1000, &gone), &thing).map_err(bad)?
+        }
+    };
     let guard = Guard {
         ground,
-        cell: size * 1000 / n as i64,
+        cell: size * 1000 / n,
         cells,
+        on,
+        gone: (size * 1000, gone),
         unsettled: Vec::new(),
     };
     let mut unsettled = Vec::new();
@@ -467,7 +540,9 @@ fn stands(
         let floors = building(before, c);
         if !floors.is_empty() {
             let bb = bounds(before, gb, &floors)?;
-            if bb[0] <= bb[2] && guard.meets(bb) {
+            // One that stands on ground that is taken out is named for that.
+            let named = guard.on.iter().any(|(t, _)| *t == node.id());
+            if bb[0] <= bb[2] && !named && guard.meets(bb) {
                 out.push((node.id(), Stands::Building));
             }
             continue;
@@ -510,7 +585,7 @@ fn apart(before: &Tree, after: &Tree, ground: Id) -> Result<Option<Guard>, Strin
     };
     let (old, new) = (fields(before)?, fields(after)?);
     let size = match [&new, &old].map(|f| f.get(&F_TILE_SIZE).and_then(int)) {
-        // Of the ground's first tiles, whose undo leaves none.
+        // Of the ground's first tiles: it had none before them.
         [Some(size), None] | [None, Some(size)] => size,
         [Some(size), Some(was)] if size == was => size,
         // No edit gives tiles another size ([`MALFORMED`]).
@@ -529,6 +604,8 @@ fn apart(before: &Tree, after: &Tree, ground: Id) -> Result<Option<Guard>, Strin
         ground,
         cell: size * 1000 / n as i64,
         cells,
+        on: Vec::new(),
+        gone: (size * 1000, BTreeSet::new()),
         unsettled: Vec::new(),
     }))
 }
