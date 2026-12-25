@@ -9262,8 +9262,8 @@ fn i9142_an_outer_place_of_an_upper_row_is_waited_for() {
     let (mut e, mut tree, c, _) = fixture(None, 400_000);
     let first = c.ids().next().and_then(|b| c.body(b));
     let ground = first.unwrap().pose.frame.node;
-    let kind = tree.node(tree.handle(ground).unwrap()).unwrap().kind();
-    let kind = plain(kind.as_str()).to_owned();
+    let kind = tree.handle(ground).and_then(|h| tree.node(h));
+    let kind = plain(kind.unwrap().kind().as_str()).to_owned();
     // Five in a row that rest on the same part, and one beyond them that rests on another.
     let place = |n: u64, z: i64, to: &str| {
         format!(r#""p{n}":{{"admits":"a:part","at_mm":[0,2000,{z}],"joins":[{{"to":"{to}"}}]}}"#)

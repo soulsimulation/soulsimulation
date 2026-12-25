@@ -311,6 +311,28 @@ fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
     (one.row).judge(start, had, one.sheets[0], name, true);
 }
 
+/// Three are too few for a sheet. The build says once how many it takes, and says that still while its four places are
+/// looked at one after another, a look round in a pass.
+#[test]
+fn i9142_three_hear_once_how_many_a_sheet_takes() {
+    let few = floor("upper-sheets-few", 3, LIE.len());
+    pass(&few.row.w, Duration::from_secs(60));
+    let mut said: Vec<String> = Vec::new();
+    for part in logged(&few.row.w) {
+        for ev in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if ev.name.as_str() == "souls:member-waiting"
+                && ev.fields.get(&1) == Some(&few.build.to_value())
+            {
+                said.push(format!("{:?}", ev.fields));
+            }
+        }
+    }
+    println!("told:\n{}\nas said:\n{}", few.told().join("\n"), said.join("\n"));
+    let told = few.told();
+    assert!(told.last().is_some_and(|t| t.contains(" together; this build has 3")), "{told:?}");
+    assert!(said.len() <= 3, "said {} times in a minute", said.len());
+}
+
 /// Six lay the upper floor, one sheet after another.
 #[test]
 fn i9142_a_joined_build_lays_its_upper_floor() {
