@@ -2782,6 +2782,7 @@ impl Crew<'_> {
                 .map(|s| (s.body, Carry::place_of(f, k, s.feet)))
                 .collect::<Vec<_>>(),
         )?;
+        eprintln!("n27probe reach held {held:?} node {node:?} middle {middle:?} axis {axis:?} front {} {f:?} back {} {k:?} sides {:?} holds {:?} why {}", show(self.front.body), show(self.back.body), self.sides.iter().map(|s| (show(s.body), s.feet, Carry::place_of(f, k, s.feet))).collect::<Vec<_>>(), holds.iter().map(|h| (show(h.body), h.grip.clone(), h.at)).collect::<Vec<_>>(), r.detail);
         let end = |front: bool| -> R<i64> {
             Ok(match axis {
                 Some(_) => load.places()[usize::from(front)],
