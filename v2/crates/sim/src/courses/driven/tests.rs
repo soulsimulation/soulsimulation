@@ -286,6 +286,34 @@ fn where_there_is_no_way_it_names_the_nearest_place_it_can_come_to() {
     assert!(len([near[0] - 10 * M, near[1] - 5 * M]) < 3 * M, "{near:?}");
 }
 
+/// A point close before a wall, as where a road ends at the foot of a jetty, is ground, and wide enough for a round as wide
+/// as the car; the car has room there in no heading. That is known before any way there is looked for, and the place
+/// named is come to. A point it has room at in one heading, and one with no room anywhere near, are for the search.
+#[test]
+fn a_point_with_no_room_for_it_is_known_before_a_way_is_looked_for() {
+    let stands = |ground: &Ground, to: Xz| {
+        let mut s = Stand::new(ground.clone(), car(), to);
+        (0..1_000).find_map(|_| s.go(8)).expect("it ends")
+    };
+    let wall = yard(60, &[solid(52 * M, 0, M, 15 * M)]);
+    let to = [49_800_000, 0];
+    let mut s = Seek::new(wall.clone(), car(), at(0, 0, 90_000), to);
+    let found = (0..10_000).find_map(|_| s.go(16)).expect("it ends");
+    println!("driven: {} poses asked in vain, {found:?}", s.asked());
+    assert!(!matches!(found, Found::Way(_)), "{found:?}");
+    let near = stands(&wall, to).expect("another place");
+    assert!(len([near[0] - to[0], near[1] - to[1]]) < 4 * M, "{near:?}");
+    assert!(near.iter().all(|v| v % 100_000 == 0), "as it is said");
+    let way = seek(&wall, &car(), at(0, 0, 90_000), near);
+    assert!(matches!(way, Found::Way(_)), "{way:?}");
+    // In the open; in a bay as wide as it needs; and in the middle of a block.
+    let sides = [-1, 1].map(|k| solid(45 * M, k * 6_400_000, 6 * M, 4 * M));
+    assert_eq!(stands(&wall, [20 * M, 0]), None);
+    assert_eq!(stands(&yard(60, &sides), [45 * M, 0]), None);
+    let block = yard(60, &[solid(40 * M, 0, 12 * M, 12 * M)]);
+    assert_eq!(stands(&block, [40 * M, 0]), None);
+}
+
 /// Shut in on wide ground, and a way round a wall. No slice reads more of the ground than its share, so what else is asked
 /// has its turn, and where slices end changes nothing of what is found.
 #[test]

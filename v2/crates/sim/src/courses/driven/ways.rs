@@ -1000,6 +1000,11 @@ impl Search {
         }
     }
 
+    /// Whether the thing has room at the point at all, to be asked first.
+    pub fn stand(&self) -> Stand {
+        self.seek.stand()
+    }
+
     /// Goes on by `slice` poses at most: what it came to, once that is known.
     pub fn go(&mut self, slice: usize) -> Option<Found> {
         if self.over {

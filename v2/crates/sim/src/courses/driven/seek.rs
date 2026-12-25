@@ -151,6 +151,11 @@ impl Seek {
         }
     }
 
+    /// Whether the thing has room at the point at all, to be asked first.
+    pub fn stand(&self) -> Stand {
+        Stand::new(self.ground.clone(), self.make.clone(), self.to)
+    }
+
     /// Goes on by `slice` poses at most, and by [`BLOCKS_A_POSE`] blocks of the ground for each: what it came to, once
     /// that is known. Where a slice ends changes nothing of what is found.
     pub fn go(&mut self, slice: usize) -> Option<Found> {
@@ -740,6 +745,72 @@ impl Seek {
             });
         }
         Some(line)
+    }
+}
+
+/// Whether a thing has room at all at the point it is steered to, asked before any way there is looked for
+/// ([`Stand::go`]): over the free blocks alone a point close before a wall, or at the foot of a jetty, is ground, and
+/// every line there would be tried in vain.
+pub struct Stand {
+    ground: Ground,
+    make: Make,
+    /// The places to judge: the point and close about it, [`Stand::HERE`] of them, then those about it, the nearest first.
+    places: Vec<Xz>,
+    next: usize,
+}
+
+impl Stand {
+    /// How many places count as the point itself.
+    const HERE: usize = 9;
+    /// How far about the point another place is looked for, µm.
+    const ABOUT: i64 = 8_000_000;
+
+    pub fn new(ground: Ground, make: Make, to: Xz) -> Stand {
+        let near = SQUARE / 2 - 10_000;
+        let mut places = vec![to];
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            if (x, z) != (0, 0) {
+                let by = if x != 0 && z != 0 { near * 7 / 10 } else { near };
+                places.push([to[0] + x * by, to[1] + z * by]);
+            }
+        }
+        // To a tenth of a metre, as a place is named to whoever steers.
+        let round = to.map(|v| (v + 50_000).div_euclid(100_000) * 100_000);
+        let most = Stand::ABOUT / SQUARE;
+        let mut about: Vec<(i64, Xz)> = (-most..=most)
+            .flat_map(|x| (-most..=most).map(move |z| [x, z]))
+            .map(|k| [0, 1].map(|i| round[i] + k[i] * SQUARE))
+            .map(|p| (len([p[0] - to[0], p[1] - to[1]]), p))
+            .filter(|(far, _)| (SQUARE / 2..=Stand::ABOUT).contains(far))
+            .collect();
+        about.sort_unstable();
+        places.extend(about.into_iter().map(|(_, p)| p));
+        Stand {
+            ground,
+            make,
+            places,
+            next: 0,
+        }
+    }
+
+    /// Judges `slice` places on. `Some(None)`: a way there is to be looked for. `Some` of a place: it has no room at the
+    /// point whichever way it faces, and that is the nearest where it has room whichever way it comes.
+    pub fn go(&mut self, slice: usize) -> Option<Option<Xz>> {
+        for _ in 0..slice {
+            let Some(&at) = self.places.get(self.next) else {
+                return Some(None);
+            };
+            let room = |yaw| self.ground.clear(&self.make, Pose { at, yaw });
+            if self.next < Stand::HERE {
+                if (0..360_000).step_by(5_000).any(room) {
+                    return Some(None);
+                }
+            } else if (0..360_000).step_by(15_000).all(room) {
+                return Some(Some(at));
+            }
+            self.next += 1;
+        }
+        None
     }
 }
 
