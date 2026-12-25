@@ -3,7 +3,7 @@
 set -eo pipefail
 O=/data/gene/n9; LIVE=5ecdeeb2b187eb5838f6ce2b619badea3fe437a3; HERE=$PWD; W=$O/work/live; R=$O/runs/versions; mkdir -p "$O/work" "$R"
 T() { echo "== $1 $(date -u +%T) load $(cut -d' ' -f1 /proc/loadavg)"; }
-git worktree prune; rm -rf "$W"; git worktree add -q --detach "$W" $LIVE
+rm -rf "$W"; git worktree add -q --detach "$W" $LIVE
 trap 'cd "$HERE"; git worktree remove --force "$W"' EXIT
 F=$O/facts-live; mkdir -p "$F"
 if [ ! -f "$F/eden.spots.json" ]; then
