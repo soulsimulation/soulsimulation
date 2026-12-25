@@ -658,6 +658,12 @@ fn reaches(host: &mut dyn Host, s: Vec3) -> bool {
     matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
 }
 
+/// TRIAL: which rules are changed (N42R, bits).
+pub fn off() -> u32 {
+    static A: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *A.get_or_init(|| std::env::var("N42R").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
 /// Whether link `link` lets `who` in now.
 fn let_in(host: &dyn Host, link: Id, who: Id) -> bool {
     host.read(link)
@@ -751,6 +757,13 @@ impl Route {
             };
             // One nearer its own link's end than this walker is not held by it.
             let own = Some(l) == leg.link;
+            let from = self.landed.map(|m| len([m.x - leg.to.x, m.z - leg.to.z]));
+            match off() & 3 {
+                1 if own && from.is_none() => return false,
+                2 if own && from.is_none_or(|d| d > 2 * room) => return false,
+                3 if own => return false,
+                _ => {}
+            }
             let Some(to) = (if own { Some(leg.to) } else { self.landed }) else {
                 return false;
             };

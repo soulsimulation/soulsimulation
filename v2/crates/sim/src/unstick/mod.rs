@@ -825,6 +825,14 @@ struct Clock {
     moved: bool,
 }
 
+impl Walker {
+    /// A reroute led it away from the leg's end `to`, where its clock stood at `clock`.
+    fn leaves(&mut self, to: Vec3, clock: Clock) {
+        self.left.retain(|l| l.0 != to);
+        self.left.push((to, clock));
+    }
+}
+
 impl Clock {
     fn new(leg: usize, now: Micros) -> Clock {
         Clock {
@@ -920,6 +928,13 @@ impl Clock {
             (self.moved, self.best, self.mark) = (true, UNSET, UNSET);
         }
     }
+
+    /// This clock going on at `now` on leg `leg`, the walker at `here`: back at the leg's end a reroute led it away from.
+    fn back(mut self, leg: usize, now: Micros, here: [i64; 2]) -> Clock {
+        self.rerouted();
+        (self.leg, self.from, self.at, self.turned) = (leg, here, now, false);
+        self
+    }
 }
 
 /// The distance between two points (x and z µm), µm; [`i64::MAX`] past that (no input overflows).
@@ -942,6 +957,9 @@ struct Walker {
     legs: Vec<Leg>,
     leg: usize,
     carried: bool,
+    /// Each leg's end a reroute led it away from, and its clock there: led round over a link and back to it, the walk is
+    /// on no new leg (#10258).
+    left: Vec<(Vec3, Clock)>,
 }
 
 /// A body the ladder steps on its own ground: a still one stepped aside ([`Ladder::make_way`]), each tick's step guarded
@@ -1101,11 +1119,14 @@ impl Ladder {
         (w.legs, w.leg) = (legs, 0);
         if let (Some(c), Some(first), Some(_)) = (
             self.clocks.get_mut(&who),
-            w.legs.first(),
+            w.legs.first().copied(),
             runner.controller.body(who),
         ) {
             c.leg = 0;
             if old.is_none_or(|l| l.to != first.to) {
+                if let Some(old) = old {
+                    w.leaves(old.to, *c);
+                }
                 c.rerouted();
             }
         }
@@ -1125,6 +1146,7 @@ impl Ladder {
                 legs,
                 leg: 0,
                 carried: false,
+                left: Vec::new(),
             },
         );
     }
@@ -1851,13 +1873,17 @@ impl Ladder {
                 .filter(|&(n, _, to)| n == node_of(&body) && to == Some(end))
                 .map(|(_, c, _)| c);
             let fresh = Clock::new(wleg, now);
-            let c = self.clocks.entry(who).or_insert(fresh);
+            // Back at the leg's end a reroute led it away from, its clock goes on (#10258): else one led round over a
+            // deck and back to where it had stood would begin again each time, for ever.
+            let left = w.left.iter().find(|l| l.0 == leg.to);
+            let next = left.map_or(fresh, |l| l.1.back(wleg, now, here));
+            let c = self.clocks.entry(who).or_insert(next);
             // A new leg, or a queue that moved, starts the clock again.
             let moved = waits
                 .and_then(|(l, _)| town.moved(l))
                 .is_some_and(|m| m > c.at);
             if c.leg != wleg || moved {
-                *c = fresh;
+                *c = if moved { fresh } else { next };
                 c.seen(now, here, aim, end);
                 if let Some(f) = runner.fields.get_mut(&who) {
                     f.remove(&F_SHOULDER);
@@ -1989,10 +2015,11 @@ impl Ladder {
                 if let (false, Some(c), Some(w)) = (
                     self.served,
                     self.clocks.get_mut(&who),
-                    self.walkers.get(&who),
+                    self.walkers.get_mut(&who),
                 ) {
                     c.leg = 0;
                     if w.legs[0].to != leg.to {
+                        w.leaves(leg.to, *c);
                         c.rerouted();
                     }
                 }
