@@ -1,8 +1,14 @@
 //! Things that stood through each other before a change, and how the two stood (#10415). An imported world has such
 //! pairs from its first day, and an edit that moves one of them away is no reason to keep it away: where an undo has the
 //! two stand again exactly as they stood, neither has come into the other's way.
+//!
+//! The open ground is one of such a pair too, with what stood where it had no terrain yet (#10541): an undo takes ground
+//! from under nothing that stands on it by now ([`from_under`]), but what stood over none before may do so again.
 
 use super::*;
+use crate::ground::open::standing_on;
+use crate::ground::scene::{Terrain, tile_key};
+use replica::apply::Replica;
 use replica::pose::{Frame, Pose};
 
 /// Pairs of things that stood through each other, each with how the two stood: of each, the pose of it and of what it is
@@ -67,6 +73,12 @@ pub fn stood(before: &Tree, ground: Id, part: &Part) -> Stood {
     let Some(ga) = before.handle(ground) else {
         return out;
     };
+    if let Some((side, laid)) = laid(before, ground, part) {
+        for id in standing_on(before, ground, (side, &laid)).unwrap_or_default() {
+            let pair = [ground.min(id), ground.max(id)];
+            out.0.entry(pair).or_default().extend(poses(before, pair));
+        }
+    }
     let changed = crate::ground::changed(before, part).into_iter();
     let changed: BTreeSet<Id> = changed.filter(|id| *id != ground).collect();
     // Each with the outermost thing that takes it along, its shape and the bounds of that.
@@ -127,4 +139,60 @@ pub fn stood(before: &Tree, ground: Id, part: &Part) -> Stood {
         }
     });
     out
+}
+
+/// The tiles, `side` µm a side, that `part` gives the open ground `ground` where it has none on `before`: none when there
+/// are no such, or it has no terrain yet.
+fn laid(before: &Tree, ground: Id, part: &Part) -> Option<(i64, BTreeSet<(i64, i64)>)> {
+    let changes = part.effects.iter().flat_map(|e| match &e.body {
+        Body::Changes(cs) => cs.as_slice(),
+        _ => &[],
+    });
+    let rows = changes.flat_map(|c| match &c.change {
+        Change::Rows {
+            node, field, rows, ..
+        }
+        | Change::Set {
+            node,
+            field,
+            to: Value::Array(rows),
+            ..
+        } if *node == ground && *field == F_TILES => rows.as_slice(),
+        _ => &[],
+    });
+    let mut laid: BTreeSet<(i64, i64)> = rows.filter_map(tile_key).collect();
+    if laid.is_empty() {
+        return None;
+    }
+    let (side, was) = Terrain::keys(before, ground).ok()??;
+    for tile in &was {
+        laid.remove(tile);
+    }
+    (!laid.is_empty()).then_some((side, laid))
+}
+
+/// The first thing that stands on a tile which `part` takes off the open ground `ground` of `copy`, once it has: none where
+/// it takes none off. Not one that stood so before that ground was laid (`stood`), nor a body among `bodies`, which the
+/// guard judges.
+pub fn from_under(
+    copy: &Replica,
+    ground: Id,
+    part: &Part,
+    (stood, bodies): (&Stood, &[Id]),
+) -> Result<Option<Id>, String> {
+    let Some((side, was)) = Terrain::keys(copy.tree(), ground)? else {
+        return Ok(None);
+    };
+    let mut after = copy.tree().frozen();
+    after.apply(copy.header(), part).map_err(|r| r.detail)?;
+    let mut gone: BTreeSet<(i64, i64)> = was.into_iter().collect();
+    for tile in Terrain::keys(&after, ground)?.map_or(Vec::new(), |(_, now)| now) {
+        gone.remove(&tile);
+    }
+    if gone.is_empty() {
+        return Ok(None);
+    }
+    let on = standing_on(&after, ground, (side, &gone))?;
+    let new = |id: &Id| !bodies.contains(id) && !stood.again(&after, *id, ground);
+    Ok(on.into_iter().find(new))
 }
