@@ -1,0 +1,21 @@
+// What a page's frames do while its pictures are packed (#10595): a world as any visitor opens it, with a branch's build laid over it
+// (../serve.mjs). It rests, then packs, then rests again; the frames of the three are compared. Nothing is written, nobody is signed in.
+//   node tools/look-proof/packed/frames.mjs --world <address> --dist <build of apps/web> --out <folder> [--rest 15] [--most 240]
+import { mkdirSync, writeFileSync } from 'node:fs'; import { loadavg } from 'node:os'; import { join, resolve } from 'node:path'; import { parseArgs } from 'node:util';
+import { browsersPath, launchArgs, resolvePlaywright } from '../../playtest/lib/platform.mjs'; import { serveBuild } from '../serve.mjs';
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, dist: { type: 'string' }, out: { type: 'string' }, rest: { type: 'string', default: '15' }, most: { type: 'string', default: '240' } } });
+const out = resolve(o.out), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...a); mkdirSync(out, { recursive: true }); browsersPath();
+const browser = await resolvePlaywright().chromium.launch({ args: launchArgs().args }), end = setTimeout(() => { say('ended: took too long'); process.exit(3); }, (Number(o.most) + 200) * 1000);
+const sum = (l) => { const s = [...l].sort((a, b) => a - b), at = (q) => +(s[Math.floor(q * (s.length - 1))] ?? NaN).toFixed(1); return { frames: s.length, middle: at(0.5), of100: at(0.99), longest: at(1), over20: s.filter((x) => x > 20).length, over34: s.filter((x) => x > 34).length, over60: s.filter((x) => x > 60).length }; };
+try {
+  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, serviceWorkers: 'block' }), served = await serveBuild(ctx, { world: o.world, dist: resolve(o.dist) }), p = await ctx.newPage(), errors = []; p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
+  await p.addInitScript(() => { let s; Object.defineProperty(window, '__packedPictures', { get: () => s, set: (v) => { s = v; v.hold = true; } }); const F = (window.__frames = { list: [], was: 0 }); const f = (t) => { if (F.was) F.list.push(t - F.was); F.was = t; requestAnimationFrame(f); }; requestAnimationFrame(f); });
+  await p.goto(`${o.world}?tex=packed&appcdn=0`, { waitUntil: 'commit', timeout: 60_000 }); await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { timeout: 120_000 }); say('card gone', served.fromBuild, 'files from the build');
+  const state = () => p.evaluate(() => { const s = window.__packedPictures; return s && { ...s, say: s.say.length }; }), take = () => p.evaluate(() => window.__frames.list.splice(0));
+  let was = -1, since = Date.now(); const begun = Date.now(); while (Date.now() - begun < 90_000) { const n = (await state())?.waiting ?? -1; if (n !== was) { was = n; since = Date.now(); } if (Date.now() - since > 8000) break; await sleep(500); }
+  say('at rest', JSON.stringify(await state())); const card = await p.evaluate(() => { const g = document.createElement('canvas').getContext('webgl2'), e = g?.getExtension('WEBGL_debug_renderer_info'); return e && g.getParameter(e.UNMASKED_RENDERER_WEBGL); });
+  const r = { card, load: loadavg(), phases: {} }; await take(); await sleep(Number(o.rest) * 1000); r.phases.before = sum(await take());
+  const from = Date.now(); await p.evaluate(() => { if (window.__packedPictures) window.__packedPictures.hold = false; }); let s; while (Date.now() - from < Number(o.most) * 1000) { await sleep(500); s = await state(); if (!s?.busy) break; } r.packedInS = +((Date.now() - from) / 1000).toFixed(1); r.phases.packing = sum(await take());
+  await sleep(Number(o.rest) * 1000); r.phases.after = sum(await take()); r.said = await state(); r.errors = errors.slice(0, 8); r.loadAfter = loadavg();
+  writeFileSync(join(out, 'frames.json'), JSON.stringify(r, null, 1)); await p.screenshot({ path: join(out, 'frames.png') }).catch(() => {}); say(JSON.stringify(r, null, 1));
+} catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 600)); process.exitCode = 1; } finally { clearTimeout(end); await Promise.race([browser.close().catch(() => {}), sleep(8000)]); process.exit(); }

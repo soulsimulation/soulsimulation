@@ -31,8 +31,9 @@ export const nextPart = (now: number, ms: number): number => (ms > TAKES ? Math.
 const SMALLEST = 128 * 128;
 
 /** What happened so far (probes): pictures packed, left plain and why, bytes freed on the card; the longest time the page spent
- *  on one part and on taking an answer, and the longest the card took for a part, in ms; blocks a part now. */
-export const packedStats = { packed: 0, freed: 0, left: {} as Record<string, number>, back: 0, partMs: 0, cardMs: 0, blocks: 0, answerMs: 0, waiting: 0, busy: false, say: [] as unknown[],
+ *  on one part and on taking an answer, and the longest the card took for a part, in ms (partsMs, answersMs: all
+ *  together); blocks a part now. */
+export const packedStats = { packed: 0, freed: 0, left: {} as Record<string, number>, back: 0, partMs: 0, partsMs: 0, cardMs: 0, blocks: 0, answerMs: 0, answersMs: 0, waiting: 0, busy: false, say: [] as unknown[],
   /** For a proof: blocks a frame, when it does not want to wait; and nothing is packed yet, so that it can look first. */ part: 0, hold: false };
 if (typeof window !== 'undefined') (window as unknown as { __packedPictures?: unknown }).__packedPictures = packedStats;
 const leave = (why: string) => { packedStats.left[why] = (packedStats.left[why] ?? 0) + 1; };
@@ -103,7 +104,7 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (!fence) return leave('answer'); gl.flush();
       for (let i = 0; gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED; i++) { if (i > 600 || !still()) { gl.deleteSync(fence); return leave(i > 600 ? 'answer' : 'gone'); } yield false; }
       gl.deleteSync(fence);
-      const t0 = performance.now(), came = packer.closeness(task); packedStats.answerMs = Math.max(packedStats.answerMs, performance.now() - t0);
+      const t0 = performance.now(), came = packer.closeness(task), held = performance.now() - t0; packedStats.answerMs = Math.max(packedStats.answerMs, held); packedStats.answersMs += held;
       const close = closeEnough(came); if (packedStats.say.length < 2000) packedStats.say.push({ w, h, shown, close, levels: came.map((x) => [+x.dB.toFixed(1), +x.far.toFixed(4)]) });
       if (!close) { never.add(plain); return leave('close'); }
       const w8 = ways.get(plain) ?? new Map<string, Packed>(); ways.set(plain, w8); w8.set(way, p);
@@ -140,7 +141,7 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
       if (done) { const t = queued.values().next().value; if (t) { queued.delete(t); packedStats.waiting = queued.size; job = one(t); } else job = null; }
     } catch (e) { leave('error'); console.warn('pictures stay plain', e); if (!job) { queued.clear(); ended = true; } job = null; }
     if (touched) renderer.resetState();
-    packedStats.partMs = Math.max(packedStats.partMs, performance.now() - t0);
+    const spent = performance.now() - t0; packedStats.partMs = Math.max(packedStats.partMs, spent); packedStats.partsMs += spent;
     packedStats.busy = !!job || !!queued.size; if (packedStats.busy) next();
   }
 
