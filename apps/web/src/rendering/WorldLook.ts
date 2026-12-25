@@ -310,6 +310,17 @@ export class WorldPost {
     const shift = renderer.getPixelRatio() >= 1.5 ? 2 : 1, hw = Math.max(1, w >> shift), hh = Math.max(1, h >> shift), small = () => { const t = new THREE.WebGLRenderTarget(hw, hh, { depthBuffer: false, type: THREE.UnsignedByteType }); t.texture.generateMipmaps = false; t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; return t; };
     this.target = target; this.aoTarget = small(); this.blurTarget = small();
   }
+  /** Asks for the programs of its own passes, as render() will need them, and waits for none. Nothing in the scene names them, so whoever asks for
+   *  the scene's programs asks for these too: first asked for in the first picture, they wait behind the first draws of everything in it. */
+  ask(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
+    if (this.failed) return;
+    const previous = renderer.getRenderTarget(), { material } = this.quad;
+    try {
+      this.ensure(renderer, sceneFinish.has(scene));
+      // three makes a program for the kind of target that is set: each with the one it draws into
+      for (const [pass, target] of [[this.ao, this.aoTarget], [this.blur, this.blurTarget], [this.composite, previous]] as const) { this.quad.material = pass; renderer.setRenderTarget(target); renderer.compile(this.quadScene, this.quadCamera); }
+    } catch { /* render() asks again, and says what is wrong */ } finally { this.quad.material = material; renderer.setRenderTarget(previous); }
+  }
   /** Draw scene through the look pass; falls back to a plain draw (and stays there) if a target cannot be made. */
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
     if (this.failed || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera) { renderer.render(scene, camera); return; }

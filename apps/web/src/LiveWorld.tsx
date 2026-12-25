@@ -57,7 +57,7 @@ import {movedBodies} from './v2-engine/moved-bodies.ts';
 import {recordedCarriers,carrierPoses} from './ride-carriers.ts';
 import {WorldShadowDetail} from './WorldShadowDetail.ts';
 import {WorldPlaceActivity} from './WorldPlaceActivity.ts';
-import {installLookToneCurve,installMaterialDetail,setMaterialDetail,lookSettings,lookExposure,WorldPost} from './rendering/WorldLook.ts';
+import {installLookToneCurve,installMaterialDetail,setMaterialDetail,lookSettings,lookExposure,WorldPost} from './rendering/WorldLook.ts';import {PictureThrough} from './rendering/picture-through.ts';import {arrivalGate} from './gen-mesh/lazy-assets.ts';
 import {LookSwitch,dressing,hourOfDay} from './rendering/look/first-load.ts';
 import {installNightLighting,setNightLightStrength,nightLightStrength} from './WorldNightLights.ts';
 import type {createEdenHouseWindows} from '../../../mars/viewer/app/engine-view/content/assets/eden-expansion-assets/eden-house-windows.ts';
@@ -975,6 +975,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       return {souls:[...context.current.sim.conn.replica.souls.values()].flatMap(x=>{const p=at(e[x.entityId]?.p);return p?[{id:x.id,entityId:x.entityId,name:x.name,p,yaw:e[x.entityId]?.yaw??0}]:[];}),places:(controlsApi.current?.locations()??[]).map(l=>({name:l.label,p:l.p,target:l.target})),things:Object.entries(e).flatMap(([id,v])=>{const p=at(v?.p);return p?[{id,p}]:[];})};};
     const renderWhere=new URLSearchParams(location.search).get('render')==='1';if(renderWhere)(window as unknown as {edenWhere?:unknown}).edenWhere=where;
     const eyes=WorldEyes.fromSearch(location.search,{renderer,camera,scene,body:id=>people?.bodyObject(id)??floaters.object(id)??standIns.getObjectByName(id)??null,souls:()=>[...context.current.sim.conn.replica.souls.values()].map(x=>x.entityId),overlays:()=>[speechLayer.group,ring,fading.group,hover.marker],tick:()=>shown.current.tick,ready:()=>sceneSettled&&drawnTick.current!==null,where});
+    // #10212: the cover goes once the graphics card is through with the picture under it, look on or off; phones, pictures (`?shot`) and a Soul's eyes as before
+    const through=shotMode||eyes||quality.tier==='phone'?null:new PictureThrough(renderer.getContext() as WebGL2RenderingContext);if(through)arrivalGate.watch();
     const officeGuardFrom=new THREE.Vector3(),authoredBoundaries=new WorldAuthoredBoundaries();
     const shadowTurns=new ShadowTurns();
     let liveAt:number|null=null;  // when this view first drew a live frame
@@ -987,6 +989,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(!active())return;
       await lookNext.scan(scene);if(!active())return;  // its code first, if it is on its way: programs are linked once
       if(!shotMode&&!eyes&&lookNext.asksItself())return;  // #10212: its first frames ask for what is in view, behind the card
+      post?.ask(renderer,scene);  // #10212: before the scene's: they are few and short, and the first picture needs every one
       await compileSceneAsync(renderer,scene,camera,3000,owner?.abort.signal??abort.signal);
       if(owner&&active())await warmReadyProgramMetadata(renderer,active,owner.abort.signal);
     };
@@ -1448,7 +1451,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(geometry.backdropDetailPending&&(!initialGate||initialGate.snapshot().stage==='ready'))geometry.backdropDetailWhenSettled(loader,now);  // W3: the campus's exact furniture after arrival
       if(look.enabled&&entityLayer.active&&!expansion){if(look.follow)light.follow(controls.target,camera.position);renderer.toneMappingExposure=lookExposure(light.daylight,look.nightExposure);}
       if(lookNext.look?.on&&!holdDraw&&!expansion)lookNext.look.frame({camera,light,daylight:light.daylight,night:nightLightStrength(),hour:hourOfDay(light.clock),dt:step,seconds:atmosphereSeconds,target:controls.target,groundHeight:entityLayer.groundPeek,shot:shotMode});
-      const rests=!holdDraw&&!expansion&&!!lookNext.look?.on&&lookNext.look.rest();  // #10212: behind the card, the graphics card is still at the last new programs
+      const rests=!holdDraw&&!expansion&&!!lookNext.look?.on&&lookNext.look.rest()||!arrivalCardDone&&!!through?.waits(now);  // #10212: behind the card, the graphics card is still at the last new programs
       if(adaptive&&entityLayer.active&&!eyes)if(rests)adaptive.undrawn();else adaptive.frame(now);const draw=()=>{diagnostics.beginRender(renderer);sunCache?.prepare(renderer.shadowMap.autoUpdate||renderer.shadowMap.needsUpdate);if(!eyes)entityLayer.cull(camera,renderer.domElement.clientHeight,renderer.shadowMap.autoUpdate||renderer.shadowMap.needsUpdate,sunCache?.cullCamera??light.sun.shadow.camera);if(distanceDetail&&!eyes)distanceDetail.apply(scene,camera,renderer.domElement.clientHeight,entityLayer.freezeSettled?entityLayer.staticRevision:undefined);if(meshLod&&!eyes)meshLod.apply(scene,camera,renderer.domElement.clientHeight);if(farStandIns&&!eyes)farStandIns.apply(scene,camera,renderer.domElement.clientHeight);try{if(!eyes?.render()){if(post&&entityLayer.active)post.render(renderer,scene,camera);else renderer.render(scene,camera);}}finally{farStandIns?.restore();meshLod?.restore();distanceDetail?.restore();entityLayer.uncull();diagnostics.endRender();}};
       if(!eyes)shadowTurns.next(renderer.shadowMap,light.sun,quality.shadowEvery);  // the shadow map every n-th frame, and hardly ever while the sun gives nothing
       if(!waterDetailOff&&!holdDraw)try{waterDetail.applyUnderwater(scene,camera,renderer.domElement);}catch{}  // a camera under the water: gradual fog and tint (restored after the draw)
@@ -1498,7 +1501,9 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         // on a 4x phone: the town appeared ~1.5 s after the card) and the compile below covers its lights
         if(context.current.edenExpansion){const until=performance.now()+15_000;while(expansionWantedNow!==false&&!expansionFailed&&!past.current&&!expansion?.group.visible&&performance.now()<until){await new Promise(r=>setTimeout(r,100));if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;}}
         await prepareStaticRendering();if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;await compileInitialPrograms();})();void prepared.then(()=>{if(!abort.signal.aborted&&initialGate===gate)gate.preparationComplete(gate.generation);},()=>{if(!abort.signal.aborted&&initialGate===gate)gate.preparationFailed('Rendering preparation');});}
-      if (!renderer.getContext().isContextLost()) {if(at.take&&!holdDraw&&!lookNext.waiting&&initialGate?.snapshot().stage==='first-frame')initialGate.firstFrame(initialGate.generation);drawnTick.current = at.take&&initialGate?.snapshot().stage==='ready' ? at.tick : null;if(drawnTick.current!==null){arrivalMark('first-live-frame');liveAt??=now;}}
+      if (!renderer.getContext().isContextLost()) {const whole=at.take&&!holdDraw&&!lookNext.waiting,first=initialGate?.snapshot().stage==='first-frame';
+        if(through&&whole&&!arrivalCardDone){if(!rests&&(first||arrivalGate.complete()))through.drawn(arrivalGate.standing(),now);arrivalGate.throughWith(through.seen);}
+        if(initialGate&&whole&&first&&(!through||arrivalCardDone||through.seen>=0))initialGate.firstFrame(initialGate.generation);drawnTick.current = at.take&&initialGate?.snapshot().stage==='ready' ? at.tick : null;if(drawnTick.current!==null){arrivalMark('first-live-frame');liveAt??=now;}}
       // A paused seek is a discrete displayed moment. Publish its first drawn
       // frame immediately; moving playback retains the existing 250ms cadence.
       const pausedFrameChanged = !!past.current && !past.current.playing &&
