@@ -66,7 +66,8 @@ fn ids(op: &mut Op) -> impl Iterator<Item = &mut Id> {
         Op::Move { node, .. }
         | Op::Set { node, .. }
         | Op::Remove { node }
-        | Op::Rows { node, .. } => {
+        | Op::Rows { node, .. }
+        | Op::RowsOut { node, .. } => {
             vec![node]
         }
         Op::Doorway {
@@ -143,6 +144,11 @@ impl Closed {
                     ..
                 }
                 | Op::Rows {
+                    node: Ref::Node(id),
+                    field,
+                    ..
+                }
+                | Op::RowsOut {
                     node: Ref::Node(id),
                     field,
                     ..
