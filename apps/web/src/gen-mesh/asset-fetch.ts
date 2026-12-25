@@ -33,10 +33,10 @@ async function decodeImages(buf, n) {
   } catch (e) { return []; }
 }
 // Header waits include the native connection queue shared with page asset downloads; allow a finite minute.
-// #10596: a request that hangs is asked for again beside it after 4 s, but only once the host has been silent that long:
-// while it sends anything, a file is waiting its turn on a slow line. A file that waits QUEUE_MS is asked for in any case.
-// The browser's cache holds a second request for the same address back until the first has its answer (up to 20 s), and
-// when that one is cut off, throws away the copy the first is writing. So the second goes past the cache (no-store).
+// #10596: a request that hangs is asked for again beside it after 4 s, but only once its host has been silent that long:
+// while the host sends anything, a file is waiting its turn on a slow line. After QUEUE_MS it is asked for in any case.
+// Chromium's cache holds a second request for the same address back for up to 20 s, and cutting that one off throws away
+// the copy the first is writing. So the second goes past the cache (no-store), and the first's copy stays.
 // Body deadlines measure twelve seconds of inactivity,
 // not total transfer time, so a slow connection that keeps delivering bytes can finish without a size/quality change.
 const HEDGE_MS = 4000, QUEUE_MS = 20000, HEADER_WAIT_MS = 60000, STALL_MS = 12000;
