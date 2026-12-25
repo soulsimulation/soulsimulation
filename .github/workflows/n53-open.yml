@@ -2,7 +2,7 @@
 name: n53-open
 on: { push: { branches: [trial/n53-open] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: n53-open, cancel-in-progress: true }
+concurrency: { group: n53-open, cancel-in-progress: false }
 env:
   BRAIN_MODE: fake
   CARGO_INCREMENTAL: '0'
@@ -19,11 +19,7 @@ jobs:
       matrix:
         include:
           - { what: main, sha: 530fe39048ca44384d2ff0c5806222c7a956d136 }
-          - { what: arrival-and-drop, sha: 408940799d8a5860ce0715be937def0054ad7341 }
-          - { what: edits-cost-less, sha: 6d52f808f04c2dbba5dd027dc8eabb70f9ab48b5 }
-          - { what: early-rows-page, sha: 41d6fc42364dc2007ab8c1b63a10002c4bb51d14 }
-          - { what: recolour, sha: e1ef2fd400534821d963aea8d34b033e83842291 }
-          - { what: early-rows-engine, sha: ff746522696dae3d91083b2380665b3ce54f67e5, own: yes }
+          - { what: edges, sha: 3bbb57f050e64014dbdb8dd0becbba9dfe129d78 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
@@ -59,7 +55,7 @@ jobs:
           export V2_REPLICA_PKG=$O/pkg; pnpm build 2>&1 | tail -3; npm ci --prefix v2/web --no-audit --no-fund | tail -1; (cd v2/web && npx vite build --logLevel warn); ls "$O/bin"
       - name: The three worlds
         run: |
-          O=$RUNNER_TEMP/p2; export ROOT=$PWD V2_BIN=$O/bin V2_REPLICA_PKG=$O/pkg V2_WEB=$PWD/v2/web/dist; R=0
+          O=$RUNNER_TEMP/p2; export ROOT=$PWD V2_BIN=$O/bin V2_REPLICA_PKG=$O/pkg V2_WEB=$PWD/v2/web/dist EDGE=1; R=0
           for w in mars-two eden-2026 littlemartians-two; do node --max-old-space-size=5000 .local/trial/.github/n53/open.mjs $w "$RUNNER_TEMP/pics" 2>&1 | cut -c1-1400 || R=1; done; exit $R
       - if: ${{ !cancelled() }}
         name: Pictures

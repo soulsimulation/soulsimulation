@@ -13,7 +13,7 @@ try {
   say('world stands');
   const { args } = launchArgs({ gpu: 'swiftshader' });
   browser = await resolvePlaywright().chromium.launch({ headless: true, args: [...args, '--disable-dev-shm-usage', '--ignore-gpu-blocklist'], timeout: 120_000 });
-  const page = await (await browser.newContext({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 1, locale: 'en-US' })).newPage();
+  const page = await (await browser.newContext({ viewport: process.env.EDGE ? { width: 1000, height: 625 } : { width: 640, height: 400 }, deviceScaleFactor: 1, locale: 'en-US' })).newPage();
   page.on('pageerror', (e) => wrong.push(String(e.stack ?? e).slice(0, 600)));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) wrong.push(`console: ${m.text().slice(0, 400)}`); });
   page.on('response', (r) => { if (r.status() >= 400) missing.push(`${r.status()} ${new URL(r.url()).pathname}`); });
@@ -24,6 +24,18 @@ try {
   let s = await state(); for (let i = 0, was = -1; i < 40 && s.drawn !== was; i++) { was = s.drawn; await sleep(10_000); s = await state(); }
   await sleep(20_000); s = await state();
   await page.screenshot({ path: join(out, `${name}.png`), timeout: 180_000 });
+  // the land's own edge and the ground beyond it, on two sides: from above, by a walker's eye, and right over the edge
+  if (process.env.EDGE) for (const n of ['e', 's']) {
+    const [x0, z0, x1, z1] = await page.evaluate(() => window.__soulsEntity.layer.groundExtent()), edge = n === 'e' ? x1 : z1, along = Math.round((n === 'e' ? z0 + z1 : x0 + x1) / 2 - 90);
+    // the page's own way of flying somewhere takes the view from the director
+    say('taken', await page.evaluate(([e, a, n]) => { const [x, z] = n === 'e' ? [e - 40, a] : [a, e - 40], detail = { x, y: window.__soulsEntity.layer.groundAt(x, z) ?? 0, z, distance: 150, taken: false }; window.dispatchEvent(new CustomEvent('sim:fly-to', { detail })); return detail.taken; }, [edge, along, n])); await sleep(8000);
+    for (const [how, inside, up, ahead, o] of [['above', 120, 150, 0, 0], ['near', 14, 2.2, 60, 10], ['over', 4, 14, 6, 4]]) {
+      const set = () => page.evaluate(([edge, along, n, inside, up, ahead, o]) => { const s = window.__soulsEntity, L = s.layer, P = (e, a) => n === 'e' ? [e, a] : [a, e], [x, z] = P(edge - inside, along), [tx, tz] = P(edge + o, along + ahead), y = L.groundAt(x, z) ?? 0;
+        s.controls.maxDistance = 9000; s.controls.target.set(tx, L.groundAt(...P(edge - 1, along + ahead)) ?? y, tz); s.camera.position.set(x, y + up, z); s.camera.lookAt(s.controls.target); s.controls.update?.(); return [x, y + up, z].map(Math.round); }, [edge, along, n, inside, up, ahead, o]);
+      await set(); await sleep(12_000); await set(); await sleep(3000); say('edge', n, how, JSON.stringify(await set())); await sleep(1500);
+      await page.screenshot({ path: join(out, `${name}-edge-${n}-${how}.png`), timeout: 180_000 });
+    }
+  }
   if (await page.getByText('Something went wrong').count()) wrong.push('the page says that something went wrong');
   if (!(s.shown > 0)) wrong.push('nothing drawn');
   if (s.error) wrong.push(`the layer's last error: ${s.error}`);
