@@ -3412,7 +3412,7 @@ mod tests {
             audience: Audience::Everyone,
             fields: fields.iter().cloned().collect(),
         };
-        let (no, one) = (Value::Bool(false), Value::Uint(1));
+        let (no, one) = (Value::Uint(0), Value::Uint(1));
         let mug = Value::Text(Name::new("eden:coffee_mug").unwrap());
         let row = || vec![Value::Array(vec![one.clone(), one.clone()])];
         let new = Ref::New(1);
@@ -3531,7 +3531,7 @@ mod tests {
                 "a new thing, locked and marked",
                 vec![place(
                     BOX,
-                    &[(LOCKED, Value::Bool(true)), (F_ACCESS, one.clone())],
+                    &[(LOCKED, one.clone()), (F_ACCESS, one.clone())],
                 )],
                 Ok(()),
             ),
