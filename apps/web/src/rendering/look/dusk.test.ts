@@ -66,7 +66,7 @@ void test('the sun\'s light, and every shadow with it, is gone once the disc is 
   (globalThis as { location?: unknown }).location ??= new URL('https://world.test/');   // the page's code reads its own address
   const { Daylight } = await import('../../daylight.ts'), light = new Daylight(new THREE.Scene()); light.setNightLighting(true); setEquatorSun(true);
   try {
-    const at = (time: string, from: number) => { light.setLookScale(1, 1, 1); light.update(`2026-06-21T${time.length > 5 ? time : `${time}:00`}`); const page = light.sun.intensity; light.setLookScale(sunLeft(light.elevation, from), 1, 1); return { page, look: light.sun.intensity, height: light.elevation! }; };
+    const at = (time: string, from: number) => { const clock = `2026-06-21T${time.length > 5 ? time : `${time}:00`}`; light.setLookScale(1, 1, 1); light.update(clock); const page = light.sun.intensity; light.setLookScale(sunLeft(light.elevation, from), 1, 1); light.update(clock); return { page, look: light.sun.intensity, height: light.elevation! }; };
     for (const time of ['12:00', '17:10', '17:45', '17:56']) { const { page, look } = at(time, 1); assert.equal(look, page, time); }
     for (const time of ['18:12', '18:24', '18:36', '18:48']) { const { page, look, height } = at(time, 1); assert.ok(height < 0 && page > 0.1, `${time}: the page's own sun still shines (${page.toFixed(2)})`); assert.equal(look, 0, time); assert.equal(at(time, 0).look, page); }
     // its last degree takes four minutes: no half minute of them takes a step one sees
