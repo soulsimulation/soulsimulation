@@ -82,7 +82,7 @@ export class ViewCopies {
     camera.updateMatrixWorld(); this.look(camera); this.camera = camera;
     for (const k of this.kinds.values()) {
       const m = k.mesh; if (!m.visible || !m.parent) continue;
-      this.sort(k); s.kinds++; s.copies += k.count; s.drawn += k.kept; s.spared += (k.count - k.kept) * k.triangles;
+      this.sort(k); s.kinds++; s.copies += k.count; s.drawn += k.kept;
     }
   }
   /** Right after it, also when drawing failed. */
@@ -115,6 +115,7 @@ export class ViewCopies {
     const m = k.mesh; if (k.whole || k.kept === k.count || !this.current(k)) return;
     k.whole = { matrix: m.instanceMatrix, colour: m.instanceColor, count: m.count };
     m.instanceMatrix = k.matrix; m.instanceColor = k.colour; m.count = k.kept;
+    this.stats.spared += (k.count - k.kept) * k.triangles;   // here: three may leave out all of them by itself
   }
   private back(k: Kind) {
     const w = k.whole; if (!w) return; k.whole = null;
