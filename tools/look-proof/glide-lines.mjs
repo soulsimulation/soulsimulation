@@ -41,6 +41,10 @@ export const PLACES = {
   'eden-2026': { avenue: [[-60, 1.7, 90.5], [200, 1.7, 90.5]], road: [[105, 2.4, -36], [105, 2, 300]], over: [[-100, 40, 110], [20, 0, 40]] },
   'mars-two': { camp: [[-60, 1.7, 62], [10, 1.7, 2]], over: [[-160, 45, 160], [0, 0, 0]] },
 };
+// #10772: sheets that lie a little up and throw a shadow, and borders between land and paving.
+export const SHEETS = {
+  'eden-2026': { pitchedge: [[89.5, 1.5, 110], [86, 0, 107]], pitchcorner: [[92, 2.2, 101], [85, 0, 97]], path: [[-56, 2.6, 90.5], [-49, 0, 90.5]], pathside: [[-40, 2.2, 95.5], [-35, 0, 92]], quay: [[138, 2.4, 29], [146.5, 0, 22]] },
+};
 // Places for plants with and without their shadow.
 export const PLANTS = {
   'eden-2026': { avenue: [[-60, 1.7, 90.5], [200, 1.7, 90.5]], air: [[-75, 32, 125], [-15, 0, 85]] },

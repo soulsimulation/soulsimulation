@@ -143,7 +143,7 @@
         for (const m of p.meshes) { m.userData.__cast ??= m.castShadow; m.castShadow = on && m.userData.__cast; if (m.castShadow) n++; }
         casters += n; kinds[p.def?.name] = [p.slots.size, n, p.meshes.map((m) => `${m.material.name}:${m.userData.undrawn ? 'covered' : ''}`).join()]; if (p.meshes.some((m) => m.userData.undrawn)) drawnTwice++; } });
     for (const l of suns()) l.userData.stillChanged = (l.userData.stillChanged ?? 0) + 1; return { pools, copies, casters, covered: drawnTwice, kinds }; };
-  G.still = async () => { await frames(12); return (await grab()).toDataURL('image/jpeg', 0.93); }; G.lightsNow = () => suns().map((l) => [l.shadow.camera.right, l.shadow.intensity, l.shadow.normalBias]);
+  G.still = async () => { await frames(12); return (await grab()).toDataURL('image/jpeg', 0.93); }; G.sunNow = () => { const l = suns()[0], d = l.position.clone().sub(l.target.position).normalize(), sheets = []; G.scene.traverse((o) => { if (o.isMesh && /^(pitch|road) /.test(o.name)) sheets.push([o.name, o.castShadow]); }); return { degrees: +(Math.asin(d.y) * 180 / Math.PI).toFixed(1), to: [-d.x, -d.z].map((v) => +v.toFixed(2)), sheets: sheets.length, casting: sheets.filter((s) => s[1]).map((s) => s[0]).slice(0, 12) }; }; G.lightsNow = () => suns().map((l) => [l.shadow.camera.right, l.shadow.intensity, l.shadow.normalBias]);
   let snap = null; const tick = () => { raf(tick); }; tick();
   const orig = window.requestAnimationFrame; window.requestAnimationFrame = (cb) => orig((t) => { const b = G.draws; cb(t); if (snap && G.draws > b) { const s = snap; snap = null; s({ l: luma(), url: G.renderer.domElement.toDataURL('image/jpeg', 0.92) }); } });
 })();
