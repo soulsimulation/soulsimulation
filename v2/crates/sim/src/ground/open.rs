@@ -26,8 +26,9 @@
 
 use super::Turn;
 use super::scene::{
-    Doorway, F_WHILE_JOINED, FLOOR, Scene, Solid, Surface, TREAD_DEPTH, Terrain, Water, Xz,
-    drawn_box, high_edges, kind_of, looks_about, may_fill, span_of, surfaces_held, xform_to,
+    Doorway, F_LINE, F_LINE_WIDTH, F_OUTLINE, F_WHILE_JOINED, FLOOR, Scene, Solid, Surface,
+    TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges, kind_of, looks_about, may_fill, ring_mm,
+    span_of, surfaces_held, um, xform_to,
 };
 use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
 use replica::ids::Id;
@@ -465,6 +466,17 @@ fn roofed(
     out
 }
 
+/// The bounds of the stretches of the line from `a` to `b`, each a square long at most, `by` µm wider all round. They
+/// meet end to end at the same points: `by` is 1 at least, for their rounding.
+fn stretches(a: &Xz, b: &Xz, by: i64, out: &mut Vec<[i64; 4]>) {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let n = i128::from(d[0].abs().max(d[1].abs()) / (SQUARE * 1000) + 1);
+    let at = |m: i128| [0, 1].map(|c| a[c] + (i128::from(d[c]) * m).div_euclid(n) as i64);
+    for m in 0..n {
+        out.extend(ring_bounds(&[at(m), at(m + 1)]).map(|b| grow(b, by)));
+    }
+}
+
 /// Boxes that hold the outline `ring`: its bounds when a square would hold them, else each of its edges in stretches of
 /// at most a square, and the squares that no edge comes into and that lie inside, one box for each run of them in a row.
 /// So all it encloses lies in the squares that they come into, and none of it a square's side from one of them.
@@ -479,14 +491,7 @@ fn along(ring: &[Xz], out: &mut Vec<[i64; 4]>) {
     }
     let first = out.len();
     for (k, a) in ring.iter().enumerate() {
-        let b = ring[(k + 1) % ring.len()];
-        let d = [b[0] - a[0], b[1] - a[1]];
-        let n = i128::from(d[0].abs().max(d[1].abs()) / sq + 1);
-        // The stretches meet end to end at the same points, each 1 µm wider than its ends for their rounding.
-        let at = |m: i128| [0, 1].map(|c| a[c] + (i128::from(d[c]) * m).div_euclid(n) as i64);
-        for m in 0..n {
-            out.extend(ring_bounds(&[at(m), at(m + 1)]).map(|b| grow(b, 1)));
-        }
+        stretches(a, &ring[(k + 1) % ring.len()], 1, out);
     }
     let edges: BTreeSet<(i64, i64)> = out[first..]
         .iter()
@@ -693,8 +698,9 @@ fn reach(tree: &Tree, gh: Handle, h: Handle) -> Result<Option<[i64; 4]>, String>
 }
 
 /// The children of the open ground `ground` of `tree` that stand on one of the tiles `on` of its terrain, `side` µm a side
-/// (#10541): by their geometry, close about it ([`reaches`]), or by their origin where they have none. What only touches a
-/// tile's edge does not stand on it.
+/// (#10541): by their geometry, close about it ([`reaches`]), and by the line or the outline that a path or an area lies
+/// along, which need hold no floor; by their origin where they have none of these. What only touches a tile's edge does
+/// not stand on it.
 pub fn standing_on(
     tree: &Tree,
     ground: Id,
@@ -710,12 +716,23 @@ pub fn standing_on(
     let mut out = Vec::new();
     for &c in tree.children(gh).unwrap_or(&[]) {
         let mut boxes = reaches(&Scene::of_child(tree, gh, c, None)?);
+        let n = tree.node(c).ok_or("a node that is gone")?;
+        let has = |f: u64| n.fields().get(&f);
+        if let Some(ring) = has(F_OUTLINE) {
+            along(&ring_mm(ring)?, &mut boxes);
+        }
+        if let Some(line) = has(F_LINE) {
+            let half = has(F_LINE_WIDTH).and_then(um).unwrap_or(0) / 2;
+            for ends in ring_mm(line)?.windows(2) {
+                stretches(&ends[0], &ends[1], half.max(1), &mut boxes);
+            }
+        }
         if boxes.is_empty() {
             let at = xform_to(tree, c, gh).ok().map(|x| [x.pos.x, x.pos.z]);
             boxes.extend(at.map(|[x, z]| [x, z, x, z]));
         }
         if boxes.iter().any(meets) {
-            out.extend(tree.node(c).map(|n| n.id()));
+            out.push(n.id());
         }
     }
     Ok(out)

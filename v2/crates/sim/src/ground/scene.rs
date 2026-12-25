@@ -1502,7 +1502,7 @@ fn int(v: &Value) -> Option<i64> {
 const MM_MOST: i64 = 1_000_000_000;
 
 /// A field's mm as µm: `None` when it is no whole number or beyond [`MM_MOST`].
-fn um(v: &Value) -> Option<i64> {
+pub(crate) fn um(v: &Value) -> Option<i64> {
     int(v)
         .filter(|n| (-MM_MOST..=MM_MOST).contains(n))
         .map(|n| n * 1000)

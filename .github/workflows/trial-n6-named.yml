@@ -25,7 +25,7 @@ jobs:
         run: |
           set -o pipefail
           cargo test -p replica --lib --locked -- edit:: 2>&1 | tail -30
-          cargo test -p sim --lib --locked -- edit::undo 2>&1 | grep -v "\.\.\. ok$" | tail -30
+          cargo test -p sim --lib --locked -- edit::undo edit::safety::overlap edit::terrain ground:: 2>&1 | grep -v "\.\.\. ok$" | tail -30
           cargo test -p worldd --test edit_served --locked -- undo kept_edits 2>&1 | tail -80
       - name: Clippy, also for the client's library
         if: ${{ !cancelled() }}
