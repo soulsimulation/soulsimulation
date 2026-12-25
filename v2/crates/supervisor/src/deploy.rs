@@ -995,6 +995,8 @@ fn watch_inner(
 /// What a rehearsal did, for the deploy's record.
 #[derive(Clone, Debug)]
 pub struct Rehearsal {
+    /// The most memory the build held at once, bytes; none where the system does not say.
+    pub peak: Option<u64>,
     pub scratch: PathBuf,
     /// Records copied onto the scratch log, and the recorded intents fed after them.
     pub copied: usize,
@@ -1368,6 +1370,13 @@ fn own_header(state: &Path) -> Option<replica::effects::Header> {
     replica::effects::Header::read(&std::fs::read(state.join("header")).ok()?).ok()
 }
 
+/// The most memory the process `pid` has held at once, bytes.
+pub(crate) fn peak(pid: u32) -> Option<u64> {
+    let said = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let kb = said.lines().find_map(|l| l.strip_prefix("VmHWM:"))?;
+    Some(kb.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? << 10)
+}
+
 /// Whether the log at `served`, once `found` in it over `len` bytes, still holds every record of it. A compaction that
 /// ran since gave back only records before its cut.
 fn still_holds(served: &Path, found: &Recovered, len: u64) -> bool {
@@ -1388,6 +1397,30 @@ pub fn rehearse(
     window: usize,
     c: &Canary,
     probe: &mut Probe,
+) -> Result<Rehearsal, String> {
+    rehearse_after(build, state, scratch, window, c, probe, &After::default())
+}
+
+/// What a rehearsal does beside what a deploy's does.
+#[derive(Default)]
+pub(crate) struct After<'a> {
+    /// The scratch copy, before the build starts on it.
+    pub(crate) copied: Option<&'a dyn Fn(&Path) -> Result<(), String>>,
+    /// The same once it answered everything, before the build is ended.
+    pub(crate) served: Option<&'a dyn Fn(&Path) -> Result<(), String>>,
+    /// The program that runs the build and its arguments, before the build's own: one that holds it to less of the
+    /// machine than the worlds beside it have.
+    pub(crate) under: Vec<String>,
+}
+
+pub(crate) fn rehearse_after(
+    build: &Path,
+    state: &Path,
+    scratch: &Path,
+    window: usize,
+    c: &Canary,
+    probe: &mut Probe,
+    after: &After<'_>,
 ) -> Result<Rehearsal, String> {
     let receipt = scratch.join("operator.probe");
     let mut dropped_probe = false;
@@ -1436,9 +1469,19 @@ pub fn rehearse(
         }
     }
     let total: usize = fed.iter().map(Vec::len).sum();
+    if let Some(copied) = after.copied {
+        copied(scratch).map_err(named)?;
+    }
     let err = std::fs::File::create(scratch.join("worldd.err"))
         .map_err(|e| format!("rehearsal.scratch: {e}"))?;
-    let mut serve = Command::new(build);
+    let mut serve = match after.under.split_first() {
+        Some((program, args)) => {
+            let mut c = Command::new(program);
+            c.args(args).arg(build);
+            c
+        }
+        None => Command::new(build),
+    };
     // Only the settings in [`REHEARSAL_ENV`]: never the live store, backup, socket, pin or service manager.
     serve.env_clear();
     for k in REHEARSAL_ENV {
@@ -1458,7 +1501,7 @@ pub fn rehearse(
         .stderr(err)
         .spawn()
         .map_err(|e| format!("rehearsal.no-start: {e}"))?;
-    let _child = Killed(child);
+    let child = Killed(child);
     let mut s = connect(&socket_path(scratch), c.start_within)
         .ok_or("rehearsal.no-start: the build did not serve the scratch copy")?;
     let (mut receipts, mut refused) = (0, std::collections::BTreeMap::new());
@@ -1536,7 +1579,11 @@ pub fn rehearse(
         (Err(e), Err(cleanup)) => Err(format!("{e}; {cleanup}")),
     }
     .map_err(|e| format!("rehearsal.{e}"))?;
+    if let Some(served) = after.served {
+        served(scratch).map_err(|e| format!("rehearsal.{e}"))?;
+    }
     Ok(Rehearsal {
+        peak: peak(child.0.id()),
         scratch: scratch.to_path_buf(),
         copied: (copied.to - copied.from) as usize,
         fed: total,

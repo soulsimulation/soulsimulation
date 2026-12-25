@@ -96,6 +96,9 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
    with, and so also that its fields of tiles are kept in blocks. A header without it is one from before, its bytes as
    they were, and its world keeps such a field in one record; a fork has it when its parent holds such a field in
    blocks. A build from before reads nothing from key 8 and keeps it.
+   A world made before is turned to blocks by its operator (`supervisor::tiles`): its log then sets field 168 of the
+   root to 1, and from that entry on every copy keeps its tiles in blocks. The header stays as it is,
+   for the whole log names it. Only the world itself writes the field: an edit of it is `edit.tiles-in-blocks`.
 8. **Records keep what they do not know, and hashes are over stored bytes.** A record read by this build keeps every
    field number it does not know, and an event's name is not looked up, so a part from a later build re-encodes to
    exactly the bytes it was read from. **A later field on a known change never changes how it applies;** a change

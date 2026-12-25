@@ -154,10 +154,16 @@ impl World {
     }
 
     fn apply(&mut self, node: Id, audience: Audience, changes: Vec<Change>) -> Result<(), Refusal> {
-        let e = Effect {
+        self.apply_all(vec![(node, audience, changes)])
+    }
+
+    /// One part with an effect for each.
+    fn apply_all(&mut self, all: Vec<(Id, Audience, Vec<Change>)>) -> Result<(), Refusal> {
+        let (at, many) = (self.seq as i64 * 50_000, all.len() as u64);
+        let effect = |sequence, (node, audience, changes): (Id, Audience, Vec<Change>)| Effect {
             envelope: Envelope {
-                sequence: self.seq,
-                at: self.seq as i64 * 50_000,
+                sequence,
+                at,
                 cause: Cause::World,
                 actor: Actor::World,
                 audience,
@@ -177,10 +183,18 @@ impl World {
         };
         let v = Value::Map(BTreeMap::from([
             (1, Value::Bytes(self.header_hash.clone())),
-            (2, Value::Array(vec![e.to_value()])),
+            (
+                2,
+                Value::Array(
+                    (self.seq..)
+                        .zip(all)
+                        .map(|(sequence, one)| effect(sequence, one).to_value())
+                        .collect(),
+                ),
+            ),
         ]));
         self.replica.apply_bytes(&encode(&v).unwrap())?;
-        self.seq += 1;
+        self.seq += many;
         Ok(())
     }
 
@@ -610,7 +624,10 @@ fn a_refused_turn_leaves_the_world_in_the_form_it_had() {
         rows: vec![tile(90, 90, &flat)],
         len: None,
     };
-    let e = w.apply(w.root, Audience::Everyone, vec![turn(&w), bad]);
+    let e = w.apply_all(vec![
+        (w.root, Audience::Everyone, vec![turn(&w)]),
+        (w.ground, Audience::Everyone, vec![bad]),
+    ]);
     assert_eq!(e.unwrap_err().name, "rows-not-in-field");
     assert!(!w.replica.tree().cuts_fields());
     assert_eq!(w.seal().hashes(), before);
