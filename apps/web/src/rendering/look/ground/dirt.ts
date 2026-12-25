@@ -33,25 +33,50 @@ vec3 dirt( vec2 uv ) {
   if ( body > 0.0 ) tone = mix( tone, s > g ? 0.30 + 0.48 * stone.y : 0.34 + 0.40 * grit.y, smoothstep( 0.0, 0.0012, body ) );
   return vec3( high + 0.6 * body, tone, 0.5 + 0.95 * ( rough - 0.5 ) + 0.25 * ( fbm( uv, 90, 43, 3 ) - 0.5 ) ); // nothing slow in this height: it would stand in rows
 }
+#ifdef AT_ONCE
 void main() {
   float e = uTexel, tile = uLayer == 1 ? ${GRAIN_M} : ${CRUST_M.toFixed(2)};
   vec3 here = dirt( at ); vec2 slope = vec2( dirt( at + vec2( e, 0.0 ) ).x - dirt( at - vec2( e, 0.0 ) ).x, dirt( at + vec2( 0.0, e ) ).x - dirt( at - vec2( 0.0, e ) ).x ) / ( 2.0 * e * tile );
   result = vec4( clamp( slope / ${SLOPE.toFixed(2)}, -1.0, 1.0 ) * 0.5 + 0.5, clamp( here.y, 0.0, 1.0 ), clamp( here.z, 0.0, 1.0 ) );
+}
+#else
+void main() { result = vec4( dirt( at ), 1.0 ); }
+#endif
+`;
+/** The slope, from the heights of the points beside it. Worked out in one program with them (AT_ONCE) it takes the soil five times over, and a driver
+ *  that has not seen that before is at it for seconds, with everything the first picture needs behind it. */
+const SLOPES = /* glsl */`
+precision highp float; precision highp int;
+out vec4 result; uniform int uLayer; uniform highp sampler2D uSoil;
+vec3 soil( ivec2 p ) { return texelFetch( uSoil, p & ${SIZE - 1}, 0 ).xyz; }
+void main() {
+  ivec2 p = ivec2( gl_FragCoord.xy ); float tile = uLayer == 1 ? ${GRAIN_M} : ${CRUST_M.toFixed(2)};
+  vec3 here = soil( p ); vec2 slope = vec2( soil( p + ivec2( 1, 0 ) ).x - soil( p - ivec2( 1, 0 ) ).x, soil( p + ivec2( 0, 1 ) ).x - soil( p - ivec2( 0, 1 ) ).x ) * ${(SIZE / 2).toFixed(1)} / tile;
+  result = vec4( clamp( slope / ${SLOPE.toFixed(2)}, -1.0, 1.0 ) * 0.5 + 0.5, clamp( here.y, 0.0, 1.0 ), clamp( here.z, 0.0, 1.0 ) );
 }`;
 
 export class DirtTiles {
-  readonly target: THREE.WebGLArrayRenderTarget; private drawn = false; private readonly material: THREE.ShaderMaterial;
+  readonly target: THREE.WebGLArrayRenderTarget; private drawn = false; private soil: THREE.ShaderMaterial | null = null; private slopes: THREE.ShaderMaterial | null = null; private heights: THREE.WebGLRenderTarget | null = null;
   constructor(anisotropy: number) {
     this.target = new THREE.WebGLArrayRenderTarget(SIZE, SIZE, 3, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy });
-    this.material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uLayer: { value: 0 }, uTexel: { value: 1 / SIZE } }, depthTest: false, depthWrite: false, toneMapped: false });
   }
   /** Once; true when they are there (`whole`: ../first-picture.ts). */
   draw(renderer: THREE.WebGLRenderer, whole: Whole = plainly): boolean {
-    const { material } = this;
-    if (this.drawn || !whole(() => drawFull(renderer, material, (draw) => { for (let i = 0; i < 3; i++) { material.uniforms.uLayer.value = i; draw(this.target, i); } }), true)) return this.drawn;
-    material.dispose(); return this.drawn = true;
+    if (this.drawn) return true;
+    if (!this.soil) this.begin(renderer.extensions.has('EXT_color_buffer_float'));
+    const soil = this.soil!, { slopes, heights } = this, layers = (step: (i: number) => void) => { for (let i = 0; i < 3; i++) { soil.uniforms.uLayer.value = i; if (slopes) slopes.uniforms.uLayer.value = i; step(i); } };
+    const every = whole(() => drawFull(renderer, soil, (lay) => { if (slopes && heights) drawFull(renderer, slopes, (draw) => layers((i) => { lay(heights); draw(this.target, i); })); else layers((i) => lay(this.target, i)); }), true);
+    if (!every) return false; this.end(); return this.drawn = true;
   }
-  dispose() { this.target.dispose(); this.material.dispose(); }
+  /** `exact`: heights can be kept as numbers of 32 bits; a slope is the difference of two that are a tenth of a millimetre apart. */
+  private begin(exact: boolean) {
+    const step = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, defines = {}) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader, defines, uniforms: { uLayer: { value: 0 }, ...uniforms }, depthTest: false, depthWrite: false, toneMapped: false });
+    if (!exact) { this.soil = step(FRAGMENT, { uTexel: { value: 1 / SIZE } }, { AT_ONCE: '' }); return; }
+    this.heights = new THREE.WebGLRenderTarget(SIZE, SIZE, { depthBuffer: false, type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    this.soil = step(FRAGMENT, {}); this.slopes = step(SLOPES, { uSoil: { value: this.heights.texture } });
+  }
+  private end() { for (const x of [this.soil, this.slopes, this.heights]) x?.dispose(); this.soil = this.slopes = this.heights = null; }
+  dispose() { this.target.dispose(); this.end(); }
 }
 
 export const dirtUniforms = {
