@@ -1959,7 +1959,7 @@ export class WorldEntityLayer {
     // GOD-ENV: round the world's bounds (a rectangle once extended): each spoke starts at the bounds' edge in its direction
     const m = this.model!; const [bx0, bz0, bx1, bz1] = m.ground().extent, cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2, hx = (bx1 - bx0) / 2, hz = (bz1 - bz0) / 2, half = Math.max(hx, hz);
     const edge = (a: number) => Math.min(Math.abs(Math.cos(a)) > 1e-6 ? hx / Math.abs(Math.cos(a)) : Infinity, Math.abs(Math.sin(a)) > 1e-6 ? hz / Math.abs(Math.sin(a)) : Infinity);
-    const segs = 96, rings = 6;
+    const segs = 288, rings = 14, given = 3; // the ground's own height at every third spoke, between them its line
     const pos: number[] = [], col: number[] = [], idx: number[] = [];
     const c = new THREE.Color();
     const seed = hashSeed(m.seed);
@@ -1968,12 +1968,15 @@ export class WorldEntityLayer {
     // t4-phone: the inner ring's heights from the ground recipe at each point (no bake of every tile along the world's edge:
     // ~0.1 s of 4x CPU before a phone's poster); the same heights as the tiles' within their 1 m interpolation
     const edgeHeight = (x: number, z: number) => fixedTerrain(m.terrain) ? m.terrain.sample(x, z) : heightAt(groundForTile(m.terrain.ground, Math.floor(x / TILE_M), Math.floor(z / TILE_M)), x, z);
+    const edges = Array.from({ length: segs / given + 1 }, (_, s) => { const a = (s * given / segs) * Math.PI * 2, d = edge(a) - 1; return edgeHeight(cx + Math.cos(a) * d, cz + Math.sin(a) * d); });
+    const lumps = (a: number, f: number) => Math.sin(a * 31 + f * 9 + seed) * 0.5 + Math.sin(a * 47 - f * 14 + seed * 0.7) * 0.3 + Math.sin(a * 83 + f * 23 + seed * 1.3) * 0.2;
     for (let r = 0; r <= rings; r++) for (let s = 0; s <= segs; s++) {
       const a = (s / segs) * Math.PI * 2, d = edge(a), inner = d + half * 0.02, outer = d + half * 2.2, radius = inner + (outer - inner) * (r / rings);
       const f = r / rings, bump = Math.sin(a * 7 + seed) * 0.5 + Math.sin(a * 13 + seed * 1.7) * 0.3 + Math.sin(a * 29 + seed * 0.3) * 0.2;
-      const h = r === 0 ? edgeHeight(cx + Math.cos(a) * (d - 1), cz + Math.sin(a) * (d - 1)) : m.constants.base + Math.max(0, bump) * half * 0.25 * Math.sin(Math.PI * f) + f * 8;
+      const k = Math.floor(s / given), t = s / given - k, lump = lumps(a, f);
+      const h = r === 0 ? edges[k] * (1 - t) + (edges[k + 1] ?? edges[k]) * t : m.constants.base + Math.max(0, bump) * half * 0.25 * Math.sin(Math.PI * f) * (1 + 0.16 * lump) + f * 8;
       pos.push(cx + Math.cos(a) * radius, h, cz + Math.sin(a) * radius);
-      c.set(near).lerp(haze, f * 0.9); col.push(c.r, c.g, c.b);
+      c.set(near).lerp(haze, f * 0.12).multiplyScalar(1 + 0.07 * lump * Math.min(1, f * 4)); col.push(c.r, c.g, c.b);
     }
     for (let r = 0; r < rings; r++) for (let s = 0; s < segs; s++) { const a = r * (segs + 1) + s, b = a + 1, cc = a + segs + 1, d = cc + 1; idx.push(a, b, cc, b, d, cc); }
     const g = new THREE.BufferGeometry();
@@ -1981,7 +1984,7 @@ export class WorldEntityLayer {
     this.horizon = new THREE.Mesh(g, this.material('horizon', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, fog: true })));
     this.horizon.name = 'entity-horizon'; this.horizon.userData.cameraTransparent = true;
     // #10677: past the hills the land goes on as far as an eye up in the air sees it
-    const on = plainBeyond(this.horizon.material as THREE.MeshStandardMaterial, cx, cz, m.constants.base + 8, c.set(near).lerp(haze, 0.9), (a) => edge(a) + half * 2.2, segs); this.horizon.add(on);
+    const on = plainBeyond(this.horizon.material as THREE.MeshStandardMaterial, cx, cz, m.constants.base + 8, c.set(near).lerp(haze, 0.12), (a) => (edge(a) + half * 2.2) * 0.98, 96); this.horizon.add(on);
     this.group.add(this.horizon);
   }
 

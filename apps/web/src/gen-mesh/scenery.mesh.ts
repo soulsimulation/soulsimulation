@@ -21,7 +21,7 @@ import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
-import { BEHIND, beyond, FALLS, FAR_DEPTH, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond } from './beyond.ts';
+import { BEHIND, beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, waverBeyond } from './beyond.ts';
 
 type V2 = [number, number];
 type RGB = [number, number, number];
@@ -189,7 +189,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const seaPoly = so ? W(pointsOf(so.pts)) : [];
   const sea: Sea | null = seaPoly.length >= 3 ? { poly: seaPoly, bb: bbox(seaPoly, num(so!.beach, 40) + 10), level: base + num(so!.level, -1), c: typeof so!.c === 'string' ? so!.c : '#4f8fb4', murk: seaMurk(so!), one: typeof so!.murk === 'number', beach: num(so!.beach, 40), beachP: paintOf({ m: 'beach' }, seed + 71) } : null;
   // past the ring the sea and its shore go on to the horizon
-  const open = sea && openSea(m, waterOf(m)), farSea: Sea | null = sea && open ? { ...sea, poly: open, bb: bbox(open, sea.beach + 10) } : sea;
+  const open = sea && waverBeyond(openSea(m, waterOf(m)), cx, cz, R * 1.15, seed), farSea: Sea | null = sea && open ? { ...sea, poly: open, bb: bbox(open, sea.beach + 10) } : sea;
   const rect: [number, number, number, number] = [bx0, bz0, bx1, bz1];
 
   /** The far ground's colour and height at a point (the painted features in order, then the sea). */
@@ -454,6 +454,7 @@ attribute vec4 far;       // x: distance (m; < 0 = skirt row: fraction of the ho
 uniform float uBase, uK, uSkirtMin, uSkyDepth;
 varying vec3 vColor;
 varying float vD, vHz, vW, vThere;
+varying vec3 vFarTo;
 void main(){
   // orthographic views (maps) draw no panorama
   if (projectionMatrix[2][3] == 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -471,7 +472,7 @@ void main(){
   float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${BEHIND.foot.toExponential()} : -far.z * ${RANGE_STEP.toExponential()});
   p.z = zn * p.w;
   gl_Position = p;
-  vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w;
+  vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vFarTo = wp - cameraPosition;
 }`;
 const PANO_FRAG = /* glsl */`
 uniform vec3 fogColor;
@@ -481,6 +482,8 @@ uniform float uVis, uLight, uNearCap;
 uniform vec3 uGroundLit;
 varying vec3 vColor;
 varying float vD, vHz, vW, vThere;
+varying vec3 vFarTo;
+${FAR_SKY_GLSL}
 ${GRADE_PARS}
 void main(){
   // ground in the skirt is lit like the far land (sun and sky light on a level surface); water and ranges follow the sky
@@ -494,10 +497,14 @@ void main(){
   // panorama's foot and the far land meet in one colour
   float fd = fogDensity * min(vD, uNearCap);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-fd * fd));
+  // and with distance all of it goes over into the sky behind it, as the land before it does (beyond.ts)
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(farSky(vFarTo), 1.0)).rgb, farGone(vD) * min(vHz, 1.0));
   ${GRADE_GLSL}
 }`;
 type Range = { from: number; to: number; d: number; h: number; rough: number; c: RGB; c2: RGB | null; bands: number; haze: number; seed: number; profile: number[] | null; foot: number };
 const tmpV = new THREE.Vector3();
+/** The panorama whose long haze is before the land just now: a new one stands before the old one goes. */
+let airFrom: THREE.Object3D | null = null;
 function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   const P = ctx.params, m = ctx.model, seed = (ctx.entity.seed ?? 0) | 0;
   const isHex = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -532,7 +539,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   // ---- ranges: rows foot → crest of flat-shaded facets. For shading only, each row sits nearer the eye the lower it is
   // (slopes ~25°) and spurs/gullies push it in and out, so facets tilt like real mountainsides; lit by a high sun from the SSW.
   const L = new THREE.Vector3(-0.32, 0.77, 0.56).normalize(), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), N = new THREE.Vector3(), E1 = new THREE.Vector3();
-  const FR = [0, 0.22, 0.45, 0.7, 1];
+  const FR = [0, 0.22, 0.45, 0.7, 1], FOOT = 0.4;   // down there the land it stands on comes through more and more: no edge between the two
   ranges.forEach((r, li) => {
     const layer = li + 1, span = r.to - r.from, ang = (2200 / r.d) / DEG;   // a ridge every ~2.2 km, as an angle
     const n = Math.max(8, Math.ceil(span / 0.3)), bAt = (i: number) => r.from + (span * i) / n;
@@ -565,7 +572,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
       let base = mix(r.c, mul(r.c, 1.15), Math.min(1, my / r.h));
       if (r.c2) base = mix(base, r.c2, strata(my, mb));
       const tone = (k: number): RGB => mul(base, lit * gully * (k === 0 ? 0.9 : 1));
-      vert(a.b, a.y, tone(ka), r.d, hzOf(ka), layer); vert(b2.b, b2.y, tone(kb), r.d, hzOf(kb), layer); vert(c.b, c.y, tone(kc), r.d, hzOf(kc), layer);
+      for (const [v, k] of [[a, ka], [b2, kb], [c, kc]] as const) vert(v.b, v.y, tone(k), r.d, hzOf(k), layer, k ? 1 : FOOT);
     };
     for (let i = 0; i < n; i++) for (let k = 0; k < FR.length - 1; k++) {
       const a = grid[i][k], b2 = grid[i + 1][k], c = grid[i][k + 1], d = grid[i + 1][k + 1];
@@ -573,7 +580,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     }
     // what the range has shed lies before its foot, ever thinner over the plain, so that from high up it stands on the land and
     // does not end in a line (#10677). It reaches out as far as the range is high there, here more, there less.
-    const FAN = [0, 0.3, 0.65, 1], cover = [0.92, 0.62, 0.24, 0], fan = (i: number) => { const b = bAt(i), h = height(b), wide = Math.min(r.d * 0.3, h * (3 + 7 * vn1((b / ang) * 1.7, r.seed + 61) * vn1((b / ang) * 6.1, r.seed + 67) * 2)); return { b, wide, thick: sstep(0, r.h * 0.12, h), c: mul(r.c, 0.86 * (0.93 + 0.14 * vn1((b / ang) * 7, r.seed + 11))) }; };
+    const FAN = [0, 0.3, 0.65, 1], cover = [FOOT, FOOT * 0.7, FOOT * 0.26, 0], fan = (i: number) => { const b = bAt(i), h = height(b), wide = Math.min(r.d * 0.3, h * (3 + 7 * vn1((b / ang) * 1.7, r.seed + 61) * vn1((b / ang) * 6.1, r.seed + 67) * 2)); return { b, wide, thick: sstep(0, r.h * 0.12, h), c: mul(r.c, 0.86 * (0.93 + 0.14 * vn1((b / ang) * 7, r.seed + 11))) }; };
     for (let i = 0; i < n; i++) for (let k = 0; k < FAN.length - 1; k++) {
       const p = fan(i), q = fan(i + 1), at = (e: typeof p, j: number) => vert(e.b, 0, e.c, r.d - e.wide * FAN[j], hzOf(0), layer, cover[j] * e.thick);
       at(p, k); at(q, k); at(p, k + 1); at(q, k); at(q, k + 1); at(p, k + 1);
@@ -584,11 +591,11 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);
   const haze = rgb(isHex(P.haze) ? P.haze : '#c6d6e2');
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uBase: { value: m.constants.base }, uK: { value: FALLS }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: num(P.visibility, 70000) }, uLight: { value: 1 }, uNearCap: { value: AIR_CAP_M }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
-  (uniforms as Record<string, { value: unknown }>).uSkyDepth = SKY_DEPTH; (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
+  Object.assign(uniforms, FAR_SKY, { uSkyDepth: SKY_DEPTH }); (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
   const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT, fragmentShader: PANO_FRAG, uniforms, fog: true, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });   // solid (drawn before the sky), but thin at the ranges' foot
   LONG_AIR.uFarHaze.value.setRGB(...haze); LONG_AIR.uFarVis.value = uniforms.uVis.value as number;   // the land under it has the same
   const mesh = new THREE.Mesh(g, mat);
-  mesh.name = 'panorama'; mesh.frustumCulled = false; mesh.renderOrder = 1e6 - 1; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
+  airFrom = mesh; mesh.name = 'panorama'; mesh.frustumCulled = false; mesh.renderOrder = 1e6 - 1; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
   mesh.castShadow = false; mesh.receiveShadow = false;
   // day and night: the panorama has no lights of its own; it follows the brightness of the sky colour (Daylight)
   const day = new THREE.Color('#a6bed0'), dayL = day.r * 0.2126 + day.g * 0.7152 + day.b * 0.0722;
@@ -596,6 +603,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   let lights: THREE.Light[] = [], found = -Infinity;
   const sun = new THREE.Vector3(), lit = uniforms.uGroundLit.value as THREE.Color, tmp = new THREE.Color();
   mesh.onBeforeRender = (_r, scene) => {
+    readSky(scene);
     const bg = scene.background as THREE.Color | null;
     const l = bg && (bg as THREE.Color).isColor ? (bg.r * 0.2126 + bg.g * 0.7152 + bg.b * 0.0722) / dayL : 1;
     uniforms.uLight.value = LONG_AIR.uFarLight.value = Math.max(0.05, Math.min(1.1, l));
@@ -612,7 +620,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   };
   mesh.userData.panorama = { tris: pos.length / 9, ranges: ranges.length };
   const group = new THREE.Group(); group.name = 'panorama'; group.add(mesh); group.userData.cameraTransparent = true;
-  group.addEventListener('removed', () => { g.dispose(); mat.dispose(); });
+  group.addEventListener('removed', () => { g.dispose(); mat.dispose(); if (airFrom === mesh) LONG_AIR.uFarVis.value = 0; });
   return group;
 }
 

@@ -10,7 +10,7 @@ import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
-import { levelBeyond, pathBeyond } from './beyond.ts';
+import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, waverBeyond } from './beyond.ts';
 import { openSea } from './scenery.mesh.ts';
 import { MARS_FAR_LAND, MARS_PANORAMA } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
 
@@ -119,7 +119,7 @@ test('far-land/1: land, strips, roads and sea go on past the horizon, drawn afte
       assert.ok(m.renderOrder > 1e5 && m.renderOrder < 1e6 - 1); assert.equal(m.material.transparent, false, 'among the solid ones, under the mountains'); assert.equal(m.frustumCulled, false); assert.ok(m.userData.cameraTransparent);
       assert.equal(m.material.depthWrite, m.name === 'far land: ground beyond');
       const s = { ...THREE.ShaderLib.standard, uniforms: { ...THREE.ShaderLib.standard.uniforms } as Record<string, unknown> }; m.material.onBeforeCompile(s as never, null as never);
-      for (const text of ['uSkyDepth', 'slope * farAway', 'min(vFogDepth, viewReach)', 'attribute vec']) assert.ok(s.vertexShader.includes(text), `${m.name}: ${text}`); assert.ok(s.fragmentShader.includes('uFarHaze * uFarLight')); assert.equal(s.uniforms.uSkyDepth, SKY_DEPTH);
+      for (const text of ['uSkyDepth', 'slope * farAway', 'min(vFogDepth, viewReach)', 'attribute vec']) assert.ok(s.vertexShader.includes(text), `${m.name}: ${text}`); for (const text of ['uFarHaze * uFarLight', 'farGone(vPastView)']) assert.ok(s.fragmentShader.includes(text), text); assert.equal(s.uniforms.uFarSky, FAR_SKY.uFarSky); assert.equal(s.uniforms.uSkyDepth, SKY_DEPTH);
       assert.ok(!m.geometry.attributes.position.array.some(Number.isNaN) && m.geometry.attributes.normal);
     }
     assert.ok(spread(past.find((m) => /ground/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /sea/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /ways/.test(m.name))!) > 25_000);
@@ -159,4 +159,20 @@ test('far-land/1: the sea nearby is let go where the ring under it ends, in a wo
   const small = sea(1200), large = sea(3000), side = Math.ceil(1500 / TILE_M) * TILE_M;
   assert.equal(small.key, 'l3-water-still-let-go'); assert.equal(small.bed!.z, 2300);
   assert.equal(large.key, 'l3-water-still-let-go'); assert.ok(Math.abs(large.bed!.z - (Math.hypot(side, side) + 300)) < 0.01, `the bed ends where the ring does, ${large.bed!.z}`);
+});
+
+test('the far land goes over into the sky as it is drawn just now, and a world without a panorama has its own air (#10677)', () => {
+  const sky = { uHorizon: { value: new THREE.Color(0.2, 0.4, 0.8) }, uSunColor: { value: new THREE.Color() }, uDusk: { value: new THREE.Vector4(1, 0.5, 0, 0.3) }, uSun: { value: new THREE.Vector4(1, 0, 0, 0.5) } }, scene = new THREE.Scene(), mesh = putBeyond(new THREE.Mesh(), 0, 'x');
+  const draw = () => mesh.onBeforeRender(null as never, scene, null as never, null as never, null as never, null as never);
+  draw(); assert.equal(FAR_SKY.uFarReach.value, 0, 'no sky: the land stays as it is');
+  const panorama = build(world(), 'panorama/1').obj; scene.userData.skyNow = () => sky; draw(); const far = FAR_SKY.uFarReach.value; assert.ok(far > 0); assert.deepEqual(FAR_SKY.uFarSky.value.toArray(), [0.2, 0.4, 0.8]); assert.equal(FAR_SKY.uFarDusk.value.w, 0.3);
+  const next = build(world(), 'panorama/1').obj; panorama.dispatchEvent({ type: 'removed' } as never); assert.ok(LONG_AIR.uFarVis.value > 0, 'the new one stands before the old one goes'); next.dispatchEvent({ type: 'removed' } as never); assert.equal(LONG_AIR.uFarVis.value, 0);
+  assert.ok(FAR_SKY_GLSL.includes('vec3 farSky(') && FAR_SKY_GLSL.includes('float farGone('));
+});
+test('a shore goes on in bays past what is given, and what is given keeps its place (#10677)', () => {
+  const sea: [number, number][] = [[-1000, 1600], [2000, 1700], [3_000_000, 2000], [3_000_000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]], out = waverBeyond(sea, 0, 0, 2600, 3)!;
+  assert.equal(waverBeyond(null, 0, 0, 1, 0), null); for (const p of sea) assert.ok(out.includes(p));
+  const added = out.filter((p) => !sea.includes(p)); assert.ok(added.length > 40 && added.length < 120, `${added.length}`);
+  for (const [x, z] of added) { assert.ok(Math.hypot(x, z) > 2600 * 0.98, `${x} ${z}`); assert.ok(Math.abs(z - 1600) < 5500); }
+  const east = added.filter((p) => p[0] > 0).map((p) => p[0]); assert.deepEqual(east, [...east].sort((a, b) => a - b), 'in the order of the outline');
 });
