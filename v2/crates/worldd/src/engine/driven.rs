@@ -15,7 +15,7 @@
 //! - **It books the ground it needs to come to a stand** ([`Moving::span`]) at every step of the bodies, before they step
 //!   ([`Engine::drive_on`]), and goes on only while no body, no other booked ground, no load and no change of the ground
 //!   lies there. Else it brakes, stands and waits: every [`LOOKS`] it looks, and goes on once its way is free; after
-//!   [`WAITS`] it looks for a way round, unless it waits for another that drives on ([`Engine::drives_by`]); after
+//!   [`WAITS`] it looks for a way round, later where another drives by or goes first ([`Engine::waits_on`]); after
 //!   [`WAYS_MOST`] of those it is put down there. No walker steps onto booked ground ([`Booked`]), and a thing that waits
 //!   has booked only what it stands on.
 //! - **`carrier:stop`** (or `carrier:land`) from any rider, always taken: it brakes and is put down. So it is at its
@@ -71,6 +71,8 @@ type R<T> = Result<T, Refusal>;
 pub(crate) const GROUND_IN_USE: &str = "ground-in-use";
 /// How long a thing waits for what is in its way before it looks for a way round, µs.
 pub const WAITS: Micros = 4_000_000;
+/// How long it waits in all, from when it stood on, for another that drives by or goes first ([`Engine::waits_on`]), µs.
+const WAITS_BY: Micros = 20_000_000;
 /// How often a thing that waits looks whether its way is free, µs, from when it stood on: whoever stepped out of it has
 /// gone on. Counted from what its note says, so a world started again in the wait looks at the same moments.
 const LOOKS: Micros = 500_000;
@@ -1138,11 +1140,29 @@ impl Engine {
         });
     }
 
-    /// Whether `who` is a thing that drives on now. It is out of the way soon, so whoever waits for it does not look for a
-    /// way round it: beside it there is none while it goes by, and two that both go round meet again.
-    fn drives_by(&self, who: Option<Id>) -> bool {
-        let d = who.and_then(|id| self.road.on.get(&id));
-        d.is_some_and(|d| !d.ends && d.course.going.clock.is_none_or(|k| k.to > 0))
+    /// Until when thing `id`, `d`, which has stood since `since`, waits on at `at` for `who` before it looks for a way
+    /// round; none where it looks now. It waits on for another that drives: beside that there is no way while it goes by.
+    /// And of two that stand in each other's way the one with the lesser id goes first: two that both look at once get in
+    /// each other's way again. [`WAITS_BY`] in all for one stand, whatever the other does.
+    fn waits_on(
+        &self,
+        (id, d): (Id, &Drive),
+        who: Option<Id>,
+        since: Micros,
+        at: Micros,
+    ) -> Option<Micros> {
+        let until = (at + WAITS).min(since + WAITS_BY);
+        let who = who.filter(|_| until > at)?;
+        let other = self.road.on.get(&who).filter(|o| !o.ends)?;
+        let drives = other.course.going.clock.is_none_or(|k| k.to > 0);
+        let first = || {
+            let [from, to] = other.going.wants(other.going.span(at)[0]);
+            let way = other.going.over([from, to.min(other.course.within)]);
+            let (points, r) = d.going.over(d.going.span(at)).points();
+            let waits = matches!(other.order.does, Does::Waits { .. });
+            waits && points.iter().any(|&q| way.meets(q, r + ROOM).is_some())
+        };
+        (drives || (who < id && first())).then_some(until)
     }
 
     /// `on`, where a note everybody reads may name it ([`crate::closed::Closed::tells_of`]).
@@ -1189,10 +1209,12 @@ impl Engine {
             return;
         };
         let told = self.told_to_all(live, who);
-        if at >= until && self.drives_by(who) {
+        if at >= until
+            && let Some(until) = self.waits_on((id, &*d), who, since, at)
+        {
             d.does(Does::Waits {
                 since,
-                until: at + WAITS,
+                until,
                 on: told,
                 round: false,
             });
@@ -1645,17 +1667,17 @@ impl Engine {
             return;
         }
         d.looks = Looks::No;
-        // What it waits for has set off meanwhile: it waits on for that, and this look for a way round is none.
+        // What it waits for drives by meanwhile, or goes first: it waits on for that, and this look for a way round is none.
         if let Does::Waits { since, .. } = d.order.does {
             let [phase, _] = d.going.span(now);
             let [first, last] = d.going.wants(phase);
             let way = d.going.over([first, last.min(d.course.within)]);
             let who = self.met(c, id, &way, now).and_then(|m| m.1);
-            if self.drives_by(who) {
+            if let Some(until) = self.waits_on((id, &d), who, since, now) {
                 d.order.ways = d.order.ways.saturating_sub(1);
                 d.does(Does::Waits {
                     since,
-                    until: now + WAITS,
+                    until,
                     on: self.told_to_all(live, who),
                     round: false,
                 });
