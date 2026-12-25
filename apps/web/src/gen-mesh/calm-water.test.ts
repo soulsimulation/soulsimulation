@@ -25,3 +25,7 @@ test('only a sea that asks for it is calm, and it has a program of its own', () 
   assert.equal(seaCalm({}), null); assert.equal(seaCalm({ calm: 0 }), null); assert.deepEqual(seaCalm({ calm: 2 }), { calm: 1, shallow: '#6f7a68' });
   assert.equal(waterMaterial({ color: '#123456' }).customProgramCacheKey(), 'l3-water-still'); assert.equal(waterMaterial({ color: '#123456', still: seaCalm({ calm: 1 }) }).customProgramCacheKey(), 'l3-water-still-calm');
 });
+test('small points and bays in the shore do not fold the strips far in over each other, and the water beyond is all deep', () => {
+  const coast = Array.from({ length: 121 }, (_, i): [number, number] => { const x = -1300 + i * 22; return [x, 3.4 * Math.sin(x / 47) + 1.7 * Math.sin(x / 19 + 2) + 0.7 * Math.sin(x / 8.3 + 1)]; }), f = facts([...coast, [1340, 900], [-1300, 900]], [-1200, -500, 1200, 800]);
+  assert.ok(f.least > -0.5, `${f.least}`); for (const [x, z, away] of f.at) if (Math.abs(x) < 1000 && z > 140) assert.ok(away >= 110, `${x} ${z} ${away}`);
+});
