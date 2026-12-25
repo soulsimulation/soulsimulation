@@ -550,3 +550,121 @@ fn i4932_whoever_waits_with_no_end_in_sight_says_so_once() {
     };
     assert!(name == &by && gone <= end, "{then:?}");
 }
+
+/// Beside the thing of [`on_its_way`] another that goes from `from` to `to`; both stand from `start` on and wait, each for
+/// whom it finds in its way.
+fn two_that_wait(from: Pose, to: Pose, start: Micros) -> (Engine, Tree, Controller, Town, [Id; 2]) {
+    let (mut e, mut tree, c, town, one) = on_its_way();
+    let two = mint_id(704);
+    let at = Vec3::new(from.at[0], 0, from.at[1]);
+    put(&e, &mut tree, (two, town.ground), at);
+    let course = way::course(&[from, to], &make(), |_| 0, start).expect("a way");
+    let d = Drive {
+        going: Moving {
+            make: make(),
+            table: course.load().expect("it loads"),
+            placed: from.yaw,
+        },
+        course,
+        order: Order {
+            to: to.at,
+            ..e.road.on[&one].order
+        },
+        ground: e.ground_for(&town, two, &make(), from).expect("a ground"),
+        judged: (0, 0),
+        looks: Looks::No,
+        unwritten: true,
+        ends: false,
+    };
+    e.road.on.insert(two, d);
+    for d in e.road.on.values_mut() {
+        d.clock(start, 0, 0);
+        d.does(Does::Waits {
+            since: start,
+            until: start + WAITS,
+            on: None,
+            round: false,
+        });
+    }
+    (e, tree, c, town, [one, two])
+}
+
+/// Thing `id` looks whether it can go on at `now`: what it does then, and whether it looks for a way round.
+fn looks_at(e: &mut Engine, tree: &Tree, c: &Controller, id: Id, now: Micros) -> (Does, bool) {
+    let mut d = e.road.on.remove(&id).expect("on its way");
+    let phase = d.going.span(now)[0];
+    e.drive_waits(tree, c, id, &mut d, phase, now);
+    let said = (d.order.does, d.looks == Looks::Ask(d.order.to, None));
+    e.road.on.insert(id, d);
+    said
+}
+
+/// Another drives in the way of one that waits, and never gets out of it: that one waits 20 s in all, a look for a way
+/// round that comes back meanwhile is none, and then it looks for one; where there is none it is put down, and says for
+/// whom.
+#[test]
+fn i4932_a_wait_for_one_that_drives_by_ends_even_if_that_never_does() {
+    let start = 6_000_000;
+    let [from, to] = [5 * M, 11 * M].map(|x| Pose {
+        at: [x, -6_650_000],
+        yaw: 90_000,
+    });
+    let (mut e, tree, c, town, [one, two]) = two_that_wait(from, to, start);
+    // It drives, so slowly that it is where it was all the time.
+    let d = e.road.on.get_mut(&two).unwrap();
+    d.clock(start, 1, 0);
+    d.does(Does::Goes);
+    let end = start + WAITS_BY;
+    for now in (start + LOOKS..end).step_by(LOOKS as usize) {
+        let (does, round) = looks_at(&mut e, &tree, &c, one, now);
+        let Does::Waits {
+            since, until, on, ..
+        } = does
+        else {
+            panic!("{does:?} at {now}")
+        };
+        assert!(!round && since == start && on == Some(two), "{does:?}");
+        assert!(until > now && until <= end, "{does:?} at {now}");
+    }
+    let mut slots = Slots::new();
+    let mut back = |e: &mut Engine, now: Micros| {
+        let d = e.road.on.get_mut(&one).unwrap();
+        d.looks = Looks::Out(None);
+        let (from, to) = (d.going.at(now), d.order.to);
+        let none = (one, from, to, Found::None(None));
+        e.way_round(&tree, &c, &mut slots, &town, none, now);
+        let d = &e.road.on[&one];
+        (d.order.does, d.order.ways)
+    };
+    e.road.on.get_mut(&one).unwrap().order.ways = 1;
+    let (does, ways) = back(&mut e, end - LOOKS);
+    assert!(matches!(does, Does::Waits { round: false, .. }), "{does:?}");
+    assert_eq!(ways, 0, "that look was none");
+    let (does, round) = looks_at(&mut e, &tree, &c, one, end);
+    assert!(round, "it looks for a way round after all: {does:?}");
+    assert_eq!(back(&mut e, end), (Does::Stops { on: Some(two) }, 1));
+}
+
+/// Two that stand in each other's way: the one with the lesser id looks for a way round, the other one waits for it, and
+/// looks itself once it has waited 20 s in all.
+#[test]
+fn i4932_of_two_in_each_others_way_one_goes_first() {
+    let start = 6_000_000;
+    let [from, to] = [-5_900_000, -12 * M].map(|z| Pose {
+        at: [5 * M, z],
+        yaw: 180_000,
+    });
+    let (mut e, tree, c, _, both) = two_that_wait(from, to, start);
+    let [first, then] = [both[0].min(both[1]), both[0].max(both[1])];
+    let mut asks: BTreeMap<Id, Micros> = BTreeMap::new();
+    for now in (start + LOOKS..=start + WAITS_BY).step_by(LOOKS as usize) {
+        for id in both {
+            if !asks.contains_key(&id) && looks_at(&mut e, &tree, &c, id, now).1 {
+                asks.insert(id, now);
+            }
+        }
+    }
+    println!("#4932 they look for a way round at {asks:?}");
+    let when = [(first, start + WAITS), (then, start + WAITS_BY)];
+    assert_eq!(asks, BTreeMap::from(when));
+}
