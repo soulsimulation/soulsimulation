@@ -1305,7 +1305,7 @@ pub struct Config {
     /// and activities of them are made and every copy applies them.
     pub define: Definitions,
     /// #10197: this start turns the world to tiles in blocks, as its operator asked; none for every other start.
-    pub turn: Option<Turn>,
+    pub turn: Option<TilesTurn>,
     /// #7309: where the start wrote the activities it serves (`activities.json`) and the entries it served them from,
     /// so the clock writes them again when a creator defines one.
     pub served_activities: Option<(PathBuf, Vec<(String, replica::rules::json::Value)>)>,
@@ -1731,14 +1731,14 @@ impl Config {
 
 /// #10197: a world made before its tiles were kept in blocks is turned in this start's first tick
 /// ([`Clock::put_blocks`]), and a checkpoint in the new form is taken at once.
-pub struct Turn {
+pub struct TilesTurn {
     /// Told what comes of it: [`Turned::Written`] and then [`Turned::OnDisk`], or [`Turned::Refused`].
     pub told: Sender<Turned>,
     /// A test's end of the process at a named point; nothing in a release.
     pub point: fn(&str) -> Result<(), String>,
 }
 
-/// What the clock says of a [`Turn`].
+/// What the clock says of a [`TilesTurn`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Turned {
     /// The entry is in this record of the log.
@@ -2439,10 +2439,10 @@ struct Clock {
     /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
     family_put: bool,
     /// #10197: what this start's first tick is to do about the world's tiles, once.
-    turn: Option<Turn>,
+    turn: Option<TilesTurn>,
     /// Who waits for the first checkpoint after it, the record it is in, and how many checkpoints were taken before that
     /// one was asked for.
-    turned: Option<(Turn, u64, Option<u64>)>,
+    turned: Option<(TilesTurn, u64, Option<u64>)>,
     /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
     point_put: bool,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
@@ -9907,7 +9907,8 @@ impl Clock {
     /// After [`Clock::put_blocks`]: a checkpoint in the new form is due as soon as its record is on the disk, and is told
     /// when it is there too.
     fn turned(&mut self, durable: u64) {
-        let (Some((turn, record, before)), Some(c)) = (&mut self.turned, &mut self.checkpoints) else {
+        let (Some((turn, record, before)), Some(c)) = (&mut self.turned, &mut self.checkpoints)
+        else {
             return;
         };
         if durable <= *record {

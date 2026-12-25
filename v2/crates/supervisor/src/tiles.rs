@@ -198,7 +198,11 @@ fn synced(dir: &Path) -> Result<u64, String> {
 /// not at all; `at` is now, seconds since 1970. Refused with nothing copied where there is no room, and where a copy is
 /// there already: whoever left it has not looked at it yet. `half` is called when its last file is written and it has no
 /// name yet (a test ends the process there).
-pub fn keep(state: &Path, at: u64, half: &mut dyn FnMut() -> Result<(), String>) -> Result<Kept, String> {
+pub fn keep(
+    state: &Path,
+    at: u64,
+    half: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<Kept, String> {
     let (to, making) = (state.join(KEPT), state.join(MAKING));
     if to.exists() {
         return Err(format!(
@@ -283,9 +287,7 @@ const LEAST: u64 = 256 << 20;
 /// The memory free for a new process, bytes; none where the system does not say.
 fn free_memory() -> Option<u64> {
     let said = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let kb = said
-        .lines()
-        .find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    let kb = said.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
     Some(kb.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? << 10)
 }
 
@@ -352,7 +354,9 @@ fn mb(bytes: u64) -> String {
 pub fn tell(state: &Path) -> Result<Vec<String>, String> {
     let mut said = vec![match in_blocks(state)? {
         true => "the world keeps its tiles in blocks".to_owned(),
-        false => "the world keeps its tiles in one piece, as one made before there were blocks".into(),
+        false => {
+            "the world keeps its tiles in one piece, as one made before there were blocks".into()
+        }
     }];
     if let Some(step) = Step::read(state)? {
         said.push(format!("{}: {}", step.state.name(), step.said));
@@ -401,7 +405,10 @@ impl Deploy<'_> {
         }
         let said = Command::new(&of).arg("schemas").output();
         let said = said.map_err(|e| format!("tiles.build-unknown: {e}"))?;
-        if !String::from_utf8_lossy(&said.stdout).lines().any(|l| l == SAYS) {
+        if !String::from_utf8_lossy(&said.stdout)
+            .lines()
+            .any(|l| l == SAYS)
+        {
             return Err(
                 "tiles.build-cannot: the build the world is pinned to cannot turn a world; one that can goes in first"
                     .into(),
@@ -523,7 +530,15 @@ impl Deploy<'_> {
             served: Some(&served),
             under,
         };
-        let r = rehearse_after(of, &state, &scratch, self.window, &self.canary, probe, &after);
+        let r = rehearse_after(
+            of,
+            &state,
+            &scratch,
+            self.window,
+            &self.canary,
+            probe,
+            &after,
+        );
         if r.is_ok() {
             let _ = std::fs::remove_dir_all(&scratch);
         }
@@ -578,7 +593,11 @@ mod tests {
             let holds = matches!(state, State::Turning | State::Turned);
             assert_eq!(turned(&d), holds, "{name}");
         }
-        for bad in ["", "{}", "{\"format\":\"souls/tiles/2\",\"state\":\"asked\"}"] {
+        for bad in [
+            "",
+            "{}",
+            "{\"format\":\"souls/tiles/2\",\"state\":\"asked\"}",
+        ] {
             std::fs::write(d.join(STEP), bad).unwrap();
             assert!(Step::read(&d).is_err(), "{bad}");
             assert!(turned(&d));

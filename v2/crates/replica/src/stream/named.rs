@@ -14,7 +14,9 @@
 //! ([`Named::turned`]): the copy holds their tiles until then, also in the middle of a minute.
 
 use super::far::{Far, File, TILE_SIZE, TILES};
-use crate::effects::{Body, Change, ChangeRec, Effect, NodeState, Refusal, State, TransferRec};
+use crate::effects::{
+    Body, Change, ChangeRec, Effect, Envelope, NodeState, Refusal, State, TransferRec,
+};
 use crate::encode::Value;
 use crate::ids::{Hash, Id};
 use crate::tree::F_IN_BLOCKS;
@@ -60,23 +62,32 @@ impl Named {
         })
     }
 
-    /// `e`, the entry that turns the world, as it is told to `public`, the copy before it: with the names of every
-    /// ground that is large set after what it does itself, in place of the tiles the copy holds.
-    pub fn turned(&mut self, e: &mut Effect, public: &State) -> R<()> {
-        let mut names = Vec::new();
+    /// What is told after `e`, the entry that turns the world, to `public`, the copy before it, at the same place in the
+    /// log: an entry for every ground that is large, for an entry writes its own node alone. It holds the ground's names
+    /// in place of the tiles that the copy holds.
+    pub fn turned(&mut self, e: &Effect, public: &State) -> R<Vec<Effect>> {
+        let mut told = Vec::new();
         for (id, n) in &public.nodes {
-            if n.audience == Audience::Everyone && n.fields.contains_key(&TILES) {
-                let named = self.now(*id, &Arc::new(tiles(&n.fields)))?;
-                names.extend(named.map(|v| ChangeRec {
-                    change: set(*id, v),
-                    rest: BTreeMap::new(),
-                }));
+            if n.audience != Audience::Everyone || !n.fields.contains_key(&TILES) {
+                continue;
             }
+            let Some(names) = self.now(*id, &Arc::new(tiles(&n.fields)))? else {
+                continue;
+            };
+            told.push(Effect {
+                envelope: Envelope {
+                    node: *id,
+                    ..e.envelope
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: set(*id, names),
+                    rest: BTreeMap::new(),
+                }]),
+                events: None,
+                rest: BTreeMap::new(),
+            });
         }
-        if let Body::Changes(cs) = &mut e.body {
-            cs.extend(names);
-        }
-        Ok(())
+        Ok(told)
     }
 
     fn node(&mut self, id: Id, n: &mut NodeState) -> R<()> {
