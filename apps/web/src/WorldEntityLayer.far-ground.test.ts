@@ -12,6 +12,7 @@ import { NO_GROUND, type Sheet, type Tile } from './v2-engine/source/far-ground.
 import type { Ground } from '@souls/ground';
 import { fixTerrain } from './v2-engine/source/scene-offer.ts';
 import { SheetGround } from './v2-engine/source/sheet-ground.ts';
+import { groundTime } from './v2-engine/ground-time.ts';
 
 type Inner = { model: WorldModel; seq: number; now: number; far: FarGround | null; sectors: Map<string, THREE.Mesh>; terrainGroup: THREE.Group; rebuildTerrain(only?: Set<string>): void; perM: number };
 async function layerOf(half: number, search = '', { palette, loaded = true }: { palette?: string; loaded?: boolean } = {}) {
@@ -87,6 +88,19 @@ test('a ground that comes in pieces: real only where its tiles are here, simple 
   for (let x = 0; x <= 1200; x += 8) frame(x, 10, 0); assert.ok(!ground.held('-1,0') && ground.size < 60, `${ground.size} squares held`); assert.ok([...self.sectors.keys()].every((k) => ground.held(k)));
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture?stream=0'); self.rebuildTerrain(); assert.ok(self.far && self.sectors.size < 60, 'there are no other full tiles to draw the whole from');
   layer.dispose(); assert.equal(land.land, null); assert.equal(ground.on, null);
+});
+
+test('a large world\'s land grows while the page is open: its bounds and its simple ground follow, and the bounds it already has change nothing', async () => {
+  const { layer, self, frame } = await layerOf(1500), l = self as unknown as { landFrom(g: SheetGround): void; dropFar(): void }, { ground } = pieces();
+  fixTerrain(self.model.terrain, ground); l.landFrom(ground); l.dropFar(); self.rebuildTerrain(); const far = self.far!; assert.equal(far.blocks.nx, 12);
+  groundTime.box = [-1536, -1536, 1536, 1536]; layer.followGround(null); assert.equal(self.far, far); assert.equal(layer.groundChanges.count, 0);
+  groundTime.box = [-1536, -1536, 2048, 1536]; layer.followGround(null);
+  assert.deepEqual(layer.groundExtent(), [-1500, -1500, 2000, 1500]); assert.equal(self.far!.blocks.nx, 14); assert.equal(layer.groundChanges.count, 1); assert.equal(groundTime.box, null);
+  const n = 65 * 65, squares = []; for (let j = 0; j < 6; j++) for (let i = 0; i < 8; i++) squares.push({ x: i, z: j, hash: 'n', bytes: 1, miss: 0 });
+  const heights = new Int32Array(n).fill(4000); for (let j = 49; j < 65; j++) heights.fill(NO_GROUND, j * 65, (j + 1) * 65);
+  ground.receive({ t: 'sheets', ground: 'g', gone: [], sheets: [{ x: 0, z: 0, hash: 't', bytes: 1, heights, slopeX: new Int16Array(n), slopeZ: new Int16Array(n), steepest: new Uint8Array(n), lowest: new Int32Array(4096).fill(4000), highest: new Int32Array(4096).fill(4000), classes: new Uint8Array(4096), squares, changed: [[7, 0]] }] });
+  for (let i = 0; i < 5; i++) frame(0, 10, 0); assert.equal(layer.groundAt(1900, 100), 4); const { blocks, high } = self.far!; assert.equal(high[(0 - blocks.z) * blocks.nx + 7 - blocks.x], 4);
+  layer.dispose();
 });
 
 test('a field of plants that is laid again on new ground is never empty: the old one stands until the worker has answered', async () => {

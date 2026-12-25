@@ -13,6 +13,17 @@ export function blocksOf([x0, z0, x1, z1]: Extent, tileM = 64): Blocks {
   const per = BLOCK_M / tileM, at = (v: number) => Math.floor(Math.floor(v / tileM) / per), to = (v: number) => Math.floor((Math.ceil(v / tileM) - 1) / per);
   const x = at(x0), z = at(z0); return { x, z, nx: to(x1) - x + 1, nz: to(z1) - z + 1 };
 }
+/** The land of a ground whose tiles cover `[x0, z0, x1, z1]` (m): a side made to whole hundreds of metres ends there, its tiles
+ *  at the next tile's edge; any other side (a world that has grown) ends where its tiles do. */
+export function landIn(covered: readonly number[], tileM = 64): [number, number, number, number] {
+  return covered.map((v) => { const h = Math.sign(v) * Math.floor(Math.abs(v) / 100) * 100; return Math.sign(v) * Math.ceil(Math.abs(h) / tileM) * tileM === v ? h : v; }) as [number, number, number, number];
+}
+/** The same for tiles by their keys (`tx,tz`); null for none. */
+export function landOfTiles(keys: Iterable<string>, tileM = 64): [number, number, number, number] | null {
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const k of keys) { const [x, z] = k.split(',').map(Number); x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+  return x1 < x0 ? null : landIn([x0 * tileM, z0 * tileM, (x1 + 1) * tileM, (z1 + 1) * tileM], tileM);
+}
 /** How long a finished square waits for the worker that finishes its colours, ms. */
 export const COLOURS_LATE_MS = 4000;
 /** How far past a large ground's farthest corner the land beyond it is drawn (far-land/1), m. */
