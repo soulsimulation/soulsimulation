@@ -705,9 +705,8 @@ pub fn standing_on(
         let first = from.div_euclid(side);
         first..=(to - 1).div_euclid(side).max(first)
     };
-    let meets = |b: &[i64; 4]| {
-        tiles(b[0], b[2]).any(|i| tiles(b[1], b[3]).any(|j| on.contains(&(i, j))))
-    };
+    let meets =
+        |b: &[i64; 4]| tiles(b[0], b[2]).any(|i| tiles(b[1], b[3]).any(|j| on.contains(&(i, j))));
     let mut out = Vec::new();
     for &c in tree.children(gh).unwrap_or(&[]) {
         let mut boxes = reaches(&Scene::of_child(tree, gh, c, None)?);

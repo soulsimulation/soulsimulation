@@ -272,7 +272,9 @@ impl Asks<'_> {
     /// The tiles of the open ground.
     fn ground(&self) -> Vec<Value> {
         let world = served_copy(self.w).0;
-        let node = world.tree().node(world.tree().handle(self.w.ground).unwrap());
+        let node = world
+            .tree()
+            .node(world.tree().handle(self.w.ground).unwrap());
         match node.unwrap().fields().get(&TILES) {
             Some(Value::Array(rows)) => rows.clone(),
             _ => panic!("the ground's tiles"),
@@ -336,7 +338,7 @@ fn an_undo_by_name_takes_no_land_from_under_a_wall_or_a_soul() {
     asks.done(Asked::UndoOf(land));
     assert!(asks.ground() == old, "the old ground, to the bit");
     let got = asks.ask(Asked::UndoOf(land));
-    assert_eq!((got.kind, got.reason.as_str()), (2, "undo.not-kept"));
+    assert_eq!((got.kind, got.reason.as_str()), (2, "undo.nothing"));
 }
 
 /// New land stays under each sort of thing that came on it later, wherever that thing's own origin is: a crate, a road
@@ -345,15 +347,16 @@ fn an_undo_by_name_takes_no_land_from_under_a_wall_or_a_soul() {
 #[test]
 fn an_undo_by_name_takes_no_land_from_under_a_crate_a_road_or_a_floor() {
     use import_eden::{F_LINE, F_LINE_WIDTH};
-    let text = testworld::generate(1, 0).unwrap().text;
+    use replica::kinds::defined;
+    const WAY: &[u8] = br#"{"format":"souls-entry/1","kind":"yard:way","owner":"thing","state":{},"children":{"thing":{"kind":"thing","most":256},"floor":{"kind":"eden:floor","most":256}}}"#;
+    let text = edge_walk::passage_world_and(&[]);
     let im = import_eden::load(&text).unwrap();
-    let kind = |plain: &str| {
-        let of = im.rules.kinds.keys().find(|k| k.starts_with(plain));
-        Name::new(of.expect("a kind of the test world")).unwrap()
-    };
-    let (thing, floor) = (kind("testworld:building@"), kind("eden:floor@"));
+    let mut kinds = im.rules.kinds.keys();
+    let floor = kinds.find(|k| k.starts_with("eden:floor@")).unwrap();
+    let floor = Name::new(floor).unwrap();
+    let thing = Name::new(&defined::read(WAY, &|_| false).unwrap().full).unwrap();
     let d = scratch("undo-named-road");
-    let w = seed(&d, &text, 1, (-40, 30));
+    let w = seed(&d, &text, 1, (24, 8));
     let (id, maker) = creator(0xc7);
     static_creator(&w, id);
     let at = d.join("s");
@@ -367,16 +370,33 @@ fn an_undo_by_name_takes_no_land_from_under_a_crate_a_road_or_a_floor() {
         sequence,
         version,
     };
-    let old = asks.ground();
-    let place = |v: &Value| match v {
-        Value::Array(r) => [&r[0], &r[1]].map(|v| replica::sky::as_int(v).unwrap()),
-        _ => panic!("a tile"),
+    // Definitions that a ground without any gets, as the first of an addition's edits brings them, go again whole.
+    let row = ["souls:hut@1", "{}"].map(|s| Value::Bytes(s.as_bytes().to_vec()));
+    let to = Value::Array(vec![Value::Array(row.to_vec())]);
+    let (node, field) = (Ref::Node(w.ground), import_eden::F_DEF_BODIES);
+    let op = Op::Set { node, field, to };
+    let drawn = asks.done(Asked::Batch(vec![op], None)).entries[0];
+    asks.done(Asked::UndoOf(drawn));
+
+    let define = Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(WAY.to_vec()))]),
     };
-    let [tx, tz] = old.iter().map(place).max().unwrap();
-    let land = asks.lay(tx + 1, tz);
+    asks.done(Asked::Batch(vec![define], None));
+
+    let old = asks.ground();
+    let land = asks.lay(1, 0);
     // The middle of the new tile, mm; the road comes from the old land.
-    let (x, z) = (tx * 32_000 + 48_000, tz * 32_000 + 16_000);
-    let from = x - 30_000;
+    let (from, x, z) = (18_000, 48_000, 16_000);
     let list = |v: &[i64]| Value::Array(v.iter().map(|n| int(*n)).collect());
     let put = |name: u64, kind: &Name, parent: Ref, x: i64, fields: Vec<(u64, Value)>| Op::Place {
         name,
@@ -396,16 +416,33 @@ fn an_undo_by_name_takes_no_land_from_under_a_crate_a_road_or_a_floor() {
     };
     let on = Ref::Node(w.ground);
     let line = Value::Array(vec![list(&[from, z]), list(&[x, z])]);
-    let ring = [[-1_000, -1_000], [30_000, -1_000], [30_000, 1_000], [-1_000, 1_000]];
+    let ring = [
+        [-1_000, -1_000],
+        [30_000, -1_000],
+        [30_000, 1_000],
+        [-1_000, 1_000],
+    ];
     let ring = ring.iter().map(|p| list(p)).collect();
     let top = Value::Array(vec![Value::Array(vec![int(0), Value::Array(ring)])]);
-    let mut deck = put(2, &floor, Ref::New(1), 0, vec![(replica::select::F_SURFACES, top)]);
+    let mut deck = put(
+        2,
+        &floor,
+        Ref::New(1),
+        0,
+        vec![(replica::select::F_SURFACES, top)],
+    );
     if let Op::Place { at, .. } = &mut deck {
         at.support = Support::None;
     }
     for ops in [
         vec![put(1, &w.wall, on, x, vec![])],
-        vec![put(1, &thing, on, 0, vec![(F_LINE, line), (F_LINE_WIDTH, int(2_000))])],
+        vec![put(
+            1,
+            &thing,
+            on,
+            0,
+            vec![(F_LINE, line), (F_LINE_WIDTH, int(2_000))],
+        )],
         vec![put(1, &thing, on, from, vec![]), deck],
     ] {
         let laid = asks.done(Asked::Batch(ops, None)).names[&1];
