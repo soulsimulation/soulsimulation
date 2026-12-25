@@ -171,7 +171,8 @@ impl Engine {
         let node = |id: Id| tree.node(tree.handle(id)?);
         let level = (node(plan).and_then(|n| n.place())).ok_or_else(unread)?;
         let level = level.position.y;
-        let kind = plain(node(part).ok_or_else(unread)?.kind().as_str());
+        let thing = node(part).ok_or_else(unread)?;
+        let kind = plain(thing.kind().as_str());
         let load: &Load = self.loads.get(kind).ok_or_else(unread)?;
         let load = for_ends(*load, c, front, back)?;
         let grips = self.grips.get(kind).ok_or_else(unread)?;
