@@ -100,7 +100,7 @@ const EDGE_GLSL = `
               float rim = 2.0 + 1.5 * (calmNoise(vWaterWorld.xz / 16.0 + 5.0).x - 0.5) + 0.8 * (bits - 0.5) + 0.3 * (big - 0.5) + 0.05 * (mid - 0.5) + 0.1 * sin(beat) + 0.03 * sin(beat * 3.7 + 9.0 * big);
               calmLine = mix(reach - rim, calmLine, smoothstep(5.0, 7.0, reach)); calmIn = smoothstep(-0.5 * across, 0.5 * across, calmLine);
               float dried = -calmLine + 0.8 * (bits - 0.5) + 0.7 * (mid - 0.5);
-              calmWet = (1.0 - calmIn) * (1.0 - smoothstep(0.5, 1.0, dried)) * mix(1.0, smoothstep(0.22, 0.62, torn), smoothstep(0.15, 0.7, dried)) * smoothstep(0.0, 0.4, reach) * uCalm;
+              calmWet = (1.0 - calmIn) * (1.0 - smoothstep(0.5, 1.0, dried)) * mix(1.0, smoothstep(0.22, 0.62, torn), smoothstep(0.15, 0.7, dried)) * smoothstep(0.0, 0.4, reach) * (1.0 - clamp(vWaterUv.y, 0.0, 1.0)) * uCalm;
               float fresh = 1.0 - smoothstep(0.0, 0.4, 0.4 * (big - 0.5) - calmLine), gaps = smoothstep(0.37, 0.5, bits * 0.55 + big * 0.45), wide = 0.008 + 0.05 * gaps * big * (0.2 + 1.6 * mid), at = abs(calmLine - 0.02 - 0.05 * (mid - 0.5) - 0.012 * (small - 0.5)),
               wetter = calmWet * fresh * (0.3 + 0.7 * smoothstep(0.25, 0.75, big * 0.7 + mid * 0.3));
               calmShore = mix(0.05 * calmWet + 0.3 * wetter, 1.0, calmIn); calmGlint = mix(0.16 * wetter, 1.0, calmIn);
@@ -168,11 +168,13 @@ void calmDirect(const in IncidentLight l, const in vec3 at, const in vec3 n, con
 }
 type V2 = readonly [number, number];
 const SHORE_AT = [0, 3, 9, 30, 110];
-/** Flat water in an outline whose corners say how far the shore is: strips along it, one surface beyond them. A side whose two
- *  ends lie outside `world` (x0, z0, x1, z1) is no shore: the water goes on there. */
+/** Flat water in an outline whose corners say how far the shore is: strips along it, one surface beyond them. A side whose two ends
+ *  lie outside `world` (x0, z0, x1, z1) and on the outline's own box is no shore: there the outline is cut off and the water goes on. Any other
+ *  side out there is a shore, with no bed over it: its corners count from where the ground inside would have let the water out. */
 export function shoreWater(area: readonly V2[], world: readonly [number, number, number, number]): THREE.BufferGeometry {
   let turn = 0; area.forEach((a, i) => { const b = area[(i + 1) % area.length]; turn += a[0] * b[1] - b[0] * a[1]; }); const poly = turn > 0 ? [...area] : [...area].reverse(), n = poly.length;
-  const out = ([x, z]: V2) => x < world[0] || z < world[1] || x > world[2] || z > world[3], shore = poly.map((a, i) => !(out(a) && out(poly[(i + 1) % n])));
+  const out = ([x, z]: V2) => x < world[0] || z < world[1] || x > world[2] || z > world[3], xs = poly.map((p) => p[0]), zs = poly.map((p) => p[1]), ends = [[Math.min(...xs), Math.max(...xs)], [Math.min(...zs), Math.max(...zs)]],
+    cut = (a: V2, b: V2) => ends.some((of, k) => of.some((v) => Math.abs(a[k] - v) < 0.01 && Math.abs(b[k] - v) < 0.01)), shore = poly.map((a, i) => { const b = poly[(i + 1) % n]; return !(out(a) && out(b) && cut(a, b)); });
   const inward = poly.map((p, i): V2 => {   // to the middle between its two sides; where the shore ends, the strips end in a point
     const side = (k: number): V2 => { const a = poly[(k + n) % n], b = poly[(k + 1 + n) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; };
     const was = shore[(i + n - 1) % n], is = shore[i]; if (!was || !is) return [0, 0];
@@ -187,7 +189,7 @@ export function shoreWater(area: readonly V2[], world: readonly [number, number,
     return Math.min(go(1), go(-1));
   });
   const put = (p: V2, m: number, end = 0) => { pos.push(p[0], 0, p[1]); uv.push(m, end); return pos.length / 3 - 1; };
-  const rows = SHORE_AT.map((m) => poly.map((_, i) => put(at(i, m), shore[i] || shore[(i + n - 1) % n] ? m : 999, 1 - toEnd[i] / 200)));
+  const rows = SHORE_AT.map((m) => poly.map((_, i) => put(at(i, m), shore[i] || shore[(i + n - 1) % n] ? m + (out(poly[i]) ? BED_ABOVE_M : 0) : 999, 1 - toEnd[i] / 200)));
   for (let k = 1; k < rows.length; k++) for (let i = 0; i < n; i++) if (shore[i]) { const j = (i + 1) % n; idx.push(rows[k - 1][i], rows[k][i], rows[k - 1][j], rows[k - 1][j], rows[k][i], rows[k][j]); }
   const last = rows.at(-1)!, flat = last.map((v) => new THREE.Vector2(pos[v * 3], pos[v * 3 + 2]));
   const rest = last.map((v) => put([pos[v * 3], pos[v * 3 + 2]], uv[v * 2], uv[v * 2 + 1]));

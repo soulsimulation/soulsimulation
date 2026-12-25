@@ -184,10 +184,18 @@ export const SHORE = [[-2900, 1390], [-2480, 1520], [-2050, 1680], [-1860, 1768]
   [-230, 1738], [0, 1750], [270, 1690], [500, 1704], [740, 1680], [930, 1740], [1120, 1790], [1580, 1890], [2020, 1920], [2600, 2000]];
 /** Where the shore lies at `x`, metres south of the camp. */
 export const shoreZ = (x) => { const i = Math.max(1, SHORE.findIndex(([a]) => a > x)), [a, b] = [SHORE[i - 1], SHORE[i]]; return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]); };
-/** The water's edge as it is drawn: the shore with small points and shallow bays, never more than 6 m from it. What stands on the
- *  beach is laid by the plain line (`shoreZ`), so nothing moves with them. */
-export const COAST = (() => { const [w, e] = [Math.min(...Object.values(STAGES).map((b) => b[0])) - 100, Math.max(...Object.values(STAGES).map((b) => b[2])) + 100];
-  return dense(SHORE, 22).map(([x, z]) => (x < w || x > e ? [r1(x), r1(z)] : [r1(x), r1(z + 3.4 * Math.sin(x / 47) + 1.7 * Math.sin(x / 19 + 2) + 0.7 * Math.sin(x / 8.3 + 1))])); })();
+/** Where the page's own ground ends and the far land's begins. Not at the stage's bounds: the page takes the box of the ground's tiles, rounds it
+ *  to whole hundreds toward the middle (`streamSnapshot` in v2-engine/source/stream-scene.ts), and draws the tiles that box touches. */
+export const DRAWN = (() => { const tiles = (b, m) => b.map((v, i) => (i < 2 ? Math.floor(v / m) : Math.ceil(v / m)) * m); return tiles(tiles(STAGES[STAGE], 64).map((v) => Math.trunc(v / 100) * 100), 64); })();
+/** Metres past the edge of the page's own ground, west or east. */
+const pastDrawn = (x) => Math.max(DRAWN[0] - x, 0, x - DRAWN[2]);
+/** The far land draws its shore smoothed (`roundPast` in gen-mesh/beyond.ts), what is painted and the lake follow the line itself. So past the edge the
+ *  line is given as smooth as it will be drawn, by the same rule, or the water would stand metres away from its own rim there. */
+const settled = (line) => { let now = line; for (let k = 0; k < 1000; k++) now = now.map((p, i) => { const w = i && i < line.length - 1 ? 0.5 * Math.min(1, pastDrawn(line[i][0]) / 150) : 0; return w ? p.map((v, j) => v + ((now[i - 1][j] + now[i + 1][j]) / 2 - v) * w) : p; }); return now.map((p) => p.map(r1)); };
+/** The water's edge as it is drawn: the shore with small points and shallow bays, never more than 6 m from it; past the edge of the page's own
+ *  ground they run out. What stands on the beach is laid by the plain line (`shoreZ`), so nothing moves with them. */
+export const COAST = settled((() => { const [w, e] = [Math.min(...Object.values(STAGES).map((b) => b[0])) - 100, Math.max(...Object.values(STAGES).map((b) => b[2])) + 100];
+  return dense(SHORE, 22).map(([x, z]) => (x < w || x > e ? [r1(x), r1(z)] : [r1(x), r1(z + 3.4 * Math.sin(x / 47) + 1.7 * Math.sin(x / 19 + 2) + 0.7 * Math.sin(x / 8.3 + 1))])); })());
 /** The long low bank of earth between the town and its beach, open where the beach road and the beach path go through. It is low
  *  enough that the sea shows over it from 5th Street. */
 export const BANK = { height: 1.1, width: 13, lines: [[[-1925, 1450], [-1800, 1468], [-1588, 1478]], [[-1552, 1478], [-1484, 1480]], [[-1456, 1480], [-1200, 1484], [-1078, 1482]]] };
@@ -224,22 +232,24 @@ export const CRUST = 16;
 const upBeach = (d) => SHORE.map(([x, z]) => [x, z - d]), townSide = dense([[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1800, 1486], [-1075, 1494]], 60).map(([x, z], i) => whole([x, z + sway(i, 2) * 5]));
 /** Pale ground by the water, streaked with salt and damp earth, and the wet mud at the water itself. */
 const UNDER = 3.3;   // the painted ground goes on to where the water stands: the bed is still above it for the first 3.5 m
-const beyondEdge = (x) => x < STAGES[STAGE][0] || x > STAGES[STAGE][2];
-/** Metres on the land side of the shore's line where the wet rim begins, and how far past the line the water is seen to end. */
-export const RIM = 4, WATER_FROM = 4.6;
-/** The shore as the water has it: inside it is the coast to the point; past the world's edge, where no bed rises over the water, it begins where it is seen to end inside. */
-export const FAR_COAST = COAST.flatMap(([x, z], i) => {
-  const out = [x, beyondEdge(x) ? r1(z + WATER_FROM) : z], a = COAST[i - 1]; if (!a || beyondEdge(a[0]) === beyondEdge(x)) return [out];
-  const west = Math.min(a[0], x) < STAGES[STAGE][0], e = STAGES[STAGE][west ? 0 : 2], at = a[1] + ((z - a[1]) * (e - a[0])) / (x - a[0]), step = [[west ? e - 0.5 : e + 0.5, r1(at + WATER_FROM)], [e, r1(at)]];
-  return [...(west ? step : step.reverse()), out];
-}).filter((p, i, all) => !i || p[0] !== all[i - 1][0]);   // the coast may have a point on the edge itself
-const outInto = COAST.map(([x, z]) => [x, r1(z + (beyondEdge(x) ? -RIM : UNDER))]);   // past the world's edge the beach ends at the rim, which goes on as wide as inside until the far land's own takes over
-export const BEACH_GROUND = [...outInto, ...upBeach(170).reverse()], WET_RIM = [...COAST.map(([x, z]) => [x, r1(z + UNDER + 5)]), ...COAST.map(([x, z]) => [x, r1(z - 4 - 1.3 * Math.sin(x / 31) - 0.8 * Math.sin(x / 12 + 1))]).reverse()];
+/** The world's bounds as the page has them: `DRAWN` before it is widened to whole tiles. */
+export const BOUNDS = (() => DRAWN.map((v) => Math.trunc(v / 100) * 100))();
+/** How far past the shore's line the water is seen to begin at the latest: there the bed has sunk to its level. */
+export const WATER_FROM = 3.5;
+/** The outline of the water. In the page's bounds it is the shore's line: the bed that still stands above the water covers the rest, and the page counts
+ *  its way into the water from there. Past them no bed does that, and the outline lies where the water is seen to begin; the page's own ground goes a
+ *  little farther and hides how the one becomes the other, on a slant of 15 m or more, for it draws the water in strips along this line. */
+export const WATERLINE = (() => {
+  const [west, , east] = BOUNDS, seam = [[west - 8, west + 8], [east - 8, east + 8]], at = (x) => { const i = COAST.findIndex((p) => p[0] > x), [a, b] = [COAST[i - 1], COAST[i]]; return [x, a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0])]; };
+  const line = [...COAST.filter(([x]) => !seam.some(([a, b]) => x > a - 6 && x < b + 6)), ...seam.flat().map(at)].sort((a, b) => a[0] - b[0]), out = right(line, 1);
+  return line.map(([x, z], i) => { const o = x < west || x > east ? WATER_FROM : 0; return [r1(x + (out[i][0] - x) * o), r1(z + (out[i][1] - z) * o)]; });
+})();
+export const BEACH_GROUND = [...COAST.map(([x, z]) => [x, r1(z + UNDER)]), ...upBeach(170).reverse()], WET_RIM = [...COAST.map(([x, z]) => [x, r1(z + UNDER + 8)]), ...COAST.map(([x, z]) => [x, r1(z - 5.2 - 1.3 * Math.sin(x / 31) - 0.8 * Math.sin(x / 12 + 1))]).reverse()];
 /** What the last high waters left behind the wet strip: broken lines of shell, foam and weed. */
-export const WRACK = [...COAST.map(([x, z]) => [x, r1(z - (beyondEdge(x) ? RIM : 2.5))]), ...COAST.map(([x, z]) => [x, r1(z - 19 - 4 * Math.sin(x / 41))]).reverse()];
+export const WRACK = [...COAST.map(([x, z]) => [x, r1(z - 2.5)]), ...COAST.map(([x, z]) => [x, r1(z - 19 - 4 * Math.sin(x / 41))]).reverse()];
 /** The flats: all the open ground between the town, the old shore and the water, in one outline. */
 export const FAR_FLATS = [[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1075, 1490], ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [3200, 880], [3200, 2400], [-2900, 2400]];
-export const FLATS = [...townSide, ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [2700, 890], ...COAST.map(([x, z]) => [x, beyondEdge(x) ? r1(z - RIM) : z]).reverse()];
+export const FLATS = [...townSide, ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [2700, 890], ...[...COAST].reverse()];
 /** Between Avenue G and H, from the dry shore out over the water. */
 export const PIER = { from: [avenueX('g') + 30, 1805], to: [avenueX('g') + 42, 1925] };
 export const BEACH = [avenueX('e') - 60, 1765];
@@ -296,7 +306,7 @@ export function clip(path, [x0, z0, x1, z1]) {
 /** The flats between the town's shore road and the ways to the camp, down to the beach: where people walk. */
 export const NEAR_FLATS = [[-1880, 1500], [-1060, 1500], [-1010, 1190], [-860, 1000], [-600, 860], [-250, 760], [-250, 1500], ...COAST.filter(([x]) => x > -1880 && x < -250).map(([x, z]) => [x, z - 45]).reverse()];
 /** The beach where the world's bounds cut it, carried on past them. */
-export const FAR_BEACH = [...COAST.map(([x, z]) => [x, r1(z + UNDER)]), ...upBeach(170).reverse()].filter(([x]) => x < -1900);
+export const [FAR_BEACH, FAR_BEACH_EAST] = [(x) => x < -1900, (x) => x > 480].map((past) => [...COAST.map(([x, z]) => [x, r1(z + UNDER)]), ...upBeach(170).reverse()].filter(([x]) => past(x)));
 
 // --- the open ground between the highway, the town and the beach ----------------------------------------------------------
 const HIGHWAY_EDGE = WIDTH.highway / 2 - 0.4, STREET_EDGE = WIDTH.street / 2 - 0.3, WORLD_WEST = STAGES.first[0] - 4;
