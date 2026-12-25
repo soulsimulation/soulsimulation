@@ -25,11 +25,11 @@ one() { # <build> <copy> <start>
   local up=$(( ($(date +%s%N) - t0) / 1000000 )); local at=$(awk '/VmHWM/{print int($2/1024)}' /proc/$p/status 2> /dev/null)
   sleep 40
   echo "START $2 $3: listening after $up ms (most $at MB by then), most $(awk '/VmHWM/{print int($2/1024)}' /proc/$p/status 2> /dev/null) MB after 40 s more, $(kill -0 $p 2> /dev/null && echo alive || echo ENDED)"
-  rows "$W"; grep -aE "public history|too large|goes on without|refus|panick|stopped" "$L" | cut -c1-260 | sort | uniq -c | head -5
+  rows "$W"; grep -aE "public history|too large|goes on without|refus|panick|stopped" "$L" | sed -E 's/[0-9a-f]{32}-[0-9a-f]{32}-[0-9]+/<world>/g' | cut -c1-260 | sort | uniq -c | head -5
   kill -TERM $p 2> /dev/null; wait $p; echo "   ended $?"
 }
 mkdir -p "$O"
 for r in 1 2 3; do for b in base head; do
-  mkdir -p "$O/$b-$r"; tar xzf "$1" -C "$O/$b-$r"; [ "$r$b" != 1base ] || (cd "$O/$b-$r" && find . -maxdepth 4 | head -30 | cut -c1-90; rows "$(find . -maxdepth 4 -type d -path '*/worlds/*-*-*' | head -1)")
+  mkdir -p "$O/$b-$r"; tar xzf "$1" -C "$O/$b-$r"; [ "$r$b" != 1base ] || (cd "$O/$b-$r" && find . -maxdepth 4 | sed -E 's/[0-9a-f]{32}-[0-9a-f]{32}-[0-9]+/<world>/g' | head -30 | cut -c1-90; rows "$(find . -maxdepth 4 -type d -path '*/worlds/*-*-*' | head -1)")
   for s in 1 2; do one $b $b-$r $s; done
 done; done
