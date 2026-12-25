@@ -250,8 +250,10 @@ refused `together.too-far`; an activity on an assembly (a build on its plan) is 
 well, whichever is nearer (#9184): on the plan to the nearest of its places, filled or open, on the floor it stands on, its
 opener being one who walks about with the work, and that refusal names where to stand beside it (answer field 9). While
 one of its places is open, a walk to that assembly ends beside it too (#9242): 1.2 m and the body's own room clear of its
-places and of the loose parts they take, on the side the body comes from where there is such ground. One in the crew of a
-build on it or of a carry, or with a part for it in hand, walks to it as to any other thing, and so does anybody once
+places, of the loose parts they take and of the ground on which a part is laid down to be raised, on the side the body
+comes from where there is such ground. It keeps clear of other unfinished assemblies close by where it can. With the
+ground within 8 m taken it ends up to 16 m off, then as near as the crowd lets it. A walk under way goes on to beside the
+assembly when that is moved. One who takes part in a build on it or in a carry, or with a part for it in hand, walks to it as to any other thing, and so does anybody once
 every place is filled; a walk to a point ends at that point. One
 resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
 the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
