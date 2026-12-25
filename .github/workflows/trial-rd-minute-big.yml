@@ -32,9 +32,7 @@ jobs:
           for b in base head; do
             cp trial/.local/rd/rd_same.rs $b/v2/tools/archive/tests/
             (cd $b/v2 && cargo test --release --locked -q -p archive --test rd_same --no-run) 2> build.log || { grep -A14 '^error' build.log | head -80; exit 1; }
-            cp "$(ls -t $b/v2/target/release/deps/rd_same-* | grep -v '\.d      - name: Both
-        run: bash trial/.local/rd/big.sh ${{ matrix.part }}
- | head -1)" t/same-$b
+            cp "$(ls -t $b/v2/target/release/deps/rd_same-* | grep -v '\.d$' | head -1)" t/same-$b
           done
       - name: Both
         run: bash trial/.local/rd/big.sh ${{ matrix.part }}
