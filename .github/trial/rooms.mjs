@@ -34,7 +34,7 @@ try {
   if (paired.code !== 0) throw new Error(`pairing: ${paired.o.slice(-300)} ${paired.e.slice(-300)}`);
   await god('quit'); await sleep(3000); profile = true; await god('status'); profile = false;
   for (let i = 0; i < 60; i++) { const s = await god('status'); if (s?.connected && s?.ok) break; await sleep(1000); }
-  const s0 = await snap(), all = [...s0.values()], entry = readdirSync(join(home, 'kinds'), { recursive: true }).filter((f) => String(f).endsWith('.json')).map((f) => { try { return JSON.parse(readFileSync(join(home, 'kinds', String(f)), 'utf8')); } catch { return null; } }).find((e) => String(e?.kind).split('@')[0] === 'eden:lamp_post');
+  const s0 = await snap(), all = [...s0.values()], entry = readdirSync(join(home, 'kinds'), { recursive: true }).filter((f) => String(f).endsWith('.json')).map((f) => { try { return JSON.parse(readFileSync(join(home, 'kinds', String(f)), 'utf8')); } catch { return null; } }).find((e) => String(e?.kind).split('@')[0] === 'eden:floor_lamp');
   const half = (entry?.geometry?.bounds_mm ?? [500, 0, 500]).filter((_, i) => i !== 1).map((v) => v / 2);
   note('the world', { nodes: all.length, rooms: all.filter((n) => K(n) === 'eden:room').length, lampHalfMm: half });
   /** Where the lamps of an edit came to stand: in the room of the thing each was placed beside, wholly, or not. */
@@ -52,7 +52,7 @@ try {
     const inRooms = all.filter((n) => K(n) === kind && K(s0.get(n.parent)) === 'eden:room' && n.pose?.slot === undefined && s0.get(n.parent).fields?.[11]), step = Math.max(1, inRooms.length / MOST);
     const some = Array.from({ length: Math.min(MOST, inRooms.length) }, (_, i) => inRooms[Math.floor(i * step)]), ids = some.map((n) => n.id).join(','), rooms = new Set(some.map((n) => n.parent));
     if (!some.length) { note(kind, { in_rooms: 0 }); continue; }
-    const words = ['place', 'eden:lamp_post', '--each', ids], short = (a) => ({ ok: a.ok, code: a.code, detail: a.detail, count: a.count, expect: a.expect, did: a.did, passed: a.passed, not: a.not?.split(',').length, raw: a.raw });
+    const words = ['place', 'eden:floor_lamp', '--each', ids], short = (a) => ({ ok: a.ok, code: a.code, detail: a.detail, count: a.count, expect: a.expect, did: a.did, passed: a.passed, not: a.not?.split(',').length, raw: a.raw });
     note(`${kind}: picked`, { of: inRooms.length, picked: some.length, in_rooms: rooms.size });
     let a = await god(...words), not = null; note(`${kind}: the sentence`, short(a));
     if (a.not ?? (a.code === 'place.no-room' || a.code === 'place.blocks-stand' ? /--not (\S+?),? or/.exec(a.detail)?.[1] : null)) { not = a.not ?? /--not (\S+?),? or/.exec(a.detail)[1]; a = await god(...words, '--not', not); note(`${kind}: with --not for those without room`, short(a)); }
