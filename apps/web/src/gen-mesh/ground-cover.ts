@@ -12,7 +12,7 @@
 // (INDEX_MS; all at once it was 25 ms of the picture that shows the edit, in Eden 2026, for every open page); when it is
 // there, cached cells are re-dealt in the background (nearest first) while the old ones stay drawn.
 import * as THREE from 'three';
-import type { WorldModel } from '@souls/world-compiler';
+import type { Entity, WorldModel } from '@souls/world-compiler';
 import { blockCellsSteps, BLOCK_CELL } from './ecology.mesh.ts';
 import { browserQuality } from '../quality-tier.ts';
 import { COVER_CELL, KINDS, REC, cellKind, cellSites, areaKind, coverIndex, coverOf, coverOutline, coverPalette, prefix, type CellSites, type CoverIndex } from './ground-cover-recipe.ts';
@@ -212,9 +212,9 @@ export class GroundCover {
     return true;
   }
   private *newIndex(model: WorldModel): Generator<void, void> {
-    const sig = yield* signatureOf(model);
+    const key = model.safetyCacheKey(), all = [...model.entities.values()], sig = yield* signatureOf(model, all);
     if (!this.index || sig !== this.signature) {
-      const index = coverIndex(model, yield* blockCellsSteps(model), BLOCK_CELL);
+      const index = coverIndex(model, yield* blockCellsSteps(model, 0.6, all, key), BLOCK_CELL);
       this.signature = sig; this.index = index; this.gen++; this.dirty = true;
     } else this.index.model = model;
   }
@@ -316,12 +316,12 @@ export class GroundCover {
 
 const SIGNATURE_STEP = 250;
 /** What the cover depends on: ground and palette, areas and every footprint-bearing thing (bodies moving don't count). */
-function* signatureOf(model: WorldModel): Generator<void, string> {
+function* signatureOf(model: WorldModel, all: readonly Entity[]): Generator<void, string> {
   let h = 0x811c9dc5;
   const mix = (s: string) => { for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0; };
   mix(JSON.stringify((model.state as { ground?: unknown }).ground ?? null)); mix(String(model.ground().landforms.length)); mix(String(model.ground().waters.length));
   let n = 0;
-  for (const e of model.entities.values()) {
+  for (const e of all) {
     if (++n % SIGNATURE_STEP === 0) yield;
     if (e.in.parent !== 'world') continue;
     const d = model.resolvedDef(e.def); if (!d || d.components.body) continue;
@@ -331,5 +331,5 @@ function* signatureOf(model: WorldModel): Generator<void, string> {
     if (d.layer !== 'solid' && d.layer !== 'surface') continue;
     mix(e.id); mix(e.def); mix(JSON.stringify([e.p ?? null, e.r ?? null, e.s ?? null, e.in.parent]));
   }
-  return h.toString(16) + ':' + model.entities.size;
+  return h.toString(16) + ':' + all.length;
 }
