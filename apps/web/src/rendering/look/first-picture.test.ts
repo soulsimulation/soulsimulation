@@ -169,6 +169,18 @@ void test('the screen passes over the picture are left out as well, and once the
   passes.choose(resolveLook('full', {}), 'full'); sceneFinish.set(scene, passes); begin(first, renderer); post.render(renderer, scene, camera); assert.equal(post.failed, false); assert.equal(seen.held, 0); assert.equal(first.over(), false); first.stop(); sceneFinish.delete(scene);
 });
 
+void test('without the look too: the page\'s own screen passes are asked for with the scene, and the first picture waits for none of them', async () => {
+  const visit = async (ask: boolean) => {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), post = new WorldPost(), into = new THREE.WebGLRenderTarget(8, 8);
+    if (ask) { renderer.setRenderTarget(into); post.ask(renderer, scene); assert.equal(renderer.getRenderTarget(), into, 'the target is as it was'); renderer.setRenderTarget(null); post.ask(renderer, scene); assert.equal(seen.drawn, 0); }
+    const asked = seen.linked; await compileSceneAsync(renderer, scene, camera, 0);
+    seen.ready = true; for (const p of renderer.info.programs!) (p as unknown as { isReady(): boolean }).isReady(); seen.ready = false;
+    post.render(renderer, scene, camera); assert.equal(post.failed, false); return { asked, linked: seen.linked, held: seen.held };
+  };
+  const now = await visit(true), before = await visit(false);
+  assert.equal(before.held - now.held, 3); assert.equal(now.linked - before.linked, 1, 'the last pass once more for the other kind of target, and nothing else in vain'); assert.equal(now.asked, 4);
+});
+
 void test('the rest is linked after the cover, once for each way a material is drawn, and nobody waits; what is there is not linked again', async () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(); seen.ready = true; renderer.render(scene, camera); const { linked, held } = seen, one = new THREE.MeshPhongMaterial(), hidden = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()), dressed = new Set<THREE.Material>();
   hidden.visible = false; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), one), new THREE.InstancedMesh(new THREE.BoxGeometry(), one, 2), hidden);
