@@ -1039,12 +1039,13 @@ impl Bundler {
             Some(shown) => shown.follow(header, e, &self.after)?,
             None => None,
         };
-        // A world made before there were blocks is turned by this entry, in the middle of what is being told.
-        if self.grounds.is_none() && Named::turns(e, self.root) {
+        // A world made before there were blocks is turned by this entry, or back, in the middle of what is being told.
+        if let Some(on) = Named::turns(e, self.root)
+            && !header.tiles_in_blocks()
+        {
             let mut list = told.unwrap_or_else(|| vec![e.clone()]);
-            let mut grounds = Named::default();
-            list.extend(grounds.turned(e, &self.after)?);
-            self.grounds = Some(grounds);
+            let grounds = self.grounds.get_or_insert_default();
+            list.extend(grounds.turned(e, &self.after, on)?);
             return Ok(Some(list));
         }
         let Some(grounds) = &mut self.grounds else {

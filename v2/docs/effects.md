@@ -51,7 +51,7 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
       undo takes them off again, and a new world's ground past 12 MiB comes in several parts
       (`worldd/src/seed_parts.rs`). A build from before key 5
       refuses such a change by name, so it is written only into a field kept in blocks (rule 7), which that build does not
-      read either: a world from before blocks sets the whole field, as it always did.
+      read either (nor does it read the records in between of a world turned to blocks and back, below its checkpoint): a world from before blocks sets the whole field, as it always did.
 
       A row is an array. A map in a row's place is a cells row (`replica/src/edit/cells.rs`): `{0: "souls:cells", 1: k0,
       2: k1, 3: at, 4: cols, 5: x, 6: y, 7: w, 8: h, 9: bytes, 10: was}`, the amounts added to a box of cells of
@@ -97,7 +97,7 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
    they were, and its world keeps such a field in one record; a fork has it when its parent holds such a field in
    blocks. A build from before reads nothing from key 8 and keeps it.
    A world made before is turned to blocks by its operator (`supervisor::tiles`): its log then sets field 168 of the
-   root to 1, and from that entry on every copy keeps its tiles in blocks. The header stays as it is,
+   root to 1, and from that entry on every copy keeps its tiles in blocks; 0 turns it back. The header stays as it is,
    for the whole log names it. Only the world itself writes the field: an edit of it is `edit.tiles-in-blocks`.
 8. **Records keep what they do not know, and hashes are over stored bytes.** A record read by this build keeps every
    field number it does not know, and an event's name is not looked up, so a part from a later build re-encodes to
