@@ -674,6 +674,7 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
         ("storage", "chest.json"),
         ("signup", "sheet.json"),
         ("food", "coffee_mug.json"),
+        ("places", "cottage.json"),
     ] {
         let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
         std::fs::copy(kinds.join(folder).join(file), entries.join(file)).unwrap();
@@ -913,6 +914,108 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
     let got = asks!(ops, operator, link("eden:follows", [mug, other], None));
     assert_eq!(got.kind, 1, "one thing to another: {got:?}");
     assert_eq!(by_operator(), 1);
+
+    // A Soul's body: what the creator did with one, no operator turns.
+    macro_rules! refused {
+        ($what:expr, $asked:expr) => {
+            let got = asks!(ops, operator, $asked);
+            let says = (got.kind, got.reason.as_str());
+            assert_eq!(says, (2, "operator.rights"), "{}: {got:?}", $what);
+        };
+    }
+    macro_rules! done {
+        ($what:expr, $ws:expr, $actor:expr, $asked:expr) => {{
+            let got = asks!($ws, $actor, $asked);
+            assert_eq!(got.kind, 1, "{}: {got:?}", $what);
+            got
+        }};
+    }
+    macro_rules! newest {
+        () => {{
+            let list = kept(&mut theirs, ask(creator, &Asked::Kept(None))).await;
+            list.iter().map(|e| e.first).max().expect("kept")
+        }};
+    }
+    let spot = |slot: Option<u64>, (x, z): (i64, i64), support: Support| Spot {
+        slot,
+        position: Vec3::new(x * M, 0, z * M),
+        orientation: Quat::IDENTITY,
+        support,
+    };
+    let on_ground = |x: i64, z: i64| {
+        let ground = Support::Surface {
+            surface: w.ground,
+            height: 0,
+        };
+        spot(None, (x, z), ground)
+    };
+    let one_op = |op: Op| Asked::Batch(vec![op], None);
+    let node = Ref::Node(body);
+    let at = on_ground(-22, 27);
+    done!("moved", theirs, creator, one_op(Op::Move { node, at }));
+    let moved = newest!();
+    refused!("a body's move undone", Asked::UndoOf(moved));
+    done!("removed", theirs, creator, one_op(Op::Remove { node }));
+    let away = newest!();
+    refused!("a body brought back", Asked::UndoOf(away));
+    done!("brought back", theirs, creator, Asked::UndoOf(away));
+    let back = newest!();
+    refused!("a body away again", Asked::RedoOf(back));
+    refused!("a mug to a body", link("eden:follows", [mug, body], None));
+    let placed = |kind: &str, parent: Id, at: Spot, fields: BTreeMap<u64, Value>| {
+        let pinned = |k: &&String| replica::world_model::plain(k) == kind;
+        let full = rules.kinds.keys().find(pinned);
+        one_op(Op::Place {
+            name: 1,
+            kind: name(full.map_or(kind, String::as_str)),
+            parent: Ref::Node(parent),
+            at,
+            audience: Audience::Everyone,
+            fields,
+        })
+    };
+    let hand = spot(Some(1), (0, 0), Support::Slot);
+    let into_it = placed("eden:coffee_mug", body, hand, BTreeMap::new());
+    refused!("a mug into a hand", into_it);
+    let chests = Value::Text(name("eden:chest"));
+    let as_a_chest = set(other, replica::tree::F_BORROWS, chests);
+    refused!("a chest's entry on a mug", as_a_chest);
+
+    // A creator's kind has its lock where each revision has it, whoever defined the last.
+    let define = |locked: u64| {
+        use replica::kinds::defined;
+        let record = format!(
+            r#"{{"format":"souls-entry/1","kind":"garden:purse","owner":"thing","state":{{"locked":{{"n":{locked},"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}}},"geometry":{{"bounds_mm":[200,200,200]}},"text":{{"name":"purse"}}}}"#
+        );
+        let d = defined::read(record.as_bytes(), &|_| false).expect("a record");
+        let nowhere = spot(None, (0, 0), Support::None);
+        let entry = BTreeMap::from([(defined::ENTRY, Value::Bytes(d.bytes.clone()))]);
+        let kind = defined::kind().0;
+        (placed(&kind, w.root, nowhere, entry), d.full.clone())
+    };
+    let (first, full) = define(29);
+    done!("a purse defined", theirs, creator, first);
+    let locked = BTreeMap::from([(29, Value::Uint(1))]);
+    let purse = placed(&full, w.ground, on_ground(-36, 24), locked);
+    let purse = done!("a purse", theirs, creator, purse).names[&1];
+    refused!("unlocked", set(purse, 29, Value::Uint(0)));
+    let elsewhere = define(35).0;
+    done!("a purse defined anew", ops, operator, elsewhere);
+    refused!("unlocked after it", set(purse, 29, Value::Uint(0)));
+
+    // A building brings its parts, which the world adds to the edit: they are judged with it, and go with it.
+    let whole = on_ground(60, 60);
+    let cottage = placed("eden:cottage", w.ground, whole, BTreeMap::new());
+    let house = done!("a building", ops, operator, cottage).names[&1];
+    let parts = || {
+        let copy = served_copy(&w).0;
+        let tree = copy.tree();
+        let h = tree.handle(house)?;
+        Some(tree.children(h).unwrap_or_default().len())
+    };
+    assert!(parts().is_some_and(|n| n > 3), "{:?}", parts());
+    done!("a building away", ops, operator, Asked::Undo);
+    assert_eq!(parts(), None, "with all of it");
 }
 
 /// A world with an operator's edits in its log goes back to an engine that knows no operators: the rollback's check lets
