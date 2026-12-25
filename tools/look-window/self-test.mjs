@@ -10,15 +10,16 @@ function cards() {
 }
 const NOISE = /Multiple instances of Three\.js|404 \(\)|favicon/, median = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
 export async function selfTest({ name, world, args, say, folder }) {
-  const opt = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args[i + 1]; }, mode = opt('--mode', null), out = resolve(opt('--out', fileURLToPath(new URL('./pictures', folder)))), fails = [], errors = [];
+  const opt = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args[i + 1]; }, mode = opt('--mode', null), out = resolve(opt('--out', fileURLToPath(new URL('./pictures', folder)))), fails = [], errors = []; let step = 'opening';
   mkdirSync(out, { recursive: true }); const check = (what, ok, more = '') => { say(`${ok ? 'ok  ' : 'FAIL'}  ${what}${more ? `  (${more})` : ''}`); if (!ok) fails.push(what); };
   const elsewhere = process.platform !== 'darwin'; // elsewhere whoever starts this has given it its turn and its card
   const release = elsewhere ? () => {} : await (await import('./here.mjs')).turn({ say }), t0 = Date.now(); let w, timer;
   const giveBack = () => { clearTimeout(timer); release(); }; timer = setTimeout(() => { say('out of time: this run is void'); release(); void w?.close().catch(() => {}); }, elsewhere ? 560_000 : 175_000);
   try {
     w = await prepare(world, { say, launch: { ...LAUNCH, headless: true }, viewport: { width: 1920, height: 1080 }, start: mode ? { mode: mode === 'before' ? 'before' : 'after', bloom: mode === 'bloom' } : {} });
-    const page = await w.context.newPage(); page.on('pageerror', (e) => errors.push(String(e.stack ?? e).slice(0, 300))); page.on('console', (m) => { const t = m.text(); if ((m.type() === 'error' || (m.type() === 'warning' && /look|shader|WebGL|THREE|program/i.test(t))) && !NOISE.test(t)) errors.push(`${m.type()}: ${t.slice(0, 300)}`); });
+    const page = await w.context.newPage(); page.on('pageerror', (e) => errors.push(String(e.stack ?? e).slice(0, 300))); page.on('console', (m) => { const t = m.text(); if ((m.type() === 'error' || (m.type() === 'warning' && /look|shader|WebGL|THREE|program/i.test(t))) && !NOISE.test(t)) errors.push(`[${step}] ${m.type()}: ${t.slice(0, 300)}`); });
     const open = (want) => page.waitForFunction((m) => window.__lookWindow?.open && window.__lookWindow.state.mode === m, want, { timeout: 110_000 });
+    page.on('framenavigated', (f) => { if (f === page.mainFrame()) step = `page ${page.url().includes('look=off') ? 'before' : 'after'}`; }); page.on('request', (q) => { if (q.isNavigationRequest() && q.frame() === page.mainFrame()) step = 'leaving'; });
     const facts = () => page.evaluate(() => { const W = window.__lookWindow, v = W.view(), r = window.__soulsAdaptive.renderer; return { ...v, mode: W.state.mode, bloom: W.state.bloom, lamps: window.__soulsLiving?.lights, minute: window.__tryMinute, on: window.__soulsLookNext?.on ?? null, shown: W.shown, missing: W.missing, wide: r.domElement.width, ratio: r.getPixelRatio(), seen: [...document.body.querySelectorAll('*')].filter((e) => getComputedStyle(e).visibility === 'visible' && e.getClientRects().length && e.tagName !== 'CANVAS').length, sound: window.__edenSound?.state?.()?.state ?? null }; });
     const shot = (file) => page.screenshot({ path: join(out, `${name}-${file}.png`) });
     await page.goto(w.first(), { waitUntil: 'commit', timeout: 60_000 }); await open(w.state.mode);
@@ -35,7 +36,7 @@ export async function selfTest({ name, world, args, say, folder }) {
       const apart = (p, q) => Math.hypot(...p.position.map((v, i) => v - q.position[i])), turned = (p, q) => Math.acos(Math.min(1, p.direction.reduce((s, v, i) => s + v * q.direction[i], 0))) * 180 / Math.PI;
       check('the walk moved the camera', Math.hypot(...a.position.map((v, i) => v - world.places[1].eye[i])) > 0.2); check('after opens at the same place and angle', apart(a, b) < 0.01 && turned(a, b) < 0.05, `${(apart(a, b) * 100).toFixed(2)} cm, ${turned(a, b).toFixed(3)} degrees`);
       check('the same hour, lens and size', b.minute === a.minute && Math.abs(b.fov - a.fov) < 0.01 && b.wide === a.wide, `${b.minute} ${b.fov} ${b.wide}`); check('the look is on in after only', b.on === true && a.on !== true, `${a.on} ${b.on}`); check('everything there', !b.missing.length, `${b.shown} s ${b.missing}`); check('as many lamps in both', b.lamps === a.lamps, `${a.lamps} ${b.lamps}`);
-      await page.keyboard.press('KeyB'); await page.waitForTimeout(5000); const c = await facts(); await shot('keys-bloom'); check('B: the glow, in place', c.bloom && apart(b, c) < 0.01);
+      await page.keyboard.press('KeyB'); step = 'glow on'; await page.waitForTimeout(5000); const c = await facts(); await shot('keys-bloom'); check('B: the glow, in place', c.bloom && apart(b, c) < 0.01);
       await page.keyboard.press('Space'); await open('before'); await page.waitForTimeout(2000); const d = await facts(); await shot('keys-back'); check('and back, at the same place', apart(a, d) < 0.01 && turned(a, d) < 0.05, `${(apart(a, d) * 100).toFixed(2)} cm`);
       say(`sound ${a.sound} | ${b.sound}; opened in ${w.seen.shown.map((s) => `${s.mode} ${s.seconds} s`).join(', ')}; frame ${median(await page.evaluate(() => window.__lookWindow.long))} ms (no speed: one turn, unrepeated)`);
     }
