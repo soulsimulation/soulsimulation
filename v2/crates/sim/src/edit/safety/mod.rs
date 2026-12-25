@@ -568,10 +568,7 @@ fn map_after(
         Fresh::Whole(a) => (a.0.clone(), &[][..]),
         Fresh::Squares(squares, _, bs, _) => {
             let mut m = before.clone();
-            let cut = squares
-                .iter()
-                .map(|(sq, p, _, wet)| (*sq, p.clone(), wet.clone()))
-                .collect();
+            let cut = squares.iter().map(|s| (s.at, s.map.clone())).collect();
             m.replace_squares(g, v(g), cut, &link_of)?;
             (m, &bs[..])
         }
