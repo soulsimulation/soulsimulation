@@ -3,6 +3,7 @@
 
 import {RecordedCarry} from './recorded-carry.ts';
 import type {NodeRec,PartRec,SnapshotRec} from './source/source.ts';
+import { earlyIn } from './source/early-rows.ts';
 import { layerDraws, OLD_ENTITY } from './layer-draws.ts';
 import { HandLine, quickTransfers } from './hand-line.ts';
 
@@ -117,6 +118,11 @@ export class CarriedParts {
   fork(){const out=new CarriedParts({apply:()=>{}},this.entries);out.addLooks(this.looks);return out;}
 
   receive(m: Msg): void {
+    this.take(m);
+    // a thing drawn before its part (source/early-rows.ts) needs its kind's shape too; the rest of it comes with the part
+    for (const n of earlyIn(m)?.nodes ?? []) this.define(n);
+  }
+  private take(m: Msg): void {
     if(m.t==='snapshot'){this.nodes.clear();this.unheld.clear();this.prior.clear();for(const[id,h]of this.hands)if(h.left||h.line.changes.some(c=>c.was.record.gone))this.leaving.push(id);this.hands.clear();}
     let reindex=false;
     const definitions=m.t==='part'&&'p'in m?m.p.nodes:m.t==='snapshot'&&'s'in m?m.s.nodes:[];
@@ -161,12 +167,7 @@ export class CarriedParts {
       // is its look before the library's (`part:`, kept with the kinds' own defs): the library's rack defs are another
       // frame (core-rack-upright lies flat along x, 3.66 m; the kind's upright stands 2.44 m along y). Any thing the
       // layer does not draw itself is CreatorKinds' (a furnished piece named `e_…/bedroom-bed` too), so its kind's too.
-      if (layerDraws(n)) continue;
-      const own = this.partKinds.get(k), seen = own ? undefined : this.entries.get(k), entry = own ?? (seen && (this.holders.get(k) ?? this.looks.get(k) ?? seen));
-      if (entry && !this.defined.has(n.kind)) {
-        this.defined.add(n.kind);
-        this.kinds.apply([{ id: `${own ? 'part' : 'entry'}:${n.kind}`, kind: 'souls:kind', parent: null, defines: n.kind, entry }], []);
-      }
+      this.define(n);
     }
     if (m.t !== 'part' || !('p' in m)) return;
     // K5: a load lifted into a moving frame or set down from one changes when the part ends, as world-state.ts has a
@@ -237,6 +238,14 @@ export class CarriedParts {
       if (v && more.has(k) && this.entries.get(k)) again.push({ id: `entry:${kind}`, kind: 'souls:kind', parent: null, defines: kind, entry: v });
     }
     if (again.length) this.kinds.apply(again, []);
+  }
+
+  private define(n: PartNode): void {
+    if (layerDraws(n)) return;
+    const k = plain(n.kind), own = this.partKinds.get(k), seen = own ? undefined : this.entries.get(k), entry = own ?? (seen && (this.holders.get(k) ?? this.looks.get(k) ?? seen));
+    if (!entry || this.defined.has(n.kind)) return;
+    this.defined.add(n.kind);
+    this.kinds.apply([{ id: `${own ? 'part' : 'entry'}:${n.kind}`, kind: 'souls:kind', parent: null, defines: n.kind, entry }], []);
   }
 
   /** Listens to the reader's worker, as WorldState.watch does; returns it. */

@@ -1,0 +1,96 @@
+// The reader's worker with an edit of the page's own creator (early-rows.ts): told by the page, it reads the file beside
+// the pointer from the page's own origin, says what it holds as a message of its own, and the part after it wins. The
+// worker is the page's; the replica (WASM) is a stand-in whose parts are the rows they change.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { encode } from './profile.ts';
+import type { Change } from './early-rows.ts';
+import type { PartRec, SnapshotRec } from './source.ts';
+
+const work = mkdtempSync(join(tmpdir(), 'v2-early-'));
+after(() => rmSync(work, { recursive: true, force: true }));
+const fake = join(work, 'replica.mjs');
+// a part's file is `[number, to, version, [[id, row] | [id], ...]]`; a row is the state's, and a query's one further on
+writeFileSync(fake, `
+import { decode, encode } from ${JSON.stringify(new URL('./profile.ts', import.meta.url).href)};
+const k = (id) => id[1];
+export default async function init() {}
+export const readPointer = (b) => new TextDecoder().decode(b);
+export class StreamPlayer {
+  static fromBaseline(h, b) { const p = new StreamPlayer(); p.put(decode(b).get(3).get(2)); p.said = []; return p; }
+  constructor() { this.n = 0; this.rows = new Map(); this.said = []; }
+  put(rows) { for (const [id, row] of rows) if (row) this.rows.set(k(id), new Map([[1, id], ...[...row].map(([f, v]) => [f + 1, v])])); else this.rows.delete(k(id)); this.said = rows.map(([id]) => id); }
+  next() { return BigInt(this.n); }
+  play(b) { const [n, to, v, rows] = decode(b); if (n !== this.n) throw new Error('stream-gap'); this.n++; this.put(rows); return JSON.stringify({ number: n, from: to - 500000, to, version: v, hash: true }); }
+  playDeferred(b) { return this.play(b); }
+  verify() {}
+  query(b) {
+    const q = decode(b);
+    if (q.get(1) === 5) return encode(this.said.map((id) => [id, 1]));
+    if (q.get(1) === 1 && this.rows.has(k(q.get(2)))) return encode(this.rows.get(k(q.get(2))));
+    throw new Error('not there');
+  }
+  snapshot() { return encode([...this.rows.values()]); }
+  samples() { return '[]'; }
+  events() { return new Uint8Array([0x80]); }
+  publicHash() { return 'd'; }
+  free() {}
+}
+`);
+registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: pathToFileURL(fake).href, shortCircuit: true } : next(s, c)) });
+
+const own = new Uint8Array(16).fill(1), id = (n: number): [Uint8Array, number] => [own, n];
+const thing = (x: number) => new Map<number, unknown>([[1, 'atelier:birdbath@1'], [2, id(0)], [4, 0], [5, new Map()], [6, new Map([[2, [x, 0, 0]], [3, [1 << 30, 0, 0, 0]]])]]);
+const land = new Map<number, unknown>([[1, 'souls:world@1'], [4, 0], [5, new Map()]]);
+type Msg = { t: string; e?: Change; p?: PartRec; s?: SnapshotRec; message?: string };
+
+test('told of an edit, the worker says it before its part; the part is said as it is, and what it leaves out is put back', async () => {
+  const baseline = encode(new Map<number, unknown>([[3, new Map<number, unknown>([[1, 100], [2, [[id(0), land], [id(1), thing(1)]]]])]])), gen = createHash('sha256').update(baseline).digest('hex');
+  const start = Date.now(), files = new Map<string, Uint8Array>(), asked: string[] = [], posts: Msg[] = [];
+  let newest: number | null = null, to = 0;
+  const pointer = () => new TextEncoder().encode(JSON.stringify({ newest, newestTo: to, period: 500_000, anchorWorld: 0, anchorWallMs: start, quietUntil: null, header: 'h', baseline: gen, generation: gen }));
+  const now = (part: number, version: number, rows: unknown[]) => files.set('now', encode(new Map<number, unknown>([[1, 1], [2, new Uint8Array(Buffer.from(gen, 'hex'))], [3, part], [4, new Map<number, unknown>([[1, version], [2, rows]])]])));
+  const real = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval, self: (globalThis as { self?: unknown }).self };
+  // the worker reads on for as long as the page is open; its timers do not hold the test's process
+  Object.assign(globalThis, {
+    setTimeout: (fn: () => void, ms?: number) => real.setTimeout(fn, ms).unref(), setInterval: (fn: () => void, ms?: number) => real.setInterval(fn, ms).unref(),
+    fetch: async (input: string | URL) => {
+      const u = new URL(String(input)), file = u.pathname.split('/').pop()!;
+      asked.push(`${u.host} ${file}`);
+      const b = file === 'pointer' ? pointer() : file === 'baseline' ? baseline : u.pathname.includes('/headers/') ? new Uint8Array([1]) : files.get(file);
+      return new Response(b ? (b as Uint8Array<ArrayBuffer>) : null, { status: b ? 200 : 404 });
+    },
+    self: { location: { origin: 'https://site.example.invalid' }, onmessage: null, postMessage: (m: Msg) => { posts.push(m); } },
+  });
+  const until = async (what: () => boolean) => { for (let i = 0; i < 400 && !what(); i++) await new Promise((go) => real.setTimeout(go, 10)); assert.ok(what(), JSON.stringify(posts.filter((p) => p.t === 'error'))); };
+  try {
+    await import(`./worker.ts?early-${start}`);
+    const send = (data: unknown) => (globalThis as unknown as { self: { onmessage: (e: unknown) => void } }).self.onmessage({ data });
+    send({ stream: 'https://edge.example.invalid/a/b/c/d/' });
+    await until(() => posts.some((p) => p.t === 'snapshot'));
+    const [, one] = posts.find((p) => p.t === 'snapshot')!.s!.nodes.map((n) => n.id), before = asked.length;
+    assert.equal(asked.some((a) => a.endsWith(' now')), false, 'nobody who made no edit asks for it');
+
+    now(0, 102, [[id(1), thing(5)], [id(2), thing(7)]]);
+    send({ edited: 101 });
+    await until(() => posts.some((p) => p.t === 'early'));
+    const early = posts.find((p) => p.t === 'early')!.e!;
+    assert.deepEqual(early.nodes.map((n) => [n.pos[0], n.parent !== null]), [[5, true], [7, true]]);
+    assert.equal(early.nodes[0]!.id, one);
+    assert.deepEqual(asked.slice(before).filter((a) => a.endsWith(' now')), ['site.example.invalid now'], 'once, from the page\'s own origin');
+
+    // the part holds the first change and not the second (undone within the same half second)
+    files.set('0', encode([0, 500_000, 103, [[id(1), thing(5)]]])); newest = 0; to = 500_000;
+    await until(() => posts.some((p) => p.t === 'part'));
+    const part = posts.find((p) => p.t === 'part')!.p!;
+    assert.deepEqual(part.nodes, [early.nodes[0]], 'the same record, so nothing moves');
+    assert.deepEqual(part.early, { nodes: [], removed: [early.nodes[1]!.id] });
+    assert.deepEqual(posts.filter((p) => p.t === 'error'), []);
+  } finally { Object.assign(globalThis, real); }
+});

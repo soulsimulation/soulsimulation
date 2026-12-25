@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
 import { CreatorKinds, entityId, kindDef } from './creator-kinds.ts';
 import { WorldState, type LayerLike } from './world-state.ts';
+import { CarriedParts } from './take-parts.ts';
 
 const Q = 2 ** 30;
 const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
@@ -63,6 +64,23 @@ test('things of a defined kind become entities at their world pose, once; a remo
   const gone = k.next(layer, 4)!;
   assert.deepEqual(gone.diff.removes, [entityId('aa11.3')]);
   assert.deepEqual(gone.diff.defs, []);
+});
+
+test('a thing its creator has just placed is drawn before its part (source/early-rows.ts); the part that holds it moves nothing, and one from before the edit does not put it back', () => {
+  const k = new CreatorKinds((h) => `/v2/uploads/${h}`), parts = new CarriedParts(k), layer = { seq: 7, model: { entities: new Map<string, { id: string; p?: number[] }>(), defs: new Map<string, unknown>() } };
+  const page = k.watch(parts.watch(new EventTarget() as unknown as Worker)), says = (data: unknown) => page.dispatchEvent(Object.assign(new Event('message'), { data }));
+  const next = () => { const d = k.next(layer, 2); for (const e of (d?.diff.upserts ?? []) as { id: string }[]) layer.model.entities.set(e.id, e); for (const e of (d?.diff.defs ?? []) as { ref: string }[]) layer.model.defs.set(e.ref, e); for (const id of d?.diff.removes ?? []) layer.model.entities.delete(id); if (d) layer.seq = d.seq; return d; };
+  const at = (id: string) => layer.model.entities.get(entityId(id))?.p?.[0], bath = (id: string, x: number) => node(id, 'atelier:birdbath@aa', [x * 1e6, 0, 0]);
+  says({ t: 'snapshot', s: { nodes: [root, node('kb', 'souls:kind', [0, 0, 0], { defines: 'atelier:birdbath@aa', entry: bytes(KIT) }), bath('aa11.3', 1)], removed: [] } });
+  next(); assert.equal(at('aa11.3'), 1);
+  says({ t: 'early', e: { nodes: [bath('aa11.3', 4), bath('aa11.4', 6)], removed: [] } });
+  next(); assert.deepEqual([at('aa11.3'), at('aa11.4')], [4, 6]);
+  says({ t: 'part', p: { number: 0, from: 0, to: 500_000, nodes: [bath('aa11.3', 2)], removed: [], samples: [], early: { nodes: [bath('aa11.3', 4)], removed: [] } } });
+  assert.equal(next()?.diff.upserts.length ?? 0, 0, 'a part from before the edit');
+  says({ t: 'part', p: { number: 1, from: 500_000, to: 1_000_000, nodes: [bath('aa11.3', 4), bath('aa11.4', 6)], removed: [], samples: [] } });
+  assert.equal(next()?.diff.upserts.length ?? 0, 0, 'the part that holds it');
+  says({ t: 'early', e: { nodes: [], removed: ['aa11.4'] } });
+  next(); assert.equal(at('aa11.4'), undefined);
 });
 
 test('#8653: a thing made in a place of a thing the layer already draws says so; one on the ground, or made with its holder, does not', () => {
