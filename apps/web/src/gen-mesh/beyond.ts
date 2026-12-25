@@ -132,6 +132,14 @@ export function pathBeyond(path: readonly V2[], cx: number, cz: number, reach: n
   return { path: [...head.slice(0, -1), ...path.slice(first, last), ...tail], ends };
 }
 
+/** How far a line that nobody gave strays to one side after `d` metres: in bends that grow with the way. */
+const stray = (d: number, seed: number) => { const t = Math.log(d) * 2.6 + seed; return (Math.sin(t) * 0.6 + Math.sin(t * 2.7 + 1.3) * 0.28 + Math.sin(t * 6.1 + 4) * 0.12) * d; };
+/** A dry stream bed's straight run (`pathBeyond`) in bends, as far as anything of it is seen. */
+export function strayBeyond(run: readonly V2[], seed: number, to = 4000): V2[] {
+  const [x0, z0] = run[0], [x1, z1] = run[run.length - 1], l = Math.hypot(x1 - x0, z1 - z0) || 1, ux = (x1 - x0) / l, uz = (z1 - z0) / l, out: V2[] = [[x0, z0]], from = stray(60, seed) * 0.16;
+  for (let d = 60; d < to; d *= 1.17) { const off = stray(d, seed) * 0.16 - from * Math.min(1, 200 / d); out.push([x0 + ux * d - uz * off, z0 + uz * d + ux * off]); }
+  return out;
+}
 /** A shore as it goes on past what is given: not ruled to the horizon, but in ever wider bays. `from`: metres from the middle inside
  *  which nothing moves. */
 export function waverBeyond(poly: V2[] | null, cx: number, cz: number, from: number, seed: number): V2[] | null {
@@ -142,7 +150,7 @@ export function waverBeyond(poly: V2[] | null, cx: number, cz: number, from: num
     if (away(near) > LAND_TO_M * 0.5 || away(far) < LAND_TO_M) return;   // only what runs from here to past the horizon
     const start = Math.max(0, from - away(near)), run: V2[] = [];
     for (let d = Math.max(300, start * 0.2); d < LAND_TO_M; d *= 1.19) {
-      const t = Math.log(d) * 2.6 + seed, off = (Math.sin(t) * 0.6 + Math.sin(t * 2.7 + 1.3) * 0.28 + Math.sin(t * 6.1 + 4) * 0.12) * Math.min(d * 0.13, 5000), at = start + d;
+      const off = stray(d, seed) * Math.min(0.13, 5000 / d), at = start + d;
       run.push([near[0] + (dx * at - dz * off) / l, near[1] + (dz * at + dx * off) / l]);
     }
     out.push(...(near === a ? run : run.reverse()));

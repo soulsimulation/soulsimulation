@@ -21,7 +21,7 @@ import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
-import { BEHIND, beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, waverBeyond } from './beyond.ts';
+import { BEHIND, beyond, FALLS, FAR_DEPTH, FAR_SKY, FAR_SKY_GLSL, LAND_TO_M, levelBeyond, LONG_AIR, pathBeyond, putBeyond, readSky, strayBeyond, waverBeyond } from './beyond.ts';
 
 type V2 = [number, number];
 type RGB = [number, number, number];
@@ -129,8 +129,10 @@ function withDetail(m: THREE.MeshStandardMaterial) {
       if (uFarNoiseOn > 0.5 && vFarDetail.a > 0.001) {
         vec2 q1 = mat2(0.866, 0.5, -0.5, 0.866) * vFarXZ, q2 = mat2(0.6, -0.8, 0.8, 0.6) * vFarXZ;   // rotated taps: no lattice-aligned blocks
         float n1 = texture2D(uFarNoise, vFarXZ * (1.0 / 173.0)).r, n2 = texture2D(uFarNoise, q1 * (1.0 / 41.0) + 0.37).b, n3 = texture2D(uFarNoise, q2 * (1.0 / 13.0) + 0.71).g;
-        float n = n1 * 0.5 + n2 * 0.38 + n3 * 0.12;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.46, 0.64, n) * vFarDetail.a);
+        // from high up the tile of 173 m would show again and again: thicker here, thinner there over a kilometre, and softer far off
+        float n0 = texture2D(uFarNoise, q2 * (1.0 / 1190.0) + 0.19).g, off = smoothstep(150.0, 900.0, length(vFarXZ - cameraPosition.xz) + cameraPosition.y);
+        float n = n1 * 0.5 + n2 * 0.38 + n3 * 0.12 + (n0 - 0.5) * 0.42 * off, w = mix(0.09, 0.2, off);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vFarDetail.rgb, smoothstep(0.55 - w, 0.55 + w, n) * vFarDetail.a * mix(1.0, 0.8, off));
         diffuseColor.rgb *= 1.0 + (n3 - 0.5) * 0.1 * vFarDetail.a;
       }`);
   };
@@ -259,7 +261,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   // ---- ribbons: strips (lateral bands with tracks) and roads; triangles inside the extent are dropped (exactly enough:
   // straddling quads are split in 4 up to 3 times), the rest drawn over the ground with a polygon offset
   const inside = (box: number[]) => (x: number, z: number) => x > box[0] && x < box[2] && z > box[1] && z < box[3], insideRect = inside(rect);
-  const ribbon = (b: Buf, path: V2[], bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[], lift: number, jag: number, jseed: number, box = rect, step = 18) => {
+  const ribbon = (b: Buf, path: V2[], bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[], lift: number, jag: number, jseed: number, box = rect, step = 18, narrow = (_x: number, _z: number) => 1) => {
     const pts = resample(path, step), within = box === rect ? insideRect : inside(box);
     for (const piece of outsideRect(pts, box)) {
       if (piece.length < 2) continue;
@@ -271,7 +273,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
           const [px, pz] = piece[i], [nx, nz] = nrm[i];
           const j0 = band.o0 === bands[0].o0 ? (vn1(sAt[i] / 37, jseed) - 0.5) * jag : 0, j1 = band.o1 === bands[bands.length - 1].o1 ? (vn1(sAt[i] / 41, jseed + 5) - 0.5) * jag : 0;
           const ids: number[] = [];
-          for (const o of [band.o0 + j0, band.o1 + j1]) { const x = px + nx * o, z = pz + nz * o; ids.push(b.v(x, heightAt(x, z) + lift, z, band.col(x, z, o), band.det ?? NO_DET)); }
+          const thin = narrow(px, pz); for (const o of [(band.o0 + j0) * thin, (band.o1 + j1) * thin]) { const x = px + nx * o, z = pz + nz * o; ids.push(b.v(x, heightAt(x, z) + lift, z, band.col(x, z, o), band.det ?? NO_DET)); }
           row.push(ids);
         }
         for (let i = 1; i < row.length; i++) {
@@ -295,8 +297,11 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       }
       ribbon(b, s.path, bands, 0.05, s.w * 0.3, seed + 101 + i);
       over.add(b, cx, cz, OVER_M);
-      // past what is given: straight on, more and more as the land it crosses
-      for (const run of s.ends) { const [x0, z0] = run[0], plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3); ribbon(over, run, [{ o0: -hw, o1: hw, col: (x, z) => mix(plain(x, z), colourAt(x, z, 0, farSea, [], 1), sstep(0, 3000, Math.hypot(x - x0, z - z0))) }], 0.05, 0, 0, rect, Infinity); }
+      // past what is given: on in bends, narrower and more and more as the land it crosses, and gone after a few kilometres
+      for (const run of s.ends) {
+        const [x0, z0] = run[0], gone = (x: number, z: number, to: number) => sstep(0, to, Math.hypot(x - x0, z - z0)), plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3);
+        ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: hw, col: (x, z) => mix(plain(x, z), colourAt(x, z, 0, farSea, [], 1), gone(x, z, 3000)) }], 0.05, 0, 0, rect, Infinity, (x, z) => 1 - 0.75 * gone(x, z, 3500));
+      }
       b.within(cx, cz, R); if (!b.tris) return;
       const mesh = new THREE.Mesh(b.geometry(), landMat(1 + i)); mesh.name = `far land: strip ${i + 1}`; group.add(mesh); stats.tris += b.tris; stats.draws++;
     });
@@ -582,7 +587,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     // does not end in a line (#10677). It reaches out as far as the range is high there, here more, there less.
     const FAN = [0, 0.3, 0.65, 1], cover = [FOOT, FOOT * 0.7, FOOT * 0.26, 0], fan = (i: number) => { const b = bAt(i), h = height(b), wide = Math.min(r.d * 0.3, h * (3 + 7 * vn1((b / ang) * 1.7, r.seed + 61) * vn1((b / ang) * 6.1, r.seed + 67) * 2)); return { b, wide, thick: sstep(0, r.h * 0.12, h), c: mul(r.c, 0.86 * (0.93 + 0.14 * vn1((b / ang) * 7, r.seed + 11))) }; };
     for (let i = 0; i < n; i++) for (let k = 0; k < FAN.length - 1; k++) {
-      const p = fan(i), q = fan(i + 1), at = (e: typeof p, j: number) => vert(e.b, 0, e.c, r.d - e.wide * FAN[j], hzOf(0), layer, cover[j] * e.thick);
+      if (i % 3) continue; const p = fan(i), q = fan(Math.min(i + 3, n)), at = (e: typeof p, j: number) => vert(e.b, 0, e.c, r.d - e.wide * FAN[j], hzOf(0), layer, cover[j] * e.thick);
       at(p, k); at(q, k); at(p, k + 1); at(q, k); at(q, k + 1); at(p, k + 1);
     }
   });
