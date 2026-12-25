@@ -115,9 +115,9 @@ const uniforms = {
   uCeramicScan: { value: new THREE.Vector4() }, uCeramicOwn: { value: new THREE.Vector4() }, uCeramicReach: { value: new THREE.Vector4() }, uCeramicTrim: { value: 0 }, uCeramicTrimFar: { value: new THREE.Vector2() },
   uCeramicDeep: colour(), uCeramicClay: colour(), uCeramicStain: colour(), uCeramicIron: colour(), uCeramicDust: colour(),
 };
-registerLookPatch({ id: 'ceramic', order: 40, uniforms, applies: glazed, patch: (shader) => patchGlaze(shader, THREE.ShaderChunk.common) });
+registerLookPatch({ id: 'ceramic', order: 40, named: true, uniforms, applies: glazed, patch: (shader) => patchGlaze(shader, THREE.ShaderChunk.common) });
 registerLookPatch({
-  id: 'ceramic-trim', order: 40, uniforms: { uCeramicBroad: uniforms.uCeramicBroad, uCeramicDust: uniforms.uCeramicDust, uCeramicTrim: uniforms.uCeramicTrim, uCeramicTrimFar: uniforms.uCeramicTrimFar },
+  id: 'ceramic-trim', order: 40, named: true, uniforms: { uCeramicBroad: uniforms.uCeramicBroad, uCeramicDust: uniforms.uCeramicDust, uCeramicTrim: uniforms.uCeramicTrim, uCeramicTrimFar: uniforms.uCeramicTrimFar },
   applies: (material, object, record, tier) => wanted(record, tier) && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && !!trimOf(material, object, record) && !glazed(material, object, record, tier),
   enter: (material, object, { record }) => {
     const m = material as THREE.MeshStandardMaterial, to = trimOf(m, object, record); if (!to) return;
@@ -128,7 +128,7 @@ registerLookPatch({
   patch: (shader) => patchTrim(shader, THREE.ShaderChunk.common),
 });
 registerLookPatch({
-  id: 'ceramic-scans', order: 40, uniforms: { uCeramicScan: uniforms.uCeramicScan, uCeramicOwn: uniforms.uCeramicOwn, uCeramicMirror: uniforms.uCeramicMirror, uCeramicNight: uniforms.uCeramicNight, uCeramicInside: uniforms.uCeramicInside, ...mirrorPlace },
+  id: 'ceramic-scans', order: 40, named: true, uniforms: { uCeramicScan: uniforms.uCeramicScan, uCeramicOwn: uniforms.uCeramicOwn, uCeramicMirror: uniforms.uCeramicMirror, uCeramicNight: uniforms.uCeramicNight, uCeramicInside: uniforms.uCeramicInside, ...mirrorPlace },
   applies: (material, object, record, tier) => coats(record, tier) && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && namesBody(record.ceramic.scans.of, object),
   patch: (shader) => patchCoat(shader, THREE.ShaderChunk.common),
 });

@@ -13,6 +13,7 @@ import { SEATS } from './worker-seats.ts';
 
 const BOX: VolumeBox = [-40, -3, -40, 40, 37, 40], toHalf = THREE.DataUtils.toHalfFloat, OPTIONS = { cell: 2, reach: 12, soft: 1.5, limit: 0.3 };
 const LAMPS: VolumeLamp[] = [[3, 0], [-6, 8], [30, 30]].map(([x, z]) => ({ x, y: 1, z, weight: 1, from: 'subject' }));
+const HOUSES = [[3, 0], [-6, 8]].map(([x, z]) => ({ x, z, halfX: 3, halfZ: 3, cos: 1, sin: 0, low: 0, high: 5 }));
 /** A half ball that stands on the ground, off the middle and turned, twice over: two copies of one mesh. */
 const shape = new THREE.SphereGeometry(25, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2 + 0.12);
 function hall(plainly = true): HallPart[] {
@@ -43,8 +44,10 @@ void test('a worker finds the cells, the plan and the lamps\' light the page wou
     for (const [x, y, z] of [[0, 1, 0], [27, 1, 0], [35, 1, 0]]) assert.deepEqual([mask.at(x, y, z), mask.share(x, y, z), mask.outside(x, y, z)], [own.at(x, y, z), own.share(x, y, z), own.outside(x, y, z)]);
   }
   assert.ok(shape.attributes.position.array.length > 0, 'the page keeps its shape');
-  for (const shell of [null, own]) {
-    const here = fillJob(BOX, LAMPS, OPTIONS, shell, 6, toHalf, true), w = workers(); here.step(Infinity); const there = await done(fillJob(BOX, LAMPS, OPTIONS, shell, 6, toHalf, false, w.make));
+  const open = fillJob(BOX, LAMPS, OPTIONS, own, 6, toHalf, true); open.step(Infinity);
+  for (const [shell, houses] of [[null, undefined], [own, undefined], [own, HOUSES]] as const) {
+    const options = { ...OPTIONS, houses }, here = fillJob(BOX, LAMPS, options, shell, 6, toHalf, true), w = workers(); here.step(Infinity); const there = await done(fillJob(BOX, LAMPS, options, shell, 6, toHalf, false, w.make));
+    if (houses) assert.notDeepEqual(there.cells, open.value!.cells, 'a house\'s walls hold its lamp\'s light');
     assert.deepEqual(there.half, here.value!.half); assert.deepEqual(there.cells, here.value!.cells); assert.deepEqual(there.grid, here.value!.grid); assert.ok(there.half!.some((n) => n > 0)); assert.equal(w.seen.ended, 1); assert.ok(own.cells.length, 'the shell keeps its cells');
   }
 });

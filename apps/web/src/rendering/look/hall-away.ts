@@ -27,8 +27,8 @@ export function shellJob(box: VolumeBox, cell: number, parts: readonly HallPart[
     (known) => new ShellMask(box, grid, [], seal, known), here, make);
 }
 /** The light of the lamps, dark outside `shell`. */
-export function fillJob(box: VolumeBox, lamps: readonly VolumeLamp[], { cell, reach, soft, limit }: FillOptions, shell: ShellMask | null, seal: number, toHalf: ToHalf, now = false, make = ownWorker): Job<Filled> {
-  const options = { cell, reach, soft, limit }, here = (): Job<Filled> => { const value = lampsFill(box, lamps, options, shell, toHalf); return { step: (ms) => value.step(ms), value, end() {} }; };
+export function fillJob(box: VolumeBox, lamps: readonly VolumeLamp[], { cell, reach, soft, limit, houses }: FillOptions, shell: ShellMask | null, seal: number, toHalf: ToHalf, now = false, make = ownWorker): Job<Filled> {
+  const options = { cell, reach, soft, limit, houses }, here = (): Job<Filled> => { const value = lampsFill(box, lamps, options, shell, toHalf); return { step: (ms) => value.step(ms), value, end() {} }; };
   if (now) return here();
   return away<FillAsk, Filled, Filled>(() => ({ ask: { what: 'fill', box, lamps, options, seal, shell: shell && { cells: shell.cells, closed: shell.closed, plan: null } }, give: [] }), (filled) => filled, here, make);
 }

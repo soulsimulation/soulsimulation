@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SunShadowCache } from '../SunShadowCache.ts';
-import { castersOf, fitSun, StillSun, SUN_STEP } from './still-sun.ts';
+import type { LookFrameContext } from './registry.ts';
+import { castersOf, fitSun, stillSun, StillSun, SUN_STEP } from './still-sun.ts';
 
 const BOX = [-108, -3, -76, 108, 58, 76] as const, WIDE = 3840, HIGH = 2880;
 const sunAt = (up: number, round = 20): [number, number, number] => { const u = up * Math.PI / 180, r = round * Math.PI / 180; return [Math.cos(u) * Math.sin(r), Math.sin(u), -Math.cos(u) * Math.cos(r)]; };
@@ -44,7 +45,7 @@ function rig() {
     if (shadows) map.needsUpdate = true; cache.prepare(map.needsUpdate, now); map.render([sun, baked], scene); tree.visible = tree.castShadow = true;
     return passes.map((p) => ({ ...p }));
   };
-  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map };
+  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map, sun, renderer };
 }
 
 void test('the whole box is in the map from every side, and its grid keeps its size as the sun turns', () => {
@@ -150,6 +151,18 @@ void test('a world still on its way: no empty map takes the place of the page\'s
   for (const m of late) scene.add(m); still.push(...late); state.revision++; const all = frame(216); assert.equal(keeper.ready, true); assert.ok(into(all, 'still').includes('tree')); assert.deepEqual(into(all, 'sun'), ['Soul']);
 });
 
+void test('the sun the page puts up until the world has a clock begins no map: what comes after nightfall would be drawn again in every pass', () => {
+  const { keeper, state, still, scene, baked, mesh, passes, cache, map, sun, renderer } = rig(), look = stillSun(); keeper.dispose();
+  const frame = (now: number, daylight: number | null) => {
+    passes.length = 0; sun.position.set(...sunAt(30)).multiplyScalar(80); sun.intensity = daylight === null ? 2 : 2.6 * daylight; map.needsUpdate = true;
+    look.frame!({ renderer, scene, light: { sun, baked }, daylight, tier: 'full', shot: false, record: { light: { wholeShadows: true }, subjects: { box: BOX } } } as unknown as LookFrameContext);
+    cache.prepare(true, now); map.render([sun, baked], scene); return passes.map((p) => ({ ...p }));
+  };
+  for (let t = 0; t < 100; t += 16) assert.deepEqual(into(frame(t, null), 'still'), []);
+  still.push(mesh('hall')); state.revision++; let halls = 0; for (let t = 1000; t < 2000; t += 16) { const all = frame(t, 0); assert.deepEqual(into(all, 'sun'), ['Soul']); halls += into(all, 'page').filter((n) => n === 'hall').length; } assert.equal(halls, 1);
+  const lit = frame(2000, 0.2); assert.ok(into(lit, 'still').includes('hall')); assert.deepEqual(into(lit, 'sun'), ['Soul']);
+});
+
 void test('until its first map is complete the page goes on with its own; from then on nobody else draws into it', () => {
   const { frame, keeper, still, mesh, baked, cache } = rig(); still.push(heavy(mesh, 'hill', 900_000)); const passesInto = (all: ReturnType<typeof frame>, light: string) => all.filter((p) => p.light === light);
   const first = frame(0); assert.equal(keeper.ready, false); assert.equal(passesInto(first, 'page').length, 1); assert.ok(passesInto(first, 'page')[0].drawn.includes('hill')); assert.deepEqual(passesInto(first, 'sun').map((p) => p.drawn), [['Soul']]);
@@ -230,7 +243,10 @@ for (const kind of ['one model', 'several models'] as const) void test(`copies d
   const first = thrown(r, 0); assert.deepEqual(only(first.map), names(EDGE.inside, EDGE['just inside'])); assert.deepEqual(only(first.square), names(EDGE['half in, half out'], EDGE['just outside'], EDGE['before the door'], EDGE['far off']));
   assert.ok(stones.visible && stones.castShadow); if (stones === many) for (let i = 0; i < places.length; i++) assert.ok(many.getVisibleAt(i), 'all are seen by the camera again'); assert.ok(!scene.children.some((c) => c !== stones && c.name === 'stones'), 'no stand-in stays in the scene');
   stones.setMatrixAt(4, at([10, 10])); one.instanceMatrix.needsUpdate = true; const now = r.frame(first.t + 16).flatMap((p) => copiesIn.get(p.drawn)!); assert.ok(only(now).includes('stones 10,10'), 'at once');
-  const then = thrown(r, first.t + 32); assert.deepEqual(only(then.map), names(EDGE.inside, EDGE['just inside'], [10, 10])); assert.deepEqual(only(then.square), names(EDGE['half in, half out'], EDGE['just outside'], EDGE['far off']));
+  // while it is on its way it has its shadow in the square, and no map is drawn for its steps; a while after it was put down it is in the map
+  const way = thrown(r, first.t + 32), out = [EDGE['half in, half out'], EDGE['just outside'], EDGE['far off']]; assert.deepEqual(only(way.map), names(EDGE.inside, EDGE['just inside'])); assert.deepEqual(only(way.square), names([10, 10], ...out));
+  const { rounds } = r.keeper.stats; let t = way.t; for (let x = 11; x < 30; x++) { stones.setMatrixAt(4, at([x, 10])); one.instanceMatrix.needsUpdate = true; assert.deepEqual(only(r.frame(t += 16).filter((p) => p.light === 'sun').flatMap((p) => copiesIn.get(p.drawn)!)), names([x, 10], ...out)); }
+  assert.equal(r.keeper.stats.rounds, rounds); const then = thrown(r, t + 3100); assert.deepEqual(only(then.map), names(EDGE.inside, EDGE['just inside'], [29, 10])); assert.deepEqual(only(then.square), names(...out));
 });
 
 void test('a world\'s stones outside are drawn in blocks, so that the square draws only the ones near it', () => {

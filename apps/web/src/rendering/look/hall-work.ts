@@ -7,7 +7,7 @@ import { ShellMask, type KnownShell, type ShellPart } from './shell-mask.ts';
 
 /** One placed copy of a mesh: its own points and corners, how they lie in memory if plainly, and its matrix (column by column). */
 export type HallPart = { points: Required<Omit<Points, 'plain'>>; raw?: Plain; by: readonly number[] };
-export type FillOptions = Pick<VolumeOptions, 'cell' | 'reach' | 'soft' | 'limit'>;
+export type FillOptions = Pick<VolumeOptions, 'cell' | 'reach' | 'soft' | 'limit' | 'houses'>;
 export type Filled = { grid: VolumeGrid; cells: Float32Array; half: Uint16Array | null };
 export type ShellAsk = { what: 'shell'; box: VolumeBox; cell: number; seal: number; parts: Plain[] };
 export type FillAsk = { what: 'fill'; box: VolumeBox; lamps: readonly VolumeLamp[]; options: FillOptions; seal: number; shell: KnownShell | null };
