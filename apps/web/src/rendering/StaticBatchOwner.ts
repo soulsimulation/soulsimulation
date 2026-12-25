@@ -289,7 +289,9 @@ export class StaticBatchOwner{
     // Ordinary Three data properties and observational hooks are required; arbitrary getters/closure mutation
     // cannot be isolated by a bounded snapshot. Recheck all supported direct state after those resolutions.
     finalWindow.sealed=true;finalWindow.paths=snapshot.refresh();finalWindow.geometries.clear();finalWindow.materials.clear();finalWindow.signatures.clear();
-    if(roots.length!==inputLength||inputStamps.some(s=>roots[s.index]!==s.root)||!snapshot.unchanged()||!this.scene.matrixWorld.clone().invert().equals(inverseScene)||[...finalWindow.sources].some(([m,s])=>m.material!==s.input)||!next.every(b=>b.sources.every(s=>unchanged(s,finalWindow,b.material,shaderMerge))))throw Error('static-batches.source-changed');
+    // What came, went, was shown or was hidden beside the merged things takes none of them away: each is asked itself, by its
+    // own path too, and a root is hidden whole only while the draw finds everything drawn in it represented.
+    if(roots.length!==inputLength||inputStamps.some(s=>roots[s.index]!==s.root)||!this.scene.matrixWorld.clone().invert().equals(inverseScene)||[...finalWindow.sources].some(([m,s])=>m.material!==s.input)||!next.every(b=>b.sources.every(s=>unchanged(s,finalWindow,b.material,shaderMerge))))throw Error('static-batches.source-changed');
     if(!next.every(b=>candidateCurrent(b,this.group)))throw Error('static-batches.candidate-changed');
     this.batches=next;this.roots=nextRoots;this.snapshot=snapshot;this.rootInfo=rootInfo;this.shaderMerge=shaderMerge;this.sharedMaterials=ownedMaterials;this.generation=generation;this.validatedRevision=null;this.callsSaved=this.used=this.fallback=0;
     this.sourceMaterials=materials.size;this.budgetSkippedMeshes=budgetSkippedMeshes;this.budgetSkippedBatches=budgetSkippedBatches;this.workingGeometryPeakBytes=workingGeometryPeakBytes;this.reusedBatches=reusedBatches;this.preparationError=null;
