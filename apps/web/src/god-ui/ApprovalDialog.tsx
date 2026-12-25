@@ -148,7 +148,7 @@ function RequestCard({ id, signedIn, signIn, onDone, embedded = false }: CardPro
         <p className="ap-ask ap-code" data-request-confirm={q.confirm}>Code <b>{q.confirm}</b>: check it matches the one your agent shows.</p>
         {q.kind === 'login' ? <>
           <p className="ap-ask" data-approval-copy="1">An agent calling itself <b>{agentName(q.agentLabel)}</b> on <b>{deviceName(q)}</b> asks to {q.operator ? 'act as an operator of this site for you' : 'connect to your account'}.</p>
-          <p className="ap-ask" data-approval-operator={q.operator ? '1' : undefined}>{q.operator ? 'It will be able to edit every world of this site as its operator: build, undo, and upload and remove files. Each world\'s creator sees what it changed.'
+          <p className="ap-ask" data-approval-operator={q.operator ? '1' : undefined}>{q.operator ? 'For 30 days it will be able to edit every world of this site as its operator: build, undo, and upload and remove files. Each world\'s creator sees what it changed.'
             : 'It will be able to see your Souls on this site, reconnect or disconnect them, and ask you to retire one.'}</p>
           <p className="ap-warn">Approve only if you started it yourself.</p>
         </> : <>

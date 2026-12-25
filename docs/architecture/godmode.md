@@ -149,16 +149,24 @@ one, or to help its creator.
   so the creator's seat, devices, sign-in and helpers stay as they are, also while both edit. Each edit is written and
   told as the operator's: the creator's list of kept edits says so, in words, with when, and the creator can undo it.
   An undo with no name takes back the asker's own newest edit, never the other's.
+- **From a computer connected as one.** `login <world url> --operator`, approved on the site by the person, makes a
+  connection of its own that ends after 30 days; one Approve makes the next. Neither an ordinary connection nor a web
+  sign-in gets an operator's token, whoever's it is.
 - **For one world, for a short time.** The gateway asks the directory and gives a token for 15 minutes
   (`v2/crates/gatewayd/src/operator.rs`). It asks again every 15 s while one lives and before each upload; the world
   asks for each edit. The role gone, the next edit is refused `not-an-operator`; the directory out of reach, an
   operator is refused with that reason (`operator.not-confirmed`), never let in because nobody knows.
 - **What it can do.** Send edits in batches, undo and redo, list the kept edits, and upload, list and remove the world's
   files, under every rule a creator's edits are under (BUILDSAFE, claims, limits). Nothing else: no helper, no body to
-  drive, no act of a Soul.
+  drive, no act of a Soul. The gateway's log says who removed a file.
+- **What stays the creator's.** What is in a closed container or shown to some alone, and the world's claims
+  (`v2/crates/worldd/src/closed/operator.rs`). An operator puts nothing in, changes nothing there by an id, and undoes
+  and redoes nothing there by an edit's number: `operator.not-in-the-open`, `operator.claims`. The id of a thing kept
+  from it gets what an id that never was gets. A container it moves, takes away and brings back whole.
 - **What it can read.** What any visitor reads. What is in a closed container, a field kept to some, a body that hides,
   and what Souls say, ask or remember stay out of its copy, so out of an export too; of a kept edit in a closed container it is
-  told only that there is one.
+  told only that there is one. A refusal tells it that somebody or something it cannot see is in the way, never who or
+  what; the creator is told.
 
 ## Where the code is
 

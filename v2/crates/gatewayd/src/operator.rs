@@ -2,8 +2,8 @@
 //! `directoryd::accounts::operators`): somebody who may edit the site's worlds beside each world's creator.
 //!
 //! - **The token** is asked for where a creator's page asks for its own (`POST /v2/creator-token`), with `Authorization:
-//!   Bearer operator:<the person's session, or a computer's operator connection>` (or `operator:test:<name>` where the
-//!   directory has the sign-in for test worlds on). The directory says whether that account has the role, and only then is
+//!   Bearer operator:<a computer's operator connection>`: one that a page approved as an operator's, and that ends by
+//!   itself. A web sign-in gets none. The directory says whether that account has the role, and only then is
 //!   there a token: for this world, for [`crate::creator::LIFETIME`], in memory only. The answer is a creator token's,
 //!   with `"as": "operator"`. Its grant is the operator's own id, never the creator's, so the two sign in beside each
 //!   other and share no sequence, no answer and no message. A gateway that knows no operators refuses such a request
@@ -33,7 +33,7 @@ use crate::Gateway;
 use crate::creator::{Exchange, LIFETIME, answer, answered, read_principal};
 use crate::token::{CreatorMark, Grant, Token, actor_key};
 
-/// What a request for an operator's token has before the session.
+/// What a request for an operator's token has before the connection.
 pub const PREFIX: &str = "operator:";
 /// How often the directory is asked again while a token lives.
 pub const AGAIN: Duration = Duration::from_secs(15);
@@ -55,8 +55,8 @@ pub struct Live {
 
 /// What the directory is asked by.
 enum Ask<'a> {
-    /// The person's session, a computer's operator connection, or `test:<name>`.
-    Session(&'a str),
+    /// A computer's operator connection.
+    Connection(&'a str),
     /// The principal it named before.
     Principal(Id),
 }
@@ -74,15 +74,10 @@ async fn asked(directory: &str, ask: Ask<'_>) -> Result<(Id, u64), Refused> {
                 crate::creator::principal_text(p)
             ),
         ),
-        Ask::Session(s) => match s.strip_prefix("test:") {
-            Some(name) if crate::creator::is_test_name(name) => {
-                (String::new(), format!("{{\"test_person\":\"{name}\"}}"))
-            }
-            None if !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic()) => {
-                (format!("authorization: Bearer {s}\r\n"), "{}".to_owned())
-            }
-            _ => return Err(refused),
-        },
+        Ask::Connection(c) if c.starts_with("sacct_") && c.bytes().all(|b| b.is_ascii_graphic()) => {
+            (format!("authorization: Bearer {c}\r\n"), "{}".to_owned())
+        }
+        Ask::Connection(_) => return Err(refused),
     };
     let unavailable = |name| (StatusCode::SERVICE_UNAVAILABLE, name);
     let (status, body) = answered(directory, "/v1/account/operator", &auth, &body)
@@ -112,7 +107,9 @@ fn read(body: &str) -> Option<(Id, u64)> {
 fn no((status, name): Refused) -> Response {
     let detail = match name {
         NOT_ONE => "this account is no operator of this site",
-        "session-refused" => "this sign-in is none of this site's, or has ended: sign in again",
+        "session-refused" => {
+            "this is no operator's connection of this site, or it has ended: connect this computer as an operator again"
+        },
         EDITS_ONLY => "an operator edits the world and nothing else",
         _ => {
             "whether this account is an operator could not be asked just now, so nothing was allowed: try again in a \
@@ -125,9 +122,9 @@ fn no((status, name): Refused) -> Response {
     )
 }
 
-/// The answer to a request for an operator's token, `session` what followed [`PREFIX`].
-pub async fn exchange(gw: &Arc<Gateway>, ex: &Exchange, session: &str) -> Response {
-    let (principal, role) = match asked(&ex.directory, Ask::Session(session)).await {
+/// The answer to a request for an operator's token, `connection` what followed [`PREFIX`].
+pub async fn exchange(gw: &Arc<Gateway>, ex: &Exchange, connection: &str) -> Response {
+    let (principal, role) = match asked(&ex.directory, Ask::Connection(connection)).await {
         Ok(found) => found,
         Err(refused) => {
             (gw.log)(&format!("an operator's token was refused: {}", refused.1));
@@ -183,7 +180,7 @@ pub async fn exchange(gw: &Arc<Gateway>, ex: &Exchange, session: &str) -> Respon
             l.tokens.retain(|t| *t != hash);
         }
     });
-    (gw.log)("an operator's token was issued for a signed-in session");
+    (gw.log)("an operator's token was issued for a connected computer");
     answer(
         StatusCode::OK,
         format!(
@@ -255,6 +252,16 @@ pub async fn admits(gw: &Gateway, actor: Actor) -> Result<(), Response> {
         Actor::Creator(id) if operator::is(id) => confirmed(gw, id).await.map_err(no),
         _ => Ok(()),
     }
+}
+
+/// Whose doing something was, for the log, with the id.
+pub fn whose(actor: Actor) -> String {
+    let who = match actor {
+        _ if operator::acts(actor) => "an operator of the site",
+        Actor::Creator(id) if id.counter() >= operator::HELPERS => "a creator's helper",
+        _ => "the creator",
+    };
+    format!("{who} ({})", Grant::Actor(actor).to_text())
 }
 
 fn forget(gw: &Gateway, tokens: &[[u8; 32]]) {

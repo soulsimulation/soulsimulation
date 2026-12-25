@@ -148,10 +148,8 @@ test('O19b: trusted world metadata exposes only public bootstrap, isolates world
     assert.equal((await fetch(`${at}/w/missing/v1/bootstrap`)).status, 404);
     assert.equal((await fetch(`${at}/w/eden/v1/bootstrap?gateway=http://untrusted.example.test`)).status, 400);
     assert.equal((await fetch(`${at}/w/eden/v2/creator-token`, { method: 'POST', headers: { origin: 'https://untrusted.example.test' } })).status, 403);
-    for (const session of ['test:owner', 'operator:test:owner']) {
-      const publicTest = await new Promise((ok, fail) => get(`${at}/w/eden/v1/bootstrap`, { headers: { host: 'world.example.test', authorization: `Bearer ${session}` } }, r => { r.resume(); ok(r.statusCode); }).on('error', fail));
-      assert.equal(publicTest, 403, session);
-    }
+    const publicTest = await new Promise((ok, fail) => get(`${at}/w/eden/v1/bootstrap`, { headers: { host: 'world.example.test', authorization: 'Bearer test:owner' } }, r => { r.resume(); ok(r.statusCode); }).on('error', fail));
+    assert.equal(publicTest, 403);
     worlds.eden.canonical = false; write();
     assert.equal((await fetch(`${at}/w/eden/v1/bootstrap`)).status, 404);
     assert.equal((await fetch(`${at}/w/eden/v2/creator-token`, { method: 'POST' })).status, 404);

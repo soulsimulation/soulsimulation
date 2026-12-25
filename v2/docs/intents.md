@@ -414,7 +414,9 @@ where it stepped off.
     the site (`replica::operator`, `docs/architecture/godmode.md`) edits, undoes and redoes beside the creator, as an
     actor of its own, `1: 2` with an id whose counter is 2^45 or more. The world asks the site's directory for each such
     edit: `not-an-operator` when it says no, `operator.not-confirmed` when it cannot be asked. It is told the kept edits
-    too, but of what is in a closed container only that there is more. An undo's or
+    too, but of what is in a closed container only that there is more. What is in one, or shown to some alone, it neither
+    changes, undoes nor redoes (`operator.not-in-the-open`), and an id kept from it gets what an id that never was gets;
+    nor the claims (`operator.claims`). Its refusals say "somebody" or "something you cannot see" for what is hidden. An undo's or
     redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
     An undo takes back what its edit wrote and still reads as the edit left it; what has changed since stays and is
     named (rule 8, #10401). A removed thing comes back with its pending timers, due when they were. An undo is in the

@@ -27,7 +27,7 @@
 //!   (404) for a file the world does not hold; `upload.unchecked` (503) when the world did not say which kinds name it,
 //!   or an edit naming it passed here and may still reach the world, and nothing is removed. A helper's token
 //!   (`/v2/creator-helper`) neither lists nor removes. A removed file is no longer served here, but copies already served may stay in caches
-//!   for up to a year (`GET /v2/uploads/<hash>` is immutable): the answer says so.
+//!   for up to a year (`GET /v2/uploads/<hash>` is immutable): the answer says so. The log says who removed it.
 //! - **`GET /v2/uploads/<hash>`** serves an allowed upload's bytes, with their type and a year's immutable caching
 //!   (the bytes are their hash's); held, removed or unknown is 404. No sign-in: a page draws what a world shows.
 //! - **One at a time:** checks run on a blocking thread, one upload at a time per gateway, each logged with its size,
@@ -542,7 +542,8 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
     let ms = crate::times::stamp().saturating_sub(started) / 1000;
     let format = record.map_or("", |r| r.format.name());
     (gw.log)(&format!(
-        "gatewayd: upload of {size} bytes {state} as {hash} ({format}, {} bytes{}) in {ms} ms",
+        "gatewayd: upload of {size} bytes by {} {state} as {hash} ({format}, {} bytes{}) in {ms} ms",
+        crate::operator::whose(actor),
         bytes.len(),
         match &tops {
             Some(Ok(t)) => format!(
@@ -877,7 +878,11 @@ pub async fn remove(
             );
         }
     };
-    (gw.log)(&format!("gatewayd: upload {hash} ({state}) removed"));
+    // The removal can't be undone, and the world's log has nothing of it: this line alone says who did it.
+    (gw.log)(&format!(
+        "gatewayd: upload {hash} ({state}) removed by {}",
+        crate::operator::whose(actor)
+    ));
     json(
         StatusCode::OK,
         format!(

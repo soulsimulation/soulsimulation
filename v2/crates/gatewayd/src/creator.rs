@@ -80,11 +80,18 @@ pub fn read_principal(body: &str) -> Option<&str> {
 async fn who(directory: &str, session: &str) -> Result<String, &'static str> {
     // The sign-in for test worlds takes a name; the directory refuses it unless it is on.
     let (path, auth, body) = match session.strip_prefix("test:") {
-        Some(name) if is_test_name(name) => (
-            "/v1/account/test-sign-in",
-            String::new(),
-            format!("{{\"name\":\"{name}\"}}"),
-        ),
+        Some(name)
+            if (1..=64).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_. ".contains(&b)) =>
+        {
+            (
+                "/v1/account/test-sign-in",
+                String::new(),
+                format!("{{\"name\":\"{name}\"}}"),
+            )
+        }
         Some(_) => return Err("session-refused"),
         None if session.bytes().all(|b| b.is_ascii_graphic()) => (
             "/v1/account/session",
@@ -105,14 +112,6 @@ async fn who(directory: &str, session: &str) -> Result<String, &'static str> {
     read_principal(&body)
         .map(str::to_owned)
         .ok_or("directory-refused")
-}
-
-/// Whether `name` is a test person's, as the directory's sign-in for test worlds takes it.
-pub(crate) fn is_test_name(name: &str) -> bool {
-    (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_. ".contains(&b))
 }
 
 /// The directory's answer to a `POST` of `body` to `path`, its status and body; `auth` is a whole header line or
