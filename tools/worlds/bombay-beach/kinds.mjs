@@ -48,7 +48,7 @@ const H = { w: 9, d: 6.6, h: 2.5 }, house = room({ ...H, eaves: 0.5, door: ['s',
 const lotFence = (w, deep, gate, boards) => {
   const [a, b] = gate, sides = [[[-w / 2, 0], [a, 0]], [[b, 0], [w / 2, 0]], [[-w / 2, -deep], [-w / 2, 0]], [[w / 2, -deep], [w / 2, 0]]], out = [], h = boards ? 1.3 : 1.15;
   for (const [p, q] of sides) {
-    const l = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.round(l / 3.4)), along = p[1] === q[1];
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.round(l / 4.4)), along = p[1] === q[1];
     for (let i = 0; i <= n; i++) { const x = p[0] + ((q[0] - p[0]) * i) / n, z = p[1] + ((q[1] - p[1]) * i) / n; if (!out.some((s) => Math.hypot(s.at[0] - x, s.at[2] - z) < 0.1)) out.push({ ...post(round(x), round(z), h + (i % 3 ? 0 : 0.12), 'post', boards ? 0.12 : 0.06), ...thin }); }
     for (const [y, t] of boards ? [[0.35, 0.16], [0.75, 0.16], [1.15, 0.16]] : [[0.4, 0.02], [0.75, 0.02], [1.08, 0.03]]) out.push(box([round((p[0] + q[0]) / 2), y, round((p[1] + q[1]) / 2)], along ? [round(l), t, 0.03] : [0.03, t, round(l)], boards ? 'post' : 'wire', { collide: y === 0.75 }));   // one solid a side: many solids would close the whole lot
   }
@@ -77,6 +77,29 @@ const roller = (x, z) => ({ kind: 'cyl', at: [x, 0.36, z], r: 0.36, h: 0.24, seg
 const wheel = (x, y, z, flat) => ({ kind: 'cyl', at: [x, y, z], r: 0.33, h: 0.22, segments: 9, tint: 'tyre', ...(flat ? {} : { pitch: 1.571 }) });
 const JUNK = { wood: color('#8f7c63'), rust: color('#8a5236'), white: color('#dcd9d0'), tyre: color('#2b2826'), blue: color('#4f7f96') };
 
+const when = (w, shapes) => shapes.map((s) => ({ ...s, when: w })), solid = { collide: true };
+/** Long low cars of long ago: one body, four shapes of it, whole or left to rust. Lower than the library's car, and lighter to draw. */
+const OLD_CAR = (() => {
+  const cabin = (z0, z1, y0, y1) => ({ kind: 'loft', at: [0, 0.88, 0], polygon: [[-0.82, z0], [0.82, z0], [0.82, z1], [-0.82, z1]], top: [[-0.66, y0], [0.66, y0], [0.66, y1], [-0.66, y1]], h: 0.42, tint: 'glass', collide: false });
+  const roof = (z0, z1) => box([0, 1.33, round((z0 + z1) / 2)], [1.38, 0.06, round(z1 - z0)], 'paint', solid), pillar = (z, l) => box([0, 1.09, z], [1.52, 0.42, l], 'paint', thin);
+  const body = (l) => [box([0, 0.54, 0], [1.86, 0.44, l], 'paint', solid), box([0, 0.82, 0], [1.74, 0.12, round(l - 0.12)], 'paint', solid),
+    ...[1, -1].map((k) => box([0, 0.46, round(k * (l / 2 + 0.03))], [1.88, 0.14, 0.1], 'chrome', thin)), box([0, 0.66, round(l / 2 + 0.01)], [1.62, 0.17, 0.04], 'lamp', thin), box([0, 0.66, round(-l / 2 - 0.01)], [1.62, 0.12, 0.04], 'rust', thin), box([0, 0.36, 0], [1.88, 0.1, round(l - 0.5)], 'rust', thin)];
+  const wheels = (l, w) => [...when(`shape=${w}&state=whole`, [-0.84, 0.84].flatMap((x) => [l * 0.31, -l * 0.3].map((z) => roller(x, round(z))))), ...when(`shape=${w}&state=wreck`, [roller(0.84, round(l * 0.31)), roller(-0.84, round(-l * 0.3)), box([-0.7, 0.16, round(l * 0.31)], [0.4, 0.32, 0.3], 'rust', thin)])];
+  const left = (l) => when('state=wreck', [box([0, 0.885, round(l * 0.32)], [1.3, 0.02, 1.1], 'tyre', thin), box([0.935, 0.62, round(-l * 0.12)], [0.02, 0.3, 1.1], 'rust', thin), box([-0.935, 0.56, round(l * 0.2)], [0.02, 0.36, 1.5], 'rust', thin), box([0.2, 0.89, round(-l * 0.4)], [1, 0.02, 0.6], 'rust', thin)]);
+  return [
+    ...when('shape=sedan|wagon', body(5.1)), ...wheels(5.1, 'sedan'), ...wheels(5.1, 'wagon'), ...when('shape=coupe', body(4.5)), ...wheels(4.5, 'coupe'), ...left(4.8),
+    ...when('shape=sedan', [cabin(-1.5, 0.95, -1.05, 0.35), roof(-1.12, 0.42), pillar(-0.98, 0.34), pillar(-0.2, 0.09)]),
+    ...when('shape=wagon', [cabin(-2.4, 0.95, -2.2, 0.35), roof(-2.28, 0.42), pillar(-2.1, 0.14), pillar(-1.1, 0.09), pillar(-0.2, 0.09)]),
+    ...when('shape=coupe', [cabin(-1.75, 0.55, -0.75, -0.05), roof(-0.85, 0.05), pillar(-0.72, 0.3)]),
+    // a boxy van: a band of glass round its upper half
+    ...when('shape=van', [box([0, 1.08, 0], [1.82, 1.4, 4.5], 'paint', solid), box([0, 1.45, 0.05], [1.86, 0.42, 3.9], 'glass', thin), box([0, 1.45, 0.02], [1.6, 0.46, 4.54], 'glass', thin), ...[-1.2, 0.9].map((z) => box([0, 1.45, z], [1.88, 0.44, 0.14], 'paint', thin)), box([0, 0.5, 2.28], [1.8, 0.14, 0.08], 'chrome', thin), box([0, 0.8, 2.26], [1.5, 0.16, 0.04], 'lamp', thin), box([0, 0.44, 0], [1.85, 0.14, 4.3], 'rust', thin)]), ...wheels(4.5, 'van')];
+})();
+
+/** Leaves of a fan palm: flat fans that open outward from the head, `up` radians above level. */
+const fans = (n, up, turn, y, h, tint) => Array.from({ length: n }, (_, i) => { const a = turn + (i * 2 * Math.PI) / n, l = 0.3 + h / 2, c = Math.cos(up); return { kind: 'cone', at: [round(l * c * Math.sin(a)), round(y + l * Math.sin(up)), round(l * c * Math.cos(a))], r: 0.6, h, segments: 3, tint, pitch: round(-(Math.PI / 2 + up)), yaw: round(a), scale: [1, 1, 0.16], ...thin }; });
+/** A loose clump of leaves: uneven blobs, [x, y, z, radius, width, height, turn]. */
+const clump = (list, tints) => list.map(([x, y, z, r, w, h, yaw], i) => ({ kind: 'sphere', at: [x, y, z], r, segments: 5, tint: tints[i % tints.length], scale: [w, h, 1], yaw, pitch: round(((i * 5) % 7 - 3) * 0.12), roll: round(((i * 3) % 5 - 2) * 0.14), ...thin }));
+
 export const KINDS = [
   def('desert-trailer', 'An old house trailer of the desert (4 x 11 m): thin pale walls, a flat roof, a door in its long side, one room with a counter.', ['building', 'home', 'trailer'],
     [...trailer.shapes, box([-1.5, 0.45, -0.6], [0.55, 0.9, 2.2], 'trim'), 
@@ -103,7 +126,18 @@ export const KINDS = [
   def('old-pickup', 'An old pickup truck, sun-bleached and rusty at the edges, a load under a tarp in its bed.', ['vehicle', 'scenery'], [box([0, 0.62, 0], [1.8, 0.4, 5.2], 'paint', { collide: true }), box([0, 0.95, 1.85], [1.74, 0.34, 1.5], 'paint', { collide: true }), box([0, 1.2, 0.35], [1.7, 0.84, 1.5], 'paint', { collide: true }), box([0, 1.36, 0.36], [1.73, 0.4, 1.2], 'glass', thin), box([0, 1.36, 0.36], [1.4, 0.4, 1.54], 'glass', thin), box([0, 1.645, 0.35], [1.72, 0.06, 1.42], 'paint', thin),
     box([0, 0.98, -1.5], [1.64, 0.34, 2.1], 'load', { collide: true }), ...[-0.86, 0.86].map((x) => box([x, 1.02, -1.5], [0.08, 0.42, 2.2], 'paint', { collide: true })), box([0, 1.02, -2.56], [1.8, 0.42, 0.08], 'rust', { collide: true }), box([0, 0.55, 2.64], [1.84, 0.2, 0.1], 'rust', thin), box([0, 0.55, -2.64], [1.84, 0.18, 0.1], 'rust', thin), ...[-0.62, 0.62].map((x) => box([x, 0.92, 2.61], [0.26, 0.2, 0.04], 'lamp', thin)), ...[-0.8, 0.8].flatMap((x) => [roller(x, 1.7), roller(x, -1.6)])],
     { paint: color('#e4e2dc'), rust: color('#7d5a44'), load: color('#6f7f7c'), glass: color('#3a444a'), tyre: color('#2b2826'), lamp: color('#d8d3c0') }),
+  def('old-car', 'A long low car of long ago, its paint gone dull in the sun. It comes as a sedan, a wagon, a coupe or a van, and whole or as a wreck without some of its wheels.', ['vehicle', 'scenery'], OLD_CAR,
+    { paint: color('#d8d2c2'), rust: color('#7d5a44'), chrome: color('#a9aaa6'), glass: color('#3a444a'), tyre: color('#2b2826'), lamp: color('#d8d3c0'), shape: { type: 'enum', values: ['sedan', 'wagon', 'coupe', 'van'], default: 'sedan' }, state: { type: 'enum', values: ['whole', 'wreck'], default: 'whole' } }),
+  def('fan-palm', 'A fan palm of the desert, about 8 m: a slim straight trunk, a dense round head, and under it a thick skirt of its own dry leaves.', ['plant', 'tree', 'palm'],
+    [cyl([0, 3.3, 0], 0.24, 6.6, 'bark', { r2: 0.16, segments: 6 }), cyl([0, 5.75, 0], 0.4, 1.7, 'dry', { r2: 0.78, segments: 6, ...thin }), { kind: 'sphere', at: [0, 6.95, 0], r: 0.85, segments: 6, tint: 'leaf2', ...thin }, ...fans(7, -0.4, 0.5, 6.8, 1.45, 'leaf2'), ...fans(7, 0.25, 0, 6.95, 1.6, 'leaf'), ...fans(5, 0.9, 0.4, 7, 1.45, 'leaf')], { bark: color('#8a7763'), dry: color('#a08a66'), leaf: color('#7a8458'), leaf2: color('#69734c') }),
+  def('desert-tree', 'A loose low tree of the desert, about 6 m: a few crooked stems and grey-green leaves in clumps, with sky between them.', ['plant', 'tree', 'shade'],
+    [cyl([0, 1.1, 0], 0.2, 2.2, 'bark', { r2: 0.15, segments: 5 }), cyl([0.75, 2.5, 0.25], 0.12, 2.4, 'bark', { r2: 0.06, segments: 4, roll: -0.6, ...thin }), cyl([-0.7, 2.6, -0.3], 0.12, 2.4, 'bark', { r2: 0.06, segments: 4, roll: 0.55, ...thin }),
+      ...clump([[1.6, 3.1, 0.7, 1.4, 1.15, 0.85, 0.4], [-1.6, 3.4, -0.5, 1.45, 1.1, 0.9, 2.1], [0.1, 4.6, -0.4, 1.5, 1.1, 0.8, 1.1], [-0.7, 2.6, 1.7, 1.2, 1.25, 0.85, 0.2], [0.9, 2.5, -1.8, 1.2, 1.15, 0.9, 2.7], [-2.6, 2.1, 0.8, 0.95, 1.2, 0.95, 1.7], [2.6, 2, -0.6, 0.85, 1.2, 0.9, 0.8]], ['leaf', 'leaf2', 'leaf3'])], { bark: color('#6b5a48'), leaf: color('#777b5a'), leaf2: color('#878a68'), leaf3: color('#949571') }),
+  def('yard-hedge', 'A shaggy hedge of dusty bushes, 6 m long and as high as a man, along the edge of a yard.', ['plant', 'hedge', 'bush'],
+    clump([[-2.5, 0.8, 0.05, 0.85, 1.05, 1.0, 0.3], [-1.3, 1, -0.1, 0.95, 1, 1.12, 1.2], [0, 0.75, 0.12, 0.85, 1.1, 0.95, 2.2], [1.2, 0.95, -0.05, 0.9, 1.05, 1.15, 0.7], [2.4, 0.7, 0.1, 0.8, 1.1, 0.95, 1.6]], ['leaf', 'leaf2']), { leaf: color('#7b7d58'), leaf2: color('#8d8a66') }, { layer: 'decor' }),
+  def('dry-bush', 'A low dry bush of the desert, more twigs than leaves.', ['plant', 'bush', 'scrub'], clump([[0, 0.32, 0, 0.55, 1.2, 0.75, 0.4], [0.55, 0.25, 0.3, 0.4, 1.1, 0.75, 1.5]], ['leaf', 'leaf2']), { leaf: color('#9a9070'), leaf2: color('#8a8462') }, { layer: 'decor' }),
   def('fire-hall', 'A pale hall of sheet metal with a wide open gate, for the fire crew and its truck.', ['building', 'hall'], [...shed.shapes, box([0, 3.45, 6.03], [10, 0.3, 0.04], 'trim', thin), box([3.2, 0.22, -5.4], [3, 0.44, 0.5], 'trim'), box([-4.6, 0.95, -2], [0.45, 1.9, 3], 'trim')], { wall: color('#e2dfd6'), roof: color('#b5b2a9'), trim: color('#a83c2e'), glass: color('#3a444a'), floor: color('#a39a8c') }, { args: { footprint: shed.footprint } }),
+  def('white-screen', 'A plain white wall, 18 m wide and 7 m high, that films are thrown on, held by posts behind it.', ['structure', 'wall', 'screen'], [box([0, 3.75, 0], [18, 6.5, 0.3], 'wall'), ...[-8, -4, 0, 4, 8].map((x) => box([x, 3.5, -0.3], [0.25, 7, 0.3], 'post')), box([0, 0.25, 0], [18, 0.5, 0.24], 'post')], { wall: color('#f6f4ee'), post: color('#8d8a82') }),
   def('sea-swing', 'Two old swings on a frame of grey poles, out in the shallow water.', ['structure', 'art'], [...[-1.7, 1.7].flatMap((x) => [-1, 1].map((k) => cyl([x, 1.45, k * 0.62], 0.07, 3.2, 'pole', { pitch: k * -0.39 }))), cyl([0, 2.9, 0], 0.08, 3.9, 'pole', { roll: 1.571, ...thin }),
     ...[-0.8, 0.8].flatMap((x) => [...[-0.24, 0.24].map((k) => box([x + k, 1.72, 0], [0.025, 2.3, 0.025], 'rope', thin)), box([x, 0.56, 0], [0.56, 0.05, 0.22], 'seat', thin)])], { pole: color('#9b948a'), rope: color('#4c463f'), seat: color('#b9503a') }),
   def('car-shade', 'A flat roof on four posts, for one car.', ['structure', 'shade'], [box([0, 2.3, 0], [3.2, 0.08, 5.8], 'roof'), ...[-1.5, 1.5].flatMap((x) => [-2.7, 2.7].map((z) => post(x, z, 2.26)))], { roof: color('#d5d4ce'), post: color('#7a6a58') }),
