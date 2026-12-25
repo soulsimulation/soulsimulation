@@ -1,0 +1,95 @@
+# Trial, never merged: a ground dug many times in a minute of a copied world's history.
+name: trial n54 tiles
+on: { push: { branches: ["trial/n54-tiles"] } }
+permissions: { contents: read }
+env: { OLD: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, MAIN: 530fe39048ca44384d2ff0c5806222c7a956d136, CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0" }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { part: [lints, tests, red] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-0
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - run: bash .github/trial/tiles.sh "${{ matrix.part }}"
+  make:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: main, persist-credentials: false, ref: "${{ env.MAIN }}" }
+      - run: |
+          python3 .github/trial/keep.py; mkdir -p kept; export N54_KEEP=$PWD/kept
+          pkg() { ( cd "$1/v2"; c=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml); rustup toolchain install "$c" --profile minimal --no-self-update; rustup target add wasm32-unknown-unknown --toolchain "$c"
+            v=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock); [ -x /tmp/tools/bin/wasm-bindgen ] || cargo install wasm-bindgen-cli --version "$v" --locked --root /tmp/tools --quiet
+            cargo build -q -p replica --release --target wasm32-unknown-unknown --locked; /tmp/tools/bin/wasm-bindgen --target web --out-dir "$2" target/wasm32-unknown-unknown/release/replica.wasm ); }
+          pkg . "$PWD/pkg-new"; pkg main "$PWD/pkg-main"
+          cd v2; cargo test --release --locked -q -p archive --test large_ground -- --nocapture dug 2>&1 | grep -E 'KEPT|test result|panicked|error' ; ls ../kept/own | wc -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: kept, path: kept, retention-days: 3 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: pkgs, path: "pkg-*", retention-days: 3 }
+  back:
+    needs: make
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { build: [old, main] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: trial, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: its, persist-credentials: false, ref: "${{ matrix.build == 'old' && env.OLD || env.MAIN }}" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: kept, path: kept }
+      - run: |
+          export N54_KEEP=$PWD/kept; cp trial/.github/trial/n54_back.rs its/v2/crates/replica/tests/; cd its/v2; git -C .. log -1 --format='BACK on %H'
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          cargo test --release --locked -q -p replica --test n54_back -- --nocapture
+  page:
+    needs: make
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: new, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: main, persist-credentials: false, ref: "${{ env.MAIN }}" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: kept, path: kept }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: pkgs, path: pkgs }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: |
+          cp new/.github/trial/page.mjs .; for p in pkgs/*; do echo '{"type":"module"}' > $p/package.json; done; bad=0
+          one() { echo "PAGE ---- the replica of $1, the page of $2, expected: $3"; node --experimental-transform-types --no-warnings page.mjs "$PWD/pkgs/pkg-$1" "$PWD/$2" "$PWD/kept" $3 || bad=1; }
+          one new new all; one new main some; one main main some; one main new some; exit $bad
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: |
+          corepack enable; pnpm install --frozen-lockfile > /tmp/i.log 2>&1 || { tail -30 /tmp/i.log; exit 1; }
+          bad=0; (cd apps/web; npx tsc --noEmit -p .) || bad=1
+          node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/ground-time.test.ts apps/web/src/v2-engine/history*.test.ts apps/web/src/v2-engine/things*.test.ts > /tmp/t.log 2>&1 || bad=1; grep -E '^not ok|^# (tests|pass|fail)|^ℹ|✖' /tmp/t.log || true; [ $bad = 0 ] || tail -60 /tmp/t.log
+          node tools/changelog/compile.mjs --check || bad=1
+          # without the page's half its test has to fail
+          sed -i 's/for (const \[id, field, rows\] of (t.get(4)/for (const [id, field, rows] of (t.get(99)/' apps/web/src/v2-engine/ground-versions.ts; git diff --stat
+          node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/ground-time.test.ts > /tmp/r.log 2>&1 && { echo "RESULT without the page's half: green, must not be"; bad=1; } || echo "RESULT without the page's half: red, as it has to be"
+          exit $bad
