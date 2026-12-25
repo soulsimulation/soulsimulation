@@ -1330,7 +1330,7 @@ impl<'a> Stands<'a> {
         let long = (axis[0].pow(2) + axis[1].pow(2)).isqrt().max(1);
         let middle = goes.at.1.rotate(goes.load.middle).ok()?;
         let middle = goes.at.0.plus(middle).ok()?;
-        let room = i128::from(size.radius_mm() * 1000).pow(2);
+        let room = i128::from(size.radius_mm() * 1000 + SPARE).pow(2);
         Some((0..way.rests.len()).any(|k| {
             let d = way.at(k);
             let [x, z] = [at.x - middle.x - d.x, at.z - middle.z - d.z].map(i128::from);

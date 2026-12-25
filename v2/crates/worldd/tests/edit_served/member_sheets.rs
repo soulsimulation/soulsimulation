@@ -872,7 +872,10 @@ fn over_a_stage(first: &str) {
         false,
     );
     one.lay(1, Duration::from_secs(300));
-    println!("told:\n{}", one.told().join("\n"));
+    let told = one.told();
+    println!("told:\n{}", told.join("\n"));
+    let down = |t: &String| t.starts_with("souls:set-down");
+    assert!(!told.iter().any(down), "it goes up at once");
 }
 
 #[test]
