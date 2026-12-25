@@ -136,17 +136,26 @@ export function* written(shape: Points, others: readonly Points[], reach: number
   return out;
 }
 
-/** The same work for a worker (beside.worker.ts): plain arrays, copied a little at a time. */
-export type Plain = { at: Float32Array; index: Uint32Array };
+/** The same work for a worker (beside.worker.ts): plain arrays, copied a little at a time. `by`: a matrix the places are still to be put through. */
+export type Plain = { at: Float32Array; index: Uint32Array | Uint16Array; by?: number[] };
 export type Ask = { id: number; shape: Plain; others: Plain[]; reach: number; turn: number[]; into?: Int16Array };
-export function* copied({ count, at, corners = 0, corner }: Points): Generator<void, Plain> {
+/** `raw`: how the shape lies in the page's memory. It goes over as it is, in blocks, and the worker does the arithmetic. */
+export function* copied({ count, at, corners = 0, corner }: Points, raw?: Plain): Generator<void, Plain> {
+  if (raw) { const { by } = raw, same = { at: new Float32Array(raw.at.length), index: raw.index instanceof Uint16Array ? new Uint16Array(raw.index.length) : new Uint32Array(raw.index.length) };
+    yield; for (const k of ['at', 'index'] as const) for (let i = 0; i < raw[k].length; i += BLOCK) { same[k].set(raw[k].subarray(i, i + BLOCK), i); yield; } return { ...same, by }; }
   const out = new Float32Array(3 * count), p = new Float64Array(3); yield;
   const index = new Uint32Array(corner ? corners : 0); yield;
   for (let i = 0; i < count; i++) { at(i, p); out.set(p, 3 * i); if (i % 2048 === 2047) yield; }
   for (let i = 0; i < index.length; i++) { index[i] = corner!(i); if (i % 16384 === 16383) yield; }
   return { at: out, index };
 }
-const points = ({ at, index }: Plain): Points => ({ count: at.length / 3, corners: index.length, corner: (i) => index[i], at: (i, out) => { out[0] = at[3 * i]; out[1] = at[3 * i + 1]; out[2] = at[3 * i + 2]; }, plain: at });
+const BLOCK = 1 << 17; // numbers in one go: half a megabyte
+/** As three's Vector3.applyMatrix4 does it, step for step: the page and the worker must agree to the last bit. */
+function placed({ at, by: e }: Plain): Float32Array {
+  if (e) for (let i = 0; i < at.length; i += 3) { const x = at[i], y = at[i + 1], z = at[i + 2], w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]); at[i] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w; at[i + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w; at[i + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w; }
+  return at;
+}
+const points = (of: Plain): Points => { const at = placed(of), { index } = of; return { count: at.length / 3, corners: index.length, corner: (i) => index[i], at: (i, out) => { out[0] = at[3 * i]; out[1] = at[3 * i + 1]; out[2] = at[3 * i + 2]; }, plain: at }; };
 export function answered({ shape, others, reach, turn, into }: Ask): Int16Array {
   const work = written(points(shape), others.map(points), reach, turn, into); for (;;) { const now = work.next(); if (now.done) return now.value; }
 }
