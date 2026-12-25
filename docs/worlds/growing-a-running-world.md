@@ -64,14 +64,18 @@ What it holds to:
   end; all the rest goes, the things first and the land last. The land goes from the outside in, down to the first piece
   that something stands on. Once those things are gone, a second `undo` takes the rest. It waits for a Soul who sits or
   stands in the way, and says who does when it gives up. An undo that was cut short goes on when it is asked again.
-- **After a restart** no undo reaches an edit from before it. `back` then takes the things away, known by the names the
-  extension gave them, and leaves by the same rule what somebody changed or put there. The land stays too, with its
-  backdrop, its looks and the records of its kinds.
+- **After a restart** no undo reaches an edit from before it. `back` then takes the town out from the record, in the same
+  order and by the same rule: the things, known by the names the extension gave them; the land from the outside in, each
+  tile only while it is exactly the one that was laid; and once no land and no thing of it is left, the backdrop and the
+  colours, where they are still the extension's own, the records of its kinds that nothing uses, and its looks. What
+  somebody changed, shaped, built or put there stays, with the land that leads to it, and is named; the backdrop then
+  stays too. Once those things are gone, a second `back` takes the rest. It needs a world and a client that can take rows
+  out of a field (`rows-out`, `v2/docs/intents.md`), and the record. Without either only the things go, and it says so.
 - **An answer that does not come** says nothing of what became of an edit. The tool waits until the client is with the
   world again, looks, and asks once more only if the edit was not made: 20 times at most. An edit is made whole or not
   at all; what stands then are the edits before it, and it says how many.
 
 Tried so far: two runs of a whole town (2,900 things) in a world of 249 things with four Souls, whose minds were scripted,
 and nobody else editing. That was
-before `undo` named its edits and before the record: as it is now it has never run on a real world, only on the
-stand-in one of its tests. Not yet in a world where people live.
+before `undo` named its edits, before the record and before `back` took more than the things: as it is now it has never
+run on a real world, only on the stand-in one of its tests. Not yet in a world where people live.
