@@ -34,12 +34,12 @@ fn post(at: &str, path: &str, bearer: Option<&str>, body: &str) -> (u16, String)
     (out[9..12].parse().unwrap(), said)
 }
 
-/// The word under `key` in a flat JSON answer.
+/// The first word under `key` in a JSON answer.
 fn word(said: &str, key: &str) -> String {
-    let v = json::parse(said).unwrap_or_else(|e| panic!("{e:?}: {said}"));
-    let found = v.get(key).and_then(json::Value::str);
-    found
+    let rest = said.split_once(&format!("\"{key}\":\"")).map(|(_, r)| r);
+    rest.and_then(|r| r.split_once('"'))
         .unwrap_or_else(|| panic!("{key} in {said}"))
+        .0
         .to_owned()
 }
 
