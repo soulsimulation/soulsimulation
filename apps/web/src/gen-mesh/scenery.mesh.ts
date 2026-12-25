@@ -481,11 +481,15 @@ void main(){
 }`;
 type Range = { from: number; to: number; d: number; h: number; rough: number; c: RGB; c2: RGB | null; bands: number; haze: number; seed: number; profile: number[] | null; foot: number };
 const tmpV = new THREE.Vector3();
+/** #10837: the bearing `to` as the first one after `from`, whole turns further on where it lies before it. Reckoned, never counted up in
+ *  steps: a world's data may say 1e9, and the page may not stand still for it. */
+const bearingAfter = (from: number, to: number): number => { if (to > from) return to; const on = to + 360 * (Math.floor((from - to) / 360) + 1); return on > from && on < from + 360 ? on : from + 360; };
 function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   const P = ctx.params, m = ctx.model, seed = (ctx.entity.seed ?? 0) | 0;
   const isHex = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
   const given: Range[] = (Array.isArray(P.ranges) ? P.ranges : []).flatMap((r, i) => {
-    const o = r as Record<string, unknown>; const from = num(o.from, 0); let to = num(o.to, from + 30); while (to <= from) to += 360;
+    const o = r as Record<string, unknown>; if ([o.from, o.to].some((v) => typeof v === 'number' && !Number.isFinite(v))) return [];   // a bearing that is no number: no range
+    const from = num(o.from, 0), to = Math.min(bearingAfter(from, num(o.to, from + 30)), from + 360); if (!(to > from)) return [];   // one turn is the most; so far out that a turn is lost in the rounding: none
     return [{ from, to, d: Math.max(2500, num(o.d, 15000)), h: Math.max(1, num(o.h, 500)), rough: Math.max(0, Math.min(1, num(o.rough, 0.5))), c: rgb(isHex(o.c) ? o.c : '#7d7a86'), c2: isHex(o.c2) ? rgb(o.c2) : null, bands: num(o.bands, 0.35), haze: Math.max(0, num(o.haze, 1)), seed: num(o.seed, seed + i * 17) | 0, profile: Array.isArray(o.profile) ? (o.profile as unknown[]).map((v) => Math.max(0, Math.min(1.5, num(v, 0.5)))) : null, foot: Math.max(0, Math.min(1, num(o.foothills, 0.5))) }];
   });
   // foothills: a lower, nearer front range under each range (`foothills` 0 = none), darker, its own ridges
@@ -494,14 +498,14 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   ranges.sort((a, b) => b.d - a.d);   // far first; each nearer range a depth layer in front
   const wo = P.water as Record<string, unknown> | null | undefined;
   const water = wo ? { from: num(wo.from, 135), to: num(wo.to, 225), c: rgb(isHex(wo.c) ? wo.c : '#5d93b8'), far: rgb(isHex(wo.far) ? wo.far : '#a9c7dc') } : null;
-  if (water) while (water.to <= water.from) water.to += 360;
+  if (water) water.to = bearingAfter(water.from, water.to);
   const tcol = new THREE.Color(); terrainColorFor((m.state as { ground?: { palette?: string } }).ground?.palette)(tcol, m.constants.base, 0, m.constants.base, 0, 0);
   const ground: RGB = isHex(P.ground) ? rgb(P.ground) : [tcol.r, tcol.g, tcol.b];   // default: the terrain palette's plain
   const pos: number[] = [], col: number[] = [], far: number[] = [], sea = openSea(m, water), wet: number[] = [];   // wet: each corner's water, below 0 on a range
   const dir = (b: number): [number, number] => [Math.sin(b * DEG), -Math.cos(b * DEG)];
   const vert = (b: number, y: number, c: RGB, D: number, hz: number, layer: number, w?: RGB) => { if (sea) wet.push(...(w ?? [-1, -1, -1])); const [dx, dz] = dir(b); pos.push(dx, y, dz); col.push(c[0], c[1], c[2]); far.push(D, hz, layer); };
   // ---- skirt below the horizon (layer 0): ground or water per bearing, rows by fraction of the horizon distance
-  const inWater = (b: number) => { if (!water) return 0; let x = b; while (x < water.from) x += 360; const t = x - water.from, span = water.to - water.from; return t > span ? 0 : sstep(0, 2.5, t) * sstep(0, 2.5, span - t); };
+  const inWater = (b: number) => { if (!water) return 0; const x = b < water.from ? b + 360 * Math.ceil((water.from - b) / 360) : b, t = x - water.from, span = water.to - water.from; return t > span ? 0 : sstep(0, 2.5, t) * sstep(0, 2.5, span - t); };
   const ROWS = [1, 0.62, 0.34, 0.16, 0.06, 0];
   const seaC = water ?? (sea && { c: rgb('#5d93b8'), far: rgb('#a9c7dc') });
   const corner = (b: number, f: number): [RGB, number, number, RGB] => { const w = sea ? 0 : inWater(b), wc = mix(seaC?.c ?? ground, seaC?.far ?? ground, Math.pow(f, 0.6)), gc = mul(ground, 0.97 + 0.06 * vn1(b / 7, seed)); return [mix(gc, wc, w), -(f || 0.0001), -(0.5 + w), wc]; };
