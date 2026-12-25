@@ -97,15 +97,36 @@ async function settled(call, lateMs, waitMs) {
   for (let tries = 1; tries < TRIES && !(await call({ op: 'status' })).connected; tries++) await sleep(waitMs);
   await sleep(lateMs);
 }
+/** Edits of `rows` that tell a ground in blocks from one in one piece of `had` bytes, each a list of rows, or null: the second write of a field in one
+ *  edit counts the whole field in any world, the first only where the field is in one piece. So together they are under `IN_ONE` in blocks, and over it in one. */
+export function probeOf(rows, had, size) {
+  const spare = 64 << 10; // what the sizes reckoned here may be off by
+  for (let first = 1; first < rows.length; first++) {
+    const ops = [rows.slice(0, first)]; let sum = ops[0].reduce((n, r) => n + size(r), 0), whole = had + sum;
+    for (let k = first; ; k++) {
+      if (sum + spare > IN_ONE) break;
+      if (sum + had - spare > IN_ONE) return ops;
+      if (k === rows.length) break;
+      ops.push([rows[k]]); whole += size(rows[k]); sum += whole;
+    }
+  }
+  return null;
+}
 /** Why this world's ground can't take the new land, or null. A world from before the ground was kept in blocks holds it as one value, which no edit
- *  makes larger than 16 MiB: half of the land would go in. Its own rules say which it is, asked of the client's copy; nothing is sent. */
-export async function groundRefuses(live, plan, call) {
-  const size = (r) => (r[2].hex.length + r[3].hex.length) / 2 + 16, sum = (rows) => rows.reduce((n, r) => n + size(r), 0), had = sum(groundOf(live).fields[F.TILES]), all = had + sum(plan.land.rows), some = [];
-  if (all < IN_ONE) return null;
-  let bytes = 0; for (const r of plan.land.rows) { some.push(r); bytes += size(r); if (had + bytes > IN_ONE) break; }
-  if (bytes > IN_ONE - (64 << 10)) return null; // more than an edit may carry in any world: that says nothing of this one
-  const a = await call({ op: 'check', ops: [{ op: 'rows', node: plan.ground, field: F.TILES, rows: some }] });
-  return a.code === 'edit.too-large' ? { code: 'extend.ground-in-one', detail: `this world keeps its ground in one piece, which may be 16 MiB; with the new land it would be ${Math.ceil(all / (1 << 20))} MiB. It has to be put into blocks first, by a step of its own. Nothing was sent` } : null;
+ *  makes larger than 16 MiB: half of the land would go in. Only the world knows which it is, not the client's copy: it is asked to check an edit, and makes none. */
+export async function groundRefuses(live, plan, call, waitMs = WAIT_MS) {
+  const size = (r) => (r[2].hex.length + r[3].hex.length) / 2 + 16, sum = (rows) => rows.reduce((n, r) => n + size(r), 0), old = groundOf(live).fields[F.TILES], is = new Set(old.map(([x, z]) => `${x},${z}`));
+  const rows = plan.land.rows.filter(([x, z]) => !is.has(`${x},${z}`)), had = sum(old), all = had + sum(rows);
+  if (all < IN_ONE || had > IN_ONE) return null; // one piece takes it all; or it is larger than one may be
+  const probe = probeOf(rows, had, size); if (!probe) return null;
+  let a; for (let tries = 1; ; tries++) {
+    a = await call({ op: 'edit', check: true, ops: probe.map((r) => ({ op: 'rows', node: plan.ground, field: F.TILES, rows: r })) });
+    if (a.ok || tries === TRIES || !(SOUL_THERE.has(a.code) || NO_ANSWER.has(a.code))) break;
+    await sleep(waitMs);
+  }
+  if (a.ok) return null;
+  return a.code === 'edit.too-large' ? { code: 'extend.ground-in-one', detail: `this world keeps its ground in one piece, which may be 16 MiB; with the new land it would be ${Math.ceil(all / (1 << 20))} MiB. It has to be put into blocks first, by a step of its own. Nothing was sent` }
+    : { code: a.code, detail: `asked whether its ground can take the new land, the world said: ${a.detail ?? a.code}. Nothing was sent` };
 }
 
 /** How many edits a plan takes, counted as `send` makes them. */
@@ -137,7 +158,7 @@ export async function send(ext, { call, importOf, yes = null, library = libraryK
   const was = goesOn(records.read(live.world), ext, live), plan = planOf(ext, live, await pinnedBy(call), library, was?.core ?? null, landBytes), not = (code, detail, more = {}) => ({ ok: false, code, detail, ...more });
   const on = was && !was.whole && !was.taken_back, path = records.path(live.world), where = path ? { record: path } : {};
   if (plan.there.length && !on) return not('extend.there', `${plan.there.length} things of ${ext.name} are in this world: take them back first (undo, or back)`);
-  const cant = await groundRefuses(live, plan, call); if (cant) return not(cant.code, cant.detail, { world: live.world });
+  const cant = await groundRefuses(live, plan, call, waitMs); if (cant) return not(cant.code, cant.detail, { world: live.world });
   const other = meant(live, yes); if (other) return { ...other, extension: ext.name, ...(on ? { goes_on: `${was.edits.length} edits of it were sent before` } : {}), edits: countOf(ext, live, plan, importOf), brings: ext.nodes.length, on_the_ground: plan.tops.length, changes: plan.changes.map((c) => c.kind), in_the_way: plan.inTheWay.length };
   if (plan.inTheWay.length && !anyway) return not('extend.in-the-way', `${plan.inTheWay.length} things stand where it would build: move them, or --anyway`, { in_the_way: plan.inTheWay });
   if (!anyway && !await undoesByName(call, waitMs)) return not('extend.no-way-back', 'this creator\'s client or world can\'t name the edit an undo means, so taking this back could take somebody\'s own edits: both need a later release, or --anyway');
