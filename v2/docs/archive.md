@@ -163,7 +163,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    happened, and a fork's 172 MB, more than a bundle may inflate to. A ground in more than 49 squares of 256 m, in a world that
    keeps tiles in blocks, stands there as its sheets' names, as in the viewers' stream, and a land edit as the new
    names (`replica::stream::named`). In the minute in which a world made before is turned to blocks its ground stands
-   whole up to that entry and by its names after it. The sheets and squares are files of their own, `history/f/<hash>`, stored once
+   whole up to that entry and by its names after it, and the other way round when it is turned back. The sheets and squares are files of their own, `history/f/<hash>`, stored once
    each. One that a start reads and finds damaged in the store is removed there, and the start's remake writes it again (a
    fork's at its next start). A start reads those its export directory lacks or that are pending, and every one at each
    16th start or a week after it last did. They go only with the minutes that need them (below), or with the world's

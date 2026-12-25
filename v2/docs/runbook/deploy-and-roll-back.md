@@ -167,7 +167,8 @@ does it for one world, on the machine:
 ```sh
 /usr/local/lib/souls/deploy tiles <world>                    # how it stands; changes nothing
 /usr/local/lib/souls/deploy tiles <world> --into-blocks      # turns it
-/usr/local/lib/souls/deploy tiles <world> --remove-copy      # takes away the copy that the turn left
+/usr/local/lib/souls/deploy tiles <world> --into-one-piece   # turns it back
+/usr/local/lib/souls/deploy tiles <world> --remove-copy      # takes away the copy the first turn left
 ```
 
 - **What it does.** The build the world is pinned to does it, so a build that can goes in first
@@ -179,18 +180,29 @@ does it for one world, on the machine:
   way: like any restart it ends what could be undone.
 - **What stays.** The world's id, address, Souls, things and every height, its log and its public history. The command
   compares them; nothing is moved or made anew.
+- **Creators need a client that reads blocks**, one after 0.6.37: an older one is told `land.no-ground` when it shapes or
+  lays land, until its owner runs `upgrade`. Souls on an older client go on as before.
 - **When it goes wrong.** Before the record is written nothing of the world has changed: it serves as it was, and `deploy
   tiles <world>`, `tiles.step` in its folder and `health.json` (`tiles`) say why. A start killed on the way leaves the
   old world, or the turned one if the record was written; it is never tried again by itself, so ask again.
 - **Which builds read it.** After the turn only builds that read blocks. A rollback to one from before is refused,
   `rollback.kept-unread`.
-- **The way back is a copy**: `before-blocks` in the world's folder holds the world as it
+- **The way back** is `--into-one-piece`, and then the rollback. It loses nothing: what was done since stays, in the world
+  and in its public history. It is refused, with nothing changed, once the ground is over 15 MiB or lies on more than 49
+  squares of 256 m (`tiles.too-large` says how many tiles have to go first), and in a world that was made in blocks
+  (`tiles.made-in-blocks`). An older build serves the world whole,
+  but cannot read the land edits between the two turns: its archive and the public history stand still while it serves
+  (`health.json`: `archive` is `stopped`), the log is kept uncut meanwhile, and a build that reads blocks brings both up
+  to date once it serves again. So go back only for as long as it takes to mend the newer build.
+- **The copy** is for a world that no build can serve after the turn: `before-blocks` in the world's folder holds it as it
   stood at that start. Nothing ships, serves or counts it; its owner and rights are the folder's. **By going back to it
-  everything since the turn is lost:** what Souls did, said and made, every edit, who joined, and the public history. The
-  store's log is ahead of the copy, so the world needs a fresh `generation` label there, and its archive begins anew.
-  Stop the world and set its folder aside whole; copy it; in the new one put `log`, `checkpoints` and what else
-  `before-blocks` holds in place of its own, take away `views`, `tiles.step` and `before-blocks`, write a new `generation`,
-  and roll the pin back. Nobody has done this on a live world.
+  everything since the turn is lost:** what Souls did, said and made, every edit, who joined, and the public history.
+  **It cannot be served where the world's log was ever cut** (the folder has a `log.cut`, as any world that ran for long):
+  the store's log is ahead of the copy, a fresh `generation` begins at record 0, and the start ends with `restart-gap`.
+  Then the copy is only there to read. Where the log was never cut: stop the world and set its folder aside whole; copy
+  it; in the new one put what `before-blocks` holds in place of its own (not `copy.json`), take away `views`, `history`,
+  `history.pending`, `stream-backup`, `tiles.step` and `before-blocks`, write a new `generation`, and pin the older build
+  (`supervisor pin`): a fresh place holds no pin yet. Nobody has done this on a live world.
 - **A copy from a store** is what it was that day: a restore of a day before the turn is a world in one piece, of a day
   after it one in blocks. The start writes `tiles.step` anew from what the world itself says.
 
