@@ -1,7 +1,7 @@
 // #10526: a ground without an outline: where it fades to, and that two halves of one agree.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EDGE_M, SOFT_LIFT, WAY, softAlong, softAway, softCell, softGround, softMore, softOrder, softSides } from './soft-ground.ts';
+import { EDGE_M, SOFT_LIFT, WAY, softAlong, softAway, softCell, softGround, softMore, softOrder, softPieces, softSides } from './soft-ground.ts';
 import { Soup, drapeAreaSteps } from './soup.ts';
 
 const box = (x0: number, z0: number, x1: number, z1: number): [number, number][] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -56,4 +56,8 @@ test('a patch three metres wide has corners well inside it, so it is seen', () =
   const patch = box(0.3, 0.3, 3.3, 3.1), away = softAway(softSides(patch).fade), inside = (cell: number) => { let most = 0; for (const _ of drapeAreaSteps(new Soup(), patch, cell, () => 0, SOFT_LIFT, (x, z) => { most = Math.max(most, away(x, z)); return [0, 0, 0]; }, { cells: 4, edge: 0 })) { /* every row */ } return most; };
   assert.equal(softCell(1.5, 1.4), 0.5); assert.equal(softCell(400, 40), 2);
   assert.ok(inside(softCell(1.5, 1.4)) > 1, 'its middle is over a metre from the edge');
+});
+test('a ground in several pieces comes apart where its outline meets itself, and one in a single piece stays as it is', () => {
+  const a = box(0, 0, 4, 4), b = box(10, 0, 12, 2), joined = [a[0], a[1], b[0], b[1], b[2], b[3], b[0], a[1], a[2], a[3], a[0]], size = (p: number[][]) => Math.abs(p.reduce((t, [x, z], i) => { const [u, v] = p[(i + 1) % p.length]; return t + x * v - u * z; }, 0) / 2);
+  assert.deepEqual(softPieces(a), [a]); assert.deepEqual(softPieces(joined).map(size).sort((x, y) => x - y), [4, 16]);
 });

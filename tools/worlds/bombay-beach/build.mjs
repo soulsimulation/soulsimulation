@@ -115,11 +115,11 @@ const land = [
   // the bare earth outside the town: the same grain, and here and there a wheel's mark; it has the colour of the land it lies on
   ...paint('open-ground', L.OPEN_GROUND, 'open', 60, 0, undefined, '', '', { fine: true, end: L.OPEN_END, gravel: 0.6, close: 0.8, mosaic: 0.3, tracks: 0.5, streak: TONE.stone }),
   ...paint('open-ground-north', L.OPEN_NORTH, 'open', 14, 0, undefined, '', '', { fine: true, end: L.OPEN_NORTH_END, gravel: 0.6, close: 0.8, mosaic: 0.3, tracks: 0.4, streak: TONE.stone }),
-  ...L.YARDS.flatMap((block, i) => paint(`yards-${i + 1}`, block, 'yard', 5, 0, undefined, '', undefined, { fine: true, gravel: 1, close: 1, mosaic: 0.35, tracks: 0.5, streak: TONE.stone })),
+  ...paint('yards', L.together(L.YARDS), 'yard', 5, 0, undefined, '', undefined, { fine: true, gravel: 1, close: 1, mosaic: 0.35, tracks: 0.5, streak: TONE.stone }),
   // what is left on a few lots, and the ways trodden to a few doors
-  ...T.TRODDEN.flatMap((line, i) => paint(`trodden-${i + 1}`, band(line, 1.3), 'worn', 0.5, 0, undefined, '', undefined, { fine: true, close: 0.5 })),
+  ...paint('trodden', L.together(T.TRODDEN.map((line) => band(line, 1.3))), 'worn', 0.5, 0, undefined, '', undefined, { fine: true, close: 0.5 }),
   // burnt ground: a ragged dark rim, pale ash within
-  ...T.BURNT.flatMap(([at, r], i) => [...paint(`burnt-${i + 1}`, ragged(at, r * 1.15, i), 'burnt', 0.8, 0, undefined, '', undefined, { fine: true, close: 0.6, mosaic: 0.5, mud: '#3a342e', streak: '#8f8a83' }), ...paint(`ash-${i + 1}`, ragged([at[0] + 0.15, at[1] - 0.1], r * 0.72, i + 4), 'ash', 0.45, 0, undefined, '', undefined, { fine: true, close: 0.6 })]),
+  ...paint('burnt', L.together(T.BURNT.map(([at, r], i) => ragged(at, r * 1.15, i))), 'burnt', 0.8, 0, undefined, '', undefined, { fine: true, close: 0.6, mosaic: 0.5, mud: '#3a342e', streak: '#8f8a83' }), ...paint('ash', L.together(T.BURNT.map(([at, r], i) => ragged([at[0] + 0.15, at[1] - 0.1], r * 0.72, i + 4))), 'ash', 0.45, 0, undefined, '', undefined, { fine: true, close: 0.6 }),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
   ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark', 12)),
   ...paint('basin-ground', L.BASIN, 'dark', 40),

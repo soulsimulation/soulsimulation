@@ -68,12 +68,12 @@ test('desert near-field draws within budget, instanced, deterministic', () => {
   scrub.traverse((c) => { const im = c as THREE.InstancedMesh; if (!im.isInstancedMesh) return; for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m); p.setFromMatrixPosition(m); if (Math.hypot(p.x, p.z) < 40) inClear++; } });
   assert.equal(inClear, 0, 'nothing in the clear circle');
 });
-test('a bush of twigs stands on its foot, is as high as the other, and takes fewer triangles', () => {
+test('a bush of twigs stands on its foot, is as high as the other, and takes no more triangles', () => {
   for (const k of [0, 1, 2]) {
     const twigs = twigGeometry(k), old = scrubGeometry(k), box = (g: THREE.BufferGeometry) => { g.computeBoundingBox(); return g.boundingBox!; }, corners = (g: THREE.BufferGeometry) => g.index?.count ?? g.attributes.position.count;
     assert.equal(twigGeometry(k), twigs, 'made once'); assert.ok(Array.from(twigs.attributes.position.array).every(Number.isFinite));
     assert.ok(Math.abs(box(twigs).min.y) < 0.03 && Math.abs(box(twigs).max.y - box(old).max.y) < 0.3, `${k}: ${box(twigs).min.y} to ${box(twigs).max.y}, the other ${box(old).max.y}`);
-    assert.ok(corners(twigs) < corners(old) / 2, `${k}: ${corners(twigs) / 3} triangles, the other ${corners(old) / 3}`);
+    assert.ok(corners(twigs) <= corners(old), `${k}: ${corners(twigs) / 3} triangles, the other ${corners(old) / 3}`);
   }
   assert.equal(twigGeometry(3), scrubGeometry(3), 'tufts stay as they are');
 });

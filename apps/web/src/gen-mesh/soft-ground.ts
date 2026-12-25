@@ -16,6 +16,18 @@ export const SOFT_LIFT = 0.014;
 /** A wide soft edge lies under a narrower one, and of two alike the larger under the smaller. */
 export const softOrder = (fade: number, m2: number) => -1 - fade / 1000 - Math.min(m2, 9e6) / 1e11;
 /** The squares a ground of this half length and half width is laid in, metres: a small patch or a footpath has no corner inside it in squares of 2 m, and would not be seen. */
+/** The pieces of a ground in several: its outline goes from one to the next on a line and back on the same one, so it closes a piece wherever it comes to a point again. */
+export const softPieces = (poly: V2[]): V2[][] => {
+  const open: V2[] = [], at = new Map<string, number>(), out: V2[][] = [];
+  for (const p of poly) {
+    const k = `${p[0]},${p[1]}`, i = at.get(k);
+    if (i === undefined) { at.set(k, open.length); open.push(p); continue; }
+    const ring = open.splice(i + 1); for (const q of ring) at.delete(`${q[0]},${q[1]}`);
+    if (ring.length > 1) out.push([p, ...ring]);
+  }
+  if (open.length > 2) out.push(open);
+  return out.length ? out : [poly];
+};
 export const softCell = (hl: number, hw: number) => (Math.min(hl, hw) < 3 ? 0.5 : 2);
 export type SoftGround = { color: string; fade: number; streaks: number; streak: string; along: [number, number]; more?: Partial<SoftMore> };
 /** #10681: what else such a ground can have, each 0 (none) unless its kind or the world gives it.
