@@ -16,7 +16,7 @@ import { arrivalOver } from '../../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from '../behind-card.ts';
 import { farBy } from '../ground/far-desk.ts';
 import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUniforms, Skyline } from '../ground/skyline.ts';
-import { Strewn } from '../ground/strewn.ts';
+import { Strewn, strewnStone } from '../ground/strewn.ts';
 import { luma } from '../sky/air.ts';
 import { GROUND_LIT, GROUND_MAIN, GROUND_OWN, GROUND_PARS, groundUniforms } from '../ground/surface.ts';
 import { lookMatches } from './subjects.ts';
@@ -169,7 +169,7 @@ const copyOf = (was: THREE.Material, over: boolean, thing = false): THREE.Materi
   if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } return now;
 };
 /** Copies nobody wears: their programs were asked for before the first frame, and are kept until the ground that is worn has them. */
-let trials: THREE.Material[] = []; const endTrials = () => { for (const m of trials) m.dispose(); trials = []; };
+let trials: THREE.Material[] = [], rock: THREE.Material | null = null; const endTrials = () => { for (const m of trials) m.dispose(); trials = []; rock = null; };
 /** What was merged before it was dressed is drawn in its old colour until the page merges again: `dressing.count` tells it to, once,
  *  and only when something changed. */
 export function dress(meshes: readonly THREE.Mesh[], tended: readonly string[], things: readonly THREE.Mesh[]) {
@@ -211,8 +211,10 @@ registerLookFrame({
     return () => { behind?.(); behind = lamp = null; soughtAt = -Infinity; forget(scene); };
   },
   ahead(material, object, { record: { ground: v }, tier }) {
-    if (tier !== 'full' || !v.of.length || grounds.has(material) || !lookMatches(v.of, material, object)) return null;
-    const m = copyOf(material, lookMatches(v.tended, material, object)); trials.push(m); return m;
+    if (tier !== 'full' || !v.of.length || grounds.has(material)) return null;
+    if (lookMatches(v.of, material, object)) { const m = copyOf(material, lookMatches(v.tended, material, object)); trials.push(m); return m; }
+    if (!lookMatches(v.rocks, null, object)) return null;
+    if (!rock) trials.push(rock = strewnStone({ value: new THREE.Vector4() }, false)); return rock; // all strewn rocks wear the same
   },
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ earth: worn.filter((w) => w.thing).map((w) => w.mesh.userData.part ?? w.mesh.name), lands: groundUniforms.uGroundEarth.value.map((c) => c.getHexString()), maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot, whole }: LookFrameContext) {

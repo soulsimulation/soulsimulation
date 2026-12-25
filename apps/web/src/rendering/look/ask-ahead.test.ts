@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { askAhead } from './ask-ahead.ts';
 import { FirstPicture } from './first-picture.ts';
+import { Strewn } from './ground/strewn.ts';
 import './groups/ground.ts';
 import { lookFrames, registerLookPatch } from './registry.ts';
 import { LookNext } from './runtime.ts';
@@ -114,4 +115,13 @@ void test('the ground: a copy as the look will wear it is asked for before the f
   const ground = lookFrames().find((f) => f.id === 'ground')!, ctx = { record: look.record, tier: 'full' as const }, trial = ground.ahead!(m, o, ctx)!; trial.addEventListener('dispose', () => { gone.push('trial'); });
   assert.notEqual(trial, m); assert.equal(trial.name, 'look ground'); assert.equal(ground.ahead!(trial, o, ctx), null, 'nor a copy of a copy'); assert.equal(ground.ahead!(kind(3), thing(kind(3)), ctx), null, 'nor anything else'); assert.equal(ground.ahead!(m, o, { ...ctx, tier: 'phone' }), null);
   look.dispose(); assert.deepEqual(gone, ['trial'], 'the look goes, and the copies with it');
+});
+
+void test('strewn rocks: the stone that the look puts in their place is asked for, once for all of them, and not what the page gave them; the first frame finds the program', async (t) => {
+  const { seen, make, renderer } = canvas(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), at = new THREE.Matrix4(); camera.position.z = 20; camera.updateMatrixWorld();
+  const pools = [0, 1].map((k) => { const pool = new THREE.InstancedMesh(box, kind(k), 3); pool.name = `scatter:rocks:${k}`; for (let i = 0; i < 3; i++) { pool.setMatrixAt(i, at.makeTranslation(i * 2, k * 2, 0)); pool.setColorAt(i, new THREE.Color(0.8, 0.5, 0.4)); } return pool; }), worn = pools.map((p) => p.material); scene.add(new THREE.DirectionalLight(), ...pools);
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '', renderer, scene, available: true, on: true, worlds: { w: { ground: { of: ['x:ground'], rocks: ['scatter:rocks*'] } } }, firstView: () => camera }); t.after(() => look.dispose());
+  const own = () => (renderer.info.programs as unknown as { type: string; cacheKey: string }[]).filter((p) => p.type === 'MeshStandardMaterial'); await until(() => own().length > 0); make(); await pause(150); make(); assert.equal(own().length, 1, 'one for both'); assert.deepEqual(pools.map((p) => p.material), worn, 'and nobody wears it yet');
+  const strewn = new Strewn(); t.after(() => strewn.dispose()); assert.equal(strewn.dress(pools, [], ['#805030']), false); look.scan(scene); assert.equal((pools[0].material as THREE.Material).name, 'look ground strewn'); // as the first frame does
+  const { linked } = seen; renderer.compile(scene, camera); assert.deepEqual([seen.linked, own().length, seen.held], [linked, 1, 0], 'no other program');
 });
