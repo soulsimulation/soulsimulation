@@ -140,7 +140,9 @@ void whenMarked('card-done').then(() => { cardGone = true; });
 const gateListeners = new Set<() => void>();
 function notifyGate() { for (const f of gateListeners) f(); }
 export const arrivalGate = {
-  pending: (): boolean => LAZY && (eagerLeft.size > 0 && performance.now() < gateUntil || lateLeft.size > 0 && performance.now() < Math.min(gateUntil, lateUntil)),
+  pending: (): boolean => LAZY && eagerLeft.size > 0 && performance.now() < gateUntil || arrivalGate.late(),
+  /** Whether it waits for what was placed since the world began (planLate). */
+  late: (): boolean => LAZY && lateLeft.size > 0 && performance.now() < Math.min(gateUntil, lateUntil),
   /** But for these files the card would go now (ViewerFrame). */
   ready() { if (lateUntil !== Infinity) return; lateUntil = performance.now() + LATE_MS; setTimeout(notifyGate, LATE_MS + 50); },
   subscribe(fn: () => void) { gateListeners.add(fn); return () => { gateListeners.delete(fn); }; },

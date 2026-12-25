@@ -126,6 +126,8 @@ export class WorldEntityLayer {
   active = false;
   /** The view the page opens on: the address's own, else worked out when things placed since the world began come (#10759). */
   private opening: { eye: readonly number[]; target: readonly number[] } | null = null;
+  /** The address names only a point to look at (place-link.ts): the page opens there, and nothing is planned for the view above. */
+  private elsewhere = false;
   /** The first build is under way (start): nothing to draw or diff yet. */
   building = false;
   /** P1 phones: the first build drew what is near the arrival and start() returned; the rest is drawn now, nearest first,
@@ -682,7 +684,7 @@ export class WorldEntityLayer {
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
     const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : entityArrivalPose(this.viewBounds(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
-    this.opening = pose.target === at ? pose : null;
+    this.opening = pose.target === at ? pose : null; this.elsewhere = !this.opening && q.has('at');
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view
     const view = progressiveNearM() === null ? null : arrivalViewWedge(pose), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
     // the poster waits for the models whose bodies it shows; the first build also draws what casts a shadow into view
@@ -833,7 +835,7 @@ export class WorldEntityLayer {
       this.sites.apply(d);
       if(contextChanged&&(d as DiffMsg&{by?:string}).by!=='engine')this.onContextChanged?.();
       for (const def of [...(d.defs ?? []), ...d.diff.defs]) { this.model.defs.set('sha:' + def.hash, def); this.model.defs.set(def.ref, def); if (def.ref.startsWith('core-')) this.model.defs.set('core/' + def.ref.slice(5), def); }
-      const planning = lateModels() && d.diff.upserts.some((e) => this.model!.resolvedDef(e.def)?.make.kind === 'mesh');
+      const planning = !this.elsewhere && lateModels() && d.diff.upserts.some((e) => this.model!.resolvedDef(e.def)?.make.kind === 'mesh');
       if (planning) this.opening ??= worldArrivalPose(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
       for (const id of d.diff.removes) { this.touched.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
