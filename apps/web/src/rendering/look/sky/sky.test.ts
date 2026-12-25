@@ -8,6 +8,7 @@ const { Daylight } = await import('../../../daylight.ts');
 const { createWorldAtmosphere } = await import('../../../WorldAtmosphere.ts');
 const { LookNext } = await import('../index.ts');
 const { SKIES, airNow, luma, readAir } = await import('./air.ts');
+const { balance, depthAt, shareAt } = await import('./dust-share.ts');
 const { drawAir, isFarLand, isSkyDome, lightFar } = await import('./dome.ts');
 const { loadTurning, turning, turnSky } = await import('./moons.ts');
 const { heightFor, readWeather, weatherNow } = await import('./weather-now.ts');
@@ -123,4 +124,14 @@ void test('the page\'s dome takes the drawing, and a dome with other text is lef
   const source = readFileSync(new URL('../../../gen-mesh/scenery.mesh.ts', import.meta.url), 'utf8'), far = new THREE.ShaderMaterial({ fragmentShader: source.slice(source.indexOf('PANO_FRAG'), source.indexOf('type Range')) });
   assert.ok(isFarLand(far) && !isFarLand(material)); const land = { vertexShader: '', fragmentShader: far.fragmentShader, uniforms: {} } as unknown as LookShader;
   assert.ok(lightFar(land)); assert.equal(land.fragmentShader.match(/uLight \* uAirFar/g)?.length, 2); assert.equal(lightFar(land), false);
+});
+
+void test('dust takes light from the sun and gives it back from the whole sky: as much on level ground, more in the shade, no step on the way down', () => {
+  const near = (a: number, b: number, off: number, what: string) => assert.ok(Math.abs(a - b) < off, `${what}: ${a} for ${b}`);
+  near(depthAt(66.6, 0.4, 0.625), 0.4, 1e-9, 'noon'); near(depthAt(11.8, 0.4, 0.625), 0.283, 0.001, 'evening');
+  for (let h = -30; h <= 90; h++) { const d = depthAt(h, 0.4, 0.625); assert.ok(d >= 0.25 - 1e-9 && d <= 0.4 + 1e-9, `${h}`); }
+  near(shareAt(66.6, 0.4), 0.288, 0.002, 'share at noon'); assert.equal(shareAt(0, 0.25), 1);
+  const now = { sun: 2.775, sky: 0.53, rest: 0.13, strength: 0.72 }, one = balance(now, 0.288, 1, { sun: 1, drawn: 1, gives: 1 }), all = 3.435;
+  near(one.sun, 0.881, 0.002, 'sun'); near(one.drawn, 1.345, 0.003, 'drawn sky'); near(now.sun * one.sun + now.sky * one.drawn * one.gives + now.rest, all, 1e-9, 'level ground');
+  assert.deepEqual(balance(now, 0.288, 0, one), { sun: 1, drawn: 1, gives: 1 }); assert.deepEqual(balance(now, 0.1, 1, one), { sun: 1, drawn: 1, gives: 1 }, 'never less sky than there is');
 });

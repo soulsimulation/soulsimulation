@@ -6,6 +6,7 @@ import { applyAnisotropy, raiseAnisotropy } from '../environment/anisotropy.ts';
 import { readSky, skyColours } from '../environment/sky-colours.ts';
 import { roughReadsOnce } from '../environment/rough.ts';
 import { SkyLight } from '../environment/sky-light.ts';
+import { skyGives } from '../sky/dust-share.ts';
 
 export const environment = {
   /** Light the scene from the page's own sky and ground. */
@@ -43,7 +44,7 @@ registerLookFrame({
     const { map } = hang(renderer, scene, k.strength);
     light.setSkyShare(k.hemi);
     const dome = (scene.userData.skyNow as (() => SkyDome['uniforms'] | null) | undefined)?.() ?? null;
-    map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1 }, k, colours), map.draws === 0 || changed || shot);
+    map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1 }, skyGives.value === 1 ? k : { ...k, sky: k.sky * skyGives.value }, colours), map.draws === 0 || changed || shot);
   },
 });
 function hang(renderer: THREE.WebGLRenderer, scene: THREE.Scene, strength: number): Lit {

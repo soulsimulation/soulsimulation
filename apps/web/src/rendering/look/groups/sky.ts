@@ -10,6 +10,7 @@ import { clockMs, hash01 } from '../../../atmosphere/weather.ts';
 import type { Daylight } from '../../../daylight.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { airNow, airOf, asBrightAs, luma, readAir, type SkyAir, type SkyKind } from '../sky/air.ts';
+import { dustShare, skyGives } from '../sky/dust-share.ts';
 import { domeUniforms as drawn, drawAir, isFarLand, isSkyDome, lightFar } from '../sky/dome.ts';
 import { turning, turnSky, type Turning } from '../sky/moons.ts';
 import { heightFor, readWeather, smooth, weatherNow } from '../sky/weather-now.ts';
@@ -33,6 +34,11 @@ export const sky = {
   /** Where this sky is darker than the page's, as at dusk, the light it gives is raised, so that the ground and what stands on
    *  it stay as bright: 1 makes up for just what the sky lost, 0 for nothing. A lighter one, as at night, gives no more. */
   hold: tiered(2.4, 1.2),
+  /** How deep the dust in the air is at noon: the more, the more of the light comes from the sky and the less from the sun, the
+   *  sum on level ground staying as it is. 0: as the lights are set. Needs `environment`. */
+  depth: 0,
+  /** What is left of that depth towards the evening, 0 to 1: with all of it a low sun would throw no shadow to speak of. */
+  depthLow: 0.625,
 };
 
 type Dome = SkyDome['uniforms'];
@@ -62,10 +68,10 @@ registerLookFrame({
 });
 registerLookFrame({
   id: 'sky', order: -60,   // after the lights' strengths, before the sky's light is read
-  start: ({ scene }) => () => { lift = 1; letGo(scene); },
-  frame({ scene, light, record: { sky: k }, daylight }) {
+  start: ({ scene }) => () => { lift = skyGives.value = 1; letGo(scene); },
+  frame({ scene, light, record: { sky: k, environment: e }, daylight }) {
     const own = airOf(k.kind), dome = (scene.userData.skyNow as (() => Dome | null) | undefined)?.() ?? null;
-    if (!own || !dome || daylight === null) { lift = 1; letGo(scene); return; }
+    if (!own || !dome || daylight === null) { lift = skyGives.value = 1; letGo(scene); return; }
     let h = held.get(scene); if (!h) held.set(scene, h = hold(light));
     const fog = (scene.fog as THREE.FogExp2 | null)?.color ?? null, day = daylight, w = readWeather(dome, day, weather);
     const height = heightFor(w.sun, day); readAir(own, height, w.dust, air);
@@ -94,6 +100,12 @@ registerLookFrame({
     hue.copy(air.zenith).add(air.horizon); const l = luma(hue); hue.lerp(grey.setRGB(l, l, l), 1 - k.fill);
     asBrightAs(hue, hemi, grey); h.hemi.write(hue.copy(hemi).lerp(grey, clear).multiplyScalar(lift));
     asBrightAs(NIGHT_FILL, fill, grey); h.fill.write(hue.copy(fill).lerp(grey, 1 - day));
+    skyGives.value = 1;
+    if (k.depth > 0 && e.on) {
+      const by = dustShare({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: day }, { ...e, strength: e.strength * lift }, light.hemi, height, open, k.depth, k.depthLow);
+      h.sun.write(hue.copy(light.sun.color).multiplyScalar(by.sun)); skyGives.value = by.gives;
+      dome.uZenith.value.multiplyScalar(by.drawn); dome.uHorizon.value.multiplyScalar(by.drawn); fog?.multiplyScalar(by.drawn); dome.uDusk.value.w *= by.drawn; air.horizon.multiplyScalar(by.drawn); air.glow *= by.drawn;
+    }
     h.soft.apply(1 + (k.soft - 1) * open * (1 + w.dust));
 
     if (!k.drawn) return;
