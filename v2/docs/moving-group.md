@@ -235,6 +235,13 @@ names in the way, crew or not, where everybody may see the load (#10083); one in
 may not see is said as `souls:somebody` (#8109, #9552). A load on its way down that stops for a body under it says so
 once (`souls:rest-blocked`), with who it is by the same rule (#9563).
 
+**Let down where it can be taken up again (#9142).** A joined build goes on by itself with a load the world has let down,
+so a load that a build's crew holds goes first where both who take it up by its ends have room to stand, no higher over
+their floor than they carry it: straight down if that is so there, else the nearest such places beside, as far out as
+brings the load and the one at its end past what it is over (`carry.no-room-to-take` in `souls:set-down-waiting`, with how
+far aside). With no such place it goes down as any other. A load handed up between floors needs it: it goes in over the
+build while those below stand still.
+
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
 break-off, led or not, a member's leave), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight
 down, then for a carrier gone the four nearest clear places beside, in order. The crew holds the load meanwhile, and
