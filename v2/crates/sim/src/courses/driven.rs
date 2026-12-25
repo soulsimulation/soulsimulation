@@ -639,13 +639,16 @@ pub enum Found {
     /// None within what one search may read and try, so there may be one all the same; and a place on the ground read
     /// that the thing can come to, the nearest it was found a way to.
     Unsure(Option<Xz>),
+    /// It has no room at the point itself, whichever way it faces ([`Stand`]); and the nearest place where it has. No way
+    /// was looked for, to either.
+    Full(Xz),
 }
 
 mod blocks;
 #[cfg(test)]
 mod judge;
 mod seek;
-pub use seek::Seek;
+pub use seek::{Seek, Stand};
 
 /// The course that goes the way `poses` once from world time `t0`, over the heights `y` gives, from a stand to a stand:
 /// no faster than `make` goes, slower in its bends and backwards, slowed and sped up at [`BRAKE`]. `way-too-short` for
