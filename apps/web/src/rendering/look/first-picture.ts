@@ -22,7 +22,7 @@ const LONGEST_MS = 15_000;
  *  own keeper of them (still-sun.ts) is waited for so long. */
 const SHADE_MS = 200, SETTLES_MS = 600;
 /** The cover stays at most this long after the first whole picture, for what is not in it (beside-picture.ts). */
-export const MORE_MS = 6000;
+export const MORE_MS = 2500;
 
 /** Draws into something that is kept. False: something was left out of it, so it counts for nothing and is to be made again. `needed`: the
  *  picture is wrong without it. Behind the cover, the cover stays for it; without one it is made at once and waited for, as three does.
@@ -59,7 +59,8 @@ export class FirstPicture {
   /** What was laid out later and has been drawn once: from then on it is never left out. */
   private readonly shown = new WeakSet<THREE.Material>();
   /** What is drawn along although it is out of the picture, while the cover is up: the picture is whole without it. */
-  beside: { has(o: THREE.Object3D): boolean; drew(o: THREE.Object3D, shade: boolean): void; lacks(o: THREE.Object3D): void; /** No time left for more in this frame; then it has its turn in another. */ full(): boolean; passes(o: THREE.Object3D): void } | null = null;
+  beside: { has(o: THREE.Object3D): boolean; drew(o: THREE.Object3D, shade: boolean): void; lacks(o: THREE.Object3D): void; /** No time left for more in this frame; then it has its turn in another. */ full(): boolean; passes(o: THREE.Object3D): void; /** It can't be drawn at all. */ fails(o: THREE.Object3D, why: unknown): void } | null = null;
+  /** The cover is gone, and some of these are left: they go on, one new program in a frame that has no other. */ goesOn = false;
   /** The first picture has been whole since then, and the cover stays a little for the rest; 0: not yet. */
   private wholeAt = 0;
   private kindOf: THREE.WebGLRenderTarget | null = null; private kind = '';
@@ -81,11 +82,13 @@ export class FirstPicture {
       if (this.inside) { this.inside = false; try { draw.call(renderer, camera, scene, geometry, material, object, group); } finally { this.inside = true; } return; }
       const later = !this.waiting && !this.kept && !!scene && !!object.userData.lookLater && !this.shown.has(material);
       const shade = !scene; // three draws the map of a shadow without a scene
-      if (this.out || (shade ? !this.waiting : !this.kept && !later && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; return; }
-      const along = this.waiting && !this.kept && this.beside?.has(object) ? this.beside : null; if (along?.full()) return along.passes(object);
+      // its shadow is no thing beside the picture: it may fall into it, and the maps of still things are kept. So it is waited for like any other
+      const beside = !this.out && !this.kept && (this.waiting || this.goesOn && !shade) && this.beside?.has(object) ? this.beside : null, along = shade ? null : beside;
+      if (this.out || !along && (shade ? !this.waiting : !this.kept && !later && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; return; }
+      if (along && (along.full() || !this.waiting && this.begun)) return along.passes(object);
       if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
       this.inside = true; this.lacks = false;
-      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; along?.drew(object, shade); if (later) this.shown.add(material); } catch (e) { if (e !== NOT_YET) throw e; if (along) return along.lacks(object); if (this.rough && this.lacks) return; if (later) this.left = true; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
+      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; beside?.drew(object, shade); if (later) this.shown.add(material); } catch (e) { if (e !== NOT_YET) { if (along) return along.fails(object, e); throw e; } if (along) return along.lacks(object); if (shade) beside?.passes(object); if (this.rough && this.lacks) return; if (later) this.left = true; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
     };
     renderer.renderBufferDirect = patient; this.renderer = renderer;
     const gl = renderer.getContext() as WebGL2RenderingContext; let fence: WebGLSync | null = null;
@@ -100,7 +103,7 @@ export class FirstPicture {
   /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
   start(): boolean {
     if (!this.undo) return false;
-    this.from = this.wholeAt = this.worked = 0; this.most = FIRST; this.waited = this.out = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
+    this.from = this.wholeAt = this.worked = 0; this.most = FIRST; this.waited = this.out = this.goesOn = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
     return this.waiting = true;
   }
   /** May this program be drawn with now? */
@@ -154,7 +157,7 @@ export class FirstPicture {
     if (!this.out && !up) { const rest = more(); if (rest) { this.wholeAt ||= now; return false; } }
     this.waiting = this.out = false; this.wholeAt = 0; this.most = 1; return true;
   }
-  stop() { this.waiting = this.out = false; this.wholeAt = 0; this.open = null; }
+  stop() { this.waiting = this.out = this.goesOn = false; this.wholeAt = 0; this.open = null; }
   detach() { this.stop(); this.undo?.(); this.undo = null; this.renderer = null; this.marked = this.begun = 0; }
 }
 /** How a pixel and its depth are stored, and how many samples it has. */
@@ -169,6 +172,14 @@ export function kindOf(o: THREE.Object3D): string {
  *  turn may take the page; and after so long what is left is linked when it is drawn. In the first `YIELD_MS` it goes behind what the look
  *  still makes for the picture: the driver takes all of it from one line, and four programs in front of every first draw there hold it up. */
 const TOGETHER = 4, TURN_MS = 4, REST_MS = 20_000, YIELD_MS = 4000;
+/** Asks for the programs of what the look lays on the ground later on, all together: its things are there long before they lie anywhere, and asked for one after
+ *  another, each when it is laid, they kept the cover waiting for a second and a half. */
+export function askLaid(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, dress: (m: THREE.Material, o: THREE.Object3D) => void) {
+  const asked = new Set<string>();
+  scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (!o.userData.lookLater || !m || asked.has(m.uuid + kindOf(o))) return; asked.add(m.uuid + kindOf(o)); dress(m, o); ask(renderer, scene, camera, o); });
+}
+/** It alone, without what hangs on it; one that has its program costs next to nothing. */
+const ask = (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, object: THREE.Object3D) => { try { renderer.compile(Object.create(object, { children: { value: [] } }) as THREE.Object3D, camera, scene); } catch { /* linked when it is drawn */ } };
 /** What the first picture did not show, once the cover is gone: linked beside the page, what the look lays on the ground first, then the
  *  nearest, what is hidden last. `unfinished`: is the look still at something? */
 export async function linkRest(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, dress: (m: THREE.Material, o: THREE.Object3D) => void, current: () => boolean, unfinished: () => boolean = () => false) {
@@ -184,8 +195,7 @@ export async function linkRest(renderer: THREE.WebGLRenderer, scene: THREE.Scene
   for (let i = 0; going() && i < rest.length;) {
     while (waits(rest[i]) && going()) await new Promise((r) => { setTimeout(r, 16); });
     const from = performance.now(), had = programs?.length ?? 0;
-    // it alone, without what hangs on it; one that has its program costs next to nothing
-    while (i < rest.length && performance.now() - from < TURN_MS && (programs?.length ?? 0) - had < TOGETHER && !waits(rest[i])) { const { material, object } = rest[i++]; dress(material, object); try { renderer.compile(Object.create(object, { children: { value: [] } }) as THREE.Object3D, camera, scene); } catch { /* linked when it is drawn */ } }
+    while (i < rest.length && performance.now() - from < TURN_MS && (programs?.length ?? 0) - had < TOGETHER && !waits(rest[i])) { const { material, object } = rest[i++]; dress(material, object); ask(renderer, scene, camera, object); }
     const asked = programs?.slice(had) ?? [];
     do await new Promise((r) => { setTimeout(r, 16); }); while (going() && asked.some((p) => programs!.includes(p) && p.isReady?.() === false)); // one thrown away meanwhile is nobody's to ask about
   }

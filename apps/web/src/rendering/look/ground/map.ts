@@ -150,12 +150,14 @@ export class GroundMap {
   /** The square in the making, or the one in use. */
   get aim() { return this.next.region ?? this.shown.region; }
   get busy() { return !!this.work || this.notes.busy; }
+  /** The last piece waits for a program: no use in trying the next in the same frame. */
+  private held = false;
   /** Begins a new set of pictures; `step` makes them. `changed`: where things are other than the last time; `eye`: what is near it comes first. */
   start(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture, changed: readonly Square[] = [EVERYWHERE], eye: { x: number; z: number } = region) {
     this.next.region = region; this.notes.start(region, SIDE, grounds, standing, scales, changed, eye); this.work = this.make(renderer, region, grounds, standing, scales, detail);
   }
   /** The next piece, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
-  step(until = Infinity, whole: Whole = plainly): void { if (!this.busy) return; this.whole = whole; try { this.notes.step(until); if (this.work?.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
+  step(until = Infinity, whole: Whole = plainly, pieces = 1): void { if (!this.busy) return; this.whole = whole; try { this.notes.step(until); for (this.held = false; pieces > 0 && this.work && !this.held; pieces--) if (this.work.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
   private *make(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture): Generator<void, void> {
     const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = this.wind.set(Math.cos(scales.wind), Math.sin(scales.wind));
     // looking straight down, with +x to the right and +z up in the picture, so that a place's texel is its share of the square
@@ -179,7 +181,7 @@ export class GroundMap {
       return scenes;
     };
     /** One draw; what was left out for want of a program is drawn again in the next frame. */
-    const drawn = function* (to: () => void, small = false) { while (!mine.whole(() => aside(renderer, to), false, small)) yield; }, mine = this;
+    const drawn = function* (to: () => void, small = false) { while (!mine.whole(() => aside(renderer, to), false, small)) { mine.held = true; yield; } }, mine = this;
     /** A list of scenes into one picture, one a frame. */
     const draw = function* (target: THREE.WebGLRenderTarget, alpha: number, scenes: readonly THREE.Scene[]) {
       let first = true; for (const scene of scenes.length ? scenes : [new THREE.Scene()]) { yield* drawn(() => { renderer.setRenderTarget(target); renderer.setClearColor(0x000000, alpha); renderer.autoClear = first; renderer.render(scene, camera); }); first = false; yield; }

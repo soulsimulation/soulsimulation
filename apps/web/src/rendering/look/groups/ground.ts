@@ -84,7 +84,7 @@ registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, appli
 /** Between two looks at what stands there; how long a frame works on sand and stones, on the land, and on what they must
  *  know of the ground, before the first picture of it too. The land far off is wanted soon: what the workers have ready is put up
  *  in the frame before the page's cover goes, and what is ready later comes in softly. */
-const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6, LAYS_MS = 3000;
+const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6, LAYS_MS = 3000, PIECES = 12;
 let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material; /** A thing of earth, which stands on the ground all the same. */ thing: boolean };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
@@ -250,14 +250,14 @@ registerLookFrame({
     }
     const first = !laidAt || now - laidAt < LAYS_MS; // the first stones wait for the notes as well
     const covered = !early && !arrivalOver(); // the first picture is whole, and the page's cover waits for this
-    map.step(shot ? Infinity : now + (covered ? COVERED_MS : first ? FIRST_MS : NOTES_MS), whole);
+    map.step(shot ? Infinity : now + (covered ? COVERED_MS : first ? FIRST_MS : NOTES_MS), whole, covered ? PIECES : 1);
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
       if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); laidAt ||= now; }
     }
     if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot || covered);
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
-    const until = Math.max(performance.now() + (covered ? FIRST_MS : WORK_MS), first ? now + FIRST_MS : 0); drift?.update(map, v.drift, camera.position, until);
+    const until = Math.max(performance.now() + (covered ? COVERED_MS : WORK_MS), first ? now + FIRST_MS : 0); drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
       const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture
@@ -274,7 +274,7 @@ registerLookFrame({
     if (v.stones > 0) {
       if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
       stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
-      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until);
+      do stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until); while (covered && map.ready && !stones.settled && performance.now() < until);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
     laying = worn.length > 0 && (!laidAt || u.uGroundRegion.value.w < 1 || !!stones && !stones.settled);
     took = performance.now() - now;

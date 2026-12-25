@@ -335,19 +335,49 @@ void test('what is out of the first picture is drawn once behind the cover, in t
   assert.deepEqual([withIt.fresh, withIt.linked, withIt.held], [0, 0, 0]); assert.equal(withIt.turned, without.turned, 'all of it is drawn'); assert.equal(withIt.still, without.still, 'and the picture itself with no more and no less');
   assert.ok(withIt.cover - without.cover < 1000, `${withIt.cover} against ${without.cover} ms`);
 });
-void test('a slow driver: the cover stays six seconds longer at most, and then the page opens whatever is still missing', (t) => {
+void test('a slow driver: the cover stays two and a half seconds longer at most, and then the page opens whatever is still missing', (t) => {
   const told = t.mock.method(console, 'warn', () => {}), quick = besideVisit(t, { stay: false, driver: 3000 }), slow = besideVisit(t, { driver: 3000 });
-  assert.ok(slow.cover > quick.cover, 'it did stay'); assert.ok(slow.cover <= quick.cover + 6000 + 3100, `${slow.cover} against ${quick.cover} ms: one piece of work that was begun is waited for`); assert.equal(slow.held, 0); assert.equal(told.mock.calls.length, 0, 'nothing is wrong');
+  assert.ok(slow.cover > quick.cover, 'it did stay'); assert.ok(slow.cover <= quick.cover + 2500 + 3100, `${slow.cover} against ${quick.cover} ms: one piece of work that was begun is waited for`); assert.equal(slow.held, 0); assert.equal(told.mock.calls.length, 0, 'nothing is wrong');
 });
 void test('what will be seen coming keeps the cover a little; the light begins behind it; without a look nothing of this is there', (t) => {
   let now = 1000, coming = true; t.mock.method(performance, 'now', () => now); const early: boolean[] = [], { seen, renderer } = canvas(), { scene, camera } = world(), sun = new THREE.DirectionalLight(); seen.ready = true;
   registerLookFrame({ id: 'comes' as never, order: 0, frame: ({ early: e }) => { early.push(e); }, coming: () => coming });
   const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: {} } }), first = (look as unknown as { first: FirstPicture }).first; look.scan(scene); sceneFinish.set(scene, (look as unknown as { passes: ScenePasses }).passes); assert.equal(look.asksItself(), true); first.worked = 1500;
   const frame = () => { now += 16; look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); if (look.rest()) return; first.drawing(scene); renderer.render(scene, camera); first.drawing(null); look.collect(); };
-  let n = 0; while (!look.resting && n < 99) { frame(); n++; } assert.ok(n < 99); assert.equal(early.at(-1), true, 'behind the cover, before the picture is whole'); const from = now; while (now - from < 2000) frame(); assert.equal(look.waiting, true); assert.equal(early.at(-1), false);
+  let n = 0; while (!look.resting && n < 99) { frame(); n++; } assert.ok(n < 99); assert.equal(early.at(-1), true, 'behind the cover, before the picture is whole'); const from = now; while (now - from < 1500) frame(); assert.equal(look.waiting, true); assert.equal(early.at(-1), false);
   coming = false; const since = now; while (look.waiting && now - since < 4000) frame(); assert.ok(now - since >= 200 && now - since < 500, `${now - since} ms after the last of it`); assert.equal(look.resting, false); frame(); assert.equal(early.at(-1), false, 'and the light goes on');
-  coming = true; assert.equal(look.asksItself(), true); first.worked = 1500; const again = now; while (look.waiting && now - again < 20_000) frame(); assert.ok(now - again >= 6000 && now - again < 6600, `${now - again} ms: not for ever`);
-  assert.equal(look.asksItself(), true); const known = now; while (look.waiting && now - known < 20_000) frame(); assert.ok(now - known < 600, `${now - known} ms: the driver knew all of it, and new things are no stop`); look.dispose();
+  coming = true; assert.equal(look.asksItself(), true); first.worked = 1500; const again = now; while (look.waiting && now - again < 20_000) frame(); assert.ok(now - again >= 2500 && now - again < 3100, `${now - again} ms: not for ever`);
+  assert.equal(look.asksItself(), true); const known = now; let rested = false; while (look.waiting && now - known < 20_000) { frame(); rested ||= look.resting; } assert.equal(rested, false, 'the driver knew all of it: the page opens as it always did'); assert.ok(now - known < 400, `${now - known} ms`); look.dispose();
+});
+
+/** Things behind the eye, each in a make of its own, that throw their shadows; every draw into the map takes the page 4 ms. */
+function shadows(t: TestContext, { gap = false } = {}) {
+  let now = 1000; t.mock.method(performance, 'now', () => now); const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), beside = new BesidePicture(renderer, scene), gl = renderer.getContext() as unknown as Record<string, unknown>; seen.ready = true; renderer.shadowMap.enabled = true; first.beside = beside;
+  const behind = Array.from({ length: 12 }, (_, i) => { const m = new THREE.MeshPhongMaterial(); m.defines = { K: i }; const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.position.z = 7 + i / 10; o.castShadow = true; scene.add(o); return o; });
+  const { shadow } = scene.children.find((o) => (o as THREE.DirectionalLight).isDirectionalLight) as THREE.DirectionalLight; Object.assign(shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: -50, far: 50 }); shadow.camera.updateProjectionMatrix();
+  let shade = false, cast = 0; const drawn = new Set<THREE.Object3D>(), draw = gl.drawElements as () => void; gl.drawElements = () => { if (shade) { cast++; now += 4; } draw(); }; begin(first, renderer); const patient = renderer.renderBufferDirect;
+  renderer.renderBufferDirect = (c, s, g, m, o, ...r) => { shade = !s; const was = seen.drawn; try { return patient.call(renderer, c, s, g, m, o, ...r); } finally { if (s && seen.drawn > was) drawn.add(o); shade = false; } };
+  if (gap) behind[3].material = [behind[3].material, undefined] as never;
+  const frame = (late = false) => { now += 16; cast = 0; drawn.clear(); let again: boolean | null = null; first.frame(); const resting = first.resting; first.drawing(scene); if (resting || late) beside.begin(camera, late); try { renderer.render(scene, camera); } finally { beside.end(); first.drawing(null); } const over = first.over((anew) => { again = anew; }, () => true, () => resting ? beside.left : true); return { over, resting, cast, again: again as boolean | null, along: behind.filter((o) => drawn.has(o)).length }; };
+  return { first, beside, behind, frame, scene, seen, time: () => now };
+}
+void test('a thing drawn along throws its shadow all the same: no map is drawn without one of them unless it is drawn again; and the shadows do not take the things their turn', (t) => {
+  const { frame, time, scene, seen, behind } = shadows(t), from = time(); let at: ReturnType<typeof frame>, rests = 0, along = 0, late = 0;
+  do {
+    at = frame(); if (!at.resting) continue; along += at.along;
+    // one more comes, still behind the cover, and the driver needs a while for its shadow, which is of another kind
+    if (++rests === 1) { const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial({ alphaTest: 0.5, map: new THREE.Texture() })); o.position.z = 9; o.castShadow = true; scene.add(o); behind.push(o); seen.ready = false; continue; }
+    if (rests === 5) seen.ready = true; if (at.cast < 16) late++; assert.ok(at.cast === 16 || at.again, `${at.cast} of 16 in the map, asked for again: ${at.again}`);
+  } while (!at.over && time() - from < 20_000);
+  assert.ok(late > 0, 'its shadow did come late'); assert.ok(at.over); assert.equal(along, 13, 'all had their turn, the late one too'); assert.ok(time() - from < 2400, `${time() - from} ms: it did not take the limit to end it`);
+});
+void test('what is left when the cover goes is drawn along afterwards, one new program in a frame, and the shadows are left alone', (t) => {
+  const { first, beside, frame } = shadows(t); let at: ReturnType<typeof frame>; let before = 0; do { at = frame(); before += at.along; } while (!at.over && !at.resting); assert.ok(before > 0 && before < 12, `${before}`); first.stop(); beside.left = true; first.goesOn = true;
+  let along = 0, n = 0; for (; beside.left && n < 400; n++) { const f = frame(true); assert.ok(f.along <= 1, `${f.along} in one frame`); along += f.along; } assert.equal(along + before, 12, `${n} frames`); assert.ok(n < 400); first.goesOn = false;
+});
+void test('something that cannot be looked at, or not be drawn, costs neither the look nor the frame', (t) => {
+  const told = t.mock.method(console, 'warn', () => {}), broken = shadows(t, { gap: true }); let at: ReturnType<typeof broken.frame>, n = 0; broken.behind[5].onBeforeRender = () => {}; (broken.behind[6].material as THREE.Material).onBeforeCompile = () => { throw new Error('no'); };
+  do at = broken.frame(); while (!at.over && ++n < 200); assert.ok(at.over && n < 200, 'the page opens'); assert.ok(broken.behind.every((o) => o.frustumCulled)); assert.ok(told.mock.calls.length <= 3);
 });
 
 // last: it ends the arrival of this file's page

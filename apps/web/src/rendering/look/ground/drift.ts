@@ -66,7 +66,10 @@ export class Drift {
   private touched: Square[] = [];
   private version = -1; private most = 0; private settled = false; /** For a tile the map has not worked out yet. */ private waits = false;
   private readonly wear: THREE.Material;
-  constructor(wear: THREE.Material) { this.wear = wear; this.group.name = 'look ground drift'; this.group.userData.cameraTransparent = true; this.group.userData.lookGround = true; }
+  constructor(wear: THREE.Material) { this.wear = wear; this.group.name = 'look ground drift'; this.group.userData.cameraTransparent = true; this.group.userData.lookGround = true;
+    // stands for the tiles to come when their program is asked for ahead of time (askLaid in ../first-picture.ts); never drawn
+    const g = new THREE.BufferGeometry(); for (const n of ['position', 'normal']) g.setAttribute(n, new THREE.Float32BufferAttribute(9, 3)); const like = new THREE.Mesh(g, wear); quiet(like, 'look ground drift'); like.visible = false; this.group.add(like);
+  }
   /** Something changed in these squares of the world; the map that shows it comes later. */
   touch(where: readonly Square[]) { this.touched.push(...where); }
   /** Works until `until`, on the tile nearest to `eye` first; true while something is left to do. */
