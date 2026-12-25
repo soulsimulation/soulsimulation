@@ -116,7 +116,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     phone: [],
     preset: 'green-earth',
     // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
-    tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5, roomColour: 1 },
+    tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
     subjects: { box: [18, -3, -48, 166, 24, 96] },
     // no light volume: it keeps one direction a cell for all lamps, so in a small room with several of them the walls and the
     // ceiling go dark and blotched (the café by night: 44 % darker than the page has it)
@@ -133,7 +133,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     light: { calmLand: 0.5 },
     // caravans up to 3 m high stand here: their tops are ground seen from above, not roofs of rooms, or a pale island lies round their wheels at 17:10
     bounce: { cut: 3 },
-    tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35, roomColour: 1, nightColour: 0.5 },
+    tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35, nightColour: 0.5 },
     sky: { kind: 'page' },
     air: { tint: '#fff1de' },
     ground: { of: [] },
