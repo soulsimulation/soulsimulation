@@ -5601,7 +5601,9 @@ impl Clock {
             }
             // #5216: the checker's line has its own limit; past it an edit, an undo or a redo is refused by name, never
             // left to wait. Nothing of it is kept, so it is sent again as it was.
-            Taken::Edit(_) | Taken::Undo(..) if self.edits.as_ref().is_some_and(EditQueue::full) => {
+            Taken::Edit(_) | Taken::Undo(..)
+                if self.edits.as_ref().is_some_and(EditQueue::full) =>
+            {
                 measures::EDIT_CHECKS.refused();
                 let r = Refused {
                     op: None,

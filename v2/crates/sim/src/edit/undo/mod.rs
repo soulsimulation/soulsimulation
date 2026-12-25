@@ -1466,9 +1466,10 @@ impl History {
         Err(Refused {
             op: None,
             name: NOT_THE_NEWEST,
-            detail: "another edit is next, so nothing was turned: ask which edits are kept, and name \
+            detail:
+                "another edit is next, so nothing was turned: ask which edits are kept, and name \
                      the first of them that is meant"
-                .into(),
+                    .into(),
         })
     }
 

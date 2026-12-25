@@ -431,12 +431,8 @@ pub fn parameters_of(asked: &Asked) -> BTreeMap<u64, Value> {
     match asked {
         Asked::Undo => BTreeMap::from([(UNDO, Value::Uint(UNDO_ONE))]),
         Asked::Redo => BTreeMap::from([(UNDO, Value::Uint(REDO_ONE))]),
-        Asked::UndoOf(f) => {
-            BTreeMap::from([(UNDO, Value::Uint(UNDO_ONE)), (OF, Value::Uint(*f))])
-        }
-        Asked::RedoOf(f) => {
-            BTreeMap::from([(UNDO, Value::Uint(REDO_ONE)), (OF, Value::Uint(*f))])
-        }
+        Asked::UndoOf(f) => BTreeMap::from([(UNDO, Value::Uint(UNDO_ONE)), (OF, Value::Uint(*f))]),
+        Asked::RedoOf(f) => BTreeMap::from([(UNDO, Value::Uint(REDO_ONE)), (OF, Value::Uint(*f))]),
         Asked::Kept(before) => BTreeMap::from([(
             KEPT,
             Value::Array(before.iter().map(|f| Value::Uint(*f)).collect()),
