@@ -282,7 +282,7 @@ export class WorldEntityLayer {
     while (!w.mesh && performance.now() < until) { const r = w.steps.next(); if (r.done) w.mesh = r.value; }
     // a worker finishes its colours: it takes the simple form's place once it looks as it will stay
     if (w.mesh && !w.ready && performance.now() - (w.made ??= performance.now()) > COLOURS_LATE_MS) (w.mesh.userData.finish as () => void)();   // no answer: the colours it has; the finer ones may still come
-    if (w.mesh && w.ready) { this.placeSector(w.key, w.mesh); this.groundWork = null; this.streamStats.sectors++; if (this.land?.rough(w.key)) this.settle(new Set(this.sectorTiles(w.key).map(([x, z]) => `${x},${z}`))); }
+    if (w.mesh && w.ready) { this.placeSector(w.key, w.mesh); this.groundWork = null; this.streamStats.sectors++; if (this.land?.rough(w.key)) this.settle(this.land.roughTiles(w.key)); }   // a long street is built again, whole, only where the ground under it is another
   }
   /** Draws from what the page holds of a large world's ground, and hears of what comes. */
   private landFrom(land: SheetGround | null) {
