@@ -45,7 +45,7 @@ import {isGrowingDef, plantGroup, plantLookOf, posePlants, type PlantGroup, type
 import {itemDiffAhead} from './item-diff-clock.ts';
 import {beginOpeningMotion,stepOpeningMotion,type OpeningMotion} from './opening-motion.ts';
 import { EntityInstancer, instanceable } from './EntityInstancer.ts';
-import { landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
+import { flatsOn, landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
 import { terrainColorFor, terrainColorDeferred, groundRealismFor, horizonBaseFor } from './gen-mesh/ground-palette.ts';
 import { mottleSector } from './gen-mesh/terrain-mottle.ts';
 import { viewPast } from './atmosphere/sky-depth.ts';
@@ -1984,9 +1984,10 @@ export class WorldEntityLayer {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
     this.horizon = new THREE.Mesh(g, this.material('horizon', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, fog: true })));
+    if (goesOn) flatsOn(this.horizon.material as THREE.MeshStandardMaterial, [cx, cz, hx, hz], near.g > near.r);
     this.horizon.name = 'entity-horizon'; this.horizon.userData.cameraTransparent = true;
     // #10677: past the hills the land goes on as far as an eye up in the air sees it
-    if (goesOn) this.horizon.add(plainBeyond(this.horizon.material as THREE.MeshStandardMaterial, cx, cz, m.constants.base + 8, c.set(near).lerp(haze, 0.12), (a) => (edge(a) + half * 2.2) * 0.98, 96));
+    if (goesOn) this.horizon.add(plainBeyond(this.horizon.material as THREE.MeshStandardMaterial, cx, cz, m.constants.base + 8, c.set(near).lerp(haze, 0.12), (a) => (edge(a) + half * 2.2) * 0.98));
     this.group.add(this.horizon);
   }
 

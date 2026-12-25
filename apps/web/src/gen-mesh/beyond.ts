@@ -43,16 +43,15 @@ vec3 farSky(vec3 d) {
 }
 float farGone(float metres) { return uFarReach > 0.0 ? 1.0 - exp(-pow(max(metres, 0.0) / uFarReach, 1.5)) : 0.0; }`;
 
-/** A copy of `near` that is drawn beyond the view. `over`: laid over the ground there. `wide`: how much darker the ground is where its
- *  broad patches are, for one that brings none of its own. */
-export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: number, over: boolean, wide = 0): M {
+/** A copy of `near` that is drawn beyond the view. `over`: laid over the ground there. */
+export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: number, over: boolean): M {
   const m = near.clone(), own = near.onBeforeCompile, key = near.customProgramCacheKey();
   // see-through things are drawn after everything solid; this has to lie under the mountains, so it mixes among the solid ones
   if (near.transparent) { m.transparent = false; m.blending = THREE.CustomBlending; m.blendSrc = THREE.SrcAlphaFactor; m.blendDst = m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor; m.blendSrcAlpha = THREE.OneFactor; }
   m.depthWrite = !over; m.polygonOffset = false; m.name = 'far land beyond';
   m.onBeforeCompile = (sh, renderer) => {
     own.call(m, sh, renderer);
-    Object.assign(sh.uniforms, LONG_AIR, FAR_SKY, { uSkyDepth: SKY_DEPTH, uBase: { value: base } }, wide ? { uWide: NOISE_MAP } : {});
+    Object.assign(sh.uniforms, LONG_AIR, FAR_SKY, { uSkyDepth: SKY_DEPTH, uBase: { value: base } });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uSkyDepth, uBase;\nvarying float vPastView;\nvarying vec3 vFarTo;')
       .replace('#include <project_vertex>', /* glsl */`float farP = projectionMatrix[3][2] / (projectionMatrix[2][2] + 1.0), farAway = max(length(transformed.xz - cameraPosition.xz), 1.0), eyeUp = max(cameraPosition.y - uBase, 0.5), falls = farAway * farAway * ${FALLS.toExponential(5)};
   float slope = (transformed.y - uBase - falls - eyeUp) / farAway; if (falls > eyeUp) slope = max(slope, -2.0 * sqrt(eyeUp * ${FALLS.toExponential(5)})); // past the horizon: at its line
@@ -63,15 +62,11 @@ export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: numb
       .replace('#include <fog_vertex>', `#include <fog_vertex>\n#ifdef USE_FOG\nif (uSkyDepth < 0.999995) vFogDepth = min(vFogDepth, viewReach); // in a long view the air ends by itself (chunks.ts)\n#endif`);
     // the page's sky ends with its grade as everything in the fog does: so does the sky that comes in here
     const graded = THREE.ShaderChunk.fog_pars_fragment.includes('uEdenGradeA') ? GRADE_GLSL : '';
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', () => `#include <common>\nuniform vec3 uFarHaze;\nuniform float uFarVis, uFarLight;\nvarying float vPastView;\nvarying vec3 vFarTo;\n${wide ? 'uniform sampler2D uWide;\n' : ''}${FAR_SKY_GLSL}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', () => `#include <common>\nuniform vec3 uFarHaze;\nuniform float uFarVis, uFarLight;\nvarying float vPastView;\nvarying vec3 vFarTo;\n${FAR_SKY_GLSL}`)
       .replace('#include <opaque_fragment>', 'if (uFarVis > 0.0) outgoingLight = mix(outgoingLight, uFarHaze * uFarLight, min(1.0 - exp(-vPastView / uFarVis), 0.94));\n#include <opaque_fragment>')
       .replace('#include <fog_fragment>', () => `#include <fog_fragment>\n#ifdef USE_FOG\n  { vec4 land = gl_FragColor; gl_FragColor = linearToOutputTexel(vec4(farSky(vFarTo), 1.0)); ${graded} gl_FragColor = vec4(mix(land.rgb, gl_FragColor.rgb, farGone(vPastView)), land.a); }\n#endif`);
-    // the ground itself: woods, fields, darker flats some hundred metres to a few kilometres wide, that grow even with distance
-    if (wide) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', () => /* glsl */`#include <color_fragment>
-  { vec2 at = vFarTo.xz + cameraPosition.xz; float lies = texture2D(uWide, at / 3170.0).r * 0.55 + texture2D(uWide, mat2(0.8, 0.6, -0.6, 0.8) * at / 7430.0 + 0.4).b * 0.45;
-    diffuseColor.rgb *= 1.0 - ${wide.toFixed(2)} * vec3(1.0, 0.8, 1.1) * smoothstep(0.38, 0.68, lies) * smoothstep(0.0, 900.0, vPastView); }`);
   };
-  m.customProgramCacheKey = () => `${key} beyond${over ? ' over' : ''} ${wide}`;
+  m.customProgramCacheKey = () => `${key} beyond${over ? ' over' : ''}`;
   return m;
 }
 /** Whether the page draws land past its view's end. A phone doesn't: it gets no triangle, draw or texture read more than it had (#10677). */
@@ -160,8 +155,28 @@ export function waverBeyond(poly: V2[] | null, cx: number, cz: number, from: num
   return out;
 }
 
+/** Gives land round a world (its bounds: middle and half sides) what one sees of land from far off or from the air: paler and darker
+ *  flats, a few hundred metres to some kilometres wide, and with `woods` darker woods on them. By the place in the world, so that a
+ *  copy `beyond` goes on in the same ones; nothing within some hundred metres of the eye. */
+export function flatsOn(m: THREE.MeshStandardMaterial, [cx, cz, hx, hz]: readonly [number, number, number, number], woods: boolean): void {
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uFlats: NOISE_MAP, uBounds: { value: new THREE.Vector4(cx, cz, hx, hz) } });
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vFlatXZ;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlatXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uFlats;\nuniform vec4 uBounds;\nvarying vec2 vFlatXZ;').replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
+  { float off = smoothstep(150.0, 900.0, length(vFlatXZ - cameraPosition.xz) + cameraPosition.y) * smoothstep(0.0, 250.0, length(max(abs(vFlatXZ - uBounds.xy) - uBounds.zw, 0.0)));
+    if (off > 0.0) {
+      float flats = smoothstep(0.3, 0.7, texture2D(uFlats, vFlatXZ / 4700.0).r * 0.5 + texture2D(uFlats, mat2(0.8, 0.6, -0.6, 0.8) * vFlatXZ / 11300.0 + 0.4).b * 0.5);
+      diffuseColor.rgb *= 1.0 - off * vec3(${woods ? '0.2, 0.13, 0.16' : '0.17, 0.15, 0.17'}) * (flats - 0.35);${woods ? `
+      float wood = smoothstep(0.0, 0.2, texture2D(uFlats, mat2(0.6, -0.8, 0.8, 0.6) * vFlatXZ / 1730.0 + 0.19).g - 0.62 + 0.3 * flats);
+      diffuseColor.rgb *= 1.0 - off * vec3(0.3, 0.2, 0.24) * wood;` : ''}
+    } }`);
+  };
+  m.customProgramCacheKey = () => `flats${woods ? ' woods' : ''}`;
+  m.needsUpdate = true;   // the world may have grown
+}
+
 /** Plain land round a middle, from the edge `from(angle)` to LAND_TO_M: for a world whose land simply goes on. */
-export function plainBeyond(near: THREE.MeshStandardMaterial, cx: number, cz: number, level: number, colour: THREE.Color, from: (angle: number) => number, spokes = 96, wide = 0.38): THREE.Mesh {
+export function plainBeyond(near: THREE.MeshStandardMaterial, cx: number, cz: number, level: number, colour: THREE.Color, from: (angle: number) => number, spokes = 96): THREE.Mesh {
   const pos: number[] = [], normal: number[] = [], col: number[] = [], idx: number[] = [], rings = 24, row = spokes + 1;
   for (let r = 0; r <= rings; r++) for (let s = 0; s <= spokes; s++) {
     const a = (s / spokes) * Math.PI * 2, start = from(a), d = start * (LAND_TO_M / start) ** (r / rings);
@@ -169,5 +184,5 @@ export function plainBeyond(near: THREE.MeshStandardMaterial, cx: number, cz: nu
     if (r < rings && s < spokes) { const i = r * row + s; idx.push(i, i + 1, i + row, i + 1, i + row + 1, i + row); }
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
-  return putBeyond(new THREE.Mesh(g, beyond(near, level, false, wide)), 0, 'far land: ground beyond');
+  return putBeyond(new THREE.Mesh(g, beyond(near, level, false)), 0, 'far land: ground beyond');
 }
