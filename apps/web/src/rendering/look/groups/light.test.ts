@@ -24,7 +24,7 @@ void test('the sum on flat ground stays, and the sun has the share asked for whe
 
 void test('a real day: from hour to hour the ground is as bright as the page makes it, and the page gets its own light back', () => {
   const lights = new Daylight(new THREE.Scene()), light = lookFrames().find((f) => f.id === 'light')!, record = resolveLook('full', { light: { sunShare: 0.8, skyLeast: 0 } });
-  const own = { sun: 1, hemi: 1, skyShare: 1 }, end = light.start?.({ light: lights } as never);
+  const own = { sun: 1, hemi: 1, skyShare: 1 }, end = light.start?.({ light: lights } as never); assert.equal(lights.softRim, true, 'the sun\'s shadows end softly');
   let clearest = 0;
   for (const hour of ['07:00', '09:30', '12:00', '15:00', '17:10', '18:30', '22:30']) {
     const at = `2026-03-20T${hour}:00`; lights.setLookScale(1, 1, 1); divided.sun = divided.hemi = 1; lights.update(at);
@@ -36,7 +36,7 @@ void test('a real day: from hour to hour the ground is as bright as the page mak
   }
   assert.ok(clearest > 0.7 && clearest < 0.85, String(clearest));
   const fresh = new Daylight(new THREE.Scene()); fresh.update('2026-03-20T22:30:00');
-  if (typeof end === 'function') end(); lights.update('2026-03-20T22:30:00'); near(lights.hemi.intensity, fresh.hemi.intensity); near(lights.sun.intensity, fresh.sun.intensity);
+  assert.ok(typeof end === 'function'); end(); assert.equal(lights.softRim, false); lights.update('2026-03-20T22:30:00'); near(lights.hemi.intensity, fresh.hemi.intensity); near(lights.sun.intensity, fresh.sun.intensity);
 });
 
 void test('a sky\'s brightness for flat ground is what the shapes of the drawn map add up to', () => {

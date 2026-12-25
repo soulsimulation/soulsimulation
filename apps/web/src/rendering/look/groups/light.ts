@@ -53,7 +53,7 @@ registerLookFrame(stillSun());
 registerLookPatch(sunShadePatch);
 registerLookFrame({
   id: 'light', order: -100,
-  start: ({ light: daylight }) => () => { daylight.setLookScale(1, 1, 1); divided.sun = divided.hemi = 1; },
+  start: ({ light: daylight }) => { daylight.softRim = true; return () => { daylight.softRim = false; daylight.setLookScale(1, 1, 1); divided.sun = divided.hemi = 1; }; },
   frame: ({ light: lights, daylight, record: { light: k, environment } }) => {
     const day = daylight ?? 1; let sun = k.sun, hemi = 1 + (k.hemi - 1) * day;
     const shared = k.sunShare > 0 || (environment.on && environment.hold), page = shared ? flat(lights, divided) : null;

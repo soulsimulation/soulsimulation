@@ -77,6 +77,17 @@ export function installStableShadowFilter() {
 
 // ------------------------------------------------------------------ the cached sun shadow (SunShadowCache)
 const SUN_SHADOW_LINE = 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
+/** #10212, with the look on: the sun's shadows end softly. Its square follows the camera (shadowFollowBox) and nothing outside it has a
+ *  shadow, so a walker saw a line go over the ground in front of him along which shadows came whole. Now they fade over the square's
+ *  outer part, this share of its side: the last tenth of the way from its middle, so that the long shadows of an evening keep their full
+ *  strength in the nine tenths before it (at 0.15 they were seen to go). No lookup more: only the strength of the answer changes. The kept map is wider than the square
+ *  and steps by metres; it fades by the square too, so that its own rim and its steps never show. */
+export const SUN_RIM = 0.05;
+/** The sun's `shadow.intensity` that asks for it (daylight.ts): a hair under one, which nobody sees and no other reader minds. A
+ *  number and not another shader text, so that no surface needs a program of its own for it. */
+export const SOFT_RIM = 0.999;
+const AT_RIM = 'vDirectionalShadowCoord[ 0 ].xy';
+const fadeAtRim = (line: string) => line.replaceAll('.shadowIntensity,', `.shadowIntensity * max( step( 1.0, directionalLightShadows[ 0 ].shadowIntensity ), smoothstep( 0.0, ${SUN_RIM.toFixed(3)}, min( min( ${AT_RIM}.x, ${AT_RIM}.y ), 1.0 - max( ${AT_RIM}.x, ${AT_RIM}.y ) ) ) ),`);
 const SUN_SHADOW_BLOCK = `#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
 		directionalLightShadow = directionalLightShadows[ i ];
 		${SUN_SHADOW_LINE}
@@ -97,7 +108,7 @@ export function bakedSunShadowChunk(chunk: string): string {
 		${SUN_GIVES}directLight.color *= ( directLight.visible && receiveShadow ) ? LOOK_SUN_SHADE : 1.0;
 		#else
 		directionalLightShadow = directionalLightShadows[ i ];
-		${SUN_GIVES}${both}
+		${SUN_GIVES}${fadeAtRim(both)}
 		#endif
 		#elif defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS ) && NUM_DIR_LIGHT_SHADOWS != 2
 		directionalLightShadow = directionalLightShadows[ i ];
