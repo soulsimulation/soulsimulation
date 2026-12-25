@@ -30,6 +30,7 @@ import { arrivalGate } from '../../gen-mesh/lazy-assets.ts';
 import { drawnInstead, levelSource, placedModels, placedVersion, type PlacedModel } from '../../gen-mesh/placed-models.ts';
 import { trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
+import type { RaysBy } from '../../WorldVisibilityInstances.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
@@ -117,18 +118,18 @@ function levelObject(gltf: GLTF, { object, model }: PlacedModel): THREE.Object3D
   const level = cloneSkinned(gltf.scene), own = new Map<string, THREE.Material>();
   level.position.copy(model.position); level.name = 'detail level';
   eachMesh(model, (m) => { for (const x of materialsOf(m)) if (x.name) own.set(x.name, x); });
+  /** The model's own meshes, brought to where the level stands: they are out of the scene. */
+  const answering: RaysBy = () => {
+    const meshes: THREE.Mesh[] = []; model.matrixWorld.multiplyMatrices(object.matrixWorld, model.matrix); for (const c of model.children) c.updateMatrixWorld(true);
+    eachMesh(model, (b) => { if (!b.geometry.boundingSphere) b.geometry.computeBoundingSphere(); meshes.push(b); }); return meshes;
+  };
   let first = true;
   eachMesh(level, (m) => {
     const [x, ...more] = materialsOf(m), bare = !more.length && !m.geometry.attributes.color && !Object.values(x).some((v) => (v as THREE.Texture | null)?.isTexture);
     if (bare && own.has(x.name)) m.material = own.get(x.name)!;
     m.userData.keepDetail = true;   // WorldMeshLod and WorldDistanceDetail leave it alone
-    m.raycast = first ? (ray, hits) => {
-      const from = hits.length;
-      model.matrixWorld.multiplyMatrices(object.matrixWorld, model.matrix); for (const c of model.children) c.updateMatrixWorld(true);
-      eachMesh(model, (b) => b.raycast(ray, hits));
-      for (let i = from; i < hits.length; i++) hits[i].object = m;
-    } : () => {};
-    first = false;
+    m.raycast = first ? (ray, hits) => { const from = hits.length; for (const b of answering()) b.raycast(ray, hits); for (let i = from; i < hits.length; i++) hits[i].object = m; } : () => {};
+    if (first) m.userData.raysBy = answering; first = false;
   });
   return level;
 }

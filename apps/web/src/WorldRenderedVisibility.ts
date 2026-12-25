@@ -85,8 +85,14 @@ export class WorldRenderedVisibility {
       for(const p of points){this.point.fromArray(p);this.direction.copy(this.point).sub(this.eye);const distance=this.direction.length();if(!Number.isFinite(distance)||distance<=.08)return 0;this.direction.multiplyScalar(1/distance);this.ray.set(this.eye,this.direction);total++;if(!this.blocked(.08,distance-.06,null))clear++;}
     }
     return total?clear/total:0;});
-    if(value===1){this.seenSets.push({eye:[...pose.position],points:sets.map(p=>[...p]),at:this.preparations});if(this.seenSets.length>16)this.seenSets.shift();}
+    if(value===1&&!this.instances.unmade){this.seenSets.push({eye:[...pose.position],points:sets.map(p=>[...p]),at:this.preparations});if(this.seenSets.length>16)this.seenSets.shift();}
     return value;
+  }
+  /** #10655: as `seen`, for a question asked again soon: cells of large models it needs are made until `until`
+   * (performance.now()) and no longer. null: not known yet, ask again and they are gone on with. */
+  seenBy(until:number,pose:CameraPose,ids:readonly string[],subjects:Record<string,SubjectPose>):number|null{
+    const by=this.instances;by.until=until;by.unmade=false;
+    try{const value=this.seen(pose,ids,subjects);return by.unmade&&value>0?null:value;}finally{by.until=Infinity;by.unmade=false;}
   }
   /** Fraction of a sparse frustum grid (centre excluded) whose rays meet an
    * opaque wall-like rendered surface (|normal.y| < .7) before 0.6 of the

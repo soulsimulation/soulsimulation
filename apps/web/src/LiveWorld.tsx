@@ -142,6 +142,7 @@ import {entityId} from './v2-engine/entity-id.ts';
 import { composeVisibleViewport, viewportNote, visibleViewport, type ViewportInsets } from './WorldViewport.ts';
 import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, type LabelBox, type LabelOffset } from './WorldLabels.ts';
 import { DrawnHeads, FLOATER_GAP, tagPlace } from './WorldTagAnchor.ts';
+import { CardChecks } from './WorldCardChecks.ts';
 import { cardLook, cardRevealed, fadeCard, TAG_SHOWN_MIN } from './WorldCardSight.ts';
 import {projectSpeechAnchors,type SpeechAnchorPoint} from './WorldSpeechAnchors.ts';
 import {bubbleLift,bubbleShows,paintSpeakingDot,speakingClock,speakingNow} from './dialogue-speaking.ts';
@@ -383,7 +384,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(abort.signal.aborted)return null;
       return worker||import('meshoptimizer/simplifier').then(async m=>{await m.MeshoptSimplifier.ready;return !abort.signal.aborted&&m.MeshoptSimplifier.supported?m.MeshoptSimplifier as unknown as Simplifier:null;});
     }):null;  // levels built in a worker (?phoneOff=worker: in-thread)
-    (window as unknown as {__soulsQuality?:unknown}).__soulsQuality={tier:quality.tier,reason:quality.reason,maxPixelRatio:quality.maxPixelRatio,detail:()=>distanceDetail?{...distanceDetail.stats}:null,lod:()=>meshLod?{...meshLod.stats}:null,standIns:()=>farStandIns?{...farStandIns.stats}:null};
+    (window as unknown as {__soulsQuality?:unknown}).__soulsQuality={tier:quality.tier,reason:quality.reason,maxPixelRatio:quality.maxPixelRatio,detail:()=>distanceDetail?{...distanceDetail.stats}:null,lod:()=>meshLod?{...meshLod.stats}:null,standIns:()=>farStandIns?{...farStandIns.stats}:null,cards:()=>({...cardChecks.stats})};
     const shotMode=new URLSearchParams(location.search).has('shot'),mayFreeze=stillMayFreeze(location.search);
     // P1 phones: a new world's people (character models, clip libraries and composed Soul bodies: ~1.6 MB on Eden 2026,
     // ~8 s of a 1.6 Mbps link) wait until the arrival is over. Before, they shared the link with the world's own build (its
@@ -831,7 +832,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     },decodeSceneCapturePublication);
     const installScene=(info:ReturnType<typeof parseSceneInfo>,verifiedPublication?:unknown,profiles:OptionalAppearanceProfiles=ALL_OPTIONAL_APPEARANCE_PROFILES)=>{
       staticBatches.reset();batchGeometry=null;batchRevision=-1;entityBatches.reset();entityBatchRevision=-1;
-      speechVisibility.reset();cardVisibility.reset();
+      speechVisibility.reset();cardChecks.reset();
       const gate=newInitialGate();locationRegions=null;depictedLocations=[];placePreviews.invalidate();
       appearanceProfiles=profiles;
       resetSocialDraw();
@@ -872,7 +873,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(key===sceneKey&&(sceneSettled||now<sceneRetryAt))return sceneSettled;
       const request=++sceneRequest;sceneKey=key;sceneRetryAt=Infinity;sceneSettled=false;initialGate?.cancel();setInitialProgress({generation:initialGeneration,stage:'waiting',required:0,completed:0,failed:[],bytesLoaded:0,bytesTotal:null});
       staticBatches.reset();batchGeometry=null;batchRevision=-1;entityBatches.reset();entityBatchRevision=-1;
-      speechVisibility.reset();cardVisibility.reset();
+      speechVisibility.reset();cardChecks.reset();
       resetSocialDraw();
       clearSocialPaths();
       clearConnectedDressing();
@@ -906,8 +907,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // C2: name plates hang just outside this ring's drawn outer edge (read from the ring itself, never a separate constant)
     const plateRadius = () => ring.geometry.parameters.outerRadius * ring.scale.x;
     const screenDown = new THREE.Vector3();
-    // #2195: name cards show selectively (WorldCardSight.ts). Sightlines are checked a few cards at a time, every other refresh.
-    const cardForward=new THREE.Vector3(),cardFocus=new THREE.Vector3(),cardOffset=new THREE.Vector3();let cardSpeakers=new Set<string>(),cardChecks=0;
+    // #2195: name cards show selectively (WorldCardSight.ts). Sightlines are checked a few cards at a time (WorldCardChecks.ts).
+    const cardForward=new THREE.Vector3(),cardFocus=new THREE.Vector3(),cardOffset=new THREE.Vector3();let cardSpeakers=new Set<string>();const cardIds=new Map<Label,string>(),cardChecks=new CardChecks<Label>(cardVisibility);
     const standInGeometry = new THREE.CapsuleGeometry(0.22, 1.2, 4, 12), standInMaterial = new THREE.MeshStandardMaterial({ color: 0x5d7f9e, roughness: 0.7 });
     const standIns = new THREE.Group(); scene.add(standIns);
     const bodyStandIns = new WorldBodyStandIns(standIns,standInGeometry,standInMaterial);
@@ -1467,16 +1468,9 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         if(!offset) { l.tall = 0; continue; }
         l.offset=offset; el.style.translate=`${offset.dx}px ${offset.dy}px`;
       }
-      // #2195: sightlines for a few cards every other refresh, oldest check first: a card whose Soul is hidden behind
-      // scenery fades. One evaluation (one bounds pass) for the batch, two points per body (chest, top of the head).
-      if(refresh&&!holdDraw&&(++cardChecks&1)===0)try{
-        const due:Label[]=[],ids=new Map<Label,string>();
-        for(const [id,l] of labels)if(alive.has(id)&&l.live&&(tagCull?l.ahead:l.obj.element.style.display!=='none')){due.push(l);ids.set(l,id);}  // a culled tag is display:none, yet its sightline is still checked (it may come back)
-        due.sort((a,b)=>a.checkedAt-b.checkedAt);due.length=Math.min(due.length,8);
-        if(due.length){cardVisibility.prepareFresh(visualObstructionRoots());const pose={position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov};
-          cardVisibility.evaluate(()=>{for(const l of due){const e=at.entities[s.conn.replica.souls.get(ids.get(l)!)?.entityId??''];if(!e)continue;const p=e.p;
-            l.occluded=cardVisibility.seen(pose,['soul'],{soul:{p:[p[0],p[1],p[2]],yaw:0,points:[[p[0],p[1]+1.1,p[2]],[p[0],p[1]+1.8,p[2]]]}})===0;l.checkedAt=now;}});}
-      }catch{cardVisibility.reset();}
+      // #2195, #10655: sightlines, a few cards a picture: a card whose Soul is hidden behind scenery fades (WorldCardChecks.ts)
+      if(!holdDraw)cardChecks.frame(now,()=>{cardIds.clear();for(const [id,l] of labels)if(alive.has(id)&&l.live&&(tagCull?l.ahead:l.obj.element.style.display!=='none'))cardIds.set(l,id);return [...cardIds.keys()];},  // a culled tag is display:none, yet its sightline is still checked (it may come back)
+        visualObstructionRoots,()=>({position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov}),l=>at.entities[s.conn.replica.souls.get(cardIds.get(l)!)?.entityId??'']?.p??null);
       // P1: a new world prepares its first frame once its layer is built (layerStarted): before, a gate whose takes and
       // assets were in hand finished while the layer still loaded its snapshot, so the card went, showed bare ground, and came back
       if(initialGate?.attached&&!entityLayer.building&&(!newWorld||layerStarted)&&preparingGeneration!==initialGate.generation){const gate=initialGate;preparingGeneration=gate.generation;const prepared=(async()=>{if(!peopleLater)await people?.appearancesSettled(new Set(initialBodyIds));if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;
@@ -1591,7 +1585,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       try{nativeSocialDraw?.dispose(people);}catch{problem('Some fixture scenery could not be released.');}
       clearConnectedDressing();
       abort.abort();manager.abort();removeEarlyPoster();
-      speechVisibility.reset();cardVisibility.reset();
+      speechVisibility.reset();cardChecks.reset();
       cancelAnimationFrame(frame);
       resize.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onDown);
