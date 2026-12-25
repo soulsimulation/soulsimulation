@@ -110,7 +110,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     surface: { maps: tiered(['body:verdelis', 'body:kalama'].map((of) => ({ of, px: { map: 2048, normalMap: 2048 } })), []) },
   },
 
-  // Eden: the shared default and green Earth; its published lamps shine in a light volume over canal, market and library, #10238
+  // Eden: the shared default and green Earth; its lamps light rooms and streets as the page paints them, #10238
   'eden-2026-1': {
     on: false,
     phone: [],
@@ -118,8 +118,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
     tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
     subjects: { box: [18, -3, -48, 166, 24, 96] },
-    // at 24 the house fronts behind a street lamp are a third brighter by night than the page has them, and flat
-    volume: { strength: 17, reach: 12, limit: 0.22, soft: 1.2, cell: 1.2, color: '#ffdcae' },
+    // no light volume: it keeps one direction a cell for all lamps, so in a small room with several of them the walls and the
+    // ceiling go dark and blotched (the café by night: 44 % darker than the page has it)
   },
 
   // Mars College: pale desert on Earth, so the Mars preset without its sky and its ground. Its sand is nearly white: the sky
