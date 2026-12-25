@@ -16,10 +16,10 @@ import { seaMurk, waterMaterial } from './water.ts';
 import { patchWaterSurface } from '../WorldWaterDetail.ts';
 import { MARS_FAR_LAND, MARS_PANORAMA } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
 
-function world(extent = 1200, farLand: unknown = MARS_FAR_LAND) {
+function world(extent = 1200, farLand: unknown = MARS_FAR_LAND, panorama: unknown = MARS_PANORAMA) {
   const w = new WorldModel({ constants: { extent, ground: 'land' }, seed: 'far', state: { ground: { palette: 'desert' } } as never });
   for (const d of CORE_KIT as DefInput[]) w.defineDef(d, 'core', 0);
-  const r = applyBatch(w, { ops: [{ op: 'place', def: 'core/far-land@1', p: [0, 0], params: farLand as never }, { op: 'place', def: 'core/panorama@1', p: [0, 0], params: MARS_PANORAMA as never }] } as never, 'god', 1);
+  const r = applyBatch(w, { ops: [{ op: 'place', def: 'core/far-land@1', p: [0, 0], params: farLand as never }, { op: 'place', def: 'core/panorama@1', p: [0, 0], params: panorama as never }] } as never, 'god', 1);
   assert.equal(r.result.accepted, true, JSON.stringify(r.result));
   return w;
 }
@@ -150,6 +150,11 @@ test('panorama/1: a range thins out over the plain before its foot, and the page
   const first = new Map<number, number>(); let clear = 0, thin = 0;
   for (let i = 0; i < far.count; i++) { const l = far.getZ(i); if (l <= 0) { assert.equal(far.getW(i), 1); continue; } if (!first.has(l)) first.set(l, far.getX(i)); if (p.getY(i) > 0) assert.equal(far.getX(i), first.get(l)); else { assert.ok(far.getX(i) <= first.get(l)! && far.getX(i) >= first.get(l)! * 0.69); thin++; if (far.getW(i) === 0) clear++; } }
   assert.ok(clear > 500 && thin > clear, `${clear} ${thin}`);
+});
+
+test('a mountain that the world sets past the sight it states keeps its own colour before the sky (#10677)', () => {
+  const wall = (visibility: number, d: number) => { const m = ((build(world(1000, MARS_FAR_LAND, { ranges: [{ from: 40, to: 90, d, h: 8000 }], visibility }), 'panorama/1').obj.children[0] as THREE.Mesh).material as THREE.ShaderMaterial); return 1 - Math.exp(-(((d * (m.uniforms.uStands.value as number)) / (visibility * 0.9)) ** 1.5)); };
+  for (const [seen, d] of [[45_000, 42_600], [45_000, 113_600], [90_000, 40_000], [9_000, 60_000]]) assert.ok(wall(seen, d) < 0.31, `${d} m under ${seen} m of sight: ${wall(seen, d).toFixed(2)} of it is sky`);
 });
 
 test('far-land/1: the sea nearby is let go where the ring under it ends, in a world of any size (#10314, #10677)', () => {

@@ -497,9 +497,9 @@ function footSea(m: WorldModel, wet: { from: number; to: number } | null): V2[] 
 const PANO_VERT = (sea: number) => /* glsl */`
 attribute vec3 color;
 ${sea ? 'attribute vec3 water;\nvarying vec3 vWater;\n' : ''}attribute vec4 far;       // x: distance (m; < 0 = skirt row: fraction of the horizon distance), y: haze multiplier, z: depth layer, w: how much of it covers what lies behind (left out, it is 1)
-uniform float uBase, uK, uSkirtMin, uSkyDepth;
+uniform float uBase, uK, uSkirtMin, uSkyDepth, uStands;
 varying vec3 vColor;
-varying float vD, vHz, vW, vThere;
+varying float vD, vHz, vW, vThere, vGoes;
 varying vec3 vFarTo;
 void main(){
   // orthographic views (maps) draw no panorama
@@ -518,7 +518,7 @@ void main(){
   float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${BEHIND.foot.toExponential()} : -far.z * ${RANGE_STEP.toExponential()});
   p.z = zn * p.w;
   gl_Position = p;
-  vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vFarTo = wp - cameraPosition;${sea ? ' vWater = water;' : ''}
+  vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vGoes = far.z > 0.0 ? D * uStands : D; vFarTo = wp - cameraPosition;${sea ? ' vWater = water;' : ''}
 }`;
 const PANO_FRAG = (sea: number) => /* glsl */`
 uniform vec3 fogColor;
@@ -527,7 +527,7 @@ uniform vec3 uHaze;
 uniform float uVis, uLight, uNearCap;
 uniform vec3 uGroundLit;
 varying vec3 vColor;
-varying float vD, vHz, vW, vThere;
+varying float vD, vHz, vW, vThere, vGoes;
 varying vec3 vFarTo;
 ${sea ? `varying vec3 vWater;
 uniform vec2 uSea[${sea}];
@@ -560,7 +560,7 @@ void main(){
   float fd = fogDensity * min(vD, uNearCap);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-fd * fd));
   // and with distance all of it goes over into the sky behind it, as the land before it does (beyond.ts)
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(farSky(vFarTo), 1.0)).rgb, farGone(vD) * min(vHz, 1.0));
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(farSky(vFarTo), 1.0)).rgb, farGone(vGoes) * min(vHz, 1.0));
   ${GRADE_GLSL}
 }`;
 type Range = { from: number; to: number; d: number; h: number; rough: number; c: RGB; c2: RGB | null; bands: number; haze: number; seed: number; profile: number[] | null; foot: number };
@@ -654,7 +654,10 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('far', new THREE.Float32BufferAttribute(far, goesOn ? 4 : 3)); if (sea) g.setAttribute('water', new THREE.Float32BufferAttribute(wet, 3));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);
   const haze = rgb(isHex(P.haze) ? P.haze : '#c6d6e2');
-  const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uBase: { value: m.constants.base }, uK: { value: FALLS }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: num(P.visibility, 70000) }, uLight: { value: 1 }, uNearCap: { value: AIR_CAP_M }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
+  // whoever sets a mountain so far off says that one sees that far: it keeps its colour in the haze the world gave it, and only a
+  // part of it goes over into the sky (canyon walls at 43 to 113 km under 45 km of sight stood there like blue glass)
+  const sees = num(P.visibility, 70000), stands = sees * 0.9 / Math.max(sees * 0.9, 2 * Math.max(0, ...given.map((r) => r.d)));
+  const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uStands: { value: stands }, uBase: { value: m.constants.base }, uK: { value: FALLS }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: sees }, uLight: { value: 1 }, uNearCap: { value: AIR_CAP_M }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
   if (sea) (uniforms as Record<string, { value: unknown }>).uSea = { value: sea.map(([x, z]) => new THREE.Vector2(x, z)) };
   Object.assign(uniforms, FAR_SKY, { uSkyDepth: SKY_DEPTH }); (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
   const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT(sea?.length ?? 0), fragmentShader: PANO_FRAG(sea?.length ?? 0), uniforms, fog: true, side: THREE.DoubleSide, ...(goesOn && { blending: THREE.CustomBlending, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }) });   // solid (drawn before the sky), but thin at the ranges' foot
