@@ -480,12 +480,7 @@ impl Track {
                     (before, wide.max(turns))
                 }
             };
-            let aim = on(line[k], ways[k - 1], -before);
-            let on = seek.toward(pose, aim, wide);
-            if on.as_ref().is_none_or(|on| turned(pose, on) > 150_000) {
-                println!("DIAG no bend at {k} of {}: from {pose:?} to {aim:?}, {} off, corner {:?}, piece {}, before {before}, radius {wide}", line.len() - 1, apart(pose.at, aim), line[k], far[k - 1]);
-            }
-            let on = on?;
+            let on = seek.toward(pose, on(line[k], ways[k - 1], -before), wide)?;
             // Not round about to a point too near for its bend.
             if turned(pose, &on) > 150_000 {
                 return None;
@@ -640,16 +635,23 @@ impl ByRoad {
         match &mut self.does {
             Does::Joins(from, tried) => {
                 let (from, tried) = (*from, *tried);
-                if let Some((line, by)) = self.joins(seek, from) {
+                let off = apart(self.last().at, self.track.pose(from).at);
+                let mut joined = self.joins(seek, from, (2 * off).max(8 * seek.make.turn));
+                println!("DIAG join {tried}: {}, {} m off, {:?}", joined.is_some(), off / 1_000_000, self.last());
+                if joined.is_none() {
+                    // Again from where it set off: to a point farther down its lane, and at last as far down it as it takes.
+                    self.way.truncate(self.kept);
+                    if tried == TRIES {
+                        joined = self.joins(seek, from, i64::MAX);
+                    }
+                }
+                if let Some((line, by)) = joined {
                     self.way.extend(line);
                     self.does = Does::Drives(by);
                 } else if tried == TRIES {
                     println!("DIAG NOT: does not join from {:?}, lane {from} is {:?}", self.last(), self.track.pose(from));
                     return Step::Not;
                 } else {
-                    println!("DIAG tried {tried}: {:?}", self.last());
-                    // Again from where it set off, to a point farther down its lane.
-                    self.way.truncate(self.kept);
                     let aim = match tried {
                         0 => self.toward_it(&seek.make),
                         _ => {
@@ -717,9 +719,9 @@ impl ByRoad {
         on(lane.at, way, -before.min(far / 2))
     }
 
-    /// From where it stands into its lane, not before `from` along it, in a bend as wide as there is room for: its way, and
-    /// how far along the lane it is then.
-    fn joins(&self, seek: &mut Seek, from: i64) -> Option<(Vec<Pose>, i64)> {
+    /// From where it stands into its lane, not before `from` along it nor more than `most` past that, in a bend as wide as
+    /// there is room for: its way, and how far along the lane it is then. So it does not go along beside its road for long.
+    fn joins(&self, seek: &mut Seek, from: i64, most: i64) -> Option<(Vec<Pose>, i64)> {
         let pose = self.last();
         let (turns, full) = (seek.make.turn, full(&seek.make));
         let mut wides = vec![full, full / 2, full / 4];
@@ -731,8 +733,9 @@ impl ByRoad {
             (i128::from(wide) * i128::from(off) / i128::from(ONE)) as i64
         };
         for wide in wides {
-            for far in INTO.map(|by| from + by) {
-                if far > self.leaves {
+            for down in INTO {
+                let far = from + down;
+                if far > self.leaves || down > most {
                     break;
                 }
                 let lane = self.track.pose(far);
