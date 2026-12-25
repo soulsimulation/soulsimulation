@@ -720,7 +720,7 @@ fn i9142_those_who_all_find_no_room_are_told_before_they_lift() {
 
 /// A stage 2.01 m high that is open below and stands by itself, with a flight of stairs to it, and a long table that
 /// stands across it. No rack.
-fn stage() -> [(&'static str, String); 3] {
+fn stage() -> [(&'static str, String); 4] {
     let looks = |size: [i64; 3]| {
         let [x, y, z] = size;
         format!(
@@ -738,6 +738,14 @@ fn stage() -> [(&'static str, String); 3] {
             "solids_mm":[[0,0,1200,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910]],
             "floors":[{{"top_mm":2010,"size_mm":[2400,6000]}}]}},{}}}"#,
         looks([2_400, 2_010, 6_000])
+    );
+    let steps = format!(
+        r#"{{"format":"souls-entry/1","kind":"mars:stage_steps","owner":"thing","motion":{{"how":"fixed"}},
+          "geometry":{{"bounds_mm":[2500,1980,900],
+            "solids_mm":[[0,-431,1250,19,0,0,1980],[0,431,1250,19,0,0,1980]],
+            "stairs":[{{"from_mm":[-1250,0],"to_mm":[1250,0],"bottom_mm":0,"top_mm":2010,"width_mm":900}}],
+            "floors":[{{"top_mm":2010,"size_mm":[500,900],"at_mm":[1500,0]}}]}},{}}}"#,
+        looks([2_500, 1_980, 900])
     );
     let grips: String = [(-500, -350), (500, -350), (-500, 350), (500, 350)]
         .iter()
@@ -782,13 +790,14 @@ fn stage() -> [(&'static str, String); 3] {
           "slots":{{{},{},{}}},"children":{{"build":{{"kind":"mars:carry_activity","most":1}}}},
           "geometry":{{"bounds_mm":[8000,3000,6200]}},{}}}"#,
         slot("block", "stage_block", [0, 0, 0]),
-        slot("stairs", "stair_flight", [-2_950, 0, 2_400]),
+        slot("stairs", "stage_steps", [-2_950, 0, 2_400]),
         slot("table", "long_table", [0, 2_010, -1_500]),
         looks([2_400, 10, 6_000])
     );
     [
         ("stage_plan", plan),
         ("stage_block", block),
+        ("stage_steps", steps),
         ("long_table", table),
     ]
 }
