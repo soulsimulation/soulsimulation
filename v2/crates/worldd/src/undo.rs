@@ -1,7 +1,8 @@
 //! A creator's undo and redo, served (Engine v2 G4 on the wire, #3694). The engine's history (`sim::edit::undo`) is
 //! kept on the clock thread, which records each committed edit's before-values and, asked for an undo or a redo,
 //! previews the inverse effects it would write (G1's gate and what changed since, lookups only). The edit checker's
-//! thread then does here what it does for an edit: it confirms the asker is the world's creator, judges the would-be
+//! thread then does here what it does for an edit: it confirms the asker is the world's creator or an operator of its
+//! site (each undoes its own edits, and the other's by name), judges the would-be
 //! part by G2's safety rule on its town (BUILDSAFE: an undo that would bury a Soul, cut it off or change what it uses
 //! is refused by name, never repaired), and prepares the walkers' maps from the same part, and the places of what it
 //! brings back, takes away or moves (#10360). What would stand through another thing is put beside it first, or stays
