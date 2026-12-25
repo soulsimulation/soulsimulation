@@ -31,7 +31,7 @@ const SMALLEST = 128 * 128;
 /** What happened so far (probes): pictures packed, left plain and why, bytes freed on the card, and the longest time the page
  *  spent on one part and on taking an answer. */
 export const packedStats = { packed: 0, freed: 0, left: {} as Record<string, number>, back: 0, partMs: 0, answerMs: 0, waiting: 0, busy: false, say: [] as unknown[],
-  /** Blocks a frame, for a proof that does not want to wait. */ part: 0 };
+  /** For a proof: blocks a frame, when it does not want to wait; and nothing is packed yet, so that it can look first. */ part: 0, hold: false };
 if (typeof window !== 'undefined') (window as unknown as { __packedPictures?: unknown }).__packedPictures = packedStats;
 const leave = (why: string) => { packedStats.left[why] = (packedStats.left[why] ?? 0) + 1; };
 
@@ -116,6 +116,7 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
   function next() { if (!asked && !ended) { asked = true; frame(step); } }
   function step() {
     asked = false; if (ended || gl.isContextLost()) return;
+    if (packedStats.hold) return next();
     const t0 = performance.now(); let touched = false;
     try {
       if (!packer.ready()) return next();
