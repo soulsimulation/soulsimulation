@@ -526,10 +526,34 @@ async function second([hx, hz], ground) {
   const again = new Map((await held()).map((n) => [n.id, n])); check('every tree stands where it stood', trees.length === N && trees.every((id, i) => again.has(id) && JSON.stringify(at(again.get(id))) === JSON.stringify(T[i])));
 }
 
+/** Why the client's own browser draws no world: the page opened as src/shoot/shoot.mjs opens it, by each browser and each set of flags. */
+async function why() {
+  const W = facts.why = [], pw = createRequire(join(process.cwd(), 'apps/web', 'noop.js'))('playwright'), u = new URL(world.page); u.searchParams.set('shot', '1');
+  const one = async (name, channel, args) => {
+    const t0 = Date.now(), row = { name, at: [], says: [] }; W.push(row); let ctx = null;
+    try {
+      ctx = await pw.chromium.launchPersistentContext(join(work, `why-${W.length}`), { headless: true, ...(channel ? { channel } : {}), args: [...args, '--mute-audio', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'], viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+      const p = ctx.pages()[0] ?? await ctx.newPage();
+      row.gl = await p.evaluate(() => { const g = document.createElement('canvas').getContext('webgl2'), x = g?.getExtension('WEBGL_debug_renderer_info'); return g ? `${g.getParameter(x?.UNMASKED_RENDERER_WEBGL ?? g.RENDERER)}` : null; }); say(name, 'webgl2:', row.gl, 'version', ctx.browser()?.version());
+      p.on('console', (m) => { if (/error|warning/.test(m.type()) && row.says.length < 40) row.says.push(`${m.type()}: ${m.text().slice(0, 260)}`); }); p.on('pageerror', (e) => row.says.push(`thrown: ${String(e).slice(0, 260)}`)); p.on('crash', () => row.says.push('the page crashed'));
+      await p.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 480000 }); const t1 = Date.now(); let ready = null;
+      while (Date.now() - t1 < 150_000 && ready === null) { await new Promise((r) => setTimeout(r, 5000));
+        const st = await p.evaluate(() => { const g = globalThis, c = g.v2?.capture; return { shotReady: !!g.__shotReady, hook: !!c, ready: !!c?.ready(), t: g.v2?.director?.t ?? null, layer: g.__soulsEntity?.layer?.model?.entities?.size ?? null, canvas: document.querySelectorAll('canvas').length, tab: document.visibilityState, text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 160) }; }).catch((e) => ({ e: String(e).slice(0, 160) }));
+        row.at.push({ s: Math.round((Date.now() - t1) / 1000), ...st }); if (st.ready) ready = Date.now() - t1; if (st.e && /closed|crash/i.test(st.e)) break; }
+      row.readyMs = ready; say(ready === null ? 'WRONG' : 'RIGHT', name, 'ready after', ready, 'ms; last', JSON.stringify(row.at.at(-1))); for (const l of [...new Set(row.says)].slice(0, 12)) say('   ', l);
+      await p.screenshot({ path: join(out, `why-${W.length}.png`), timeout: 480000 }).catch((e) => say('no picture', String(e).slice(0, 200)));
+    } catch (e) { row.e = String(e).slice(0, 400); say('FAILED', name, row.e); }
+    await ctx?.close().catch(() => {}); row.ms = Date.now() - t0; save();
+  };
+  const A = ['--ignore-gpu-blocklist'], B = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+  say('the page asked', u.href.replace(/^https?:\/\/[^/]+/, '')); await one('chrome, first flags', 'chrome', A); await one('chrome, second flags', 'chrome', B); await one('chromium, first flags', 'chromium', A); await one('chromium, second flags', 'chromium', B);
+  await page.close(); await one('chrome, first flags, no other page open', 'chrome', A); await one('chrome, second flags, no other page open', 'chrome', B);
+}
+
 /** What a helper changes in quick succession, with the page in view and with its tab in the background: what the page's own record then has. */
 async function between([hx, hz], ground) {
   const B = facts.between = [], one = (a) => a?.names?.['1'], g = (dx, dz) => `${+(hx + dx).toFixed(2)},${+(hz + dz).toFixed(2)}`, wrong = { all: 0, asked: 0 };
-  const eid = (id) => { const node = String(id); if (/^[eh]_[a-z0-9]{4,12}$/.test(node)) return node; let h = 2166136261; for (let i = 0; i < node.length; i++) h = Math.imul(h ^ node.charCodeAt(i), 16777619); let k = h ^ 0x9e3779b9; for (let i = node.length - 1; i >= 0; i--) k = Math.imul(k ^ node.charCodeAt(i), 16777619); return `e_v${((h >>> 0).toString(36) + (k >>> 0).toString(36)).slice(0, 11)}`; };
+  const eid = (id) => { const node = String(id).replace(/-(\d+)$/, '.$1'); if (/^[eh]_[a-z0-9]{4,12}$/.test(node)) return node; let h = 2166136261; for (let i = 0; i < node.length; i++) h = Math.imul(h ^ node.charCodeAt(i), 16777619); let k = h ^ 0x9e3779b9; for (let i = node.length - 1; i >= 0; i--) k = Math.imul(k ^ node.charCodeAt(i), 16777619); return `e_v${((h >>> 0).toString(36) + (k >>> 0).toString(36)).slice(0, 11)}`; };
   const act = async (...w) => { const r = await god(...w); if (!r.answer?.ok) say('refused:', w.join(' '), JSON.stringify(r.answer ?? r.err).slice(0, 300)); return r.answer; };
   const has = (ids) => page.evaluate((ids) => { const L = window.__soulsEntity.layer; return ids.map((id) => { const e = L.model.entities.get(id); return e ? { tint: e.state?.tint ?? null, r: [e.r ?? 0].flat()[0], drawn: L.drawn.has(id) } : null; }); }, ids.map(eid));
   const frames = () => page.evaluate(() => new Promise((done) => { let n = 0, on = true; const f = () => { if (on) { n++; requestAnimationFrame(f); } }; requestAnimationFrame(f); setTimeout(() => { on = false; done({ frames: n, tab: document.visibilityState }); }, 3000); }));
@@ -739,7 +763,7 @@ process.on('exit', end); setTimeout(end, ${job.profileMs ?? 150_000}).unref();
   await sleep(4000);
   await shot(page, join(out, 'start.png'));
 
-  if (job.mode === 'between') await between(H, ground); else if (job.mode === 'many') await sentences(H, ground); else if (job.mode === 'wishes') await wishes(H, ground); else if (job.mode === 'second') await second(H, ground); else if (job.mode === 'sight') await sight(H, ground); else if (job.mode === 'fields') await fieldsTried(H, ground); else if (job.mode === 'views') await openings(ground, A); else if (job.mode === 'about') await that(ground, A); else if (job.mode === 'restart') await restarts(ground, A); else {
+  if (job.mode === 'why') await why(); else if (job.mode === 'between') await between(H, ground); else if (job.mode === 'many') await sentences(H, ground); else if (job.mode === 'wishes') await wishes(H, ground); else if (job.mode === 'second') await second(H, ground); else if (job.mode === 'sight') await sight(H, ground); else if (job.mode === 'fields') await fieldsTried(H, ground); else if (job.mode === 'views') await openings(ground, A); else if (job.mode === 'about') await that(ground, A); else if (job.mode === 'restart') await restarts(ground, A); else {
   const x = A[0], z = A[1] - 4, box = [x - 3, z - 1, x + 3, z + 8].join(',');
   for (let k = 1; k <= (job.rounds ?? 3); k++) {
     say('round', k);
