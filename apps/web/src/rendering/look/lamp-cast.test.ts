@@ -131,7 +131,7 @@ void test('walking and turning past far more things than may throw a shade at on
   for (let k = 0; k < 900; k++) {
     camera.position.set(k * 0.03, 1.5, 5); camera.lookAt(camera.position.x + 6 * Math.sin(k / 90), 0.3, -1); camera.updateMatrixWorld(true); camera.updateProjectionMatrix();
     cast.bodies.look(scene, camera.position, () => false, k * 16.7, true); const now = new Map<string, number>();
-    assert.ok(cast.plan({ camera, dt: 0.0167, shot: false, groundHeight: () => 0 }, lamps, law, most) < 2 * (most + 16) - 2, 'none is cut off for want of room');
+    assert.ok(cast.plan({ camera, dt: 0.0167, shot: false, groundHeight: () => 0 }, lamps, law, most) <= 3 * (most + 15), 'none is cut off for want of room');
     for (const { at, here, lit } of cast.bodies.now(0)) for (const { lamp: l, much } of lit!.pairs) now.set(`${at.x.toFixed(2)},${at.z.toFixed(2)},${l}`, much * here * lit!.rank * lit!.far);
     if (k > 60) for (const key of new Set([...seen.keys(), ...now.keys()])) { step = Math.abs((now.get(key) ?? 0) - (seen.get(key) ?? 0)); if (step > worst) worst = step; }
     seen.clear(); for (const [key, v] of now) seen.set(key, v); crowded = Math.max(crowded, cast.stats.bodies);
@@ -146,4 +146,22 @@ void test('where more stands near lamps than may throw a shade, what walks keeps
   const rank = () => [...cast.bodies.now(0)].find((b) => b.high < 0.3)!.lit!.rank, run = (frames: number, walks: boolean) => { for (let k = 0; k < frames; k++) { if (walks) { small.position.x += 0.02; small.updateMatrixWorld(true); } cast.bodies.look(scene, camera.position, () => false, (clock += 33), true); cast.plan({ camera, dt: 0.033, shot: false, groundHeight: () => 0 }, lamps, law, 12); } };
   let clock = 0; run(90, false); const stood = rank(); run(90, true); const walked = rank(); run(150, false); const rests = rank();
   assert.ok(stood < 0.05, `still among 40 trunks: ${stood}`); assert.ok(walked > 0.9, `walking: ${walked}`); assert.ok(rests > 0.9, `it stops for five seconds and keeps its shade: ${rests}`);
+});
+
+void test('three lamps on one side of a tree: behind it most of their light is gone, not that of two', () => {
+  const lamps = [lamp(-1, 1, 5), lamp(-5, 1, 4.6), lamp(3.4, 1, 6.6), lamp(14, 1, -9, 0.6)], pairs = lampsFor({ x: 0, y: 1, z: 0 }, 0.5, lamps, law); assert.deepEqual(pairs.map((p) => p.lamp).sort(), [0, 1, 2]);
+  const taken = pairs.reduce((s, p) => s + p.much * p.part, 0); assert.ok(taken > 0.6, `${taken} of the light`);
+});
+
+void test('a lamp that is moved takes its shades along softly; one that comes and one that goes change no other', () => {
+  const things = Array.from({ length: 12 }, (_, i) => thing(0.4, 0.4, 0.4, [(i % 4) * 1.2 - 1.8, 0.2, Math.floor(i / 4) * 1.2 - 1])), scene = sceneOf(...things), cast = new LampCast('', {}), camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 100); camera.position.set(0, 3, 7); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true);
+  let lamps: VolumeLamp[] = [lamp(-3.5, 1, 0), lamp(3.5, 1, 1), lamp(0, 1.2, -4)], seen = new Map<string, [number, number]>(), turned = 0, stepped = 0;
+  for (let k = 0; k < 420; k++) {
+    if (k === 120) lamps = lamps.map((l, i) => i ? l : { ...l, x: l.x + 0.6, z: l.z + 1.2 }); if (k === 270) lamps = [...lamps, lamp(20, 1, 20)];
+    cast.bodies.look(scene, camera.position, () => false, k * 33, true); const n = cast.plan({ camera, dt: 0.033, shot: false, groundHeight: () => 0 }, lamps, law, 48), now = new Map<string, [number, number]>(), [, balls, from, more] = (cast as unknown as { parts: THREE.InstancedBufferAttribute[] }).parts;
+    for (let i = 0; i < n; i++) { const key = `${balls.getX(i).toFixed(1)},${balls.getZ(i).toFixed(1)},${from.getX(i) < -1 ? 'a' : from.getX(i) > 1 ? 'b' : 'c'}`; now.set(key, [Math.atan2(balls.getZ(i) - from.getZ(i), balls.getX(i) - from.getX(i)), more.getW(i)]); }
+    if (k > 60) for (const [key, [way, much]] of now) { const was = seen.get(key) ?? [way, 0]; turned = Math.max(turned, Math.abs(way - was[0])); stepped = Math.max(stepped, Math.abs(much - was[1])); }
+    seen = now;
+  }
+  assert.ok(seen.size >= 12, `${seen.size} shades`); assert.ok(turned < 0.04, `a shade turned by ${turned.toFixed(3)} from one picture to the next`); assert.ok(stepped < 0.05, `a shade changed by ${stepped.toFixed(3)}`);
 });

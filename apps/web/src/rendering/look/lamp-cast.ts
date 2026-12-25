@@ -2,8 +2,8 @@
  *  it falls and the larger the lamp is, and only as dark as that lamp's part of the light there.
  *
  *  The light volume (groups/volume.ts) adds all lamps up and is stopped by nothing. Its cells are too coarse to say where the
- *  light beside a lamp comes from, but the list of lamps it is filled from does. So each body asks that list for its two
- *  strongest lamps. A lamp counts by how much more it gives than the third: a body on its way from one lamp to the next lets
+ *  light beside a lamp comes from, but the list of lamps it is filled from does. So each body asks that list for its three
+ *  strongest lamps. A lamp counts by how much more it gives than the fourth: a body on its way from one lamp to the next lets
  *  one shade go before the other comes, and where the light comes from everywhere nothing falls.
  *
  *  A body is an upright egg of its shape, as large as what of it keeps light off (a table or a plant lets much of it through),
@@ -36,6 +36,12 @@ const COME_S = 0.5;
 const STILL = 0.03, SPARE = 16;
 /** What walks or floats counts as so many times its size when places are short: without its shade it hangs in the air, and among trees one still column more or less is hardly seen. */
 const ALIVE = 12;
+/** Lamps a body may throw a shade from. Three often stand on one side of a tree: with two, most of the light behind it stayed. */
+const LAMPS = 3;
+/** A lamp that is not farther from its old place than this, metres, goes over to the new one, in about so many seconds, as its light does (groups/volume.ts). */
+const SAME = 2, GOES_S = 0.7;
+/** While lamps go over, each body asks for its own again in every so-many-th picture. */
+const TURNS = 8;
 /** Channels of the map. */
 const CHANNELS = 4;
 /** How large a lamp is whose size nobody knows: its radius, metres. */
@@ -184,17 +190,19 @@ export function lampChannels(lamps: readonly { x: number; y: number; z: number }
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 export type CastPair = { lamp: number; /** 0 to 1. */ much: number; /** This lamp's part of all the light there, 0 to 1. */ part: number };
-/** The two lamps a body's shade comes from, by the volume's own law, and how much of each. `wide`: half the body's width. */
+const strongest = new Int32Array(LAMPS + 1), gives = new Float64Array(LAMPS + 1);
+/** The lamps a body's shade comes from, by the volume's own law, and how much of each. `wide`: half the body's width. */
 export function lampsFor(at: { x: number; y: number; z: number }, wide: number, lamps: readonly VolumeLamp[], law: LampLaw, out: CastPair[] = []): CastPair[] {
-  let a = -1, b = -1, sa = 0, sb = 0, third = 0, sum = 0; out.length = 0;
+  let sum = 0; out.length = 0; strongest.fill(-1); gives.fill(0);
   for (let i = 0; i < lamps.length; i++) {
     const l = lamps[i], s = lampGives(law, l.weight, (l.x - at.x) ** 2 + (l.y - at.y) ** 2 + (l.z - at.z) ** 2); if (!(s > 0)) continue; sum += s;
-    if (s > sa) { third = sb; sb = sa; b = a; sa = s; a = i; } else if (s > sb) { third = sb; sb = s; b = i; } else if (s > third) third = s;
+    if (!(s > gives[LAMPS])) continue;
+    let k = LAMPS; while (k > 0 && s > gives[k - 1]) { gives[k] = gives[k - 1]; strongest[k] = strongest[k - 1]; k--; } gives[k] = s; strongest[k] = i;
   }
-  for (const [i, s] of [[a, sa], [b, sb]] as const) {
-    if (i < 0) continue; const l = lamps[i], d = Math.hypot(l.x - at.x, l.y - at.y, l.z - at.z), own = l.radius ?? SMALL;
+  for (let k = 0; k < LAMPS && strongest[k] >= 0; k++) {
+    const i = strongest[k], s = gives[k], l = lamps[i], d = Math.hypot(l.x - at.x, l.y - at.y, l.z - at.z), own = l.radius ?? SMALL;
     // none from a lamp it stands in, none from one well below it, whose shade goes up, and none that nobody would see
-    const much = (1 - third / s) * smooth(0.03, 0.08, s / sum) * smooth(own, own + 0.5 * wide + 0.05, d) * (1 - smooth(0.1, 0.35, (at.y - l.y) / Math.max(d, 1e-3)));
+    const much = (1 - gives[LAMPS] / s) * smooth(0.03, 0.08, s / sum) * smooth(own, own + 0.5 * wide + 0.05, d) * (1 - smooth(0.1, 0.35, (at.y - l.y) / Math.max(d, 1e-3)));
     if (much > 0.01) out.push({ lamp: i, much, part: s / sum });
   }
   return out;
@@ -253,7 +261,7 @@ export class LampCast {
   readonly stats = { bodies: 0, shades: 0 };
   private readonly scene = new THREE.Scene(); private readonly eye = new THREE.Camera(); private readonly material: THREE.ShaderMaterial; private readonly mesh: THREE.Mesh;
   private geometry = new THREE.InstancedBufferGeometry(); private room = 0; private parts: THREE.InstancedBufferAttribute[] = [];
-  private lamps: readonly VolumeLamp[] | null = null; private channels: number[] = [];
+  private lamps: VolumeLamp[] = []; private goals: readonly VolumeLamp[] | null = null; private going = 0; private turn = 0; private channels: number[] = [];
   private readonly falls = { value: [new THREE.Vector3(0, 1, 1), new THREE.Vector3(0, 1, 1)] }; private readonly limit = { value: 1 };
   private readonly near: { body: CastBody; lit: CastLit; score: number }[] = [];
   private readonly toScreen = new THREE.Matrix4(); private readonly end = new THREE.Vector3(); private readonly ahead = new THREE.Vector3(); private readonly rect = new THREE.Vector4(); private readonly was = new THREE.Color();
@@ -269,16 +277,30 @@ export class LampCast {
     g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0], 3));
     this.parts = ['aRect', 'aBall', 'aLamp', 'aMore', 'aTo'].map((name) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(4 * n), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); return a; });
   }
+  /** Where the lamps are for the shades: one that was moved goes over, and its shades turn with it. */
+  private follow(goals: readonly VolumeLamp[], ease: number) {
+    if (goals !== this.goals) {
+      const was = this.lamps; let from = 0; this.goals = goals; this.going = TURNS;   // the lists have the same order: what was found last is where to look on
+      this.lamps = goals.map((l) => {
+        for (let k = 0; k < was.length; k++) { const o = was[(from + k) % was.length]; if (Math.hypot(o.x - l.x, o.y - l.y, o.z - l.z) < SAME) { from = (from + k + 1) % was.length; return { ...l, x: o.x, y: o.y, z: o.z, weight: o.weight }; } }
+        return { ...l };
+      });
+      this.channels = lampChannels(goals);
+    }
+    if (!this.going) return;
+    this.going--; this.turn = (this.turn + 1) % TURNS;
+    this.lamps.forEach((l, i) => { const g = goals[i], far = Math.abs(g.x - l.x) + Math.abs(g.y - l.y) + Math.abs(g.z - l.z) + Math.abs(g.weight - l.weight), by = far < 0.005 ? 1 : ease; if (by < 1) this.going = TURNS; l.x += (g.x - l.x) * by; l.y += (g.y - l.y) * by; l.z += (g.z - l.z) * by; l.weight += (g.weight - l.weight) * by; });
+  }
   /** Works out this frame's shades and says how many. `most`: bodies at once, those that would throw most shade into the picture. */
-  plan({ camera, dt, shot, groundHeight }: Pick<LookPassContext, 'camera' | 'dt' | 'shot' | 'groundHeight'>, lamps: readonly VolumeLamp[], law: LampLaw, most: number): number {
-    if (lamps !== this.lamps) { this.lamps = lamps; this.channels = lampChannels(lamps); }
-    this.space(2 * (most + SPARE)); this.limit.value = law.limit; this.falls.value.forEach((v, i) => { const f = law.falls[i]; if (f) v.set(f.strength, f.reach, f.soft); else v.set(0, 1, 1); }); this.toScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  plan({ camera, dt, shot, groundHeight }: Pick<LookPassContext, 'camera' | 'dt' | 'shot' | 'groundHeight'>, all: readonly VolumeLamp[], law: LampLaw, most: number): number {
+    const step = shot ? Infinity : dt, ease = 1 - Math.exp(-step / COME_S); this.follow(all, 1 - Math.exp(-step / GOES_S)); const { lamps, going, turn } = this;
+    this.space(LAMPS * (most + SPARE)); this.limit.value = law.limit; this.falls.value.forEach((v, i) => { const f = law.falls[i]; if (f) v.set(f.strength, f.reach, f.soft); else v.set(0, 1, 1); }); this.toScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const { near, rect, end } = this, [rects, balls, from, more, to] = this.parts, eye = camera.position; near.length = 0; let n = 0, bodies = 0;
     const ahead = camera.getWorldDirection(this.ahead), P = camera.projectionMatrix.elements, corner = 1 / Math.hypot(1, 1 / P[0], 1 / P[5]); // how far from straight ahead the corners of the picture are, as a cosine
-    const step = shot ? Infinity : dt, ease = 1 - Math.exp(-step / COME_S);
+    let asks = 0;
     for (const body of this.bodies.now(step)) {
       const d = body.at.distanceTo(eye), lit = body.lit ??= { by: null, at: new THREE.Vector3(), pairs: [], most: 0, alive: false, rank: shot ? 1 : 0, far: 0 };
-      const went = lit.at.distanceToSquared(body.at) > STILL ** 2; if (lit.by !== lamps || went) { lit.alive ||= went && lit.by !== null; lit.by = lamps; lit.at.copy(body.at); lampsFor(body.at, body.wide, lamps, law, lit.pairs); lit.most = 0; for (const p of lit.pairs) lit.most = Math.max(lit.most, p.much * p.part); }
+      const went = lit.at.distanceToSquared(body.at) > STILL ** 2; if (lit.by !== lamps || went || going && (shot || asks++ % TURNS === turn)) { lit.alive ||= went && lit.by !== null; lit.by = lamps; lit.at.copy(body.at); lampsFor(body.at, body.wide, lamps, law, lit.pairs); lit.most = 0; for (const p of lit.pairs) lit.most = Math.max(lit.most, p.much * p.part); }
       lit.far = 1 - smooth(0.75 * LOOK, LOOK, d - body.wide);
       // beside the picture and behind the eye it takes nobody's place, unless its shade can reach in
       const turned = smooth(corner - 0.5, corner - 0.1, this.end.subVectors(body.at, eye).dot(ahead) / Math.max(d, 1e-3)), seen = turned + (1 - turned) * (1 - smooth(CAST_REACH, 1.5 * CAST_REACH, d));
@@ -290,7 +312,7 @@ export class LampCast {
     const out = near[most]?.score ?? 0; let k = 0;
     for (const { body: { at, wide, high, here }, lit, score } of near) {
       const goal = k++ < most && score > out ? out > 0 ? smooth(1, 1.3, score / out) : 1 : 0; lit.rank += (goal - lit.rank) * ease; if (goal === 0 && lit.rank < 0.02) lit.rank = 0;
-      if (!(lit.rank > 0) || !(score > 0) || n > 2 * most + 2 * SPARE - 2) continue;
+      if (!(lit.rank > 0) || !(score > 0) || n > LAMPS * (most + SPARE - 1)) continue;
       const rank = lit.rank * lit.far, large = Math.max(wide, high), before = n;
       for (const { lamp, much } of lit.pairs) {
         const l = lamps[lamp], own = l.radius ?? SMALL, d = Math.hypot(at.x - l.x, at.y - l.y, at.z - l.z), down = (l.y - at.y) / d;
