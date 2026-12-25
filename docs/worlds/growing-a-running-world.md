@@ -72,6 +72,10 @@ What it holds to:
   somebody changed, shaped, built or put there stays, with the land that leads to it, and is named; the backdrop then
   stays too. Once those things are gone, a second `back` takes the rest. It needs a world and a client that can take rows
   out of a field (`rows-out`, `v2/docs/intents.md`), and the record. Without either only the things go, and it says so.
+- **Whose a thing is** the record says: the town's own are those that the answers to its edits named. A copy that somebody
+  makes of one (`clone`) is theirs, though it says that it came from the same place. Without the record, the first made of
+  two counts as the town's. Each edit that takes something away says which look at the world it was made from, and the
+  world refuses it whole if somebody has changed the thing, or put something in it, since; the tool then looks again.
 - **An answer that does not come** says nothing of what became of an edit. The tool waits until the client is with the
   world again, looks, and asks once more only if the edit was not made: 20 times at most. An edit is made whole or not
   at all; what stands then are the edits before it, and it says how many.

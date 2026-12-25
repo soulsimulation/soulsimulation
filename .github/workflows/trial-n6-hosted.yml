@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arm: b, stages: 'old turn three whole' }
+          - { arm: b, stages: 'old turn three' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, repository: soulsimulation/soul, ref: v0.6.37, path: .local/client-old }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, repository: soulsimulation/soul, ref: e06ec4b8ddfc1338bed6a9b15894548ea06297a3, path: .local/client-new }
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: 0c8fa1aaaeb94b65040d23d6e0c78902775d7d30, path: .local/client-new }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
