@@ -134,7 +134,7 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
             float bits = calmNoise(vWaterWorld.xz / 5.3 + 2.0).x, beat = uTime * 0.33 + 6.3 * calmNoise(vWaterWorld.xz / 27.0).x, rim = 1.55 + 0.11 * sin(beat) + 1.7 * (calmNoise(vWaterWorld.xz / 16.0 + 5.0).x - 0.5) + 0.8 * (bits - 0.5), px = length(fwidth(vWaterWorld.xz)), edge = smoothstep(0.0, 0.8, reach);
             calmShore = smoothstep(rim - 0.5, rim + 1.6, reach);
             calmWet = (1.0 - smoothstep(rim - 0.2, rim + 1.0, reach)) * uCalm;
-            diffuseColor.rgb = mix(diffuseColor.rgb, uShallow * 0.36, calmWet); diffuseColor.a = mix(diffuseColor.a, 0.5, calmWet) * mix(1.0, edge, uCalm);${smallThingsHere() ? CRUST_GLSL : ''}
+            diffuseColor.rgb = mix(diffuseColor.rgb, uShallow * 0.62, calmWet); diffuseColor.a = mix(diffuseColor.a, 0.3, calmWet) * mix(1.0, edge, uCalm);${smallThingsHere() ? CRUST_GLSL : ''}
           } }`);
   // a glint that grows bright softly: a plate with a hard rim is what a mere limit makes of it
   put('gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow', 'float shine = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), over = max(shine - 0.6, 0.0); vec3 soft = gl_FragColor.rgb * (min(shine, 0.6) + over / (1.0 + over * 3.4)) / max(shine, 1e-4); gl_FragColor.rgb = uCalm > 0.0 ? mix(min(gl_FragColor.rgb, vec3(0.7, 0.8, 0.87)), soft, uCalm) : min(gl_FragColor.rgb, uFlow');
