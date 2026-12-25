@@ -3,6 +3,7 @@
 // that the shader knows where walls, trunks and plants meet the ground, in any world and for any shape. Nothing is read
 // back from the card: what stones and sand must know of it, the page works out by the same rules (notes.ts).
 import * as THREE from 'three';
+import { plainly, type Whole } from '../first-picture.ts';
 import { aside } from './detail.ts';
 import { GroundNotes } from './notes.ts';
 import type { Square } from './still.ts';
@@ -28,6 +29,8 @@ export function regionFor(eye: THREE.Vector3, forward: THREE.Vector3, ground: nu
   return { x: Math.round(x / step) * step, z: Math.round(z / step) * step, size, base: Math.round(ground) };
 }
 
+/** Of grounds painted on the land the picture shows the one drawn last (gen-mesh/soup.ts, `layerOf`), and so does this map. */
+const layer = (mesh: THREE.Object3D) => (mesh.renderOrder > 0 && mesh.renderOrder < 1 ? mesh.renderOrder : 0);
 const WORLD = /* glsl */`
 out vec3 vAt; out vec3 vTint; uniform vec3 uTint;
 void main() {
@@ -126,7 +129,7 @@ export class GroundMap {
   private shown = new Sheet(); private next = new Sheet();
   private readonly spare = picture(THREE.UnsignedByteType); private readonly lee = picture(THREE.HalfFloatType, LEE); private readonly spareLee = picture(THREE.HalfFloatType, LEE);
   private readonly things = new THREE.WebGLRenderTarget(SIDE * 2, SIDE * 2, { type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
-  private work: Generator<void, void> | null = null; private readonly notes = new GroundNotes();
+  private work: Generator<void, void> | null = null; private whole: Whole = plainly; private readonly notes = new GroundNotes();
   private readonly uBase = { value: 0 }; private readonly uRegion = { value: new THREE.Vector3() }; private readonly uGround = { value: null as THREE.Texture | null }; private readonly none = { value: new THREE.Color() };
   private readonly paints = new Map<string, THREE.ShaderMaterial>();
   private readonly bare = this.slab(0); private readonly plant = this.slab(1);
@@ -152,7 +155,7 @@ export class GroundMap {
     this.next.region = region; this.notes.start(region, SIDE, grounds, standing, scales, changed, eye); this.work = this.make(renderer, region, grounds, standing, scales, detail);
   }
   /** The next piece, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
-  step(until = Infinity): void { if (!this.busy) return; try { this.notes.step(until); if (this.work?.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
+  step(until = Infinity, whole: Whole = plainly): void { if (!this.busy) return; this.whole = whole; try { this.notes.step(until); if (this.work?.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
   private *make(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture): Generator<void, void> {
     const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = this.wind.set(Math.cos(scales.wind), Math.sin(scales.wind));
     // looking straight down, with +x to the right and +z up in the picture, so that a place's texel is its share of the square
@@ -171,22 +174,24 @@ export class GroundMap {
         if (!scenes.length || corners > left) { const s = new THREE.Scene(); s.matrixWorldAutoUpdate = false; scenes.push(s); left = CORNERS; } left -= corners;
         const own = wear(mesh, i); let proxy: THREE.Mesh;
         if (many.isInstancedMesh) { const p = proxy = new THREE.InstancedMesh(g, own, 0); p.instanceMatrix = many.instanceMatrix; p.count = many.count; } else proxy = new THREE.Mesh(g, own);
-        proxy.frustumCulled = false; proxy.matrixAutoUpdate = proxy.matrixWorldAutoUpdate = false; proxy.matrixWorld.copy(mesh.matrixWorld); scenes[scenes.length - 1].add(proxy);
+        proxy.renderOrder = layer(mesh); proxy.frustumCulled = false; proxy.matrixAutoUpdate = proxy.matrixWorldAutoUpdate = false; proxy.matrixWorld.copy(mesh.matrixWorld); scenes[scenes.length - 1].add(proxy);
       });
       return scenes;
     };
+    /** One draw; what was left out for want of a program is drawn again in the next frame. */
+    const drawn = function* (to: () => void) { while (!mine.whole(() => aside(renderer, to))) yield; }, mine = this;
     /** A list of scenes into one picture, one a frame. */
     const draw = function* (target: THREE.WebGLRenderTarget, alpha: number, scenes: readonly THREE.Scene[]) {
-      let first = true; for (const scene of scenes.length ? scenes : [new THREE.Scene()]) { aside(renderer, () => { renderer.setRenderTarget(target); renderer.setClearColor(0x000000, alpha); renderer.autoClear = first; renderer.render(scene, camera); }); first = false; yield; }
+      let first = true; for (const scene of scenes.length ? scenes : [new THREE.Scene()]) { yield* drawn(() => { renderer.setRenderTarget(target); renderer.setClearColor(0x000000, alpha); renderer.autoClear = first; renderer.render(scene, camera); }); first = false; yield; }
     };
     const { quad, stage, eye } = this;
     /** One full-screen pass, in strips. */
     const pass = function* (target: THREE.WebGLRenderTarget, material: THREE.ShaderMaterial, strips = 1) {
       const { width, height } = target;
-      for (let k = 0; k < strips; k++) { quad.material = material; target.scissorTest = strips > 1; target.scissor.set(0, Math.floor(height * k / strips), width, Math.ceil(height / strips)); aside(renderer, () => { renderer.setRenderTarget(target); renderer.render(stage, eye); }); yield; }
+      for (let k = 0; k < strips; k++) { quad.material = material; target.scissorTest = strips > 1; target.scissor.set(0, Math.floor(height * k / strips), width, Math.ceil(height / strips)); yield* drawn(() => { renderer.setRenderTarget(target); renderer.render(stage, eye); }); yield; }
       target.scissorTest = false; target.scissor.set(0, 0, width, height);
     };
-    yield* draw(to.colour, NONE, proxies(grounds.map((g) => g.mesh), (mesh) => {
+    yield* draw(to.colour, NONE, proxies(grounds.map((g) => g.mesh).sort((a, b) => layer(a) - layer(b)), (mesh) => {
       const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial, colours = m.vertexColors && !!mesh.geometry.attributes.color, key = `${colours}${m.color?.getHex() ?? 0}`;
       let own = this.paints.get(key); if (!own) this.paints.set(key, own = paint(GROUND, { uBase: this.uBase, uTint: { value: m.color?.clone() ?? new THREE.Color(1, 1, 1) } }, colours)); return own;
     }));

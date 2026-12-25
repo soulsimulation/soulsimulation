@@ -381,7 +381,14 @@ where it stepped off.
     most 16 values) to the owner's `field` and, with `8`, has that door name it in field 7 (8 left out when none).
     It cuts no wall. A `souls:` type, field 7 or 100, or equal ends are refused `edit.link`; so is a doorway link
     owned by its second end, or one whose row is not in field 22 with at least 5 values. The claim check judges
-    both ends and the door. A node is an id, or the
+    both ends and the door. Rows `{1: 7, 2: node, 3: field, 4: [row, ...]}` (#3728) puts each row in place of the one
+    whose first two values are its own, or after the last. Rows out `{1: 8, 2: node, 3: field, 4: [[first, second,
+    hash], ...]}` (#10541) takes rows out, each named by its first two values and by the SHA-256 of the whole row's
+    encoding as it was put in; the rows that stay keep their order. It needs no history, so it takes back what was laid
+    before the world's last start. All of them go or none: `edit.rows-changed` names one that is another by now or not
+    there. Of the open ground's tiles none goes from under what is on it: `edit.terrain-stands-on` names each thing and
+    the tiles it stands on, a line for each, `edit.terrain-under-soul` each Soul. In the JSON batch its `op` is
+    `rows-out`. A node is an id, or the
     temporary name of one placed earlier in the batch (an integer). A spot is
     `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them (4 left out when none). The kind is
     split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its

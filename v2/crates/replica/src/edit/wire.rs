@@ -264,6 +264,16 @@ fn op(o: &Op) -> Value {
             (3, Value::Uint(*field)),
             (4, Value::Array(rows.clone())),
         ]),
+        Op::RowsOut {
+            node: n,
+            field,
+            rows,
+        } => map(vec![
+            (1, Value::Uint(8)),
+            (2, node(*n)),
+            (3, Value::Uint(*field)),
+            (4, Value::Array(rows.clone())),
+        ]),
     }
 }
 
@@ -388,19 +398,22 @@ fn read_op(v: &Value) -> R<Op> {
                 },
             })
         }
-        7 => {
+        kind @ (7 | 8) => {
             only(&[1, 2, 3, 4], "rows")?;
             let Some(Value::Array(rows)) = m.get(&4) else {
                 return Err("rows are an array".into());
             };
-            Ok(Op::Rows {
-                node: read_node(m.get(&2))?,
-                field: uint(m.get(&3), "the rows' field")?,
-                rows: rows.clone(),
+            let rows = rows.clone();
+            let node = read_node(m.get(&2))?;
+            let field = uint(m.get(&3), "the rows' field")?;
+            Ok(match kind {
+                7 => Op::Rows { node, field, rows },
+                _ => Op::RowsOut { node, field, rows },
             })
         }
         n => Err(format!(
-            "operation kind {n}: 1 place, 2 move, 3 set, 4 remove, 5 doorway, 6 link, 7 rows"
+            "operation kind {n}: 1 place, 2 move, 3 set, 4 remove, 5 doorway, 6 link, 7 rows, \
+             8 rows out"
         )),
     }
 }
@@ -637,6 +650,26 @@ mod tests {
         ] {
             assert!(asked(&BTreeMap::from([(KEPT, bad)])).is_err());
         }
+    }
+
+    /// #10541: rows put in and rows taken out are two operations, each read back as it was written.
+    #[test]
+    fn rows_out_read_as_they_were_written() {
+        let node = Ref::Node(Id::new(crate::ids::Scope([7; 16]), 3).unwrap());
+        let rows = vec![Value::Array(vec![
+            Value::Uint(1),
+            Value::Nint(4),
+            Value::Bytes(vec![9; 32]),
+        ])];
+        let field = 25;
+        let put = Op::Rows {
+            node,
+            field,
+            rows: rows.clone(),
+        };
+        let out = Op::RowsOut { node, field, rows };
+        let batch = Asked::Batch(vec![put, out], None);
+        assert_eq!(asked(&parameters_of(&batch)), Ok(batch));
     }
 
     /// #10541: an undo or a redo that names its edit reads as that and as nothing else; a batch names none.
