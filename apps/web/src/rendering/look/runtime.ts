@@ -144,6 +144,8 @@ export class LookNext {
     this.shadeAgain(false); this.uncovered = 0; return this.behind = true;
   }
   get waiting(): boolean { return this.first.waiting; }
+  /** After `frame`: leave this one undrawn, the graphics card is still busy behind the cover. */
+  rest(): boolean { return this.first.rest(); }
   private linkRest() {
     const mine = ++this.arrival, { renderer, scene } = this.options, current = () => this.on && mine === this.arrival, done = () => { if (current()) this.behind = false; };
     // what comes into view with the first frames holds the page until it is there: nothing is asked for in front of it

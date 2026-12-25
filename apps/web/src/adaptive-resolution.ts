@@ -76,6 +76,8 @@ export class AdaptiveResolution {
   get pixelRatio() { return this.ratio; }
   get enabled() { return MODE !== 'fixed' && !(MODE && Number.isFinite(Number(MODE))); }
 
+  /** In place of `frame` when one was not drawn: the time up to the next says nothing of the renderer, neither that it is quick nor that it is slow. */
+  undrawn() { this.last = 0; }
   /** Call once per rendered frame. */
   frame(now: number) {
     if (!this.enabled) return;
