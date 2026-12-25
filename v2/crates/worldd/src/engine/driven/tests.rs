@@ -27,6 +27,24 @@ fn a_driver_waits_ten_seconds_in_all_for_those_on_their_way_in() {
     assert_eq!(since, 66 * M);
 }
 
+/// One who is on the way in, breaks off and starts again, over and over, holds a thing for those ten seconds and no longer.
+#[test]
+fn whoever_breaks_off_and_starts_again_holds_it_no_longer() {
+    let at = Vec3::new(5_650_000, 0, -8 * M);
+    let (mut e, _, c, _, thing) = on_its_way_past(Some(at));
+    e.road.on.remove(&thing);
+    let b = c.bodies().find(|b| b.pose.position == at).expect("them");
+    let (who, (ground, there)) = (b.id, sim::index::place_of(b));
+    let mut waits = |s: i64| {
+        let comes = if s % 3 == 2 { vec![] } else { vec![who] };
+        e.steer_leaves(thing, comes);
+        let waits = e.still_comes(&c, (thing, there, ground), thing, (5 + s) * M);
+        waits.is_some()
+    };
+    let held: Vec<i64> = (0..=30).filter(|s| waits(*s)).collect();
+    assert_eq!(held, [0, 1, 3, 4, 6, 7, 9, 10]);
+}
+
 /// What the engine wrote is taken by the world.
 fn taken(e: &Engine, tree: &mut Tree, mut out: Vec<Effect>) {
     for (e, n) in out.iter_mut().zip(tree.next()..) {
