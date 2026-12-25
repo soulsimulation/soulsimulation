@@ -27,9 +27,10 @@ export const MIN_PIXEL_RATIO = 0.5;
 const GOAL = 1000 / 60, SLOW = GOAL * 1.3, GOOD = GOAL * 1.15, HOLDS_30 = 1000 / 30 * 1.1;
 const UP = Math.SQRT2, HOLD = 60_000, HOLD_MOST = 480_000;
 
-/** A WebGL renderer string that names a software rasterizer (no GPU): SwiftShader, llvmpipe, softpipe. */
+/** A WebGL renderer string that names a software rasterizer (no GPU): SwiftShader, llvmpipe, softpipe and Windows' own (WARP), which
+ *  calls itself "Microsoft Basic Render Driver" (Microsoft's DXGI overview; Firefox's SanitizeRenderer.cpp). */
 export function softwareRenderer(name: string | null | undefined) {
-  return !!name && /swiftshader|llvmpipe|softpipe|software/i.test(name);
+  return !!name && /swiftshader|llvmpipe|softpipe|software|microsoft basic render/i.test(name);
 }
 /** The renderer's WebGL renderer string (unmasked where the browser allows it); null when it cannot be read. */
 export function rendererName(renderer: THREE.WebGLRenderer): string | null {
