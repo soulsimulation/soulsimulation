@@ -35,10 +35,13 @@ function manyNames(): readonly string[] {
 export const mayBeMany = (name: string) => manyNames().includes(name);
 /** The things whose own files are not to be asked for ahead of the look's word. */
 export const waitingThings = () => manyNames().filter(() => many.hold);
-export function holdOwn(hold: boolean) { many.hold = hold; }
+/** `things`: those the look can draw from other files here. The rest are let. */
+export function holdOwn(hold: boolean, things = many.names ?? []) { many.hold = hold; many.names = things; for (const o of ownModels.values()) if (!things.includes(o.name)) void letOwn(o); }
 /** Loads a thing's own model, once. */
 export const askOwn = (o: OwnModel) => o.asked ??= o.load().then(() => { o.loaded = true; });
 /** Draws the thing by its own model, as soon as that is there. */
 export function letOwn(o: OwnModel) { clearTimeout(o.timer); if (!o.own.parent) o.holder.add(o.own); return askOwn(o); }
 /** A new one: it is let at once, or waits for the look (many-files.ts). */
-export function addOwn(o: OwnModel) { ownModels.set(o.entity, o); if (many.hold) o.timer = setTimeout(() => void letOwn(o), HOLD_MS); else void letOwn(o); }
+export function addOwn(o: OwnModel) {
+  const before = ownModels.get(o.entity); if (before) clearTimeout(before.timer); ownModels.set(o.entity, o);
+  if (many.hold && !before?.asked /* drawn anew while its own model was in the picture: no waiting */ && many.names?.includes(o.name)) o.timer = setTimeout(() => void letOwn(o), HOLD_MS); else void letOwn(o); }

@@ -250,7 +250,7 @@ export function detailLevels(): LookFrame {
       const ppu = pixelsAtOne(renderer, camera);
       let next: { level: Level; subject: Subject; px: number } | null = null;
       for (const s of subjects.values()) {
-        const { object, model } = s.placed; if (!object.parent) continue;
+        const { object, model } = s.placed; if (!inScene(object, ctx.scene)) continue;
         // in the model's own units, where its cells are; the scale drops out of edge over distance
         inverse.multiplyMatrices(object.matrixWorld, model.matrix).invert();
         const d = Math.max(distanceTo(s.shape, eye.copy(camera.position).applyMatrix4(inverse)), s.levels[0].edge), edges = s.levels.map((l) => l.edge * ppu / d), first = detail.finer || s.placed.levels ? 0 : s.own;
