@@ -5,15 +5,28 @@ import { GROUND_LIGHT_GLSL, GroundLight, groundLight } from '../ground-light.ts'
 import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
-import { volumeShell } from './volume.ts';
+import { volumeLamps, volumeShell } from './volume.ts';
 
 export const bounce = {
   /** Strength of the light from below; 1 is physical, 0: no map, no lookup. */
   strength: 0,
   /** The lamps' share of it: less than 1 where many lamps close to the ground light it more evenly than they would. */
   lamps: 1,
+  /** The lamps' light in a closed hall further from them than the light volume shows them (`volume.reach`), and what the walls
+   *  send back of it: 1 is physical, but for all that stands in its way; 0: high up they light nothing. */
+  lampsFar: 0,
+  /** Metres over the floor at which crowns and things on the way have left half of that, and a third at twice the height. */
+  lampsHigh: 1e6,
+  /** What it takes from the floor much of it comes back from: the lamps' colour times this. */
+  lampsTint: '#ffffff',
   /** What the walls of a closed hall (`volume.shell`) send back, 1 is physical; 0: the hall is lit as the open is. */
   walls: 1,
+  /** How much of the panes' tint that light keeps: 1 is physical; less, as an eye used to the room sees it. */
+  wallsTint: 1,
+  /** That light by day, times this were all light on the floor the sun's; less by as much of it as is the sky's, so with a low sun it
+   *  goes and shade stays shade. A stand-in, set by hand: patches of sun on ribs and sills light what is near them more than a mean
+   *  over the hall says, and how much that is has not been measured. 1 is physical. */
+  wallsDay: 1,
   /** Metres of ground in the map, along a side. The light from it fades out a third of that away from the viewer; there
    *  the sky's light keeps its one colour of ground (#9591). */
   across: 128,
@@ -58,6 +71,8 @@ if ( uGroundLightOn > 0.0 ) {
 });
 
 let mine: GroundLight | null = null;
+let weighed: readonly { weight: number }[] = [], weight = 0;
+const weightOf = (all: readonly { weight: number }[]) => { if (all !== weighed) { weighed = all; weight = all.reduce((s, l) => s + l.weight, 0); } return weight; };
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
   start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
@@ -68,7 +83,7 @@ registerLookFrame({
     if (changed) mine.forget();
     mine.tone = tone;
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
-    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
+    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, far: { weight: weightOf(volumeLamps.all), reach: v.reach }, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
       shell: volumeShell.now && k.walls > 0 ? { mask: volumeShell.now, is: (mesh) => lookMatches(v.shell, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh) } : null });
   },
 });
