@@ -15,7 +15,7 @@ void test('from one state of the lamps to the next in steps nobody sees, and onl
     const before = card.slice(), from = performance.now();
     fade.step(1 / 60, Infinity, ({ x, y, z, nx: w, ny: h }) => { sent += w * h; for (let j = y; j < y + h; j++) { const q = ((z * ny + j) * nx + x) * 4; card.set(shown.subarray(q, q + w * 4), q); } });
     const ms = performance.now() - from; total += ms; longest = Math.max(longest, ms); pictures++;
-    for (let q = 3; q < card.length; q += 4) if (card[q] !== before[q]) { const a = fromHalfFloat(before[q]), b = fromHalfFloat(card[q]); largest = Math.max(largest, Math.abs(b - a) / Math.max(0.02, Math.min(a, b))); }
+    for (let q = 3; q < card.length; q += 4) if (card[q] !== before[q]) { const a = fromHalfFloat(before[q]), b = fromHalfFloat(card[q]); largest = Math.max(largest, Math.abs(b - a) / Math.max(0.02, a, fromHalfFloat(next.half![q]), fromHalfFloat(was.half![q]))); }
   }
   assert.ok(pictures >= 120 && pictures < 400, `${pictures} pictures of 1/60 s`);
   assert.deepEqual(card, next.half, 'and then it is the next state, to the last bit');

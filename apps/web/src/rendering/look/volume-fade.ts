@@ -3,7 +3,7 @@
 // more is worked out and sent than what changes: a lamp's pool is a few hundred cells of a grid of hundreds of thousands.
 import type { VolumeGrid } from './light-volume.ts';
 
-/** The most a cell's light changes in one picture, as a share of what it is. */
+/** The most a cell's light changes in one picture, as a share of the brighter of the two states: where a lamp comes to a dark place, it is all there after 1 / STEP pictures. */
 export const STEP = 0.003;
 /** A cell darker than this (1/m²) is taken for this bright: nobody sees a share of next to nothing. */
 const DARK = 0.02;
@@ -37,7 +37,7 @@ export class VolumeFade {
     for (let y = 0, q = z * ny * nx * 4; y < ny; y++) for (let x = 0; x < nx; x++, q += 4) {
       if (shown[q + 3] === half[q + 3] && shown[q] === half[q] && shown[q + 1] === half[q + 1] && shown[q + 2] === half[q + 2]) continue;
       s.same = false; let far = 0; for (let c = q; c < q + 4; c++) far = Math.max(far, Math.abs(to[c] - fromHalf(shown[c])));
-      far /= Math.max(DARK, Math.min(fromHalf(shown[q + 3]), to[q + 3]));
+      far /= Math.max(DARK, fromHalf(shown[q + 3]), to[q + 3]);
       if (far <= STEP) { for (let c = q; c < q + 4; c++) shown[c] = half[c]; continue; }
       s.most = Math.max(s.most, far); s.at = 0; s.x0 = Math.min(s.x0, x); s.x1 = Math.max(s.x1, x); s.y0 = Math.min(s.y0, y); s.y1 = Math.max(s.y1, y);
     }
