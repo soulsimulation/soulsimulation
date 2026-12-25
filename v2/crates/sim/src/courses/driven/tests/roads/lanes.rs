@@ -133,18 +133,35 @@ fn a_way_that_is_there_is_found_with_roads_too() {
     }
 }
 
-/// The way by the roads took 85 s, over the ground 22 s: it is not sent about so far.
+/// By the roads these took 111, 46 and 85 s, over the ground 32, 13 and 22 s: nobody is sent about so far.
 #[test]
 fn no_road_takes_more_than_three_times_as_long() {
-    let (ground, from, to) = of(&(55, [-31_322, 5_738], 315, [-53_714, -60_746]));
-    let takes = |ground: &Ground| {
-        let way = found(ground, &car(), from, to);
-        let course = course(&way, &car(), |p| ground.height(p), 0);
-        course.unwrap().within / M
-    };
-    let (with, over) = (takes(&ground), takes(&without(&ground)));
-    println!("{with} s, over the ground {over} s");
-    assert!(with <= 3 * over, "{with} s, over the ground {over} s");
+    let all: [Drive; 3] = [
+        (
+            7_963_634_004_081_480_603,
+            [2_846, -16_172],
+            135,
+            [73_828, 56_354],
+        ),
+        (
+            17_958_507_544_421_633_523,
+            [-12_333, 39_871],
+            270,
+            [-54_238, 539],
+        ),
+        (55, [-31_322, 5_738], 315, [-53_714, -60_746]),
+    ];
+    for drive in &all {
+        let (ground, from, to) = of(drive);
+        let takes = |ground: &Ground| {
+            let way = found(ground, &car(), from, to);
+            let course = course(&way, &car(), |p| ground.height(p), 0);
+            course.unwrap().within / M
+        };
+        let (with, over) = (takes(&ground), takes(&without(&ground)));
+        println!("{with} s, over the ground {over} s");
+        assert!(with <= 3 * over, "{with} s, over the ground {over} s");
+    }
 }
 
 /// On ground without roads it is the search over the ground, whatever that comes to.
