@@ -2,7 +2,6 @@
 //! They print; only a way that goes where there is no room fails.
 #![allow(clippy::disallowed_methods)]
 use super::*;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Instant;
 
 /// Whole numbers that are the same on every machine.
@@ -42,14 +41,29 @@ fn without(ground: &Ground) -> Ground {
     }
 }
 
-/// Driven as its course goes; `None` where that has no room somewhere.
-fn driven(ground: &Ground, make: &Make, way: &[Pose]) -> Option<(Vec<Pose>, i64)> {
-    catch_unwind(AssertUnwindSafe(|| {
-        let t = drives(ground, make, way);
-        let s = t.legs.last().map_or(0, |l| l.start + l.dur) / 1_000_000;
-        (passing(&t, make, way[0].yaw, 0).map(|p| p.1).collect(), s)
-    }))
-    .ok()
+/// Driven as its course goes: its poses, how many milliseconds it takes, and where it turns by 10 degrees or more in a tick;
+/// `None` where it has no room somewhere.
+struct Driven {
+    poses: Vec<Pose>,
+    ms: i64,
+    jumps: Vec<(Pose, Pose)>,
+}
+
+fn driven(ground: &Ground, make: &Make, way: &[Pose]) -> Option<Driven> {
+    let c = course(way, make, |p| ground.height(p), 7 * M).unwrap();
+    let t = c.load().unwrap();
+    if ground.first_blocked(make, &t, way[0].yaw).is_some() {
+        return None;
+    }
+    let at: Vec<Pose> = (0..=c.within / 50_000)
+        .map(|n| pose_of(&t, 0, n * 50_000))
+        .collect();
+    let jumps = at.windows(2).filter(|w| turn(w[0].yaw, w[1].yaw).abs() >= 10_000);
+    Some(Driven {
+        poses: passing(&t, make, way[0].yaw, 0).map(|p| p.1).collect(),
+        ms: c.within / 1_000,
+        jumps: jumps.map(|w| (w[0], w[1])).collect(),
+    })
 }
 
 fn metres(way: &[Pose]) -> i64 {
@@ -79,7 +93,8 @@ fn row(name: &str, ground: &Ground, make: &Make, from: Pose, to: Xz) -> [Option<
             Found::Way(w) => driven(&g, make, w),
             _ => None,
         };
-        let more = way.as_ref().map(|(w, s)| {
+        let more = way.as_ref().map(|d| {
+            let (w, s) = (&d.poses, d.ms / 1_000);
             let end = w[w.len() - 1];
             let (lane, out) = keeps(&ground.roads, w, |r| r.wide / 4);
             format!(
@@ -91,7 +106,7 @@ fn row(name: &str, ground: &Ground, make: &Make, from: Pose, to: Xz) -> [Option<
             )
         });
         println!("ROW {name} | {} | {} | {ms} ms", says(&found), more.unwrap_or_default());
-        way.map(|w| w.0)
+        way.map(|w| w.poses)
     });
     both
 }
@@ -219,6 +234,8 @@ fn many(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: i
     let (mut all, mut worse, mut better, mut unsafe_) = (0, 0, 0, 0);
     let (mut ms, mut most) = ([0u128; 2], [0u128; 2]);
     let mut slower: Vec<i64> = Vec::new();
+    let mut longest = Vec::new();
+    let (mut jumps, mut late) = ([0; 2], [0; 2]);
     for n in 0..scenes {
         let g = scene(&mut d);
         let free = without(&g);
@@ -251,6 +268,7 @@ fn many(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: i
             for (k, v) in [a, b].into_iter().enumerate() {
                 ms[k] += v;
                 most[k] = most[k].max(v);
+                late[k] += usize::from(v > 5_000);
             }
             let is = |f: &Found| matches!(f, Found::Way(_));
             if is(&with) != is(&was) {
@@ -259,8 +277,19 @@ fn many(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: i
                 println!("{how} {name} scene {n}: {from:?} to {to:?}: with {} in {a} ms, without {} in {b} ms", says(&with), says(&was));
             }
             if let (Found::Way(w), Found::Way(v)) = (&with, &was) {
-                match (driven(&g, make, w), driven(&free, make, v)) {
-                    (Some(w), Some(v)) => slower.push(w.1 * 100 / v.1.max(1)),
+                let both = (driven(&g, make, w), driven(&free, make, v));
+                for (k, (d, way)) in [(&both.0, w), (&both.1, v)].into_iter().enumerate() {
+                    for (a, b) in d.iter().flat_map(|d| &d.jumps) {
+                        jumps[k] += 1;
+                        let by: Vec<_> = way.iter().enumerate().filter(|(_, p)| off(p.at, a.at) < 3 * M).collect();
+                        println!("JUMP {name} scene {n}, {}: {from:?} to {to:?}: {a:?} {b:?}; the way there {by:?} of {}", ["with", "without"][k], way.len());
+                    }
+                }
+                match both {
+                    (Some(w), Some(v)) => {
+                        slower.push(w.ms * 100 / v.ms.max(1));
+                        longest.push((w.ms * 100 / v.ms.max(1), w.ms / 1_000, v.ms / 1_000, metres(&w.poses), metres(&v.poses)));
+                    }
                     (None, _) => {
                         unsafe_ += 1;
                         println!("UNSAFE {name} scene {n}: {from:?} to {to:?}");
@@ -273,9 +302,11 @@ fn many(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: i
     slower.sort_unstable();
     let at = |p: usize| slower.get((slower.len() * p / 100).min(slower.len().saturating_sub(1)));
     println!(
-        "MANY {name}: {all} drives, {worse} refused only with roads, {better} only without, {unsafe_} without room; ms with/without {ms:?}, most {most:?}; time of the drive in % of before: {:?} {:?} {:?} {:?}",
+        "MANY {name}: {all} drives, {worse} refused only with roads, {better} only without, {unsafe_} without room; jumps {jumps:?}; over 5 s of search {late:?}; ms with/without {ms:?}, most {most:?}; time of the drive in % of before: {:?} {:?} {:?} {:?}",
         at(50), at(90), at(99), at(100)
     );
+    longest.sort_unstable();
+    println!("LONGEST {name}: % of before, s with, s without, m with, m without: {:?}", longest.iter().rev().take(4).collect::<Vec<_>>());
     assert_eq!(unsafe_, 0);
 }
 
@@ -318,7 +349,7 @@ fn passes_on_which_side() {
         let from = Pose { at: [-120 * M, lane * 1_000], yaw: 90_000 };
         let (found, _) = searched(&g, &car(), from, [120 * M, lane * 1_000]);
         let Found::Way(w) = found else { panic!("{found:?}") };
-        let (w, _) = driven(&g, &car(), &w).unwrap();
+        let w = driven(&g, &car(), &w).unwrap().poses;
         let by = w.iter().filter(|p| p.at[0].abs() < 40 * M).map(|p| p.at[1] / 1_000);
         println!(
             "ROW passes, keeps {} | its middle goes from {} to {} mm of the road's middle; the lane is at {lane}, the edge at {}",
