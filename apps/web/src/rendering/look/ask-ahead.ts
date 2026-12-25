@@ -35,19 +35,23 @@ export async function askAhead({ renderer, scene, view, dress, going, instead = 
     making = making.filter((p) => programs.includes(p) && p.isReady?.() === false); if (making.length >= AT_ONCE) continue;
     const from = view(); if (!from) continue;
     if (stood !== round()) { stood = round(); known = new WeakMap(); }
-    const seen = picture(from), todo: { material: THREE.Material; object: THREE.Object3D; kind: string; away: number }[] = [];
+    const seen = picture(from), todo: { material: THREE.Material; object: THREE.Object3D; kind: string; away: number }[] = [], pools = new Map<THREE.BufferGeometry, THREE.InstancedMesh[]>(), left: { mesh: THREE.Mesh; away: number }[] = [];
     let now = `${renderer.toneMapping} ${renderer.shadowMap.enabled} ${renderer.shadowMap.type} ${!!scene.fog} ${scene.environment?.id} `;
+    const want = (object: THREE.Object3D, material: THREE.Material | THREE.Material[], kind: string, away: number) => { for (const m of Array.isArray(material) ? material : [material]) { const had = asked.get(m); if (had?.version !== m.version || !had.kinds.has(kind)) todo.push({ material: m, object, kind, away }); } };
     const look = (object: THREE.Object3D) => {
       if (!object.visible) return;
       if ((object as THREE.Light).isLight) now += object.type + (object.castShadow ? '! ' : ' ');
       const { material, count = 0, instanceMatrix } = object as THREE.InstancedMesh, { version = 0 } = instanceMatrix ?? {};
       if (material && !object.userData.shadowProxy) {
         let k = known.get(object); if (!k || k.material !== material || k.count !== count || k.away === null && k.version !== version) known.set(object, k = { material, count, version, kind: kindOf(object), away: awayFrom(object, seen) });
-        if (k.away !== null) for (const m of Array.isArray(material) ? material : [material]) { const had = asked.get(m); if (had?.version !== m.version || !had.kinds.has(k.kind)) todo.push({ material: m, object, kind: k.kind, away: k.away }); }
+        if (instanceMatrix) { const { geometry } = object as THREE.InstancedMesh, same = pools.get(geometry); if (same) same.push(object as THREE.InstancedMesh); else pools.set(geometry, [object as THREE.InstancedMesh]); }
+        if (k.away !== null) { if (neverDrawn(object)) left.push({ mesh: object as THREE.Mesh, away: k.away }); else want(object, material, k.kind, k.away); }
       }
       for (const c of object.children) look(c);
     };
     look(scene);
+    // what moves is drawn by a pool (../../MotionInstancer.ts) whose places are filled in by the first frame: until then its originals say where it is
+    for (const { mesh, away } of left) { const pool = pools.get(mesh.geometry)?.find((p) => p.material === mesh.material && p.receiveShadow === mesh.receiveShadow); if (pool) want(pool, pool.material, known.get(pool)!.kind, away); }
     // the lights and the rest of the scene go into every program: only when they were the same twice running is anything asked for
     if (now !== under) { under = now; asked = new WeakMap(); continue; }
     todo.sort((a, b) => a.away - b.away); const until = performance.now() + TURN_MS;
@@ -63,6 +67,8 @@ export async function askAhead({ renderer, scene, view, dress, going, instead = 
   }
 }
 
+/** three goes by a thing's own size before its shape's: marked like this (NEVER_DRAWN in MotionInstancer.ts) it is only here to be found and touched. */
+const neverDrawn = (o: THREE.Object3D) => (o as THREE.InstancedMesh).boundingSphere?.radius === -Infinity;
 /** A thing as it was looked at; and how far from the eye, null: not in the picture. A pool of equal things is there before their places are. */
 type Known = { material: THREE.Material | THREE.Material[]; count: number; version: number; kind: string; away: number | null };
 type Picture = { sides: THREE.Plane[]; eye: THREE.Vector3 };

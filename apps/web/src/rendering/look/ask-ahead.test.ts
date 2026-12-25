@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { MotionInstancer } from '../../MotionInstancer.ts';
 import { askAhead } from './ask-ahead.ts';
 import { FirstPicture } from './first-picture.ts';
 import { Strewn } from './ground/strewn.ts';
@@ -124,4 +125,10 @@ void test('strewn rocks: the stone that the look puts in their place is asked fo
   const own = () => (renderer.info.programs as unknown as { type: string; cacheKey: string }[]).filter((p) => p.type === 'MeshStandardMaterial'); await until(() => own().length > 0); make(); await pause(150); make(); assert.equal(own().length, 1, 'one for both'); assert.deepEqual(pools.map((p) => p.material), worn, 'and nobody wears it yet');
   const strewn = new Strewn(); t.after(() => strewn.dispose()); assert.equal(strewn.dress(pools, [], ['#805030']), false); look.scan(scene); assert.equal((pools[0].material as THREE.Material).name, 'look ground strewn'); // as the first frame does
   const { linked } = seen; renderer.compile(scene, camera); assert.deepEqual([seen.linked, own().length, seen.held], [linked, 1, 0], 'no other program');
+});
+
+void test('what moves is drawn by a pool that gets its places with the first frame: the pool\'s program is asked for where its originals are, and not the originals\'', async (t) => {
+  const w = begin(t), { seen, scene, make } = w, pools = new MotionInstancer(), moving = thing(kind(0)), beside = thing(kind(1), 500); scene.add(pools.group, moving, beside); assert.deepEqual([pools.track(moving), pools.track(beside)], [1, 1]);
+  await until(() => seen.linked > 0); await pause(150); make(); assert.equal(seen.linked, 1, 'one: nothing for the original, nor for what is out of the picture'); await w.end();
+  pools.sync(); firstPicture(w); assert.deepEqual([seen.linked, seen.held], [1, 0], 'and the first frame needs no other'); assert.ok(seen.drawn > 0);
 });
