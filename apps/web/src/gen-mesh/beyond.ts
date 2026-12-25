@@ -1,0 +1,102 @@
+// #10677: how land and water that go on past the view's end are drawn. The view ends at about 2.1 km (atmosphere/sky-depth.ts),
+// a horizon seen from 400 m up lies 76 km off. What stands here is drawn at its true place on the curved earth, but with a
+// depth of its own just before the sky, so behind every real thing: first the ground, over it strips, roads and water in the
+// order in which they are drawn, over those the mountains (scenery.mesh.ts, `panorama`). The materials are those of the same
+// things nearby, under the same lights, so nothing shows where the one takes over from the other.
+import * as THREE from 'three';
+import { BEFORE_SKY, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
+import { AIR_CAP_M } from './water.ts';
+
+type V2 = [number, number];
+/** How the earth falls away with the square of the distance, the air's bending of light included. */
+export const FALLS = (1 - 0.13) / (2 * 6371000);
+/** How far the land is drawn, m: past the horizon of an eye 6 km up. */
+export const LAND_TO_M = 300_000;
+/** The depth just before the sky, for the shaders that draw there: the mountains stand at it and nearer ones before it, what lies
+ *  under them behind it by `BEHIND`. In a long view it is counted from the sky, so that no land of the far ring stands behind. */
+export const FAR_DEPTH = /* glsl */`(uSkyDepth > 0.999995 ? uSkyDepth - ${BEFORE_SKY.toExponential()} : (projectionMatrix[2][2] * -farP * 0.88 + projectionMatrix[3][2]) / (farP * 0.88))`;
+export const BEHIND = { over: 3e-7, ground: 6e-7, foot: 9e-7 } as const;
+/** The long haze of the world's panorama, for the land under it: metres of air that leave a third (0: none), its colour, and the
+ *  light it is in. */
+export const LONG_AIR = { uFarHaze: { value: new THREE.Color() }, uFarVis: { value: 0 }, uFarLight: { value: 1 } };
+
+/** A copy of `near` that is drawn beyond the view. `over`: laid over the ground there. `capped`: the scene's own air greys it
+ *  only as far as it greys such water nearby (water.ts, AIR_CAP_M); else as far as the view goes. */
+export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: number, over: boolean, capped = false): M {
+  const m = near.clone(), own = near.onBeforeCompile, key = near.customProgramCacheKey();
+  // see-through things are drawn after everything solid; this has to lie under the mountains, so it mixes among the solid ones
+  if (near.transparent) { m.transparent = false; m.blending = THREE.CustomBlending; m.blendSrc = THREE.SrcAlphaFactor; m.blendDst = m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor; m.blendSrcAlpha = THREE.OneFactor; }
+  m.depthWrite = !over; m.polygonOffset = false; m.name = 'far land beyond';
+  m.onBeforeCompile = (sh, renderer) => {
+    own.call(m, sh, renderer);
+    Object.assign(sh.uniforms, LONG_AIR, { uSkyDepth: SKY_DEPTH, uBase: { value: base } });
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uSkyDepth, uBase;\nvarying float vPastView;')
+      .replace('#include <project_vertex>', /* glsl */`float farP = projectionMatrix[3][2] / (projectionMatrix[2][2] + 1.0), farAway = max(length(transformed.xz - cameraPosition.xz), 1.0), eyeUp = max(cameraPosition.y - uBase, 0.5), falls = farAway * farAway * ${FALLS.toExponential(5)};
+  float slope = (transformed.y - uBase - falls - eyeUp) / farAway; if (falls > eyeUp) slope = max(slope, -2.0 * sqrt(eyeUp * ${FALLS.toExponential(5)})); // past the horizon: at its line
+  transformed.y = cameraPosition.y + slope * farAway;
+  #include <project_vertex>
+  gl_Position = projectionMatrix[2][3] == 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(gl_Position.xy, (${FAR_DEPTH} + ${(over ? BEHIND.over : BEHIND.ground).toExponential()}) * gl_Position.w, gl_Position.w); // a map shows no horizon
+  float viewReach = ${capped ? `${AIR_CAP_M}.0` : `max(farP * 0.88, ${AIR_CAP_M}.0)`}; vPastView = max(farAway - viewReach, 0.0);`)
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\n#ifdef USE_FOG\nvFogDepth = min(vFogDepth, viewReach);\n#endif');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uFarHaze;\nuniform float uFarVis, uFarLight;\nvarying float vPastView;')
+      .replace('#include <opaque_fragment>', 'if (uFarVis > 0.0) outgoingLight = mix(outgoingLight, uFarHaze * uFarLight, min(1.0 - exp(-vPastView / uFarVis), 0.94));\n#include <opaque_fragment>');
+  };
+  m.customProgramCacheKey = () => `${key} beyond${over ? ' over' : ''}${capped ? ' capped' : ''}`;
+  return m;
+}
+/** Puts a mesh of it there. `order`: the later, the more it lies over the others (all of them before the mountains and the sky). */
+export function putBeyond(mesh: THREE.Mesh, order: number, name: string): THREE.Mesh {
+  mesh.name = name; mesh.frustumCulled = false; mesh.renderOrder = 1e6 - 1.9 + order * 0.1; mesh.castShadow = mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.userData.cameraTransparent = true;
+  return mesh;
+}
+
+/** The part of a triangle that lies in another (both seen from above, in either order), as a polygon. */
+function common(tri: readonly V2[], by: readonly V2[]): V2[] {
+  const side = (a: V2, b: V2, p: V2) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]), turn = Math.sign(side(by[0], by[1], by[2]));
+  let out = [...tri];
+  for (let k = 0; k < 3 && out.length; k++) {
+    const a = by[k], b = by[(k + 1) % 3], was = out; out = [];
+    was.forEach((p, i) => {
+      const q = was[(i + 1) % was.length], sp = side(a, b, p) * turn, sq = side(a, b, q) * turn;
+      if (sp >= 0) out.push(p);
+      if (sp >= 0 !== sq >= 0) { const t = sp / (sp - sq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+    });
+  }
+  return out;
+}
+/** A level surface with the outline `poly`, cut where a net of rings and spokes round the middle crosses it, from `from` to
+ *  LAND_TO_M: so fine that it can follow the curve of the earth. */
+export function levelBeyond(poly: readonly V2[], cx: number, cz: number, from: number, level: number): THREE.BufferGeometry {
+  const SPOKES = 120, faces = THREE.ShapeUtils.triangulateShape(poly.map(([x, z]) => new THREE.Vector2(x, z)), []).map((f) => f.map((i) => poly[i])).map((t) => ({ t, x0: Math.min(...t.map((p) => p[0])), x1: Math.max(...t.map((p) => p[0])), z0: Math.min(...t.map((p) => p[1])), z1: Math.max(...t.map((p) => p[1])) }));
+  const pos: number[] = [], at = (r: number, s: number): V2 => { const a = (s / SPOKES) * Math.PI * 2; return [cx + Math.cos(a) * r, cz + Math.sin(a) * r]; };
+  for (let r = from; r < LAND_TO_M; r *= 1.25) for (let s = 0; s < SPOKES; s++) {
+    const a = at(r, s), b = at(r * 1.25, s), c = at(r, s + 1), d = at(r * 1.25, s + 1);
+    for (const tri of [[a, c, b], [b, c, d]]) {
+      const x0 = Math.min(tri[0][0], tri[1][0], tri[2][0]), x1 = Math.max(tri[0][0], tri[1][0], tri[2][0]), z0 = Math.min(tri[0][1], tri[1][1], tri[2][1]), z1 = Math.max(tri[0][1], tri[1][1], tri[2][1]);
+      for (const f of faces) {
+        if (f.x0 > x1 || f.x1 < x0 || f.z0 > z1 || f.z1 < z0) continue;
+        const p = common(tri, f.t); for (let i = 2; i < p.length; i++) pos.push(p[0][0], level, p[0][1], p[i - 1][0], level, p[i - 1][1], p[i][0], level, p[i][1]);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  return g;
+}
+
+/** A path in the land as it goes on. What is given past `reach` from the middle was never seen: it is kept while it leads away,
+ *  then the path runs straight on. `ends`: those straight runs, each from the last place kept outward, in ever longer steps. */
+export function pathBeyond(path: readonly V2[], cx: number, cz: number, reach: number, to = 40_000): { path: V2[]; ends: V2[][] } {
+  const away = (p: V2) => Math.hypot(p[0] - cx, p[1] - cz), first = path.findIndex((p) => away(p) < reach); if (first < 0) return { path: [...path], ends: [] };
+  let last = path.length - 1; while (away(path[last]) >= reach) last--;
+  const ends: V2[][] = [];
+  const outward = (part: readonly V2[]): V2[] => {
+    let n = 1; while (n < part.length && away(part[n]) > away(part[n - 1])) n++;
+    const kept = part.slice(0, n), end = kept[n - 1]; if (away(end) < reach) return [...kept, ...part.slice(n)];
+    let from = kept[0]; for (const p of kept) if (Math.hypot(end[0] - p[0], end[1] - p[1]) > 200) from = p;
+    const l = Math.hypot(end[0] - from[0], end[1] - from[1]) || 1, u: V2 = [(end[0] - from[0]) / l, (end[1] - from[1]) / l], run: V2[] = [end];
+    for (let d = 250; d <= to; d *= 1.6) run.push([end[0] + u[0] * d, end[1] + u[1] * d]);
+    ends.push(run); return kept;
+  };
+  const tail = outward(path.slice(last)), head = outward(path.slice(0, first + 1).reverse()).reverse();
+  return { path: [...head.slice(0, -1), ...path.slice(first, last), ...tail], ends };
+}
