@@ -82,10 +82,10 @@ registerMesh({
     const poly = areaOf(ctx); if (!poly) return null;
     const mat = String(ctx.params.material ?? 'grass'), base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
     const fade = num(ctx.params.fade, 0);
-    if (fade > 0) {   // no outline to be seen (soft-ground.ts): the corners say how far it is, in squares of 12 m where the ground is flat
+    if (fade > 0) {   // no outline to be seen (soft-ground.ts): the corners say how far it is, in squares of 8 m where the ground is flat
       const soup = new Soup(), color = typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass;
-      const sides = softSides(poly, String(ctx.params.whole ?? ''));
-      yield* drapeAreaSteps(soup, poly, 1.5, G(ctx), 0.02, (x, z) => [softAway(sides, x, z) / EDGE_M, 0, 0], { cells: 8, edge: 0 });
+      const sides = softSides(poly, String(ctx.params.whole ?? ''), String(ctx.params.out ?? '')), away = softAway(sides.fade), past = softAway(sides.past);
+      yield* drapeAreaSteps(soup, poly, 2, G(ctx), 0.02, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 4, edge: 0 });
       const mesh = soupMesh(soup, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }); if (!mesh) return null;
       mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly) });
       mesh.renderOrder = -1 - fade / 1000;   // a wide soft ground lies under a narrower one

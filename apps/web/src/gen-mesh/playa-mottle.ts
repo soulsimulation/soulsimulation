@@ -11,6 +11,7 @@ const TONES: Record<string, Tones> = {
   clay: { crust: '#c0b9ae', dust: '#8f8478', vein: '#7f7366', grass: '#7f7c68', bare: true },
 };
 const sstep = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+export const isBare = (palette: string | undefined) => !!TONES[palette ?? '']?.bare;
 export const mottled = (palette: string | undefined) => !!palette && palette in TONES;
 const C = new Map<string, THREE.Color>();
 export const col = (h: string) => { let c = C.get(h); if (!c) { c = new THREE.Color(h); C.set(h, c); } return c; };
