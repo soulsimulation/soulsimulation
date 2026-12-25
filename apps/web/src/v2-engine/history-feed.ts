@@ -82,7 +82,7 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     for (const id of removed) { given.delete(id); stood.delete(id); }
     const went = new Set<string>(), over: MovedRows = {};
     for (const n of nodes) {
-      const had = stood.get(n.id), at = String([n.parent, n.slot, n.pos, n.rot]);
+      const had = stood.get(n.id), at = String([n.parent, n.slot, n.pos, n.rot, !!n.course]);
       if (had && had.at !== at && (!given.has(n.id) || had.parent !== n.parent)) went.add(n.id);
       stood.set(n.id, { parent: n.parent, at });
     }
