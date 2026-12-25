@@ -88,6 +88,9 @@ fn main() {
                 }
                 println!("kept-writes {part} {format}");
             }
+            // #10197: a world turned to blocks since it was made, which the first builds with blocks do not know.
+            let turned = supervisor::tiles::TURNED_KEPT;
+            println!("kept-reads {turned}\nkept-writes {turned}");
             // #10197: that it can turn a world made before its tiles were kept in blocks, when asked to.
             println!("{}", supervisor::tiles::SAYS);
         }

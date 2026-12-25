@@ -1666,20 +1666,32 @@ pub fn schemas_said(text: &str) -> Schemas {
 /// What a build that cuts a field of tiles into blocks says it may keep a world in, and what one from before it reads.
 const IN_BLOCKS: &str = "checkpoint 2";
 const IN_ONE: &str = "checkpoint 1";
+/// What a build says that knows a world by its root's word too, not by its header alone: one made before blocks and turned
+/// to them since. The first builds with blocks ask the header, and would go on with such a world as one in one piece.
+const TURNED: &str = crate::tiles::TURNED_KEPT;
 /// The public stream's format for a large ground, which only a world kept in blocks has.
 const FAR_STREAM: u64 = replica::stream::public::FAR_FORMAT;
 
 /// `new` as it keeps this world, in `state` (#10197). A build's word ([`Schemas::kept_writes`]) is what it may write; the
 /// world's own header says what it writes here ([`replica::effects::Header::tiles_in_blocks`]): a world made before
 /// blocks holds none however long it ran on a build that has them, and goes back as it always did, unless its operator
-/// had it turned ([`crate::tiles::turned`]). The folder is read only when `old` does not read blocks; where it keeps no
+/// had it turned ([`crate::tiles::turned`]). One turned goes back only to a build that knows one ([`TURNED`]), which the
+/// first builds with blocks do not. The folder is read only when `old` does not read one of the two; where it keeps no
 /// header, the build's word stands.
 pub fn as_kept(mut new: Schemas, old: &Schemas, state: &Path) -> Schemas {
-    if new.kept_writes.contains(IN_BLOCKS)
-        && !old.kept_reads.contains(IN_BLOCKS)
-        && own_header(state).is_some_and(|h| !h.tiles_in_blocks())
-        && !crate::tiles::turned(state)
-    {
+    let unread = |f: &str| new.kept_writes.contains(f) && !old.kept_reads.contains(f);
+    let (blocks, turns) = (unread(IN_BLOCKS), unread(TURNED));
+    if !blocks && !turns {
+        return new;
+    }
+    let Some(made_so) = own_header(state).map(|h| h.tiles_in_blocks()) else {
+        return new;
+    };
+    let turned = !made_so && crate::tiles::turned(state);
+    if !turned {
+        new.kept_writes.remove(TURNED);
+    }
+    if blocks && !made_so && !turned {
         new.kept_writes.remove(IN_BLOCKS);
         new.kept_writes.insert(IN_ONE.to_owned());
         // Such a world's ground is given to viewers whole, never in files of its own.
@@ -3018,7 +3030,8 @@ mod tests {
         let line = |k: &str| format!("kept-reads {k}\nkept-writes {k}\n");
         let old = says(&FIRST_KEPT.map(line).concat());
         let new = says(
-            "kept-writes carry 1\nkept-writes checkpoint 2\nkept-writes cut 1\nkept-writes log 1\nstream-writes 3 4\n",
+            "kept-writes carry 1\nkept-writes checkpoint 2\nkept-writes cut 1\nkept-writes log 1\nkept-writes turned 1\n\
+             stream-writes 3 4\n",
         );
         let root = std::env::temp_dir().join(format!("in-blocks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -3043,7 +3056,7 @@ mod tests {
         for name in ["since", "unread", "gone"] {
             let e = back(name).unwrap_err();
             assert!(e.starts_with("rollback.kept-unread"), "{name}: {e}");
-            assert!(e.contains("[\"checkpoint 2\"]"), "{name}: {e}");
+            assert!(e.contains("[\"checkpoint 2\""), "{name}: {e}");
         }
         // One from before, once its operator had it turned; and one whose word of that does not read.
         use crate::tiles::{Form, STEP, State, Step};
@@ -3074,12 +3087,27 @@ mod tests {
         assert!(back("before").is_err());
         std::fs::remove_file(before.join(STEP)).unwrap();
         assert_eq!(back("before"), Ok(()));
-        // A build that reads blocks takes every world.
-        let next = says(
-            "kept-reads checkpoint 1\nkept-reads checkpoint 2\nkept-reads carry 1\nkept-reads cut 1\nkept-reads log 1\n",
-        );
-        let made = as_kept(new.clone(), &next, &root.join("since"));
-        assert_eq!(rollback_check(&next, &made, true), Ok(()));
+        // The first builds with blocks take every world but one that was turned; one that knows a turned one takes it too.
+        let first = "kept-reads checkpoint 1\nkept-reads checkpoint 2\nkept-reads carry 1\nkept-reads cut 1\nkept-reads log 1\n";
+        let (first, next) = (says(first), says(&format!("{first}kept-reads turned 1\n")));
+        let to = |old: &Schemas, name: &str| {
+            rollback_check(old, &as_kept(new.clone(), old, &root.join(name)), true)
+        };
+        for name in ["before", "since"] {
+            assert_eq!(to(&first, name), Ok(()), "{name}");
+            assert_eq!(to(&next, name), Ok(()), "{name}");
+        }
+        let step = |into, state| {
+            let step = Step::asked(into, "w", "b").now(state, "");
+            step.write(&before).unwrap();
+        };
+        step(into, State::Turned);
+        let e = to(&first, "before").unwrap_err();
+        assert!(e.starts_with("rollback.kept-unread"), "{e}");
+        assert!(e.contains("[\"turned 1\"]"), "{e}");
+        assert_eq!(to(&next, "before"), Ok(()));
+        step(back_again, State::Turned);
+        assert_eq!(to(&first, "before"), Ok(()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
