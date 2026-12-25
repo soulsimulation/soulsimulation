@@ -61,7 +61,7 @@ import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
-import { worldArrivalPose } from './arrival-shot.ts';
+import type { worldArrivalPose } from './arrival-shot.ts';
 import { keySeen, shapeWedgeDistance, viewFirst, viewWedge, type ViewWedge } from './arrival-view.ts';
 import type { PublicSite } from './WorldBuildSites.ts';
 import { LateBuildSites, SITE_REFINEMENT } from './build-sites-late.ts';
@@ -126,6 +126,9 @@ export class WorldEntityLayer {
   active = false;
   /** The view the page opens on: the address's own, else worked out when things placed since the world began come (#10759). */
   private opening: { eye: readonly number[]; target: readonly number[] } | null = null;
+  /** How the page frames the world it opens on (arrival-shot.ts). LiveWorld hands it over before it hands on the first change: the page's first part
+   *  does not carry that file. A layer nobody gives it to plans nothing for the view. */
+  opensOn: typeof worldArrivalPose | null = null;
   /** The address names only a point to look at (place-link.ts): the page opens there, and nothing is planned for the view above. */
   private elsewhere = false;
   /** The first build is under way (start): nothing to draw or diff yet. */
@@ -835,8 +838,8 @@ export class WorldEntityLayer {
       this.sites.apply(d);
       if(contextChanged&&(d as DiffMsg&{by?:string}).by!=='engine')this.onContextChanged?.();
       for (const def of [...(d.defs ?? []), ...d.diff.defs]) { this.model.defs.set('sha:' + def.hash, def); this.model.defs.set(def.ref, def); if (def.ref.startsWith('core-')) this.model.defs.set('core/' + def.ref.slice(5), def); }
-      const planning = !this.elsewhere && lateModels() && d.diff.upserts.some((e) => this.model!.resolvedDef(e.def)?.make.kind === 'mesh');
-      if (planning) this.opening ??= worldArrivalPose(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
+      const planning = !this.elsewhere && !!(this.opening ?? this.opensOn) && lateModels() && d.diff.upserts.some((e) => this.model!.resolvedDef(e.def)?.make.kind === 'mesh');
+      if (planning) this.opening ??= this.opensOn!(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
       for (const id of d.diff.removes) { this.touched.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
