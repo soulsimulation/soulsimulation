@@ -1,5 +1,5 @@
 .visitor-controls{position:absolute;bottom:calc(14px + var(--sa-b));left:calc(16px + var(--sa-l));z-index:9;display:flex;gap:6px;flex-wrap:wrap;max-width:calc(100% - 32px)}
-.human-world .visitor-controls button{font:550 12px/1.2 system-ui,sans-serif;border:1px solid var(--glass-line,var(--line));border-radius:999px;padding:9px 13px;background:var(--glass,var(--panel));backdrop-filter:blur(14px);color:var(--fg);box-shadow:var(--glass-shadow);min-height:34px}
+.human-world .visitor-controls button{font:550 12px/1.2 system-ui,sans-serif;border:1px solid var(--glass-line,var(--line));border-radius:999px;padding:9px 13px;background:var(--glass,var(--panel));color:var(--fg);box-shadow:var(--glass-shadow);min-height:34px}
 .visitor-feedback,.visitor-return{box-sizing:border-box;color:var(--fg);background:var(--panel,#faf8f2);border:1px solid var(--line);border-radius:20px;box-shadow:0 12px 60px #0003;font:14px/1.5 system-ui,sans-serif;text-align:left}
 .visitor-feedback{width:min(460px,calc(100vw - 28px));max-height:calc(100dvh - 32px);padding:24px;overflow:auto}
 .visitor-feedback::backdrop{background:#141f234f;backdrop-filter:blur(3px)}
