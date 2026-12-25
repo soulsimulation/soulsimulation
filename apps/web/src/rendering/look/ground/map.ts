@@ -3,7 +3,7 @@
 // that the shader knows where walls, trunks and plants meet the ground, in any world and for any shape. Nothing is read
 // back from the card: what stones and sand must know of it, the page works out by the same rules (notes.ts).
 import * as THREE from 'three';
-import { plainly, type Whole } from '../first-picture.ts';
+import { plainly, programsThere, type Whole } from '../first-picture.ts';
 import { aside } from './detail.ts';
 import { GroundNotes } from './notes.ts';
 import type { Square } from './still.ts';
@@ -193,6 +193,7 @@ export class GroundMap {
       for (let k = 0; k < strips; k++) { quad.material = material; target.scissorTest = strips > 1; target.scissor.set(0, Math.floor(height * k / strips), width, Math.ceil(height / strips)); yield* drawn(() => { renderer.setRenderTarget(target); renderer.render(stage, eye); }, true); yield; }
       target.scissorTest = false; target.scissor.set(0, 0, width, height);
     };
+    programsThere(renderer, [[this.split, to.field], [this.blur, this.spare], [this.drop, this.spareLee], [this.lay, to.land]]); // together: asked for one after another each kept the next waiting
     yield* draw(to.colour, NONE, proxies(grounds.map((g) => g.mesh).sort((a, b) => layer(a) - layer(b)), (mesh) => {
       const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial, colours = m.vertexColors && !!mesh.geometry.attributes.color, key = `${colours}${m.color?.getHex() ?? 0}`;
       let own = this.paints.get(key); if (!own) this.paints.set(key, own = paint(GROUND, { uBase: this.uBase, uTint: { value: m.color?.clone() ?? new THREE.Color(1, 1, 1) } }, colours)); return own;

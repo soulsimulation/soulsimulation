@@ -11,6 +11,8 @@ import { kindOf } from './first-picture.ts';
 type Program = { isReady?(): boolean };
 /** So many programs at most are with the driver at a time: the world's own pictures and shapes still go through the same hands. */
 const AT_ONCE = 6;
+/** And of what is only laid out later so many, when it has nothing else to do. */
+const SPARE = 2;
 /** So long a turn may ask, and so long it then leaves the page to the building of the world. */
 const TURN_MS = 4, EVERY_MS = 50;
 /** So many corners of a shape say roughly how large it is; and a thing so far beside the picture still counts as in it. */
@@ -22,12 +24,14 @@ export type Ahead = { renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   dress: (m: THREE.Material, o: THREE.Object3D) => void;
   /** What the look will put on this thing in place of its own material with the first frame; null: nothing. */
   instead?: (m: THREE.Material, o: THREE.Object3D) => THREE.Material | null;
+  /** Stand-ins for what the look lays out some time after the first picture, in what that will wear; they are not in the scene. */
+  later?: () => readonly THREE.Mesh[];
   /** Another number: the world has come to stand, and what was out of the picture before is looked at once more. */
   round?: () => number;
   /** False once the first frame begins: from then on the frames ask for themselves. */
   going: () => boolean };
 
-export async function askAhead({ renderer, scene, view, dress, going, instead = () => null, round = () => 0 }: Ahead): Promise<void> {
+export async function askAhead({ renderer, scene, view, dress, going, instead = () => null, later = () => [], round = () => 0 }: Ahead): Promise<void> {
   const programs = renderer.info.programs as unknown as Program[] | null; if (!programs) return;
   let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [], stood = round();
   for (;;) {
@@ -50,6 +54,10 @@ export async function askAhead({ renderer, scene, view, dress, going, instead = 
     look(scene);
     // the lights and the rest of the scene go into every program: only when they were the same twice running is anything asked for
     if (now !== under) { under = now; asked = new WeakMap(); continue; }
+    if (!todo.length && !making.length) for (const object of later()) {
+      const material = object.material as THREE.Material, kind = kindOf(object), had = asked.get(material); if (had?.version === material.version && had.kinds.has(kind)) continue;
+      todo.push({ material, object, kind, away: 0 }); if (todo.length >= SPARE) break;
+    }
     todo.sort((a, b) => a.away - b.away); const until = performance.now() + TURN_MS;
     for (const { material, object, kind } of todo) {
       if (making.length >= AT_ONCE || performance.now() >= until) break;

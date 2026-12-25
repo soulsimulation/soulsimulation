@@ -143,6 +143,16 @@ function shadeMaterial(reach: number): THREE.ShadowMaterial {
   m.customProgramCacheKey = () => `look-ground-shade:${reach}`; return m;
 }
 
+/** One of each kind of thing that `GroundStones` lays out, in the same make and with nothing in it: so that their programs can be asked for before there are any. */
+export function stoneStandIns(sand: THREE.Material): THREE.Mesh[] {
+  const bare = new THREE.BufferGeometry(); for (const n of ['position', 'normal']) bare.setAttribute(n, new THREE.Float32BufferAttribute(9, 3)); let tailed = false;
+  return CLASSES.flatMap((spec) => {
+    const stone = new THREE.InstancedMesh(bare, stoneMaterial(spec.reach), 1); stone.setColorAt(0, new THREE.Color(1, 1, 1)); quiet(stone, 'look ground stones'); const all: THREE.Mesh[] = [stone];
+    if (spec.shade) { const shade = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 1), shadeMaterial(spec.reach), 1); quiet(shade, 'look ground shades'); all.push(shade); }
+    if (spec.tail && !tailed) { tailed = true; const tail = new THREE.InstancedMesh(bare, sand, 1); quiet(tail, 'look ground tails'); all.push(tail); }
+    return all;
+  });
+}
 /** Only what is in use goes to the card. */
 const send = (a: THREE.InstancedBufferAttribute, count: number) => { a.clearUpdateRanges(); a.addUpdateRange(0, count * a.itemSize); a.needsUpdate = true; };
 type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.InstancedMesh | null; stone: THREE.InstancedBufferAttribute | null; tails: THREE.InstancedMesh | null; /** Where the camera was when they were laid, and for which map. */ at: THREE.Vector2; made: string; /** There were too many to draw them all. */ thinned: boolean };

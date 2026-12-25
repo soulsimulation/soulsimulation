@@ -11,7 +11,7 @@ import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
 import { landColours, ofEarth } from '../ground/earth.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
-import { GroundStones } from '../ground/stones.ts';
+import { GroundStones, quiet, stoneStandIns } from '../ground/stones.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from '../behind-card.ts';
 import { farBy } from '../ground/far-desk.ts';
@@ -190,12 +190,17 @@ export function undress(things = false) {
   if (back) dressing.count++;
 }
 function forget(scene?: THREE.Scene) {
+  for (const o of ins) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } ins = [];
   strewn?.dispose(scene); strewn = null;
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
   undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
   detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; laying = false; lookedAt = -Infinity; stood = -1; since = 0; came = '';
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
+/** What loose sand wears that the look lays on the ground. */
+function sandWear(name: string, tail = false): THREE.MeshStandardMaterial { const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); m.name = name; if (tail) m.defines = { ...m.defines, GROUND_TAIL: '' }; grounds.add(m); return m; }
+/** Never in the scene (`later`): they keep the programs until the real things are there. */
+let ins: THREE.Mesh[] = [];
 /** The first pictures of the ground come seconds after the page shows the world: laid on over this time, not from one frame to the next. */
 const LAID_MS = 1500; let laidAt = 0, laying = false;
 export const laidOn = (ms: number, atOnce: boolean) => atOnce ? 1 : THREE.MathUtils.smoothstep(ms, 0, LAID_MS);
@@ -213,6 +218,11 @@ registerLookFrame({
   ahead(material, object, { record: { ground: v }, tier }) {
     if (tier !== 'full' || !v.of.length || grounds.has(material) || !lookMatches(v.of, material, object)) return null;
     const m = copyOf(material, lookMatches(v.tended, material, object)); trials.push(m); return m;
+  },
+  later({ record: { ground: v }, tier }) {
+    if (tier !== 'full' || !v.of.length || ins.length) return ins;
+    const sand = new THREE.Mesh(new THREE.BufferGeometry(), sandWear('look ground drift')); for (const n of ['position', 'normal']) sand.geometry.setAttribute(n, new THREE.Float32BufferAttribute(9, 3)); quiet(sand, 'look ground drift');
+    return ins = v.stones > 0 ? [sand, ...stoneStandIns(sandWear('look ground tail', true))] : [sand];
   },
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ earth: worn.filter((w) => w.thing).map((w) => w.mesh.userData.part ?? w.mesh.name), lands: groundUniforms.uGroundEarth.value.map((c) => c.getHexString()), maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot, whole, early }: LookFrameContext) {
@@ -243,7 +253,7 @@ registerLookFrame({
       if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
         why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
         map.start(renderer, region, worn.filter((w) => !w.thing).map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position);
-        if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); }
+        wear ??= sandWear('look ground drift');
         if (!drift) { drift = new Drift(wear); scene.add(drift.group); }
         drift.touch(changes); still.drew(); changes = [];
       }
@@ -272,7 +282,7 @@ registerLookFrame({
     }
     u.uGroundOwn.value.z = skyline?.plainReady ? 0 : 1;
     if (v.stones > 0) {
-      if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
+      if (!stones) { tail = sandWear('look ground tail', true); stones = new GroundStones(tail); scene.add(stones.group); }
       stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
       do stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until); while (covered && map.ready && !stones.settled && performance.now() < until);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
