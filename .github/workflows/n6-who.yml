@@ -23,7 +23,7 @@ jobs:
         run: cargo clippy -p worldd --lib --test edit_served --locked -- -D warnings 2>&1 | tail -20
       - name: The rows of the undo
         if: ${{ !cancelled() }}
-        run: cargo test -p worldd --test edit_served --locked -- undo 2>&1 | grep -E "^test |test result|panicked|^error"
+        run: cargo test -p worldd --test edit_served --locked -- undo_named 2>&1 | grep -E "^test |test result|panicked|it says who|^error"
       - name: Without the mend
         if: ${{ !cancelled() }}
         run: |
