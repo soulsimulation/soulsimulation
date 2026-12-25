@@ -58,6 +58,7 @@ async function pair(k) {
 const stopAll = async () => { closeViewers(); for (const k of NAMES) if (seat[k]) await cli(k, ['quit']).catch(() => {}); if (w) await stopWorld(w).catch(() => {}); };
 const late = setTimeout(async () => { say('TIME IS UP'); await Promise.race([stopAll(), sleep(20_000)]); process.exit(1); }, Number(process.env.MINUTES ?? 85) * 60_000);
 let bad = 0;
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, async () => { say('told to stop', { sig }); over = true; await Promise.race([stopAll(), sleep(20_000)]); process.exit(1); });
 try {
   const { facts } = worldOf(world, dir);
   w = await startWorld({ facts, dir: join(dir, 'world'), history: true });
@@ -76,7 +77,7 @@ try {
   car = [...viewer.nodes.values()].find((n) => /open_car/.test(n.kind)).id;
   await viewer.until(() => seen.length > 0, 60_000);
   const { courseAt } = await import('replica');
-  const placed = (r, t) => { if (r.course) { try { const v = courseAt(r.course, BigInt(Math.floor(t))); return { x: Number(v[0]) / 1e6, z: Number(v[2]) / 1e6, yaw: Number(v[6]) / 180_000 * Math.PI }; } catch { /* not yet under way */ } } return { x: r.pos[0] / 1e6, z: r.pos[2] / 1e6, yaw: 2 * Math.atan2(r.rot[2], r.rot[0]) }; };
+  const placed = (r, t) => { if (r.course) { try { const v = courseAt(r.course, BigInt(Math.floor(t))); return { x: Number(v[0]) / 1e6, y: Number(v[1]) / 1e6, z: Number(v[2]) / 1e6, yaw: Number(v[6]) / 180_000 * Math.PI }; } catch { /* not yet under way */ } } return { x: r.pos[0] / 1e6, y: r.pos[1] / 1e6, z: r.pos[2] / 1e6, yaw: 2 * Math.atan2(r.rot[2], r.rot[0]) }; };
   const begun = (r, t) => { try { courseAt(r.course, BigInt(Math.floor(t))); return true; } catch { return false; } };
   // before a way begins it is still on the one before it, as the page draws it
   const placedOf = (rs, k, t) => { while (k > 0 && rs[k].course && rs[k - 1].course && !begun(rs[k], t)) k--; return placed(rs[k], t); };
@@ -87,13 +88,20 @@ try {
   for (const q of [['help', 'drive'], ['can', 'drive:the camp'], ['find', 'the pier'], ['find', 'the camp']]) say('asked', { words: q.join(' '), answer: JSON.stringify(await run('Ada', ...q)).slice(0, 700) });
 
   // --- what each Soul's mind does, as its help page says it
-  const goTo = async (k, p, near = 2.5) => { for (let n = 0; n < 5; n++) { const a = await run(k, 'walk', p.map(r1).join(','), '--wait'), at = where(k); if (at && at !== 'in the car' && off(at, p) < near) return true; if (!a.ok) say('walks not', { who: k, answer: code(a) }); await sleep(1500); } return false; };
-  const getsIn = async (k, how) => { for (let n = 0; n < 6; n++) { const a = await run(k, 'act', `${how}:${id}`, '--wait'); if (a.ok) return true; say('is not in', { who: k, how, answer: code(a) }); await run(k, 'act', `walk:${id}`, '--wait'); await sleep(1500); } return false; };
-  const getsOut = async (k) => { for (let n = 0; n < 8; n++) { const a = await run(k, 'act', 'rise', '--wait'); if (a.ok) return true; say('is not out', { who: k, answer: code(a) }); await sleep(1500); } return false; };
-  /** A rider's listener: told the car stands, it answers with the hour of it. */
-  const listens = (k, stop) => (async () => { const told = []; while (!over && !stop.done) { const a = JSON.stringify(await run(k, 'next', '--within', '20s')); if (/ride-stands/.test(a)) told.push({ at: Date.now(), words: a.slice(0, 400) }); else await sleep(300); } return told; })();
+  // With a listener open the client gives back at once what takes long or has no length, still running: then it waits on that.
+  const settled = async (k, a) => { for (let n = 0; n < 6 && a.stillRunning && a.sequence; n++) a = { sequence: a.sequence, ...(await run(k, 'receipt', String(a.sequence), '--wait')) }; return a.stillRunning ? { ok: false, code: 'still-running' } : a.phase === 'refused' ? { ...a, ok: false } : a; };
+  const act = async (k, ...words) => settled(k, await run(k, ...words, '--wait'));
+  const goTo = async (k, p, near = 2.5) => { for (let n = 0; n < 5; n++) { const a = await act(k, 'walk', p.map(r1).join(',')), at = where(k); if (at && at !== 'in the car' && off(at, p) < near) return true; if (!a.ok) say('walks not', { who: k, answer: code(a) }); await sleep(1500); } return false; };
+  const getsIn = async (k, how) => { for (let n = 0; n < 6; n++) { const a = await act(k, 'act', `${how}:${id}`); if (a.ok) return true; say('is not in', { who: k, how, answer: code(a) }); await act(k, 'act', `walk:${id}`); await sleep(1500); } return false; };
+  const getsOut = async (k) => { for (let n = 0; n < 8; n++) { const a = await act(k, 'act', 'rise'); if (a.ok) return true; say('is not out', { who: k, answer: code(a) }); await sleep(1500); } return false; };
+  // Everybody's listener is open the whole time, as an agent's is. What it brings is kept with the hour it came.
+  const heard = Object.fromEntries(NAMES.map((k) => [k, []]));
+  for (const k of NAMES) (async () => { while (!over) { const a = await cli(k, ['next', '--within', '60s']); for (const l of a.out.split('\n')) { try { const e = JSON.parse(l); if (e.kind) { heard[k].push({ at: Date.now(), kind: e.kind, what: e.what, words: l.slice(0, 400) }); writeFileSync(join(dir, 'heard.jsonl'), JSON.stringify({ at: r1((Date.now() - t0) / 1000), who: k, ...e }) + '\n', { flag: 'a' }); } } catch { /* nothing came */ } } await sleep(200); } })();
+  /** The driver sets off once `look` has both others at 0 m from it, the only sign it gives of who sits in the car. */
+  const seesAll = async (k) => { let words = ''; for (const end = Date.now() + 60_000; Date.now() < end; await sleep(1000)) { const a = await run(k, 'look'); words = `${a.ride} | near: ${(a.souls_near ?? []).join(', ')}`; if (NAMES.filter((n) => n !== k).every((n) => words.includes(`${n} (0 m)`))) return words; } return `NOT ALL: ${words}`; };
   const drives = async (round, driver, to, name) => {
-    const riders = NAMES.filter((k) => k !== driver), stop = { done: false }, ears = riders.map((k) => listens(k, stop)), from = Date.now(), inside = aboard();
+    const riders = NAMES.filter((k) => k !== driver), saw = await seesAll(driver), from = Date.now(), inside = aboard(); say('the driver sees', { round, words: saw });
+   
     check(inside.length === 3, `all three sit in it before it sets off for ${name}: ${inside.join(', ')}`, round);
     let end = null, again = 0;
     for (; again < 4 && !end; again++) {
@@ -103,7 +111,7 @@ try {
       if ((r.reason ?? r.receipt?.reason) === 'completed') end = r;
     }
     const to_ = Date.now(); check(!!end, `the driver's act for ${name} ends completed (tries: ${again})`, round);
-    return { name, from, to: to_, tries: again, riders, heard: async () => { stop.done = true; return Promise.all(ears); } };
+    return { name, from, to: to_, tries: again, riders };
   };
 
   /** What the car did between two moments, from its courses. */
@@ -121,7 +129,7 @@ try {
     const during = sits.filter((s, i) => s.us <= rows[end]?.t && (sits[i + 1]?.us ?? Infinity) >= rows[Math.max(0, first)]?.t).map((s) => s.inside), share = ([m, r, l]) => ({ metres: Math.round(m), rightOfMiddle: m ? `${(100 * r / m).toFixed(1)} %` : null, inLane: m ? `${(100 * l / m).toFixed(1)} %` : null });
     const m = rows.reduce((s, r) => s + r.d, 0), t = (rows[end]?.t - rows[first]?.t) / 1e6, far = rows.reduce((a, b) => (b.d > a.d ? b : a)), bend = rows.reduce((a, b) => (b.w > a.w ? b : a));
     const out = { drive: d.name, setsOffAfterS: r1((rows[first]?.t - from) / 1e6), seconds: r1(t), metres: Math.round(m), mean: r1(m / t), highway: share(on.highway), streets: share(on.streets), openGroundM: Math.round(open), left8mAt: leftAt, standsOnTheWay: stands, longestStandS: Math.max(0, ...stands.map((s) => s.s)), biggestStepMm: Math.round(far.d * 1000), biggestTurnDeg: r1(bend.w), stepAt: [r1(far.x), r1(far.z)], turnAt: [r1(bend.x), r1(bend.z)], aboard: during, startsUs: rows[first]?.t, endsUs: rows[end]?.t };
-    say('COUNTED', { round, ...out }); writeFileSync(join(dir, `round-${round}-${d.name.replace(/\W+/g, '-')}.json`), JSON.stringify(rows.map((r) => [r.t, +r.x.toFixed(3), +r.z.toFixed(3), +r.yaw.toFixed(4)])));
+    say('COUNTED', { round, ...out }); writeFileSync(join(dir, `round-${round}-${d.name.replace(/\W+/g, '-')}.json`), JSON.stringify(rows.map((r) => [r.t, +r.x.toFixed(3), +r.z.toFixed(3), +r.yaw.toFixed(4), +r.y.toFixed(3)])));
     check(during.length === 1 && during[0] === NAMES.join(','), `all three sit in it all the way to ${d.name}: ${during.join(' | ')}`, round);
     check(out.longestStandS <= 10, `no stand over 10 s on the way to ${d.name}: ${out.longestStandS} s`, round);
     // 9 m/s are 450 mm in 50 ms; at 9 m/s in a bend of 40 m it turns 0.6 degrees, in its tightest circle at 3 m/s 1.9
@@ -134,17 +142,22 @@ try {
   for (let round = 1; round <= ROUNDS; round++) {
     const driver = NAMES[(round - 1) % 3], riders = NAMES.filter((k) => k !== driver), began = Date.now(), before = wrong.length, sum = [];
     say('ROUND', { round, driver, wish: 'drive to Bombay Beach, get out at the pier, come back' });
-    const allIn = async (where_) => { const t = Date.now(); await getsIn(driver, 'ride'); await Promise.all(riders.map((k) => getsIn(k, 'board'))); await sleep(700); check(aboard().length === 3, `all three are in at ${where_}, ${r1((Date.now() - t) / 1000)} s after the first`, round); };
+    const allIn = async (where_) => { const t = Date.now(); await getsIn(driver, 'ride'); await Promise.all(riders.map((k) => getsIn(k, 'board'))); await sleep(700); check(aboard().length === 3, `all three are in at ${where_}, ${r1((Date.now() - t) / 1000)} s after the call`, round); };
     const allOut = async (d, where_, wish) => {
-      const told = await d.heard(), stood = Date.now();
-      for (const [i, k] of d.riders.entries()) say('told that it stands', { round, who: k, times: told[i].length, last: told[i].at(-1) ? r1((told[i].at(-1).at - d.to) / 1000) : null, words: told[i].at(-1)?.words });
-      const outs = await Promise.all(NAMES.map(getsOut)); check(outs.every(Boolean) && !aboard().length, `everybody gets out at ${where_}`, round);
+      // The driver gets out once its act has ended; a rider once its listener says that the car stands, after 40 s in any case.
+      const stood = Date.now(), outs = await Promise.all(NAMES.map(async (k) => {
+        if (k !== d.riders[0] && k !== d.riders[1]) return getsOut(k);
+        let e = null; for (const end = Date.now() + 40_000; Date.now() < end && !e; await sleep(200)) e = heard[k].find((x) => x.what === 'ride-stands' && x.at > d.to - 3000);
+        say('told that it stands', { round, who: k, afterS: e ? r1((e.at - d.to) / 1000) : null, words: e?.words.slice(0, 260) }); check(!!e, `${k} is told that the car stands at ${where_}`, round);
+        return getsOut(k);
+      }));
+      check(outs.every(Boolean) && !aboard().length, `everybody gets out at ${where_}`, round);
       const there = await Promise.all(NAMES.map((k) => goTo(k, wish[k])));
       for (const [i, k] of NAMES.entries()) { const p = where(k); check(there[i], `${k} is where it wants to be at ${where_}: ${p && p !== 'in the car' ? `${r1(off(p, wish[k]))} m off` : p}`, round); }
-      say('out', { round, at: where_, seconds: r1((Date.now() - stood) / 1000), car: [r1(nowCar().x), r1(nowCar().z)], walkedAtMost: Math.max(...NAMES.map((k) => r1(off(nowCar(), wish[k])))) });
+      say('out', { round, place: where_, seconds: r1((Date.now() - stood) / 1000), car: [r1(nowCar().x), r1(nowCar().z)], walkedAtMost: Math.max(...NAMES.map((k) => r1(off(nowCar(), wish[k])))) });
     };
-    await allIn('the camp');
-    { const d = await drives(round, driver, 'Bombay Beach', 'Bombay Beach'); await d.heard(); sum.push(count(round, d)); }
+    await allIn('the camp'); if (round === 1) say('inspect the full car', { answer: JSON.stringify(await run('Bo', 'inspect', id)).slice(0, 1500) });
+    { const d = await drives(round, driver, 'Bombay Beach', 'Bombay Beach'); sum.push(count(round, d)); }
     { const d = await drives(round, driver, 'the pier', 'the pier'); const c = nowCar(); await allOut(d, 'the pier', WISH); sum.push(count(round, d)); say('the car at the pier', { round, stands: [r1(c.x), r1(c.z)], fromTheWalkers: r1(off(c, WISH.Ada)) }); }
     await sleep(12_000);
     await run(driver, 'say', `${riders.join(' and ')}, I am driving back to the camp now, please get in.`);
