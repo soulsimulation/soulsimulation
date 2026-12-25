@@ -5561,7 +5561,14 @@ impl Engine {
         // are enough for a part, each part says.
         let least: usize = roles.iter().map(|r| r.least).sum();
         if members.len() < least {
-            return Err(missing());
+            let more = least - members.len();
+            return Err(refusal(
+                CREW_MISSING,
+                format!(
+                    "{least} take it apart together, {} here; next: {more} more join",
+                    members.len()
+                ),
+            ));
         }
         let one = free.first().copied().or(members.first());
         let (ground, _) = stands(c, one.ok_or_else(missing)?.body)?;
@@ -5621,7 +5628,9 @@ impl Engine {
                     free,
                 );
             }
-            let hands = free.get(..load.crew as usize).ok_or_else(missing)?;
+            let hands = free
+                .get(..load.crew as usize)
+                .ok_or_else(|| too_few_free(part, load.crew, free.len()))?;
             if hands.len() != 2 {
                 return Err(refusal(
                     "member.part-by-more",
@@ -5868,10 +5877,11 @@ impl Engine {
         (ground, part, slot): (Id, Id, u64),
         free: &[&Member],
     ) -> R<Work> {
-        let missing = || refusal("member.crew-missing", "waiting for the required members");
         let needs = self.standing_crew(tree, part).ok_or_else(invalid_station)?;
         let Some((crew, holds)) = self.holding_crew(tree, activity, part) else {
-            let hands = free.get(..2).ok_or_else(missing)?;
+            let hands = free
+                .get(..2)
+                .ok_or_else(|| too_few_free(part, 2, free.len()))?;
             let places = self.holder_places(tree, c, (ground, plan), (part, slot), hands, None)?;
             return Ok((Some((part, slot)), places));
         };
@@ -5894,7 +5904,7 @@ impl Engine {
         let hands = free.get(..1).ok_or_else(|| {
             let part = show(part);
             refusal(
-                "member.crew-missing",
+                CREW_MISSING,
                 format!("{part} is taken down by {needs} together, {joined} has hold of it and nobody else has free hands; next: 1 more join, or who holds it leaves"),
             )
         })?;
@@ -6249,6 +6259,16 @@ fn step_crew(load: &Load, raise: Option<&Raise>) -> u64 {
 
 /// The name of a refusal for want of free members.
 const CREW_MISSING: &str = "member.crew-missing";
+
+/// `part` waits for `takes` who have their hands free together, and only `free` have.
+fn too_few_free(part: Id, takes: u64, free: usize) -> Refusal {
+    let part = show(part);
+    let more = takes.saturating_sub(free as u64);
+    refusal(
+        CREW_MISSING,
+        format!("{part} is taken out by {takes} together, {free} with free hands; next: {more} more join"),
+    )
+}
 
 /// `part` takes `takes` at once. Of the `members`, `held` hold up what the work has to brace first (#10180).
 fn crew_short(part: Id, takes: u64, (members, held): (usize, usize)) -> crate::assembly::Stated {
