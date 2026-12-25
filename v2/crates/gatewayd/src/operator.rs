@@ -69,16 +69,18 @@ async fn asked(directory: &str, ask: Ask<'_>) -> Result<(Id, u64), Refused> {
     let (auth, body) = match ask {
         Ask::Principal(p) => (
             String::new(),
-            format!("{{\"principal\":\"{}\"}}", crate::creator::principal_text(p)),
+            format!(
+                "{{\"principal\":\"{}\"}}",
+                crate::creator::principal_text(p)
+            ),
         ),
         Ask::Session(s) => match s.strip_prefix("test:") {
             Some(name) if crate::creator::is_test_name(name) => {
                 (String::new(), format!("{{\"test_person\":\"{name}\"}}"))
             }
-            None if !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic()) => (
-                format!("authorization: Bearer {s}\r\n"),
-                "{}".to_owned(),
-            ),
+            None if !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic()) => {
+                (format!("authorization: Bearer {s}\r\n"), "{}".to_owned())
+            }
             _ => return Err(refused),
         },
     };

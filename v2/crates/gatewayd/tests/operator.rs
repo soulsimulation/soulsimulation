@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use directoryd::accounts::{operators, principal_from_text, serve, store::Store as Accounts};
-use directoryd::directory::store::{Memory, Store};
 use directoryd::directory::Directory;
+use directoryd::directory::store::{Memory, Store};
 use directoryd::worlds::list::Worlds;
 use futures_util::{SinkExt, StreamExt};
 use gatewayd::creator::{self, Exchange};
@@ -21,7 +21,7 @@ use gatewayd::token::{Grant, REFUSED, Token, Tokens};
 use gatewayd::{Gateway, Log, resume, socket};
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode};
-use replica::ids::{Id, Scope};
+use replica::ids::{Id, Scope, Version};
 use replica::intents::{Hello, Intent, PROTOCOL};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -183,7 +183,13 @@ fn intent(actor: Actor, sequence: u64, verb: &str, body: Option<Id>) -> Message 
         target: None,
         parameters: BTreeMap::new(),
         sequence,
-        basis: Value::Uint(0),
+        basis: Version {
+            lineage: Scope([7; 16]),
+            zone: Id::new(Scope([7; 16]), 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
         expiry: i64::MAX,
         resources: Vec::new(),
         fallbacks: Vec::new(),
@@ -305,12 +311,13 @@ async fn an_operators_sign_in_ends_with_the_role_or_when_nobody_can_say() {
         } else {
             site.take(&ada);
         }
-        let begun = std::time::Instant::now();
-        while gw.tokens.read().unwrap().stored().count() > 1 {
-            assert!(begun.elapsed() < AGAIN * 2, "unreachable {unreachable}");
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        println!("unreachable {unreachable}: ended after {:?}", begun.elapsed());
+        let ended = async {
+            while gw.tokens.read().unwrap().stored().count() > 1 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let ended = tokio::time::timeout(AGAIN * 2, ended).await;
+        assert!(ended.is_ok(), "unreachable {unreachable}: it goes on");
         // The socket it left open does nothing more: it is told so and closed.
         let edit = replica::edit::wire::VERB;
         let id = replica::operator::of_principal(ada.1).unwrap();

@@ -4579,7 +4579,9 @@ impl Clock {
                     let (mut edits, older) = self.history.told(before, edit::kept::EDITS_MOST);
                     // An operator of the site is not told what is in a closed container, only that there is more.
                     if replica::operator::acts(actor) {
-                        edits.iter_mut().for_each(edit::kept::Edit::leave_closed_out);
+                        edits
+                            .iter_mut()
+                            .for_each(edit::kept::Edit::leave_closed_out);
                     }
                     Answer::Kept {
                         actor,
