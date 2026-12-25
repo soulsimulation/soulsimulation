@@ -565,10 +565,7 @@ async fn serve(
     }
 
     // An operator of the site has no inbox here.
-    let inbox = gw
-        .inbox
-        .get()
-        .filter(|_| !replica::operator::acts(actor));
+    let inbox = gw.inbox.get().filter(|_| !replica::operator::acts(actor));
     let mut inbox_changes = inbox.map(|inbox| inbox.changes());
     if let Some(inbox) = inbox
         && let Some(t) = &token
