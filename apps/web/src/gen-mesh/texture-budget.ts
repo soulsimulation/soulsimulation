@@ -15,10 +15,9 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { arrivalGate } from './lazy-assets.ts';
-import { shrunkTo } from './model-pictures.ts';
+import { isShrunk, shrunkTo } from './model-pictures.ts';
+import { CAP, FULL } from './picture-sizes.ts';
 
-const FULL = typeof location !== 'undefined' && new URLSearchParams(location.search).get('tex') === 'full';
-const CAP: Record<string, number> = { map: 1024, emissiveMap: 1024, normalMap: 512, roughnessMap: 512, metalnessMap: 512, aoMap: 512, bumpMap: 512, alphaMap: 1024 };
 const SLOTS = Object.keys(CAP);
 
 /** One LiveWorld mount. Released tokens deliberately lose their scene and renderer references, even when an asset
@@ -107,6 +106,7 @@ export async function fitTextures(g: GLTF): Promise<void> {
   await Promise.all([...want].map(async ([t, cap]) => {
     const im = t.image as ImageBitmap | HTMLImageElement | undefined;
     const w = im?.width ?? 0, h = im?.height ?? 0;
+    if (isShrunk(t)) { remember(t, g); return; }   // by the download worker, as it decoded it (asset-fetch.ts); other files may wear it too
     if (!w || !h || Math.max(w, h) <= cap) return;
     const k = cap / Math.max(w, h);
     const rw = Math.max(1, Math.round(w * k)), rh = Math.max(1, Math.round(h * k));
