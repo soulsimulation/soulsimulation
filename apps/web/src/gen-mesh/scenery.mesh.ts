@@ -572,10 +572,10 @@ void main(){
   float there = seaThere(); if (vWater.x >= 0.0) c = mix(vColor, vWater, there) * mix(uGroundLit, vec3(uLight), there);` : ''}
 ${relief ? `  vec3 air = uHaze * uLight;
   if (dot(vStands, vStands) > 0.01) {
-    // rock under the sun shows the colour of the land it stands in, in its own shade the colour the world gives the range; the air
+    // rock under the sun shows the colour of the land it stands in (never brighter than the sky, however pale the world has it), in its own shade the colour the world gives the range; the air
     // before it has something of the sky low down, as that is just now
     vec3 n = normalize(vStands); float grey = dot(vColor, vec3(0.2126, 0.7152, 0.0722));
-    c = vColor * uSkyLit * (0.38 + 0.42 * n.y) + (0.3 * vColor + 1.6 * uRock * grey) * uSunFar * max(dot(n, uSunAt), 0.0);
+    c = vColor * uSkyLit * (0.38 + 0.42 * n.y) + (0.3 * vColor + uRock * grey * 3.75 / (1.0 + 14.7 * grey)) * uSunFar * max(dot(n, uSunAt), 0.0);
     if (uFarReach > 0.0) air = mix(air, farSky(vFarTo), 0.15);
   }
 ` : ''}  // the long-range haze, then the scene's own air (the same exp² fog as every lit thing, up to the view's reach)
