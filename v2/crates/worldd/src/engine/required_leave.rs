@@ -18,7 +18,7 @@ pub(in crate::engine) struct Departures {
 
 /// Why there is no walk back for a crew, of the reasons a Soul can do something about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NoBack {
+pub(super) enum NoBack {
     /// A body outside the crew stands where the load would come down there.
     Taken,
     /// The load would not rest there either: the set-down planned there is refused, by this name.
@@ -755,7 +755,7 @@ impl Engine {
     /// the load's heading there. The crew's ends, and every other holder, are carried there by the one turn and shift on
     /// the plan that takes the load from where it is held to where it lay; each one's straight way there must be ground
     /// it may stand on. None otherwise; nothing is searched.
-    fn place_back(
+    pub(super) fn place_back(
         &self,
         t: &Tree,
         b: &crate::bodies::Bodies,
