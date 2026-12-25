@@ -23,7 +23,7 @@ function fake(seen: (scene: THREE.Scene) => void) {
   let target: unknown = 'page';
   const r = { toneMappingExposure: 1.4, autoClear: false, shadowMap: { autoUpdate: false, needsUpdate: true }, clear: 0x123456, alpha: 0.5, coordinateSystem: THREE.WebGLCoordinateSystem,
     renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) },
-    copyTextureToTexture() {}, getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; },
+    copyTextureToTexture() {}, getPixelRatio: () => 1, getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; },
     getClearColor(c: THREE.Color) { return c.setHex(this.clear); }, getClearAlpha() { return this.alpha; }, setClearColor(c: THREE.Color | number, a: number) { this.clear = typeof c === 'number' ? c : c.getHex(); this.alpha = a; },
     render: (scene: THREE.Scene) => { if (scene.children.length > 1) seen(scene); } };
   return r as unknown as typeof r & THREE.WebGLRenderer;
