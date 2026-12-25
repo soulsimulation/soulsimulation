@@ -168,6 +168,20 @@ impl Seek {
         None
     }
 
+    /// What the search came to, for the tests' own print.
+    #[cfg(test)]
+    pub(super) fn why(&self) -> String {
+        let stage = match &self.stage {
+            Stage::Joined(_) => "joined".to_owned(),
+            Stage::Near(_) => "near".to_owned(),
+            Stage::Way(l) => format!("line {:?}", l.at.iter().map(|p| p.map(|v| v / 10_000)).collect::<Vec<_>>()),
+        };
+        format!(
+            "tries left {} of {TRIES_MOST}, since {} of {STUCK}, lines {} of {LINES}, asked {} of {ASKS_MOST}, read {} of {BLOCKS_MOST}, came {:?}, {stage}",
+            self.tries, self.since, self.lines, self.asked, self.blocks.read, self.came
+        )
+    }
+
     fn none(&self, near: Option<Xz>) -> Found {
         if self.cut {
             Found::Unsure(near)
