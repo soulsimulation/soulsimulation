@@ -3203,12 +3203,14 @@ mod tests {
         let zone = b.h.zone;
         let id = |n: u64| Id::new(zone.scope(), 9_990_000 + n).unwrap();
         let (crate_, inside, open, tie) = (id(1), id(2), id(3), id(4));
+        let group = id(11);
         b.apply(vec![changes(
             zone,
             vec![
                 make(crate_, BOX, pose(zone, None)),
                 make(inside, THING, pose(crate_, Some(1))),
                 make(open, THING, pose(zone, None)),
+                make(group, replica::audience::AUDIENCE_KIND, pose(open, None)),
                 link(tie, "souls:owns", [open, inside]),
             ],
         )]);
@@ -3276,6 +3278,12 @@ mod tests {
             ),
             ("moved", vec![moved(open, zone, pose(zone, None))], Ok(())),
             ("out of it", vec![Change::Remove { node: inside }], not_open),
+            (
+                "a group elsewhere",
+                vec![moved(group, open, pose(zone, None))],
+                not_open,
+            ),
+            ("a group away", vec![Change::Remove { node: group }], not_open),
             (
                 "the container",
                 vec![Change::Remove { node: crate_ }],

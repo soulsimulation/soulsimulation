@@ -20,7 +20,8 @@
 //!   edit, undo and redo passes it, a check alone too, and an effect of a sort that no edit writes is refused. An
 //!   operation nobody thought of here is held to the same rules by what it writes.
 //! - **Whole things.** What an undo or a redo brings back or takes away whole goes with its fields, its ties and what it
-//!   holds, as it was ([`At::Whole`]). Nothing that an edit makes new is let off so.
+//!   holds, as it was ([`At::Whole`]): a ring that the creator took out of a chest and the chest that it took away in the
+//!   same edit come back together, the ring in the chest. Nothing that an edit makes new is let off so.
 
 use super::{BODY_OF, Closed, MOST_ABOVE, OWNS, Rule, learn_tree, soul_of};
 use replica::audience::AUDIENCE_KIND;
@@ -73,7 +74,8 @@ impl Rights {
         }
     }
 
-    /// Whether `field` is the lock of a thing that goes by the entry of `kind`.
+    /// Whether `field` is the lock of a thing that goes by the entry of `kind`, in any of the revisions the world has: one
+    /// that uses the number for something else is left alone there too.
     fn locks(&self, kind: &str, field: u64) -> bool {
         self.locks
             .get(plain(kind))
@@ -182,6 +184,12 @@ const BODY: &str = "souls:body";
 fn is_body(tree: &Tree, id: Id) -> bool {
     let node = tree.handle(id).and_then(|h| tree.node(h));
     node.is_some_and(|n| plain(n.kind().as_str()) == BODY) || soul_of(tree, id) != id
+}
+
+/// Whether `id` is a group that things are shown to ([`replica::audience`]).
+fn is_group(tree: &Tree, id: Id) -> bool {
+    let node = tree.handle(id).and_then(|h| tree.node(h));
+    node.is_some_and(|n| plain(n.kind().as_str()) == AUDIENCE_KIND)
 }
 
 /// `id` and what it is in, the nearest first.
@@ -414,6 +422,8 @@ impl Closed {
             Write::Itself(at) | Write::Into(at) | Write::Field(at, ..) if hidden(at) => {
                 Some(NOT_OPEN)
             }
+            // A group stands in the thing whose own it is: moved or gone, it would be other people's, or nobody's.
+            Write::Itself(At::There(id)) if is_group(tree, *id) => Some(NOT_OPEN),
             Write::Itself(At::There(id)) => of_a_body(tree, *id).then_some(RIGHTS),
             Write::Into(At::There(id)) if self.holds(tree, *id) => Some(NOT_OPEN),
             Write::Into(At::There(id)) => of_a_body(tree, *id).then_some(RIGHTS),
