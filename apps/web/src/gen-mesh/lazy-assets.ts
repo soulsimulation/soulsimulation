@@ -150,7 +150,7 @@ if (typeof window !== 'undefined') (window as unknown as { __arrivalGate?: unkno
 /** A model is in the scene (or its placeholder, when it failed): it no longer holds the arrival card. */
 export function assetShown(sha: string) { const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if ((planned || late) && !eagerLeft.size && !lateLeft.size) notifyGate(); }
 /** Whether the card is still up and may wait for more (planLate). */
-export const lateModels = () => LAZY && !PHONE && !!eager && !cardGone && performance.now() < Math.min(gateUntil, lateUntil);
+export const lateModels = () => qs.get('latewait') !== '0' && LAZY && !PHONE && !!eager && !cardGone && performance.now() < Math.min(gateUntil, lateUntil);
 /** #10759: things a creator placed since the world began are not in the snapshot planEager plans from; they come with the
  *  stream just after it. So a camp made of nothing else opened as bare ground. Called with them before they are drawn: the
  *  models the first view shows (over 50 of 1080 lines tall, the largest first) join the eager set, as far as its bytes go,

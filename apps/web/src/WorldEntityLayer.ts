@@ -125,6 +125,7 @@ export class WorldEntityLayer {
   readonly group = new THREE.Group();
   active = false;
   /** The view the page opens on: the address's own, else worked out when things placed since the world began come (#10759). */
+  private trialLater: Entity[] | null = null;
   private opening: { eye: readonly number[]; target: readonly number[] } | null = null;
   /** The first build is under way (start): nothing to draw or diff yet. */
   building = false;
@@ -659,6 +660,9 @@ export class WorldEntityLayer {
       if (!got || signal.aborted) return; const r = got.response; noteSnapshotVersion(r.headers.get('x-moderation-version')); snap = got.snap as unknown as EntitySnapshot;
       ageNow(snap, r); }}} catch { onSnapshot?.(); return; }
     if (signal.aborted || snap.contract !== 'world/1') return;
+    // TRIAL ONLY (#10759), ?later=1: the world as if its models had been placed after it began: taken out of the first scene, handed in as the stream does
+    if (new URLSearchParams(location.search).get('later') === '1') { const kinds = new Map(snap.defs.flatMap((d) => [[d.ref, d], ['sha:' + d.hash, d]] as [string, StoredDef][])), parents = new Set(snap.entities.map((e) => e.in.parent)), makes = new WorldModel({ constants: snap.constants, seed: 'x' } as never); for (const [k, d] of kinds) makes.defs.set(k, d);
+      this.trialLater = snap.entities.filter((e) => e.in.parent === 'world' && !parents.has(e.id) && makes.resolvedDef(e.def)?.make.kind === 'mesh'); const out = new Set(this.trialLater); snap = { ...snap, entities: snap.entities.filter((e) => !out.has(e)) }; console.info('TRIAL later', this.trialLater.length); }
     noteUploadSizes(snap.assetBytes);   // CDN4
     if (snap.ground && largeGround(snap.ground.extent)) void loadFarGround();
     // Keep the old model visible until all new records exist; aborting a sliced load cannot publish half a world.
@@ -797,6 +801,7 @@ export class WorldEntityLayer {
     this.depictedTick = depictedTick;
     if (this.immutable || !this.model || this.building || this.filling) return;
     for(const m of msgs)if(m.kind==='world-diff'&&typeof m.seq==='number')this.bufferedSeq=Math.max(this.bufferedSeq,m.seq);
+    if (this.trialLater) { const upserts = this.trialLater; this.trialLater = null; performance.mark('trial-later'); this.applyDiff({ type: 'edge', kind: 'world-diff', seq: this.seq, inPlace: upserts.map((e) => e.id), diff: { upserts, removes: [], defs: [], tiles: [] } }); }
     this.hands(depictedTick);
     for (const m of msgs) {
       // CE8: attention hints keep the current rev; the sites layer parses each message once.
