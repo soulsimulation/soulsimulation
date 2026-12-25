@@ -8126,7 +8126,8 @@ impl Assembly {
     }
 
     /// The places of `plan` to be tried again (#8717 part 1b) are passed over no more: one whose named thing is gone
-    /// or is not where it was (its parent, slot or pose), one whose body in the way (part 2) is gone or stands
+    /// or is not where it was (its parent, slot or pose; #6503: any of those in its way, but in the hands of a crew of
+    /// `plan`), one whose body in the way (part 2) is gone or stands
     /// [`MOVED_OFF`] or more from where it stood (`body_at`: where a body stands now), and any when a member has joined
     /// since (`joins`: the build's members now). Ordinary waits naming no thing at rest expire after a minute.
     /// A closed way is tried again when something at rest nearby moves outside the crew's work, or another
@@ -8165,9 +8166,17 @@ impl Assembly {
                 || (s.about.as_ref()).is_some_and(|a| {
                     now >= a.since + TRIED_AFTER_A_MOVE && a.stepped(joins, body_at)
                 });
-            // #6503: each of the things a part would tip over there counts by itself, whoever moved it.
-            let also = (s.also.iter()).any(|(t, was)| rested(tree, *t) != *was);
-            let moved = gone || also || thing && !s.lifted || off.is_some_and(|b| !member(b));
+            // #6503: each of the things a part would tip over there counts by itself. One that a crew of this build has in
+            // its hands does not: the place is open to that one ([`Assembly::skipped_with`]), and were it opened to all,
+            // two parts each in the other's way would be carried there in turns for good.
+            let ours = |now: Option<Rested>| now.and_then(crew).is_some_and(|(p, _)| p == plan);
+            let also = (s.also.iter()).any(|(t, was)| {
+                let now = rested(tree, *t);
+                now != *was && !ours(now)
+            });
+            // What is named is one of them there, and counts as they do.
+            let named = thing && !s.lifted && s.also.is_empty();
+            let moved = gone || also || named || off.is_some_and(|b| !member(b));
             s.stepped = stepped;
             if stepped {
                 s.again.get_or_insert(now + TRIED_AGAIN_AFTER);
@@ -8445,6 +8454,68 @@ mod tests {
         pass(&mut w, &here.tree, (&[moves], &[moves]), Some(brought));
         let shut = |part| w.asm.skipped_with(plan, slot, part).is_some();
         assert_eq!((shut(brought), shut(moves)), (true, false));
+    }
+
+    /// #6503: two like parts, each lying where the other would be laid down. That a crew of the build has the other one in
+    /// its hands opens the place to nobody else, whether that one is named or only watched: each is brought once, and then
+    /// the build says what lies there and lifts neither. In the hands of anybody else it does open the place.
+    #[test]
+    fn i6503_two_parts_in_each_others_way_are_each_brought_once() {
+        use replica::effects::{Body, Change, ChangeRec, Rest};
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        for is_named in [true, false] {
+            let mut w =
+                PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+            let (plan, slot, crew) = (w.ground, 7, w.crew);
+            let (first, other, third) = (w.holders[0], w.asm.held[&crew], w.stranger);
+            let joins = std::collections::BTreeSet::from([w.bodies[0]]);
+            let pass = |asm: &mut Assembly, tree: &Tree, brought, named: Id, watch: Watched| {
+                let reason = Stated {
+                    refusal: refusal("carry.unbalanced", "it would tip".to_owned()),
+                    tested: Some(Tested::AtRest {
+                        thing: Some(named),
+                        loose: true,
+                    }),
+                };
+                let lies = (&[named][..], watch, Some(brought));
+                asm.skip_lying(tree, (plan, slot), reason, joins.clone(), lies, 0)
+            };
+            let open = |asm: &mut Assembly, tree: &Tree| {
+                asm.retry_skipped(tree, plan, &joins, &|_| None, 100 * TRIED_AGAIN_AFTER);
+                asm.skipped(plan, slot).is_none()
+            };
+            // The other as it lay there, before a crew took it up.
+            let lay = Some((Some(w.ground), None, Vec3::ZERO, Quat::IDENTITY));
+            let watch = vec![(other, lay), (third, rested(&w.tree, third))];
+            let named = if is_named { other } else { third };
+            pass(&mut w.asm, &w.tree, first, named, watch.clone());
+            assert!(open(&mut w.asm, &w.tree), "a crew of no build has it");
+            let goal = ChangeRec {
+                change: Change::Set {
+                    node: crew,
+                    field: sim::activity::carry::F_GOAL,
+                    to: replica::encode::Value::Array(vec![
+                        plan.to_value(),
+                        replica::encode::Value::Uint(slot),
+                    ]),
+                    by: None,
+                },
+                rest: Rest::new(),
+            };
+            let goal = (crew, Audience::Everyone, Body::Changes(vec![goal]));
+            (w.asm.seating.write(&mut w.tree, w.now, vec![goal])).expect("the goal");
+            pass(&mut w.asm, &w.tree, first, named, watch);
+            assert!(!open(&mut w.asm, &w.tree), "a crew of this build has it");
+            let shut = |asm: &Assembly, part| asm.skipped_with(plan, slot, part).is_some();
+            assert_eq!((shut(&w.asm, first), shut(&w.asm, other)), (true, false));
+            // It would tip there too, for the first lies there.
+            let watch = vec![(first, rested(&w.tree, first))];
+            let said = pass(&mut w.asm, &w.tree, other, first, watch);
+            let until = format!("until {} is moved or a member joins", show(first));
+            assert!(said.detail.contains(&until), "{}", said.detail);
+            assert!(!open(&mut w.asm, &w.tree), "nothing has moved");
+            assert_eq!((shut(&w.asm, first), shut(&w.asm, other)), (true, true));
+        }
     }
 
     #[test]
