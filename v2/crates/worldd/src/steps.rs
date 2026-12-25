@@ -16,6 +16,9 @@ pub(super) use lies_there::Lies;
 mod who_carries;
 pub(super) use who_carries::Failed;
 use who_carries::Whose;
+#[path = "engine/lies_above.rs"]
+pub(crate) mod lies_above;
+use lies_above::lies_above;
 
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
@@ -2754,6 +2757,7 @@ impl Engine {
         self.choices.0.retain(|a, _| active(a));
         self.hand_ups.retain(|a, _| active(a));
         self.failed.retain(live);
+        self.fetches.retain(|a| self.activities.started(*a), now);
         self.hand_up_plans
             .retain(|plan| live.handle(*plan).is_some());
         self.beside.retain(|a, _| self.carries.contains_key(a));
@@ -3158,8 +3162,10 @@ impl Engine {
                     // alike for a wide or a tall one.
                     if self.hand_up_plans.found_none() && self.hand_up_plans.asks_others(plan, now)
                     {
-                        let all: Vec<_> =
-                            free.iter().map(|m| hand_up::frame_of(c, m.body)).collect();
+                        // Of those who may go up, the narrowest and then the lowest first, but who reaches less than
+                        // most after all others.
+                        let of = |m: Id| (hand_up::is_short(b, m), hand_up::frame_of(c, m));
+                        let all: Vec<_> = free.iter().map(|m| of(m.body)).collect();
                         let mut other = None;
                         for order in hand_up::orders(&all) {
                             if self.hand_up_plans.waits() {
@@ -3213,8 +3219,9 @@ impl Engine {
                     let handed = |next: &Result<Work, _>| {
                         let (job, places) = next.as_ref().ok()?;
                         let (part, slot) = (*job)?;
-                        let goes = self.handed_up(&tree, b, (plan, slot), part, &members)?;
                         let below = places.iter().filter(|p| Some(p.0) == site).count();
+                        let who: Vec<Id> = free.iter().take(places.len()).map(|m| m.body).collect();
+                        let goes = self.handed_up(&tree, b, (plan, slot), part, (below, &who))?;
                         Some((goes.lies, below))
                     };
                     let hung = handed(&next);
@@ -3370,6 +3377,22 @@ impl Engine {
                     if let Some(planned) = self.hand_ups.get_mut(&activity) {
                         planned.down.extend(over.iter().map(|m| m.body));
                     }
+                }
+            }
+            // Nor is anybody idle up there in the way of a part that lies there and is fetched down.
+            if child.is_none()
+                && let Some((part, _)) = job
+                && let Some(ground) = site
+                && lies_above(&tree, part, (plan, ground))
+            {
+                let mut over: Vec<&Member> = free.iter().skip(places.len()).copied().collect();
+                over.retain(|m| {
+                    let up = stands(c, m.body).is_ok_and(|(on, _)| on_build(&tree, plan, on));
+                    up && !c.carried(m.body) && self.fetches.sent_down(part, m.body)
+                });
+                if !over.is_empty() {
+                    let steps = self.stand_back(&tree, b, (activity, plan), &over, now);
+                    self.step_clears.extend(steps);
                 }
             }
             // No place left to fill and nobody in a crew of it any more: the build is finished, and its members stand
@@ -3847,6 +3870,7 @@ impl Engine {
         if self.asm.as_ref().is_none_or(passed) {
             return Ok(vec![]);
         }
+        let up = lies_above(tree, stock, (plan, ground)) || on_build(tree, plan, ground);
         // Where the part passes as it is lifted: none where that is not known, as on another floor than its crew's.
         let front = self.activities.members(crew).and_then(|m| m.first());
         let rise = || {
@@ -3856,7 +3880,7 @@ impl Engine {
             let load = self.loads.get(plain(n.kind().as_str()))?;
             let way = lift_room::rise(load, (at.position, at.orientation), feet.y)?;
             let way = carry_room::Sweep::new(load, load.held().ok()?, way)?;
-            (on == ground).then_some(way)
+            (on == ground && !up).then_some(way)
         };
         let rise = rise();
         // (nobody free is in a place)
@@ -3892,7 +3916,23 @@ impl Engine {
             .map(|(id, _)| id)
             .or_else(|| on_floor_of(tree, stock, others.filter_map(foot)));
         let clear = sent.and_then(|(_, place)| place);
+        let kept_off = self.fetches.gives_up(crew, now);
         let asm = self.asm.as_mut().ok_or_else(invalid_station)?;
+        if on.is_none()
+            && let Some(refusal) = kept_off
+        {
+            let empty = Value::Array(vec![]);
+            let clear = vec![(carry::F_GOAL, empty.clone()), (carry::F_LOAD, empty)];
+            self.set_goal(tree, now, crew, clear)?;
+            self.collect(None);
+            let reason = crate::assembly::Stated {
+                refusal,
+                tested: None,
+            };
+            let joins = self.build_joins(parent);
+            let asm = self.asm.as_mut().ok_or_else(invalid_station)?;
+            return Err(asm.skip(tree, (plan, slot), reason, joins, None, now));
+        }
         let Some(on) = on else {
             // Its hands are empty until the take, so nothing else is counted of this crew yet.
             asm.unstalled(crew);
@@ -5220,7 +5260,7 @@ impl Engine {
         }
     }
 
-    /// The parts that lie loose on ground `gh`, no crew has claimed and all `members` of the build at `plan` may see:
+    /// The parts that lie loose on ground `gh` or on a floor of the build, no crew has claimed and all `members` of the build at `plan` may see:
     /// each with its kind and how many carry it.
     fn loose_stock<'a>(
         &'a self,
@@ -5229,10 +5269,11 @@ impl Engine {
         (plan, members): (Id, &[Member]),
         claims: &BTreeSet<Id>,
     ) -> Vec<(Id, &'a str, u64)> {
-        let lying = tree.children(gh).unwrap_or(&[]).iter();
+        let lying = tree.children(gh).unwrap_or(&[]).iter().copied();
         lying
+            .chain(lies_above::on_floors(tree, plan))
             .filter_map(|h| {
-                let n = tree.node(*h)?;
+                let n = tree.node(h)?;
                 let (k, load) = self.loads.get_key_value(plain(n.kind().as_str()))?;
                 let free = n.slot().is_none() && !claims.contains(&n.id());
                 let mut all = members.iter();
@@ -5261,6 +5302,7 @@ impl Engine {
     /// over cannot be lifted now, so the next is taken, and with no other the place waits, naming the body. One
     /// somebody stands on, on a floor it holds, is taken when there is no other: they are walked off it, or named
     /// ([`Engine::member_stock_clearance`]).
+    /// One that lies on a floor of the build is taken when there is no other: it is fetched down ([`lies_above`]).
     /// Re-read the plan and the stock on every pass.
     ///
     /// With too few members for the activity itself, how many more it needs is said (#10180): as many as the next step
@@ -5466,10 +5508,12 @@ impl Engine {
                     at.y.saturating_sub(origin.y) < body_room(c, m.body).high * 1000
                 })
             };
+            let above = lies_above::on_floors(tree, plan);
             let mut stock: Vec<_> = tree
                 .children(gh)
                 .unwrap_or(&[])
                 .iter()
+                .chain(&above)
                 .filter_map(|h| {
                     let n = tree.node(*h)?;
                     let k = plain(n.kind().as_str());
@@ -5486,7 +5530,11 @@ impl Engine {
                     let load = self.loads.get(k)?;
                     // A part already laid at this place needs its raising crew. Check
                     // privacy for everyone we would send, before naming any stock.
-                    let raise = self.raise_here(tree, ground, (plan, slot), n.id(), origin);
+                    let up = lies_above(tree, n.id(), (plan, ground));
+                    let raise = match up {
+                        true => Ok(None),
+                        false => self.raise_here(tree, ground, (plan, slot), n.id(), origin),
+                    };
                     let geo = raise.as_ref().ok().and_then(Option::as_ref);
                     let takes = step_crew(load, geo);
                     if free
@@ -5497,7 +5545,11 @@ impl Engine {
                         hidden = true;
                         return None;
                     }
-                    let pos = n.place()?.position;
+                    let lies = n.place()?.position;
+                    let pos = match up {
+                        true => sim::ground::scene::xform_to(tree, *h, gh).ok()?.pos,
+                        false => lies,
+                    };
                     let low = free.iter().take(takes as usize).any(under);
                     let near = if no_way.is_some() {
                         spot
@@ -5515,22 +5567,23 @@ impl Engine {
                         );
                     // #9142: the part the crew walks to already stays its choice: nearest is by where the first of
                     // them is, and on its way to one end of a long part another may come to lie nearer.
-                    let kept = self.choices.keeps(build, (slot, n.id()), pos, now)
+                    let kept = self.choices.keeps(build, (slot, n.id()), lies, now)
                         || (self.hand_ups.get(&build)).is_some_and(|p| p.is((n.id(), slot)));
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
-                    let order = (geo.is_none(), !kept, distance);
+                    // What lies on a floor of the build is fetched down when nothing else will do.
+                    let order = (geo.is_none(), up, !kept, distance);
                     Some((order, n.id(), *h, load, takes, raise))
                 })
                 .collect();
             stock.sort_unstable_by_key(|(d, id, ..)| (*d, *id));
             let (mut picked, mut stood_on, mut blocked) = (None, None, None);
             for one in stock {
-                let ((carried, ..), part, h, load, ..) = one;
+                let ((carried, up, ..), part, h, load, ..) = one;
                 let who = tree
                     .node(h)
                     .and_then(|n| n.place())
-                    .filter(|_| carried)
+                    .filter(|_| carried && !up)
                     .and_then(|p| {
                         *over
                             .entry(part)
@@ -5570,8 +5623,20 @@ impl Engine {
             }
             // #9142: a part whose place nobody reaches from the ground is taken over by as many on a floor of the
             // build. All of them stand at their places before it is lifted.
+            let carry = takes as usize;
+            // With too few to do it, as if one of them were as many as it takes: how many that is gets said.
+            // The least of them, for whoever is still to come may be no larger, nor less tall than most.
+            let first = members.iter().map(|m| m.body);
+            let first = first.min_by_key(|m| (hand_up::is_short(b, *m), hand_up::frame_of(c, *m)));
+            let as_many = |ahead: usize| -> Vec<Id> {
+                let more = |n| std::iter::repeat_n(first, n).flatten();
+                let all = more(ahead).chain(free.iter().map(|m| m.body));
+                let most = carry + hand_up::MOST_ABOVE;
+                all.chain(more(most)).take(most).collect()
+            };
+            let who = as_many(0);
             let goes = matches!(raise, Ok(None))
-                .then(|| self.handed_up(tree, b, (plan, slot), part, members))
+                .then(|| self.handed_up(tree, b, (plan, slot), part, (carry, &who)))
                 .flatten();
             if goes.is_some()
                 && let Some(p) = self.hand_ups.get(&build)
@@ -5583,28 +5648,20 @@ impl Engine {
                     return Ok((Some((part, slot)), places));
                 }
             }
-            let carry = takes as usize;
             let up = match &goes {
                 None => Vec::new(),
                 Some(g) => {
                     let crew = crew_of(self.entries.get(plain(g.kind())))?;
                     let [[back, _], [front, _]] = carry_places(load, crew.as_ref())?;
-                    // With too few to do it, as if one of them were as many as it takes: how many that is gets said.
-                    // The least of them, for whoever is still to come may be no larger.
-                    let mut who: Vec<Id> = free.iter().map(|m| m.body).collect();
-                    let first = members.iter().map(|m| m.body);
-                    let first = first.min_by_key(|m| hand_up::frame_of(c, *m));
-                    let more = std::iter::repeat_n(first, carry + hand_up::MOST_ABOVE).flatten();
-                    who.extend(more);
-                    who.truncate(carry + hand_up::MOST_ABOVE);
                     let ends = (carry, [front, back]);
-                    let above = |n, g: &hand_up::Goes| {
-                        self.hand_up((tree, b), (plan, n), g, ends, (&who, members), now)
+                    let by = |who: &[Id], n, g: &hand_up::Goes| {
+                        self.hand_up((tree, b), (plan, n), g, ends, (who, members), now)
                     };
+                    let above = |n, g: &hand_up::Goes| by(&who, n, g);
                     // The outer ones of a row go first, while there is a way into them: past the others there is none.
                     let outer = self.outer_of(tree, plan, &ready, slot).into_iter();
                     let mut outer = outer.filter(|n| {
-                        let there = self.handed_up(tree, b, (plan, *n), part, members);
+                        let there = self.handed_up(tree, b, (plan, *n), part, (carry, &who));
                         there.is_some_and(|g| above(*n, &g).is_ok())
                     });
                     if let Some(n) = outer.next() {
@@ -5612,7 +5669,19 @@ impl Engine {
                         let first = format!("place {slot} waits for {:?}", [n]);
                         return Err(refusal(WAITS_FOR, first).into());
                     }
-                    above(slot, g).map_err(|in_way| match in_way {
+                    let got = above(slot, g);
+                    // Those who are there find no place, but there are too few of them, and with others to raise it they do:
+                    // how many it takes is what the build waits for.
+                    if matches!(got, Err(None))
+                        && members.len() < who.len()
+                        && let Ok(up) = by(&as_many(carry), slot, g)
+                        && carry + up.len() > members.len()
+                        && !members.iter().any(|m| private(tree, plan, part, m.soul))
+                    {
+                        let takes = (carry + up.len()) as u64;
+                        return Err(crew_short(part, takes, (members.len(), 0)));
+                    }
+                    got.map_err(|in_way| match in_way {
                         Some(who) => part_blocked(tree, &self.closed, who, part, "taken over"),
                         None => {
                             let mut said = format!(
@@ -5621,13 +5690,22 @@ impl Engine {
                                 show(part)
                             );
                             // Whoever of them does what, for each order of them is asked for: it takes somebody else.
-                            let large = free.iter().map(|m| m.body);
-                            let large = large.filter(|m| hand_up::is_large(hand_up::frame_of(c, *m)));
-                            let large = large.map(|m| seen_as(tree, &self.closed, m));
-                            let large: Vec<String> = large.take(2).collect();
-                            if !large.is_empty() {
-                                said += "; next: one no wider or taller than most joins, or takes the place of ";
-                                said += &large.join(" or ");
+                            let large = |m: &Id| hand_up::is_large(hand_up::frame_of(c, *m));
+                            let short = |m: &Id| hand_up::is_short(b, *m);
+                            let all = free.iter().map(|m| m.body);
+                            let odd: Vec<Id> = all.filter(|m| large(m) || short(m)).take(2).collect();
+                            let than = match (odd.iter().any(large), odd.iter().any(short)) {
+                                (true, true) => "wider, taller or shorter",
+                                (_, true) => "shorter",
+                                _ => "wider or taller",
+                            };
+                            if !odd.is_empty() {
+                                let odd = odd.iter().map(|m| seen_as(tree, &self.closed, *m));
+                                let odd: Vec<String> = odd.collect();
+                                said += &format!(
+                                    "; next: one no {than} than most joins, or takes the place of {}",
+                                    odd.join(" or ")
+                                );
                             }
                             refusal(NOBODY_REACHES, said)
                         }
@@ -5661,6 +5739,11 @@ impl Engine {
             }
             let (hands, _) = hands.split_at(carry);
             asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
+            if lies_above(tree, part, (plan, ground)) {
+                let places =
+                    self.fetch_places(tree, (b, now), (build, plan, ground), part, hands)?;
+                return Ok((Some((part, slot)), places.ok_or_else(missing)?));
+            }
             let n = tree
                 .node(h)
                 .ok_or_else(|| refusal("part-nowhere", show(part)))?;
@@ -10911,6 +10994,17 @@ impl Engine {
         }
         if carry.is_some() && self.working_part(tree, c, crew, now).is_none() {
             return Err(stale());
+        }
+        // #9142: what lies on a floor of the build is taken off it and set down first.
+        if carry.is_none() && lies_above(tree, stock, (plan, ground)) {
+            return self
+                .fetches_down(tree, b, (crew, stock), now)
+                .map(|()| None);
+        }
+        if carry.is_some() && self.fetches.took(crew) {
+            return self
+                .lays_fetched(tree, b, (parent, crew), now)
+                .map(|()| None);
         }
         // #9201: the leader's walk with the part lifted, counted while it comes no nearer its place. Given up (by this
         // count, by the place walker, or held up), nothing more walks: the world asks the ordinary set-down below.

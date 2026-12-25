@@ -1226,6 +1226,11 @@ pub struct Engine {
     hand_up_plans: hand_up::Plans,
     /// #9142: the places of builds that a crew found no way to with its part, and who they were.
     failed: steps::Failed,
+    /// #9142: the loose parts that lie on a floor of a build, and the crews that fetch them down.
+    fetches: steps::lies_above::Fetches,
+    /// #9142: the ways in and up from the open ground ([`sim::walk::town::Town::passages_on_ground`]), and in which
+    /// version of which ground.
+    passages: (Option<(Id, u64)>, Vec<([Vec3; 2], i64)>),
     /// Where each crew raises its part beside its place for those above (#9142): None once it was led there, and where
     /// there is no such place. From then on the put says where it goes.
     beside: BTreeMap<Id, Option<(Vec3, replica::pose::Quat)>>,
@@ -2798,14 +2803,15 @@ type TakeFrom<'a> =
 /// would walk it in stands at its outer end and walks it out, and the one who would let it go takes hold again as
 /// it comes within reach. `front` and `back` are the crew's ends where each stands now. Admitted only for a crew
 /// standing where that feed in would have left it (within [`crate::assembly::PLACED`]); else the first one out of
-/// place and where it stands, or None when the part is fed out from neither side.
+/// place and where it stands, or None when the part is fed out from neither side. `lies_in`: the build on a floor of
+/// which the part lies loose (#9142), when it is not in a place of one.
 #[allow(clippy::too_many_arguments)]
 fn feed_out(
     tree: &Tree,
     loads: &BTreeMap<String, Load>,
     c: &Controller,
     town: &sim::walk::town::Town,
-    ground: Id,
+    (ground, lies_in): (Id, Option<Id>),
     part: Id,
     load: &Load,
     [(front, f), (_, k)]: [(Id, Vec3); 2],
@@ -2824,11 +2830,8 @@ fn feed_out(
     let Some((middle, axis)) = pose else {
         return Ok(None);
     };
-    let Some(bay) = tree
-        .handle(part)
-        .and_then(|h| tree.node(h))
-        .and_then(|n| n.parent())
-    else {
+    let seat = || tree.node(tree.handle(part)?)?.parent();
+    let Some(bay) = lies_in.or_else(seat) else {
         return Ok(None);
     };
     let [lo, hi] = load.places();
@@ -4748,6 +4751,8 @@ impl Engine {
             hand_ups: BTreeMap::new(),
             hand_up_plans: Default::default(),
             failed: Default::default(),
+            fetches: Default::default(),
+            passages: Default::default(),
             beside: BTreeMap::new(),
             bracing: BTreeMap::new(),
             turns: BTreeMap::new(),
@@ -6405,6 +6410,18 @@ impl Engine {
                         .and_then(|crew| steps::member_parent(&tree, crew))
                         .and_then(|parent| tree.node(tree.handle(parent)?))
                         .is_some_and(|n| self.member_takes_apart(n.kind()));
+                // #9142: a crew of a build takes a loose part off one of its floors as it would take a seated one out.
+                let fetched = (a.verb == Verb::Unseat)
+                    .then(|| {
+                        let crew = a.target?;
+                        steps::member_parent(&tree, crew)?;
+                        let plan = goal_of(&tree, crew)?.0;
+                        let ground = tree.node(tree.handle(plan)?)?.parent()?;
+                        let part = param_id(&a.params, 1, "").ok()?;
+                        steps::lies_above::lies_above(&tree, part, (plan, ground)).then_some(plan)
+                    })
+                    .flatten();
+                let joined_take = joined_take || fetched.is_some();
                 let asm = self
                     .asm
                     .as_mut()
@@ -7102,7 +7119,7 @@ impl Engine {
                                     &self.loads,
                                     c,
                                     town,
-                                    ground,
+                                    (ground, fetched),
                                     part,
                                     l,
                                     ends,
@@ -7173,7 +7190,7 @@ impl Engine {
                                         &self.loads,
                                         c,
                                         town,
-                                        ground,
+                                        (ground, fetched),
                                         part,
                                         l,
                                         ends,
@@ -7258,7 +7275,7 @@ impl Engine {
                                             &self.loads,
                                             c,
                                             town,
-                                            ground,
+                                            (ground, fetched),
                                             part,
                                             l,
                                             ends,
@@ -10081,6 +10098,10 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        let seen = (town.ground, versions.of(town.ground));
+        if self.passages.0 != Some(seen) {
+            self.passages = (Some(seen), town.passages_on_ground());
+        }
         // #9440: read whole once, at the start's first tick, before anybody is here to wait for it: a carry's readings
         // from then on read only what has changed.
         if !std::mem::replace(&mut self.ground_read, true)
