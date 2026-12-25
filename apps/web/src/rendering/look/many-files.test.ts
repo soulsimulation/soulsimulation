@@ -112,9 +112,10 @@ void test('for one who arrives, what is in view comes first, the nearest first, 
   const at = (x: number, z: number): ManyFiles['parts'][number] => ({ at: [x, 0, z], box: [-1, -1, -1, 1, 1, 1], levels: [{ file: `${x},${z}`, triangles: 14, edge: 2 }] });
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000), release = setTextureRenderer({ compile: () => new Set() } as unknown as THREE.WebGLRenderer, new THREE.Scene(), camera); t.after(release);
   said.set('e_tower', { solids: NEW }); const v = view(t, [entry({ parts: [at(0, -90), at(0, 20), at(0, -60), at(0, 9), at(0, -30), at(1, 200), at(2, 200), at(3, 200)] })]);
-  await v.frames(); v.come.get('0,-90')!.yes(); await v.frames(); assert.deepEqual(v.asked, ['0,-90', '0,-30', '0,-60', '0,9', '0,20', '1,200', '2,200']);
+  await v.frames(); v.come.get('0,-90')!.yes(); await v.frames(); assert.deepEqual(v.asked, ['0,-90', '0,-30', '0,-60']);
   const there = () => v.scene.getObjectByName('many files')?.children.length ?? 0;
-  v.come.get('0,-30')!.yes(); v.come.get('0,9')!.yes(); await v.frames(); assert.equal(there(), 0, 'a hole in view'); v.come.get('0,-60')!.yes(); await v.frames(); assert.equal(there(), 3);
+  v.come.get('0,-30')!.yes(); await v.frames(); assert.equal(there(), 0, 'a hole in view'); v.come.get('0,-60')!.yes(); await v.frames(); assert.equal(there(), 3); assert.deepEqual(v.asked.slice(3), ['0,9', '0,20', '1,200', '2,200', '3,200']);
+  v.come.get('0,9')!.yes(); await v.frames();
   camera.rotation.y = Math.PI; await v.frames(); assert.equal(there(), 4, 'what comes into view is drawn at once'); for (const f of ['0,20', '1,200', '2,200', '3,200']) { v.come.get(f)?.yes(); await v.frames(); } assert.equal(there(), 8); assert.deepEqual(v.own, []);
 });
 
@@ -125,4 +126,21 @@ void test('rays meet the level that is drawn, by three\'s own way', async (t) =>
   const feature = detailLevels(), ctx = { renderer, scene, camera, record: { detail: { levels: [], edgePx: 8, hysteresis: 0.2, ahead: 1.6, finer: false } }, changed: true } as unknown as LookFrameContext, stop = feature.start!(ctx) as () => void; t.after(stop); camera.position.z = 30;
   for (let i = 0; i < 200; i++) { feature.frame!(ctx); ctx.changed = false; await tick(); }
   const hit = new THREE.Raycaster(new THREE.Vector3(0.4, 0.4, 9), new THREE.Vector3(0, 0, -1)).intersectObject(scene, true)[0]; assert.ok(Math.abs(hit.point.z - 1.5) < 1e-6, 'on a phone too: every level is one of its own'); assert.equal((hit.object as THREE.Mesh).raycast, THREE.Mesh.prototype.raycast);
+});
+
+void test('for one who arrives, the level the rule draws comes after the coarse ones in view and before all that is out of view; nothing waits for it', async (t) => {
+  const at = (z: number): ManyFiles['parts'][number] => ({ at: [0, 0, z], box: [-1, -1, -1, 1, 1, 1], levels: [{ file: `${z} middle`, triangles: 400, edge: 0.5 }, { file: `${z}`, triangles: 14, edge: 5 }] });
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000), release = setTextureRenderer({ compile: () => new Set(), domElement: { clientHeight: 1000 } } as unknown as THREE.WebGLRenderer, new THREE.Scene(), camera); t.after(release);
+  said.set('e_tower', { solids: NEW }); const v = view(t, [entry({ parts: [at(-30), at(-90), at(20)] })]); Object.assign(v.ctx.record.detail, { edgePx: 80, hysteresis: 0, ahead: 1.6 });
+  await v.frames(); v.come.get('-30')!.yes(); await v.frames(); assert.deepEqual(v.asked, ['-30', '-90']); v.come.get('-90')!.yes(); await v.frames();
+  assert.deepEqual(v.asked, ['-30', '-90', '-30 middle', '20'], 'the far part is drawn coarse: from 54 m on'); assert.equal(v.scene.getObjectByName('many files')?.children.length, 2, 'the picture stands');
+});
+
+void test('a coarse edge chosen long does not keep the finest level away', async (t) => {
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000), renderer = { domElement: { clientHeight: 1000 }, getRenderTarget: () => null, setRenderTarget: () => {}, render: () => {} } as unknown as THREE.WebGLRenderer;
+  const object = new THREE.Group(), scene = new THREE.Scene(), gltf = file('b'); object.add(gltf.scene); scene.add(object); levelSource.load = async (f) => { const g = file('b'); g.scene.children[0].name = f; return g; }; t.after(() => { levelSource.load = null; });
+  placeModel({ gltf, object, model: gltf.scene, levels: { files: [{ file: 'near', triangles: 900, edge: 0.1 }, { file: 'middle', triangles: 90, edge: 0.4 }], shape: { ...measureShape(gltf.scene), edge: 15 } } });
+  const feature = detailLevels(), ctx = { renderer, scene, camera, record: { detail: { levels: [], edgePx: 80, hysteresis: 0, ahead: 1.6, finer: true } }, changed: true } as unknown as LookFrameContext; t.after(feature.start!(ctx) as () => void);
+  const drawn = async (z: number) => { camera.position.z = z; for (let i = 0; i < 200; i++) { feature.frame!(ctx); ctx.changed = false; await tick(); } const seen: string[] = []; object.traverse((o) => { if ((o as THREE.Mesh).isMesh && !o.userData.shadowProxy) seen.push(o.name); }); return seen[0]; };
+  assert.deepEqual([await drawn(2), await drawn(40), await drawn(400)], ['near', 'middle', '']);
 });

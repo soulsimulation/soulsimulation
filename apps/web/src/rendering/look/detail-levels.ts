@@ -48,6 +48,9 @@ export function pickLevel(edges: readonly number[], current: number, { edgePx, h
   return pick;
 }
 
+/** Pixels of a length of one, seen from a distance of one. */
+export const pixelsAtOne = (renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) => renderer.domElement.clientHeight / (2 * Math.tan(camera.fov * Math.PI / 360)) * (camera.zoom || 1);
+
 const CELLS = 32, SAMPLES = 4000;
 export type AssetShape = { triangles: number; edge: number; cell: number; boxes: Float32Array };
 /** A model in its own coordinates: its triangle count, its usual (median) triangle edge, and the grid cells its triangles touch. */
@@ -174,6 +177,8 @@ export function namedAs(wearer: THREE.Object3D): { top: THREE.Object3D; inner: T
   return { top, inner };
 }
 
+/** Never disposed of: its program would be linked again with every level. */
+const DOT = new THREE.MeshBasicMaterial();
 /** Gives a level's buffers to the GPU a few a frame, then shows its materials to the look for one frame, on nothing, so that
  *  they are patched before they are linked; the last not without a `wearer`. */
 export class Feeder {
@@ -181,12 +186,11 @@ export class Feeder {
   private readonly carrier = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera();
-  private readonly material = new THREE.MeshBasicMaterial();
   private readonly target = new THREE.WebGLRenderTarget(1, 1);
   private queue: { buffer: THREE.BufferAttribute; index: boolean }[] = [];
   private guises: THREE.Object3D | null = null;
   private geometries = new Set<THREE.BufferGeometry>();
-  constructor() { this.carrier.setDrawRange(0, 0); const dot = new THREE.Mesh(this.carrier, this.material); dot.frustumCulled = false; this.scene.add(dot); }
+  constructor() { this.carrier.setDrawRange(0, 0); const dot = new THREE.Mesh(this.carrier, DOT); dot.frustumCulled = false; this.scene.add(dot); }
   start(level: THREE.Object3D, wearer: THREE.Object3D | null) {
     const as = wearer && namedAs(wearer); this.guises = as && as.top;
     const seen = new Set<unknown>(), add = (buffer: THREE.BufferAttribute, index: boolean) => { const store = (buffer as unknown as THREE.InterleavedBufferAttribute).data ?? buffer; if (!seen.has(store)) { seen.add(store); this.queue.push({ buffer, index }); } };
@@ -218,7 +222,7 @@ export class Feeder {
     this.queue = []; this.guises?.removeFromParent(); this.guises = null;
     for (const g of this.geometries) g.setDrawRange(0, Infinity); this.geometries.clear();
   }
-  dispose() { this.end(); this.empty(); this.carrier.dispose(); this.target.dispose(); this.material.dispose(); }
+  dispose() { this.end(); this.empty(); this.carrier.dispose(); this.target.dispose(); }
 }
 
 export function detailLevels(): LookFrame {
@@ -270,20 +274,20 @@ export function detailLevels(): LookFrame {
         void compileObject(level.object!).then(() => { if (mine !== life) { level.state = 'waiting'; level.object = null; return; } level.state = 'ready'; busy = null; });
       }
       if (!subjects.size) return;
-      const ppu = renderer.domElement.clientHeight / (2 * Math.tan(camera.fov * Math.PI / 360)) * (camera.zoom || 1);
+      const ppu = pixelsAtOne(renderer, camera);
       let next: { level: Level; subject: Subject; px: number } | null = null;
       for (const s of subjects.values()) {
         const { object, model } = s.placed; if (!object.parent) continue;
         // in the model's own units, where its cells are; the scale drops out of edge over distance
         inverse.multiplyMatrices(object.matrixWorld, model.matrix).invert();
-        const d = Math.max(distanceTo(s.shape, eye.copy(camera.position).applyMatrix4(inverse)), s.shape.edge), edges = s.levels.map((l) => l.edge * ppu / d), first = detail.finer || s.placed.levels ? 0 : s.own;
+        const d = Math.max(distanceTo(s.shape, eye.copy(camera.position).applyMatrix4(inverse)), s.levels[0].edge), edges = s.levels.map((l) => l.edge * ppu / d), first = detail.finer || s.placed.levels ? 0 : s.own;
         s.distance = d * object.matrixWorld.getMaxScaleOnAxis();
         const want = Math.max(first, pickLevel(edges, s.drawn, detail)), soon = Math.max(first, pickLevel(edges.map((e) => e * detail.ahead), s.drawn, detail));
         // the nearest to the wanted one that is ready, the finer of two
         let best = s.own; for (let i = first; i < s.levels.length; i++) if (s.levels[i].state === 'ready' && Math.abs(i - want) < Math.abs(best - want)) best = i;
         draw(s, best);
-        // what is in view goes before what is not, then the one whose edges look longest
-        if (!busy) for (const i of [want, soon]) if (s.levels[i].state === 'waiting') { const px = edges[s.own] + (inView(s, camera) ? 1e6 : 0); if (!next || px > next.px) next = { level: s.levels[i], subject: s, px }; break; }
+        // what is in view goes before what is not, what is to be drawn now before what may be soon, then the one whose edges look longest
+        if (!busy) for (const i of [want, soon]) if (s.levels[i].state === 'waiting') { const px = edges[s.own] + (inView(s, camera) ? 2e6 : 0) + (i === want ? 1e6 : 0); if (!next || px > next.px) next = { level: s.levels[i], subject: s, px }; break; }
       }
       // the shadow changes hands once nothing more is on its way: many parts then make one new map
       if (!next && !busy) for (const s of subjects.values()) { const by = s.levels.find((l) => l.shadow && l.state === 'ready' && l.object); if (by && by !== s.thrower) s.throwBy?.(by); }
