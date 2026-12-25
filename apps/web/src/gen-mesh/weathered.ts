@@ -49,14 +49,17 @@ const WEATHER = /* glsl */`
     rust=max(smoothstep(.62,.72,broad*.45+mid*.35+fine*.2),(1.-smoothstep(.2,.62,h+(mid-.5)*.5))*smoothstep(.4,.62,fine*.45+mid*.55));
     shine=1.05+.5*lying;
    }else if(kind<1.5){ // sheet metal: ribs, sheets that do not match, rust that runs down from their edges
-    float f=wide/.2,rib=abs(fract(f)-.5)*2.,near2=1.-smoothstep(.03,.1,px),sheet=floor(wide/1.22),one=oldHash(vec2(sheet,floor(dot(vEdenW.xz,vec2(1.))/9.)));
-    if(lying>.5){sheet=floor(L.z/1.22)+7.*floor(L.x/1.9);one=oldHash(vec2(sheet,floor(dot(vEdenW.xz,vec2(1.))/9.)));f=L.x/.2;rib=abs(fract(f)-.5)*2.;}
+    float f=wide/.2,rib=abs(fract(f)-.5)*2.,near2=1.-smoothstep(.03,.1,px),roof=0.,sheet=floor(wide/1.22),one=oldHash(vec2(sheet,floor(dot(vEdenW.xz,vec2(1.))/9.)));
+    if(lying>.5){ // which roof this is: where its kit stands in the world, from the turn between the kit's metres and the world's, so that no sheet is cut in two
+     vec2 dl=dFdx(L.xz),dw=dFdx(vEdenW.xz),dl2=dFdy(L.xz);if(dot(dl2,dl2)>dot(dl,dl)){dl=dl2;dw=dFdy(vEdenW.xz);}
+     vec2 turn=normalize(vec2(dot(dl,dw),dl.x*dw.y-dl.y*dw.x)+vec2(1e-12,0.)),stand=vEdenW.xz-vec2(turn.x*L.x-turn.y*L.z,turn.y*L.x+turn.x*L.z);roof=oldHash(floor(stand/4.)+5.)*89.;
+     sheet=floor(L.z/1.22)+7.*floor(L.x/1.9);one=oldHash(vec2(sheet,roof));f=L.x/.2;rib=abs(fract(f)-.5)*2.;}
     float seam=lying>.5?min(abs(fract(L.z/1.22)-.5),1.):abs(fract(wide/1.22)-.5);seam=smoothstep(.5-.012-px*1.2,.5,seam)*(1.-smoothstep(.05,.3,px));
     c*=.9+.16*one;if(lying>.5&&one>.8)c=mix(c,one>.9?vec3(.035,.033,.032):vec3(.25,.25,.24),.75); // a sheet put on later, or a square of tar
     c*=1.-.22*smoothstep(.55,.95,rib)*near2;edenBump=rib*.006;edenBumpAmt=near*near2;
     rust=smoothstep(.57,.72,runs*.5+broad*.3+mid*.2+seam*.12);rust=max(rust*.85,smoothstep(.5,.62,mid*.5+fine*.3+broad*.2)*(1.-smoothstep(.05,.35,h))*.8*(1.-lying));
     
-    if(lying>.5){float aged=oldHash(vec2(sheet+31.,floor(dot(vEdenW.xz,vec2(1.))/9.))),run2=oldNoise(L.xz+aged*7.,vec2(.13,1.9),px); // a roof: one sheet more than the next, in long runs down its ribs, never in blots
+    if(lying>.5){float aged=oldHash(vec2(sheet+31.,roof)),run2=oldNoise(L.xz+aged*7.,vec2(.13,1.9),px); // a roof: one sheet more than the next, in long runs down its ribs, never in blots
      rust=.7*smoothstep(.42,.95,aged*.4+run2*.28+broad*.2+mid*.12);}
     c*=1.-.45*seam;shine=1.15;
    }else if(kind<2.5){ // plaster: stains, thin cracks, places where it came off the blocks
@@ -72,7 +75,7 @@ const WEATHER = /* glsl */`
     c=mix(c,vec3(lum)*1.15,.3)*(.82+.3*oldNoise(vec2(along,over*.3),vec2(.22),px));
    }else if(kind<5.5){ // glass: the sky in it, dust on it, something pale behind it here and there
     // one window is one throw of the dice: its middle in the world
-    vec2 mid2=pane?vEdenW.xz-normalize(vec2(vEdenN.z,-vEdenN.x)+1e-5)*L.x:floor(vEdenW.xz/2.7);float one=oldHash(floor(mid2*2.+.63)+vEdenKS.y*61.),two=oldHash(floor(mid2*2.+.63)+17.+vEdenKS.y*23.),back=step(.62,one);c=mix(c*.55,mix(vec3(.2,.27,.33),c,.35),smoothstep(-.4,.5,(mid-.5)+(h-1.35)*.8));
+    vec2 mid2=pane?vEdenW.xz-normalize(vec2(vEdenN.z,-vEdenN.x)+1e-5)*L.x:floor(vEdenW.xz/2.7);float one=oldHash(floor(mid2*2.+.63)+vEdenKS.y*61.),two=oldHash(floor(mid2*2.+.63)+17.+vEdenKS.y*23.),back=pane?step(.62,one):0.;c=mix(c*.55,mix(vec3(.2,.27,.33),c,.35),smoothstep(-.4,.5,(mid-.5)+(h-1.35)*.8));
     c=mix(c,vec3(.42,.38,.31)*(.75+.35*oldNoise(vec2(wide,1.),vec2(.07),px)),back*.7);dusty=.6;shine=.55+.5*mid;
     if(pane){ // its frame, a bar down the middle of a wide one, dirt in the corners
      vec2 in2=half2-abs(L.xy);float e=min(in2.x,in2.y);if(half2.x>.55)e=min(e,abs(L.x)+.032);
@@ -84,7 +87,7 @@ const WEATHER = /* glsl */`
      // a light behind it in the evening, in the homes that are lived in: lamps, now and then a screen; a curtain or a blind before most
      float lit=uEdenNight.x*step(oldHash(floor(mid2/11.)+71.),uEdenWindows.x*.8)*step(two,.78); // about half the homes, and most of the windows of one
      if(lit>.001){float fold=oldNoise(vec2(L.x,1.),vec2(.09),px),blind=step(.75,fract(two*13.)),slat=mix(1.,.55+.45*step(.35,fract(L.y/.05)),blind*(1.-smoothstep(.01,.03,px)));
-      vec3 lamp=mix(vec3(1.,.56,.22),vec3(1.,.74,.45),fract(one*7.));if(fract(one*31.)>.86)lamp=vec3(.32,.48,.8);
+      vec3 lamp=mix(vec3(1.,.56,.22),vec3(1.,.74,.45),fract(one*7.));if(fract(one*31.)>.86)lamp=vec3(.2,.31,.5);
       oldGlow=lamp*lit*(1.-frame)*(.42+.4*fold)*slat*(.65+.5*smoothstep(-half2.y,half2.y,L.y))*(.6+.6*fract(one*17.));c*=1.-.8*lit*(1.-frame);}
 #endif
     }
@@ -120,12 +123,12 @@ const LEAVES = /* glsl */`
     float blade=mix(smoothstep(-.5,.5,(open2-abs(u))/soft)*step(end,1.),2.*open2,smoothstep(.45,1.,soft));if(abs(way)>2.)blade=0.;
     float stalk=(1.-smoothstep(.013,.013+px,abs(L.x)))*step(L.y,-.3*size),face=abs(dot(normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))),normalize(vViewPosition)));
     float cover=max(blade,stalk)*smoothstep(.08,.2,face);if(cover<uLeafCut)discard;diffuseColor.a=cover;
-    c*=mix(1.,.72+.5*step(0.,u)+.12*(h-.5),(1.-smoothstep(.4,1.,soft))*(1.-stalk))*(.72+.4*smoothstep(.1,.8,end));c=mix(c,vec3(.62,.53,.36),.55*smoothstep(.72,1.,end)*(1.-stalk)+.3*stalk);edenBump=0.;edenBumpAmt=0.;
+    c*=mix(1.,.72+.5*step(0.,u)+.12*(h-.5),(1.-smoothstep(.4,1.,soft))*(1.-stalk))*(.72+.4*smoothstep(.1,.8,end));c*=1.-.22*soft;c=mix(c,vec3(.62,.53,.36),.34*smoothstep(.78,1.,end)*(1.-stalk)+.3*stalk);edenBump=0.;edenBumpAmt=0.;
    }else if(kind>10.5){
     // the edge is cut softly (alpha to coverage); with distance the leaves grow larger and then run together, so that nothing crumbles
     float face=abs(dot(normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))),normalize(vViewPosition)));vec2 q=L.xy+fract(ring)*97.;
     float body=oldNoise(q+9.,vec2(.36),px),small=oldNoise(q+31.,vec2(.13),px),full=1.-smoothstep(.6,.9,length(L.xy)/L.z+(body-.5)*.55+(small-.5)*.22);
-    float f1=smoothstep(.0045,.01,px),f2=smoothstep(.02,.05,px);vec3 a=f1<1.?leafCover(q,.062,full,px):vec3(0.),b=f1>0.&&f2<1.?leafCover(q+7.,.15,full,px):vec3(0.);
+    float f1=smoothstep(.006,.013,px),f2=smoothstep(.02,.05,px);vec3 a=f1<1.?leafCover(q,.062,full,px):vec3(0.),b=f1>0.&&f2<1.?leafCover(q+7.,.15,full,px):vec3(0.);
     float w=.07+px*2.,mean=smoothstep(.4-w,.4+w,full*(.68+.5*(small-.5)+.3*(body-.5))),core=smoothstep(.96,1.,full)*smoothstep(.34,.44,small);
     float got=mix(mix(a.x,b.x,f1),mean,f2),cover=max(got,mix(core,mean,f2))*smoothstep(.26,.52,face);if(cover<uLeafCut)discard;
     float shade=mix(mix(a.y,b.y,f1),.5,f2),rib=mix(a.z,b.z,f1)*(1.-f2);diffuseColor.a=cover;
