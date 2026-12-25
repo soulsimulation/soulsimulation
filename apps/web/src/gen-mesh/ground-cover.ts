@@ -104,7 +104,7 @@ const FADE = /* glsl */`
 // flowers: the instance colour tints only the petals (stems, leaves and eyes keep their own colour)
 const PETAL_SRC = 'vColor.rgb *= instanceColor.rgb;';
 export const PETALS = THREE.ShaderChunk.color_vertex.replace(PETAL_SRC, 'vColor.rgb *= mix( vec3( 1.0 ), instanceColor.rgb, coverPetal );');
-function coverMaterial(kind: (typeof KINDS)[number]) {
+export function coverMaterial(kind: (typeof KINDS)[number]) {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });   // Lambert: a fraction of Standard's fill cost, grass has no highlights
   m.name = `ground cover ${kind === 'tall' ? 'tall grass' : kind === 'tuft' ? 'grass tufts' : 'wildflowers'}`;
   const l = LOD[kind], uCover = { value: new THREE.Vector4(l.d0, l.dmax, l.exp, l.maxScale) };
@@ -116,7 +116,7 @@ function coverMaterial(kind: (typeof KINDS)[number]) {
     // normals point up so blades light like the turf they stand in, from either side (no back-face flip)
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
   };
-  m.customProgramCacheKey = () => `ground-cover-v3:${kind}`;
+  m.customProgramCacheKey = () => `ground-cover-v4:${kind === 'flower' ? 'flower' : 'blade'}`;   // tall grass and tufts differ in uCover only: one program
   return m;
 }
 

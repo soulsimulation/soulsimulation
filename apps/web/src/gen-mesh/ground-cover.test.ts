@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { WebGLObjects } from 'three/src/renderers/webgl/WebGLObjects.js';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
-import { GroundCover } from './ground-cover.ts';
+import { GroundCover, coverMaterial } from './ground-cover.ts';
 import { BLOCK_CELL, blockCellsOf } from './ecology.mesh.ts';
 import { COVER_CELL, REC, cellKind, cellSites, coverIndex } from './ground-cover-recipe.ts';
 const fixtureModule = '../../../../tools/context-views/fixture.mjs';
@@ -112,4 +112,12 @@ test('scene binding chains the prior callback, is idempotent, and restores on re
     hook({} as never, first, camera, null as never, null as never, null as never);
     assert.deepEqual(events, ['first', 'cover', 'second', 'cover', 'first']);
   } finally { cover.dispose(); }
+});
+
+test('tall grass and tufts share one program and keep their own values; flowers have their own', () => {
+  const [tall, tuft, flower] = (['tall', 'tuft', 'flower'] as const).map((kind) => {
+    const m = coverMaterial(kind), { vertexShader, fragmentShader } = THREE.ShaderLib.lambert, shader = { vertexShader, fragmentShader, uniforms: {} as Record<string, THREE.IUniform> };
+    m.onBeforeCompile(shader as never, null as never); return { text: shader.vertexShader + shader.fragmentShader, key: m.customProgramCacheKey(), cover: shader.uniforms.uCover.value as THREE.Vector4 };
+  });
+  assert.equal(tuft.text, tall.text); assert.equal(tuft.key, tall.key); assert.notDeepEqual(tuft.cover, tall.cover); assert.notEqual(flower.key, tall.key); assert.notEqual(flower.text, tall.text);
 });

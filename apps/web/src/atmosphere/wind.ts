@@ -39,7 +39,7 @@ export function windModeOf(path:string):WindMode|null{
 }
 /** Shared by every patched material: x time (s, wrapped), y strength, zw unit direction (xz). */
 export const WIND={value:{x:0,y:0,z:1,w:0}};
-const KEY='eden-atmos-wind-v2';
+const KEY='eden-atmos-wind-v3';
 const HEAD=/* glsl */`
 uniform vec4 uEdenWind;
 uniform vec4 uEdenWindP;
@@ -160,16 +160,18 @@ export class WindPatches{
  private install(material:THREE.Material,mode:WindMode,minY:number,box:THREE.Box3,rooted=false){
   const previous=material.onBeforeCompile,previousKey=material.customProgramCacheKey;
   const p=mode==='grass'||mode==='crown'||mode==='trunk'?(rooted?ROOTED:PARAMS)[mode]:[0,0,0];
+  const plant=mode==='grass'||mode==='crown'||mode==='trunk',gust={value:mode==='grass'?.32:mode==='crown'?.12:0};
   const params={value:CLOTH.has(mode)?{x:box.min.y,y:box.max.y,z:box.min.x,w:box.max.x}:{x:p[0],y:p[1],z:p[2],w:minY}};
   material.onBeforeCompile=function(shader,renderer){
    previous.call(this,shader,renderer);
    if(!shader.vertexShader.includes('#include <begin_vertex>'))return;
    shader.uniforms.uEdenWind=WIND;shader.uniforms.uEdenWindP=params;
-   const plant=mode==='grass'||mode==='crown'||mode==='trunk';
+   if(plant)shader.uniforms.uEdenGust=gust;
    shader.vertexShader=HEAD+(plant?'varying float vEdenGust;\n':'')+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n'+(mode==='bunting'?BUNTING:CLOTH.has(mode)?cloth(mode):BODY));
-   if(plant)shader.fragmentShader='varying float vEdenGust;\n'+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=1.0+vEdenGust*'+(mode==='grass'?'.32':mode==='crown'?'.12':'0.0')+';');
+   if(plant)shader.fragmentShader='varying float vEdenGust;\nuniform float uEdenGust;\n'+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=1.0+vEdenGust*uEdenGust;');
   };
-  material.customProgramCacheKey=function(){return previousKey.call(this)+'|'+KEY+':'+mode;};
+  material.customProgramCacheKey=function(){return previousKey.call(this)+'|'+KEY+':'+(plant?'plant':mode);};   // grass, crowns and trunks differ in values only: one program
+  material.userData.windMode=mode;   // one program no longer means one kind: whoever merges materials that look alike (WorldEdenRealism.ts) goes by this
   material.needsUpdate=true;
   this.patched.set(material,{material,onBeforeCompile:previous,key:previousKey,mode});
  }
@@ -177,7 +179,7 @@ export class WindPatches{
  modes(){const out:Record<string,number>={};for(const p of this.patched.values())out[p.mode]=(out[p.mode]??0)+1;return out;}
  /** Restore every hook this owner installed (unless someone replaced it since). */
  dispose(){
-  for(const p of this.patched.values()){p.material.onBeforeCompile=p.onBeforeCompile;p.material.customProgramCacheKey=p.key;p.material.needsUpdate=true;}
+  for(const p of this.patched.values()){p.material.onBeforeCompile=p.onBeforeCompile;p.material.customProgramCacheKey=p.key;delete p.material.userData.windMode;p.material.needsUpdate=true;}
   this.patched.clear();
  }
 }

@@ -6,7 +6,7 @@ import { EARTH_IS, landColour, landColours, likeLand, ofEarth } from './ground/e
 import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
-import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
+import { CLASSES, hash, shadeMaterial, STEP, stoneGeometry, stoneMaterial, tailGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
@@ -340,4 +340,13 @@ void test('what the worker hands over is each in memory of its own, so all of it
   for (const ask of [{ plain: { cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0] } as PlainAsk }, { side: { heights: new Float32Array(64).fill(20), step: 40, rows: 12, seed: 17 } }] as FarAsk[]) {
     const out = whole(farShape(ask)), give = farBuffers(out); assert.equal(new Set(give).size, give.length); assert.ok(structuredClone(out, { transfer: give as ArrayBuffer[] })); assert.ok(give.every((b) => b.byteLength === 0), 'handed over, not copied');
   }
+});
+
+test('the classes of stones share one program, and their shades one: how far they reach is a value', () => {
+  for (const [make, lib] of [[stoneMaterial, THREE.ShaderLib.standard], [shadeMaterial, THREE.ShaderLib.shadow]] as const) {
+    const all = CLASSES.map(({ reach }) => { const m = make(reach), shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: {} as Record<string, THREE.IUniform> }; m.onBeforeCompile(shader as never, null as never); return { text: shader.vertexShader + shader.fragmentShader, key: m.customProgramCacheKey(), reach, value: (shader.uniforms.uStoneReach.value as THREE.Vector2).toArray() }; });
+    assert.equal(new Set(all.map((x) => x.text)).size, 1); assert.equal(new Set(all.map((x) => x.key)).size, 1); assert.ok(all[0].text.includes('smoothstep( uStoneReach.x, uStoneReach.y'));
+    for (const { reach, value } of all) assert.deepEqual(value, [+(reach * 0.72).toFixed(2), +reach.toFixed(2)]);
+  }
+  const eye = { value: new THREE.Vector4() }, keys = [stoneMaterial(CLASSES[0].reach), stoneMaterial(0), stoneMaterial(0, { eye, fine: true }), stoneMaterial(0, { eye, fine: false })].map((m) => m.customProgramCacheKey()); assert.equal(new Set(keys).size, 4);
 });
