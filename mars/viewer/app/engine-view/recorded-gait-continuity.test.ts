@@ -69,9 +69,9 @@ test('#8116: a new part is counted on from the last one: the parts that are kept
     (p.take.finalState as { entities: unknown }).entities = new Proxy(all, { get: (t, k, r) => { seen.reads++; return Reflect.get(t, k, r); } });
     return p;
   });
-  for (let i = 0; i < 11; i++) gait.offsets(parts.slice(0, i + 1), parts[i]);
+  const reads = parts.slice(0, 11).map((p, i) => { seen.reads = 0; gait.offsets(parts.slice(0, i + 1), p); return seen.reads; });
   seen.reads = 0;
   near(gait.offsets(parts, parts[11]), { ann: metres(20 * 11), bo: metres(55) }, 'all twelve');
-  assert.ok(seen.reads <= 4, `${seen.reads} looks at who is a walker, for two walkers in one new part`);
+  assert.equal(seen.reads, reads[2], `the twelfth part costs as many looks as the third: ${reads}`);
   near(gait.offsets(parts, parts[4]), { ann: metres(80), bo: metres(6) }, 'an earlier one, after');
 });
