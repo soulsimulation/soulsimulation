@@ -2545,7 +2545,13 @@ impl Controller {
                     s.stand_held(id, at, o);
                 }
                 Some(on) => {
-                    s.settle();
+                    let before = s.input.facing;
+                    if !trial::off() {
+                        s.settle();
+                    }
+                    if s.input.facing != before {
+                        trial::turned(id, at, before, s);
+                    }
                     let (was, glided) = (s.moved.pose, s.glide.is_some());
                     let put = s.step_one(id, on, near, dt, at, o);
                     s.went(was, glided);
@@ -3044,6 +3050,40 @@ mod tests {
                 let want = encode(&i.record(at, body)).expect("encodes");
                 assert_eq!(i.bytes(at, body), want, "{i:?} at {at}");
             }
+        }
+    }
+}
+
+/// Trial only, never merged: the rule off, and a line for each turn it makes.
+mod trial {
+    use super::*;
+    use std::io::Write;
+    use std::sync::OnceLock;
+    pub fn off() -> bool {
+        static OFF: OnceLock<bool> = OnceLock::new();
+        *OFF.get_or_init(|| std::env::var_os("TRIAL_OFF").is_some())
+    }
+    pub fn turned(id: Id, at: Micros, before: Quat, s: &Slot) {
+        static TO: OnceLock<Option<String>> = OnceLock::new();
+        let Some(to) = TO.get_or_init(|| std::env::var("TRIAL_TURNS").ok()) else {
+            return;
+        };
+        let deg = |q: Quat| {
+            let f = q.rotate(Vec3::new(1_000_000, 0, 0)).unwrap_or(Vec3::ZERO);
+            (f.z as f64).atan2(f.x as f64).to_degrees().round()
+        };
+        let p = s.moved.pose.position;
+        let line = format!(
+            "{} {:?} {id:?} {at} {} {} {} {}\n",
+            std::process::id(),
+            std::thread::current().id(),
+            deg(before),
+            deg(s.input.facing),
+            p.x / 1000,
+            p.z / 1000
+        );
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to) {
+            let _ = f.write_all(line.replace("Id(", "").as_bytes());
         }
     }
 }
