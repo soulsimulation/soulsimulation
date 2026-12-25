@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EVERY_MS, LEAST_MS, looks, type LookTimers } from './look-clock.ts';
+import { EVERY_MS, LEAST_MS, lookClock, type LookTimers } from './look-clock.ts';
 
 /** A clock that goes only when it is told, with timers in their order. */
 function clock() {
@@ -19,7 +19,7 @@ function clock() {
 }
 
 test('what a part brings is looked at as soon as it has come, not at the clock\'s next turn', () => {
-  const c = clock(), at: number[] = [], l = looks(() => at.push(c.timers.now()), c.timers);
+  const c = clock(), at: number[] = [], l = lookClock(() => at.push(c.timers.now()), c.timers);
   c.to(510);
   assert.deepEqual(at, [200, 400]);
   l.part();
@@ -32,7 +32,7 @@ test('what a part brings is looked at as soon as it has come, not at the clock\'
 test('a page looks no more often than by the clock alone, also with parts that come early and late', () => {
   for (const swing of [0, 30, 60, 90]) {
     const c = clock(); let n = 0;
-    const l = looks(() => { n++; }, c.timers);
+    const l = lookClock(() => { n++; }, c.timers);
     for (let i = 1; i <= 120; i++) { c.to(i * 500 + (i % 2 ? swing : -swing)); l.part(); }
     c.to(60_500);
     assert.ok(n <= 60_500 / EVERY_MS, `${n} looks in 60.5 s, parts ${swing} ms early and late`);
@@ -41,7 +41,7 @@ test('a page looks no more often than by the clock alone, also with parts that c
 });
 
 test('a page that catches up takes in many parts and looks at them together', () => {
-  const c = clock(), at: number[] = [], l = looks(() => at.push(c.timers.now()), c.timers);
+  const c = clock(), at: number[] = [], l = lookClock(() => at.push(c.timers.now()), c.timers);
   for (let i = 1; i <= 100; i++) { c.to(i * 5); l.part(); }
   c.to(700);
   assert.ok(at.length <= 700 / LEAST_MS, `${at.length} looks for 100 parts in half a second`);
@@ -49,7 +49,7 @@ test('a page that catches up takes in many parts and looks at them together', ()
 });
 
 test('a still world is looked at every 200 ms again', () => {
-  const c = clock(), at: number[] = [], l = looks(() => at.push(c.timers.now()), c.timers);
+  const c = clock(), at: number[] = [], l = lookClock(() => at.push(c.timers.now()), c.timers);
   c.to(100); l.part(); c.to(3000);
   assert.deepEqual(at.slice(0, 5), [100, 400, 700, 1000, 1200]);
   assert.ok(at.at(-1)! > 2800);
@@ -57,7 +57,7 @@ test('a still world is looked at every 200 ms again', () => {
 
 test('a look that throws does not end the looking; none comes after the stop', () => {
   const c = clock(); let n = 0;
-  const l = looks(() => { n++; if (n === 1) throw new Error('once'); }, c.timers);
+  const l = lookClock(() => { n++; if (n === 1) throw new Error('once'); }, c.timers);
   assert.throws(() => c.to(200), /once/);
   c.to(1000);
   assert.ok(n > 3);

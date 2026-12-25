@@ -33,7 +33,7 @@ import { arrivalMark } from '../arrival-marks.ts';
 import { forgetAllText } from '../gen-mesh/kits/slide.ts';
 import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
 import { pausesWhenHidden, watchHidden } from './hidden-pause.ts';
-import { looks } from './look-clock.ts';
+import { lookClock } from './look-clock.ts';
 
 // The inline config as the page arrived with it: the app takes (deletes) window.__simConfig at its first config read
 // (inline-config.ts), before this hook's effect reads v2Replica, v2History and v2Bodies, so it is kept at load.
@@ -165,7 +165,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     })();
     const get = (path: string) => fetch(apiPath(path)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (oldViews()) void get('/v1/kernel').then((v) => { if (v && !st.kernel) st.kernel = v; });
-    const look = looks(() => {
+    const look = lookClock(() => {
       if (bridge) {
         const v = bridge.view;
         bridge.goOn(); // #9657: a still world's next chunk, before the playhead comes to it

@@ -14,7 +14,7 @@ const page: LookTimers = { now: () => performance.now(), set: (f, ms) => setTime
 
 /** Calls `look` by the clock and after each part. `part()`: one has been taken in; the look comes in a task of its own,
  *  so a picture may be drawn between the two. A look that throws is said and the next one comes all the same. */
-export function looks(look: () => void, timers: LookTimers = page): { part(): void; stop(): void } {
+export function lookClock(look: () => void, timers: LookTimers = page): { part(): void; stop(): void } {
   let next: unknown = null, partAt = -Infinity, lookedAt = -Infinity, stopped = false;
   const wait = (ms: number) => { if (next !== null) timers.clear(next); next = timers.set(turn, ms); };
   const turn = () => {
