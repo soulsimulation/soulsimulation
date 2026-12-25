@@ -84,6 +84,8 @@ try {
   const nowCar = () => placedOf(seen, seen.length - 1, Date.now() * 1000), off = (p, g) => Math.hypot(p.x - g[0], p.z - g[1]);
   const where = (k) => { const n = viewer.nodes.get(pageKey(seat[k].body)); if (!n) return null; if (n.parent === car) return 'in the car'; if (n.course?.length > 1) { try { const c = courseAt(n.course, BigInt(Date.now() * 1000)); return { x: Number(c[0]) / 1e6, z: Number(c[2]) / 1e6 }; } catch { /* stands */ } } return { x: n.pos[0] / 1e6, z: n.pos[2] / 1e6 }; };
   const aboard = () => NAMES.filter((k) => where(k) === 'in the car');
+  /** The client's answer may be here before the public stream shows it: waits up to 10 s for the stream, and says how long, ms. */
+  const seenAboard = async (n) => { const t = Date.now(); while (aboard().length !== n && Date.now() - t < 10_000) await sleep(50); return { ok: aboard().length === n, ms: Date.now() - t }; };
   const id = (await run('Ada', 'find', 'open car')).found?.find((r) => /open.car/.test(`${r.kind} ${r.name}`))?.id; if (!id) throw Error('no car is found');
   for (const q of [['help', 'drive'], ['can', 'drive:the camp'], ['find', 'the pier'], ['find', 'the camp']]) say('asked', { words: q.join(' '), answer: JSON.stringify(await run('Ada', ...q)).slice(0, 700) });
 
@@ -142,7 +144,7 @@ try {
   for (let round = 1; round <= ROUNDS; round++) {
     const driver = NAMES[(round - 1) % 3], riders = NAMES.filter((k) => k !== driver), began = Date.now(), before = wrong.length, sum = [];
     say('ROUND', { round, driver, wish: 'drive to Bombay Beach, get out at the pier, come back' });
-    const allIn = async (where_) => { const t = Date.now(); await getsIn(driver, 'ride'); await Promise.all(riders.map((k) => getsIn(k, 'board'))); await sleep(700); check(aboard().length === 3, `all three are in at ${where_}, ${r1((Date.now() - t) / 1000)} s after the call`, round); };
+    const allIn = async (where_) => { const t = Date.now(); await getsIn(driver, 'ride'); await Promise.all(riders.map((k) => getsIn(k, 'board'))); const took = r1((Date.now() - t) / 1000), all = await seenAboard(3); check(all.ok, `all three are in at ${where_}, ${took} s after the call, the stream shows it ${all.ms} ms later`, round); };
     const allOut = async (d, where_, wish) => {
       // The driver gets out once its act has ended; a rider once its listener says that the car stands, after 40 s in any case.
       const stood = Date.now(), outs = await Promise.all(NAMES.map(async (k) => {
@@ -151,7 +153,7 @@ try {
         say('told that it stands', { round, who: k, afterS: e ? r1((e.at - d.to) / 1000) : null, words: e?.words.slice(0, 260) }); check(!!e, `${k} is told that the car stands at ${where_}`, round);
         return getsOut(k);
       }));
-      check(outs.every(Boolean) && !aboard().length, `everybody gets out at ${where_}`, round);
+      const none = await seenAboard(0); check(outs.every(Boolean) && none.ok, `everybody gets out at ${where_}, the stream shows it ${none.ms} ms later${none.ok ? '' : `: ${aboard()}`}`, round);
       const there = await Promise.all(NAMES.map((k) => goTo(k, wish[k])));
       for (const [i, k] of NAMES.entries()) { const p = where(k); check(there[i], `${k} is where it wants to be at ${where_}: ${p && p !== 'in the car' ? `${r1(off(p, wish[k]))} m off` : p}`, round); }
       say('out', { round, place: where_, seconds: r1((Date.now() - stood) / 1000), car: [r1(nowCar().x), r1(nowCar().z)], walkedAtMost: Math.max(...NAMES.map((k) => r1(off(nowCar(), wish[k])))) });
