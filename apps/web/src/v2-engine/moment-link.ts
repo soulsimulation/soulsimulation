@@ -41,3 +41,14 @@ export function landingNow(shown: number | null, moment: number, wallUs: number)
   if (shown === null) return null;
   return shown >= moment || wallUs - shown * TICK_US <= NEAR_US ? shown : null;
 }
+
+/** A link's moment is on its way: said by the page's frame (ViewerFrame) from its first render until the recording is
+ *  there or the link gives up, read by the view's opening gate each frame (LiveWorld). */
+export const linkOpening = { awaitsPast: false };
+
+/** Whether the opening gate may list now what its first picture needs. The list is taken once, from the first picture
+ *  it is given. While a link's moment is on its way that is the recording's (`past`), not the present's: from the
+ *  present the page would wait for the models of who is here now, and show who was there then before theirs had come.
+ *  The loading card is up until then anyway. A world that keeps no `history` is sought only once its present is drawn
+ *  (ViewerFrame `open`), so its opening never waits. */
+export const mayListOpening = (past: boolean, history: boolean) => past || !history || !linkOpening.awaitsPast;

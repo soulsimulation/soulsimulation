@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { landingNow, momentLink, momentTick, seekTick } from './moment-link.ts';
+import { landingNow, linkOpening, mayListOpening, momentLink, momentTick, seekTick } from './moment-link.ts';
 import { TICK_US } from './takes.ts';
 
 test('X3: a moment link names the world time and opens a day later at that moment while the history keeps it', () => {
@@ -33,4 +33,22 @@ test('a link to a past moment of a real-time world is sought at once: now is the
   assert.equal(landingNow(null, 40 * min, wallUs), null);
   assert.equal(landingNow(10 * min, 40 * min, wallUs), null);
   assert.equal(landingNow(50 * min, 40 * min, wallUs), 50 * min);
+});
+
+test('while a link\'s moment is on its way the opening takes no list from the present, and takes the recording\'s', () => {
+  const rows = () => [[false, true], [true, true], [false, false]].map(([past, history]) => mayListOpening(past, history));
+  assert.deepEqual(rows(), [true, true, true], 'no link: the present is listed at once');
+  linkOpening.awaitsPast = true;
+  try {
+    // a world without a history is sought only once its present is drawn: waiting there would wait for itself
+    assert.deepEqual(rows(), [false, true, true]);
+  } finally { linkOpening.awaitsPast = false; }
+  assert.deepEqual(rows(), [true, true, true], 'the link gave up: the present is listed');
+});
+
+test('a world whose clock is its own is sought by its stream\'s clock, before anything is drawn', () => {
+  const wallUs = 1_795_800_000e6, min = 60e6 / TICK_US;
+  // the opening is not drawn while it waits for the moment, so the clock is the stream's (WorldViewerHandle.streamNow)
+  assert.equal(landingNow(null, 40 * min, wallUs), null, 'before the stream\'s first part');
+  assert.equal(landingNow(41 * min, 40 * min, wallUs), 41 * min);
 });
