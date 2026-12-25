@@ -285,7 +285,7 @@ test('two wide painted grounds that overlap are the same triangles there, so the
   const areas: Record<string, [number, number][]> = { under: [[-131, -90], [140, -90], [140, 101], [-131, 101]], over: [[-97.3, -61.7], [203, -61.7], [203, 160], [-97.3, 160]] }, seen: Map<string, number>[] = [];
   for (const [name, area] of Object.entries(areas)) {
     placeP(w, 'core/lawn@1', name, { area }, { material: name === 'under' ? 'sand' : 'dirt' });
-    const plain = new Soup(); for (const _ of drapeAreaSteps(plain, area, 1.5, uneven, 0.02, () => [1, 1, 1])) { /* all */ }
+    const plain = new Soup(); for (const _ of drapeAreaSteps(plain, area, 2, uneven, 0.02, () => [1, 1, 1])) { /* all */ }
     const g = (draw(flat, name) as THREE.Mesh).geometry, p = g.attributes.position, n = g.index ? g.index.count : p.count, at = new Map<string, number>(); assert.equal(n / 3, plain.tris, `${name}: every square of its own`);
     const c = [0, 0, 0].map(() => new THREE.Vector3());
     for (let i = 0; i < n; i += 3) {   // the height at each whole metre
@@ -298,6 +298,15 @@ test('two wide painted grounds that overlap are the same triangles there, so the
   }
   let both = 0, apart = 0; for (let x = -94; x <= 137; x++) for (let z = -58; z <= 98; z++) { const a = seen[0].get(`${x},${z}`), b = seen[1].get(`${x},${z}`); assert.ok(a !== undefined && b !== undefined, `a hole at ${x},${z}`); both++; if (Math.abs(a - b) > 1e-5) apart++; }
   assert.ok(both > 30_000); assert.equal(apart, 0, `at ${apart} of ${both} points one lies above the other`);
+});
+test('the land never rises through a wide painted ground: at a mound\'s foot too the paint lies its 2 cm over the mesh the land is drawn with', () => {
+  // the land as WorldEntityLayer.ts draws it: squares of 2 m, each halved from (x + 2, z) to (x, z + 2)
+  const mound = (x: number, z: number) => 3 + 2.4 * Math.max(0, 1 - Math.hypot(x - 11.3, z + 7.9) / 14) ** 0.8, w = world(), flat = Object.create(w, { terrain: { value: Object.create(w.terrain, { sample: { value: mound } }) } }) as WorldModel;
+  const land = (x: number, z: number) => { const i = Math.floor(x / 2) * 2, j = Math.floor(z / 2) * 2, u = (x - i) / 2, v = (z - j) / 2, b = mound(i + 2, j), c = mound(i, j + 2); if (u + v <= 1) { const a = mound(i, j); return a + (b - a) * u + (c - a) * v; } const d = mound(i + 2, j + 2); return d + (c - d) * (1 - u) + (b - d) * (1 - v); };
+  placeP(w, 'core/lawn@1', 'paint', { area: [[-31, -40.5], [47, -38], [52, 33], [-29.5, 30]] }, { material: 'sand' });
+  const g = (draw(flat, 'paint') as THREE.Mesh).geometry, p = g.attributes.position, n = g.index ? g.index.count : p.count, at = [0, 0, 0].map(() => new THREE.Vector3()); let seen = 0;
+  for (let i = 0; i < n; i += 3) { at.forEach((v, k) => v.fromBufferAttribute(p, g.index ? g.index.getX(i + k) : i + k)); for (const [a, b, c] of [[1 / 3, 1 / 3, 1 / 3], [0.6, 0.3, 0.1], [0.1, 0.2, 0.7]]) { const q = new THREE.Vector3().addScaledVector(at[0], a).addScaledVector(at[1], b).addScaledVector(at[2], c); assert.ok(Math.abs(q.y - land(q.x, q.z) - 0.02) < 1e-4, `${q.x.toFixed(2)},${q.z.toFixed(2)}: ${((q.y - land(q.x, q.z)) * 100).toFixed(1)} cm over the land`); seen++; } }
+  assert.ok(seen > 5000, `${seen}`);
 });
 
 test('a way that is only a line draws nothing, and the road it runs on is whole and has no crossing with it', () => {

@@ -45,11 +45,9 @@ type RootInfo={batches:Set<Batch>;whole:boolean};
 const allBatchesOkay=(batches:Set<Batch>)=>{for(const batch of batches)if(!batch.okay)return false;return true;};
 const meshBefore=THREE.Object3D.prototype.onBeforeRender,meshAfter=THREE.Object3D.prototype.onAfterRender,shadowBefore=THREE.Object3D.prototype.onBeforeShadow,shadowAfter=THREE.Object3D.prototype.onAfterShadow,materialBefore=THREE.Material.prototype.onBeforeRender,compile=THREE.Material.prototype.onBeforeCompile;
 type ValidationWindow={sealed:boolean;dressed:Dressed;materials:Map<THREE.Material,boolean>;paths:Map<THREE.Object3D,boolean>;geometries:Map<THREE.BufferGeometry,boolean>;programs:Map<THREE.Material,MaterialProgram|null>;derived:Map<THREE.Material,MergedMaterial>;sources:Map<THREE.Mesh,SourceMaterial>;signatures:Map<THREE.Material,string|null>};
-// TRIAL, not for main: `?named=0` merges dressed grounds as before #10461
-const TRIAL_UNNAMED=typeof location!=='undefined'&&new URLSearchParams(location.search).get('named')==='0';
 /** A plain merge takes its material's name and all but three attributes away. What the look dresses by name is not merged so. */
 type Dressed=((m:THREE.Material,o:THREE.Object3D)=>boolean)|undefined;
-const validationWindow=(scene:THREE.Scene):ValidationWindow=>({sealed:false,dressed:TRIAL_UNNAMED?undefined:dressedByName.get(scene),materials:new Map(),paths:new Map(),geometries:new Map(),programs:new Map(),derived:new Map(),sources:new Map(),signatures:new Map()});
+const validationWindow=(scene:THREE.Scene):ValidationWindow=>({sealed:false,dressed:dressedByName.get(scene),materials:new Map(),paths:new Map(),geometries:new Map(),programs:new Map(),derived:new Map(),sources:new Map(),signatures:new Map()});
 function mergedMaterial(m:THREE.Material,shaderMerge:StaticShaderMerge|undefined,cache?:Map<THREE.Material,MergedMaterial>,sealed=false):MergedMaterial{
  if(cache?.has(m))return cache.get(m)!;if(sealed)return false;let result:MergedMaterial;try{result=shaderMerge?.material(m)??null;}catch{result=false;}cache?.set(m,result);return result;
 }
