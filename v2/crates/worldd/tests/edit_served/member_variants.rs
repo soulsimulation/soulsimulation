@@ -347,7 +347,7 @@ fn i10449_a_part_whose_carrier_cannot_come_to_its_place_is_put_down_and_the_buil
         "a carrier's place taken",
         "i10449p",
         Variant {
-            walled: Some((-300, -1_177)),
+            walled: Some((-300, 1_177)),
             ..PLAIN
         },
     );
