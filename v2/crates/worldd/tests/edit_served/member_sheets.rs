@@ -887,10 +887,11 @@ fn i9142_a_sheet_goes_up_with_a_still_shorter_one() {
     at_the_first_try("upper-shorter", ["usual", "usual", "shorter", "usual", "usual"]);
 }
 
-/// The sheet would go in over their heads lower than the one who is taller than the other reaches: another raises it.
+/// The sheet goes in over their heads lower than one of them is tall, below as above: nobody lifts it with that one.
 #[test]
-fn i9142_a_sheet_goes_up_with_one_taller_than_the_other_reaches() {
-    at_the_first_try("upper-taller", ["taller", "usual", "usual", "usual", "usual"]);
+fn i9142_those_with_one_too_tall_for_it_are_told_before_they_lift() {
+    let bodies = ["taller", "usual", "usual", "usual", "usual"];
+    told_before("upper-taller", bodies, "wider or taller");
 }
 
 /// None of them reaches the sheet's far holds from the floor above.
@@ -899,7 +900,7 @@ fn i9142_those_who_all_are_too_short_are_told_before_they_lift() {
     told_before("upper-all-shorter", ["shorter"; 5], "shorter");
 }
 
-/// Two of the five do for two who are too wide to raise it, but three have joined: they are told how many it takes.
+/// Five of them lay it, though the first two are too wide to raise it both. Three are told how many it takes.
 #[test]
 fn i9142_too_few_are_told_how_many_it_takes_whoever_they_are() {
     let bodies = Some(["wide", "wide", "usual", "usual", "usual"]);
