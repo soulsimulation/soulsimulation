@@ -139,5 +139,9 @@ export const TRACK_MAIN = /* glsl */`{
   float cx = dFdx( across ), cy = dFdy( across ), det = dirtDx.x * dirtDy.y - dirtDx.y * dirtDy.x; vec2 out_ = vec2( cx * dirtDy.y - cy * dirtDx.y, cy * dirtDx.x - cx * dirtDy.x ) * sign( det ); out_ /= max( length( out_ ), 1e-6 );
   float lug = smoothstep( 0.35, 0.5, abs( fract( ( vTrack.y + abs( across ) * 0.05 ) / 0.085 ) - 0.5 ) * 2.0 ) * smoothstep( 0.022, 0.007, tPoint );
   float left = 1.0 + mix( 0.36, 0.20, smoothstep( 0.2, 0.7, uDirtSun.y ) ) * deep - 0.12 * lug * deep - 0.10 * rim - 0.22 * wall * dot( out_, normalize( uDirtSun.xz + 1e-4 ) ) * smoothstep( 0.0, 0.25, uDirtSun.y ) * tNear;
-  gl_FragColor = vec4( mix( vec3( 1.0 ), vec3( 1.0, 0.99, 0.975 ) * left, uDirtHow.x * mix( 0.8, 1.0, smoothstep( 0.14, 0.05, tPoint ) ) ) * 0.5, 1.0 );
+  float seen = 1.0; // what lies under it is behind the air already
+  #ifdef USE_FOG
+  seen -= fogFactor;
+  #endif
+  gl_FragColor = vec4( mix( vec3( 1.0 ), vec3( 1.0, 0.99, 0.975 ) * left, uDirtHow.x * seen * mix( 0.8, 1.0, smoothstep( 0.14, 0.05, tPoint ) ) ) * 0.5, 1.0 );
 }`;
