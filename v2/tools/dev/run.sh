@@ -124,7 +124,7 @@ if [ -n "$COPY" ]; then
 elif [ -n "$AT" ]; then
   die "--at goes with --copy and an export file"
 fi
-AT=${AT:-0,0}
+AT=${AT:-${N8_AT:-0,0}}   # TRIAL, never merged (#4932): the film starts beside its car
 mkdir -p "$DIR/logs"
 DIR=$(cd "$DIR" && pwd)
 BASE=http://$HOST:$PORT

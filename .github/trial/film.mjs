@@ -19,6 +19,7 @@ const FPS = Number(process.env.FPS ?? 60), LAST = Number(process.env.SECONDS ?? 
 const town = JSON.parse(readFileSync(join(REPO, 'worlds/templates/mars-bombay-beach.json'), 'utf8')); let marked = 0;
 for (const b of town.batches) for (const o of b.ops) if (o.op === 'place' && ['core/street@1', 'core/road@1'].includes(o.def) && (o.name === 'highway-111' || o.about?.kind === 'street') && process.env.MARK === '1') { o.params = { ...o.params, drive: 'both' }; marked++; }
 writeFileSync(join(dir, 'template.json'), JSON.stringify(town));
+process.env.N8_AT = `${START[0]},${START[1] + 6}`;
 const world = { template: join(dir, 'template.json'), map: 'content/worlds/mars/map.json', rows: [{ def: 'core/open-car@1', entry: 'eden:open_car', forms: 'own' }], add: [{ op: 'place', def: 'core/open-car@1', name: 'town-car', p: START, r: +YAW.toFixed(4) }] };
 let page, seat, bad = 0; const over = setTimeout(async () => { say('TIME IS UP'); closeViewers(); await Promise.race([Promise.allSettled([seat?.stop(), page?.stop()]), sleep(15_000)]); process.exit(1); }, 460_000);
 try {
