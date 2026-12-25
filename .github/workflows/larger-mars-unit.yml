@@ -1,0 +1,23 @@
+# Trial, never merged: a larger Mars world under the service unit's own limits.
+name: larger-mars-unit
+on: { push: { branches: [trial/larger-mars-unit] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: larger-mars-unit, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: engine, run-id: '51755052682', github-token: '${{ github.token }}' }
+      - run: mkdir -p out .local/mem/w && tar xzf engine.tgz -C out && cp out/mem/ext.json .local/mem/w/ && cp -r out/import-eden .local/ && free -m && nproc && uname -r
+      - run: |
+          sudo loginctl enable-linger "$USER"; sleep 3; systemctl --version | head -1
+          bash .local/mem/unit.sh out/bin out/import-eden/mars-bombay-beach.facts.json
+      - if: ${{ !cancelled() }}
+        run: cat unit-journal.txt
