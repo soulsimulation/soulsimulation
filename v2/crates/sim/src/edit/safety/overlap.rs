@@ -413,9 +413,10 @@ pub(crate) struct Named {
 
 /// The nodes under `ground` whose boxes or top on legs the change `part` could make other than they were (#8463), when
 /// it changes the ground's own node only in its tiles (a set or rows of [`F_TILES`], no other field, and it does not
-/// make, remove or move it) or not at all (it is a doorway's end, #10130): none of the others, nor what holds them below the ground, changes, so each reads as it
-/// did. None when it changes the ground otherwise, or holds an effect this cannot name the nodes of (a transfer that
-/// settles or returns): then every node is read again. The guard's new boxes are found the same way ([`super::filled`]).
+/// make, remove or move it) or not at all (it is a doorway's end, #10130): none of the others, nor what holds them below
+/// the ground, changes, so each reads as it did. None when it changes the ground otherwise, or holds an effect this
+/// cannot name the nodes of (a transfer that settles or returns): then every node is read again. The guard's new boxes
+/// are found the same way ([`super::filled`]).
 pub(crate) fn untouched(before: &Tree, after: &Tree, ground: Id, part: &Part) -> Option<Named> {
     // What the change names as its own ground reads it too: a link's ends, and a standing place beside a part it moves.
     let mut named: BTreeSet<Id> = crate::ground::changed(before, part).into_iter().collect();
@@ -1765,7 +1766,8 @@ mod tests {
 
     /// #8463: a change the open ground takes only in its tiles reads again under it only what the change names, and
     /// finds what reading every thing again finds: a crate moved through the table with the tiles, a thing made
-    /// through it, a thing made far off, and the tiles alone. A ground changed in another field is read whole.
+    /// through it, a thing made far off, and the tiles alone. So of a change that names the ground as the end of a
+    /// doorway, with its tiles or without (#10130). A ground changed in another field is read whole.
     #[test]
     fn a_ground_changed_only_in_its_tiles_finds_what_reading_every_thing_finds() {
         let (copy, ground, table, crate_, kind) = world();
@@ -1799,8 +1801,30 @@ mod tests {
             },
             pose: on_ground(-30 * M + 200_000),
         };
+        let doorway = || Change::Link {
+            link: Id::new(Scope([0xd1; 16]), 9).unwrap(),
+            ty: Name::new("test:doorway").unwrap(),
+            ends: [crate_, ground],
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
         let cases: Vec<(&str, Vec<Change>, usize)> = vec![
-            ("the crate moved through the table", vec![tiles(), moved], 1),
+            (
+                "the crate moved through the table",
+                vec![tiles(), moved.clone()],
+                1,
+            ),
+            (
+                "the crate moved, with a doorway of its own",
+                vec![moved.clone(), doorway()],
+                1,
+            ),
+            (
+                "the crate moved, with a doorway and the tiles",
+                vec![tiles(), moved, doorway()],
+                1,
+            ),
+            ("a doorway alone", vec![doorway()], 0),
             (
                 "a thing made through the table",
                 vec![tiles(), made(1, -30 * M)],
@@ -1830,15 +1854,17 @@ mod tests {
             }
         }
         // A ground changed in another field than its tiles is read whole.
-        let outline = Change::Set {
+        let outline = || Change::Set {
             node: ground,
             field: crate::ground::scene::F_OUTLINE,
             to: Value::Array(Vec::new()),
             by: None,
         };
-        let part = part_of(&copy, ground, vec![tiles(), outline]);
-        let mut after = copy.tree().frozen();
-        after.apply(copy.header(), &part).unwrap();
-        assert!(untouched(copy.tree(), &after, ground, &part).is_none());
+        for changes in [vec![tiles(), outline()], vec![doorway(), outline()]] {
+            let part = part_of(&copy, ground, changes);
+            let mut after = copy.tree().frozen();
+            after.apply(copy.header(), &part).unwrap();
+            assert!(untouched(copy.tree(), &after, ground, &part).is_none());
+        }
     }
 }
