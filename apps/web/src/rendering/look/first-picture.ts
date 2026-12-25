@@ -8,7 +8,7 @@ const NOT_YET = new Error('look: this program is not ready');
  *  begins with a few: twice as many as the last time when the graphics process was through with those before the page came round again,
  *  otherwise as many as it does in `SHARE_MS`, `SEEN_MS` once the cover is gone; and with none while it is still at the last, `BEHIND_MS` at most. How long the page itself took
  *  between two frames says nothing about the driver: a page that is busy with the world does not begin with fewer. */
-const FIRST = 4, SHARE_MS = 300, SEEN_MS = 100, BEHIND_MS = 3000;
+const FIRST = 4, SHARE_MS = 1000, SEEN_MS = 100, BEHIND_MS = 3000;
 /** Once the cover is gone a program written by hand counts so much of one of three's: a few thousand characters against a hundred thousand. The
  *  graphics process can be a third of a second behind with the page's own frames alone, and then a frame begins with one: the light from the
  *  ground has eighteen such passes and would come seconds later. */
@@ -117,6 +117,13 @@ export class FirstPicture {
   readonly roughly: Whole = (draw) => { this.rough = true; try { return this.whole(draw); } finally { this.rough = false; } };
   /** A frame begins, before the page looks which shadows are due. */
   frame() { this.frameAt = performance.now(); this.missed = 0; this.shade.missed = this.shade.drawn = 0; this.late = this.behind(); }
+  /** After `frame`, behind the cover: the graphics process is still at the last new programs. True: this frame is not drawn, and `over` not called.
+   *  Nobody would see it, and a weak card would pay for the whole scene again and again before it came to the next programs. One rest lasts
+   *  `BEHIND_MS` at most, so `LONGEST_MS` holds with it too. */
+  rest(): boolean {
+    if (!this.waiting || !this.late || this.out) return false;
+    this.needed = 0; this.left = false; return true;
+  }
   /** The draws from here on belong to the picture of this scene, to the passes over it, or to neither. */
   drawing(what: THREE.Object3D | 'any' | null) { this.open = this.waiting ? what : null; }
   /** After a frame. True: the first picture was whole, this once. `again` has the shadows drawn anew in the next frame, `anew` those of still
