@@ -157,7 +157,7 @@ export const lateModels = () => LAZY && !PHONE && !!eager && !cardGone && perfor
  *  and the card waits for them too, LATE_MS at most. After the card, and on a phone (its poster is drawn before they come),
  *  nothing changes. `things`: where each stands, metres. */
 export function planLate(things: readonly { def: StoredDef; at: readonly [number, number, number]; scale: number }[], eye: readonly number[], target: readonly number[], aspect: number) {
-  if (!lateModels()) return;
+  const plan = eager; if (!plan || !lateModels()) return;
   const cam = new THREE.PerspectiveCamera(45, aspect, 0.1, 1e4), ball = new THREE.Sphere(); cam.position.set(eye[0], eye[1], eye[2]); cam.lookAt(target[0], target[1], target[2]); cam.updateMatrixWorld();
   const view = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)), looks = new Map<string, number>();
   for (const { def, at, scale } of things) {
@@ -168,8 +168,8 @@ export function planLate(things: readonly { def: StoredDef; at: readonly [number
   }
   for (const [sha] of [...looks].sort((a, b) => b[1] - a[1])) {
     if (lateLeft.size >= LATE_FILES || plannedBytes + UNKNOWN_BYTES > EAGER_BYTES) break;
-    if (eager.has(sha) || lateLeft.has(sha)) continue;
-    eager.add(sha); lateLeft.add(sha); plannedBytes += UNKNOWN_BYTES;
+    if (plan.has(sha)) continue;
+    plan.add(sha); lateLeft.add(sha); plannedBytes += UNKNOWN_BYTES;
   }
   notifyGate();
 }
