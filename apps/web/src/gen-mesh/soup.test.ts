@@ -1,6 +1,7 @@
 // drapeArea (#10191): away from the outline the same triangles, number for number, as the plain routine it replaced, over awkward outlines.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { MeshStandardMaterial } from 'three';
 import { Soup, distEdge, drapeArea, drapeAreaSteps, hf, inPoly, soupMesh, type RGB, type V3 } from './soup.ts';
 
 type Outline = [number, number][];
@@ -99,6 +100,22 @@ test('two grounds whose outlines cross are at one height wherever both lie, also
     assert.ok(both > 3000, `${both} places with both`); assert.notEqual(both, last); last = both; assert.ok(most < 2e-5, `moved by ${dx}, ${dz}: ${most} m apart`);
   }
   assert.equal(JSON.stringify([...lay(wide)]), before, 'the wide one never changes: laying, moving or taking away the other asks nothing of it');
+});
+test('ground of facets (#10581): the very same triangles in the same colours and order, from a fifth of the corners', () => {
+  const lay = (poly: Outline, facets: boolean, cell: number, far?: { cells: number; edge: number }) => { let asked = 0; const s = new Soup(facets); if (!facets) s.settle = () => {}; for (const _ of drapeAreaSteps(s, poly, cell, (x, z) => { asked++; return hills(x, z); }, 0.02, paint, far)); return { s, g: s.geometry(), asked }; };
+  const wide: Outline = [[-120, -90], [140, -100], [130, 110], [-60, 150], [-140, 20]];
+  for (const [name, poly] of [...Object.entries(SHAPES), ['wide', wide] as const]) for (const far of [undefined, { cells: 4, edge: 2 }]) {
+    const { s, g, asked } = lay(poly, true, 1.5, far), plain = lay(poly, false, 1.5, far), old = plain.g, index = g.index!.array; assert.equal(s.tris, plain.s.tris, name); assert.equal(asked, plain.asked, `${name}: asks for no more heights`);
+    let other = 0; for (const at of ['position', 'color']) { const a = g.attributes[at].array, b = old.attributes[at].array; for (let i = 0; i < index.length; i++) for (let k = 0; k < 3; k++) if (a[index[i] * 3 + k] !== b[i * 3 + k]) other++; } assert.equal(other, 0, `${name}: number for number, in the same order`);
+    const n = g.attributes.normal.array; for (let o = 0; o < n.length; o += 3) assert.ok(Math.abs(Math.hypot(n[o], n[o + 1], n[o + 2]) - 1) < 1e-5 && n[o + 1] >= 0.8, `${name}: a corner's normal`);
+    if (name === 'wide' && !far) assert.ok(g.attributes.position.count * 4.5 < index.length, `${g.attributes.position.count} corners for ${index.length}`);
+  }
+  const m = soupMesh(lay(wide, true, 1.5).s, 'ground')!, other = soupMesh(lay(wide, false, 1.5).s, 'ground')!, own = m.material as MeshStandardMaterial, was = other.material as MeshStandardMaterial;
+  assert.equal(own.flatShading, true); assert.equal(was.flatShading, false); assert.equal(own.vertexColors, true); assert.equal(own.roughness, was.roughness); assert.equal(m.userData.keepDetail, true, 'drawn whole at every distance');
+});
+test('ground of facets: a single triangle put in by hand keeps its place and colour', () => {
+  const s = new Soup(true), a: V3 = [0, 0, 0], b: V3 = [0, 0, 1], c: V3 = [1, 0, 1], red: RGB = [1, 0, 0]; drapeArea(s, [[0, 0], [6, 0], [6, 6], [0, 6]], 1.5, () => 0, 0.02, () => red); const n = s.tris; s.tri(a, b, c, red); const g = s.geometry();
+  assert.equal(g.index!.count, (n + 1) * 3); assert.deepEqual([...g.index!.array.slice(-3)].map((i) => [...g.attributes.position.array.slice(i * 3, i * 3 + 3)]), [a, b, c]);
 });
 test('a large mesh keeps equal corners once, and its triangles are the same, bit for bit', () => {
   // flat in the west, hilly in the east; 300 by 400 m at 1 m: 720,000 corners
