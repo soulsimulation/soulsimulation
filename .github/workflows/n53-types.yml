@@ -1,8 +1,8 @@
 # Trial, never merged: the page's types and its tests for some heads that no pull request has checked yet.
 name: n53-types
-on: { push: { branches: [trial/n53-types] } }
+on: { push: { branches: [trial/n53-types2] } }
 permissions: { contents: read }
-concurrency: { group: n53-types, cancel-in-progress: true }
+concurrency: { group: n53-types2, cancel-in-progress: true }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
@@ -14,7 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: tonight, sha: 8b010f384189bc24c400952dff505441268f523d }
+          - { what: drawn-at-once, sha: 300f9c777ad25a1c1adf35d936bef098fff8cde2 }
+          - { what: edits-cost-less, sha: c2ce6c90336b1ab9c6db57d6bec326e6bfadd103 }
+          - { what: early-rows, sha: f415d453e46df84e39370f650248ea7ca42831ea }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
@@ -34,3 +36,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=dot $(find apps/web/src apps/web/test -name '*.test.ts' | sort) > out.txt 2>&1 || { grep -aE "^(✖|not ok|Failed)|Error" out.txt | sort | uniq -c | head -60; tail -c 6000 out.txt; exit 1; }
+  rust:
+    name: early-rows, the engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env: { CARGO_INCREMENTAL: '0' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: f415d453e46df84e39370f650248ea7ca42831ea }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update -c clippy,rustfmt -t wasm32-unknown-unknown
+      - run: cd v2 && cargo fmt --all --check
+      - if: ${{ !cancelled() }}
+        run: cd v2 && cargo test -p worldd --lib view_out
+      - if: ${{ !cancelled() }}
+        run: cd v2 && cargo clippy -p worldd --lib --tests -- -D warnings
