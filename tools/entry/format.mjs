@@ -111,6 +111,10 @@ export const SUBJECTS = Object.freeze(['actor', 'this']);
  *  or `deep_water` (deep enough to swim in), and for a ride `air` (above the ground, on a cable or a balloon's flight: a rider
  *  gets on and off only at its stops). A ride is a set trip between stops that nobody steers (a sail). */
 export const VEHICLE_GROUNDS = Object.freeze(['level', 'deep_water', 'air']);
+/** The fastest any of them goes, mm a second (108 km an hour), and the widest circle one turns on, mm, as the engine takes
+ *  them at most (`sim::courses::driven`, `FASTEST` and `WIDEST`). */
+export const FASTEST_MM_S = 30_000;
+export const WIDEST_TURN_MM = 1_000_000;
 /** Where a rider may step off: ground to stand on, water to swim in, or somewhere neither holds. */
 export const SPOTS = Object.freeze(['level', 'shallow', 'deep_water', 'door', 'stairs', 'ladder', 'blocked']);
 export const SPOTS_STAND = Object.freeze(['level', 'shallow']);
@@ -1015,7 +1019,7 @@ export function allowsBase(entry, form) {
 }
 
 function speed(v, path, err) {
-  if (!(isInt(v.speed_mm_s) && v.speed_mm_s > 0)) err(`${path}.speed_mm_s`, 'its speed in whole millimetres per second, above zero');
+  if (!(isInt(v.speed_mm_s) && v.speed_mm_s > 0 && v.speed_mm_s <= FASTEST_MM_S)) err(`${path}.speed_mm_s`, `its speed in whole millimetres per second, above zero and ${FASTEST_MM_S} at most`);
   if (!VEHICLE_GROUNDS.includes(v.ground)) err(`${path}.ground`, `the ground it may cross, one of ${VEHICLE_GROUNDS.join(', ')}`);
   else if (path === 'vehicle' && v.ground === 'air') err(`${path}.ground`, 'air is for a ride on a track (a cable, a flight); nobody steers through it');
 }
@@ -1024,10 +1028,11 @@ function speed(v, path, err) {
 function vehicle(entry, err) {
   const v = entry.vehicle, slots = isObj(entry.slots) ? entry.slots : {}, forms = isObj(entry.forms) ? entry.forms : {};
   if (!isObj(v)) { err('vehicle', 'an object: {"drive", "steer", "speed_mm_s", "ground"}'); return; }
-  only(v, ['drive', 'steer', 'speed_mm_s', 'ground'], 'vehicle', err);
+  only(v, ['drive', 'steer', 'speed_mm_s', 'turn_mm', 'ground'], 'vehicle', err);
   if (entry.owner !== 'thing') err('owner', 'a vehicle is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a vehicle says its size: the bounds');
   speed(v, 'vehicle', err);
+  if (v.turn_mm !== undefined && !(isInt(v.turn_mm) && v.turn_mm > 0 && v.turn_mm <= WIDEST_TURN_MM && v.ground === 'level')) err('vehicle.turn_mm', `on level ground only: the radius of its tightest bend in whole millimetres, above zero and ${WIDEST_TURN_MM} at most`);
   const d = slots[v.drive];
   if (!(typeof v.drive === 'string' && isObj(d) && d.admits === 'body' && d.posture === 'sit' && d.most === 1)) err('vehicle.drive', 'names a slot of this kind that admits one body, sitting: the drive seat');
   const f = forms[v.steer];
@@ -1054,7 +1059,7 @@ function line(entry, r, slots, points, err) {
   if (r.line.hauls !== undefined) kinds('hauls', 'thing it takes with it, coupled behind it');
   if (!(isInt(r.line.stands_ms) && r.line.stands_ms >= LINE_STANDS_MS)) err('ride.line.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} or more: a rider crosses in two seconds`);
   if (!(isInt(r.line.waits_ms) && r.line.waits_ms >= 0)) err('ride.line.waits_ms', 'how long at most it waits at a stop for one who is on the way to it, whole milliseconds');
-  if (r.turn_mm !== undefined && !(isInt(r.turn_mm) && r.turn_mm > 0)) err('ride.turn_mm', 'the radius of the tightest circle it turns on, whole millimetres above zero');
+  if (r.turn_mm !== undefined && !(isInt(r.turn_mm) && r.turn_mm > 0 && r.turn_mm <= WIDEST_TURN_MM)) err('ride.turn_mm', `the radius of the tightest circle it turns on, whole millimetres above zero and ${WIDEST_TURN_MM} at most`);
   if (r.ground === 'air') err('ride.ground', 'a line goes along a drawn way: over the ground or on water');
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if it goes to the end of its way and back without turning round (or round a way that closes), false if its way is a round');
   // Its stops stand on the side its riders step off to: all the places a body takes in it have their stand points there.

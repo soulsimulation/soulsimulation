@@ -437,6 +437,69 @@ fn it_books_the_ground_it_needs_to_come_to_a_stand() {
     }
 }
 
+/// One whose entry, kept from before there was a most, says a speed and a bend past all measure goes by the most there is:
+/// how it brakes, what it books and its way are reckoned as any other's.
+#[test]
+fn it_has_a_fastest_speed_and_a_widest_bend_whatever_its_entry_says() {
+    let most = i64::MAX / 1_000 * 1_000;
+    let boxes = [solid(0, 0, 900_000, 2_100_000)];
+    let make = Make::new(&boxes, Vec::new(), Some(most), most).unwrap();
+    assert_eq!((make.speed, make.turn), (FASTEST, WIDEST));
+    let c = course(&[at(0, 0, 90_000), at(100, 0, 90_000)], &make, |_| 0, 0).unwrap();
+    let m = Moving {
+        make,
+        table: c.load().unwrap(),
+        placed: 90_000,
+    };
+    assert_eq!(m.brakes(), FASTEST / BRAKE * M);
+    let [_, stands] = m.span(c.within / 2);
+    assert!((c.within / 2..m.wants(c.within)[1]).contains(&stands));
+    assert_eq!(car().speed, 8 * M, "one below it goes as fast as it says");
+}
+
+/// A thing on its way is given to another's search as the ground it needs to come to a stand, some thousand points. The
+/// search finds its way past them, and of the most of them it is told by their place alone that they are far off.
+#[test]
+fn past_another_on_its_way_it_measures_only_what_is_near() {
+    let (make, mut ground) = (car(), yard(120, &[]));
+    let Found::Way(way) = seek(&ground, &make, at(0, 0, 0), [80 * M, 0]) else {
+        panic!("a way");
+    };
+    let other = Moving {
+        make: make.clone(),
+        table: course(&way, &make, |_| 0, 0).unwrap().load().unwrap(),
+        placed: 0,
+    };
+    // As it turns, and as it goes straight on.
+    for t in [100_000, 6 * M] {
+        let (points, r) = other.over(other.span(t)).points();
+        ground.about = points.into_iter().map(|p| (p, r)).collect();
+        let (of, mut all, mut near) = (ground.about.len(), 0, 0);
+        for k in 0..1_000 {
+            let p = at(k % 50 * 2, k / 50 - 10, k * 7_000 % 360_000);
+            let apart = (ground.about.iter()).all(|(q, r)| make.off(p, *q) >= *r);
+            assert_eq!(ground.apart(&make, p), apart, "{p:?}");
+            let by = 2 * M;
+            let told: Vec<_> = ground.about_near(p.at, by).collect();
+            let within = |(q, r): &&(Xz, i64)| len([p.at[0] - q[0], p.at[1] - q[1]]) < r + by;
+            for q in ground.about.iter().filter(within) {
+                assert!(told.contains(q), "{q:?} is near {p:?}");
+            }
+            (all, near) = (all + of, near + told.len());
+        }
+        println!("driven: {of} points of another on its way, {near} of {all} measured");
+        assert!(of > 500 && near * 20 < all, "{near} of {all}");
+        let found = seek(&ground, &make, at(10, -15, 90_000), [90 * M, 15 * M]);
+        assert!(matches!(found, Found::Way(_)), "past it: {found:?}");
+    }
+}
+
+/// The room it needs between two walls: all of it, and its riders beside it.
+#[test]
+fn it_says_how_wide_its_way_is() {
+    assert_eq!(car().lane(), 2_800_000 + 2 * (280_000 + CUT_ROOM * 1_000));
+}
+
 fn braked_at(c: &Course, t: Micros, by: Micros, m: &Moving) -> Course {
     c.clocked(t, 0, m.within(t, by)).unwrap()
 }

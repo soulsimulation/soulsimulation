@@ -6,6 +6,7 @@ import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { historyBase, V2History } from './history.ts';
 import { dayIndexKey, dayIndexOf, headerKey, walk, yearCountsKey, type DayIndex } from './history-keys.ts';
+import { ROW } from './source/moving.ts';
 import { TICK_US, TICKS } from './takes.ts';
 import { defaultLookOf, entityWithLook, type CatalogueBody } from './take-bodies.ts';
 import { V2Bridge } from './bridge.ts';
@@ -474,4 +475,25 @@ test('#10378: in a day whose oldest hours keep only their first minute, a moment
   assert.equal(h.asItWasAt(min(59.5)), three);
   await look(min(121.5));
   assert.equal(h.asItWasAt(min(121.5)), null, 'a quiet time in an hour kept whole is as nothing happened');
+});
+
+test('#10378: who left while the world kept nothing is gone from the next kept minute on, and a thing the world itself moves too', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/gap/' };
+  const HOUR = 3_600_000_000, S = 1_000_000, roams = { id: 'a.1', kind: 'yard:small@1', parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot: place.rot, at: null, roam: { walk: Uint8Array.of(1) } };
+  // b.8 and a.1 are there in the first hour's minute and not in the next hour's; b.9 goes in that minute itself, b.6 comes in it and leaves later
+  const others = (...ids: string[]) => ids.map((id) => ({ ...body(0), id }));
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const second = m.at >= T0 + HOUR, start = second ? T0 + HOUR : T0;
+    const nodes = second ? [place, body(0)] : [place, body(0), roams, ...others('b.8', 'b.9')];
+    const transitions = second ? [] : [{ at: T0 + 20 * S, nodes: others('b.6'), removed: ['b.9'], samples: [] }];
+    const rows = new Float64Array((HOUR / 100_000 + 1) * ROW).fill(1);
+    const s = { seq: m.seq, at: m.at, start, length: BUNDLE, next: second ? null : T0 + HOUR, nodes, samples: [], timeline: { from: start, transitions }, ...(second ? {} : { thinned: true, moved: { 'a.1': { from: T0, rows } } }) } as unknown as Seeked;
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }), from = (T0 + HOUR - 5 * S) / TICK_US;
+  const got = await h.chunks(from, from + 12 * TICKS, 12);
+  const there = got.map((c) => [(c.fromTick * TICK_US - T0 - HOUR) / S, Object.keys(sampleTake(c.take as unknown as Take, 0).entities).length]);
+  assert.deepEqual(there, [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((t) => [t, t < 0 ? 3 : 1]));
+  const moved = (t: number) => h.moved((T0 + HOUR + t * S) / 1000).map((b) => b.id);
+  assert.deepEqual([moved(-2), moved(-0.1), moved(0.1), moved(3)], [['a.1'], ['a.1'], [], []]);
 });
