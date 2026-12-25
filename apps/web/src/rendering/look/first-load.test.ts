@@ -46,7 +46,7 @@ void test('a ?shot page that started with the look off can switch it on, change 
   look.dispose(); assert.equal(probe.on, false);
 });
 
-void test('page code takes values from first-load.ts and first-names.ts only, so the rest of the look stays out of the first load', () => {
+void test('page code takes values from first-load.ts only, so the rest of the look stays out of the first load', () => {
   const src = fileURLToPath(new URL('../../', import.meta.url)), here = join(src, 'rendering/look/'), wrong: string[] = [];
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
     const path = join(src, file); if (!/(?<!\.test)\.tsx?$/.test(file) || (path.startsWith(here) && !/first-(load|names)\.ts$/.test(path))) continue;
