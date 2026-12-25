@@ -39,7 +39,7 @@ jobs:
       - name: The packages
         run: pnpm install --frozen-lockfile
       - name: The outing
-        run: CLIENT="$PWD/.local/client-src/dist/client" ROUNDS='${{ fromJSON(inputs.outing).rounds }}' MINUTES=80 bash .github/trial/outing-hosted.sh
+        run: PATH="$(bash .github/scripts/install-caddy.sh):$PATH" CLIENT="$PWD/.local/client-src/dist/client" ROUNDS='${{ fromJSON(inputs.outing).rounds }}' MINUTES=80 bash .github/trial/outing-hosted.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: outing, path: '.local/out/outing/*.json*', retention-days: 3, include-hidden-files: true }
