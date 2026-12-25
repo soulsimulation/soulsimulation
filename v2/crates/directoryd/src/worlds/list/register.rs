@@ -50,10 +50,12 @@ pub fn instance(text: &str) -> Option<([u8; 16], Id)> {
     ))
 }
 
-/// A principal as `<32 hex>:<n>` (the directory's) or `<32 hex>-<n>` (a world's `world.json`).
+/// A principal as `<32 hex>:<n>` (the directory's) or `<32 hex>-<n>` (a world's `world.json`). A helper's or an
+/// operator's number is no principal's ([`replica::operator`]): no world is registered with one as its creator.
 pub fn principal(text: &str) -> Option<Id> {
     crate::accounts::principal_from_text(text)
         .or_else(|| crate::accounts::principal_from_text(&text.replacen('-', ":", 1)))
+        .filter(|p| p.counter() < replica::operator::HELPERS)
 }
 
 fn check(rows: &[Json], w: &Imported) -> R<bool> {

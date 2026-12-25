@@ -30,6 +30,7 @@ pub mod intents;
 pub mod kinds;
 pub mod move_check;
 pub mod moves;
+pub mod operator;
 pub mod pose;
 pub mod query;
 pub mod read;
