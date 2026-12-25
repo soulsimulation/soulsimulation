@@ -121,8 +121,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     subjects: { box: [18, -3, -48, 166, 24, 96] },
     // round trees with leaves, the placed ones and the scattered ones, #10813; no red dust and little wax
     plants: { dust: 0, wax: 0, relief: 0.6, lichen: 0.25, kinds: tiered([
-      { of: 'core-tree', part: '*', variants: 4, lean: 2.5, stray: 0.14, size: 0.08, farShade: true, also: [{ of: 'scatter:oak', size: 0.69 }], rules: [
-        { from: { kind: 'sphere' }, as: 'foliage', fresh: 1.22 }, { from: { kind: 'cyl' }, as: 'stem', foot: 1.9, footHigh: 3, toes: 5, taper: 0.6, lowMuch: 0, furrow: '#4a321c', dye: '#8a5c36', dyed: 0.4 } ] },
+      { of: 'core-tree', part: '*', variants: 4, lean: 2.5, stray: 0.14, size: 0.08, tones: 1.7, farShade: true, also: [{ of: 'scatter:oak', size: 0.69 }], rules: [
+        { from: { kind: 'sphere' }, as: 'foliage', fresh: 1.3 }, { from: { kind: 'cyl' }, as: 'stem', foot: 1.9, footHigh: 3, toes: 5, taper: 0.6, lowMuch: 0, furrow: '#4a321c', dye: '#8a5c36', dyed: 0.4 } ] },
     ], []) },
     // they move in the air as the trees they stand in for did
     motion: { sway: tiered(0.4, 0), leaf: 0.02, period: 5 },

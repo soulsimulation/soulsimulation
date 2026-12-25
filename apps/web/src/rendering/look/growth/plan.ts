@@ -28,6 +28,8 @@ export type GrownKind = {
   /** Metres a form may stand off its published place, and how far its size may differ (0.15: 15 % less to as much more). */
   stray: number; size: number;
   rules: readonly GrowthRule[];
+  /** How far the placed ones differ in brightness and warmth from one another, times the usual. */
+  tones?: number;
   /** Far plants cast the shadow of the level they are drawn at, not of a middle one: for a kind with hundreds of plants. */
   farShade?: true;
   /** The same plants in the place of things the world scatters, by the names of their drawing ('scatter:*'): `size` is how
