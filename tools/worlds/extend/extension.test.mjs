@@ -228,3 +228,29 @@ test('undo asks again while a Soul is in the way or the client still works on it
   assert.deepEqual([stuck.ok, stuck.code, stuck.souls], [false, 'edit.would-bury', ['Birch']]); assert.match(stuck.detail, /0 edits are taken back and 5 things of big-town still stand/);
   let unsure = 0; const lost = await undo(ext(), { call: async (r) => (r.op === 'undo' ? (unsure++, { ok: false, code: 'edit.unanswered' }) : client(full.world).call(r)), waitMs: 0 }); assert.deepEqual([lost.code, unsure], ['edit.unanswered', 1], 'one more might reach past the extension');
 });
+test('undo goes on past the edits that the client remembers, and gives back what somebody else edited in between', async () => {
+  // a world that keeps every edit, behind a client that remembers the builds of its newest two
+  const look = [hex('yard-hut@1'), hex('{}')], from = small(), to = large(); groundOf(from).fields[F.LOOKS] = []; groundOf(to).fields[F.LOOKS] = [look]; const e = ext({ from, to });
+  const kept = async (between) => {
+    const c = client(structuredClone(from)), done = [], undone = [], known = []; let sent = 0;
+    const put = (w) => { c.world.nodes = structuredClone(w); }, plainUndo = () => { const last = done.pop(); if (!last) return { ok: false, code: 'undo.nothing' }; known.pop(); undone.push([last, structuredClone(c.world.nodes)]); put(last.was); return { ok: true }; };
+    const call = async (r) => {
+      if (r.op === 'redo') { const [last, now] = undone.pop(); done.push(last); put(now); return { ok: true }; }
+      if (r.op === 'undo' && r.build) { if (known.at(-1) !== r.build) return { ok: false, code: 'undo.not-the-build' }; let steps = 0; while (known.at(-1) === r.build) { plainUndo(); steps++; } return { ok: true, steps }; }
+      if (r.op === 'undo') return plainUndo();
+      if (r.op !== 'edit') return c.call(r);
+      if (r.build && ++sent === between) await call({ op: 'edit', ops: [{ op: 'set', node: 'a-3', field: F.NAME, value: hex('my chair') }] });
+      const was = structuredClone(c.world.nodes), a = await c.call(r); if (a.ok) { done.push({ was, build: r.build }); known.push(r.build); known.splice(0, known.length - 2); } return a;
+    };
+    const said = await send(e, { call, importOf, library, waitMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said)); return { call, world: c.world, sent: said.edits, done };
+  };
+  const all = await kept(), back_ = await undo(e, { call: all.call, waitMs: 0 });
+  assert.ok(all.sent > 6, `${all.sent}`); assert.deepEqual([back_.ok, back_.edits, all.done.length, unchanged(from, all.world).differ, all.world.nodes.length], [true, all.sent, 0, [], from.nodes.length], JSON.stringify(back_));
+  // somebody's own edit before each of the extension's in turn: whatever is under it, it is found, put back, and stands
+  for (let k = 2; k <= all.sent; k++) {
+    const mixed = await kept(k), no = await undo(e, { call: mixed.call, waitMs: 0 }); assert.deepEqual([no.ok, no.code], [false, 'undo.not-the-build'], `${k}: ${JSON.stringify(no)}`);
+    assert.equal(textOf(mixed.world.nodes.find((n) => n.id === 'a-3').fields[F.NAME]), 'my chair', `${k}: what somebody edited in between stands`);
+    assert.deepEqual([mixed.done.length, mixed.done.at(k === 2 ? -2 : -1).build], [k === 2 ? 3 : k, undefined], `${k}: and nothing under it is undone`);
+    assert.equal((await undo(e, { call: mixed.call, waitMs: 0 })).edits, 0, 'asked again it undoes nothing');
+  }
+});

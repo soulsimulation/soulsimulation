@@ -44,6 +44,8 @@ What it holds to:
 - **In the way.** A thing that somebody put where a road, a house or water would go is listed, and nothing is sent
   until it is moved, or `--anyway` is given.
 - **Taking it back.** `undo` takes back everything, the land and the backdrop too, while the extension's edits are the
-  newest and no Soul stands on the new land; it says who does. `back` knows the things by the names the extension gave
+  newest and no Soul stands on the new land; it says who does. The creator's client remembers the names of its newest
+  256 edits; past them `undo` goes one edit at a time and looks after each: one that was somebody's own, made while the
+  extension was sent, is put back, and it stops there. An undo that was cut short goes on with `--on`. `back` knows the things by the names the extension gave
   them. It takes those away and leaves the land, since no edit removes tiles; what somebody put in one of its houses
   goes with the house, so that is listed first.

@@ -13,9 +13,10 @@
 //   node tools/worlds/extend/extend.mjs send <file> --home <home> --creator <c_...> [--anyway]
 //       sends it, one edit after the other, all under the build's name `<name>`; then reads the world again and says
 //       whether what was there is the same. `--anyway`: also where something stands in the way
-//   node tools/worlds/extend/extend.mjs undo <file> --home <home> --creator <c_...>
+//   node tools/worlds/extend/extend.mjs undo <file> --home <home> --creator <c_...> [--on]
 //       takes all of it back by the world's own undo, newest edit first, the land and its backdrop too: while the world
-//       has not restarted and its creator's client has made no edit since. A Soul on the new land has to leave it first
+//       has not restarted and its creator's client has made no edit since. A Soul on the new land has to leave it first.
+//       `--on`: where an undo was cut short after the 256 edits that the client remembers by the build's name
 //   node tools/worlds/extend/extend.mjs back <file> --home <home> --creator <c_...> [--send] [--anyway]
 //       takes the things away again after a restart, when no undo reaches them: what the extension brought is known by its
 //       origins. The land stays, bare, with its backdrop: the world has no edit that takes tiles away. A thing that
@@ -27,7 +28,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { F, THINGS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, looksFor, plain, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
+import { F, THINGS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, looksFor, plain, standing, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
 
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
 const TRIES = 20, WAIT_MS = 3000;
@@ -145,8 +146,11 @@ export function unchanged(before, after, changes = []) {
   return { was_there: before.nodes.length, the_same: same, differ };
 }
 
-/** Undoes the extension's edits, newest first (the client's `undo --build`), asked again while a Soul is in the way. */
-export async function undo(ext, { call, after = () => {}, waitMs = WAIT_MS }) {
+/** Undoes the extension's edits, newest first (the client's `undo --build`), asked again while a Soul is in the way. The
+ *  client remembers the build of its newest 256 edits and the world keeps more, so the rest are undone one by one: after
+ *  each the world is read, and one that took nothing of the extension back was somebody's own edit: it is put back by a
+ *  `redo`, and nothing further is undone. `on`: begin with that, where an undo was cut short. */
+export async function undo(ext, { call, after = () => {}, waitMs = WAIT_MS, on = false }) {
   const live = await exported(call); let edits = 0, a;
   for (let tries = 1; ; tries++) {
     a = await call({ op: 'undo', build: ext.name }); edits += a.steps ?? 0; if (a.steps) { tries = 1; await after(edits, null, a, tries); }
@@ -155,7 +159,24 @@ export async function undo(ext, { call, after = () => {}, waitMs = WAIT_MS }) {
     if (a.ok || a.code === 'undo.not-the-build' || !(SOUL_THERE.has(a.code) || ['edit.stale', 'act.timed-out', 'daemon-not-answering'].includes(a.code)) || tries === TRIES) break;
     await sleep(waitMs);
   }
-  if (!a.ok && !(a.code === 'undo.not-the-build' && edits)) return { ok: false, code: a.code, detail: `${a.detail ?? a.code}; given up, ${edits} edits are taken back and ${broughtBy(ext, await exported(call)).length} things of ${ext.name} still stand: undo again, or back`, edits, ...(a.changed?.names ? { souls: a.changed.names } : {}) };
+  const not = async (code, detail, more = {}) => ({ ok: false, code, detail: `${detail}; given up, ${edits} edits are taken back and ${broughtBy(ext, await exported(call)).length} things of ${ext.name} still stand: undo again, or back`, edits, ...more });
+  const names = () => (a.changed?.names ? { souls: a.changed.names } : {});
+  if (!a.ok && !(a.code === 'undo.not-the-build' && (edits || on))) return not(a.code, a.detail ?? a.code, names());
+  let stand = standing(ext, await exported(call)), unseen = 0;
+  // The edit of its own kinds takes back nothing that can be counted. It came right after the definitions, so one such is passed over when only they are left.
+  const kinds = async () => standing({ ...ext, looks: [] }, await exported(call)) === 0 && [...(await pinnedBy(call)).keys()].some((k) => k.startsWith(`${ext.name.replaceAll('-', '')}:`));
+  while (stand > 0) {
+    for (let tries = 1; !(a = await call({ op: 'undo' })).ok; tries++) {
+      if (NO_ANSWER.has(a.code)) { await sleep(waitMs); if (standing(ext, await exported(call)) < stand) break; }
+      if (!(SOUL_THERE.has(a.code) || a.code === 'edit.stale' || NO_ANSWER.has(a.code)) || tries === TRIES) return not(a.code, a.detail ?? a.code, names());
+      await sleep(waitMs);
+    }
+    let now = standing(ext, await exported(call)); for (let k = 0; now >= stand && k < 3; k++) { await sleep(waitMs / 3); now = standing(ext, await exported(call)); }
+    if (now < stand) { stand = now; edits += 1 + unseen; unseen = 0; await after(edits, null, a, 1); continue; }
+    if (++unseen < 2 && await kinds()) continue;
+    for (; unseen; unseen--) if (!(a = await call({ op: 'redo' })).ok) return not(a.code, `an edit that is not the extension's was undone and could not be put back (${a.detail ?? a.code}): redo it by hand`);
+    return not('undo.not-the-build', 'an edit that is not the extension\'s came between its own, and stands as it was');
+  }
   const now = await exported(call), left = broughtBy(ext, now).length;
   return left ? { ok: false, code: 'extend.left', detail: `${left} things of ${ext.name} are still there: back takes them away`, edits } : { ok: true, edits, was: live.nodes.length, is: now.nodes.length };
 }
@@ -192,12 +213,12 @@ if (isMain(import.meta.url)) {
       writeFileSync(resolve(out), JSON.stringify(ext));
       console.log(JSON.stringify({ ok: true, out, tiles: ext.tiles.length, things: ext.nodes.length, changes: ext.changed.map((c) => `${c.def ?? c.kind} field ${c.field}`), looks: ext.looks.length, left_out: ext.left_out }));
     } else if (['list', 'send', 'undo', 'back'].includes(verb)) {
-      const home = opt('--home'), creator = opt('--creator'), from = opt('--client'), anyway = flag('--anyway'), sending = flag('--send'), file = rest[0];
+      const home = opt('--home'), creator = opt('--creator'), from = opt('--client'), anyway = flag('--anyway'), sending = flag('--send'), on = flag('--on'), file = rest[0];
       if (!file || !home || !creator || !existsSync(home)) usage();
       const src = from ? resolve(from) : (await (await import('../../lib/pinned-client.mjs')).pinnedClient()).src, part = (f) => import(pathToFileURL(join(src, f)).href);
       const { call: ask } = await part('daemon/client.mjs'), { importOf } = await part('creator/genesis.mjs'), ext = read(file);
       const call = (req) => ask(resolve(home), creator, req, { ms: 600_000 }), after = (k, ops, a, tries) => console.error(`edit ${k}: ${ops ? `${ops.length} operations` : 'taken back'}${tries > 1 ? `, after ${tries} tries` : ''}`);
-      const said = verb === 'list' ? { ok: true, sent: false, ...list(planOf(ext, await exported(call), await pinnedBy(call), libraryKinds()), ext) } : verb === 'send' ? await send(ext, { call, importOf, anyway, after }) : verb === 'undo' ? await undo(ext, { call, after }) : await back(ext, { call, send: sending, anyway, after });
+      const said = verb === 'list' ? { ok: true, sent: false, ...list(planOf(ext, await exported(call), await pinnedBy(call), libraryKinds()), ext) } : verb === 'send' ? await send(ext, { call, importOf, anyway, after }) : verb === 'undo' ? await undo(ext, { call, after, on }) : await back(ext, { call, send: sending, anyway, after });
       console.log(JSON.stringify(said, null, 1)); if (!said.ok) process.exitCode = 1;
     } else usage();
   } catch (e) { console.log(JSON.stringify({ ok: false, code: e.code ?? 'extend.failed', detail: String(e.message ?? e).slice(0, 600) })); process.exitCode = 1; }
