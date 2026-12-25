@@ -21,7 +21,8 @@ import { BASE } from '../base-path.ts';
 import { mergeStatic } from './static-merge.ts';
 import { preciseBounds } from './fast-geometry.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
-import { captureTexturePreparation, compileModel, fitTextures, uploadTextures } from './texture-budget.ts';
+import { captureTexturePreparation, compileModel, fitTextures, inWorker, texturesOf, uploadTextures } from './texture-budget.ts';
+import { keepBytes, ModelPicture, picturesBack } from './model-pictures.ts';
 import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
 import { levelSource, placeModel, type PlacedModel } from './placed-models.ts';
 
@@ -40,7 +41,17 @@ const sources = new Map<string, string>();
 export const setAssetSource = (sha: string, url: string) => { sources.set(sha, url); };
 export const assetUrl = (sha: string, ext = 'glb') => (ext === 'glb' && sources.get(sha)) || apiPath(`/${ext === 'glb' ? 'asset-view' : 'assets'}/${sha}.${ext}`);
 
-const cache = new Map<string, { p: Promise<GLTF>; by: GLTFLoader | null; settled: boolean }>();
+type Entry = { p: Promise<GLTF>; by: GLTFLoader | null; settled: boolean; card: WeakRef<THREE.WebGLRenderer> | null };
+const cache = new Map<string, Entry>();
+const cardOf = (r: THREE.WebGLRenderer | null | undefined) => (r ? new WeakRef(r) : null);
+/** A file already loaded, for the view that is there now: another view's card gets the pictures anew, and their decoded
+ *  copies were closed when the first one had them (model-pictures.ts). */
+function forThisView(e: Entry): Promise<GLTF> {
+  const r = captureTexturePreparation()?.renderer;   // none: a page that draws single pictures and does not say on which card (ContextView.ts, workbench.ts)
+  if (!e.settled || (r && e.card?.deref() === r)) return e.p;
+  e.card = cardOf(r);
+  return e.p = e.p.then(async (g) => { await picturesBack(texturesOf(g)); return g; });
+}
 const failed = new Set<string>();
 /** Load (once) and parse a GLB by sha. Rejects on 404 or a parse error; a failure is retried after 30 s.
  *  A load still in flight on a loader that has since been replaced (LiveWorld re-mounts its scene on a new welcome and
@@ -52,7 +63,7 @@ const loadLevel = (file: string) => { if (!/^[0-9a-f]{64}$/.test(file)) setAsset
 function load(sha: string, prepare: (g: GLTF) => void): Promise<GLTF> {
   const l = loader();
   const hit = cache.get(sha);
-  if (hit && (hit.settled || hit.by === l)) return hit.p;
+  if (hit && (hit.settled || hit.by === l)) return forThisView(hit);
   // lane PERF (texture-budget.ts): oversized textures are fitted before upload, and uploads are paced across frames
   const G = globalThis as unknown as { __assetStages?: Record<string, string>; __assetTimes?: Record<string, Record<string, number>> };
   const st = (G.__assetStages ??= {}), times: Record<string, number> = ((G.__assetTimes ??= {})[sha] = { start: performance.now() });   // probes (tools/speed)
@@ -60,7 +71,7 @@ function load(sha: string, prepare: (g: GLTF) => void): Promise<GLTF> {
   // A download/resize may outlive its view. It may populate the shared asset cache, but must not prepare GPU work in
   // whichever unrelated world happens to be current when it finishes.
   const preparation = captureTexturePreparation();
-  const entry: { p: Promise<GLTF>; by: GLTFLoader | null; settled: boolean } = { p: download(l, assetUrl(sha)).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; }), by: l, settled: false };
+  const entry: Entry = { card: cardOf(preparation?.renderer), p: download(l, assetUrl(sha)).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; }), by: l, settled: false };
   cache.set(sha, entry);
   // Only pending requests need their loader identity. A settled cache entry must not retain the old view through
   // GLTFLoader.manager's progress callbacks; the shared parsed asset itself remains reusable.
@@ -84,7 +95,7 @@ function download(l: GLTFLoader, url: string): Promise<GLTF> {
 // Phone arrival round 2 (lane L3): images the download worker already decoded (asset-fetch.ts) become the parser's image
 // sources, as GLTFLoader's own ImageBitmapLoader path would make them (Texture(bitmap), needsUpdate, the source's extras
 // and mimeType; one source shared as clones). Anything else, or a non-ImageBitmap loader, takes three's path.
-type Parser = { json: { images?: { mimeType?: string; extras?: unknown }[] }; sourceCache: Record<number, Promise<THREE.Texture>>; loadImageSource(i: number, loader: { isImageBitmapLoader?: boolean }): Promise<THREE.Texture> };
+type Parser = { json: { images?: { mimeType?: string; extras?: unknown; bufferView?: number }[]; bufferViews?: { byteOffset?: number; byteLength: number }[] }; extensions?: { KHR_binary_glTF?: { body: ArrayBuffer | null } }; sourceCache: Record<number, Promise<THREE.Texture>>; loadImageSource(i: number, loader: { isImageBitmapLoader?: boolean }): Promise<THREE.Texture> };
 let pendingImages: Map<number, ImageBitmap> | null = null;
 const withImagePlugin = new WeakSet<GLTFLoader>();
 function parseWithImages(l: GLTFLoader, buffer: ArrayBuffer, path: string): Promise<GLTF> {
@@ -102,7 +113,9 @@ function parseWithImages(l: GLTFLoader, buffer: ArrayBuffer, path: string): Prom
           if (p.sourceCache[i] !== undefined) return p.sourceCache[i].then((t) => t.clone());
           pre.delete(i);
           const def = p.json.images![i];
-          const t = new THREE.Texture(bmp); t.needsUpdate = true;
+          const t = new ModelPicture(bmp); t.needsUpdate = true;
+          const body = p.extensions?.KHR_binary_glTF?.body, view = p.json.bufferViews?.[def.bufferView!];
+          if (body && view) keepBytes(t, () => new Blob([new Uint8Array(body, view.byteOffset ?? 0, view.byteLength)], { type: def.mimeType }), inWorker);
           if (def.extras !== undefined && typeof def.extras === 'object') Object.assign(t.userData, def.extras);
           t.userData.mimeType = def.mimeType;
           return (p.sourceCache[i] = Promise.resolve(t));

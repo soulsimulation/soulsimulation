@@ -15,6 +15,7 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { arrivalGate } from './lazy-assets.ts';
+import { shrunkTo } from './model-pictures.ts';
 
 const FULL = typeof location !== 'undefined' && new URLSearchParams(location.search).get('tex') === 'full';
 const CAP: Record<string, number> = { map: 1024, emissiveMap: 1024, normalMap: 512, roughnessMap: 512, metalnessMap: 512, aoMap: 512, bumpMap: 512, alphaMap: 1024 };
@@ -112,7 +113,7 @@ export async function fitTextures(g: GLTF): Promise<void> {
     try {
       const small = im instanceof ImageBitmap && worker() ? await resizeInWorker(im, rw, rh) : await createImageBitmap(im as ImageBitmap, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high', premultiplyAlpha: 'none' });
       if (im !== small && typeof (im as ImageBitmap).close === 'function') { try { (im as ImageBitmap).close(); } catch { /* transferred */ } }
-      t.image = small; t.needsUpdate = true;
+      t.image = small; t.needsUpdate = true; shrunkTo(t, Math.max(rw, rh));
       remember(t, g);
     } catch { /* keep the original */ }
   }));
@@ -178,14 +179,19 @@ export function uploadTexture(tex: THREE.Texture): Promise<void> {
   const owner = current; if (!owner?.renderer) return Promise.resolve();
   return new Promise((done) => { queue.push({ owner, tex, done }); if (scheduled === null) scheduled = requestAnimationFrame(pump); });
 }
-/** Upload a model's textures a few per frame; resolves when all are on the GPU (immediately without a renderer). */
-export function uploadTextures(g: GLTF, owner = captureTexturePreparation()): Promise<void> {
-  if (!owner?.renderer) return Promise.resolve();
+/** Every texture a model's materials wear. */
+export function texturesOf(g: GLTF): Set<THREE.Texture> {
   const set = new Set<THREE.Texture>();
   g.scene.traverse((o) => {
     const m = o as THREE.Mesh; if (!m.isMesh) return;
     for (const mat of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) for (const v of Object.values(mat)) if ((v as THREE.Texture)?.isTexture) set.add(v as THREE.Texture);
   });
+  return set;
+}
+/** Upload a model's textures a few per frame; resolves when all are on the GPU (immediately without a renderer). */
+export function uploadTextures(g: GLTF, owner = captureTexturePreparation()): Promise<void> {
+  if (!owner?.renderer) return Promise.resolve();
+  const set = texturesOf(g);
   // Traversal/material access can invoke user callbacks. Do not enqueue after such a callback releases this mount.
   if (!set.size || !owner.renderer || current !== owner) return Promise.resolve();
   return new Promise((resolve) => {
