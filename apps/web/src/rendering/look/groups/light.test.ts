@@ -29,14 +29,14 @@ void test('a real day: from hour to hour the ground is as bright as the page mak
   for (const hour of ['07:00', '09:30', '12:00', '15:00', '17:10', '18:30', '22:30']) {
     const at = `2026-03-20T${hour}:00`; lights.setLookScale(1, 1, 1); divided.sun = divided.hemi = 1; lights.update(at);
     const page = flat(lights, own);
-    for (let i = 0; i < 3; i++) light.frame!({ light: lights, daylight: lights.daylight, record } as never);
+    for (let i = 0; i < 3; i++) { light.frame!({ light: lights, daylight: lights.daylight, record } as never); lights.update(at); }   // as the page does: new shares count from its next update on
     const now = flat(lights, own); near(now.sun + now.sky, page.sun + page.sky, 0.004); assert.ok(now.sun >= page.sun);
     clearest = Math.max(clearest, now.sun / (now.sun + now.sky));
     lights.update(at); near(flat(lights, divided).sun, page.sun, 0.004); near(flat(lights, divided).sky, page.sky, 0.004);
   }
   assert.ok(clearest > 0.7 && clearest < 0.85, String(clearest));
   const fresh = new Daylight(new THREE.Scene()); fresh.update('2026-03-20T22:30:00');
-  if (typeof end === 'function') end(); near(lights.hemi.intensity, fresh.hemi.intensity); near(lights.sun.intensity, fresh.sun.intensity);
+  if (typeof end === 'function') end(); lights.update('2026-03-20T22:30:00'); near(lights.hemi.intensity, fresh.hemi.intensity); near(lights.sun.intensity, fresh.sun.intensity);
 });
 
 void test('a sky\'s brightness for flat ground is what the shapes of the drawn map add up to', () => {
