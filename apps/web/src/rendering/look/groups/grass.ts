@@ -29,7 +29,8 @@ const COLOUR = /* glsl */`{
   vec2 gw = vEdenW.xz; float field = grassField( gw ), mown = step( 4.5, edenStyle.x ) * step( edenStyle.x, 5.5 );
   grassGreen = smoothstep( 0.0, 0.05, diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) ) * smoothstep( 0.72, 0.90, normalize( vEdenN ).y ) * ( 1.0 - 0.75 * mown );
   grassTall = grassStands( field ); float parched = uGrass.y * ( 1.0 - grassTall ) * smoothstep( 0.44, 0.66, edenNoise( gw * 0.075 + 53.0 ) * 0.62 + edenNoise( gw * 0.41 + 7.0 ) * 0.24 + edenNoise( gw * 2.3 ) * 0.14 );
-  vec3 kind = mix( mix( vec3( 1.08, 1.06, 0.96 ), vec3( 1.42, 1.20, 0.80 ), parched ), vec3( 0.74, 0.84, 0.74 ), grassTall );
+  vec3 kind = mix( mix( vec3( 1.14, 1.10, 0.94 ), vec3( 1.85, 1.40, 0.86 ), parched ), vec3( 0.56, 0.72, 0.58 ), grassTall );
+  kind *= 1.0 + ( 0.25 + 0.75 * grassTall ) * ( ( edenNoise( gw * 2.1 + 41.0 ) - 0.5 ) * 0.55 + ( edenNoise( gw * 7.3 + 13.0 ) - 0.5 ) * 0.50 ); // tufts, dark between them
   diffuseColor.rgb *= mix( vec3( 1.0 ), kind, uGrass.x * grassGreen );
   // taller towards the sun: this place lies in its shade; taller here than there: its side is lit
   vec2 towards = uGrassSun.xz; float flat_ = max( length( towards ), 1e-3 ), reach = clamp( uGrass.z * flat_ / max( uGrassSun.y, 0.05 ), 0.12, 1.6 );
