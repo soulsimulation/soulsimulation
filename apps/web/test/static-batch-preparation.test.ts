@@ -48,13 +48,13 @@ test('candidate material allocation is released after failure without disposing 
  const c=new THREE.Mesh(new THREE.BoxGeometry(),f.material),d=new THREE.Mesh(new THREE.BoxGeometry(),f.material);c.position.x=100;d.position.x=103;f.root.add(c,d);
  const disposed:THREE.Material[]=[],dispose=THREE.Material.prototype.dispose;ctx.mock.method(THREE.Material.prototype,'dispose',function(this:THREE.Material){disposed.push(this);dispose.call(this);});
  const geometries:THREE.BufferGeometry[]=[],disposeGeometry=THREE.BufferGeometry.prototype.dispose;ctx.mock.method(THREE.BufferGeometry.prototype,'dispose',function(this:THREE.BufferGeometry){geometries.push(this);disposeGeometry.call(this);});
- const position=c.geometry.attributes.position as THREE.BufferAttribute,clone=position.clone;position.clone=()=>{throw Error('later copy failed');};
+ const turn=THREE.Matrix3.prototype.getNormalMatrix;ctx.mock.method(THREE.Matrix3.prototype,'getNormalMatrix',function(this:THREE.Matrix3,m:THREE.Matrix4){if(m.elements[12]===100)throw Error('later copy failed');return turn.call(this,m);});
  for(let generation=2;generation<=5;generation++){
   f.material.roughness=generation/10;await assert.rejects(owner.prepare([f.root],{generation,sharePlainMaterials:true,sliceMs:0}),/later copy failed/);
   assert.equal(disposed.length,generation-1,'failed candidate releases its newly owned material');assert.ok(!disposed.includes(liveMaterial as THREE.Material));assert.ok(!disposed.includes(f.material));assert.equal(owner.group.children[0],live);
-  assert.equal(geometries.length,4*(generation-1),'two completed copies, one failed plain copy and one built batch are released per failure');assert.ok(!geometries.includes(live.geometry));assert.ok([f.a,f.b,c,d].every(m=>!geometries.includes(m.geometry)));
+  assert.equal(geometries.length,generation-1,'the one built batch is released per failure; plain things are not copied first');assert.ok(!geometries.includes(live.geometry));assert.ok([f.a,f.b,c,d].every(m=>!geometries.includes(m.geometry)));
  }
- position.clone=clone;owner.dispose();assert.ok(!disposed.includes(f.material));
+ owner.dispose();assert.ok(!disposed.includes(f.material));
 });
 
 test('retirement callbacks see only the new accepted set and cannot reset it during commit',async()=>{

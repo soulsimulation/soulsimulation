@@ -132,10 +132,10 @@ test('same-length child replacement revokes coverage and reparenting never follo
 for(const change of ['attribute-array','index-array','program','plain-colour','input-array'] as const)test(`final checks reject ${change} mutations across real pauses`,async()=>{
  const f=fixture(),owner=new StaticBatchOwner(f.scene),roots=[f.root];let key='one';f.material.customProgramCacheKey=()=>key;
  const plain=change==='plain-colour';await owner.prepare(roots,{generation:1,sharePlainMaterials:plain});const live=[...owner.group.children];
- const attribute=f.a.geometry.attributes.position as THREE.BufferAttribute,clone=plain?attribute.clone:f.a.geometry.clone;let changed=false;
+ const attribute=f.a.geometry.attributes.position as THREE.BufferAttribute,clone=f.a.geometry.clone,colour=f.material.color.clone;let changed=false;
  const mutate=()=>{changed=true;if(change==='attribute-array')attribute.array=new Float32Array(attribute.array);else if(change==='index-array')f.a.geometry.index!.array=new Uint16Array(f.a.geometry.index!.array);else if(change==='program')key='two';else if(change==='plain-colour')f.material.color.set('red');else roots[0]=new THREE.Group();};
- if(plain)attribute.clone=function(){const copy=(clone as typeof attribute.clone).call(this);queueMicrotask(mutate);return copy;};
- else f.a.geometry.clone=function(){const copy=(clone as typeof f.a.geometry.clone).call(this);queueMicrotask(mutate);return copy;};
+ if(plain)f.material.color.clone=function(){queueMicrotask(mutate);return colour.call(this) as typeof this;};  // a plain thing is written straight into its piece: its colour alone is copied
+ else f.a.geometry.clone=function(){const copy=clone.call(this);queueMicrotask(mutate);return copy;};
  await assert.rejects(owner.prepare(roots,{generation:2,sliceMs:0,sharePlainMaterials:plain}),/source-changed/);assert.equal(changed,true);assert.deepEqual(owner.group.children,live);assert.equal(owner.inspection().generation,1);owner.dispose();
 });
 
