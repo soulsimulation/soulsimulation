@@ -260,8 +260,8 @@ export class SceneFromStream {
   }
   /** The place that says the world's bounds, as it is now. */
   private saidBy: string | null = null;
-  private says(nodes: readonly NodeRec[], removed: readonly string[]): void {
-    if (this.saidBy && removed.includes(this.saidBy)) { this.saidBy = null; groundTime.bounds = null; }
+  private says(nodes: readonly NodeRec[], removed: readonly string[], whole: boolean): void {
+    if (this.saidBy && (whole || removed.includes(this.saidBy))) { this.saidBy = null; groundTime.bounds = null; }
     const b = boundsOf(nodes); if (b) { this.saidBy = b.id; groundTime.bounds = b.box; }
   }
   /** A world that has grown large while the page is open: by its sheets, once all are here. */
@@ -273,7 +273,7 @@ export class SceneFromStream {
     const c = msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : undefined;
     if (!c) return;
     if (this.waters.take(c.nodes, c.removed, msg.t === 'snapshot') && this.done) groundTime.waters = this.waters.list; // dug, filled, raised or taken away: the layer draws it so
-    this.says(c.nodes, c.removed); // before the ground: both change in one message
+    this.says(c.nodes, c.removed, msg.t === 'snapshot'); // before the ground: both change in one message
     if (this.done) { for (const n of c.nodes) if ((n.tiles || n.far) && plainKind(n.kind).endsWith(':ground')) this.again(n); return; } // a creator shapes the ground: the layer takes it (ground-maker.ts)
     for (const id of c.removed) this.nodes.delete(id);
     for (const n of c.nodes) this.nodes.set(n.id, n);
