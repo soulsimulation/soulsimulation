@@ -29,8 +29,10 @@
 //! - **Steps** (#10258). A step between two floors is a wide link most walk over without waiting, and its walkers do
 //!   not go by its turns, until it has stood still [`STEP_HELD`] ([`State::stood`]): from then to the tick nobody waits
 //!   for it they do. A turn not used there passes on after [`STEP_HELD`], for the one let in may be shut in by those
-//!   the next one's turn sets free: on a deck of short pieces the mouths of two steps lie together. A turn that only
-//!   passed on is no move of the queue ([`State::moved`]), so where nobody gets by the ladder still tells everyone.
+//!   the next one's turn sets free: on a deck of short pieces the mouths of two steps lie together. Nor does a
+//!   direction last there that lets nobody in: where the far end has had no room for [`STEP_HELD`] and the near end
+//!   has, the other side goes first. A turn or a direction that only passed on is no move of the queue
+//!   ([`State::moved`]), so where nobody gets by the ladder still tells everyone.
 //!
 //! Integers only: µm and µs. Not here: crowds in the open, rides (N12), the order to stay (E3), a walker that waits
 //! too long (N10, whose rungs come before [`HELD`]).
@@ -132,8 +134,8 @@ pub struct State {
     /// A step two can pass on has stood still: somebody waited [`STEP_HELD`] while nobody was let in and the one let in
     /// came no [`NEARER`]. Its walkers go by its turns from then on (`walk::town`'s `link_seen`).
     pub stood: bool,
-    /// When the queue last moved, µs: the direction changed or a walker was let in, but not (at a step, #10258) in place
-    /// of one whose turn was taken back. The never-stuck ladder's clocks start again then (N10).
+    /// When the queue last moved, µs: a walker was let in, or the direction changed; at a step (#10258) only the first,
+    /// and not in place of one whose turn was taken back. The never-stuck ladder's clocks start again then (N10).
     pub moved: Option<Micros>,
     /// The last turn at a step was taken back, and nobody has been let in since.
     unused: bool,
@@ -237,8 +239,16 @@ impl Turns {
         });
         let waits = [!waiting[0].is_empty(), !waiting[1].is_empty()];
         let empty = f.inside.is_empty() && s.granted.is_none();
+        // At a step, one direction shut by who stands where it lands, while the other is not, does not last either.
+        let shut = |s: &State, d: u8| {
+            step && s.granted.is_none()
+                && !f.room[usize::from(1 - d)]
+                && f.room[usize::from(d)]
+                && at - s.since.max(s.nearer.0) >= STEP_HELD
+        };
         let spent = |s: &State, d: u8| {
-            waits[usize::from(1 - d)] && (s.entered >= RUN || at - s.since >= RUN_TIME)
+            waits[usize::from(1 - d)]
+                && (s.entered >= RUN || at - s.since >= RUN_TIME || shut(s, d))
         };
         if empty {
             let to = match s.dir {
@@ -255,7 +265,9 @@ impl Turns {
                 s.since = at;
                 s.entered = 0;
                 if let Some(to) = to {
-                    if !s.unused {
+                    // Nobody has gone by it yet: at a step the turn may pass to and fro between two mouths full of
+                    // people with nowhere to go, and those who wait are still told.
+                    if !step {
                         s.moved = Some(at);
                     }
                     s.timeline.push(Turn::Change {
