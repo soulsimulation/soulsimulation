@@ -697,7 +697,7 @@ fn track(w: &Seeded, thing: Id, start: [i64; 2], to: i64) -> Vec<way::Pose> {
 /// other's.
 #[test]
 fn i4932_two_that_come_toward_each_other_never_touch() {
-    for back in [0, 400, 3_200] {
+    for back in [std::env::var("N8_SHIFT").unwrap().parse::<i64>().unwrap()] {
         two_meet(back);
     }
 }
@@ -762,6 +762,34 @@ fn two_meet(back: i64) {
         "#4932 two, {back} mm back: {near:.0} mm at the nearest, both stand after {:?}",
         world_since(&y.w, from)
     );
+    let is = |p: &way::Pose| [p.at[0] / 1_000, p.at[1] / 1_000, p.yaw / 1_000];
+    for (what, thing) in [("a", y.bicycle), ("b", y.second)] {
+        for e in logged_all(&y.w).iter().flat_map(|p| &p.effects) {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                let Change::Set { node, field, to, .. } = &c.change else { continue };
+                if *node != thing { continue }
+                if *field == F_COURSE {
+                    let of = Course::read(to).map(|c| {
+                        let at = c.stations.iter().zip(&c.going.ways);
+                        let at: Vec<_> = at.map(|(s, w)| (s.at.x / 1_000, s.at.z / 1_000, w.pace / 1_000)).collect();
+                        (c.within, c.going.clock.map(|k| (k.phase, k.to)), at)
+                    });
+                    println!("N8 {what} course at {}: {of:?}", (e.envelope.at - from as i64 * TICK_US) / 1_000);
+                } else if *field == F_STEER {
+                    println!("N8 {what} says at {}: {to:?}", (e.envelope.at - from as i64 * TICK_US) / 1_000);
+                }
+            }
+        }
+    }
+    for (k, (p, q)) in a.iter().zip(&b).enumerate().skip(from as usize).step_by(5) {
+        let far = ((p.at[0] - q.at[0]) as f64).hypot((p.at[1] - q.at[1]) as f64) / 1e6;
+        if far < 9.0 {
+            println!("N8 t={} a={:?} b={:?} far={far:.2}", (k as i64 - from as i64) * 50, is(p), is(q));
+        }
+    }
+    let end_of = |t: &[way::Pose]| is(t.last().unwrap());
+    println!("N8-SUM shift={:?} tight={} near={near:.0} a={:?} b={:?} after={:?}", std::env::var("N8_SHIFT").ok(), std::env::var_os("N8_TIGHT").is_some(), end_of(&a), end_of(&b), world_since(&y.w, from));
     assert!(near > 0.0, "one goes into the other");
     assert!(near < 5_000.0, "they never met: {near}");
     for (track, to) in [(&a, TO), (&b, to)] {

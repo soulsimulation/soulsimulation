@@ -1142,7 +1142,7 @@ impl Engine {
     /// way round it: beside it there is none while it goes by, and two that both go round meet again.
     fn drives_by(&self, who: Option<Id>) -> bool {
         let d = who.and_then(|id| self.road.on.get(&id));
-        d.is_some_and(|d| !d.ends && d.course.going.clock.is_none_or(|k| k.to > 0))
+        std::env::var_os("N8_OLD").is_none() && d.is_some_and(|d| !d.ends && d.course.going.clock.is_none_or(|k| k.to > 0))
     }
 
     /// `on`, where a note everybody reads may name it ([`crate::closed::Closed::tells_of`]).
