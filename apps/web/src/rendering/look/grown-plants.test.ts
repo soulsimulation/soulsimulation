@@ -76,12 +76,27 @@ void test('a ball that is part of the kind is drawn round, in its own material a
   assert.ok(center.distanceTo(new THREE.Vector3(0.3, 0.5, 0)) < 1e-3 && Math.abs(radius - 0.09) < 1e-3); assert.equal(copies(v.glass), 1);
   v.undo(); assert.equal(v.glass.geometry, old);
 });
+/** `with` a Worker that never answers: what each was asked, and how many were ended. */
+function withWorker(run: (asked: unknown[], ended: () => number) => void) {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'Worker'), asked: unknown[] = []; let ended = 0;
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class { postMessage(m: { args: unknown }) { asked.push(m.args); } terminate() { ended++; } } });
+  try { run(asked, () => ended); } finally { if (had) Object.defineProperty(globalThis, 'Worker', had); else delete (globalThis as { Worker?: unknown }).Worker; }
+}
+/** A page whose world is read and whose things are to come. */
+function toCome(tier: string, kinds: readonly GrownKind[] = [kind]) {
+  const scene = new THREE.Scene(), instancer = new EntityInstancer(), look = grownPlants(), ctx = { scene, tier, shot: false, changed: true, record: { plants: { kinds } } } as unknown as LookFrameContext; scene.add(instancer.group);
+  instancer.coming = () => [undefined, { name: 'other', make: def.make }, def, { name: 'made-up', make: { kind: 'gen', args: { v: 9 } } }];
+  return { look, ctx, before: () => look.beforeLink!(ctx) as (() => void) | undefined };
+}
 void test('a worker begins on a kind that is to come, before any stands; not on a phone, and not on what nobody named', () => {
-  const had = Object.getOwnPropertyDescriptor(globalThis, 'Worker'); let asked: unknown[] = [];
-  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class { postMessage(m: { args: unknown }) { asked.push(m.args); } terminate() {} } });
-  try {
-    const at = (tier: string) => { asked = []; const scene = new THREE.Scene(), instancer = new EntityInstancer(), look = grownPlants(); scene.add(instancer.group); instancer.coming = () => [undefined, { name: 'other', make: def.make }, def, { name: 'made-up', make: { kind: 'gen', args: { v: 9 } } }];
-      (look.start!({ scene, tier, shot: false, record: { plants: { kinds: [kind] } } } as unknown as LookFrameContext) as () => void)(); return asked; };
-    assert.deepEqual(at('desktop'), [def.make.args]); assert.deepEqual(at('phone'), []);
-  } finally { if (had) Object.defineProperty(globalThis, 'Worker', had); else delete (globalThis as { Worker?: unknown }).Worker; }
+  withWorker((asked, ended) => {
+    const p = toCome('desktop'), undo = p.before()!; assert.deepEqual(asked, [def.make.args]);
+    assert.equal(p.before(), undefined, 'the first link asks once more'); (p.look.start!(p.ctx) as () => void)(); assert.deepEqual(asked, [def.make.args]);
+    undo(); assert.equal(ended(), 1); toCome('desktop').before()!(); assert.equal(asked.length, 2, 'the look on again');
+    toCome('phone').before()!(); assert.equal(toCome('desktop', []).before(), undefined); assert.equal(asked.length, 2);
+  });
+});
+void test('a ?shot page begins nothing before its frames, which grow the plants at once', () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'location'); Object.defineProperty(globalThis, 'location', { configurable: true, value: { search: '?look=next&shot=1' } });
+  try { withWorker((asked) => { assert.equal(toCome('desktop').before(), undefined); assert.equal(asked.length, 0); }); } finally { if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location; }
 });

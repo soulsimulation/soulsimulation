@@ -6,6 +6,10 @@ import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
 export const BEHIND_MS = 10;
 const REST_MS = 14;
 
+/** Whether this is a `?shot` page, as LiveWorld.tsx reads it: for `beforeLink`, which is told nothing of the frames to come. Such a page does
+ *  everything at once in its frames, so nothing is begun for it behind the card. */
+export const shotPage = (search = globalThis.location?.search ?? '') => new URLSearchParams(search).has('shot');
+
 /** Calls `step` in turns from now, or once the world stands in the scene, until the first live frame; returns what ends it.
  *  A step that throws is not called again: the frames do the work, as they would have. */
 export function behindCard(from: 'start' | 'built', step: (until: number) => void): () => void {

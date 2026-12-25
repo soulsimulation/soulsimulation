@@ -19,7 +19,7 @@ import { pickLevel } from './detail-levels.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { arrivalOver } from '../../arrival-marks.ts';
-import { BEHIND_MS, behindCard } from './behind-card.ts';
+import { BEHIND_MS, behindCard, shotPage } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
 import { balls, grow, measure, plan, shapesOf, unitOf, unpacked, type GrownKind, type Packed } from './growth/plan.ts';
 import { dice } from './growth/sheet.ts';
@@ -194,7 +194,7 @@ class Kind {
 const GROW_MS = 4;
 
 export function grownPlants(): LookFrame {
-  let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null;
+  let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null, behind: (() => void) | null = null;
   const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; seen = -1; wanted = null; foreseen = false; };
   const instancerIn = (scene: THREE.Scene) => scene.getObjectByName('entity-instances')?.userData.instancer as EntityInstancer | undefined;
   const ruleOf = (def: Def | null) => typeof def?.name === 'string' ? wanted!.find((k) => lookMatches([k.of], { name: def.name } as THREE.Material, null)) : undefined;
@@ -218,11 +218,17 @@ export function grownPlants(): LookFrame {
   };
   return {
     id: 'grown-plants', order: -20,
-    start({ scene, record, shot, tier }) {
-      const unask = lookProbe('__grownPlants', () => { const view = new THREE.Frustum(); if (seer) view.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(seer.projectionMatrix, seer.matrixWorldInverse)); return [...kinds.values()].map((k) => k.tally(view)); });
+    // as soon as the world is read: the first frame may be drawn long after that, and the plants came after the card then (#10597)
+    beforeLink({ scene, record, tier }) {
+      if (behind || !record.plants.kinds.length || shotPage()) return;
       wanted = record.plants.kinds;
-      const stop = shot || !wanted.length ? () => {} : behindCard('start', (until) => { const instancer = instancerIn(scene); if (!instancer || !wanted?.length) return; if (tier !== 'phone') foresee(instancer); if (tend(instancer, false, until)) seen = -1; });
-      return () => { stop(); unask(); clear(); seer = null; const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
+      behind = behindCard('start', (until) => { const instancer = instancerIn(scene); if (!instancer || !wanted?.length) return; if (tier !== 'phone') foresee(instancer); if (tend(instancer, false, until)) seen = -1; });
+      return () => { behind?.(); behind = null; clear(); };
+    },
+    start({ scene, record }) {
+      const unask = lookProbe('__grownPlants', () => { const view = new THREE.Frustum(); if (seer) view.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(seer.projectionMatrix, seer.matrixWorldInverse)); return [...kinds.values()].map((k) => k.tally(view)); });
+      wanted ??= record.plants.kinds;   // what was begun for other values, the first frame clears away
+      return () => { unask(); clear(); seer = null; const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
     },
     frame(ctx: LookFrameContext) {
       const { record: { plants }, scene, camera, renderer, light, shot } = ctx;
