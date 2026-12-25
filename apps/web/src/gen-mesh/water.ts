@@ -19,20 +19,21 @@ export const LET_GO = [0.84, 0.99] as const;
 /** #10526: how far the scene's air greys such water: as far as it greys the panorama that goes on behind it
  *  (scenery.mesh.ts, uNearCap), or a pale band of its own lay across the sea before the horizon. */
 export const AIR_CAP_M = 2100;
-const LET_GO_GLSL = `{ vec2 wo = cameraPosition.xz - uBed.xy, wr = vWaterWorld.xz - cameraPosition.xz; float wa = max(dot(wr, wr), 1.0), wb = dot(wo, wr), wd = length(vWaterWorld - cameraPosition);
+const letGoGlsl = (byDepth: boolean) => `{ vec2 wo = cameraPosition.xz - uBed.xy, wr = vWaterWorld.xz - cameraPosition.xz; float wa = max(dot(wr, wr), 1.0), wb = dot(wo, wr), wd = length(vWaterWorld - cameraPosition);
   float bedEnd = (sqrt(max(wb * wb - wa * (dot(wo, wo) - uBed.z * uBed.z), 0.0)) - wb) / wa * wd;
-  float wz = vViewPosition.z; bedEnd *= wz / wd;
-  diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, wz); }`;
+${byDepth ? '  float wz = vViewPosition.z; bedEnd *= wz / wd;\n' : ''}  diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, ${byDepth ? 'wz' : 'wd'}); }`;
+/** A phone keeps the sea's plain program: no calm water (7 to 10 sums of noise at every point), the same text as before it. A page without a screen (tests) counts as a computer. */
+const onPhone = (): boolean => { try { return browserQuality().tier === 'phone'; } catch { return false; } };
 /** How little of its bed a far land's sea lets through (`sea.murk`): 1 none. */
 export const seaMurk = (sea: { murk?: unknown }): number => (typeof sea.murk === 'number' ? Math.max(0.3, Math.min(1, sea.murk)) : 0.86);
 /** #10681: a sea that is shallow and still: `calm` 0 (as ever) to 1; `shallow` its colour where one still sees the bed.
  *  `without` (x0, z0, x1, z1): where another surface of the same sea lies, and this one is not drawn: two over each other hid the bed. */
 export type SeaCalm = { calm: number; shallow: string; without?: readonly [number, number, number, number] };
-export const seaCalm = (sea: { calm?: unknown; shallow?: unknown }): SeaCalm | null => (typeof sea.calm === 'number' && sea.calm > 0 ? { calm: Math.min(1, sea.calm), shallow: typeof sea.shallow === 'string' ? sea.shallow : '#6f7a68' } : null);
+export const seaCalm = (sea: { calm?: unknown; shallow?: unknown }): SeaCalm | null => (typeof sea.calm === 'number' && sea.calm > 0 && !onPhone() ? { calm: Math.min(1, sea.calm), shallow: typeof sea.shallow === 'string' ? sea.shallow : '#6f7a68' } : null);
 export type SeaBed = { x: number; z: number; r: number };
 /** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the view's end). */
 export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: SeaBed | null; still?: SeaCalm | null } = {}): THREE.MeshStandardMaterial {
-  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, bed = opts.letGo ?? null, still = opts.still ?? null;
+  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, bed = opts.letGo ?? null, still = opts.still ?? null, phone = onPhone();
   const key = `${flow}|${color}|${opacity}|${bed ? `${bed.x} ${bed.z} ${bed.r}` : ''}${still ? `|${still.calm} ${still.shallow} ${still.without ?? ''}` : ''}`;
   const hit = cache.get(key); if (hit) return hit;
   // flowing water: a softer glint (no white glare bands at grazing angles)
@@ -77,18 +78,17 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
     if (!bed) return;
     shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: new THREE.Vector3(bed.x, bed.z, bed.r) };
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;')
-      .replace('#include <opaque_fragment>', LET_GO_GLSL + '\n#include <opaque_fragment>')
+      .replace('#include <opaque_fragment>', letGoGlsl(!phone) + '\n#include <opaque_fragment>')
       // the scene's own air, only never thicker than AIR_CAP_M. It keeps three's line: the page's colour grade is in it and the look
       // hangs its distance air on it, and without them this sea met the lake inside the world in a straight edge
-      .replace('#include <fog_fragment>', `#define vFogDepth min( vFogDepth, ${AIR_CAP_M}.0 )\n#include <fog_fragment>\n#undef vFogDepth`);
+      .replace('#include <fog_fragment>', phone ? `#ifdef USE_FOG\n  { float air = fogDensity * min(vFogDepth, ${AIR_CAP_M}.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-air * air)); }\n#endif`
+        : `#define vFogDepth min( vFogDepth, ${AIR_CAP_M}.0 )\n#include <fog_fragment>\n#undef vFogDepth`);
   };
   m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${still ? '-calm' : ''}${bed ? '-let-go' : ''}`;
   cache.set(key, m);
   return m;
 }
 
-/** A phone draws nothing of what is only seen from a few steps away; a page without a screen (tests) counts as a computer. */
-const smallThingsHere = (): boolean => { try { return browserQuality().tier !== 'phone'; } catch { return true; } };
 /** Hardly any surf on a salt lake: along the water's edge bits of pale foam like torn lace, a few centimetres to a hand wide, long gaps
  *  between them, that go with the edge. Never one white stripe, and no dried salt: however fine, it read as pale patches.
  *  Widths are measured across the shore, or a flat look along it makes a broad stripe of a thin line; what is finer than a pixel is its mean. */
@@ -134,7 +134,7 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
             float bits = calmNoise(vWaterWorld.xz / 5.3 + 2.0).x, beat = uTime * 0.33 + 6.3 * calmNoise(vWaterWorld.xz / 27.0).x, rim = 1.55 + 0.11 * sin(beat) + 1.7 * (calmNoise(vWaterWorld.xz / 16.0 + 5.0).x - 0.5) + 0.8 * (bits - 0.5), px = length(fwidth(vWaterWorld.xz)), edge = smoothstep(0.0, 0.8, reach);
             calmShore = smoothstep(rim - 0.5, rim + 1.6, reach);
             calmWet = (1.0 - smoothstep(rim - 0.2, rim + 1.0, reach)) * uCalm;
-            diffuseColor.rgb = mix(diffuseColor.rgb, uShallow * 0.62, calmWet); diffuseColor.a = mix(diffuseColor.a, 0.3, calmWet) * mix(1.0, edge, uCalm);${smallThingsHere() ? CRUST_GLSL : ''}
+            diffuseColor.rgb = mix(diffuseColor.rgb, uShallow * 0.62, calmWet); diffuseColor.a = mix(diffuseColor.a, 0.3, calmWet) * mix(1.0, edge, uCalm);${CRUST_GLSL}
           } }`);
   // a glint that grows bright softly: a plate with a hard rim is what a mere limit makes of it
   put('gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow', 'float shine = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), over = max(shine - 0.6, 0.0); vec3 soft = gl_FragColor.rgb * (min(shine, 0.6) + over / (1.0 + over * 3.4)) / max(shine, 1e-4); gl_FragColor.rgb = uCalm > 0.0 ? mix(min(gl_FragColor.rgb, vec3(0.7, 0.8, 0.87)), soft, uCalm) : min(gl_FragColor.rgb, uFlow');

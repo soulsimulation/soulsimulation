@@ -1,5 +1,6 @@
 // A still sea's shape knows its distance to the shore (#10681, water.ts `shoreWater`): it covers the same water, and only a real shore counts.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import * as THREE from 'three';
 import { seaCalm, shoreWater, waterMaterial } from './water.ts';
@@ -56,4 +57,13 @@ test('the water\'s edge has its bits of foam inside the sea\'s own drawing, and 
   const text = (still: { calm: number; shallow: string } | null) => { const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; waterMaterial({ color: '#17527b', still }).onBeforeCompile(shader as never, undefined as never); return shader.fragmentShader; };
   const calm = text({ calm: 1, shallow: '#6f7f6c' }); assert.ok(calm.includes('max(vWaterUv.x - 3.3, 0.0)'), 'it begins where the bed goes under, or the ground hides it'); assert.ok(calm.includes('float foam =') && !calm.includes('salt')); assert.ok(!text(null).includes('foam'));
   for (const [a, b] of ['{}', '()']) assert.equal(calm.split(a).length, calm.split(b).length, `${a}${b}`);
+});
+test('a phone keeps the sea it had, letter by letter: a sea that asks for calm has the plain programs there, only its colour is its own', () => {
+  const page = globalThis as unknown as { window?: unknown; location?: unknown }, was = [page.window, page.location], sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
+  const text = (letGo: { x: number; z: number; r: number } | null) => { const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }, m = waterMaterial({ color: '#16507a', opacity: 0.9, still: seaCalm({ calm: 1, shallow: '#6f7f6c' }), letGo }); m.onBeforeCompile(shader as never, undefined as never); return [m.customProgramCacheKey(), sha(shader.vertexShader), sha(shader.fragmentShader), `#${m.color.getHexString()}`]; };
+  try {
+    page.window = globalThis; page.location = { search: '?quality=phone' }; assert.equal(seaCalm({ calm: 1 }), null);
+    // the texts of 25 Dec 2026, before a sea could be calm
+    assert.deepEqual(text(null), ['l3-water-still', '0bc915c595246f7a', '45789820a949a1b7', '#16507a']); assert.deepEqual(text({ x: 0, z: 0, r: 2400 }), ['l3-water-still-let-go', '0bc915c595246f7a', '4cb9244847cddf8b', '#16507a']);
+  } finally { [page.window, page.location] = was; if (was[0] === undefined) delete page.window; if (was[1] === undefined) delete page.location; }
 });
