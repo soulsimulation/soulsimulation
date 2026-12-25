@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { asItWasAt, momentAgo, momentClock, momentDay } from './moment-clock.ts';
+import { asItWasAt, momentAgo, momentClock, momentDay, zoneName } from './moment-clock.ts';
 
 test('the moment clock reads to the second, and Back 1 min moves it back exactly one minute', () => {
   const at = Date.UTC(2026, 10, 24, 16, 31, 7);
@@ -10,6 +10,15 @@ test('the moment clock reads to the second, and Back 1 min moves it back exactly
   assert.equal(momentDay(at, 'UTC', 'en-US'), 'Tue, Nov 24');
   assert.equal(momentClock(NaN), '');
   assert.equal(momentClock(at, 'Not/A_Zone', 'en-US').length > 0, true, 'an unknown zone falls back to the viewer\'s');
+});
+
+test('a zone is said short, summer and winter', () => {
+  const winter = Date.UTC(2026, 11, 25, 5), summer = Date.UTC(2026, 6, 25, 5);
+  assert.equal(zoneName(winter, 'America/Los_Angeles'), 'PST');
+  assert.equal(zoneName(summer, 'America/Los_Angeles'), 'PDT');
+  assert.equal(zoneName(winter, 'America/New_York'), 'EST');
+  assert.equal(zoneName(winter, 'Not/A_Zone').length > 0, true);
+  assert.equal(zoneName(NaN), '');
 });
 
 test('how long ago a moment was', () => {

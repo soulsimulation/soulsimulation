@@ -78,9 +78,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
     // ground, #9942
     ground: {
-      of: ['entity-terrain *', 'lawn *', 'far land: ground'], tended: ['lawn garden-soil'], plants: ['kit plant foliage', 'grown forms'], // leaves the world draws, and the plants of #9941: what they are, not which
+      of: ['entity-terrain *', 'lawn *', 'far land: ground'], tended: ['lawn garden-soil'], earth: true, plants: ['kit plant foliage', 'grown forms'], // leaves the world draws, and the plants of #9941: what they are, not which
       rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'scatter*basalt-blocks*'], instead: ['scatter*sand-ripples*'],
-      ripples: 1, crust: 0.9, lumps: 1, grains: 1, sparkle: 0.7, bedrock: 1, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
+      ripples: 1, crust: 0.9, lumps: 1, grains: 1, sparkle: 0, bedrock: 1, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
       dustColor: '#a17f69', sandColor: '#574a43', rockColor: '#a48c79', sand: 0.85, own: 0.12, ownTended: 0.62, tendedLight: 0.68,
       border: 4, dust: 0.9, drift: 0.42, skyline: 1, wind: 25,
     },
@@ -108,5 +108,34 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
     // scanned surfaces, #9609 and #9610
     surface: { maps: tiered(['body:verdelis', 'body:kalama'].map((of) => ({ of, px: { map: 2048, normalMap: 2048 } })), []) },
+  },
+
+  // Eden: the shared default and green Earth; its lamps light rooms and streets as the page paints them, #10238
+  'eden-2026-1': {
+    on: false,
+    phone: [],
+    preset: 'green-earth',
+    // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
+    tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
+    subjects: { box: [18, -3, -48, 166, 24, 96] },
+    // no light volume: it keeps one direction a cell for all lamps, so in a small room with several of them the walls and the
+    // ceiling go dark and blotched (the café by night: 44 % darker than the page has it)
+  },
+
+  // Mars College: pale desert on Earth, so the Mars preset without its sky and its ground. Its sand is nearly white: the sky
+  // lends it light and no colour, and there is a little less of everything, #10238
+  'mars-2027-1': {
+    on: false,
+    phone: [],
+    preset: 'mars',
+    environment: { ground: '#c9b79a', bounce: 0.2, skyHue: 0 },
+    // a dry lake bed: the evening sun shows none of the land's metre-wide waves in full
+    light: { calmLand: 0.5 },
+    // caravans up to 3 m high stand here: their tops are ground seen from above, not roofs of rooms, or a pale island lies round their wheels at 17:10
+    bounce: { cut: 3 },
+    tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35 },
+    sky: { kind: 'page' },
+    air: { tint: '#fff1de' },
+    ground: { of: [] },
   },
 };

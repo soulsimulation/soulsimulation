@@ -84,6 +84,20 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
      the canary of the move that follows. The label and the undo line reach the summary even when it stops. Its undo
      is `rollback-v2.yml -f reseed=<label>`, which takes a turn in the `release` group. Store calls retry a dropped
      connection, a stall or a 5xx with back-off (world-aside's `tried`).
+   - **What a start reads (`release.sh reads`).** Read only, in a dry run too, and asked again by the move before it
+     changes anything: could every world that runs or sleeps, and the directory, start again? A world whose start cannot
+     read a file its settings name is down on every build, and a rehearsal, run without those settings, passes. It is
+     asked in a throw-away unit with the real unit's user, settings files, credentials and start line, as systemd
+     resolves them, drop-ins included; a unit systemd holds as broken, or whose required settings file is not there, is a
+     `no`. A `no` refuses `release.unreadable` and restarts nothing; one that cannot be asked is `warn: release.reads`.
+     `/etc/souls/reads-check.txt` on the machine says which and what, never a value. Not asked: a world that does not
+     run and does not sleep, one whose row is archived or that restarts in a loop (the move leaves both), and one whose
+     unit an operator masked and that does not run (counted: nothing starts it). A masked one that runs is a `no`. A
+     commit whose `release.sh` is older than the question is released without it.
+     **When a `no` is wrong** (the note's reason is not true of that unit) no new cut is needed: run the same release
+     again with `-f reads_anyway_reason="<why, one line>"` (`release.yml` or `release-v2.yml`; by hand
+     `RELEASE_READS_ANYWAY`). The log then says how many could not start again and the reason, as a warning, and the
+     release goes on. When it is right, mend the file or the unit first: that world would stay down on every build.
 4. **Move.** The canary world (input `canary`, default the first awake world by name) by `deploy`: rehearsal, pin,
    restart, the canary watch, a rollback by itself on a fault; a sleeping canary is woken for it. Then every other
    world, one at a time, by `deploy --leave-asleep`: a world asleep is pinned and given its entries, not started
@@ -282,8 +296,11 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    machine's worlds only through that host agent: a machine with no `/etc/souls/host.key`, or whose agent was never
    started and does not start now, is refused `release.host-agent-missing`. Any failure
    before the renames (`release.template-seed`, `-publish`, `-fork`) fails the job and leaves the previous templates,
-   `worldd` and pin. Done once per release (`moved/placement`). `rollback-v2.yml` moves worlds only: the library, the
-   pin and the templates stay on the release, the previous ones beside them for a hand put-back.
+   `worldd` and pin. A dry run asks the bucket too, writing nothing there, whether the run would wait for a world's
+   support (`warn: release.placement-waits: a run now would wait`), and names those worlds in `/etc/souls/support-ahead.txt`: a
+   world whose support is only not there yet is none of them, for the run ships it. Done once per release
+   (`moved/placement`). `rollback-v2.yml` moves worlds only: the library, the pin and the templates stay on the release,
+   the previous ones beside them for a hand put-back.
 5. **Publish.** Only when every world runs the release: one news entry in `/var/lib/souls/news.jsonl`, keyed by its
    link (`<origin>/changelog#v<version>`); the tag `v<version>` at the sha and its GitHub Release; the changelog's
    section through a pull request (`release/changelog-<version>`), as `publish.yml`. Each is skipped when already

@@ -167,7 +167,7 @@
   "assets/words.js": {"files":1,"bytes":2283,"gzip":958},
   "assets/workbench.js": {"files":1,"bytes":9672,"gzip":4661},
   "assets/worker.js": {"files":1,"bytes":60263,"gzip":19984},
-  "assets/world-env.js": {"files":1,"bytes":34918,"gzip":13445},
+  "assets/world-env.js": {"files":1,"bytes":39160,"gzip":15120},
   "assets/world-facts.js": {"files":1,"bytes":14828,"gzip":5893},
   "assets/world-state.js": {"files":1,"bytes":30906,"gzip":12007},
   "assets/WorldEntityLayer.js": {"files":1,"bytes":174891,"gzip":59550},
