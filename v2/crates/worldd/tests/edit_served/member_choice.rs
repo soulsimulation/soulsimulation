@@ -441,12 +441,12 @@ fn one_leaves_the_deck(tag: &str, joins: u64) -> (Row, usize) {
     (row, up[0])
 }
 
-/// Another goes up for the one who left. Nobody is sent to where that one still stands: the build says who is in the way,
-/// and once they walk off the beam goes in.
+/// Another goes up for the one who left. Nobody is sent to where that one still stands: the build goes on with its other
+/// beams, then says who is in the way, and once they walk off the first beam goes in too.
 #[test]
 fn i9142_another_goes_up_for_one_who_leaves_from_above() {
     let (mut row, left) = one_leaves_the_deck("hand-up-left", 6);
-    row.says("would be taken over from. Next, ", Duration::from_secs(60));
+    row.says("would be taken over from. Next, ", Duration::from_secs(600));
     let (x, z) = (testworld::SITE_X - 9_000, testworld::YARD_Z);
     row.hands[left].walk_to(row.w.ground, v3(x * 1_000, 0, z * 1_000));
     row.fills(26, Duration::from_secs(900));
