@@ -5,7 +5,7 @@
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "text": {
-    "card": "A street or a highway: walk or drive along it.",
+    "card": "A street or a highway through the place.",
     "road": "road",
     "highway": "highway",
     "avenue": "avenue"

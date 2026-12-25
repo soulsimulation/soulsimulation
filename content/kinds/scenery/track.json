@@ -5,7 +5,7 @@
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "text": {
-    "card": "A track worn into the ground: walk or drive along it.",
+    "card": "A track worn into the ground by feet or wheels.",
     "road": "road",
     "dirt_road": "dirt road",
     "dirt_track": "dirt track",

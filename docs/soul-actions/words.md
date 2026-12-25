@@ -30,9 +30,10 @@ form (a card, no act). In a running world the creator's `names todo` lists thing
 
 ## A creator's own model
 
-`adopt <file.glb> --name mine:<kind>` asks for the name alone, and gives a kind that borrows no other the bare card "A
-<kind>, of the god's own model". It is then found by its name only. So follow it with `kind-words mine:<kind> --alias
-'<other name>'` (at most 8), and `about` or `label` for the one thing that has a name of its own.
+`adopt <file.glb> --name mine:<kind> --alias '<other name>'` (once per name) writes the other names on the kind's card.
+Without `--alias` the kind is found by its name only, and the answer says so. (Clients up to 0.6.38 have no `--alias`
+here.) For a kind that already stands in the world, `kind-words <kind> --alias '<other name>'` (at most 8) does the
+same, and `about` or `label` is for the one thing that has a name of its own.
 
 A place: `name-place '<name>' --around <id>` (or `--here`, `--rect`), with `--alias` and `--what`. "That room is Chiba's
 kitchen" is this one command.

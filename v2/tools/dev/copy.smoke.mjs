@@ -173,7 +173,7 @@ assert.ok(!JSON.stringify(second).includes(letter));
 const holding = (text) => spawnSync('grep', ['-rlaF', text, c.dir], { encoding: 'utf8' }).stdout.trim();
 assert.deepEqual([holding(letter), /souls:conversation|_activity/.test(readFileSync(join(c.dir, 'facts.json'), 'utf8'))], ['', false], 'none of it is in the folder or in the log');
 assert.notEqual(holding('bank-bench'), '', 'what is in the copy is found so');
-assert.match(c.out, /^from .* 1 load laid back where it first lay; left out: 4 Souls and what they held, 3 things under way between Souls, the contents of 1 closed thing; came along, closed or not, for want of an entry here: what is in eden:plaza, eden:street$/m);
+assert.match(c.out, /^from .* 1 load laid back where it first lay; left out: 4 Souls and what they held, 3 things under way between Souls, the contents of 1 closed thing; came along, closed or not, for want of an entry here: what is in eden:plaza$/m);
 console.log(`a Soul walked to ${again.resolved?.name} in a copy of an export: ${/^from .*/m.exec(c.out)?.[0]}`);
 rmSync(files, { recursive: true });
 c.ids = running(c.dir);
