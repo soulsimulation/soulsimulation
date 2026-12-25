@@ -82,14 +82,21 @@ case $PART in
     IN="-p worldd --test edit_served an_operator_neither"
     WAYS="-p worldd --test edit_served an_operator_lets_nobody"
     UNIT="-p worldd --lib an_operator_changes_who_may"
-    for c in rowlink tie unlinked locks; do without $c $WAYS; done
-    for c in rowlink tielink turned locks defined newkept unlinked; do without $c $UNIT; done
+    for c in rowlink tie unlinked locks bodymoved bodyback bodyaway locknumbers bodyend hand entrywritten; do without $c $WAYS; done
+    for c in rowlink tielink turned locks defined newkept unlinked bodymoved bodyback locknumbers bodyend hand entrywritten; do without $c $UNIT; done
     without written $WAYS
     without refusal $IN
     without edit $IN
     without claims $IN
     without undo $IN
     without tick -p worldd --lib an_operator_writes_nothing
+    ;;
+  second)
+    # The first look taken out: what is written is judged all the same, and none of the ways gets through.
+    git add -A crates && git -c user.name=t -c user.email=t@example.invalid commit -qm fmt
+    python3 -I ../.github/trial/red.py firstlook || red "not taken out"
+    git diff | head -80
+    cargo test -p worldd --test edit_served an_operator_lets_nobody -- --nocapture 2>&1 | grep -E "^SAID|panicked|^  left|^ right|test result|^error" -A1 | cut -c1-300 | tail -90 || red second
     ;;
   back)
     OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)") || red fetch
