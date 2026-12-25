@@ -1269,8 +1269,11 @@ fn stopped_anywhere() {
                     let ms = begun.elapsed().as_millis();
                     let is = match &found {
                         Found::Way(w) => {
-                            drives(&ground, &make, w);
-                            "a way"
+                            let c = course(w, &make, |p| ground.height(p), 7 * M).unwrap();
+                            match ground.first_blocked(&make, &c.load().unwrap(), w[0].yaw) {
+                                None => "a way",
+                                Some(_) => "a way, a pose between two of its course without room",
+                            }
                         }
                         Found::None(_) => "NO WAY",
                         Found::Unsure(_) => "NONE IN TIME",
@@ -1281,7 +1284,7 @@ fn stopped_anywhere() {
                     let far = asked.max(1).ilog2();
                     let c = count.entry(format!("poses asked under {:7}: {is}", 2usize << far)).or_default();
                     *c = (c.0 + 1, c.1.max(asked), c.2.max(tries), c.3.max(ms));
-                    if is != "a way" || asked > 100_000 {
+                    if !is.starts_with("a way") || asked > 100_000 {
                         println!("STOPS {is} {from} {p:?} cut {cut} out {out:?} to {:?}: {ms} ms; {}", to.map(|v| v / M), s.why());
                     }
                 }
