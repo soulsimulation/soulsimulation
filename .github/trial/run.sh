@@ -68,6 +68,18 @@ case $PART in
     node v2/tools/ops/runbook-check.mjs || red runbook
     node tools/changelog/compile.mjs --check || red changelog
     ;;
+  client)
+    T build
+    cargo build -p directoryd -p gatewayd -p worldd -p testworld -p assets --bins 2>&1 | grep -v "Compiling\|Download" | tail -30 || red build
+    git clone -q --depth 1 -b agent/operator-god https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" || red clone
+    BIN=$PWD/target/debug
+    cd "$RUNNER_TEMP/soul"
+    node tools/kit.mjs fetch || red kit
+    for p in directoryd gatewayd worldd testworld assets-check register-world; do cp "$BIN/$p" "kit/bin/linux-x64/$p" || red "copy $p"; done
+    T tests
+    BRAIN_MODE=fake node tools/test.mjs src/account/operator.world.test.mjs 2>&1 | tail -150 || red operator
+    BRAIN_MODE=fake node tools/test.mjs src/creator/creator.test.mjs src/creator/forsake.test.mjs src/daemon/pray.test.mjs src/creator/held.world.test.mjs src/account/operator.test.mjs src/home/layout.test.mjs src/home/account.test.mjs 2>&1 | grep -v "^✔" | tail -80 || red creator
+    ;;
   site)
     cd ..
     npm ci --ignore-scripts 2>&1 | tail -3
