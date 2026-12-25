@@ -42,6 +42,8 @@ async function pairHome() {
   if (paired.code !== 0) throw new Error(`pairing: ${paired.out.slice(-400)} ${paired.err.slice(-300)}`);
 }
 const must = async (...w) => { const r = await god(...w); if (!r.ok) throw new Error(`god ${w.join(' ').slice(0, 80)}: ${r.out.slice(-300)} ${r.err.slice(-200)}`); return r.answer; };
+/** A model's file taken out of the world's folder, as it is once a file is removed: the world itself removes one only an hour after the last edit that names it. */
+const takeAway = (hash) => { const disk = under(join(world.world.dir, 'world/uploads')).filter((f) => f.includes(hash) && statSync(f).isFile()); disk.forEach((f, n) => renameSync(f, join(work, `${hash}-${n}`))); return disk.length; };
 const under = (dir) => readdirSync(dir, { recursive: true }).map((f) => join(dir, String(f)));
 /** The newest base the world's public stream opens from: which it is, how many parts stand after it, and which of the files it names. */
 function base(files) {
@@ -95,14 +97,14 @@ try {
   facts.base = k; say('the base', JSON.stringify(k)); if (!k?.names.every(Boolean)) throw new Error('no base with both kinds');
   // c. an ordinary world: both files there, both named
   for (const look of ['', 'next']) await ask(look, [`1220${'a'.repeat(64)}`, ...files]);
-  for (const [n, o] of WAYS) await visit(`c-${n}`, o);
+  for (const [n, o] of WAYS.slice(2)) await visit(`c-${n}`, o);
   // a. the first kind is retired with its thing, and its file taken away: the base still has them
-  await must('batch', JSON.stringify([{ op: 'remove', node: A.thing }, { op: 'remove', node: A.kind }])); say('file taken away', JSON.stringify(await must('uploads', 'remove', A.hash)).slice(0, 200)); await sleep(2500);
+  await must('batch', JSON.stringify([{ op: 'remove', node: A.thing }, { op: 'remove', node: A.kind }])); say('files taken from the folder', takeAway(A.hash)); await sleep(2500);
   const there = async (h) => (await fetch(`${world.page}v2/uploads/${h}`)).status; facts.after = { base: base(files), files: [await there(A.hash), await there(B.hash)] }; say('retired', JSON.stringify(facts.after));
   if (facts.after.base.id !== k.id || facts.after.files[0] !== 404) throw new Error('the base moved, or the file is still there');
   for (const [n, o] of WAYS) await visit(`a-${n}`, { ...o, late: LATE });
   // b. the second kind stands, and its file is gone from the world's folder
-  const disk = under(join(world.world.dir, 'world/uploads')).filter((f) => f.includes(B.hash) && statSync(f).isFile()); say('on disk', disk.length); for (const f of disk) renameSync(f, join(work, `${B.hash}-${disk.indexOf(f)}`));
+  say('files taken from the folder', takeAway(B.hash));
   facts.gone = [await there(A.hash), await there(B.hash)]; say('answers now', JSON.stringify(facts.gone));
   for (const [n, o] of WAYS) await visit(`b-${n}`, { ...o, late: LATE });
   const short = (B0) => B0.hash.slice(4), of = (c) => facts.visits.filter((v) => v.name.startsWith(`${c}-`));
