@@ -775,6 +775,7 @@ mod tests {
     /// the exported worlds, comma-separated.
     #[test]
     #[ignore = "needs exported facts files (WORLD_FACTS); release build"]
+    #[allow(clippy::disallowed_methods)] // times the questions: the wall-clock rule binds the engine, not this test
     fn a_whole_worlds_roofs_worked_out_when_asked_are_those_worked_out_with_the_ground() {
         let files = std::env::var("WORLD_FACTS").expect("WORLD_FACTS names the facts files");
         for path in files.split(',') {

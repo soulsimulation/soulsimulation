@@ -1031,7 +1031,11 @@ pub enum Fresh {
     /// The open ground's squares cut again (G3b, #3449): each with its dry pieces and, per piece and triangle,
     /// whether it lies on the terrain; and the basis as they leave it. One that comes out as it was is put in its place
     /// too: who stands on it is placed again, and what waits for them to stand still goes on waiting (#10130).
-    Squares(Vec<Square>, Basis, Vec<(Building, BTreeMap<Id, Surface>)>),
+    Squares(
+        Vec<Square>,
+        Box<Basis>,
+        Vec<(Building, BTreeMap<Id, Surface>)>,
+    ),
     /// Each touched building read again, with its floors' surfaces.
     Buildings(Vec<(Building, BTreeMap<Id, Surface>)>),
 }
@@ -1162,7 +1166,7 @@ impl Installing<'_> {
                 *self.square_pieces = square_pieces;
             }
             Fresh::Squares(squares, basis, bs) => {
-                left.0.push(basis);
+                left.0.push(*basis);
                 let (mut gone, mut add, mut numbers) = (Vec::new(), Vec::new(), Vec::new());
                 let mut cut = Vec::with_capacity(squares.len());
                 for s in squares {
@@ -2094,7 +2098,7 @@ impl Town {
             };
             let mut after = match &fresh {
                 Fresh::Whole(g) => g.3.clone(),
-                Fresh::Squares(_, next, ..) => next.clone(),
+                Fresh::Squares(_, next, ..) => (**next).clone(),
                 Fresh::Buildings(_) => basis.clone(),
             };
             if let Some(j) = joined {
@@ -2483,7 +2487,7 @@ impl Town {
                 Town::gates(after, ground, &basis, &known).ok_or("the gates cannot be read")?,
             );
         }
-        Ok(Fresh::Squares(squares, basis, buildings))
+        Ok(Fresh::Squares(squares, Box::new(basis), buildings))
     }
 
     /// Each building whose floors are in `touched`, read again from `after` on the open ground of `basis`, with its
