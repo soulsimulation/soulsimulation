@@ -789,7 +789,7 @@ impl Rebuilt {
         match &self.fresh {
             Fresh::Whole(_) => true,
             Fresh::Buildings(bs) => bs.iter().any(|(b, _)| b.floors.contains_key(&node)),
-            Fresh::Squares(squares, _, bs, _) => {
+            Fresh::Squares(squares, _, bs) => {
                 bs.iter().any(|(b, _)| b.floors.contains_key(&node))
                     || node == ground
                         && squares.iter().any(|s| {
@@ -893,7 +893,7 @@ impl Rebuilt {
     /// How many buildings were read again alone: 0 when the whole was built.
     pub fn buildings(&self) -> usize {
         match &self.fresh {
-            Fresh::Squares(_, _, bs, _) | Fresh::Buildings(bs) => bs.len(),
+            Fresh::Squares(_, _, bs) | Fresh::Buildings(bs) => bs.len(),
             Fresh::Whole(_) => 0,
         }
     }
@@ -1029,25 +1029,22 @@ pub struct Square {
 pub enum Fresh {
     Whole(Box<Assembled>),
     /// The open ground's squares cut again (G3b, #3449): each with its dry pieces and, per piece and triangle,
-    /// whether it lies on the terrain; and the basis as they leave it. Last, the squares cut again that came out as they
-    /// were (#10130), which nothing is put in place of.
+    /// whether it lies on the terrain; and the basis as they leave it. One that comes out as it was is put in its place
+    /// too: who stands on it is placed again, and what waits for them to stand still goes on waiting (#10130).
     Squares(
         Vec<Square>,
-        Basis,
+        Box<Basis>,
         Vec<(Building, BTreeMap<Id, Surface>)>,
-        Vec<(i32, i32)>,
     ),
     /// Each touched building read again, with its floors' surfaces.
     Buildings(Vec<(Building, BTreeMap<Id, Surface>)>),
 }
 
 impl Fresh {
-    /// The open ground's squares cut again alone, those that came out as they were too; none when it cut none again.
+    /// The open ground's squares cut again alone; none when it cut none again.
     fn cut(&self) -> Option<impl Iterator<Item = (i32, i32)>> {
         match self {
-            Fresh::Squares(sq, _, _, same) => {
-                Some(sq.iter().map(|s| s.at).chain(same.iter().copied()))
-            }
+            Fresh::Squares(sq, ..) => Some(sq.iter().map(|s| s.at)),
             _ => None,
         }
     }
@@ -1173,8 +1170,8 @@ crate::laps::lap("drop buildings");
                 *self.square_pieces = square_pieces;
 crate::laps::lap("drop square pieces");
             }
-            Fresh::Squares(squares, basis, bs, _) => {
-                left.0.push(basis);
+            Fresh::Squares(squares, basis, bs) => {
+                left.0.push(*basis);
                 let (mut gone, mut add, mut numbers) = (Vec::new(), Vec::new(), Vec::new());
                 let mut cut = Vec::with_capacity(squares.len());
                 for s in squares {
@@ -2110,7 +2107,7 @@ impl Town {
             };
             let mut after = match &fresh {
                 Fresh::Whole(g) => g.3.clone(),
-                Fresh::Squares(_, next, ..) => next.clone(),
+                Fresh::Squares(_, next, ..) => (**next).clone(),
                 Fresh::Buildings(_) => basis.clone(),
             };
             if let Some(j) = joined {
@@ -2121,7 +2118,7 @@ impl Town {
                 let mut flags = (*basis.flags).clone();
                 let mut floors = (*basis.floors).clone();
                 let buildings = match &fresh {
-                    Fresh::Squares(squares, _, bs, _) => {
+                    Fresh::Squares(squares, _, bs) => {
                         for s in squares {
                             let end = layout.count + s.surface.len() as u32;
                             layout.squares.insert(s.at, (layout.count..end).collect());
@@ -2348,8 +2345,7 @@ impl Town {
         cut_open.doors =
             ground_doors(after, basis.index.ground()).map_err(|_| "the ground's doors")?;
         let gates_moved = r.gates_moved || cut_open.doors != open.doors;
-        let (mut squares, mut as_they_were) = (Vec::new(), Vec::new());
-        let waters = basis.index.wet();
+        let mut squares = Vec::new();
         let box_of = |sq: (i32, i32)| {
             let s = crate::ground::SQUARE * 1000;
             let (x, z) = (i64::from(sq.0) * s, i64::from(sq.1) * s);
@@ -2370,7 +2366,6 @@ impl Town {
         // The squares whose pieces the change changed, as boxes (µm).
         let mut reshaped = Vec::new();
         for (sq, pieces, meets, on, wet) in r.squares {
-            let hangs_alike = open.headroom.alike(&r.headroom, sq);
             Arc::make_mut(&mut cut_open.headroom).update(sq, &r.headroom);
             let same = open.squares.get(&sq).is_some_and(|old| **old == pieces);
             if !same {
@@ -2394,14 +2389,6 @@ impl Town {
             if old != meets {
                 cut_open.meets.retain(|(s, _)| *s != sq);
                 cut_open.meets.extend(meets.into_iter().map(|m| (sq, m)));
-            }
-            // As it was, wet pieces and all: nothing is put in its place, whoever stands or walks there (#10130). Not so
-            // where another thing hangs over it or its tops are others: who stands there is placed again, or has no room.
-            let clear = |of: &[[i64; 4]]| !of.iter().any(|w| overlap(*w, box_of(sq)));
-            let stands = hangs_alike && clear(&tops_at) && basis.flags.get(&sq) == Some(&on);
-            if same && stands && wet.is_empty() && clear(&waters) {
-                as_they_were.push(sq);
-                continue;
             }
             cut_open.squares.insert(sq, Arc::new(pieces.clone()));
             let surface = pieces.iter().cloned().zip(on.iter().cloned());
@@ -2459,8 +2446,7 @@ impl Town {
                 }
             }
         }
-        let changed = squares.iter().map(|s| s.at);
-        let cut: BTreeSet<_> = changed.chain(as_they_were.iter().copied()).collect();
+        let cut: BTreeSet<(i32, i32)> = squares.iter().map(|s| s.at).collect();
         // New tops move where a link's end on the open ground stands (#6817): each building that reaches where the tops
         // differ, or has a link's end there, is read again on them, as a whole build reads it. Not every building
         // that reaches a square cut again is: that read a joined one and built the whole ground (#6815).
@@ -2510,7 +2496,7 @@ impl Town {
                 Town::gates(after, ground, &basis, &known).ok_or("the gates cannot be read")?,
             );
         }
-        Ok(Fresh::Squares(squares, basis, buildings, as_they_were))
+        Ok(Fresh::Squares(squares, Box::new(basis), buildings))
     }
 
     /// Each building whose floors are in `touched`, read again from `after` on the open ground of `basis`, with its
@@ -3181,7 +3167,7 @@ crate::laps::lap("town drop part");
         // The floors of every building read again are changed ground, those read again only with one that shares a step
         // with them as well (#7076): they are put on the map again.
         for f in std::iter::once(&fresh).chain(classes.values().map(|(f, _)| f)) {
-            if let Fresh::Buildings(bs) | Fresh::Squares(_, _, bs, _) = f {
+            if let Fresh::Buildings(bs) | Fresh::Squares(_, _, bs) = f {
                 touched.extend(bs.iter().flat_map(|(b, _)| b.floors.keys().copied()));
             }
         }

@@ -237,9 +237,9 @@ fn many_things_in_one_edit_are_judged_as_on_the_whole_rebuild() {
     let who = bodies(&t, 64);
     let things = things(&t);
     assert!(things.len() >= 6, "things to change: {}", things.len());
-    let gone = |t: &Town, node: Id, _: usize| part(t, node, Change::Remove { node });
-    let ways: [&dyn Fn(&Town, Id, usize) -> Part; 4] = [&change, &change, &change, &gone];
-    for (round, way) in ways.into_iter().enumerate() {
+    let gone: fn(&Town, Id, usize) -> Part = |t, node, _| part(t, node, Change::Remove { node });
+    for round in 0..4 {
+        let way = if round < 3 { change } else { gone };
         let mut parts = things.iter().enumerate();
         let of = |(k, &node): (usize, &Id)| way(&t, node, k + round);
         let mut p = of(parts.next().unwrap());

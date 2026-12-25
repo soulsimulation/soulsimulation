@@ -22,7 +22,7 @@ const BAND: i64 = BODY_HIGH * 1000;
 /// every top under it for each body size, most of what an edit's cut took.
 pub(super) const HIGH: i64 = 4_000_000;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 struct Limit {
     ring: Vec<P>,
     bounds: [i32; 4],
@@ -376,11 +376,6 @@ impl Headroom {
             }
         }
         out
-    }
-
-    /// Whether what hangs over the square `sq` is the same in both, so that a body standing there still may.
-    pub(crate) fn alike(&self, other: &Self, sq: Square) -> bool {
-        self.0.get(&sq) == other.0.get(&sq)
     }
 
     pub(crate) fn update(&mut self, sq: Square, source: &Self) {
@@ -780,6 +775,7 @@ mod tests {
     /// the exported worlds, comma-separated.
     #[test]
     #[ignore = "needs exported facts files (WORLD_FACTS); release build"]
+    #[allow(clippy::disallowed_methods)] // times the questions: the wall-clock rule binds the engine, not this test
     fn a_whole_worlds_roofs_worked_out_when_asked_are_those_worked_out_with_the_ground() {
         let files = std::env::var("WORLD_FACTS").expect("WORLD_FACTS names the facts files");
         for path in files.split(',') {
