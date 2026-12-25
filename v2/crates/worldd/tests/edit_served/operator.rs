@@ -990,8 +990,8 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
         let d = defined::read(record.as_bytes(), &|_| false).expect("a record");
         let nowhere = spot(None, (0, 0), Support::None);
         let entry = BTreeMap::from([(defined::ENTRY, Value::Bytes(d.bytes.clone()))]);
-        let kind = defined::kind().0;
-        (placed(&kind, w.root, nowhere, entry), d.full.clone())
+        let kind = &defined::kind().0;
+        (placed(kind, w.root, nowhere, entry), d.full.clone())
     };
     let (first, full) = define(29);
     done!("a purse defined", theirs, creator, first);
