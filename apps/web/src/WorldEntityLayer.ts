@@ -48,6 +48,7 @@ import { EntityInstancer, instanceable } from './EntityInstancer.ts';
 import { flatsOn, landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
 import { terrainColorFor, terrainColorDeferred, groundRealismFor, horizonBaseFor } from './gen-mesh/ground-palette.ts';
 import { mottleSector } from './gen-mesh/terrain-mottle.ts';
+import { edgePaint } from './gen-mesh/areas.mesh.ts';
 import { viewPast } from './atmosphere/sky-depth.ts';
 import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
@@ -1863,6 +1864,7 @@ export class WorldEntityLayer {
     const c = new THREE.Color();
     const palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
     const terrainColor = terrainColorFor(palette), deferred = deferMottle ? terrainColorDeferred(palette) : null;
+    const [ex0, ez0, ex1, ez1] = m.ground().extent, painted = x0 < ex0 || z0 < ez0 || x0 + w > ex1 || z0 + d > ez1 ? edgePaint(m) : null;   // the last metres, past the world's edge, wear the paint that reaches it
     const nv = (nx + 1) * (nz + 1), rgb = deferred ? new Float64Array(nv * 3) : null, xz = deferred ? new Float64Array(nv * 2) : null, mottled: number[] = [];
     for (let j = 0; j <= nz; j++) { if (j % 16 === 15) yield; for (let i = 0; i <= nx; i++) {
       const x = x0 + i * step, z = z0 + j * step;
@@ -1870,10 +1872,11 @@ export class WorldEntityLayer {
       const k = (j * (nx + 1) + i) * 3;
       pos[k] = x; pos[k + 1] = y; pos[k + 2] = z;
       const slope = coarse ? coarse.slope(i, j) : terrain.slope(Math.min(x, x0 + w - 1e-3), Math.min(z, z0 + d - 1e-3));
+      const on = painted && (x < ex0 || z < ez0 || x > ex1 || z > ez1) ? painted(x, z) : null;
       if (deferred) {   // the colour before the mottling now; the mottling (playa-mottle.ts) after, in a worker
-        if (deferred(c, y, slope, m.constants.base)) mottled.push(k / 3);
+        if (on) c.setRGB(...on); else if (deferred(c, y, slope, m.constants.base)) mottled.push(k / 3);
         rgb![k] = c.r; rgb![k + 1] = c.g; rgb![k + 2] = c.b; xz![k / 3 * 2] = x; xz![k / 3 * 2 + 1] = z;
-      } else terrainColor(c, y, slope, m.constants.base, x, z);
+      } else if (on) c.setRGB(...on); else terrainColor(c, y, slope, m.constants.base, x, z);
       col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
     } }
     yield;
