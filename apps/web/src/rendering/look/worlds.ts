@@ -112,6 +112,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
   // Eden: the shared default and green Earth; its published lamps shine in a light volume over canal, market and library, #10238
   'eden-2026-1': {
+    on: false,
     preset: 'green-earth',
     // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
     tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
