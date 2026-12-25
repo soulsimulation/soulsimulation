@@ -35,7 +35,7 @@ const inScene = (o: THREE.Object3D, scene: THREE.Object3D) => { for (let p: THRE
 const single = (o: THREE.Object3D) => (o as THREE.Mesh).isMesh && !(o as THREE.BatchedMesh).isBatchedMesh;
 const place = (mesh: THREE.Mesh) => { const at = mesh.matrixWorld.clone(); if ((mesh as THREE.InstancedMesh).isInstancedMesh) { (mesh as THREE.InstancedMesh).getMatrixAt(0, one); at.multiply(one); } return at; };
 const worldBox = (geometry: THREE.BufferGeometry, at: THREE.Matrix4) => { if (!geometry.boundingBox) geometry.computeBoundingBox(); return geometry.boundingBox!.clone().applyMatrix4(at); };
-const points = ({ index, attributes: { position } }: THREE.BufferGeometry, by: THREE.Matrix4): Required<Points> => ({ count: position.count, corners: (index ?? position).count, corner: (i) => index ? index.getX(i) : i,
+const points = ({ index, attributes: { position } }: THREE.BufferGeometry, by: THREE.Matrix4): Required<Omit<Points, 'plain'>> => ({ count: position.count, corners: (index ?? position).count, corner: (i) => index ? index.getX(i) : i,
   at: (i, out) => { point.fromBufferAttribute(position, i).applyMatrix4(by); out[0] = point.x; out[1] = point.y; out[2] = point.z; } });
 
 export class CeramicShapes {
