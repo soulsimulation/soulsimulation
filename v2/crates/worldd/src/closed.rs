@@ -3303,7 +3303,8 @@ mod tests {
         // What no edit writes is no operator's, whatever it is.
         let mut other = changes(zone, Vec::new());
         other.body = Body::Time(Vec::new());
-        let asked = |a| (b.closed).open_to_operator(a, &b.tree, std::slice::from_ref(&other), false);
+        let asked =
+            |a| (b.closed).open_to_operator(a, &b.tree, std::slice::from_ref(&other), false);
         assert_eq!(asked(actor).map_err(|r| r.name), not_open);
         assert_eq!(asked(creator), Ok(()));
 

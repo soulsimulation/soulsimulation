@@ -7563,7 +7563,7 @@ impl Clock {
                         &self.timed,
                         |live, effects| {
                             self.closed
-                                    .open_to_operator(actor, live.tree(), effects, false)?;
+                                .open_to_operator(actor, live.tree(), effects, false)?;
                             outside_carries(self.engine.as_ref(), live, effects)
                         },
                     )

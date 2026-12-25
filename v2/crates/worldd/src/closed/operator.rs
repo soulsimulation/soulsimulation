@@ -285,9 +285,7 @@ fn written<'a>(tree: &'a Tree, effects: &'a [Effect], turned: bool) -> Vec<Write
                     }
                     if !turned {
                         let fields = fields.iter();
-                        out.extend(
-                            fields.map(|(n, to)| Write::Field(At::New(kind), *n, Some(to))),
-                        );
+                        out.extend(fields.map(|(n, to)| Write::Field(At::New(kind), *n, Some(to))));
                     }
                 }
                 Change::Remove { node } => out.push(Write::Itself(at(*node))),
@@ -295,7 +293,10 @@ fn written<'a>(tree: &'a Tree, effects: &'a [Effect], turned: bool) -> Vec<Write
                     out.extend([Write::Itself(at(*node)), Write::Into(at(pose.frame.node))]);
                 }
                 Change::Motion(m) => {
-                    out.extend([Write::Itself(at(m.node)), Write::Into(at(m.pose.frame.node))]);
+                    out.extend([
+                        Write::Itself(at(m.node)),
+                        Write::Into(at(m.pose.frame.node)),
+                    ]);
                 }
                 Change::Set {
                     node, field, to, ..
@@ -412,10 +413,9 @@ impl Closed {
                 up(tree, *id).any(|id| is_body(tree, id)).then_some(RIGHTS)
             }
             Write::Into(At::New(kind)) => self.kinds.contains_key(plain(kind)).then_some(NOT_OPEN),
-            Write::Comes(kind, audience) => {
-                (plain(kind) == AUDIENCE_KIND || *audience != Audience::Everyone)
-                    .then_some(NOT_OPEN)
-            }
+            Write::Comes(kind, audience) => (plain(kind) == AUDIENCE_KIND
+                || *audience != Audience::Everyone)
+                .then_some(NOT_OPEN),
             Write::Field(At::There(id), field, to) => self.operator_field(tree, *id, *field, *to),
             Write::Field(At::New(kind), field, _) => self.keeps(kind, *field).then_some(NOT_OPEN),
             // Whose body it is, is never an edit's to say, not of one brought back either.
