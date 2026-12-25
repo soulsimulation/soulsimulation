@@ -169,7 +169,8 @@ pub(super) fn install_presets<const N: usize>(w: &Seeded, roster: [&str; N]) -> 
           {{"preset":"wide","hash":"{}","size":"medium","height":1750,"hover":0}},
           {{"preset":"wide-floater","hash":"{}","size":"medium","height":559,"hover":1191}},
           {{"preset":"short","hash":"{}","size":"standard","height":1690,"hover":0}},
-          {{"preset":"shorter","hash":"{}","size":"standard","height":1630,"hover":0}},
+          {{"preset":"shorter","hash":"{}","size":"standard","height":1570,"hover":0}},
+          {{"preset":"shortest","hash":"{}","size":"standard","height":1500,"hover":0}},
           {{"preset":"taller","hash":"{}","size":"standard","height":2100,"hover":0}}
         ]}}"#,
         "61".repeat(32),
@@ -180,7 +181,8 @@ pub(super) fn install_presets<const N: usize>(w: &Seeded, roster: [&str; N]) -> 
         "66".repeat(32),
         "67".repeat(32),
         "68".repeat(32),
-        "69".repeat(32)
+        "69".repeat(32),
+        "6a".repeat(32)
     );
     let catalogue = Catalogue::read(&text).unwrap();
     std::fs::write(w.dir.join("bodies.json"), text).unwrap();
