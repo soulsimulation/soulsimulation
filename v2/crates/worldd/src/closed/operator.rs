@@ -215,7 +215,8 @@ impl Closed {
                     bare,
                     ..
                 } => {
-                    let row = (!bare).then(|| writes(&ends[usize::from(*owner == End::Second)], *field));
+                    let row =
+                        (!bare).then(|| writes(&ends[usize::from(*owner == End::Second)], *field));
                     row.flatten().or_else(|| by.tie(ty.as_str()))
                 }
                 Op::Move { node, .. } | Op::Remove { node } => match node {
@@ -368,13 +369,14 @@ impl Closed {
                     false if ends.iter().any(|e| made.contains(e)) => None,
                     false => by.tie(ty.as_str()),
                 },
-                Change::Unlink { link } => tree.link(*link).and_then(|(ty, ends, ..)| {
-                    match joins(&ends) {
-                        true => Some(NOT_OPEN),
-                        false if ends.iter().any(goes) => None,
-                        false => by.tie(ty.as_str()),
-                    }
-                }),
+                Change::Unlink { link } => {
+                    tree.link(*link)
+                        .and_then(|(ty, ends, ..)| match joins(&ends) {
+                            true => Some(NOT_OPEN),
+                            false if ends.iter().any(goes) => None,
+                            false => by.tie(ty.as_str()),
+                        })
+                }
             };
             if let Some(name) = refused {
                 return Err(no(None, name));

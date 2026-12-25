@@ -3419,7 +3419,11 @@ mod tests {
         for (what, asked, says) in [
             (
                 "the claims, by a link's row",
-                vec![tie("garden:beside", [node(zone), node(post)], Some(F_CLAIMS))],
+                vec![tie(
+                    "garden:beside",
+                    [node(zone), node(post)],
+                    Some(F_CLAIMS),
+                )],
                 claims,
             ),
             (
@@ -3447,7 +3451,10 @@ mod tests {
             ),
             (
                 "one who will see into its own",
-                vec![place(BOX, &[]), tie("souls:opener", [new, node(post)], None)],
+                vec![
+                    place(BOX, &[]),
+                    tie("souls:opener", [new, node(post)], None),
+                ],
                 closed,
             ),
             (
@@ -3471,12 +3478,12 @@ mod tests {
                 vec![set(purse, 29, no.clone())],
                 rights,
             ),
+            ("given away", vec![set(post, F_OWNER, one.clone())], rights),
             (
-                "given away",
-                vec![set(post, F_OWNER, one.clone())],
+                "made public",
+                vec![set(post, F_ACCESS, one.clone())],
                 rights,
             ),
-            ("made public", vec![set(post, F_ACCESS, one.clone())], rights),
             (
                 "another entry on a chest",
                 vec![set(chest, F_BORROWS, mug.clone())],
@@ -3629,7 +3636,13 @@ mod tests {
         }
 
         // Another revision of the creator's kind, which would show the coins to all, opens nothing.
-        let (second, _) = define(id(21), &record(r#"{"rule":"everyone"}"#, r#","shown":{"n":30,"type":"bool","default":true,"audience":{"rule":"everyone"}}"#));
+        let (second, _) = define(
+            id(21),
+            &record(
+                r#"{"rule":"everyone"}"#,
+                r#","shown":{"n":30,"type":"bool","default":true,"audience":{"rule":"everyone"}}"#,
+            ),
+        );
         b.apply(vec![changes(zone, vec![second])]);
         let mut stranger = Withhold::new(b.closed.clone());
         stranger.seed(&b.tree);
