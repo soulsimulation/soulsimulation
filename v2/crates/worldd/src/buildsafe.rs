@@ -1293,10 +1293,7 @@ impl Moving {
                 .collect(),
             map: Some(map),
         });
-        let was = std::mem::replace(
-            &mut *self.0.lock().unwrap_or_else(|e| e.into_inner()),
-            now,
-        );
+        let was = std::mem::replace(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()), now);
         let mut built = self.4.built.lock().unwrap_or_else(|e| e.into_inner());
         *built = (*built).max(tick);
         self.4.done.notify_all();
