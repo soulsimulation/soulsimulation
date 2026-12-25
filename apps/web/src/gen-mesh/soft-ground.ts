@@ -162,11 +162,13 @@ const COLOUR = /* glsl */`
   // the water drew them neither at one distance all along nor equally strong everywhere
   float drawn = away + (softNoise(vSoftAt.xz / 120.0 + 3.0) - 0.5) * 34.0 + (softNoise(vSoftAt.xz / 37.0 + 17.0) - 0.5) * 11.0;
   float wide = softCalm(vec2(along / 52.0, drawn / 5.0), 2.0, 6.0, px), salt = 0.0, mud = 0.0, dim = 0.0, strand = 0.0;   // strand: how thick lies what the last water left
+  float far = length(vViewPosition), air = smoothstep(50.0, 220.0, far), tide = 0.0;   // tide: the streaks as they are seen from the air; from a few steps away crust and shells hide more than half of them
   vec3 c = uGround * (0.9 + 0.2 * patches);
   if (uSoft.y > 0.0 && away < 210.0) {   // long thin streaks that start and stop; the water that drew them did not come from farther
+    float shown = uMore.z > 0.0 ? 0.43 + 0.57 * air : 1.0;
     float much = smoothstep(0.22, 0.68, softNoise(vSoftAt.xz / 170.0 + 41.0)), strong = uSoft.y * (0.3 + 0.7 * much) * (1.0 - smoothstep(110.0, 210.0, away)), thin = softCalm(vec2(along / 21.0 + 5.0, drawn / 1.7), 0.6, 2.0, px);
-    c *= 1.0 - 0.2 * strong * smoothstep(0.58, 0.8, softNoise(vec2(along / 74.0 + 31.0, drawn / 9.0)));
-    salt = strong * smoothstep(0.54, 0.72, wide * 0.62 + thin * 0.38 + (patches - 0.5) * 0.5);
+    c *= 1.0 - 0.2 * shown * strong * smoothstep(0.58, 0.8, softNoise(vec2(along / 74.0 + 31.0, drawn / 9.0)));
+    tide = strong * smoothstep(0.54, 0.72, wide * 0.62 + thin * 0.38 + (patches - 0.5) * 0.5); salt = shown * tide;
   }
   float m = length(fwidth(vSoftAt.xz)) * 0.7;   // metres to a point of the picture
   float grain = softCalm(vSoftAt.xz / 1.3 + 5.0, 0.3, 1.0, m);
@@ -174,13 +176,14 @@ const COLOUR = /* glsl */`
     vec2 q = vSoftAt.xz + 26.0 * (vec2(softNoise(vSoftAt.xz / 41.0 + vec2(3.0, 0.0)), softNoise(vSoftAt.xz / 41.0 + vec2(0.0, 7.0))) - 0.5) + 9.0 * (vec2(softNoise(vSoftAt.xz / 13.0 + vec2(0.0, 8.0)), softNoise(vSoftAt.xz / 13.0 + vec2(4.0, 0.0))) - 0.5);
     q = vec2(dot(q, uSoft.zw) / 2.1, dot(q, vec2(-uSoft.w, uSoft.z)));
     float fine = softCalm(q / 7.0 + 23.0, 1.5, 5.0, m), here = softNoise(q / 95.0 + 61.0) * 0.4 + softNoise(q / 34.0 + 37.0) * 0.28 + fine * 0.18 + grain * 0.14;
-    salt = max(salt, uMore.z * smoothstep(0.47, 0.66, here) * (0.62 + 0.38 * grain)); mud = uMore.z * (1.0 - smoothstep(0.36, 0.52, here)) * (0.35 + 0.65 * smoothstep(0.25, 0.7, grain * 0.6 + fine * 0.4));
+    salt = max(salt, uMore.z * smoothstep(0.47, 0.66, here) * (0.62 + 0.38 * grain) * (1.0 - 0.5 * air)); mud = uMore.z * (1.0 - smoothstep(0.36, 0.52, here)) * (0.35 + 0.65 * smoothstep(0.25, 0.7, grain * 0.6 + fine * 0.4));
     // broken white shell over it, thick in drifts, thin between them, washed out of the hollows
     float strewn = smoothstep(0.25, 0.7, softNoise(q / 11.0 + 83.0) * 0.6 + softCalm(vSoftAt.xz / vec2(2.7, 5.3) + vec2(57.0, 0.0), 1.0, 3.0, m) * 0.4);
     float sown = smoothstep(0.3, 0.7, softNoise(vSoftAt.xz / 27.0 + vec2(47.0, 0.0)) * 0.55 + softNoise(vSoftAt.xz / 9.0 + vec2(0.0, 53.0)) * 0.45);   // much of it here, hardly any there: paler and darker places some 5 to 30 m wide
-    float far = length(vViewPosition), air = smoothstep(50.0, 220.0, far); sown = mix(0.58 + 0.45 * (sown - 0.58), sown, air); strewn = mix(0.5 + 0.6 * (strewn - 0.5), strewn, air);   // soft shapes are for the air: seen flat they are a smear
-    c *= 1.0 + uMore.z * (0.36 * sown - 0.21);
-    salt = max(salt * (0.7 + 0.45 * sown), uMore.z * uMore.w * (0.06 + 0.3 * strewn + 0.62 * sown) * (1.0 - 0.6 * mud)); mud *= 1.0 - 0.4 * strewn;
+    tide *= 0.55 + 0.45 * sown;   // the lines of the water are broken where little shell lies
+    sown = 0.58 + 0.45 * (sown - 0.58); strewn = 0.5 + 0.6 * (strewn - 0.5);   // or they are a smear, seen flat, and blots from the air
+    c *= 1.0 + uMore.z * (0.36 * sown - 0.21) * (1.0 - 0.6 * air); mud *= 1.0 - 0.85 * air;
+    salt = max(salt * (0.7 + 0.45 * sown), uMore.z * uMore.w * (0.06 + 0.3 * strewn + 0.62 * sown) * (1.0 - 0.6 * mud) * (1.0 - 0.7 * air)); mud *= 1.0 - 0.4 * strewn;
     // low plates of crust with ragged edges, a few steps wide: a lit rim, a thin line of shadow below it
     float plates = step(0.01, uMore.w) * smoothstep(0.4, 0.85, uMore.z) * (1.0 - uWet.w) * (1.0 - 0.8 * smoothstep(70.0, 200.0, far));
     if (plates > 0.0) { vec2 at = vSoftAt.xz, lie = mat2(0.8, 0.6, -0.6, 0.8) * at;
@@ -250,6 +253,7 @@ const COLOUR = /* glsl */`
   if (uWet.z > 0.0) { vec4 w = softWorn(vSoftAt.xz, patches, m); float by = 1.0 - smoothstep(0.03, 0.3, m);   // close by the packed ground itself is seen
     worn = uWet.z * clamp((0.26 + 0.2 * by) * w.w + mix(0.55, 0.8, by) * w.x + 0.5 * w.y + 0.3 * w.z, 0.0, 1.0);
     c *= (1.0 - 0.5 * w.y / (w.x + w.y + 0.25 * w.w + 1e-4)) * (1.0 - 0.22 * w.z); softHigh -= 0.02 * w.z; }
+  salt = max(salt, tide * air);
   c = mix(c, uMud * (0.8 + 0.4 * patches), mud * 0.75 * (1.0 - salt)); c = mix(c, uStreak * (0.85 + 0.1 * patches + 0.1 * grain), salt * (1.0 - 0.6 * softShine)); c = mix(c, uStreak * mix(0.55, 1.12, softShell.y), softShell.x);
   diffuseColor.rgb = c * (1.0 - 0.26 * softShine) * (1.0 - dim);
   if (uWet.x > 0.0) away += uWet.x * ((softNoise(vSoftAt.xz / 2.7 + vec2(0.0, 15.0)) - 0.5) * 2.2 + (softNoise(vSoftAt.xz / 0.7) - 0.5) * 0.7);   // the last wave ran out farther here than there
