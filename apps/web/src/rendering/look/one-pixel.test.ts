@@ -32,7 +32,7 @@ void test('the pixel is drawn with the very program the page then draws with, ev
   const { renderer, make, seen } = canvas(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), sun = new THREE.DirectionalLight(), group = new THREE.Group(); camera.position.z = 20; camera.updateMatrixWorld(); sun.castShadow = true; group.add(sun); scene.add(group);
   const many = new THREE.InstancedMesh(box, kind(90), 3), all = [...Array.from({ length: 7 }, (_, i) => thing(kind(i), i - 3)), many]; for (let i = 0; i < 3; i++) many.setMatrixAt(i, new THREE.Matrix4()); scene.add(...all);
   const trial = onePixel(renderer, scene)!; let going = true; const run = askAhead({ renderer, scene, view: () => camera, dress: () => {}, going: () => going, trial: trial.turn });
-  await until(() => { make(); return seen.linked >= 8; }); make(); await pause(400); going = false; await run;
+  await until(() => { make(); return seen.linked >= 8; }); await until(() => { make(); return seen.drawn >= 8; }); going = false; await run;
   const linked = seen.linked, programs = renderer.info.programs!.length; assert.ok(seen.drawn >= 8, `${seen.drawn} pixels`); assert.equal(linked, 10, 'eight of the things, and the small one with and without copies');
   assert.equal(box.drawRange.count, Infinity); assert.equal(many.count, 3); assert.equal(sun.parent, group); assert.equal(renderer.getRenderTarget(), null);
   const lines: string[] = [], warn = console.warn; console.warn = (t: string) => { lines.push(t); };
