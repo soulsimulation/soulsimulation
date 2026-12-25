@@ -103,6 +103,8 @@ struct Eden {
     owed: Micros,
     /// What its asker cannot see ([`World::unseen`]).
     unseen: BTreeSet<Id>,
+    /// The way its asker faces, in its own pose's axes ([`Ask::ahead`]).
+    ahead: Vec3,
     spare: Vec<Id>,
     /// The tree as imported, and every part committed since.
     start: Tree,
@@ -205,6 +207,7 @@ fn eden_of(text: &str) -> Eden {
         live: false,
         owed: 0,
         unseen: BTreeSet::new(),
+        ahead: super::AHEAD,
         spare,
         start,
         log: Vec::new(),
@@ -484,6 +487,7 @@ impl Eden {
             facing,
             bodies: &at,
             reach: self.reach_of(body),
+            ahead: self.ahead,
         };
         let (kinds, by_plain) = (&self.kinds, &self.by_plain);
         let (live, unseen) = (self.live, &self.unseen);
@@ -1195,8 +1199,149 @@ fn a_place_passed_over_gives_way_to_the_next_nearest() {
         tried.push((sd.chosen.ring, sd.chosen.k));
         from = next.expect("on the ground the search goes on");
     }
-    let in_order = tried.windows(2).all(|w| w[0] < w[1]);
-    assert!(in_order, "each once, the nearest first: {tried:?}");
+    let once: BTreeSet<_> = tried.iter().collect();
+    assert_eq!(once.len(), tried.len(), "each once: {tried:?}");
+    let in_order = tried.windows(2).all(|w| w[0].0 <= w[1].0);
+    assert!(in_order, "the nearest first: {tried:?}");
+}
+
+/// Which side of a body facing `ahead` the step `off` goes to: 0 in front of it, 1 beside it, 2 behind it; none on the
+/// line between two.
+fn side(ahead: [i64; 2], off: [i64; 2]) -> Option<u8> {
+    let deg = |v: [i64; 2]| (v[1] as f64).atan2(v[0] as f64).to_degrees();
+    let turn = (deg(off) - deg(ahead)).rem_euclid(360.0);
+    let turn = turn.min(360.0 - turn);
+    let clear = [45.0, 135.0].iter().all(|line| (turn - line).abs() > 0.1);
+    clear.then_some(u8::from(turn > 45.0) + u8::from(turn > 135.0))
+}
+
+/// `here` is in front of the body first, the way it faces, then beside it, then behind it, in each the nearest first:
+/// for a body facing any way, and in a world, place after place as each is passed over.
+#[test]
+fn here_is_in_front_of_the_body_then_beside_it_then_behind_it() {
+    let points = super::rings(100_000, 12).unwrap();
+    for ahead in [
+        [1_000, 0],
+        [0, 1_000],
+        [-1_000, 0],
+        [0, -1_000],
+        [600, -800],
+    ] {
+        let mut sorted = points.clone();
+        sorted.sort_by_key(|p| super::round_a_body(ahead, *p));
+        let order: Vec<(u8, u16)> = sorted[1..]
+            .iter()
+            .map(|(ring, _, off)| (super::round_a_body(ahead, (*ring, 0, *off)).0, *ring))
+            .collect();
+        assert!(order.is_sorted(), "{ahead:?}: {order:?}");
+        for (_, _, off) in &sorted[1..] {
+            let said = super::round_a_body(ahead, (1, 0, *off)).0;
+            let is = side(ahead, *off).unwrap_or(said);
+            assert_eq!(said, is, "{ahead:?} {off:?}");
+        }
+    }
+
+    // Standing, and in a seat whose slot is turned a quarter in its thing.
+    for own in [super::AHEAD, crate::slots::slot_front(0).unwrap()] {
+        let mut e = built();
+        e.ahead = own;
+        let maker = e.on_ground(Vec3::new(-39_000_000, 0, 30_000_000));
+        let at = e.pos(maker);
+        let ahead = root_of(&e.town.tree, maker).unwrap().rot;
+        let ahead = ahead.rotate(own).unwrap();
+        let hop = e.names[1].clone();
+        let (mut from, mut sides) = (0, Vec::new());
+        while !sides.contains(&2) {
+            let made = What::Make(hop.clone());
+            let (sd, _, next) = e
+                .plan_from(maker, made, Word::Here, None, Facing::AsItWas, from)
+                .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+            let to = e
+                .pos(sd.chosen.parent)
+                .plus(sd.chosen.pose.position)
+                .unwrap();
+            sides.extend(side([ahead.x, ahead.z], [to.x - at.x, to.z - at.z]));
+            from = next.expect("on the ground the search goes on");
+        }
+        assert_eq!(sides[0], 0, "in front of it");
+        assert!(sides.contains(&1) && sides.is_sorted(), "{sides:?}");
+    }
+}
+
+/// `here` stays on the near side of what stands close before the body (a wall, a fence, a railing, a counter) while there
+/// is room there, beside it or behind it; with no room on the near side it goes past all the same, never refused. What a
+/// body steps over (a rug), what hangs over its head and the thing it is in itself are nothing between.
+#[test]
+fn here_stays_on_the_near_side_of_what_stands_before_the_body() {
+    // Where a thing goes, mm from the body it faces +x with, among boxes: each its middle on the plan from the body, its
+    // half sizes, and its height span.
+    let goes = |small: bool, round: &[([i64; 2], [u64; 4])]| {
+        let mut e = built();
+        e.reach = true;
+        let spot = far_from(&e, lawn());
+        let body = e.on_ground(spot);
+        let g = e.ground;
+        let solid = |row: [u64; 7]| {
+            let row = Value::Array(row.map(Value::Uint).to_vec());
+            BTreeMap::from([(crate::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
+        };
+        for ([x, z], [half_x, half_z, y0, y1]) in round {
+            let at = Vec3::new(spot.x + x * 1_000, 0, spot.z + z * 1_000);
+            let row = [0, 0, *half_x, *half_z, 0, *y0, *y1];
+            e.create_with(e.names[3].clone(), g, at, g, solid(row));
+        }
+        let w = if small {
+            let row = solid([0, 0, 45, 42, 0, 0, 90]);
+            let w = e.create_with(e.names[4].clone(), g, spot, g, row);
+            e.take(body, w);
+            w
+        } else {
+            e.weight_for(body)
+        };
+        let (sd, _) = e
+            .plan(body, What::Held(w), Word::Here, None, Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("{round:?}: {}: {}", r.name, r.detail));
+        let at = e.pos(sd.chosen.parent);
+        let at = at.plus(sd.chosen.pose.position).unwrap();
+        [(at.x - spot.x) / 1_000, (at.z - spot.z) / 1_000]
+    };
+    let ahead = |[x, z]: [i64; 2]| x > 0 && z.abs() <= x;
+    // One 8 m wide across the way it faces, its near face `face` mm off.
+    let before =
+        |face: i64, [half, y0, y1]: [u64; 3]| ([face + half as i64, 0], [half, 4_000, y0, y1]);
+    let (wall, fence) = ([50, 0, 2_500], [20, 0, 1_000]);
+    let (railing, counter) = ([20, 150, 1_000], [300, 0, 900]);
+    for small in [true, false] {
+        for what in [wall, fence, railing, counter] {
+            for face in [300, 400, 500, 600, 700] {
+                let at = goes(small, &[before(face, what)]);
+                assert!(at[0] < face, "{what:?} at {face}, small {small}: {at:?}");
+            }
+            let at = goes(small, &[before(1_200, what)]);
+            assert!(ahead(at) && at[0] < 1_200, "room before {what:?}: {at:?}");
+        }
+        // A wall in two pieces that meet on the very line the body looks along.
+        for face in [300, 400, 500, 600, 700] {
+            let half = |z: i64| ([face + 50, z], [50, 2_000, 0, 2_500]);
+            let at = goes(small, &[half(-2_000), half(2_000)]);
+            assert!(at[0] < face, "joined at {face}, small {small}: {at:?}");
+        }
+        // Fenced in on all four sides: past the one in front.
+        let all = [[320, 0], [-320, 0], [0, 320], [0, -320]].map(|at: [i64; 2]| {
+            let long = |on: bool| if on { 340 } else { 20 };
+            (at, [long(at[0] == 0), long(at[1] == 0), 0, 1_000])
+        });
+        let at = goes(small, &all);
+        assert!(ahead(at) && at[0] > 340, "fenced in, small {small}: {at:?}");
+        let at = goes(small, &[before(300, [300, 0, 10])]);
+        assert!(ahead(at) && at[0] > 900, "past a rug: {at:?}");
+        let at = goes(small, &[before(300, [300, 2_000, 2_100])]);
+        assert!(ahead(at) && at[0] < 900, "under a board: {at:?}");
+    }
+    // On a chair, whose own box holds the body, with a wall close before it.
+    let chair = ([0, 0], [250, 250, 0, 900]);
+    let at = goes(true, &[chair, before(500, wall)]);
+    assert!(at[0] < 500, "on a chair: {at:?}");
 }
 
 /// #8827: a body in a slot its thing lists no point for is where the entry's point puts it; with none there either, its
@@ -2569,6 +2714,8 @@ fn i8798_on_and_here_take_only_places_within_reach() {
     e.reach = true;
     let r = here(&mut e).expect_err("none within reach");
     assert_eq!(r.name, "setdown.no-room", "{}", r.detail);
+    let next = " is in the way; next: walk to where there is room, and set it down there (`here`)";
+    assert!(r.detail.ends_with(next), "{}", r.detail);
 }
 
 /// #8898: a box turned on the plan meets what its own outline meets, not all its bounds square to the axes cover. A
@@ -2584,6 +2731,7 @@ fn i8898_a_turned_box_meets_what_its_outline_meets() {
     let half = [8_000_000, 100_000];
     let (lo, hi) = super::bounds(&wall, half).unwrap();
     let foot = super::Foot {
+        of: Id::new(Scope([7; 16]), 1).unwrap(),
         lo,
         hi,
         y0: 0,
