@@ -1,0 +1,132 @@
+{
+  "version": "0.6.37",
+  "sha256": "c0ae484ae8a2cd6b5411ab508792b1684cc4dab8fa518a623b7aeb4950535ccb",
+  "bytes": 14807040,
+  "kit": {
+    "version": "2.48",
+    "protocol": 2
+  },
+  "minVersion": "0.6.10",
+  "supported": [
+    {
+      "version": "0.6.36",
+      "sha256": "a2659167e19311d09eaeb8450d5e4ef93abb616cd55af71248229197eace46f4",
+      "bytes": 14561280
+    },
+    {
+      "version": "0.6.35",
+      "sha256": "20505dfbe34d0df1f03fa8bd4d8b0634833d09b1c762a1be25958cf4b8061257",
+      "bytes": 13854720
+    },
+    {
+      "version": "0.6.34",
+      "sha256": "3972d7fbc3b4a537cd6f639fb5e346426da62b1396f4af0dd93e5ba91cc99fbc",
+      "bytes": 13291520
+    },
+    {
+      "version": "0.6.33",
+      "sha256": "1b14ad515d99046d17e50d35689298e62ecb62593e7fcfbe349d7850d9a488a4",
+      "bytes": 13015040
+    },
+    {
+      "version": "0.6.32",
+      "sha256": "5085bc4d1a980fa7659c7184a8cd90e2a42f906625743a8fcbb368ab84dec9c5",
+      "bytes": 12912640
+    },
+    {
+      "version": "0.6.31",
+      "sha256": "9090fd670c4f4044bfef3b63bd551e70bf77bf80976e7d87dac887908385ef81",
+      "bytes": 12748800
+    },
+    {
+      "version": "0.6.29",
+      "sha256": "399addc1ee8cb67ffcadc0e8a8e076b1be10ae003800dd0735fd8e237ffee7e9",
+      "bytes": 12615680
+    },
+    {
+      "version": "0.6.28",
+      "sha256": "42895b3419ae62d36a5858f9581f87814c9806533cafdc891a2c5d95c14db965",
+      "bytes": 12533760
+    },
+    {
+      "version": "0.6.27",
+      "sha256": "6bb01950f11ddeacf0156ca2814329c66be29c3947ae0a77d89cb5f8450090ce",
+      "bytes": 12503040
+    },
+    {
+      "version": "0.6.26",
+      "sha256": "297443762f898b53f6d69f1de80a6caeb3044286131bd5984d499ae79a3a60e0",
+      "bytes": 12492800
+    },
+    {
+      "version": "0.6.25",
+      "sha256": "b1b3a3b900367db397f0208ec3cef08458a81404d84693a95357a04a86d57137",
+      "bytes": 12492800
+    },
+    {
+      "version": "0.6.24",
+      "sha256": "1653f66c2a3fba399445a07c10280df43ad3c605812ea4fa97e45741ba452586",
+      "bytes": 12492800
+    },
+    {
+      "version": "0.6.23",
+      "sha256": "e623845178b785d1cb9b6da493a13be2e88d0d8a8ca81f92bd90fa97d15ee1bc",
+      "bytes": 12482560
+    },
+    {
+      "version": "0.6.22",
+      "sha256": "e91c45c2c6e4ecb6cfd73084e9ed1ac9b0fc8e52bb5850c603b08d9c2a6d951d",
+      "bytes": 12451840
+    },
+    {
+      "version": "0.6.21",
+      "sha256": "62e3fbdaba6164ed21d10b75b6b6e08248fd135cc351f505798cfba7f922ae38",
+      "bytes": 12431360
+    },
+    {
+      "version": "0.6.20",
+      "sha256": "d18ec0e9373f969b4c9e29deee7bea01a7d77c6f47072e0bbfd09289cb3bed1b",
+      "bytes": 12410880
+    },
+    {
+      "version": "0.6.19",
+      "sha256": "dd8d61aaf2943d611659b9e85fc085b4c71b826d6785a9af95f5bb7adecc3b8c",
+      "bytes": 12308480
+    },
+    {
+      "version": "0.6.18",
+      "sha256": "c707866295066186ab27000626d0a97441a87b9def5b1d1bf17dfcc208126775",
+      "bytes": 12308480
+    },
+    {
+      "version": "0.6.16",
+      "sha256": "accfcaf70e9a4f7deb6bd9cbda5d0648ca10d177a57c3cbc01cdd80395919c30",
+      "bytes": 12277760
+    },
+    {
+      "version": "0.6.15",
+      "sha256": "e10f49db548bbcdf37e469e6f0b314bb8a47e772d67352280eda8fdb4f627da8",
+      "bytes": 12267520
+    },
+    {
+      "version": "0.6.14",
+      "sha256": "76134d9336e6a1caf1b4e98cb0552a466bc2157e2c28f05af43986bc139c469d",
+      "bytes": 12267520
+    },
+    {
+      "version": "0.6.12",
+      "sha256": "542fcc3b1822562262cfc12218b2698d697df9b530a81360db94c3574d2ee825",
+      "bytes": 12257280
+    },
+    {
+      "version": "0.6.11",
+      "sha256": "c3724ab86f52f1b7435e35190b472269c9e6ac0b225346541835d616cc5cd8d5",
+      "bytes": 12257280
+    },
+    {
+      "version": "0.6.10",
+      "sha256": "513a6828347af9b89f93bffc653962de8f8001d59ae90aa0705685ed6c95a436",
+      "bytes": 12257280
+    }
+  ]
+}
