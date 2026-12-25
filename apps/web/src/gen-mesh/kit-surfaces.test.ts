@@ -255,6 +255,20 @@ test('#10723: a weathered kit has programs of its own, and no other surface prog
   assert.equal(panes, 36);
 });
 
+test('#10723: painted steel shows as much rust from 2,000 m as from near by', async () => {
+  // the shader's own three lines, run here on the noise it is given (weathered.ts NOISE and the lines that make broad, mid, fine and grit)
+  const { WEATHER } = await import('./weathered.ts'), from = WEATHER.indexOf('float fray='), lines = WEATHER.slice(from, WEATHER.indexOf('shine=', from)).replace(/\/\/.*$/gm, '').replace(/\bfloat /g, 'let ').replace(/rust=max/, 'let rust=max');
+  const clamp = (x: number) => Math.min(1, Math.max(0, x)), mix = (a: number, b: number, t: number) => a + (b - a) * t, smoothstep = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); }, fract = (x: number) => x - Math.floor(x), mod = (x: number) => x - 512 * Math.floor(x / 512);
+  const rustOf = new Function('broad', 'mid', 'fine', 'grit', 'h', 'px', 'min', 'max', 'mix', 'smoothstep', `${lines}; return rust;`) as (...a: unknown[]) => number;
+  const hash = (x: number, y: number) => { let a = fract(mod(x) * 0.1031), b = fract(mod(y) * 0.113); const d = a * (b + 33.33) + b * (a + 33.33); a += d; b += d; return fract((a + b) * a * 7.13 + b); };
+  const noise = (x: number, y: number, cell: number, px: number) => { const i = Math.floor(x / cell), j = Math.floor(y / cell), f = smoothstep(0, 1, x / cell - i), g = smoothstep(0, 1, y / cell - j); return mix(mix(mix(hash(i, j), hash(i + 1, j), f), mix(hash(i, j + 1), hash(i + 1, j + 1), f), g), 0.5, smoothstep(0.35, 1, px / cell)); };
+  const share = (px: number, low: boolean) => { let sum = 0, n = 0; for (let k = 0; k < 20_000; k++) {
+    const x = 100 + ((k * 0.7548776662) % 1) * 800, h = low ? 0.2 * ((k * 0.5698402909) % 1) : 1 + 1.6 * ((k * 0.5698402909) % 1), y = h + 0.3, broad = noise(x, y, 2.3, px), mid = noise(0.8 * x - 0.6 * y + broad * 1.1 + 31, 0.6 * x + 0.8 * y - broad * 0.8 + 31, 0.55, px);
+    const fine = noise(0.6 * x - 0.8 * y + (mid - 0.5) * 0.32 + 7, 0.8 * x + 0.6 * y - (mid - 0.5) * 0.26 + 7, 0.09, px), grit = noise(0.8 * x + 0.6 * y + (fine - 0.5) * 0.04 + 3, -0.6 * x + 0.8 * y + (fine - 0.5) * 0.05 + 3, 0.018, px);
+    sum += rustOf(broad, mid, fine, grit, h, px, Math.min, Math.max, mix, smoothstep); n++; } return sum / n; };
+  // px: metres a pixel covers, 4 mm a few steps away, about 0.86 m from 1,000 m, 1.7 m from 2,000 m
+  for (const low of [false, true]) { const near = share(0.004, low); assert.ok(near > 0.08 && near < 0.55, `${near}`); for (const px of [0.05, 0.1, 0.2, 0.3, 0.4, 0.6, 0.86, 1.2, 1.7]) assert.ok(Math.abs(share(px, low) - near) < 0.03, `${low ? 'by the ground' : 'higher up'}, ${px} m a pixel: ${share(px, low).toFixed(3)}, near by ${near.toFixed(3)}`); }
+});
 test('#10723: a flat spray of leaves carries its own plane and reach, and is lit as a part of a round bush', async () => {
   const { weatheredAttribute } = await import('./weathered.ts'), sh = { kind: 'cone', material: 'leaf', pattern: 'weathered', at: [2.25, 1, -0.1], r: 1.55, h: 0.03, segments: 4, yaw: -0.3, pitch: 1.77 } as never as Parameters<typeof weatheredAttribute>[0];
   const g = new THREE.ConeGeometry(1.55, 0.03, 4, 1).toNonIndexed(); g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(2.25, 1, -0.1), new THREE.Quaternion().setFromEuler(new THREE.Euler(1.77, -0.3, 0, 'YXZ')), new THREE.Vector3(1, 1, 1)));

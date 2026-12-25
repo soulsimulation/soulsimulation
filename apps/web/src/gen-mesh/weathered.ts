@@ -51,7 +51,8 @@ float oldNoise(vec2 at,vec2 cell,float px){vec2 p=at/cell,i=floor(p),f=fract(p);
  float v=mix(mix(oldHash(i),oldHash(i+vec2(1.,0.)),f.x),mix(oldHash(i+vec2(0.,1.)),oldHash(i+vec2(1.,1.)),f.x),f.y);
  return mix(v,.5,smoothstep(.35,1.,px/min(cell.x,cell.y)));}
 `;
-const WEATHER = /* glsl */`
+/** What the weather did to a painted, ribbed or plastered face; `rust` of painted steel is held by a test. */
+export const WEATHER = /* glsl */`
    float axis=floor(ring/16.),kind=ring-axis*16.;bool pane=kind>9.5;vec2 half2=vec2(0.);
    if(pane){float q=floor(L.z*1e4+.5);half2=vec2(mod(q,1000.),floor(q/1000.))*.01;kind=5.;}
    float h=pane?L.y+1.4:L.y,lying=smoothstep(.55,.8,abs(n.y));
@@ -73,8 +74,9 @@ const WEATHER = /* glsl */`
    c=mix(c,vec3(lum)*vec3(1.1,1.06,.98),(.18+.3*lying)*(.5+broad))*(.86+.2*broad+.12*mid);
    if(kind<.5){ // painted steel
     // the large sizes say where a spot is, the small ones only fray its edge: weighed alike, the spot fell into the noise's own squares
-    float fray=(fine-.5)*.13+(grit-.5)*.035,w=.02+px*.8;
-    rust=max(smoothstep(.67-w,.67+w,broad*.45+mid*.45+.05+fray),(1.-smoothstep(.2,.62,h+(mid-.5)*.5+fray*1.5))*smoothstep(.55-w*2.,.55+w*2.,mid*.8+.1+fray*1.6));
+    float fray=(fine-.5)*.13+(grit-.5)*.035,w=min(.02+px*.8,.12),low=1.-smoothstep(.2,.62,h+(mid-.5)*.5+fray*1.5);
+    rust=max(smoothstep(.67-w,.67+w,broad*.45+mid*.45+.05+fray),low*smoothstep(.55-w*2.,.55+w*2.,mid*.8+.1+fray*1.6));
+    rust=mix(rust,.14+.28*low,smoothstep(.1,.45,px)); // where a pixel holds whole spots: the share of it they cover near by, or a van turns brown or clean as one climbs
     shine=1.05+.5*lying;
    }else if(kind<1.5){ // sheet metal: ribs, sheets that do not match, rust that runs down from their edges
     float f=wide/.2,rib=abs(fract(f)-.5)*2.,near2=1.-smoothstep(.03,.1,px),roof=0.,sheet=floor(wide/1.22),one=oldHash(vec2(sheet,floor(dot(vEdenW.xz,vec2(1.))/9.)));
