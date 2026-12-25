@@ -4,7 +4,7 @@ name: n44-pair
 on: { push: { branches: ['trial/n44-pair'] } }
 permissions: { contents: read }
 concurrency: { group: 'trial/n44-pair', cancel-in-progress: true }
-env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 572271670a7b1bfc817d1da2c44cdf432b3c145d, SOUL_OLD: 2d733b0eddf0e7aeffc95740083869c305555f7b, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 9fedc075671acc9d07c6c5f65a6a28987015bb98, SOUL_OLD: 2d733b0eddf0e7aeffc95740083869c305555f7b, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
 jobs:
   look:
     name: shoot ${{ matrix.as }}
