@@ -334,7 +334,13 @@ impl Headroom {
             return out;
         };
         let about = [bb[0] - 12_000, bb[1] - 12_000, bb[2] + 12_000, bb[3] + 12_000];
-        let near = t.tops_by(about);
+        let hangs = |y: i64| {
+            let over = |(l, whole): &(Arc<Limit>, bool)| {
+                !whole && l.terrain && (from..height).contains(&(l.gap - y))
+            };
+            limits.iter().any(over)
+        };
+        let near = t.tops_by(about).filter(|(y, _)| hangs(*y));
         let tops: Vec<Top> = near
             .filter_map(|(y, ring)| Top::of(y, ring).ok().flatten())
             .collect();

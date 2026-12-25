@@ -261,9 +261,14 @@ fn quat(mdeg: i64) -> Result<Quat, String> {
 
 /// Moves a node-frame point (µm) by the turn and puts it on the millimetre grid.
 fn on_grid(q: &Quat, t: &Turn, p: [i64; 2]) -> Result<P, String> {
-    let r = q
-        .rotate(Vec3::new(p[0], 0, p[1]))
-        .map_err(|e| format!("{e:?}"))?;
+    // The open ground isn't turned: a turn by nothing gives the same point back (#10130: asked of every corner of every
+    // box, twelve times a box).
+    let r = match *q == Quat::IDENTITY {
+        true => Vec3::new(p[0], 0, p[1]),
+        false => q
+            .rotate(Vec3::new(p[0], 0, p[1]))
+            .map_err(|e| format!("{e:?}"))?,
+    };
     let (x, z) = (mm(r.x + t.dx_um), mm(r.z + t.dz_um));
     let ok = |v: i64| i32::try_from(v).ok().filter(|v| v.abs() < 1 << 29);
     Ok(P::new(
@@ -672,10 +677,7 @@ fn door_on<'a>(
         return Ok(door);
     }
     // Its depth is the wall's: the boxes either side of the opening, just past its edges.
-    let flank = [
-        door.point(-door.half - 50, 0),
-        door.point(door.half + 50, 0),
-    ];
+    let flank = sides(&door);
     for (r, y0, y1) in flat {
         if spans(*y0, *y1, dw.y - door.ground) && flank.iter().any(|f| inside_convex(r, *f)) {
             // A box of the door's own wall runs along it. One that meets the opening end-on (a corridor's side
@@ -694,6 +696,58 @@ fn door_on<'a>(
         }
     }
     Ok(door)
+}
+
+/// Leaves the open ground's scene `s` the boxes alone that its cut on the squares `near` takes reads (#10130), in their
+/// order: those that come into one as grown for a body of `radius` mm, those beside a doorway, which set its depth, and
+/// those that stand in the passage of a doorway that comes into one. A scene of a few squares reaches metres past
+/// them all round, for the doorways' sake: most of its boxes are none of these.
+fn read_by(s: &mut Scene, near: &dyn Fn(&[i64; 4]) -> bool, radius: i64) -> Result<(), String> {
+    let g = |p: [i64; 2]| on_grid(&Quat::IDENTITY, &Turn::NONE, p);
+    let (d, terrain) = (radius + CUT_ROOM, s.terrain.as_ref());
+    let past = past(d);
+    let mut on = Vec::with_capacity(s.solids.len());
+    for b in &s.solids {
+        let r = b.ring.iter().map(|p| g(*p));
+        on.push(bounds(&r.collect::<Result<Vec<P>, _>>()?));
+    }
+    let wide = |b: &[i32; 4], by: i32| [b[0] - by, b[1] - by, b[2] + by, b[3] + by];
+    let um = |b: [i32; 4]| b.map(|v| i64::from(v) * 1000);
+    let mut read: Vec<bool> = on.iter().map(|b| near(&um(wide(b, past)))).collect();
+    let mut flat = Vec::new();
+    for dw in &s.doorways {
+        let ground = Terrain::ground(terrain, dw.at[0], dw.at[1], dw.y);
+        let sides = sides(&door_on(dw, ground, &[], &g)?);
+        flat.clear();
+        for ((b, bb), read) in s.solids.iter().zip(&on).zip(&mut read) {
+            if sides.iter().any(|p| meets_box(bb, &[p.x, p.y, p.x, p.y])) {
+                *read = true;
+                let r = b.ring.iter().map(|p| g(*p)).collect::<Result<_, _>>()?;
+                let lift = under(b, terrain);
+                flat.push((r, b.y0 - lift, b.y1 - lift));
+            }
+        }
+        let window = bounds(&door_on(dw, ground, &flat, &g)?.passage(d));
+        if near(&um(window)) {
+            for (bb, read) in on.iter().zip(&mut read) {
+                *read |= meets_box(&wide(bb, past), &window);
+            }
+        }
+    }
+    let mut read = read.into_iter();
+    s.solids.retain(|_| read.next().unwrap_or(true));
+    Ok(())
+}
+
+/// How far past a box's outline it may reach once grown by `d`, mm: an octagon's corners lie less than a tenth of that
+/// past its faces ([`grow_box`]).
+fn past(d: i64) -> i32 {
+    (d + d / 10 + 4) as i32
+}
+
+/// The two points beside a doorway's opening where a box of its wall lies ([`door_on`]).
+fn sides(door: &Door) -> [P; 2] {
+    [-door.half - 50, door.half + 50].map(|a| door.point(a, 0))
 }
 
 /// What the open ground's cut reads of the boxes about a doorway of it: the ground under it, how deep it is
@@ -715,24 +769,41 @@ fn jambs<'a>(
 ) -> Result<Jambs, String> {
     let g = |p: [i64; 2]| on_grid(&Quat::IDENTITY, &Turn::NONE, p);
     let d = radius + CUT_ROOM;
-    let (mut flat, mut grown) = (Vec::new(), Vec::new());
-    for b in solids {
-        let (r, gr) = box_on(b, d, &g)?;
-        let lift = under(b, terrain);
-        let top = (b.y1 - lift).max(scene::box_over_lowest(terrain, b));
-        flat.push((r, b.y0 - lift, b.y1 - lift));
-        grown.push((gr, b.y0 - lift, top));
-    }
     let ground = Terrain::ground(terrain, dw.at[0], dw.at[1], dw.y);
+    // Only a box about the opening's two sides can set its depth, and only one whose bounds, grown, meet the passage
+    // can stand in it: no more of the others is read than their corners.
+    let mut near = Vec::new();
+    for b in solids {
+        let r = b.ring.iter().map(|p| g(*p)).collect::<Result<Vec<P>, _>>()?;
+        near.push((b, bounds(&r), r));
+    }
+    let sides = sides(&door_on(dw, ground, &[], &g)?);
+    let mut flat = Vec::new();
+    for (b, bb, r) in &near {
+        if sides.iter().any(|p| meets_box(bb, &[p.x, p.y, p.x, p.y])) {
+            let lift = under(b, terrain);
+            flat.push((r.clone(), b.y0 - lift, b.y1 - lift));
+        }
+    }
     let door = door_on(dw, ground, &flat, &g)?;
     let window = bounds(&door.passage(d));
-    grown.retain(|(r, y0, y1)| {
-        spans(*y0, *y1, door.y - door.ground) && meets_box(&bounds(r), &window)
-    });
+    let past = past(d);
+    let mut posts = Vec::new();
+    for (b, [x, z, u, v], _) in &near {
+        if !meets_box(&[x - past, z - past, u + past, v + past], &window) {
+            continue;
+        }
+        let lift = under(b, terrain);
+        let top = (b.y1 - lift).max(scene::box_over_lowest(terrain, b));
+        let (_, grown) = box_on(b, d, &g)?;
+        if spans(b.y0 - lift, top, door.y - door.ground) && meets_box(&bounds(&grown), &window) {
+            posts.push(grown);
+        }
+    }
     Ok(Jambs {
         ground,
         depth: [door.n0, door.n1],
-        posts: grown.into_iter().map(|(r, ..)| r).collect(),
+        posts,
     })
 }
 

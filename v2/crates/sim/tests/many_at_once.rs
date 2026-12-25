@@ -1,5 +1,5 @@
 //! Many things taken away in one edit, and brought back in one step (#10130): on Eden, what the edit's checker does for
-//! 10 to 400 small things that stand free on the open ground, spread over all of it.
+//! 10 to 256 small things (the most one edit names) that stand free on the open ground, spread over all of it.
 //!
 //! - **As the checker does it**: the edit is checked (`replica::edit::check`) and planned (`sim::edit::plan_classes`)
 //!   on a town that keeps every body size's ground, committed through the history, the ground its guard cut installed on
@@ -227,7 +227,7 @@ fn eden_many_things_taken_away_and_brought_back() {
     let mut w = eden();
     println!("Eden with {} body sizes: {:.0} ms", 1 + CLASSES.len(), ms(t));
     let whole = std::env::var("MANY_WHOLE").is_ok();
-    let counts = std::env::var("MANY").unwrap_or_else(|_| "10,20,50,150,400".into());
+    let counts = std::env::var("MANY").unwrap_or_else(|_| "10,20,50,150,256".into());
     let counts: Vec<usize> = counts.split(',').map(|n| n.trim().parse().unwrap()).collect();
     let all = loose(&w);
     println!("{} things stand free on the open ground", all.len());
