@@ -26,7 +26,7 @@ function canvas() {
     linkProgram: () => { seen.linked++; }, getAttribLocation: () => 0,
     deleteProgram: (p: object) => { gone.add(p); },
     getProgramParameter: (p: object, what: number) => { if (gone.has(p)) { seen.askedGone++; return null; } if (what === 0x91b1) { if (seen.ready) ready.add(p); return ready.has(p); } if (what === 0x8b82) { if (!ready.has(p) && !seen.ready) seen.held++; ready.add(p); return true; } return 0; },
-    drawElements: () => { seen.drawn++; }, drawArrays: () => { seen.drawn++; },
+    drawElements: () => { seen.drawn++; }, drawArrays: () => { seen.drawn++; }, drawElementsInstanced: () => { seen.drawn++; },
   };
   const gl = new Proxy(known, { get: (all, k: string) => k in all ? all[k] : k in GL ? GL[k as keyof typeof GL] : /^[A-Z]/.test(k) ? 0 : /^create/.test(k) ? () => ({}) : () => null, has: () => true });
   const dom = { width: 64, height: 64, style: {}, addEventListener() {}, removeEventListener() {}, getContext: () => gl };
@@ -219,6 +219,16 @@ void test('the map from above is drawn into the page\'s own kind of target, for 
     for (n = 0; !light.drawings && n < 200; n++) { first.frame(); light.frame(now); first.over(); } assert.equal(light.drawings, 1); assert.equal(seen.held, 0); took.push(n); light.dispose(); first.detach();
   }
   assert.ok(took[1] < took[0], `${took}: from a page drawn into another kind it takes longer`);
+});
+
+void test('the first map from above, drawn in the rough, has every roof the full one has', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), hemi = new THREE.HemisphereLight(), sun = scene.children[0]; scene.add(hemi);
+  for (let i = 0; i < 6; i++) { const o = i % 2 ? new THREE.InstancedMesh(new THREE.BoxGeometry(6, 0.2, 6), new THREE.MeshPhongMaterial(), 1) : new THREE.Mesh(new THREE.BoxGeometry(6, 0.2, 6), new THREE.MeshPhongMaterial()); o.position.set(i * 8 - 20, 4, i % 3 * 8 - 8); scene.add(o); } scene.updateMatrixWorld(true);
+  seen.ready = true; const page = pageTarget(renderer, 64, 64, false); renderer.setRenderTarget(page); renderer.render(scene, camera); renderer.setRenderTarget(null); first.attach(renderer);
+  const roofs = new Map<string, number>(), { render } = renderer; renderer.render = (s, c) => { const before = seen.drawn; render.call(renderer, s, c); if ((s as THREE.Scene).overrideMaterial) roofs.set(renderer.getRenderTarget()!.viewport.toArray().join(), seen.drawn - before); };
+  const light = new GroundLight(), now = { renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(1, 0, 0), light: { sun, baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, lamps: 1, walls: 1, across: 128, cut: 2.4, roof: 6, high: 60 }, lamps: null, shell: null, groundHeight: () => 0, whole: first.whole, roughly: first.roughly as Whole | null } as unknown as GroundLightNow;
+  const drawn = (drawings: number) => { roofs.clear(); for (let n = 0; light.drawings < drawings; n++) { assert.ok(n < 200); first.frame(); light.frame(now); first.over(); } return [...roofs.values()].reduce((a, b) => a + b, 0); };
+  const rough = drawn(1); light.renew(); now.roughly = null; const full = drawn(2); assert.ok(full >= 6, `all six in full: ${full}`); assert.equal(rough, full, 'as many in the rough'); assert.equal(seen.held, 0); light.dispose(); first.detach();
 });
 
 void test('what the look lays on the ground after the cover appears when its program is there, and never goes again', () => {

@@ -23,6 +23,7 @@ import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
 import { plainly, programsThere, type Whole } from './first-picture.ts';
+import { lookWarn } from './material-hooks.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
 import { arrivalMark } from '../../arrival-marks.ts';
 import { AsPage } from './as-page.ts';
@@ -324,10 +325,12 @@ export class GroundLight {
     return this.made ||= programsThere(renderer, this.passes());
   }
   /** Draws each of them once, a few in a frame, before there is anything to see: in the first frame with the light the driver would finish all of
-   *  them in one go. True once that is done, and what they left in the targets that are only ever blended into is gone. */
+   *  them in one go. True once that is done, and what they left in the targets that are only ever blended into is gone. Nothing of it is seen, so an
+   *  error in one costs nothing: it is said, and the next follows. */
   tried(renderer: THREE.WebGLRenderer, whole: Whole): boolean {
+    if (this.clean) return true;
     const all = this.passes(), was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
-    try { while (this.tries < all.length) { const [using, to] = all[this.tries]; if (!whole(() => this.fill(renderer, using, to as THREE.WebGLRenderTarget))) return false; this.tries++; } if (!this.clean) this.wipe(renderer); return this.clean = true; } finally { renderer.setRenderTarget(was, face, level); }
+    try { while (this.tries < all.length) { const [using, to] = all[this.tries]; try { if (!whole(() => this.fill(renderer, using, to as THREE.WebGLRenderTarget))) return false; } catch (e) { lookWarn("a draw of the ground's light beforehand", e); } this.tries++; } this.wipe(renderer); return this.clean = true; } finally { renderer.setRenderTarget(was, face, level); }
   }
   private tries = 0; private clean = false;
   private wipe(renderer: THREE.WebGLRenderer) {
@@ -402,11 +405,11 @@ export class GroundLight {
   }
 
   private step(now: GroundLightNow) {
-    const w = this.work!, { renderer, tuning } = now, whole = now.roughly ?? now.whole ?? plainly, half = tuning.across / 2;
-    // a quarter at a time: first what lies on the ground, then the roofs over it
+    const w = this.work!, { renderer, tuning } = now, whole = now.whole ?? plainly, half = tuning.across / 2;
+    // a quarter at a time: first what lies on the ground, then the roofs over it. Only the first may be rough: no one but this map asks for the roofs' programs, and without them every room is open ground
     const quarter = w.part % 4, px = (w.part < 4 ? DRAWN : LIT) / 2, i = quarter % 2, j = quarter >> 1, top = w.level + tuning.cut;
     const left = -half + i * half, bottom = -half + j * half, part = [i * px, j * px, px, px] as const;
-    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!whole(() => this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked))) return; }
+    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!(now.roughly ?? whole)(() => this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked))) return; }
     else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!whole(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked))) return; }
     if (++w.part < 8) return;
     this.understand(renderer, tuning);

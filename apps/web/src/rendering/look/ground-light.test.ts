@@ -99,10 +99,10 @@ void test('a new map is drawn over a dozen frames, in one even light, and the pa
   const other = new GroundLight(), wants: boolean[] = [], lacks = { ...now, whole: (draw: () => void) => { draw(); return wants.shift() ?? true; } }; drawn.length = 0; wants.push(false, false, true, true, true, true, false);
   for (let i = 0; i < 10; i++) { other.frame(lacks); same(); } assert.equal(other.drawings, 0); assert.deepEqual(drawn, [...Array(6).fill('colour'), ...Array(4).fill('height')]);
   other.frame(lacks); assert.equal(drawn.length, 11); assert.equal(other.drawings, 1); other.dispose(); light.frame(now);
-  // the first one in the rough, while programs are being linked; then in full, and the light stays on meanwhile
+  // the ground of the first one in the rough, while programs are being linked, its roofs never; then all in full, and the light stays on meanwhile
   let roughly = 0, fully = 0; const early = new GroundLight(), first = { ...now, seconds: 0, roughly: (draw: () => void) => { roughly++; draw(); return true; }, whole: (draw: () => void) => { fully++; draw(); return true; } } as GroundLightNow;
-  for (let i = 0; i < 30; i++) { early.frame(first); same(); await Promise.resolve(); } assert.deepEqual([early.drawings, roughly, fully], [1, 8, 0]); const on = groundLight.uGroundLightOn.value; assert.ok(on > 0);
-  early.renew(); first.roughly = null; for (let i = 0; i < 12; i++) { early.frame(first); same(); assert.ok(groundLight.uGroundLightOn.value >= on, 'never dark in between'); await Promise.resolve(); } assert.deepEqual([early.drawings, roughly, fully], [2, 8, 8]); early.dispose(); light.frame(now);
+  for (let i = 0; i < 30; i++) { early.frame(first); same(); await Promise.resolve(); } assert.deepEqual([early.drawings, roughly, fully], [1, 4, 4]); const on = groundLight.uGroundLightOn.value; assert.ok(on > 0);
+  early.renew(); first.roughly = null; for (let i = 0; i < 12; i++) { early.frame(first); same(); assert.ok(groundLight.uGroundLightOn.value >= on, 'never dark in between'); await Promise.resolve(); } assert.deepEqual([early.drawings, roughly, fully], [2, 4, 12]); early.dispose(); light.frame(now);
   // while nothing changes it hardly works at all; a new light wakes it
   const { render } = renderer, fills = (frames: number, each = () => {}) => { let n = 0; renderer.render = (o) => { if (o !== scene) n++; render(o); }; for (let i = 0; i < frames; i++) { each(); light.frame(now); } renderer.render = render; return n; };
   const rests = () => { const n = fills(80); assert.ok(n >= 10 && n <= 12, `at rest one part in eight frames, the hall's own is two: ${n}`); };
@@ -235,6 +235,16 @@ function reckoner(scene: THREE.Scene, linked: () => boolean) {
     } };
   return { renderer: renderer as unknown as THREE.WebGLRenderer, rough: (draw: () => void) => { lacking = true; try { draw(); } finally { lacking = false; } return true; }, layers: () => [...held.get(of.get(groundLight.uGroundLight.value as object)!)!].sort(([a], [b]) => Number(a) - Number(b)).map(([, v]) => v) };
 }
+
+void test('an error in one of the draws beforehand is said once and costs nothing: the others follow, and the light comes', (t) => {
+  const said = t.mock.method(console, 'warn', () => {}), scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), hemi = new THREE.HemisphereLight(); sun.position.set(1, 3, 2); scene.add(sun, hemi, new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())); scene.updateMatrixWorld(true);
+  type Inside = { fill(r: unknown, using: unknown, ...to: unknown[]): void; asks: unknown }; const { renderer } = reckoner(scene, () => true), light = new GroundLight(), at = light as unknown as Inside, { fill } = at, tried = new Set<unknown>(); let thrown = 0;
+  at.fill = (r, using, ...to) => { tried.add(using); if (using === at.asks && !thrown++) throw new Error('no value yet'); fill.call(light, r, using, ...to); };
+  const whole = (draw: () => void) => { draw(); return true; }; assert.equal(light.tried(renderer, whole), true); assert.equal(thrown, 1); assert.ok(tried.size >= 12, `${tried.size}`); assert.equal(said.mock.callCount(), 1);
+  const calls = t.mock.method(renderer, 'setRenderTarget'); assert.equal(light.tried(renderer, whole), true); assert.equal(calls.mock.callCount(), 0, 'and it is over once and for all');
+  const now = { renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(1, 0, 0), light: { sun, baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, lamps: 1, walls: 0, across: 128, cut: 2.4, roof: 6, high: 60, roofs: 0 }, lamps: null, shell: null, groundHeight: () => 0, whole } as unknown as GroundLightNow;
+  for (let i = 0; i < 12; i++) light.frame(now); assert.ok(groundLight.uGroundLightOn.value > 0); light.dispose();
+});
 
 void test('begun early and in the rough, the light settles to just what it is on a page that waited for every program', (t) => {
   const mask = { at: (x: number, y: number, z: number) => Number(Math.hypot(x, y, z) < 20), share: () => 1, outside: () => false, box: [-24, 0, -24, 24, 24, 24], grid: { nx: 12, ny: 6, nz: 12, dx: 4, dy: 4, dz: 4 } };
