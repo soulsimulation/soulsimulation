@@ -4,7 +4,7 @@ name: n44-indoors
 on: { push: { branches: ['trial/n44-indoors'] } }
 permissions: { contents: read }
 concurrency: { group: 'trial/n44-indoors', cancel-in-progress: true }
-env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SHORT: '1', SOUL_SHA: 9d701bad7085e374003d6e696ed8ab7fbfd1d805, ENGINE: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SHORT: '1', SOUL_SHA: 62d6ff20dd677091ba9cc85dabbdad4b73170c16, ENGINE: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a }
 jobs:
   rooms:
     name: ${{ matrix.world }}
