@@ -957,7 +957,9 @@ impl Projection {
             match op {
                 Op::Place { name, .. } => edited.push(committed.names[name]),
                 Op::Move { node, .. } | Op::Remove { node } => edited.push(id(node)),
-                Op::Set { node, field, .. } | Op::Rows { node, field, .. } => {
+                Op::Set { node, field, .. }
+                | Op::Rows { node, field, .. }
+                | Op::RowsOut { node, field, .. } => {
                     if PLACES_BY.contains(field) {
                         set.insert(id(node));
                     }
