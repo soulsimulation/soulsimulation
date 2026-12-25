@@ -38,9 +38,9 @@ const worldBox = (geometry: THREE.BufferGeometry, at: THREE.Matrix4) => { if (!g
 const points = ({ index, attributes: { position } }: THREE.BufferGeometry, by: THREE.Matrix4): Required<Omit<Points, 'plain'>> => ({ count: position.count, corners: (index ?? position).count, corner: (i) => index ? index.getX(i) : i,
   at: (i, out) => { point.fromBufferAttribute(position, i).applyMatrix4(by); out[0] = point.x; out[1] = point.y; out[2] = point.z; } });
 /** The same shape as it lies in memory, if it lies there plainly: then it is handed over in blocks and not corner by corner. */
-const rawOf = ({ index, attributes: { position: p } }: THREE.BufferGeometry, by: THREE.Matrix4): Plain | undefined => {
+export const rawOf = ({ index, attributes: { position: p } }: THREE.BufferGeometry, by?: THREE.Matrix4): Plain | undefined => {
   if (!(p as THREE.BufferAttribute).isBufferAttribute || !(p.array instanceof Float32Array) || p.itemSize !== 3 || p.normalized || p.array.length !== 3 * p.count || !(index?.array instanceof Uint32Array || index?.array instanceof Uint16Array)) return;
-  return { at: p.array, index: index.array, by: [...by.elements] };
+  return { at: p.array, index: index.array, by: by && [...by.elements] };
 };
 
 export class CeramicShapes {

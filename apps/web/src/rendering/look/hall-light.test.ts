@@ -15,7 +15,7 @@ void test('the plan says where the hall is, how high it is there, and a place to
   const plan = hallPlan({ at: inside, outside: () => false, box: [-32, -2, -32, 32, 14, 32], grid: { nx: 32, ny: 8, nz: 32, dx: 2, dy: 2, dz: 2 } })!;
   const at = (x: number, z: number) => plan.data.slice((Math.floor((z + 32) / 2) * 32 + Math.floor((x + 32) / 2)) * 2).slice(0, 2);
   assert.deepEqual([...at(1, 1)], [1, 14]); assert.equal(at(15, 1)[1], 10); assert.deepEqual([...at(25, 1)], [0, 0]);
-  assert.equal(inside(...(plan.middle.toArray() as [number, number, number])), 1); assert.ok(Math.abs(plan.floor - Math.PI * 400) < 60, String(plan.floor));
+  assert.equal(inside(plan.middle.x, plan.middle.y, plan.middle.z), 1); assert.ok(Math.abs(plan.floor - Math.PI * 400) < 60, String(plan.floor));
   assert.equal(hallPlan({ at: () => 0, outside: () => true, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } }), null);
 });
 

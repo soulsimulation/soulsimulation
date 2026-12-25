@@ -5,9 +5,15 @@
 import * as THREE from 'three';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
-import { lampClusters, VolumeFill, volumeGrid, type LampCluster, type VolumeLamp } from '../light-volume.ts';
+import { behindCard, shotPage } from '../behind-card.ts';
+import { rawOf } from '../ceramic/shapes.ts';
+import { fillJob, shellJob, type Job } from '../hall-away.ts';
+import type { Filled, HallPart } from '../hall-work.ts';
+import { lampClusters, type LampCluster, type VolumeLamp } from '../light-volume.ts';
 import { placedFiles, placedOver } from '../placed-files.ts';
-import { ShellMask, type ShellPart } from '../shell-mask.ts';
+import type { ShellMask } from '../shell-mask.ts';
+import { arrivalOver } from '../../../arrival-marks.ts';
+import { placedVersion } from '../../../gen-mesh/placed-models.ts';
 import { lightKey, publishedLights, shareNightLights, type NightShare } from '../../../WorldNightLights.ts';
 import { lookMatches } from './subjects.ts';
 
@@ -66,11 +72,15 @@ if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
 
 /** How often the scene is walked for lamps that came, went or moved, at night only. */
 const LOOK_AGAIN_MS = 2000;
-/** What a frame spends on filling, so dusk does not hold one. A `?shot` page fills at once. */
+/** And when another file was placed, for the shell may be in it: so soon after the last time. */
+const LOOK_SOON_MS = 250;
+/** What a frame spends on handing the work to a worker, or on the work itself where there is none (hall-away.ts), so dusk does not hold one.
+ *  A `?shot` page does it all at once. */
 const FILL_MS = 2;
 const FADE_IN_S = 1.5;
-let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling: { fill: VolumeFill; lamps: VolumeLamp[]; outside: VolumeLamp[] } | null = null, fade = 0, version = 0;
-let walls: ShellMask | null = null, building: ShellMask | null = null, shellFound = '', handed: string | null = null;
+let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling: { job: Job<Filled>; lamps: VolumeLamp[]; outside: VolumeLamp[] } | null = null, fade = 0, version = 0;
+let walls: ShellMask | null = null, building: Job<ShellMask> | null = null, shellFound = '', handed: string | null = null;
+let placed = -1, behind: (() => void) | null = null, prepared: LookFrameContext['record'] | null = null;
 /** The shell the light stays in, for the light its walls send back (groups/bounce.ts), which needs it by day too: `wanted`. */
 export const volumeShell = { wanted: false, get now(): ShellMask | null { return walls; } };
 /** For the features that light the same lamps in another way: what the volume shows (on phones: what is painted for
@@ -106,15 +116,15 @@ export function findLamps(scene: THREE.Scene, { subjects, volume: v }: LookFrame
 }
 
 /** The triangles of these meshes, each placed copy of one, as they stand now. */
-function shellParts(meshes: readonly THREE.Mesh[]): ShellPart[] {
+function shellParts(meshes: readonly THREE.Mesh[]): HallPart[] {
   return meshes.flatMap((mesh) => {
     const { position } = mesh.geometry.attributes, { index } = mesh.geometry, copies = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).count : 1;
     if (!position) return [];
-    return Array.from({ length: copies }, (_, n): ShellPart => {
+    const points: HallPart['points'] = { count: position.count, corners: (index ?? position).count, corner: (i) => index ? index.getX(i) : i, at: (v, out) => { out[0] = position.getX(v); out[1] = position.getY(v); out[2] = position.getZ(v); } }, raw = rawOf(mesh.geometry);
+    return Array.from({ length: copies }, (_, n): HallPart => {
       const at = new THREE.Matrix4();
       if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).getMatrixAt(n, at);
-      at.premultiply(mesh.matrixWorld);
-      return { triangles: Math.floor((index ?? position).count / 3), corner: (i) => index ? index.getX(i) : i, vertices: position.count, at: (v, out) => { point.fromBufferAttribute(position, v).applyMatrix4(at).toArray(out as unknown as number[]); } };
+      return { points, raw, by: at.premultiply(mesh.matrixWorld).elements };
     });
   });
 }
@@ -125,7 +135,7 @@ export function shellKey(meshes: readonly THREE.Mesh[]): string {
   return [...new Set(meshes.map((m) => { const over = placedOver(files, m); return over ? `${files.get(over)!.uuid}:${(Array.isArray(m.material) ? m.material : [m.material]).map((x) => x.name)}:${where(over)}` : `${m.geometry.uuid}:${(m as THREE.InstancedMesh).count ?? 1}:${where(m)}`; }))].sort().join(' ');
 }
 
-function show(fill: VolumeFill, box: NonNullable<LookFrameContext['record']['subjects']['box']>, push: number) {
+function show(fill: Filled, box: NonNullable<LookFrameContext['record']['subjects']['box']>, push: number) {
   const { nx, ny, nz, dx, dy, dz } = fill.grid, texture = new THREE.Data3DTexture(fill.half as Uint16Array<ArrayBuffer>, nx, ny, nz);
   texture.format = THREE.RGBAFormat; texture.type = THREE.HalfFloatType; texture.minFilter = texture.magFilter = THREE.LinearFilter; texture.needsUpdate = true;
   uniforms.uVolume.value?.dispose(); uniforms.uVolume.value = texture;
@@ -145,24 +155,41 @@ export function lampPools(all: readonly VolumeLamp[], { pool, poolSize, color }:
 }
 /** To half a metre: a lamp that bobs is not a new one, nor is a pool drawn in another order (InstanceOrder.ts). A published light by its exact name, the one the painted map uses. */
 const lampsKey = (of: readonly VolumeLamp[]) => { const half = (m: number) => Math.round(m * 2); return of.map((l) => `${l.from === 'published' ? lightKey(l) : `${half(l.x)},${half(l.y)},${half(l.z)}`},${l.weight.toFixed(1)}`).sort().join(' '); };
+function stop() { filling?.job.end(); filling = null; }
 function forget() {
   uniforms.uVolume.value?.dispose(); uniforms.uVolume.value = null; uniforms.uVolumeLight.value.setRGB(0, 0, 0);
   if (lamps.length) version++;
-  lamps = []; found = shellFound = ''; lookedAt = -Infinity; filling = walls = building = null; fade = 0;
+  lamps = []; found = shellFound = ''; lookedAt = -Infinity; stop(); building?.end(); walls = building = prepared = null; fade = 0; placed = -1;
   handed = null; shareNightLights(null);
 }
 
 registerLookFrame({
   id: 'volume',
   start: () => forget,
+  /** Behind the page's cover, once the world stands: the shell and the lamps are there then, and nothing of this needs a frame (#10597). */
+  beforeLink({ scene, record, tier }) {
+    const { volume: v, subjects: { box } } = record;
+    if (behind || tier !== 'full' || !box || !(v.strength > 0) || shotPage()) return;
+    prepared = record; let all: VolumeLamp[] = [];
+    behind = behindCard('built', (until) => {
+      const now = performance.now();
+      if (!building && placed !== placedVersion() && now - lookedAt >= LOOK_SOON_MS) {
+        placed = placedVersion(); lookedAt = now; scene.updateMatrixWorld(); const shell: THREE.Mesh[] = []; all = findLamps(scene, record, shell); findShell(shell, record, box, false);
+        if (!building) refill(all, record, box, false);
+      }
+      if (takeShell(until - now)) refill(all, record, box, false);
+      filling?.job.step(until - performance.now());   // shown by the first frame, if it is one at night
+    });
+    return () => { behind?.(); behind = null; forget(); };
+  },
   frame({ scene, record, tier, night, changed, dt, shot }) {
     const { volume: v, subjects: { box } } = record, light = uniforms.uVolumeLight.value;
-    if (changed) { found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = null; }
+    if (changed) { if (record !== prepared) { found = ''; handed = handed && ''; stop(); } prepared = null; lookedAt = -Infinity; }
     if (!box || !(v.strength > 0)) { if (uniforms.uVolume.value || lamps.length || handed !== null) forget(); return; }
-    const day = !(night > 0); if (day) light.setRGB(0, 0, 0);
+    const day = !(night > 0); if (day) { light.setRGB(0, 0, 0); if (changed && filling) { stop(); found = ''; } }
     if (day && !(volumeShell.wanted && v.shell.length && tier === 'full')) return; // by day nothing is walked, filled or looked up, but for the shell
-    const now = performance.now(), look = !filling && !building && now - lookedAt >= LOOK_AGAIN_MS;
-    if (look) lookedAt = now;
+    const now = performance.now(), look = !filling && !building && now - lookedAt >= (placed === placedVersion() ? LOOK_AGAIN_MS : LOOK_SOON_MS);
+    if (look) { lookedAt = now; placed = placedVersion(); }
     if (tier !== 'full') {
       if (!look) return;
       const next = findLamps(scene, record), key = lampsKey(next);
@@ -171,24 +198,33 @@ registerLookFrame({
     }
     const until = now + (shot ? Infinity : FILL_MS);
     if (look) {
-      const shell: THREE.Mesh[] | undefined = v.shell.length ? [] : undefined, all = findLamps(scene, record, shell), key = shell?.length ? shellKey(shell) : '';
-      if (key !== shellFound || !shell?.length) { shellFound = key; if (shell?.length) building = new ShellMask(box, volumeGrid(box, v.cell), shellParts(shell), v.seal); else walls = null; } // the old one holds until then
-      if (!building && !day) refill(all, record, box);
+      const shell: THREE.Mesh[] = [], all = findLamps(scene, record, shell); findShell(shell, record, box, shot);
+      if (!building && !day) refill(all, record, box, shot);
     }
-    if (building?.step(until - performance.now())) { walls = building.closed ? building : null; building = null; found = ''; if (!day) refill(findLamps(scene, record), record, box); }
+    if (takeShell(until - performance.now()) && !day) refill(findLamps(scene, record), record, box, shot);
     if (day) return;
-    if (filling?.fill.step(until - performance.now())) {
-      show(filling.fill, box, v.push); lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
+    if (filling?.job.step(until - performance.now())) {
+      show(filling.job.value!, box, v.push); lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
     }
     if (!uniforms.uVolume.value) return;
-    fade = shot ? 1 : Math.min(1, fade + dt / FADE_IN_S);
+    fade = shot || !arrivalOver() ? 1 : Math.min(1, fade + dt / FADE_IN_S);
     light.set(v.color).multiplyScalar(v.strength * night * fade * Math.PI);
   },
 });
+type Box = NonNullable<LookFrameContext['record']['subjects']['box']>;
+/** Another shell than the one known, or the same one moved: it is worked out, and the old one holds until then. */
+function findShell(shell: readonly THREE.Mesh[], { volume: v }: LookFrameContext['record'], box: Box, shot: boolean) {
+  const key = shell.length ? `${shellKey(shell)}|${[...box, v.cell, v.seal]}` : ''; if (key === shellFound) return;
+  shellFound = key; building?.end(); building = key ? shellJob(box, v.cell, shellParts(shell), v.seal, shot) : null; if (!key) walls = null;
+}
+function takeShell(ms: number): boolean {
+  if (!building?.step(ms)) return false;
+  const mask = building.value!; walls = mask.closed ? mask : null; building = null; found = ''; return true;
+}
 /** Add the lamps up again if they changed. A lamp outside the shell is the painted map's, not the volume's. */
-function refill(all: readonly VolumeLamp[], { volume: v }: LookFrameContext['record'], box: NonNullable<LookFrameContext['record']['subjects']['box']>) {
+function refill(all: readonly VolumeLamp[], { volume: v }: LookFrameContext['record'], box: Box, shot: boolean) {
   const shell = walls, out = (l: VolumeLamp) => !!shell?.outside(l.x, l.y, l.z), next = all.filter((l) => !out(l)), key = `${lampsKey(all)}|${shell ? shellFound : ''}`;
   if (key === found) return;
-  found = key;
-  filling = { lamps: next, outside: all.filter(out), fill: new VolumeFill(box, next, { ...v, ...(shell && { mask: (x: number, y: number, z: number) => shell.share(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
+  found = key; stop();
+  filling = { lamps: next, outside: all.filter(out), job: fillJob(box, next, v, shell, v.seal, THREE.DataUtils.toHalfFloat, shot) };
 }
