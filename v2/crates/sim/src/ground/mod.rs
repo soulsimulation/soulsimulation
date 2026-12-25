@@ -998,7 +998,23 @@ fn cut_level(
             clip.push(r.clone());
         }
     }
-    shapes_op(&subj, &clip, OverlayRule::Difference)
+    let t0 = std::time::Instant::now();
+    let done = shapes_op(&subj, &clip, OverlayRule::Difference);
+    let took = t0.elapsed();
+    if took.as_millis() > 60 {
+        let mut one = clip.clone();
+        one.sort_unstable_by(|a, b| a.iter().map(|p| (p.x, p.y)).cmp(b.iter().map(|p| (p.x, p.y))));
+        one.dedup();
+        let t1 = std::time::Instant::now();
+        let again = shapes_op(&subj, &one, OverlayRule::Difference);
+        let t2 = t1.elapsed();
+        let area = |r: &Vec<P>| { let b = bounds(r); (i64::from(b[2]) - i64::from(b[0])) * (i64::from(b[3]) - i64::from(b[1])) };
+        let mut by: Vec<usize> = clip.iter().map(Vec::len).collect(); by.sort_unstable();
+        let mut ar: Vec<i64> = clip.iter().map(|r| area(r) / 1_000_000).collect(); ar.sort_unstable();
+        let outside = window.map_or(0, |w| clip.iter().filter(|r| { let b = bounds(r); b[0] <= w[0] && b[1] <= w[1] && b[2] >= w[2] && b[3] >= w[3] }).count());
+        println!("LEVEL {window:?} {took:?}: {} rings, {} points, {} once each took {t2:?} same {}; ring points {} {} {}; boxes m2 {} {} {}; over the whole square {outside}", clip.len(), clip.iter().map(Vec::len).sum::<usize>(), one.len(), again == done, by[0], by[by.len() / 2], by[by.len() - 1], ar[0], ar[ar.len() / 2], ar[ar.len() - 1]);
+    }
+    done
 }
 
 fn piece(shape: &IntShape<i32>, y: i64, ground: Ground) -> Piece {
