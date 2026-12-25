@@ -183,6 +183,9 @@ function emitBuilding(L: BuildingLayout, made: BuildingBuffers, materials: MeshC
   const { groups, tris } = b.emit(materials);
   const root = new THREE.Group(); root.name = 'building';
   const inner = new THREE.Group(); inner.name = 'building-canonical'; inner.rotation.y = L.yaw;
+  // the space inside its outer walls in this group's own measure: least x, y, z, most x, y, z (rendering/look/groups/volume.ts)
+  const [halfX, halfZ] = L.round ? [L.round.R + L.t / 2, L.round.R + L.t / 2] : [L.W / 2, L.D / 2];
+  inner.userData.innerBox = [-halfX, 0, -halfZ, halfX, L.wallTop + L.roofRise, halfZ];
   if (made.anchors.length) inner.userData.edenSmokeSources = made.anchors.map((p) => [...p, 1.4]); // W2: atmosphere smoke
   for (const g of groups.values()) inner.add(g);
   root.add(inner);
