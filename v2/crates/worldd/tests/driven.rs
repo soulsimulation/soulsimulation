@@ -1325,6 +1325,45 @@ fn a_car_on_its_way_still_turns_back_and_still_waits() {
     place.end();
 }
 
+/// Steered elsewhere in the last second of its way, too late for a way to be laid on and for it to stand before its end: it
+/// comes to that end, is put down there once, and goes to the new place from there, onward or back. That steer is
+/// answered as any other that is gone to.
+#[test]
+fn a_car_steered_in_its_last_second_goes_there_from_where_it_stands() {
+    let place = Place::with("car-late", &[CAR]);
+    let served = serve(&place.dir);
+    let (mut a, _) = place.join(1);
+    a.form("ride", place.thing);
+    let to = [[20_000, -60_000], [60_000, -70_000], [20_000, -60_000]];
+    a.done("carrier:steer", place.thing, there(to[0]));
+    for (what, k) in [("onward", 1), ("back", 2)] {
+        until(&place, Duration::from_secs(60), |r| {
+            left(r).is_some_and(|l| l < 1_200_000)
+        });
+        let asked = answers::now();
+        a.done("carrier:steer", place.thing, there(to[k]));
+        let ride = place.ride();
+        let was = ride.legs.iter().rfind(|l| l.0 <= asked).unwrap();
+        assert!(was.3.is_some(), "SETUP: it was asked under way");
+        let mut since = ride.legs.iter().skip_while(|l| l.0 <= asked);
+        let down = since.find(|l| l.3.is_none()).expect("it is put down");
+        let end = to[k - 1].map(|v| v * 1_000);
+        assert!(beside([down.1.x, down.1.z], end, 300), "{:?}", down.1);
+        let off: Vec<Micros> = since.filter(|l| l.3.is_some()).map(|l| l.0).collect();
+        println!(
+            "{what}: asked at {asked}, put down at {}, off at {off:?}",
+            down.0
+        );
+        assert_eq!(off.len(), 1, "it stands once, and goes");
+    }
+    let ride = place.stands(Duration::from_secs(90));
+    ride.check(&[]);
+    let end = ride.now();
+    assert!(beside(end.at, to[2].map(|v| v * 1_000), 300), "{end:?}");
+    drop(served);
+    place.end();
+}
+
 /// The world is killed just after a way was laid on, and served again: the car goes on over it without a stand.
 #[test]
 fn a_way_laid_on_is_gone_after_a_restart() {
@@ -1344,10 +1383,8 @@ fn a_way_laid_on_is_gone_after_a_restart() {
     let ride = place.stands(Duration::from_secs(90));
     let end = ride.now();
     ride.check(&[]);
-    println!(
-        "after the restart it stands at {end:?}, stood {:?}",
-        stood(&ride)
-    );
+    println!("after the restart it stands at {end:?}");
+    assert_eq!(stood(&ride), [], "it stands nowhere on its way");
     assert!(beside(end.at, to[1].map(|v| v * 1_000), 300), "{end:?}");
     let rows = place.on_foot(driver);
     assert_eq!(rows.last().and_then(|r| r.seat), Some(place.thing));
