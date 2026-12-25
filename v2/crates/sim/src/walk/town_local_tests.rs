@@ -1826,7 +1826,8 @@ fn a_building_is_read_again_only_where_the_ground_it_asked_of_reads_otherwise() 
         assert!(!r.whole() && r.squares() > 0, "cut alone ({:?})", r.why);
         assert_eq!(r.buildings(), read, "the buildings read again");
         t.install(r, &p).unwrap();
-        let d = differences(&mut t, &mut whole_of(&t), 300);
+        let mut whole = whole_of(&t);
+        let d = differences(&mut t, &mut whole, 300);
         assert!(d.is_empty(), "the town equals the whole: {d:?}");
     }
 }
