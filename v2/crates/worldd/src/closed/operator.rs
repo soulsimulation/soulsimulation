@@ -190,6 +190,11 @@ fn up(tree: &Tree, id: Id) -> impl Iterator<Item = Id> + '_ {
     std::iter::successors(Some(id), above).take(MOST_ABOVE)
 }
 
+/// Whether `id` is a Soul's body or in one: in its hands, in what it holds.
+fn of_a_body(tree: &Tree, id: Id) -> bool {
+    up(tree, id).any(|id| is_body(tree, id))
+}
+
 /// What `op` writes, as it is asked for; `placed` has the kind of each thing the edit places, by its name in the edit.
 fn asked<'a>(op: &'a Op, placed: &BTreeMap<u64, &'a str>) -> Vec<Write<'a>> {
     // (a name the edit gives nothing is for the edit's own check to refuse)
@@ -409,13 +414,9 @@ impl Closed {
             Write::Itself(at) | Write::Into(at) | Write::Field(at, ..) if hidden(at) => {
                 Some(NOT_OPEN)
             }
-            Write::Itself(At::There(id)) => {
-                up(tree, *id).any(|id| is_body(tree, id)).then_some(RIGHTS)
-            }
+            Write::Itself(At::There(id)) => of_a_body(tree, *id).then_some(RIGHTS),
             Write::Into(At::There(id)) if self.holds(tree, *id) => Some(NOT_OPEN),
-            Write::Into(At::There(id)) => {
-                up(tree, *id).any(|id| is_body(tree, id)).then_some(RIGHTS)
-            }
+            Write::Into(At::There(id)) => of_a_body(tree, *id).then_some(RIGHTS),
             Write::Into(At::New(kind)) => self.kinds.contains_key(plain(kind)).then_some(NOT_OPEN),
             Write::Comes(kind, _) if plain(kind) == BODY => Some(RIGHTS),
             Write::Comes(kind, audience) => (plain(kind) == AUDIENCE_KIND
@@ -468,7 +469,7 @@ impl Closed {
         };
         // Of an entry it is to go by, too: its own undo would be refused else.
         let entries = [borrows.clone(), to.and_then(entry)];
-        let right = is_body(tree, id)
+        let right = of_a_body(tree, id)
             || [F_OWNER, F_ACCESS].contains(&field)
             || self.rights.locks(kind, field)
             || borrows.is_some_and(|k| self.rights.locks(&k, field))

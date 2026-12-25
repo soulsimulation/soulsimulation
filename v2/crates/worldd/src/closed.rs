@@ -3585,6 +3585,11 @@ mod tests {
                 rights,
             ),
             (
+                "a field of what a Soul holds",
+                vec![set(held, OPEN, one.clone())],
+                rights,
+            ),
+            (
                 "a thing to a Soul's body",
                 vec![tie("garden:beside", [node(post), node(body)], None)],
                 rights,
@@ -3682,6 +3687,11 @@ mod tests {
             (
                 "into a Soul's hand",
                 vec![make(made, THING, pose(body, Some(2)))],
+                rights,
+            ),
+            (
+                "a field of what a Soul holds",
+                vec![wrote(held, OPEN, &one)],
                 rights,
             ),
             (
