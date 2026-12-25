@@ -310,8 +310,9 @@ const places = [
     about: { title: 'The Café', what: 'The town’s small café on 2nd Street, with tables inside and a porch.', aliases: ['cafe', 'the cafe', 'coffee'], kind: 'cafe', role: 'landmark', salience: 3 } },
   { op: 'place', def: sign('cafe-sign', ['The Cafe', 'open'], '#9db8b2'), p: [T.CAFE.at[0] - 9, T.CAFE.at[1] - 11.5], r: r3(Math.PI - 0.5), s: 2 },
   // the height counts from the water: 0.2 m above the beach, a step a walker takes from the sand
-  place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: r3(0.2 - L.SEA_LEVEL), rails: false, platform: 6 },
+  place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: r3(0.2 - L.SEA_LEVEL), rails: false, platform: 6, color: '#938c81' },
     { title: 'The Pier', what: 'A wooden pier out over the Salton Sea, south of the town.', aliases: ['pier', 'jetty'], kind: 'pier', role: 'landmark', salience: 3 }),
+  { op: 'place', def: 'pier-landing@1', p: L.PIER.from, r: r3(Math.atan2(L.PIER.to[0] - L.PIER.from[0], L.PIER.to[1] - L.PIER.from[1])) },
   { op: 'place', def: 'core/corner-shop@1', name: 'the-market', p: T.MARKET.at, r: r3(yawOf[T.MARKET.front]), params: { ...PLAIN, roof: 'flat', roofPitch: 0, wall: '#d47a5a', trim: '#8f5040', roofColor: '#a98a78', porch: 1.2 },
     about: { title: 'The Market', what: 'The town’s one shop, a low orange-red box on Avenue A at 3rd Street with a wide bare forecourt.', aliases: ['market', 'shop', 'store', 'the shop'], kind: 'shop', role: 'landmark', salience: 3 } },
   { op: 'place', def: sign('market-sign', ['The Market', 'cold drinks'], '#f1e3c2'), p: [T.MARKET.at[0] - 14, T.MARKET.at[1] + 13], r: r3(-Math.PI / 2 - 0.5), s: 2 },

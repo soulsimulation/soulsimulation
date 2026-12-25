@@ -46,9 +46,12 @@ const COLOUR = /* glsl */`
     if (broken > 0.0) { float bit = (1.0 - smoothstep(0.01, 0.045 + m / 0.21, roadPlate(bent / 0.21))) * broken; c *= 1.0 - 0.42 * bit; roadHigh -= bit * 0.0018; }
   }
   // sand: thick along the edge, in tongues, a film in the hollows; wheels keep their way clean
-  float tongue = roadNoise(at + 3.0, 5.3, m), drift = 1.0 - smoothstep(0.0, 0.25 + 1.9 * tongue * tongue + 0.5 * mid, rim + (small - 0.5) * 0.35), wheels = 1.0 - smoothstep(0.25, 0.7, abs(rim - 1.7));
-  float film = smoothstep(0.42, 0.8, broad * 0.55 + mid * 0.3 + small * 0.15) * (0.75 - 0.4 * wheels);
-  roadSand = clamp(max(drift, film) * (0.55 + 1.1 * wear), 0.0, 1.0) * (0.82 + 0.36 * grit); roadSand = clamp(roadSand, 0.0, 1.0);
+  // and here and there a stretch nearly gone under it. It ends in crumbs, never in a haze: only seen from above does a pale dust lie over all
+  float under = smoothstep(0.5, 0.74, roadNoise(at + 120.0, 31.0, m) * 0.65 + broad * 0.35), tongue = roadNoise(at + 3.0, 5.3, m), drift = 1.0 - smoothstep(0.0, 0.3 + 2.0 * tongue * tongue + 0.5 * mid + 1.2 * under, rim + (small - 0.5) * 0.35), wheels = 1.0 - smoothstep(0.25, 0.7, abs(rim - 1.7));
+  float film = smoothstep(0.42, 0.8, broad * 0.55 + mid * 0.3 + small * 0.15) * (0.75 - 0.4 * wheels) + under * (0.5 - 0.25 * wheels);
+  float crumbs = roadNoise(at + 52.0, 0.11, m) * 0.55 + roadNoise(at + 8.0, 0.045, m) * 0.45, soft = 0.07 + 0.4 * min(m, 0.4), above = smoothstep(12.0, 120.0, cameraPosition.y - vRoadAt.y);
+  float heap = smoothstep(0.5 - soft, 0.5 + soft, max(drift, film) + (crumbs - 0.5) * 0.9);
+  roadSand = clamp(max(heap, 0.12 + 0.2 * broad + 0.34 * above) * (0.55 + 1.1 * wear), 0.0, 1.0) * (0.82 + 0.36 * grit); roadSand = clamp(roadSand, 0.0, 1.0);
   c = mix(c, land * (0.88 + 0.16 * small + 0.12 * (grit - 0.5) * near), roadSand * 0.92); roadHigh = mix(roadHigh, (small - 0.5) * 0.02, roadSand * 0.7) * near;
   diffuseColor.rgb = c;
 }`;
@@ -88,7 +91,7 @@ class WornRoadMaterial extends THREE.MeshStandardMaterial {
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(0.9, 0.45, roadTar), 1.0, roadSand);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${LIGHT}`);
   }
   override onBeforeRender(renderer: THREE.WebGLRenderer) { if (this.userData.oldRoad[4]) readSamples(renderer); }
-  override customProgramCacheKey() { return this.userData.oldRoad[4] ? 'worn-way/2' : 'worn-road/2'; }
+  override customProgramCacheKey() { return this.userData.oldRoad[4] ? 'worn-way/2' : 'worn-road/3'; }
 }
 const made = new Map<string, WornRoadMaterial>();
 /** `color`: the surface's own, as light (linear); `wear`: 0 to 1; `rut`: over 0 for a way over sand or earth, where its wheels go. */
