@@ -879,7 +879,10 @@ impl Engine {
         if own.is_empty() || own.iter().any(|h| h.y <= goes.level.saturating_add(least)) {
             return Vec::new();
         }
-        let most = above.iter().map(|m| b.slots.reach_of(*m)).fold(usual, i64::max);
+        let most = above
+            .iter()
+            .map(|m| b.slots.reach_of(*m))
+            .fold(usual, i64::max);
         let holds = self.grips_there(goes, true);
         // From there one reaches it seated, and takes it while those below still hold it.
         let serves = |y: i64| {
@@ -1140,7 +1143,8 @@ impl Engine {
         });
         let (hands, above) = who.split_at_checked(crew)?;
         let (grips, theirs) = self.taken_at(goes)?;
-        let stands = [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, near, step).with(hands));
+        let stands =
+            [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, near, step).with(hands));
         // The finer places are the others too.
         let [_, fine] = &stands;
         let open = fine.open_to(*above.first()?);
@@ -1327,7 +1331,9 @@ impl<'a> Stands<'a> {
 
     /// The same for a part that `hands` raise.
     fn with(mut self, hands: &[Id]) -> Self {
-        let builds = hands.iter().filter_map(|m| self.b.runner.controller.build(*m));
+        let builds = hands
+            .iter()
+            .filter_map(|m| self.b.runner.controller.build(*m));
         let tall = builds.map(|b| (b.height_mm + b.hover_mm) * 1000).max();
         self.raised = (self.b.slots.shared_reach(hands), tall.unwrap_or(0));
         self

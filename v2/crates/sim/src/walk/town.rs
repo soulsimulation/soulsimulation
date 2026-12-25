@@ -1627,7 +1627,12 @@ impl Town {
     /// [`Town::in_passage_by`] asks for one point, for many at once (#9142). Within a doorway its whole width counts.
     pub fn passages_on_ground(&self) -> Vec<Passage> {
         let mut out = Vec::new();
-        for &(bi, li) in self.passages.on.get(&self.ground).map_or(&[][..], |v| &v[..]) {
+        for &(bi, li) in self
+            .passages
+            .on
+            .get(&self.ground)
+            .map_or(&[][..], |v| &v[..])
+        {
             let b = &self.buildings[bi as usize];
             let l = &b.links[li as usize];
             if l.kind == Kind::Step && l.nodes[0] == l.nodes[1] {
