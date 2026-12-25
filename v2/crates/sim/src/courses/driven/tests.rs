@@ -1261,7 +1261,14 @@ fn stopped_anywhere() {
             };
             for out in outs {
                 let mut ground = ground.clone();
-                ground.about = out.iter().map(|i| (put(p.at, axes(p.yaw), make.stands[*i]), 300_000)).collect();
+                ground.about = out
+                    .iter()
+                    .map(|i| {
+                        let [x, z] = make.stands[*i];
+                        let x = x.signum() * of("ASIDE", 1_200) as i64 * 1_000;
+                        (put(p.at, axes(p.yaw), [x, z]), 300_000)
+                    })
+                    .collect();
                 for to in [[330 * M, -330 * M], [-300 * M, 300 * M]] {
                     let begun = std::time::Instant::now();
                     let mut s = Seek::new(ground.clone(), make.clone(), *p, to);
