@@ -97,3 +97,130 @@ async fn an_undo_that_names_its_edit_takes_that_one_back_and_no_other() {
     let (got, _) = ask(0, Asked::UndoOf(a)).await;
     assert!(refused(&got, "undo.nothing"), "{got:?}");
 }
+
+/// Three chairs. The undo that names the oldest is refused while somebody sits in it, who sits on, and the newer ones
+/// stand; got up from, it goes alone. Then two undos that name the same edit at the same time: one takes it back, the
+/// other nothing. And one named before the world starts again and sent after: refused, and the edit stands whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_by_name_takes_no_seat_from_under_anybody_nor_twice_nor_half() {
+    let (text, chair) = seat_world();
+    let im = import_eden::load(&text).unwrap();
+    let source = im.tree.handle(im.nodes[chair]).unwrap();
+    let source = im.tree.node(source).unwrap();
+    let (kind, fields) = (source.kind().clone(), source.fields().clone());
+    let (x, z) = clear_row(&text);
+    let d = scratch("undo-named-seat");
+    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let w = seed_entries(&d, &text, 1, (x, z), Some(&entries));
+    let (id, maker) = creator(0xc5);
+    static_creator(&w, id);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let soul = Actor::Soul(w.souls[0]);
+    let (url, tokens) = gateway(&socket, &[maker, maker, soul]).await;
+    let mut one = sign_in(&url, &tokens[0]).await;
+    let mut other = sign_in(&url, &tokens[1]).await;
+    let mut hand = sign_in(&url, &tokens[2]).await;
+    let (mut sequence, mut version) = (0, 0);
+    let mut ask = async |ws: &mut Ws, asked: Asked| {
+        loop {
+            sequence += 1;
+            put(ws, asked_intent(&w, maker, sequence, version, &asked)).await;
+            let v = next(ws).await;
+            let got = read_answer(&v);
+            version = version.max(got.version);
+            if !["edit.stale", "edit.body-stale"].contains(&&*got.reason) {
+                return (got, v);
+            }
+        }
+    };
+    let mut chairs = Vec::new();
+    for dx in [1, 4, 7] {
+        let op = Op::Place {
+            name: 1,
+            kind: kind.clone(),
+            parent: Ref::Node(w.ground),
+            at: Spot {
+                slot: None,
+                position: Vec3::new((x + dx) * M, 0, z * M - 509_000),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: w.ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: fields.clone(),
+        };
+        let (got, _) = ask(&mut one, Asked::Batch(vec![op], None)).await;
+        assert_eq!(got.kind, 1, "a chair: {got:?}");
+        chairs.push(got.names[&1]);
+    }
+    let (told, v) = ask(&mut one, Asked::Kept(None)).await;
+    let list = kept_in(&v);
+    let [third, second, first] = [0, 1, 2].map(|k| list[k].first);
+    let stand = || {
+        let live = served_copy(&w).0;
+        [0, 1, 2].map(|k| live.tree().handle(chairs[k]).is_some())
+    };
+    let act = |sequence, verb: &str, target: Option<Id>, version| {
+        let asked = Intent {
+            actor: soul,
+            verb: Name::new(verb).unwrap(),
+            target: target.map(Target::Node),
+            parameters: BTreeMap::new(),
+            sequence,
+            basis: basis(w.root.scope(), version),
+            expiry: i64::MAX,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        encode(&asked.to_value()).unwrap()
+    };
+
+    let sit = act(1, "eden:sit", Some(chairs[0]), told.version);
+    let sat = send_ended(&mut hand, sit).await;
+    assert_eq!(sat.kind, 1, "the Soul sits: {sat:?}");
+    let (got, _) = ask(&mut one, Asked::UndoOf(first)).await;
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"));
+    assert_eq!(stand(), [true; 3], "nothing went");
+    let rose = send_ended(&mut hand, act(2, "eden:rise", None, sat.version)).await;
+    assert_eq!(rose.kind, 1, "the Soul rises: {rose:?}");
+    // The end of a walk says that the risen body stands on the floor again.
+    let walk = act(3, "eden:walk", Some(chairs[2]), rose.version);
+    let walked = send_ended(&mut hand, walk).await;
+    assert_eq!(walked.kind, 1, "and walks off: {walked:?}");
+    let (got, _) = ask(&mut one, Asked::UndoOf(first)).await;
+    assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
+    assert_eq!(stand(), [false, true, true], "that one alone");
+
+    // Both windows name the second at once, against the same version.
+    let of = Asked::UndoOf(second);
+    put(&mut one, asked_intent(&w, maker, 1_000, got.version, &of)).await;
+    put(&mut other, asked_intent(&w, maker, 1_001, got.version, &of)).await;
+    let mut ends = [
+        read_answer(&next(&mut one).await),
+        read_answer(&next(&mut other).await),
+    ];
+    println!("the two at once: {ends:?}");
+    ends.sort_by_key(|got| got.kind);
+    assert_eq!((ends[0].kind, ends[1].kind), (1, 2), "{ends:?}");
+    let why = ends[1].reason.as_str();
+    assert!(["undo.not-kept", "edit.stale"].contains(&why), "{ends:?}");
+    assert_eq!(stand(), [false, false, true]);
+
+    // The third is named, and the world starts again before its undo is sent.
+    drop((one, other, hand, s));
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let (url, tokens) = gateway(&socket, &[maker]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let of = asked_intent(&w, maker, 2_000, ends[0].version, &Asked::UndoOf(third));
+    let (got, _) = send(&mut ws, of).await;
+    assert_eq!((got.kind, got.reason.as_str()), (2, "undo.before-start"));
+    assert_eq!(stand(), [false, false, true], "it stands whole");
+}

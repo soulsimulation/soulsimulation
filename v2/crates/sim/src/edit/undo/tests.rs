@@ -1937,6 +1937,13 @@ fn i10541_land_laid_on_goes_though_other_land_was_shaped_since() {
         w.edit(vec![Op::Rows { node, field, rows }], None);
         standing(w)[0]
     };
+    // Nobody shaped it: the old ground is back to the bit.
+    let old = w.hashes(&[cr]);
+    let only = rows(&mut w, vec![row(64, 9), row(65, 9)]);
+    assert_ne!(w.hashes(&[cr]), old);
+    let r = w.undo_of(only).expect("undone");
+    assert!(r.stays.is_empty(), "{:?}", r.stays);
+    assert_eq!(w.hashes(&[cr]), old);
     let near = rows(&mut w, vec![row(64, 9), row(65, 9)]);
     let far = rows(&mut w, vec![row(66, 9)]);
     rows(&mut w, vec![row(5, 7)]);
