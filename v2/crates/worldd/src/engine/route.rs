@@ -281,20 +281,18 @@ impl Engine {
         let (.., fixed, seated) = self.fixed.get(&carry.ground)?;
         let members = self.activities.members(crew)?;
         let read = self.read_now(tree, c, crew)?;
+        // Its ends, then its sides, as [`Ask::highs`] has them.
+        let each = || {
+            let ends = members.iter().take(2).map(|m| m.body);
+            ends.chain(carry.sides.iter().map(|s| s.0))
+        };
         let ask = Ask {
             load: carry.load,
             span: carry.span,
             held: carry.held,
             sides: carry.sides.iter().map(|s| s.1).collect(),
-            radius: members
-                .iter()
-                .map(|m| class_radius(c, m.body) * 1000)
-                .max()?,
-            // Its ends, then its sides, as [`Ask::highs`] has them.
-            highs: (members.iter().take(2).map(|m| m.body))
-                .chain(carry.sides.iter().map(|s| s.0))
-                .map(|b| body_room(c, b).high * 1000)
-                .collect(),
+            radii: each().map(|b| class_radius(c, b) * 1000).collect(),
+            highs: each().map(|b| body_room(c, b).high * 1000).collect(),
             from: ([from.0.x, from.0.z], [from.1.x, from.1.z]),
             to,
             began: carry.began_in.clone(),

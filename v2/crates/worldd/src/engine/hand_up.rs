@@ -932,13 +932,10 @@ impl Engine {
                     gap.min().is_some_and(|g| g <= far)
                 })
             };
-            // The finer ones after the others: a wide body may find room only at the end of its reach.
-            [STAND_STEP, STAND_FINE].into_iter().find_map(|fine| {
-                let there = (1..=GRIP_REACH / fine).map(|k| k * fine);
-                (there.take_while(|t| reached(*t)))
-                    .filter_map(|t| from.plus(step(t)).ok())
-                    .find(|d| stands(*d, room))
-            })
+            let there = (1..=GRIP_REACH / STAND_STEP).map(|k| k * STAND_STEP);
+            (there.take_while(|t| reached(*t)))
+                .filter_map(|t| from.plus(step(t)).ok())
+                .find(|d| stands(*d, room))
         };
         let ways: Vec<Vec3> = tries(axis, load.half_length + 2 * GRIP_REACH)
             .into_iter()
@@ -1160,28 +1157,11 @@ impl Engine {
         if hands.len() == all.len() {
             return None;
         }
-        let goes = self.goes_in(tree, (plan, slot), (part, turned))?;
+        let mut goes = self.goes_in(tree, (plan, slot), (part, turned))?;
         let feet: Vec<Vec3> = (all.iter())
             .filter(|m| !hands.contains(&m.body))
             .filter_map(|m| stands_on(tree, c, goes.ground, m.body).ok())
             .collect();
-        // As it is held, else the other way round where it fits so as well: the two are not alike, and who of them is the
-        // outer one is as it was planned only one way.
-        let other = Quat::from_yaw_mdeg(180_000).and_then(|half| half.then(turned));
-        let other = (other.ok()).and_then(|turned| self.goes_in(tree, (plan, slot), (part, turned)));
-        let other = other.filter(|o| o.at != goes.at);
-        ([Some(goes), other].into_iter().flatten())
-            .find_map(|goes| self.raised_beside((tree, b), goes, (&hands, &feet), carry))
-    }
-
-    /// [`Engine::raises_beside`] for a part that goes in as `goes`, by `hands`, with those above at `feet`.
-    fn raised_beside(
-        &self,
-        (tree, b): (&Tree, &Bodies),
-        mut goes: Goes,
-        (hands, feet): (&[Id], &[Vec3]),
-        carry: &Carry,
-    ) -> Option<(Vec3, Quat)> {
         goes.decks = self.decks(tree, &goes, hands.iter().map(|h| b.slots.reach_of(*h)));
         if feet.is_empty() || goes.decks.is_empty() {
             return None;
@@ -1197,8 +1177,8 @@ impl Engine {
             let gap = |g: &Vec3| feet.iter().map(|f| off(*f, there(g))).min();
             (grips.iter().filter_map(gap)).any(|gap| gap <= i128::from(far).pow(2))
         };
-        let (d, ()) = self.ways_in((tree, b), &goes, (hands, under), near, |way| {
-            let held = way.held((&grips, &theirs), hands.len(), feet, far);
+        let (d, ()) = self.ways_in((tree, b), &goes, (&hands, under), near, |way| {
+            let held = way.held((&grips, &theirs), hands.len(), &feet, far);
             (held == way.rests.len()).then_some(())
         })?;
         Some((Vec3::new(at.x + d.x, at.y, at.z + d.z), turn))

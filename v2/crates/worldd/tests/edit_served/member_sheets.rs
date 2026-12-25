@@ -89,6 +89,18 @@ fn open_as(
     bodies: Option<[&str; 5]>,
     slope: bool,
 ) -> Floor {
+    open_plan((PLAN, &[]), first, tag, (joins, sheets), bodies, slope)
+}
+
+/// As [`open_as`], for the plan of that name: one of the content's, or one of the kinds given besides, each with its name.
+fn open_plan(
+    (plan, more): (&str, &[(&str, String)]),
+    first: usize,
+    tag: &str,
+    (joins, sheets): (u64, usize),
+    bodies: Option<[&str; 5]>,
+    slope: bool,
+) -> Floor {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -105,7 +117,11 @@ fn open_as(
     ] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
-    let plan = std::fs::read_to_string(kinds.join(PLAN)).unwrap();
+    for (name, text) in more {
+        std::fs::write(entries.join(format!("{name}.json")), text).unwrap();
+    }
+    let given = more.iter().find(|m| m.0 == plan).map(|m| m.1.clone());
+    let plan = given.unwrap_or_else(|| std::fs::read_to_string(kinds.join(plan)).unwrap());
     let plan = json::parse(&plan).unwrap();
     let (stand, open) = (plan.get("slots").and_then(J::obj).unwrap()).split_at(first - 1);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -246,7 +262,7 @@ impl Floor {
         loop {
             let (copy, _) = served_copy(&self.row.w);
             let since = world_since(&self.row.w, self.from);
-            for k in FIRST as u64..FIRST as u64 + 4 {
+            for k in self.first as u64..(self.first + self.names.len()) as u64 {
                 match in_slot(copy.tree(), self.row.row, k) {
                     Some(id) if laid.insert(k, id).is_none() => {
                         println!("place {k} filled after {since:?}");
@@ -268,7 +284,7 @@ impl Floor {
         for (k, id) in laid {
             assert!(self.sheets.contains(&id));
             let (start, crew) = self.set_off(id);
-            let name = &self.names[k as usize - FIRST];
+            let name = &self.names[k as usize - self.first];
             self.row.judge(start, crew, id, name, true);
         }
         self.row.nobody_jumped();
@@ -567,7 +583,7 @@ fn again_as(tag: &str, bodies: Option<[&str; 5]>, slope: bool) {
     }
 }
 
-/// Those above are 2.00 m tall. (Two so tall on the ground never begin it: no place serves them there.)
+/// Those above are 2.00 m tall.
 #[test]
 fn i9142_tall_bodies_lay_their_sheet_after_a_restart() {
     again_as(
@@ -577,8 +593,7 @@ fn i9142_tall_bodies_lay_their_sheet_after_a_restart() {
     );
 }
 
-/// One of those above is wider than most, and alone holds it in the end. (Three so wide never begin it: the floors have no
-/// room for them.)
+/// One of those above is wider than most, and alone holds it in the end.
 #[test]
 fn i9142_wide_bodies_lay_their_sheet_after_a_restart() {
     again_as(
@@ -650,4 +665,125 @@ fn i9142_five_lay_one_sheet_of_an_upper_floor() {
     let one = floor("upper-sheet", 5, 1);
     one.lay(1, Duration::from_secs(600));
     println!("told:\n{}", one.told().join("\n"));
+}
+
+/// Five of whom the first two are as given and the others as usual lay a sheet: whoever finds no room where it is raised
+/// goes up, and another raises it.
+fn whoever_comes_first(first: [&str; 2]) {
+    let bodies = [first[0], first[1], "usual", "usual", "usual"];
+    let tag = format!("upper-{}-{}", first[0], first[1]);
+    let one = open_as(FIRST, &tag, 5, 1, Some(bodies), false);
+    one.lay(1, Duration::from_secs(600));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
+#[test]
+fn i9142_a_sheet_goes_up_with_two_tall_ones_first() {
+    whoever_comes_first(["tall", "tall"]);
+}
+
+#[test]
+fn i9142_a_sheet_goes_up_with_two_wide_ones_first() {
+    whoever_comes_first(["wide", "wide"]);
+}
+
+#[test]
+fn i9142_a_sheet_goes_up_with_a_wide_and_a_tall_one_first() {
+    whoever_comes_first(["medium", "tall"]);
+}
+
+/// Five of whom none finds room where the sheet is raised are told so, with who could make way for another, before any of
+/// them lifts it.
+#[test]
+fn i9142_those_who_all_find_no_room_are_told_before_they_lift() {
+    let one = open_as(FIRST, "upper-all-tall", 5, 1, Some(["tall"; 5]), false);
+    while world_since(&one.row.w, one.from) < Duration::from_secs(40) {
+        pass(&one.row.w, Duration::from_secs(1));
+    }
+    let told = one.told();
+    println!("told:\n{}", told.join("\n"));
+    assert!(!told.iter().any(|t| t.starts_with("souls:")), "{told:?}");
+    let said = told.last().unwrap();
+    assert!(said.starts_with("member.nobody-reaches"), "{said}");
+    let next = "; next: one no wider or taller than most joins, or takes the place of ";
+    assert!(said.contains(next), "{said}");
+}
+
+/// A stage 2.01 m high that is open below, with a flight of stairs to it, and a long table that stands across it. No rack.
+fn stage() -> [(&'static str, String); 3] {
+    let looks = |size: [i64; 3]| {
+        let [x, y, z] = size;
+        format!(
+            r##""looks":{{"shape":{{"round":2,"palette":{{"wood":"#a47a4c"}},"tags":["wood"],"shapes":[
+              {{"kind":"box","at":[0,{},0],"size":[{x},{y},{z}],"tint":"wood"}}]}}}},
+              "text":{{"card":"Wood."}},"card":{{"text":"card"}},"loose":{{"ever":true}}"##,
+            y / 2
+        )
+    };
+    let block = format!(
+        r#"{{"format":"souls-entry/1","kind":"mars:stage_block","owner":"thing","motion":{{"how":"fixed"}},
+          "geometry":{{"under":"open","bounds_mm":[2400,2010,6000],
+            "solids_mm":[[0,0,1200,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910]],
+            "floors":[{{"top_mm":2010,"size_mm":[2400,6000]}}]}},{}}}"#,
+        looks([2_400, 2_010, 6_000])
+    );
+    let grips: String = [(-500, -350), (500, -350), (-500, 350), (500, 350)]
+        .iter()
+        .chain(&[(-900, -250), (-900, 250), (900, -250), (900, 250)])
+        .enumerate()
+        .map(|(k, (x, z))| {
+            let (role, hands) = match k < 4 {
+                true => ("grip", ""),
+                false => ("hand_over", r#","hand_offsets_mm":[[0,0,-50],[0,0,50]]"#),
+            };
+            format!(r#","{role}_{k}":{{"role":"{role}","at_mm":[{x},700,{z}]{hands}}}"#)
+        })
+        .collect();
+    let crew = |n: u64, name: &str| {
+        format!(
+            r#""{name}":{{"n":{n},"type":"int","unit":"count","default":2,"audience":{{"rule":"everyone"}}}}"#
+        )
+    };
+    let table = format!(
+        r#"{{"format":"souls-entry/1","kind":"mars:long_table","owner":"thing","state":{{{},{}}},
+          "points":{{"grip_back":{{"role":"grip","at_mm":[-900,700,0]}},
+            "grip_front":{{"role":"grip","at_mm":[900,700,0]}}{grips}}},
+          "crew":{{"carry_mm":[[-1250,0,0],[1250,0,0]]}},"motion":{{"how":"two_souls"}},
+          "geometry":{{"bounds_mm":[1800,750,700]}},{}}}"#,
+        crew(28, "hold_crew"),
+        crew(29, "carry_crew"),
+        looks([1_800, 750, 700])
+    );
+    let slot = |name: &str, kind: &str, [x, y, z]: [i64; 3]| {
+        format!(
+            r#""{name}":{{"admits":"thing","kinds":["mars:{kind}"],"most":1,"at_mm":[{x},{y},{z}]}}"#
+        )
+    };
+    let plan = format!(
+        r#"{{"format":"souls-entry/1","kind":"mars:stage_plan","owner":"thing","motion":{{"how":"fixed"}},
+          "slots":{{{},{},{}}},"children":{{"build":{{"kind":"mars:carry_activity","most":1}}}},
+          "geometry":{{"bounds_mm":[8000,3000,6200]}},{}}}"#,
+        slot("block", "stage_block", [0, 0, 0]),
+        slot("stairs", "stair_flight", [-2_950, 0, 2_400]),
+        slot("table", "long_table", [0, 2_010, -1_500]),
+        looks([2_400, 10, 6_000])
+    );
+    [
+        ("stage_plan", plan),
+        ("stage_block", block),
+        ("long_table", table),
+    ]
+}
+
+/// The same for a long table that is handed up to a stage: two tall ones, whose heads do not fit under its edge, go up,
+/// and two others raise it.
+#[test]
+fn i9142_a_long_table_goes_up_to_a_stage_whoever_comes_first() {
+    for (n, first) in ["usual", "tall"].into_iter().enumerate() {
+        let bodies = [first, first, "usual", "usual", "usual"];
+        let tag = format!("stage-table-{n}");
+        let one = open_plan(("stage_plan", &stage()), 3, &tag, (5, 1), Some(bodies), false);
+        one.lay(1, Duration::from_secs(600));
+        println!("told:\n{}", one.told().join("\n"));
+    }
 }

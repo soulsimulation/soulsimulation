@@ -31,7 +31,7 @@ fn ask(load: Load, (from, to): (Ends, Ends)) -> Ask {
         span: d[0].hypot(d[1]) as i64,
         held: None,
         sides: Vec::new(),
-        radius: 280 * MM,
+        radii: vec![280 * MM; 2],
         highs: vec![1_800 * MM; 2],
         from,
         to,
@@ -340,6 +340,32 @@ fn what_hangs_too_low_for_a_head_is_gone_round() {
         "the tall one is at the free end"
     );
     assert!(matches!(blocked([2_000, 1_800]), Some(Stop::Carrier(0, _))));
+}
+
+/// Two carry a part to where one of them stands 0.4 m from a post: a usual one has room there with a wide one at the other
+/// end, and a wide one has none.
+#[test]
+fn each_carrier_needs_the_room_of_its_own_body() {
+    let post = rect(400, 1_000, 480, 1_160);
+    let fixed = Fixed::with_heights(vec![post], vec![[0, 3_000 * MM]]);
+    let load = load("two_by_four.json");
+    let at = |x: i64| ends([x, 1_082], [x, -1_082]);
+    let stopped = |radii: [i64; 2]| {
+        let ask = Ask {
+            radii: radii.map(|r| r * MM).to_vec(),
+            ..ask(load, (at(-1_500), at(0)))
+        };
+        // Whatever is beside it, it is seated: the ground is not cut round it.
+        let ask = Ask {
+            seated: vec![post],
+            ..ask
+        };
+        (stopped_by(&ask, &fixed), walk_clear(&ask, &fixed))
+    };
+    assert_eq!(stopped([280, 280]), (None, true));
+    assert_eq!(stopped([280, 390]), (None, true), "the wide one is away from it");
+    let (by, clear) = stopped([420, 280]);
+    assert_eq!((by, clear), (Some(Stop::Carrier(0, post)), false));
 }
 
 /// A row of `n` bays as the deck's stands: two posts and a web at each end of a bay, and beams at two heights along it.
