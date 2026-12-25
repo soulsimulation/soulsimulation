@@ -17,7 +17,7 @@ const held = () => { try {
     let mb = NaN; if (process.platform === 'darwin') { const m = /(\d+(?:\.\d+)?)([KMG])\+?-?\s*$/m.exec(execFileSync('top', ['-l', '1', '-pid', String(x.pid), '-stats', 'mem'], { encoding: 'utf8' }).trim()); if (m) mb = +m[1] * { K: 1 / 1024, M: 1, G: 1024 }[m[2]]; }
     else mb = +(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${x.pid}/status`, 'utf8'))?.[1] ?? NaN) / 1024;
     r[kind] = Math.max(r[kind] ?? 0, Math.round(mb)); }
-  if (process.platform === 'linux') r.card = execFileSync('nvidia-smi', ['--query-compute-apps=pid,used_memory', '--format=csv,noheader,nounits'], { encoding: 'utf8' }).split('\n').map((l) => l.split(',').map(Number)).filter(([p]) => ours.has(p)).reduce((n, [, m]) => n + m, 0);
+  if (process.platform === 'linux') r.card = [...execFileSync('nvidia-smi', ['-q', '-x'], { encoding: 'utf8', maxBuffer: 1e8 }).matchAll(/<process_info>[\s\S]*?<pid>(\d+)<\/pid>[\s\S]*?<used_memory>(\d+) MiB<\/used_memory>/g)].filter((m) => ours.has(+m[1])).reduce((n, m) => n + +m[2], 0);
   return r; } catch (e) { return { failed: String(e).slice(0, 120) }; } };
 const errors = [], r = { load: loadavg(), arrivals: [], phases: {} };
 const save = () => writeFileSync(join(out, 'frames.json'), JSON.stringify(r, null, 1));
