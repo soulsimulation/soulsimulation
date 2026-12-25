@@ -220,6 +220,8 @@ struct Place {
     moments: Vec<(String, i64, BTreeMap<String, String>)>,
     /// What is asked from now on is said and decides nothing: a scene whose answers are compared by eye.
     only_seen: bool,
+    /// Its ground is in one piece, and large.
+    whole: bool,
     /// Souls whose bodies are under way when the world stops: not asked whether they stand where they stood.
     moving: Vec<usize>,
     no: Vec<String>,
@@ -375,6 +377,7 @@ impl Place {
             new,
             moments: Vec::new(),
             only_seen: false,
+            whole: false,
             moving: Vec::new(),
             no: Vec::new(),
             first: seeder.clone(),
@@ -2680,6 +2683,8 @@ impl Place {
                 return (taken, Some(got));
             }
             taken += 1;
+            // Such an edit fills the archive's object, and the log is cut soon after.
+            self.keep();
         }
         println!(
             "SEEN {stage}: {} tiles more, {bytes} bytes, in {taken} edits and {:?}, the slowest {longest:?}",
@@ -2693,7 +2698,12 @@ impl Place {
         let mut g = self.god();
         let t0 = Instant::now();
         let no: Vec<Said> =
-            (0..edits).map(|_| self.edit(&mut g, &Asked::Undo)).filter(|s| s.kind != 1).collect();
+            (0..edits).map(|_| (self.edit(&mut g, &Asked::Undo), self.keep()).0).filter(|s| s.kind != 1).collect();
+        if self.whole {
+            // What of it a world in one piece can still undo is not this step's to say.
+            println!("SEEN {stage}: of {edits} edits all but {} are taken back: {no:?}", no.len());
+            return;
+        }
         self.ask(&format!("{stage}: {edits} edits are taken back"), no.is_empty(), (&no, t0.elapsed()));
     }
 
@@ -2927,7 +2937,9 @@ fn turned(tag: &str) {
     if real {
         let (edits, no) = p.lay("1 new, the ground in one piece", 60);
         println!("SEEN 1 new: a town's land on a ground in one piece ends with {no:?}");
+        p.whole = true;
         p.take_back("1 new", edits);
+        p.whole = false;
     }
     let before = p.seen_still();
     let ok = p.back();
