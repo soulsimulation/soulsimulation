@@ -1,0 +1,195 @@
+# Trial, never merged: how long a world's steps are while land is shaped, on a hosted machine.
+name: trial-rdn6-land
+on: { push: { branches: [trial/rdn6-land] } }
+permissions: { contents: read }
+concurrency: { group: trial-rdn6-land, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { working-directory: v2, shell: 'bash -eo pipefail {0}' } }
+jobs:
+  land:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { of: with-it, ref: 1a7a42dbce241836672958b079417a889f658697 }
+          - { of: without-it, ref: f3cb8faa9f486f3f15cefafc4a1c19193ae4cd61 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2, ref: "${{ matrix.ref }}" }
+      - name: The pinned toolchain
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          git log -1 --format='%H of %P'; lscpu | grep -i "model name\|^CPU(s)"
+      - name: The programs
+        run: |
+          cat >> crates/worldd/tests/edit_served/busy_edits.rs <<'RD_END'
+          // ------------------------------------------------------------------ a reader's own programs, on a trial branch only
+
+          /// How long the world's steps are while land is shaped in a ground of 1,681 tiles of 64 m, 99 tiles an edit, and undone,
+          /// on this machine: read from the world's own count after each.
+          #[test]
+          #[ignore = "a measure, in a release build"]
+          fn rd_steps_of_land_edits_on_a_large_ground() {
+              const N: i64 = 64;
+              let (heights, classes) = ("A".repeat(22_534) + "==", "A".repeat(5_462) + "==");
+              let text = yard();
+              let from = text.find(r#""ground":{"#).unwrap();
+              let tiles: Vec<String> = (-20..=20)
+                  .flat_map(|z| (-20..=20).map(move |x| (x, z)))
+                  .map(|(x, z)| {
+                      format!(r#"{{"tx":{x},"tz":{z},"heights":"{heights}","classes":"{classes}"}}"#)
+                  })
+                  .collect();
+              let text = format!(
+                  r#"{}"ground":{{"tileM":{N},"tiles":[{}]}}}}"#,
+                  &text[..from],
+                  tiles.join(",")
+              );
+              let d = scratch("rd-land");
+              let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+              let w = seed_entries(&d, &text, 4, (-50, -50), Some(&entries));
+              let (id, author) = creator(0xda);
+              static_creator(&w, id);
+              let socket = d.join("s");
+              let served = serve_env(&w, &socket, None, &[]);
+              served.line("listening ", 600);
+              println!("RD served");
+              let pid = served.child.id();
+              let memory = || {
+                  let said = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+                  let of = |name: &str| {
+                      let line = said.lines().find(|l| l.starts_with(name)).unwrap_or_default();
+                      let kb = line.split_whitespace().nth(1).and_then(|n| n.parse::<u64>().ok());
+                      kb.unwrap_or(0) / 1024
+                  };
+                  format!("{} MB, {} at most", of("VmRSS:"), of("VmHWM:"))
+              };
+              let stop = AtomicBool::new(false);
+              std::thread::scope(|s| {
+                  let _stops = Stops(&stop);
+                  for k in 0..4 {
+                      let (w, socket, stop) = (&w, &socket, &stop);
+                      s.spawn(move || {
+                          let mut soul = Hand::new(socket, w, w.souls[k]);
+                          let mut there = false;
+                          while !stop.load(Relaxed) {
+                              goes(&mut soul, w, [if there { -40 } else { -20 }, -44 + 2 * k as i64]);
+                              there = !there;
+                          }
+                      });
+                  }
+                  std::thread::sleep(Duration::from_secs(20));
+                  println!("RD before: {}; {}", ticks(&w), memory());
+                  let mut link = connect_socket(&socket);
+                  link.set_read_timeout(Some(Duration::from_secs(90))).unwrap();
+                  let (mut sequence, mut version) = (0, 0);
+                  let mut ask = |ops: Option<Vec<Op>>, what: &str| {
+                      let began = Instant::now();
+                      loop {
+                          sequence += 1;
+                          let bytes = match &ops {
+                              Some(ops) => edit_batch_intent(&w, author, sequence, version, ops.clone()),
+                              None => asked_intent(&w, author, sequence, version, &Asked::Undo),
+                          };
+                          let length = u32::try_from(bytes.len()).unwrap().to_be_bytes();
+                          link.write_all(&length).unwrap();
+                          link.write_all(&bytes).unwrap();
+                          let got = socket_end(&mut link);
+                          version = version.max(got.version);
+                          let again = ["edit.stale", "edit.body-stale"].contains(&&*got.reason);
+                          if again && began.elapsed() < Duration::from_secs(60) {
+                              continue;
+                          }
+                          let took = began.elapsed();
+                          // The world writes its count every few seconds.
+                          std::thread::sleep(Duration::from_secs(7));
+                          println!(
+                              "RD {what}: kind {} {} {:.120} after {took:?}: {}; {}",
+                              got.kind,
+                              got.reason,
+                              got.detail,
+                              ticks(&w),
+                              memory()
+                          );
+                          return got.kind == 1;
+                      }
+                  };
+                  let mut done = 0;
+                  for k in 0..9_i64 {
+                      let [x0, z0] = if k % 2 == 0 { [8, 8] } else { [-18, 6] };
+                      let (cx, cz) = ((x0 * N + 288) * 1_000, (z0 * N + 352) * 1_000);
+                      let high = 2_000 + 700 * k;
+                      let height = |x: i64, z: i64| -> i32 {
+                          let (dx, dz) = ((x - cx) as f64, (z - cz) as f64);
+                          let q = (dx * dx + dz * dz) / 270_000_f64.powi(2);
+                          if q >= 1.0 {
+                              return 0;
+                          }
+                          (high as f64 * (1.0 - q) * (1.0 - q)).round() as i32
+                      };
+                      let mut rows = Vec::new();
+                      for tz in z0..z0 + 11 {
+                          for tx in x0..x0 + 9 {
+                              let mut h = Vec::new();
+                              for j in 0..=N {
+                                  for i in 0..=N {
+                                      let y = height((tx * N + i) * 1_000, (tz * N + j) * 1_000);
+                                      h.extend_from_slice(&y.to_le_bytes());
+                                  }
+                              }
+                              let c = vec![0; (N * N) as usize];
+                              rows.push(Value::Array(vec![
+                                  int(tx),
+                                  int(tz),
+                                  Value::Bytes(h),
+                                  Value::Bytes(c),
+                              ]));
+                          }
+                      }
+                      let rows = Op::Rows {
+                          node: Ref::Node(w.ground),
+                          field: 25,
+                          rows,
+                      };
+                      done += usize::from(ask(Some(vec![rows]), &format!("99 tiles, {high} mm")));
+                  }
+                  // And the ground grown by 82 tiles along one side.
+                  let rows = (21..=22)
+                      .flat_map(|z| (-20..=20).map(move |x| (x, z)))
+                      .map(|(x, z)| {
+                          Value::Array(vec![
+                              int(x),
+                              int(z),
+                              Value::Bytes(vec![0; 16_900]),
+                              Value::Bytes(vec![0; 4_096]),
+                          ])
+                      })
+                      .collect();
+                  let rows = Op::Rows {
+                      node: Ref::Node(w.ground),
+                      field: 25,
+                      rows,
+                  };
+                  done += usize::from(ask(Some(vec![rows]), "82 tiles laid on"));
+                  for k in 0..done {
+                      ask(None, &format!("undo {k}"));
+                  }
+                  assert!(done > 0, "SETUP: land was shaped");
+              });
+          }
+          RD_END
+      - name: Built
+        run: cargo test -p worldd --release --test edit_served --locked --no-run 2>&1 | tail -40
+      - name: The machine to itself
+        run: cargo test -p worldd --release --test edit_served --locked -- --ignored rd_steps --nocapture 2>&1 | cut -c1-600 | tail -60
+      - name: Beside eight others that never rest
+        if: ${{ !cancelled() }}
+        run: |
+          pids=(); for i in 1 2 3 4 5 6 7 8; do (while :; do :; done) & pids+=($!); done
+          bad=0; cargo test -p worldd --release --test edit_served --locked -- --ignored rd_steps --nocapture 2>&1 | cut -c1-600 | tail -60 || bad=1
+          kill "${pids[@]}"; exit $bad
