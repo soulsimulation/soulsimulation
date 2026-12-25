@@ -6,6 +6,7 @@
 //   node tools/look-proof/roamer-look.mjs --kind <kind> --out <dir> --bin <engine bin> --pkg <replica package> [--template <file>] [--spot x,z] [--slope x,z,height] [--day HH:MM] [--dusk HH:MM,HH:MM] [--film <seconds>]
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { startOldPage } from '../playtest/arena/new-engine/old-page.mjs';
@@ -14,7 +15,7 @@ import { browsersPath, resolvePlaywright } from '../playtest/lib/platform.mjs';
 import { shot, waitLive, watchConsole } from '../first-day/page.mjs';
 import { LEGS, SOLE, TARSUS } from '../../apps/web/src/creatures/bugbot/rig.ts';
 
-const S = { type: 'string' }, { values: o } = parseArgs({ options: { kind: S, out: S, work: S, bin: S, pkg: S, spot: { ...S, default: '-10,18' }, slope: S, template: { ...S, default: 'worlds/templates/hello-hamlet.json' }, day: { ...S, default: '13:00' }, dusk: { ...S, default: '18:15,19:00,19:45' }, film: { ...S, default: '20' }, cards: { ...S, default: '0,3' }, until: { ...S, default: '400' } } });
+const S = { type: 'string' }, { values: o } = parseArgs({ options: { kind: S, out: S, work: S, bin: S, pkg: S, spot: { ...S, default: '-10,18' }, slope: S, template: { ...S, default: 'worlds/templates/hello-hamlet.json' }, day: { ...S, default: '10:00' }, dusk: { ...S, default: '18:15,19:00,19:45' }, film: { ...S, default: '20' }, cards: { ...S, default: '0,3' }, until: { ...S, default: '400' } } });
 const t0 = Date.now(), late = (n) => { const over = Date.now() - t0 > Number(o.until) * 1000; if (over) say('LEFT OUT, no time', n); return over; }, say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const out = resolve(o.out), work = resolve(o.work ?? o.out), allowed = o.cards.split(',').map(Number), xz = (t) => t.split(',').map(Number), flat = xz(o.spot), slope = o.slope ? xz(o.slope) : null, facts = { shots: [] }; mkdirSync(out, { recursive: true });
 const save = () => writeFileSync(join(out, 'figures.json'), JSON.stringify(facts, null, 1));
@@ -26,7 +27,11 @@ function guard(where) {
 }
 /** In the page: the things the world moves, as drawn; and a camera that goes along with one of them, always from the same side. */
 const TOOLS = ({ legs, tarsus, sole }) => { let g = null; const T = window.__roam = { rows: null,
-  list: [], near(x, z) { const far = (d) => { const p = (T.body(d) ?? d.children[0])?.position; return p ? Math.hypot(p.x - x, p.z - z) : 1e9; }; T.list = [...(T.group()?.children ?? [])].filter((d) => far(d) < 25).sort((a, b) => a.id - b.id); return T.list.length; },
+  list: [], dressed: [], since: performance.now(),
+  /** From above, till the two at x, z have their own bodies: a plain shape stands in for each until then. */
+  above(x, y, z) { const s = window.__soulsEntity; s.controls.target.set(x, y, z); s.camera.position.set(x + 0.5, y + 13, z + 11); s.camera.lookAt(x, y, z); s.controls.update?.(); },
+  near(x, z) { const all = T.group()?.children ?? [], at = (d) => (T.body(d) ?? d.children[0])?.position; for (const d of all) if (T.body(d) && !T.dressed.some((q) => q.id === d.id)) T.dressed.push({ id: d.id, ms: Math.round(performance.now() - T.since) });
+    T.list = all.filter((d) => { const p = at(d); return p && T.body(d)?.visible && Math.hypot(p.x - x, p.z - z) < 25; }).sort((a, b) => a.id - b.id); return T.list.length; },
   group() { if (!g?.parent) { let q = [...(window.__soulsEntity?.layer?.drawn?.values?.() ?? [])][0]?.obj; while (q?.parent) q = q.parent; g = q?.getObjectByName('moved-bodies') ?? null; } return g; },
   body: (d) => d.children.find((q) => q.name === 'bugbot') ?? null,
   read: () => T.list.map((d) => { const m = T.body(d) ?? d.children[0]; return { look: m?.name, p: m?.position.toArray(), yaw: m?.rotation.y, size: m?.scale.x, shown: m?.visible, head: m?.levels?.[0]?.object?.skeleton?.bones.find((b) => b.name === 'head')?.matrixWorld.elements.slice(8, 11) }; }),
@@ -53,8 +58,10 @@ try {
   browsersPath();
   browser = await resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'] });
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1, locale: 'en-US' }); await ctx.route((u) => /^https?:$/.test(u.protocol) && u.hostname !== new URL(world.page).hostname, (r) => r.abort()); await ctx.addInitScript(KEEP);
-  const errors = [], open = async (hour, [sx, sz, sy = 0] = flat) => { const p = await ctx.newPage(), con = watchConsole(p); await p.goto(`${world.page}?shot=1&hour=${hour}&eye=${sx + 0.4},${sy + 1.2},${sz + 3}&at=${sx},${sy + 0.2},${sz}`); await waitLive(p, 90); await p.evaluate(TOOLS, { legs: LEGS.map(({ id, long }) => ({ id, long })), tarsus: TARSUS, sole: SOLE });
-    await p.waitForFunction(([x, z]) => { window.__roam.near(x, z); const r = window.__roam.read(); return r.length === 2 && r.every((x) => x.shown); }, [sx, sz], { timeout: 60_000 }); await sleep(3000); errors.push(con.errors); return p; };
+  const errors = [], open = async (hour, [sx, sz, sy = 0] = flat) => { const p = await ctx.newPage(), con = watchConsole(p); await p.goto(`${world.page}?shot=1&weather=clear&hour=${hour}&eye=${sx + 0.4},${sy + 1.2},${sz + 3}&at=${sx},${sy + 0.2},${sz}`); await waitLive(p, 90); await p.evaluate(TOOLS, { legs: LEGS.map(({ id, long }) => ({ id, long })), tarsus: TARSUS, sole: SOLE });
+    let two = false; for (const end = Date.now() + 110_000; !two && Date.now() < end; await sleep(150)) two = await p.evaluate(([x, y, z]) => { window.__roam.above(x, y, z); return window.__roam.near(x, z) === 2; }, [sx, sy, sz]);
+    const how = await p.evaluate(() => ({ dressed: window.__roam.dressed, all: window.__roam.group()?.children.length, plain: (window.__roam.group()?.children ?? []).filter((d) => !window.__roam.body(d)).length })); (facts.opens ??= []).push({ hour, ...how, load: loadavg()[0], errors: con.errors.slice(0, 6) }); say('BODIES', hour, JSON.stringify(facts.opens.at(-1))); save(); if (!two) throw new Error('the two bodies did not get their own look');
+    errors.push(con.errors); return p; };
   const picture = async (p, name) => { await shot(p, join(out, `${name}.png`)); const r = await p.evaluate(() => window.__roam.read()); facts.shots.push({ name, r }); say('STILL', name, JSON.stringify(r.map((x) => [x.look, x.p.map((v) => +v.toFixed(3)), +(x.yaw * 57.2958).toFixed(1), +x.size.toFixed(2)]))); save(); };
   const p0 = await ctx.newPage(); facts.renderer = await p0.evaluate(() => { const gl = document.createElement('canvas').getContext('webgl2'), x = gl?.getExtension('WEBGL_debug_renderer_info'); return x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : null; }); await p0.close(); say('drawn by', facts.renderer); if (!/NVIDIA/.test(facts.renderer ?? '')) throw new Error('not on a graphics card'); guard('blank');
 
