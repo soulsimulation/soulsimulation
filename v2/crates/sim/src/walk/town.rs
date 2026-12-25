@@ -1102,6 +1102,12 @@ impl Geometry {
 #[derive(Default)]
 pub struct Left(Vec<Basis>);
 
+impl std::fmt::Debug for Left {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Left({})", self.0.len())
+    }
+}
+
 /// One class's geometry as an install writes it: a prepared class's own, or the standard class's (the town's fields).
 struct Installing<'a> {
     map: &'a mut Map,
