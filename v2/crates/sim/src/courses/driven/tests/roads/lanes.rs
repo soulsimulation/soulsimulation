@@ -3,27 +3,26 @@
 use super::*;
 
 /// Whole numbers that are the same on every machine.
-struct Dice(u64);
+pub(super) struct Dice(pub(super) u64);
 impl Dice {
-    fn to(&mut self, n: i64) -> i64 {
+    pub(super) fn to(&mut self, n: i64) -> i64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         ((self.0 >> 11) % n as u64) as i64
     }
-    fn from(&mut self, a: i64, b: i64) -> i64 {
+    pub(super) fn from(&mut self, a: i64, b: i64) -> i64 {
         a + self.to(b - a + 1)
     }
 }
 
 /// A box by its middle and halves, mm.
-fn bx(x: i64, z: i64, hx: i64, hz: i64) -> Solid {
+pub(super) fn bx(x: i64, z: i64, hx: i64, hz: i64) -> Solid {
     solid(x * 1_000, z * 1_000, hx * 1_000, hz * 1_000)
 }
 
 /// Four lanes 3.6 to 5 m wide, walls beside them but where another opens on one, and at some yards.
-fn lanes(dice: u64) -> Ground {
-    let d = &mut Dice(dice);
+pub(super) fn lanes(d: &mut Dice) -> Ground {
     let wide = d.from(3_600, 5_000);
     let gap = d.from(2_300, 3_000);
     let lane = |line: &[[i64; 2]]| Road {
@@ -94,7 +93,7 @@ fn of(&(dice, at, yaw, to): &Drive) -> (Ground, Pose, Xz) {
         at: mm(at),
         yaw: yaw * 1_000,
     };
-    (lanes(dice), from, mm(to))
+    (lanes(&mut Dice(dice)), from, mm(to))
 }
 
 /// Four drives whose last stretch, from the lane to the point, was not found, and that was the answer: over the ground
