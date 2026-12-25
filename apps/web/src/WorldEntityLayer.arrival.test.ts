@@ -41,7 +41,7 @@ async function fixture() {
     return (depicted: number) => layer.applyEdge(log as never, depicted);
   };
   /** Things of the world as an edit leaves them (moved, turned, another colour), sent to the layer as one diff. */
-  const change = (es: Entity[]) => layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: ++seq, by: 'god', diff: { upserts: es, removes: [], defs: [], tiles: [] } } as never]);
+  const change = (es: Entity[], more: object = {}) => { const m = { type: 'edge', kind: 'world-diff', seq: ++seq, by: 'god', ...more, diff: { upserts: es, removes: [], defs: [], tiles: [] } }; layer.applyEdge([m as never]); return m; };
   const d = (id: string) => inner.drawn.get(id);
   const shown = (x: Drawn) => (x.inst ? x.shown !== false : x.obj.visible);
   return { layer, model, frame, place, change, remove, handOver, d, shown };
@@ -156,4 +156,43 @@ test('what stood in the world before the visitor came stands there when the cove
   arrivalMark('card-done'); await Promise.resolve();
   f.remove([before[0].id]); // room for the next
   const [e] = f.place(1, 'god'), d = f.d(e.id)!; f.frame(); assert.ok(d.obj.position.y > f.model.worldPose(e).y + 2, 'seen falling');
+});
+
+test('a thing the world itself moves goes on at an even pace between the page\'s looks, and rests where the world has it', async (t) => {
+  const f = await fixture(); t.after(() => f.layer.dispose());
+  const [e] = f.place(1, 'god'); for (let i = 0; i < 60; i++) f.frame();
+  // 1 m/s for 4 s; the page looks after 200 and 300 ms in turn, as it does with the stream's parts
+  const x = (ms: number) => Math.min(4, ms / 1000), xs: number[] = [], late: number[] = [];
+  for (let ms = 0, next = 0, k = 0, sent = -1; ms < 5000; ms += 16) {
+    if (ms >= next && x(ms) !== sent) { sent = x(ms); f.change([{ ...structuredClone(e), p: [x(ms), 0, 0] } as Entity], { glides: [e.id] }); next += k++ % 2 ? 200 : 300; }
+    f.frame(); xs.push(f.d(e.id)!.obj.position.x); late.push(x(ms) - xs.at(-1)!);
+  }
+  const steps = xs.slice(1).map((v, i) => v - xs[i]).slice(40, 240);
+  assert.ok(Math.max(...steps) < 0.05, `no picture moves it further than a hand's breadth (${Math.max(...steps)} m; at once it was 0.2 to 0.3 m)`);
+  assert.ok(Math.min(...steps) >= 0 && steps.filter((s) => s < 1e-4).length < steps.length / 10, 'it neither goes back nor stands still between two looks');
+  assert.ok(Math.max(...late.slice(40, 240)) < 0.65, `and is not far behind (${Math.max(...late.slice(40, 240))} m)`);
+  assert.equal(xs.at(-1), 4);
+  // a creator's move of the same thing is at its place in the first picture
+  f.change([{ ...structuredClone(e), p: [6, 0, 0] } as Entity]); f.frame(); assert.equal(f.d(e.id)!.obj.position.x, 6);
+});
+
+test('while somebody looks back, what is changed today waits, and is as it is today when they are back', async (t) => {
+  const f = await fixture(); t.after(() => f.layer.dispose());
+  const [a, b, c] = f.place(3, 'god'); for (let i = 0; i < 60; i++) f.frame();
+  const x = (e: Entity) => f.d(e.id)!.obj.position.x, was = x(a), log: object[] = [];
+  // the past is worked out with what was made before 1000
+  f.layer.pastThings({}, 1000);
+  log.push(f.change([{ ...structuredClone(a), p: [3, 0, 5] } as Entity], { at: 999 })); f.frame(); assert.equal(x(a), 3, 'the past was worked out with this one');
+  log.push(f.change([{ ...structuredClone(a), p: [was, 0, 5] } as Entity], { at: 1200 })); f.frame(); assert.equal(x(a), 3, 'this one is of today');
+  const fresh = { ...structuredClone(b), id: 'e_other1', name: 'other', p: [8, 0, 8] } as Entity;
+  log.push(f.change([fresh], { at: 1300 })); f.frame(); assert.equal(f.d(fresh.id), undefined, 'nor is a new thing seen yet');
+  // worked out again: the next ones too
+  f.layer.pastThings({}, 1250); f.layer.applyEdge(log as never); f.frame(); assert.equal(x(a), was); assert.equal(f.d(fresh.id), undefined);
+  // back in the present, a thing that is taken into a hand at that moment goes at once, and the new thing stands, with no drop
+  f.layer.pastThings({}); f.handOver([c.id], 5, log)(5); f.frame();
+  const at = f.model.worldPose(fresh);
+  assert.deepEqual(f.d(fresh.id)!.obj.position.toArray(), [at.x, at.y, at.z]); assert.equal(f.d(fresh.id)!.obj.scale.x, at.s);
+  for (let i = 0; i < 2; i++) f.frame(); assert.equal(f.d(c.id), undefined, 'the hand has it');
+  const next = { ...structuredClone(fresh), id: 'e_other2', name: 'next', p: [-8, 0, 8] } as Entity;
+  f.change([next], { at: 2000 }); f.frame(); assert.ok(f.d(next.id)!.obj.position.y > 2, 'what is placed after that drops in again');
 });
