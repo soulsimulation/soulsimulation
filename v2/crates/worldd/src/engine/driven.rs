@@ -85,6 +85,12 @@ const GONE_ON: Micros = 10_000_000;
 const ON_FROM: Micros = 10_000_000;
 /// How much of what it has gone a course that is laid on keeps, µs: a page still draws what was a moment ago.
 const KEPT: Micros = 2_000_000;
+/// How near one on the way into a thing that stands is for its driver to wait for them, µm: some seconds' walk; and how
+/// long a driver waits at most for all who come one after the other, µs. A wait that began longer ago than the last is
+/// over: the next begins anew.
+const COMES: i64 = 12_000_000;
+const WAITS_IN: Micros = 10_000_000;
+const WAITED: Micros = 60_000_000;
 /// How many ticks in a row the world does not take what a thing on its way does before it is put down where it is.
 const TRIES: u32 = 3;
 /// How often what a driven thing does was not taken by the world since this process began, for `health.json`.
@@ -347,6 +353,10 @@ pub(super) struct Road {
     holds: BTreeMap<Id, Hold>,
     /// Nobody searches ways any more.
     off: bool,
+    /// Who is on the way into the thing steered now ([`Engine::steer_leaves`]), and since when the driver of each thing has
+    /// waited for such.
+    comers: Option<(Id, Vec<Id>)>,
+    waited: BTreeMap<Id, Micros>,
 }
 
 /// A body kept where it stands: for which thing, since when, until when at most (none: no end of it is known), and what
@@ -367,6 +377,14 @@ fn nearest(met: &mut Met, by: Option<Micros>, who: Option<Id>) {
     {
         *met = Some((by, who));
     }
+}
+
+/// Whether a driver told since `since` to wait for whoever gets in waits on at `now`; `since` is kept for the next time.
+fn waits_on_for(since: &mut Micros, now: Micros) -> bool {
+    if now - *since > WAITED {
+        *since = now;
+    }
+    now - *since <= WAITS_IN
 }
 
 /// What a steer is told whose way was not found by its act's deadline.
@@ -570,6 +588,39 @@ impl Engine {
         self.road.on.contains_key(&thing)
             || crate::edit_places::entry_and_slots(live, &self.entries, thing)
                 .is_some_and(|(entry, _)| says(&entry).is_some())
+    }
+
+    /// The steer of `thing` that runs next would leave `who` behind, on their way into it as they are.
+    pub(crate) fn steer_leaves(&mut self, thing: Id, who: Vec<Id>) {
+        self.road.comers = Some((thing, who));
+    }
+
+    /// Who is on the way into `id`, which stands at `at` on `ground`, and so near that its driver `by` waits for them.
+    fn still_comes(
+        &mut self,
+        c: &Controller,
+        (id, at, ground): (Id, Xz, Id),
+        by: Id,
+        now: Micros,
+    ) -> Option<Id> {
+        let (_, who) = self.road.comers.take().filter(|(thing, _)| *thing == id)?;
+        let near = |who: Id| {
+            let (node, p) = sim::index::place_of(c.body(who)?);
+            let off = [p.x - at[0], p.z - at[1]].map(i128::from);
+            let most = i128::from(COMES);
+            (node == ground && off[0] * off[0] + off[1] * off[1] <= most * most).then_some(who)
+        };
+        let who = who
+            .into_iter()
+            .filter(|who| *who != by)
+            .find_map(near)
+            .filter(|_| !self.road.on.contains_key(&id));
+        let Some(who) = who else {
+            self.road.waited.remove(&id);
+            return None;
+        };
+        let since = self.road.waited.entry(id).or_insert(now);
+        waits_on_for(since, now).then_some(who)
     }
 
     /// Whether act `id` is a steer that waits for its way.
@@ -1783,6 +1834,7 @@ impl Engine {
         slots.drives(id, &d.course)?;
         self.out.push(e);
         self.road.parked.remove(&id);
+        self.road.waited.remove(&id);
         self.road.spans.1.remove(&id);
         self.road.on.insert(id, d);
         Ok(())
@@ -1961,7 +2013,9 @@ impl Engine {
                 ),
             ));
         }
-        if let Some(who) = slots.unsettled(id) {
+        let comes = self.still_comes(c, (id, driven.at.at, town.ground), a.body, now);
+        let on_it = slots.unsettled(id).map(|who| (who, "is getting on or off"));
+        if let Some((who, does)) = on_it.or(comes.map(|who| (who, "is on the way to get on"))) {
             let closed = crate::closed::Closed::of(self.entries.obj().unwrap_or(&[]));
             let who = match closed.tells_of(live, who, Some(a.body)) {
                 true => show(who),
@@ -1970,7 +2024,7 @@ impl Engine {
             return Err(refusal(
                 "somebody-getting-on",
                 format!(
-                    "{who} is getting on or off {}; next: wait 2 s, then ask again",
+                    "{who} {does} {}; next: wait 2 s, then ask again",
                     show(id)
                 ),
             ));

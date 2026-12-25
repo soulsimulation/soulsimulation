@@ -16,6 +16,17 @@ use super::*;
 
 const M: i64 = 1_000_000;
 
+/// A driver waits for those on their way in for ten seconds in all, however many come one after the other; one told to wait
+/// long ago waits anew.
+#[test]
+fn a_driver_waits_ten_seconds_in_all_for_those_on_their_way_in() {
+    let mut since = 5 * M;
+    let waits = [5, 9, 15, 16, 40, 65].map(|s| waits_on_for(&mut since, s * M));
+    assert_eq!(waits, [true, true, true, false, false, false]);
+    assert!(waits_on_for(&mut since, 66 * M));
+    assert_eq!(since, 66 * M);
+}
+
 /// What the engine wrote is taken by the world.
 fn taken(e: &Engine, tree: &mut Tree, mut out: Vec<Effect>) {
     for (e, n) in out.iter_mut().zip(tree.next()..) {
