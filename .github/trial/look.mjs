@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 // A creator's usual edits on a template's world, each timed: asked -> answered -> seen on an open page.
 //   node table-m1.mjs <job.json> <out folder> <work folder>     job: { template, rounds, fifty }     SOUL_CLIENT_SRC=<soul checkout>/src
@@ -528,7 +529,8 @@ async function second([hx, hz], ground) {
 
 /** Why the client's own browser draws no world: the page opened as src/shoot/shoot.mjs opens it, by each browser and each set of flags. */
 async function why() {
-  const W = facts.why = [], pw = createRequire(join(process.cwd(), 'apps/web', 'noop.js'))('playwright'), u = new URL(world.page); u.searchParams.set('shot', '1');
+  const W = facts.why = [], pw = (await import(pathToFileURL(join(PKG, 'src/shoot/shoot.mjs')).href)).findPlaywright(['.', 'apps/web', 'tools', 'v2/web'].map((d) => join(process.cwd(), d))), u = new URL(world.page); u.searchParams.set('shot', '1');
+  if (!pw?.chromium) throw new Error('no driver found'); say('driver found, its own browser', pw.chromium.executablePath());
   const one = async (name, channel, args) => {
     const t0 = Date.now(), row = { name, at: [], says: [] }; W.push(row); let ctx = null;
     try {
@@ -553,7 +555,7 @@ async function why() {
 /** What a helper changes in quick succession, with the page in view and with its tab in the background: what the page's own record then has. */
 async function between([hx, hz], ground) {
   const B = facts.between = [], one = (a) => a?.names?.['1'], g = (dx, dz) => `${+(hx + dx).toFixed(2)},${+(hz + dz).toFixed(2)}`, wrong = { all: 0, asked: 0 };
-  const eid = (id) => { const node = String(id); if (/^[eh]_[a-z0-9]{4,12}$/.test(node)) return node; let h = 2166136261; for (let i = 0; i < node.length; i++) h = Math.imul(h ^ node.charCodeAt(i), 16777619); let k = h ^ 0x9e3779b9; for (let i = node.length - 1; i >= 0; i--) k = Math.imul(k ^ node.charCodeAt(i), 16777619); return `e_v${((h >>> 0).toString(36) + (k >>> 0).toString(36)).slice(0, 11)}`; };
+  const eid = (id) => { const node = String(id).replace(/-(\d+)$/, '.$1'); if (/^[eh]_[a-z0-9]{4,12}$/.test(node)) return node; let h = 2166136261; for (let i = 0; i < node.length; i++) h = Math.imul(h ^ node.charCodeAt(i), 16777619); let k = h ^ 0x9e3779b9; for (let i = node.length - 1; i >= 0; i--) k = Math.imul(k ^ node.charCodeAt(i), 16777619); return `e_v${((h >>> 0).toString(36) + (k >>> 0).toString(36)).slice(0, 11)}`; };
   const act = async (...w) => { const r = await god(...w); if (!r.answer?.ok) say('refused:', w.join(' '), JSON.stringify(r.answer ?? r.err).slice(0, 300)); return r.answer; };
   const has = (ids) => page.evaluate((ids) => { const L = window.__soulsEntity.layer; return ids.map((id) => { const e = L.model.entities.get(id); return e ? { tint: e.state?.tint ?? null, r: [e.r ?? 0].flat()[0], drawn: L.drawn.has(id) } : null; }); }, ids.map(eid));
   const frames = () => page.evaluate(() => new Promise((done) => { let n = 0, on = true; const f = () => { if (on) { n++; requestAnimationFrame(f); } }; requestAnimationFrame(f); setTimeout(() => { on = false; done({ frames: n, tab: document.visibilityState }); }, 3000); }));
