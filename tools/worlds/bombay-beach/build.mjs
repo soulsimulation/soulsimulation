@@ -153,7 +153,7 @@ const DRY = [
 far.params = {
   radius: 2400,
   areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.FAR_BEACH), m: 'beach', c: FAR_SHELL, edge: 200 }, ...DRY],
-  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', c: TONE.bed })), ...L.DAMP.map((line, i) => ({ pts: rel(line), w: 9 - i, edge: 4, m: 'mud', c: TONE.damp })), ...L.OLD_SHORE_PIECES.map(({ line, w }) => ({ pts: rel(line), w, edge: 6, m: 'scrub', c: TONE.dark, shrubs: 40 }))],
+  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), ...L.DAMP.map((line, i) => ({ pts: rel(line.filter(([x, z]) => Math.hypot(x - far.p[0], z - far.p[1]) < 1900)), w: 9 - i, edge: 4, m: 'mud', c: TONE.damp })), ...L.OLD_SHORE_PIECES.filter(({ line }) => line[0][0] < 1100).map(({ line, w }) => ({ pts: rel(line), w, edge: 6, m: 'scrub', c: TONE.dark, shrubs: 40 }))],
   roads: [{ pts: rel(L.HIGHWAY), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
   sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: r3(L.RIM + L.WATER_FROM), under: 8 }, beach: L.CRUST, pts: rel([...L.FAR_COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
