@@ -1307,7 +1307,8 @@ fn here_stays_on_the_near_side_of_what_stands_before_the_body() {
     };
     let ahead = |[x, z]: [i64; 2]| x > 0 && z.abs() <= x;
     // One 8 m wide across the way it faces, its near face `face` mm off.
-    let before = |face: i64, [half, y0, y1]: [u64; 3]| ([face + half as i64, 0], [half, 4_000, y0, y1]);
+    let before =
+        |face: i64, [half, y0, y1]: [u64; 3]| ([face + half as i64, 0], [half, 4_000, y0, y1]);
     let (wall, fence) = ([50, 0, 2_500], [20, 0, 1_000]);
     let (railing, counter) = ([20, 150, 1_000], [300, 0, 900]);
     for small in [true, false] {
@@ -1318,6 +1319,12 @@ fn here_stays_on_the_near_side_of_what_stands_before_the_body() {
             }
             let at = goes(small, &[before(1_200, what)]);
             assert!(ahead(at) && at[0] < 1_200, "room before {what:?}: {at:?}");
+        }
+        // A wall in two pieces that meet on the very line the body looks along.
+        for face in [300, 400, 500, 600, 700] {
+            let half = |z: i64| ([face + 50, z], [50, 2_000, 0, 2_500]);
+            let at = goes(small, &[half(-2_000), half(2_000)]);
+            assert!(at[0] < face, "joined at {face}, small {small}: {at:?}");
         }
         // Fenced in on all four sides: past the one in front.
         let all = [[320, 0], [-320, 0], [0, 320], [0, -320]].map(|at: [i64; 2]| {

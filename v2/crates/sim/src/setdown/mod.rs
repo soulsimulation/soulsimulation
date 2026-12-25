@@ -92,8 +92,8 @@ use replica::world_model::{Audience, show};
 use crate::activity::carry::{Quad, yaw_toward};
 use crate::compare::{Boxes, Pairs};
 use crate::edit::safety::{self, Who};
-use crate::ground::{BODY_HIGH, STEP, cut_round};
 use crate::ground::scene::{F_OUTLINE, F_SOLIDS, F_SURFACES, Terrain, Xform, xform_to};
+use crate::ground::{BODY_HIGH, STEP, cut_round};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
 
@@ -260,8 +260,8 @@ impl Foot {
         true
     }
 
-    /// Whether the straight line on the plan from `a` to `b` runs through it; with `b` at `a`, whether that point lies
-    /// inside it.
+    /// Whether the straight line on the plan from `a` to `b` runs through it or along its edge (two pieces of a wall
+    /// joined on that very line stand in its way); with `b` at `a`, whether that point lies in it or on its edge.
     fn crossed(&self, a: [i64; 2], b: [i64; 2]) -> bool {
         let square = [
             self.lo,
@@ -275,7 +275,7 @@ impl Foot {
             .all(|(p, q)| {
                 let n = [i128::from(q[1] - p[1]), i128::from(p[0] - q[0])];
                 let ((rlo, rhi), (lo, hi)) = (span(n, &ring), span(n, &[a, b]));
-                n == [0, 0] || (rlo < hi && lo < rhi)
+                n == [0, 0] || (rlo <= hi && lo <= rhi)
             })
     }
 }
