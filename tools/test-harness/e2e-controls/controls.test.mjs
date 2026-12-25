@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, pastShown, settleMisses, settleUploads, siteProbes, verdict, walkBackMiss } from './controls.mjs';
-import { keepNodes, namesOf, uploadOf } from '../../world-launcher/deploy/ship/walk.mjs';
+import { ALLOW, ASK_MS, GL_LOST, askLive, inSummary, notesOf, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, pastShown, settleMisses, settleUploads, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { keepNodes, namesOf, uploadOf, within } from '../../world-launcher/deploy/ship/walk.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -276,4 +276,47 @@ test('a page that is not loading fails at the old limit, and one that stops load
 test('a page that loads for ever fails at the upper end, and one that says it could not load fails at once', async () => {
   assert.equal((await pastShown(pastPage(() => LOADING), past, 25000, 60000)).none, 'after 60.3 s: presentation live, tick 900, pill "Loading…"');
   assert.deepEqual(await pastShown(pastPage(() => LOADING, (t) => (t < 30000 ? null : 'This moment could not be loaded')), past, 25000, 60000), { bad: 'This moment could not be loaded' });
+});
+
+test('a moment that came late and a file taken away are notes: in the summary, and the world still passes', () => {
+  const steps = [{ name: 'load', ok: true, errors: [] }, { name: 'From the start', ok: true, errors: [], slow: '40.0 s' }, { name: 'Link to this moment', ok: true, errors: [], slow: '61.5 s', retired: [fileOf('a')] }];
+  const notes = ['From the start: shown after 40.0 s (slow)', 'Link to this moment: shown after 61.5 s (slow)', `Link to this moment: 1 file(s) of the world's own not there (404) that the world as it is now names nowhere: ${fileOf('a')}`];
+  assert.deepEqual(notesOf(steps), notes);
+  assert.deepEqual(inSummary(verdict('camp', steps)), { slug: 'camp', ok: true, failures: [], notes });
+  assert.deepEqual(inSummary(verdict('camp', steps.slice(0, 1))), { slug: 'camp', ok: true, failures: [] }, 'no notes: no word of them');
+});
+
+/** The live world's page on a clock of its own: opens in `opens` ms, is Live at `liveAt`, and answers `ask(ms)`. */
+function livePage({ opens = 0, liveAt = 0, ask }) {
+  let t = 0; const seen = { asked: [], closed: 0 };
+  return { seen, page: { open: async () => { t += opens; }, live: async () => t >= liveAt, ask: async () => { seen.asked.push(t); return ask(t); }, close: async () => { seen.closed++; } },
+    clock: { now: () => t, wait: async (ms) => { t += ms; } } };
+}
+
+test('the live world is asked once it is Live, again while a name stands, and all of it within one limit', async () => {
+  const f = fileOf('a'), named = { [f]: ['camp:tent@1'] }, free = { [f]: [] };
+  const at = async (o, more) => { const p = livePage(o); return { names: await askLive(p.page, [f], { ...p.clock, ...more }), ...p.seen }; };
+  assert.equal(ASK_MS, 170_000);
+  assert.deepEqual(await at({ opens: 60000, liveAt: 100000, ask: (t) => (t < 112000 ? named : free) }), { names: free, asked: [105000, 110000, 115000], closed: 1 }, 'slow to open, then Live: there is time to ask');
+  const still = await at({ ask: () => named });
+  assert.deepEqual([still.names, still.asked.at(-1), still.closed], [named, 30000, 1], 'a name that stands: 30 s of asking');
+  assert.deepEqual(await at({ opens: 100000, liveAt: Infinity, ask: () => free }), { names: null, asked: [], closed: 1 }, 'never Live');
+  const late = await at({ opens: 100000, liveAt: 160000, ask: () => named });
+  assert.deepEqual([late.names, late.asked.at(-1), late.closed], [named, 170000, 1], 'Live just before the end: no asking past the limit');
+});
+
+test('a live page that hangs, or fails, is given up at the limit and closed', async () => {
+  const f = fileOf('a'), never = () => new Promise(() => {}); let closed = 0;
+  const page = { open: async () => {}, live: async () => true, ask: async () => ({ [f]: [] }), close: async () => { closed++; } }, clock = { limit: 30, wait: async () => {} };
+  for (const hung of [{ open: never }, { live: never }, { ask: never }]) assert.equal(await askLive({ ...page, ...hung }, [f], clock), null);
+  await assert.rejects(askLive({ ...page, open: async () => { throw new Error('no such page'); } }, [f], clock), /no such page/);
+  assert.equal(closed, 4);
+});
+
+test('within: the answer, or null at the limit; its timer goes with the answer', async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length, before = timers();
+  assert.equal(await within(Promise.resolve('here'), 20_000), 'here');
+  await assert.rejects(within(Promise.reject(new Error('gone')), 20_000), /gone/);
+  assert.equal(timers(), before);
+  assert.equal(await within(new Promise(() => {}), 5), null);
 });

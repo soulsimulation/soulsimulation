@@ -22,21 +22,36 @@ export function uploadOf(url, page) {
   const at = `${w.pathname.replace(/\/+$/, '')}/v2/uploads/`;
   return u.origin === w.origin && !u.search && u.pathname.startsWith(at) && /^1220[0-9a-f]{64}$/.test(u.pathname.slice(at.length)) ? u.pathname.slice(at.length) : null;
 }
-/** In the page, before its own scripts: keeps what the world's reader last said of each node, for `namesOf`. */
+/** In the page, before its own scripts: keeps what the world's reader last said of each node, for `namesOf`. While a page
+ *  opens, its early reader holds what its worker posts unread, for reading a whole world takes a phone hundreds of ms
+ *  (apps/web/src/v2-engine/early-stream.ts): so does this, until the page has read it (its marks say so) or is asked. */
 export function keepNodes(host = globalThis) {
-  const W = host.Worker, kept = host.__walkNodes = { snapshots: 0, nodes: new Map() }; if (!W) return;
+  const W = host.Worker, held = [], kept = host.__walkNodes = { snapshots: 0, nodes: new Map(), read }; let open = false;
+  if (!W) return;
+  function read() {
+    for (const e of held.splice(0)) {
+      const m = e.data, c = m?.t === 'snapshot' ? m.s : m?.t === 'part' ? m.p : null; if (!Array.isArray(c?.nodes)) continue;
+      if (m.t === 'snapshot') kept.snapshots++;
+      for (const id of c.removed ?? []) kept.nodes.delete(id);
+      for (const n of c.nodes) kept.nodes.set(n.id, n);
+    }
+  }
   const hear = (e) => {
-    const m = e.data, c = m?.t === 'snapshot' ? m.s : m?.t === 'part' ? m.p : null; if (!Array.isArray(c?.nodes)) return;
-    if (m.t === 'snapshot') kept.snapshots++;
-    for (const id of c.removed ?? []) kept.nodes.delete(id);
-    for (const n of c.nodes) kept.nodes.set(n.id, n);
+    held.push(e); open ||= ['sim:stream-replayed', 'sim:first-live-frame'].some((m) => host.performance?.getEntriesByName(m).length);
+    if (open) read();
   };
   host.Worker = new Proxy(W, { construct(t, a, n) { const w = Reflect.construct(t, a, n === host.Worker ? t : n); w.addEventListener('message', hear); return w; } });
+}
+/** What `work` answers within `ms`, else null; the timer goes with the answer. */
+export async function within(work, ms) {
+  let timer;
+  try { return await Promise.race([work, new Promise((yes) => { timer = setTimeout(yes, ms, null); })]); } finally { clearTimeout(timer); }
 }
 /** In the finished page: who still names each of these files, by the bare hash: the world's kinds and things as its reader
  *  has them, the things the page draws with their definitions, the world's own looks. Null when any of these cannot be asked. */
 export async function namesOf(files, host = globalThis) {
   const kept = host.__walkNodes, m = host.__soulsEntity?.layer?.model, looks = host.__simConfig?.v2Appearance?.url;
+  kept?.read();
   if (!kept?.snapshots || !kept.nodes.size || !m?.entities?.size || typeof m.resolvedDef !== 'function') return null;
   if (![...kept.nodes.values()].some((n) => n.entry instanceof Uint8Array)) return null;   // no kind at all: not a world as it is told today
   const out = Object.fromEntries(files.map((f) => [f, []])), text = new TextDecoder();
@@ -48,7 +63,7 @@ export async function namesOf(files, host = globalThis) {
       if (typeof v === 'string') { for (const f of files) if (v.includes(f.slice(4)) && !out[f].includes(who)) out[f].push(who); continue; }
       if (!v || typeof v !== 'object' || ArrayBuffer.isView(v) || seen.has(v)) continue;
       seen.add(v);
-      if (v instanceof Map) todo.push(...v.keys(), ...v.values()); else todo.push(...(v instanceof Set ? v : Object.values(v)));
+      for (const x of v instanceof Map ? [...v.keys(), ...v.values()] : v instanceof Set || Array.isArray(v) ? v : Object.entries(v).flat()) todo.push(x);
     }
   };
   for (const n of kept.nodes.values()) look(String(n.defines ?? n.kind).slice(0, 60), n);
@@ -143,7 +158,7 @@ try {
         entry.ws = { framesTotal: frames.length, bytesTotal: frames.reduce((s, f) => s + f.n, 0), maxFrame: big?.n, maxFrameHead: big?.h,
           win10s: { frames: win.length, bytes: win.reduce((s, f) => s + f.n, 0), maxFrame: bigW?.n, maxFrameHead: bigW?.h } }; }
       const files = [...new Set(met.filter((x) => x.status === 404 && x.file).map((x) => x.file))];
-      const names = files.length ? await Promise.race([p.evaluate(namesOf, files).catch(() => null), new Promise((yes) => setTimeout(yes, 20_000, null))]) : {};
+      const names = files.length ? await within(p.evaluate(namesOf, files).catch(() => null), 20_000) : {};
       Object.assign(entry, sortErrors(met, names));
       await ctx.close();
       console.log(JSON.stringify({ slug, dpr, worldmeta: entry.worldmeta.length, chunks: /take-chunk-ref/.test(entry.welcome ?? ''), types: entry.types, arrivalMs: entry.arrivalMs, arrivalErr: entry.arrivalErr, picks: entry.picks.map((x) => `${x.pick}:${x.ok ? 'ok' : 'FAIL'}`), errors: entry.errors.length, retired: entry.retired.length, errList: entry.errors.slice(0, 4), sockets: entry.sockets.length, resync: entry.resync, orbit: entry.orbit && `${entry.orbit.blind ? 'blind ' : ''}${entry.orbit.in} in/${entry.orbit.out} out, eye ${entry.orbit.end?.d ?? '?'} m from pivot, ${entry.orbit.end?.h ?? '?'} m up`, snap: entry.snap, ws: { total: entry.ws?.framesTotal, max: entry.ws?.maxFrame, maxHead: entry.ws?.maxFrameHead } }));

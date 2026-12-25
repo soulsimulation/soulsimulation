@@ -9,7 +9,8 @@
 //
 // Without --slugs it walks every listed world whose page config carries `v2Stream` (moved to the new engine).
 // A world fails on any failed step, any console error on the page's own origin, or any 4xx/5xx answered by the page's own
-// origin. The only exceptions: ALLOW below, and a file of the world's own that its creator took away (settleUploads).
+// origin. The only exceptions: ALLOW below, the day indexes of still days (settleMisses), and a file of the world's own that its
+// creator took away (settleUploads): a note. A moment of the past that came, but slowly, is a note too (notesOf).
 // Per world: <out>/<slug>/verdict.json and one screenshot per step; <out>/summary.json for the run. Exit 0 = every world and site probe passed, 1 = something failed, 2 = usage.
 // Playwright comes from apps/web (ship/browser.mjs; SHIP_PLAYWRIGHT_FROM overrides). SHIP_GPU=<label> uses the release
 // eyes' hardware GL launch; unset, Playwright's own Chromium, headless.
@@ -18,7 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
-import { keepNodes, namesOf, sortErrors, uploadOf } from '../../world-launcher/deploy/ship/walk.mjs';
+import { keepNodes, namesOf, sortErrors, uploadOf, within } from '../../world-launcher/deploy/ship/walk.mjs';
 import { changelogAnchors, releaseAnchor } from '../../world-launcher/feed.mjs';
 import { ARRIVAL_CATCH_MS } from '../../../apps/web/src/arrival-catching.ts';
 
@@ -104,6 +105,25 @@ export async function settleUploads(all, ask, noted = new Set()) {
   return r;
 }
 
+/** The one limit of a question to the live world: opening its page, waiting until that is Live, and asking. */
+export const ASK_MS = 170_000;
+
+/** Who names `files` in the world as it is now (walk.mjs namesOf), or null when nobody could be asked within `limit`. The page
+ *  opens from the world's last base state and is then told what changed since: it is asked once it is Live, and while a name
+ *  stands, again for 30 s. `open(ms)`, `live()`, `ask()` and `close()` are the page's; `now` and `wait`: a test's own clock. */
+export async function askLive({ open, live, ask, close }, files, { limit = ASK_MS, now = Date.now, wait = sleep } = {}) {
+  const end = now() + limit, left = (most) => Math.max(1, Math.min(most, end - now())); let names = null;
+  const talk = async () => {
+    await open(left(limit));
+    while (!await live()) { if (now() >= end) return; await wait(250); }
+    for (const till = Math.min(end, now() + 30000); now() < till;) {
+      await wait(left(5000)); names = await within(ask().catch(() => null), left(20000));
+      if (names && files.every((f) => !names[f].length)) return;
+    }
+  };
+  try { await within(talk(), limit); return names; } finally { await within(close().catch(() => {}), 10000); }
+}
+
 /** Waits for a moment of the past on a page: `soft` ms, then on only while the page itself still says Loading, `hard` ms at
  *  most. Why: the page's reader checks the whole public state again after each change of a recorded minute, so one crowded
  *  minute of a big world takes it up to half a minute, after the download, with nothing new arriving; the page's pill is
@@ -122,9 +142,17 @@ export async function pastShown({ view, notLoaded, now = Date.now, wait = sleep 
   }
 }
 const took = (v) => `, shown after ${v.s}${v.slow ? ' (slow)' : ''}`;
+/** The note about a moment that came, but past the old limit. */
+export const slowLine = (s) => `shown after ${s} (slow)`;
 
 /** The note about files a creator took away, in one line. */
 export const retiredLine = (files) => `${files.length} file(s) of the world's own not there (404) that the world as it is now names nowhere: ${files.join(', ')}`;
+
+/** A world's notes: what passed, and whoever reads the run should know. In the log, in summary.json, and as the run's warnings. */
+export const notesOf = (steps) => steps.flatMap((s) => [...(s.slow ? [slowLine(s.slow)] : []), ...(s.retired ? [retiredLine(s.retired)] : [])].map((n) => `${s.name}: ${n}`));
+
+/** A world's line in summary.json, from its verdict: `notes` only where there are any. */
+export const inSummary = ({ slug, ok, failures, steps = [] }) => { const notes = notesOf(steps); return { slug, ok, failures, ...(notes.length ? { notes } : {}) }; };
 
 /** #6555: what a served asset manifest must not hold: a key named sourcePath or localPath, or a string value that
  *  starts with `/` or `~` (a folder path). Names what was found, never the value. */
@@ -336,24 +364,23 @@ async function walkWorld(browser, origin, slug, dir) {
   const notLoaded = (p = page) => p.evaluate(() => [...document.querySelectorAll('.warn, [role=status], .explore-note')].map((e) => e.textContent?.trim() ?? '').find((t) => /could not be loaded|temporarily unavailable/i.test(t)) ?? null).catch(() => null);
   const until = async (fn, ms, every = 250) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await sleep(every); } return null; };
   // Who names these files in the world as it is now: asked of a page of its own, opened live, for this one may show the past.
-  // It opens from the world's last base state and is then told what changed since: asked once it is Live, and while a name stands, again.
-  const namedNow = async (files) => {
-    const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    try {
-      await c.addInitScript(keepNodes);
-      const now = await c.newPage(); await now.goto(`${origin}/w/${slug}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      if (!await until(async () => { const v = await look(now); return v.pres === 'live' && v.pill === 'Live'; }, 90000)) return null;
-      let names = null;
-      for (const end = Date.now() + 30000; Date.now() < end;) {
-        await sleep(5000); names = await Promise.race([now.evaluate(namesOf, files).catch(() => null), sleep(20000).then(() => null)]);
-        if (names && files.every((f) => !names[f].length)) break;
-      }
-      return names;
-    } finally { await c.close().catch(() => {}); }
+  const namedNow = (files) => {
+    let c, now;
+    return askLive({
+      open: async (ms) => {
+        const end = Date.now() + ms;
+        c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        await c.addInitScript(keepNodes);
+        now = await c.newPage(); await now.goto(`${origin}/w/${slug}/`, { waitUntil: 'domcontentloaded', timeout: Math.max(1, end - Date.now()) });
+      },
+      live: async () => { const v = await look(now); return v.pres === 'live' && v.pill === 'Live'; },
+      ask: () => now.evaluate(namesOf, files),
+      close: async () => { await c?.close(); },
+    }, files);
   };
   // A world whose page never loaded has nothing to click: its remaining steps are skipped (and fail the world) instead
   // of each waiting out its own timeouts, so one stuck world costs its load step, not 20 minutes.
-  let loadFailed = false;
+  let loadFailed = false, slow = null;   // slow: how long this step's moment took, where that was past the old limit
   const step = async (name, fn) => {
     if (loadFailed || glLost) {
       const why = glLost ? SKIPPED_AFTER_GL_LOST : SKIPPED_AFTER_LOAD;
@@ -361,7 +388,7 @@ async function walkWorld(browser, origin, slug, dir) {
       steps.push(s); console.log(`[${slug}] skip ${name}: ${why}`);
       return s;
     }
-    current = name; errs = []; const t0 = Date.now(); let detail = null, ok = true;
+    current = name; errs = []; slow = null; const t0 = Date.now(); let detail = null, ok = true;
     try { detail = (await fn()) ?? null; } catch (e) { ok = false; detail = String(e?.message ?? e).split('\n')[0].slice(0, 240); }
     await sleep(300);
     const h = held; held = [];
@@ -371,10 +398,10 @@ async function walkWorld(browser, origin, slug, dir) {
     errs.push(...missing);
     const shot = `${String(steps.length + 1).padStart(2, '0')}-${name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.png`;
     await page.screenshot({ path: join(dir, shot) }).catch(() => {});
-    const s = { name, ok: ok && errs.length === 0, ms: Date.now() - t0, detail, errors: [...new Set(errs)], ...(retired.length ? { retired } : {}), shot };
+    const s = { name, ok: ok && errs.length === 0, ms: Date.now() - t0, detail, errors: [...new Set(errs)], ...(slow ? { slow } : {}), ...(retired.length ? { retired } : {}), shot };
     steps.push(s); const shown = brief(s.errors);
     console.log(`[${slug}] ${s.ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}${shown.length ? ` [${shown.join(' | ')}]` : ''}`);
-    if (retired.length) console.log(`[${slug}] NOTE ${name}: ${retiredLine(retired)}`);
+    for (const n of notesOf([s])) console.log(`[${slug}] NOTE ${n}`);
     if (glLost === name) console.log(`[${slug}] ${GL_LOST} during "${name}"`);
     return s;
   };
@@ -470,6 +497,7 @@ async function walkWorld(browser, origin, slug, dir) {
     const landed = await pastShown({ view, notLoaded }, (v) => v.pres === 'history' && v.tick != null && v.tick < (before.tick ?? Infinity), 25000, 60000);
     if (landed.none) fail(`never landed on the first moment, ${landed.none}`);
     if (landed.bad) fail(`"${landed.bad}"`);
+    if (landed.slow) slow = landed.s;
     return `tick ${landed.tick}${took(landed)}`;
   });
   await step('Link to this moment', async () => {
@@ -486,6 +514,7 @@ async function walkWorld(browser, origin, slug, dir) {
       const v = await pastShown({ view: () => view(tab), notLoaded: () => notLoaded(tab) }, (x) => x.tick != null && x.pres === 'history' && !/Loading/.test(x.pill ?? ''), 45000, 90000);
       if (v.none) fail(`the link's tab never showed the moment, ${v.none}`);
       if (v.bad) fail(`the link's tab: "${v.bad}"`);
+      if (v.slow) slow = v.s;
       // it plays on from the moment: within a few seconds after it, never before
       const off = (v.tick - want) * 0.05;
       if (off < -1 || off > 15) fail(`the link's tab shows ${off.toFixed(1)} s from the linked moment`);
@@ -585,12 +614,12 @@ export async function main(argv = process.argv.slice(2)) {
   await browser.close().catch(() => {});
   worlds.sort((a, b) => slugs.indexOf(a.slug) - slugs.indexOf(b.slug));
   const ok = site.every((p) => p.ok) && worlds.every((w) => w.ok);
-  const summary = { origin, at: new Date().toISOString(), ok, site, feed, worlds: worlds.map(({ slug, ok: wok, failures }) => ({ slug, ok: wok, failures })) };
+  const summary = { origin, at: new Date().toISOString(), ok, site, feed, worlds: worlds.map(inSummary) };
   writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 1) + '\n');
   console.log(`\ncontrols: ${ok ? 'PASS' : 'FAIL'}`);
   for (const p of site) if (!p.ok) console.log(`  site: ${p.method} ${p.path} -> ${p.status}, want ${p.want}`);
   for (const w of worlds) for (const f of w.failures) console.log(`  ${w.slug}: ${f}`);
-  for (const w of worlds) for (const x of w.steps ?? []) if (x.retired) { const line = `${w.slug}, ${x.name}: ${retiredLine(x.retired)}`; console.log(`  NOTE ${line}`); if (process.env.GITHUB_ACTIONS) console.log(`::warning::${line}`); }
+  for (const w of summary.worlds) for (const n of w.notes ?? []) { console.log(`  NOTE ${w.slug}, ${n}`); if (process.env.GITHUB_ACTIONS) console.log(`::warning::${w.slug}, ${n}`); }
   // in the release run, the annotation says it in one line: a runner fault, not a code fault
   if (process.env.GITHUB_ACTIONS) for (const w of worlds) if (w.glLost) console.log(`::error::${w.failures[0]}`);
   console.log(`summary: ${join(out, 'summary.json')}`);
