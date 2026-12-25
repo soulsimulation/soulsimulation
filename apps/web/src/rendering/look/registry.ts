@@ -13,6 +13,8 @@ export type LookPatch = {
   order: number;
   /** Asked once per material (again when the record changes), with the first object seen wearing it. */
   applies(material: THREE.Material, object: THREE.Object3D | null, record: LookRecord, tier: LookTier): boolean;
+  /** `applies` goes by the name of the material or the thing. The batcher then keeps it out of merges that take the name away. */
+  named?: true;
   /** Edits the shader text. It may read nothing per object (patched meshes are merged into batches). Return false when an
    *  anchor is missing: the text is put back and it is said once. */
   patch?(shader: LookShader, ctx: LookPatchContext): boolean | void;
@@ -40,6 +42,9 @@ export type LookFrameContext = {
   dt: number; seconds: number;
   /** What the camera looks at. */
   target: THREE.Vector3;
+  /** Says that things of the world have another shape or material now: the page draws still things as merged copies, and asks
+   *  only then whether they are still true. Once for many things; it makes the copies anew. */
+  reshaped?(): void;
   /** The height of the page's own ground at x, z, or of the water on it; null where it is not known. */
   groundHeight(x: number, z: number): number | null;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */

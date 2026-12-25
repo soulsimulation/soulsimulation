@@ -15,9 +15,14 @@ const cache = new Map<string, THREE.MeshStandardMaterial>();
  *  first, gone at the second, short of where the camera cuts it off in a line. Never before the line of sight has left the
  *  sea bed drawn under it (`letGo`, a disc: middle and radius), whose round end would show through. */
 export const LET_GO = [0.84, 0.99] as const;
+/** #10526: how far the scene's air greys such water: as far as it greys the panorama that goes on behind it
+ *  (scenery.mesh.ts, uNearCap), or a pale band of its own lay across the sea before the horizon. */
+export const AIR_CAP_M = 2100;
 const LET_GO_GLSL = `{ vec2 wo = cameraPosition.xz - uBed.xy, wr = vWaterWorld.xz - cameraPosition.xz; float wa = max(dot(wr, wr), 1.0), wb = dot(wo, wr), wd = length(vWaterWorld - cameraPosition);
   float bedEnd = (sqrt(max(wb * wb - wa * (dot(wo, wo) - uBed.z * uBed.z), 0.0)) - wb) / wa * wd;
   diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, wd); }`;
+/** How little of its bed a far land's sea lets through (`sea.murk`): 1 none. */
+export const seaMurk = (sea: { murk?: unknown }): number => (typeof sea.murk === 'number' ? Math.max(0.3, Math.min(1, sea.murk)) : 0.86);
 export type SeaBed = { x: number; z: number; r: number };
 /** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the view's end). */
 export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: SeaBed | null } = {}): THREE.MeshStandardMaterial {
@@ -65,7 +70,8 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
     if (!bed) return;
     shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: new THREE.Vector3(bed.x, bed.z, bed.r) };
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;')
-      .replace('#include <opaque_fragment>', LET_GO_GLSL + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', LET_GO_GLSL + '\n#include <opaque_fragment>')
+      .replace('#include <fog_fragment>', `#ifdef USE_FOG\n  { float air = fogDensity * min(vFogDepth, ${AIR_CAP_M}.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-air * air)); }\n#endif`);
   };
   m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${bed ? '-let-go' : ''}`;
   cache.set(key, m);
