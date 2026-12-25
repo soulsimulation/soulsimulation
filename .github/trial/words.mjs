@@ -1,7 +1,7 @@
 // TRIAL, never merged: three Souls with a scripted mind get in a car, are driven to places by name and by point, change their
 // mind on the way, get off, get in again and lose their driver. Every command and the client's whole answer is printed, so its
 // words can be read as an agent reads them. Counts nothing; ends red only when the world or the pairing fails.
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startWorld, stopWorld } from '../../tools/playtest/arena/new-engine/world.mjs';
@@ -34,7 +34,7 @@ let w, bad = 0;
 const late = setTimeout(() => { line('TIME IS UP'); process.exit(1); }, 25 * 60_000);
 try {
   w = await startWorld({ facts: worldOf(world, dir).facts, dir: join(dir, 'world') });
-  for (const k of ['ada', 'bo', 'cy', ...(process.env.PARTS?.match(/points|mixed|names/) ? ['eye'] : [])]) { at[k] = await pairSeat({ world: w, dir: join(dir, 'seats'), label: k, name: k[0].toUpperCase() + k.slice(1) }); const name = k[0].toUpperCase() + k.slice(1);
+  for (const k of ['ada', 'bo', 'cy', ...(process.env.PARTS?.match(/points|mixed|names|stands/) ? ['eye'] : [])]) { at[k] = await pairSeat({ world: w, dir: join(dir, 'seats'), label: k, name: k[0].toUpperCase() + k.slice(1) }); const name = k[0].toUpperCase() + k.slice(1);
     // the next client comes in once it has a name of its own; a Soul that isn't in the world after that ends the trial here
     if (seats.get(k) !== 'old') await run(k, 'profile', 'name', name);
     const joined = await at[k].join(); if (!joined.body) throw new Error(`${k} is not in the world: ${JSON.stringify(joined).slice(0, 400)}`); }
@@ -81,6 +81,42 @@ try {
     for (const k of ['bo', 'cy', 'ada']) await run(k, 'act', 'rise', '--wait'); await run('bo', 'walk', START.map((v) => v.toFixed(1)).join(',')); await sleep(8000); for (const k of ['ada', 'bo', 'cy']) { await run(k, 'look'); await run(k, 'status'); }
     for (const k of ['ada', 'bo', 'cy']) line(`${k}'s daemon log, last lines: ${JSON.stringify(await at[k].cli('events')).slice(0, 700)}`);
     throw Object.assign(new Error('the mixed car is over'), { over: true });
+  }
+  // Does it stand on the way, and is anybody told to get out there, or left behind? Every stand between start and goal is counted.
+  if (has('stands')) {
+    const daemonLog = (k) => readdirSync(join(dir, 'seats'), { recursive: true }).filter((f) => f.endsWith('daemon.log') && f.includes(k)).flatMap((f) => readFileSync(join(dir, 'seats', f), 'utf8').split('\n')).filter((l) => /drive( \d+)?:/.test(l));
+    const over = async (s) => { const a = JSON.stringify(await at.ada.cli('receipt', String(s))); return /"answer":"(resolved|refused|unread)"/.test(a) ? a : null; };
+    const heardStand = async (k) => (JSON.stringify(await at[k].cli('events')).match(/"kind":"ride-stands"/g) ?? []).length;
+    await run('ada', 'act', `ride:${car}`, '--wait'); for (const k of ['bo', 'cy']) await run(k, 'act', `board:${car}`, '--wait');
+    // 1. Bo tries to get out all the way: only a stand lets a rider out. Nobody may be driven away from.
+    const a = await run('ada', 'act', 'drive:the inn'); await sleep(2000);
+    let out = null, end = null;
+    for (const t = Date.now(); Date.now() - t < 420_000 && !out && !end;) { const r = await at.bo.cli('act', 'rise', '--wait'); if (r.ok) out = r; else await sleep(300); end = await over(a.sequence); }
+    if (out) {
+      line('Bo got out at a stand between two pieces'); for (let n = 0; n < 40 && !end; n++) { await sleep(700); end = await over(a.sequence); }
+      check(/stopped-short/.test(end ?? '') && /Bo got out/.test(end ?? ''), `the driver is told that Bo got out: ${(end ?? 'nothing').slice(-420)}`);
+      await sleep(8000); const b = await run('bo', 'look'), m = Number(/camp-car \([^)]*?, ([\d.]+) m\)/.exec(JSON.stringify(b))?.[1]); check(m < 60 && !(await goes()), `the car waits near Bo, ${m} m off`);
+      if (m > 3) await run('bo', 'act', `walk:${car}`, '--wait');
+      const c = await run('bo', 'act', `board:${car}`, '--wait'); check(c.ok === true, 'Bo is in again');
+    } else line('NOT SHOWN: there was no stand to get out at');
+    // 2. On to the town's sign, a way with a highway of slight bends: how often does it stand, and who is told so?
+    const before = { bo: await heardStand('bo'), cy: await heardStand('cy') };
+    const d = await run('ada', 'act', 'drive:welcome-sign'); let went = false, stands = [], since = null; end = null;
+    for (const t = Date.now(); Date.now() - t < 600_000 && !end;) {
+      const g = await goes(); if (g) { went = true; if (since) { stands.push(((Date.now() - since) / 1000).toFixed(1)); since = null; } }
+      else if (went && !since) {
+        since = Date.now(); const l = JSON.stringify(await at.ada.cli('look')), b = JSON.stringify(await at.bo.cli('look')); end = await over(d.sequence);
+        if (!end) { line(`it stands on the way; ada: ${/"ride":"([^"]*)/.exec(l)?.[1]} | bo: ${/"ride":"([^"]*)/.exec(b)?.[1]}`); check(!/which stands/.test(/"ride":"([^"]*)/.exec(l)?.[1] ?? ''), 'the driver is not told that it stands while it drives on by itself'); }
+      }
+      end ??= await over(d.sequence); await sleep(400);
+    }
+    const told = { bo: await heardStand('bo') - before.bo, cy: await heardStand('cy') - before.cy };
+    line(`the way to the sign: ${stands.length} stands between start and goal (${stands.join(', ')} s); its end: ${(end ?? 'none').slice(-300)}`);
+    check(/completed/.test(end ?? ''), 'the sign is reached'); check(told.bo + told.cy === 0, `no rider is told to get out before the end: ${JSON.stringify(told)}`);
+    check(stands.length === 0, `it does not stand between start and goal: ${stands.length}`);
+    await sleep(16_000); const then = { bo: await heardStand('bo') - before.bo, cy: await heardStand('cy') - before.cy }; check(then.bo === 1 && then.cy === 1, `at the goal each rider is told once: ${JSON.stringify(then)}`);
+    await run('bo', 'look'); for (const l of daemonLog('ada')) line(`log ${l.slice(0, 220)}`);
+    throw Object.assign(new Error('the stands are counted'), { over: true });
   }
   // What a driver's words mean in this very town: each name is one place, and `can` says how far, with nothing sent.
   if (has('names')) {
