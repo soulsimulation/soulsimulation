@@ -258,10 +258,10 @@ test('sky, foot of the mountains, land, ways and ranges stand apart in steps of 
 });
 
 test('a range is a relief that the light of the hour falls on; a smooth wall keeps the light it is painted with (#10774)', () => {
-  const m = reliefOf({ from: 0, to: 40, d: 20_000, h: 1000, rough: 0.3, seed: 3 }, () => 700, 700);
-  let sum = 0, high = 0, left = 0, right = 0; for (let c = 0; c < m.columns; c++) { const top = m.up[(c + 1) * m.rows - 1]; sum += top / m.columns; high = Math.max(high, top); for (let j = 1; j < m.rows; j++) assert.ok(m.up[c * m.rows + j] >= m.up[c * m.rows + j - 1], 'it rises from the foot to the crest'); }
+  const line = Float32Array.from({ length: 134 }, (_, i) => 700 + 120 * Math.sin(i * 0.31) + 60 * Math.sin(i * 1.7)), m = reliefOf({ from: 0, to: 40, d: 20_000, h: 1000, rough: 0.3, seed: 3 }, line);
+  let left = 0, right = 0; for (let c = 0; c < m.columns; c++) { assert.equal(m.up[(c + 1) * m.rows - 1], line[c], 'the crest is the one it was given'); for (let j = 1; j < m.rows; j++) assert.ok(m.up[c * m.rows + j] >= m.up[c * m.rows + j - 1], 'it rises from the foot to the crest'); }
   for (const a of m.along) if (a > 0.15) left++; else if (a < -0.15) right++;
-  assert.ok(Math.abs(sum - 700) < 1, `as high as the world says, ${sum}`); assert.ok(high > 750, `peaks, ${high}`); assert.ok(left > m.along.length * 0.15 && right > m.along.length * 0.15, `slopes to both sides, ${left} ${right}`);
+  assert.ok(left > m.along.length * 0.15 && right > m.along.length * 0.15, `slopes to both sides, ${left} ${right}`);
   for (const [rough, relief] of [[0.3, true], [0.06, false]] as const) {
     const g = (build(world(1000, MARS_FAR_LAND, { ranges: [{ from: 0, to: 40, d: 20_000, h: 1000, rough, foothills: 0 }] }), 'panorama/1').obj.children[0] as THREE.Mesh).geometry, { far, stands, position } = g.attributes;
     for (let i = 0; i < far.count; i++) { const l = Math.hypot(stands.getX(i), stands.getY(i), stands.getZ(i)); assert.ok(far.getZ(i) > 0 && relief ? Math.abs(l - 1) < 1e-4 : l === 0, `${rough} at ${position.getY(i)}: ${l}`); }

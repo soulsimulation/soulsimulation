@@ -17,7 +17,7 @@ export type Relief = {
 };
 /** Ranges less cut than this are walls: they have no valleys to show. */
 export const WALL = 0.1;
-const DEG = Math.PI / 180, STEP_DEG = 0.25;
+const DEG = Math.PI / 180;
 
 /** Places of a lattice in a shuffled order, and a value for each: looked up, not worked out, as a range asks a hundred thousand times. */
 const ORDER = new Uint8Array(512), VALUE = new Float32Array(256);
@@ -34,14 +34,18 @@ function noise(x: number, y: number, s: number): number {
 const crested = (x: number, y: number, s: number) => 1 - Math.abs(2 * noise(x, y, s) - 1);
 const ease = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-/** `body`: how high the range stands at a bearing, metres, without its peaks and notches. `mean`: the height its crest has on average. */
-export function reliefOf(r: Rising, body: (bearing: number) => number, mean: number): Relief {
-  const columns = Math.max(8, Math.ceil((r.to - r.from) / STEP_DEG)) + 1, rows = r.front ? 6 : 10, along = ((r.to - r.from) * DEG * r.d) / (columns - 1);
+/** `line`: the crest that the world's page draws, metres at even steps from the first bearing to the last. It stays as it is, on every
+ *  device the same mountains; the relief is what lies under it. */
+export function reliefOf(r: Rising, line: Float32Array): Relief {
+  const columns = line.length, rows = r.front ? 6 : 10, along = ((r.to - r.from) * DEG * r.d) / (columns - 1);
   const DEEP = r.front ? 14 : 28, wide = r.h * (r.front ? 5 : 3.6), into = wide / (DEEP - 1), size = Math.max(1100, r.h * 1.35);   // `size`: metres from one great spur to the next
   const H = new Float32Array(columns * DEEP), R = new Float32Array(columns * DEEP), S = new Float32Array(columns * DEEP), crest = new Float32Array(columns), eye = r.h * 0.2;   // looked at from a little above the plain
   const cut = Math.min(0.9, 0.36 + r.rough * 1.1);
+  // the mountains' bodies follow the crest without its teeth: each of those would run down to the foot as a fold, like a curtain
+  const reach = Math.max(1, Math.round((r.h * 0.45) / along)), body = new Float32Array(columns); let sum = 0;
+  for (let c = -reach; c < columns; c++) { if (c + reach < columns) sum += line[c + reach]; if (c > reach) sum -= line[c - reach - 1]; if (c >= 0) body[c] = sum / (Math.min(columns - 1, c + reach) - Math.max(0, c - reach) + 1); }
   for (let c = 0; c < columns; c++) {
-    const tall = body(r.from + ((r.to - r.from) * c) / (columns - 1)), X = (c * along) / size;
+    const tall = body[c], X = (c * along) / size;
     for (let k = 0; k < DEEP; k++) {
       const s = k / (DEEP - 1), Z = (k * into) / size, bend = 1.5 * (noise(X * 0.7, Z * 0.9, r.seed + 5) - 0.5), x = X + bend, z = Z - 0.5 * bend;
       // great spurs run down towards the eye, lesser ones branch off them, and with every size smaller the cuts are finer
@@ -52,16 +56,16 @@ export function reliefOf(r: Rising, body: (bearing: number) => number, mean: num
       if (k) crest[c] = Math.max(crest[c], S[o] = (y - eye) / (1 + (k * into) / r.d) + eye);   // S: how high it stands in the picture
     }
   }
-  let sum = 0; for (let c = 0; c < columns; c++) sum += crest[c];
-  const grow = sum > 0 ? (mean * columns) / sum : 1;   // as high as the world says
+  let has = 0, wants = 0; for (let c = 0; c < columns; c++) { has += crest[c]; wants += line[c]; }
+  const grow = has > 0 ? wants / has : 1, rest = line.map((y, c) => y - crest[c] * grow);   // `rest`: what each column is short of the crest it has to meet, or over it
   const n = columns * rows, out: Relief = { columns, rows, up: new Float32Array(n), along: new Float32Array(n), into: new Float32Array(n), deep: new Float32Array(n), high: new Float32Array(n), ridge: new Float32Array(n) };
   for (let c = 0; c < columns; c++) {
-    const o = c * DEEP, left = Math.max(0, c - 1) * DEEP, right = Math.min(columns - 1, c + 1) * DEEP, across = grow / (((right - left) / DEEP) * along);
+    const o = c * DEEP, left = Math.max(0, c - 1) * DEEP, right = Math.min(columns - 1, c + 1) * DEEP, wide2 = ((right - left) / DEEP) * along, across = grow / wide2, tooth = (rest[right / DEEP] - rest[left / DEEP]) / wide2;
     for (let j = 0, k = 1; j < rows; j++) {
       const want = (crest[c] * j) / (rows - 1); while (k < DEEP - 1 && S[o + k] < want) k++;   // the first ground that reaches so high is what the eye meets
-      const p = k - 1, low = S[o + p], t = S[o + k] > low ? Math.max(0, Math.min(1, (want - low) / (S[o + k] - low))) : 1, u = 1 - t, i = c * rows + j, a = Math.max(0, p - 1), b = Math.min(DEEP - 1, k + 1);
-      out.up[i] = want * grow; out.deep[i] = (p + t) / (DEEP - 1); out.high[i] = ((H[o + p] * u + H[o + k] * t) * grow) / r.h; out.ridge[i] = R[o + p] * u + R[o + k] * t;
-      out.along[i] = across * ((H[right + p] - H[left + p]) * u + (H[right + k] - H[left + k]) * t);
+      const p = k - 1, low = S[o + p], t = S[o + k] > low ? Math.max(0, Math.min(1, (want - low) / (S[o + k] - low))) : 1, u = 1 - t, i = c * rows + j, f = j / (rows - 1), a = Math.max(0, p - 1), b = Math.min(DEEP - 1, k + 1);
+      out.up[i] = line[c] * f; out.deep[i] = (p + t) / (DEEP - 1); out.high[i] = ((H[o + p] * u + H[o + k] * t) * grow) / r.h; out.ridge[i] = R[o + p] * u + R[o + k] * t;
+      out.along[i] = across * ((H[right + p] - H[left + p]) * u + (H[right + k] - H[left + k]) * t) + tooth * f * f;   // the crest's teeth end within the upper slope
       out.into[i] = (grow / into) * (((H[o + k] - H[o + a]) / (k - a)) * u + ((H[o + b] - H[o + p]) / (b - p)) * t);
     }
   }
