@@ -112,8 +112,9 @@ struct StepBack {
 /// goal), and how many times one that ends further off is sent again, while bodies move off its way, before it answers
 /// `walk.stopped-short`.
 pub const STOPPED_SHORT_MM: u64 = 400;
-/// #7115: how near a point another body holds a walker the never-stuck ladder gave up on must stand for its walk to be
-/// done as near as the crowd allows, mm: beside that body, within a pace and a body's room of the point.
+/// How near a point another body has taken a walker must stand to be beside that body, mm: within a pace and a body's room
+/// of the point. Its walk is done as near as the crowd allows there, though the never-stuck ladder gave it up (#7115) or
+/// nobody can stand on the point itself (#10036).
 const HELD_BESIDE_MM: u64 = 1_500;
 pub const WALK_AGAIN: u8 = 6;
 /// How near its point another body stands to be named as the one that held a walk off it (A2-4), µm: two rings of the
@@ -2673,6 +2674,12 @@ impl Bodies {
     /// both are standard. A body only walking past, or holding or standing on a place farther off (a ring out), has not
     /// taken it. The nearest such body; the smaller id of two as near.
     fn taken_by(&self, body: Id, node: Id, p: Vec3) -> Option<Id> {
+        self.taken_at(body, node, p).map(|(by, _)| by)
+    }
+
+    /// [`Self::taken_by`], and the place that body has by the point, µm in `node`'s frame: its granted place or where it
+    /// stands, the nearer.
+    fn taken_at(&self, body: Id, node: Id, p: Vec3) -> Option<(Id, Vec3)> {
         let size = |b: Id| {
             self.runner
                 .controller
@@ -2727,10 +2734,27 @@ impl Bodies {
             .chain(still)
             .filter_map(|(b, q)| {
                 let d = gap(q);
-                (d < room(size(b))).then_some((d, b))
+                (d < room(size(b))).then_some((d, b, q))
             })
-            .min()
-            .map(|(_, b)| b)
+            .min_by_key(|(d, b, _)| (*d, *b))
+            .map(|(_, b, q)| (b, q))
+    }
+
+    /// Whether `body` stands beside the one that has taken point `p` of node `node` (µm, [`Self::taken_at`]): within
+    /// [`HELD_BESIDE_MM`] of the point, on ground from which its walk may reach that one's place (`View::stand_reached`).
+    /// Asked of that place and not of the point: by a counter or a wall nobody can stand on the point itself, and
+    /// whoever was sent there stands a little off it.
+    fn beside_taken(&self, body: Id, node: Id, p: Vec3) -> bool {
+        self.gap_to(body, node, p)
+            .is_some_and(|mm| mm <= HELD_BESIDE_MM)
+            && self
+                .taken_at(body, node, p)
+                .zip(self.pose(body))
+                .is_some_and(|((_, place), from)| {
+                    self.town
+                        .view_for(body)
+                        .is_ok_and(|v| v.stand_reached(node, place, from).is_some())
+                })
     }
 
     /// The other body standing nearest point `p` of node `node` (µm), within [`HELD_OFF_NEAR`] of it on the plan: the
@@ -3796,28 +3820,15 @@ impl Bodies {
                     None => Err("claim-taken".to_owned()),
                 };
                 // #7115: a walk to a point that the never-stuck ladder ends `goal-unreachable` while another body holds
-                // that point ([`Self::taken_by`]: at rest there, or granted a place there), the walker held beside it
-                // ([`HELD_BESIDE_MM`]) on ground from which its walk may reach where that body stands
-                // (`View::stand_reached`, as #5619's crowd below asks of the point; the point itself may be no ground
-                // to stand on, by a counter), is done as near as the crowd allows (A2-4), at once: the way on is the other
-                // body, so it is not sent again. The point as its goal reads it: on the level the walk went to (a raised
-                // floor's, #5596).
+                // that point, the walker held beside it ([`Self::beside_taken`]), is done as near as the crowd allows
+                // (A2-4), at once: the way on is the other body, so it is not sent again. The point as its goal reads it:
+                // on the level the walk went to (a raised floor's, #5596).
                 let mut held = false;
                 if matches!(&how, Err(n) if n == "goal-unreachable")
                     && self.runner.controller.carrying(body).is_none()
                     && let Some(&(t, Some(p))) = self.walked_to.get(&id)
                     && let Ok(to) = self.goal(world, body, t, Some(p))
-                    && let Some(holder) = self.taken_by(body, to.node, to.point())
-                    && self
-                        .gap_to(body, to.node, to.point())
-                        .is_some_and(|mm| mm <= HELD_BESIDE_MM)
-                    && let Some(from) = self.pose(body)
-                    && let Some((on, there)) = self.pose(holder)
-                    && on == to.node
-                    && self
-                        .town
-                        .view_for(body)
-                        .is_ok_and(|v| v.stand_reached(on, there, from).is_some())
+                    && self.beside_taken(body, to.node, to.point())
                 {
                     self.short.insert(id);
                     held = true;
@@ -3946,18 +3957,20 @@ impl Bodies {
                     // Held off its point by others (A2-4): ended short as near as the crowd allows, or at the place it
                     // was granted while another body has taken the point (#5619, [`Self::taken_by`]: its place is
                     // there, or it stands there at rest; one walking past does not count) and the point itself is
-                    // ground it may stand on and reach, clear of every doorway and stair (`View::stand_reached`).
+                    // ground it may stand on and reach, clear of every doorway and stair (`View::stand_reached`), or
+                    // it stands beside that body ([`Self::beside_taken`]: also where nobody can stand on the point).
                     // Done as near as the crowd allows, never `walk.stopped-short`.
                     let crowd =
                         self.short.contains(&id)
                             || (self.runner.granted.get(&body).is_some_and(|g| {
                                 self.gap_to(body, t, *g).is_some_and(|mm| mm <= 50)
-                            }) && self.taken_by(body, t, p).is_some()
-                                && self.pose(body).is_some_and(|from| {
-                                    self.town
-                                        .view_for(body)
-                                        .is_ok_and(|v| v.stand_reached(t, p, from).is_some())
-                                }));
+                            }) && (self.beside_taken(body, t, p)
+                                || self.taken_by(body, t, p).is_some()
+                                    && self.pose(body).is_some_and(|from| {
+                                        self.town
+                                            .view_for(body)
+                                            .is_ok_and(|v| v.stand_reached(t, p, from).is_some())
+                                    })));
                     if crowd {
                         self.short.insert(id);
                     }
