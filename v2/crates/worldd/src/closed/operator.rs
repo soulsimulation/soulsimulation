@@ -180,8 +180,8 @@ const BODY: &str = "souls:body";
 
 /// Whether `id` is a Soul's body, or was one's.
 fn is_body(tree: &Tree, id: Id) -> bool {
-    let kind = tree.handle(id).and_then(|h| tree.node(h)).map(|n| n.kind());
-    kind.is_some_and(|k| plain(k.as_str()) == BODY) || soul_of(tree, id) != id
+    let node = tree.handle(id).and_then(|h| tree.node(h));
+    node.is_some_and(|n| plain(n.kind().as_str()) == BODY) || soul_of(tree, id) != id
 }
 
 /// `id` and what it is in, the nearest first.
