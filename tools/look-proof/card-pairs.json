@@ -795,5 +795,133 @@
    "copies": "(()=>{let s=__soulsEntity.layer.group;while(s.parent)s=s.parent;const out=[];s.traverse(o=>{if(o.name==='Derived static cell'&&o.visible){const b=o.geometry.boundingBox;out.push([o.material.name,Math.round(b.max.x-b.min.x),+(b.max.y-b.min.y).toFixed(1),Math.round(b.max.z-b.min.z),o.geometry.attributes.position.count,o.material.side,o.material.roughness])}});return out.filter(x=>x[1]>60||x[3]>60)})()",
    "keys": "JSON.stringify(Object.keys(__soulsEntity).filter(k=>/batch/i.test(k)).map(k=>[k,typeof __soulsEntity[k]]))"
   }
+ },
+ "rock17": {
+  "hour": "17:10",
+  "arms": {
+   "rock": "here"
+  },
+  "views": [
+   {
+    "name": "r2",
+    "eye": [
+     -23.69,
+     -1.0,
+     -40.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r5",
+    "eye": [
+     -22.8,
+     -0.6,
+     -43.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r15",
+    "eye": [
+     -20.05,
+     -0.5,
+     -52.4
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "back5",
+    "eye": [
+     -28.4,
+     -0.7,
+     -35.6
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   }
+  ]
+ },
+ "rock12": {
+  "hour": "12:00",
+  "arms": {
+   "rock": "here"
+  },
+  "views": [
+   {
+    "name": "r2",
+    "eye": [
+     -23.69,
+     -1.0,
+     -40.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r5",
+    "eye": [
+     -22.8,
+     -0.6,
+     -43.2
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "r15",
+    "eye": [
+     -20.05,
+     -0.5,
+     -52.4
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   },
+   {
+    "name": "back5",
+    "eye": [
+     -28.4,
+     -0.7,
+     -35.6
+    ],
+    "at": [
+     -24.25,
+     -1.6,
+     -38.34
+    ],
+    "fov": 45
+   }
+  ]
  }
 }
