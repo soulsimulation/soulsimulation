@@ -266,11 +266,12 @@ float groundSparkle = 0.0, groundTouch = 0.0, groundDusty = 1.0; vec3 groundToSu
   roughnessFactor = mix( 0.96, 0.84, gDark );
 
   // a few grains are little mirrors: each faces its own way and flashes when the sun, the grain and the eye line up
-  float gNear = smoothstep( 0.012, 0.002, gPixel ) * uGroundMore.x * ( 0.25 + 0.75 * gDark );
+  float gNear = smoothstep( 0.012, 0.002, gPixel ) * uGroundMore.x * ( 0.10 + 0.90 * gDark ); // dust has none
   if ( gNear > 0.0 ) {
     vec2 cell = floor( gp * 260.0 ); vec3 r = fract( sin( vec3( dot( cell, vec2( 127.1, 311.7 ) ), dot( cell, vec2( 269.5, 183.3 ) ), dot( cell, vec2( 419.2, 371.9 ) ) ) ) * 43758.5453 );
     vec3 facet = normalize( vec3( r.x - 0.5, 0.55, r.y - 0.5 ) ), half_ = normalize( uGroundSun + normalize( cameraPosition - gP ) );
-    groundSparkle = gNear * step( 0.93, r.z ) * ( 0.3 + 0.7 * fract( r.z * 57.0 ) ) * smoothstep( 0.3, 0.7, soft.x ) * smoothstep( 0.972, 0.996, dot( facet, half_ ) );
+    groundSparkle = gNear * step( 0.97, r.z ) * ( 1.0 - smoothstep( 0.14, 0.14 + max( 0.10, 260.0 * gPixel ), length( fract( gp * 260.0 ) - 0.5 ) ) ) * // a grain is a point of a millimetre, not a square of four
+       ( 0.3 + 0.7 * fract( r.z * 57.0 ) ) * smoothstep( 0.3, 0.7, soft.x ) * smoothstep( 0.972, 0.996, dot( facet, half_ ) );
   }
 }` + DUSTY_ON;
 /** With the sun's share of light known (shadows and all), the flashing grains. */
