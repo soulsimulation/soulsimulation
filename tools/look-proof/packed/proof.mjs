@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-const { values: o } = parseArgs({ options: { out: { type: 'string' }, only: { type: 'string' }, times: { type: 'boolean', default: false }, files: { type: 'string' } } });
+const { values: o } = parseArgs({ options: { out: { type: 'string' }, only: { type: 'string' }, times: { type: 'boolean', default: false }, files: { type: 'string' }, tries: { type: 'string', default: '' } } });   // --tries 0,1,4: the same with so many groupings tried
 const root = join(import.meta.dirname, '../../..'), out = resolve(o.out); mkdirSync(out, { recursive: true });
 const { browsersPath, resolvePlaywright, launchArgs } = await import(join(root, 'tools/playtest/lib/platform.mjs'));
 const LM = 'worlds/littlemartians-two/assets/', CORE = 'worlds/core-assets/';
@@ -21,8 +21,8 @@ for (const [name, path] of Object.entries(FILES)) {
   for (const kind of Object.keys(CAP)) { const mine = [...use].filter(([, k]) => k === kind).map(([i]) => i).sort((p, q) => bytesOf(q).length - bytesOf(p).length); for (const i of kind === 'color' ? [...new Set([mine[0], ...(name === 'camp' ? [97] : [])])] : mine.slice(0, 1)) { if (i === undefined) continue; const id = `${name}-${kind}${i === 97 ? '-edge' : ''}`; data.set(id, [bytesOf(i), j.images[i].mimeType]); jobs.push({ id, kind, cap: CAP[kind] }); } }
 }
 const code = stripTypeScriptTypes(readFileSync(join(root, 'apps/web/src/gen-mesh/pack-on-card.ts'), 'utf8'));
-const inPage = async (jobs, times) => {
-  const { CardPacker, PACKED_FORMAT, levelsOf } = await import('/pack.js'), canvas = new OffscreenCanvas(16, 16), gl = canvas.getContext('webgl2', { powerPreference: 'high-performance' }), packer = new CardPacker(gl);
+const inPage = async (jobs, times, tries) => {
+  const { CardPacker, PACKED_FORMAT, levelsOf } = await import('/pack.js'), canvas = new OffscreenCanvas(16, 16), gl = canvas.getContext('webgl2', { powerPreference: 'high-performance' }), packer = new CardPacker(gl), packers = { bc7: packer, bc5: packer }; for (const n of tries) packers['bc7/' + n] = new (await import('/pack.js?' + n)).CardPacker(gl);
   const dbg = gl.getExtension('WEBGL_debug_renderer_info'), said = { card: dbg && gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL), reads: { bc7: packer.reads('bc7'), bc5: packer.reads('bc5'), astc: !!gl.getExtension('WEBGL_compressed_texture_astc'), etc: !!gl.getExtension('WEBGL_compressed_texture_etc') }, errors: [], rows: [] };
   const err = (at) => { for (let e; (e = gl.getError());) said.errors.push(`${at}: 0x${e.toString(16)}`); }; err('start');
   const prog = (f) => { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, '#version 300 es\nvoid main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}'], [gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;' + f]]) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); gl.attachShader(p, x); } gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p)); return p; };
@@ -40,9 +40,9 @@ const inPage = async (jobs, times) => {
     if (k < 1) bmp = await createImageBitmap(bmp, { resizeWidth: Math.round(bmp.width * k), resizeHeight: Math.round(bmp.height * k), resizeQuality: 'high', premultiplyAlpha: 'none' });
     const w = bmp.width, h = bmp.height, levels = levelsOf(w, h), shown = job.kind === 'color', row = { id: job.id, w, h, ways: {} }; said.rows.push(row); if (w % 4 || h % 4) { row.left = 'not a multiple of 4'; continue; }
     const from = plain(bmp, w, h, levels, shown); err(job.id + ' plain');
-    for (const p of job.kind === 'normal' ? ['bc7', 'bc5'] : ['bc7']) {
-      if (!packer.reads(p)) continue; const to = room(p, w, h, levels, shown); err(job.id + ' room ' + p); packer.pack(p, from, to, w, h, levels, shown); err(job.id + ' pack ' + p);
-      const r = (row.ways[p] = { levels: [] });
+    for (const way of job.kind === 'normal' ? ['bc7', 'bc5'] : Object.keys(packers).filter((x) => x !== 'bc5')) {
+      const p = way.slice(0, 3), packer = packers[way]; if (!packer.reads(p)) continue; const to = room(p, w, h, levels, shown); err(job.id + ' room ' + p); packer.pack(p, from, to, w, h, levels, shown); err(job.id + ' pack ' + p);
+      const r = (row.ways[way] = { levels: [] });
       for (let l = 0; l < levels; l++) {
         const W = Math.max(1, w >> l), H = Math.max(1, h >> l), a = read(from, l, W, H, shown, false), b = read(to, l, W, H, shown, p === 'bc5'); let e = 0, ea = 0, deg = 0, n = W * H, worst = 0; const sum = [0, 0, 0], bl = new Float64Array(Math.ceil(W / 4) * Math.ceil(H / 4));
         for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const q = (y * W + x) * 4; if (job.kind === 'normal') { const v = (d) => { const s = [d[q] / 127.5 - 1, d[q + 1] / 127.5 - 1, d[q + 2] / 127.5 - 1], m = Math.hypot(...s) || 1; return s.map((c) => c / m); }, u = v(a), t = v(b), g = Math.acos(Math.min(1, u[0] * t[0] + u[1] * t[1] + u[2] * t[2])) * 57.29578; deg += g; bl[(y >> 2) * Math.ceil(W / 4) + (x >> 2)] += g; } else { let s = 0; for (let c = 0; c < 3; c++) { const d = b[q + c] - a[q + c]; s += d * d; sum[c] += d; } e += s; ea += (b[q + 3] - a[q + 3]) ** 2; bl[(y >> 2) * Math.ceil(W / 4) + (x >> 2)] += s; } }
@@ -66,19 +66,19 @@ const inPage = async (jobs, times) => {
   }
   if (times) {   // the card's own clock where there is one, else a long row of packings from start to end
     const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'); said.times = { clock: !!ext, rows: [] };
-    for (let k = 0; k < 9; k++) for (const p of ['upload', 'bc7', 'bc5']) { if (p !== 'upload' && !packer.reads(p)) continue; const N = 12, froms = [plain(f.bmp, f.w, f.h, f.levels, f.shown)], to = p === 'upload' ? null : room(p, f.w, f.h, f.levels, f.shown), qn = ext && gl.createQuery(); await done(); if (qn) gl.beginQuery(ext.TIME_ELAPSED_EXT, qn); const t0 = performance.now(); for (let i = 0; i < N; i++) if (p === 'upload') froms.push(plain(f.bmp, f.w, f.h, f.levels, f.shown)); else packer.pack(p, froms[0], to, f.w, f.h, f.levels, f.shown); const calls = performance.now() - t0; if (qn) gl.endQuery(ext.TIME_ELAPSED_EXT); await done(); const all = performance.now() - t0; let card = null; if (qn) { for (let i = 0; i < 200 && !gl.getQueryParameter(qn, gl.QUERY_RESULT_AVAILABLE); i++) await new Promise((r) => setTimeout(r, 5)); card = gl.getParameter(ext.GPU_DISJOINT_EXT) ? null : gl.getQueryParameter(qn, gl.QUERY_RESULT) / 1e6 / N; } said.times.rows.push({ p, callsMs: calls / N, allMs: all / N, cardMs: card }); for (const x of froms) gl.deleteTexture(x); if (to) gl.deleteTexture(to); }
+    for (let k = 0; k < 9; k++) for (const way of ['upload', ...Object.keys(packers)]) { const p = way.slice(0, 3), packer = packers[way]; if (packer && !packer.reads(p)) continue; const N = 12, froms = [plain(f.bmp, f.w, f.h, f.levels, f.shown)], to = way === 'upload' ? null : room(p, f.w, f.h, f.levels, f.shown), qn = ext && gl.createQuery(); await done(); if (qn) gl.beginQuery(ext.TIME_ELAPSED_EXT, qn); const t0 = performance.now(); for (let i = 0; i < N; i++) if (way === 'upload') froms.push(plain(f.bmp, f.w, f.h, f.levels, f.shown)); else packer.pack(p, froms[0], to, f.w, f.h, f.levels, f.shown); const calls = performance.now() - t0; if (qn) gl.endQuery(ext.TIME_ELAPSED_EXT); await done(); const all = performance.now() - t0; let card = null; if (qn) { for (let i = 0; i < 200 && !gl.getQueryParameter(qn, gl.QUERY_RESULT_AVAILABLE); i++) await new Promise((r) => setTimeout(r, 5)); card = gl.getParameter(ext.GPU_DISJOINT_EXT) ? null : gl.getQueryParameter(qn, gl.QUERY_RESULT) / 1e6 / N; } said.times.rows.push({ p: way, callsMs: calls / N, allMs: all / N, cardMs: card }); for (const x of froms) gl.deleteTexture(x); if (to) gl.deleteTexture(to); }
   }
   err('end'); return said;
 };
-const server = createServer((q, r) => { const u = q.url.slice(1), hit = data.get(decodeURIComponent(u)); if (hit) { r.setHeader('content-type', hit[1]); r.end(hit[0]); } else if (u === 'pack.js') { r.setHeader('content-type', 'text/javascript'); r.end(code); } else { r.setHeader('content-type', 'text/html'); r.end('<!doctype html><title>proof</title>'); } });
+const server = createServer((q, r) => { const u = q.url.slice(1), hit = data.get(decodeURIComponent(u)); if (hit) { r.setHeader('content-type', hit[1]); r.end(hit[0]); } else if (u.startsWith('pack.js')) { r.setHeader('content-type', 'text/javascript'); const n = u.split('?')[1]; r.end(n ? code.replace(/#define TRIES \d+/, `#define TRIES ${Math.max(1, +n)}`).replace(/#define ENOUGH [\d.]+/, (x) => (n === '0' ? '#define ENOUGH 1e30' : x)) : code); } else { r.setHeader('content-type', 'text/html'); r.end('<!doctype html><title>proof</title>'); } });
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok)); browsersPath(); let browser; const end = setTimeout(() => { console.log('ended after 170 s'); process.exit(3); }, 170_000);
 try {
   browser = await resolvePlaywright().chromium.launch({ args: [...launchArgs().args, ...(o.times ? ['--enable-webgl-developer-extensions'] : [])] });
   const page = await browser.newPage(); page.on('console', (m) => console.log('page:', m.text().slice(0, 400))); page.on('pageerror', (e) => console.log('page error', String(e).slice(0, 400)));
-  await page.goto(`http://127.0.0.1:${server.address().port}/`); const said = await page.evaluate(`(${inPage})(${JSON.stringify(jobs)}, ${o.times})`);
-  for (const r of said.rows) for (const [p, x] of Object.entries(r.ways)) { x.crop.forEach((c, i) => writeFileSync(join(out, `${r.id}-${p}-${i ? 'packed' : 'plain'}.png`), Buffer.from(c, 'base64'))); delete x.crop; }
+  await page.goto(`http://127.0.0.1:${server.address().port}/`); const said = await page.evaluate(`(${inPage})(${JSON.stringify(jobs)}, ${o.times}, ${JSON.stringify(o.tries.split(',').filter(Boolean))})`);
+  for (const r of said.rows) for (const [p, x] of Object.entries(r.ways)) { x.crop.forEach((c, i) => writeFileSync(join(out, `${r.id}-${p.replace('/', '-')}-${i ? 'packed' : 'plain'}.png`), Buffer.from(c, 'base64'))); delete x.crop; }
   writeFileSync(join(out, 'proof.json'), JSON.stringify(said, null, 1)); console.log('card', said.card, JSON.stringify(said.reads)); console.log('errors', JSON.stringify(said.errors.slice(0, 12)));
   for (const r of said.rows) console.log(r.id.padEnd(22), `${r.w}x${r.h}`, r.left ?? '', ...Object.entries(r.ways).map(([p, x]) => p + ' ' + JSON.stringify(x.levels[0]) + ' steps ' + x.levels.map((l) => l.dB ?? l.degrees).join(' ')));
-  console.log('slow thing', said.slowMs, 'ms'); for (const x of said.waits) console.log(JSON.stringify(x)); if (said.times) console.log(JSON.stringify(said.times));
+  console.log('slow thing', said.slowMs, 'ms'); for (const x of said.waits) console.log(JSON.stringify(x)); if (said.times) { const by = {}; for (const x of said.times.rows) (by[x.p] ??= []).push(x); for (const [p, l] of Object.entries(by)) { const mid = (k) => l.map((x) => x[k] ?? NaN).sort((a, b) => a - b)[l.length >> 1]?.toFixed(2); console.log('time', p, 'card', mid('cardMs'), 'start to end', mid('allMs'), 'calls', mid('callsMs')); } }
 } finally { clearTimeout(end); server.close(); await Promise.race([browser?.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]); }
 process.exit();

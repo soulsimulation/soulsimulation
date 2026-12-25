@@ -2,9 +2,8 @@
 // packed (#10595): a quarter of the memory at the same size, no other download. For each 4 x 4 points a fragment shader
 // works out the 16 bytes of the block and draws them as one point of whole numbers (RGBA32UI); that drawing is copied
 // into a buffer on the card and taken from there as the packed picture. Nothing is read back by the page.
-//   bc7: colour, roughness and the like. Mode 6 only: one line through the block's colours (ends of 7 bits and one shared
-//        last bit), 16 steps on it. Good for whatever is one line in 4 x 4 points, poor for fine writing in several
-//        colours, so somebody measures first.
+//   bc7: colour, roughness and the like. One line through the block's colours, 16 steps on it (mode 6); where that is not
+//        close enough, two groups of points with a line of 8 steps each (mode 1). Others of its 8 modes are not used.
 //   bc5: directions (normal maps): x and y apart, 8 steps each; three works out z for this format.
 // Raw WebGL2, no imports: tools/look-proof/packed/proof.mjs runs the same file in an empty page.
 // Uploads from a buffer: https://registry.khronos.org/webgl/specs/latest/2.0/ (compressedTexSubImage2D with an offset);
@@ -24,7 +23,11 @@ vec4 point( int i ) {
 	if ( shown ) c.rgb = mix( c.rgb * 12.92, 1.055 * pow( max( c.rgb, vec3( 0.0031308 ) ), vec3( 1.0 / 2.4 ) ) - 0.055, step( 0.0031308, c.rgb ) );
 	return round( c * 255.0 );
 }`;
+/** Two groups are tried where one line is off by more than this (sum of squares over the block's 16 points and their channels:
+ *  48 is one number in 255 each), with the most promising of the 64 groupings. */
 const BC7 = HEAD + `
+#define ENOUGH 24.0
+#define TRIES 2
 vec4 p[ 16 ]; uint at[ 16 ];
 const float W[ 16 ] = float[]( 0., 4., 9., 13., 17., 21., 26., 30., 34., 38., 43., 47., 51., 55., 60., 64. );
 // the nearest end a block can hold: 7 bits a channel, and one last bit for all four
@@ -33,13 +36,14 @@ vec4 end( vec4 e ) {
 	vec4 a = clamp( round( e * 0.5 ), 0.0, 127.0 ) * 2.0, b = clamp( round( ( e - 1.0 ) * 0.5 ), 0.0, 127.0 ) * 2.0 + 1.0;
 	return dot( a - e, a - e ) <= dot( b - e, b - e ) ? a : b;
 }
-void main() {
+// one line through all 16 points: mode 6
+float one( out uvec4 o ) {
 	vec4 mean = vec4( 0.0 );
-	for ( int i = 0; i < 16; i ++ ) { p[ i ] = point( i ); mean += p[ i ]; }
+	for ( int i = 0; i < 16; i ++ ) mean += p[ i ];
 	mean /= 16.0;
 	mat4 c = mat4( 0.0 );
 	for ( int i = 0; i < 16; i ++ ) { vec4 d = p[ i ] - mean; c += outerProduct( d, d ); }
-	// the line along which the block's colours differ most, from the column that has most of it
+	// the line along which the colours differ most, from the column that has most of it
 	vec4 own = vec4( c[ 0 ][ 0 ], c[ 1 ][ 1 ], c[ 2 ][ 2 ], c[ 3 ][ 3 ] );
 	float top = max( max( own.x, own.y ), max( own.z, own.w ) );
 	vec4 v = own.x == top ? c[ 0 ] : own.y == top ? c[ 1 ] : own.z == top ? c[ 2 ] : c[ 3 ];
@@ -64,9 +68,83 @@ void main() {
 	}
 	if ( at[ 0 ] > 7u ) { vec4 t = A; A = B; B = t; for ( int i = 0; i < 16; i ++ ) at[ i ] = 15u - at[ i ]; }   // the first point's step has 3 bits
 	uvec4 u = uvec4( A ), w = uvec4( B ), u7 = u >> 1, w7 = w >> 1;
-	block = uvec4( 64u | u7.r << 7 | w7.r << 14 | u7.g << 21 | w7.g << 28, w7.g >> 4 | u7.b << 3 | w7.b << 10 | u7.a << 17 | w7.a << 24 | u.r << 31, ( w.r & 1u ) | at[ 0 ] << 1, 0u );
-	for ( int i = 1; i < 8; i ++ ) block.z |= at[ i ] << ( 4 * i );
-	for ( int i = 8; i < 16; i ++ ) block.w |= at[ i ] << ( 4 * ( i - 8 ) );
+	o = uvec4( 64u | u7.r << 7 | w7.r << 14 | u7.g << 21 | w7.g << 28, w7.g >> 4 | u7.b << 3 | w7.b << 10 | u7.a << 17 | w7.a << 24 | u.r << 31, ( w.r & 1u ) | at[ 0 ] << 1, 0u );
+	for ( int i = 1; i < 8; i ++ ) o.z |= at[ i ] << ( 4 * i );
+	for ( int i = 8; i < 16; i ++ ) o.w |= at[ i ] << ( 4 * ( i - 8 ) );
+	return best;
+}
+// two groups of points, a line through each: mode 1. Which points are the second group (bit i: point i), and which of them
+// has the shorter step
+const uint GROUP[ 64 ] = uint[]( 52428u, 34952u, 61166u, 60616u, 51328u, 65260u, 65224u, 60544u, 51200u, 65516u, 65152u, 59392u, 65512u, 65280u, 65520u, 61440u, 63248u, 142u, 28928u, 2254u, 140u, 29456u, 12544u, 36046u, 2188u, 12560u, 26214u, 13932u, 6120u, 4080u, 29070u, 14748u, 43690u, 61680u, 23130u, 13260u, 15420u, 21930u, 38550u, 42330u, 29646u, 5064u, 12876u, 15324u, 27030u, 49980u, 39270u, 1632u, 626u, 1252u, 20032u, 10016u, 51510u, 37740u, 14790u, 25500u, 37686u, 40134u, 33150u, 59160u, 52464u, 4044u, 30532u, 60962u );
+const int FIRST[ 64 ] = int[]( 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2, 8, 2, 2, 8, 8, 15, 2, 8, 2, 2, 8, 8, 2, 2, 15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6, 6, 2, 6, 8, 15, 15, 2, 2, 15, 15, 15, 15, 15, 2, 2, 15 );
+const float W3[ 8 ] = float[]( 0., 9., 18., 27., 37., 46., 55., 64. );
+// how far a group is from one line: all its spread but the part along its longest direction
+float beside( float n, vec3 s, vec3 own, vec3 mix3 ) {
+	if ( n < 2.5 ) return 0.0;
+	own -= s * s / n; mix3 -= s.xyz * s.yzx / n;   // xy, yz, zx
+	mat3 c = mat3( own.x, mix3.x, mix3.z, mix3.x, own.y, mix3.y, mix3.z, mix3.y, own.z );
+	vec3 v = own.x >= own.y && own.x >= own.z ? c[ 0 ] : own.y >= own.z ? c[ 1 ] : c[ 2 ];
+	for ( int k = 0; k < 3; k ++ ) { float m = max( max( abs( v.x ), abs( v.y ) ), abs( v.z ) ); if ( m <= 0.0 ) return 0.0; v = c * ( v / m ); }
+	return own.x + own.y + own.z - dot( v, c * v ) / max( dot( v, v ), 1e-9 );
+}
+void put( inout uvec4 o, uint v, int at, int bits ) { int k = at >> 5, s = at & 31; o[ k ] |= v << s; if ( s + bits > 32 ) o[ k + 1 ] |= v >> ( 32 - s ); }
+float two( int g, out uvec4 o ) {
+	uint second = GROUP[ g ]; float sum = 0.0; uint steps[ 16 ];
+	o = uvec4( 2u | uint( g ) << 2, 0u, 0u, 0u );
+	for ( int h = 0; h < 2; h ++ ) {
+		vec3 mean = vec3( 0.0 ); float n = 0.0;
+		for ( int i = 0; i < 16; i ++ ) if ( int( second >> i & 1u ) == h ) { mean += p[ i ].rgb; n ++; }
+		mean /= n; mat3 c = mat3( 0.0 );
+		for ( int i = 0; i < 16; i ++ ) if ( int( second >> i & 1u ) == h ) { vec3 d = p[ i ].rgb - mean; c += outerProduct( d, d ); }
+		vec3 v = c[ 0 ][ 0 ] >= c[ 1 ][ 1 ] && c[ 0 ][ 0 ] >= c[ 2 ][ 2 ] ? c[ 0 ] : c[ 1 ][ 1 ] >= c[ 2 ][ 2 ] ? c[ 1 ] : c[ 2 ];
+		for ( int k = 0; k < 5; k ++ ) { float l = length( v ); if ( l > 0.0 ) v = c * ( v / l ); }
+		float l = length( v ); if ( l > 0.0 ) v /= l;
+		float least = 0.0, most = 0.0;
+		for ( int i = 0; i < 16; i ++ ) if ( int( second >> i & 1u ) == h ) { float t = dot( p[ i ].rgb - mean, v ); least = min( least, t ); most = max( most, t ); }
+		vec3 a = mean + least * v, b = mean + most * v; float best = 1e20; uvec3 A = uvec3( 0u ), B = A; uint last = 0u, mine[ 16 ];
+		for ( int k = 0; k < 3; k ++ ) {
+			vec3 na = a, nb = b; float had = best;
+			for ( int q = 0; q < 2; q ++ ) {   // ends of 6 bits, one last bit for both
+				vec3 ka = clamp( round( ( clamp( a, 0.0, 255.0 ) * 127.0 / 255.0 - float( q ) ) * 0.5 ), 0.0, 63.0 ), kb = clamp( round( ( clamp( b, 0.0, 255.0 ) * 127.0 / 255.0 - float( q ) ) * 0.5 ), 0.0, 63.0 );
+				vec3 ea = ka * 2.0 + float( q ), eb = kb * 2.0 + float( q ); ea = ea * 2.0 + floor( ea / 64.0 ); eb = eb * 2.0 + floor( eb / 64.0 );
+				vec3 d = eb - ea, sa = vec3( 0.0 ), sb = vec3( 0.0 ); float dd = dot( d, d ), e = 0.0, aa = 0.0, ab = 0.0, bb = 0.0; uint now[ 16 ];
+				for ( int i = 0; i < 16; i ++ ) {
+					now[ i ] = 0u; if ( int( second >> i & 1u ) != h ) continue;
+					int s = dd > 0.0 ? int( clamp( round( dot( p[ i ].rgb - ea, d ) / dd * 7.0 ), 0.0, 7.0 ) ) : 0;
+					float w = W3[ s ] / 64.0; vec3 off = p[ i ].rgb - floor( ( ea * ( 64.0 - W3[ s ] ) + eb * W3[ s ] + 32.0 ) / 64.0 );
+					e += dot( off, off ); now[ i ] = uint( s );
+					aa += ( 1.0 - w ) * ( 1.0 - w ); ab += w * ( 1.0 - w ); bb += w * w; sa += ( 1.0 - w ) * p[ i ].rgb; sb += w * p[ i ].rgb;
+				}
+				if ( e < best ) { best = e; A = uvec3( ka ); B = uvec3( kb ); last = uint( q ); mine = now; float det = aa * bb - ab * ab; if ( det > 1e-4 ) { na = ( bb * sa - ab * sb ) / det; nb = ( aa * sb - ab * sa ) / det; } }
+			}
+			if ( best >= had || best == 0.0 ) break;
+			a = na; b = nb;
+		}
+		int short3 = h == 0 ? 0 : FIRST[ g ];
+		if ( mine[ short3 ] > 3u ) { uvec3 t = A; A = B; B = t; for ( int i = 0; i < 16; i ++ ) mine[ i ] = 7u - mine[ i ]; }
+		for ( int i = 0; i < 16; i ++ ) if ( int( second >> i & 1u ) == h ) steps[ i ] = mine[ i ];
+		for ( int k = 0; k < 3; k ++ ) { put( o, A[ k ], 8 + 24 * k + 12 * h, 6 ); put( o, B[ k ], 14 + 24 * k + 12 * h, 6 ); }
+		put( o, last, 80 + h, 1 ); sum += best;
+	}
+	int to = 82;
+	for ( int i = 0; i < 16; i ++ ) { int bits = i == 0 || i == FIRST[ g ] ? 2 : 3; put( o, steps[ i ], to, bits ); to += bits; }
+	return sum;
+}
+void main() {
+	bool solid = true;
+	for ( int i = 0; i < 16; i ++ ) { p[ i ] = point( i ); if ( p[ i ].a < 255.0 ) solid = false; }
+	float e = one( block );
+	if ( ! solid || e < ENOUGH ) return;
+	vec3 all = vec3( 0.0 ), own = vec3( 0.0 ), mixed = vec3( 0.0 );
+	for ( int i = 0; i < 16; i ++ ) { vec3 q = p[ i ].rgb - p[ 0 ].rgb; all += q; own += q * q; mixed += q.xyz * q.yzx; }
+	float least[ TRIES ]; int which[ TRIES ]; for ( int k = 0; k < TRIES; k ++ ) { least[ k ] = 1e20; which[ k ] = 0; }
+	for ( int g = 0; g < 64; g ++ ) {
+		uint m = GROUP[ g ]; vec3 s = vec3( 0.0 ), o = s, x = s; float n = 0.0;
+		for ( int i = 0; i < 16; i ++ ) if ( ( m >> i & 1u ) == 1u ) { vec3 q = p[ i ].rgb - p[ 0 ].rgb; s += q; o += q * q; x += q.xyz * q.yzx; n ++; }
+		float d = beside( n, s, o, x ) + beside( 16.0 - n, all - s, own - o, mixed - x );
+		int at = g; for ( int k = 0; k < TRIES; k ++ ) if ( d < least[ k ] ) { float t = least[ k ]; int w = which[ k ]; least[ k ] = d; which[ k ] = at; d = t; at = w; }
+	}
+	for ( int k = 0; k < TRIES; k ++ ) { uvec4 o; float d = two( which[ k ], o ); if ( d < e ) { e = d; block = o; } }
 }`;
 const BC5 = HEAD + `
 uvec2 one( float v[ 16 ] ) {
