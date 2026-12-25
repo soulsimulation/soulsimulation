@@ -193,17 +193,40 @@ const MAP_N = 64, MAP_CELL = .5, MAP_TILE = 32, MAP_SOFT = 2, BLOCK = 8, BLOCK_C
 /** Where things are built, from the space map (a world drawn by the new engine gives Broadcast no obstacles, only its
  *  open ground): each 8 m block with at least BLOCK_CELLS cells of hard cover standing STANDING cm or more above the
  *  ground, at the block's middle, with its top. */
-export function builtFromMap(tiles: Iterable<TileLike>): { p: [number, number, number]; top: number }[] {
-  const out: { p: [number, number, number]; top: number }[] = [], per = MAP_N / (BLOCK / MAP_CELL), count = new Int32Array(per * per), top = new Float32Array(per * per), ground = new Float32Array(per * per);
+type Built = { p: [number, number, number]; top: number };
+/** What each tile was found to hold: a tile is replaced whole when something on it changes, never written (space-map.ts
+ *  `Fixed`), so it is read once. And the cover arrays that say "nothing here" throughout, which bare tiles share. */
+const listed = new WeakMap<TileLike, readonly Built[]>(), bare = new WeakSet<Int16Array>(), NONE = 32767, NOTHING: readonly Built[] = [];
+const standsNothing = (bottom: Int16Array): boolean => {
+  if (bare.has(bottom)) return true;
+  for (let c = 0; c < bottom.length; c++) if (bottom[c] !== NONE) return false;
+  bare.add(bottom); return true;
+};
+/** #10665: with `until` (performance.now()) tiles not read before are read until then; null: not all of them yet, and it
+ *  goes on where it stopped the next time it is asked. */
+export function builtFromMap(tiles: Iterable<TileLike>): Built[];
+export function builtFromMap(tiles: Iterable<TileLike>, until: number): Built[] | null;
+export function builtFromMap(tiles: Iterable<TileLike>, until = Infinity): Built[] | null {
+  const out: Built[] = [], per = MAP_N / (BLOCK / MAP_CELL), count = new Int32Array(per * per), top = new Float32Array(per * per), ground = new Float32Array(per * per);
+  let read = 0;
   for (const t of tiles) {
-    count.fill(0); top.fill(-Infinity); ground.fill(0);
-    for (let j = 0; j < MAP_N; j++) for (let i = 0; i < MAP_N; i++) {
-      const c = j * MAP_N + i, b = Math.floor(j / (MAP_N / per)) * per + Math.floor(i / (MAP_N / per));
-      if (t.bottom[c] > t.top[c] || (t.flags[c] & MAP_SOFT) || t.top[c] - t.ground[c] < STANDING) continue;
-      count[b]++; if (t.base + t.top[c] / 100 > top[b]) top[b] = t.base + t.top[c] / 100; ground[b] += t.base + t.ground[c] / 100;
+    let built = listed.get(t);
+    if (!built) {
+      if (!bare.has(t.bottom) && read++ && performance.now() >= until) return null; // (one at least, so it always gets on)
+      built = NOTHING;
+      if (!standsNothing(t.bottom)) {
+        const here: Built[] = built = []; count.fill(0); top.fill(-Infinity); ground.fill(0);
+        for (let j = 0; j < MAP_N; j++) for (let i = 0; i < MAP_N; i++) {
+          const c = j * MAP_N + i, b = Math.floor(j / (MAP_N / per)) * per + Math.floor(i / (MAP_N / per));
+          if (t.bottom[c] > t.top[c] || (t.flags[c] & MAP_SOFT) || t.top[c] - t.ground[c] < STANDING) continue;
+          count[b]++; if (t.base + t.top[c] / 100 > top[b]) top[b] = t.base + t.top[c] / 100; ground[b] += t.base + t.ground[c] / 100;
+        }
+        for (let b = 0; b < per * per; b++) if (count[b] >= BLOCK_CELLS)
+          here.push({ p: [t.tx * MAP_TILE + ((b % per) + .5) * BLOCK, ground[b] / count[b], t.tz * MAP_TILE + (Math.floor(b / per) + .5) * BLOCK], top: top[b] });
+      }
+      listed.set(t, built);
     }
-    for (let b = 0; b < per * per; b++) if (count[b] >= BLOCK_CELLS)
-      out.push({ p: [t.tx * MAP_TILE + ((b % per) + .5) * BLOCK, ground[b] / count[b], t.tz * MAP_TILE + (Math.floor(b / per) + .5) * BLOCK], top: top[b] });
+    for (const b of built) out.push(b);
   }
   return out;
 }

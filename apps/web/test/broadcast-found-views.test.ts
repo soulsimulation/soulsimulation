@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { WorldBroadcast, openGroundScene, type StageLoader } from '../src/WorldBroadcast.ts';
+import * as views from '../src/camera/broadcast-views.ts';
+import { SpaceWorkerState } from '../src/camera/space-map/space-map.worker.ts';
+import { SpaceMap } from '../src/camera/space-map/space-map.ts';
+import { loaded } from './broadcast-stage-fake.ts';
+
+// #10665: the automatic camera looks for its found views a few ms a frame. The views are those a search in one go finds,
+// and a search the world changes under begins again.
+type Box = [x: number, z: number, wide: number, high: number];
+const houses: Box[] = [[0, 0, 9, 6], [3, 14, 8, 5], [60, 40, 10, 8], [66, 52, 7, 4], [-70, 30, 9, 7], [-60, 36, 9, 5], [-64, 44, 6, 3]];
+const obstacles = (boxes: Box[]) => ({ obstacles: boxes.map(([x, z, w, h], i) => ({ id: 'h' + i, obb: { c: [x, z], half: [w / 2, w / 2], yaw: 0 }, y0: 0, y1: h })) }) as never;
+
+/** What is drawn: the houses (instanced), a finely divided ground that has to be cut into cells, and small things about. */
+function drawn(boxes: Box[]) {
+  const root = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, boxes.length), q = new THREE.Quaternion();
+  boxes.forEach(([x, z, w, h], i) => walls.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, h / 2, z), q, new THREE.Vector3(w, h, w))));
+  walls.geometry.computeBoundingSphere(); walls.computeBoundingSphere();
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400, 150, 150).rotateX(-Math.PI / 2), mat); ground.geometry.computeBoundingSphere();
+  root.add(walls, ground);
+  for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), mat); m.geometry.computeBoundingSphere(); m.position.set((i * 37) % 150 - 75, 1, (i * 53) % 120 - 40); root.add(m); }
+  root.updateMatrixWorld(true); return root;
+}
+const ids = ['a', 'b', 'c', 'd', 'e', 'f'], records = Object.fromEntries(ids.map(id => [id, { id, kind: 'human' }])) as never;
+const frame = Object.fromEntries(ids.map((id, i) => [id, { p: [i < 3 ? i * 3 : 62 + i * 2, 0, i < 3 ? 20 : 30 + i], yaw: 0 }])) as never;
+type Inside = { found: { merged: { views: unknown[]; landmarks: unknown[] } | null } | null; search: { done: number } | null; choice: { kind: string } | null };
+
+async function world(lookMs: number | undefined, named: { id: string; label: string; p: [number, number, number]; target: [number, number, number]; radius: number }[] = [], seed?: number) {
+  const worker = new SpaceWorkerState(), map = new SpaceMap(), stats = { lastMs: 0, updates: 0, changes: 0 };
+  const build = (boxes: Box[]) => { map.apply(worker.receive({ t: 'scene', scene: obstacles(boxes) })!); stats.updates++; stats.changes++; };
+  build(houses);
+  class BroadcastStage { follow = { world: { space: { map, stats } } }; filming = false; leave() {} stories() { return []; } screened() {} screen() {} shot() { return null; } }
+  const loader = { views: async () => views, load: async () => ({ BroadcastStage }), retryMs: 0, ...(lookMs === undefined ? {} : { lookMs }) } as unknown as StageLoader;
+  const b = new WorldBroadcast(loader, seed), scene = openGroundScene([-200, -200, 200, 200]);
+  b.hints = () => ({ soulEntity: () => null, daylight: .8, views: named }) as never;
+  await loaded(); await loaded();
+  let n = 0, later = 0; const root = drawn(houses), roots = [root];
+  return { b: b as unknown as Inside, build, root, wait: (s: number) => { later += s; },
+    step() { n++; return b.sample(frame, records, scene, 1000 + n, .016, 16 / 9, 50 + later + n / 60, .016, roots); } };
+}
+const told = (w: { b: Inside }) => JSON.stringify([w.b.found!.merged!.views, w.b.found!.merged!.landmarks]);
+/** Frames until the search is through. */
+const through = (w: { b: Inside; step(): unknown }) => { let n = 0; do { w.step(); assert.ok(++n < 2000, 'the search comes to an end'); } while (!w.b.found); return n; };
+
+test('#10665: found a piece a frame, the views are those found in one go, in the same order, to the last digit', async () => {
+  for (const named of [[], [{ id: 'god:x', label: 'The hall', p: [20, 9, 20] as [number, number, number], target: [0, 2, 0] as [number, number, number], radius: 8 }]]) {
+    const whole = await world(Infinity, named), pieces = await world(0, named), usual = await world(undefined, named);
+    assert.equal(through(whole), 1, 'in one go: in the frame that asks');
+    assert.ok(through(pieces) > 8, 'no time to spare: a piece a frame'); through(usual);
+    assert.ok(whole.b.found!.merged!.views.length >= (named.length ? 2 : 5), told(whole));
+    assert.equal(told(pieces), told(whole)); assert.equal(told(usual), told(whole));
+  }
+});
+
+test('#10665: a Broadcast built with a seed finds its views in the frame that asks', async () => { assert.equal(through(await world(undefined, [], 7)), 1); });
+
+test('#10665: until they are found, the named views alone; after that the views found before', async () => {
+  const w = await world(0, [{ id: 'god:x', label: 'The hall', p: [20, 9, 20], target: [0, 2, 0], radius: 8 }]);
+  assert.ok(w.step(), 'a view from the first frame on'); assert.equal(w.b.found, null);
+  through(w); const before = told(w);
+  let looking = 0; for (let i = 0; i < 90; i++) { assert.ok(w.step()); if (w.b.search) looking++; assert.equal(told(w), before); }
+  assert.ok(looking > 3, 'a second later it looks again');
+});
+
+test('#10665: what is built while it looks is looked at: no view from inside it', async () => {
+  const plain = await world(0); through(plain); const eye = (plain.b.found!.merged!.views[0] as { p: number[] }).p;
+  const w = await world(0); do w.step(); while (!(w.b.search && w.b.search.done > 1));   // its first view has passed
+  const tower: Box = [eye[0], eye[2], 6, eye[1] + 3], more = [...houses, tower];
+  w.root.clear(); w.root.add(...drawn(more).children); w.root.updateMatrixWorld(true); w.build(more);
+  through(w);
+  const inside = (v: { p: number[] }) => Math.abs(v.p[0] - tower[0]) < 3 && Math.abs(v.p[2] - tower[1]) < 3 && v.p[1] < tower[3];
+  assert.ok(!(w.b.found!.merged!.views as { p: number[] }[]).some(inside), told(w));
+});
+
+test('#10665: a world always being built still has its views found', async () => {
+  const w = await world(undefined); let n = 0;
+  while (!w.b.found) { w.build(houses); w.step(); assert.ok(++n < 400, 'found within a few seconds'); }
+  assert.ok(w.b.found.merged!.views.length > 2);
+});
+
+test('#10665: a search left half done while the viewer held the camera is not gone on with', async () => {
+  const w = await world(0); do w.step(); while (!(w.b.search && w.b.search.done > 1));
+  w.wait(60); w.step(); assert.equal(w.b.search?.done ?? 0, 0, 'it begins anew'); through(w);
+});

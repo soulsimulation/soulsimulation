@@ -4,7 +4,7 @@ import type { CameraPose, SubjectPose } from '../../../mars/viewer/engine/camera
 /** A reach (nearest surface both ways, no early exit) costs several score
  * rays: measured ~0.1-0.4 ms against ~0.02 ms per score ray. */
 const REACH_WORK=8;
-const UP=new THREE.Vector3(0,1,0);
+const UP=new THREE.Vector3(0,1,0),NOTHING=new THREE.BufferGeometry();
 /** Frustum grid in NDC, subject centre excluded. */
 const FOREGROUND_GRID:readonly (readonly [number,number])[]=[[-.66,-.6],[0,-.6],[.66,-.6],[-.66,0],[.66,0],[-.66,.6],[0,.6],[.66,.6]];
 /** Refresh the matrices a draw would use. WorldEntityLayer freezes current
@@ -27,7 +27,7 @@ export class WorldRenderedVisibility {
    * deterministic measure of camera work for time-slicing decisions. */
   work=0;
   private clearDecisions(){this.crowds.length=0;this.cleared.length=0;this.seenSets.length=0;this.rooms.length=0;this.preparations=0;}
-  reset(){this.clearDecisions();this.roots.length=0;this.objects.length=0;this.hits.length=0;this.instances.reset();}
+  reset(){this.clearDecisions();this.warmed=new WeakSet();this.roots.length=0;this.objects.length=0;this.hits.length=0;this.instances.reset();}
   private visible(object:THREE.Object3D,requireRoot=false){let attached=!requireRoot;for(let p:THREE.Object3D|null=object;p;p=p.parent){if(!p.visible)return false;if(requireRoot&&this.roots.includes(p))attached=true;}return attached;}
   private opaque(hit:THREE.Intersection){
     if(!this.visible(hit.object,true)||hit.object.userData.cameraTransparent===true)return false;const materials=(hit.object as THREE.Mesh).material;const material=Array.isArray(materials)?materials[hit.face?.materialIndex??0]:materials;return !!material&&material.visible&&(!material.transparent||material.opacity>=.5);}
@@ -60,6 +60,26 @@ export class WorldRenderedVisibility {
   /** #7924: as evaluate, on the matrices of the frame last drawn (no walk of the scene): one bounds pass for every ray
    * of `run`, the dear part of a query over a whole town. For a coarse check a few times a second. */
   drawn<T>(run:()=>T):T{return this.instances.withQuery(this.objects,run);}
+  private warmed=new WeakSet<THREE.Object3D>();private lone=new THREE.Mesh();
+  /** #10665: does beforehand, until `until` (performance.now()), what the first rays of these checks (`clear` within
+   * `radius` of `near`, `reach` along `eye` to `target`) would each do in one go: list an instanced mesh's copies, cut a
+   * large mesh into cells. At least one piece of it a call; true: nothing is left. No answer changes: a ray makes what is not made yet, as ever. */
+  warm(checks:readonly {near:readonly (readonly number[])[];eye:readonly number[];target:readonly number[]}[],radius:number,until:number):boolean{
+    const at=new THREE.Vector3(),line=new THREE.Line3(),ball=new THREE.Sphere();
+    for(const o of this.objects as (THREE.Mesh|THREE.InstancedMesh)[]){
+      if(this.warmed.has(o))continue;const many=(o as THREE.InstancedMesh).isInstancedMesh?o as THREE.InstancedMesh:null,own=many?many.boundingSphere:o.geometry.boundingSphere;
+      if(!own)continue;ball.copy(own).applyMatrix4(o.matrixWorld);
+      // (an instanced mesh wider than the rays' grid lists by its copies is listed whatever the ray)
+      if(!(many&&ball.radius>16)&&!checks.some(c=>c.near.some(p=>at.fromArray(p).distanceTo(ball.center)<=ball.radius+radius)||
+        line.set(this.point.fromArray(c.eye),this.direction.fromArray(c.target)).closestPointToPoint(ball.center,true,at).distanceTo(ball.center)<=ball.radius))continue;
+      if(many)this.instances.withQuery([many],()=>this.instances.near(ball.center,0,this.nearby));
+      const g=o.geometry.boundingSphere;if(g&&!Array.isArray(o.material)){this.lone.geometry=o.geometry;this.lone.material=o.material;
+        this.ray.set(this.point.copy(g.center).addScaledVector(UP,g.radius*2+1),this.direction.copy(UP).negate());this.ray.near=0;this.ray.far=Infinity;
+        const made=this.instances.ready([this.lone],this.ray,until-performance.now());this.lone.geometry=NOTHING;if(!made)return false;}
+      this.warmed.add(o);if(performance.now()>=until)return false;
+    }
+    return true;
+  }
   score(pose:CameraPose,ids:readonly string[],subjects:Record<string,SubjectPose>){
     if(!ids.length)return 1;return this.instances.withQuery(this.objects,()=>{this.eye.fromArray(pose.position);let clear=0,total=0;
     for(const id of ids){const subject=subjects[id];if(!subject)return 0;const points=subject.points??[[subject.p[0],subject.p[1]+(subject.height??1.75)*.6,subject.p[2]],[subject.p[0],subject.p[1]+(subject.height??1.75)*.95,subject.p[2]]];
