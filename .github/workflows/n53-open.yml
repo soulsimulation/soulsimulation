@@ -19,7 +19,7 @@ jobs:
       matrix:
         include:
           - { what: drawn-at-once, sha: 300f9c777ad25a1c1adf35d936bef098fff8cde2 }
-          - { what: edits-cost-less, sha: 99e48b95bfe672afda29d4ab870b1091ae174ed2 }
+          - { what: edits-cost-less, sha: c2ce6c90336b1ab9c6db57d6bec326e6bfadd103 }
           - { what: early-rows, sha: f415d453e46df84e39370f650248ea7ca42831ea, own: yes }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
