@@ -150,6 +150,7 @@ export const LEFT_ON_LOTS = [
   ['heap-boards', 133, 4.6, 24, 1.9], ['wreck', 133, -3.8, 27, 2.4], ['flat-tire', 133, 2.1, 12.4, 0.5],
   ['wreck-caravan', 221, 1.5, 20, 1.3], ['heap-tyres', 221, -5, 29, 0.9], ['flat-tire', 221, 6.1, 15, 0.2], ['tire', 221, 6.8, 16.4, 1.1],
   ['heap-boat', 198, -2, 16, 2.6], ['heap-boards', 198, 5.5, 26, 1.2],
+  ['fence-fallen', 103, -7.4, 12, 1.5], ['fence-fallen', 91, 7, 24, 1.4], ['fence-fallen', 221, -8.4, 9, 1.5], ['fence-fallen', 221, -8.1, 19, 1.66], ['pallets', 91, -5.2, 24, 0.35], ['pallets', 133, 5.4, 18, 1.1],
 ].map(([what, i, a, b, turn]) => { const l = lotOf(i); return { what, p: on(l, a, b), r: r2(l.y + turn) }; });
 /** Where somebody burnt what was left: [place, half its width]. */
 export const BURNT = [[133, -1, 13, 1.5], [198, 5, 12, 1.05]].map(([i, a, b, r]) => [on(lotOf(i), a, b), r]);

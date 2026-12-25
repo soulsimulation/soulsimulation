@@ -8,9 +8,17 @@
 import * as THREE from 'three';
 import type { KitShape, Material } from '@souls/generators';
 import { GOD_SURFACE_KEY, patchGodSurface, type GodSurface, type RealismClass } from '../WorldEdenRealism.ts';
+import { smallThings } from './small-scatter.ts';
+import { readSamples, SOFT_EDGE } from './soft-cut.ts';
+import { isLeaves, LEAVES_KEY, WEATHERED_KEY, weatherShader } from './weathered.ts';
 
 export type KitSurface = GodSurface;
-export const KIT_PATTERN_ID: Readonly<Record<string, number>> = { marble: 1, ashlar: 2, planks: 3, shingles: 4, stripes: 5 };
+export const KIT_PATTERN_ID: Readonly<Record<string, number>> = { marble: 1, ashlar: 2, planks: 3, shingles: 4, stripes: 5, weathered: 6 };
+const WEATHERED = 6, LEAVES = 7; // a crown of leaves is `weathered` too, in a program of its own
+/** #10723: is the weather drawn on this page at all? Not on a phone, where every sum at a point of the picture counts (weathered.ts `plainShapes`). */
+export const drawsWeather = () => !OFF && smallThings();
+/** #10723: does a shape wear the weather (weathered.ts)? */
+export const isWeathered = (sh: Pick<KitShape, 'pattern' | 'glow' | 'material'>) => !OFF && sh.pattern === 'weathered' && !sh.glow && sh.material !== 'emissive' && sh.material !== 'water';
 /** The realism class a contract-2 material gets by default; absent materials (paint, plastic, ceramic…) stay flat. */
 export const MATERIAL_SURFACE: Readonly<Partial<Record<Material, RealismClass>>> = {
   wood: 'wood', bark: 'bark', stone: 'stone', rock: 'stone', cobble: 'stone', brick: 'stone', plaster: 'plaster',
@@ -27,6 +35,7 @@ const OFF = surfacesOff();
 export function kitSurface(material: string | undefined, glowLevel: number, pattern?: string, classes = false): KitSurface | null {
   const kind = material ?? 'paint', id = pattern ? KIT_PATTERN_ID[pattern] ?? 0 : 0;
   if (OFF || glowLevel > 0 || FLAT.has(kind) || pattern === 'none' || (!id && !classes)) return null;
+  if (id === WEATHERED) return { cls: 'generic', pattern: isLeaves(kind) ? LEAVES : WEATHERED };
   const cls = MATERIAL_SURFACE[kind as Material] ?? null;
   return cls || id ? { cls: cls ?? 'generic', pattern: id } : null;
 }
@@ -62,9 +71,19 @@ export function kitSurfaceAttribute(sh: KitShape, g: THREE.BufferGeometry): THRE
 
 /** A standard material that keeps its god surface on clones (looks, lights and state copy library materials). */
 export class KitSurfaceMaterial extends THREE.MeshStandardMaterial {
+  constructor(params?: THREE.MeshStandardMaterialParameters) {
+    super(params);
+    // Leaves are cut softly: how much of a pixel they cover goes to its samples. What it is made of comes after the constructor, and with clones.
+    for (const [name, value] of Object.entries(SOFT_EDGE)) { let own = (this as unknown as Record<string, unknown>)[name]; Object.defineProperty(this, name, { configurable: true, enumerable: true, set: (v) => { own = v; }, get: () => this.leaves ? value : own }); }
+  }
+  private get leaves() { return (this.userData?.kitSurface as KitSurface | undefined)?.pattern === LEAVES; }
+  override onBeforeRender(renderer: THREE.WebGLRenderer) {
+    if (this.leaves) readSamples(renderer);
+  }
   override onBeforeCompile(shader: Parameters<THREE.Material['onBeforeCompile']>[0]) {
     const surface = this.userData.kitSurface as KitSurface | undefined;
     if (surface) patchGodSurface(shader, surface);
+    if (surface && surface.pattern >= WEATHERED) weatherShader(shader, surface.pattern === LEAVES);
   }
-  override customProgramCacheKey() { return this.userData.kitSurface ? GOD_SURFACE_KEY : ''; }
+  override customProgramCacheKey() { const s = this.userData.kitSurface as KitSurface | undefined; return !s ? '' : s.pattern < WEATHERED ? GOD_SURFACE_KEY : GOD_SURFACE_KEY + (s.pattern === LEAVES ? LEAVES_KEY : WEATHERED_KEY); }
 }

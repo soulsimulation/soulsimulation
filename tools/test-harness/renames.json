@@ -407,6 +407,13 @@
     {"step": "V4-web", "from": "every gesture the page draws on one arm follows the recorded hand (the point by its own aim), but the handshake and high-five", "to": "every gesture the page draws on one arm follows the recorded hand", "reason": "Intended change (#10451): the handshake, the high five, the fist bump and the point without an aim follow the recorded hand too; the exception is gone, the rest of the test is the same", "pr": "#10451"},
     {"step": "V4-web", "from": "a recording's pill reads Recorded with the clock of the moment shown", "to": "a recording's pill reads Earlier with the clock of the moment shown", "reason": "Intended change (#10682): the past reads Earlier instead of Recorded; the rest of the test is the same", "pr": "#10689"},
     {"step": "V4-web", "from": "steady glows merge by base material at a tracked level; an off lamp is dynamic and thaws its frozen owner", "to": "steady glows merge by base material at a tracked level; an off lamp merges by its dark variant; both changes thaw its frozen owner", "reason": "Intended change (#10673), an expectation turned round: the glow of a lamp that is switched off changes no more than a chair, so it merges with the still things around it; flames stay out, and the test checks that too", "pr": "#10685"},
-    {"step": "V4-web", "from": "Eden: a street lamp lights the house front beside it, and does not flood it", "removed": true, "reason": "Eden has no light volume any more (#10238): its lamps are the page's own painted light, and the test read the volume's strength; a new test holds that no world of houses has one", "pr": "#10712"}
+    {"step": "V4-web", "from": "Eden: a street lamp lights the house front beside it, and does not flood it", "removed": true, "reason": "Eden has no light volume any more (#10238): its lamps are the page's own painted light, and the test read the volume's strength; a new test holds that no world of houses has one", "pr": "#10712"},
+    {
+      "step": "V4-web",
+      "from": "a highway has its middle line in its own colour, and old asphalt has cracks and mended squares on it (\\#10526)",
+      "to": "a highway has its middle line in its own colour (\\#10526), and old asphalt a surface of its own: the ground’s colour and the way in from its edge at every corner (\\#10723)",
+      "reason": "Intended change (#10723): cracks and mended squares on old asphalt are drawn by the pixel, so they are no longer triangles to count; the test holds what the surface needs at its corners instead",
+      "pr": "#10754"
+    }
   ]
 }
