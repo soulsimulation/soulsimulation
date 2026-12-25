@@ -471,9 +471,9 @@ test('#5566: a chunk made before its samples came is made again before it plays,
 
 test('each part is told of once, when all of it has been taken in: the page looks at it then; never after a stop', () => {
   const b = new V2Bridge({ rulesVersion: 'test/1' }), told: (number | null)[] = [];
-  let worker: { onmessage?: (e: { data: unknown }) => void } = {};
+  const worker: { onmessage?: (e: { data: unknown }) => void; postMessage(): void; terminate(): void } = { postMessage() {}, terminate() {} };
   b.onPart = () => told.push(b.view.newestTo);
-  b.start('/s/w/', () => (worker = { postMessage() {}, terminate() {} }) as never);
+  b.start('/s/w/', () => worker as never);
   const post = (m: unknown) => worker.onmessage!({ data: m }), at = (n: number) => T0 + n * 500_000;
   post({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
   assert.deepEqual(told, []);
