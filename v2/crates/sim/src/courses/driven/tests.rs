@@ -173,9 +173,10 @@ fn over_open_ground_it_turns_once_and_goes_straight() {
         };
         let t = drives(&ground, &make, &way);
         assert_eq!(way.last().unwrap().at, [300 * M, 5 * M]);
-        // A bend of a quarter turn at most in eight pieces and one straight, which is laid 64 m at a time.
+        // A bend of a quarter turn at most in eight pieces and one straight, which is laid 64 m at a time; the first of
+        // these begins with what the bend is off the line, on a wide circle and so in two pieces more.
         assert!(
-            way.len() <= 11 + 300usize.div_ceil(64),
+            way.len() <= 13 + 300usize.div_ceil(64),
             "{name}: {} poses",
             way.len()
         );
@@ -600,6 +601,85 @@ fn what_it_has_gone_falls_away() {
     }
     println!("{most} stations at most");
     assert!(most < 150, "{most} stations");
+}
+
+/// How far `p` is from the line through `way`, µm.
+fn off_way(way: &[Pose], p: Xz) -> i64 {
+    let off = |w: &[Pose]| {
+        let [a, b] = [w[0].at, w[1].at];
+        let d = [b[0] - a[0], b[1] - a[1]].map(i128::from);
+        let q = [p[0] - a[0], p[1] - a[1]].map(i128::from);
+        let l = (d[0] * d[0] + d[1] * d[1]).max(1);
+        let on = (d[0] * q[0] + d[1] * q[1]).clamp(0, l);
+        len([0, 1].map(|k| (q[k] - d[k] * on / l) as i64))
+    };
+    way.windows(2).map(off).min().unwrap()
+}
+
+/// How fast it goes at least while it turns on `way`, before which it comes 60 m straight on, µm/s.
+fn in_bend(make: &Make, way: &[Pose]) -> i64 {
+    let before = Pose {
+        at: put(way[0].at, axes(way[0].yaw), [0, -60 * M]),
+        yaw: way[0].yaw,
+    };
+    let whole: Vec<Pose> = std::iter::once(before).chain(way.iter().copied()).collect();
+    let c = course(&whole, make, |_| 0, 0).unwrap();
+    let t = c.load().unwrap();
+    let yaw = |at: i64| t.yaw(at).unwrap();
+    (0..c.within - 50_000)
+        .step_by(50_000)
+        .filter(|at| yaw(*at) != yaw(*at + 50_000))
+        .map(|at| speed(&t, at))
+        .min()
+        .unwrap()
+}
+
+/// A slight bend is gone at full speed, a sharper one as fast as one that leads it a metre off the tightest one's line at
+/// most.
+#[test]
+fn a_bend_is_as_wide_as_its_speed_wants() {
+    let (from, ground) = (at(0, -18, 0), yard(30, &[]));
+    // The point's side, 34 m on; how fast it goes through the bend at least and at most, µm/s.
+    for (x, least, most) in [
+        (100_000, 7_900_000, 8_000_000),
+        (1_000_000, 7_900_000, 8_000_000),
+        (4_000_000, 7_000_000, 8_000_000),
+        (12_000_000, 4_000_000, 5_500_000),
+    ] {
+        let to = [x, 16 * M];
+        let Found::Way(way) = seek(&ground, &car(), from, to) else {
+            panic!("a way to {to:?}")
+        };
+        drives(&ground, &car(), &way);
+        let tight = Seek::new(yard(30, &[]), car(), from, to);
+        let mut line = vec![from];
+        line.extend(tight.toward(from, to, car().turn).unwrap());
+        let off = way.iter().map(|p| off_way(&line, p.at)).max().unwrap();
+        let slow = in_bend(&car(), &way);
+        println!("driven: {x} um aside over 34 m: {slow} um/s, {off} um off the tightest line");
+        assert!((least..=most).contains(&slow), "{x}: {slow} um/s");
+        assert!(off <= 1_050_000, "{x}: {off} um off it");
+    }
+}
+
+/// Where something stands beside the bend that its speed wants, it takes one half as wide, and where that has no room
+/// either the tightest.
+#[test]
+fn a_bend_is_no_wider_than_there_is_room() {
+    let (from, to) = (at(0, -18, 0), [12 * M, 16 * M]);
+    for (post, least, most) in [
+        ([-1_200_000, -12_500_000], 3_000_000, 3_600_000),
+        ([-700_000, -12_000_000], 2_500_000, 2_800_000),
+    ] {
+        let ground = yard(30, &[solid(post[0], post[1], 200_000, 200_000)]);
+        let Found::Way(way) = seek(&ground, &car(), from, to) else {
+            panic!("a way beside {post:?}")
+        };
+        drives(&ground, &car(), &way);
+        let slow = in_bend(&car(), &way);
+        println!("driven: beside {post:?}: {slow} um/s in its bend");
+        assert!((least..=most).contains(&slow), "{post:?}: {slow} um/s");
+    }
 }
 
 /// What lies up to 120 degrees off its front is onward, what lies behind it is not.
@@ -1159,10 +1239,11 @@ fn stopped_anywhere() {
             stops.push(p);
         }
     }
-    let mut count: std::collections::BTreeMap<String, usize> = Default::default();
     let outs: [&[usize]; 6] = [&[], &[0], &[1], &[2], &[3], &[0, 1, 2, 3]];
-    let mut longest = 0;
-    for (k, p) in stops.iter().enumerate() {
+    type Count = std::collections::BTreeMap<String, (usize, usize, usize, u128)>;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let one = |k: usize, count: &mut Count| {
+        let p = &stops[k];
         let from = if k < on_way { "on its way" } else { "anywhere" };
         // Its own boxes cut out of the walkers' ground, as once that is read with it standing there; and not yet.
         for cut in [false, true] {
@@ -1186,7 +1267,6 @@ fn stopped_anywhere() {
                     let mut s = Seek::new(ground.clone(), make.clone(), *p, to);
                     let found = (0..200_000).find_map(|_| s.go(8)).expect("it ends");
                     let ms = begun.elapsed().as_millis();
-                    longest = longest.max(ms);
                     let is = match &found {
                         Found::Way(w) => {
                             drives(&ground, &make, w);
@@ -1195,16 +1275,41 @@ fn stopped_anywhere() {
                         Found::None(_) => "NO WAY",
                         Found::Unsure(_) => "NONE IN TIME",
                     };
-                    *count.entry(format!("{from}, cut {cut}, out {}: {is}", out.len())).or_default() += 1;
-                    if is != "a way" {
-                        println!("STOPS {from} {p:?} cut {cut} out {out:?} to {:?}: {found:?} {ms} ms; {}", to.map(|v| v / M), s.why());
+                    let (asked, tries) = s.took();
+                    let c = count.entry(format!("{from}, cut {cut}, out {}: {is}", out.len())).or_default();
+                    *c = (c.0 + 1, c.1.max(asked), c.2.max(tries), c.3.max(ms));
+                    let far = asked.max(1).ilog2();
+                    let c = count.entry(format!("poses asked under {:7}: {is}", 2usize << far)).or_default();
+                    *c = (c.0 + 1, c.1.max(asked), c.2.max(tries), c.3.max(ms));
+                    if is != "a way" || asked > 100_000 {
+                        println!("STOPS {is} {from} {p:?} cut {cut} out {out:?} to {:?}: {ms} ms; {}", to.map(|v| v / M), s.why());
                     }
                 }
             }
         }
+    };
+    let threads = of("THREADS", 4);
+    let all: Vec<Count> = std::thread::scope(|scope| {
+        let work = || {
+            let mut count = Count::new();
+            loop {
+                let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if k >= stops.len() {
+                    return count;
+                }
+                one(k, &mut count);
+            }
+        };
+        let hands: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        hands.into_iter().map(|h| h.join().expect("no panic")).collect()
+    });
+    let mut count = Count::new();
+    for (k, v) in all.into_iter().flatten() {
+        let c = count.entry(k).or_default();
+        *c = (c.0 + v.0, c.1.max(v.1), c.2.max(v.2), c.3.max(v.3));
     }
-    for (k, n) in count {
-        println!("COUNT {n:6} {k}");
+    for (k, (n, asked, tries, ms)) in count {
+        println!("COUNT {n:6} {k}; at most {asked} poses asked, {tries} tried, {ms} ms");
     }
-    println!("COUNT stops {} longest {longest} ms", stops.len());
+    println!("COUNT stops {}", stops.len());
 }
