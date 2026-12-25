@@ -12,7 +12,7 @@ import { seatTurnAt, seatTurnEntities } from './v2-engine/seat-turns.ts';
 import { carry, carryPoint } from './v2-engine/drawn-frame.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { aimAt, installCapture, resolveSpot, spots, type CaptureNode } from './v2-engine/capture.ts';
-import { mayListOpening, momentTick, seekTick } from './v2-engine/moment-link.ts';
+import { mayListOpening, momentTick, openingGivesUp, seekTick } from './v2-engine/moment-link.ts';
 import {WorldAuthoredBoundaries} from './WorldAuthoredBoundaries.ts';
 import {WorldTouchFree} from './touch/WorldTouchFree.ts';
 import {SoulSwipe,swipeStep,soulRing,interestScores} from './touch/soul-swipe.ts';
@@ -959,7 +959,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const spot = new THREE.Vector3();
     const drawnHeads = new DrawnHeads();  // #7054: labels hang on the drawn heads
     const gaitContinuity=new RecordedGaitContinuity();
-    let applied: Chunk | null = null, records: Record<string, Entity> = {}, frame = 0, last = performance.now(), labelAt = 0, brokenTake: string | null = null, frameGap = false;
+    let applied: Chunk | null = null, records: Record<string, Entity> = {}, frame = 0, last = performance.now(), labelAt = 0, brokenTake: string | null = null, brokenSince = 0, frameGap = false;
     const liveChunks = () => {
       const t = takesOf(context.current.sim);
       const arr = t?.chunks ?? null, key = `${arr?.length ?? 0}:${(arr?.at(-1) as { toTick?: number } | undefined)?.toTick ?? ''}`;
@@ -1177,7 +1177,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         } catch (e) {
           entityLayer.clearSupplementalStairs();
           if(people&&!(people instanceof WorldLightPeople))people.setSupplementalStairs([]);
+          if (brokenTake === null) brokenSince = now;
           if (brokenTake !== take.id) { brokenTake = take.id; console.warn('live view: a recorded moment could not be drawn', e); }
+          if (initialGate && openingGivesUp(!!past.current, initialSnapshot, now - brokenSince)) { goLive(); sayLinkNote(LINK_NOTES.noHistory); }
         }
       }
 

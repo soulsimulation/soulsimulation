@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { landingNow, linkOpening, mayListOpening, momentLink, momentTick, seekTick } from './moment-link.ts';
+import { landingNow, linkOpening, mayListOpening, momentLink, momentTick, openingGivesUp, seekTick } from './moment-link.ts';
 import { TICK_US } from './takes.ts';
 
 test('X3: a moment link names the world time and opens a day later at that moment while the history keeps it', () => {
@@ -51,4 +52,21 @@ test('a world whose clock is its own is sought by its stream\'s clock, before an
   // the opening is not drawn while it waits for the moment, so the clock is the stream's (WorldViewerHandle.streamNow)
   assert.equal(landingNow(null, 40 * min, wallUs), null, 'before the stream\'s first part');
   assert.equal(landingNow(41 * min, 40 * min, wallUs), 41 * min);
+});
+
+test('a past that cannot be drawn is given up after a second, and only while the opening has no list', () => {
+  assert.equal(openingGivesUp(true, false, 0), false, 'one bad frame');
+  assert.equal(openingGivesUp(true, false, 1000), true);
+  assert.equal(openingGivesUp(true, true, 60_000), false, 'a picture stands: the view says what it cannot draw');
+  assert.equal(openingGivesUp(false, false, 60_000), false, 'the present is what it would go back to');
+});
+
+test('the view and the page\'s frame go by these: the list, the giving up, the stream\'s clock', () => {
+  const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), view = read('LiveWorld.tsx'), frame = read('ViewerFrame.tsx');
+  assert.match(view, /if\(initialGate&&!initialSnapshot&&mayListOpening\(!!past\.current,!!v2History\(\)\)\)\{const gate=initialGate;initialSnapshot=true;/);
+  const broken = view.slice(view.indexOf('a recorded moment could not be drawn\', e)'));
+  assert.match(broken.slice(0, 300), /openingGivesUp\(!!past\.current, initialSnapshot, now - brokenSince\)\) \{ goLive\(\); sayLinkNote\(/, 'where a take fails to draw');
+  assert.match(view, /streamNow: \(\) => serverNow\(/);
+  assert.match(frame, /linkOpening\.awaitsPast = landing; return \(\) => \{ linkOpening\.awaitsPast = false; \};/);
+  assert.match(frame, /landingNow\(drawn \? state!\.shownTick : handle\.streamNow\?\.\(\) \?\? null, landingMoment,/);
 });
