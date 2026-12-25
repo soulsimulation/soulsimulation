@@ -3,6 +3,7 @@
 //   node tools/look-proof/glide.mjs --world mars-two --out <folder> [--hour 12:00] [--query look=next] [--lines walk,drive] [--wide]
 // The page freezes and merges still things as a visitor's does (?shot&merged). All models are loaded before the way begins, so what
 // comes late from the net does not show here. No frame times.
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,13 +35,13 @@ try {
   if (o.ride) {   // --ride 0,0.075,0.05: ten seconds of a walk (3 m/s) and of a flight (16 m/s), 30 pictures a second, once for each width of the shadows' soft end
     const rims = o.ride.split(',').map(Number), L = Object.fromEntries(LINES[o.world].map((l) => [l.name, l]));
     for (const [name, speed] of [['walk', 3], ['flight', 16]].filter(([n]) => !o.lines || o.lines.split(',').includes(n))) { const l = L[name], len = Math.hypot(...l.to.map((v, i) => v - l.from[i])), k = Math.min(1, speed * 10 / len), line = { ...l, to: l.from.map((v, i) => v + (l.to[i] - v) * k) };
-      await page.evaluate((l) => window.__glide.place(l), line); say('RIDE', name, await settle(40_000)); let light = null; const logs = [], said = [], long = [], profiles = []; let threw = null; const cdp = await ctx.newCDPSession(page); await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 1000 }); for (const r of rims) mkdirSync(join(out, `${name}-${r}`), { recursive: true });
+      await page.evaluate((l) => window.__glide.place(l), line); say('RIDE', name, await settle(40_000)); let light = null; const logs = [], said = [], long = [], profiles = []; let threw = null; const cdp = await ctx.newCDPSession(page); await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 1000 }); for (const r of ['own', 'late']) mkdirSync(join(out, `${name}-${r}`), { recursive: true });
       for (let f = 0; f < 300; f += 20) { await cdp.send('Profiler.start'); const got = await page.evaluate((a) => window.__glide.ride(a.line, a), { line, from: f, n: 20, all: 300, rims }); light = got.light; threw = got.threw; said.push(...got.said); long.push(...got.long); const { profile } = await cdp.send('Profiler.stop'), self = {}, by = new Map(profile.nodes.map((n) => [n.id, n])); profile.samples.forEach((s, k) => { const n = by.get(s).callFrame, key = `${n.functionName || '(anonymous)'} ${n.url.split('/').pop()}:${n.lineNumber + 1}:${n.columnNumber + 1}`; self[key] = (self[key] ?? 0) + (profile.timeDeltas[k] ?? 0) / 1000; });
         profiles.push({ from: f, ms: Math.round((profile.endTime - profile.startTime) / 1000), top: Object.entries(self).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => [k, Math.round(v)]) });
-        for (const p of got.out) { logs.push({ i: p.i, r: p.r, ...p.log }); save(`${name}-${p.r}/${String(p.i).padStart(4, '0')}.jpg`, p.u); } }
+        for (const p of got.out) { const h = (u) => createHash('md5').update(u).digest('hex'), e = { i: p.i, r: p.r, late: h(p.u), own: h(p.v), black: p.u.length < 12_000, ...p.log }, again = logs.length && logs.at(-1).late === e.late; logs.push(e); if (p.r === rims[0]) save(`${name}-own/${String(p.i).padStart(4, '0')}.jpg`, p.v); if (again && p.i % 5 === 0 || p.i % 50 === 0) save(`${name}-late/${String(p.i).padStart(4, '0')}-${p.r}.jpg`, p.u); } }
       writeFileSync(join(out, `still-${name}.json`), JSON.stringify({ logs, said, long, profiles, threw, errors: con.errors }));
       const same = (k) => { const runs = []; let s = 0; for (let n = 1; n <= logs.length; n++) if (n === logs.length || logs[n][k] !== logs[s][k]) { if (n - s > 1) runs.push(`${logs[s].i}-${logs[n - 1].i} (${n - s})`); s = n; } return runs; };
-      say('STILL', name, 'drawn pixels the same:', same('direct'), 'tick the same:', same('tick').length, 'lost:', logs.filter((l) => l.lost).length, 'nothing drawn to the canvas:', logs.filter((l) => !l.canvas).length, 'errors', con.errors.length, con.errors.slice(0, 3), 'threw', threw, 'said', said.slice(0, 4));
+      say('STILL', name, 'copied in the drawing task, the same as the one before:', same('own'), '| copied later, the same:', same('late'), 'black:', logs.filter((l) => l.black).length, 'copied in another frame than drawn:', logs.filter((l) => l.copiedAt !== l.drawnAt).length, '|', 'tick the same:', same('tick').length, 'lost:', logs.filter((l) => l.lost).length, 'nothing drawn to the canvas:', logs.filter((l) => !l.canvas).length, 'errors', con.errors.length, con.errors.slice(0, 3), 'threw', threw, 'said', said.slice(0, 4));
       say('RIDDEN', name, `${(len * k).toFixed(0)} m`, light); }
     await page.close(); continue;
   }
