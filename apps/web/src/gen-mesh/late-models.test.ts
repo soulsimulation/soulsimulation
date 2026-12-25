@@ -1,9 +1,10 @@
 // #10759: the opening card also waits for the models of what a creator placed since the world began, and never for long.
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import type { Entity, StoredDef } from '@souls/world-compiler';
 import { arrivalMark } from '../arrival-marks.ts';
-import { arrivalGate, assetShown, covered, eagerShas, EAGER_BYTES, isEager, planEager, planLate } from './lazy-assets.ts';
+import { arrivalGate, assetShown, covered, deferLoad, eagerShas, EAGER_BYTES, isEager, planEager, planLate } from './lazy-assets.ts';
 
 const sha = (c: string) => c.repeat(64), EYE = [0, 20, 60], AT = [0, 0, 0];
 const thing = (asset: string, at: [number, number, number], size = 6) => ({ def: { ref: `${asset[0]}@1`, make: { kind: 'mesh', asset }, size: { box: [size, size, size] } } as unknown as StoredDef, at, scale: 1 });
@@ -23,6 +24,16 @@ test('a world of nothing but later things: the card waits until the models of th
   assert.deepEqual(eagerShas(), [sha('b'), sha('a')], 'the largest first; none from behind the camera, no small one');
   assert.ok(isEager(sha('a')) && !isEager(sha('c'))); assert.equal(arrivalGate.pending(), true); assert.ok(told > 0);
   assetShown(sha('a')); assert.equal(arrivalGate.pending(), true); assetShown(sha('b')); assert.equal(arrivalGate.pending(), false);
+});
+test('things drawn before they are planned: their models load now, as the card waits for them', async (t) => {
+  page(t); const asked: string[] = [], holder = new THREE.Group();
+  for (const asset of [sha('a'), sha('a'), sha('c')]) holder.add(deferLoad(asset, () => { asked.push(asset[0]); assetShown(asset); }, () => new THREE.Object3D(), holder));
+  late(thing(sha('a'), [0, 0, 0]), thing(sha('c'), [0, 0, 200])); await new Promise((done) => setImmediate(done));
+  assert.deepEqual(asked, ['a', 'a'], 'both things with the planned model; not the one behind the camera'); assert.equal(arrivalGate.pending(), false);
+});
+test('a model that something stands with already is not waited for', (t) => {
+  page(t); assetShown(sha('a')); late(thing(sha('a'), [0, 0, 0])); assert.equal(arrivalGate.pending(), false, 'nobody would tell the card');
+  late(thing(sha('b'), [0, 0, 0])); assert.equal(arrivalGate.pending(), true);
 });
 test('2 s after all else is ready the card goes, however slow the line', (t) => {
   const clock = page(t); late(thing(sha('a'), [0, 0, 0])); clock.wait(9000); assert.equal(arrivalGate.pending(), true, 'the rest of the page is not ready yet');
