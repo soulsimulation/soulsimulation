@@ -3,6 +3,7 @@
 use super::*;
 
 mod lanes;
+mod read;
 
 fn road(line: &[[i64; 2]], wide: i64) -> Road {
     Road {
