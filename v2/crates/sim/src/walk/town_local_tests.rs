@@ -4789,7 +4789,7 @@ fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_who
   "kinds": [{{"ref": "core-path@1", "hash": "bb", "name": "core:path", "form": "point"}}],
   "things": [{}], "doors": [],
   "places": [{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
-              "polygon": [[-158000, -158000], [158000, -158000], [158000, 158000], [-158000, 158000]]}}],
+              "polygon": [[-157000, -157000], [157000, -157000], [157000, 157000], [-157000, 157000]]}}],
   "ground": {{"tileM": 160, "tiles": [{}, {}, {}, {}]}},
   "bake": {{"things": 14, "doors": 0, "rooms": 0, "floors": 4, "floor surfaces": 4, "solids": 15, "slots": 0,
            "windows": 0, "doorways": 0}},
