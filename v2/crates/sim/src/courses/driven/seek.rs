@@ -178,6 +178,11 @@ impl Seek {
         self.asked
     }
 
+    /// What it was asked till now for something else counts no more.
+    pub(super) fn afresh(&mut self) {
+        self.asked = 0;
+    }
+
     fn none(&self, near: Option<Xz>) -> Found {
         if self.cut {
             Found::Unsure(near)
@@ -371,7 +376,7 @@ impl Seek {
 
     /// Where a thing that goes `way` at its pace has no room after all. Its course is cut into other poses than those
     /// the way was tried with, so between two that had room it may meet one that has none.
-    fn slips(&mut self, way: &[Pose]) -> Option<Pose> {
+    pub(super) fn slips(&mut self, way: &[Pose]) -> Option<Pose> {
         let first = *way.first().filter(|_| way.len() > 1)?;
         let course = course(way, &self.make, |p| self.ground.height(p), 0);
         let table = course.ok()?.load().ok()?;
@@ -546,7 +551,7 @@ impl Seek {
 
     /// Whether the thing has room all along `line` from pose `from`. Every pose is read, those far apart first: a long
     /// line that is walled is so found out with few of them.
-    fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
+    pub(super) fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
         let ends = std::iter::once(&from).chain(line).zip(line);
         let poses: Vec<Pose> = ends.flat_map(|(a, b)| self.make.between(*a, *b)).collect();
         [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {

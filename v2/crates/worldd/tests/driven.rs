@@ -192,6 +192,14 @@ const STREET: [(&str, [i64; 2], [i64; 2]); 2] = [
     ("block-east", [132_200, -180_000], [30_000, 30_000]),
 ];
 
+/// Two roads 8 m wide that meet, in a world with [`ROAD_CAR`]: their lines, mm. Both are driven in both directions, on the
+/// right.
+const ROADS: [(&str, [[i64; 2]; 2]); 2] = [
+    ("road-north", [[80_000, 10_000], [80_000, -140_000]]),
+    ("road-east", [[60_000, -140_000], [190_000, -140_000]]),
+];
+const ROAD_WIDE: i64 = 8_000;
+
 /// Where the first driven thing stands at the start, mm.
 const START: [i64; 2] = [20_000, 22_000];
 
@@ -230,6 +238,18 @@ const CAR: Thing = Thing {
     half: [850, 1_850],
     turn: Some(4_500),
     speed: 9_000,
+};
+
+/// A car near the one end of [`ROADS`], and a bicycle at the other.
+const ROAD_CAR: Thing = Thing {
+    name: "road-car",
+    ..CAR
+};
+const ROAD_BICYCLE: Thing = Thing {
+    name: "road-bicycle",
+    at: [180_000, -125_000],
+    yaw: 270_000,
+    ..BICYCLE
 };
 
 /// Two cars, one before each end of [`STREET`], their fronts to it, each far enough off for the other to drive past it.
@@ -327,7 +347,19 @@ fn world(driven: &[Thing]) -> String {
                 }
                 a.push(on_ground(LOAD.0, "testworld-rack-upright", (LOAD.1, 0), ""));
                 let alone = driven.iter().map(|d| d.name).eq([CAR.name]);
-                let far = FAR_OUT.into_iter().filter(|_| alone);
+                let roads = driven.iter().any(|d| d.name == ROAD_CAR.name);
+                let far = FAR_OUT.into_iter().filter(|_| alone || roads);
+                for (id, [[ax, az], [bx, bz]]) in ROADS.into_iter().filter(|_| roads) {
+                    a.push(
+                        json::parse(&format!(
+                            r#"{{"id": "{id}", "def": "testworld-box@1", "ref": "testworld-box@1", "parent": null,
+                                "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "{id}",
+                                "worldShape": true, "shape": {{"path": [[{ax}, {az}], [{bx}, {bz}]],
+                                "width": {ROAD_WIDE}, "road": [2]}}}}"#
+                        ))
+                        .unwrap(),
+                    );
+                }
                 let street = driven.iter().any(|d| d.name == STREET_CARS[0].name);
                 let street = STREET.into_iter().filter(|_| street);
                 for (id, at, half) in BOXES.into_iter().chain(far).chain(street) {
@@ -1388,6 +1420,85 @@ fn a_way_laid_on_is_gone_after_a_restart() {
     assert!(beside(end.at, to[1].map(|v| v * 1_000), 300), "{end:?}");
     let rows = place.on_foot(driver);
     assert_eq!(rows.last().and_then(|r| r.seat), Some(place.thing));
+    drop(served);
+    place.end();
+}
+
+/// How far right of the middle of the road it is on `p` is, µm, as it faces, and how far it faces off the road's line,
+/// millidegrees; `None` off [`ROADS`], and within 25 m of where they meet.
+fn right_of_middle(p: Pose) -> Option<(i64, i64)> {
+    let [north, east] = ROADS.map(|r| r.1);
+    let (x, z) = (p.at[0] - north[0][0] * 1_000, p.at[1] - east[0][1] * 1_000);
+    if x.abs().max(z.abs()) < 25_000_000 {
+        return None;
+    }
+    // The right of a direction (dx, dz) is (-dz, dx): facing -z it is +x, facing +x it is +z.
+    let half = ROAD_WIDE * 500;
+    let down = |yaw: i64, along: i64| (yaw - along + 540_000).rem_euclid(360_000) - 180_000;
+    let (off, a, b) = if x.abs() <= half && z > 0 {
+        (x, 180_000, 0)
+    } else if z.abs() <= half && x > 0 {
+        (z, 90_000, 270_000)
+    } else {
+        return None;
+    };
+    // `a` has the greater coordinate on its right, `b` on its left.
+    let by = [down(p.yaw, a).abs(), down(p.yaw, b).abs()];
+    Some(if by[0] < by[1] {
+        (off, by[0])
+    } else {
+        (-off, by[1])
+    })
+}
+
+/// A car goes over open ground to a road, along it and round its corner, and a bicycle comes the other way: each keeps to
+/// its own right, they pass each other there without a wait, and each comes to its place. Back again they do the same.
+#[test]
+fn a_car_and_a_bicycle_keep_to_the_right_of_the_road_and_pass_each_other() {
+    let place = Place::with("roads", &[ROAD_CAR, ROAD_BICYCLE]);
+    let served = serve(&place.dir);
+    let ids = [place.thing, place.im.nodes[ROAD_BICYCLE.name]];
+    let (mut a, _) = place.join(1);
+    let (mut b, _) = place.join(2);
+    b.done("eden:walk", place.ground, on_foot([181_500, -123_000]));
+    a.form("ride", ids[0]);
+    b.form("ride", ids[1]);
+    let to = [[170_000, -128_000], [30_000, 5_000]];
+    let back = [[30_000, 12_000], [180_000, -125_000]];
+    for to in [to, back] {
+        a.done("carrier:steer", ids[0], there(to[0]));
+        b.done("carrier:steer", ids[1], there(to[1]));
+        for k in [0, 1] {
+            let ride = place.stands_of(k, Duration::from_secs(200));
+            let end = ride.now();
+            assert!(
+                beside(end.at, to[k].map(|v| v * 1_000), 300),
+                "{k}: {end:?}"
+            );
+        }
+    }
+    let rides = [place.ride_of(0), place.ride_of(1)];
+    for (k, ride) in rides.iter().enumerate() {
+        ride.check(&[]);
+        let waits = |s: &&(Micros, Option<Does>)| matches!(s.1, Some(Does::Waits { .. }));
+        assert_eq!(
+            ride.said.iter().filter(waits).count(),
+            0,
+            "{k} waits for nobody"
+        );
+        let (from, to) = (ride.legs[1].0, ride.legs.last().unwrap().0);
+        let on: Vec<(i64, i64)> = (from..to)
+            .step_by(50_000)
+            .filter_map(|t| right_of_middle(ride.at(t)))
+            .collect();
+        let lane = |(right, off): &&(i64, i64)| (right - 2_000_000).abs() < 350_000 && *off < 5_000;
+        let good = on.iter().filter(lane).count();
+        println!("{k}: {good} of {} ticks on the road in its lane", on.len());
+        assert!(on.len() > 500, "{k}: {} ticks on the road", on.len());
+        assert!(good * 100 >= on.len() * 85, "{k}: {good} of {}", on.len());
+    }
+    let near = nearest(&rides);
+    println!("nearest to each other {:.3} m", near as f64 / 1e6);
     drop(served);
     place.end();
 }
