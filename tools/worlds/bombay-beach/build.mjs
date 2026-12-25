@@ -46,11 +46,11 @@ const area = (def, name, poly, params, about, box) => { const p = cut(poly, box)
 /** A floor that an edit puts into a running world lies at most 1 km from its thing (#10471): what would be over 2 km across is two halves, one a
  *  metre over the other so that no gap shows. The sea and the scrub have no floor and stay whole. */
 const HALVED = 1950;
-const halves = (def, name, poly, params, about, box) => {
+const halves = (def, name, poly, params, about, box, sides = null) => {
   const p = cut(poly, box), xs = p.map(([x]) => x), x0 = Math.min(...xs), x1 = Math.max(...xs);
-  if (x1 - x0 <= HALVED) return area(def, name, poly, params, about, box);
-  const mid = Math.round((x0 + x1) / 2), [w, n, e, s] = box;
-  return [...area(def, name, poly, params, about, [w, n, mid + 1, s]), ...area(def, `${name}-east`, poly, params, undefined, [mid, n, e, s])];
+  if (x1 - x0 <= HALVED) return area(def, name, poly, { ...params, ...(sides ? { whole: sides } : {}) }, about, box);
+  const mid = Math.round((x0 + x1) / 2), [w, n, e, s] = box, its = (more) => (sides === null ? params : { ...params, whole: sides + more });
+  return [...area(def, name, poly, its('e'), about, [w, n, mid + 1, s]), ...area(def, `${name}-east`, poly, its('w'), undefined, [mid, n, e, s])];
 };
 /** A line as a band `w` wide: its one side there, its other side back. */
 const band = (line, w) => [...L.beside(line, w / 2), ...L.beside(line, -w / 2).reverse()];
@@ -59,29 +59,35 @@ const band = (line, w) => [...L.beside(line, w / 2), ...L.beside(line, -w / 2).r
 const BANK_EDGE = 4;
 const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
 /** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
- *  grey flats, white salt, damp earth. */
-const TONE = { dark: '#6f6a58', flat: '#a5a097', salt: '#c6c8c8', mud: '#8d8172' };
-/** The sea: a green so dark that it looks black from above. */
-const SEA = '#26382c';
-const paint = (name, poly, tone, about, edge = 0) => halves('core/ground-paint@1', name, poly, { material: tone === 'dark' || tone === 'mud' ? 'dirt' : 'sand', color: TONE[tone], edge }, about, wide(110));
+ *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
+const TONE = { dark: '#6f6a58', flat: '#aaacaa', beach: '#b0b5b6', salt: '#d3dade', wet: '#4d5148' };
+/** The sea: a green so dark that it looks black from above, and nothing of its bed shows. */
+const SEA = '#121d16';
+/** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
+const SOFT = (() => {
+  const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/terrain.json`, 'utf8')).find((d) => d.name === 'core-ground-paint' && d.version === 1);
+  return { ...core, name: 'soft-ground', version: 1, extends: 'core/ground-paint@1', description: 'Painted ground that begins over some metres, with broken streaks along its edge.',
+    params: { ...core.params, fade: { type: 'number', min: 1, max: 100, default: 20, doc: 'over how many metres it begins' }, streaks: { type: 'number', min: 0, max: 1, default: 0, doc: 'how strong the streaks along its edge are' }, streak: { type: 'color', default: TONE.salt },
+      whole: { type: 'enum', values: ['', 'e', 'w', 's', 'se', 'sw'], default: '', doc: 'the sides toward which it does not fade: it ends there under water, or goes on as another' } } };
+})();
+const paint = (name, poly, tone, fade, streaks, about, sides = '') => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}) }, about, wide(170), sides);
 const land = [
+  { op: 'define', def: SOFT },
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
   ...area('core/lake@1', 'salton-sea', [...L.SHORE, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: L.SEA_DEPTH, edge: L.SEA_EDGE },
     { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
     // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
     wide(100)),
-  ...paint('salt-flats', L.FLATS, 'flat', { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }),
-  ...L.FLATS_RIMS.flatMap((rim, i) => paint(['upper-flats', 'flats-below-town'][i], rim, 'flat')),
-  // in bands along the water as well: the white crust at its edge, then streaks of salt and damp earth
-  ...L.SHORE_BANDS.flatMap((b, i) => paint(i ? `shore-streak-${i}` : 'salt-crust', L.shoreBand(b), b[2],
-    i ? undefined : { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 })),
+  ...paint('salt-flats', L.FLATS, 'flat', 60, 0.35, { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }, 's'),
+  ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.9, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's'),
+  ...paint('wet-rim', L.WET_RIM, 'wet', 9, 0, undefined, 's'),
   ...L.BANK.lines.flatMap((line, i) => area('core/plateau@1', i ? `bank-${i + 1}` : 'the-bank', band(line, L.BANK.width - 2 * BANK_EDGE), { height: L.BANK.height, edge: BANK_EDGE },
     i ? undefined : { title: 'The Bank', what: 'A long low bank of earth between Bombay Beach and its shore. From its top the whole Salton Sea lies open.', aliases: ['bank', 'dike', 'levee'], kind: 'bank', role: 'landmark', salience: 2 })),
-  // the old shore's dark ground carries the line of its bushes where they are too small to see; the salt lines lie below it
-  ...L.BANDS.flatMap((b, i) => paint(b[2] === 'dark' ? 'old-shore-ground' : `${b[2] === 'salt' ? 'old-salt-line' : 'flats-strip'}-${i}`, L.band(b), b[2])),
+  // the old shore's dark ground carries the line of its bushes where they are too small to see; the salt lies below it
+  ...paint('old-salt', L.OLD_SALT, 'flat', 24, 0.8), ...paint('old-shore-ground', L.OLD_SHORE_GROUND, 'dark', 7),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
-  ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark')),
-  ...paint('basin-ground', L.BASIN, 'dark'),
+  ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark', 12)),
+  ...paint('basin-ground', L.BASIN, 'dark', 40),
   ...area('core/desert-scrub@1', 'old-shore-bushes', band(L.OLD_SHORE, 28), { density: 0.045, ...thick },
     { title: 'The Old Shore', what: 'A long curve of dark bushes where the water once stood, from the town round to the green basin.', aliases: ['old shore line', 'line of bushes'], kind: 'scrub', role: 'minor', salience: 1 }),
   ...L.WASHES.flatMap(([line, w], i) => area('core/desert-scrub@1', i ? `wash-strand-${i + 1}` : 'scrub-toward-the-wash', band(line, w), { density: 0.012, ...thick },
@@ -101,13 +107,13 @@ const HIGHWAY = { color: '#474c53', middle: '#c79a1e' };
 const far = was('core/far-land@1'), rel = (l) => l.map(([x, z]) => [r3(x - far.p[0]), r3(z - far.p[1])]);
 far.params = {
   radius: 2400,
-  areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 4 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
+  areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
   strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'wash', shrubs: 60 })), { pts: rel(L.OLD_SHORE), w: 20, edge: 4, m: 'delta', c: TONE.dark, shrubs: 60 }],
   roads: [{ pts: rel([[-3127, 737], ...L.HIGHWAY]), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
-  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, beach: L.CRUST, pts: rel([...L.SHORE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
+  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, beach: L.CRUST, pts: rel([...L.SHORE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
 
-const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: '#71857f' };
+const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: '#1c2a24' };
 
 // --- roads, rails, poles ------------------------------------------------------------------------------------------------
 /** Old asphalt: grey, cracked and patched, its edge still clear, sand only over the edges. */
