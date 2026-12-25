@@ -229,6 +229,7 @@ export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receiv
   if (!s.tris) return null;
   const m = new THREE.Mesh(s.geometry(), s.facets ? facetMaterial() : vertexMaterial());
   m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.renderOrder = opts.layer ?? 0; m.userData.cameraTransparent = true;
+  if (opts.layer) m.userData.laid = true;   // painted on the land: hidden-ground.ts leaves out what lies under it
   if (m.geometry.index) m.userData.keepDetail = true;   // drawn whole at every distance, as without shared corners
   return m;
 }

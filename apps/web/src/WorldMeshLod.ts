@@ -59,8 +59,8 @@ export class WorldMeshLod{
       this.entries.set(m,{mesh:m,base:g,centre:g.boundingSphere.center.clone(),radius:g.boundingSphere.radius,levels:null});});
     for(const e of [...this.entries.values()])if(!seen.has(e.mesh))this.drop(e);
   }
-  // A dropped entry's base is no longer drawn by its mesh: free the level index buffers (three also forgets the shared attributes' buffers; a still-used base simply uploads them again)
-  private drop(e:Entry){this.entries.delete(e.mesh);e.cancel?.();e.cancel=undefined;for(const l of e.levels??[])l.geometry.dispose();e.levels=null;}
+  // A dropped entry's base is no longer drawn by its mesh: free the level index buffers. The corners belong to the base, which may be a part of what is still drawn (hidden-ground.ts), and stay on the card until it goes.
+  private drop(e:Entry){this.entries.delete(e.mesh);e.cancel?.();e.cancel=undefined;for(const l of e.levels??[]){for(const k of Object.keys(l.geometry.attributes))l.geometry.deleteAttribute(k);l.geometry.dispose();}e.levels=null;}
   private build(e:Entry){
     const el=e.mesh.matrixWorld.elements,scale=Math.sqrt(Math.max(el[0]*el[0]+el[1]*el[1]+el[2]*el[2],el[4]*el[4]+el[5]*el[5]+el[6]*el[6],el[8]*el[8]+el[9]*el[9]+el[10]*el[10]))||1;
     const s=this.simplifier!;
