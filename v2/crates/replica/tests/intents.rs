@@ -594,8 +594,8 @@ fn i9085_a_cut_answer_keeps_its_next_step_whole() {
     );
 }
 
-/// A refusal in its parts: the detail says them in one, its own step whole when it is cut, whatever the kind's own words
-/// hold, and field 13 says each apart.
+/// A refusal in its parts: the detail says them in one, its own step whole when it is cut, and field 13
+/// says each apart.
 #[test]
 fn a_refusals_own_step_and_the_kinds_words_are_apart() {
     use replica::intents::{CUT_MARK, DETAIL_MOST, Said};
@@ -617,7 +617,7 @@ fn a_refusals_own_step_and_the_kinds_words_are_apart() {
     assert_eq!(short.detail(), Some(short.words()));
     assert_eq!(Said::of(Some(&short), &short.words()), Some(&short));
     assert_eq!(Said::of(Some(&short), "other words"), None);
-    // Cut: the step is the world's own or none, never the one in the kind's words.
+    // Cut: the step is the world's own, or none.
     let long = format!("{}{own}", "worn and old, ".repeat(20));
     let cut = said(long.clone(), Some("stop")).detail().unwrap();
     assert!(

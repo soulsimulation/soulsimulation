@@ -546,8 +546,8 @@ fn cut_at_word(text: &str, most: usize) -> String {
 }
 
 /// A refusal's words in their parts, by the code that writes them (its field 13): the world's own words, the words the
-/// kind's author wrote for it, what changes by itself, and what to do next. A kind's words may hold anything, `; next: `
-/// too, so no reader can find the world's step by looking through the whole: it is said apart. As `{1: what, 2: own, 3:
+/// kind's author wrote for it, what changes by itself, and what to do next, so that a reader
+/// takes the step as a fact and no line apart. As `{1: what, 2: own, 3:
 /// then, 4: step}`, each at most [`DETAIL_MOST`] bytes, one that is empty left out; the detail (field 8) says them in
 /// one, for a reader that knows no parts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -589,7 +589,7 @@ impl Said {
     }
 
     /// The parts in one as an answer carries them ([`answer_detail`]): over [`DETAIL_MOST`] bytes, what is before the
-    /// world's own step is cut, and that step is kept whole, whatever the kind's own words hold.
+    /// world's own step is cut, and that step is kept whole.
     pub fn detail(&self) -> Option<String> {
         let Some(step) = self.step.as_deref() else {
             let text = printable(&self.before());

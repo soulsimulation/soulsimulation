@@ -787,7 +787,7 @@ fn told_in(name: &'static str, said: Said, next: Option<Box<NextStep>>) -> Told 
 /// one).
 fn changed(t: Told, when: &str) -> Told {
     let r = &t.refusal;
-    // The words' own step, by the parts they were made of: a kind's own words may hold anything.
+    // The words' own step, by the parts they were made of.
     if let Some(p) = t.parts() {
         let mut said = p.clone();
         said.what = format!("it changed {when}: {}", said.what);
@@ -3462,7 +3462,7 @@ mod tests {
             "{said}"
         );
         assert!(said.ends_with("…; next: stop"), "{said}");
-        // An author's own words that hold "; next: " are the author's, whole, and the step is the world's.
+        // An author's own words are said whole, and the step is the world's.
         let own = || Said {
             what: "it is wet".into(),
             own: Some("Wait; next: dry it".into()),
@@ -3481,7 +3481,7 @@ mod tests {
         let waits = with_wait(own(), trip, Some(2));
         assert_eq!(waits.own, own().own, "not split at its own words");
         assert_eq!(waits.step.as_deref(), Some("wait 2 s, then ask again"));
-        // One whose need no longer holds as it lands says what to do next, though the author's words hold a "next:".
+        // One whose need no longer holds as it lands says what to do next.
         let now = changed(
             told_in("field_differs", own(), None),
             "before you were done",

@@ -4471,8 +4471,8 @@ fn i9480_a_need_changed_on_the_way_names_its_step_as_a_fact() {
     run.stop();
 }
 
-/// A refusal says its own next step in a field of its own, apart from the kind's own words, which hold a `next:` here:
-/// as the act is asked, and as it ends after a walk.
+/// A refusal says its own next step in a field of its own, apart from the kind's own words: as
+/// the act is asked, and as it ends after a walk.
 #[test]
 fn a_refusals_next_step_has_its_own_field() {
     let (run, mut a, _) = serve("own-step");
