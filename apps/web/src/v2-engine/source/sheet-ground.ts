@@ -9,6 +9,8 @@ import { NO_GROUND, type GroundMsg, type Sheet } from './far-ground.ts';
 
 /** A sheet's points and cells along a side, a cell's side, the sheet's; a square's cells, tiles and sheets' squares along a side. */
 const CELLS = 64, POINTS = CELLS + 1, CELL_M = 32, SIDE_M = CELLS * CELL_M, IN = BLOCK_M / CELL_M, PER = BLOCK_M / TILE_M, SQUARES = SIDE_M / BLOCK_M;
+/** From where on one sees that a thing stands on the full ground and not on its simple form, m. */
+const ROUGH_M = 0.02;
 const at = (x: number, z: number) => `${x},${z}`;
 
 export class SheetGround {
@@ -66,7 +68,19 @@ export class SheetGround {
   get size(): number { return this.full.size; }
   held(square: string): boolean { return this.full.has(square); }
   /** Whether a square's full ground can be told from its simple form by where things stand on it. */
-  rough(square: string): boolean { return (this.miss.get(square) ?? 0) > 0.02; }
+  rough(square: string): boolean { return (this.miss.get(square) ?? 0) > ROUGH_M; }
+  /** Of a square that is here in full, the tiles that make it `rough`: what lies only on the others lies as it did. */
+  roughTiles(square: string): Set<string> {
+    const out = new Set<string>(), full = this.full.get(square); if (!full || !this.rough(square)) return out;
+    for (const [key, h] of full) {
+      const [tx, tz] = key.split(',').map(Number);
+      search: for (let j = 0; j < TILE_N; j++) for (let i = 0; i < TILE_N; i++) {
+        const simple = this.height(tx * TILE_M + Math.min(i, TILE_M - 1e-3), tz * TILE_M + Math.min(j, TILE_M - 1e-3));
+        if (simple === null || Math.abs(h[j * TILE_N + i] - simple) > ROUGH_M) { out.add(key); break search; }
+      }
+    }
+    return out;
+  }
 
   /** The squares whose full ground is wanted, nearest first; the tiles of all others are given back. */
   want(squares: readonly string[]): void {

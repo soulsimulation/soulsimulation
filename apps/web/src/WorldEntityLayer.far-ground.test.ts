@@ -89,6 +89,26 @@ test('a ground that comes in pieces: real only where its tiles are here, simple 
   layer.dispose(); assert.equal(land.land, null); assert.equal(ground.on, null);
 });
 
+test('a long street is built again only for ground under it that is another, and then whole: no step in it', async () => {
+  const run = async (every: boolean) => {
+    const { layer, self, frame } = await layerOf(1500), land = self as unknown as { landFrom(l: SheetGround | null): void; dropFar(): void; draw(e: { id: string }, ease: boolean, force?: boolean): void };
+    const { ground } = pieces(), give = (x: number, z: number, hill: string) => ground.receive({ t: 'square', ground: 'g', x, z, hash: 'h', tiles: Array.from({ length: 16 }, (_, k): Tile => { const tx = x * 4 + k % 4, tz = z * 4 + (k >> 2); return [tx, tz, new Uint8Array(new Int32Array(65 * 65).fill(`${tx},${tz}` === hill ? 900 : 0).buffer), new Uint8Array(0)]; }) });
+    if (every) ground.roughTiles = (k) => { const [x, z] = k.split(',').map(Number); return new Set(Array.from({ length: 16 }, (_, i) => `${x * 4 + i % 4},${z * 4 + (i >> 2)}`)); };   // as it was: the whole square
+    const street = (name: string, z: number) => ({ op: 'place', def: 'core/ground-paint@1', name, shape: { area: [[-100, z - 4], [700, z - 4], [700, z + 4], [-100, z + 4]] } });
+    const r = applyBatch(self.model, { ops: [street('over-the-hill', 32), street('beside-it', 160)] } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true);
+    fixTerrain(self.model.terrain, ground); land.landFrom(ground); land.dropFar();
+    await import('./gen-mesh/areas.mesh.ts'); self.rebuildTerrain(); const things = ['over-the-hill', 'beside-it'].map((n) => self.model.get(n)!); for (const e of things) land.draw(e, false);
+    const built = [0, 0], was = land.draw.bind(self); land.draw = (e, ease, force) => { const n = things.findIndex((t) => t.id === e.id); if (force && n >= 0) built[n]++; was(e, ease, force); };
+    for (let z = -2; z < 2; z++) for (let x = -2; x < 3; x++) give(x, z, '5,0'); for (let i = 0; i < 400; i++) frame(0, 10, 0);
+    assert.ok(self.sectors.has('1,0'), 'the square with the hill is drawn');
+    const heights = things.map((e) => { const o = (self as unknown as { drawn: Map<string, { obj: THREE.Object3D }> }).drawn.get(e.id)!.obj, out: number[] = [], v = new THREE.Vector3(); o.updateWorldMatrix(true, true); o.traverse((m) => { const p = (m as THREE.Mesh).geometry?.attributes.position; if (p) for (let i = 0; i < p.count; i++) out.push(Math.round(v.fromBufferAttribute(p as THREE.BufferAttribute, i).applyMatrix4(m.matrixWorld).y * 1000)); }); return out; });
+    layer.dispose(); return { built, heights };
+  };
+  const now = await run(false), before = await run(true);
+  assert.deepEqual(before.built, [1, 1], 'both were built again, whatever lay under them'); assert.deepEqual(now.built, [1, 0]);
+  assert.ok(now.heights[0].length > 20 && Math.max(...now.heights[0]) > 850, 'it goes over the hill'); assert.deepEqual(now.heights, before.heights, 'and every point lies where it lay');
+});
+
 test('a field of plants that is laid again on new ground is never empty: the old one stands until the worker has answered', async () => {
   const asks: { id: number }[] = []; let worker: { onmessage: (e: { data: unknown }) => void } | null = null; const had = (globalThis as { Worker?: unknown }).Worker;
   (globalThis as { Worker?: unknown }).Worker = class { onmessage = () => {}; constructor() { worker = this as never; } postMessage(m: { id: number }) { asks.push(m); } terminate() {} };
