@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {StaticBatchSnapshot} from './StaticBatchSnapshot.ts';
+import {packCorners} from './packed-corners.ts';
 // A look patch (rendering/look) reads nothing per object, so hooks, keys and versions are compared as they are beneath it.
 import {dressedByName,compileUnderLook,keyUnderLook,keyValueUnderLook,versionUnderLook} from './look/first-load.ts';
 
@@ -35,12 +36,14 @@ export type StaticBatchPreparation={generation:number;signal?:AbortSignal;budget
 // callbacks/getters, material/attribute dictionary cardinality, source storage, callback allocations and GC retention.
 // Three's final owner-group removal can also scan scene siblings; preparation never walks unselected subtrees.
 type AttributeStamp={name:string;attribute:THREE.BufferAttribute;version:number;array:THREE.BufferAttribute['array'];byteLength:number;itemSize:number;normalized:boolean;count:number};
-const attributeStamp=(name:string,a:THREE.BufferAttribute):AttributeStamp=>({name,attribute:a,version:a.version,array:a.array,byteLength:a.array.byteLength,itemSize:a.itemSize,normalized:a.normalized,count:a.count});
-const attributeCurrent=(s:AttributeStamp)=>s.attribute.version===s.version&&s.attribute.array===s.array&&s.attribute.array.byteLength===s.byteLength&&s.attribute.itemSize===s.itemSize&&s.attribute.normalized===s.normalized&&s.attribute.count===s.count;
+/** What holds an attribute's version, array and upload: packed ones (packed-corners.ts) lie in a buffer of their own. */
+const bufferOf=(a:THREE.BufferAttribute):THREE.BufferAttribute=>(a as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute?(a as unknown as THREE.InterleavedBufferAttribute).data as unknown as THREE.BufferAttribute:a;
+const attributeStamp=(name:string,a:THREE.BufferAttribute):AttributeStamp=>({name,attribute:a,version:bufferOf(a).version,array:a.array,byteLength:a.array.byteLength,itemSize:a.itemSize,normalized:a.normalized,count:a.count});
+const attributeCurrent=(s:AttributeStamp)=>bufferOf(s.attribute).version===s.version&&s.attribute.array===s.array&&s.attribute.array.byteLength===s.byteLength&&s.attribute.itemSize===s.itemSize&&s.attribute.normalized===s.normalized&&s.attribute.count===s.count;
 type MaterialProgram={compile:THREE.Material['onBeforeCompile'];key:THREE.Material['customProgramCacheKey'];value:string};
 type MergedMaterial=THREE.Material|null|false;  // false: a custom material factory threw
 type Source={mesh:THREE.Mesh;root:THREE.Object3D;geometry:THREE.BufferGeometry;material:THREE.Material;matrix:number[];attributes:AttributeStamp[];index:THREE.BufferAttribute|null;indexVersion:number;indexStamp:AttributeStamp|null;plainColor:number[]|null;materialVersion:number;program:MaterialProgram;layers:number;cast:boolean;receive:boolean;order:number;frustum:boolean;bounds:readonly number[];plain:string|null};
-type Batch={mesh:THREE.Mesh;geometry:THREE.BufferGeometry;geometryStamp:GeometryStamp;material:THREE.Material;sources:Source[];bytes:number;key:string;okay:boolean};
+type Batch={mesh:THREE.Mesh;geometry:THREE.BufferGeometry;geometryStamp:GeometryStamp;material:THREE.Material;sources:Source[];/** Before packing: what the limits count. */bytes:number;kept:number;key:string;okay:boolean};
 type RootInfo={batches:Set<Batch>;whole:boolean};
 const allBatchesOkay=(batches:Set<Batch>)=>{for(const batch of batches)if(!batch.okay)return false;return true;};
 const meshBefore=THREE.Object3D.prototype.onBeforeRender,meshAfter=THREE.Object3D.prototype.onAfterRender,shadowBefore=THREE.Object3D.prototype.onBeforeShadow,shadowAfter=THREE.Object3D.prototype.onAfterShadow,materialBefore=THREE.Material.prototype.onBeforeRender,compile=THREE.Material.prototype.onBeforeCompile;
@@ -119,7 +122,7 @@ function candidateCurrent(b:Batch,parent:THREE.Object3D){const m=b.mesh,g=b.geom
 function releaseAfterUpload(b:Batch,released:{bytes:number}){
  if((b.material as THREE.MeshBasicMaterial).wireframe)return;
  for(const s of [...b.geometryStamp.attributes,...(b.geometryStamp.indexStamp?[b.geometryStamp.indexStamp]:[])]){
-  const a=s.attribute;a.onUpload(function(){if(a.array!==s.array||!s.byteLength)return;const empty=new (a.array.constructor as new(n:number)=>typeof a.array)(0);released.bytes+=s.byteLength;a.array=empty;s.array=empty;s.byteLength=0;});
+  const a=bufferOf(s.attribute);a.onUpload(function(){if(a.array!==s.array||!s.byteLength)return;const empty=new (a.array.constructor as new(n:number)=>typeof a.array)(0);released.bytes+=s.byteLength;a.array=empty;s.array=empty;s.byteLength=0;});
  }
 }
 const identityMatrix=new THREE.Matrix4();
@@ -250,7 +253,7 @@ export class StaticBatchOwner{
     }if(!workspaceExceeded){if(sliced){const pause=breathe();if(pause)await pause;}merged=mergeGeometries(copies,false);}}finally{for(const g of copies)this.cleanup(()=>g.dispose());}
     if(workspaceExceeded){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}
     if(!merged)continue;
-    try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');merged.computeBoundingBox();merged.computeBoundingSphere();const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;const batch:Batch={mesh,geometry:merged,geometryStamp:geometryStamp(merged),material,sources:part,bytes,key,okay:false};releaseAfterUpload(batch,this.released);next.push(batch);built.push(batch);retained+=bytes;builtBytes+=bytes;}catch(error){this.cleanup(()=>merged!.dispose());throw error;}
+    try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');packCorners(merged);merged.computeBoundingBox();merged.computeBoundingSphere();const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;const batch:Batch={mesh,geometry:merged,geometryStamp:geometryStamp(merged),material,sources:part,bytes,kept:geometryBytes(merged),key,okay:false};releaseAfterUpload(batch,this.released);next.push(batch);built.push(batch);retained+=bytes;builtBytes+=bytes;}catch(error){this.cleanup(()=>merged!.dispose());throw error;}
    }
    // PERF-BATCH: a root whose every drawable is in a batch is hidden whole while its batches draw, so three.js walks
    // one object instead of its subtree (a lamp with a light, or a thing with a sprite, hides mesh by mesh).
@@ -305,6 +308,6 @@ export class StaticBatchOwner{
    this.group.visible=this.used>0;this.validationCpuMs=performance.now()-start;return draw();}
   finally{const restoreStart=performance.now();for(let i=0;i<hiddenCount;i++){hidden[i]!.visible=true;hidden[i]=null;}this.group.visible=false;this.rendering=false;this.restoreCpuMs=performance.now()-restoreStart;}
  }
- inspection(){return{generation:this.generation,preparing:this.preparing!==null,batches:this.batches.length,batchedMeshes:this.batches.reduce((n,b)=>n+b.sources.length,0),callsSavedLastRender:this.callsSaved,mergedBytes:this.batches.reduce((n,b)=>n+b.bytes,0),usedLastRender:this.used,fallbackLastRender:this.fallback,roots:this.roots.length,rootInputs:this.rootInputs,sourceTruncated:this.sourceTruncated,ancestorNodes:this.ancestorNodes,topologyLinks:this.topologyLinks,matrixUpdates:this.matrixUpdates,sourceNodes:this.sourceNodes,sourceMeshes:this.sourceMeshes,budgetSkippedMeshes:this.budgetSkippedMeshes,budgetSkippedBatches:this.budgetSkippedBatches,workingGeometryPeakBytes:this.workingGeometryPeakBytes,prepareCpuMs:this.prepareCpuMs,validationCpuMs:this.validationCpuMs,restoreCpuMs:this.restoreCpuMs,preparationError:this.preparationError,cleanupError:this.cleanupError,validatedLastRender:this.validatedLastRender,reusedBatches:this.reusedBatches,sourceMaterials:this.sourceMaterials,batchMaterials:new Set(this.batches.map(b=>b.material)).size,wholeRootsHidden:this.wholeRootsHidden,releasedBytes:this.released.bytes};}
+ inspection(){return{generation:this.generation,preparing:this.preparing!==null,batches:this.batches.length,batchedMeshes:this.batches.reduce((n,b)=>n+b.sources.length,0),callsSavedLastRender:this.callsSaved,mergedBytes:this.batches.reduce((n,b)=>n+b.bytes,0),cardBytes:this.batches.reduce((n,b)=>n+b.kept,0),usedLastRender:this.used,fallbackLastRender:this.fallback,roots:this.roots.length,rootInputs:this.rootInputs,sourceTruncated:this.sourceTruncated,ancestorNodes:this.ancestorNodes,topologyLinks:this.topologyLinks,matrixUpdates:this.matrixUpdates,sourceNodes:this.sourceNodes,sourceMeshes:this.sourceMeshes,budgetSkippedMeshes:this.budgetSkippedMeshes,budgetSkippedBatches:this.budgetSkippedBatches,workingGeometryPeakBytes:this.workingGeometryPeakBytes,prepareCpuMs:this.prepareCpuMs,validationCpuMs:this.validationCpuMs,restoreCpuMs:this.restoreCpuMs,preparationError:this.preparationError,cleanupError:this.cleanupError,validatedLastRender:this.validatedLastRender,reusedBatches:this.reusedBatches,sourceMaterials:this.sourceMaterials,batchMaterials:new Set(this.batches.map(b=>b.material)).size,wholeRootsHidden:this.wholeRootsHidden,releasedBytes:this.released.bytes};}
  dispose(){if(this.committing)throw Error('static-batches.dispose-during-commit');if(this.rendering)throw Error('static-batches.dispose-during-render');if(this.disposed)return;this.disposed=true;this.clear();this.group.removeFromParent();}
 }

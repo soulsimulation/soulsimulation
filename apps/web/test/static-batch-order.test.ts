@@ -26,12 +26,12 @@ function seen(scene: THREE.Scene, eye: THREE.Vector3, points: [number, number][]
   scene.traverseVisible((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.boundingSphere ?? m.geometry.computeBoundingSphere(); middle.copy(m.geometry.boundingSphere!.center).applyMatrix4(m.matrixWorld).applyMatrix4(toScreen); list.push(m, m.geometry, m.material as THREE.Material, 0, middle.z, null, camera); });
   list.sort(null, null); const top = points.map(() => -Infinity), out = points.map((): RGB => [0, 0, 0]);
   for (const { geometry: g } of list.opaque as { geometry: THREE.BufferGeometry }[]) {
-    const p = g.attributes.position.array, c = g.attributes.color.array, n = g.index?.count ?? g.attributes.position.count, at = (k: number) => (g.index ? g.index.getX(k) : k) * 3;
+    const p = g.attributes.position.array, c = g.attributes.color, n = g.index?.count ?? g.attributes.position.count, at = (k: number) => (g.index ? g.index.getX(k) : k) * 3;
     for (let t = 0; t < n; t += 3) {
       const a = at(t), b = at(t + 1), d = at(t + 2), ax = p[a], az = p[a + 2], ux = p[b] - ax, uz = p[b + 2] - az, vx = p[d] - ax, vz = p[d + 2] - az, area = ux * vz - uz * vx; if (!area) continue;
       points.forEach(([x, z], i) => {
         const v = ((x - ax) * vz - (z - az) * vx) / area, w = (ux * (z - az) - uz * (x - ax)) / area; if (v < 0 || w < 0 || v + w > 1) return;
-        const y = p[a + 1] + (p[b + 1] - p[a + 1]) * v + (p[d + 1] - p[a + 1]) * w; if (y < top[i] - 1e-4) return; top[i] = Math.max(top[i], y); out[i] = [c[a], c[a + 1], c[a + 2]];
+        const y = p[a + 1] + (p[b + 1] - p[a + 1]) * v + (p[d + 1] - p[a + 1]) * w; if (y < top[i] - 1e-4) return; top[i] = Math.max(top[i], y); out[i] = [c.getX(a / 3), c.getY(a / 3), c.getZ(a / 3)];
       });
     }
   }

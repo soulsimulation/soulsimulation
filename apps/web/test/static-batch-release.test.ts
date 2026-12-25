@@ -3,16 +3,16 @@ import {StaticBatchOwner} from '../src/rendering/StaticBatchOwner.ts';
 // PERF-HEAP (#1473): a merged batch drops its CPU arrays after its first upload and still validates and draws.
 // Node has no GL, so the test plays WebGLAttributes' part: it calls each uploaded attribute's onUploadCallback.
 function fixture(material:THREE.Material=new THREE.MeshStandardMaterial()){const scene=new THREE.Scene(),root=new THREE.Group(),a=new THREE.Mesh(new THREE.BoxGeometry(),material),b=new THREE.Mesh(new THREE.BoxGeometry(),material);b.position.x=2;root.add(a,b);scene.add(root);scene.updateMatrixWorld(true);return{scene,root,a,b};}
-const upload=(g:THREE.BufferGeometry)=>{for(const a of Object.values(g.attributes))(a as THREE.BufferAttribute).onUploadCallback();g.index?.onUploadCallback();};
+const upload=(g:THREE.BufferGeometry)=>{for(const a of Object.values(g.attributes))((a as THREE.InterleavedBufferAttribute).data??a as THREE.BufferAttribute).onUploadCallback();g.index?.onUploadCallback();};
 const merged=(owner:StaticBatchOwner)=>owner.group.children.map(m=>(m as THREE.Mesh).geometry);
 test('an uploaded batch drops its arrays, keeps its counts and bounds, and still draws; sources keep theirs',async()=>{
  const f=fixture(),owner=new StaticBatchOwner(f.scene);await owner.prepare([f.root],{generation:1});
- const [g]=merged(owner),counts=Object.values(g.attributes).map(a=>a.count),indexCount=g.index!.count,bytes=owner.inspection().mergedBytes,sphere=g.boundingSphere!.clone();
+ const [g]=merged(owner),counts=Object.values(g.attributes).map(a=>a.count),indexCount=g.index!.count,bytes=owner.inspection().cardBytes,sphere=g.boundingSphere!.clone();
  owner.withRender(()=>assert.equal(f.a.visible,false));assert.equal(owner.inspection().releasedBytes,0);
  upload(g);
  assert.ok(Object.values(g.attributes).every(a=>a.array.length===0));assert.equal(g.index!.array.length,0);assert.ok(g.attributes.position.array instanceof Float32Array);
  assert.deepEqual(Object.values(g.attributes).map(a=>a.count),counts);assert.equal(g.index!.count,indexCount);assert.ok(g.boundingSphere!.equals(sphere));
- assert.equal(owner.inspection().releasedBytes,bytes);assert.equal(owner.inspection().mergedBytes,bytes);
+ assert.equal(owner.inspection().releasedBytes,bytes);assert.equal(owner.inspection().cardBytes,bytes);
  for(let i=0;i<3;i++)owner.withRender(()=>{assert.equal(f.a.visible,false);assert.equal(owner.inspection().fallbackLastRender,0);});
  assert.ok(f.a.geometry.attributes.position.array.length>0);
  upload(g);assert.equal(owner.inspection().releasedBytes,bytes);  // a second upload releases nothing more
