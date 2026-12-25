@@ -166,9 +166,10 @@ one, or to help its creator.
 - **It lets nobody in.** Who sees into a container or reads a kept field goes by a link, a lock or a mark. An operator
   ties no Soul or body to a thing (`operator.not-in-the-open` where an audience is read by that link, else
   `operator.rights`). It leaves as they are the state field `locked`, the owner and access marks, the entry that a
-  closed or locked thing borrows, and every Soul's body (`operator.rights`); nor does it undo or redo what the creator
-  did so. A thing it places itself it may lock and mark as it is placed. Each effect that its edit would write is
-  judged as it is written, whichever operation, row or link it comes from.
+  closed or locked thing borrows, and every Soul's body with what it holds: it ties nothing to a body and puts nothing
+  into its hands (`operator.rights`). Nor does it undo or redo what the creator did so. A thing it places itself it may
+  lock and mark as it is placed. One judge says all this, of every effect that an edit, an undo or a redo is about to
+  write, whichever operation, row or link it comes from.
 - **What it can read.** What any visitor reads. What is in a closed container, a field kept to some, a body that hides,
   and what Souls say, ask or remember stay out of its copy, so out of an export too; of a kept edit in a closed container it is
   told only that there is one. A refusal tells it that somebody or something it cannot see is in the way, never who or

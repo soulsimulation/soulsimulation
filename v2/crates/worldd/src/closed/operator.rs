@@ -11,18 +11,23 @@
 //!   the two apart.
 //! - **The world's claims** say who may build where, the creator and its helpers alike: they are the creator's to set.
 //! - **Who may** stays as it is ([`Rights`]): an operator ties nobody to a thing (its looker, keeper, organizer, player),
-//!   unlocks and locks nothing, and changes no mark of whose a thing is. Each would let a Soul into what is closed. A
-//!   Soul's body it leaves alone: with it would go what the Soul keeps shut.
-//! - **By what is written, not by the operation's name.** A field is judged wherever it is written: by a set, by rows, by
-//!   the row of a link. The operations are judged as they are asked, for the refusal's sake; every effect of the edit,
-//!   the undo or the redo is judged again as it is about to be written ([`Closed::open_to_operator`]).
+//!   unlocks and locks nothing, and changes no mark of whose a thing is. Each would let a Soul into what is closed.
+//! - **A Soul's body** it leaves alone, and what a body holds: it moves and takes away none, brings none back, ties
+//!   nothing to one and puts nothing into its hands. With a body would go what its Soul keeps shut.
+//! - **One judge, of what is written** ([`Closed::why_not`]). Whatever an operator's edit does is told in [`Write`]s: by
+//!   its operations as they are asked, so that a refusal names the operation, and by every effect of the edit, the undo
+//!   or the redo as it is about to be written ([`Closed::open_to_operator`]). The second is the one that binds: every
+//!   edit, undo and redo passes it, a check alone too, and an effect of a sort that no edit writes is refused. An
+//!   operation nobody thought of here is held to the same rules by what it writes.
+//! - **Whole things.** What an undo or a redo brings back or takes away whole goes with its fields, its ties and what it
+//!   holds, as it was ([`At::Whole`]). Nothing that an edit makes new is let off so.
 
-use super::{Closed, MOST_ABOVE, OWNS, Rule, learn_tree, soul_of};
+use super::{BODY_OF, Closed, MOST_ABOVE, OWNS, Rule, learn_tree, soul_of};
 use replica::audience::AUDIENCE_KIND;
 use replica::edit::claims::F_CLAIMS;
 use replica::edit::{Op, Ref, Refused};
 use replica::effects::{Actor, Body, Change, Effect};
-use replica::encode::Value;
+use replica::encode::{Name, Value};
 use replica::ids::{COUNTER_LIMIT, Id};
 use replica::kinds::defined;
 use replica::operator;
@@ -44,8 +49,8 @@ pub(crate) const RIGHTS: &str = "operator.rights";
 pub(super) struct Rights {
     /// The plain types of the links between a thing and a person (`from` a body or a Soul).
     ties: BTreeSet<String>,
-    /// By plain kind, the number of its state field `locked`.
-    locks: BTreeMap<String, u64>,
+    /// By plain kind, each number that its state field `locked` has: a creator's kind may have another in each revision.
+    locks: BTreeMap<String, BTreeSet<u64>>,
 }
 
 impl Rights {
@@ -61,8 +66,18 @@ impl Rights {
         if let Some(Json::Int(n)) = locked.and_then(|f| f.get("n"))
             && let Ok(n) = u64::try_from(*n)
         {
-            self.locks.insert(plain(kind).to_owned(), n);
+            self.locks
+                .entry(plain(kind).to_owned())
+                .or_default()
+                .insert(n);
         }
+    }
+
+    /// Whether `field` is the lock of a thing that goes by the entry of `kind`.
+    fn locks(&self, kind: &str, field: u64) -> bool {
+        self.locks
+            .get(plain(kind))
+            .is_some_and(|f| f.contains(&field))
     }
 }
 
@@ -73,8 +88,9 @@ fn no(op: Option<usize>, name: &'static str) -> Refused {
              the claims out"
         }
         RIGHTS => {
-            "what is locked, whose a thing is, who may use it, who is tied to it and what becomes of a Soul's body is \
-             for the world's creator and its Souls to say, and no operator's: nothing was changed; next: leave that out"
+            "what is locked, whose a thing is, who may use it, who is tied to it and what becomes of a Soul's body and \
+             of what it holds is for the world's creator and its Souls to say, and no operator's: nothing was changed; \
+             next: leave that out"
         }
         _ => {
             "what is in a closed container, or shown to some alone, is the world's creator's to change, and no \
@@ -129,18 +145,178 @@ fn ids(op: &mut Op) -> impl Iterator<Item = &mut Id> {
     })
 }
 
-/// Each change that `effects` make.
-fn changes(effects: &[Effect]) -> impl Iterator<Item = &Change> {
-    let of = effects.iter().filter_map(|e| match &e.body {
-        Body::Changes(cs) => Some(cs),
-        _ => None,
-    });
-    of.flatten().map(|c| &c.change)
+/// A node as an operator's edit names it.
+#[derive(Clone, Copy, Debug)]
+enum At<'a> {
+    /// One that stands, or stood.
+    There(Id),
+    /// One that the edit makes, of this kind.
+    New(&'a str),
+    /// One that an undo or a redo brings back or takes away whole, or that goes with what holds it.
+    Whole,
+    /// No node: a Soul, at the end of a link.
+    Soul,
+}
+
+/// One thing that an operator's edit writes: the one form in which all of it is judged ([`Closed::why_not`]).
+#[derive(Clone, Copy, Debug)]
+enum Write<'a> {
+    /// The node itself moves or goes.
+    Itself(At<'a>),
+    /// Something goes into it or onto it.
+    Into(At<'a>),
+    /// A node of this kind comes, shown to these.
+    Comes(&'a str, Audience),
+    /// A field of it, and what the field is set to where it is set whole.
+    Field(At<'a>, u64, Option<&'a Value>),
+    /// A link of this type between these two begins or ends.
+    Tie(&'a str, [At<'a>; 2]),
+    /// What no edit writes.
+    Other,
 }
 
 /// Whether `id` is a Soul's body.
 fn is_body(tree: &Tree, id: Id) -> bool {
     soul_of(tree, id) != id
+}
+
+/// `id` and what it is in, the nearest first.
+fn up(tree: &Tree, id: Id) -> impl Iterator<Item = Id> + '_ {
+    let above = move |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+    std::iter::successors(Some(id), above).take(MOST_ABOVE)
+}
+
+/// What `op` writes, as it is asked for; `placed` has the kind of each thing the edit places, by its name in the edit.
+fn asked<'a>(op: &'a Op, placed: &BTreeMap<u64, &'a str>) -> Vec<Write<'a>> {
+    // (a name the edit gives nothing is for the edit's own check to refuse)
+    let at = |r: &Ref| match r {
+        Ref::Node(id) => At::There(*id),
+        Ref::New(n) => placed.get(n).map_or(At::Whole, |kind| At::New(*kind)),
+    };
+    match op {
+        Op::Place {
+            kind,
+            parent,
+            audience,
+            fields,
+            ..
+        } => {
+            let kind = kind.as_str();
+            let fields = fields.iter();
+            [Write::Into(at(parent)), Write::Comes(kind, *audience)]
+                .into_iter()
+                .chain(fields.map(|(n, to)| Write::Field(At::New(kind), *n, Some(to))))
+                .collect()
+        }
+        Op::Move { node, .. } | Op::Remove { node } => vec![Write::Itself(at(node))],
+        Op::Set { node, field, to } => vec![Write::Field(at(node), *field, Some(to))],
+        Op::Rows { node, field, .. } | Op::RowsOut { node, field, .. } => {
+            vec![Write::Field(at(node), *field, None)]
+        }
+        Op::Link {
+            ty,
+            ends,
+            owner,
+            field,
+            bare,
+            ..
+        } => {
+            let row = Write::Field(at(&ends[usize::from(*owner == End::Second)]), *field, None);
+            let tie = Write::Tie(ty.as_str(), [at(&ends[0]), at(&ends[1])]);
+            match bare {
+                true => vec![tie],
+                false => vec![row, tie],
+            }
+        }
+        // Its rows and the doors' fields are judged by its effects.
+        Op::Doorway { .. } => Vec::new(),
+    }
+}
+
+/// What `effects` write on `tree`: those of an edit, or, `turned`, of an undo or a redo.
+fn written<'a>(tree: &'a Tree, effects: &'a [Effect], turned: bool) -> Vec<Write<'a>> {
+    let (mut made, mut gone) = (BTreeMap::new(), BTreeSet::new());
+    let changes = |e: &'a Effect| match &e.body {
+        Body::Changes(cs) => cs.as_slice(),
+        _ => &[],
+    };
+    for c in effects.iter().flat_map(changes) {
+        if let Change::Create { node, kind, .. } = &c.change {
+            made.insert(*node, kind.as_str());
+        }
+        if let Change::Remove { node } = &c.change {
+            gone.insert(*node);
+        }
+    }
+    let at = |id: Id| match made.get(&id) {
+        Some(_) if turned => At::Whole,
+        Some(kind) => At::New(*kind),
+        None if tree.handle(id).is_none() => At::Soul,
+        None => At::There(id),
+    };
+    let goes = |id: Id| up(tree, id).any(|id| gone.contains(&id));
+    let mut out = Vec::new();
+    for e in effects {
+        let cs = match &e.body {
+            Body::Changes(cs) => cs,
+            // The timers of what an undo brings back.
+            Body::Timers(_) => {
+                out.push(Write::Itself(at(e.envelope.node)));
+                continue;
+            }
+            Body::Transfer(_) | Body::Time(_) => {
+                out.push(Write::Other);
+                continue;
+            }
+        };
+        for c in cs {
+            match &c.change {
+                Change::Create {
+                    kind,
+                    pose,
+                    audience,
+                    fields,
+                    ..
+                } => {
+                    let (kind, into) = (kind.as_str(), at(pose.frame.node));
+                    out.push(Write::Into(into));
+                    if !matches!(into, At::Whole) {
+                        out.push(Write::Comes(kind, *audience));
+                    }
+                    if !turned {
+                        let fields = fields.iter();
+                        out.extend(
+                            fields.map(|(n, to)| Write::Field(At::New(kind), *n, Some(to))),
+                        );
+                    }
+                }
+                Change::Remove { node } => out.push(Write::Itself(at(*node))),
+                Change::Reparent { node, pose, .. } => {
+                    out.extend([Write::Itself(at(*node)), Write::Into(at(pose.frame.node))]);
+                }
+                Change::Motion(m) => {
+                    out.extend([Write::Itself(at(m.node)), Write::Into(at(m.pose.frame.node))]);
+                }
+                Change::Set {
+                    node, field, to, ..
+                } => out.push(Write::Field(at(*node), *field, Some(to))),
+                Change::Rows { node, field, .. } => {
+                    out.push(Write::Field(at(*node), *field, None));
+                }
+                Change::Link { ty, ends, .. } => {
+                    out.push(Write::Tie(ty.as_str(), ends.map(&at)));
+                }
+                // (one that is not there is for the write itself to refuse)
+                Change::Unlink { link } => {
+                    if let Some((ty, ends, ..)) = tree.link(*link) {
+                        let end = |id: Id| if goes(id) { At::Whole } else { at(id) };
+                        out.push(Write::Tie(ty.as_str(), ends.map(end)));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 impl Closed {
@@ -151,7 +327,6 @@ impl Closed {
         tree: &Tree,
         ops: &mut [Op],
     ) -> Result<Unseen, Refused> {
-        let by = self.with_defined(tree);
         let mut unseen = Unseen::default();
         for id in ops.iter_mut().flat_map(ids) {
             if !self.hidden_from_all(tree, *id) {
@@ -168,65 +343,16 @@ impl Closed {
             unseen.0.push((*id, never));
             *id = never;
         }
-        // The containers it places itself, and the kind of each thing it places, by the names it gives them.
-        let mut shut = BTreeSet::new();
-        let mut placed: BTreeMap<u64, &str> = BTreeMap::new();
-        for op in ops.iter() {
-            if let Op::Place { name, kind, .. } = op {
-                placed.insert(*name, kind.as_str());
-            }
-        }
-        // Why it may not write `field` of `of`. A thing of its own it locks and marks as it likes.
-        let writes = |of: &Ref, field: u64| match of {
-            Ref::Node(id) => by.operator_field(tree, *id, field),
-            Ref::New(n) => (placed.get(n).copied())
-                .is_some_and(|kind| by.keeps(kind, field))
-                .then_some(NOT_OPEN),
+        let by = self.with_defined(tree);
+        let kind = |op: &'_ Op| match op {
+            Op::Place { name, kind, .. } => Some((*name, kind.clone())),
+            _ => None,
         };
+        let kinds: BTreeMap<u64, Name> = ops.iter().filter_map(kind).collect();
+        let placed = kinds.iter().map(|(n, kind)| (*n, kind.as_str())).collect();
         for (i, op) in ops.iter().enumerate() {
-            let refused = match op {
-                Op::Place {
-                    name,
-                    kind,
-                    parent,
-                    audience,
-                    fields,
-                    ..
-                } => {
-                    if self.kinds.contains_key(plain(kind.as_str())) {
-                        shut.insert(*name);
-                    }
-                    let within = match parent {
-                        Ref::Node(id) => self.holds(tree, *id),
-                        Ref::New(n) => shut.contains(n),
-                    };
-                    let kept = fields.keys().any(|f| by.keeps(kind.as_str(), *f));
-                    let group = plain(kind.as_str()) == AUDIENCE_KIND;
-                    (within || kept || group || *audience != Audience::Everyone).then_some(NOT_OPEN)
-                }
-                Op::Set { node, field, .. }
-                | Op::Rows { node, field, .. }
-                | Op::RowsOut { node, field, .. } => writes(node, *field),
-                Op::Link {
-                    ty,
-                    ends,
-                    owner,
-                    field,
-                    bare,
-                    ..
-                } => {
-                    let row =
-                        (!bare).then(|| writes(&ends[usize::from(*owner == End::Second)], *field));
-                    row.flatten().or_else(|| by.tie(ty.as_str()))
-                }
-                Op::Move { node, .. } | Op::Remove { node } => match node {
-                    Ref::Node(id) => is_body(tree, *id).then_some(RIGHTS),
-                    Ref::New(_) => None,
-                },
-                // What a doorway writes is judged by its effects.
-                Op::Doorway { .. } => None,
-            };
-            if let Some(name) = refused {
+            let refused = |w: &Write| by.why_not(tree, w);
+            if let Some(name) = asked(op, &placed).iter().find_map(refused) {
                 return Err(no(Some(i), name));
             }
         }
@@ -265,8 +391,55 @@ impl Closed {
         self.kept_of(kind).is_some_and(|f| f.contains_key(&field))
     }
 
-    /// Why an operator may not write `field` of node `id`, if it may not.
-    fn operator_field(&self, tree: &Tree, id: Id, field: u64) -> Option<&'static str> {
+    /// Why an operator may not write `w` on `tree`, if it may not: the one place that says so. A node that is not in
+    /// `tree` is refused by the edit's own check, in its words.
+    fn why_not(&self, tree: &Tree, w: &Write) -> Option<&'static str> {
+        let hidden = |at: &At| matches!(at, At::There(id) if self.hidden_from_all(tree, *id));
+        let body = |at: &At| match at {
+            At::There(id) => is_body(tree, *id),
+            At::Soul => true,
+            At::New(_) | At::Whole => false,
+        };
+        match w {
+            Write::Itself(at) | Write::Into(at) | Write::Field(at, ..) if hidden(at) => {
+                Some(NOT_OPEN)
+            }
+            Write::Itself(At::There(id)) => {
+                up(tree, *id).any(|id| is_body(tree, id)).then_some(RIGHTS)
+            }
+            Write::Into(At::There(id)) if self.holds(tree, *id) => Some(NOT_OPEN),
+            Write::Into(At::There(id)) => {
+                up(tree, *id).any(|id| is_body(tree, id)).then_some(RIGHTS)
+            }
+            Write::Into(At::New(kind)) => self.kinds.contains_key(plain(kind)).then_some(NOT_OPEN),
+            Write::Comes(kind, audience) => {
+                (plain(kind) == AUDIENCE_KIND || *audience != Audience::Everyone)
+                    .then_some(NOT_OPEN)
+            }
+            Write::Field(At::There(id), field, to) => self.operator_field(tree, *id, *field, *to),
+            Write::Field(At::New(kind), field, _) => self.keeps(kind, *field).then_some(NOT_OPEN),
+            // Whose body it is, is never an edit's to say, not of one brought back either.
+            Write::Tie(ty, _) if plain(ty) == BODY_OF => Some(RIGHTS),
+            Write::Tie(_, ends) if ends.iter().any(|e| matches!(e, At::Whole)) => None,
+            Write::Tie(_, ends) if ends.iter().any(hidden) => Some(NOT_OPEN),
+            Write::Tie(ty, ends) => {
+                (self.tie(ty)).or_else(|| ends.iter().any(body).then_some(RIGHTS))
+            }
+            Write::Other => Some(NOT_OPEN),
+            Write::Itself(At::New(_) | At::Whole | At::Soul)
+            | Write::Into(At::Whole | At::Soul)
+            | Write::Field(At::Whole | At::Soul, ..) => None,
+        }
+    }
+
+    /// Why an operator may not write `field` of node `id`, `to` where it is set whole, if it may not.
+    fn operator_field(
+        &self,
+        tree: &Tree,
+        id: Id,
+        field: u64,
+        to: Option<&Value>,
+    ) -> Option<&'static str> {
         let h = tree.handle(id)?;
         if field == F_CLAIMS && h == tree.root() {
             return Some(CLAIMS);
@@ -276,21 +449,25 @@ impl Closed {
         if self.keeps(kind, field) || plain(kind) == AUDIENCE_KIND {
             return Some(NOT_OPEN);
         }
-        // A thing goes by the entry it borrows, else by its own kind's: another entry may have no lock.
-        let entry = match node.fields().get(&F_BORROWS) {
-            Some(Value::Text(t)) => t.as_str(),
-            _ => kind,
+        // A thing goes by the entry it borrows where the world has that one, else by its own kind's.
+        let entry = |v: &'_ Value| match v {
+            Value::Text(t) => Some(t.as_str().to_owned()),
+            _ => None,
         };
+        let borrows = node.fields().get(&F_BORROWS).and_then(entry);
         let shuts = |k: &str| {
             let k = plain(k);
             self.kinds.contains_key(k)
                 || self.kept.contains_key(k)
                 || self.rights.locks.contains_key(k)
         };
+        // Of an entry it is to go by, too: its own undo would be refused else.
+        let entries = [borrows.clone(), to.and_then(entry)];
         let right = is_body(tree, id)
             || [F_OWNER, F_ACCESS].contains(&field)
-            || self.rights.locks.get(plain(entry)) == Some(&field)
-            || field == F_BORROWS && (shuts(kind) || shuts(entry));
+            || self.rights.locks(kind, field)
+            || borrows.is_some_and(|k| self.rights.locks(&k, field))
+            || field == F_BORROWS && (shuts(kind) || entries.iter().flatten().any(|k| shuts(k)));
         right.then_some(RIGHTS)
     }
 
@@ -310,79 +487,25 @@ impl Closed {
         (ty.starts_with("souls:") || self.rights.ties.contains(ty)).then_some(RIGHTS)
     }
 
-    /// Refuses `effects`, what an edit, an undo or a redo of `actor`'s is about to write on `tree`, when `actor` is an
-    /// operator and they change anything that is not in the open, or who may use a thing. What a thing brought back or
-    /// taken away holds goes with it, and so do its ties.
+    /// Refuses `effects`, all that an edit of `actor`'s is about to write on `tree`, or, `turned`, an undo or a redo,
+    /// when `actor` is an operator and one of them is not its to write. Each way by which an edit, an undo or a redo
+    /// reaches the log asks this last, with the very effects it then writes.
     pub(crate) fn open_to_operator(
         &self,
         actor: Actor,
         tree: &Tree,
         effects: &[Effect],
+        turned: bool,
     ) -> Result<(), Refused> {
         if !operator::acts(actor) {
             return Ok(());
         }
         let by = self.with_defined(tree);
-        let (mut made, mut gone) = (BTreeSet::new(), BTreeSet::new());
-        for c in changes(effects) {
-            match c {
-                Change::Create { node, .. } => made.insert(*node),
-                Change::Remove { node } => gone.insert(*node),
-                _ => false,
-            };
+        let refused = |w: &Write| by.why_not(tree, w);
+        match written(tree, effects, turned).iter().find_map(refused) {
+            Some(name) => Err(no(None, name)),
+            None => Ok(()),
         }
-        let above = |id: Id| tree.node(tree.handle(id)?)?.parent();
-        let goes = |id: &Id| {
-            std::iter::successors(Some(*id), |id| above(*id))
-                .take(MOST_ABOVE)
-                .any(|id| gone.contains(&id))
-        };
-        let hidden = |id: &Id| !made.contains(id) && self.hidden_from_all(tree, *id);
-        let joins =
-            |ends: &[Id; 2]| !ends.iter().any(|e| made.contains(e)) && ends.iter().any(hidden);
-        for c in changes(effects) {
-            let refused = match c {
-                Change::Create { pose, audience, .. } => {
-                    let within = pose.frame.node;
-                    let shut = !made.contains(&within)
-                        && (*audience != Audience::Everyone
-                            || self.holds(tree, within)
-                            || hidden(&within));
-                    shut.then_some(NOT_OPEN)
-                }
-                Change::Set { node, field, .. } | Change::Rows { node, field, .. }
-                    if !hidden(node) =>
-                {
-                    by.operator_field(tree, *node, *field)
-                }
-                Change::Reparent { node, pose, .. } => {
-                    let to = pose.frame.node;
-                    let shut = !made.contains(&to) && (self.holds(tree, to) || hidden(&to));
-                    (shut || hidden(node)).then_some(NOT_OPEN)
-                }
-                Change::Set { node, .. } | Change::Rows { node, .. } | Change::Remove { node } => {
-                    hidden(node).then_some(NOT_OPEN)
-                }
-                Change::Motion(m) => hidden(&m.node).then_some(NOT_OPEN),
-                Change::Link { ty, ends, .. } => match joins(ends) {
-                    true => Some(NOT_OPEN),
-                    false if ends.iter().any(|e| made.contains(e)) => None,
-                    false => by.tie(ty.as_str()),
-                },
-                Change::Unlink { link } => {
-                    tree.link(*link)
-                        .and_then(|(ty, ends, ..)| match joins(&ends) {
-                            true => Some(NOT_OPEN),
-                            false if ends.iter().any(goes) => None,
-                            false => by.tie(ty.as_str()),
-                        })
-                }
-            };
-            if let Some(name) = refused {
-                return Err(no(None, name));
-            }
-        }
-        Ok(())
     }
 
     /// Of the `places` a receipt of `actor`'s is to name, by their things, those it may be told of.

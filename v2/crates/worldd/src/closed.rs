@@ -3289,10 +3289,23 @@ mod tests {
             ("let go of it", vec![Change::Unlink { link: tie }], not_open),
         ] {
             let effects = [changes(zone, wrote)];
-            let asked = |a| b.closed.open_to_operator(a, &b.tree, &effects);
-            assert_eq!(asked(actor).map_err(|r| r.name), says, "{what}");
-            assert_eq!(asked(creator), Ok(()), "{what}, by the creator");
+            for turned in [true, false] {
+                // Only what an undo or a redo brings back whole comes with what it held.
+                let says = match what {
+                    "a container with what it holds" if !turned => not_open,
+                    _ => says,
+                };
+                let asked = |a| b.closed.open_to_operator(a, &b.tree, &effects, turned);
+                assert_eq!(asked(actor).map_err(|r| r.name), says, "{what}, {turned}");
+                assert_eq!(asked(creator), Ok(()), "{what}, by the creator");
+            }
         }
+        // What no edit writes is no operator's, whatever it is.
+        let mut other = changes(zone, Vec::new());
+        other.body = Body::Time(Vec::new());
+        let asked = |a| (b.closed).open_to_operator(a, &b.tree, std::slice::from_ref(&other), false);
+        assert_eq!(asked(actor).map_err(|r| r.name), not_open);
+        assert_eq!(asked(creator), Ok(()));
 
         // An edit checked while its thing stood in the open, the thing put away before the tick that writes it.
         let away = [Op::Remove {
@@ -3308,7 +3321,8 @@ mod tests {
     #[test]
     /// The ways round what an operator may not write, each by the operation asked for and by the effects about to be
     /// written: a link's row, a link that ties somebody to a thing, a lock, a mark, a borrowed entry, a kind that a creator
-    /// defined, a new revision of one, a thing placed with it. The creator is held to none of it.
+    /// defined, a new revision of one, a thing placed with it, a Soul's body and its hands. The creator is held to none
+    /// of it.
     fn an_operator_changes_who_may_by_no_side_way() {
         use replica::edit::claims::F_CLAIMS;
         use replica::edit::{Op, Ref, Spot};
@@ -3329,6 +3343,7 @@ mod tests {
         let id = |n: u64| Id::new(zone.scope(), 9_980_000 + n).unwrap();
         let (chest, post, other, purse) = (id(1), id(2), id(3), id(4));
         let (looks, keeps, plain_tie, body) = (id(5), id(6), id(7), id(8));
+        let (held, by_body) = (id(10), id(11));
         // A creator's kind: its coins are its treasurer's to see, and it has a lock and a keeper.
         let record = |coins: &str, more: &str| {
             format!(
@@ -3372,6 +3387,8 @@ mod tests {
                 link(plain_tie, "garden:beside", [post, other]),
                 make(body, BODY, pose(zone, None)),
                 link(id(9), BODY_OF, [body, Id::new(Scope([9; 16]), 2).unwrap()]),
+                make(held, THING, pose(body, Some(1))),
+                link(by_body, "garden:beside", [other, body]),
             ],
         )]);
         let person = Id::new(Scope([9; 16]), 1).unwrap();
@@ -3413,7 +3430,8 @@ mod tests {
             fields: fields.iter().cloned().collect(),
         };
         let (no, one) = (Value::Uint(0), Value::Uint(1));
-        let mug = Value::Text(Name::new("eden:coffee_mug").unwrap());
+        let entry = |k: &str| Value::Text(Name::new(k).unwrap());
+        let (mug, crate_) = (entry("eden:coffee_mug"), entry("souls:crate"));
         let row = || vec![Value::Array(vec![one.clone(), one.clone()])];
         let new = Ref::New(1);
         for (what, asked, says) in [
@@ -3495,6 +3513,11 @@ mod tests {
                 Ok(()),
             ),
             (
+                "a chest's entry on a post",
+                vec![set(post, F_BORROWS, crate_.clone())],
+                rights,
+            ),
+            (
                 "what a creator's kind keeps",
                 vec![set(purse, COINS, one.clone())],
                 closed,
@@ -3561,6 +3584,28 @@ mod tests {
                 rights,
             ),
             (
+                "a thing to a Soul's body",
+                vec![tie("garden:beside", [node(post), node(body)], None)],
+                rights,
+            ),
+            (
+                "into a Soul's hand",
+                vec![Op::Place {
+                    name: 1,
+                    kind: Name::new(THING).unwrap(),
+                    parent: node(body),
+                    at: here,
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+                rights,
+            ),
+            (
+                "out of a Soul's hand",
+                vec![Op::Remove { node: node(held) }],
+                rights,
+            ),
+            (
                 "a list of who is told",
                 vec![place(replica::audience::AUDIENCE_KIND, &[])],
                 closed,
@@ -3578,6 +3623,7 @@ mod tests {
             by: None,
         };
         let (made, ends) = (id(30), Change::Remove { node: chest });
+        let soul = Id::new(Scope([9; 16]), 3).unwrap();
         for (what, effects, says) in [
             ("the claims", vec![wrote(zone, F_CLAIMS, &one)], claims),
             ("a kept field", vec![wrote(chest, NOTES, &one)], closed),
@@ -3589,6 +3635,56 @@ mod tests {
             ("a lock", vec![wrote(chest, LOCKED, &no)], rights),
             ("a mark", vec![wrote(post, F_ACCESS, &one)], rights),
             ("another entry", vec![wrote(chest, F_BORROWS, &mug)], rights),
+            (
+                "a chest's entry",
+                vec![wrote(post, F_BORROWS, &crate_)],
+                rights,
+            ),
+            (
+                "a Soul's body away",
+                vec![
+                    Change::Unlink { link: id(9) },
+                    Change::Remove { node: body },
+                ],
+                rights,
+            ),
+            (
+                "a Soul's body elsewhere",
+                vec![Change::Reparent {
+                    node: body,
+                    from: pose(zone, None).frame,
+                    pose: pose(zone, None),
+                }],
+                rights,
+            ),
+            (
+                "a Soul's body back",
+                vec![
+                    make(made, BODY, pose(zone, None)),
+                    link(id(31), BODY_OF, [made, soul]),
+                ],
+                rights,
+            ),
+            (
+                "into a Soul's hand",
+                vec![make(made, THING, pose(body, Some(2)))],
+                rights,
+            ),
+            (
+                "out of a Soul's hand",
+                vec![Change::Remove { node: held }],
+                rights,
+            ),
+            (
+                "a thing to a Soul's body",
+                vec![link(id(31), "garden:beside", [post, body])],
+                rights,
+            ),
+            (
+                "a thing from a Soul's body",
+                vec![Change::Unlink { link: by_body }],
+                rights,
+            ),
             (
                 "one who sees in",
                 vec![link(id(31), "souls:opener", [chest, other])],
@@ -3629,10 +3725,17 @@ mod tests {
             ),
         ] {
             let effects = [changes(zone, effects)];
-            let asked = |a| b.closed.open_to_operator(a, &b.tree, &effects);
-            assert_eq!(asked(actor).map_err(|r| r.name), says, "{what}");
-            let creator = Actor::Creator(person);
-            assert_eq!(asked(creator), Ok(()), "{what}, by the creator");
+            for turned in [true, false] {
+                // Only what an undo or a redo brings back whole comes with its ties.
+                let says = match what {
+                    "a chest brought back, with who saw in" if !turned => closed,
+                    _ => says,
+                };
+                let asked = |a| b.closed.open_to_operator(a, &b.tree, &effects, turned);
+                assert_eq!(asked(actor).map_err(|r| r.name), says, "{what}, {turned}");
+                let creator = Actor::Creator(person);
+                assert_eq!(asked(creator), Ok(()), "{what}, by the creator");
+            }
         }
 
         // Another revision of the creator's kind, which would show the coins to all, opens nothing.
@@ -3648,9 +3751,24 @@ mod tests {
         stranger.seed(&b.tree);
         let told = stranger.closed.kept_from(&b.tree, None, purse);
         assert_eq!(told, [COINS], "the coins stay the treasurer's");
-        let coins = &mut [set(purse, COINS, one.clone())];
-        let sent = b.closed.unseen_to_operator(&b.tree, coins);
-        assert_eq!(sent.map(|_| ()).map_err(|r| r.name), closed);
+        let sent = |b: &Both, field: u64| {
+            let mut ops = [set(purse, field, one.clone())];
+            let sent = b.closed.unseen_to_operator(&b.tree, &mut ops);
+            sent.map(|_| ()).map_err(|r| r.name)
+        };
+        assert_eq!(sent(&b, COINS), closed);
+
+        // One with its lock in another field leaves the lock of what stands where it is.
+        let elsewhere = record(r#"{"rule":"linked","link":"treasurer"}"#, "")
+            .replace(r#""locked":{"n":29"#, r#""locked":{"n":35"#);
+        let (third, _) = define(id(22), &elsewhere);
+        b.apply(vec![changes(zone, vec![third])]);
+        for field in [29, 35] {
+            assert_eq!(sent(&b, field), rights, "{field}");
+            let wrote = [changes(zone, vec![wrote(purse, field, &no)])];
+            let judged = b.closed.open_to_operator(actor, &b.tree, &wrote, true);
+            assert_eq!(judged.map_err(|r| r.name), rights, "{field}");
+        }
     }
 
     #[test]

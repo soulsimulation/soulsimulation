@@ -5661,7 +5661,7 @@ impl Clock {
                 let would = history.preview(redo, of, &self.replica, &world, actor, now);
                 let open = |w: &sim::edit::undo::Preview| {
                     let tree = self.replica.tree();
-                    self.closed.open_to_operator(actor, tree, &w.effects)
+                    self.closed.open_to_operator(actor, tree, &w.effects, true)
                 };
                 match would.and_then(|w| open(&w).map(|()| w)) {
                     Ok(would) => {
@@ -7196,7 +7196,8 @@ impl Clock {
                         }
                         // The claims as they stand now: one committed since the check still binds (#3727).
                         edit::claims::judge_effects(live, list)?;
-                        self.closed.open_to_operator(actor, live.tree(), list)?;
+                        self.closed
+                            .open_to_operator(actor, live.tree(), list, true)?;
                         let mut preview = live.frozen();
                         let refused = |r: Refusal| Refused {
                             op: None,
@@ -7498,7 +7499,8 @@ impl Clock {
                             current_classes.as_ref().unwrap_or(&classes),
                             &self.timed,
                             |live, effects| {
-                                self.closed.open_to_operator(actor, live.tree(), effects)?;
+                                self.closed
+                                    .open_to_operator(actor, live.tree(), effects, false)?;
                                 outside_carries(self.engine.as_ref(), live, effects)
                             },
                         )
@@ -7560,7 +7562,8 @@ impl Clock {
                         current_classes.as_ref().unwrap_or(&classes),
                         &self.timed,
                         |live, effects| {
-                            self.closed.open_to_operator(actor, live.tree(), effects)?;
+                            self.closed
+                                    .open_to_operator(actor, live.tree(), effects, false)?;
                             outside_carries(self.engine.as_ref(), live, effects)
                         },
                     )
