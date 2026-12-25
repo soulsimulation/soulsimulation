@@ -12626,6 +12626,10 @@ impl Clock {
         // others are on their way to.
         if let Some(e) = self.engine.as_ref() {
             let mut ends = BTreeMap::new();
+            let mut put_up = BTreeMap::new();
+            let going: Vec<(Id, (Id, [i64; 2]))> = (b.runner.asks.iter())
+                .map(|(who, (t, _))| (*who, (t.node, [t.point().x, t.point().z])))
+                .collect();
             for (id, a) in &asks {
                 let replica::move_check::Ask::Walk {
                     node, point: None, ..
@@ -12633,13 +12637,19 @@ impl Clock {
                 else {
                     continue;
                 };
-                let others = (b.runner.asks.iter())
-                    .filter(|(who, _)| **who != a.body)
-                    .map(|(_, (t, _))| (t.node, t.point()));
+                let tree = self.replica.tree();
+                let up = put_up
+                    .entry(node)
+                    .or_insert_with(|| e.put_up(tree, &b.town, node));
+                let Some(up) = up else {
+                    continue;
+                };
+                let others = going.iter().filter(|(who, _)| *who != a.body).map(|g| g.1);
                 let now = ends.values().map(|(_, to): &(Id, (Id, Vec3))| *to);
-                let taken: Vec<_> = others.chain(now).map(|(n, p)| (n, [p.x, p.z])).collect();
+                let now = now.map(|(n, p)| (n, [p.x, p.z]));
+                let taken: Vec<_> = others.chain(now).collect();
                 let on = (&b.runner.controller, &b.town);
-                if let Some(to) = e.beside_work(self.replica.tree(), on, a.body, node, &taken) {
+                if let Some(to) = e.beside_work(tree, on, a.body, up, &taken) {
                     ends.insert(*id, (node, to));
                 }
             }
