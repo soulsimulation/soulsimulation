@@ -21,7 +21,7 @@ const TURN_MS = 10, EVERY_MS = 50;
 const CORNERS = 64, MARGIN_M = 2;
 
 export type Ahead = { renderer: THREE.WebGLRenderer; scene: THREE.Scene;
-  /** Where the first picture will be seen from; null: nobody knows yet, and nothing is asked for. */
+  /** Where the first picture is or will be seen from; null: nobody knows yet, and nothing is asked for. */
   view: () => THREE.Camera | null;
   dress: (m: THREE.Material, o: THREE.Object3D) => void;
   /** What the look will put on this thing in place of its own material with the first frame; null: nothing. */
@@ -38,13 +38,14 @@ export async function askAhead({ renderer, scene, view, dress, going, instead = 
   const programs = renderer.info.programs as unknown as Program[] | null, { properties } = renderer as unknown as { properties?: { get(m: object): { currentProgram?: Program; __version?: number } } }; if (!programs) return;
   /** A frame has asked for it as it is now: not once more. */
   const drawnWith = (m: THREE.Material) => { const p = properties?.get(m); return !!p?.currentProgram && p.__version === m.version; };
-  let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [], stood = round();
+  let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [], stood = round(), lastSeen: Picture | null = null;
   for (;;) {
     await new Promise((r) => { setTimeout(r, EVERY_MS); }); if (!going()) return;
     making = making.filter((p) => programs.includes(p) && p.isReady?.() === false); if (making.length >= AT_ONCE) continue;
     const from = view(); if (!from) continue;
     if (stood !== round()) { stood = round(); known = new WeakMap(); }
-    const seen = picture(from), todo: { material: THREE.Material; object: THREE.Object3D; kind: string; away: number; comes?: { root: THREE.Object3D; at: THREE.Object3D } }[] = [];
+    const seen = picture(from); if (!lastSeen || elsewhere(seen, lastSeen)) { lastSeen = seen; known = new WeakMap(); }
+    const todo: { material: THREE.Material; object: THREE.Object3D; kind: string; away: number; comes?: { root: THREE.Object3D; at: THREE.Object3D } }[] = [];
     let now = `${renderer.toneMapping} ${renderer.shadowMap.enabled} ${renderer.shadowMap.type} ${!!scene.fog} ${scene.environment?.id} `;
     const want = (material: THREE.Material | THREE.Material[], object: THREE.Object3D, kind: string, away: number, comes?: (typeof todo)[number]['comes']) => {
       for (const m of Array.isArray(material) ? material : [material]) { let had = asked.get(m); if (had?.version !== m.version && drawnWith(m)) asked.set(m, had = { version: m.version, kinds: new Set([kind]) }); if (had?.version !== m.version || !had.kinds.has(kind)) todo.push({ material: m, object, kind, away, comes }); }
@@ -86,9 +87,13 @@ const POOL = 'glb-instances', inPool = (o: THREE.Object3D) => Object.create(o, {
 type Known = { material: THREE.Material | THREE.Material[]; count: number; version: number; kind: string; away: number | null };
 type Picture = { sides: THREE.Plane[]; eye: THREE.Vector3 };
 function picture(camera: THREE.Camera): Picture {
+  camera.updateMatrixWorld();
   const f = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
   return { sides: f.planes.slice(0, 4), eye: new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld) };
 }
+
+/** The camera has gone on or turned so far that what was out of the picture may be in it: it begins to follow a Soul, say. */
+const elsewhere = (a: Picture, b: Picture) => a.eye.distanceTo(b.eye) > MARGIN_M / 2 || a.sides.some((p, i) => p.normal.dot(b.sides[i].normal) < 0.999);
 
 const ball = new THREE.Sphere(), at = new THREE.Vector3(), one = new THREE.Matrix4();
 /** Read only. three's own way to ask for a thing's size keeps the answer for good, and this one is still being built: it would be left out of a

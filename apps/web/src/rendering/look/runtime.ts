@@ -90,7 +90,7 @@ export class LookNext {
   private askAhead() {
     const { renderer, scene, tier, firstView } = this.options; if (!firstView || tier !== 'full' || arrivalOver() || !this.first.attach(renderer)) return;
     this.unseen = true; const mine = this.arrival, instead = (m: THREE.Material, o: THREE.Object3D) => { for (const f of this.features) if (f.ahead) try { const worn = f.ahead(m, o, { record: this.record, tier }); if (worn) return worn; } catch (e) { lookWarn(f.id, e); } return null; };
-    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), instead, coming: comingModels, forget: this.forget, round: () => this.scans, going: () => (this.unseen || this.first.waiting) && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
+    void askAhead({ renderer, scene, view: () => this.unseen ? firstView() : this.camera, dress: (m, o) => this.meet(m, o), instead, coming: comingModels, forget: this.forget, round: () => this.scans, going: () => (this.unseen || this.first.waiting) && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {

@@ -127,8 +127,9 @@ void test('#10877: behind the cover, while the driver is at the last programs an
   scene.add(thing(kind(0)), thing(kind(1), 1)); assert.ok(first.start()); frame(); assert.equal(seen.linked, 2, 'the first frame asks'); await pause(160); assert.equal(seen.linked, 2, 'and nobody a second time');
   make(); done = false; frame(); assert.equal(frame(), false, 'the driver is at them: no frame');
   const m = kind(2); m.name = 'model'; const model = thing(m, 2); scene.add(model); await until(() => line.length > 0); assert.equal(frame(), false); assert.deepEqual([seen.linked, dressed.length > 0, seen.held], [3, true, 0], 'asked for all the same, dressed'); assert.match(m.customProgramCacheKey(), /test-model/);
-  make(); done = true; for (let i = 0; i < 20 && look.waiting; i++) { frame(); make(); await pause(30); } assert.equal(look.waiting, false); assert.deepEqual([seen.linked, seen.held], [3, 0], 'and that was the right one');
-  scene.add(thing(kind(3), 3)); await pause(160); assert.equal(seen.linked, 3);
+  camera.position.x = 200; frame(); scene.add(thing(kind(7), 4), thing(kind(8), 200)); await until(() => line.length > 1); await pause(160); assert.equal(seen.linked, 4, 'the camera has begun to follow someone: what is there now is in the picture, and not what was'); camera.position.x = 0; scene.remove(...scene.children.slice(-2));
+  make(); done = true; for (let i = 0; i < 20 && look.waiting; i++) { frame(); make(); await pause(30); } assert.equal(look.waiting, false); assert.deepEqual([seen.linked, seen.held], [4, 0], 'and that was the right one');
+  scene.add(thing(kind(3), 3)); await pause(160); assert.equal(seen.linked, 4);
 });
 
 void test('#10877: a model of the first view whose pictures are still on their way is asked for as it will stand: under the name of its thing, or as the pool of its equals; when it stands nothing is asked for again, and the look decides anew', async (t) => {
