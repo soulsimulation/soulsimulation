@@ -60,7 +60,7 @@ const BANK_EDGE = 4;
 const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
 /** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
  *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
-const TONE = { dark: '#6f6a58', flat: '#aba79d', beach: '#bcc0c2', salt: '#d6dad9', wet: '#7d776b', mud: '#877c6d', weed: '#6d6b5b', worn: '#bfb6aa', shell: '#e0e6ea', yard: '#a59d92', stone: '#c2beb6', burnt: '#3a3530' };
+const TONE = { dark: '#6f6a58', flat: '#aba79d', beach: '#bcc0c2', salt: '#d6dad9', wet: '#7d776b', mud: '#877c6d', weed: '#6d6b5b', worn: '#bfb6aa', shell: '#e0e6ea', yard: '#a59d92', stone: '#c2beb6', burnt: '#554c43', ash: '#c3beb5' };
 /** The sea: a muted blue, dark from above; nothing of its bed shows. Far out it is as pale as the haze over it. */
 const SEA = '#17527a', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6f7f6c';
 /** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
@@ -86,6 +86,8 @@ const LOW = (() => {
 })();
 const past = (poly, m) => { const xs = poly.map(([x]) => x); return `${Math.max(...xs) > BOX[2] + m ? 'e' : ''}${Math.min(...xs) < BOX[0] - m ? 'w' : ''}`; };
 const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' || tone === 'yard' || tone === 'burnt' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
+/** A small patch with a torn edge. */
+const ragged = ([x, z], r, seed) => Array.from({ length: 18 }, (_, k) => { const a = (k / 18) * Math.PI * 2, d = r * (1 + 0.28 * Math.sin(k * 2.7 + seed) + 0.17 * Math.sin(k * 5.1 + seed * 3)); return [r3(x + Math.cos(a) * d * 1.25), r3(z + Math.sin(a) * d)]; });
 const land = [
   { op: 'define', def: SOFT }, { op: 'define', def: LOW },
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
@@ -108,7 +110,8 @@ const land = [
   ...L.YARDS.flatMap((block, i) => paint(`yards-${i + 1}`, block, 'yard', 5, 0, undefined, '', undefined, { fine: true, gravel: 1, close: 1, mosaic: 0.35, tracks: 0.5, streak: TONE.stone })),
   // what is left on a few lots, and the ways trodden to a few doors
   ...T.TRODDEN.flatMap((line, i) => paint(`trodden-${i + 1}`, band(line, 1.3), 'worn', 1, 0, undefined, '', undefined, { fine: true, close: 0.5 })),
-  ...T.BURNT.flatMap(([[x, z], r], i) => paint(`burnt-${i + 1}`, Array.from({ length: 14 }, (_, k) => { const a = (k / 14) * Math.PI * 2, d = r * (1 + 0.22 * Math.sin(k * 2.7 + i) + 0.12 * Math.sin(k * 5.1)); return [r3(x + Math.cos(a) * d), r3(z + Math.sin(a) * d)]; }), 'burnt', 1.2, 0, undefined, '', undefined, { fine: true, close: 0.6, mosaic: 0.3, mud: '#2b2724', streak: '#8f8a83' })),
+  // burnt ground: a ragged dark rim, pale ash within
+  ...T.BURNT.flatMap(([at, r], i) => [...paint(`burnt-${i + 1}`, ragged(at, r, i), 'burnt', 1, 0, undefined, '', undefined, { fine: true, close: 0.6, mosaic: 0.5, mud: '#3a342e', streak: '#8f8a83' }), ...paint(`ash-${i + 1}`, ragged([at[0] + 0.15, at[1] - 0.1], r * 0.62, i + 4), 'ash', 1, 0, undefined, '', undefined, { fine: true, close: 0.6 })]),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
   ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark', 12)),
   ...paint('basin-ground', L.BASIN, 'dark', 40),
@@ -268,7 +271,7 @@ const bus = L.STOPS.filter((s) => s.id === 'camp').map(({ at, dir }) => ({ op: '
 const THING = { 'flat-tire': ['core/tire@1', { pose: 'flat', burial: 0.1 }], wreck: ['old-car@1', { shape: 'sedan', paint: '#8f7058', state: 'wreck' }], 'heap-boards': ['yard-heap-boards@1'], 'heap-tyres': ['yard-heap-tyres@1'], 'heap-boat': ['yard-heap-boat@1'], boat: ['core/mars-boat-1@2'], swings: ['core/swings@1'], log: ['core/log@1'], tire: ['core/tire@1'],
   'wreck-caravan': ['core/caravan@1', { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' }], debris: ['core/debris-pile@1'] };
 const thing = (what, p, r = 0) => { const [def, params] = THING[what]; return { op: 'place', def, p: p.map(r3), r: r3(r), ...(params ? { params } : {}) }; };
-const shore = [...T.POSTS.map((line, i) => place('core/fence@1', undefined, { path: line }, { style: 'wire', height: 1.6 - i * 0.2, postSpacing: 3, color: '#6b5a48' })), ...T.LEFT_THERE.map(([what, p, r]) => thing(what, p, r)), ...T.LEFT_ON_LOTS.map(({ what, p, r }) => thing(what, p, r)),
+const shore = [...T.POSTS.map((line, i) => place('core/fence@1', undefined, { path: line }, { style: 'wire', height: 1.6 - i * 0.2, postSpacing: 3, color: '#6b5a48' })), ...T.LEFT_THERE.map(([what, p, r]) => thing(what, p, r)), ...T.LEFT_ON_LOTS.map(({ what, p, r }) => thing(what, p, r)), ...T.OLD_POSTS.map(([p, size], i) => ({ op: 'place', def: 'pier-stump@1', p, r: i % 6, s: size })),
   ...T.WORKS.map(({ def, p, r, s: size, name, title, what, aliases }) => ({ op: 'place', def, name, p, r, s: size, about: { title, what, aliases, kind: 'artwork', role: 'landmark', salience: 2 } })),
   ...T.STUMPS.map((p, i) => ({ op: 'place', def: 'pier-stump@1', p, r: 0, s: [0.8, 1, 1.25][i % 3] }))];
 /** Round the inn: its lot toward the avenue with cars, an old sign and a power pole at the road, letterboxes, a tree, palms, a
