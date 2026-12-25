@@ -122,7 +122,7 @@ const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner":
 pub(super) type Where = (Option<Id>, Option<u64>, Option<Value>);
 
 pub(super) struct Room {
-    w: Seeded,
+    pub(super) w: Seeded,
     _s: Served,
     hands: [Hand; 2],
     pub(super) made: BTreeMap<&'static str, Id>,

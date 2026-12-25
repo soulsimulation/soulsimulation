@@ -1,14 +1,41 @@
 # Trial, never merged: a town goes into a running world made by 0.197 and out of it again, with the engine started again in the middle.
 name: trial-n6-hosted
 on: { push: { branches: [trial/n6-hosted-d] } }
-permissions: { contents: read, actions: read }
+permissions: { contents: read }
 concurrency: { group: trial-n6-hosted-d, cancel-in-progress: true }
 env:
   BRAIN_MODE: fake
   CARGO_INCREMENTAL: '0'
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        include:
+          - { name: old, ref: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a }
+          - { name: new, ref: '' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.ref }}' }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -t wasm32-unknown-unknown
+      - name: The engine
+        run: |
+          env -u CI node v2/tools/dev/engine-build.mjs --env > /tmp/engine.env; mkdir -p out/bin
+          B=$(sed -n 's/^V2_BIN=//p' /tmp/engine.env); for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$B/$p" out/bin/; done
+          cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" out/pkg; tar czf engine.tgz -C out .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'engine-${{ matrix.name }}', path: engine.tgz, retention-days: 3 }
   proof:
+    needs: engine
     runs-on: ubuntu-24.04
     timeout-minutes: 200
     strategy:
@@ -32,7 +59,7 @@ jobs:
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { path: got, run-id: '51765281251', github-token: '${{ github.token }}' }
+        with: { path: got }
       - name: Everything outside the checkout
         run: |
           O=$RUNNER_TEMP/n6; mkdir -p "$O/old" "$O/new"; tar xzf got/engine-old/engine.tgz -C "$O/old"; tar xzf got/engine-new/engine.tgz -C "$O/new"; rm -rf got

@@ -231,13 +231,22 @@ fn an_undo_by_name_puts_nothing_back_into_a_newer_hill() {
     assert!(high != flat);
 
     let ground = y.w.ground;
-    for (edit, left) in [
-        (moves, (moved, "place", None, "with", Some(ground))),
-        (takes, (taken, "there", None, "with", Some(ground))),
+    for (edit, left, words) in [
+        (
+            moves,
+            (moved, "place", None, "with", Some(ground)),
+            "the ground there stays as it is by now",
+        ),
+        (
+            takes,
+            (taken, "there", None, "with", Some(ground)),
+            "the ground there was shaped since",
+        ),
     ] {
         let got = y.ask(&Asked::UndoOf(edit));
         println!("SHAPED back into a hill: {got:?}");
         assert_eq!((got.kind, said(&got)), (1, [left].into()));
+        assert!(got.detail.contains(words), "{words}: {got:?}");
     }
     assert!(y.tiles() == high && where_is(&y.w, moved).2 == away);
     y.undone(&Asked::UndoOf(hill));

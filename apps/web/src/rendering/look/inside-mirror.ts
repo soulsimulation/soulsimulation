@@ -6,6 +6,8 @@
 // again, no matrix is updated and no object is moved, and everything set for the draw is put back in the same call.
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
+import { AsPage } from './as-page.ts';
+import { plainly, programsThere, type Whole } from './first-picture.ts';
 
 /** Sides drawn at this many times the size, then averaged. */
 const FINER = 2;
@@ -35,7 +37,7 @@ export const mirrorLevels = (size: number) => Math.log2(size) - 2;
 
 export class InsideMirror {
   readonly size: number;
-  private readonly view: THREE.WebGLRenderTarget;
+  private readonly asPage: AsPage;
   private readonly sides: THREE.WebGLCubeRenderTarget;
   private readonly out: THREE.WebGLCubeRenderTarget;
   private readonly eye = new THREE.CubeCamera(0.5, 1500, null as unknown as THREE.WebGLCubeRenderTarget);
@@ -46,7 +48,7 @@ export class InsideMirror {
     uniform sampler2D uDrawn; uniform samplerCube uSky; uniform float uExposure, uNeutral, uVeil;
     ${UNDO_TONE}
     void main() {
-      vec4 c = texture2D( uDrawn, vAt * 0.5 + 0.5 );
+      vec4 c = clamp( texture2D( uDrawn, vAt * 0.5 + 0.5 ), 0.0, 1.0 );
       vec3 s = c.rgb / max( c.a, 1e-3 ), light = mix( s / 12.92, pow( ( s + 0.055 ) / 1.055, vec3( 2.4 ) ), step( 0.04045, s ) );
       if ( uNeutral > 0.5 ) light = undoToe( undoNeutral( light ), 0.04 );
       if ( uVeil > 0.0 ) light = undoToe( light, uVeil );
@@ -71,9 +73,7 @@ export class InsideMirror {
 
   constructor(size: number) {
     this.size = size;
-    this.view = new THREE.WebGLRenderTarget(size * FINER, size * FINER, { type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-    // as the canvas and WorldPost's target: three draws with the programs it has, tone-mapped and encoded, in plain bytes
-    this.view.texture.internalFormat = 'RGBA8'; (this.view as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;
+    this.asPage = new AsPage(size * FINER, size * FINER, THREE.LinearFilter);
     this.sides = cube(size, 'sides of the inside', true); this.out = cube(size, 'light of the inside', false);
     for (let i = 0; i < mirrorLevels(size); i++) (this.out.texture.mipmaps as unknown[]).push({ width: size >> i, height: size >> i });
     (this.out.texture as THREE.CubeTexture & { isPMREMTexture?: boolean }).isPMREMTexture = true;
@@ -83,18 +83,21 @@ export class InsideMirror {
   /** Filtered as three filters an environment; holds the last whole capture. */
   get texture(): THREE.CubeTexture { return this.out.texture; }
   get busy() { return this.side < 6; }
+  /** Are the programs of its own passes there? Asks for them the first time. */
+  there(renderer: THREE.WebGLRenderer): boolean { return this.made ||= programsThere(renderer, [[this.toLight, this.sides], [this.filter, this.out]]); }
+  private made = false;
   /** Draw it anew, from this point. */
   begin(at: THREE.Vector3) { this.eye.position.copy(at); this.eye.updateMatrixWorld(true); this.side = 0; }
 
   /** One side, and with the last one the filtered map: true when that is done. `left` are not drawn, `still` lose their
    *  own hooks for the draw, `tone` is the curve the materials wear. */
-  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sky: THREE.Texture, day: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[], tone: { curve: string; veil: number } = { curve: 'page', veil: 0 }): boolean {
+  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sky: THREE.Texture, day: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[], tone: { curve: string; veil: number } = { curve: 'page', veil: 0 }, whole: Whole = plainly): boolean {
     if (this.side >= 6) return false;
     const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
     const side = SIDES[this.side], camera = this.eye.children[side] as THREE.PerspectiveCamera, u = this.toLight.uniforms;
     try {
-      u.uExposure.value = this.draw(renderer, scene, camera, 1 + (DIMMED - 1) * day, left, still);
-      u.uNeutral.value = tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = tone.veil; u.uDrawn.value = this.view.texture; u.uSky.value = sky;
+      if (!whole(() => { u.uExposure.value = this.draw(renderer, scene, camera, 1 + (DIMMED - 1) * day, left, still); })) return false; // the same side again
+      u.uNeutral.value = tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = tone.veil; u.uDrawn.value = this.asPage.texture; u.uSky.value = sky;
       this.sides.texture.mipmapsAutoUpdate = this.side === 5;
       this.face(renderer, this.sides, 0, side, this.toLight);
       if (++this.side < 6) return false;
@@ -118,7 +121,7 @@ export class InsideMirror {
       GRADE_A.x = 0; if (fog) { if (density !== undefined) fog.density = 0; if (far !== undefined) fog.far = 1e9; }
       shadowMap.autoUpdate = shadowMap.needsUpdate = false;
       renderer.toneMappingExposure = exposure * dimmed; renderer.autoClear = true; renderer.setClearColor(0, 0);
-      renderer.setRenderTarget(this.view); renderer.render(scene, camera);
+      renderer.setRenderTarget(this.asPage.target(renderer, scene)); renderer.render(scene, camera);
     } finally {
       left.forEach((o, i) => { o.layers.mask = masks[i]; });
       still.forEach((o, i) => { const had = hooks[i]; if (had) Object.defineProperty(o, 'onBeforeRender', had); else delete (o as Partial<THREE.Object3D>).onBeforeRender; });
@@ -137,5 +140,5 @@ export class InsideMirror {
     renderer.setRenderTarget(to, side, level); renderer.render(this.flat, this.flatCamera);
     to.viewport.set(0, 0, this.size, this.size);
   }
-  dispose() { for (const t of [this.view, this.sides, this.out]) t.dispose(); this.toLight.dispose(); this.filter.dispose(); this.quad.geometry.dispose(); }
+  dispose() { this.asPage.dispose(); for (const t of [this.sides, this.out]) t.dispose(); this.toLight.dispose(); this.filter.dispose(); this.quad.geometry.dispose(); }
 }

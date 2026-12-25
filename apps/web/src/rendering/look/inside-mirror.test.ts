@@ -23,7 +23,7 @@ function fake(seen: (scene: THREE.Scene) => void) {
   let target: unknown = 'page';
   const r = { toneMappingExposure: 1.4, autoClear: false, shadowMap: { autoUpdate: false, needsUpdate: true }, clear: 0x123456, alpha: 0.5, coordinateSystem: THREE.WebGLCoordinateSystem,
     renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) },
-    copyTextureToTexture() {}, getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; },
+    copyTextureToTexture() {}, getPixelRatio: () => 1, getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; },
     getClearColor(c: THREE.Color) { return c.setHex(this.clear); }, getClearAlpha() { return this.alpha; }, setClearColor(c: THREE.Color | number, a: number) { this.clear = typeof c === 'number' ? c : c.getHex(); this.alpha = a; },
     render: (scene: THREE.Scene) => { if (scene.children.length > 1) seen(scene); } };
   return r as unknown as typeof r & THREE.WebGLRenderer;
@@ -55,6 +55,13 @@ void test('one side a frame, and the page finds everything as it left it', () =>
   const broken = fake(() => { throw Error('lost'); }); mirror.begin(new THREE.Vector3());
   assert.throws(() => mirror.step(broken, scene, sky, 1, [pane], [tree])); assert.deepEqual([pane.layers.mask, mirror.busy, GRADE_A.x], [1, false, 0.7]);
   GRADE_A.x = 0; mirror.dispose();
+});
+
+void test('a side that lacked a program is taken again, and the light is made only of whole ones', () => {
+  const { scene, tree, pane } = place(), mirror = new InsideMirror(64), sky = new THREE.CubeTexture(); let drawn = 0, ready = false;
+  const r = fake(() => { drawn++; }), whole = (draw: () => void) => { draw(); return ready; }, step = () => mirror.step(r, scene, sky, 1, [pane], [tree], undefined, whole);
+  mirror.begin(new THREE.Vector3(0, 5, 0)); for (let i = 0; i < 9; i++) assert.equal(step(), false); assert.equal(drawn, 9); assert.equal(mirror.busy, true);
+  ready = true; for (let i = 0; i < 6; i++) assert.equal(step(), i === 5, 'all six are still to come'); assert.equal(mirror.busy, false); GRADE_A.x = 0; mirror.dispose();
 });
 
 void test('taken again for another light or other things, not for a little', () => {

@@ -63,8 +63,9 @@ What it holds to:
   changed, moved or put there since. That stays, with what it stands in or on and the land under it, and is named at the
   end; all the rest goes, the things first and the land last. The land goes from the outside in, down to the first piece
   that something stands on. The looks, with the colours that came in the same edit, stay while a thing of somebody's own
-  is drawn by one of them (`looks_stay`). Once those things are gone, a second `undo` takes the rest. It waits for a Soul who sits or
-  stands in the way, and says who does when it gives up. An undo that was cut short goes on when it is asked again.
+  is drawn by one of them (`looks_stay`). Once those things are gone, a second `undo` takes the rest. It waits for a Soul
+  who sits or stands in the way, and says who does when it gives up. An undo that was cut short goes on when it is asked
+  again. Where the world keeps some of its edits no longer it says so (`and`), and `back` takes out what they brought.
 - **After a restart** no undo reaches an edit from before it. `back` then takes the town out from the record, in the same
   order and by the same rule: the things, known by the names the extension gave them; the land from the outside in, each
   tile only while it is exactly the one that was laid; and once no land and no thing of it is left, the backdrop and the
@@ -77,11 +78,23 @@ What it holds to:
   two counts as the town's. Each edit that takes something away says which look at the world it was made from, and the
   world refuses it whole if somebody has changed the thing, or put something in it, since; the tool then looks again.
   A client that can't say it yet is found out first, and nothing goes (`extend.old-client`); `send` then sends nothing in.
+  Without the record a copy whose original is gone counts as the town's and goes; the answer says so (`not_known`).
 - **An answer that does not come** says nothing of what became of an edit. The tool waits until the client is with the
   world again, looks, and asks once more only if the edit was not made: 20 times at most. An edit is made whole or not
   at all; what stands then are the edits before it, and it says how many.
+- **What it costs.** The world needs more memory from then on: 0.2 GB before the town of Bombay Beach, 1.1 GB with it, 1.7 GB
+  at most on the way. A page that is open meanwhile should be loaded again to show the new land (read from the code, not
+  tried). The world's ground is in blocks, which an engine from before them can't read; the way back into one piece is
+  refused while the large land is there, so the town goes out first.
+- **The creator's own `undo` without a name** takes back their newest edit, and after a `send` that is one of the town's: name
+  the edit, or use this tool's `undo`.
 
-Tried so far: two runs of a whole town (2,900 things) in a world of 249 things with four Souls, whose minds were scripted,
-and nobody else editing. That was
-before `undo` named its edits, before the record and before `back` took more than the things: as it is now it has never
-run on a real world, only on the stand-in one of its tests. Not yet in a world where people live.
+Tried so far, on real engines with a client built from a branch: a world made by release 0.197, with things, a path and
+hills of its own, whose ground was then turned into blocks (250 things, 400 tiles). The whole town of Bombay Beach (3,077
+things, 1,715 tiles) went in with 518 edits in 6 to 10 minutes and came out again in 3 to 9, by `undo` and, after a
+restart, by `back`; the world was started again in the middle of each. Meanwhile somebody moved a chair of the town, copied
+its tram stop, put a basket into one of its houses in the moment before the house went, built a bench and a hill on the new
+land, and a Soul walked out there. All of that stayed, the house with its basket too, and all but the copy, which is no part
+of the town, was named. Once it was gone the same command took the rest, no old thing was changed, and the ground was as
+before to the bit. The world's longest step while the land came and went was 131 to 204 ms. Not yet in a world where people
+live, nor with its page open all the while.

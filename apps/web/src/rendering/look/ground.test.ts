@@ -16,6 +16,7 @@ import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
 import { findGround, ground, laidOn, overPicture } from './groups/ground.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
+import './groups/bounce.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -65,7 +66,7 @@ void test('ground is what the record names; glass, bodies that walk and its own 
 void test('nothing is drawn by default, nor on phones; the shader text it edits is there', () => {
   assert.deepEqual(ground.of, []); installNightLighting();
   const patch = lookPatches().find((p) => p.id === 'ground')!, record = resolveLook('phone', { ground: { of: ['*'] } });
-  assert.ok(lookFrames().some((x) => x.id === 'ground')); assert.equal(patch.applies(new THREE.MeshStandardMaterial(), null, record, 'phone'), false);
+  const order = lookFrames().map((x) => x.id); assert.ok(order.includes('ground')); assert.ok(order.indexOf('ground') < order.indexOf('bounce'), 'after the cover the ground has the first turn'); assert.equal(patch.applies(new THREE.MeshStandardMaterial(), null, record, 'phone'), false);
   assert.equal(patch.applies(new THREE.MeshStandardMaterial(), null, record, 'full'), false, 'only the copies the feature made');
   const lib = THREE.ShaderLib.standard, shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: {} } as unknown as LookShader;
   assert.notEqual(patch.patch!(shader, {} as LookPatchContext), false);
@@ -282,6 +283,24 @@ test('while the pictures from above are made anew, the wide one stays in use and
   begin(0); await finish(); assert.deepEqual([map.farAt.x, map.version, drawn.length], [0, 1, 1]);
   map.renewFar(); begin(64); await finish(() => assert.ok(Number.isFinite(map.farAt.x), 'the ground beyond the square is read there in every frame')); assert.deepEqual([map.farAt.x, map.version, drawn.length], [64, 2, 2]);
   begin(128); await finish(); assert.deepEqual([map.farAt.x, drawn.length], [64, 2], 'a small step keeps it'); map.dispose();
+});
+
+test('grounds painted one over the other are drawn into the map in the order the picture draws them', async () => {
+  const seen: number[][] = [], renderer = { autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {}, setRenderTarget() {}, render(s: THREE.Scene) { const l = (s.children as THREE.Mesh[]).filter((m) => m.geometry.name); if (l.length) seen.push(l.map((m) => m.renderOrder)); }, readRenderTargetPixelsAsync: () => Promise.resolve() } as unknown as THREE.WebGLRenderer;
+  const ground = (order: number) => { const g = new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2); g.name = 'ground'; const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial()); mesh.renderOrder = order; mesh.updateMatrixWorld(true); return { mesh, tended: false }; };
+  const map = new GroundMap(); map.start(renderer, { x: 0, z: 0, size: 256, base: 0 }, [0.02, 0.004, 0, 10, 0.01].map(ground), [], { contact: 0.3, gather: 1.25, growth: 0.95, border: 1, wind: 0 }, new THREE.Texture());
+  for (let i = 0; i < 300 && map.busy; i++) { map.step(); await Promise.resolve(); } assert.ok(!map.busy); assert.deepEqual(seen[0], [0, 0, 0.004, 0.01, 0.02]); map.dispose();
+});
+
+test('a picture from above that lacked a program is drawn again before the next begins, and the map changes only when all are whole', async () => {
+  const run = async (fails: number) => {
+    const drawn: unknown[] = []; let to: unknown = null, turn = 0;
+    const renderer = { autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {}, setRenderTarget(t: unknown) { if (t) to = t; }, render() { drawn.push(to); }, readRenderTargetPixelsAsync: () => Promise.resolve() } as unknown as THREE.WebGLRenderer;
+    const map = new GroundMap(), whole = (draw: () => void) => { draw(); return turn++ % (fails + 1) === fails; }; map.start(renderer, { x: 0, z: 0, size: 256, base: 0 }, [], [], { contact: 0.3, gather: 1.25, growth: 0.95, border: 1, wind: 0 }, new THREE.Texture());
+    for (let i = 0; i < 900 && map.busy; i++) { assert.equal(map.version, 0); map.step(Infinity, whole); await Promise.resolve(); } assert.equal(map.version, 1); map.dispose();
+    const names = new Map<unknown, number>(); return drawn.map((t) => { if (!names.has(t)) names.set(t, names.size); return names.get(t); });
+  };
+  const once = await run(0), again = await run(2); assert.ok(once.length > 8); assert.deepEqual(again, once.flatMap((t) => [t, t, t]), 'each three times, in the same order');
 });
 
 void test('the land far off comes in over the picture of it: first unseen and with the usual blending, then by shares, then alone', () => {

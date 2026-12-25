@@ -913,7 +913,8 @@ fn then(
             let mut here = newer.iter().filter(|f| within(f));
             here.any(|(id, _)| *id == node || subtree(tree, node).contains(id))
         }
-        Change::Reparent { .. } => theirs(Fact::Place),
+        // What a newer edit joined stands where it was joined.
+        Change::Reparent { .. } => theirs(Fact::Place) || theirs(Fact::Join),
         Change::Set { field, .. } => theirs(Fact::Field(*field)),
         _ => false,
     };

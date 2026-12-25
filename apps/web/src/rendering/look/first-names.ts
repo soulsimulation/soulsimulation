@@ -2,15 +2,32 @@
  *  first-load.ts. It names no other code of the look: a page that only draws a thing would then be cut into more files for it. */
 import type * as THREE from 'three';
 import { browserQuality } from '../../quality-tier.ts';
+import { pageWorldId, siteLook } from '../../inline-config.ts';
+import type { LookTier } from './tiered.ts';
 
-/** Worlds whose look is on for everyone who opens them without `?look=`: those with `on: true` in worlds.ts, named here too
- *  because the page must know before it has that file. look.test.ts holds the two together. */
-export const LOOK_ON: ReadonlySet<string> = new Set<string>();
+/** The worlds with an entry in worlds.ts, named here too because the page must know before it has that file; look.test.ts holds
+ *  the two together. `on`: for everyone who opens it without `?look=`. `phone`: phones take a part of it, the groups in the
+ *  entry's own list; false: they fetch nothing of the look. */
+export const LOOK_WORLDS: ReadonlyMap<string, { readonly on: boolean; readonly phone: boolean }> = new Map([
+  ['verdelis-eden-1', { on: false, phone: false }],
+  ['eden-2026-1', { on: false, phone: false }],
+  ['mars-2027-1', { on: false, phone: false }],
+]);
 
 /** `?look=next` on, `?look=off` (or `flat`, which also drops today's look pass) off, whatever the world says; else its default. */
 export function lookNextWanted(search: string, worldDefault: boolean): boolean {
   const ask = new URLSearchParams(search).get('look');
   return ask === 'next' ? true : ask === 'off' || ask === 'flat' ? false : worldDefault;
+}
+
+/** Is the look wanted here, and with whose values? null: no, and nothing of it is fetched. The address comes first, then the
+ *  site's word, then the world's own. A world that the site switches off gives a computer what its phones have, by the same
+ *  path: a part a phone has may belong to the world as it stands, such as a building's new model, and without it the old one
+ *  would stand there. */
+export function lookHere(world: string, tier: LookTier, search: string, site = siteLook, worlds = LOOK_WORLDS): LookTier | null {
+  const entry = worlds.get(world), on = !!entry && (entry.on || site === 'on'), own = site === 'off' ? 'phone' : tier;
+  const here = on && (own === 'full' || entry.phone);
+  return lookNextWanted(search, here) ? here ? own : tier : null;
 }
 
 /** By world, the things that may be drawn from many files (`detail.many` in worlds.ts). Named here too, because the page must
@@ -30,10 +47,7 @@ export const ownMayWait = (tier: 'phone' | 'full', search: string): boolean => t
 const many = { names: null as readonly string[] | null, hold: false };
 export function manyIn(world: string, wanted: boolean) { many.names = LOOK_MANY.get(world) ?? []; many.hold = wanted && !!many.names.length; if (!many.hold) for (const o of ownModels.values()) letOwn(o); }
 function manyNames(): readonly string[] {
-  if (!many.names && LOOK_MANY.size && typeof window !== 'undefined') {
-    const world = (window as unknown as { __simConfig?: { worldId?: string } }).__simConfig?.worldId, { search } = location;
-    if (world) manyIn(world, ownMayWait(browserQuality().tier, search) && lookNextWanted(search, LOOK_ON.has(world)));
-  }
+  if (!many.names && LOOK_MANY.size && pageWorldId) { const { search } = location, tier = lookHere(pageWorldId, browserQuality().tier, search); manyIn(pageWorldId, !!tier && ownMayWait(tier, search)); }
   return many.names ?? [];
 }
 export const mayBeMany = (name: string) => manyNames().includes(name);

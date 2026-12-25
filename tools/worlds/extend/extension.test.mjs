@@ -111,7 +111,7 @@ function client(w, { refuse = () => null, names = true, asks = true, out = true,
     assert.equal(req.op, 'edit'); const no = refuse(req, log.length); if (no) return { ok: false, ...no };
     const a = edit(req.ops, { at: req.at, build: req.build, step: req.step }); if (a.ok) log.push(req); return a;
   };
-  return { call, log, undos, get world() { return w; }, records: inMemory(), restart: () => { kept = []; }, standing: () => kept.filter((e) => e.state !== 'undone'), find: (kind) => w.nodes.find((n) => plain(n.kind) === kind),
+  return { call, log, undos, get world() { return w; }, records: inMemory(), restart: () => { kept = []; }, forget: (n) => { kept = kept.slice(n); }, standing: () => kept.filter((e) => e.state !== 'undone'), find: (kind) => w.nodes.find((n) => plain(n.kind) === kind),
     by: { edit, act: (id, change) => { touched.add(id); stamp(id); change(by(id)); }, put: (n) => { const id = `a-${k++}`; stamp(id); w.nodes.push({ id, fields: {}, ...n }); return id; } } };
 }
 /** What each call gets in these tests. */
@@ -413,6 +413,7 @@ test('back takes only the things where the record is missing or the world can\'t
     const hutNow = c.find('bigtown:hut'), mine = c.by.put({ kind: 'eden:chair@1', parent: hutNow.id });
     let stale = 1; const call = async (r) => (r.op === 'edit' && !r.check && stale-- > 0 ? { ok: false, code: 'edit.stale', detail: 'the train changed its course' } : c.call(r)); // as its rails went
     const some = await back(e, go(c, { ...more, call, send: true })); assert.deepEqual([some.ok, some.stays.map((x) => [x.kind, x.with.map((w) => w.id)]), some.changed_that_should_not], [true, [['bigtown:hut', [mine]]], []], JSON.stringify(some));
+    assert.equal(/copied/.test(some.not_known ?? ''), lost, 'without the record it says at the end too what it can\'t know');
     assert.ok(c.find('bigtown:hut') && !c.find('bigtown:road')); c.by.edit([{ op: 'remove', node: mine }]);
     const done = await back(e, go(c, { ...more, send: true })); assert.deepEqual([done.ok, done.edits, done.changed_that_should_not], [true, 1, []], JSON.stringify(done)); assert.match(done.and, /its backdrop stay/);
     assert.deepEqual(groundOf(c.world).fields[F.TILES], land); assert.equal(c.world.nodes.length, before.nodes.length + 2, 'the records of its own two kinds stay');
@@ -560,6 +561,26 @@ test('a client that can\'t say which look an edit was made of is asked first: no
   assert.equal((await send(e, go(c, { anyway: true }))).ok, true); const full = n(), sent = c.log.length;
   for (const [f, wake] of [[undo, false], [back, true]]) { if (wake) c.restart(); const a = await f(e, go(c, { send: true })); assert.deepEqual([a.ok, a.code, c.log.length, c.undos.length, n()], [false, 'extend.old-client', sent, 0, full]); }
   assert.deepEqual([(await back(e, go(c))).ok, n()], [true, full], 'what would go is said all the same');
+});
+test('a client that does not answer whether it can say so is no old one: nothing goes in or out, and it is asked again when it only was slow', async () => {
+  const late = (c, most) => { let n = 0; return async (r) => (r.op === 'edit' && r.check && r.at === -1 && n++ < most ? { ok: false, code: 'daemon-not-answering' } : c.call(r)); };
+  const c = client(small()), e = ext(), n = c.world.nodes.length; assert.deepEqual([(await send(e, go(c, { call: late(c, 9) }))).code, c.log.length, c.world.nodes.length], ['extend.no-answer', 0, n]);
+  assert.equal((await send(e, go(c, { call: late(c, 2) }))).ok, true); const sent = c.log.length;
+  for (const [f, wake] of [[undo, false], [back, true]]) { if (wake) c.restart(); const a = await f(e, go(c, { call: late(c, 9), send: true })); assert.deepEqual([a.ok, a.code, c.log.length, c.undos.length], [false, 'extend.no-answer', sent, 0]); }
+});
+test('an edit made of a look that the client has forgotten is made of a new one, at any moment of the way back', async () => {
+  for (let k = 0; k < 7; k++) {
+    const { c, e, before } = await townIn(); c.restart(); let n = 0; const call = (r) => c.call(r.op === 'edit' && !r.check && n++ === k ? { ...r, at: 1e9 } : r);
+    const a = await back(e, go(c, { call, send: true })); assert.deepEqual([a.ok, a.edits, n], [true, 7, 8], `${k}: ${JSON.stringify(a)}`); asBefore(c, before);
+  }
+});
+test('what came with edits that the world keeps no longer stays after an undo, which says so; back takes it out', async () => {
+  for (const [n, what, land] of [[2, 'ground', false], [3, 'ground, kinds', false], [4, 'ground, kinds, land', true], [7, 'ground, kinds, land, backdrop', true], [9, 'ground, kinds, land, backdrop', true]]) {
+    const { c, e, before } = await townIn(); c.forget(n); const a = await undo(e, go(c)); assert.deepEqual([a.ok, a.things_left, !!a.land_stays], [true, 0, land], JSON.stringify(a));
+    assert.match(a.and, new RegExp(`^the world keeps \\d of its edits no longer \\(${what}\\), .*: back takes out`)); if (land) assert.deepEqual(a.land_stays.under, []);
+    const b = await back(e, go(c, { send: true })); assert.deepEqual([b.ok, b.land_stays, b.and], [true, undefined, undefined], JSON.stringify(b)); asBefore(c, before);
+  }
+  const { c, e, before } = await townIn(), a = await undo(e, go(c)); assert.equal(a.and, undefined, 'all of it was kept'); asBefore(c, before);
 });
 test('a thing of the town that somebody has joined to their own stays with what it is joined to, whichever of them owns the link', async () => {
   for (const owner of [0, 1]) {

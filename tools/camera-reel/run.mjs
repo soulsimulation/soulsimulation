@@ -19,7 +19,7 @@
 //             the report's frame rates say whether it had them.
 // --past      (#5365) film the scene's past instead: the scene plays with no page open, then, once the world's history
 //             covers it, one page per variant opens live with Follow on the subject, as a viewer goes back on the
-//             time panel's bar to just before the scene, plays it at x1, and is cut on the same ticks. scene.json `past` has the range and how far
+//             time panel's timeline to just before the scene, plays it at x1, and is cut on the same ticks. scene.json `past` has the range and how far
 //             apart in time and space the subject's places are in the history the page plays (`samples`).
 // --hand      (#5389) the viewer's hand at fixed times on the scene's clock, on every variant's page at once:
 //             `<s>:drag:<dx>,<dy>;<s>:wheel:<dy>` (reel.mjs `parseHand`), e.g. `8:drag:-160,0;20:wheel:600`.
