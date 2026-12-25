@@ -26,7 +26,7 @@ export function toldOf(events) {
         const said = text(c.content), k = calls.get(c.tool_use_id);
         for (const line of said.split('\n')) if (/"ok":\s*false|"status":"paused"|"phase":"(?:refused|failed)"/.test(line)) {
           let j = null; try { j = JSON.parse(line.slice(line.indexOf('{'))); } catch { /* cut short */ }
-          out.refusals.push([k?.at ?? e.at, k?.cmd.replace(/^.*soul\.mjs /, '').slice(0, 220) ?? '', j?.code ?? j?.receipt?.code ?? j?.plan?.reason ?? '', String(j?.detail ?? j?.plan?.detail ?? j?.say ?? line).slice(0, 400), j?.try ? `try: ${j.try}` : '']);
+          out.refusals.push([k?.at ?? e.at, k?.cmd.replace(/^.*soul\.mjs /, '').slice(0, 220) ?? '', j?.code ?? j?.receipt?.code ?? j?.plan?.reason ?? '', String(j?.detail ?? j?.plan?.detail ?? j?.say ?? line).slice(0, 400), j?.try ? `try: ${typeof j.try === "string" ? j.try : JSON.stringify(j.try)}` : '']);
         }
         for (const m of said.matchAll(/\{"v":1,"kind":"member","what":"ride-[^\n]*/g)) out.stands.push([e.at, m[0].slice(0, 400)]);
         // a listener's line that ends an act or a plan badly
