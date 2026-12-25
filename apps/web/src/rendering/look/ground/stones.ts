@@ -12,7 +12,7 @@ export type StoneClass = { /** Metres: smallest and largest half length. */ leas
 export const CLASSES: readonly StoneClass[] = [
   { least: 0.005, most: 0.016, reach: 8, dense: 42, cell: 0.5, shapes: 1, detail: 0, shade: false },
   { least: 0.015, most: 0.040, reach: 18, dense: 12, cell: 1, shapes: 3, detail: 2, shade: true, foot: { dark: 0.35, out: 1.8 } },
-  { least: 0.035, most: 0.075, reach: 38, dense: 3.8, cell: 3, shapes: 5, detail: 4, worn: true, shade: true, foot: { dark: 0.24, out: 1.6 } },
+  { least: 0.035, most: 0.075, reach: 38, dense: 3.8, cell: 3, shapes: 5, detail: 4, worn: true, shade: true, foot: { dark: 0.30, out: 1.7 } },
   // as large as a foot steps over: what is larger is the world's to place, or a body would walk through it
   { least: 0.075, most: 0.15, reach: 78, dense: 0.80, cell: 5, shapes: 6, detail: 7, worn: true, shade: true },
 ];
