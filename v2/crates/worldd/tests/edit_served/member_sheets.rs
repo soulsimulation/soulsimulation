@@ -756,6 +756,52 @@ fn i9142_a_sheet_let_down_on_the_floor_above_is_fetched_down_and_laid() {
     lies_above("upper-lies-1", 1, true);
 }
 
+/// Whether a sheet taken from the middle of the floor above is `mm` or more on its way out.
+fn out_by(mm: i64) -> impl Fn(&Vec3) -> bool {
+    move |p| (p.x - testworld::SITE_X * 1000).abs() >= mm * 1_000
+}
+
+/// One of the two who fetch it down is gone as it comes out: the other is not left with it in hand.
+#[test]
+fn i9142_a_sheet_fetched_down_is_laid_with_one_who_fetched_it_gone() {
+    let mut one = floor("upper-lies-gone", 6, 0);
+    one.lay_above(1, true);
+    gone_of(one, 0, out_by(300));
+}
+
+/// The world is started again as it comes out: it lies off the middle of that floor then, and is fetched from there.
+#[test]
+fn i9142_a_sheet_fetched_down_is_laid_after_a_restart_on_its_way_out() {
+    let mut one = floor("upper-lies-again", 5, 0);
+    one.lay_above(1, true);
+    again(one, false, out_by(800));
+}
+
+/// A sheet lies on the floor above, and the first two of the five in the build are both as given.
+fn above_for(tag: &str, first: &str) -> Floor {
+    let bodies = [first, first, "usual", "usual", "usual"];
+    let mut one = open_as(FIRST, tag, 5, 0, Some(bodies), false);
+    one.lay_above(1, true);
+    one
+}
+
+/// The first two find no way to bring it down, and are too tall to stand under the floor where it is raised from: others of
+/// the build do both.
+#[test]
+fn i9142_a_sheet_above_that_two_tall_ones_cannot_fetch_is_laid() {
+    let one = above_for("upper-lies-tall", "tall");
+    one.lay(1, Duration::from_secs(400));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
+/// The first two bring it out and come to a stop with it: it is let down there, and is laid.
+#[test]
+fn i9142_a_sheet_above_that_two_wide_ones_fetch_is_laid() {
+    let one = above_for("upper-lies-wide", "wide");
+    one.lay(1, Duration::from_secs(300));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
 /// The next sheet lies on the floor from which they took over the first, and some of them are still up there.
 #[test]
 fn i9142_a_sheet_that_lies_on_the_floor_above_is_fetched_down_past_those_up_there() {

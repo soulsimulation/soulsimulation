@@ -6982,8 +6982,10 @@ impl Engine {
                             match check((f, k), &crew) {
                                 // #9169: where the world refuses a part with no clear way, its carriers are
                                 // judged where they stand, hands on the part before it moves: nobody is stepped
-                                // anywhere first.
-                                Ok(_) if crate::assembly::way_refuses() => (f, k),
+                                // anywhere first. #9142: nor are two who stand where they fetch a part off a floor.
+                                Ok(_) if fetched.is_some() || crate::assembly::way_refuses() => {
+                                    (f, k)
+                                }
                                 Ok((t, _)) => {
                                     let (len, (dx, dz)) =
                                         (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
@@ -7118,10 +7120,11 @@ impl Engine {
                     let feeds_out = a.verb == Verb::Unseat
                         && (joined_take || crate::assembly::way_refuses())
                         && beside.is_empty();
+                    // #9142: two who fetch a part off a floor were sent to the ends of that way.
                     let mut fed_out = None;
                     if feeds_out
                         && let Some(l) = admitted.as_ref()
-                        && take_from((f, k)).is_err()
+                        && (fetched.is_some() || take_from((f, k)).is_err())
                     {
                         match kept_feed(
                             &mut self.feeds_kept,
