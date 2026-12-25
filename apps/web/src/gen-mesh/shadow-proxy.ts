@@ -35,14 +35,14 @@ function nullMaterial(key: number) {
   return m;
 }
 
-const opaque = new WeakMap<THREE.Texture, boolean>();
+const opaque = new WeakMap<THREE.Texture['source'], boolean>();   // by picture: a clone's is the same, and its decoded copy may be gone (model-pictures.ts)
 let probe: OffscreenCanvasRenderingContext2D | null = null;
 export const alphaStats = { checked: 0, opaque: 0, ms: 0 };
 /** True when a texture's alpha is 255 everywhere (sampled nearest at ≤ 256 px a side, so holes under ~4 texels of a 1024
  *  map can be missed: their shadow then comes out solid). Unknown images count as not opaque. */
 function opaqueMap(t: THREE.Texture | null): boolean {
   if (!t) return true;
-  const hit = opaque.get(t); if (hit !== undefined) return hit;
+  const hit = opaque.get(t.source); if (hit !== undefined) return hit;
   let ok = false;
   const t0 = performance.now();
   try {
@@ -58,7 +58,7 @@ function opaqueMap(t: THREE.Texture | null): boolean {
     }
   } catch { ok = false; }
   alphaStats.checked++; if (ok) alphaStats.opaque++; alphaStats.ms += performance.now() - t0;
-  opaque.set(t, ok);
+  opaque.set(t.source, ok);
   return ok;
 }
 

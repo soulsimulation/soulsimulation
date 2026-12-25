@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { inWorker, mapFile, uploadTexture } from '../../gen-mesh/texture-budget.ts';
+import { holdPicture } from '../../gen-mesh/model-pictures.ts';
 
 /** Largest side in pixels by material slot ({ map: 2048, roughnessMap: 2048 }); a slot not named keeps what it has. */
 export type MapSizes = Readonly<Partial<Record<'map' | 'emissiveMap' | 'normalMap' | 'roughnessMap' | 'metalnessMap' | 'aoMap' | 'bumpMap' | 'alphaMap', number>>>;
@@ -14,7 +15,7 @@ async function pictureOf(t: THREE.Texture, g: GLTF): Promise<Blob | null> {
   return image?.bufferView === undefined ? null : new Blob([await g.parser.getDependency('bufferView', image.bufferView) as ArrayBuffer], { type: image.mimeType });
 }
 /** One larger copy of a texture: made once however many materials wear it, gone when the last lets go. */
-type Raised = { small: THREE.Texture; size: number; big: THREE.Texture | null; users: Set<() => void> };
+type Raised = { small: THREE.Texture; size: number; big: THREE.Texture | null; users: Set<() => void>; letGo?: () => void };
 const raisedOf = new WeakMap<THREE.Texture, Raised>(), smallOf = new WeakMap<THREE.Texture, THREE.Texture>();
 async function decodeLarger(r: Raised, g: GLTF) {
   const file = await pictureOf(r.small, g); if (!file || !r.users.size) return;
@@ -24,7 +25,9 @@ async function decodeLarger(r: Raised, g: GLTF) {
   smallOf.set(big, r.small);
   const drop = () => { big.dispose(); image.close(); };
   await uploadTexture(big);
-  if (!r.users.size) return drop();
+  const letGo = await holdPicture(r.small);   // the usual one is ready to be shown again the moment the large one goes
+  if (!r.users.size) { letGo(); return drop(); }
+  r.letGo = letGo;
   r.big = big;
   for (const show of r.users) show();
   r.small.dispose();   // its place on the card; whoever still draws it, or draws it again, uploads it again
@@ -48,7 +51,7 @@ export function raiseMaps(material: THREE.Material, sizes: MapSizes): (() => voi
       for (const slot of slots) if (maps[slot] && smallOf.get(maps[slot]) === small) maps[slot] = small;
       mine.users.delete(show); if (mine.users.size) return;
       if (raisedOf.get(small) === mine) raisedOf.delete(small);
-      if (mine.big) { mine.big.dispose(); (mine.big.image as ImageBitmap).close(); mine.big = null; }
+      if (mine.big) { mine.big.dispose(); (mine.big.image as ImageBitmap).close(); mine.big = null; mine.letGo?.(); }
     });
   }
   return undo.length ? () => { for (const u of undo) u(); } : undefined;
