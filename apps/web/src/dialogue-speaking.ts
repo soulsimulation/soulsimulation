@@ -34,6 +34,15 @@ const POPUP_FADE_MS=600;
  *  lying, the head is lower (trial of 0.137: a seated speaker's bubble floated well above its head). */
 const SEATED_POSES=new Set(['sit','sit-ground']),LYING_POSES=new Set(['lie','sleep','nap','stargaze','pushups','situps']);
 export const bubbleLift=(activity:string|null|undefined)=>{const a=(activity??'').replace(/^mars:/,'');return SEATED_POSES.has(a)?1.35:LYING_POSES.has(a)?0.9:1.9;};
+/** #8116: whose anchors the page has a use for now: the Souls in a conversation that may show its marker (DialogueDock). Whether
+ * a head is behind a wall takes a pass over the whole drawn scene, so it is asked for them alone, and not at all while nobody
+ * talks. `version` steps when they change: the anchors are then worked out in the next picture, not at the next refresh. */
+export const anchorsWanted:{ids:ReadonlySet<string>;version:number}={ids:new Set(),version:0};
+export function wantAnchors(ids:readonly string[]){
+  if(ids.length===anchorsWanted.ids.size&&ids.every(id=>anchorsWanted.ids.has(id)))return;
+  anchorsWanted.ids=new Set(ids);anchorsWanted.version++;
+}
+
 /** Requests from a pop-up or dot click: open the dock on this thread. */
 export const dialogueRequests=new EventTarget();
 export const requestSoulConversations=(soulId:string)=>dialogueRequests.dispatchEvent(new CustomEvent('open-soul',{detail:soulId}));

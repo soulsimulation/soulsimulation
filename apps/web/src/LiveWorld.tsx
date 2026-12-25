@@ -144,9 +144,9 @@ import {entityId} from './v2-engine/entity-id.ts';
 import { composeVisibleViewport, viewportNote, visibleViewport, type ViewportInsets } from './WorldViewport.ts';
 import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, type LabelBox, type LabelOffset } from './WorldLabels.ts';
 import { DrawnHeads, FLOATER_GAP, tagPlace } from './WorldTagAnchor.ts';
-import { cardLook, cardRevealed, fadeCard, TAG_SHOWN_MIN } from './WorldCardSight.ts';
+import { cardLook, cardRevealed, fadeCard, sightCounts, sightsDue, TAG_SHOWN_MIN, ViewCut } from './WorldCardSight.ts';
 import {projectSpeechAnchors,type SpeechAnchorPoint} from './WorldSpeechAnchors.ts';
-import {bubbleLift,bubbleShows,paintSpeakingDot,speakingClock,speakingNow} from './dialogue-speaking.ts';
+import {anchorsWanted,bubbleLift,bubbleShows,paintSpeakingDot,speakingClock,speakingNow} from './dialogue-speaking.ts';
 import {WorldGames} from './WorldGames.ts';
 import {parsePlatformFloors,platformFloorOffset,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
 import {WorldPlatforms} from './WorldPlatforms.ts';
@@ -216,9 +216,11 @@ type Label = { obj: CSS2DObject; head: THREE.Vector3; /** The speech bubble, anc
   up?: boolean; tall?: number;
   /** #2195: the card's eased opacity, whether it is emphasised, and its last sightline check (performance.now ms). */
   shown: number; emphasis: boolean; occluded: boolean; checkedAt: number;
-  /** The Soul is drawn this frame (its tag may still be faded out); `ahead`: in front of the camera; `bubbleBusy`: the
+  /** #8116: whether scenery before the body changes this card now ('new': since its last check). */
+  sight: 'none' | 'new' | 'kept';
+  /** The Soul is drawn this frame (its tag may still be faded out); `bubbleBusy`: the
    *  bubble holds a shown pop-up or speaking dot. Page FPS: a faded-out tag and an empty bubble are not CSS2D-drawn. */
-  live: boolean; ahead: boolean; bubbleBusy: boolean };  // obj sits under the body (C2); head is where speech anchors
+  live: boolean; bubbleBusy: boolean };  // obj sits under the body (C2); head is where speech anchors
 
 async function fetchChunks(from: number, to: number, limit: number, signal: AbortSignal, now?: number | null): Promise<Chunk[]> {
   const v2 = v2History(); // R2: a world the new engine runs answers its past from its history export (`now`: the live head)
@@ -908,8 +910,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // C2: name plates hang just outside this ring's drawn outer edge (read from the ring itself, never a separate constant)
     const plateRadius = () => ring.geometry.parameters.outerRadius * ring.scale.x;
     const screenDown = new THREE.Vector3();
-    // #2195: name cards show selectively (WorldCardSight.ts). Sightlines are checked a few cards at a time, every other refresh.
-    const cardForward=new THREE.Vector3(),cardFocus=new THREE.Vector3(),cardOffset=new THREE.Vector3();let cardSpeakers=new Set<string>(),cardChecks=0;
+    // #2195: name cards show selectively (WorldCardSight.ts). Sightlines are checked for the cards they change, a few at a time (sightsDue).
+    const cardForward=new THREE.Vector3(),cardFocus=new THREE.Vector3(),cardOffset=new THREE.Vector3();let cardSpeakers=new Set<string>(),cardsCheckedAt=0,anchorsSeen=0;const viewCut=new ViewCut();
     const standInGeometry = new THREE.CapsuleGeometry(0.22, 1.2, 4, 12), standInMaterial = new THREE.MeshStandardMaterial({ color: 0x5d7f9e, roughness: 0.7 });
     const standIns = new THREE.Group(); scene.add(standIns);
     const bodyStandIns = new WorldBodyStandIns(standIns,standInGeometry,standInMaterial);
@@ -936,7 +938,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       // A said line pops up above the head, never in the name tag (which hangs under the body, C2).
       const bubbleEl = document.createElement('div'); bubbleEl.className = 'world-speech-bubble'; bubbleEl.dataset.soulId = soul.id;
       const bubble = new CSS2DObject(bubbleEl); bubble.center.set(0.5, 1); labelScene.add(bubble);
-      l = { obj, head: new THREE.Vector3(), bubble, name, line, card, offset: {dx:0,dy:0}, text: '', shown: 0, emphasis: false, occluded: false, checkedAt: 0, live: false, ahead: false, bubbleBusy: false };
+      l = { obj, head: new THREE.Vector3(), bubble, name, line, card, offset: {dx:0,dy:0}, text: '', shown: 0, emphasis: false, occluded: false, checkedAt: 0, sight: 'none', live: false, bubbleBusy: false };
       labels.set(soul.id, l);
       return l;
     };
@@ -1248,13 +1250,14 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         }
         if (soul.id === soulId) { focus = spot.set(pos[0], pos[1], pos[2]); focusRiding = at.entities[soul.entityId]?.activity === 'ride' || !!ridingCarrier(pos, rideCarriers); }
         const depth = cardOffset.set(pos[0] - eye.x, pos[1] - eye.y, pos[2] - eye.z).dot(cardForward);
-        const look = cardLook({ mine: owned.has(soul.id), revealed: cardRevealed({ selected: soul.id === soulId, grouped: groupSelection.has(soul.id), hovered: hover.hoveredSoul === soul.id, broadcast: viewing === 'broadcast' }),
-          state: past.current ? null : soul.body?.state, speaking: cardSpeakers.has(soul.id), distance: cardOffset.length(), height: eye.y - pos[1], depth, focusDepth, occluded: l.occluded });
+        const sight = { mine: owned.has(soul.id), revealed: cardRevealed({ selected: soul.id === soulId, grouped: groupSelection.has(soul.id), hovered: hover.hoveredSoul === soul.id, broadcast: viewing === 'broadcast' }),
+          state: past.current ? null : soul.body?.state, speaking: cardSpeakers.has(soul.id), distance: cardOffset.length(), height: eye.y - pos[1], depth, focusDepth, occluded: l.occluded }, look = cardLook(sight);
+        if (!sightCounts(sight)) l.sight = 'none'; else if (l.sight === 'none') l.sight = 'new';
         const shown = fadeCard(l.shown, look.opacity, step), el = l.obj.element as HTMLElement;
         if (shown !== l.shown) { l.shown = shown; el.style.opacity = shown.toFixed(2); el.style.pointerEvents = shown > 0.3 ? 'auto' : 'none'; }
         // Page FPS: a tag faded below TAG_SHOWN_MIN is already left unplaced and hidden (below); now CSS2D skips it too (no
         // projection, transform or z-index write, no style recalc), so hundreds of faded tags in a crowd cost nothing a frame
-        l.ahead = depth > 0; l.obj.visible = !tagCull || l.shown >= TAG_SHOWN_MIN;
+        l.obj.visible = !tagCull || l.shown >= TAG_SHOWN_MIN;
         if (look.emphasis !== l.emphasis) { l.emphasis = look.emphasis; l.name.style.fontSize = look.emphasis ? '1.2em' : ''; el.style.boxShadow = look.emphasis ? '0 0 0 1.5px rgba(140,220,255,.95)' : ''; }
       }
       // W4: who can hear each recent line (spectators see all channels).
@@ -1471,14 +1474,13 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         if(!offset) { l.tall = 0; continue; }
         l.offset=offset; el.style.translate=`${offset.dx}px ${offset.dy}px`;
       }
-      // #2195: sightlines for a few cards every other refresh, oldest check first: a card whose Soul is hidden behind
-      // scenery fades. One evaluation (one bounds pass) for the batch, two points per body (chest, top of the head).
-      if(refresh&&!holdDraw&&(++cardChecks&1)===0)try{
-        const due:Label[]=[],ids=new Map<Label,string>();
-        for(const [id,l] of labels)if(alive.has(id)&&l.live&&(tagCull?l.ahead:l.obj.element.style.display!=='none')){due.push(l);ids.set(l,id);}  // a culled tag is display:none, yet its sightline is still checked (it may come back)
-        due.sort((a,b)=>a.checkedAt-b.checkedAt);due.length=Math.min(due.length,8);
-        if(due.length){cardVisibility.prepareFresh(visualObstructionRoots());const pose={position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov};
-          cardVisibility.evaluate(()=>{for(const l of due){const e=at.entities[s.conn.replica.souls.get(ids.get(l)!)?.entityId??''];if(!e)continue;const p=e.p;
+      // #2195: a card whose Soul is hidden behind scenery fades (when it is looked at: sightsDue). One evaluation (one bounds
+      // pass) for the batch, two points per body (chest, top of the head).
+      if(!holdDraw)try{
+        const cut=viewCut.next(eye,cardForward),ids=new Map<Label,string>();if(cut||now-cardsCheckedAt>=500)for(const [id,l] of labels)if(alive.has(id)&&l.live)ids.set(l,id);
+        const due=ids.size?sightsDue(ids.keys(),cut,now-cardsCheckedAt):null;
+        if(due){cardsCheckedAt=now;cardVisibility.prepareFresh(visualObstructionRoots());const pose={position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov};
+          cardVisibility.drawn(()=>{for(const l of due){l.sight='kept';const e=at.entities[s.conn.replica.souls.get(ids.get(l)!)?.entityId??''];if(!e)continue;const p=e.p;
             l.occluded=cardVisibility.seen(pose,['soul'],{soul:{p:[p[0],p[1],p[2]],yaw:0,points:[[p[0],p[1]+1.1,p[2]],[p[0],p[1]+1.8,p[2]]]}})===0;l.checkedAt=now;}});}
       }catch{cardVisibility.reset();}
       // P1: a new world prepares its first frame once its layer is built (layerStarted): before, a gate whose takes and
@@ -1496,8 +1498,10 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         latestViewerState.current?.shownTick !== drawnTick.current;
       // lane W1: the first drawn frame is published at once (the arrival card waits for it), not at the next 250 ms tick
       const firstShown = drawnTick.current !== null && latestViewerState.current?.shownTick == null;
-      if (refresh || pausedFrameChanged || firstShown) {
-        const points:SpeechAnchorPoint[]=context.current.publishSpeechAnchors?souls.flatMap(soul=>{
+      if (refresh || pausedFrameChanged || firstShown || anchorsSeen !== anchorsWanted.version) {
+        anchorsSeen = anchorsWanted.version;
+        const points:SpeechAnchorPoint[]=context.current.publishSpeechAnchors&&anchorsWanted.ids.size?souls.flatMap(soul=>{
+          if(!anchorsWanted.ids.has(soul.id))return [];
           const label=labels.get(soul.id),rec=records[soul.entityId];
           if(!at.take||!at.entities[soul.entityId]||!label?.live||rec?.kind!=='human')return [];
           const rendered=!!floaters.object(soul.entityId)||!!people?.bodyObject(soul.entityId)||!!standIns.getObjectByName(soul.entityId);
@@ -1509,7 +1513,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
           speechVisibility.prepareFresh(visualObstructionRoots());
           // PERF-PASSES: one evaluation for the whole batch: every anchor's score shares one bounds pass over the ~6,000
           // occluders (each score took its own: ~40 ms per refresh on Eden 2026, the p95 frame while orbiting)
-          speechAnchors=speechVisibility.evaluate(()=>projectSpeechAnchors(points,camera,host.clientWidth,host.clientHeight,area,p=>speechVisibility.score({position:camera.position.toArray(),target:[...p],fov:camera.fov},['anchor'],{anchor:{p:[...p],yaw:0,points:[[...p]]}})===1));
+          speechAnchors=speechVisibility.drawn(()=>projectSpeechAnchors(points,camera,host.clientWidth,host.clientHeight,area,p=>speechVisibility.score({position:camera.position.toArray(),target:[...p],fov:camera.fov},['anchor'],{anchor:{p:[...p],yaw:0,points:[[...p]]}})===1));
         }catch{speechAnchors=[];speechVisibility.reset();}
         else speechVisibility.reset();
         emitState(viewerPresentation({room:context.current.edenExpansion?exploreRoom(camera.position.toArray(),EDEN_VIEWER_PLACES,s.conn.replica.souls,at.entities):null,assetDownloads:downloads.snapshot(),soulIds:[...groupSelection],
