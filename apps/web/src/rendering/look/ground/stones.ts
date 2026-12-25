@@ -144,7 +144,11 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   if ( vStoneHigh.z > 0.5 ) skin += 0.35 * ( stoneAt( p, vec3( 4.0 ), 0.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.9 * ( stoneAt( p, vec3( 0.75 ), 9.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.8 * smoothstep( 0.16, 0.05, px ) * ( stoneAt( bent, vec3( 0.9, 5.0, 0.9 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ); // in the open its beds are weathered out
   show = smoothstep( 0.45, 0.20, px * 24.0 ); if ( show > 0.0 ) skin += 0.09 * show * ( stoneAt( p, vec3( 24.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );`}
   return skin; }`)
+      .replace('#include <lights_fragment_end>', reach ? '#include <lights_fragment_end>' : `#include <lights_fragment_end>
+reflectedLight.indirectDiffuse *= 1.0 + stoneFromSand * ( 0.5 - 0.5 * inverseTransformDirection( normal, viewMatrix ).y ); // the sand before a rock is lit by the same sky, and sends it back in its own colour: most at the foot, and to what faces down
+`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+${reach ? '' : 'vec3 stoneFromSand = vec3( 0.0 );'}
 {
   vec3 p = vStoneOwn + vStoneKind.xyy * 13.0; float px = length( fwidth( vStoneOwn ) ), near = ${reach ? 'smoothstep( 0.13, 0.05, px )' : '1.0'}, face = inverseTransformDirection( normal, viewMatrix ).y; vec4 rise = stoneSkin( p, px ); float skin = rise.x;
   vec3 sx = dFdx( - vViewPosition ), sy = dFdy( - vViewPosition ), r1 = cross( sy, normal ), r2 = cross( normal, sx ); float det = dot( sx, r1 ), size = length( sx ) / max( 1e-5, length( dFdx( vStoneOwn ) ) );
@@ -167,6 +171,7 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
     dusty = much * max( dusty, 0.6 * smoothstep( 0.45, 0.80, vStoneHigh.y + torn ) * smoothstep( -0.35, 0.10, up ) );
   }
   float foot = 0.95 * ( 1.0 - smoothstep( 0.04, 0.40, high + 0.46 * broad + 0.26 * less - 0.16 * low + ( vStoneHigh.z > 0.5 ? 0.0 : 0.30 * torn ) ) ); // sand blown against it, thinning upwards, in tongues
+  stoneFromSand = 1.3 * exp( - max( 0.0, high ) / 0.7 ) * dust / max( 0.02, max( dust.r, max( dust.g, dust.b ) ) );
   float field = vStoneHigh.z > 0.5 ? 1.0 : 0.4; // no stone has one colour; one seen from near is all but of one
   diffuseColor.rgb *= ( 1.0 + 0.45 * field * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), field * smoothstep( -0.1, 0.2, less + 0.6 * broad ) );
   diffuseColor.rgb *= clamp( 1.0 - 0.25 * max( 0.0, vStoneHigh.y ) - 0.40 * smoothstep( 0.55, 1.0, - vStoneHigh.y ) * ( 0.8 + 1.2 * less ), 0.5, 1.0 ); // worn edges are bare and dark`}
