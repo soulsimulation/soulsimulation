@@ -6,8 +6,9 @@ import {dressedByName,compileUnderLook,keyUnderLook,keyValueUnderLook,versionUnd
 
 /** Derived draw geometry only. Callers provide explicitly static roots, never
  * the whole animated scene. Original objects remain the picking/export authority. */
-export type StaticBatchLimits={cellSize:number;maxMeshes:number;maxNodes:number;maxRootInputs:number;maxMergedBytes:number;maxWorkingBytes:number;maxMeshesPerBatch:number};
-export const STATIC_BATCH_LIMITS:StaticBatchLimits=Object.freeze({cellSize:24,maxMeshes:8192,maxNodes:65536,maxRootInputs:8192,maxMergedBytes:32*1024*1024,maxWorkingBytes:64*1024*1024,maxMeshesPerBatch:64});
+/** `maxTriangles`: a thing with more is one large draw already. A copy of it saves next to nothing, and costs memory and a moment's stillness. */
+export type StaticBatchLimits={maxTriangles:number;cellSize:number;maxMeshes:number;maxNodes:number;maxRootInputs:number;maxMergedBytes:number;maxWorkingBytes:number;maxMeshesPerBatch:number};
+export const STATIC_BATCH_LIMITS:StaticBatchLimits=Object.freeze({maxTriangles:20_000,cellSize:24,maxMeshes:8192,maxNodes:65536,maxRootInputs:8192,maxMergedBytes:32*1024*1024,maxWorkingBytes:64*1024*1024,maxMeshesPerBatch:64});
 /** `sharePlainMaterials`: untextured opaque MeshStandardMaterials that differ only in colour share one derived material
  * per cell, the colour baked into vertex colours (the multiply the shader did; gen-mesh/static-merge.ts does the same per
  * loaded file). `hideWholeRoots`: a root whose every drawable is batched is hidden whole during the draw (three.js walks one
@@ -90,6 +91,7 @@ function geometryEligible(g:THREE.BufferGeometry){const pos=g.attributes.positio
  for(const a of Object.values(g.attributes))if((a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute)return false;
  return !(g.attributes.normal&&!(g.attributes.normal.array instanceof Float32Array)||g.attributes.tangent&&!(g.attributes.tangent.array instanceof Float32Array));
 }
+const triangles=(g:THREE.BufferGeometry)=>(g.index??g.attributes.position).count/3;
 const geometryBytes=(g:THREE.BufferGeometry)=>Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0)+(g.index?.array.byteLength??0);
 /** `indexed`: its piece has an index, so one without gets one of 32 bits per corner. */
 const estimatedBytes=(g:THREE.BufferGeometry,indexed=false)=>Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0)+(g.index?g.index.count:indexed?g.attributes.position.count:0)*4;
@@ -232,7 +234,7 @@ export class StaticBatchOwner{
      if(!(o as THREE.Mesh).isMesh||!stamp.path||!eligible(o as THREE.Mesh,undefined,false,false,shaderMerge,window.derived,window.sources))continue;
      if(meshes>=options.maxMeshes){exceeded=true;break;}meshes++;
      const m=o as THREE.Mesh,g=m.geometry,material=materialOf(m,shaderMerge,window.sources),program=materialProgram(material,window.programs);if(!program)continue;
-     const signature=sharePlainMaterials?plainSignature(material,signatures):null;if(signature!==null&&window.dressed?.(material,m))continue;const plain=signature!==null,attributes=plain?'plain':Object.entries(g.attributes).map(([name,a])=>`${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`).sort().join(','),p=new THREE.Vector3().setFromMatrixPosition(m.matrixWorld),key=[signature??(mergedMaterial(material,shaderMerge,window.derived)||material).uuid,Math.floor(p.x/options.cellSize),Math.floor(p.z/options.cellSize),attributes,m.layers.mask,casts(m),m.receiveShadow,layered(m.renderOrder)?'layered':m.renderOrder,m.frustumCulled].join('|');
+     const signature=sharePlainMaterials?plainSignature(material,signatures):null;if(signature!==null&&window.dressed?.(material,m))continue;const plain=signature!==null,attributes=plain?'plain':Object.entries(g.attributes).map(([name,a])=>`${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`).sort().join(','),p=new THREE.Vector3().setFromMatrixPosition(m.matrixWorld),key=[signature??(mergedMaterial(material,shaderMerge,window.derived)||material).uuid,Math.floor(p.x/options.cellSize),Math.floor(p.z/options.cellSize),attributes,m.layers.mask,casts(m),m.receiveShadow,layered(m.renderOrder)?'layered':m.renderOrder,m.frustumCulled,triangles(g)>options.maxTriangles?m.uuid:''].join('|');   // a large one stays alone, and still counts in `pieces`
      staged.push({key,source:source(m,root,signature,material,program)});
     }
     if(exceeded){captured.discard();if(sourcePolicy==='complete-roots/1'){sourceTruncated=true;break;}throw Error('static-batches.mesh-budget');}

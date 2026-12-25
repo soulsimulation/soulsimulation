@@ -43,7 +43,7 @@ test('grounds with and without an index merge into one piece, and the last made 
   const made = [ground(-120, 60, 250, [1, 0, 0]), ground(120, -60, 250, [0, 1, 0]), ground(-100, 75, 50, [0, 0, 1]), ground(90, -40, 50, [1, 1, 0])];
   assert.deepEqual(made.map((g) => !!g.mesh.geometry.index), [true, true, false, false]);
   const scene = new THREE.Scene(), roots = made.map((g) => { const r = new THREE.Group(); r.add(g.mesh); scene.add(r); return r; });
-  const owner = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: 64 * 1024 * 1024, maxWorkingBytes: 128 * 1024 * 1024 });
+  const owner = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: 64 * 1024 * 1024, maxWorkingBytes: 128 * 1024 * 1024, maxTriangles: 1e9 });
   await owner.prepare(roots, { generation: 1, sharePlainMaterials: true, incremental: true, hideWholeRoots: true });
   assert.equal(owner.inspection().batches, 1); assert.equal(owner.inspection().batchedMeshes, 4);
   const points: [number, number][] = [], last: RGB[] = [];
@@ -78,10 +78,27 @@ test('grounds whose outlines cross: the later laid lies on the earlier, of one s
     for (let i = 0; i < 400; i++) { const x = -150 + (i * 137.31) % 320, z = -110 + (i * 61.77) % 240, on = now.filter((g) => g.over(x, z)).sort((a, b) => b.born - a.born || a.m2 - b.m2); if (on.length < 2) continue; points.push([x, z]); top.push(on[0].color); }
     assert.ok(points.length > 20, `${points.length} places with two or more`);
     for (const [side, eye] of Object.entries(EYES)) assert.deepEqual(seen(scene, eye, points), top, `each drawn alone, from the ${side}`);
-    const owner = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: 64 * 1024 * 1024, maxWorkingBytes: 128 * 1024 * 1024 }); await owner.prepare(roots, { generation: 1, sharePlainMaterials: true, incremental: true, hideWholeRoots: true });
+    const owner = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: 64 * 1024 * 1024, maxWorkingBytes: 128 * 1024 * 1024, maxTriangles: 1e9 }); await owner.prepare(roots, { generation: 1, sharePlainMaterials: true, incremental: true, hideWholeRoots: true });
     assert.equal(owner.inspection().batches, 1); assert.equal(owner.inspection().batchedMeshes, now.length); for (const [side, eye] of Object.entries(EYES)) owner.withRender(() => assert.deepEqual(seen(scene, eye, points), top, `as one piece, from the ${side}`)); owner.dispose();
   }
 });
+test('a thing with more triangles than the limit is never copied, and the grounds still lie as they were laid', async () => {
+  const count = (m: THREE.Mesh) => (m.geometry.index ?? m.geometry.attributes.position).count / 3;
+  // under it two small ones, then the wide one, then two small ones on it; far off two more, laid first and last
+  const made = [layer(1, 900, 0, 40, 40, [0, 1, 1]), layer(2, -40, 0, 60, 60, [1, 0, 0]), layer(3, 60, 20, 60, 60, [0, 1, 0]), layer(4, 0, 0, 300, 200, [0, 0, 1]), layer(5, -30, 10, 40, 40, [1, 1, 0]), layer(6, 50, 0, 40, 40, [1, 0, 1]), layer(7, 900, 100, 40, 40, [0, 1, 1])];
+  const wide = made[3], points: [number, number][] = [], top: RGB[] = []; for (const g of made) { const c = g.mesh.geometry.boundingBox!.getCenter(new THREE.Vector3()); for (const [dx, dz] of [[1.3, 2.1], [-12.7, 9.4], [15.1, -16.3]]) { const x = c.x + dx, z = c.z + dz; points.push([x, z]); top.push(made.findLast((o) => o.over(x, z))!.color); } }
+  for (const list of [made, [...made].reverse()]) {
+    const scene = new THREE.Scene(), roots = list.map((g) => { const r = new THREE.Group(); r.add(g.mesh); scene.add(r); return r; });
+    const owner = new StaticBatchOwner(scene, { cellSize: 4096, maxTriangles: count(wide.mesh) - 1 }); await owner.prepare(roots, { generation: 1, sharePlainMaterials: true, incremental: true, hideWholeRoots: true });
+    assert.equal(owner.inspection().batchedMeshes, made.length - 1); assert.equal(owner.inspection().batches, 2, 'one piece under it and one on it');
+    assert.equal((owner.group.children as THREE.Mesh[]).reduce((n, m) => n + count(m), 0), made.reduce((n, g) => n + (g === wide ? 0 : count(g.mesh)), 0));
+    for (const [side, eye] of Object.entries(EYES)) owner.withRender(() => assert.deepEqual(seen(scene, eye, points), top, `from the ${side}`)); owner.dispose();
+  }
+  // exactly at the limit it is merged
+  const scene = new THREE.Scene(), root = new THREE.Group(); root.add(...made.map((g) => g.mesh)); scene.add(root);
+  const owner = new StaticBatchOwner(scene, { cellSize: 4096, maxTriangles: count(wide.mesh) }); await owner.prepare([root], { generation: 1, sharePlainMaterials: true }); assert.equal(owner.inspection().batchedMeshes, made.length); owner.dispose();
+});
+
 test('the layer of a ground: between 0 and 1, a step later always over, in one step a ten-thousandth smaller already over', () => {
   const square = (side: number): [number, number][] => [[0, 0], [side, 0], [side, side], [0, side]];
   for (const born of [0, 1, 48_157, 4_881_848, 2 ** 31]) { const o = layerOf(square(300), born); assert.ok(o > 0 && o < 1); assert.ok(layerOf(square(4000), born + 1) > layerOf(square(0.5), born)); assert.ok(layerOf(square(299.98), born) > o, `${born}`); }
