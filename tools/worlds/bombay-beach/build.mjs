@@ -61,8 +61,8 @@ const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass:
 /** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
  *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
 const TONE = { dark: '#6f6a58', flat: '#9d9b96', beach: '#afb4b8', salt: '#c8ccce', wet: '#7d776b', mud: '#7e766b', weed: '#6d6b5b', worn: '#b4b2af', shell: '#d1d7de', yard: '#9e9b98', stone: '#b9bbbd', open: '#a09f9d', burnt: '#554c43', ash: '#b4aea4' };
-/** The sea: a dark green, nearly black from above, and the sky's blue at eye height; nothing of its bed shows. Far out it is as pale as the haze over it. */
-const SEA = '#123a3c', SEA_FAR = '#56707a', SEA_SHALLOW = '#5f6a59';
+/** The sea: a muted blue, dark from above; nothing of its bed shows. Far out it is as pale as the haze over it. */
+const SEA = '#17527a', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6f7f6c';
 /** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
 const SOFT = (() => {
   const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/terrain.json`, 'utf8')).find((d) => d.name === 'core-ground-paint' && d.version === 1);
