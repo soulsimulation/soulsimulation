@@ -66,7 +66,8 @@ fn ids(op: &mut Op) -> impl Iterator<Item = &mut Id> {
         Op::Move { node, .. }
         | Op::Set { node, .. }
         | Op::Remove { node }
-        | Op::Rows { node, .. } => {
+        | Op::Rows { node, .. }
+        | Op::RowsOut { node, .. } => {
             vec![node]
         }
         Op::Doorway {
@@ -146,6 +147,11 @@ impl Closed {
                     node: Ref::Node(id),
                     field,
                     ..
+                }
+                | Op::RowsOut {
+                    node: Ref::Node(id),
+                    field,
+                    ..
                 } => self.operator_field(tree, *id, *field),
                 _ => None,
             };
@@ -161,7 +167,11 @@ impl Closed {
         if !operator::acts(actor) {
             return Ok(());
         }
-        match self.unseen_to_operator(tree, &mut ops.to_vec())?.0.is_empty() {
+        match self
+            .unseen_to_operator(tree, &mut ops.to_vec())?
+            .0
+            .is_empty()
+        {
             true => Ok(()),
             false => Err(no(None, NOT_OPEN)),
         }
@@ -194,7 +204,8 @@ impl Closed {
             })
             .collect();
         let hidden = |id: &Id| !made.contains(id) && self.hidden_from_all(tree, *id);
-        let joins = |ends: &[Id; 2]| !ends.iter().any(|e| made.contains(e)) && ends.iter().any(hidden);
+        let joins =
+            |ends: &[Id; 2]| !ends.iter().any(|e| made.contains(e)) && ends.iter().any(hidden);
         for c in changes(effects) {
             let refused = match c {
                 Change::Create { pose, audience, .. } => {

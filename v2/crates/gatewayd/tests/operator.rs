@@ -83,8 +83,12 @@ impl Site {
             origin: None,
             mailbox_key: None,
             pairing: Some(
-                Pairing::open(std::path::Path::new(":memory:"), None, "https://example.invalid")
-                    .unwrap(),
+                Pairing::open(
+                    std::path::Path::new(":memory:"),
+                    None,
+                    "https://example.invalid",
+                )
+                .unwrap(),
             ),
             log: Mutex::new(Box::new(std::io::sink())),
             worlds: Some(Worlds::new(
@@ -339,10 +343,7 @@ async fn an_operators_sign_in_ends_with_the_role_or_when_nobody_can_say() {
     for unreachable in [false, true] {
         site.give(&ada);
         let computer = site.connect("Ada");
-        let own = [
-            token(&base, &computer).await,
-            token(&base, &computer).await,
-        ];
+        let own = [token(&base, &computer).await, token(&base, &computer).await];
         let (mut ws, outcome) = sign_in(&base, &own[0]).await;
         assert_eq!(outcome, resume::STARTED);
         assert_eq!(gw.tokens.read().unwrap().stored().count(), 3);

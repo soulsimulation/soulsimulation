@@ -818,7 +818,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     let h = tree.handle(id);
                     match h.and_then(|h| tree.node(h)) {
                         Some(n) => Ok((n.kind().as_str().to_owned(), n.parent().map(Ref::Node))),
-                        None => refuse(here, "edit.node-missing", format!("{} is not here", show(id))),
+                        None => refuse(
+                            here,
+                            "edit.node-missing",
+                            format!("{} is not here", show(id)),
+                        ),
                     }
                 }
             }
