@@ -37,8 +37,9 @@ function loader(): GLTFLoader {
 }
 /** GLB source identities select a mutable viewer representation; other stored objects retain their hash URL. */
 /** 0.133 V1: a model the world does not serve itself (a v2 creator kind's upload, v2-engine/creator-kinds.ts), by its sha. */
-const sources = new Map<string, string>();
-export const setAssetSource = (sha: string, url: string) => { sources.set(sha, url); };
+const sources = new Map<string, string>(), others = new Map<string, string>();
+/** `instead`: another file's address, for when this one is not there (#10670: a phone's light model that was removed). */
+export const setAssetSource = (sha: string, url: string, instead?: string) => { sources.set(sha, url); if (instead) others.set(sha, instead); else others.delete(sha); };
 export const assetUrl = (sha: string, ext = 'glb') => (ext === 'glb' && sources.get(sha)) || apiPath(`/${ext === 'glb' ? 'asset-view' : 'assets'}/${sha}.${ext}`);
 
 type Entry = { p: Promise<GLTF>; by: GLTFLoader | null; settled: boolean; card: WeakRef<THREE.WebGLRenderer> | null };
@@ -71,7 +72,7 @@ function load(sha: string, prepare: (g: GLTF) => void): Promise<GLTF> {
   // A download/resize may outlive its view. It may populate the shared asset cache, but must not prepare GPU work in
   // whichever unrelated world happens to be current when it finishes.
   const preparation = captureTexturePreparation();
-  const entry: Entry = { card: cardOf(preparation?.renderer), p: download(l, assetUrl(sha)).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; }), by: l, settled: false };
+  const entry: Entry = { card: cardOf(preparation?.renderer), p: either(l, sha).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; }), by: l, settled: false };
   cache.set(sha, entry);
   // Only pending requests need their loader identity. A settled cache entry must not retain the old view through
   // GLTFLoader.manager's progress callbacks; the shared parsed asset itself remains reusable.
@@ -82,6 +83,8 @@ function load(sha: string, prepare: (g: GLTF) => void): Promise<GLTF> {
   });
   return entry.p;
 }
+const either = (l: GLTFLoader, sha: string) => { const other = others.get(sha), first = download(l, assetUrl(sha));
+  return other ? first.catch((e: unknown) => { if ((e as { name?: string })?.name === 'AbortError') throw e; return download(l, other); }) : first; };
 /** loadAsync, with the bytes downloaded in a worker when one is available (asset-fetch.ts); the loader's manager sees
  *  the same itemStart / itemEnd (and itemError) as FileLoader gives it. */
 function download(l: GLTFLoader, url: string): Promise<GLTF> {

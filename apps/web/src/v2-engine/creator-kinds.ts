@@ -1,3 +1,4 @@
+import { assetHidden } from '../moderation-hidden.ts';
 import {entityId} from './entity-id.ts';
 // 0.133 V1: kinds that exist only in the new format, drawn on the old page by its own kind layer. A creator's kind is a
 // `souls:kind` node of the v2 world (replica::kinds::defined): its full name `ns:name@<hash>` (field 1) and its
@@ -14,7 +15,7 @@ import {entityId} from './entity-id.ts';
 // The record's look, read as #3945 reads it for the v2 page (v2/web/src/kinds/catalogue.ts `recordEntry`, copied, not
 // imported): `geometry.parts` (kit shapes in mm, millidegrees and permille, as `souls-god define-kit` writes them) and
 // `geometry.palette`. A model (K3, #3725's design: an allowed upload named by its hash, `1220` and the SHA-256 in hex)
-// is `looks.model: "upload:<hash>"`; the old page fetches it from where the world serves uploads (`/v2/uploads/<hash>`,
+// is `looks.model: "upload:<hash>"`, and `looks.light` may name a lighter one for phones (#10670); the old page fetches it from where the world serves uploads (`/v2/uploads/<hash>`,
 // gatewayd #3930). A record with neither draws its bounds as one box, so the thing is never invisible; so does a thing
 // of a kind the page has no entry for at all (#7242: a content kind newer than the page's build), from its solids.
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
@@ -206,7 +207,7 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
  *  bounds as one box, named `…-box`, so a look that arrives later for the same kind is a new def. `plan`: the record is
  *  a building plan's (plan-entry.ts) and it draws only what stands for the plan: its marks, its frame (take-parts.ts
  *  `holderFrame`) or its bounds, never a model or kit parts of its own. */
-export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; points?: Record<string, { role: string; at: [number, number, number] }> } | null {
+export function kindDef(full: string, bytes: Uint8Array, light = false): { def: StoredDef; model: string | null; instead?: string; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; points?: Record<string, { role: string; at: [number, number, number] }> } | null {
   let entry: Json | null;
   try { entry = obj(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
   if (!entry || entry.format !== 'souls-entry/1') return null;
@@ -217,7 +218,7 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   const box = b.map((x) => Math.max(0.01, mm(x))) as [number, number, number];
   const palette = Object.fromEntries(Object.entries(obj(g.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)));
   const shapes = (Array.isArray(g.parts) ? g.parts : []).map((p) => (obj(p) ? kitShape(p as Json) : null)).filter((s): s is Json => !!s);
-  const upload = UPLOAD.exec(String(obj(entry.looks)?.model ?? ''));
+  const whole = UPLOAD.exec(String(obj(entry.looks)?.model ?? '')), small = light && whole && !assetHidden(whole[2]) ? UPLOAD.exec(String(obj(entry.looks)?.light ?? '')) : null, upload = small ?? whole;
   const own = upload || shapes.length ? null : shapeLook(entry), boxed = !upload && !shapes.length && !own;
   const make = upload ? { kind: 'mesh' as const, asset: upload[2] } : own ? own.make
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };
@@ -239,7 +240,7 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   const texts = own ? Object.fromEntries(textFaces(entry).filter((f) => !following.has(f.shows) && f.shows !== 'board').map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
   const plan = !upload && (!shapes.length || g.frame === true) && planPlaces(entry) !== null;
   const cover = coverFact(entry.ground);
-  return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
+  return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(small && whole ? { instead: whole[1] } : {}), ...(plan ? { plan: true as const } : {}),
     ...(cover ? { cover } : {}),
     ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows || followed.decks || followed.board || followed.laid ? { follow: followed } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
@@ -328,7 +329,7 @@ export class CreatorKinds {
   private readonly read = new Map<string, Uint8Array>();
   /** Where a model's bytes are, by its upload hash (gatewayd's `/v2/uploads/<hash>`, same origin). */
   private readonly uploadUrl: (hash: string) => string;
-  private readonly onModel: (sha: string, url: string) => void;
+  private readonly onModel: (sha: string, url: string, instead?: string) => void;
   /** #5766: where a thing's text field goes (its faces: slide.ts `showText`), as its node holds it. */
   private readonly onWords: (entity: string, field: string, held: string | null | undefined) => void;
   /** #9293: where a thing's laid list goes (laid.ts `showLaid`). */
@@ -336,7 +337,9 @@ export class CreatorKinds {
   /** #5508: whether plans are drawn (`kindDef`'s `plan`). No viewer sees one (Gene, 29 Nov); its creator does while God
    *  Mode's Build is open (use-v2-souls.ts), where a thing is picked by what is drawn (god-ui/BuildBar.tsx). */
   showPlans = false;
-  constructor(uploadUrl: (hash: string) => string = (h) => `/v2/uploads/${h}`, onModel: (sha: string, url: string) => void = () => {}, onWords: (entity: string, field: string, held: string | null | undefined) => void = showText, onLaid: (entity: string, rows: readonly LaidRow[]) => void = showLaid) {
+  /** #10670: on a phone a kind with a second, light model (`looks.light`) is drawn with that one. Set before the first `apply`. */
+  light = false;
+  constructor(uploadUrl: (hash: string) => string = (h) => `/v2/uploads/${h}`, onModel: (sha: string, url: string, instead?: string) => void = () => {}, onWords: (entity: string, field: string, held: string | null | undefined) => void = showText, onLaid: (entity: string, rows: readonly LaidRow[]) => void = showLaid) {
     this.uploadUrl = uploadUrl;
     this.onModel = onModel;
     this.onWords = onWords;
@@ -372,7 +375,7 @@ export class CreatorKinds {
       // #7092: a revision the world's appearance binds keeps the world's own entry; the page's build look of that name
       // (take-parts.ts: its bounds, or its looks file without points) never replaces it
       if (n.id.startsWith('entry:') && !n.id.startsWith(APPEARANCE) && this.definers.get(APPEARANCE + n.defines) === n.defines) { this.definers.set(n.id, n.defines); this.read.set(n.id, n.entry); continue; }
-      const d = kindDef(n.defines, n.entry);
+      const d = kindDef(n.defines, n.entry, this.light);
       if (!d) continue;
       this.definers.set(n.id, n.defines);
       this.read.set(n.id, n.entry);
@@ -382,7 +385,7 @@ export class CreatorKinds {
       const into = n.id.startsWith('entry:') ? this.shapes : this.defs;
       into.set(n.defines, d);
       into.set(n.defines.split('@')[0], d);
-      if (d.model && d.def.make.kind === 'mesh') this.onModel(d.def.make.asset, this.uploadUrl(d.model));
+      if (d.model && d.def.make.kind === 'mesh') this.onModel(d.def.make.asset, this.uploadUrl(d.model), d.instead && this.uploadUrl(d.instead));
     }
     if (sourcesChanged) {
       this.sourceHashes.clear();

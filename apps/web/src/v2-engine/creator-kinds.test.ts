@@ -1,5 +1,6 @@
 // 0.133 V1: a creator's kind that exists only in the new format becomes the old page's def and entity, drawn by the
 // entity layer like any other (creator-kinds.ts).
+import { noteModeration } from '../moderation-hidden.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
@@ -603,4 +604,16 @@ test('#9129: a deck: the thing shows the slide its count names, and a display th
   k2.apply([root, { ...talk(3), origin: 'e_0000b001', links: [['eden:follows', 'w.2']] }, { ...follower, origin: 'e_0000b002' }] as Parameters<typeof k2.apply>[0], []);
   k2.next(layer, seq++);
   assert.equal(heard2.get('e_0000b002 follows.slide'), 'Neaps');
+});
+
+test('#10670: a phone draws the light model of a kind that has one, and knows the first for when it is gone; a desktop draws the first', () => {
+  const small = 'cd'.repeat(32), entry = bytes({ ...MODEL, looks: { ...MODEL.looks, light: `upload:1220${small}` } }), asked = (light: boolean, record = entry) => {
+    const got: unknown[] = [], k = new CreatorKinds((h) => `/v2/uploads/${h}`, (...x) => got.push(x.filter(Boolean))); k.light = light;
+    k.apply([root, node('kl', 'souls:kind', [0, 0, 0], { defines: 'atelier:lantern@bb', entry: record })], []); return got; };
+  assert.deepEqual(asked(true), [[small, `/v2/uploads/1220${small}`, `/v2/uploads/1220${SHA}`]]);
+  assert.deepEqual(asked(false), [[SHA, `/v2/uploads/1220${SHA}`]]);
+  assert.deepEqual(asked(true, bytes(MODEL)), [[SHA, `/v2/uploads/1220${SHA}`]], 'a kind with one model is as it was');
+  assert.deepEqual(asked(true, bytes({ ...MODEL, looks: { light: `upload:1220${small}` } })), [], 'a light one alone is no model');
+  assert.deepEqual(kindDef('atelier:lantern@99', entry, true)!.def.size, kindDef('atelier:lantern@99', entry)!.def.size);
+  noteModeration({ version: 'v', hidden: [SHA] }); assert.equal((kindDef('atelier:lantern@99', entry, true)!.def.make as { asset?: string }).asset, SHA, 'hidden by its first file: the page asks for neither'); noteModeration({ version: 'w', hidden: [] });
 });

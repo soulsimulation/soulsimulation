@@ -32,6 +32,7 @@ import { streamReadUrl } from './stream-cdn.ts';
 import { arrivalMark } from '../arrival-marks.ts';
 import { forgetAllText } from '../gen-mesh/kits/slide.ts';
 import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
+import { browserQuality } from '../quality-tier.ts';
 import { pausesWhenHidden, watchHidden } from './hidden-pause.ts';
 
 // The inline config as the page arrived with it: the app takes (deletes) window.__simConfig at its first config read
@@ -65,7 +66,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     const world = new WorldState(), edges = new EdgeLog();
     let said: readonly unknown[] = [], seenSpeech: unknown = null, seenTurns: unknown = null, shown: readonly unknown[] = [];
     // 0.133 V1: a creator's kinds that exist only in the new format, drawn by the entity layer from their records
-    const kinds = new CreatorKinds((h) => apiPath(`/v2/uploads/${h}`), setAssetSource); // K3: the world's own uploads, through the front door
+    const kinds = new CreatorKinds((h) => apiPath(`/v2/uploads/${h}`), setAssetSource); kinds.light = browserQuality().tier === 'phone'; // K3: the world's own uploads, through the front door
     const releaseHeldKinds = setHeldKinds(kinds);
     void loadCanonicalAppearance(PAGE_CONFIG?.v2Appearance, {world: String(PAGE_CONFIG?.v2World ?? worldId ?? ''), stream, origin: location.origin})
       .then(value => { if (!stopped && value) kinds.appearances(value.rows); })

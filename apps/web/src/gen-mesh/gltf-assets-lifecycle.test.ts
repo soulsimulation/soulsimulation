@@ -77,3 +77,15 @@ test('settled failures keep the existing retry delay after releasing their loade
   t.mock.timers.tick(30_000); assert.equal(assetFailed(sha), false);
   assert.equal(await loadAsset(sha), gltf); assert.equal(calls, 2);
 });
+
+test('#10670: a file that is not there is taken from its second address; without one, or when the view has gone, it fails', async t => {
+  fixtureLocation(t);
+  const { loadAsset, setAssetLoader, setAssetSource, assetFailed } = await import('./gltf-assets.ts');
+  const loader = new GLTFLoader(), gltf = assetModel(), asked: string[] = []; let why = new Error('404');
+  loader.loadAsync = async (url) => { asked.push(url); if (url.includes('gone')) throw why; return gltf; };
+  t.after(setAssetLoader(loader));
+  const sha = (c: string) => c.repeat(64);
+  setAssetSource(sha('1'), '/gone/1', '/there/1'); assert.equal(await loadAsset(sha('1')), gltf); assert.deepEqual(asked.splice(0), ['/gone/1', '/there/1']); assert.equal(assetFailed(sha('1')), false);
+  setAssetSource(sha('2'), '/gone/2'); await assert.rejects(loadAsset(sha('2')), /404/); assert.deepEqual(asked.splice(0), ['/gone/2']);
+  why = Object.assign(new Error('left'), { name: 'AbortError' }); setAssetSource(sha('3'), '/gone/3', '/there/3'); await assert.rejects(loadAsset(sha('3')), /left/); assert.deepEqual(asked, ['/gone/3']);
+});
