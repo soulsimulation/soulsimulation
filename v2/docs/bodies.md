@@ -248,6 +248,13 @@ the driver holding all the body's locomotion, and one move per resource, set by 
 is `resource-not-held` or `resource-missing`. An unheld resource gets the neutral input (still, hands down, facing
 kept), which never moves a body. An input is logged only when it changes.
 
+**A body stands the way it came.** One that walked stops facing the way of its last step (of a millimetre or more), as
+whoever watched saw it go: the page draws a standing body the way of its last step too, down to the same millimetre. It
+is a facing input as any other, written by the controller itself with the stop: the stop's own record carries it, and
+none is added. A turn made since its last step wins (a hold, a form's stand point), and so do a seat and a glide, which
+have no way; a walk that ends at a thing or another Soul turns to it from there. A restart reads each body's facing back
+and turns nobody.
+
 Gaze and voice (B11 #2742). Where a body looks is part of its input (a node, a point or ahead, record field 8), set
 by the driver holding its gaze and logged when it changes. Its voice carries one utterance at a time: a new one
 replaces the one under way or waits behind it, by the intent's `replace`, and lasts its length from its words, one

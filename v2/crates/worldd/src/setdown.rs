@@ -27,6 +27,7 @@
 //! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
 use replica::apply::Replica;
+use replica::edit::{BURIES, CUTS_OFF};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Refusal, Rest, Told, TransferRec,
 };
@@ -592,36 +593,55 @@ pub fn check(
     let header = copy.header();
     let none = |_: &Name| None;
     let unseen = |id| closed.hidden_from(&tree, id, a.body);
-    // #8843: a body of another class out of reach is sent to a point on its own class's ground.
-    let planned = town.with_grounds(reach.size, |_, ground, sized| {
-        let mut w = e4::World {
-            tree: &tree,
-            rules,
-            ground,
-            sized,
-            outlines: &none,
-            unseen: &unseen,
-            header,
-            mint,
+    // A place where G2's rule refuses it is passed over for the next nearest; the first one's refusal is said only
+    // where none is left.
+    let (mut from, mut first): (usize, Option<Refusal>) = (0, None);
+    let (planned, part, guard) = loop {
+        // #8843: a body of another class out of reach is sent to a point on its own class's ground.
+        let planned = town.with_grounds(reach.size, |_, ground, sized| {
+            let mut w = e4::World {
+                tree: &tree,
+                rules,
+                ground,
+                sized,
+                outlines: &none,
+                unseen: &unseen,
+                header,
+                mint: &mut *mint,
+            };
+            e4::plan_from(&mut w, &ask, a.at, a.clock, from)
+        });
+        // #8833: a place out of reach, with where to stand for it as a fact beside the words.
+        let (planned, next) = match (planned, first.take()) {
+            (Err(_), Some(r)) => return Err(r.into()),
+            (Err(n), None) => return Err(far_told(n, open)),
+            (Ok(p), r) => {
+                first = r;
+                p
+            }
         };
-        e4::plan_told(&mut w, &ask, a.at, a.clock)
-    });
-    // #8833: a place out of reach, with where to stand for it as a fact beside the words.
-    let planned = planned.map_err(|n| far_told(n, open))?;
-    // Judged as the body's: G2's bodies name their Soul by its body (`crate::buildsafe`), so the holder's own thing is
-    // not counted in use by it.
-    let part = e4::part(
-        header,
-        tree.next(),
-        a.at,
-        a.body,
-        Cause::Intent(a.id),
-        planned.entries.clone(),
-    )?;
-    // G2's rule as `sim::setdown::judge_on` calls it, its guard kept for the commit's lookups.
-    let (guard, v) = safety::check_on(&tree, header, &part, bodies, &Known::of(town))
-        .map_err(|e| refusal("setdown.unsafe-check", e))?;
-    verdict(&v)?;
+        // Judged as the body's: G2's bodies name their Soul by its body (`crate::buildsafe`), so the holder's own thing
+        // is not counted in use by it.
+        let part = e4::part(
+            header,
+            tree.next(),
+            a.at,
+            a.body,
+            Cause::Intent(a.id),
+            planned.entries.clone(),
+        )?;
+        // G2's rule as `sim::setdown::judge_on` calls it, its guard kept for the commit's lookups.
+        let (guard, v) = safety::check_on(&tree, header, &part, bodies, &Known::of(town))
+            .map_err(|e| refusal("setdown.unsafe-check", e))?;
+        match (verdict(&v), next) {
+            (Ok(()), _) => break (planned, part, guard),
+            (Err(r), Some(next)) if [BURIES, CUTS_OFF].contains(&r.name) => {
+                from = next;
+                first.get_or_insert(r);
+            }
+            (Err(r), _) => return Err(first.unwrap_or(r).into()),
+        }
+    };
     // Then a thing that would rest inside another thing's solid (#8001), as `sim::setdown::judge_on` refuses it.
     let found = safety::overlaps(&tree, header, town.ground, &part)
         .map_err(|e| refusal("setdown.unsafe-check", e))?;
