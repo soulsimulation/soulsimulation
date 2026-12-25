@@ -12,6 +12,7 @@ import { blockTest, type BlockCells, type BlockShape } from './block-test.ts';
 import { speciesGeometry } from './species.ts';
 import { vertexMaterial } from './soup.ts';
 import { scatterSight } from './scatter-sight.ts';
+import { smallMaterial, smallThings } from './small-scatter.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
@@ -227,6 +228,11 @@ registerMesh({
     for (const p of pts) { const l = byK.get(p.k) ?? []; const kind = pal[p.k].kind; const y = g(p.x, p.z); l.push({ x: p.x, y, z: p.z, s: p.s, yaw: p.yaw, tone: p.tone, sink: pal[p.k].def ? 0 : kind === 'rock' || kind === 'boulder' ? 0.15 : 0.05 }); byK.set(p.k, l); }
     for (const [k, list] of byK) {
       const entry = pal[k];
+      if ((entry as { small?: boolean }).small && !entry.def) {   // pebbles: near only, no shadow, none on a phone
+        if (!smallThings()) continue;
+        const geo = speciesGeometry(entry.kind ?? 'rock'); if (!geo.boundingBox) geo.computeBoundingBox();
+        instance(group, geo, smallMaterial(geo.boundingBox!.max.y), list, `scatter:small ${entry.kind ?? 'rock'}`); group.children.at(-1)!.castShadow = false; continue;
+      }
       if (entry.def && instanceDef(group, ctx, entry.def, list)) continue;
       const sway = swayOf(entry.kind ?? 'oak');
       instance(group, speciesGeometry(entry.kind ?? 'oak'), sway?.mat ?? vertexMaterial(), list, `scatter:${entry.kind ?? 'oak'}`, undefined, sway?.mode);
