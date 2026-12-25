@@ -1778,7 +1778,8 @@ fn a_helper_shapes_and_paints_the_land_of_its_own_area_and_the_ground_itself_is_
         rows(flat((-2, 0))),
     ]);
     stays_inside(r, 2, "tile -2 0 reaches 16000 mm over");
-    g.help(vec![out(-1, -1, &corner)]).expect("a tile inside goes");
+    g.help(vec![out(-1, -1, &corner)])
+        .expect("a tile inside goes");
     g.help(vec![rows(corner)]).expect("and is laid again");
     g.areas(area(8_000));
 
