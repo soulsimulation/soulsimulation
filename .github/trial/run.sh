@@ -53,6 +53,29 @@ case $PART in
     cargo test -p worldd --test edit_served undo 2>&1 | grep -v "\.\.\. ok$" | tail -80 || red served-undo
     cargo test -p worldd --test edit_served redo 2>&1 | grep -v "\.\.\. ok$" | tail -80 || red served-redo
     ;;
+  red)
+    # Each row red without its repair.
+    without() {
+      python3 -I ../.github/trial/red.py "$1" || { red "$1: not taken out"; return; }
+      T "without $1"
+      shift
+      if cargo test "$@" > "$RUNNER_TEMP/red.log" 2>&1; then red "still green: $*"; fi
+      grep -E "^error|panicked|left:|right:|^test result|FAILED" "$RUNNER_TEMP/red.log" | head -12
+      grep -q "^test result: FAILED" "$RUNNER_TEMP/red.log" || red "not a failed test: $*"
+      git checkout -q -- crates
+    }
+    git add -A crates && git -c user.name=t -c user.email=t@example.invalid commit -qm fmt
+    OPS="-p worldd --test edit_served an_operator_neither"
+    without refusal $OPS
+    without edit $OPS
+    without claims $OPS
+    without undo $OPS
+    without tick -p worldd --lib an_operator_writes_nothing
+    without removed -p gatewayd --test operator the_log_says
+    without days -p directoryd --lib an_operators_connection
+    without older -p directoryd --lib an_operators_connection
+    without web -p directoryd --lib operators::
+    ;;
   back)
     OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)") || red fetch
     export OLDER_WORLDD
