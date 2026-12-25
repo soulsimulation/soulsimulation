@@ -1320,6 +1320,12 @@ fn here_stays_on_the_near_side_of_what_stands_before_the_body() {
             let at = goes(small, &[before(1_200, what)]);
             assert!(ahead(at) && at[0] < 1_200, "room before {what:?}: {at:?}");
         }
+        // A wall in two pieces that meet on the very line the body looks along.
+        for face in [300, 400, 500, 600, 700] {
+            let half = |z: i64| ([face + 50, z], [50, 2_000, 0, 2_500]);
+            let at = goes(small, &[half(-2_000), half(2_000)]);
+            assert!(at[0] < face, "joined at {face}, small {small}: {at:?}");
+        }
         // Fenced in on all four sides: past the one in front.
         let all = [[320, 0], [-320, 0], [0, 320], [0, -320]].map(|at: [i64; 2]| {
             let long = |on: bool| if on { 340 } else { 20 };
