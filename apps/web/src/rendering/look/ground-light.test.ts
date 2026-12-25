@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, heights, HEIGHTS_GLSL, INDOORS_GLSL, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, ROOF_HIGH_GLSL, WALLS_UP } from './ground-light.ts';
+import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, heights, HEIGHTS_GLSL, INDOORS_GLSL, IN_THE_HALL, LAYERS, layerHeight, OF_HOUSE_GLSL, sortScene, lightChanged, ROOF_HIGH_GLSL, SLANTS, WALLS_UP } from './ground-light.ts';
 import './index.ts';
 import { lookFrames, lookPatches, type LookFrameContext, type LookShader } from './registry.ts';
 import { volumeShell } from './groups/volume.ts';
@@ -188,6 +188,16 @@ void test('over a tree beside a house the light from below is that of the open g
   const indoors = (inside: number, above: number, open: number) => sum(INDOORS_GLSL, { inside, above, open });
   assert.equal(indoors(1, 1, 1), 0, 'over the tree'); assert.equal(indoors(1, 0, 1), 1, 'under it'); assert.equal(indoors(0, 1, 1), 0, 'on the lawn');
   for (const above of [0, 1]) assert.equal(indoors(1, above, 0), 1, 'in the house, on any floor');
+});
+void test('a gap between two houses is one at any angle to the map; an inner corner and a stair hole are none', () => {
+  const turned = (deg: number) => { const a = deg * Math.PI / 180; return (x: number, z: number) => [x * Math.cos(a) + z * Math.sin(a), z * Math.cos(a) - x * Math.sin(a)]; };
+  const gap = (covered: (x: number, z: number) => boolean, x: number, z: number) => { const meets = (i: number, j: number) => [1, 2, 3, 4].some((k) => covered(x + i * k * 0.5, z + j * k * 0.5)), between = (i: number, j: number) => meets(i, j) && meets(-i, -j); const across = between(1, 0); return across !== between(0, 1) || (across && SLANTS.some(([i, j]) => !between(i, j))); };
+  for (let deg = 0; deg <= 90; deg += 5) { const at = turned(deg); for (const wide of [1, 1.5, 2, 2.5]) assert.equal(gap((x, z) => Math.abs(at(x, z)[0]) > wide / 2, 0, 0), true, `${wide} m apart at ${deg}`); }
+  assert.equal(gap((x) => Math.abs(x) > 2.5, 0, 0), false, 'a street'); assert.equal(gap((x, z) => x < -1 || z < -1, 0, 0), false, 'an inner corner'); assert.equal(gap((x, z) => Math.abs(x) > 1 || Math.abs(z) > 1, 0, 0), false, 'a hole over a stair');
+});
+void test('a ledge under the roof is no part of the house, nor is a balcony; its rooms are, under a lamp too', () => {
+  const house = [2.8, 10], of = (lowest: number, top: number) => new Function('abs', 'lowest', 'top', `return ${OF_HOUSE_GLSL}`)(Math.abs, lowest - house[0], top - house[1]) as boolean;
+  assert.equal(of(2.8, 10), true); assert.equal(of(2.5, 10), true, 'a lamp hangs there'); assert.equal(of(2.8, 9), true, 'a roof that slopes'); assert.equal(of(9, 9.3), false, 'a ledge'); assert.equal(of(3, 3.3), false, 'a balcony');
 });
 void test('the pass with loops in loops names the level of every read, and that is the same picture: what it reads has one level', () => {
   type Inside = Record<'roof' | 'flat' | 'wide', THREE.WebGLRenderTarget> & { tops: THREE.ShaderMaterial }; const light = new GroundLight() as unknown as Inside, { fragmentShader } = light.tops;

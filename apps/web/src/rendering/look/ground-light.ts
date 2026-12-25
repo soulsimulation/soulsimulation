@@ -163,6 +163,12 @@ export const ROOF_HIGH_GLSL = 'max( lowest, highest ) - uMin.y';
 /** How far a layer of the grid is in a house: over a tree, a lamp post or an awning beside one (`open`, `tops`) it is as far out as
  *  the lawn is, and has the light that comes from the lawn; else the house's walls, which look there for theirs, have dark patches. */
 export const INDOORS_GLSL = 'inside * ( 1.0 - above * open )';
+/** An open place with a house close by on two sides facing each other, either across or along the map, is in a gap between two. On
+ *  both it is a hole in one roof, over a stair, or in a gap at a slant: that one is open along at least one of these ways. */
+export const SLANTS = [[1, 1], [1, -1], [1, 0.5], [1, -0.5], [0.5, 1], [-0.5, 1]] as const;
+/** Whether a covered place is of the house whose wide ceiling is near: its top is, and what is lowest over it, about as high
+ *  (metres of difference). A balcony has another top; a ledge under the roof, or the roof's own edge, has no ceiling under it. */
+export const OF_HOUSE_GLSL = 'abs( top ) < 1.5 && abs( lowest ) < 1.5';
 /** Cells of the grid in front of an upright side at which it asks for a roof. Heights fade out over a cell past the edge, along
  *  a slant over more: asked nearer, a wall's outer foot is dark in arcs, one for every cell. */
 export const ASKED = 1.5;
@@ -532,7 +538,7 @@ export class GroundLight {
     }`);
   /** r: the top of what covers a place, by itself and not by a chimney or a rim; along the outside of the walls the lowest of theirs. No top is
    *  known (`uCut`, less than any roof's), and the lowest ceiling counts alone, where it is ragged, for there a tree stands over the house;
-   *  over what sticks out of a house, an awning, a balcony or an outer stair: no wide roof of about that height is near; and between two
+   *  over what sticks out of a house, an awning, a balcony, an outer stair or a ledge: no wide roof as high, with a ceiling as low, is near; and between two
    *  houses up to some 2.5 m apart and a metre into them, or a wall there, which asks 2 m in front of itself, is in the other's rooms.
    *  g: 1 where no top is known and nothing of a house is there either (its wide ceilings end 1 m before its walls), nor such a gap.
    *  Every read names its level: without one, Direct3D has to write these loops out, some 2300 reads, while the page opens. */
@@ -543,7 +549,8 @@ export class GroundLight {
       float there = 0.0, evenly = 0.0, house = 0.0, top = c.b;
       for ( int j = -2; j <= 2; j ++ ) for ( int i = -2; i <= 2; i ++ ) {
         vec2 by = at + vec2( i, j ) * 1.25 * uStep; vec4 f = textureLod( uFlat, by, 0.0 ); if ( f.g < 0.5 ) continue;
-        there ++; evenly += f.a; if ( textureLod( uWide, by, 0.0 ).r > 0.5 && abs( textureLod( uRoof, by, 0.0 ).b - c.b ) < 1.5 ) house = 1.0;
+        there ++; evenly += f.a; if ( textureLod( uWide, by, 0.0 ).r < 0.5 ) continue;
+        vec2 off = textureLod( uRoof, by, 0.0 ).br - c.br; float top = off.x, lowest = off.y; if ( ${OF_HOUSE_GLSL} ) house = 1.0;
       }
       if ( evenly < 0.55 * there || house < 0.5 ) return 0.0;
       for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) { vec4 n = textureLod( uRoof, at + vec2( i, j ) * uTexel, 0.0 ); if ( n.g > 0.5 ) top = min( top, n.b ); }
@@ -554,8 +561,14 @@ export class GroundLight {
       for ( int k = 1; k <= 4; k ++ ) { vec2 by = way * float( k ) * 0.5 * uStep; one = max( one, textureLod( uRoof, at + by, 0.0 ).g ); other = max( other, textureLod( uRoof, at - by, 0.0 ).g ); }
       return min( one, other ) > 0.5;
     }
-    // open, and a house within 2 m on two sides facing each other; on all four it is a hole in one roof, over a stair
-    bool gap( vec2 at ) { return textureLod( uRoof, at, 0.0 ).g < 0.5 && between( at, vec2( 1.0, 0.0 ) ) != between( at, vec2( 0.0, 1.0 ) ); }
+    // within 2 m, along a diagonal 2.8, as far as the corner of a hole
+    const vec2 slants[ ${SLANTS.length} ] = vec2[ ${SLANTS.length} ]( ${SLANTS.map((way) => `vec2( ${way.map((n) => n.toFixed(1)).join(', ')} )`).join(', ')} );
+    bool gap( vec2 at ) {
+      if ( textureLod( uRoof, at, 0.0 ).g > 0.5 ) return false;
+      bool x = between( at, vec2( 1.0, 0.0 ) ); if ( x != between( at, vec2( 0.0, 1.0 ) ) ) return true;
+      if ( x ) for ( int i = 0; i < ${SLANTS.length}; i ++ ) if ( ! between( at, slants[ i ] ) ) return true;
+      return false;
+    }
     void main() {
       vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float top = topAt( at ), house = 0.0;
       for ( int i = 0; i < 5; i ++ ) if ( gap( at + uStep * vec2( i == 1 ? 1.0 : i == 2 ? - 1.0 : 0.0, i == 3 ? 1.0 : i == 4 ? - 1.0 : 0.0 ) ) ) { top = 0.0; house = 1.0; }
