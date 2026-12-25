@@ -1249,6 +1249,7 @@ impl Tree {
                 ),
             );
         }
+        crate::laps::lap("tree: entries");
         let mut value = None;
         if result.is_ok() {
             match then() {
@@ -1263,7 +1264,9 @@ impl Tree {
             self.dead.clear();
             return Err(e);
         }
+        crate::laps::lap("tree: then");
         self.undo.clear();
+        crate::laps::lap("tree: undo dropped");
         for slot in std::mem::take(&mut self.dead) {
             self.release(slot);
         }

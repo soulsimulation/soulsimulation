@@ -7163,7 +7163,9 @@ impl Clock {
                 };
                 let (history, replica) = (&mut self.history, &mut self.replica);
                 let mut write = || {
+sim::laps::lap("turn: before rule");
                     let mut rule = |live: &Replica, list: &[Effect]| {
+sim::laps::lap("turn: made");
                         if !crate::undo::same(list, &effects) {
                             return Err(Refused {
                                 op: None,
@@ -7172,8 +7174,11 @@ impl Clock {
                             });
                         }
                         // The claims as they stand now: one committed since the check still binds (#3727).
-                        edit::claims::judge_effects(live, list)?;
-                        let mut preview = live.frozen();
+                        sim::laps::lap("rule: same");
+edit::claims::judge_effects(live, list)?;
+                        sim::laps::lap("rule: claims");
+let mut preview = live.frozen();
+sim::laps::lap("rule: frozen");
                         let refused = |r: Refusal| Refused {
                             op: None,
                             name: r.name,
@@ -7182,6 +7187,7 @@ impl Clock {
                         preview
                             .apply(&crate::undo::part_on(live, list.to_vec())?)
                             .map_err(refused)?;
+sim::laps::lap("rule: applied");
                         if definition_basis(live.tree()) != definition_basis(preview.tree()) {
                             let catalog = engine::Physical::current(&self.boot, preview.tree());
                             catalog.preserves(&self.structure)?;
@@ -7191,7 +7197,8 @@ impl Clock {
                                 .map_err(refused)?;
                             update = Some(catalog);
                         }
-                        update
+                        sim::laps::lap("rule: definitions");
+update
                             .as_ref()
                             .map_or(&self.structure, |u| &u.structure)
                             .check(live.tree(), list)
@@ -7205,11 +7212,13 @@ impl Clock {
                                 .clear_of_loads(live.tree(), preview.tree(), list)
                                 .map_err(edit_lowering)?;
                         }
-                        Ok(())
+                        sim::laps::lap("rule: judged");
+Ok(())
                     };
                     let turn = (redo, of);
                     let r = history.turn(turn, replica, &world, actor, now, &found, &mut rule);
-                    r.map(|r| {
+                    sim::laps::lap("turn: after rule");
+r.map(|r| {
                         let hidden =
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
                         left =
@@ -7508,7 +7517,8 @@ impl Clock {
                     .map(|b| buildsafe::judged(souls.clone(), &buildsafe::moving(b)));
                 let current_classes = self.bodies.as_ref().map(Bodies::classes);
                 // What the edit overwrites, kept for its undo (G4, #3694): read before it is written.
-                let before = sim::edit::undo::Before::of(
+                sim::laps::lap("edit guards");
+let before = sim::edit::undo::Before::of(
                     self.replica.tree(),
                     c.checked.reads.iter().map(|(_, id)| *id),
                 )
@@ -7516,7 +7526,9 @@ impl Clock {
                     self.closed.holds(t, parent)
                 })
                 .through(c.stood.clone());
-                let mut commit = || {
+                sim::laps::lap("before read");
+                sim::laps::lap("undo before");
+let mut commit = || {
                     sim::edit::commit_guarded_classes_with(
                         &mut self.replica,
                         &mut reserved,
@@ -7551,7 +7563,8 @@ impl Clock {
             let step = self.steps.remove(&id);
             match committed {
                 Ok((c, mine, places, before, update, brought)) => {
-                    let part = Arc::clone(&c.part);
+                    sim::laps::lap("committed");
+let part = Arc::clone(&c.part);
                     let replaced = places.things(&c.names);
                     let mut said = values_brought(brought);
                     if let Some(b) = &mut self.bodies {
@@ -7572,7 +7585,8 @@ impl Clock {
                     }
                     // #7688: the places the edit touched, and those near ground it cut again, judged again off the
                     // clock (handed to the checker after `committed` below, which its town installs first).
-                    self.places_edited.extend(replaced.iter().copied());
+                    sim::laps::lap("places install");
+self.places_edited.extend(replaced.iter().copied());
                     let mut touched = replaced;
                     touched.extend(c.part.effects.iter().map(|e| e.envelope.node));
                     self.unsealed = true;
@@ -7581,10 +7595,14 @@ impl Clock {
                     if let Some(w) = &self.walkers {
                         w.committed(Arc::clone(&c.part), self.replica.version(), mine);
                     }
-                    self.places_again(touched);
+                    sim::laps::lap("walkers committed");
+self.places_again(touched);
+sim::laps::lap("places again");
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
-                    self.keep_part(c.part);
+                    sim::laps::lap("effects cloned");
+self.keep_part(c.part);
+sim::laps::lap("keep part");
                     // E209: the assemblies' facts, written again at the next tick where the edit changed them.
                     if let Some(e) = self.engine.as_mut() {
                         e.edited(self.replica.tree());
@@ -7596,7 +7614,8 @@ impl Clock {
                     }
                     // Kept for its undo after E6's write, so its inverse sets the weather's next change back too and
                     // the world node's hash it left is the one that write left (#5073 follow-up).
-                    let closes = |t: &replica::tree::Tree, parent| self.closed.holds(t, parent);
+                    sim::laps::lap("engine edited, activities");
+let closes = |t: &replica::tree::Tree, parent| self.closed.holds(t, parent);
                     self.history.record_told(
                         &before,
                         &self.replica,
@@ -7605,7 +7624,8 @@ impl Clock {
                         sim::edit::undo::When { at: now, actor },
                         &closes,
                     );
-                    self.end(id, |k| {
+                    sim::laps::lap("history record");
+self.end(id, |k| {
                         let entries = k.receipts.entries(id).to_vec();
                         edit_receipt((actor, sequence, id), entries, c.names, said)
                     });
@@ -7613,7 +7633,9 @@ impl Clock {
                 Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
             }
         }
-        self.let_go(kept, spent);
+        sim::laps::lap("edits end");
+self.let_go(kept, spent);
+sim::laps::lap("let go");
     }
 
     /// G2 (0.133, from #3998): a Soul's look put on its default body, one write of [`skills::wear::LOOK`] by the
@@ -12981,11 +13003,13 @@ impl Clock {
         let mark = || on.then(measures::steady_us);
         let mut at = [None; measures::NPHASES + 1];
         at[0] = mark();
+sim::laps::start();
         // K5: a checkpoint once enough log has been written since the last, sealed between ticks, here before the
         // tick, and handed to its writer once every record it holds is on the disk (K18c, #5739): it never holds a
         // change the log lacks, and the clock never waits for the log's sync.
         self.checkpoint();
         at[1] = mark();
+sim::laps::lap("checkpoint");
         self.tick = n;
         // #8614: a replay's tick that ran late live counts its acts' open time from where the live run did.
         self.late_said = false;
@@ -13049,6 +13073,7 @@ impl Clock {
         self.take_presence(now);
         self.take_withdrawn(now);
         at[2] = mark();
+sim::laps::lap("take");
         // #8311: an act a restart found open and that was not sent again before its expiry is never taken again.
         if !self.reopened.is_empty() {
             self.reopened.retain(|_, r| !expired(r.expiry, now));
@@ -13202,10 +13227,12 @@ impl Clock {
             self.forms.read_ties(self.replica.tree(), b);
         }
         at[3] = mark();
+sim::laps::lap("timers");
         // 1-3. The bodies' own timers, skills through the host, the controller; then their motion on their nodes.
         self.step_bodies(now);
         self.write_motion(now);
         at[4] = mark();
+sim::laps::lap("bodies");
         // 4. Committed acts: the checks back since the last tick, then the moves taken. In the order the acts were
         // taken (their ids), not the order the checker threads finished them in, which no two runs share (#8788).
         let mut back = std::mem::take(&mut self.checked);
@@ -13292,7 +13319,8 @@ impl Clock {
             true => self.maps_apart(),
             false => MapsKept::default(),
         };
-        self.edits(now);
+sim::laps::lap("checked acts");
+self.edits(now);
         self.undos(now);
         self.wears(now);
         // 4c. Checked set-downs (#3604): committed with lookups only, or refused by name.
@@ -13308,8 +13336,10 @@ impl Clock {
             self.last_map = Some((Arc::clone(&b.form_map), n));
         }
         // #8385: the places of things this tick's commits moved, before a form or a move of this tick reads them.
-        self.places_follow();
-        self.start_forms(now);
+sim::laps::lap("undos to owed maps");
+self.places_follow();
+sim::laps::lap("places follow");
+self.start_forms(now);
         self.start_moves(now);
         self.holders_there(now);
         self.follow_orders(now);
@@ -13357,7 +13387,8 @@ impl Clock {
                 eprintln!("worldd: an ended leave's row was not cleared: {r}");
             }
         }
-        at[5] = mark();
+        sim::laps::lap("forms to offers");
+at[5] = mark();
         tilt::advance(&mut self.turns.0, &mut self.turns.1, &self.effects);
         remember_orders(&mut self.order_records, &self.effects);
         // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
@@ -13397,7 +13428,8 @@ impl Clock {
                 self.taken.insert(*soul, (*id, self.tick));
             }
         }
-        let oldest = self.listed.values().map(|(.., l)| l.blocked).min();
+        sim::laps::lap("tilt, orders, turned");
+let oldest = self.listed.values().map(|(.., l)| l.blocked).min();
         let bodies = self.bodies.as_ref();
         keep_taken(&mut self.taken, oldest, |b| {
             bodies.is_some_and(|x| x.runner.controller.body(b).is_some())
@@ -13435,7 +13467,9 @@ impl Clock {
                 .iter()
                 .filter_map(|id| self.opened.get(id).map(Reopened::to_value))
                 .collect();
+            sim::laps::lap("record: before");
             let state = self.state_of(&poses);
+            sim::laps::lap("record: state");
             let mut fields = BTreeMap::from([
                 (1, Value::Bytes(self.replica.header().hash().to_bytes())),
                 (
@@ -13472,6 +13506,7 @@ impl Clock {
             if !opened.is_empty() {
                 fields.insert(OPENED, Value::Array(opened));
             }
+            sim::laps::lap("record: values");
             encode(&Value::Map(fields)).unwrap_or_default()
         });
         // The next tick's writes start with a whole record's room.
@@ -13479,13 +13514,15 @@ impl Clock {
         if record.is_some() {
             self.unsealed = true;
         }
-        at[6] = mark();
+        sim::laps::lap("record");
+at[6] = mark();
         // #8385: and of things the tick's later commits moved (a form's, a landing set down on the clock).
         self.places_follow();
         self.places_followed = 0;
         self.owe_maps(now);
         // 6. The frozen copy, for the checkers and readers.
-        let parts = std::mem::take(&mut self.parts);
+        sim::laps::lap("places follow 2");
+let parts = std::mem::take(&mut self.parts);
         if !parts.is_empty() {
             self.note_entry_ends(&parts);
             if self.roots.is_some() {
@@ -13508,7 +13545,9 @@ impl Clock {
             {
                 thread::sleep(pause);
             }
-            self.publisher.publish(parts.clone());
+            sim::laps::lap("entry ends");
+self.publisher.publish(parts.clone());
+sim::laps::lap("publish");
             measures::FROZEN_KEPT.store(
                 self.publisher.counts().kept,
                 std::sync::atomic::Ordering::Relaxed,
@@ -13567,7 +13606,8 @@ impl Clock {
         }
         self.records += written;
         self.since += bytes as u64;
-        at[7] = mark();
+        sim::laps::lap("hand-off");
+at[7] = mark();
         // 8. A slice of the auditor: faults named, nothing repaired, the clock never stopped.
         // A seat of several places (E16) holds its `most` bodies; a thing slot its entry's `most` things, as its slots
         // field says (#7748: a line's linens, a shelf's books; #7893); every other slot one.
@@ -13609,7 +13649,9 @@ impl Clock {
                 }
             }
         }
-        at[8] = mark();
+        sim::laps::lap("audit");
+sim::laps::done(n);
+at[8] = mark();
         if let Some(m) = &self.measures {
             // The Souls embodied now, for `health.json` (the home page's count, 26 Nov): off the tick's phases.
             m.souls(self.life.as_ref().map(|l| l.life.embodied().count()));

@@ -1444,6 +1444,7 @@ impl History {
             self.since.forget(b.told_of());
         }
         let mut told = Told::of(before, live.tree(), part, closes);
+        crate::laps::lap("undo: told");
         // #8380: an edit that wrote nothing has no effect to say when it was made and by whom: its commit says.
         if part.effects.is_empty() {
             told.at = when.at;
@@ -1857,8 +1858,10 @@ impl History {
             never,
             stopped,
         } = inverse(before, &unset, part);
+        crate::laps::lap("undo: inverse");
         writes.extend_from_slice(again);
         let left = left::left(&unset, &writes, part, beside);
+        crate::laps::lap("undo: left");
         let root = tree.node(tree.root()).map(|n| n.id());
         let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &*w.fields);
         let sky = (0..SKY.len())
