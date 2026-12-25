@@ -247,7 +247,10 @@ for (const kind of ['one model', 'several models'] as const) void test(`copies d
   const first = thrown(r, 0); assert.deepEqual(only(first.map), names(EDGE.inside, EDGE['just inside'])); assert.deepEqual(only(first.square), names(EDGE['half in, half out'], EDGE['just outside'], EDGE['before the door'], EDGE['far off']));
   assert.ok(stones.visible && stones.castShadow); if (stones === many) for (let i = 0; i < places.length; i++) assert.ok(many.getVisibleAt(i), 'all are seen by the camera again'); assert.ok(!scene.children.some((c) => c !== stones && c.name === 'stones'), 'no stand-in stays in the scene');
   stones.setMatrixAt(4, at([10, 10])); one.instanceMatrix.needsUpdate = true; const now = r.frame(first.t + 16).flatMap((p) => copiesIn.get(p.drawn)!); assert.ok(only(now).includes('stones 10,10'), 'at once');
-  const then = thrown(r, first.t + 32); assert.deepEqual(only(then.map), names(EDGE.inside, EDGE['just inside'], [10, 10])); assert.deepEqual(only(then.square), names(EDGE['half in, half out'], EDGE['just outside'], EDGE['far off']));
+  // while it is on its way it has its shadow in the square, and no map is drawn for its steps, also when the page's list is made anew at each (another thing changes its level); a while after it was put down it is in the map
+  const way = thrown(r, first.t + 32), out = [EDGE['half in, half out'], EDGE['just outside'], EDGE['far off']]; assert.deepEqual(only(way.map), names(EDGE.inside, EDGE['just inside'])); assert.deepEqual(only(way.square), names([10, 10], ...out));
+  const { rounds } = r.keeper.stats; let t = way.t; for (let x = 11; x < 30; x++) { stones.setMatrixAt(4, at([x, 10])); one.instanceMatrix.needsUpdate = true; r.state.revision++; assert.deepEqual(only(r.frame(t += 16).filter((p) => p.light === 'sun').flatMap((p) => copiesIn.get(p.drawn)!)), names([x, 10], ...out)); }
+  assert.equal(r.keeper.stats.rounds, rounds); const then = thrown(r, t + 3100); assert.deepEqual(only(then.map), names(EDGE.inside, EDGE['just inside'], [29, 10])); assert.deepEqual(only(then.square), names(...out));
 });
 
 void test('a world\'s stones outside are drawn in blocks, so that the square draws only the ones near it', () => {

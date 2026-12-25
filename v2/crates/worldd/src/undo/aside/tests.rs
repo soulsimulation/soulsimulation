@@ -95,6 +95,7 @@ fn asked_of(w: &W, effects: Vec<Effect>, exact: &[Id], stood: &Stood) -> Settled
         copy: &w.live,
         ground: w.ground,
         entries: &w.entries,
+        bodies: &[],
     };
     let exact: BTreeSet<Id> = exact.iter().copied().collect();
     let without = |held: &Held| {
