@@ -1168,6 +1168,7 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
     let t_away = SCENE_TICKS + SETTLE_TICKS + 1;
     let mut away_from = Vec::new();
     let mut away_orders = Vec::new();
+    let mut goals: Vec<Option<(Id, Vec3)>> = Vec::new();
     for k in 0..n {
         away_from.push(here[k]);
         let size = s.sizes[k];
@@ -1219,6 +1220,7 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
         if let Some((on, p)) = to {
             sent_to.push((on, p, size));
         }
+        goals.push(to);
         match to {
             Some((on, p)) => away_orders.push(Some(tx.send(
                 t_away,
@@ -1240,6 +1242,117 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
     }
     let there = here_all(&s);
     let mut m = measure(&s, &tx.orders, seed);
+    // TRIAL: one body's rows, who stands near it, and its events.
+    if n > 40 {
+        let rows = tracks(&s);
+        let k = 57usize;
+        for r in rows[k].iter().filter(|r| r.tick >= 10_540 && r.tick <= 11_260) {
+            println!("trace N42HELD tick {} at {} {} {}", r.tick, r.at.x / 1000, r.at.y / 1000, r.at.z / 1000);
+        }
+        for t in (10_540..=11_260).step_by(20) {
+            let at = |b: usize| match rows[b].partition_point(|r| r.tick <= t) {
+                0 => s.at[b],
+                i => rows[b][i - 1].at,
+            };
+            let me = at(k);
+            let mut near: Vec<_> = (0..n)
+                .filter(|b| *b != k)
+                .map(|b| (dist(at(b), me) / 1000, b, s.sizes[b].name(), at(b).x / 1000, at(b).y / 1000, at(b).z / 1000))
+                .filter(|d| d.0 < 1_200)
+                .collect();
+            near.sort();
+            println!("trace N42HELD near tick {t} me {} {} {} others {near:?}", me.x / 1000, me.y / 1000, me.z / 1000);
+        }
+        for (t, name, fields) in events_on(&s, k, 10_500, 11_260) {
+            println!("trace N42HELD event tick {t} {name} {fields}");
+        }
+    }
+    // TRIAL: every order with its expected and real time, way and end; and each walk away that got nowhere.
+    if n > 40 {
+        let rows = tracks(&s);
+        let mm = |v: Vec3| (v.x / 1000, v.y / 1000, v.z / 1000);
+        for o in &tx.orders {
+            let k = o.body;
+            let at = |t: i64| match rows[k].partition_point(|r| r.tick <= t) {
+                0 => s.at[k],
+                i => rows[k][i - 1].at,
+            };
+            let stop = o.answered.as_ref().map_or(-1, |a| a.0);
+            let until = if stop < 0 { t_away + AWAY_TICKS } else { stop };
+            let (mut walked, mut prev) = (0i64, at(o.sent));
+            for r in rows[k].iter().filter(|r| r.tick > o.sent && r.tick <= until) {
+                walked += dist(r.at, prev);
+                prev = r.at;
+            }
+            println!(
+                "trace N42ORD {seed} {k} {} {:?} sent {} expected_ms {} stop {stop} walked_mm {} from {:?} to {:?} answer {:?} place {}",
+                s.sizes[k].name(),
+                o.verb,
+                o.sent,
+                o.expected_us.map_or(-1, |u| u / 1000),
+                walked / 1000,
+                mm(at(o.sent)),
+                mm(at(until)),
+                o.answered.as_ref().map(|a| &a.1),
+                o.place
+            );
+        }
+        for k in 0..n {
+            let ok = away_orders[k].is_some_and(|o: usize| {
+                matches!(tx.orders[o].answered, Some((_, Ok(()))))
+            });
+            if ok && dist(there[k], away_from[k]) >= 4_000_000 {
+                continue;
+            }
+            let far = rows[k]
+                .iter()
+                .filter(|r| r.tick >= t_away)
+                .map(|r| dist(r.at, away_from[k]))
+                .max()
+                .unwrap_or(0);
+            let goal = goals[k].map(|(on, p)| {
+                (on == s.ground, mm(to_ground(&s.tree, s.ground, on, p)), mm(p))
+            });
+            println!(
+                "trace N42AWAY {seed} {k} {} on_ground {} local {:?} from {:?} goal {goal:?} there {:?} farthest_mm {}",
+                s.sizes[k].name(),
+                stands[k].is_none_or(|(node, _)| node == s.ground),
+                stands[k].map(|(_, p)| mm(p)),
+                mm(away_from[k]),
+                mm(there[k]),
+                far / 1000
+            );
+            for b in 0..n {
+                let d = dist(away_from[k], away_from[b]);
+                if b != k && d < 1_500_000 {
+                    println!("trace N42AWAY {seed} {k} beside {b} {} at {} mm", s.sizes[b].name(), d / 1000);
+                }
+            }
+            for b in 0..n {
+                let d = dist(there[k], there[b]);
+                if b != k && d < 1_500_000 {
+                    println!("trace N42AWAY {seed} {k} at the end beside {b} {} at {} mm", s.sizes[b].name(), d / 1000);
+                }
+            }
+            let mut said = None;
+            for r in rows[k].iter().filter(|r| r.tick >= t_away) {
+                if said.is_none_or(|(t, p)| r.tick >= t + 10 && dist(r.at, p) > 100_000) {
+                    let near = (0..n)
+                        .filter(|b| *b != k)
+                        .map(|b| {
+                            let i = rows[b].partition_point(|q| q.tick <= r.tick);
+                            (dist(if i == 0 { s.at[b] } else { rows[b][i - 1].at }, r.at) / 1000, b)
+                        })
+                        .min();
+                    println!("trace N42AWAY {seed} {k} way tick {} at {:?} nearest {near:?}", r.tick, mm(r.at));
+                    said = Some((r.tick, r.at));
+                }
+            }
+            for (t, name, fields) in events_on(&s, k, t_away, t_away + AWAY_TICKS) {
+                println!("trace N42AWAY {seed} {k} tick {t} event {name} {fields}");
+            }
+        }
+    }
     if gathers {
         for (at, (name, _)) in GATHER_AT.iter().zip(&s.places.gatherings) {
             let sent = tx.orders.iter().filter(|o| o.sent == *at);
@@ -1637,6 +1750,14 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 if still && !moving[a] && !moving[b] {
                     if d < REST_APART_UM && rest_seen.insert((a, b)) {
                         m.rest_pairs.push((a, b, d / 1000, t));
+                        // TRIAL: where everybody is the moment two are first at rest too near, mm: x, z, radius, still.
+                        let all: Vec<_> = (0..n)
+                            .map(|k| {
+                                let still = i64::from(t - moved_at[k] >= STILL_TICKS && !moving[k]);
+                                [pos[k].x / 1000, pos[k].z / 1000, s.sizes[k].radius_mm(), still]
+                            })
+                            .collect();
+                        println!("N42PIC {{\"seed\": {seed}, \"n\": {n}, \"tick\": {t}, \"a\": {a}, \"b\": {b}, \"mm\": {}, \"all\": {all:?}}}", d / 1000);
                         m.rest_waiting += usize::from(doing(a, t).or(doing(b, t)).is_some());
                     }
                     if d < radii {
