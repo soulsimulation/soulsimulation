@@ -148,3 +148,92 @@ fn i10484_an_act_does_not_count_on_one_that_is_refused() {
         assert_eq!(has, 4, "{order:?}: one was handed out");
     }
 }
+
+/// TRIAL: two carts, each hung on the stand by another Soul, a ticket more for each; and two who hang the same cart.
+/// Both acts wait for the walkers' maps; asked in one tick they share one.
+fn two_carts() -> (Replica, Json) {
+    let text = r#"{ "hook_1": { "admits": "thing", "most": 1, "at_mm": [-300, 1200, 0], "stand": "front" },
+        "hook_2": { "admits": "thing", "most": 1, "at_mm": [300, 1200, 0], "stand": "front" } }"#;
+    let Json::Obj(mut all) = stand_kinds() else { unreachable!() };
+    for (kind, entry) in &mut all {
+        if kind != "test:ticket_stand" {
+            continue;
+        }
+        let Json::Obj(fields) = entry else { unreachable!() };
+        for (k, v) in fields.iter_mut() {
+            if k == "slots" {
+                *v = parse(text).unwrap();
+            }
+            if k == "forms" {
+                let Json::Obj(forms) = v else { unreachable!() };
+                let form = |hook: &str| parse(&format!(r#"{{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+          "takes": {{ "item": {{ "type": "thing", "select": {{ "of": "things", "kind": "test:cart", "in": "here",
+            "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
+          "effects": [{{ "change": "reparent", "what": {{ "arg": "item" }}, "into": "{hook}", "event": "cleared" }},
+            {{ "change": "set", "field": "left", "by": 1, "event": "given_back" }}] }}"#)).unwrap();
+                forms.push(("hang_1".into(), form("hook_1")));
+                forms.push(("hang_2".into(), form("hook_2")));
+            }
+        }
+    }
+    let g = ground();
+    let cart = |thing, p| {
+        let (on, mut cart) = create(thing, CART, g, p);
+        if let Change::Create { fields, .. } = &mut cart {
+            let row = [0, 0, 300, 300, 0, 0, 400].map(Value::Uint).to_vec();
+            fields.insert(sim::ground::scene::F_SOLIDS, Value::Array(vec![Value::Array(row)]));
+        }
+        (on, cart)
+    };
+    let more = vec![
+        cart(id(161), spot(-1_000_000, 3_000_000)),
+        cart(id(172), spot(1_000_000, 3_000_000)),
+        borrowing(create(stand(), "test:borrower", g, spot(400_000, 3_000_000)), "test:ticket_stand", &[]),
+    ];
+    (laid_out(false, &[], more), Json::Obj(all))
+}
+
+fn item(thing: Id) -> BTreeMap<u64, Value> {
+    let named = Value::Array(vec![Value::Bytes(b"item".to_vec()), thing.to_value()]);
+    p(&[(1, Value::Array(vec![named]))])
+}
+
+fn trial(second: Id) -> Vec<(i64, [Result<(), String>; 2], [Option<Id>; 2], i64)> {
+    (17..=23).map(|at| {
+        let (world, kinds) = two_carts();
+        let w = Laid::edited(world, Mem::with(Vec::new()), town, kinds, None);
+        let one = sent_at(&w, 20, intent_bytes(w1(), 1, "test:hang_1", Some(stand()), item(id(161))));
+        let two = sent_at(&w, at, intent_bytes(w2(), 1, "test:hang_2", Some(stand()), item(second)));
+        ran_to(&w, 80);
+        let said = [&one, &two].map(|rx| last_word(rx).map_err(|e| format!("{e:?}")));
+        let there = [id(161), id(172)].map(|c| parent(&w.now(), c).0.filter(|p| *p == stand()));
+        let has = left(&w, stand(), 5);
+        w.run.stop();
+        println!("TRIAL second {second:?} hung at 20 and {at}: {said:?}, on the stand {there:?}, {has} left");
+        (at, said, there, has)
+    }).collect()
+}
+
+#[test]
+fn trial_two_carts_hung_at_once_both_count() {
+    let told = trial(id(172));
+    for (at, said, there, has) in told {
+        let done = said.iter().filter(|s| s.is_ok()).count() as i64;
+        assert_eq!(done, 2, "{at}: {said:?}");
+        assert!(there.iter().all(Option::is_some), "{at}");
+        assert_eq!(has, 5 + done, "{at}: a ticket more for each");
+    }
+}
+
+#[test]
+fn trial_one_cart_hung_by_two_at_once_counts_as_often_as_told() {
+    let told = trial(id(161));
+    let mut wrong = Vec::new();
+    for (at, said, _, has) in told {
+        let done = said.iter().filter(|s| s.is_ok()).count() as i64;
+        if has != 5 + done || (at == 20 && done != 1) {
+            wrong.push((at, said, has));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
