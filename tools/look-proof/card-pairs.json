@@ -598,5 +598,34 @@
     "fov": 45
    }
   ]
+ },
+ "front": {
+  "hour": "12:00",
+  "views": [
+   {
+    "name": "80cm",
+    "over": true,
+    "eye": [
+     -7,
+     0.8,
+     81.08
+    ],
+    "at": [
+     -7,
+     0,
+     80
+    ]
+   }
+  ],
+  "arms": {
+   "main": "main"
+  },
+  "front": {
+   "noterrain": "const L = []; scene.traverse((o) => { if (/^entity-terrain/.test(o.name)) L.push(o); }); for (const o of L) o.visible = false; return L.length;",
+   "again": "const L = []; scene.traverse((o) => { if (/^entity-terrain/.test(o.name)) L.push(o); }); for (const o of L) { o.visible = true; o.material.needsUpdate = true; } return L[0].material.version;",
+   "nofar": "let n = 0; scene.traverse((o) => { if (/outside-ground|far land|far plain/.test(o.name)) { o.visible = false; n++; } }); return n;",
+   "oldshade": "await window.__soulsLookNext.values({ light: { placedReads: false } }); return 1;",
+   "noshade": "await window.__soulsLookNext.values({ light: { wholeShadows: false } }); return 1;"
+  }
  }
 }
