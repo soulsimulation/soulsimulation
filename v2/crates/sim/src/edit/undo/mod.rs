@@ -154,6 +154,8 @@ struct Batch {
     /// What of it they do not reverse, and what an undo or a redo of it did not reverse before it.
     never: Vec<Stays>,
     turned_never: Vec<Stays>,
+    /// Both ends of each link that its inverse takes away or brings back.
+    joined: BTreeSet<Id>,
     /// The things that were in motion and that its inverse brings back at rest.
     stopped: BTreeSet<Id>,
     /// The timers that were pending on each thing its inverse brings back, or gives the entry back that it borrowed.
@@ -1458,6 +1460,7 @@ impl History {
         let own: (&Part, &[Write]) = (part, &[]);
         let mut batch = self.batch(before, live, own, step, told, nothing, &self.beside);
         batch.goes_with(before);
+        left::lies(live.tree(), &batch.inverse, &mut batch.left);
         batch.kept += batch.rows_size() + batch.stood.size();
         batch.unshown = unshown(batch.told_of(), before, live.tree(), closes);
         self.since.watch(batch.told_of());
@@ -1505,6 +1508,11 @@ impl History {
         let mut own: BTreeMap<Id, usize> = BTreeMap::new();
         for id in self.done[i].told_of() {
             *own.entry(id).or_default() += 1;
+        }
+        // Both ends of a link are its edit's, whichever of them has it.
+        for b in self.done.range(i + 1..) {
+            let ends = b.joined.iter().filter(|id| own.contains_key(id));
+            newer.extend(ends.map(|id| (*id, Fact::Join)));
         }
         own.retain(|id, times| self.since.edits(*id) > *times);
         if !own.is_empty() {
@@ -1772,6 +1780,7 @@ impl History {
             !b.put_beside.contains(&id) && at != place && stands().contains(&place)
         };
         left::where_it_was_put(&mut next.inverse, &b.inverse, &b.left, found_there);
+        left::lies(live.tree(), &next.inverse, &mut next.left);
         // What the first undo could not take back the next one cannot either, and says so too.
         for s in &b.turned_never {
             let said = |n: &Stays| (n.thing, n.fact) == (s.thing, s.fact);
@@ -1874,12 +1883,19 @@ impl History {
             Some((id, before.nodes.get(&id)?.timers.clone()))
         });
         let timers: BTreeMap<_, _> = pending.filter(|(_, t)| !t.is_empty()).collect();
+        let ends = writes.iter().filter_map(|w| match &w.change {
+            Change::Link { ends, .. } => Some(*ends),
+            Change::Unlink { link } => tree.link(*link).map(|(_, ends, ..)| ends),
+            _ => None,
+        });
+        let joined: BTreeSet<Id> = ends.flatten().collect();
         // An id in each batch that names it, and what the history sees of it; and each timer.
         let ids: usize = left.iter().map(|l| l.within().count()).sum();
-        let ids = ids + never.len() + stopped.len();
+        let ids = ids + never.len() + stopped.len() + joined.len();
         let set: usize = timers.values().map(Vec::len).sum();
         let kept = kept + ids * 32 + set * 64;
         let mut b = Batch {
+            joined,
             // `nothing` when it wrote nothing: its own number, or that of the batch it undoes or redoes.
             first: part
                 .effects

@@ -349,7 +349,7 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
         },
         Why::Changed(Some(_)) => "by the world".to_owned(),
         Why::Changed(None) | Why::Never => return what,
-        Why::Holds(other) if hidden(tree, other) => "somebody put something in it".to_owned(),
+        Why::Holds(other) if hidden(tree, other) => "somebody put something in it or on it".to_owned(),
         Why::Holds(other) => format!("it holds {}", the(tree, other, None)),
         Why::InUse => "things are still of it".to_owned(),
         Why::Gone => "it is gone".to_owned(),

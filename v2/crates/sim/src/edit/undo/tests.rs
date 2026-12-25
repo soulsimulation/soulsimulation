@@ -1969,6 +1969,172 @@ fn i10541_land_laid_on_goes_though_other_land_was_shaped_since() {
     assert_eq!(field(&w, cr, ROWS), made(None, 64));
 }
 
+/// #10541: a thing goes back to its spot of the open ground only while that ground lies there as the edit had left it. One
+/// that was taken away, or moved off, stays so where a newer edit has made a hill or a pit since, and is named with the
+/// ground; the hill gone, the same undo puts it back. A redo is asked the same.
+#[test]
+fn i10541_nothing_goes_back_into_ground_that_a_newer_edit_shaped() {
+    use crate::ground::scene::{F_TILE_SIZE, F_TILES};
+    const M: i64 = 1_000_000;
+    let mut w = W::new(KEPT_MOST);
+    let (room, ..) = w.furnish(None);
+    let crate_ = kind(&w.header, "souls:crate");
+    // Two tiles of 16 m, beside each other, each `h` mm high.
+    let ground = |h: [i32; 2]| {
+        let tile = |(tx, h): (u64, i32)| {
+            let (heights, class) = (h.to_le_bytes().repeat(4), vec![0]);
+            let at = [tx, 0].map(Value::Uint);
+            Value::Array([at.to_vec(), [heights, class].map(Value::Bytes).to_vec()].concat())
+        };
+        Value::Array((0..).zip(h).map(tile).collect())
+    };
+    w.edit(first_set(room, F_TILE_SIZE, Value::Uint(16_000)), None);
+    w.edit(first_set(room, F_TILES, ground([0, 0])), None);
+    let at = |x: i64| {
+        let mut spot = spot(x * M, None);
+        spot.position.z = 3 * M;
+        spot
+    };
+    let put = |w: &mut W, x| {
+        let ops = vec![place(7, &crate_, Ref::Node(room), at(x))];
+        w.edit(ops, None).names[&7]
+    };
+    let [gone, moved, far] = [4, 8, 20].map(|x| put(&mut w, x));
+    let stands = |w: &W, id: Id| {
+        let t = w.live.tree();
+        Some(t.node(t.handle(id)?)?.place()?.position.x / M)
+    };
+    let one = |w: &mut W, op: Op| {
+        w.edit(vec![op], None);
+        standing(w)[0]
+    };
+    let node = Ref::Node;
+    for height in [600, -600] {
+        let takes = one(&mut w, Op::Remove { node: node(gone) });
+        let moves = one(&mut w, Op::Move { node: node(moved), at: at(24) });
+        let clears = one(&mut w, Op::Remove { node: node(far) });
+        w.edit(first_set(room, F_TILES, ground([height, 0])), None);
+        let shaped = standing(&w)[0];
+        for (edit, thing, fact) in [(takes, gone, Fact::There), (moves, moved, Fact::Place)] {
+            let r = w.undo_of(edit).expect("asked");
+            let why: Vec<_> = r.stays.iter().map(|s| (s.thing, s.fact, s.why)).collect();
+            assert_eq!(why, [(thing, fact, Why::With(room))]);
+            assert!(r.part.effects.is_empty() && standing(&w).contains(&edit));
+        }
+        assert_eq!((stands(&w, gone), stands(&w, moved)), (None, Some(24)));
+        // The ground beside it is as it was.
+        let r = w.undo_of(clears).expect("undone");
+        assert!(r.stays.is_empty(), "{:?}", r.stays);
+        assert_eq!(stands(&w, far), Some(20));
+        w.undo_of(shaped).expect("undone");
+        for edit in [takes, moves] {
+            let r = w.undo_of(edit).expect("undone");
+            assert!(r.stays.is_empty(), "{:?}", r.stays);
+        }
+        assert_eq!((stands(&w, gone), stands(&w, moved)), (Some(4), Some(8)));
+    }
+    // Placed on flat ground and undone, the hill redone before it: it is not put into that.
+    let bench = put(&mut w, 6);
+    let placed = standing(&w)[0];
+    w.edit(first_set(room, F_TILES, ground([600, 0])), None);
+    let shaped = standing(&w)[0];
+    w.undo_of(shaped).expect("undone");
+    w.undo_of(placed).expect("undone");
+    let [shaped, placed] = [0, 1].map(|i| w.history.undone[i].first);
+    w.redo_of(shaped).expect("redone");
+    let r = w.redo_of(placed).expect("asked");
+    let why: Vec<_> = r.stays.iter().map(|s| (s.thing, s.why)).collect();
+    assert_eq!(why, [(bench, Why::With(room))]);
+    assert_eq!(stands(&w, bench), None);
+}
+
+/// #10541: a thing that something else was set on since, beside it and not in it, is not taken from under that: it stays
+/// where it is, and is named with what stands on it, until that is gone. What the edit had put on it goes with it.
+#[test]
+fn i10541_nothing_is_taken_from_under_what_was_set_on_it_since() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, ..) = w.furnish(None);
+    let [crate_, key_] = ["souls:crate", "souls:key"].map(|k| kind(&w.header, k));
+    let on = |surface: Id, x: i64| Spot {
+        support: Support::Surface { surface, height: 0 },
+        ..spot(x, None)
+    };
+    let ops = vec![
+        place(1, &crate_, Ref::Node(room), spot(4, None)),
+        place(2, &crate_, Ref::Node(room), spot(6, None)),
+    ];
+    let names = w.edit(ops, None).names;
+    let (table, plain) = (names[&1], names[&2]);
+    let town = standing(&w)[0];
+    let cup = w.puts(room, "souls:key", on(table, 4));
+    let there = |w: &W, id: Id| w.live.tree().handle(id).is_some();
+    let why = |r: &Reversed| -> Vec<_> {
+        let stays = r.stays.iter();
+        stays.map(|s| (s.thing, s.fact, s.why)).collect()
+    };
+    let r = w.undo_of(town).expect("undone");
+    assert_eq!(why(&r), [(table, Fact::There, Why::Holds(cup))]);
+    assert!(there(&w, table) && there(&w, cup) && !there(&w, plain));
+    // Moved, and then set on: it stays there. What stood on it before the move does not hold it.
+    let (node, at) = (Ref::Node(table), spot(9, None));
+    w.edit(vec![Op::Move { node, at }], None);
+    let moves = standing(&w)[0];
+    let second = w.puts(room, "souls:key", on(table, 9));
+    let r = w.undo_of(moves).expect("asked");
+    assert_eq!(why(&r), [(table, Fact::Place, Why::Holds(second))]);
+    w.foreign(second, Change::Remove { node: second });
+    let r = w.undo_of(moves).expect("undone");
+    assert!(r.stays.is_empty(), "{:?}", r.stays);
+    // A table and the cup that the same edit set on it go together.
+    let shelf = w.edit(vec![place(1, &crate_, Ref::Node(room), spot(12, None))], None);
+    let shelf = shelf.names[&1];
+    let first = standing(&w)[0];
+    w.edit(vec![place(1, &key_, Ref::Node(room), on(shelf, 12))], None);
+    let newer = standing(&w)[0];
+    let r = w.undo_of(first).expect("asked");
+    assert_eq!(why(&r).len(), 1, "{:?}", r.stays);
+    assert!(there(&w, shelf));
+    w.undo_of(newer).expect("undone");
+    let r = w.undo_of(first).expect("undone");
+    assert!(r.stays.is_empty() && !there(&w, shelf), "{:?}", r.stays);
+}
+
+/// #10541: a newer edit that joined something to a thing of an older one, or took such a join away, has a part in it
+/// whichever of the two has the join: the thing stays, named, until that edit is undone.
+#[test]
+fn i10541_a_newer_edits_link_holds_both_its_ends() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, ..) = w.furnish(None);
+    let crate_ = kind(&w.header, "souls:crate");
+    let put = |w: &mut W, x| {
+        let ops = vec![place(7, &crate_, Ref::Node(room), spot(x, None))];
+        let id = w.edit(ops, None).names[&7];
+        (id, standing(w)[0])
+    };
+    for owner in [End::First, End::Second] {
+        let (post, placed) = put(&mut w, 4);
+        let link = Op::Link {
+            name: 0,
+            ty: Name::new("test:near").expect("a name"),
+            ends: [Ref::Node(cr), Ref::Node(post)],
+            owner,
+            field: 0,
+            row: Vec::new(),
+            door: None,
+            bare: true,
+        };
+        w.edit(vec![link], None);
+        let joined = standing(&w)[0];
+        let r = w.undo_of(placed).expect("asked");
+        assert_eq!(facts(&r), [(post, Fact::There)], "{owner:?}");
+        assert_eq!(w.live.tree().links_at(cr).len(), 1, "it is joined");
+        w.undo_of(joined).expect("undone");
+        let r = w.undo_of(placed).expect("undone");
+        assert!(r.stays.is_empty(), "{:?}", r.stays);
+        assert!(w.live.tree().handle(post).is_none());
+    }
+}
+
 #[test]
 fn a5_the_kept_before_values_are_bounded() {
     assert_eq!(KEPT_MOST, 64 * 1024 * 1024);
