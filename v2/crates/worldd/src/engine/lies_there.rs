@@ -82,7 +82,8 @@ impl Engine {
     }
 
     /// The crew that has let its part down has its place `place` passed over, for `reason` (the body it names stood at
-    /// `stood`): where the part would tip, for what lay in the way there.
+    /// `stood`): where the part would tip, for what lay in the way there. Where that is another part that would do for
+    /// the place, as one the build itself laid aside, that one is taken next.
     pub(super) fn passes_over(
         &mut self,
         tree: &Tree,
@@ -93,13 +94,26 @@ impl Engine {
     ) -> Refusal {
         let joins = self.build_joins(parent);
         let lies = self.lies.remove(&crew);
+        let would_do = |id: Id| {
+            let node = |id| tree.node(tree.handle(id)?);
+            let plan = node(place.0)?.kind();
+            let admits = self.rules.kinds.get(plan.as_str())?.slots.get(&place.1)?;
+            let part = node(id).filter(|n| n.slot().is_none())?;
+            Some(admits.contains(plain(part.kind().as_str())))
+        };
+        let tried = lies.as_ref().filter(|l| {
+            let mut things = l.watch.iter();
+            things.any(|w| would_do(w.0) == Some(true))
+        });
+        let tried = tried.map(|l| l.part);
         let Some(asm) = self.asm.as_mut() else {
             return reason.refusal;
         };
         match lies.filter(|_| reason.refusal.name == UNBALANCED) {
             Some(l) => {
                 let named: Vec<Id> = l.named.iter().map(|t| t.0).collect();
-                asm.skip_lying(tree, place, l.reason(), joins, (&named, l.watch), now)
+                let lies = (&named[..], l.watch, tried);
+                asm.skip_lying(tree, place, l.reason(), joins, lies, now)
             }
             None => asm.skip(tree, place, reason, joins, stood, now),
         }

@@ -1528,6 +1528,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 if aside.contains(&thing) {
                     continue;
                 }
+                // A frame the build laid aside itself is its own to take: nobody else moves it.
+                if staged.get(&thing).is_some_and(|l| l.starts_with("frame")) {
+                    eprintln!("{name}: {} is left to the build: {said}", show(thing));
+                    continue;
+                }
                 let op = back_in_line(name, t, (w.ground, thing), round, (x, z));
                 edits += 20;
                 let got =

@@ -7555,18 +7555,29 @@ impl Assembly {
 
     /// As [`Assembly::skip`], where all of `watch` lies in the way (#6503), each with where it lay when that was read:
     /// moving any one of them may do, also between then and now, so each is waited for. `named`: those the build says it
-    /// waits for, the first of them the one `reason` names; with none it is tried again after a minute too.
+    /// waits for, the first of them the one `reason` names; with none it is tried again after a minute too. `tried`: the
+    /// part that was brought there, where another that would do for the place is among what lies in the way: the place
+    /// stays open to that one, for nobody else may be there to take it away ([`Assembly::no_way`]).
     pub(crate) fn skip_lying(
         &mut self,
         tree: &Tree,
         place: (Id, u64),
         reason: Stated,
         joins: std::collections::BTreeSet<Id>,
-        (named, watch): (&[Id], Vec<(Id, Option<Rested>)>),
+        (named, watch, tried): (&[Id], Vec<(Id, Option<Rested>)>, Option<Id>),
         now: Micros,
     ) -> Refusal {
         let when = (now, named.is_empty());
-        self.skip_until(tree, place, reason, joins, None, when, (named, watch))
+        // Those brought there before for the same count too: each is tried once, not in turns for good.
+        let before = self.no_way(place.0, place.1).cloned().unwrap_or_default();
+        let said = self.skip_until(tree, place, reason, joins, None, when, (named, watch));
+        if let Some(part) = tried
+            && let Some(s) = self.skipped.get_mut(&place)
+        {
+            s.no_way = before;
+            s.no_way.insert(part);
+        }
+        said
     }
 
     /// A timed pass expires after one minute even if its named obstacle remains.
@@ -8124,7 +8135,7 @@ mod tests {
         let (plan, slot) = (w.ground, 7);
         let joins: std::collections::BTreeSet<Id> = [w.bodies[0]].into();
         let later = 2 * TRIED_AGAIN_AFTER;
-        let pass = |w: &mut PutWorld, passed: &Tree, named: &[Id], watch: &[Id]| {
+        let pass = |w: &mut PutWorld, passed: &Tree, (named, watch): (&[Id], &[Id]), part| {
             let reason = Stated {
                 refusal: refusal("carry.unbalanced", "it would tip".to_owned()),
                 tested: named.first().map(|t| Tested::AtRest {
@@ -8138,7 +8149,7 @@ mod tests {
                 (plan, slot),
                 reason,
                 joins.clone(),
-                (named, read),
+                (named, read, part),
                 0,
             )
         };
@@ -8150,10 +8161,10 @@ mod tests {
             (vec![], vec![stays, moves], true),
         ] {
             // Read while nothing had moved, and passed over once it had.
-            pass(&mut w, &moved.tree, &named, &watch);
+            pass(&mut w, &moved.tree, (&named, &watch), None);
             (w.asm).retry_skipped(&moved.tree, plan, &joins, &|_| None, 1);
             assert_eq!(w.asm.skipped(plan, slot).is_none(), tried);
-            let said = pass(&mut w, &here.tree, &named, &watch);
+            let said = pass(&mut w, &here.tree, (&named, &watch), None);
             let until = match named[..] {
                 [] => "until a minute has passed or a member joins".to_owned(),
                 [one] => format!("until {} is moved or a member joins", show(one)),
@@ -8168,6 +8179,11 @@ mod tests {
                 assert_eq!(w.asm.skipped(plan, slot).is_none(), tried);
             }
         }
+        // One part was brought there while another that would do lies in the way: the place is open to that other one.
+        let brought = w.bodies[0];
+        pass(&mut w, &here.tree, (&[moves], &[moves]), Some(brought));
+        let shut = |part| w.asm.skipped_with(plan, slot, part).is_some();
+        assert_eq!((shut(brought), shut(moves)), (true, false));
     }
 
     #[test]
