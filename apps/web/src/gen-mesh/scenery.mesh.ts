@@ -630,7 +630,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
     }
     // what the range has shed lies before its foot, ever thinner over the plain, so that from high up it stands on the land and
     // does not end in a line (#10677). It reaches out as far as the range is high there, here more, there less.
-    const FAN = [0, 0.3, 0.65, 1], cover = held ? [1, 1, 0.9, 0.5] : [FOOT, FOOT * 0.7, FOOT * 0.26, 0], fan = (i: number) => { const b = bAt(i), h = height(b), wide = held ? r.d * 0.11 : Math.min(r.d * 0.3, h * (3 + 7 * vn1((b / ang) * 1.7, r.seed + 61) * vn1((b / ang) * 6.1, r.seed + 67) * 2)); return { b, wide, thick: sstep(0, r.h * 0.12, h), c: mul(r.c, 0.86 * (0.93 + 0.14 * vn1((b / ang) * 7, r.seed + 11))) }; };
+    const FAN = [0, 0.3, 0.65, 1], cover = held ? [1, 0.85, 0.4, 0] : [FOOT, FOOT * 0.7, FOOT * 0.26, 0], fan = (i: number) => { const b = bAt(i), h = height(b), wide = held ? r.d * 0.11 * sstep(0, r.h * 0.3, h) : Math.min(r.d * 0.3, h * (3 + 7 * vn1((b / ang) * 1.7, r.seed + 61) * vn1((b / ang) * 6.1, r.seed + 67) * 2)); return { b, wide, thick: sstep(0, r.h * 0.12, h), c: mul(r.c, 0.86 * (0.93 + 0.14 * vn1((b / ang) * 7, r.seed + 11))) }; };
     if (goesOn) for (let i = 0; i < n; i++) for (let k = 0; k < FAN.length - 1; k++) {
       if (i % 3) continue; const p = fan(i), q = fan(Math.min(i + 3, n)), at = (e: typeof p, j: number) => vert(e.b, 0, e.c, r.d - e.wide * FAN[j], hzOf(0), layer, cover[j] * e.thick);
       at(p, k); at(q, k); at(p, k + 1); at(q, k); at(q, k + 1); at(p, k + 1);
