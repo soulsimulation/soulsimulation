@@ -6,6 +6,8 @@
 //! node. Only then does the clock write the one entry, in its first tick (`answers::TilesTurn`), and take a checkpoint in
 //! the new form at once; [`watch`] says when that is on the disk. Whatever goes wrong before the entry leaves the world
 //! as it was, serving, with the reason in the step and in `health.json` (`tiles`).
+// At a start, off the clock: how long the copy and the comparison took is wall time (the wall-clock rule, K7).
+#![allow(clippy::disallowed_methods)]
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -70,8 +72,7 @@ pub fn this_build() -> Result<String, String> {
         .map_err(|e| format!("this build's own bytes: {e}"))
 }
 
-// Operations, off the clock: when the copy was made is wall time (the wall-clock rule, K7).
-#[allow(clippy::disallowed_methods)]
+/// When the copy was made.
 fn unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

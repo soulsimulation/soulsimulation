@@ -238,9 +238,34 @@ fn by_place(rows: &[Value]) -> BTreeMap<At, Value> {
     rows.iter().map(|r| (place(r), r.clone())).collect()
 }
 
+/// What `worldd` makes of its store: a finished minute or a day's index that a start before wrote is written over.
+#[derive(Clone, Copy)]
+struct Again<'a>(&'a Memory);
+
+impl Store for Again<'_> {
+    fn get(&self, key: &str) -> Result<Option<Object>, Refusal> {
+        self.0.get(key)
+    }
+
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
+        match (when, self.0.get(key)?) {
+            (When::Absent, Some(old)) => self.0.put(key, bytes, When::Is(&old.etag)),
+            _ => self.0.put(key, bytes, when),
+        }
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
+        self.0.list(prefix)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), Refusal> {
+        self.0.delete(key)
+    }
+}
+
 /// Archives `parts` into `store` as a world starting again does, from part 0.
 fn started(store: &Memory, w: &World, parts: &[Vec<u8>]) {
-    let mut a = Archiver::open(store, PREFIX, &w.header, w.root, w.place()).expect("opens");
+    let mut a = Archiver::open(Again(store), PREFIX, &w.header, w.root, w.place()).expect("opens");
     for (n, p) in parts.iter().enumerate() {
         a.push(n as u64, p.clone()).expect("archives");
     }

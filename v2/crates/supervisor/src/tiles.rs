@@ -20,6 +20,8 @@
 //! from before starts on it. It is the only way back to that build: what the world wrote since is not in it. It is made
 //! under another name and has its own only when it is whole, with the folder's own rights. No backup, archive or view
 //! reads it. Nobody takes it away but the operator (`deploy tiles <world> --remove-copy`).
+// Operations, not the engine: how long the world was away is wall-clock time (the wall-clock rule, K7).
+#![allow(clippy::disallowed_methods)]
 
 use std::path::Path;
 use std::process::Command;
@@ -390,7 +392,7 @@ impl Deploy<'_> {
     /// `deploy tiles <world> --into-blocks`: the build the world is pinned to, `build`, turns it on a scratch copy first;
     /// then the world is asked and restarted once, and watched as a deploy's. The last sentence says what was done; an
     /// error, why it was not, and how the world stands. `memory` is the world's own limit ([`memory_max`]).
-    pub fn into_blocks(
+    pub fn turn_into_blocks(
         &self,
         build: &[u8],
         memory: u64,
