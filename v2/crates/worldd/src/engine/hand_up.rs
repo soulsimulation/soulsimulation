@@ -432,11 +432,12 @@ fn held_from(
     let mut near = |k: usize, n: usize| -> Vec<usize> {
         let d = way.at(k);
         let about = |g: &Vec3| places.about(Vec3::new(g.x + d.x, 0, g.z + d.z), far);
-        let mut all: Vec<usize> = grips.0.iter().flat_map(about).collect();
-        all.sort_unstable();
-        all.dedup();
-        all.retain(|i| stands(*i, n));
-        all
+        let mut there = vec![false; at.len()];
+        for i in grips.0.iter().flat_map(about) {
+            there[i] = true;
+        }
+        let all = (0..at.len()).filter(|i| there[*i]);
+        all.filter(|i| stands(*i, n)).collect()
     };
     let apart = |(i, n): (usize, usize), (j, m): (usize, usize)| {
         let room = sizes[n].apart_mm(sizes[m]) * 1000 + skills::route::AT_SPOT;
@@ -778,11 +779,16 @@ impl Engine {
         };
         let ways: Vec<Vec3> = tries(axis, load.half_length + 2 * GRIP_REACH)
             .into_iter()
-            .filter(|d| near(*d) && Engine::no_floor_over(goes, axis, middle, *d))
+            .filter(|d| near(*d))
             .collect();
+        let open = |d: Vec3| Engine::no_floor_over(goes, axis, middle, d);
         let mut served: Vec<Option<Option<T>>> = vec![None; ways.len()];
         for (in_steps, room) in [(false, ROOM), (false, 0), (true, ROOM), (true, 0)] {
             for (&from, served) in ways.iter().zip(&mut served) {
+                // Of a way straight up it is cheaper to ask first where the crew stands.
+                if in_steps && served.is_none() && !open(from) {
+                    *served = Some(None);
+                }
                 if matches!(served, Some(None)) {
                     continue;
                 }
@@ -792,6 +798,9 @@ impl Engine {
                 };
                 let Some(raised) = raised else { continue };
                 let got = served.get_or_insert_with(|| {
+                    if !open(from) {
+                        return None;
+                    }
                     let n = (off(from, Vec3::ZERO).isqrt() / BESIDE_STEP as i128) as usize + 1;
                     let rests = |k| {
                         let at = beside(Way::point(from, k, n), node.0.y);
