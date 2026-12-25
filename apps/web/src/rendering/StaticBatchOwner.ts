@@ -28,7 +28,9 @@ const materialOf=(mesh:THREE.Mesh,shaderMerge?:StaticShaderMerge,cache?:Map<THRE
 export type StaticBatchPreparation={generation:number;signal?:AbortSignal;budgetPolicy?:'partial-cells/1';sourcePolicy?:'complete-roots/1';sharePlainMaterials?:boolean;incremental?:boolean;hideWholeRoots?:boolean;shaderMerge?:StaticShaderMerge;
  /** PERF-LOAD: give the main thread back after this many ms of work (one cell at a time); the old batches keep drawing
   *  until the new set is complete, and a newer generation started meanwhile makes this one obsolete.
-  *  Once there are old batches somebody looks at a moving picture: then no slice is longer than LIVE_SLICE_MS. */
+  *  Once there are old batches somebody looks at a moving picture: then no slice is longer than LIVE_SLICE_MS,
+  *  twice that after each choice given up, until one is done: in a large world short slices make a choice so long that
+  *  somebody who works fast would keep every one from being done. */
  sliceMs?:number;
  /** #10212: has the programs of the new meshes made beside the page; until then the originals are drawn, and nothing waits. */
  link?:(meshes:readonly THREE.Mesh[])=>Promise<void>};
@@ -204,7 +206,7 @@ export class StaticBatchOwner{
  /** Forget the live set without disposing it; publication and cleanup are separate synchronous steps. */
  private retire(){this.batches=[];this.roots=[];this.rootInfo.clear();this.snapshot=null;this.generation=null;this.validatedRevision=null;this.callsSaved=this.used=this.fallback=0;}
  private clear(){const batches=this.batches,materials=this.sharedMaterials;this.retire();this.sharedMaterials=new Map();this.shaderMerge=undefined;this.release(batches,materials.values());}
- private preparation=0;private preparing:Promise<void>|null=null;
+ private preparation=0;private preparing:Promise<void>|null=null;private givenUp=0;
  reset(){if(this.committing)throw Error('static-batches.reset-during-commit');if(this.rendering)throw Error('static-batches.reset-during-render');this.preparation++;this.clear();}
  async prepare(roots:readonly THREE.Object3D[],{generation,signal,budgetPolicy,sourcePolicy,sharePlainMaterials=false,incremental=false,hideWholeRoots=false,shaderMerge,sliceMs,link}:StaticBatchPreparation){
   if(this.disposed||this.rendering||this.committing)throw Error('static-batches.unavailable');if(budgetPolicy!==undefined&&budgetPolicy!=='partial-cells/1')throw Error('static-batches.invalid-budget-policy');if(sourcePolicy!==undefined&&sourcePolicy!=='complete-roots/1')throw Error('static-batches.invalid-source-policy');if(!Number.isSafeInteger(generation)||generation<0)throw Error('static-batches.invalid-generation');if(generation<this.latestGeneration)throw Error('static-batches.obsolete-generation');if(signal?.aborted)throw new DOMException('Obsolete render preparation','AbortError');this.latestGeneration=generation;
@@ -216,7 +218,7 @@ export class StaticBatchOwner{
   if(this.disposed||signal?.aborted||preparation!==this.preparation)throw new DOMException('Obsolete render preparation','AbortError');
   // Geometry, shader/root policy and owned materials stay private until the entire candidate can commit.
   // Even a synchronous build can invoke callbacks that render, fail or start a newer preparation.
-  const sliced=sliceMs!==undefined,slice=Math.min(sliceMs??0,incremental&&this.batches.length?LIVE_SLICE_MS:Infinity),previous=new Map(this.batches.map(b=>[b.key,b])),acceptedBytes=this.batches.reduce((n,b)=>n+b.bytes,0),next:Batch[]=[],built:Batch[]=[],newMaterials=new Map<string,THREE.MeshStandardMaterial>();let sliceStart=performance.now();const window=validationWindow(this.scene);
+  const sliced=sliceMs!==undefined,slice=Math.min(sliceMs??0,incremental&&this.batches.length?LIVE_SLICE_MS*2**Math.min(this.givenUp,8):Infinity),previous=new Map(this.batches.map(b=>[b.key,b])),acceptedBytes=this.batches.reduce((n,b)=>n+b.bytes,0),next:Batch[]=[],built:Batch[]=[],newMaterials=new Map<string,THREE.MeshStandardMaterial>();let sliceStart=performance.now();const window=validationWindow(this.scene);
   const obsolete=()=>this.disposed||signal?.aborted||preparation!==this.preparation;
   const breathe=()=>{if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');if(!sliced||performance.now()-sliceStart<slice)return null;return yieldMain().then(()=>{for(const [key,cache] of Object.entries(window))if(key!=='paths'&&cache instanceof Map)cache.clear();signatures.clear();sliceStart=performance.now();if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');});};
   let budgetSkippedMeshes=0,budgetSkippedBatches=0,workingGeometryPeakBytes=acceptedBytes,reusedBatches=0,builtBytes=0;
@@ -300,11 +302,11 @@ export class StaticBatchOwner{
     if(roots.length!==inputLength||inputStamps.some(s=>roots[s.index]!==s.root)||!this.scene.matrixWorld.clone().invert().equals(inverseScene)||[...finalWindow.sources].some(([m,s])=>m.material!==s.input)||!next.every(b=>b.sources.every(s=>unchanged(s,finalWindow,b.material,shaderMerge))))throw Error('static-batches.source-changed');
     if(!next.every(b=>candidateCurrent(b,this.group)))throw Error('static-batches.candidate-changed');
     this.batches=next;this.roots=nextRoots;this.snapshot=snapshot;this.rootInfo=rootInfo;this.shaderMerge=shaderMerge;this.sharedMaterials=ownedMaterials;this.generation=generation;this.validatedRevision=null;this.callsSaved=this.used=this.fallback=0;
-    this.sourceMaterials=materials.size;this.budgetSkippedMeshes=budgetSkippedMeshes;this.budgetSkippedBatches=budgetSkippedBatches;this.workingGeometryPeakBytes=workingGeometryPeakBytes;this.reusedBatches=reusedBatches;this.preparationError=null;
+    this.sourceMaterials=materials.size;this.budgetSkippedMeshes=budgetSkippedMeshes;this.budgetSkippedBatches=budgetSkippedBatches;this.workingGeometryPeakBytes=workingGeometryPeakBytes;this.reusedBatches=reusedBatches;this.preparationError=null;this.givenUp=0;
     built.length=0;newMaterials.clear();this.release([...previous.values()],retiredMaterials);
    }finally{this.committing=false;}
    return{generation,status:'ready' as const};
-  }catch(error){this.release(built,newMaterials.values());if(preparation===this.preparation)this.preparationError=error instanceof Error?error.message:'static-batches.prepare-failed';throw error;}finally{if(preparation===this.preparation){this.prepareCpuMs=performance.now()-prepareStart;this.sourceNodes=snapshot.sourceNodes;this.ancestorNodes=snapshot.ancestorNodes;this.topologyLinks=snapshot.linkVisits;this.matrixUpdates=snapshot.matrixUpdates;this.rootInputs=rootInputs;this.sourceTruncated=sourceTruncated;this.sourceMeshes=meshes;this.workingGeometryPeakBytes=workingGeometryPeakBytes;}}
+  }catch(error){this.givenUp++;this.release(built,newMaterials.values());if(preparation===this.preparation)this.preparationError=error instanceof Error?error.message:'static-batches.prepare-failed';throw error;}finally{if(preparation===this.preparation){this.prepareCpuMs=performance.now()-prepareStart;this.sourceNodes=snapshot.sourceNodes;this.ancestorNodes=snapshot.ancestorNodes;this.topologyLinks=snapshot.linkVisits;this.matrixUpdates=snapshot.matrixUpdates;this.rootInputs=rootInputs;this.sourceTruncated=sourceTruncated;this.sourceMeshes=meshes;this.workingGeometryPeakBytes=workingGeometryPeakBytes;}}
   }finally{finish();if(this.preparing===done)this.preparing=null;}
  }
  /** Semantic originals stay unchanged outside this synchronous draw window.
