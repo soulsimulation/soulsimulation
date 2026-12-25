@@ -1,4 +1,4 @@
 ---
 type: internal
 ---
-With `?look=next`, things stand in a soft shade that leans away from the lamps at night, and a floating body keeps some of the lamps' light from the ground below it, in a world that names its bodies and its lamps' space.
+With `?look=next`, things near a lamp throw a soft shade away from it at night, in a world that names its lamps' space.

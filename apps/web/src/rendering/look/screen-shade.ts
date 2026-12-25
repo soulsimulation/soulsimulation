@@ -13,15 +13,13 @@
  *  darkens less (Jimenez et al., "Practical Real-Time Strategies for Accurate Indirect Occlusion", 2016). The surface's
  *  colour is taken from the picture.
  *
- *  Lamps: the light volume (groups/volume.ts) lights every surface from many lamps and is stopped by nothing. It does say where
- *  most of the light comes from, so from each point a second, short walk goes that way (#10211): what stands there takes that
- *  side's share of the lamps' light, and things sit in a soft shade that leans away from the lamps (`lamps`).
+ *  Lamps: the light volume (groups/volume.ts) lights every surface from many lamps and is stopped by nothing. What stands near a
+ *  lamp takes its light from what lies behind it (`cast`, #10211): lamp-cast.ts draws how much, and the walk's result takes it in.
  *
  *  Darkening worked out ahead of time (#9608) belongs in a pass of its own that also gives 'shade': of all such maps the
  *  least counts, so the two are never multiplied. A material that already scales its light from the sky would be. */
 import * as THREE from 'three';
 import { passMaterial, SCENE_GLSL } from './scene-passes.ts';
-import { REST_GLSL } from './body-rest.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { LampCast } from './lamp-cast.ts';
 import type { LampLaw, VolumeLamp } from './light-volume.ts';
@@ -45,17 +43,6 @@ export const screenShade = {
   fine: 0.5,
   /** Steps along each line, each way. */
   steps: 10,
-  /** At night, how much of the light from the side where most lamps stand is taken by a thing in the way: 1 all of it, 0 none
-   *  and no walk. Asks for the light volume. */
-  lamps: 0,
-  /** Metres to walk towards them, how wide a lamp is seen (a share of the way: the edge gets softer with it), and how low they
-   *  can seem to stand (the rise of the walk for its length): lamps in the grass would throw shadows without an end. */
-  lampReach: 2.2, lampWide: 0.35, lampRise: 0.25,
-  /** How much more than its share a thing takes close to itself, up to half a metre off: 0 is the truth. */
-  lampClose: 0,
-  /** At night: how much of the lamps' light a floating body (`subjects.bodies`) keeps from the ground below it. 1: as much as a
-   *  ball of its size hides; 0: none; more is a stand-in that can be seen (body-rest.ts). */
-  underBodies: 0,
   /** At night: how much of its lamp's light a thing near a lamp takes from what lies behind it (lamp-cast.ts): 1 all of it,
    *  0 none. Asks for the light volume. */
   cast: 0,
@@ -63,8 +50,8 @@ export const screenShade = {
   castMost: 48,
 };
 
-/** The lamps' shade comes with the dark: none while the sun is up, all of it from 3 degrees below. The walk takes the light around
- *  for a night's; at dusk the sky still gives more, and the shade would be too dark. */
+/** The lamps' shade comes with the dark: none while the sun is up, all of it from 3 degrees below. It reckons
+ *  with a night's light around; at dusk the sky still gives more, and the shade would be too dark. */
 export const shadeByNight = (height: number | null | undefined) => Math.min(1, Math.max(0, -(height ?? 0) / 3));
 
 // A texel of the small maps stands for one pixel of the scene. Its middle falls just between pixels, where rounding would
@@ -102,7 +89,7 @@ float shadeOn( ivec2 cell, vec3 at, vec3 side ) {
 	return max( 1e-4, 1.0 - abs( dot( side, shadeAt( cell, shadeAway( cell ) ) - at ) ) / ( 0.01 - at.z * shadeTexel() * 3.0 ) );
 }`;
 
-const WALK = /* glsl */`${CELLS}${REST_GLSL}${ELSEWHERE}
+const WALK = /* glsl */`${CELLS}
 uniform sampler2D tSide, tCast;
 uniform float uThick, uStrength, uCast; uniform int uLines, uSteps;
 const float PI = 3.14159265;
@@ -116,34 +103,8 @@ int shadeCount( uint v ) {
 	v -= ( v >> 1u ) & 0x55555555u; v = ( v & 0x33333333u ) + ( ( v >> 2u ) & 0x33333333u );
 	return int( ( ( ( v + ( v >> 4u ) ) & 0x0f0f0f0fu ) * 0x01010101u ) >> 24u );
 }
-uniform vec4 uLampWalk; uniform float uLampRise; uniform int uLampSteps; // how much, metres, width, how much more close by
 // the last pass gives a part of every shade back (its floor, and the colour of the surface): so much more has to be asked for
 const float GIVEN = 1.6;
-uniform sampler3D uVolume; uniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight;
-// the share of all soft light left at a point when what stands towards the lamps takes theirs, and when what floats over it does
-vec2 shadeLamps( vec3 at, vec3 side, float low, float k ) {
-	mat3 turn = mat3( uLookToWorld ); vec3 up = normalize( turn * side ), here = lookWorld( at ), p = ( here + up * uVolumePush - uVolumeMin ) / uVolumeSize;
-	if ( any( notEqual( p, clamp( p, 0.0, 1.0 ) ) ) ) return vec2( 1.0 );
-	vec4 from = textureLod( uVolume, p, 0.0 ); float one = length( from.xyz );
-	float lit = max( 0.0, 0.25 * from.w + 0.5 * dot( from.xyz, up ) ) * max( uVolumeLight.r, max( uVolumeLight.g, uVolumeLight.b ) );
-	lit /= lit + ELSEWHERE; float over = uRestBodies > 0 ? max( 0.0, 1.0 - GIVEN * lit * ( 1.0 - restLeaves( here, up, from ) ) ) : 1.0;
-	float much = uLampWalk.x * min( 1.0, one / max( from.w, 1e-6 ) ) * lit; // one: all from one side
-	if ( much < 0.02 ) return vec2( 1.0, over );
-	vec3 to = from.xyz / one; float rise = dot( to, up ); to = normalize( to + up * ( max( rise, uLampRise ) - rise ) );
-	to = normalize( to + normalize( cross( to, up ) + 1e-4 ) * ( ( k + 0.5 ) / 16.0 - 0.5 ) * uLampWalk.z ) * turn;
-	vec3 start = at + side * low; vec4 p0 = uLookProjection * vec4( start, 1.0 ), p1 = uLookProjection * vec4( to, 0.0 ); // on the screen too it is a straight line
-	for ( int s = 0; s < uLampSteps; s ++ ) {
-		// short steps first: a stone a hand high throws a shade no longer than itself
-		float t = ( float( s ) + fract( k * 0.618034 + 0.31 ) ) / float( uLampSteps ), gone = 2.0 * low + uLampWalk.y * t * t * sqrt( t );
-		vec4 q = p0 + p1 * gone; float deep = - start.z - to.z * gone; if ( deep < 0.05 ) break;
-		vec2 uv = q.xy / q.w * 0.5 + 0.5; if ( any( notEqual( uv, clamp( uv, 0.0, 1.0 ) ) ) ) break;
-		float before = deep - shadeAway( ivec2( uv * vec2( uCells ) ) );
-		if ( before < 0.25 * low || before > 0.25 + 0.35 * gone ) continue;
-		vec3 there = lookShown( uv ).rgb; if ( min( there.r, there.g ) > 0.85 ) continue; // a lamp is in nobody's way
-		return vec2( 1.0 - min( 1.0, much * ( 1.0 + uLampWalk.w * ( 1.0 - smoothstep( 0.1, 0.5, gone ) ) ) ) * ( 1.0 - smoothstep( 0.4, 1.0, gone / uLampWalk.y ) ), over );
-	}
-	return vec2( 1.0, over );
-}
 void main() {
 	ivec2 cell = ivec2( gl_FragCoord.xy ); float away = shadeAway( cell );
 	gl_FragColor = vec4( 1.0 );
@@ -195,11 +156,6 @@ void main() {
 	}
 	float left = clamp( 1.0 - hidden / max( all, 1e-3 ) * smoothstep( 1.5, 6.0, reach ), 0.0, 1.0 );
 	// the last pass raises all of it to the strength; what the lamps lose is known and must come out as it is
-	// where a thing stands on the ground the evened side is neither's, and would turn the ground away from its lamp: there the triangle's own counts
-	if ( uLampWalk.x > 0.0 || uRestBodies > 0 ) { // under a floating body the stronger shade counts, not both
-		vec2 lamps = pow( shadeLamps( at, dot( side, own ) > 0.95 ? side : own, low, float( k ) ), vec2( 1.0 / uStrength ) );
-		left = min( left * lamps.x, lamps.y );
-	}
 	if ( uCast > 0.0 ) left *= pow( max( 0.0, 1.0 - GIVEN * uCast * dot( texelFetch( tCast, cell, 0 ), vec4( 1.0 ) ) ), 1.0 / uStrength );
 	gl_FragColor = vec4( left );
 }`;
@@ -236,8 +192,7 @@ export class ScreenShade {
   private readonly cells = { value: new THREE.Vector2() };
   readonly cast: LampCast;
   private readonly own = { tCast: { value: null as THREE.Texture | null }, uCast: { value: 0 }, tAway: { value: null as THREE.Texture | null }, tSide: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null },
-    uCells: this.cells, uReach: { value: new THREE.Vector4() }, uThick: { value: 0 }, uStrength: { value: 1 }, uLeast: { value: 0 }, uLines: { value: 2 }, uSteps: { value: 10 },
-    uLampWalk: { value: new THREE.Vector4() }, uLampRise: { value: 0 }, uLampSteps: { value: 5 } };
+    uCells: this.cells, uReach: { value: new THREE.Vector4() }, uThick: { value: 0 }, uStrength: { value: 1 }, uLeast: { value: 0 }, uLines: { value: 2 }, uSteps: { value: 10 } };
   private readonly near: THREE.ShaderMaterial;
   private readonly walk: THREE.ShaderMaterial; private readonly even: THREE.ShaderMaterial; private readonly last: THREE.ShaderMaterial;
   constructor({ renderer, uniforms }: LookPassContext) {
@@ -250,7 +205,6 @@ export class ScreenShade {
     const { record: { occlusion: v, subjects }, renderer, map, fill, shot } = ctx, u = this.own, ratio = renderer.getPixelRatio(), scale = shadeScale(ratio, v.fine), lean = shadeLean(v.quality, ratio, shot);
     u.uReach.value.set(v.contactReach, v.contact, v.wideReach, v.wide); u.uThick.value = v.thickness; u.uStrength.value = v.strength; u.uLeast.value = v.least;
     u.uLines.value = lean ? 1 : 2; u.uSteps.value = lean ? Math.min(7, v.steps) : v.steps;
-    u.uLampWalk.value.set(lit * v.lamps, v.lampReach, v.lampWide, v.lampClose); u.uLampRise.value = v.lampRise; u.uLampSteps.value = lean ? 4 : 5;
     const near = map('shade-near', scale, { ...EXACT, count: 2 }), [away, side] = near.textures; side.format = THREE.RGBAFormat; side.type = THREE.HalfFloatType;
     const a = map('shade-a', scale, ONE), b = map('shade-b', scale, ONE), last = map('shade', scale);
     this.cells.value.set(near.width, near.height);

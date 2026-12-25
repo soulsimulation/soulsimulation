@@ -1,7 +1,5 @@
 // #9592: how strong the sun is against the fill. Multipliers on what daylight.ts computes.
 import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
-import { restBodies } from '../body-rest.ts';
-import { shadeByNight } from '../screen-shade.ts';
 import { BodyShadows, bodyShade, giveBack, stepPastBodies } from '../body-shadows.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { stillSun } from '../still-sun.ts';
@@ -32,7 +30,7 @@ const bodies = new WeakMap<object, BodyShadows>();
 registerLookFrame({
   id: 'body-shadows', order: -30,
   start: ({ scene, light }) => { const all = new BodyShadows(scene); bodies.set(scene, all); return () => { bodies.delete(scene); all.dispose(); giveBack(light.sun?.shadow, false); }; },
-  frame: ({ scene, record, light, camera, night, tier }) => { const all = bodies.get(scene)!; all.update(record.subjects.bodies, arrivalGate.pending()); if (all.deep) stepPastBodies(all.deep, light.sun.shadow.camera); giveBack(light.sun?.shadow); restBodies(all.balls(), camera?.position ?? null, night > 0 && tier === 'full' ? record.occlusion.underBodies * shadeByNight(light.elevation) : 0); },
+  frame: ({ scene, record, light }) => { const all = bodies.get(scene)!; all.update(record.subjects.bodies, arrivalGate.pending()); if (all.deep) stepPastBodies(all.deep, light.sun.shadow.camera); giveBack(light.sun?.shadow); },
 });
 // #10272: and they stand in the shade of ribs, trees, walls and each other.
 registerLookPatch(bodyShade);

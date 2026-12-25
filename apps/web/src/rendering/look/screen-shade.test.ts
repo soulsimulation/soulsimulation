@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
 import { LookNext } from './index.ts';
+import { lampLaw, type VolumeLamp } from './light-volume.ts';
 import type { LookPassContext } from './registry.ts';
 import { ScreenShade, screenShade, shadeByNight, shadeLean, shadeScale } from './screen-shade.ts';
 import { sceneFinish } from '../WorldLook.ts';
@@ -40,24 +41,16 @@ void test('a sharp screen costs no more, and a page that had to draw fewer pixel
   assert.deepEqual([shadeLean('auto', 1, false), shadeLean('auto', 0.85, false), shadeLean('auto', 0.85, true), shadeLean('full', 0.5, false), shadeLean('lean', 2, true)], [false, true, false, false, true]);
 });
 
-void test('under a floating body the stronger shade counts, not both; the bodies are reckoned in no pass of their own', () => {
-  const texts: string[] = [], ctx = { renderer: { extensions: { has: () => true }, getPixelRatio: () => 1 }, uniforms: {}, shot: false, record: { occlusion: { ...screenShade, strength: 1 } },
-    map: () => new THREE.WebGLRenderTarget(4, 4, { count: 2 }), fill: (m: THREE.ShaderMaterial) => { texts.push(m.fragmentShader); } } as unknown as LookPassContext;
-  const shade = new ScreenShade(ctx); shade.draw(ctx, 1); shade.dispose(); const own = texts.filter((t) => t.includes('restLeaves('));
-  assert.equal(texts.length, 4); assert.equal(own.length, 1); assert.match(own[0], /left = min\( left \* lamps\.x, lamps\.y \);/); assert.equal(screenShade.underBodies, 0);
-  // what is asked for comes out behind the last pass: its floor, then the light that bounces on a surface of 0.3
-  const given = Number(own[0].match(/GIVEN = (\d\.\d)/)![1]), comes = (take: number) => { const x = screenShade.least + (1 - screenShade.least) * (1 - given * take), a = 0.3; return 1 - ((x * (2.0404 * a - 0.3324) - 4.7951 * a + 0.6417) * x + 2.7552 * a + 0.6903) * x; };
-  for (const take of [0.04, 0.15, 0.25]) assert.ok(Math.abs(comes(take) - take) < 0.01, `${take} comes out as ${comes(take)}`);
-});
-
-void test('towards the lamps is walked only at night, in a world that asks for it, and in no pass of its own', () => {
-  const walks: number[] = [], passes: number[] = [], ctx = (lamps: number): LookPassContext => ({
-    renderer: { extensions: { has: () => true }, getPixelRatio: () => 1 }, uniforms: {}, shot: false, record: { occlusion: { ...screenShade, strength: 1, lamps } },
-    map: () => new THREE.WebGLRenderTarget(4, 4, { count: 2 }), fill: (m: THREE.ShaderMaterial) => { passes.push(1); if (m.fragmentShader.includes('shadeLamps')) walks.push((m.uniforms.uLampWalk.value as THREE.Vector4).x); },
-  } as unknown as LookPassContext);
-  const shade = new ScreenShade(ctx(1));
-  shade.draw(ctx(1), 1); shade.draw(ctx(1), 0); shade.draw(ctx(0), 1); shade.draw(ctx(1)); shade.draw(ctx(1), 0.5); shade.dispose();
-  assert.deepEqual(walks, [1, 0, 0, 0, 0.5]); assert.equal(passes.length, 20);
+void test('a thing near a lamp takes its light at night only, in a world that asks for it: one small map more, and it comes out as asked for', () => {
+  const texts = new Set<string>(), much: number[] = [], drawn: number[] = [], box = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), new THREE.MeshStandardMaterial()), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 2, 0.1, 100);
+  box.position.set(0, 0.2, 0); box.castShadow = true; scene.add(box); scene.updateMatrixWorld(true); camera.position.set(0, 2, 5); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true);
+  const lamp: VolumeLamp = { x: 1.5, y: 1, z: 0, weight: 1, radius: 0.5, from: 'subject' }, all = [lamp], law = lampLaw({ reach: 28, soft: 2, limit: 0.3 });
+  const ctx = (cast: number) => ({ renderer: { extensions: { has: () => true }, getPixelRatio: () => 1, getClearAlpha: () => 0, getClearColor: (c: THREE.Color) => c, setClearColor: () => {}, setRenderTarget: () => {}, render: () => { drawn.push(1); } }, uniforms: {}, shot: true, scene, camera, dt: 0, groundHeight: () => 0,
+    record: { occlusion: { ...screenShade, strength: 1, cast }, subjects: { lamps: ['lamp'] } }, map: () => new THREE.WebGLRenderTarget(4, 4, { count: 2 }), fill: (m: THREE.ShaderMaterial) => { texts.add(m.fragmentShader); if (m.fragmentShader.includes('uCast;') || m.fragmentShader.includes('uCast ')) much.push(m.uniforms.uCast.value as number); } }) as unknown as LookPassContext;
+  const shade = new ScreenShade(ctx(1)); shade.draw(ctx(1), 1, { all, law }); shade.draw(ctx(1), 0, { all, law }); shade.draw(ctx(0), 1, { all, law }); shade.draw(ctx(1), 1, { all: [], law }); shade.draw(ctx(1), 1); shade.draw(ctx(1), 0.5, { all, law }); shade.dispose();
+  assert.deepEqual(much, [1, 0, 0, 0, 0, 0.5]); assert.equal(drawn.length, 2); assert.equal(texts.size, 4); assert.equal(screenShade.cast, 0);
   assert.deepEqual([null, 40, 0.1, 0, -1.5, -3, -40].map((h) => Math.abs(shadeByNight(h))), [0, 0, 0, 0, 0.5, 1, 1], 'it comes when the sun is gone');
-  assert.equal(screenShade.lamps, 0);
+  // what is asked for comes out behind the last pass: its floor, then the light that bounces on a surface of 0.3
+  const given = Number([...texts].find((t) => t.includes('GIVEN = '))!.match(/GIVEN = (\d\.\d)/)![1]), comes = (take: number) => { const x = screenShade.least + (1 - screenShade.least) * (1 - given * take), a = 0.3; return 1 - ((x * (2.0404 * a - 0.3324) - 4.7951 * a + 0.6417) * x + 2.7552 * a + 0.6903) * x; };
+  for (const take of [0.04, 0.15, 0.25]) assert.ok(Math.abs(comes(take) - take) < 0.01, `${take} comes out as ${comes(take)}`);
 });

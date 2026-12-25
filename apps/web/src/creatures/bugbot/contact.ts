@@ -24,7 +24,7 @@ export class Contact {
     for (let f = 0; f < FEET; f++) { uv.set([0, 0, 1, 0, 1, 1, 0, 1], f * 8); const o = f * 4; index.push(o, o + 2, o + 1, o, o + 3, o + 2); }
     this.shape.setAttribute('position', this.at); this.shape.setAttribute('color', this.tint); this.shape.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); this.shape.setIndex(index);
     this.shape.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0.4);
-    this.meshes = Array.from({ length: count }, () => { const m = new THREE.Mesh(this.shape, dark!); m.name = 'bugbot-contact'; m.renderOrder = 1; m.userData.contact = true; return m; });
+    this.meshes = Array.from({ length: count }, () => { const m = new THREE.Mesh(this.shape, dark!); m.name = 'bugbot-contact'; m.renderOrder = 1; return m; });
   }
   /** Feet in the body's own metres; the ground under it rises by `ax` along x and `az` along z. */
   step(feet: V[], up: boolean[], ax: number, az: number) {
