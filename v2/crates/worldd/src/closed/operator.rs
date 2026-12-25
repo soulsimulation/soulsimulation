@@ -191,7 +191,7 @@ fn asked<'a>(op: &'a Op, placed: &BTreeMap<u64, &'a str>) -> Vec<Write<'a>> {
     // (a name the edit gives nothing is for the edit's own check to refuse)
     let at = |r: &Ref| match r {
         Ref::Node(id) => At::There(*id),
-        Ref::New(n) => placed.get(n).map_or(At::Whole, |kind| At::New(*kind)),
+        Ref::New(n) => placed.get(n).map_or(At::Whole, |kind| At::New(kind)),
     };
     match op {
         Op::Place {
@@ -250,7 +250,7 @@ fn written<'a>(tree: &'a Tree, effects: &'a [Effect], turned: bool) -> Vec<Write
     }
     let at = |id: Id| match made.get(&id) {
         Some(_) if turned => At::Whole,
-        Some(kind) => At::New(*kind),
+        Some(kind) => At::New(kind),
         None if tree.handle(id).is_none() => At::Soul,
         None => At::There(id),
     };
