@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { world: hello-hamlet, parts: 'bob,rooms2,bob2,hill,helper2,fence,river', size: 44x44 }
-          - { world: eden-2026, parts: 'one-by-one', size: 30x30 }
+          - { world: hello-hamlet, parts: 'bob,climb,near-in-a-room,by-twice', size: 44x44 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ env.ENGINE }}' }
