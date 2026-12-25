@@ -230,6 +230,14 @@ test('the wet strip that a world states goes on past its edge, in its colour; a 
   assert.ok(own > p.count * 0.4, `${own} of ${p.count}`);
 });
 
+test('no far ground is painted in the blue of a sea; that lies over it with the outline of the sea (#10677)', () => {
+  const parts = new Map<string, THREE.BufferAttribute[]>(); build(world(), 'far-land/1').obj.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (g) parts.set(o.name, [g.attributes.position, g.attributes.color] as THREE.BufferAttribute[]); });
+  const blue = (c: THREE.BufferAttribute, i: number) => c.getZ(i) - c.getX(i) > 0.05, [at, ground] = parts.get('far land: ground beyond')!, [, over] = parts.get('far land: ways beyond')!, sea = parts.get('far land: sea beyond')![0]; let far = 0, bed = 0;
+  for (let i = 0; i < at.count; i++) if (Math.hypot(at.getX(i), at.getZ(i)) > 3000) { far++; assert.ok(!blue(ground, i), `${at.getX(i)}, ${at.getZ(i)}`); }
+  for (let i = 0; i < over.count; i++) if (blue(over, i)) bed++;
+  assert.ok(far > 1000 && sea.count > 1000 && bed >= sea.count, `${far} points of the ground, ${bed} of the bed, ${sea.count} of the sea`);
+});
+
 test('past what is given a way goes straight on, and only a stream bed in bends (#10677)', () => {
   const run: [number, number][] = [[0, 0], [250, 0], [40_000, 0]], side = (p: [number, number][]) => Math.max(...p.map(([, z]) => Math.abs(z)));
   assert.equal(side(straightBeyond(run)), 0); assert.ok(straightBeyond(run).at(-1)![0] > 2400); assert.ok(side(strayBeyond(run, 7)) > 100);
