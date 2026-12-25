@@ -4426,6 +4426,8 @@ mod member_join;
 mod member_onlooker;
 #[path = "edit_served/member_shade.rs"]
 mod member_shade;
+#[path = "edit_served/member_sheets.rs"]
+mod member_sheets;
 #[path = "edit_served/member_steps.rs"]
 mod member_steps;
 #[path = "edit_served/member_storeys.rs"]
