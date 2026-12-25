@@ -2,6 +2,8 @@ case "$1" in
   core)
     say sim-lib cargo test -p sim --lib --locked --no-fail-fast -- courses --nocapture
     say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- driven carrier ;;
+  roads) say roads cargo test --release -p sim --lib --locked --no-fail-fast -- driven::tests::roads --nocapture --test-threads=1 ;;
+  roadserved) say roadserved cargo test --release -p worldd --test driven --locked -- a_car_and_a_bicycle_keep --nocapture ;;
   held) say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=4 ;;
   wheels)
     cd ..
