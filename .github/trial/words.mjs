@@ -21,6 +21,7 @@ const pairSeat = (o) => pairers[seats.get(o.label) ?? 'new'](o);
 const dir = resolve(process.env.OUT); rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
 const t0 = Date.now(), MOST = Number(process.env.MOST ?? 2600), at = {};
 const line = (s) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}] ${s}`);
+const wrong = [], check = (ok, what) => { line(`${ok ? 'CHECK ok' : 'CHECK FAILED'}: ${what}`); if (!ok) wrong.push(what); };
 const run = async (who, ...words) => { const t = Date.now(), a = await at[who].cli(...words); line(`${who}> ${words.join(' ')}   (${Date.now() - t} ms)\n    ${JSON.stringify(a.raw ?? a).slice(0, MOST)}`); return a; };
 const middle = L.CAR_WAY.map(([x, z]) => [x, z]), lane = L.right(middle, 1.75);
 const along = (a, b, m) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [a[0] + (b[0] - a[0]) * m / l, a[1] + (b[1] - a[1]) * m / l].map((v) => +v.toFixed(2)); };
@@ -28,12 +29,12 @@ const START = along(lane[0], lane[1], 14), yaw = Math.atan2(lane[1][0] - lane[0]
 const world = { template: 'worlds/templates/mars-bombay-beach.json', map: 'content/worlds/mars/map.json', rows: [{ def: 'core/open-car@1', entry: 'eden:open_car', forms: 'own' }],
   add: [{ op: 'place', def: 'core/open-car@1', name: 'camp-car', p: START, r: +yaw.toFixed(4) }] };
 // what a Soul's listener is told in `seconds` (a command here lives 120 s at most, so it listens again and again)
-const hear = async (k, seconds) => { const told = [], until = Date.now() + seconds * 1000; while (Date.now() < until) { const a = await at[k].cli('next', '--wait', String(Math.max(1, Math.min(60, Math.round((until - Date.now()) / 1000))))).catch((e) => ({ error: String(e) })); told.push(JSON.stringify(a.raw ?? a).slice(0, 700)); if (/ride-stands|stands/.test(told.at(-1))) break; await sleep(500); } return told.join('\n      '); };
+const hear = async (k, seconds) => { const told = [], until = Date.now() + seconds * 1000; while (Date.now() < until) { const a = await at[k].cli('next', '--within', `${Math.max(10, Math.min(60, Math.round((until - Date.now()) / 1000)))}s`).catch((e) => ({ error: String(e) })); told.push(JSON.stringify(a.raw ?? a).slice(0, 700)); if (/ride-stands|stands/.test(told.at(-1))) break; await sleep(500); } return told.join('\n      '); };
 let w, bad = 0;
 const late = setTimeout(() => { line('TIME IS UP'); process.exit(1); }, 25 * 60_000);
 try {
   w = await startWorld({ facts: worldOf(world, dir).facts, dir: join(dir, 'world') });
-  for (const k of ['ada', 'bo', 'cy', ...(process.env.PARTS?.match(/points|mixed/) ? ['eye'] : [])]) { at[k] = await pairSeat({ world: w, dir: join(dir, 'seats'), label: k, name: k[0].toUpperCase() + k.slice(1) }); const name = k[0].toUpperCase() + k.slice(1);
+  for (const k of ['ada', 'bo', 'cy', ...(process.env.PARTS?.match(/points|mixed|names/) ? ['eye'] : [])]) { at[k] = await pairSeat({ world: w, dir: join(dir, 'seats'), label: k, name: k[0].toUpperCase() + k.slice(1) }); const name = k[0].toUpperCase() + k.slice(1);
     // the next client comes in once it has a name of its own; a Soul that isn't in the world after that ends the trial here
     if (seats.get(k) !== 'old') await run(k, 'profile', 'name', name);
     const joined = await at[k].join(); if (!joined.body) throw new Error(`${k} is not in the world: ${JSON.stringify(joined).slice(0, 400)}`); }
@@ -47,9 +48,11 @@ try {
   const id = async (q) => (await at.ada.cli('find', q)).found?.[0]?.id;
   line(`car ${car}`);
   // The eye runs the new client and walks nowhere: how far the car is from it, before and after, says whether it moved at all.
-  const off = async () => { const r = ((await at.eye.cli('find', 'open car')).found ?? []).find((x) => x.id === car) ?? {}; return r.distance_m ?? r.m ?? r.distance ?? r.away_m ?? JSON.stringify(r).slice(0, 200); };
+  const off = async () => { const r = ((await at.eye.cli('find', 'open car')).found ?? []).find((x) => x.id === car) ?? {}; return `${r.metres} m`; };
   const point = async (n, what, f) => { const a = await off(); line(`POINT ${n} ${what}: car ${a} from the eye`); const v = await f(); await sleep(6000); line(`POINT ${n} END: car ${a} -> ${await off()} from the eye; ${v ?? ''}`); };
-  const still = async () => { for (let n = 0; n < 60; n++) { const a = await off(); await sleep(3000); if (JSON.stringify(a) === JSON.stringify(await off())) return; } };
+  // under way its place in the copy is where it set off, so whether it goes is asked of its offers: only a moving car offers a stop
+  const goes = async () => /carrier:stop/.test(JSON.stringify((await at.eye.cli('inspect', car)).offers ?? ''));
+  const still = async (most = 240) => { await sleep(1500); const t = Date.now(); while (await goes()) { if (Date.now() - t > most * 1000) { line(`it still goes after ${most} s`); return; } await sleep(1500); } };
   if (has('points')) {
     const inn = await id('the inn'), P = (m, i = 0) => along(lane[i], lane[i + 1], m), xz = ([x, z]) => [`x=${x.toFixed(1)}`, `z=${z.toFixed(1)}`];
     const steer = (who, q, ...more) => run(who, 'act', `carrier:steer:${car}`, ...xz(q), ...more);
@@ -59,7 +62,7 @@ try {
     await point(3, 'a place by its name, its id, a point', async () => { await run('ada', 'act', `carrier:steer:${car}`, `toward=${inn}`); await run('ada', 'stop'); await still(); await run('ada', 'find', 'the inn'); await steer('ada', P(60)); await still(); });
     await point(4, 'farther than 1.2 km', async () => { const far = lane.at(-1); line(`the end of the way is ${Math.round(Math.hypot(far[0] - START[0], far[1] - START[1]))} m off`); await steer('ada', far); await sleep(8000); await run('ada', 'look'); await run('ada', 'stop'); await run('ada', 'act', `carrier:stop:${car}`); await still(); });
     await point(5, 'who hears that it is there', async () => { const next = hear('bo', 70), t = Date.now(); const a = await off(); await steer('ada', P(30, 1), '--wait'); line(`the wait gave back after ${Date.now() - t} ms; car ${a} -> ${await off()}`); await run('ada', 'look'); await run('bo', 'look'); await still(); line(`it stood after ${Date.now() - t} ms; bo heard ${await next}`); await run('ada', 'events'); });
-    await point(6, 'get out under way; the driver leaves; another takes the wheel', async () => { await steer('ada', P(160, 1)); await sleep(3000); await run('bo', 'act', 'rise', '--wait'); await run('ada', 'act', 'rise', '--wait'); await run('ada', 'act', `carrier:stop:${car}`, '--wait'); await still(); await run('ada', 'act', 'rise', '--wait'); await run('bo', 'look'); await steer('bo', P(200, 1), '--wait'); await run('bo', 'act', `ride:${car}`, '--wait'); await run('bo', 'act', 'rise', '--wait'); await run('bo', 'act', `ride:${car}`, '--wait'); await run('ada', 'act', `board:${car}`, '--wait'); });
+    await point(6, 'get out under way; the driver leaves; another takes the wheel', async () => { await steer('ada', P(160, 1)); await sleep(3000); { const r = JSON.stringify(await run('bo', 'act', 'rise', '--wait')); if (seats.get('bo') !== 'old') check(/a rider stops it anywhere with carrier:stop/.test(r) && !/your owner/.test(r), 'a rider who gets out on the way is told the world\'s words, never "tell your owner"'); } await run('ada', 'act', 'rise', '--wait'); await run('ada', 'act', `carrier:stop:${car}`, '--wait'); await still(); await run('ada', 'act', 'rise', '--wait'); await run('bo', 'look'); await steer('bo', P(200, 1), '--wait'); await run('bo', 'act', `ride:${car}`, '--wait'); await run('bo', 'act', 'rise', '--wait'); await run('bo', 'act', `ride:${car}`, '--wait'); await run('ada', 'act', `board:${car}`, '--wait'); });
     await point(7, 'a plan of two places', async () => { const v = (q) => `act carrier:steer:${car} ${xz(q).join(' ')}`; await run('bo', 'plan', v(P(190, 1)), 'wait 20s', v(P(260, 1))); await sleep(60_000); await run('bo', 'plan'); await still(); });
     await point(8, 'the word stop on the way', async () => { await steer('bo', P(20, 2)); await sleep(5000); const a = await off(); await run('bo', 'stop'); await sleep(8000); const b = await off(); await sleep(4000); line(`after stop: ${a} -> ${b} -> ${await off()}`); });
     throw Object.assign(new Error('the points are over'), { over: true });
@@ -78,6 +81,20 @@ try {
     for (const k of ['ada', 'bo', 'cy']) line(`${k}'s daemon log, last lines: ${JSON.stringify(await at[k].cli('events')).slice(0, 700)}`);
     throw Object.assign(new Error('the mixed car is over'), { over: true });
   }
+  // What a driver's words mean in this very town: each name is one place, and `can` says how far, with nothing sent.
+  if (has('names')) {
+    await run('ada', 'act', `ride:${car}`, '--wait');
+    for (const n of ['Bombay Beach', 'bombay-beach', 'the inn', 'the pier', 'the café', 'the beach', 'Avenue A', 'the highway', 'Highway 111', 'the camp', 'the bus stop', 'the ski inn']) {
+      const f = await at.ada.cli('find', n); line(`find ${n}: tied ${f.tied} ${JSON.stringify((f.found ?? []).slice(0, 4).map((r) => [r.id?.split('-')[1], r.name, r.kind, r.metres, r.in]))}`);
+      const c = await run('ada', 'can', 'drive:' + n);
+      if (n !== 'the bus stop' && n !== 'the ski inn' && n !== 'the camp') check(c.can === 'unknown' && c.drive?.metres > 100, `drive:${n} is one place, ${c.drive?.to} ${c.drive?.metres} m off`);
+    }
+    const d = await run('ada', 'act', 'drive:Bombay Beach'); await sleep(12_000); await run('ada', 'look');
+    const r = await run('ada', 'act', 'rise', '--wait'); check(/carrier:stop/.test(JSON.stringify(r)) && !/your owner/.test(JSON.stringify(r)), 'getting out on the way says the world\'s words and never "tell your owner"');
+    let end = null; for (let n = 0; n < 9 && !end; n++) { const a = await run('ada', 'receipt', String(d.sequence), '--wait'); if (a.phase !== 'running') end = a; }
+    check(end?.reason === 'completed', `Bombay Beach is reached: ${end?.reason} ${end?.detail}`); await run('ada', 'look'); await run('ada', 'act', 'rise', '--wait');
+    throw Object.assign(new Error('the names are over'), { over: true });
+  }
   // The outing as an owner says it: to the inn, out, in again, on to the pier, another mind on the way, a stop, another driver.
   if (has('outing')) {
     const spot = async () => { const r = (await at.ada.cli('inspect', car)); line(`the car: ${JSON.stringify(r.thing ?? r).slice(0, 500)}`); };
@@ -86,6 +103,7 @@ try {
     const d = await run('ada', 'act', 'drive:the', 'inn'); await sleep(20_000); await run('ada', 'look'); await run('bo', 'look'); await run('bo', 'act', 'rise', '--wait'); await run('ada', 'receipt', String(d.sequence));
     const heard = hear('bo', 420);
     for (let n = 0; n < 12; n++) { const a = await run('ada', 'receipt', String(d.sequence), '--wait'); if (!/running|accepted/.test(String(a.phase ?? a.receipt?.answers?.at(-1)?.answer))) break; }
+    { const e = await at.ada.cli('receipt', String(d.sequence)); check(/"reason":"completed"/.test(JSON.stringify(e)), 'the drive to the inn ended there'); }
     await spot(); line(`bo heard: ${await Promise.race([heard, sleep(20_000).then(() => 'nothing in 20 s after it')])}`);
     await run('bo', 'look'); await run('bo', 'events');
     for (const k of ['bo', 'cy', 'ada']) await run(k, 'act', 'rise', '--wait'); await run('ada', 'look');
@@ -96,6 +114,7 @@ try {
     await run('bo', 'plan', "act rise", `act ride:${car}`, 'act drive:the café', 'act rise', 'wait 5s', `act ride:${car}`, 'act drive:the beach');
     for (let n = 0; n < 30; n++) { await sleep(10_000); const p = await at.bo.cli('plan'); if (n % 6 === 5 || !/running/.test(JSON.stringify(p.plan?.status ?? p))) line(`bo's plan: ${JSON.stringify(p.raw ?? p).slice(0, 900)}`); if (!/running/.test(JSON.stringify(p.plan?.status ?? p))) break; }
     await spot(); await run('bo', 'look'); await run('cy', 'look'); await run('bo', 'events');
+    { const p = await at.bo.cli('plan'); check(!/"status":"paused"/.test(JSON.stringify(p)), 'the plan of two places ran through'); }
     throw Object.assign(new Error('the outing is over'), { over: true });
   }
   if (has('in')) {
@@ -129,4 +148,4 @@ try {
   }
 } catch (e) { if (e.over) line(e.message); else bad = 1; if (!e.over) line(`failed ${String(e.stack ?? e).slice(0, 1200)}`); }
 finally { clearTimeout(late); for (const s of Object.values(at)) await s.stop().catch(() => {}); if (w) await stopWorld(w).catch(() => {}); }
-process.exit(bad);
+if (wrong.length) line(`${wrong.length} checks failed: ${wrong.join('; ')}`); process.exit(bad || (wrong.length ? 1 : 0));
