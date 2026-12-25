@@ -186,6 +186,19 @@ void test('a small pass with a program drawn with before goes through while the 
   assert.equal(frame(known, true), true, 'known, small'); assert.equal(frame(known, false), false, 'known, large'); assert.equal(frame(fresh, true), false, 'new'); done = true; n = 0; while (!frame(fresh, true) && n < 9) n++; assert.ok(n < 9); assert.equal(seen.held, 0); first.detach();
 });
 
+void test('after the cover a frame begins with four short programs or with one of three\'s own, also when the driver is behind', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); // a third of a second a turn, as in Little Martians
+  for (const short of [true, false]) {
+    const { seen, renderer } = canvas(), { camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>, into = pageTarget(renderer, 8, 8, false), many = new THREE.Scene(); let asked = 0;
+    // the driver is through with what it was given last only when the page has asked twice: always a frame behind
+    Object.assign(gl, { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => { asked = 0; return {}; }, getSyncParameter: () => ++asked > 1 ? 3 : 2 }); seen.ready = true; first.attach(renderer);
+    for (let i = 0; i < 8; i++) { const m = short ? new THREE.ShaderMaterial() : new THREE.MeshPhongMaterial(); m.defines = { A: i }; many.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
+    Object.assign(first, { most: 1 }); // as it is when the cover has gone
+    let most = 0, before = 0, n = 0, whole = false; for (; !whole && n < 60; n++) { now += 175; seen.drawn = 0; first.frame(); whole = first.whole(() => { renderer.setRenderTarget(into); renderer.render(many, camera); renderer.setRenderTarget(null); }); first.over(); if (seen.drawn) { most = Math.max(most, seen.drawn - before); before = seen.drawn; } }
+    assert.ok(whole); assert.equal(most, short ? 4 : 1); assert.equal(seen.held, 0); first.detach();
+  }
+});
+
 void test('while the look still makes something for the picture the rest gives way, but not what it lays on the ground, and not for ever', async (t) => {
   const { seen, renderer } = canvas(), { scene, camera } = world(); seen.ready = true; renderer.render(scene, camera); const { linked } = seen, order: string[] = [], put = (name: string, m: THREE.Material, z: number, laid = false) => { m.name = name; const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.position.z = z; o.userData.lookLater = laid; scene.add(o); scene.updateMatrixWorld(true); };
   put('near', new THREE.MeshPhongMaterial(), 4); put('stones', new THREE.MeshToonMaterial(), -50, true);
@@ -239,7 +252,7 @@ void test('the map from above is drawn into the page\'s own kind of target, for 
     for (let i = 0; i < 12; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.position.set(i % 4, 0, i >> 2); scene.add(o); } scene.updateMatrixWorld(true);
     seen.ready = true; begin(first, renderer); let n = 0; do { first.frame(); first.drawing(scene); renderer.setRenderTarget(page); renderer.render(scene, camera); renderer.setRenderTarget(null); first.drawing(null); } while (!first.over() && ++n < 40); assert.ok(n < 40);
     const light = new GroundLight(), now = { renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(1, 0, 0), light: { sun: scene.children[0], baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, lamps: 1, walls: 1, across: 128, cut: 2.4, roof: 6, high: 60 }, lamps: null, shell: null, groundHeight: () => -1, whole: first.whole } as unknown as GroundLightNow;
-    assert.equal(light.there(renderer), true); for (n = 0; ; n++) { first.frame(); const done = light.tried(renderer, first.whole); first.over(); if (done) break; assert.ok(n < 30); } assert.ok(n >= 2, `${n}: its own passes a few at a time`);
+    assert.equal(light.there(renderer), true); Object.assign(first, { most: 1 }); for (n = 0; ; n++) { first.frame(); const done = light.tried(renderer, first.whole); first.over(); if (done) break; assert.ok(n < 30); } assert.ok(n >= 1, `${n}: its own passes a few at a time`);
     for (n = 0; !light.drawings && n < 200; n++) { first.frame(); light.frame(now); first.over(); } assert.equal(light.drawings, 1); assert.equal(seen.held, 0); took.push(n); light.dispose(); first.detach();
   }
   assert.ok(took[1] < took[0], `${took}: from a page drawn into another kind it takes longer`);

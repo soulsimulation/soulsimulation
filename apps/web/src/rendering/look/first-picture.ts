@@ -2,13 +2,17 @@
 // the driver has it, one after another: on a first visit, when the browser has none of them, seconds in one piece.
 import * as THREE from 'three';
 
-type Program = { getUniforms(): unknown; isReady?(): boolean };
+type Program = { getUniforms(): unknown; isReady?(): boolean; /** What three made it for: 'ShaderMaterial', 'MeshStandardMaterial' … */ type?: string };
 const NOT_YET = new Error('look: this program is not ready');
 /** The driver ends its work on a program in the first draw with it, a tenth of a second each, once for every kind of target. So a frame
  *  begins with a few: twice as many as the last time when the graphics process was through with those before the page came round again,
  *  otherwise as many as it does in `SHARE_MS`, `SEEN_MS` once the cover is gone; and with none while it is still at the last, `BEHIND_MS` at most. How long the page itself took
  *  between two frames says nothing about the driver: a page that is busy with the world does not begin with fewer. */
 const FIRST = 4, SHARE_MS = 300, SEEN_MS = 100, BEHIND_MS = 3000;
+/** Once the cover is gone a program written by hand counts so much of one of three's: a few thousand characters against a hundred thousand. The
+ *  graphics process can be a third of a second behind with the page's own frames alone, and then a frame begins with one: the light from the
+ *  ground has eighteen such passes and would come seconds later. */
+const SHORT = 0.25;
 /** After this long nothing is left out any more: the page waits for what is missing, as it does without all this, and the cover goes with that
  *  picture, never with the one before it. So too when the page comes back after a while in the background. */
 const LONGEST_MS = 15_000;
@@ -96,7 +100,7 @@ export class FirstPicture {
     if (this.begun >= this.most) return false;
     if (this.askedIn.get(p) === this.turn) { this.lacks = !this.late; return false; }
     if (this.late || !p.isReady!()) { this.askedIn.set(p, this.turn); this.lacks = !this.late; return false; }
-    this.begun++; if (!into) this.drawnInto.set(p, into = new Set()); into.add(this.kind); return true;
+    this.begun += !this.waiting && p.type === 'ShaderMaterial' ? SHORT : 1; if (!into) this.drawnInto.set(p, into = new Set()); into.add(this.kind); return true;
   }
   /** Is the graphics process still at the programs it was given last? */
   private behind(): boolean {
