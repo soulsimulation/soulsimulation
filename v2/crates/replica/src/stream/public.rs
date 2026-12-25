@@ -2674,10 +2674,8 @@ impl<'a> ProjectionReader<'a> {
                     kept.digest(&plan.v1, field(m, 7)?)?
                 }
                 None => {
-                    let enc: Vec<Vec<u8>> = arr(field(m, 2)?)?
-                        .iter()
-                        .map(encoded)
-                        .collect::<R<_>>()?;
+                    let enc: Vec<Vec<u8>> =
+                        arr(field(m, 2)?)?.iter().map(encoded).collect::<R<_>>()?;
                     streamed_digest(&self.state, &enc, Some(&plan))?
                 }
             };
@@ -6018,9 +6016,9 @@ mod bucketed_digest_tests {
             "history observation result digest"
         );
         assert_eq!(reader.state(), &states[1]);
-        for n in 2..4 {
+        for (n, now) in states.iter().enumerate().skip(2) {
             step(&mut reader, n).unwrap();
-            assert_eq!(reader.state(), &states[n]);
+            assert_eq!(reader.state(), now);
             reader.whole().unwrap();
         }
         reader.state = states[2].clone();
