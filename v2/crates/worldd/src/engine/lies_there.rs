@@ -96,8 +96,9 @@ impl Engine {
         let lies = self.lies.remove(&crew);
         let would_do = |id: Id| {
             let node = |id| tree.node(tree.handle(id)?);
-            let plan = node(place.0)?.kind();
-            let admits = self.rules.kinds.get(plan.as_str())?.slots.get(&place.1)?;
+            let plan = node(place.0)?;
+            let rules = self.rules.kinds.get(plan.kind().as_str())?;
+            let admits = rules.slots.get(&place.1)?;
             let part = node(id).filter(|n| n.slot().is_none())?;
             Some(admits.contains(plain(part.kind().as_str())))
         };
@@ -112,8 +113,9 @@ impl Engine {
         match lies.filter(|_| reason.refusal.name == UNBALANCED) {
             Some(l) => {
                 let named: Vec<Id> = l.named.iter().map(|t| t.0).collect();
+                let reason = l.reason();
                 let lies = (&named[..], l.watch, tried);
-                asm.skip_lying(tree, place, l.reason(), joins, lies, now)
+                asm.skip_lying(tree, place, reason, joins, lies, now)
             }
             None => asm.skip(tree, place, reason, joins, stood, now),
         }
