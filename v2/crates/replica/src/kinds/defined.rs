@@ -1036,8 +1036,13 @@ fn acts_spelled(entry: &Json) -> Result<(), Why> {
         all.map(|(k, _)| k.clone()).collect()
     };
     let no = |what: &str, name: &str| {
+        // A long one is shown by its start, so the rule is still in the words however they are cut.
+        let mut shown: String = name.chars().take(40).collect();
+        if shown.len() < name.len() {
+            shown.push('…');
+        }
         invalid(format!(
-            "{what} {name:?} is no name an act is sent with: a small letter first, then small letters, digits and _"
+            "{what} {shown:?} is no name an act is sent with: a small letter first, then small letters, digits and _"
         ))
     };
     for form in names(entry.get("forms")) {
@@ -2224,6 +2229,11 @@ mod tests {
             ("Light", "how", "the form \"Light\" is no name"),
             ("2_light", "how", "the form \"2_light\" is no name"),
             ("", "how", "the form \"\" is no name"),
+            (
+                "rest by the gate and wait a while until somebody comes",
+                "how",
+                "the form \"rest by the gate and wait a while until …\" is no name",
+            ),
             (
                 "light",
                 "how much",
