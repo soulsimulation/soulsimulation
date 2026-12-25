@@ -1,0 +1,12 @@
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index 5cb6a95..682c253 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -10346,6 +10346,7 @@ impl Engine {
+         let in_vain =
+             in_vain.and_then(|a| a.led_in_vain(crew, (front, LED_NEARER), here, LED_GIVEN_UP, now));
+         if let Some((mover, waited)) = in_vain {
++            eprintln!("N30V {} in vain {} {} ms", show(crew), show(mover), waited / 1000);
+             given_up = Some((front, unsettled(mover, waited)));
+             unsettles = true;
+         }
