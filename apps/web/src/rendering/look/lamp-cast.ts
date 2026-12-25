@@ -39,8 +39,8 @@ const ALIVE = 12;
 /** Lamps a body may throw a shade from. Three often stand on one side of a tree: with two, most of the light behind it stayed. */
 const LAMPS = 3;
 /** A lamp that is not farther from its old place than this, metres, goes over to the new one, in about so many seconds, as its light does (groups/volume.ts). */
-const SAME = 2, GOES_S = 0.7;
-/** While lamps go over, each body asks for its own again in every so-many-th picture. */
+const SAME = 2, GOES_S = 1.5;
+/** While lamps go over, a body whose shade is not in the picture asks for its own again in every so-many-th only. */
 const TURNS = 8;
 /** Channels of the map. */
 const CHANNELS = 4;
@@ -177,13 +177,14 @@ export class CastBodies {
   }
 }
 
-/** One of four channels for each lamp, so that two lamps near each other have different ones. */
-export function lampChannels(lamps: readonly { x: number; y: number; z: number }[]): number[] {
-  const out: number[] = [];
+/** One of four channels for each lamp, so that two lamps near each other have different ones. `kept`: those that have one already: given
+ *  another, two shades that lie across each other would all at once count as one. */
+export function lampChannels(lamps: readonly { x: number; y: number; z: number }[], kept: readonly (number | undefined)[] = []): number[] {
+  const out = lamps.map((_, i) => kept[i] ?? -1);
   for (const [i, l] of lamps.entries()) {
-    const near = new Array<number>(CHANNELS).fill(0);
-    for (let k = 0; k < i; k++) { const o = lamps[k]; near[out[k]] += 1 / ((l.x - o.x) ** 2 + (l.y - o.y) ** 2 + (l.z - o.z) ** 2 + 0.01) ** 2; }
-    out.push(near.indexOf(Math.min(...near)));
+    if (out[i] >= 0) continue; const near = new Array<number>(CHANNELS).fill(0);
+    for (const [k, o] of lamps.entries()) if (out[k] >= 0) near[out[k]] += 1 / ((l.x - o.x) ** 2 + (l.y - o.y) ** 2 + (l.z - o.z) ** 2 + 0.01) ** 2;
+    out[i] = near.indexOf(Math.min(...near));
   }
   return out;
 }
@@ -261,7 +262,7 @@ export class LampCast {
   readonly stats = { bodies: 0, shades: 0 };
   private readonly scene = new THREE.Scene(); private readonly eye = new THREE.Camera(); private readonly material: THREE.ShaderMaterial; private readonly mesh: THREE.Mesh;
   private geometry = new THREE.InstancedBufferGeometry(); private room = 0; private parts: THREE.InstancedBufferAttribute[] = [];
-  private lamps: VolumeLamp[] = []; private goals: readonly VolumeLamp[] | null = null; private going = 0; private turn = 0; private channels: number[] = [];
+  private lamps: VolumeLamp[] = []; private goals: VolumeLamp[] = []; private list: readonly VolumeLamp[] | null = null; private going = 0; private turn = 0; private channels: number[] = [];
   private readonly falls = { value: [new THREE.Vector3(0, 1, 1), new THREE.Vector3(0, 1, 1)] }; private readonly limit = { value: 1 };
   private readonly near: { body: CastBody; lit: CastLit; score: number }[] = [];
   private readonly toScreen = new THREE.Matrix4(); private readonly end = new THREE.Vector3(); private readonly ahead = new THREE.Vector3(); private readonly rect = new THREE.Vector4(); private readonly was = new THREE.Color();
@@ -277,19 +278,22 @@ export class LampCast {
     g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0], 3));
     this.parts = ['aRect', 'aBall', 'aLamp', 'aMore', 'aTo'].map((name) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(4 * n), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); return a; });
   }
-  /** Where the lamps are for the shades: one that was moved goes over, and its shades turn with it. */
-  private follow(goals: readonly VolumeLamp[], ease: number) {
-    if (goals !== this.goals) {
-      const was = this.lamps; let from = 0; this.goals = goals; this.going = TURNS;   // the lists have the same order: what was found last is where to look on
-      this.lamps = goals.map((l) => {
-        for (let k = 0; k < was.length; k++) { const o = was[(from + k) % was.length]; if (Math.hypot(o.x - l.x, o.y - l.y, o.z - l.z) < SAME) { from = (from + k + 1) % was.length; return { ...l, x: o.x, y: o.y, z: o.z, weight: o.weight }; } }
-        return { ...l };
-      });
-      this.channels = lampChannels(goals);
+  /** Where the lamps are for the shades. One that was moved goes over, and its shades turn with it; one that is new comes up from
+   *  nothing, and one that is gone fades before it is dropped. */
+  private follow(list: readonly VolumeLamp[], ease: number) {
+    if (list !== this.list) {
+      const place = (l: VolumeLamp) => `${l.x} ${l.y} ${l.z}`, was = this.lamps, old = this.goals, first = this.list === null, free = new Set(old.keys()), at = new Map<string, number[]>();
+      old.forEach((l, i) => { const k = place(l), all = at.get(k); if (all) all.push(i); else at.set(k, [i]); });
+      const from = list.map((l) => { const i = at.get(place(l))?.shift() ?? -1; free.delete(i); return i; });   // nearly all stand where they stood
+      list.forEach((l, i) => { if (from[i] >= 0) return; let near = SAME; for (const k of free) { const o = old[k], d = Math.hypot(o.x - l.x, o.y - l.y, o.z - l.z); if (o.weight > 0 && d < near) { near = d; from[i] = k; } } free.delete(from[i]); });
+      const going = [...free].filter((i) => was[i].weight > 0.005); from.push(...going);
+      this.list = list; this.goals = [...list, ...going.map((i) => ({ ...old[i], weight: 0 }))]; this.going = TURNS;
+      this.lamps = this.goals.map((l, i) => { const o = was[from[i]]; return o ? { ...l, x: o.x, y: o.y, z: o.z, weight: o.weight } : { ...l, weight: first ? l.weight : 0 }; });
+      this.channels = lampChannels(this.goals, from.map((i) => this.channels[i]));
     }
     if (!this.going) return;
     this.going--; this.turn = (this.turn + 1) % TURNS;
-    this.lamps.forEach((l, i) => { const g = goals[i], far = Math.abs(g.x - l.x) + Math.abs(g.y - l.y) + Math.abs(g.z - l.z) + Math.abs(g.weight - l.weight), by = far < 0.005 ? 1 : ease; if (by < 1) this.going = TURNS; l.x += (g.x - l.x) * by; l.y += (g.y - l.y) * by; l.z += (g.z - l.z) * by; l.weight += (g.weight - l.weight) * by; });
+    this.lamps.forEach((l, i) => { const g = this.goals[i], far = Math.abs(g.x - l.x) + Math.abs(g.y - l.y) + Math.abs(g.z - l.z) + Math.abs(g.weight - l.weight), by = far < 0.005 ? 1 : ease; if (by < 1) this.going = TURNS; l.x += (g.x - l.x) * by; l.y += (g.y - l.y) * by; l.z += (g.z - l.z) * by; l.weight += (g.weight - l.weight) * by; });
   }
   /** Works out this frame's shades and says how many. `most`: bodies at once, those that would throw most shade into the picture. */
   plan({ camera, dt, shot, groundHeight }: Pick<LookPassContext, 'camera' | 'dt' | 'shot' | 'groundHeight'>, all: readonly VolumeLamp[], law: LampLaw, most: number): number {
@@ -300,7 +304,7 @@ export class LampCast {
     let asks = 0;
     for (const body of this.bodies.now(step)) {
       const d = body.at.distanceTo(eye), lit = body.lit ??= { by: null, at: new THREE.Vector3(), pairs: [], most: 0, alive: false, rank: shot ? 1 : 0, far: 0 };
-      const went = lit.at.distanceToSquared(body.at) > STILL ** 2; if (lit.by !== lamps || went || going && (shot || asks++ % TURNS === turn)) { lit.alive ||= went && lit.by !== null; lit.by = lamps; lit.at.copy(body.at); lampsFor(body.at, body.wide, lamps, law, lit.pairs); lit.most = 0; for (const p of lit.pairs) lit.most = Math.max(lit.most, p.much * p.part); }
+      const went = lit.at.distanceToSquared(body.at) > STILL ** 2; if (lit.by !== lamps || went || going && (shot || lit.rank > 0 || asks++ % TURNS === turn)) { lit.alive ||= went && lit.by !== null; lit.by = lamps; lit.at.copy(body.at); lampsFor(body.at, body.wide, lamps, law, lit.pairs); lit.most = 0; for (const p of lit.pairs) lit.most = Math.max(lit.most, p.much * p.part); }
       lit.far = 1 - smooth(0.75 * LOOK, LOOK, d - body.wide);
       // beside the picture and behind the eye it takes nobody's place, unless its shade can reach in
       const turned = smooth(corner - 0.5, corner - 0.1, this.end.subVectors(body.at, eye).dot(ahead) / Math.max(d, 1e-3)), seen = turned + (1 - turned) * (1 - smooth(CAST_REACH, 1.5 * CAST_REACH, d));
