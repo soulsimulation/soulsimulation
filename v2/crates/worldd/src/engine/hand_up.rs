@@ -562,6 +562,9 @@ pub(super) fn orders<T: Ord + Copy>(of: &[T]) -> Vec<Vec<usize>> {
     out
 }
 
+/// How one who is asked to hand a part up comes in line ([`orders`]): whether it is shorter than most, and how large.
+pub(super) type Asks = (bool, Frame);
+
 /// A place of a build that a part is handed up to, whether as if no stranger stood there, and how large those are who
 /// would do it.
 type Place = (Id, u64, bool, Vec<Frame>);
@@ -608,8 +611,9 @@ struct Kept {
     put_off: bool,
     /// One was asked for that finds those who were to do it no place, or takes more than they are.
     none: bool,
-    /// When all of a build's members were last asked for in every order ([`orders`]) and none was better.
-    asked: BTreeMap<Id, Micros>,
+    /// When all of a build's members were last asked for in every order ([`orders`]) and none was better, and who they
+    /// were.
+    asked: BTreeMap<Id, (Micros, Vec<Asks>)>,
 }
 
 impl Kept {
@@ -676,16 +680,17 @@ impl Plans {
         (self.0.lock()).is_ok_and(|mut kept| std::mem::take(&mut kept.none))
     }
 
-    /// Whether the members of `plan` are to be asked for in every order: not again so soon after none was better.
-    pub(super) fn asks_others(&self, plan: Id, now: Micros) -> bool {
-        let long = |at: &Micros| now - at >= ASKED_AGAIN;
-        (self.0.lock()).is_ok_and(|kept| kept.asked.get(&plan).is_none_or(long))
+    /// Whether the members of `plan`, `all` of them, are to be asked for in every order: not again so soon after none was
+    /// better for the same.
+    pub(super) fn asks_others(&self, plan: Id, all: &[Asks], now: Micros) -> bool {
+        let again = |(at, who): &(Micros, Vec<Asks>)| now - at >= ASKED_AGAIN || who != all;
+        (self.0.lock()).is_ok_and(|kept| kept.asked.get(&plan).is_none_or(again))
     }
 
     /// Notes that no other order of them is better.
-    pub(super) fn no_other(&self, plan: Id, now: Micros) {
+    pub(super) fn no_other(&self, plan: Id, all: Vec<Asks>, now: Micros) {
         if let Ok(mut kept) = self.0.lock() {
-            kept.asked.insert(plan, now);
+            kept.asked.insert(plan, (now, all));
         }
     }
 
@@ -775,10 +780,14 @@ fn i9142_one_plan_is_made_in_a_pass_and_no_build_shuts_another_out() {
     assert!(!plans.made((a, 3), (&[1], 0)), "the other's turn");
     assert!(plans.turn(b) && !plans.made((b, 1), (&[1], 0)));
     // Other orders of its members are asked for again after a while only.
-    assert!(plans.asks_others(a, 0));
-    plans.no_other(a, 0);
-    assert!(!plans.asks_others(a, ASKED_AGAIN - 1) && plans.asks_others(b, 0));
-    assert!(plans.asks_others(a, ASKED_AGAIN));
+    let usual = (false, (Size::Standard, 1_750));
+    let (four, five) = ([usual; 4], [usual; 5]);
+    assert!(plans.asks_others(a, &four, 0));
+    plans.no_other(a, four.to_vec(), 0);
+    let soon = ASKED_AGAIN - 1;
+    assert!(!plans.asks_others(a, &four, soon) && plans.asks_others(b, &four, 0));
+    // One more has joined: that is another crew.
+    assert!(plans.asks_others(a, &five, soon) && plans.asks_others(a, &four, ASKED_AGAIN));
     // A turn that is not taken is over with its pass.
     plans.next_pass();
     plans.next_pass();
@@ -888,7 +897,10 @@ impl Engine {
         if own.is_empty() || own.iter().any(|h| h.y <= goes.level.saturating_add(least)) {
             return Vec::new();
         }
-        let most = above.iter().map(|m| b.slots.reach_of(*m)).fold(usual, i64::max);
+        let most = above
+            .iter()
+            .map(|m| b.slots.reach_of(*m))
+            .fold(usual, i64::max);
         let holds = self.grips_there(goes, true);
         // From there one reaches it seated, and takes it while those below still hold it.
         let serves = |y: i64| {
@@ -1149,7 +1161,8 @@ impl Engine {
         });
         let (hands, above) = who.split_at_checked(crew)?;
         let (grips, theirs) = self.taken_at(goes)?;
-        let stands = [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, near, step).with(hands));
+        let stands =
+            [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, near, step).with(hands));
         // The finer places are the others too.
         let [_, fine] = &stands;
         let open = fine.open_to(*above.first()?);
@@ -1347,7 +1360,9 @@ impl<'a> Stands<'a> {
 
     /// The same for a part that `hands` raise.
     fn with(mut self, hands: &[Id]) -> Self {
-        let builds = hands.iter().filter_map(|m| self.b.runner.controller.build(*m));
+        let builds = hands
+            .iter()
+            .filter_map(|m| self.b.runner.controller.build(*m));
         let tall = builds.map(|b| (b.height_mm + b.hover_mm) * 1000).max();
         self.raised = (self.b.slots.shared_reach(hands), tall.unwrap_or(0));
         self

@@ -210,7 +210,10 @@ fn open_plan(
     let wide = |b: &&str| ["wide", "medium"].contains(b);
     let more = replica::kinds::sizes::Size::Medium.reach_more_mm() * 1_000;
     let of = row.bodies.iter().zip(bodies.iter().flatten());
-    row.more = of.filter(|(_, b)| wide(b)).map(|(id, _)| (*id, more)).collect();
+    row.more = of
+        .filter(|(_, b)| wide(b))
+        .map(|(id, _)| (*id, more))
+        .collect();
     Floor {
         build,
         first,
@@ -866,25 +869,36 @@ impl Floor {
 fn at_the_first_try(tag: &str, bodies: [&str; 5]) {
     let one = open_as(FIRST, tag, 5, 1, Some(bodies), false);
     one.lay(1, Duration::from_secs(300));
-    println!("told:\n{}", one.told().join("\n"));
+    let told = one.told();
+    println!("told:\n{}", told.join("\n"));
     assert_eq!(one.lifted(), 1);
+    assert!(!told.iter().any(|t| t.starts_with("member.nobody-reaches")));
 }
 
 /// One who reaches less high than the others: those who do not take the sheet over there do not count, and who comes
 /// last goes up only if it has to.
 #[test]
 fn i9142_a_sheet_goes_up_with_a_short_one_last() {
-    at_the_first_try("upper-short-last", ["usual", "usual", "usual", "usual", "short"]);
+    at_the_first_try(
+        "upper-short-last",
+        ["usual", "usual", "usual", "usual", "short"],
+    );
 }
 
 #[test]
 fn i9142_a_sheet_goes_up_with_a_short_one_first() {
-    at_the_first_try("upper-short-first", ["short", "usual", "usual", "usual", "usual"]);
+    at_the_first_try(
+        "upper-short-first",
+        ["short", "usual", "usual", "usual", "usual"],
+    );
 }
 
 #[test]
 fn i9142_a_sheet_goes_up_with_a_still_shorter_one() {
-    at_the_first_try("upper-shorter", ["usual", "usual", "shorter", "usual", "usual"]);
+    at_the_first_try(
+        "upper-shorter",
+        ["usual", "usual", "shorter", "usual", "usual"],
+    );
 }
 
 /// The sheet goes in over their heads lower than one of them is tall, below as above: nobody lifts it with that one.
@@ -914,9 +928,15 @@ fn i9142_too_few_are_told_how_many_it_takes_whoever_they_are() {
     pass(&one.row.w, Duration::from_secs(20));
     let told = one.told();
     println!("told:\n{}", told.join("\n"));
-    assert!(told[from..].iter().all(|t| !t.contains("nobody-reaches")), "{told:?}");
+    assert!(
+        told[from..].iter().all(|t| !t.contains("nobody-reaches")),
+        "{told:?}"
+    );
     let last = told.last().unwrap();
-    assert!(last.contains("this build has 3; next: 2 more join this build"), "{last}");
+    assert!(
+        last.contains("this build has 3; next: 2 more join this build"),
+        "{last}"
+    );
 }
 
 /// Five of whom none finds room where the sheet is raised are told so, with who could make way for another, before any of

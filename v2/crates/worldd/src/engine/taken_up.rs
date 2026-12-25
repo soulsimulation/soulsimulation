@@ -10,6 +10,7 @@
 //! ([`Engine::place_beside`]).
 use super::*;
 use sim::spots::to_segment;
+use sim::walk::town::Passage;
 
 /// Why a load is set down beside where it would come straight down, with nobody in its way there and enough to rest on.
 pub(super) const NO_ROOM_TO_TAKE: &str = "carry.no-room-to-take";
@@ -33,7 +34,7 @@ pub(super) struct TakenUp {
     /// How far beside it is worth looking: from over a thing until the whole load and one at its end are past it.
     pub(super) far: i64,
     /// The ways in and up near there: at a ladder's foot nobody stands to take it up.
-    passages: Vec<([Vec3; 2], i64)>,
+    passages: Vec<Passage>,
 }
 
 impl TakenUp {
@@ -79,7 +80,7 @@ impl Engine {
         let two = steps::takers(load, entry, (middle, axis), handed).ok()?;
         let out = |p: &[i64; 2]| (p[0] - middle[0]).abs().max((p[1] - middle[1]).abs());
         let far = two.iter().flatten().map(out).max()? + ROOM + load.half_length;
-        let near = |(w, by): &&([Vec3; 2], i64)| to_segment(under, w[0], w[1]) < 2 * far + by;
+        let near = |(w, by): &&Passage| to_segment(under, w[0], w[1]) < 2 * far + by;
         let (on, all) = (self.passages.0, self.passages.1.iter());
         let here = on.is_some_and(|(ground, _)| ground == carry.ground);
         Some(TakenUp {
