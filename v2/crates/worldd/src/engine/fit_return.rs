@@ -110,7 +110,9 @@ impl Engine {
             && h.from.1 == h.to.1
             && matches!(h.at.1.parts(), [_, 0, _, 0])
             && holds_on(live, carry.activity).is_some_and(|v| {
-                v.load == carry.board && v.phase == grips::CARRY && v.holds.len() == 1
+                v.load == carry.board
+                    && matches!(v.phase.as_str(), grips::CARRY | grips::RELEASED)
+                    && v.holds.len() == 1
             })
         {
             let blocked = || {
@@ -742,7 +744,7 @@ impl Engine {
             .map_err(|_| changed())?;
         let start = self.activities.stream.len();
         if self
-            .broke_off(&mut carry, &mut staged, now, here, HELD, Some(s.by))
+            .broke_off(c, &mut carry, &mut staged, now, here, HELD, Some(s.by))
             .is_err()
         {
             self.activities.stream.truncate(start);

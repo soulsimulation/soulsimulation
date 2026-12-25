@@ -5230,13 +5230,10 @@ impl Engine {
         let next = self.next_stations(tree, now, (build, plan), (members, free), among);
         let kind = self.kinds.iter().find(|k| &k.name == kind);
         let roles = kind.map_or(&[][..], |k| k.roles.as_slice());
-        // A standing holder still fills their parent role. Only the unoccupied
-        // workers may join the fresh child, whose roles are checked at start_work.
-        let unfilled = roles.iter().map(|r| {
-            let filled = members.iter().filter(|m| m.role == r.name).count();
-            r.least.saturating_sub(filled) as u64
-        });
-        let short: u64 = unfilled.sum();
+        // By how many they are, a standing holder with them (#9142): one who is gone may have joined in any place, and the
+        // others go on in theirs. Only the unoccupied may join the fresh child, whose roles are checked at start_work.
+        let least: usize = roles.iter().map(|r| r.least).sum();
+        let short = least.saturating_sub(members.len()) as u64;
         match next {
             next if short == 0 => next,
             Ok((None, places)) if places.is_empty() => Ok((None, places)),
@@ -6856,6 +6853,31 @@ fn carry_places(load: &Load, crew: Option<&replica::kinds::crew::Crew>) -> R<[[i
         Some([b, f]) => [carried(b)?, carried(f)?],
         None => load.places().map(|along| [along, 0]),
     })
+}
+
+/// Where on the plan (µm) the two stand who take `load` up by its ends, its middle at `middle` and its long axis along
+/// `axis`: on its line, or where its `entry` stands them off it, on either side of it; one `handed` on is taken on its
+/// line alone (#9142, [`stations`]). Each a whole answer.
+pub(crate) fn takers(
+    load: &Load,
+    entry: Option<&Json>,
+    (middle, axis): ([i64; 2], [i64; 2]),
+    handed: bool,
+) -> R<Vec<[[i64; 2]; 2]>> {
+    let crew = crew_of(entry)?;
+    let [back, front] = carry_places(load, crew.as_ref())?;
+    let off = crew.and_then(|c| c.put_off_mm);
+    let two = match off {
+        _ if handed => vec![[[back[0], 0], [front[0], 0]]],
+        None => vec![[back, front]],
+        Some(mm) => {
+            let off = mm.checked_mul(1000).ok_or_else(invalid_station)?;
+            let on = |s: i64| [[back[0], -s], [front[0], s]];
+            vec![on(off), on(-off)]
+        }
+    };
+    let at = |p: [i64; 2]| Load::stand_at(middle, axis, p);
+    Ok(two.into_iter().map(|ends| ends.map(at)).collect())
 }
 
 /// End stations follow the lying load's own axis: its back and front carriers as far along it as its entry's
@@ -9528,7 +9550,7 @@ fn i9142_an_outer_place_of_an_upper_row_is_waited_for() {
     assert_eq!(awaited(&e, &ready), [0; 0], "nothing is handed up");
     for n in 1..=6 {
         e.hand_up_plans.next_pass();
-        assert!(e.hand_up_plans.made((ground, n), (1, 0)));
+        assert!(e.hand_up_plans.made((ground, n), (&[1], 0)));
     }
     assert_eq!(awaited(&e, &ready), [1, 2, 4, 5]);
     ready.remove(&3);

@@ -28,12 +28,12 @@ const BODY: (i64, i64) = (280_000, 1_750_000);
 
 pub(super) struct Deck {
     pub(super) w: Seeded,
-    server: Served,
+    pub(super) server: Served,
     socket: PathBuf,
     author: (Id, Actor),
     pub(super) hands: Vec<Hand>,
     pub(super) bodies: Vec<Id>,
-    slots: Vec<(String, J)>,
+    pub(super) slots: Vec<(String, J)>,
     pub(super) row: Id,
     loose: BTreeMap<u64, Id>,
     floors: [Id; 2],
@@ -171,6 +171,11 @@ impl Deck {
             loose: BTreeMap::new(),
             floors: [row; 2],
         }
+    }
+
+    /// Where the creator's edits go, and who that is.
+    pub(super) fn creator(&self) -> (&Path, (Id, Actor)) {
+        (&self.socket, self.author)
     }
 
     fn number(&self, name: &str) -> u64 {
