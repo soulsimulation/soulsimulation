@@ -39,20 +39,15 @@ jobs:
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       - name: The packages
         run: pnpm install --frozen-lockfile
-      - name: The body models
-        run: timeout 840 pnpm assets:pull --quiet
       - name: No word it may not say
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh compile
       - name: What clippy says
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh clippy
-      - name: The rides, served
+      - name: The road field, from the template to the node
         if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh ride
-      - name: The lines, served
+        run: bash .github/trial/run.sh road
+      - name: The kinds and the types
         if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh held
-      - name: The wheels and the types
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh wheels
+        run: bash .github/trial/run.sh roadkinds

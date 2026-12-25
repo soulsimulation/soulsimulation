@@ -2,6 +2,18 @@ case "$1" in
   core)
     say sim-lib cargo test -p sim --lib --locked --no-fail-fast -- courses --nocapture
     say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- driven carrier ;;
+  road)
+    say replica cargo test -p replica --locked --no-fail-fast
+    say import cargo test -p import-eden --locked --no-fail-fast --test eden
+    say edit cargo test -p worldd --test edit --locked --no-fail-fast
+    say undo cargo test -p worldd --lib --locked --no-fail-fast -- undo ;;
+  roadkinds)
+    cd ..
+    say export node --test v2/tools/import-eden/export/road.test.ts v2/tools/import-eden/export/with.test.ts
+    say typecheck pnpm typecheck
+    say compiler pnpm --filter ./packages/world-compiler test
+    say generators pnpm --filter ./packages/generators test
+    say conformance pnpm --filter ./packages/conformance test ;;
   held) say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=4 ;;
   wheels)
     cd ..
