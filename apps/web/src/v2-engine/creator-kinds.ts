@@ -760,4 +760,4 @@ export class CreatorKinds {
 let live: CreatorKinds | null = null;
 /** The kinds the page's world draws by (for things-then.ts); null before there is one. */
 export const liveKinds = () => live;
-export const setHeldKinds = (kinds: CreatorKinds | null) => (live = kinds, setHeldKindResolver(kinds ? entry => kinds.held(entry) : null));
+export const setHeldKinds = (kinds: CreatorKinds | null) => (live = kinds, setHeldKindResolver(kinds ? entry => kinds.held(entry) : null, kinds && (() => kinds.seen)));

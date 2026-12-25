@@ -183,17 +183,19 @@ void main() {
 /** The picture once more, softened by a pixel or two: read between two pixels it showed them as teeth on a smooth beam.
  *  Where no pane is, the way to the nearest one goes on for three pixels, one further than any colour: between the way to a
  *  pane and no pane at all, a place behind the pane's edge counted as one before it, in clear sunlight. The same where a
- *  much farther pane shows in a slim gap between two near ones: a place between them had a ragged spot of clear sunlight. */
+ *  much farther pane shows in a slim gap between two near ones: a place between them had a ragged spot of clear sunlight.
+ *  A pane that stands nearly along the sun's rays is up to half a metre farther from one pixel to the next, more than the way on
+ *  which its light begins: each pixel has the nearest way of those beside it, or the light under its rim was in ragged spots. */
 const soft = new THREE.ShaderMaterial({ name: 'panes from the sun, softened', depthTest: false, depthWrite: false, toneMapped: false, uniforms: { uFrom: { value: null as THREE.Texture | null } },
   vertexShader: 'varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
   fragmentShader: /* glsl */`uniform sampler2D uFrom; varying vec2 vAt;
 void main() {
-	vec4 own = texture2D( uFrom, vAt ); vec3 light = vec3( 0.0 ); float way = 0.0, many = 0.0, nearest = 1.0;
+	vec4 own = texture2D( uFrom, vAt ); vec3 light = vec3( 0.0 ); float way = 0.0, many = 0.0, nearest = 1.0, beside = own.a;
 	for ( int j = - 3; j <= 3; j ++ ) for ( int i = - 3; i <= 3; i ++ ) {
 		vec2 off = vec2( float( i ), float( j ) ); vec4 c = texture2D( uFrom, vAt + off / ${SIZE}.0 ); vec2 near = max( 3.0 - abs( off ), 0.0 );
-		light += c.rgb * near.x * near.y; float w = ( 4.0 - abs( off.x ) ) * ( 4.0 - abs( off.y ) ) * step( c.a, 0.9999 ); way += c.a * w; many += w; nearest = min( nearest, c.a );
+		light += c.rgb * near.x * near.y; float w = ( 4.0 - abs( off.x ) ) * ( 4.0 - abs( off.y ) ) * step( c.a, 0.9999 ); way += c.a * w; many += w; nearest = min( nearest, c.a ); if ( max( abs( off.x ), abs( off.y ) ) < 1.5 ) beside = min( beside, c.a );
 	}
-	gl_FragColor = vec4( light / 81.0, own.a > 0.9999 ? ( many > 0.0 ? way / many : own.a ) : own.a - nearest > 0.03 ? nearest : own.a );
+	gl_FragColor = vec4( light / 81.0, own.a > 0.9999 ? ( many > 0.0 ? way / many : own.a ) : own.a - nearest > 0.03 ? nearest : beside );
 }` }), whole = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), soft); whole.frustumCulled = false;
 const page = new THREE.Scene().add(whole);
 const flat = new THREE.Scene(), eye = new THREE.OrthographicCamera(), toSun = { value: new THREE.Vector3(0, 1, 0) }, /** as `uPaneDepth`, for the light */ depth = { value: new THREE.Vector3(1, 1, 1) }, ripple = { value: 0 }, bright = { value: 0 }, hue = { value: 1 };
@@ -205,21 +207,30 @@ const box = new THREE.Box3(), part = new THREE.Box3(), corner = new THREE.Vector
 const UNIT = new THREE.Matrix4().makeScale(0.5, 0.5, 0.5).setPosition(0.5, 0.5, 0.5);
 
 function letGo() {
-  for (const m of flat.children as THREE.Mesh[]) (m.material as THREE.Material).dispose(); flat.clear();
+  for (const m of worn.values()) m.dispose(); worn.clear(); flat.clear();
   target?.dispose(); first?.dispose(); target = first = null; drawnFor = -1; paneSunUniforms.uPaneSunHow.value.set(0, 0, 0);
 }
 /** One draw of each mesh of panes, as the sun sees them. */
-function setUp(panes: readonly THREE.Mesh[]) {
-  for (const m of flat.children as THREE.Mesh[]) (m.material as THREE.Material).dispose(); flat.clear(); box.makeEmpty();
-  for (const { geometry, matrixWorld, material } of panes) {
-    const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ name: 'panes from the sun', vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.FrontSide, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
-      uniforms: { ...paneUniforms, uPaneDepth: depth, uColour: { value: (material as THREE.MeshStandardMaterial).color }, uToSun: toSun, uRipple: ripple, uBright: bright, uHue: hue },
+/** One material for all panes of a colour. It stays when panes come and go: with the last of them its program would go as
+ *  well, and be linked anew each time a part of a shell is drawn at another level of detail. */
+const worn = new Map<string, THREE.ShaderMaterial>();
+function materialOf({ r, g, b }: THREE.Color): THREE.ShaderMaterial {
+  const key = `${r} ${g} ${b}`; let m = worn.get(key);
+  if (!m) worn.set(key, m = new THREE.ShaderMaterial({ name: 'panes from the sun', vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.FrontSide, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+      uniforms: { ...paneUniforms, uPaneDepth: depth, uColour: { value: new THREE.Color(r, g, b) }, uToSun: toSun, uRipple: ripple, uBright: bright, uHue: hue },
       // of two shells in a row both take from the light, and the nearer one says where it begins
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendEquationAlpha: THREE.MinEquation, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor }));
+  return m;
+}
+function setUp(panes: readonly THREE.Mesh[]) {
+  flat.clear(); box.makeEmpty();
+  for (const { geometry, matrixWorld, material } of panes) {
+    const mesh = new THREE.Mesh(geometry, materialOf((material as THREE.MeshStandardMaterial).color));
     mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; mesh.matrix.copy(matrixWorld); mesh.matrixWorld.copy(matrixWorld); flat.add(mesh);
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     box.union(part.copy(geometry.boundingBox!).applyMatrix4(matrixWorld));
   }
+  const now = new Set(flat.children.map((m) => (m as THREE.Mesh).material)); if (now.size) for (const [key, m] of worn) if (!now.has(m)) { m.dispose(); worn.delete(key); }
 }
 /** The box of `uPaneSunTurned`, by up to some thousand corners of each mesh. */
 export function turnedBox(panes: readonly THREE.Mesh[], out: THREE.Vector4): THREE.Vector4 {

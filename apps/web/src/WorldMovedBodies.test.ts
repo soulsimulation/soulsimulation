@@ -121,3 +121,14 @@ test('#10179: on a floor of its own a body and its feet stand at the floor\'s he
 });
 
 test('#10179: a body mirrors the scene where no space has a picture of its own', () => assert.equal(mirrorAt(0, 0, 0), null));
+
+test('#10178: one without a walk stands on the hill it was put into, and stays up on what it was put on', () => {
+  const drawn = new WorldMovedBodies(page().load), hill = { ...scenery(), groundAt: () => 40 } as Scenery, here = (y: number, more: Partial<MovedBody>) => body({ look: null, at: (t) => ({ ...at(t), y, speed: 0, doing: 'stands' }), ...more });
+  const c = camera(); c.position.set(1, 41, 8); c.lookAt(1, 40, 2); c.updateMatrixWorld();
+  const y = (b: MovedBody) => { drawn.update([b], 1000, { camera: c, scenery: hill }, 0); const { visible, children } = drawn.group.children[0]; return visible && children[0].position.y; };
+  assert.equal(y(here(0, { placed: true })), 40, 'forty metres under the ground by its height: on it, and in the picture');
+  assert.equal(y(here(40_900, { placed: true })), 40.9, 'on a table');
+  assert.equal(y(here(40_200, { placed: true })), 40, 'a little over the ground: on it');
+  assert.equal(y(here(40_900, {})), 40, 'with a walk again: on the ground');
+  drawn.dispose();
+});
