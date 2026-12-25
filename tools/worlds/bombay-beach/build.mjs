@@ -161,6 +161,13 @@ const train = [
 // --- the town -------------------------------------------------------------------------------------------------------------
 /** The library's sign with its words in the kind: a template's own state carries no words into a world. */
 const SIGN = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/signage.json`, 'utf8')).find((d) => d.name === 'core-sign' && d.version === 1);
+/** The library's mast stands in a fence that is closed all round, so nobody comes to its foot. In this town the fence has lost its front. */
+const MAST = (() => {
+  const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/vocab-w2.json`, 'utf8')).find((d) => d.name === 'core-antenna-mast');
+  const shapes = core.make.args.shapes.filter((q) => !(q.tint === 'fence' && q.at[2] > 1));
+  if (shapes.length !== core.make.args.shapes.length - 1) throw new Error('the mast of the library has another fence now');
+  return { ...core, name: 'old-mast', version: 1, extends: 'core/antenna-mast@1', description: 'A slim old lattice mast, 18 m, on a base whose fence has lost its front.', make: { ...core.make, args: { ...core.make.args, shapes } } };
+})();
 const signs = {}, sign = (name, lines, board = '#efe2c0') => {
   const def = structuredClone(SIGN); Object.assign(def, { name, description: `A wooden sign on a post that says ${lines.join(', ')}.`, components: { sign: { lines } } });
   def.params.board.default = def.palette.board = board; def.make.args.faces[0].bg = board; def.size.scale = [0.5, 3]; signs[name] = def; return `${name}@1`;
@@ -269,7 +276,7 @@ const places = [
   { op: 'place', def: 'core/hall@1', name: 'the-north-hall', p: T.NORTH_HALL.at, r: r3(yawOf[T.NORTH_HALL.front]), params: { w: 24, d: 9, floorHeight: 3, roof: 'gable', roofPitch: 5, wall: '#eeece6', trim: '#8f9a98', roofColor: '#d5d4ce' },
     about: { title: 'The Veterans’ Hall', what: 'A long low white hall on the open ground north of 1st Street, with a flagpole.', aliases: ['north hall', 'veterans hall', 'the legion'], kind: 'hall', role: 'landmark', salience: 2 } },
   { op: 'place', def: 'core/flagpole@1', p: [T.NORTH_HALL.at[0] + 17, T.NORTH_HALL.at[1] + 9], params: { flag: '#8a9aa0' } },
-  { op: 'place', def: 'core/antenna-mast@1', name: 'the-mast', p: T.MAST, params: { condition: 'worn' }, about: { title: 'The Mast', what: 'The tall lattice mast on 2nd Street that one sees from every end of town.', aliases: ['mast', 'antenna', 'radio mast'], kind: 'mast', role: 'minor', salience: 1 } },
+  { op: 'place', def: 'old-mast@1', name: 'the-mast', p: T.MAST, params: { condition: 'worn' }, about: { title: 'The Mast', what: 'The tall lattice mast on 2nd Street that one sees from every end of town.', aliases: ['mast', 'antenna', 'radio mast'], kind: 'mast', role: 'minor', salience: 1 } },
   // a sign, not a drawn zone: a named zone is a thing and a place of one name, and a Soul that asks for it has to choose
   { op: 'place', def: sign('beach-sign', ['The Beach', 'Salton Sea']), name: 'the-beach', p: [L.BEACH[0] + 12, L.BEACH[1] + 6], r: 2.8,
     about: { title: 'The Beach', what: 'The pale shore of the Salton Sea below the town, beside the pier.', aliases: ['beach', 'shore'], kind: 'beach', role: 'landmark', salience: 3 } },
@@ -291,7 +298,7 @@ const template = {
     ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, panorama] } : b)),
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     { note: 'the train and its two halts', group: 'rails', ops: [...halts, ...train] },
-    { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops', group: 'town', ops: [...KINDS, ...Object.values(signs)].map((def) => ({ op: 'define', def })).concat(places, inn, driveIn, stops, bus) },
+    { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops', group: 'town', ops: [...KINDS, MAST, ...Object.values(signs)].map((def) => ({ op: 'define', def })).concat(places, inn, driveIn, stops, bus) },
     ...some([...onLots, ...trees, ...shore]).map((ops, i) => ({ note: `the homes and what stands on their lots, the trees and the beach, part ${i + 1}`, group: 'town', ops })),
   ],
 };
