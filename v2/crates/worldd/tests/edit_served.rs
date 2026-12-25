@@ -4462,10 +4462,10 @@ mod undo_after;
 mod undo_first;
 #[path = "edit_served/undo_named.rs"]
 mod undo_named;
-#[path = "edit_served/undo_shaped.rs"]
-mod undo_shaped;
 #[path = "edit_served/undo_places.rs"]
 mod undo_places;
+#[path = "edit_served/undo_shaped.rs"]
+mod undo_shaped;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
