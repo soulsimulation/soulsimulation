@@ -34,10 +34,11 @@ test('a body that darkens the ground itself, and one nobody sees, are left out',
 });
 
 /** The shader's own sums, as numbers: one head of 0.24 m `high` over flat ground, seen from `aside` metres beside it. */
-const left = (much: number, high: number, aside = 0, heads = 1, flat = 1) => {
+const left = (much: number, high: number, aside = 0, heads = 1, flat = 1, r = 0.24, far = true) => {
+  const [fades, ends] = REST_GLSL.match(/1\.0 - smoothstep\( (\d+\.\d), (\d+\.\d), d \/ r/)!.slice(1).map(Number);
   const [low, gone] = REST_GLSL.match(/smoothstep\( (\d\.\d), (\d\.\d), dot\( to, up \)/)!.slice(1).map(Number), most = Number(REST_GLSL.match(/, (0\.\d+) \* \( 1\.0 - exp/)![1]);
   const step = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, d = Math.hypot(high, aside), over = high / d;
-  const share = over * 0.24 ** 2 / d ** 2 * (1 - step(low, gone, high)) * step(1.4, 1.8, d / 0.24);
+  const share = over * r ** 2 / d ** 2 * (1 - step(low, gone, high)) * step(1.4, 1.8, d / r) * (far ? 1 - step(fades, ends, d / r) : 1);
   return 1 - Math.max(Math.min(heads * share * Math.min(1, much), 1), most * (1 - Math.exp(-Math.max(much - 1, 0) * flat * heads * share * over ** 6 / most)));
 };
 
@@ -45,4 +46,13 @@ test('under a floating head: four percent as it is, about a quarter when raised,
   assert.ok(Math.abs(left(1, 1.2) - 0.96) < 0.001); const one = left(15, 1.2); assert.ok(one > 0.73 && one < 0.78, `${one}`);
   assert.ok(left(15, 1.2, 0, 5) >= 0.7); assert.ok(left(15, 1.2, 1.2) > 0.97, 'drawn together below it'); assert.equal(left(15, 2.5), 1); assert.equal(left(0, 1.2), 1);
   assert.ok(left(15, 1.2, 0, 1, 0) > 0.95, 'a wall keeps what is true'); assert.equal(left(15, 0.3), 1, 'not on the body itself');
+});
+
+test('far from a body its share fades out, and nothing one could see goes with it: no edge round it', () => {
+  let lost = 0, edge = 0;
+  for (const r of [0.21, 0.24, 0.3]) for (const much of [1, 15]) for (const flat of [0, 1]) for (let high = 0.6; high < 2.5; high += 0.1) for (let aside = 1.5; aside < 6; aside += 0.02) {
+    const now = left(much, high, aside, 1, flat, r); lost = Math.max(lost, Math.abs(now - left(much, high, aside, 1, flat, r, false))); edge = Math.max(edge, Math.abs(now - left(much, high, aside + 0.02, 1, flat, r)));
+  }
+  assert.ok(lost < 0.005, `${lost}`); assert.ok(edge < 0.0025, `${edge} in 2 cm`);
+  const [ends, passes] = [REST_GLSL.match(/, (\d+\.\d), d \/ r \) \); \/\/ not on/)![1], REST_GLSL.match(/dd > (\d+\.\d) \* r \* r \) continue/)![1]].map(Number); assert.equal(passes, ends ** 2, 'passed over only where nothing is left');
 });

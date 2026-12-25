@@ -23,6 +23,8 @@ const MOST = 0.3;
 const HIGH = [1.3, 2.5] as const;
 /** A body fills about half the disc of the ball round it. */
 const FILLS = 0.75;
+/** Between so many of its radii away a body's last half percent fades out; farther points pass it over. */
+const FAR = [10, 14] as const;
 
 /** For the pass that reckons with them. */
 export const restUniforms = {
@@ -55,9 +57,10 @@ uniform float uRestMuch;
 float restLeaves( vec3 at, vec3 up, vec4 cell ) {
 	vec3 from = normalize( up + 0.5 * cell.xyz / max( cell.w, 1e-5 ) ); float hidden = 0.0, below = 0.0;
 	for ( int i = 0; i < uRestBodies; i ++ ) {
-		vec3 to = uRestAt[ i ].xyz - at; float r = max( uRestAt[ i ].w, 1e-4 ), d = max( length( to ), r );
+		vec3 to = uRestAt[ i ].xyz - at; float r = max( uRestAt[ i ].w, 1e-4 ), dd = dot( to, to ); if ( dd > ${(FAR[1] ** 2).toFixed(1)} * r * r ) continue;
+		float d = max( sqrt( dd ), r );
 		float over = max( dot( to, from ), 0.0 ) / d, share = over * r * r / ( d * d ), cube = over * over * over;
-		share *= ( 1.0 - smoothstep( ${HIGH[0].toFixed(1)}, ${HIGH[1].toFixed(1)}, dot( to, up ) ) ) * smoothstep( 1.4, 1.8, d / r ); // the last: not on the body itself
+		share *= ( 1.0 - smoothstep( ${HIGH[0].toFixed(1)}, ${HIGH[1].toFixed(1)}, dot( to, up ) ) ) * smoothstep( 1.4, 1.8, d / r ) * ( 1.0 - smoothstep( ${FAR[0].toFixed(1)}, ${FAR[1].toFixed(1)}, d / r ) ); // not on the body itself, nor far away
 		hidden += share; below += share * cube * cube;
 	}
 	// raised only on what lies flat, and all bodies together keep no more than one could
