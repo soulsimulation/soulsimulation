@@ -1,19 +1,38 @@
 // #9945: light from surfaces the sun and the lamps fall on. The ground around the viewer is lit in a small map of its own
 // (../ground-light.ts), and every lit material reads once what comes up from it. `full` only.
 import * as THREE from 'three';
-import { GROUND_LIGHT_GLSL, GroundLight, groundLight } from '../ground-light.ts';
+import { FLOOR_LIGHT_GLSL, FLOOR_VERTEX_GLSL, FLOOR_VERTEX_MAIN, floorLight, GROUND_LIGHT_GLSL, GroundLight, groundLight } from '../ground-light.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
-import { volumeShell } from './volume.ts';
+import { volumeLamps, volumeShell } from './volume.ts';
 
 export const bounce = {
   /** Strength of the light from below; 1 is physical, 0: no map, no lookup. */
   strength: 0,
   /** The lamps' share of it: less than 1 where many lamps close to the ground light it more evenly than they would. */
   lamps: 1,
+  /** The lamps' light in a closed hall further from them than the light volume shows them (`volume.reach`), and what the walls
+   *  send back of it: 1 is physical, but for all that stands in its way; 0: high up they light nothing. */
+  lampsFar: 0,
+  /** Metres over the floor at which crowns and things on the way have left half of that, and a third at twice the height. */
+  lampsHigh: 1e6,
+  /** What it takes from the floor much of it comes back from: the lamps' colour times this. */
+  lampsTint: '#ffffff',
   /** What the walls of a closed hall (`volume.shell`) send back, 1 is physical; 0: the hall is lit as the open is. */
   walls: 1,
+  /** How much of the panes' tint that light keeps: 1 is physical; less, as an eye used to the room sees it. */
+  wallsTint: 1,
+  /** That light by day, times this were all light on the floor the sun's; less by as much of it as is the sky's, so with a low sun it
+   *  goes and shade stays shade. A stand-in, set by hand: patches of sun on ribs and sills light what is near them more than a mean
+   *  over the hall says, and how much that is has not been measured. 1 is physical. */
+  wallsDay: 1,
+  /** How much of the hall's light its floor gets by day in place of the open sky's, less with a low sun, none at night; 0: the floor is lit as the open is. */
+  floor: 1,
+  /** `wallsDay` for the floor; not set: the same, and floor and things are lit alike. */
+  floorDay: undefined as number | undefined,
+  /** How much of that light's colour the floor shows, at the same brightness: 1 as it falls, 0 the colour of the open sky's. */
+  floorColour: 1,
   /** Metres of ground in the map, along a side. The light from it fades out a third of that away from the viewer; there
    *  the sky's light keeps its one colour of ground (#9591). */
   across: 128,
@@ -57,7 +76,40 @@ if ( uGroundLightOn > 0.0 ) {
 #endif`, 'before'),
 });
 
+// The ground of a closed hall: the hall's light from above in place of the open sky's, as for all that stands on it.
+registerLookPatch({
+  id: 'floor-light', order: 141, uniforms: floorLight,
+  applies: (m: Lit, object, record, tier) => tier === 'full' && record.bounce.strength > 0 && record.bounce.walls > 0 && record.bounce.floor > 0 && record.volume.shell.length > 0 && wearsGround(m, object, record, tier),
+  patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')
+    && insertShaderText(shader, 'vertexShader', '#include <common>', FLOOR_VERTEX_GLSL) && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', FLOOR_VERTEX_MAIN)
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', FLOOR_LIGHT_GLSL)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', /* glsl */`#if defined( RE_IndirectDiffuse )
+if ( uGroundLightOn > 0.0 ) {
+	// the shape's own side, not a grain's: shade a grain would glitter
+	float floorUp = 0.5 + 0.5 * transformNormalByInverseViewMatrix( nonPerturbedNormal, viewMatrix ).y, floorHall = floorInHall( vEdenNightWorld ) * floorUp;
+	vec3 floorSky = vec3( 0.0 ), floorSees = diffuseColor.rgb * vec3( 0.2126, 0.7152, 0.0722 );
+	#if NUM_HEMI_LIGHTS > 0
+	for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) floorSky += getHemisphereLightIrradiance( hemisphereLights[ i ], normal );
+	#endif
+	irradiance = max( vec3( 0.0 ), irradiance - floorSky * floorHall );
+	#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
+	vec3 floorHas = floorFrom( floorSky + iblIrradiance, vFloorLight, floorSees, uFloorHue );
+	iblIrradiance = mix( iblIrradiance, floorHas, floorHall );
+	#else
+	irradiance += floorFrom( floorSky, vFloorLight, floorSees, uFloorHue ) * floorHall;
+	#endif
+}
+#endif`, 'before'),
+});
+
 let mine: GroundLight | null = null;
+registerLookFrame({
+  id: 'floor-light', order: 62,   // after the ground's own pictures, one of which carries it
+  start: () => () => {},
+  frame({ renderer, light, record: { bounce: tuning } }) { mine?.lightFloor({ renderer, light, tuning }); },
+});
+let weighed: readonly { weight: number }[] = [], weight = 0;
+const weightOf = (all: readonly { weight: number }[]) => { if (all !== weighed) { weighed = all; weight = all.reduce((s, l) => s + l.weight, 0); } return weight; };
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
   start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
@@ -68,7 +120,7 @@ registerLookFrame({
     if (changed) mine.forget();
     mine.tone = tone;
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
-    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
+    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, far: { weight: weightOf(volumeLamps.all), reach: v.reach }, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
       shell: volumeShell.now && k.walls > 0 ? { mask: volumeShell.now, is: (mesh) => lookMatches(v.shell, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh) } : null });
   },
 });
