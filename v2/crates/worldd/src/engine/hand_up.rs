@@ -9,10 +9,10 @@ use crate::assembly::HOLD_BELOW;
 use crate::bodies::Bodies;
 use replica::activity::Member;
 use replica::ids::Id;
+use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
 use replica::tree::Tree;
 use replica::world_model::plain;
-use replica::kinds::sizes::Size;
 use sim::activity::carry::{Carry, GRIP_REACH, Load, node_bears, node_way, yaw_toward};
 use sim::ground::scene::{FLOOR, Surface, Xform, floors_held, slot_point, stood_on, xform_to};
 use std::collections::BTreeMap;
@@ -207,9 +207,18 @@ impl Way {
     }
 }
 
-/// What a plan was made for: the part's kind and turn in its place, the ground there, how many parts stand in the
-/// build, and the sizes of those who would do it. The same again gives the same plan.
-type Asked = (String, Quat, u64, usize, Vec<Size>);
+/// What a plan was made for. The same again gives the same plan.
+#[derive(PartialEq, Eq)]
+struct Asked {
+    /// The part's kind and turn in its place.
+    part: (String, Quat),
+    /// The ground there, and how many parts stand in the build.
+    built: (u64, usize),
+    /// The sizes of those who would do it.
+    sizes: Vec<Size>,
+    /// Where others stand on the floors there: nobody is sent to stand in them.
+    others: Vec<Vec3>,
+}
 
 /// The places of those above for each place of a build that a part is handed up to, kept while nothing changes there.
 #[derive(Default)]
@@ -477,25 +486,34 @@ impl Engine {
 
     /// Where members go to take the part over on the floors of the build: as many as it takes to hold it from where it
     /// comes level with its place to the place itself. `crew` carry it, the first two of `who` its front and back, who
-    /// stand `ends` along it from its middle; the rest of `who` go up. None where no such place is.
+    /// stand `ends` along it from its middle; the rest of `who` go up. Nobody is sent to where one who is none of the
+    /// build's `members` stands. None where no such place is.
     pub(super) fn hand_up(
         &self,
         (tree, b): (&Tree, &Bodies),
         (plan, slot): (Id, u64),
         goes: &Goes,
         (crew, ends): (usize, [i64; 2]),
-        who: &[Id],
+        (who, members): (&[Id], &[Member]),
     ) -> Option<Stations> {
-        let sizes = who.iter().map(|m| body_class(&b.runner.controller, *m));
-        let stand = tree.children(tree.handle(plan)?)?.iter();
-        let stand = stand.filter(|c| tree.node(**c).is_some_and(|n| n.slot().is_some()));
-        let asked = (
-            goes.kind.clone(),
-            goes.at.1,
-            b.town.versions.of(goes.ground),
-            stand.count(),
-            sizes.collect(),
-        );
+        let c = &b.runner.controller;
+        let parts = tree.children(tree.handle(plan)?)?.iter();
+        let parts = parts.filter(|p| tree.node(**p).is_some_and(|n| n.slot().is_some()));
+        let others: Vec<Vec3> = c
+            .bodies()
+            .filter(|m| m.linear == Vec3::ZERO && !members.iter().any(|k| k.body == m.id))
+            .filter(|m| {
+                let on = sim::index::place_of(m).0;
+                goes.decks.iter().any(|d| d.node == on)
+            })
+            .filter_map(|m| stands_on(tree, c, goes.ground, m.id).ok())
+            .collect();
+        let asked = Asked {
+            part: (goes.kind.clone(), goes.at.1),
+            built: (b.town.versions.of(goes.ground), parts.count()),
+            sizes: who.iter().map(|m| body_class(c, *m)).collect(),
+            others: others.clone(),
+        };
         self.hand_up_plans.of((plan, slot), asked, || {
             let axis = goes.load.lies_along(goes.at.1).ok()??;
             let under = ends.map(|along| {
@@ -504,7 +522,7 @@ impl Engine {
             });
             let (hands, above) = who.split_at_checked(crew)?;
             let (grips, theirs) = self.taken_at(goes)?;
-            let mut stands = Stands::on(b, goes);
+            let mut stands = Stands::on(b, goes, &others);
             let (_, got) = self.ways_in((tree, b), goes, (hands, under), |way| {
                 stands.over(way, (&grips, &theirs), crew, above)
             })?;
@@ -572,7 +590,9 @@ struct Stands<'a> {
 }
 
 impl<'a> Stands<'a> {
-    fn on(b: &'a Bodies, goes: &'a Goes) -> Self {
+    /// The places clear of `others`, who stand there.
+    fn on(b: &'a Bodies, goes: &'a Goes, others: &[Vec3]) -> Self {
+        let room = i128::from(Size::Standard.apart_mm(Size::Standard) * 1000).pow(2);
         let mut cells = Vec::new();
         for (deck, d) in goes.decks.iter().enumerate() {
             for top in &d.tops {
@@ -586,7 +606,9 @@ impl<'a> Stands<'a> {
                 for i in steps(0, x) {
                     for k in steps(1, z) {
                         let at = Vec3::new(x + i * STAND_STEP, top.y, z + k * STAND_STEP);
-                        if stood_on(std::slice::from_ref(top), at, 0) {
+                        if stood_on(std::slice::from_ref(top), at, 0)
+                            && others.iter().all(|o| off(*o, at) >= room)
+                        {
                             cells.push(Cell { deck, at });
                         }
                     }
@@ -658,8 +680,9 @@ impl<'a> Stands<'a> {
                 all.push((std::cmp::Reverse(n), gap.unwrap_or(i128::MAX), k));
             }
             all.sort_unstable();
-            let (std::cmp::Reverse(n), _, k) =
-                all.into_iter().find(|(.., k)| self.spot(*k, body).is_some())?;
+            let (std::cmp::Reverse(n), _, k) = all
+                .into_iter()
+                .find(|(.., k)| self.spot(*k, body).is_some())?;
             if n == 0 || (got.len() >= crew && n <= held) {
                 return None;
             }
@@ -667,7 +690,10 @@ impl<'a> Stands<'a> {
             feet.push(self.cells.get(k)?.at);
             held = if got.len() < crew { 0 } else { n };
             if held == way.rests.len() {
-                return got.into_iter().map(|(k, b)| self.station(way, k, b)).collect();
+                return got
+                    .into_iter()
+                    .map(|(k, b)| self.station(way, k, b))
+                    .collect();
             }
         }
         None
