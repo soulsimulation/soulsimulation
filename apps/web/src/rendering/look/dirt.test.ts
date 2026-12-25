@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { installNightLighting } from '../../WorldNightLights.ts';
 import { dirt } from './groups/dirt.ts';
-import { dirtUniforms } from './ground/dirt.ts';
+import { dirtUniforms, TRACK_MAIN } from './ground/dirt.ts';
 import { lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
 import { lookLayers } from './presets.ts';
@@ -31,9 +31,9 @@ void test('the shader text it edits is there, and six reads are the most it make
   for (const { fragmentShader } of [shader, marks]) assert.ok(!/--|\+\+(?!\s*\))|\bNaN\b|undefined/.test(fragmentShader.replace(/\/\/.*|\/\*[^]*?\*\//g, '').replace(/\bi ?\+\+/g, '')), 'numbers written into the text keep it a program');
   assert.ok(marks.vertexShader.includes('vTrack = track;')); assert.ok(marks.fragmentShader.trimEnd().endsWith('}'));
 });
-void test('a mark darkens what is under it while the look is on, and is as it was after', () => {
+void test('a mark changes what is under it, paler or darker, while the look is on, and is as it was after', () => {
   const m = new THREE.MeshStandardMaterial(), was = [m.transparent, m.blending, m.depthWrite, m.blendDst], undo = patch('dirt-tracks').enter!(m, null, {} as LookPatchContext)!;
-  assert.deepEqual([m.blendSrc, m.blendDst, m.depthWrite], [THREE.ZeroFactor, THREE.SrcColorFactor, false]); undo(); assert.deepEqual([m.transparent, m.blending, m.depthWrite, m.blendDst], was);
+  assert.deepEqual([m.blendSrc, m.blendDst, m.depthWrite], [THREE.DstColorFactor, THREE.SrcColorFactor, false], 'twice the shader times the ground'); assert.match(TRACK_MAIN, /\* 0\.5, 1\.0 \);\s*}$/, 'so one half leaves the ground as it is'); undo(); assert.deepEqual([m.transparent, m.blending, m.depthWrite, m.blendDst], was);
 });
 void test('no ground is asked for by both this and `ground`', () => {
   for (const [id, world] of Object.entries(WORLD_LOOKS)) { const r = resolveLook('full', ...lookLayers(world)); assert.ok(!(r.dirt.of.length && r.ground.of.length), id); }

@@ -9,7 +9,7 @@ import { lookMatches } from './subjects.ts';
 export const dirt = {
   /** Which things are such ground (patterns as in `subjects`); none: nothing here is drawn. */
   of: [] as string[],
-  /** Marks of wheels on it: they darken the ground they lie on instead of wearing a colour of their own. */
+  /** Marks of wheels on it: they press the ground they lie on a little paler instead of wearing a colour of their own. */
   tracks: [] as string[],
   /** Height of dents, plates, grit and pebbles; 1: as in nature. */
   relief: 1,
@@ -36,9 +36,9 @@ registerLookPatch({
     shader.fragmentShader = `${shader.fragmentShader.slice(0, end)}${TRACK_MAIN}\n}`;
     return insertShaderText(shader, 'vertexShader', '#include <common>', TRACK_VERTEX) && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', 'vTrack = track;') && insertShaderText(shader, 'fragmentShader', '#include <common>', TRACK_PARS);
   },
-  enter(m) { // what is there, times what the shader gives
+  enter(m) { // what is there, times twice what the shader gives: it can make the ground paler too
     const { transparent, depthWrite, blending, blendSrc, blendDst, blendSrcAlpha, blendDstAlpha } = m;
-    Object.assign(m, { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+    Object.assign(m, { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
     return () => { Object.assign(m, { transparent, depthWrite, blending, blendSrc, blendDst, blendSrcAlpha, blendDstAlpha }); };
   },
 });

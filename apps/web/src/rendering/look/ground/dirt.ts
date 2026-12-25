@@ -127,17 +127,17 @@ if ( uDirtHow.x > 0.0 ) {
 }`;
 export const DIRT_LIT = 'reflectedLight.directSpecular += dirtFlash * reflectedLight.directDiffuse / max( vec3( 0.02 ), diffuseColor.rgb ) * 1.6;';
 
-/** Marks of wheels, laid over the ground as ribbons (gen-mesh/desert.mesh.ts, attribute `track`): they darken what lies under them, whatever
- *  it is, as crust pressed down does. Their edge follows the dirt's own height, their walls take the sun's side, the tread is seen near by. */
+/** Marks of wheels, laid over the ground as ribbons (gen-mesh/desert.mesh.ts, attribute `track`): pressed crust, a little paler than
+ *  what lies under it, more so by a low sun, darker at the rim. Their edge follows the dirt's own height, their walls take the sun's side, the tread is seen near by. */
 export const TRACK_VERTEX = 'attribute vec3 track; varying vec3 vTrack;', TRACK_PARS = `${DIRT_PARS}varying vec3 vTrack;`;
 export const TRACK_MAIN = /* glsl */`{
   vec2 tp = vEdenNightWorld.xz; dirtDx = dFdx( tp ); dirtDy = dFdy( tp ); float tPoint = max( length( dirtDx ), length( dirtDy ) );
   float tNear = smoothstep( 0.06, 0.015, tPoint ), tHigh = 0.5, tBroken = 0.47 + 0.45 * ${slow('tp','tPoint',1.9,41)} + 0.55 * ${slow('tp','tPoint',6.3,-17)};
   if ( uDirtHow.x > 0.0 ) { tHigh = mix( 0.5, ${read('tp', CRUST_M, 0, -16, '0.0, 0.0')}.w, tNear ); }
-  float across = vTrack.x, off = abs( across ) + ( tHigh - 0.5 ) * 1.1, deep = smoothstep( 0.78, 0.38, off ) * vTrack.z * smoothstep( 0.24, 0.52, tBroken + 0.25 * ( tHigh - 0.5 ) );
+  float across = vTrack.x, off = abs( across ) + ( tHigh - 0.5 ) * 1.1, deep = smoothstep( 0.92, 0.38, off ) * smoothstep( 0.0, 0.25, vTrack.z ) * ( 0.35 + 0.65 * vTrack.z ) * mix( 0.3, 1.0, smoothstep( 0.24, 0.52, tBroken + 0.25 * ( tHigh - 0.5 ) ) );
   float rim = smoothstep( 0.62, 0.80, off ) * smoothstep( 1.0, 0.86, abs( across ) ) * vTrack.z * smoothstep( 0.24, 0.52, tBroken ), wall = smoothstep( 0.25, 0.55, off ) * smoothstep( 0.85, 0.65, off ) * sign( across ) * vTrack.z;
   float cx = dFdx( across ), cy = dFdy( across ), det = dirtDx.x * dirtDy.y - dirtDx.y * dirtDy.x; vec2 out_ = vec2( cx * dirtDy.y - cy * dirtDx.y, cy * dirtDx.x - cx * dirtDy.x ) * sign( det ); out_ /= max( length( out_ ), 1e-6 );
   float lug = smoothstep( 0.35, 0.5, abs( fract( ( vTrack.y + abs( across ) * 0.05 ) / 0.085 ) - 0.5 ) * 2.0 ) * smoothstep( 0.022, 0.007, tPoint );
-  float left = 1.0 - 0.27 * deep - 0.12 * lug * deep + 0.09 * rim - 0.22 * wall * dot( out_, normalize( uDirtSun.xz + 1e-4 ) ) * smoothstep( 0.0, 0.25, uDirtSun.y ) * tNear;
-  gl_FragColor = vec4( mix( vec3( 1.0 ), vec3( 1.0, 0.985, 0.96 ) * left, uDirtHow.x * mix( 0.4, 1.0, smoothstep( 0.14, 0.05, tPoint ) ) ), 1.0 );
+  float left = 1.0 + mix( 0.36, 0.20, smoothstep( 0.2, 0.7, uDirtSun.y ) ) * deep - 0.12 * lug * deep - 0.10 * rim - 0.22 * wall * dot( out_, normalize( uDirtSun.xz + 1e-4 ) ) * smoothstep( 0.0, 0.25, uDirtSun.y ) * tNear;
+  gl_FragColor = vec4( mix( vec3( 1.0 ), vec3( 1.0, 0.99, 0.975 ) * left, uDirtHow.x * mix( 0.8, 1.0, smoothstep( 0.14, 0.05, tPoint ) ) ) * 0.5, 1.0 );
 }`;
