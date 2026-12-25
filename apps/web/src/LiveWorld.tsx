@@ -1406,7 +1406,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(shotNamed){shotNamed.frame(past.current?.tick??null,now,shotPage);const pose=shotNamed.pose;if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot=shotNamed.said??'';}}  // #6515: a camera the shot names
       if(shotTrack&&shotPoseNow){const pose=shotPoseNow(shotTrack,past.current?.tick??null,now);if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot='track:'+shotTrack.move;}}  // #1963: a planned camera
       refreshCameraGround();
-      if(!newFollowed&&cameraGround.apply(camera,scene)>0&&!(viewing==='manual'&&context.current.manualNavigation==='free'))camera.lookAt(controls.target);  // never underground (Gene)
+      const raised=newFollowed?0:cameraGround.apply(camera,scene);  // never underground (Gene)
+      if(raised>0&&!rts.raised(raised)){if(viewing==='manual'&&context.current.manualNavigation==='free')controls.target.y+=raised;else camera.lookAt(controls.target);}  // your camera: the pivot rises with the eye, the view does not turn
       if(context.current.cameraMode==='manual'&&expansion?.group.visible)constrainOfficeGuardCamera(camera,controls.target,officeGuardFrom,expansion.officeGuards);
       authoredBoundaries.bind(publication);if(context.current.cameraMode==='manual')authoredBoundaries.constrain(camera,controls.target,officeGuardFrom,at.tick);
       if(shotMode){const pin=shotPin();if(pin){controls.target.fromArray(pin.at);camera.position.fromArray(pin.eye);camera.up.set(0,1,0);camera.lookAt(controls.target);}}  // lookrace: a look's camera is held exactly until the capture
