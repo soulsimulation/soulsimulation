@@ -71,7 +71,7 @@ struct Met {
     ended: [Option<(i64, Progress)>; 2],
 }
 
-/// Two of `size` walk over the deck toward each other, each from 2 m before it to 2 m beyond, the second `lead` µm nearer.
+/// Two of `size` walk over the deck toward each other, each from 5 m before it to 5 m beyond, the second `lead` µm nearer.
 fn meet(piece: i64, size: Size, lead: i64, say: bool) -> Met {
     let (mut t, nodes) = town_of(
         import_eden::load(&deck(piece)).expect("loads"),
@@ -107,8 +107,8 @@ fn meet(piece: i64, size: Size, lead: i64, say: bool) -> Met {
         c.controller.add_built(humanoid(), body, build).expect("added");
         c.start(who, route(&legs, SPEED, TICK)).expect("walks");
     };
-    put(&mut c, &mut t, id(1), -2 * M, long + 2 * M);
-    put(&mut c, &mut t, id(2), long + 2 * M - lead, -2 * M);
+    put(&mut c, &mut t, id(1), -5 * M, long + 5 * M);
+    put(&mut c, &mut t, id(2), long + 5 * M - lead, -5 * M);
     let both = 2 * size.radius_mm() * 1000;
     let mut was = (at(&c, id(1)), at(&c, id(2)));
     let mut met = Met {
