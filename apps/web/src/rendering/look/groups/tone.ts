@@ -68,6 +68,13 @@ const TRUE_SKIN = /* glsl */`{
 			gl_FragColor.rgb = ( full + ( ${TOOK_GLSL} ) ) / toneMappingExposure;
 		}
 	}`;
+/** The red that comes through skin where the sun just grazes it is drawn as strong whatever grazes it: moonlight made an arm glow orange.
+ *  By night, in light that is not warm, the same brightness comes through in moonlit skin's own near grey. */
+export const SKIN_GLOW = 'reflectedLight.directDiffuse+=diffuseColor.rgb*vec3(.15,.05,.02)*term;', MOON_GLOW = 'vec3( 0.086, 0.065, 0.06 )', GLOW_TURNS = 'uToneNight * smoothstep( 0.42, 0.68, lit.b / max( lit.r, 1e-4 ) )';
+const TRUE_GLOW = `{
+		vec3 lit = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) / max( diffuseColor.rgb, vec3( 1e-3 ) );
+		reflectedLight.directDiffuse += diffuseColor.rgb * mix( vec3( 0.15, 0.05, 0.02 ), ${MOON_GLOW}, ${GLOW_TURNS} ) * term;
+	}`;
 const CHUNK = '#include <tonemapping_fragment>', ENCODE = '#include <colorspace_fragment>';
 const asks = ({ tone: k }: LookRecord) => [CURVES[k.curve] ?? '', k.veil > 0 ? 'veil' : ''];
 /** Where the curve goes in a material's text: three's own place; in a hand-written shader that stands in the scene's fog
@@ -88,6 +95,6 @@ registerLookPatch({
     if (!insertShaderText(shader, 'fragmentShader', at, `#ifdef TONE_MAPPING\n${before}\n${text}\n#endif`, 'before')) return false;
     if (curve && at === CHUNK) insertShaderText(shader, 'fragmentShader', CHUNK, '#undef toneMapping');
     if (veiled) shader.fragmentShader = `uniform float uToneVeil;\n${shader.fragmentShader}`;
-    if (skin) shader.fragmentShader = `uniform float uToneNight;\n${shader.fragmentShader}`;
+    if (skin) shader.fragmentShader = `uniform float uToneNight;\n${shader.fragmentShader.replace(SKIN_GLOW, TRUE_GLOW)}`;
   },
 });
