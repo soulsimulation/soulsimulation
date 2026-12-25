@@ -371,8 +371,9 @@ impl Seek {
         self.since += 1;
         #[cfg(test)]
         if std::env::var("TRACE").is_ok() {
+            let left = self.left(self.tried[k].pose, self.tried[k].next);
             let t = &self.tried[k];
-            println!("try {k}: at {:?} yaw {} gone {} back {} next {} left {:?} came {:?}", t.pose.at.map(|v| v / 1000), t.pose.yaw / 1000, t.gone / 1000, t.back, t.next, self.left(self.tried[k].pose, self.tried[k].next), self.came);
+            println!("try {k}: at {:?} yaw {} gone {} back {} next {} left {:?} came {:?}", t.pose.at.map(|v| v / 1000), t.pose.yaw / 1000, t.gone / 1000, t.back, t.next, left, self.came);
         }
         let way = if self.there(self.tried[k].pose) {
             self.way(k, Vec::new())
