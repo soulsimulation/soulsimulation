@@ -299,8 +299,9 @@ vectors in the entry's own frame, added to the grip's `at_mm`; the vectors sum t
 `[[-100, 0, 0], [100, 0, 0]]` puts the hands across a crossbar while keeping the named grip at its center. Each vector
 must convert to signed micrometres without overflow. Two zero vectors put both hands at the grip's own point: the grip
 takes one hand, any other takes two, and each carrier of a lift or a take needs that many free (`hands-full` otherwise,
-[#8800](https://github.com/soulsimulation/soulsimulation/issues/8800)). A malformed pair or a pair on a point whose role is not `grip`
-is refused. The canonical point value stores the pair at key 7, so changing it changes the entry hash; omission
+[#8800](https://github.com/soulsimulation/soulsimulation/issues/8800)). A malformed pair or a pair on a point whose role is neither `grip` nor `hand_over`
+is refused. A point's `role` may be `hand_over` too: where only a member apart from the crew takes the load on its way
+(below, #9142). The canonical point value stores the pair at key 7, so changing it changes the entry hash; omission
 preserves the old point bytes and fallback contacts. These authored offsets govern lying carry grips; the existing
 standing and raise contacts keep their own geometry. Both hands of an authored pair must be within each carrier's reach
 wherever the world admits the crew; default contacts are judged at their middle, as the load's own places are made.
@@ -384,14 +385,24 @@ standing reach above its feet. No carrier is exempt, at any step:
   is blocked, it tries one first leg that also aligns the node's position and turn to the slot's lengthwise line at
   its current longitudinal position, then slides level along that line. The first leg takes time even when it only
   turns, and both hands of every carrier remain within reach while the carriers stand. A reach, support or
-  carrier-walk refusal does not select another path. Both legs are checked against everything fixed on the ground at the part's own
+  carrier-walk refusal does not select another path, but where members apart from the crew stand on the level it goes to
+  (below). Both legs are checked against everything fixed on the ground at the part's own
   height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
   carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
   (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from
   then on and another carrier holds it to the end (`part.unheld`). A member apart from the crew (a role with
   `crew: false`, on the level the part comes to) takes a grip nobody holds once it reaches one, and counts as a
   holder from then on: the way is judged whole, tick by tick, and is admitted when at every tick as many hold the
-  part as its crew, or it rests on a fixed part and one holds it (#9131). Once a carrier lets go on the slide, the
+  part as its crew, or it rests on a fixed part and one holds it (#9131). A `hand_over` point is where only such a
+  member takes the part: no carrier holds it there, and it moves no carrier's grip or place. A long or wide part has
+  two near each end, so two can take its end while its carrier still holds the middle of it (#9142). Where the way straight up is not
+  held so, the part goes up in steps: to just over its carriers' heads, in level as far as each of them reaches it and
+  it is clear, up to the slot's height, where the members apart take it over, and in level. What decides is the part's
+  size, the reach of those who hold it and the opening, so a crate goes onto a stage by it as a sheet onto a floor. The
+  place a refusal names to put it from is then one it is held from the whole way, with room for a walk's end where there
+  is any. Where there is no such place with those members where they stand, it names none for the crew: `it is held the
+  whole way from no place beside it`, and its next step says where they are to stand: by the grips as the part comes up on
+  their level, and on to its slot. Once a carrier lets go on the slide, the
   world walks it 0.6 m off the part's line, to a side it can stand on, before the carrier walking the part in comes
   that near, so the two never end in one place (`part.way-blocked`, naming it, when neither side is ground or there
   is no time). A part held across its
