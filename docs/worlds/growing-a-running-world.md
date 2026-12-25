@@ -26,19 +26,19 @@ What it holds to:
   somebody raised at the edge has no step behind it. The land goes in pieces of about 96 tiles, so that no edit takes
   the world longer than a step.
 - **Kinds.** A world takes things of the kinds it pins. A kind it lacks that no library entry gives, or a building that
-  could not hold its floors there, comes as a kind of the extension's own (`<name>:road`); it looks the same, and borrows
-  the entry of the kind it stands for, so a bus finds its road. What goes on a course of its own (a bus, a train) is sent
-  whole in the last edit; `on_the_way` in the answer counts it and says why one stands. A library kind that the world lacks comes with a release
-  (`extend.kind-missing`).
+  could not hold its floors there, comes as a kind of the extension's own (`<name>:road`); it looks the same, and
+  borrows the entry of the kind it stands for, so a bus finds its road. What goes on a course of its own (a bus, a
+  train) is sent whole in the last edit; `on_the_way` in the answer counts it and says why one stands. A library kind
+  that the world lacks comes with a release (`extend.kind-missing`).
 - **Looks.** What a template draws by definitions of its own (`define`) comes with them in one edit (`looks_of_its_own`).
   With `--colours` the palette is set in the same edit, first of all: one that the world's version has not is refused by
   name before anything stands, and comes with a release.
 - **Far from the middle.** No floor or box of a thing is over 2 km across: more is refused (`edit.shape-too-large`). Where
   a road, a fence or a pier lies does not matter. Draw a longer road as two, and leave out the floors of wide painted
   ground as below.
-- **One house's floors an edit.** With two new ones in an edit the world builds all its walking ground again, which takes
-  a large world longer than an edit may wait. So a town of 300 houses and roads takes about 500
-  edits, some eight minutes.
+- **One house's floors an edit.** With two new ones in an edit the world builds all its walking ground again, which
+  takes a large world longer than an edit may wait. So a town of 300 houses and roads takes about 500 edits, some eight
+  minutes.
 - **Left out.** A template may hold things that stand in each other, as a chair within its table's parasol. An edit may
   not place those (`edit.overlaps-thing`): `make --without <what holds it>/<kind>` leaves them out and counts them. The
   same for the floors of painted ground (`--without eden:ground_paint/eden:floor`): 15 mm high, and as wide as the paint.
@@ -48,6 +48,6 @@ What it holds to:
   newest and no Soul stands on the new land; it says who does. The creator's client remembers the names of its newest
   256 edits; past them `undo` goes one edit at a time and looks after each: one that was somebody's own, made while the
   extension was sent, is put back, and it stops there. An undo that was cut short goes on with `--on`. `back` knows the
-  things by the names the extension gave them. It takes those away and leaves the land, since no edit removes tiles, and the
-  backdrop, the looks and the records of its kinds; what somebody put in one of its houses goes with the house, so that
-  is listed first.
+  things by the names the extension gave them. It takes those away and leaves the land, since no edit removes tiles, and
+  the backdrop, the looks and the records of its kinds; what somebody put in one of its houses goes with the house, so
+  that is listed first.
