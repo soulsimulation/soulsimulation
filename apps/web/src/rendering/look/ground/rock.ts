@@ -12,7 +12,7 @@ export function noise3(x: number, y: number, z: number, s: number): number {
 }
 const NEXT = [13, 4, 10, 12, 14, 16, 22, 1, 3, 5, 7, 9, 11, 15, 17, 19, 21, 23, 25, 0, 2, 6, 8, 18, 20, 24, 26];
 /** What a break leaves: each piece of the surface tilts a way of its own, with a low step to the next. */
-function broken(x: number, y: number, z: number, s: number): number {
+export function broken(x: number, y: number, z: number, s: number): number {
   const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z); let near = 9, A = 0, B = 0, C = 0, D = 0;
   const u = x - i, v = y - j, w = z - k;
   for (const c of NEXT) { // its own cell first: most of the others are farther off than what that one holds

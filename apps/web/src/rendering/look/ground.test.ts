@@ -8,6 +8,7 @@ import { patience, Still } from './ground/still.ts';
 import { CLASSES, footShade, hash, STEP, stoneGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, chip, cleft, faceOf, farTriangles, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
+import { bedsOf, layeredWork } from './ground/layered.ts';
 import { finish, FOOT, lumpGeometry, rockGeometry, rockTriangles, rockWork } from './ground/rock.ts';
 import { AROUND, CUTS, RockFeet, rockFeet } from './ground/rock-foot.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
@@ -130,6 +131,17 @@ void test('a thin plate at the foot of a rock that stands alone is left out, and
   assert.ok(restone(both, [], 4000).boundingBox!.max.z > 1.5, 'in a field of stones what lies on the ground stays');
   const on = new THREE.BufferGeometry(), low = rock.clone(); on.setAttribute('position', new THREE.Float32BufferAttribute([...low.attributes.position.array, ...plate.clone().scale(1, 0.4, 1).translate(0, 1.5, -1.6).attributes.position.array], 3));
   assert.equal(bodiesOf(on).length, 2); assert.equal(restone(on, [], 4000).boundingBox!.max.y, restone(low.toNonIndexed(), [], 4000).boundingBox!.max.y, 'a plate that lies on another body is left out everywhere: broken anew it would hang there');
+});
+void test('a rock that lies singly is a pile of broad beds of its own: closed below, wider than high, no side of it like a trunk, and its two pieces have the same beds', () => {
+  let steps = 0; for (const seed of [3, 88, 401, 717]) {
+    const reach = Array.from({ length: 32 }, (_, k) => 1.1 - 0.2 * Math.abs(Math.sin(k / 32 * Math.PI * 2))), whole = 0.8, ends = bedsOf(seed, whole); assert.ok(ends.length > 1 && ends.length < 5 && Math.abs(ends[ends.length - 1] - whole) < 1e-9);
+    const g = finish(layeredWork(seed, { reach, top: 0.6, ground: -0.2, deep: 0.55, whole }, 5000)), p = g.attributes.position, q = g.attributes.normal, i = g.index!, a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(); assert.ok(i.count / 3 > 2500 && i.count / 3 < 6500, `${i.count / 3}`);
+    let holds = 0; for (let t = 0; t < i.count; t += 3) { a.fromBufferAttribute(p, i.getX(t)); b.fromBufferAttribute(p, i.getX(t + 1)); c.fromBufferAttribute(p, i.getX(t + 2)); holds += a.dot(b.cross(c)) / 6; } assert.ok(holds > 0.5, `its outside is outside: ${holds}`);
+    for (let v = 0; v < p.count; v++) { a.fromBufferAttribute(p, v); assert.ok(Number.isFinite(a.x + a.y + a.z) && Math.abs(b.fromBufferAttribute(q, v).length() - 1) < 1e-3); for (let k = 0; k < 32; k++) assert.ok(a.x * Math.cos(k / 16 * Math.PI) + a.z * Math.sin(k / 16 * Math.PI) <= reach[k] + 1e-6, 'nobody meets what was not there'); }
+    // at half its height some side lies back a hand or more from the ground's outline: the beds end in different places
+    const at = (y: number) => { let far = 0; const out: number[] = []; for (let k = 0; k < 32; k++) { far = 0; for (let v = 0; v < p.count; v++) if (Math.abs(p.getY(v) - y) < 0.1) far = Math.max(far, p.getX(v) * Math.cos(k / 16 * Math.PI) + p.getZ(v) * Math.sin(k / 16 * Math.PI)); out.push(far); } return out; }, low = at(-0.2), high = at(0.55); if (Math.max(...low.map((v, k) => v - high[k])) > 0.12) steps++;
+  }
+  assert.ok(steps > 2, `${steps} of 4`);
 });
 void test('a rock is one sheet without a fold: seen from the middle of its foot, no part hides another; and its foot goes straight down', () => {
   for (const [seed, size] of [[3, [2.2, 2, 1.8]], [15, [1.75, 1.9, 0.94]], [22, [3, 0.6, 2.2]]] as const) {

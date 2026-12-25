@@ -84,7 +84,7 @@ const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust
 export function stoneMaterial(reach: number, near?: { eye: { value: THREE.Vector4 }; fine: boolean }): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0 }); m.name = 'look ground stone';
   m.onBeforeCompile = (shader) => {
-    const { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMix, uGroundSand, uGroundSun, uGroundDusty } = groundUniforms; Object.assign(shader.uniforms, shared, { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMix, uGroundSand, uGroundSun, uGroundDusty, uGroundBase: landBase }, near ? { uStoneNear: near.eye } : {});
+    const { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMix, uGroundSand, uGroundSun, uGroundDusty, uGroundMore } = groundUniforms; Object.assign(shader.uniforms, shared, { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMix, uGroundSand, uGroundSun, uGroundDusty, uGroundBase: landBase, uGroundMore }, near ? { uStoneNear: near.eye } : {});
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${near ? 'uniform vec4 uStoneNear;' : ''}varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec3 vStoneHigh; attribute vec3 stoneOwn; attribute vec4 stoneKind;'}`);
     if (!reach) shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
 vStoneOwn = stoneOwn; vStoneKind = stoneKind.xy; vStoneHigh = vec3( stoneKind.zw, 0.0 );
@@ -100,7 +100,7 @@ vStoneAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;
     else shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( ${(reach * 0.72).toFixed(2)}, ${reach.toFixed(2)}, distance( cameraPosition, o ) ); transformed *= s; vStoneAt = o.xz; vStoneOwn = position; vStoneKind = fract( o.xz * 7.31 ); }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec3 vStoneHigh;'} uniform vec3 uStoneDust;
-uniform sampler2D uGroundColour, uGroundField; uniform vec4 uGroundRegion, uGroundOwn, uGroundMix; uniform vec3 uGroundSand; uniform float uGroundBase;${reach ? ` uniform vec3 uGroundSun; uniform float uGroundDusty;${DUSTY}` : ''}
+uniform sampler2D uGroundColour, uGroundField; uniform vec4 uGroundRegion, uGroundOwn, uGroundMix, uGroundMore; uniform vec3 uGroundSand; uniform float uGroundBase;${reach ? ` uniform vec3 uGroundSun; uniform float uGroundDusty;${DUSTY}` : ''}
 ${GROUND_TINT}
 /** The dust here is that of the ground here: red on what lies in red soil, tan out in the open, and as bright as the ground is, with
  *  as much dark sand in it as lies there in the mean and trodden where that is; and how high the ground lies. */
@@ -158,11 +158,13 @@ float groundDusty = 1.0; vec3 groundToSun = vec3( 0.0 ); { vec3 sN = inverseTran
     dusty = 0.6 * smoothstep( 0.18, 0.90, 0.9 * up + 0.60 * broad + ( 0.25 + 0.45 * smoothstep( 0.1, 0.6, up ) ) * less + 0.90 * low + 1.10 * vStoneHigh.y );
     dusty = much * max( dusty, smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ).x - 0.5 ) * 0.8 ) );
   } else {
-    dusty = smoothstep( 0.42, 0.98, up + 0.20 * less + 0.3 * low + 0.7 * torn );
+    dusty = smoothstep( 0.50, 0.98, up + 0.20 * less + 0.3 * low + 0.35 * torn ) * ( 0.55 + 0.45 * smoothstep( -0.20, 0.30, broad + less ) ); // a thin coat that lets the stone through, not a cap
     dusty = much * max( dusty, 0.6 * smoothstep( 0.45, 0.80, vStoneHigh.y + torn ) * smoothstep( -0.35, 0.10, up ) );
   }
-  float foot = 0.95 * ( 1.0 - smoothstep( 0.04, 0.40, high + 0.46 * broad + 0.26 * less - 0.16 * low + ( vStoneHigh.z > 0.5 ? 0.0 : 0.30 * torn ) ) ); // sand blown against it, thinning upwards, in tongues
-  stoneFromSand = 1.3 * exp( - max( 0.0, high ) / 0.7 ) * dust / max( 0.02, max( dust.r, max( dust.g, dust.b ) ) );
+  // sand blown against it, thinning upwards, in tongues; on one that lies singly only where the wind meets it
+  float met = vStoneHigh.z > 0.5 ? 1.0 : smoothstep( -0.1, 0.8, - dot( inverseTransformDirection( normal, viewMatrix ).xz, uGroundMore.yz ) );
+  float foot = 0.95 * ( 1.0 - smoothstep( 0.04, 0.12 + 0.28 * met, high + ( 0.25 + 0.75 * met ) * ( 0.46 * broad + 0.26 * less - 0.16 * low + ( vStoneHigh.z > 0.5 ? 0.0 : 0.30 * torn ) ) ) );
+  stoneFromSand = 0.8 * exp( - max( 0.0, high ) / 0.7 ) * mix( vec3( 0.75 ), dust / max( 0.02, max( dust.r, max( dust.g, dust.b ) ) ), 0.55 );
   float field = vStoneHigh.z > 0.5 ? 1.0 : 0.4; // no stone has one colour; one seen from near is all but of one
   diffuseColor.rgb *= ( 1.0 + 0.45 * field * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), field * smoothstep( -0.1, 0.2, less + 0.6 * broad ) );
   diffuseColor.rgb *= clamp( 1.0 - 0.25 * max( 0.0, vStoneHigh.y ) - 0.40 * smoothstep( 0.55, 1.0, - vStoneHigh.y ) * ( 0.8 + 1.2 * less ), 0.5, 1.0 ); // worn edges are bare and dark`}
