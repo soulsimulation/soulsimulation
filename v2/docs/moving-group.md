@@ -184,6 +184,10 @@ there is room at that moment. Only when that is refused does its leave wait whil
 their hands, and no standing part is on its way down. Until then the build begins only what braces it, and one whose
 hands are free leaves at once. After a minute with nothing in hand between two parts brought in, laying it down is asked
 again; refused for ten seconds, the build goes on once more.
+One who is no carrier and holds a load up on its way between two levels waits as well where too few would hold the load
+without it (`member.leave-holding`, #9142): the load goes back with it still holding, and it is out once the crew has
+its load again. Where those who hold it up there are gone another way, or the way back stays blocked, the load comes
+down from where it is, as after a restart.
 Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
 taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
 on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and
@@ -194,7 +198,9 @@ That is said only while the crew moves: a walk back that stands still for 3 s sa
 A crew that is not walked back says why, by the rule's own name, and what would end it: somebody stands where the
 load lay (`edit.would-bury`; it is carried back once that place is free), or it would not rest there either (the
 set-down's own refusal, such as `carry.unbalanced`). A request that runs out quotes the last of these.
-No other place is searched: with none, or once the way or the place is no longer as checked, the crew holds as before.
+No other place is searched for a leave: with none, or once the way or the place is no longer as checked, the crew holds
+as before. In a joined build a crew of two carries its part aside once no leave waits any more (#9242,
+[group builds](../../docs/architecture/group-builds-v1.md)); once it lies there, one who asks again leaves at once.
 The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
 part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
 stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was

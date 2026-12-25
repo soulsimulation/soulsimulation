@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import { lampClusters, VolumeFill, volumeGrid, type LampCluster, type VolumeLamp } from '../light-volume.ts';
+import { placedFiles, placedOver } from '../placed-files.ts';
 import { ShellMask, type ShellPart } from '../shell-mask.ts';
 import { lightKey, publishedLights, shareNightLights, type NightShare } from '../../../WorldNightLights.ts';
 import { lookMatches } from './subjects.ts';
@@ -117,8 +118,12 @@ function shellParts(meshes: readonly THREE.Mesh[]): ShellPart[] {
     });
   });
 }
-/** Names the shell as it stands, so that another one, or the same one moved, is worked out again. */
-const shellKey = (meshes: readonly THREE.Mesh[]) => meshes.map((m) => `${m.geometry.uuid}:${(m as THREE.InstancedMesh).count ?? 1}:${m.matrixWorld.elements.map((e) => e.toFixed(2))}`).sort().join(' ');
+/** Names the shell as it stands, so that another one, or the same one moved, is worked out again; not which level of
+ *  detail of a file is drawn. */
+export function shellKey(meshes: readonly THREE.Mesh[]): string {
+  const files = placedFiles(), where = (o: THREE.Object3D) => o.matrixWorld.elements.map((e) => e.toFixed(2)).join();
+  return [...new Set(meshes.map((m) => { const over = placedOver(files, m); return over ? `${files.get(over)!.uuid}:${(Array.isArray(m.material) ? m.material : [m.material]).map((x) => x.name)}:${where(over)}` : `${m.geometry.uuid}:${(m as THREE.InstancedMesh).count ?? 1}:${where(m)}`; }))].sort().join(' ');
+}
 
 function show(fill: VolumeFill, box: NonNullable<LookFrameContext['record']['subjects']['box']>, push: number) {
   const { nx, ny, nz, dx, dy, dz } = fill.grid, texture = new THREE.Data3DTexture(fill.half as Uint16Array<ArrayBuffer>, nx, ny, nz);
@@ -167,10 +172,10 @@ registerLookFrame({
     const until = now + (shot ? Infinity : FILL_MS);
     if (look) {
       const shell: THREE.Mesh[] | undefined = v.shell.length ? [] : undefined, all = findLamps(scene, record, shell), key = shell?.length ? shellKey(shell) : '';
-      if (key !== shellFound || !shell?.length) { shellFound = key; walls = null; if (shell?.length) building = new ShellMask(box, volumeGrid(box, v.cell), shellParts(shell), v.seal); }
+      if (key !== shellFound || !shell?.length) { shellFound = key; if (shell?.length) building = new ShellMask(box, volumeGrid(box, v.cell), shellParts(shell), v.seal); else walls = null; } // the old one holds until then
       if (!building && !day) refill(all, record, box);
     }
-    if (building?.step(until - performance.now())) { if (building.closed) walls = building; building = null; found = ''; if (!day) refill(findLamps(scene, record), record, box); }
+    if (building?.step(until - performance.now())) { walls = building.closed ? building : null; building = null; found = ''; if (!day) refill(findLamps(scene, record), record, box); }
     if (day) return;
     if (filling?.fill.step(until - performance.now())) {
       show(filling.fill, box, v.push); lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
