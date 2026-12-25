@@ -1905,9 +1905,7 @@ fn i10541_a_newer_edit_is_undone_after_the_one_it_was_about() {
     let moved = standing(&w)[0];
     let r = w.undo_of(town).expect("undone");
     assert_eq!(facts(&r), [(house, Fact::There)]);
-    let undone = w.history.undone[0].first;
-    w.redo_of(undone).expect("redone");
-    let town = standing(&w)[0];
+    assert!(standing(&w).contains(&town), "all of it stayed");
     w.undo_of(moved).expect("undone");
     let node = Ref::Node(thrown);
     w.edit(vec![Op::Remove { node }], None);
