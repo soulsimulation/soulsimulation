@@ -226,6 +226,7 @@ export class GodWorldLiving {
   private paintedShare:NightShare|null=null;
   /** The height of each pool's own lamp, in the order of `sourcePools`; and whether the painted map has the bases the roof
    *  rule needs (`roofBases`): they are worked out at night only. */
+  /** How high each pool's lamp hangs: at least a metre over its foot, so a lantern set down on a deck still lights that deck. */
   private poolTops:number[]=[];
   private based=false;
   /** Has the world a light on an upper storey? Null until every light's floor is known; once true it stays so for the visit. */
@@ -297,8 +298,8 @@ export class GodWorldLiving {
       for(const e of entries){const [dx,dy,dz]=e.at,x=p.x+(dx*c+dz*s)*p.s,z=p.z+(-dx*s+dz*c)*p.s,y=p.y+dy*p.s,old=this.sourceHalos[e.halo],pool=this.sourcePools[e.index];
         if(!old||!pool||Math.abs(x-old[0])+Math.abs(y-old[1])+Math.abs(z-old[2])<.00001)continue;
         const base=(this.layer.groundPeek?.(x,z)??this.layer.groundAt(x,z))??0;
-        pool.x=x;pool.z=z;pool.base=base;this.poolTops[e.index]=y;roofed??=this.roofed;
-        this.patterns?.moveSource(this.paintedAt[e.index]??-1,x,z,roofed?poolBase(this.peek,x,z,base,pool.halo??pool.radius,y):base);
+        const top=Math.max(y,p.y+1);pool.x=x;pool.z=z;pool.base=base;this.poolTops[e.index]=top;roofed??=this.roofed;
+        this.patterns?.moveSource(this.paintedAt[e.index]??-1,x,z,roofed?poolBase(this.peek,x,z,base,pool.halo??pool.radius,top):base);
         const at:HaloSource=[x,y,z,old[3],old[4],old[5],old[6],old[7]];this.sourceHalos[e.halo]=at;moves.push({index:e.halo,at});
       }
     }
@@ -432,7 +433,7 @@ export class GodWorldLiving {
         const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
         const pattern = light.pattern ?? (flame ? 'flicker' as const : undefined);
         const phase = lightPhase(e.id, i, lights.length, pattern);
-        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: fire ? 1.1 : POOL_LAMP, color: light.color ?? '#ffe9c4', halo: range * POOL_HALO * this.pools.radius, pattern, phase }; sources.push(pool); tops.push(p.y + (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
+        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: fire ? 1.1 : POOL_LAMP, color: light.color ?? '#ffe9c4', halo: range * POOL_HALO * this.pools.radius, pattern, phase }; sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {

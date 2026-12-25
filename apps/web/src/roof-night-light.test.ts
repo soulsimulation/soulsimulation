@@ -54,6 +54,15 @@ test('a world with a light on an upper storey is left as it was, and by day noth
   assert.deepEqual(w.found.map((s) => [s.layer ?? 0, s.base]), [[0, 0], [1, 3]]); assert.equal(w.bases(), null, 'no base is lifted'); assert.ok(w.asked < 8, `${w.asked} ground questions`);
   const day = world([{ def: lamp }], (x) => x, 1); assert.ok(day.asked < 8, `${day.asked} by day`); assert.ok(day.night() >= 16, 'asked when night falls'); assert.equal(day.night(), 0, 'and once');
 });
+test('a carried lantern set down on a deck 3 m up lights that deck, found there or brought there; the roof over it stays dark', () => {
+  const lantern = { tags: ['recorded-item'], components: { light: { at: [0, 0.17, 0], range: 4 } } }, obj = new THREE.Group(), moving = new Set(['l']);
+  const model = { entities: new Map([['l', { id: 'l', def: 'lantern' }]]), state: {}, constants: { extent: 100 }, ground: () => ({ extent: [-100, -100, 100, 100] }), resolvedDef: () => lantern, worldPose: () => ({ x: 0, y: 0, z: 0, yaw: 0, s: 1 }) };
+  const living = () => new GodWorldLiving({ active: true, seq: 1, group: new THREE.Group(), model, groundAt: () => 0, movingLights: () => moving, lightObject: () => obj } as never);
+  const base = (w: GodWorldLiving) => (w as unknown as { roofBases(): number[] }).roofBases()[0], lit = (b: number) => { assert.ok(kept(3 - b, 1) > 0.999, `the deck, from ${b}`); assert.equal(kept(6.5 - b, 1), 0, 'a roof over it'); };
+  const carried = living(); carried.update(1000, 0); assert.equal(base(carried), 0, 'on the ground as before');
+  obj.position.set(4, 3, 0); carried.update(1016, 0); lit(base(carried)); carried.dispose();
+  const found = living(); found.update(1000, 0); lit(base(found)); found.dispose();
+});
 /** A page that asks one floor a frame: ground lamps, and lamps standing on a slab 3 m up. */
 const streamed = (t: { mock: { method(o: object, k: string, f: () => number): unknown } }, all: [string, number, number][], slab: boolean, drawn = (_: string) => true) => {
   let clock = 0, now = 1000; t.mock.method(performance, 'now', () => clock += 4);
