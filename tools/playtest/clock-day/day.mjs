@@ -89,7 +89,14 @@ async function run(o) {
   for (const h of HOMES) {
     const [where, y] = h.in ? [await floorOf(h.in, h.level), h.at[1]] : [ground, 0], x0 = h.at[0], z0 = h.at.at(-1);
     let got = null, at;
-    for (let i = 0; i < 12 && !got?.ok; i++) { at = [x0 + (i ? roll() * 2 - 1 : 0), y, z0 + (i ? roll() * 2 - 1 : 0)].map((v) => +v.toFixed(2)); got = await god('place', KIND, '--in', where, '--at', at.join(',')); }
+    for (let i = 0; i < 20 && !got?.ok; i++) {
+      at = [x0 + (i ? roll() * 2 - 1 : 0), y, z0 + (i ? roll() * 2 - 1 : 0)].map((v) => +v.toFixed(2));
+      got = await god('place', KIND, '--in', where, '--at', at.join(','));
+      if (!got.ok) continue;
+      // one put where the world finds it no open ground (its own words, field 113) lives elsewhere
+      const now = ((await god('describe', got.names[1])).fields ?? {})['113'] ?? [], no = now.find(([k]) => k === 8)?.[1];
+      if (no) { ev('elsewhere', { say: h.say, at, no }); await god('remove', got.names[1]); got = { ok: false, no }; }
+    }
     ev('placed', { say: h.say, at, in: where, ok: !!got.ok, id: got.names?.[1] ?? null, ...(got.ok ? {} : { got }) });
     if (!got.ok) throw Error(`nothing is placed at ${h.say}`);
     things.push({ id: got.names[1], say: h.say, at, ground: !h.in });

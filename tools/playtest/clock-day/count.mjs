@@ -24,7 +24,7 @@ export function hour({ from, to }, { a, b, walks, events, things }) {
   const solid = A.flatMap((l) => l.in_solid), met = A.flatMap((l) => l.met), w = walks.filter((x) => inIt(x.wall)), no = {};
   for (const x of w) if (!x.ok) no[x.code ?? 'unknown'] = (no[x.code ?? 'unknown'] ?? 0) + 1;
   return { from, to, minutes: A.length, things: things.length, walking: Object.values(walked).filter((d) => d > 1000).length, still: Object.values(late).filter((d) => d > 300).length,
-    least: Math.min(...Object.values(walked), Infinity), most: Math.max(...Object.values(walked), 0), standing: things.filter((t) => !((walked[t.id.replace(/-(\d+)$/, '.$1')] ?? walked[t.id] ?? 0) > 1000)).map((t) => t.say),
+    least: Math.min(...Object.values(walked), Infinity), most: Math.max(...Object.values(walked), 0), standing: things.filter((t) => !((walked[t.id.replace(/-(\d+)$/, '.$1')] ?? 0) > 1000)).map((t) => t.say),
     solid: solid.filter((e) => e.deep > RIM), rim: solid.filter((e) => e.deep <= RIM).length, nearest: Math.min(...A.map((l) => l.nearest_mm ?? Infinity)), water: sum(A, (l) => l.water.length), jumps: A.flatMap((l) => l.jumps), gaps: sum(A, (l) => l.gaps), late: sum(A, (l) => l.late),
     met, inside: met.filter((e) => e.inside), soulsWent: sum(A, (l) => sum(Object.values(l.souls))), walks: w.filter((x) => x.ok).length, no,
     both: both.length, other: other.map((l) => l.m), errors: [...A, ...b.filter((l) => inIt(middle(l)))].flatMap((l) => l.errors.map((e) => `${l.name}: ${e}`)), events: events.filter((e) => inIt(e.wall) && ['restart', 'restarted', 'viewer-ended', 'world-ended', 'down'].includes(e.ev)) };
