@@ -1,0 +1,22 @@
+# Trial, never merged: the page's ground tests with more cases, and each part of a change taken out in turn.
+name: trial-rd-land-unit
+on: { push: { branches: [trial/rd-land-unit] } }
+permissions: { contents: read }
+concurrency: { group: trial-rd-land-unit, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.cache/sim-assets, key: "sim-assets-${{ hashFiles('tools/assets/manifest.json') }}", restore-keys: sim-assets- }
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: bash .local/rd/unit.sh
