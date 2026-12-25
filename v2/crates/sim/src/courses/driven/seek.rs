@@ -837,7 +837,10 @@ impl Stand {
                     return Some(None);
                 }
             } else {
-                let has = (0..360_000).step_by(15_000).filter(|yaw| room(*yaw)).count();
+                let has = (0..360_000)
+                    .step_by(15_000)
+                    .filter(|yaw| room(*yaw))
+                    .count();
                 match (has, has > 0 && self.beyond(at)) {
                     (0, _) => {}
                     (24, false) => return Some(Some(at)),
