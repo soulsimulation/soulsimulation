@@ -267,8 +267,8 @@ registerMesh({
     const obj = proto.clone(true); obj.userData = { ...proto.userData };
     // W2: flame parts burn (fx/flames.ts); not on a building site. A fire lit by hand catches (entry 22); entry 33: only
     // when this viewer saw it out before (a fire already burning when a viewer arrives burns at full); a torch smokes.
-    const hand = ctx.def.tags.includes('hand-operated'), lit = ctx.entity.state?.on === true, catchUp = hand && lit && wasOut.get(ctx.entity.id) === true;
-    if (hand) wasOut.set(ctx.entity.id, !lit);
+    const hand = ctx.def.tags.includes('hand-operated'), lit = ctx.entity.state?.on === true, catchUp = hand && lit && !ctx.preview && wasOut.get(ctx.entity.id) === true;
+    if (hand && !ctx.preview) wasOut.set(ctx.entity.id, !lit);
     if (ctx.params.condition !== 'construction') mountFlames(obj, ctx.entity.id, catchUp, ctx.def.tags.includes('torch'));
     return obj;
   },

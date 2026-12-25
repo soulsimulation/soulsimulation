@@ -147,6 +147,34 @@ pub struct SeatRun {
     pub ends: Vec<(u64, replica::encode::Value)>,
 }
 
+/// The stand point of `base`, as registered, from the point `at` of its floor, in the place's own frame.
+fn own_stand(base: &PlaceAt, at: Vec3) -> Option<[i64; 2]> {
+    use replica::pose::Quat;
+    let s = base.stand().ok()?;
+    let [w, x, y, z] = base.facing.parts();
+    // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+    let back = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z));
+    let d = back
+        .ok()?
+        .rotate(Vec3::new(s.x - at.x, 0, s.z - at.z))
+        .ok()?;
+    Some([d.x, d.z])
+}
+
+impl SeatRun {
+    /// Its own stops stand the rider at the stand point of `base`, its place as registered: for one whose stand point
+    /// was moved clear after its run was worked out (#10384).
+    pub fn stands_at(&mut self, base: &PlaceAt) {
+        for (i, stop) in &mut self.stops {
+            if self.own.contains(i)
+                && let Some(stand) = own_stand(base, stop.point)
+            {
+                stop.place.stand = stand;
+            }
+        }
+    }
+}
+
 /// What a ride's trip set going and its end sets back (N14): each field its `start` form's effects `set` (a cable car's
 /// `under_way`), with that field's default, by field number. A trip ends when its seats next come to a stop
 /// (`crate::slots::Slots::trip_ended`), so a ride once set off is boardable again and never stays under way for good.
@@ -351,12 +379,6 @@ pub fn seat_runs(
         let own_station = |i: usize| !ride.returns || i == 0;
         // The registered place's stand point (moved clear of a wall or a doorway at registration, as the case may be),
         // in the floor's frame, where a form walks the rider and where it is set down at its own stop.
-        let registered_stand = base.stand().ok();
-        let [w, x, y, z] = base.facing.parts();
-        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
-        let back = replica::pose::Quat::new(w, -x, -y, -z)
-            .or_else(|_| replica::pose::Quat::new(-w, x, y, z))
-            .ok();
         let at_stops = stations
             .iter()
             .enumerate()
@@ -366,13 +388,8 @@ pub fn seat_runs(
                 if !in_reach(height) {
                     return None;
                 }
-                let offset = match (own_station(i), registered_stand, back) {
-                    (true, Some(s), Some(q)) => {
-                        let d = q.rotate(Vec3::new(s.x - p.x, 0, s.z - p.z)).ok()?;
-                        [d.x, d.z]
-                    }
-                    _ => [stand.x - at.x, stand.z - at.z],
-                };
+                let own = own_station(i).then(|| own_stand(base, p)).flatten();
+                let offset = own.unwrap_or([stand.x - at.x, stand.z - at.z]);
                 Some((
                     i,
                     PlaceAt {

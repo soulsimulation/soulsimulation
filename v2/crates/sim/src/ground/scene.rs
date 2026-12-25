@@ -1325,7 +1325,8 @@ pub fn slot_spot(slots: &Value, n: u64, taken: &[Vec3]) -> Option<(Vec3, Quat)> 
 }
 
 /// How many things slot `n` of a thing whose slots field (`F_SLOTS`) is `slots` holds: its row's sixth value (the
-/// entry's `most`, else 1); `None` when the slot is not in the field.
+/// entry's `most`, else 1); `None` when the slot is not in the field. 0 is a point that is no place for things, kept
+/// under the number of one for what stands at it (`worldd`'s added places).
 pub fn slot_most(slots: &Value, n: u64) -> Option<u64> {
     let r = row(slots)
         .iter()
@@ -1498,7 +1499,9 @@ const MM_MOST: i64 = 1_000_000_000;
 
 /// A field's mm as µm: `None` when it is no whole number or beyond [`MM_MOST`].
 fn um(v: &Value) -> Option<i64> {
-    int(v).filter(|n| n.abs() <= MM_MOST).map(|n| n * 1000)
+    int(v)
+        .filter(|n| (-MM_MOST..=MM_MOST).contains(n))
+        .map(|n| n * 1000)
 }
 
 fn row(v: &Value) -> &[Value] {
@@ -1508,7 +1511,7 @@ fn row(v: &Value) -> &[Value] {
     }
 }
 
-fn ring_mm(v: &Value) -> Result<Vec<Xz>, String> {
+pub(crate) fn ring_mm(v: &Value) -> Result<Vec<Xz>, String> {
     row(v)
         .iter()
         .map(|p| match row(p) {
@@ -1519,6 +1522,43 @@ fn ring_mm(v: &Value) -> Result<Vec<Xz>, String> {
             _ => Err("a point is [x, z]".to_owned()),
         })
         .collect()
+}
+
+/// The box (x and z, µm) in `ground`'s frame round the line (field 16) and the outline (field 11) of the drawn thing at
+/// `h`, a path, a fence or a planted area, grown by half its width: as they are drawn, a thing right on the ground in
+/// the ground's frame ([`may_fill`]). `None` for one that has neither, and for a named place, whose outline is its part
+/// of the scene ([`Scene::of_child`]).
+pub(super) fn drawn_box(
+    tree: &Tree,
+    ground: Handle,
+    h: Handle,
+) -> Result<Option<[i64; 4]>, String> {
+    let n = tree.node(h).ok_or("a node that is gone")?;
+    if plain(n.kind().as_str()) == PLACE {
+        return Ok(None);
+    }
+    let of = |f| n.fields().get(f).map(ring_mm).transpose();
+    let points = [of(&F_LINE)?, of(&F_OUTLINE)?].into_iter().flatten();
+    let points: Vec<Xz> = points.flatten().collect();
+    if points.is_empty() {
+        return Ok(None);
+    }
+    let x = match n.parent().and_then(|p| tree.handle(p)) == Some(ground) {
+        true => Xform::IDENTITY,
+        false => xform_to(tree, h, ground)?,
+    };
+    let half = n.fields().get(&F_LINE_WIDTH).and_then(um).unwrap_or(0) / 2;
+    let mut b = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    for p in points {
+        let q = on_plane(&x, p, 0)?;
+        b = [
+            b[0].min(q.x - half),
+            b[1].min(q.z - half),
+            b[2].max(q.x + half),
+            b[3].max(q.z + half),
+        ];
+    }
+    Ok(Some(b))
 }
 
 fn on_plane(x: &Xform, p: Xz, y: i64) -> Result<Vec3, String> {
@@ -2027,7 +2067,7 @@ pub(crate) fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
 }
 
 /// Whether (x, z) lies in one of `waters`: inside its outline, or within half its width of a river's line.
-fn wet<'a>(waters: impl IntoIterator<Item = &'a Water>, q: Xz) -> bool {
+pub(crate) fn wet<'a>(waters: impl IntoIterator<Item = &'a Water>, q: Xz) -> bool {
     waters.into_iter().any(|w| {
         (w.ring.len() >= 3 && inside(&w.ring, q))
             || w.line.windows(2).any(|s| {

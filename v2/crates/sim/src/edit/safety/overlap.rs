@@ -56,7 +56,13 @@ use replica::kinds::solid::{self, Solid};
 use replica::pose::{Quat, Vec3};
 use replica::tree::{Handle, Tree};
 use replica::world_model::{plain, show};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+
+mod spot;
+mod stood;
+pub use spot::{Search, spot_near};
+pub use stood::{Stood, stood};
 
 /// The refusal of a change that stands a thing's solid through another thing's solid.
 pub const OVERLAPS: &str = "edit.overlaps-thing";
@@ -133,7 +139,7 @@ impl Overlap {
     }
 
     /// The pair and its links come from the same final-state preview, before the commit tick.
-    pub(crate) fn joined_in(&self, structure: &crate::structure::Structure) -> bool {
+    pub fn joined_in(&self, structure: &crate::structure::Structure) -> bool {
         self.kinds
             .as_ref()
             .is_some_and(|[a, b]| self.joined(|ty| structure.declares(a, b, ty)))
@@ -161,17 +167,27 @@ pub fn overlaps(
     ground: Id,
     part: &Part,
 ) -> Result<Vec<Overlap>, String> {
-    overlaps_read(before, header, ground, part, true)
+    overlaps_read(before, header, ground, part, (true, true))
+}
+
+/// [`overlaps`], with no free spot looked for.
+pub fn overlaps_only(
+    before: &Tree,
+    header: &Header,
+    ground: Id,
+    part: &Part,
+) -> Result<Vec<Overlap>, String> {
+    overlaps_read(before, header, ground, part, (true, false))
 }
 
 /// [`overlaps`], with `skip` false reading every node under a ground the change names again, as before #8463: the
-/// slow path its tests compare it with.
+/// slow path its tests compare it with. With `spots` false no free spot is looked for.
 pub(crate) fn overlaps_read(
     before: &Tree,
     header: &Header,
     ground: Id,
     part: &Part,
-    skip: bool,
+    (skip, spots): (bool, bool),
 ) -> Result<Vec<Overlap>, String> {
     let changed = crate::ground::changed(before, part);
     if changed.is_empty() {
@@ -341,6 +357,9 @@ pub(crate) fn overlaps_read(
             }
         }
     });
+    if !spots {
+        return Ok(found.into_values().collect());
+    }
     // Only the first pair in each group could be the first refusal. The same link type can
     // join one pair of kinds and leave another unrelated.
     let mut sets = BTreeSet::new();
@@ -349,7 +368,7 @@ pub(crate) fn overlaps_read(
         .filter(|(_, o)| sets.insert((&o.kinds, &o.links)))
         .map(|(k, _)| *k)
         .collect();
-    let mut budget = SEARCH_TESTS;
+    let budget = Cell::new(SEARCH_TESTS);
     for k in firsts {
         let (thing, other) = (found[&k].thing, found[&k].other);
         // What the change places or moves that holds the thing (or is it); where that holds both, the other's.
@@ -367,7 +386,7 @@ pub(crate) fn overlaps_read(
         if who == other || holds(&after, who, other) {
             who = mover(other);
         }
-        let free = free_spot(&after, ga, who, &mut budget);
+        let free = free_spot(&after, ga, who, &budget, |_, _| Ok(Some(0)));
         if let Some(o) = found.get_mut(&k) {
             o.stopped = free.is_err();
             o.free = free.unwrap_or(None);
@@ -535,12 +554,27 @@ const WAYS: [[i64; 2]; 16] = [
     [924, -383],
 ];
 
+/// Spends `tests` of `budget`, or refuses where so many are not left: none is then.
+fn spends(budget: &Cell<u64>, tests: u64) -> Result<(), ()> {
+    let left = budget.get().checked_sub(tests);
+    budget.set(left.unwrap_or(0));
+    left.map(|_| ()).ok_or(())
+}
+
 /// The nearest spot found for the origin of node `id` (with all it holds, turned as it is, at its own height) where
 /// its boxes and tops on legs stand through no other thing's: in its parent's frame, on whole centimetres (as the
 /// refusal prints it), tried [`WAYS`] round at every 100 mm to 1 m, then every 250 mm to [`SPOT_REACH`]. What
 /// holds it counts too (the spot is never in a wall of its room), but for the parts of those it stands in as it is.
-/// None when there is none, or it has no box; refused (`Err`) when the box tests left in `budget` ran out first.
-fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option<Free>, ()> {
+/// None when there is none, or it has no box; refused (`Err`) when the box tests left in `budget` ran out first. `lift`:
+/// how much higher it stands so far along x and z, in the open ground's frame, none where it can't stand; it spends of
+/// the same budget.
+fn free_spot(
+    tree: &Tree,
+    ga: Handle,
+    id: Id,
+    budget: &Cell<u64>,
+    lift: impl Fn(i64, i64) -> Result<Option<i64>, ()>,
+) -> Result<Option<Free>, ()> {
     let Some(h) = tree.handle(id) else {
         return Ok(None);
     };
@@ -559,25 +593,7 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
     else {
         return Ok(None);
     };
-    let (mut own, mut tops) = (Vec::new(), Vec::new());
-    let mut mine = BTreeSet::new();
-    let mut stack = vec![h];
-    while let Some(at) = stack.pop() {
-        stack.extend(tree.children(at).unwrap_or(&[]).iter().copied());
-        let Some(n) = tree.node(at) else {
-            return Ok(None);
-        };
-        mine.insert(n.id());
-        if carried(tree, at) && at != h {
-            continue;
-        }
-        own.extend(solid_boxes(tree, at, ga));
-        tops.extend(
-            xform_to(tree, at, ga)
-                .ok()
-                .and_then(|x| top_of(tree, at, &x)),
-        );
-    }
+    let Whole { ids, own, tops } = whole(tree, h, ga);
     if own.is_empty() && tops.is_empty() {
         return Ok(None);
     }
@@ -590,7 +606,7 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
     ];
     let (mut others, mut other_tops) = (Vec::new(), Vec::new());
     near(tree, ga, wide, |other, boxes, top| {
-        if mine.contains(&other) {
+        if ids.contains(&other) {
             return;
         }
         let above = holds(tree, id, other);
@@ -603,17 +619,12 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
         }
     });
     // Each box test spends one of `budget`; one with none left stops the search.
-    let mut spend = || match budget.checked_sub(1) {
-        Some(b) => {
-            *budget = b;
-            Ok(())
-        }
-        None => Err(()),
-    };
-    let mut clear = |dx: i64, dz: i64| -> Result<bool, ()> {
+    let spend = || spends(budget, 1);
+    let clear = |[dx, dy, dz]: [i64; 3]| -> Result<bool, ()> {
         let at = |s: &Solid| Solid {
             ring: s.ring.map(|p| [p[0] + dx, p[1] + dz]),
-            ..s.clone()
+            y0: s.y0 + dy,
+            y1: s.y1 + dy,
         };
         for s in own.iter().map(at) {
             for o in &others {
@@ -633,7 +644,7 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
             let u = at(u);
             for o in &others {
                 spend()?;
-                if crosses(o, &u, *y).is_some() {
+                if crosses(o, &u, *y + dy).is_some() {
                     return Ok(false);
                 }
             }
@@ -649,11 +660,13 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
             let Ok(to) = frame.point(Vec3::new(x, local.y, z)) else {
                 return Ok(None);
             };
-            if clear(to.x - origin.x, to.z - origin.z)? {
+            let [dx, dz] = [to.x - origin.x, to.z - origin.z];
+            let Some(dy) = lift(dx, dz)? else { continue };
+            if clear([dx, dy, dz])? {
                 return Ok(Some(Free {
                     node: id,
                     parent: (up != ga).then(|| tree.node(up).map(|n| n.id())).flatten(),
-                    at: [x, local.y, z],
+                    at: [x, local.y + dy, z],
                 }));
             }
         }
@@ -756,26 +769,58 @@ fn bounds<'a>(solids: impl Iterator<Item = &'a Solid>) -> [i64; 4] {
     })
 }
 
+/// A node's own boxes, none for a low thing, and its top on its legs.
+type Shape = (Vec<Solid>, Option<(Solid, i64)>);
+
+fn shape(tree: &Tree, h: Handle, ground: Handle) -> Shape {
+    let x = xform_to(tree, h, ground).ok();
+    let top = x.and_then(|x| top_of(tree, h, &x));
+    (solid_boxes(tree, h, ground), top)
+}
+
+/// Node `h` with all it holds: their ids, and the boxes and tops on legs of those that are not carried in it.
+struct Whole {
+    ids: BTreeSet<Id>,
+    own: Vec<Solid>,
+    tops: Vec<(Solid, i64)>,
+}
+
+fn whole(tree: &Tree, h: Handle, ground: Handle) -> Whole {
+    let (mut ids, mut own, mut tops) = (BTreeSet::new(), Vec::new(), Vec::new());
+    let mut stack = vec![h];
+    while let Some(at) = stack.pop() {
+        stack.extend(tree.children(at).unwrap_or(&[]));
+        ids.extend(tree.node(at).map(|n| n.id()));
+        if at == h || !carried(tree, at) {
+            let (boxes, top) = shape(tree, at, ground);
+            own.extend(boxes);
+            tops.extend(top);
+        }
+    }
+    Whole { ids, own, tops }
+}
+
 /// Whether things `a` and `b` stood through each other on `tree` (the world before the change).
 fn stood_through(tree: &Tree, ground: Handle, a: Id, b: Id) -> bool {
     let (Some(a), Some(b)) = (tree.handle(a), tree.handle(b)) else {
         return false;
     };
-    let read = |h| {
-        let top = xform_to(tree, h, ground)
-            .ok()
-            .and_then(|x| top_of(tree, h, &x));
-        (solid_boxes(tree, h, ground), top)
-    };
-    let ((sa, ta), (sb, tb)) = (read(a), read(b));
-    let over = |s: &[Solid], top: &Option<(Solid, i64)>| {
-        top.as_ref()
-            .is_some_and(|(u, y)| s.iter().any(|s| crosses(s, u, *y).is_some()))
+    let [a, b] = [a, b].map(|h| shape(tree, h, ground));
+    cross((&a.0, a.1.as_ref()), (&b.0, b.1.as_ref()))
+}
+
+/// Whether one of two shapes goes through the other.
+fn cross(
+    (sa, ta): (&[Solid], Option<&(Solid, i64)>),
+    (sb, tb): (&[Solid], Option<&(Solid, i64)>),
+) -> bool {
+    let over = |s: &[Solid], top: Option<&(Solid, i64)>| {
+        top.is_some_and(|(u, y)| s.iter().any(|s| crosses(s, u, *y).is_some()))
     };
     sa.iter()
         .any(|s| sb.iter().any(|o| through(s, o).is_some()))
-        || over(&sa, &tb)
-        || over(&sb, &ta)
+        || over(sa, tb)
+        || over(sb, ta)
 }
 
 /// Whether plan bounds `a` and `b` (`[x0, z0, x1, z1]`) overlap.
@@ -1774,7 +1819,8 @@ mod tests {
                 "{what}: read in part"
             );
             let fast = overlaps(copy.tree(), copy.header(), ground, &part).unwrap();
-            let whole = overlaps_read(copy.tree(), copy.header(), ground, &part, false).unwrap();
+            let whole =
+                overlaps_read(copy.tree(), copy.header(), ground, &part, (false, true)).unwrap();
             assert_eq!(fast, whole, "{what}: the same overlaps");
             assert_eq!(fast.len(), n, "{what}: {fast:?}");
             if n > 0 {

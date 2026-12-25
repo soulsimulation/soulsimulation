@@ -105,6 +105,16 @@ void test('glaze gathers beside nothing where every face of what holds the panes
   const step = sliced(beside({ count: 9, at: (i, out) => out.set([0.02 * i, 0.01, 0]) }, [long], 1.2)); assert.ok(step()); assert.ok(step.value!.every((x) => x === 0));
 });
 
+void test('the nearest place is the one that a look at every face finds, short faces and long ones, on both sides of nought', () => {
+  let n = 7; const dice = () => (n = (n * 16807) % 2147483647) / 2147483647, faces: number[][][] = Array.from({ length: 240 }, (_, i) => { const at = [dice() * 12 - 6, dice() * 8 - 4, dice() * 12 - 6], size = i % 12 ? 0.6 : 7; return [0, 1, 2].map(() => at.map((x) => x + (dice() - 0.5) * size)); });
+  const flat = faces.flat(), other = { count: flat.length, at: (i: number, out: Float64Array) => out.set(flat[i]), corners: flat.length, corner: (i: number) => i }, own = Array.from({ length: 1500 }, () => [dice() * 14 - 7, dice() * 10 - 5, dice() * 14 - 7]), reach = 0.9;
+  const step = sliced(beside({ count: own.length, at: (i, out) => out.set(own[i]) }, [other], reach)); assert.ok(step()); const got = step.value!, p = new THREE.Vector3(), q = new THREE.Vector3(), t = new THREE.Triangle(); let met = 0;
+  own.forEach((at, i) => {
+    p.fromArray(at); let least = Infinity; for (const [a, b, c] of faces) { t.a.fromArray(a); t.b.fromArray(b); t.c.fromArray(c); least = Math.min(least, t.closestPointToPoint(p, q).distanceTo(p)); }
+    const way = Math.hypot(got[4 * i], got[4 * i + 1], got[4 * i + 2]); if (least < reach - 1e-6) { met++; assert.ok(Math.abs(way - least) < 1e-5, `${way} ${least}`); assert.ok(Math.abs(got[4 * i + 3] - (1 - least / reach)) < 1e-5); } else if (least > reach + 1e-6) assert.equal(way, 0);
+  });
+  assert.ok(met > 500 && met < 1400, String(met));
+});
 void test('the line beside a strip that dips under a fine ceramic has no bites: a pixel reads its distance to a centimetre', () => {
   // points 5 cm apart; under them a strip 5 cm wide with a metre between its rings, 1 cm above the ceramic at one end and 6 cm below it at the other
   const n = 25, at = (i: number, o: Float64Array) => { o.set([0.05 * (i % n) + 0.013 * (Math.floor(i / n) % 2), 0, 0.05 * Math.floor(i / n)]); }, tris = Array.from({ length: (n - 1) ** 2 }, (_, k) => { const i = k + Math.floor(k / (n - 1)); return [i, i + n, i + 1, i + 1, i + n, i + n + 1]; }).flat();

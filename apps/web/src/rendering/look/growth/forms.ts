@@ -2,6 +2,7 @@
 // `fine` 1 is the near level, 1/2 and 1/4 the far ones. All chance comes from the dice, and is thrown before the fineness
 // matters, so that a plant keeps its shape from level to level.
 import * as THREE from 'three';
+import { Curve } from './curve.ts';
 import { blend, clamp, mix, rgb, SKIN, smooth, tint, toward, type Dice, type Growth, type Point, type Rgb, type Skin } from './sheet.ts';
 
 const { PI, sin, cos, abs, max, min, exp, pow, hypot, round } = Math, TURN = PI * 2;
@@ -186,7 +187,7 @@ export function stem(g: Growth, { path, radius, colour: own, widths, laid, narro
   const near = (p: THREE.Vector3) => p.y < radius * 1.3 + 0.08, footed = !laid && !widths && near(line[0]), ends = !laid && !widths && near(line[last]), deep = 0.1 + radius * 0.9;
   if (footed) { const [p, q] = line, away = here.subVectors(p, q).setY(0).multiplyScalar(0.15); line.unshift(p.clone().add(away).setY(-deep)); }
   if (ends) { const p = line[line.length - 1], q = line[line.length - 2], away = here.subVectors(p, q).setY(0); if (away.length() > 1e-6) away.setLength(radius * 2.5); line.push(p.clone().add(away).setY(-radius * 1.4)); }
-  const curve = new THREE.CatmullRomCurve3(line), long = curve.getLength(), ribTurn = d() * TURN, twist = k.twist * d.between(0.5, 1.5) * (d() < 0.5 ? -1 : 1), knotAt = d() * TURN, toeTurn = d() * TURN, lumpAt = d() * TURN, lumps = d.between(0.75, 1.3), lobes = d.fork('toes');
+  const curve = new Curve(line), long = curve.getLength(), ribTurn = d() * TURN, twist = k.twist * d.between(0.5, 1.5) * (d() < 0.5 ? -1 : 1), knotAt = d() * TURN, toeTurn = d() * TURN, lumpAt = d() * TURN, lumps = d.between(0.75, 1.3), lobes = d.fork('toes');
   const toes = max(3, k.toes + round(lobes.between(-1, 1))), windB = lobes() * TURN, high = k.footHigh * radius * lobes.between(0.85, 1.25), tipHigh = radius * 0.4, sunk = tipHigh * 0.5;   // sunk: the steep lower side of a root lies under the ground
   // where the rows lie: close together over the foot, even along the stem, and the last few round its end off
   const body = max(3, round((laid ? min(26, (long / radius) * 0.7 + 6) : min(76, (long / radius) * 1.15 + 8)) * fine)), tips = fine > 0.4 ? 3 : fine > 0.2 ? 2 : 1, feet = footed ? max(2, round(20 * fine)) : 0;

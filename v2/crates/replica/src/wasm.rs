@@ -1724,11 +1724,12 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 return Ok(());
             }
             let d = format!(
-                "{} ({}) does not admit {} ({}) (slot {slot:?})",
+                "{} ({}) does not admit {} ({}) (slot {slot:?}){}",
                 plain(parent),
                 ref_text(at),
                 plain(child),
-                ref_text(of)
+                ref_text(of),
+                slot.map_or(String::new(), |s| crate::edit::not_a_slot(pk, s))
             );
             Err(("edit.child-not-admitted", d))
         };

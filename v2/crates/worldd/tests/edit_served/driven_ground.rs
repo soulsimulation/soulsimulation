@@ -10,6 +10,8 @@ use replica::schedule::{F_COURSE, F_STEER};
 use sim::courses::driven::{self as way, Make, Swept, pose_of};
 use sim::ground::scene::Solid;
 
+#[path = "undo_overlap.rs"]
+mod overlap;
 #[path = "driven_undo.rs"]
 mod undone;
 
@@ -48,6 +50,8 @@ struct Yard {
     load: Option<Id>,
     /// What lies there to lie on: the carpet and the mat.
     low: Option<[Id; 2]>,
+    /// What is in the slot, or stands through the box.
+    other: Option<Id>,
 }
 
 /// What else is in the yard.
@@ -62,11 +66,23 @@ enum With {
     Low,
     /// The same with the mat at [`NEAR`].
     Near,
+    /// A thing at [`TO`] in the slot of another beside it.
+    Slot,
+    /// A thing 0.3 m beside the box, through it.
+    Through,
+    /// The second bicycle so much farther back than [`SECOND`], mm.
+    Back(i64),
 }
 
 impl With {
     fn low(self) -> bool {
         matches!(self, With::Low | With::Near)
+    }
+
+    /// Where the second bicycle stands, mm.
+    fn second(self) -> [i64; 2] {
+        let back = if let With::Back(by) = self { by } else { 0 };
+        [SECOND[0], SECOND[1] - back]
     }
 }
 
@@ -152,7 +168,7 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         more(
             "second",
             "bicycle",
-            SECOND,
+            with.second(),
             "[0,0,100,850,0,0,1000,0,0]",
             0x4932_0001,
         ),
@@ -173,6 +189,29 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
     if with == With::Held {
         let solid = "[0,0,250,250,0,0,500,5,0]";
         rows.push(more("load", "load", HELD, solid, 0x4932_0006));
+    }
+    if with == With::Through {
+        let solid = "[0,0,300,300,0,0,1000,0,0]";
+        let at = [ASIDE[0] + 300, ASIDE[1]];
+        rows.push(more("through", "plinth", at, solid, 0x4932_0002));
+    }
+    if with == With::Slot {
+        let solid = "[0,0,300,300,0,0,1000,0,0]";
+        let beside = [TO[0] - 2_500, TO[1]];
+        let [kind, holder] = more("holder", "plinth", beside, solid, 0x4932_0002);
+        let [_, one] = more("in-slot", "plinth", [2_500, 0], solid, 0x4932_0002);
+        let but = |row: json::Value, of: &str, to: &str| {
+            let row = row.to_json().replace(of, to);
+            json::parse(&row).expect("a row")
+        };
+        let slots = r#""slots":[{"n":1,"id":"by","kind":"surface","at":[2500,0,0],"yaw":0,"capacity":1}],"solids":"#;
+        let holder = but(holder, r#""solids":"#, slots);
+        let one = but(
+            one,
+            r#""parent":null"#,
+            r#""parent":"holder","slot":{"n":1}"#,
+        );
+        rows.extend([[kind.clone(), holder], [kind, one]]);
     }
     if with.low() {
         let mat = if with == With::Near { NEAR } else { MAT };
@@ -210,6 +249,7 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         low: (nodes.get("carpet").copied())
             .zip(nodes.get("mat").copied())
             .map(|(c, m)| [c, m]),
+        other: (nodes.get("in-slot").or(nodes.get("through"))).copied(),
     }
 }
 
@@ -652,13 +692,24 @@ fn track(w: &Seeded, thing: Id, start: [i64; 2], to: i64) -> Vec<way::Pose> {
     out
 }
 
-/// Two that come toward each other on one line: neither ever touches the other, and both come to where they were steered.
+/// Two that come toward each other on one line: neither ever touches the other, and both come to where they were steered,
+/// wherever they meet: here at three places, at each of which the one looks for its way round at another moment of the
+/// other's.
 #[test]
 fn i4932_two_that_come_toward_each_other_never_touch() {
-    let y = seeded("driven-two");
+    for back in [0, 400, 3_200] {
+        two_meet(back);
+    }
+}
+
+/// The second of the two so much farther `back`, mm.
+fn two_meet(back: i64) {
+    let with = With::Back(back);
+    let second = with.second();
+    let y = seeded_for(&format!("driven-two-{back}"), 2, with);
     let _server = y.serve();
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    goes(&y, &mut bea, [SECOND[0] - 2_000, SECOND[1]]);
+    goes(&y, &mut bea, [second[0] - 2_000, second[1]]);
     let got = bea.act("eden:ride", y.second, BTreeMap::new());
     assert_eq!(got.kind, 1, "on it: {got:?}");
     let to = [START[0], START[1] - 6_000];
@@ -678,7 +729,7 @@ fn i4932_two_that_come_toward_each_other_never_touch() {
         pass(&y.w, Duration::from_secs(1));
     }
     let end = world_tick(&y.w);
-    let [a, b] = [(y.bicycle, START), (y.second, SECOND)].map(|(t, s)| track(&y.w, t, s, end));
+    let [a, b] = [(y.bicycle, START), (y.second, second)].map(|(t, s)| track(&y.w, t, s, end));
     // Its outline every 50 mm, as points; how far a point is from the other's outline, mm.
     let half = [275.0, 900.0];
     let turned = |p: &way::Pose| (p.yaw as f64 / 180_000.0 * std::f64::consts::PI).sin_cos();
@@ -708,7 +759,7 @@ fn i4932_two_that_come_toward_each_other_never_touch() {
     });
     let near = near.fold(f64::MAX, f64::min);
     println!(
-        "#4932 two: {near:.0} mm at the nearest, both stand after {:?}",
+        "#4932 two, {back} mm back: {near:.0} mm at the nearest, both stand after {:?}",
         world_since(&y.w, from)
     );
     assert!(near > 0.0, "one goes into the other");
