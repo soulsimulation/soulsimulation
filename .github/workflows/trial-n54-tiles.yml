@@ -1,0 +1,27 @@
+# Trial, never merged: a ground dug many times in a minute of a copied world's history.
+name: trial n54 tiles, the page in Node
+on: { push: { branches: ["trial/n54-tiles-node"] } }
+permissions: { contents: read, actions: read }
+env: { OLD: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, MAIN: 530fe39048ca44384d2ff0c5806222c7a956d136, CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0" }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: new, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: main, persist-credentials: false, ref: "${{ env.MAIN }}" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: edge, persist-credentials: false, ref: 823eb65022f365fdde48dccb66c59c84056943de }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: kept, path: kept, run-id: '51813985839', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: pkgs, path: pkgs, run-id: '51813985839', github-token: '${{ github.token }}' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: |
+          cp new/.github/trial/page.mjs .; for p in pkgs/*; do echo '{"type":"module"}' > $p/package.json; done; bad=0
+          one() { echo "PAGE ---- the replica of $1, the page of $2, expected: $3"; node --experimental-transform-types --no-warnings page.mjs "$PWD/pkgs/pkg-$1" "$PWD/$2" "$PWD/kept" $3 || bad=1; }
+          one new new all; one new edge all; one new main some; one main main some; one main new some; exit $bad
