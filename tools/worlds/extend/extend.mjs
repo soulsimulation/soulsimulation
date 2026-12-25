@@ -31,7 +31,7 @@ import { F, THINGS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf,
 
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
 const TRIES = 20, WAIT_MS = 3000;
-const SOUL_THERE = new Set(['edit.terrain-under-soul', 'edit.would-bury', 'edit.in-use', 'edit.would-cut-off', 'edit.body-stale', 'edit.checker-busy']);
+const SOUL_THERE = new Set(['edit.terrain-under-soul', 'edit.would-bury', 'edit.in-use', 'edit.would-cut-off', 'edit.body-stale', 'edit.body-support-changed', 'edit.checker-busy']);
 /** The answer was late: after `LATE_MS` the edit has been made whole, or it never will be. */
 const NO_ANSWER = new Set(['act.timed-out', 'edit.unanswered', 'daemon-not-answering']), LATE_MS = 20_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -98,7 +98,7 @@ export async function send(ext, { call, importOf, library = libraryKinds(), anyw
       const to = ops.filter((o) => o.op === 'set' && typeof o.node !== 'number'), behind = a.code === 'edit.stale' && (!to.length || ((c) => to.every((o) => c.some((x) => x.id === o.node && x.field === o.field)))(changesOf(ext, await exported(call)).changes));
       // an edit is made whole or not at all: what stands after giving up are the edits before it
       if (!(behind || SOUL_THERE.has(a.code)) || tries === TRIES) throw Object.assign(new Error(`edit ${k + 1} (${step}): ${a.detail ?? a.code}; given up after ${tries} ${tries > 1 ? 'tries' : 'try'}, the ${k} edits before it stand`), { code: a.code, edits: k });
-      await sleep(WAIT_MS);
+      await sleep(waitMs);
     }
   };
   const sets = (own) => plan.changes.filter((c) => (c.id === plan.ground) === own).map((c) => ({ op: 'set', node: c.id, field: c.field, value: c.to }));

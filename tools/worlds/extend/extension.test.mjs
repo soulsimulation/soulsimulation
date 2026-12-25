@@ -158,11 +158,11 @@ test('sent: what was there is the same in every field, the new things stand as p
   c.world.nodes.find((n) => n.parent === null).fields[75] = 2; assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ, [], 'the weather goes on');
   c.world.nodes[2].fields[4] = hex('x'); assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ.map((d) => d.what), ['field 4']);
 });
-test('a thing with a size of its own gets it in the edit that places it, and that edit is sent again when the copy was behind', async () => {
+test('a thing with a size of its own gets it in the edit that places it, and that edit is sent again when the copy was behind or a Soul walked there', async () => {
   const big = { ...chair, origin: 'e_cccc0002', at: [-100, 0, -30], fields: { ...chair.fields, [F.SCALE]: 2_600_000 } }, e = ext({ to: world('b', [-4, -1, 1, 1], [chair, far('{"a":2}'), road, hut, big]) });
-  let late = true; const c = client(small(), { refuse: (r) => (late && r.ops.some((o) => o.op === 'set' && o.field === F.SCALE) ? ((late = false), { code: 'edit.stale', detail: 'behind' }) : null) });
+  const late = ['edit.stale', 'edit.body-support-changed'], c = client(small(), { refuse: (r) => (late.length && r.ops.some((o) => o.op === 'set' && o.field === F.SCALE) ? { code: late.shift(), detail: 'not now' } : null) });
   const said = await send(e, { call: c.call, importOf, library, waitMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said));
-  assert.deepEqual([said.new.as_planned, late], [6, false]); assert.equal(c.world.nodes.find((n) => n.fields[F.SCALE])?.fields[F.SCALE], 2_600_000);
+  assert.deepEqual([said.new.as_planned, late], [6, []]); assert.equal(c.world.nodes.find((n) => n.fields[F.SCALE])?.fields[F.SCALE], 2_600_000);
 });
 test('a door goes in the edit of the room or the fence it is written on, and one house\'s floors an edit', () => {
   const place = (name, kind, into, o = {}) => ({ op: 'place', name, kind, in: into, ...o }), hut = (n) => [place(n, 'eden:hut', 'g')], took = [];

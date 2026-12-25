@@ -6,6 +6,7 @@ import { tilesOf, groundOf } from '../../tools/worlds/extend/extension.mjs';
 import { pinnedBy, send, exported, planOf, libraryKinds, unchanged, back, undo } from '../../tools/worlds/extend/extend.mjs';
 const [name, ...flags] = process.argv.slice(2), dir = join(import.meta.dirname, 'w', name), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...a);
 const { importOf } = await import(pathToFileURL(join(client.src, 'creator/genesis.mjs')).href), ext = JSON.parse(readFileSync(new URL(`w/${process.env.EXT ?? 'ext'}.json`, import.meta.url)));
+process.on('SIGTERM', async () => { say('told to stop'); for (const q of seats) await q.stop().catch(() => {}); await stopCreators(); if (world) await stopWorld(world); say('stopped'); process.exit(1); });
 let world, polling = true; const seats = [], steps = []; let phase = 'start';
 const poll = (async () => { let last = null; while (polling) { const h = world && health(world); if (h && h.written !== last) { last = h.written; steps.push({ phase, t: Date.now() - t0, count: h.ticks.count, max: h.ticks.max_us, over: h.over_budget, last: h.last_tick_us, stalled: h.stalled, check: h.edit_check }); } await sleep(200); } })();
 const summary = (p) => { const s = steps.filter((x) => x.phase === p); return s.length ? { written: s.length, max_ms: Math.max(...s.map((x) => x.max)) / 1000, over: s.at(-1).over - s[0].over } : null; };
