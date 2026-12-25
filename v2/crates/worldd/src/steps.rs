@@ -2756,7 +2756,7 @@ impl Engine {
         self.stations_off.retain(|a, _| active(a));
         self.choices.0.retain(|a, _| active(a));
         self.hand_ups.retain(|a, _| active(a));
-        self.failed.retain(live);
+        self.failed.retain(live, now);
         self.fetches.retain(|a| self.activities.started(*a), now);
         self.hand_up_plans
             .retain(|plan| live.handle(*plan).is_some());
@@ -3156,6 +3156,9 @@ impl Engine {
                         })
                     };
                     self.hand_up_plans.found_none();
+                    self.hand_up_plans.for_others();
+                    // No order of them has any of the work there is.
+                    let mut nobody = false;
                     let mut next = work(&free);
                     // #9142: a part that those who come first find no way to hand up, or one that takes more than they are,
                     // is asked for with others of them in their stead: who fits where it is raised, and who above, is not
@@ -3171,7 +3174,17 @@ impl Engine {
                         && self.hand_up_plans.asks_others(plan, &all, now)
                     {
                         let mut other = None;
-                        for order in hand_up::orders(&all) {
+                        let mut orders = hand_up::orders(&all);
+                        // Others for a place that some had no way to: the least first, and who is shorter than most last.
+                        if self.hand_up_plans.for_others() {
+                            orders.sort_by_key(|order| {
+                                let mut two: Vec<_> = order.iter().take(2).map(|k| all[*k]).collect();
+                                two.sort_unstable();
+                                two.reverse();
+                                two
+                            });
+                        }
+                        for order in orders {
                             if self.hand_up_plans.waits() {
                                 break;
                             }
@@ -3188,7 +3201,10 @@ impl Engine {
                         match other {
                             Some(other) => (next, free) = other,
                             None if self.hand_up_plans.waits() => {}
-                            None => self.hand_up_plans.no_other(plan, all, now),
+                            None => {
+                                nobody = true;
+                                self.hand_up_plans.no_other(plan, all, now);
+                            }
                         }
                     }
                     // #8145: where all that is left needs a place that one was kept off for its head alone, another goes
@@ -3264,6 +3280,9 @@ impl Engine {
                     if self.hand_up_plans.put_off() {
                         continue;
                     }
+                    if nobody {
+                        self.failed.no_turn(plan);
+                    }
                     match (&next, hung) {
                         (Ok((Some(job), places)), Some((lies, _))) => {
                             let who = free.iter().take(places.len()).map(|m| m.body).collect();
@@ -3313,7 +3332,12 @@ impl Engine {
                         let who: Vec<_> = (free.iter())
                             .map(|m| hand_up::frame_of(c, m.body))
                             .collect();
-                        let whose = self.failed.whose((plan, *slot), &who, true);
+                        let place = (plan, *slot);
+                        let passed = (self.asm.as_ref()).is_some_and(|a| a.skipped(plan, *slot).is_some());
+                        let whose = self.failed.whose(place, &who, passed);
+                        if passed && matches!(whose, Whose::Theirs) {
+                            self.failed.has_turn(place, &who, now);
+                        }
                         if let Some(asm) = self.asm.as_mut() {
                             // Those who had no way there make room, as those do whose turn is over.
                             if matches!(whose, Whose::Theirs) && asm.others_go(plan, *slot) {

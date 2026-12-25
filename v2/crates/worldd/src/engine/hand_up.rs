@@ -611,6 +611,8 @@ struct Kept {
     put_off: bool,
     /// One was asked for that finds those who were to do it no place, or takes more than they are.
     none: bool,
+    /// Others are to be asked for a place that some had no way to.
+    others: bool,
     /// When all of a build's members were last asked for in every order ([`orders`]) and none was better, and who they
     /// were.
     asked: BTreeMap<Id, (Micros, Vec<Asks>)>,
@@ -671,7 +673,14 @@ impl Plans {
 
     /// Notes that others of the build are to be asked, in every order ([`orders`]).
     pub(super) fn asks_for_others(&self) {
-        self.takes_more();
+        if let Ok(mut kept) = self.0.lock() {
+            (kept.none, kept.others) = (true, true);
+        }
+    }
+
+    /// Whether others were to be asked since this was last read for a place that some had no way to.
+    pub(super) fn for_others(&self) -> bool {
+        (self.0.lock()).is_ok_and(|mut kept| std::mem::take(&mut kept.others))
     }
 
     /// Whether since this was last read a plan was asked for that finds those who were to do it no place, or takes more

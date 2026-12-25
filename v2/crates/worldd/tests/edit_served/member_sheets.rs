@@ -1112,6 +1112,62 @@ fn i9142_others_carry_it_where_two_tall_ones_find_no_way() {
     println!("told:\n{}", one.told().join("\n"));
 }
 
+/// So too with one among them who reaches less high than most, who is asked last.
+#[test]
+fn i9142_others_carry_it_with_a_short_one_among_them() {
+    let bodies = ["tall", "tall", "shorter", "usual", "usual"];
+    let plan = ("stage_plan", &stage(2_010)[..]);
+    let one = open_plan(plan, 3, "stage-low-short", (5, 1), Some(bodies), false);
+    one.lay(1, Duration::from_secs(300));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
+/// A flight of steps stands on both sides of the stage for a minute, so nobody comes to the chest's place. Once they are
+/// gone it is laid, whoever has tried it.
+fn shut_for_a_minute(tag: &str, n: u64, bodies: [&str; 5]) {
+    let plan = ("stage_plan", &stage(2_010)[..]);
+    let one = open_plan(plan, 3, tag, (n, 1), Some(bodies), false);
+    let (w, (socket, author)) = (&one.row.w, one.row.creator());
+    let (_, rules) = served_copy(w);
+    let steps = |(k, x): (u64, i64)| {
+        let at = (testworld::SITE_X + x, testworld::YARD_Z - 1_500);
+        let mut op = on_ground(w, &rules, "mars:stage_steps", (at.0 * 1000, at.1 * 1000));
+        let Op::Place { name, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = k;
+        op
+    };
+    let ops: Vec<Op> = [(1, -2_250), (2, 2_250)].map(steps).into();
+    let ids = super::member_bay::edit_from(w, socket, author, 1_000_000, &ops, true);
+    pass(w, Duration::from_secs(60));
+    let node = |id: &Id| Op::Remove {
+        node: Ref::Node(*id),
+    };
+    let ops: Vec<Op> = ids.values().map(node).collect();
+    super::member_bay::edit_from(w, socket, author, 1_000_100, &ops, true);
+    println!("told so far:\n{}", one.told().join("\n"));
+    one.lay(1, world_since(w, one.from) + Duration::from_secs(150));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
+#[test]
+fn i9142_five_with_a_short_one_go_on_once_the_way_is_open() {
+    let bodies = ["usual", "usual", "usual", "usual", "short"];
+    shut_for_a_minute("stage-shut-short", 5, bodies);
+}
+
+#[test]
+fn i9142_six_with_a_shorter_one_go_on_once_the_way_is_open() {
+    let bodies = ["usual", "usual", "usual", "usual", "shorter"];
+    shut_for_a_minute("stage-shut-shorter", 6, bodies);
+}
+
+#[test]
+fn i9142_five_go_on_once_the_way_is_open() {
+    shut_for_a_minute("stage-shut", 5, ["usual"; 5]);
+}
+
 /// Five who are all tall find no way under the stage with a chest. They try it ever more seldom, and the build says who
 /// could do it in their stead.
 #[test]

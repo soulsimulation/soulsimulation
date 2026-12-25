@@ -1,14 +1,23 @@
 //! #9142: who of a build carries a part to a place that one of its crews found no way to. Whoever joined first is asked
-//! first, and may be too wide or too tall for the way: a low floor, a gap between two posts. So the place is open at once
-//! to as many others, the narrowest of those free and of them the lowest. Where they have no way either, it is passed
-//! over as any other, longer each time, and the build says who could try it instead.
+//! first, and may be too wide or too tall for the way: a low floor, a gap between two posts. So while the place is passed
+//! over it is open at once to each other crew there is among those free, the narrowest and of them the lowest first, but
+//! whoever reaches less than most after all others. Each has it once, also one that is refused before it lifts. Where none
+//! has a way, or its time is up, it is anybody's again, longer passed over each time, and the build says who could try it
+//! instead.
 use super::*;
 use crate::assembly::Stated;
-use crate::engine::hand_up::{Frame, is_large};
+use crate::engine::hand_up::{Frame, is_large, orders};
+
+/// How long the place is kept for those who have it next, on their way to their part, µs of world time.
+const THEIR_TURN: Micros = 60_000_000;
 
 /// How often crews of one size found no way to a place, and with what words the last one ended.
 struct Went {
     times: BTreeMap<Vec<Frame>, u32>,
+    /// Which crews have had it in this round: a new one begins as one of them finds no way again.
+    had: BTreeSet<Vec<Frame>>,
+    /// Whose it is now, passed over no more, and until when.
+    turn: Option<(Vec<Frame>, Micros)>,
     said: Stated,
     /// How many parts stood in the build then: with another one there, it is another way.
     built: usize,
@@ -22,9 +31,9 @@ pub(in crate::engine) struct Failed(BTreeMap<(Id, u64), Went>);
 pub(super) enum Whose {
     /// Theirs as it is anybody's.
     Anybodys,
-    /// Theirs, though it is passed over: they have not tried it, and are the narrowest there are.
+    /// Theirs, though it is passed over: they have not tried it.
     Theirs,
-    /// Those narrower than they are go first. What the last crew ended with.
+    /// They have tried it, and others who have not are free. What the last crew ended with.
     Others(Stated),
 }
 
@@ -36,48 +45,93 @@ fn least(of: &[Frame], n: usize) -> Vec<Frame> {
     all
 }
 
+/// Whether all of `who` are among `free`.
+fn among(who: &[Frame], free: &[Frame]) -> bool {
+    let count = |of: &[Frame], one: &Frame| of.iter().filter(|f| *f == one).count();
+    who.iter().all(|one| count(who, one) <= count(free, one))
+}
+
 impl Failed {
     /// Whose `place` is, of those who are free, in the order they are asked in. `passed`: it is passed over.
     pub(super) fn whose(&self, place: (Id, u64), free: &[Frame], passed: bool) -> Whose {
         let Some(went) = self.0.get(&place) else {
             return Whose::Anybodys;
         };
-        let n = went.times.keys().map(Vec::len).max().unwrap_or(0);
-        if free.len() < n {
+        let n = went.had.iter().map(Vec::len).max().unwrap_or(0);
+        let Some(asked) = free.get(..n).map(|asked| least(asked, n)) else {
             return Whose::Anybodys;
+        };
+        let others = || Whose::Others(went.said.clone());
+        if !passed {
+            let turn = went.turn.as_ref().map(|t| &t.0);
+            return match turn.filter(|who| among(who, free)) {
+                Some(who) if *who == asked => Whose::Theirs,
+                Some(_) => others(),
+                None => Whose::Anybodys,
+            };
         }
-        let best = least(free, n);
-        let tried = went.times.contains_key(&best);
-        match (least(&free[..n], n) == best, tried) {
-            (true, false) => Whose::Theirs,
-            (true, true) => Whose::Anybodys,
-            (false, true) if passed => Whose::Anybodys,
-            (false, _) => Whose::Others(went.said.clone()),
+        if !went.had.contains(&asked) {
+            return Whose::Theirs;
         }
+        let mut more = orders(free).into_iter();
+        let more = more.any(|order| {
+            let who: Vec<Frame> = order.iter().take(n).map(|k| free[*k]).collect();
+            !went.had.contains(&least(&who, n))
+        });
+        if more { others() } else { Whose::Anybodys }
+    }
+
+    /// Those who are asked first of `free` have `place` now, which was passed over: it is kept for them on their way there,
+    /// and they have had their turn, however it ends.
+    pub(super) fn has_turn(&mut self, place: (Id, u64), free: &[Frame], now: Micros) {
+        if let Some(went) = self.0.get_mut(&place) {
+            let n = went.had.iter().map(Vec::len).max().unwrap_or(0);
+            let who = least(&free[..n.min(free.len())], n);
+            went.had.insert(who.clone());
+            went.turn = Some((who, now + THEIR_TURN));
+        }
+    }
+
+    /// Nobody of `plan` comes to have the place kept for them: it is anybody's.
+    pub(super) fn no_turn(&mut self, plan: Id) {
+        let of_it = self.0.iter_mut().filter(|(place, _)| place.0 == plan);
+        of_it.for_each(|(_, went)| went.turn = None);
     }
 
     /// A crew of those `who` found no way to `place`, with `built` parts in the build. How often such a one has.
     fn went(&mut self, place: (Id, u64), who: &[Frame], said: Stated, built: usize) -> u32 {
         let went = self.0.entry(place).or_insert_with(|| Went {
             times: BTreeMap::new(),
+            had: BTreeSet::new(),
+            turn: None,
             said: said.clone(),
             built,
         });
         if went.built != built {
             went.times.clear();
+            went.had.clear();
         }
+        let who = least(who, who.len());
+        let theirs = went.turn.take().is_some_and(|(turn, _)| turn == who);
+        if !theirs && went.had.contains(&who) {
+            went.had.clear();
+        }
+        went.had.insert(who.clone());
         (went.said, went.built) = (said, built);
-        let times = went.times.entry(least(who, who.len())).or_default();
+        let times = went.times.entry(who).or_default();
         *times += 1;
         *times
     }
 
-    /// Forgets the places that are filled or gone.
-    pub(super) fn retain(&mut self, tree: &Tree) {
+    /// Forgets the places that are filled or gone, and the turns that are over.
+    pub(super) fn retain(&mut self, tree: &Tree, now: Micros) {
         let open = |(plan, slot): &(Id, u64)| {
             tree.handle(*plan).is_some() && crate::assembly::in_slot(tree, *plan, *slot).is_none()
         };
-        self.0.retain(|place, _| open(place));
+        self.0.retain(|place, went| {
+            went.turn.take_if(|(_, until)| *until <= now);
+            open(place)
+        });
     }
 }
 
@@ -137,35 +191,62 @@ impl Engine {
 }
 
 #[test]
-fn i9142_a_place_with_no_way_for_some_is_open_to_the_narrowest_once() {
+fn i9142_a_place_with_no_way_for_some_is_open_to_each_other_crew_once() {
     use replica::kinds::sizes::Size;
     let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
     let place = (id(1), 3);
-    let (usual, tall) = ((Size::Standard, 1_750), (Size::Standard, 1_950));
+    let of_height = |mm| (Size::Standard, mm);
+    let (usual, tall, short) = (of_height(1_750), of_height(1_950), of_height(1_570));
     let said = Stated {
         refusal: refusal("part.out-of-reach", "no way"),
         tested: None,
     };
     let mut failed = Failed::default();
-    let first = [tall, tall, usual, usual];
-    let then = [usual, usual, tall, tall];
     let of = |f: &Failed, free: &[Frame], passed| match f.whose(place, free, passed) {
         Whose::Anybodys => "anybody's",
         Whose::Theirs => "theirs",
         Whose::Others(_) => "others'",
     };
+    let first = [tall, tall, usual, usual];
+    let then = [usual, usual, tall, tall];
+    let mixed = [tall, usual, tall, usual];
     assert_eq!(of(&failed, &first, false), "anybody's");
     assert_eq!(failed.went(place, &[tall, tall], said.clone(), 5), 1);
     assert_eq!(of(&failed, &first, true), "others'");
     assert_eq!(of(&failed, &then, true), "theirs");
+    assert_eq!(of(&failed, &mixed, true), "theirs");
     // Only they are free: they wait as any do.
     assert_eq!(of(&failed, &[tall, tall], true), "anybody's");
-    // The others have no way either: it is passed over for everybody, and then theirs again.
-    assert_eq!(failed.went(place, &[usual, usual], said.clone(), 5), 1);
-    assert_eq!(of(&failed, &first, true), "anybody's");
-    assert_eq!(of(&failed, &then, true), "anybody's");
+    // What was in the way is gone: it is anybody's.
+    assert_eq!(of(&failed, &first, false), "anybody's");
+    // It is kept for those who have it now, while they are free, and for as long as it may take them to get there.
+    failed.has_turn(place, &then, 0);
     assert_eq!(of(&failed, &first, false), "others'");
-    assert_eq!(failed.went(place, &[usual, usual], said.clone(), 5), 2);
+    assert_eq!(of(&failed, &then, false), "theirs");
+    assert_eq!(of(&failed, &[tall, tall, usual], false), "anybody's");
+    failed.no_turn(id(1));
+    assert_eq!(of(&failed, &first, false), "anybody's");
+    // They were refused before they lifted: they had their turn, and the last ones there are have theirs.
+    assert_eq!(of(&failed, &then, true), "others'");
+    assert_eq!(of(&failed, &mixed, true), "theirs");
+    assert_eq!(failed.went(place, &[tall, usual], said.clone(), 5), 1);
+    // All have: it is passed over for everybody, and then anybody's, longer each time.
+    for free in [&first, &then, &mixed] {
+        assert_eq!(of(&failed, free, true), "anybody's");
+        assert_eq!(of(&failed, free, false), "anybody's");
+    }
+    // Found none again: a new round begins.
+    assert_eq!(failed.went(place, &[tall, tall], said.clone(), 5), 2);
+    assert_eq!(of(&failed, &first, true), "others'");
+    assert_eq!(of(&failed, &then, true), "theirs");
+    failed.has_turn(place, &then, 0);
+    assert_eq!(failed.went(place, &[usual, usual], said.clone(), 5), 1);
+    assert_eq!(of(&failed, &then, true), "others'");
+    assert_eq!(of(&failed, &mixed, true), "theirs");
+    assert_eq!(failed.went(place, &[tall, usual], said.clone(), 5), 2);
+    // One more has joined who is unlike them: that is another crew.
+    let more = [tall, tall, usual, usual, short];
+    assert_eq!(of(&failed, &more, true), "others'");
     // Another part stands there now: another way.
     assert_eq!(failed.went(place, &[tall, tall], said, 6), 1);
     assert_eq!(of(&failed, &then, true), "theirs");
