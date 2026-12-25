@@ -37,8 +37,8 @@ test('far-land/1: Mars data within budget, nothing on the walkable terrain, join
   const w = world(), { obj, def, baked, builder } = build(w, 'far-land/1');
   assert.equal(def.layer, 'decor'); assert.ok(def.tags.includes('horizon')); assert.equal(baked.colliders.length, 0); assert.ok(builder.world);
   const st = obj.userData.farLand as { tris: number; draws: number; shrubs: number; poles: number };
-  // with what goes on past the view's end (#10677): ground, sea and, in one, strips and roads
-  assert.ok(st.tris > 20000 && st.tris < 110_000, `tris ${st.tris}`);
+  // with what goes on past the view's end (#10677): ground, sea and, in one, strips, roads and the sea's bed (some 10,000)
+  assert.ok(st.tris > 20000 && st.tris < 115_000, `tris ${st.tris}`);
   assert.ok(st.draws <= 13, `draws ${st.draws}`);
   assert.ok(st.poles > 20 && st.shrubs > 200, JSON.stringify(st));
   const [ex0, ez0, ex1, ez1] = w.ground().extent, R = [Math.floor(ex0 / TILE_M) * TILE_M, Math.floor(ez0 / TILE_M) * TILE_M, Math.ceil(ex1 / TILE_M) * TILE_M, Math.ceil(ez1 / TILE_M) * TILE_M];
@@ -124,11 +124,12 @@ test('far-land/1: land, strips, roads and sea go on past the horizon, drawn afte
       for (const text of ['uSkyDepth', 'slope * farAway', 'vFogDepth = min(vFogDepth, viewReach)', 'attribute vec']) assert.ok(s.vertexShader.includes(text), `${m.name}: ${text}`); for (const text of ['uFarHaze * uFarLight', 'farGone(vPastView)']) assert.ok(s.fragmentShader.includes(text), text); assert.equal(s.uniforms.uFarSky, FAR_SKY.uFarSky); assert.equal(s.uniforms.uSkyDepth, SKY_DEPTH);
       assert.ok(!m.geometry.attributes.position.array.some(Number.isNaN) && m.geometry.attributes.normal);
     }
-    assert.ok(spread(past.find((m) => /ground/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /sea/.test(m.name))!) > 290_000); const ways = spread(past.find((m) => /ways/.test(m.name))!); assert.ok(ways > R + 3000 && ways < R + 8000, `a road pales into the land and ends: ${ways}`);
+    assert.ok(spread(past.find((m) => /ground/.test(m.name))!) > 290_000); assert.ok(spread(past.find((m) => /sea/.test(m.name))!) > 290_000); const over = past.find((m) => /ways/.test(m.name))!.geometry.attributes, blue = (c: typeof over.color, i: number) => c.getZ(i) - c.getX(i) > 0.05; let ways = 0; for (let i = 0; i < over.color.count; i++) if (!blue(over.color, i)) ways = Math.max(ways, Math.hypot(over.position.getX(i), over.position.getZ(i)));   // the blue in it is the sea's bed
+    assert.ok(ways > R + 3000 && ways < R + 8000, `a road pales into the land and ends: ${ways}`);
     // nearby each ends with the ring, so nothing hangs over what is not land; past it the same ground begins in the same colours
     for (const name of ['far land: strip 1', 'far land: roads']) assert.ok(spread(mesh(name)) < R + 60, `${name} ${spread(mesh(name))}`);
     const at = (m: THREE.Mesh) => { const p = m.geometry.attributes.position, c = m.geometry.attributes.color, out = new Map<string, string>(); for (let i = 0; i < p.count; i++) if (Math.abs(Math.hypot(p.getX(i), p.getZ(i)) - R) < 0.01) out.set(`${p.getX(i)} ${p.getY(i)} ${p.getZ(i)}`, `${c.getX(i)} ${c.getY(i)} ${c.getZ(i)}`); return out; };
-    const near = at(mesh('far land: ground')); const there = at(mesh('far land: ground beyond')); assert.ok(near.size >= 300 && there.size >= 150); for (const [place, colour] of there) assert.equal(near.get(place), colour);
+    const near = at(mesh('far land: ground')); const there = at(mesh('far land: ground beyond')); assert.ok(near.size >= 300 && there.size >= 150); let same = 0; for (const [place, colour] of there) { const was = near.get(place)!, [r, , b] = was.split(' ').map(Number); if (b - r > 0.05) continue; same++; assert.equal(was, colour); } assert.ok(same > 100, `${same} on land`);   // under the sea it is land from there on
   }
 });
 
@@ -228,6 +229,14 @@ test('the wet strip that a world states goes on past its edge, in its colour; a 
   const p = mesh.geometry.attributes.position, c = mesh.geometry.attributes.color; let own = 0; const wet = new THREE.Color('#7d776b');
   for (let i = 0; i < p.count; i++) if (Math.abs(c.getX(i) - wet.r) < 0.01) own++;
   assert.ok(own > p.count * 0.4, `${own} of ${p.count}`);
+});
+
+test('no far ground is painted in the blue of a sea; that lies over it with the outline of the sea (#10677)', () => {
+  const parts = new Map<string, THREE.BufferAttribute[]>(); build(world(), 'far-land/1').obj.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (g) parts.set(o.name, [g.attributes.position, g.attributes.color] as THREE.BufferAttribute[]); });
+  const blue = (c: THREE.BufferAttribute, i: number) => c.getZ(i) - c.getX(i) > 0.05, [at, ground] = parts.get('far land: ground beyond')!, [, over] = parts.get('far land: ways beyond')!, sea = parts.get('far land: sea beyond')![0]; let far = 0, bed = 0;
+  for (let i = 0; i < at.count; i++) if (Math.hypot(at.getX(i), at.getZ(i)) > 3000) { far++; assert.ok(!blue(ground, i), `${at.getX(i)}, ${at.getZ(i)}`); }
+  for (let i = 0; i < over.count; i++) if (blue(over, i)) bed++;
+  assert.ok(far > 1000 && sea.count > 1000 && bed >= sea.count, `${far} points of the ground, ${bed} of the bed, ${sea.count} of the sea`);
 });
 
 test('past what is given a way goes straight on, and only a stream bed in bends (#10677)', () => {
