@@ -42,3 +42,11 @@ export function readSky(now: SkyNow, k: SkyTuning, out: SkyColours): SkyColours 
   out.ground.setRGB(out.ground.r + s.r * sun, out.ground.g + s.g * sun, out.ground.b + s.b * sun).multiply(albedo).multiplyScalar(k.bounce);
   return out;
 }
+
+/** Brightness of this sky for flat ground: each colour by what its part of the sky (`skyShares`, `duskShare`) gives a surface that
+ *  faces straight up. */
+export function skyOnGround({ zenith, horizon, dusk }: SkyColours): number {
+  const l = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+  return l(zenith) * UP.zenith + l(horizon) * (1 - UP.zenith) + l(dusk) * UP.dusk;
+}
+export const UP = { zenith: 0.784, dusk: 0.0193 };

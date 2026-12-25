@@ -125,6 +125,9 @@ on:
       nightly_red_reason:
         description: Why Engine v2 releases although the last scheduled ci run on main is not green or is over 36 h old (release-v2.yml's preflight; the first line of the summary). Empty = a real run stops there
         required: false
+      reads_anyway_reason:
+        description: Why this release goes on although a world or the directory could not start again (release.unreadable, v2/docs/release.md, What a start reads); printed in the log. Empty = it stops there
+        required: false
       front_door:
         description: 'Engine v2 only, the front door (#6558): install (the default: the owner''s yes of 7 Dec 2026, #6004) = the move installs it, checks it through the front door and puts the file before back on a failed check (unchanged: no reload; a failure only warns); compare = only say whether the live one is this release''s, and the one root command that installs it when not'
         type: choice
@@ -762,6 +765,7 @@ jobs:
       called: true
       part: move
       nightly_red_reason: ${{ inputs.nightly_red_reason }}
+      reads_anyway_reason: ${{ inputs.reads_anyway_reason }}
       front_door: ${{ inputs.front_door }}
 
   # Once both have moved (or, in a dry run, both stayed): Eden's page answers at its address and names the build it

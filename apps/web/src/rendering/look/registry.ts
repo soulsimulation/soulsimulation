@@ -1,6 +1,7 @@
 // What the look lanes register: material patches, per-frame features and screen passes. index.ts has the overview and examples.
 import type * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
+import type { Whole } from './first-picture.ts';
 import type { LookRecord } from './record.ts';
 import type { LookTier } from './tiered.ts';
 
@@ -44,11 +45,22 @@ export type LookFrameContext = {
   target: THREE.Vector3;
   /** The height of the page's own ground at x, z, or of the water on it; null where it is not known. */
   groundHeight(x: number, z: number): number | null;
+  /** Patches the materials under it now, so that its programs can be linked before it is drawn. */
+  dress(root: THREE.Object3D): void;
+  /** True behind the page's cover and for a few frames after it: whoever draws the whole scene for itself begins after that. Until the programs
+   *  of everything in the scene are there it has `roughly`. Never on a `?shot` page. */
+  early: boolean;
+  /** Draws into something that is kept and leaves out what has no program yet, so that nobody waits; false: some of it was left out, make it
+   *  again in the next frame. `needed`: the page's cover stays until it is whole; with no cover up it is
+   *  made at once. */
+  whole: Whole;
+  /** While the rest of the programs is being linked: draws with what is there, and is not told what is not. For what may first be there in the rough. */
+  roughly: Whole | null;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };
 /** What there is before the page's first frame: no camera, no clock yet. */
-export type LookEarlyContext = Pick<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId'>;
+export type LookEarlyContext = Pick<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'whole'>;
 export type LookFrame = {
   id: string; order?: number;
   /** Before the scene's programs are first linked, while the page's cover hides it: neither `start` nor `frame` has run, and no frame

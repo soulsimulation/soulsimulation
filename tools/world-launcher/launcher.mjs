@@ -134,6 +134,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { FORK_SLUGS, NEW_ENGINE_TITLES, RESERVED, Registry, SLUG_RE, cachedTemplates, isTimeZone, listNewEngineTemplates, readWorkersOf, slugFor, worldHeapMb, worldIdOf } from './registry.mjs';
 import { ChildPool, PSS_EVERY_MS, UNLOADED, compileCacheDir, worldState } from './children.mjs';
 import { canonicalRequest } from './world-urls.mjs';
+import { lookSwitch } from './look-switch.mjs';
 import { DIRECTORY_WORLD_ROUTES, cutoverFence, routeOnlyId, searchPlaces, searchText, withV2Stream } from './cutover.mjs';
 import { appFiles } from './app-files.mjs';
 import { movedAssets } from './moved-assets.mjs';
@@ -436,6 +437,7 @@ export async function openLauncher(cfg = {}) {
   // #4986: the web build's files as a set the asset CDN can hold whole; the routed page loads its code from the CDN once
   // the launcher has seen that set's marker there (cutover.mjs `appCdn`). `cfg.edgeFetch` stands in for fetch in tests.
   const webFiles = appFiles(webDir);
+  const looks = lookSwitch({ log, ...(cfg.lookSwitchFile ? { file: cfg.lookSwitchFile } : {}) });   // a world's new look on or off without a release (look-switch.mjs)
   const cutover = cutoverFence({ binding: cfg.cutoverBinding, keep: join(dataDir, 'cutover-binding.json.kept'), log, ...(cfg.cutoverBindingFile ? { file: cfg.cutoverBindingFile } : {}), ...(cfg.edgeFetch ? { fetcher: cfg.edgeFetch } : {}), appSet: () => webFiles()?.set ?? null });
   /** D2b (0.134): a registry world its binding routes to the new engine (switched): the launcher never starts, wakes or
    *  keeps its old process; its page, views and reads are answered here (oldCold). A world turned back is old again. */
@@ -1044,7 +1046,7 @@ export async function openLauncher(cfg = {}) {
       ...(p?.clerkSatellite ? { clerkSatellite: { domain: p.clerkSatellite.domain, signInUrl: p.clerkSatellite.signInUrl } } : {}), privyAppId: '',
       publicUrl: base, worldURL: base, instructionsURL: `${base}/instructions.md`, accountAuthRequired: !!p, accountApproval: null, soulProfile: null,
       worldId: w.routeOnly ? w.worldId : worldIdOf(w), worldKey: w.slug, worldEngine: true, worldName: w.name ?? w.slug,
-      worldPath: wp(w.slug), authReady: true, devAuth: !p, inviteRequired: false, build: BUILD, v2Stream: stream, ...(cutover.v2Fields(w) ?? {}) };
+      worldPath: wp(w.slug), authReady: true, devAuth: !p, inviteRequired: false, build: BUILD, v2Stream: stream, ...(cutover.v2Fields(w) ?? {}), ...looks.of(w.slug) };
   }
   /** D2: the page of a world with no old twin: the old page (the web build's index.html) with the world's own title and
    *  links, and the inline config an old world wrote (its name, path, sign-in) with the new engine's fields (cutover.mjs
@@ -1795,7 +1797,7 @@ export async function openLauncher(cfg = {}) {
     let keep, pageStream = null, pageBodies = null;
     if (req.method === 'GET' && /\btext\/html\b/.test(String(req.headers.accept ?? '')) && !/^\/(?:v1|mcp|__)(?:\/|$)/.test(edgeRest) && !extname(edgeRest)) {
       const st = pool.status(slug), pageKey = `page ${slug} ${edgeRest} ${st.pid ?? ''}:${st.upSince ?? ''} ${req.headers['x-forwarded-host'] ?? ''} ${req.headers['x-forwarded-proto'] ?? ''} ${req.headers.host ?? ''}`;
-      pageStream = cutover?.v2Stream(w) ?? null; pageBodies = pageStream ? cutover.v2Fields(w) : null;   // B3-2b: v2Bodies, v2Gateway, v2Directory
+      pageStream = cutover?.v2Stream(w) ?? null; pageBodies = pageStream ? { ...cutover.v2Fields(w), ...looks.of(slug) } : null;   // B3-2b: v2Bodies, v2Gateway, v2Directory; look
       // #4177: at route time the old world's static views are published beside the stream (once; cutover.mjs publish)
       if (pageStream && p) void cutover.publish(w, async (path) => { const r = await fetch(`http://127.0.0.1:${p}${path}`, { signal: AbortSignal.timeout(10_000) }); return { status: r.status, body: Buffer.from(await r.arrayBuffer()) }; })
         .then((m) => { if (m?.unwritable) log(`cutover: ${slug}'s static views held in memory, served as published: cutover.static-unwritable (${m.unwritable}); give the binding a staticDir under the unit's ReadWritePaths`); })

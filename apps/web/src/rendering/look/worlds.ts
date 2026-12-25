@@ -109,4 +109,33 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // scanned surfaces, #9609 and #9610
     surface: { maps: tiered(['body:verdelis', 'body:kalama'].map((of) => ({ of, px: { map: 2048, normalMap: 2048 } })), []) },
   },
+
+  // Eden: the shared default and green Earth; its lamps light rooms and streets as the page paints them, #10238
+  'eden-2026-1': {
+    on: false,
+    phone: [],
+    preset: 'green-earth',
+    // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
+    tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
+    subjects: { box: [18, -3, -48, 166, 24, 96] },
+    // no light volume: it keeps one direction a cell for all lamps, so in a small room with several of them the walls and the
+    // ceiling go dark and blotched (the café by night: 44 % darker than the page has it)
+  },
+
+  // Mars College: pale desert on Earth, so the Mars preset without its sky and its ground. Its sand is nearly white: the sky
+  // lends it light and no colour, and there is a little less of everything, #10238
+  'mars-2027-1': {
+    on: false,
+    phone: [],
+    preset: 'mars',
+    environment: { ground: '#c9b79a', bounce: 0.2, skyHue: 0 },
+    // a dry lake bed: the evening sun shows none of the land's metre-wide waves in full
+    light: { calmLand: 0.5 },
+    // caravans up to 3 m high stand here: their tops are ground seen from above, not roofs of rooms, or a pale island lies round their wheels at 17:10
+    bounce: { cut: 3 },
+    tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35 },
+    sky: { kind: 'page' },
+    air: { tint: '#fff1de' },
+    ground: { of: [] },
+  },
 };

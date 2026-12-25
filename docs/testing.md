@@ -153,7 +153,7 @@ PR that causes it; and V3-bundle in the release gate. A PR that changes only the
 `tools/test-harness/e2e-controls/controls.mjs` opens every moved world's page (`/w/<slug>/` whose config carries
 `v2Stream`) in headless Chromium and clicks each main header control. Time: the header's one time control is the pill
 (it must read "Live", with no other time control beside it); every time control is pressed in the panel it opens: Pause
-(the pill reads "Recorded · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
+(the pill reads "Earlier · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
 on the same page, never "could not be loaded"), Back again, From the start, Link to this moment (the button says
 "Copied"; the link opened in a new tab must show that moment) and Return to live (the pill reads "Live"). Then the
 Broadcast menu, the sound switch, Explore, its places, following a Soul from

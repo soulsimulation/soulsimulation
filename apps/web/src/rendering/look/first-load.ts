@@ -1,46 +1,49 @@
 /** The part of the look every visitor downloads (#9589): is it wanted, how its code is fetched, and what the batcher reads.
  *  Everything else in this folder comes with `import('./runtime.ts')`, in a chunk of its own, when the look is wanted.
- *  So page code outside this folder imports values from this file only (types from anywhere), and this file imports none. */
+ *  So page code outside this folder imports values from this file and first-names.ts only (types from anywhere), and this file
+ *  imports none but those. */
 import type * as THREE from 'three';
 import type { LookRecord, LookValues } from './record.ts';
 import type { LookNext, LookNextOptions } from './runtime.ts';
-
-/** Worlds whose look is on for everyone who opens them without `?look=`: those with `on: true` in worlds.ts, named here too
- *  because the page must know before it has that file. look.test.ts holds the two together. */
-export const LOOK_ON: ReadonlySet<string> = new Set<string>();
-
-/** `?look=next` on, `?look=off` (or `flat`, which also drops today's look pass) off, whatever the world says; else its default. */
-export function lookNextWanted(search: string, worldDefault: boolean): boolean {
-  const ask = new URLSearchParams(search).get('look');
-  return ask === 'next' ? true : ask === 'off' || ask === 'flat' ? false : worldDefault;
-}
+import { holdOwn, letOwn, lookHere, manyIn, ownMayWait, ownModels } from './first-names.ts';
+import { siteLook } from '../../inline-config.ts';
+export { lookNextWanted } from './first-names.ts';
 
 /** One live view's look, there or not. `look` is null while nobody wants it, until its code is here, and if that fails. */
 export class LookSwitch {
   look: LookNext | null = null;
-  private coming: Promise<LookNext | null> | null = null;
-  private closed = false;
+  private code: Promise<LookNext | null> | null = null;
+  private closed = false; private failed = false;
   private readonly options: LookNextOptions;
   private readonly load: () => Promise<{ LookNext: typeof LookNext }>;
-  constructor(options: LookNextOptions, load: () => Promise<{ LookNext: typeof LookNext }> = () => import('./runtime.ts')) {
-    this.options = options; this.load = load;
-    if (options.available && lookNextWanted(options.search, LOOK_ON.has(options.worldId))) void this.fetch();
+  constructor(options: LookNextOptions, load: () => Promise<{ LookNext: typeof LookNext }> = () => import('./runtime.ts'), site = siteLook) {
+    const tier = options.available ? lookHere(options.worldId, options.tier, options.search, site) : null, wanted = tier !== null;
+    this.options = { ...options, tier: tier ?? options.tier, on: wanted }; this.load = load;
+    manyIn(options.worldId, wanted && ownMayWait(tier, options.search));
+    if (wanted) void this.fetch();
   }
   /** Asked for once. Whatever goes wrong, the page goes on without the look and says so once. */
   private fetch(): Promise<LookNext | null> {
-    return this.coming ??= this.load().then((m) => this.closed ? null : this.look = new m.LookNext(this.options))
-      .catch((e: unknown) => { console.warn('look: it did not load, the page goes on without it:', e); return null; });
+    return this.code ??= this.load().then((m) => this.closed ? null : this.look = new m.LookNext(this.options))
+      .catch((e: unknown) => { this.failed = true; console.warn('look: it did not load, the page goes on without it:', e); holdOwn(false); for (const o of ownModels.values()) void letOwn(o); return null; });
   }
   /** Before the scene's first link: patches its materials, so that each program is linked once. Waits for the look's code if
    *  it is on its way, `patience` ms at most; if it comes later still, the look starts then. */
   async scan(scene: THREE.Object3D, patience = 3000) {
-    if (this.coming && !this.look) {
+    if (this.code && !this.look) {
       let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([this.coming, new Promise((r) => { timer = setTimeout(r, patience); })]); clearTimeout(timer);
+      await Promise.race([this.code, new Promise((r) => { timer = setTimeout(r, patience); })]); clearTimeout(timer);
     }
     this.look?.scan(scene);
   }
-  dispose() { this.closed = true; this.look?.dispose(); this.look = null; }
+  /** Before the page's first frame, once all is there: true if its frames now ask for their programs themselves, and nobody need link the
+   *  scene first (first-picture.ts). */
+  asksItself(): boolean { return this.look?.asksItself() ?? false; }
+  /** It is on, or its code is on its way: what the page draws without it now is drawn with programs nobody needs again. */
+  get coming(): boolean { return this.look ? this.look.on : !!this.code && !this.failed; }
+  /** The first picture is not whole yet: the page's cover stays. */
+  get waiting(): boolean { return this.look?.waiting ?? false; }
+  dispose() { this.closed = true; this.look?.dispose(); this.look = null; for (const o of ownModels.values()) clearTimeout(o.timer); ownModels.clear(); }
 
   /** What a `?shot` page offers the proof tool as `window.__soulsLookNext`: off against on, and value against value, in one
    *  page. Both calls fetch the look's code first if need be: wait for their promise. `record` is null until then. */
@@ -48,7 +51,7 @@ export class LookSwitch {
     const at = () => this.look;
     return {
       get on() { return at()?.on === true; }, get record(): LookRecord | null { return at()?.record ?? null; },
-      set: async (on: boolean) => { (this.look ?? (on || this.coming ? await this.fetch() : null))?.set(on); },
+      set: async (on: boolean) => { (this.look ?? (on || this.code ? await this.fetch() : null))?.set(on); },
       values: async (patch: LookValues | null) => (this.look ?? await this.fetch())?.values(patch) ?? null,
     };
   }

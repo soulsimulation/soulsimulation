@@ -128,6 +128,8 @@ export class StillSun implements StillShadow {
     baked.userData.stillShadow = this satisfies StillShadow;
   }
   get ready(): boolean { return !!this.shown; }
+  /** The map shown holds what it is meant to hold: no round is under way, and none is due. */
+  get settled(): boolean { return !this.shown || this.at < 0 && !this.stale; }
   private light(): THREE.DirectionalLight {
     const l = new THREE.DirectionalLight(0x000000, 0), { shadow } = l; l.castShadow = true; shadow.mapSize.set(WIDE, HIGH);
     // one byte of colour nobody reads instead of three's four, and 16 bits of depth: a centimetre over the whole depth
