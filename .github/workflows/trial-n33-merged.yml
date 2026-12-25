@@ -1,0 +1,32 @@
+name: trial n33 merged main
+on:
+  push:
+    branches: ["trial/n33-merged"]
+permissions:
+  contents: read
+concurrency: { group: trial-n33-merged, cancel-in-progress: true }
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [ 3bff769bfce7c7ce52aea851d49c805836737862, 3faf35fb55282e4de5b579493b3f142261c320c1 ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ matrix.ref }}" }
+      - name: Checks and tests
+        env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0" }
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          cd v2; bad=0; git log -1 --format=%H
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
+          cargo fmt --all; echo "FMT-DIFF-BEGIN"; git diff; echo "FMT-DIFF-END"; git diff --quiet || bad=1
+          say() { echo "RESULT $1: $2"; [ "$2" = 0 ] || bad=1; }
+          rc=0; cargo test --locked -p worldd --test edit --no-fail-fast || rc=$?; say "worldd edit" $rc
+          rc=0; cargo test --locked -p replica --no-fail-fast || rc=$?; say "replica tests" $rc
+          rc=0; cargo test --locked -p sim --lib edit:: || rc=$?; say "sim edit" $rc
+          rc=0; cargo clippy --locked -p replica -p sim -p worldd --all-targets -- -D warnings || rc=$?; say "clippy" $rc
+          exit $bad
