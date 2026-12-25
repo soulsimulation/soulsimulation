@@ -28,8 +28,6 @@ pub(super) const BLOCKS_A_POSE: usize = 128;
 const ON: i64 = 200;
 /// For how many poses the ground is asked at most.
 const ASKS_MOST: usize = 100_000;
-/// How many poses of a line are read one by one before the rest of it: some four metres of its way.
-const FIRST: usize = 32;
 /// How often a block is quartered at most where the nearest place is looked for: to half a metre.
 const NAMED: u8 = 4;
 /// How far off a place is at most that a way is laid straight to in one step, µm.
@@ -444,7 +442,12 @@ impl Seek {
         // And the point after the piece of the line it is beside: it may have come past several, by a way that sees none of
         // the next ones any more, as round what stands beside it when it sets off.
         let beside = self.beside_line(p);
-        let near = [(next + 1).min(last), next, next.saturating_sub(1).max(1), beside];
+        let near = [
+            (next + 1).min(last),
+            next,
+            next.saturating_sub(1).max(1),
+            beside,
+        ];
         if let Some(mut k) = near.into_iter().find(|k| seen(&mut self.blocks, k)) {
             while k < last && k > next && seen(&mut self.blocks, &(k + 1)) {
                 k += 1;
@@ -535,18 +538,15 @@ impl Seek {
         line
     }
 
-    /// Whether the thing has room all along `line` from pose `from`. Every pose is read: the [`FIRST`] of them one by one,
-    /// for what stands close beside it is in the way of nearly every line from there, and else a long one would be read
-    /// to its end before that is met; then those far apart first: a long line that is walled is so found out with few.
+    /// Whether the thing has room all along `line` from pose `from`. Every pose is read, those far apart first: a long
+    /// line that is walled is so found out with few of them.
     fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
         let ends = std::iter::once(&from).chain(line).zip(line);
         let poses: Vec<Pose> = ends.flat_map(|(a, b)| self.make.between(*a, *b)).collect();
-        let (first, rest) = poses.split_at(poses.len().min(FIRST));
-        first.iter().all(|p| self.clear(*p))
-            && [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {
-                let mut some = (0..rest.len()).step_by(by);
-                some.all(|k| (by < read && k % read == 0) || self.clear(rest[k]))
-            })
+        [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {
+            let mut some = (0..poses.len()).step_by(by);
+            some.all(|k| (by < read && k % read == 0) || self.clear(poses[k]))
+        })
     }
 
     /// [`Ground::clear`], asked first of where the ground ends: where no end of it comes to the thing, and its middle is
