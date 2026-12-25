@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, WALLS_UP } from './ground-light.ts';
 import './index.ts';
-import { lookPatches, type LookShader } from './registry.ts';
+import { lookFrames, lookPatches, type LookFrameContext, type LookShader } from './registry.ts';
+import { firstTrial } from './first-picture.ts';
+import { volumeShell } from './groups/volume.ts';
 import { resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
@@ -208,4 +210,49 @@ void test('another hall: the light of the last one stays until the new one is lo
   shares.length = 0; light.follow(now(b), false); assert.ok(shares[0] > 0 && shares[0] < 0.1, `${shares[0]} in one frame`);
   light.enter(now(null)); assert.equal(light.hall, next); assert.ok(light.going); const was = light.walled; light.follow(now(null), false); assert.ok(was - light.walled > 0 && was - light.walled < 0.02);
   light.leave(); assert.equal(light.hall, null); assert.equal(light.walled, 0);
+});
+
+/** A graphics card in numbers: a pass gives a number made of all it is given, blending mixes it with what is there, and what is drawn before the
+ *  scene has been seen at all gives none (NaN), which no blending gets rid of. A vector that is missing throws, as in three. */
+function reckoner(scene: THREE.Scene, linked: () => boolean) {
+  type T = THREE.WebGLRenderTarget; const held = new Map<object, Map<string, number>>(), of = new Map<object, object>(), last = new Map<object, number>(); let target: T | null = null, layer = 0, seen = false, lacking = false, clear = 0;
+  const has = (t: T) => { let m = held.get(t); if (!m) { held.set(t, m = new Map()); for (const x of [...t.textures, t.depthTexture]) if (x) of.set(x, t); } return m; };
+  const total = (t: object | undefined) => { let n = 0, i = 1; if (t) for (const [k, v] of [...held.get(t) ?? []].sort(([a], [b]) => a < b ? -1 : 1)) n += v * Math.sin(i++ + k.length); return n; };
+  const number = (v: unknown): number => v === null || v === undefined ? 0 : typeof v === 'number' ? v : Array.isArray(v) ? v.reduce((n: number, x, i) => n + number(x) * (i + 1), 0) : (v as THREE.Texture).isTexture ? total(of.get(v as object)) : number((v as THREE.Vector3).toArray());
+  const text = (t: string) => { let n = 0; for (let i = 0; i < t.length; i++) n = (n * 31 + t.charCodeAt(i)) % 9973; return n / 9973; };
+  const renderer = { toneMappingExposure: 1, autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, getPixelRatio: () => 1, getRenderTarget: () => target, getActiveCubeFace: () => layer, getActiveMipmapLevel: () => 0, setRenderTarget: (t: T | null, l = 0) => { target = t; layer = l; if (t) has(t); }, initRenderTarget: has,
+    getClearColor: (c: THREE.Color) => c.setHex(clear), getClearAlpha: () => 1, setClearColor: (c: THREE.Color | number) => { clear = typeof c === 'number' ? c : c.getHex(); }, clear: () => { has(target!).set(`${layer}`, clear); }, state: { buffers: { depth: { setClear: () => {} } } },
+    render: (what: THREE.Scene, camera: THREE.Camera) => {
+      const to = has(target!), { x, y } = target!.viewport;
+      if (what === scene) {
+        seen = true; let n = 0; scene.traverseVisible((o) => { if ((o as THREE.Mesh).isMesh && o.layers.mask && (!lacking || linked() || !o.userData.late)) n += text(o.name); });
+        const value = Math.sin(n + number(camera.matrixWorld.elements) + number(camera.projectionMatrix.elements) + (scene.overrideMaterial ? 1 : 0)); to.set(`at ${x},${y}`, value); last.set(target!, value); return;
+      }
+      const m = (what.children[0] as THREE.Mesh).material as THREE.ShaderMaterial, u = m.uniforms;
+      if (m.name === 'copy with depth') { to.set(`at ${x},${y}`, seen ? last.get(of.get(u.uFrom.value)!)! : NaN); return; }
+      for (const [, names] of m.fragmentShader.matchAll(/uniform (?:highp )?(?:vec[234]|mat4) ([^;]+);/g)) for (const name of names.split(',')) if (u[name.trim()]?.value === null) throw new TypeError(`Cannot read properties of null (reading 'x'): ${name}`);
+      let n = text(m.fragmentShader); for (const [name, { value }] of Object.entries(u)) n += text(name) * number(value);
+      const own = seen ? 0.3 * Math.sin(n) : NaN, share = m.blending === THREE.CustomBlending ? m.blendAlpha : 1, key = `${layer}`; to.set(key, share === 1 && m.blending !== THREE.CustomBlending ? own : own * share + (to.get(key) ?? 0) * (1 - share));
+    } };
+  return { renderer: renderer as unknown as THREE.WebGLRenderer, rough: (draw: () => void) => { lacking = true; try { draw(); } finally { lacking = false; } return true; }, layers: () => [...held.get(of.get(groundLight.uGroundLight.value as object)!)!].sort(([a], [b]) => Number(a) - Number(b)).map(([, v]) => v) };
+}
+
+void test('begun early and in the rough, the light settles to just what it is on a page that waited for every program', (t) => {
+  const mask = { at: (x: number, y: number, z: number) => Number(Math.hypot(x, y, z) < 20), share: () => 1, outside: () => false, box: [-24, 0, -24, 24, 24, 24], grid: { nx: 12, ny: 6, nz: 12, dx: 4, dy: 4, dz: 4 } };
+  const now = Object.getOwnPropertyDescriptor(volumeShell, 'now')!; Object.defineProperty(volumeShell, 'now', { configurable: true, get: () => mask }); t.after(() => { Object.defineProperty(volumeShell, 'now', now); firstTrial(''); });
+  const bounce = lookFrames().find((f) => f.id === 'bounce')!, record = resolveLook('full', { bounce: { strength: 1, walls: 1, roofs: 0.6 }, volume: { strength: 1, shell: ['shell'] } });
+  const settled = (names: string, all: number) => {
+    firstTrial(names); const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(0xffeecc, 3), hemi = new THREE.HemisphereLight(0x8899ff, 0x554433, 0.7), camera = new THREE.PerspectiveCamera(); sun.position.set(1, 3, 2); scene.add(sun, hemi);
+    for (const name of ['floor', 'shell', 'tree', 'house']) { const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ name })); o.name = name; o.userData.late = name === 'tree' || name === 'house'; scene.add(o); } scene.updateMatrixWorld(true);
+    let i = 0; const card = reckoner(scene, () => i >= all), values: number[][] = [], on: number[] = [];
+    const ctx = { renderer: card.renderer, scene, camera, target: new THREE.Vector3(1, 0, 0), light: { sun, hemi, baked: null }, dt: 1 / 60, seconds: 0, shot: false, changed: false, tier: 'full', daylight: 1, groundHeight: () => -1, record, whole: (draw: () => void) => { draw(); return true; } } as unknown as LookFrameContext;
+    const undo = bounce.start!(ctx) as () => void;
+    for (; i < 3000; i++) { ctx.seconds = i / 60; ctx.changed = i === 0; ctx.early = names ? false : i < all; ctx.roughly = names && i < all ? card.rough : null; bounce.frame!(ctx); on.push(groundLight.uGroundLightOn.value); if (on[i] > 0 && (i === all - 1 || i === 2999)) values.push(card.layers()); }
+    undo(); return { values, first: on.findIndex((v) => v > 0), on };
+  };
+  const late = settled('', 480), early = settled('light', 480), last = late.values.at(-1)!;
+  assert.ok(late.first >= 480 && early.first < 60, `${late.first}, ${early.first}`); assert.equal(last.length, LAYERS + 1); assert.ok(last.every(Number.isFinite) && new Set(last).size > LAYERS / 2);
+  assert.equal(early.values.length, 2); assert.ok(early.values[0].some((v, k) => Math.abs(v - last[k]) > 1e-3), 'in the rough it is another');
+  early.values[1].forEach((v, k) => assert.ok(Math.abs(v - last[k]) < 1e-4, `layer ${k}: ${v}, not ${last[k]}`));
+  assert.ok(early.on.every((v, k) => k === 0 || v >= early.on[k - 1]), 'never darker on the way');
 });

@@ -24,6 +24,7 @@ import type { Daylight } from '../../daylight.ts';
 import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
 import { plainly, programsThere, tries, type Whole } from './first-picture.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
+import { arrivalMark } from '../../arrival-marks.ts';
 import { AsPage } from './as-page.ts';
 import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
@@ -323,12 +324,16 @@ export class GroundLight {
     return this.made ||= programsThere(renderer, this.passes());
   }
   /** Draws each of them once, a few in a frame, before there is anything to see: in the first frame with the light the driver would finish all of
-   *  them in one go. True once that is done. */
+   *  them in one go. True once that is done, and what they left in the targets that are only ever blended into is gone. */
   tried(renderer: THREE.WebGLRenderer, whole: Whole): boolean {
     const all = this.passes(), was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
-    try { while (this.tries < all.length) { const [using, to] = all[this.tries]; if (!whole(() => this.fill(renderer, using, to as THREE.WebGLRenderTarget))) return false; this.tries++; } return true; } finally { renderer.setRenderTarget(was, face, level); }
+    try { while (this.tries < all.length) { const [using, to] = all[this.tries]; if (!whole(() => this.fill(renderer, using, to as THREE.WebGLRenderTarget))) return false; this.tries++; } if (!this.clean) this.wipe(renderer); return this.clean = true; } finally { renderer.setRenderTarget(was, face, level); }
   }
-  private tries = 0;
+  private tries = 0; private clean = false;
+  private wipe(renderer: THREE.WebGLRenderer) {
+    const colour = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha(); renderer.setClearColor(0, 0);
+    try { for (const t of [this.sent, this.grid.target, this.other.target]) { renderer.setRenderTarget(t as THREE.WebGLRenderTarget, 0); renderer.clear(true, false, false); } } finally { renderer.setClearColor(colour, alpha); }
+  }
   private passes(): (readonly [THREE.ShaderMaterial, THREE.RenderTarget])[] {
     return [[this.smooth, this.flat], [this.closed, this.wide], [this.together, this.house], [this.strip, this.next.ground], [this.carry, this.other.target],
       [this.shine, this.lit], [this.rays, this.grid.target], [this.asks, this.facts], [this.notes, this.grid.target], [this.sums, this.shell], [this.sends, this.sent], ...(tries('light') ? [[this.asPage.copying, this.next.colour]] as const : [])];
@@ -359,7 +364,7 @@ export class GroundLight {
       if (this.going && this.walled <= 0) this.leave();
       const u = groundLight; u.uGroundLight.value = this.grid.target.texture as THREE.Data3DTexture; u.uGroundLightMin.value.copy(this.grid.min); u.uGroundLightSize.value.copy(this.grid.size);
       const around = groundAhead(now.eye, now.target, tuning.across); u.uGroundLightAround.value.set(around.x, 0, around.z, FADED * tuning.across);
-      this.here = shot ? 1 : Math.min(1, this.here + now.dt / COMES_UP); u.uGroundLightOn.value = this.here;
+      this.here = shot ? 1 : Math.min(1, this.here + now.dt / COMES_UP); u.uGroundLightOn.value = this.here; arrivalMark('ground-light');
     } finally { renderer.setRenderTarget(was, face, level); }
   }
   private nextLayer(now: GroundLightNow, ease: number) { this.gather(now, this.layer, ease); this.layer = (this.layer + 1) % LAYERS; }
@@ -405,7 +410,7 @@ export class GroundLight {
     else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!whole(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked))) return; }
     if (++w.part < 8) return;
     this.understand(renderer, tuning);
-    this.work = null; this.drawings++; this.ready = true;
+    this.work = null; this.drawings++; this.ready = true; if (!now.roughly) arrivalMark('ground-light-whole');
     [this.seen, this.next] = [this.next, this.seen];
     this.move(renderer, tuning);
   }
@@ -544,7 +549,7 @@ export class GroundLight {
     this.eye.up.set(...upFor(n)); this.eye.lookAt(new THREE.Vector3(...LOOKS[n]).add(this.eye.position)); this.eye.updateMatrixWorld(true);
     if (!(now.whole ?? plainly)(() => this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye))) return;
     if (++h.next < 12) return;
-    h.thick = thickPanes(glass, now.glass ?? {}); h.seen = true;
+    h.thick = thickPanes(glass, now.glass ?? {}); h.seen = true; arrivalMark('ground-light-walls');
     const u = this.sums.uniforms; u.uSeen.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.sums, this.shell); this.frames = 0;
     if (h !== this.coming) return;
     h.lit = this.hall!.lit; this.drop(this.hall); this.hall = h; this.coming = null; this.changing = GOES_OVER; // what the last one sent is still there, and changes from that
@@ -594,7 +599,7 @@ export class GroundLight {
   private readonly asks = screen({
     uOpen: { value: null }, uUnder: { value: null }, uMin: { value: new THREE.Vector2() }, uAcross: { value: 1 }, uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 },
     uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) },
-    uHall: { value: null }, uHallMin: { value: null }, uHallSize: { value: null }, uHallFoot: { value: 0 },
+    uHall: { value: null }, uHallMin: { value: new THREE.Vector2() }, uHallSize: { value: new THREE.Vector2() }, uHallFoot: { value: 0 },
   }, /* glsl */`
     uniform sampler2D uOpen, uUnder, uHall; uniform vec2 uMin, uHallMin, uHallSize; uniform float uAcross, uSkyLod, uSkyPower, uHallFoot; uniform samplerCube uSky;
     uniform highp sampler3D uVolume; uniform vec3 uVolumeMin, uVolumeSize, uVolumeLight;
