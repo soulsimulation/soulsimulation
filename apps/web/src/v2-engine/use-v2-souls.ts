@@ -20,7 +20,7 @@ import { EdgeLog, setKindFields, WorldState, type LayerLike } from './world-stat
 import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
 import { loadCanonicalAppearance } from './canonical-appearance.ts';
 import { WorldFound, buildTakesClicks, setBuildFound, setBuildNodes, watchHeader } from './creator-build.ts';
-import { entryLooks, SceneFromStream } from './source/stream-scene.ts';
+import { entryLooks, laterScene, SceneFromStream } from './source/stream-scene.ts';
 import { oldViews } from './source/scene-offer.ts';
 import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_PLANS, KIND_STATE_URL } from './source/kind-bounds.ts';
 import { setKindEntries } from './kind-entries.ts';
@@ -128,6 +128,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       if (history) setV2History(history);
       // W2: the world's first picture from the stream, for a world with no captured snapshot (stream-scene.ts)
       const fromStream = new SceneFromStream(conn.welcome?.worldId ?? 'v2', (held) => world.knows(held));
+      world.makes = (ids, nodes) => laterScene(ids, nodes as never); // what comes after that first picture
       fromStream.ask = (squares) => made.wantGround(squares); made.ground((m) => fromStream.ground(m)); // #10191
       // #4159: the live stream from the CDN when the launcher names it (stream-cdn.ts), else from this page's origin
       // time to Live: the reader the page's first phase started (early-stream.ts), with all it has read so far, else a new one

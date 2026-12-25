@@ -9,6 +9,7 @@ import { BLOCK_M } from '../../ground-size.ts';
 import { NO_GROUND, type Sheet, type SquareName, type Tile } from './far-ground.ts';
 import { SheetGround } from './sheet-ground.ts';
 import { fixTerrain } from './scene-offer.ts';
+import { groundTime } from '../ground-time.ts';
 import { SceneFromStream, streamSnapshot } from './stream-scene.ts';
 import type { NodeRec } from './source.ts';
 
@@ -79,6 +80,19 @@ test('a sheet that is late does not hold up the picture where the ground says ho
   const far = SHEETS.map(({ x, z, hash }) => ({ x, z, hash, bytes: 1 })), node = { id: 'g', kind: 'content:ground@1', parent: null, far, farBox: EXTENT } as unknown as NodeRec;
   let offered = 0; const from = new SceneFromStream('w', () => { offered++; }); from.receive({ t: 'snapshot', s: { nodes: [node], removed: [] } }); from.ground({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(0, 3), gone: [] });
   t.mock.timers.tick(2900); assert.equal(offered, 0); t.mock.timers.tick(200); assert.equal(offered, 1); from.ground({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(3), gone: [] }); assert.equal(offered, 1, 'offered once');
+  from.receive({ t: 'part', p: { nodes: [{ ...node, farBox: [-HALF, -HALF, HALF + 256, HALF] }], removed: [] } }); assert.deepEqual(groundTime.box, [-HALF, -HALF, HALF + 256, HALF], 'land made larger later is told to the layer'); groundTime.box = null;
   const land = new SheetGround(); land.receive({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(0, 3), gone: [] }); assert.deepEqual(streamSnapshot([node], 'w', undefined, undefined, land).ground.extent, [-1500, -1500, 1500, 1500]);
   const ground = terrain(); fixTerrain(ground, land); assert.equal(ground.sample(700, 700), 0); assert.equal(land.form(3, 3), null);
+});
+
+test('a world that grows large while the page is open says so once its sheets are here, and again when it is small', () => {
+  const tiles = (mm: number) => [[0, 0, new Uint8Array(new Int32Array(TILE_N * TILE_N).fill(mm).buffer), new Uint8Array(0)]], ground = (more: object) => ({ id: 'g', kind: 'content:ground@1', parent: null, ...more }) as unknown as NodeRec;
+  const from = new SceneFromStream('w', () => {}), part = (n: NodeRec) => from.receive({ t: 'part', p: { nodes: [n], removed: [] } }), names = SHEETS.map(({ x, z, hash }) => ({ x, z, hash, bytes: 1 }));
+  Object.assign(groundTime, { sheets: undefined, box: null, now: null, named: null });
+  try {
+    from.receive({ t: 'snapshot', s: { nodes: [ground({ tileSize: 64_000, tiles: tiles(1000) })], removed: [] } }); assert.ok(!groundTime.sheets);
+    part(ground({ far: names, farBox: EXTENT })); from.ground({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(1), gone: [] }); assert.ok(!groundTime.sheets, 'one is not here yet');
+    from.ground({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(0, 1), gone: [] }); assert.ok(groundTime.sheets); assert.deepEqual(groundTime.box, EXTENT);
+    part(ground({ tileSize: 64_000, tiles: tiles(3000) })); assert.ok(groundTime.sheets === null); assert.equal(groundTime.now!.get('0,0')![0], 3); assert.equal(groundTime.named, null);
+  } finally { Object.assign(groundTime, { sheets: undefined, box: null, now: null, named: null }); }
 });

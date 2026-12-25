@@ -1,0 +1,24 @@
+# Trial, never merged: a ground dug many times in a minute of a copied world's history.
+name: trial n54 tiles with F
+on: { push: { branches: ["trial/n54-tiles-f"] } }
+permissions: { contents: read }
+env: { OLD: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, MAIN: 530fe39048ca44384d2ff0c5806222c7a956d136, CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0" }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: |
+          corepack enable; pnpm install --frozen-lockfile > /tmp/i.log 2>&1 || { tail -30 /tmp/i.log; exit 1; }
+          bad=0; (cd apps/web; npx tsc --noEmit -p .) || bad=1
+          node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/ground-time.test.ts apps/web/src/v2-engine/history*.test.ts apps/web/src/v2-engine/things*.test.ts apps/web/src/v2-engine/source/*ground*.test.ts apps/web/src/v2-engine/source/stream-scene.test.ts apps/web/src/WorldEntityLayer*.test.ts apps/web/src/ground*.test.ts > /tmp/t.log 2>&1 || bad=1; grep -E '^not ok|^# (tests|pass|fail)|^ℹ|✖' /tmp/t.log || true; [ $bad = 0 ] || tail -60 /tmp/t.log
+          node tools/changelog/compile.mjs --check || bad=1
+          # without the page's half its test has to fail
+          sed -i 's/for (const \[id, field, rows\] of (t.get(4)/for (const [id, field, rows] of (t.get(99)/' apps/web/src/v2-engine/ground-versions.ts; git diff --stat
+          node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/ground-time.test.ts > /tmp/r.log 2>&1 && { echo "RESULT without the page's half: green, must not be"; bad=1; } || echo "RESULT without the page's half: red, as it has to be"
+          exit $bad
