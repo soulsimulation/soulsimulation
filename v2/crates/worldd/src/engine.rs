@@ -1172,6 +1172,11 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     departures: steps::Departures,
+    /// Each crew's ways aside in this lift (#9242).
+    asides: BTreeMap<Id, steps::Aside>,
+    no_asides: bool,
+    /// How many of a lift's ways aside are given up at their first step: none but in a test of a debug build.
+    asides_up: usize,
     leave_waits: BTreeMap<Id, Id>,
     /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
     /// many were ever asked, and whether nobody searches them (the way thread is gone).
@@ -3658,7 +3663,9 @@ impl WorkSite {
 
     /// Where `body` may stand beside it, clear of `ways` and of the points `taken` (#9242): out from the middle of its
     /// places, the nearest such point on the side the body comes from, else the nearest on any other, where a walk of
-    /// its own may end and nobody stands now. None within [`steps::STEP_CLEAR_MOST`] of that middle.
+    /// its own may end and nobody stands now, within [`steps::STEP_CLEAR_MOST`] of that middle, then within
+    /// [`steps::STEP_CLEAR_FAR`]. With all of that taken it is sent into the crowd, still clear of `ways`: its walk ends
+    /// as near as they let it. None where no ground is clear of them.
     fn aside(
         &self,
         town: &sim::walk::town::Town,
@@ -3673,12 +3680,21 @@ impl WorkSite {
         let here = Some(sim::index::place_of(c.body(body)?)).filter(|(on, _)| *on == self.floor);
         let here = here.map(|(_, p)| p);
         let gap = here.map_or(0, |p| plan_gap(middle, p));
-        let look = Look::new(self, town, c, body, here, (middle, gap), ways, taken)?;
+        let mut look = Look::new(self, town, c, body, here, (middle, gap), ways, taken)?;
         let (ahead, round) = ROUND.split_at(5);
-        [ahead, round].into_iter().find_map(|side| {
-            (0..=steps::STEP_CLEAR_MOST / steps::STEP_CLEAR_PITCH)
-                .find_map(|k| look.at(k * steps::STEP_CLEAR_PITCH, side))
-        })
+        let rings = |to: i64| to / steps::STEP_CLEAR_PITCH;
+        let find = |look: &Look<'_>, of: std::ops::RangeInclusive<i64>| {
+            [ahead, round].into_iter().find_map(|side| {
+                (of.clone()).find_map(|k| look.at(k * steps::STEP_CLEAR_PITCH, side))
+            })
+        };
+        let (near, far) = (rings(steps::STEP_CLEAR_MOST), rings(steps::STEP_CLEAR_FAR));
+        find(&look, 0..=near)
+            .or_else(|| find(&look, near + 1..=far))
+            .or_else(|| {
+                look.taken.clear();
+                find(&look, 0..=near)
+            })
     }
 }
 
@@ -3766,7 +3782,15 @@ impl<'a> Look<'a> {
     /// The first point `r` from there, one of `round` after the other, that is clear and where a walk of the body's own
     /// may end ([`sim::walk::town::Town::walk_spot`]).
     fn at(&self, r: i64, round: &[(i64, i64)]) -> Option<Vec3> {
-        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1000);
+        // More than this from each of them, as squares: asked of many points and many bodies.
+        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1000 + 1);
+        let apart = |t: &[i64; 2], p: Vec3| {
+            let (dx, dz) = (
+                i128::from(t[0]) - i128::from(p.x),
+                i128::from(t[1]) - i128::from(p.z),
+            );
+            dx * dx + dz * dz >= room * room
+        };
         let way = self.way;
         round.iter().find_map(|(cos, sin)| {
             let (x, z) = (way.0 * cos - way.1 * sin, way.0 * sin + way.1 * cos);
@@ -3776,8 +3800,7 @@ impl<'a> Look<'a> {
                 self.level,
                 self.from[1].checked_add(off(z)?)?,
             );
-            let clear =
-                self.clear(p) && (self.taken.iter()).all(|t| plan_gap(*t, [p.x, p.z]) > room);
+            let clear = self.clear(p) && self.taken.iter().all(|t| apart(t, p));
             clear
                 .then(|| self.town.walk_spot(self.body, self.floor, p))
                 .flatten()
@@ -3786,7 +3809,7 @@ impl<'a> Look<'a> {
 
     /// Whether `p` is clear of all it is to stand clear of.
     fn clear(&self, p: Vec3) -> bool {
-        (self.ways.iter()).all(|(w, by)| steps::off_way(p, *w) >= by + self.more)
+        (self.ways.iter()).all(|(w, by)| steps::clear_of_way(p, *w, by + self.more))
     }
 }
 
@@ -3822,15 +3845,20 @@ fn under(
                 .build(*id)
                 .map_or(sim::ground::HUMAN_RADIUS, |b| b.size.radius_mm())
                 * 1000;
-            let square = [
-                [p[0] - r, p[1] - r],
-                [p[0] + r, p[1] - r],
-                [p[0] + r, p[1] + r],
-                [p[0] - r, p[1] + r],
-            ];
-            sim::activity::carry::overlap(outline, &square)
+            stands_in(outline, p, r)
         })
         .collect()
+}
+
+/// Whether a body of radius `r` at `p` (µm) stands inside `outline`.
+fn stands_in(outline: &sim::activity::carry::Quad, p: [i64; 2], r: i64) -> bool {
+    let square = [
+        [p[0] - r, p[1] - r],
+        [p[0] + r, p[1] - r],
+        [p[0] + r, p[1] + r],
+        [p[0] - r, p[1] + r],
+    ];
+    sim::activity::carry::overlap(outline, &square)
 }
 
 /// Where side carrier `body` is among `carry`'s sides when the carry goes on without it (0.135 C5): its load's crew is
@@ -4657,6 +4685,13 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             departures: steps::Departures::default(),
+            asides: BTreeMap::new(),
+            // A debug build's switch, so that a test can hold a crew where it finds no place aside.
+            no_asides: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
+            asides_up: (std::env::var("WORLDD_TEST_ASIDES_UP").ok())
+                .filter(|_| cfg!(debug_assertions))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
             leave_waits: BTreeMap::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),
