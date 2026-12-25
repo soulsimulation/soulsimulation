@@ -681,6 +681,7 @@ fn rail_stations_leave_both_authored_hands_in_reach() {
     let station = |i, x, z| Stood {
         body: Id::new(Scope([8; 16]), i).unwrap(),
         feet: Vec3::new(x, 0, z),
+        more: 0,
         reach: 2_060_000,
     };
     let crew = Crew {
