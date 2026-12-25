@@ -1741,7 +1741,8 @@ fn leave_out(state: &mut replica::effects::State, ids: &std::collections::BTreeS
     state.timers.retain(|_, t| !ids.contains(&t.node));
 }
 
-/// Whether an entry is what a creator's own intent did, not what followed from it.
+/// Whether an entry is what a creator's own intent did, or their undo or redo ([`replica::edit::reverses`]: its cause is
+/// the edit it takes back), not what followed from it.
 fn by_a_creator(e: &Effect) -> bool {
     matches!(
         (e.envelope.cause, e.envelope.actor),
@@ -1749,7 +1750,7 @@ fn by_a_creator(e: &Effect) -> bool {
             replica::effects::Cause::Intent(_),
             replica::effects::Actor::Creator(_)
         )
-    )
+    ) || replica::edit::reverses(e).is_some()
 }
 
 /// A node's `fields` without what is `hidden` (#9226, [`replica::unnamed`]); untouched when they name none.
