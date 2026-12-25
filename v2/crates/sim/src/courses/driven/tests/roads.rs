@@ -188,8 +188,9 @@ fn it_stands_in_its_lane_at_a_point_on_a_road() {
         "{end:?}"
     );
     assert!(turn(0, end.yaw).abs() < 2_000, "{end:?}");
+    // About 150 m of lane, away from where the two roads meet: four poses a metre.
     let (all, out) = keeps(&three(), &way, |r| r.wide / 4);
-    assert!(all > 800 && out.is_empty(), "{all}, {out:?}");
+    assert!(all > 500 && out.is_empty(), "{all}, {out:?}");
     // From there on to a point of the third, on its own right, so in the other lane as it comes: beside it again.
     let way = comes(&ground, &car(), end, [100 * M, 48 * M]);
     let end = way[way.len() - 1];
@@ -198,6 +199,47 @@ fn it_stands_in_its_lane_at_a_point_on_a_road() {
         "{end:?}"
     );
     assert!(turn(90_000, end.yaw).abs() < 2_000, "{end:?}");
+}
+
+/// On a road and facing the other way it turns about, and takes its lane from there on.
+#[test]
+fn it_turns_about_on_a_road() {
+    let ground = land(three(), &[]);
+    for at in [[110 * M, 50 * M], [110 * M, 52 * M]] {
+        let from = Pose { at, yaw: 90_000 };
+        // Back along the third road and up the second.
+        let way = goes(&ground, &car(), from, [60 * M, -40 * M]);
+        let (all, out) = keeps(&three(), &way, |r| r.wide / 4);
+        println!("about at {at:?}: {all} poses in its lane, out of it {out:?}");
+        // More than 100 m of lane, away from where the roads meet: four poses a metre.
+        assert!(all > 300 && out.is_empty(), "{all}, {out:?}");
+    }
+}
+
+/// Steered from close before a corner, it keeps to its lanes from there on.
+#[test]
+fn it_keeps_to_the_road_from_close_before_a_corner() {
+    let ground = land(three(), &[]);
+    // In the first road's lane, 3 m before it turns into the second's.
+    let from = Pose {
+        at: [35 * M, -79 * M],
+        yaw: 90_000,
+    };
+    let way = comes(&ground, &car(), from, [43 * M, 80 * M]);
+    let (all, out) = keeps(&three(), &way, |r| r.wide / 4);
+    println!("from beside a corner: {all} poses in its lane, out of it {out:?}");
+    // More than 100 m of lane, away from where the roads meet: four poses a metre.
+    assert!(all > 300 && out.is_empty(), "{all}, {out:?}");
+}
+
+/// Steered to close past a corner of its road, it stands in its lane there.
+#[test]
+fn it_keeps_to_the_road_to_close_past_a_corner() {
+    let ground = land(three(), &[]);
+    let way = comes(&ground, &car(), WEST, [43 * M, 33 * M]);
+    let (all, out) = keeps(&three(), &way, |r| r.wide / 4);
+    println!("to beside a corner: {all} poses in its lane, out of it {out:?}");
+    assert!(all > 500 && out.is_empty(), "{all}, {out:?}");
 }
 
 /// A short way over open ground is what it was without roads.

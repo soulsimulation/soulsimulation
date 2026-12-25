@@ -50,6 +50,9 @@ const INTO: [i64; 8] = [
 ];
 /// How far off its lane it may come in a bend back into it, µm.
 const PAST: i64 = 300_000;
+/// How often it is tried to come into its lane over the ground, each time from the same place to a point twice as far down
+/// it: turned about to one close by, it faces too far off the lane to bend into it.
+const TRIES: usize = 4;
 /// Turned by less than this it faces down its lane, millidegrees.
 const FACES: i64 = 2_000;
 
@@ -427,6 +430,22 @@ fn plan(roads: &[Road], make: &Make, from: Pose, to: Xz) -> Option<(Vec<Xz>, boo
 struct Track(Vec<(i64, Pose)>);
 
 impl Track {
+    /// The lane along `line`. Where that begins or ends too near a corner for the bend there, it begins at the corner, or
+    /// goes past it straight to its end: the road is not left for the last few metres before one.
+    fn along(seek: &Seek, mut line: Vec<Xz>) -> Option<Track> {
+        loop {
+            if let Some(track) = Track::new(seek, &line) {
+                return Some(track);
+            }
+            let n = line.len().checked_sub(2).filter(|n| *n > 0)?;
+            let (first, last) = (apart(line[0], line[1]), apart(line[n], line[n + 1]));
+            if first.min(last) > 2 * seek.make.turn {
+                return None;
+            }
+            line.remove(if first <= last { 0 } else { n });
+        }
+    }
+
     fn new(seek: &Seek, line: &[Xz]) -> Option<Track> {
         let ways: Vec<Xz> = line.windows(2).map(|w| unit(w[0], w[1])).collect();
         let far: Vec<i64> = line.windows(2).map(|w| apart(w[0], w[1])).collect();
@@ -461,7 +480,12 @@ impl Track {
                     (before, wide.max(turns))
                 }
             };
-            let on = seek.toward(pose, on(line[k], ways[k - 1], -before), wide)?;
+            let aim = on(line[k], ways[k - 1], -before);
+            let on = seek.toward(pose, aim, wide);
+            if on.as_ref().is_none_or(|on| turned(pose, on) > 150_000) {
+                println!("DIAG no bend at {k} of {}: from {pose:?} to {aim:?}, {} off, corner {:?}, piece {}, before {before}, radius {wide}", line.len() - 1, apart(pose.at, aim), line[k], far[k - 1]);
+            }
+            let on = on?;
             // Not round about to a point too near for its bend.
             if turned(pose, &on) > 150_000 {
                 return None;
@@ -553,10 +577,10 @@ fn aside(pose: Pose, off: i64, by: i64) -> Pose {
 
 /// What a thing that goes by the roads does next.
 enum Does {
-    /// Comes into its lane so far along or later; `true` once the ground was searched for a way to it.
-    Joins(i64, bool),
-    /// Goes over the ground to its lane there.
-    Goes(Box<Seek>, i64),
+    /// Comes into its lane so far along or later; how often the ground was searched for a way to it.
+    Joins(i64, usize),
+    /// Goes over the ground to its lane there, for the so manieth time.
+    Goes(Box<Seek>, i64, usize),
     /// Drives its lane, so far along.
     Drives(i64),
     /// Goes from its lane to the point.
@@ -570,8 +594,9 @@ struct ByRoad {
     leaves: i64,
     stands: bool,
     to: Xz,
-    /// What is found of the way.
+    /// What is found of the way, and how much of it there was where it last set off over the ground.
     way: Vec<Pose>,
+    kept: usize,
     does: Does,
     rounds: usize,
 }
@@ -591,7 +616,7 @@ impl ByRoad {
             return None;
         };
         println!("DIAG plan {from:?} {to:?} stands {stands}: {:?}", line.iter().map(|p| p.map(|v| v / 100_000)).collect::<Vec<_>>());
-        let Some(track) = Track::new(seek, &line) else {
+        let Some(track) = Track::along(seek, line) else {
             println!("DIAG no track");
             return None;
         };
@@ -601,7 +626,8 @@ impl ByRoad {
             track,
             to,
             way: vec![from],
-            does: Does::Joins(0, false),
+            kept: 1,
+            does: Does::Joins(0, 0),
             rounds: 0,
         })
     }
@@ -612,32 +638,36 @@ impl ByRoad {
 
     fn step(&mut self, seek: &mut Seek, slice: usize) -> Step {
         match &mut self.does {
-            Does::Joins(from, asked) => {
-                let (from, asked) = (*from, *asked);
+            Does::Joins(from, tried) => {
+                let (from, tried) = (*from, *tried);
                 if let Some((line, by)) = self.joins(seek, from) {
                     self.way.extend(line);
                     self.does = Does::Drives(by);
-                } else if asked {
+                } else if tried == TRIES {
                     println!("DIAG NOT: does not join from {:?}, lane {from} is {:?}", self.last(), self.track.pose(from));
                     return Step::Not;
                 } else {
-                    let aim = self.toward_it(&seek.make);
-                    let over = Seek::new(seek.ground.clone(), seek.make.clone(), self.last(), aim);
-                    self.does = Does::Goes(Box::new(over), 0);
+                    println!("DIAG tried {tried}: {:?}", self.last());
+                    // Again from where it set off, to a point farther down its lane.
+                    self.way.truncate(self.kept);
+                    let aim = match tried {
+                        0 => self.toward_it(&seek.make),
+                        _ => {
+                            let far = (2 * seek.make.turn) << tried;
+                            self.track.pose((from + far).min(self.leaves)).at
+                        }
+                    };
+                    self.does = self.over(seek, aim, from, tried + 1);
                 }
             }
-            Does::Goes(over, by) => match over.go(slice) {
+            Does::Goes(over, by, tried) => match over.go(slice) {
                 None => {}
                 Some(Found::Way(way)) => {
-                    let by = *by;
+                    let (by, tried) = (*by, *tried);
                     self.way.extend(way.into_iter().skip(1));
-                    self.does = Does::Joins(by, true);
+                    self.does = Does::Joins(by, tried);
                 }
-                Some(f) => {
-                    let by = *by;
-                    println!("DIAG NOT: over the ground from {:?} to {by}: {f:?}, lane {:?}", self.last(), self.track.pose(by));
-                    return Step::Not;
-                }
+                Some(_) => return Step::Not,
             },
             Does::Drives(by) => {
                 let by = *by;
@@ -664,6 +694,13 @@ impl ByRoad {
             }
             None => Step::Found(Found::Way(std::mem::take(&mut self.way))),
         }
+    }
+
+    /// Over the ground from where it is to `aim`, and there into its lane from `by` along it on.
+    fn over(&mut self, seek: &Seek, aim: Xz, by: i64, tried: usize) -> Does {
+        self.kept = self.way.len();
+        let over = Seek::new(seek.ground.clone(), seek.make.clone(), self.last(), aim);
+        Does::Goes(Box::new(over), by, tried)
     }
 
     /// The point from which a thing that comes over the ground bends into its lane; the lane itself, when it is beside it.
@@ -841,7 +878,6 @@ impl ByRoad {
             return Step::On;
         }
         self.rounds += 1;
-        println!("DIAG lane not free at {free}: {:?}", self.track.pose(free));
         if self.rounds > ROUNDS {
             println!("DIAG NOT: rounds");
             return Step::Not;
@@ -851,7 +887,6 @@ impl ByRoad {
             self.does = Does::Drives(on);
             return Step::On;
         }
-        println!("DIAG no room beside the lane");
         // No room beside the lane: over the ground to the first place past it where the lane has room again, for some metres.
         let most = (free + ROUND).min(self.leaves);
         let mut on = (free + SQUARE..most).step_by(SQUARE as usize);
@@ -859,14 +894,10 @@ impl ByRoad {
         self.does = match on {
             Some(on) => {
                 let aim = self.track.pose((on + 4 * SQUARE).min(self.leaves)).at;
-                let over = Seek::new(seek.ground.clone(), seek.make.clone(), self.last(), aim);
-                Does::Goes(Box::new(over), on)
+                self.over(seek, aim, on, 1)
             }
             None if most == self.leaves => leaves(self, seek),
-            None => {
-                println!("DIAG NOT: no room again past {free}");
-                return Step::Not;
-            }
+            None => return Step::Not,
         };
         Step::On
     }

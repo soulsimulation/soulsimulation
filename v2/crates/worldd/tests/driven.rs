@@ -1478,14 +1478,17 @@ fn a_car_and_a_bicycle_keep_to_the_right_of_the_road_and_pass_each_other() {
         }
     }
     let rides = [place.ride_of(0), place.ride_of(1)];
+    let waited = [0, 1].map(|k| {
+        let waits = rides[k].said.iter();
+        let waits = waits.filter(|s| matches!(s.1, Some(Does::Waits { .. })));
+        let waits = waits.inspect(|(at, does)| {
+            let [p, q] = [rides[k].at(*at), rides[1 - k].at(*at)];
+            println!("{k} waits at {p:?}, the other at {q:?}: {does:?}");
+        });
+        waits.count()
+    });
     for (k, ride) in rides.iter().enumerate() {
         ride.check(&[]);
-        let waits = |s: &&(Micros, Option<Does>)| matches!(s.1, Some(Does::Waits { .. }));
-        assert_eq!(
-            ride.said.iter().filter(waits).count(),
-            0,
-            "{k} waits for nobody"
-        );
         let (from, to) = (ride.legs[1].0, ride.legs.last().unwrap().0);
         let on: Vec<(i64, i64)> = (from..to)
             .step_by(50_000)
@@ -1497,6 +1500,7 @@ fn a_car_and_a_bicycle_keep_to_the_right_of_the_road_and_pass_each_other() {
         assert!(on.len() > 500, "{k}: {} ticks on the road", on.len());
         assert!(good * 100 >= on.len() * 85, "{k}: {good} of {}", on.len());
     }
+    assert_eq!(waited, [0, 0], "neither waits for anybody");
     let near = nearest(&rides);
     println!("nearest to each other {:.3} m", near as f64 / 1e6);
     drop(served);
