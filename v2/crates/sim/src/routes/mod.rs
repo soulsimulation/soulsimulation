@@ -1998,6 +1998,27 @@ impl Map {
         })
     }
 
+    /// Whether floor `node` may have dry ground within `within` (µm) of `at` on its plan, by its triangles' boxes:
+    /// `false` only where [`Map::spot`] finds nothing at any point that near. Rougher than [`Map::dry_near`], for one
+    /// question of every floor there is, and any `at` may be asked: no distance is squared.
+    pub fn floor_near(&self, node: Id, at: Vec3, within: i64) -> bool {
+        // Both points are looked up in whole mm.
+        let far = within / 1000 + 4;
+        let p = [mm(at.x), mm(at.z)];
+        let near = |b: &[i64; 4]| {
+            (0..2).all(|k| {
+                p[k] >= b[k].saturating_sub(far) && p[k] <= b[k + 2].saturating_add(far)
+            })
+        };
+        let list = self.by_patch.get(&(node, None));
+        list.into_iter().flatten().any(|&q| {
+            let rec = &self.pieces[q as usize];
+            // One without a box for each triangle is tried whole ([`Map::locate`]).
+            let boxed = rec.bounds.len() == rec.piece.triangles.len();
+            self.dry(q) && (!boxed || rec.bounds.iter().any(near))
+        })
+    }
+
     /// As [`Map::spot`], on ground a body with `has` may stand on: wading ground with wading, water with swimming.
     /// Of the pieces that hold the point, the nearest `at.y` in height, then the drier (a body on a shore's line is
     /// ashore), then the square first in [`squares_at`]' order (#5602): never the piece's number, which a square cut
