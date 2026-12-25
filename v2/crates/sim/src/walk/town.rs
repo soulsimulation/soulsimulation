@@ -5082,7 +5082,7 @@ impl World for Town {
                         m.node == e.floor
                             && m.crossing.is_none()
                             && m.waiting.map(|w| w.0) != Some(id)
-                            && if m.staying {
+                            && if m.staying || (m.rests && crate::links::turns::arm() & 4 != 0 && l.kind == Kind::Step) {
                                 narrow_end && d < landing
                             } else {
                                 d < i128::from(ROOM) * i128::from(ROOM)

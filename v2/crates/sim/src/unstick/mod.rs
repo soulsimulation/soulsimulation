@@ -942,6 +942,8 @@ struct Walker {
     legs: Vec<Leg>,
     leg: usize,
     carried: bool,
+    /// The clock of each leg's end a reroute led it away from: come back to, it goes on.
+    left: Vec<(Vec3, Clock)>,
 }
 
 /// A body the ladder steps on its own ground: a still one stepped aside ([`Ladder::make_way`]), each tick's step guarded
@@ -1125,6 +1127,7 @@ impl Ladder {
                 legs,
                 leg: 0,
                 carried: false,
+                left: Vec::new(),
             },
         );
     }
@@ -1857,7 +1860,20 @@ impl Ladder {
                 .and_then(|(l, _)| town.moved(l))
                 .is_some_and(|m| m > c.at);
             if c.leg != wleg || moved {
-                *c = fresh;
+                let kept = w.left.iter().position(|(to, _)| *to == leg.to);
+                *c = match kept {
+                    // Led round by a reroute and back to the leg's end it left: no new leg.
+                    Some(k) if !moved && crate::links::turns::arm() & 16 != 0 => {
+                        let mut c = Clock { leg: wleg, at: now, from: here, turned: false, ..w.left.swap_remove(k).1 };
+                        c.rerouted();
+                        c
+                    }
+                    Some(k) if moved => {
+                        w.left.swap_remove(k);
+                        fresh
+                    }
+                    _ => fresh,
+                };
                 c.seen(now, here, aim, end);
                 if let Some(f) = runner.fields.get_mut(&who) {
                     f.remove(&F_SHOULDER);
@@ -1979,6 +1995,8 @@ impl Ladder {
                 }
             } else if idle >= REROUTE && c.rung < 1 && !held {
                 c.rung = 1;
+                w.left.retain(|(to, _)| *to != leg.to);
+                w.left.push((leg.to, *c));
                 self.record(now, who, order, Rung::Reroute);
                 let _ = self.reroute(runner, town, who);
                 // A new route to the same leg's end keeps the least way left to it: measured again from where the
