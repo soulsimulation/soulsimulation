@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, WALLS_UP } from './ground-light.ts';
+import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, WALLS_UP } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -142,6 +142,46 @@ void test('the outer side of a hall\'s wall is outside down to its foot, whereve
     const side = (off: number, way: number) => { const front = 1.5 + 0.5 * y; return share(smooth, (e, x) => +(x >= e), a(off + way * front), a(off + way * Math.max(front, FACED)), y + 0.5); };
     assert.equal(side(phase - 0.4, 1), 0, `outer side, ${slant} ${phase} ${along} ${y}`);
     if (y < 5) assert.ok(side(phase - 1.5, -1) > 0.9, `inner side, ${slant} ${phase} ${along} ${y}`);
+  }
+});
+
+/** Sums in GLSL with nothing but numbers in them, done here. */
+const sum = (glsl: string, given: Record<string, number>) => (new Function('smoothstep', 'max', 'min', ...Object.keys(given), `return ${glsl}`) as (...a: unknown[]) => number)((a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b), Math.max, Math.min, ...Object.values(given));
+void test('the grid tells a hall by a height over 0 and another roof by one under 0, and a roof nobody asked for not at all', () => {
+  const cell = { walled: 0, hallHigh: 0, uRoofs: 1, covered: 1, roofHigh: 3.3 }, room = sum(HIGH_GLSL, cell), under = (number: number, high: number) => sum(UNDER_GLSL, { number, high });
+  assert.equal(room, -3.3); assert.equal(sum(HIGH_GLSL, { ...cell, walled: 0.6, hallHigh: 20 }), 12, 'a hall keeps its height');
+  assert.equal(sum(HIGH_GLSL, { ...cell, uRoofs: 0 }) + 0, 0); assert.equal(sum(HIGH_GLSL, { ...cell, covered: 0 }) + 0, 0);
+  assert.equal(under(room, 0.5), 1, 'the floor'); assert.equal(under(room, 3.4), 0, 'the top of the roof'); assert.equal(under(12, 3), 0, 'in a hall'); assert.equal(under(0, 0.5), 0, 'in the open');
+  const asks = (up: number, facing: number) => sum(ASKS_GLSL, { up, facing });
+  assert.equal(under(room, asks(3.3, -1)), 1, 'the ceiling, which is the roof the grid knows'); assert.ok(under(room, asks(3.3, -0.8)) > 0.9, 'a sloping one'); assert.equal(under(room, asks(3.4, 1)), 0, 'the top of the roof');
+  assert.equal(under(0, asks(0.7, -1)), 0, 'the lower side of a bench in the open'); assert.equal(asks(2, 0), 2, 'a wall');
+});
+void test('rooms wait for a closed hall that is to come: its own roof is none of theirs', () => {
+  const light = new GroundLight() as unknown as { hall: { mask: object; seen: boolean } | null; noHall: object | null; rooms(now: unknown): boolean }, mask = {}, now = (more: object) => ({ tuning: { roofs: 1 }, shell: null, noHall: false, ...more });
+  assert.equal(light.rooms(now({ noHall: true })), true, 'no hall is named, or it is not there'); assert.equal(light.rooms(now({})), false, 'its walls are still summed up');
+  light.hall = { mask, seen: false }; assert.equal(light.rooms(now({ shell: { mask } })), false, 'not looked at all round yet'); light.hall.seen = true; assert.equal(light.rooms(now({ shell: { mask } })), true);
+  light.hall = null; light.noHall = mask; assert.equal(light.rooms(now({ shell: { mask } })), true, 'its walls hold no hall'); assert.equal(light.rooms(now({ noHall: true, tuning: { roofs: 0 } })), false, 'nobody asks');
+});
+void test('without a value for roofs a material is as it was; with one it asks before the light from below is put in', () => {
+  const [bounce, roofs] = ['bounce', 'roofs'].map((id) => lookPatches().find((p) => p.id === id)!), m = new THREE.MeshStandardMaterial(), mesh = new THREE.Mesh(new THREE.BufferGeometry(), m);
+  const on = (k: object) => roofs.applies(m, mesh, resolveLook('full', { bounce: k }), 'full');
+  assert.deepEqual([on({ strength: 1 }), on({ roofs: 0.6 }), on({ strength: 1, roofs: 0.6 })], [false, false, true]);
+  for (const look of Object.values(WORLD_LOOKS)) assert.equal(resolveLook('full', look).bounce.roofs, 0);
+  installNightLighting();
+  const shader = { vertexShader: '', fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} } as unknown as LookShader; const of = { material: m, record: resolveLook('full', { bounce: { strength: 1, roofs: 0.6 } }), tier: 'full' as const }; assert.ok(roofs.patch!(shader, of) && bounce.patch!(shader, of));
+  for (const p of [roofs, bounce]) for (const name of Object.keys(p.uniforms!)) assert.match(shader.fragmentShader, new RegExp(`uniform [^;]*\\b${name}\\b[^;]*;`), `${name} is declared`);
+  const at = (t: string) => { const i = shader.fragmentShader.indexOf(t); assert.ok(i > 0, t); return i; };
+  assert.ok(at('uniform highp sampler3D uGroundLight') < at('float roofOver(')); assert.ok(at('irradiance *= mix( 1.0, uRoomLight.x') < at('groundLightFor( vEdenNightWorld'));
+});
+
+void test('the outer side of a roofed wall is outside down to its foot, wherever the cells fall, and its inner side inside', () => {
+  for (const across of [128, 256]) for (const slant of [0, 0.3, 0.52, 0.785]) for (let phase = 0; phase < 4; phase += 0.2) for (let along = 0; along < 22; along += 0.7) for (const y of [0.1, 1.3, 2.4]) {
+    // a roof 3.3 m over the grid's foot on one side of a wall at this slant; what the grid holds of it fades out past its edge as `covered` does
+    const cell = across / 96, blur = across / 64, nx = Math.cos(slant), nz = Math.sin(slant), what = `${across} ${slant} ${phase} ${along} ${y}`;
+    const cellAt = (i: number, j: number) => sum(HIGH_GLSL, { walled: 0, hallHigh: 0, uRoofs: 1, covered: THREE.MathUtils.smoothstep(0.5 + (phase - ((i + 0.5) * nx + (j + 0.5) * nz) * cell) / (2 * blur), 0.2, 0.8), roofHigh: 3.3 });
+    const a = (off: number) => { const u = (off * nx - along * nz) / cell - 0.5, v = (off * nz + along * nx) / cell - 0.5, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j; return (cellAt(i, j) * (1 - f) + cellAt(i + 1, j) * f) * (1 - g) + (cellAt(i, j + 1) * (1 - f) + cellAt(i + 1, j + 1) * f) * g; };
+    const side = (off: number, way: number) => sum(UNDER_GLSL, { number: a(off + way * Math.max(1.5, ASKED * cell)), high: y + 0.5 });
+    assert.ok(side(phase, 1) < 0.02, `outer side, ${what}: ${side(phase, 1)}`); assert.ok(side(phase, -1) > 0.85 || y > 2, `inner side, ${what}: ${side(phase, -1)}`);
   }
 });
 

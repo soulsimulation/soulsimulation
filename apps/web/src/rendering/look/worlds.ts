@@ -109,4 +109,26 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // scanned surfaces, #9609 and #9610
     surface: { maps: tiered(['body:verdelis', 'body:kalama'].map((of) => ({ of, px: { map: 2048, normalMap: 2048 } })), []) },
   },
+
+  // Eden: the shared default and green Earth; its published lamps shine in a light volume over canal, market and library, #10238
+  'eden-2026-1': {
+    preset: 'green-earth',
+    // a curve that keeps a thing's own colour; the exposures give today's brightness back
+    tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.35 },
+    subjects: { box: [18, -3, -48, 166, 24, 96] },
+    volume: { strength: 24, reach: 12, limit: 0.22, soft: 1.2, cell: 1.2, color: '#ffdcae' },
+  },
+
+  // Mars College: pale desert on Earth, so the Mars preset without its sky and its ground. Its sand is nearly white: the sky
+  // lends it light and no colour, and there is a little less of everything, #10238
+  'mars-2027-1': {
+    preset: 'mars',
+    environment: { ground: '#c9b79a', bounce: 0.2, skyHue: 0 },
+    // a dry lake bed: the evening sun shows none of the land's metre-wide waves in full
+    light: { calmLand: 0.5 },
+    tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35 },
+    sky: { kind: 'page' },
+    air: { tint: '#fff1de' },
+    ground: { of: [] },
+  },
 };

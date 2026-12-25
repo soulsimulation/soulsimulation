@@ -4,6 +4,7 @@ import { lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
 import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
+import { DEFAULT_LOOK, lookLayers } from './presets.ts';
 import { drawsHalfFloat, ScenePasses } from './scene-passes.ts';
 import type { LookTier } from './tiered.ts';
 import { WORLD_LOOKS } from './worlds.ts';
@@ -21,7 +22,8 @@ export class LookNext {
   on = false;
   record: LookRecord;
   private readonly options: LookNextOptions;
-  private readonly world: WorldLookEntry;
+  /** The shared default, the preset and the world's own lines, as far as it has them (presets.ts). */
+  private readonly layers: readonly LookValues[];
   private overrides: LookValues[] = [];
   private patches: readonly LookPatch[] = [];
   private features: readonly LookFrame[] = [];
@@ -43,9 +45,10 @@ export class LookNext {
 
   constructor(options: LookNextOptions) {
     this.options = options;
-    this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {};
-    this.record = resolveLook(options.tier, this.world);
-    this.set(lookNextWanted(options.search, this.world.on === true));
+    const world = (options.worlds ?? WORLD_LOOKS)[options.worldId];
+    this.layers = lookLayers(world, options.worlds ? {} : DEFAULT_LOOK);
+    this.record = resolveLook(options.tier, ...this.layers);
+    this.set(lookNextWanted(options.search, world?.on === true));
   }
 
   /** Turn the look on or off in the running page. */
@@ -59,7 +62,7 @@ export class LookNext {
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {
-    const overrides = patch ? [...this.overrides, patch] : [], record = resolveLook(this.options.tier, this.world, ...overrides);
+    const overrides = patch ? [...this.overrides, patch] : [], record = resolveLook(this.options.tier, ...this.layers, ...overrides);
     this.overrides = overrides; this.record = record; this.recordChanged = true;
     this.reevaluate();
     return record;
