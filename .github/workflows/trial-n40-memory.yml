@@ -1,0 +1,72 @@
+# Trial, never merged: the memory a world's start needs under its unit's limit, one release against the next.
+name: trial-n40-memory
+on: { push: { branches: [trial/n40-memory] } }
+permissions: { contents: read, actions: read }
+env: { BRAIN_MODE: fake, OLD: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEW: b3386fa3e0d760ae194f443404311cbad20fe997 }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { matrix: { which: [old, new] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ matrix.which == 'old' && env.OLD || env.NEW }}" }
+      - run: |
+          cd v2; rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          mkdir -p ../bin; cargo build --release --locked -q -p worldd --bin worldd
+          if [ ${{ matrix.which }} = old ]; then cargo build --release --locked -q -p gatewayd -p driver; else cargo build --release --locked -q -p supervisor --bin supervisor; cargo build --release --locked -q -p ops --bin deploy; fi
+          for f in worldd gatewayd driver supervisor deploy; do [ ! -x "target/release/$f" ] || cp "target/release/$f" ../bin/; done; ls -la ../bin; sha256sum ../bin/*
+          tar czf ../bin.tgz -C .. bin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "bin-${{ matrix.which }}", path: bin.tgz, retention-days: 3 }
+  world:
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: eden-fresh, by: old, facts: eden, souls: 0, secs: 0, way: turn, wait: 60 }
+          - { name: ground-8mb, by: old, facts: rolling, souls: 12, secs: 0, way: turn, wait: 60 }
+          - { name: eden-15min, by: old, facts: eden, souls: 100, secs: 900, way: turn, wait: 75 }
+          - { name: eden-30min, by: old, facts: eden, souls: 100, secs: 1800, way: turn, wait: 75 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: trial, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: old, persist-credentials: false, ref: "${{ env.OLD }}" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: new, persist-credentials: false, ref: "${{ env.NEW }}" }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: "${{ runner.temp }}/setup-pnpm", package_json_file: old/package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bin-old, path: a/old }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bin-new, path: a/new }
+      - name: The world
+        run: |
+          tar xzf a/old/bin.tgz -C a/old; tar xzf a/new/bin.tgz -C a/new; free -m; nproc; df -h / | tail -1; systemctl --version | head -1
+          (cd ${{ matrix.by }} && pnpm install --frozen-lockfile > ../install.log 2>&1) || { tail -20 install.log; exit 1; }
+          cd ${{ matrix.by }}
+          case ${{ matrix.facts }} in
+            eden) node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json --out ../f.json | cut -c1-200 ;;
+            rolling) mkdir -p v2/tools/bench/large; cp ../new/v2/tools/bench/large/facts.mjs v2/tools/bench/large/; node v2/tools/bench/large/facts.mjs --size 1280 --layout camp --ground rolling --out ../f.json | cut -c1-200 ;;
+            *) node v2/tools/import-eden/export/export.ts --template worlds/templates/${{ matrix.facts }}.json --map content/worlds/mars/map.json --out ../f.json | cut -c1-200 ;;
+          esac
+          cd ..; ls -la f.json
+          sudo mkdir -p /m; sudo chown "$USER" /m
+          ONCE=${{ matrix.way == 'turn' && 1 || 0 }} bash trial/.local/n40-memory/make.sh f.json a/${{ matrix.by }}/bin ${{ matrix.by }}/content/kinds base ${{ matrix.souls }} ${{ matrix.secs }} old
+      - name: Its starts
+        run: |
+          cp new/v2/tools/ops/units/worldd@.service trial/.local/n40-memory/
+          sudo env WAIT=${{ matrix.wait }} bash trial/.local/n40-memory/mem.sh base a/old/bin a/new/bin old/content/kinds new/content/kinds out 3 ${{ matrix.way }}
+          grep -q . out/now.json
+      - if: always()
+        run: sudo chown -R "$USER" out || true; gzip -f out/series.jsonl || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "mem-${{ matrix.name }}", path: out, retention-days: 7, if-no-files-found: warn }
