@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-From high up, paths, beaches and other paint on the ground no longer break into stripes and dashes (#10677).
+On hills the picture no longer cuts off what stands right before the camera, and from high up thin things on the ground are told apart better (#10677).

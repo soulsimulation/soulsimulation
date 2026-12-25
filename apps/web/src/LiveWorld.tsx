@@ -151,7 +151,7 @@ import {WorldGames} from './WorldGames.ts';
 import {parsePlatformFloors,platformFloorOffset,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
 import {WorldPlatforms} from './WorldPlatforms.ts';
 import {cameraGround,cameraGroundSampler,clearShotEye} from './WorldCameraGround.ts';
-import {seeFrom} from './near-plane.ts';
+import {setDepthFitView} from '../../../mars/viewer/lib/depth-fit.ts';
 import {WorldRenderedVisibility} from './WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from './WorldFollowMotion.ts';
 import {FollowGap} from './follow-gap.ts';
@@ -1403,7 +1403,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(context.current.cameraMode==='manual'&&expansion?.group.visible)constrainOfficeGuardCamera(camera,controls.target,officeGuardFrom,expansion.officeGuards);
       authoredBoundaries.bind(publication);if(context.current.cameraMode==='manual')authoredBoundaries.constrain(camera,controls.target,officeGuardFrom,at.tick);
       if(shotMode){const pin=shotPin();if(pin){controls.target.fromArray(pin.at);camera.position.fromArray(pin.eye);camera.up.set(0,1,0);camera.lookAt(controls.target);}}  // lookrace: a look's camera is held exactly until the capture
-      if(!eyes)seeFrom(camera,cameraGround.heightAt(scene,camera.position.x,camera.position.z),viewing==='manual'&&context.current.manualNavigation==='free'?undefined:camera.position.distanceTo(controls.target));  // #10677: from high up, thin things on the ground lie apart in depth
+      setDepthFitView(camera,cameraGround.heightAt(scene,camera.position.x,camera.position.z),eyes?0:viewing==='manual'&&context.current.manualNavigation==='free'?undefined:camera.position.distanceTo(controls.target));  // #10677: where the picture begins (daylight.ts fits it as it draws)
       composeVisibleViewport(camera, host.clientWidth, host.clientHeight, entityLayer.active ? undefined : context.current.viewportInsets, newFollowed ? newFollow?.pose?.fov ?? logicalFov : logicalFov);  // new worlds: a centred projection (no inset view offset: it skews the view and moves the pivot off the screen centre)
       cameraLog?.end();
       if(fadeOverride.size&&!past.current){const states=new Map<string,FadingState>(),now=performance.now();
