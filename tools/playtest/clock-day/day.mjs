@@ -135,6 +135,7 @@ async function run(o) {
   // Each Soul goes somewhere, stands a while and goes on.
   const outdoors = things.filter((t) => t.ground), walks = Promise.all(souls.map(async (s, k) => {
     const roll = dice(1000 + k), pick = (l) => l[Math.floor(roll() * l.length)];
+    let wrong = 0;
     await sleep(k * 700);
     while (!over && Date.now() < end) {
       const r = roll(), near = pick(outdoors).at;
@@ -142,6 +143,9 @@ async function run(o) {
       const wall = Date.now(), a = await command(s, ['act', to, '--wait']), last = a.receipt?.answers?.at(-1) ?? {};
       const ok = a.ok !== false && !['refused', 'failed'].includes(last.answer);
       write('walks.jsonl', { wall, name: s.name, to, ms: a.ms, ok, ...(ok ? {} : { code: a.code ?? last.code ?? last.reason ?? last.answer ?? null, raw: a.raw }) });
+      // a client that is not there any more is started again, and the day says so
+      wrong = ok ? 0 : wrong + 1;
+      if (wrong >= 4) { const st = await command(s, ['status'], 30_000); if (!st.connected) { ev('client-again', { name: s.name, status: st }); await command(s, ['start'], 90_000); } wrong = 0; }
       await sleep(ok ? 3_000 + roll() * 27_000 : 3_000);
     }
   }));
