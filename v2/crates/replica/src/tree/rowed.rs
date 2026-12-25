@@ -1,12 +1,16 @@
-//! A change of a few rows of a large field, made once for every copy of a tree (#10197).
+//! A change of a node that holds a large field, made once for every copy of a tree (#10197).
 //!
-//! The open ground's tiles are the one field as large as the world: 86 MB at 4 km a side. A land edit puts a few rows
-//! into it on every tree of a world: the checker's copy, the live world, the walkers' town and its planner's. Each made
-//! the field anew, a whole copy, and the live world's and the town's are made on the clock. What comes of it follows from
-//! the fields and the rows alone, so what one tree made the others take and share, as they shared the fields before
-//! ([`super::Tree::frozen`]); the check runs off the clock and first, so the clock finds it made.
+//! The open ground's tiles are the one field as large as the world: 86 MB at 4 km a side. A world has some eight copies
+//! of its tree: the checker's, the live world's, the walkers' town and its planner's, those that are published, streamed
+//! and stored. They share a node's fields until one changes them. Were each to make the change by itself, each would hold
+//! a ground of its own from then on and copy it whole at every later change, two of them on the clock (#10541). What comes
+//! of a change follows from the fields and the change alone, so what one tree made the others take: the check runs off the
+//! clock and first, so the clock finds it made.
 //!
-//! No reader can tell a shared field from one made again: the same rows put into the same fields give equal fields.
+//! No reader can tell a shared field from one made again: the fields a tree takes are those it would have made. Where it
+//! asks with the very fields that they were made of, that is so by itself. Where its fields only read the same (a tree
+//! read from a checkpoint, or one that fell behind), they are compared with what it would have made, and it shares them
+//! again from there on.
 
 use super::R;
 use crate::encode::{Value, encoded_len};
@@ -15,34 +19,40 @@ use std::sync::{Arc, Mutex, Weak};
 
 type Fields = BTreeMap<u64, Value>;
 
-/// A change made: `rows` (and `len`) put into `field` of the fields `of` gave the fields `to`.
+/// A change of one field: rows put into it, and the length they leave it with ([`crate::effects::Change::Rows`]), or the
+/// field set.
+enum By<R, V> {
+    Rows(R, Option<u64>),
+    Set(V),
+}
+
+/// A change made: `field` of the fields `of` changed `by` this gave the fields `to`.
 struct Made {
     /// Held weakly, so the ground as it was is let go of with its last tree. While this stands no other fields can have
-    /// its address, and fields it names are never written in place, only copied.
+    /// its address, and fields it names are never written in place, only copied or moved.
     of: Weak<Fields>,
     field: u64,
-    rows: Vec<Value>,
-    len: Option<u64>,
+    /// A value set is the one in `to`.
+    by: By<Vec<Value>, ()>,
     to: Arc<Fields>,
 }
 
-/// The changes kept: the last edit's, and the one before it, for a tree that takes it later.
-const KEPT: usize = 2;
-/// A field of fewer bytes is copied in well under a millisecond: each tree makes its own.
+/// The changes kept: an edit makes one or two of the ground, and a tree may take them some edits later.
+const KEPT: usize = 4;
+/// Fields of fewer bytes are copied in well under a millisecond: each tree makes its own.
 const LARGE: usize = 1 << 20;
-/// Rows of more bytes than one edit may write are put in by each tree itself. A lower bound would end the sharing for
-/// good at the first wide edit: each tree would then have fields of its own, and no later change finds the same ones.
+/// Rows of more bytes than one edit may write are put in by each tree itself.
 const ROWS_MOST: usize = crate::edit::WRITTEN_MOST;
 
-static LAST: Mutex<VecDeque<Made>> = Mutex::new(VecDeque::new());
+static LAST: Mutex<VecDeque<Arc<Made>>> = Mutex::new(VecDeque::new());
 
-fn last() -> std::sync::MutexGuard<'static, VecDeque<Made>> {
+fn last() -> std::sync::MutexGuard<'static, VecDeque<Arc<Made>>> {
     LAST.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Lets go of the changes of fields that no tree holds any more: nobody can ask for them. What such a change gave may be
 /// all that still held the fields of the next one, so one at a time, each let go of with the lock free.
-fn forget() {
+pub(super) fn forget() {
     loop {
         let mut kept = last();
         let dead = kept.iter().position(|m| m.of.strong_count() == 0);
@@ -54,8 +64,53 @@ fn forget() {
     }
 }
 
+impl Made {
+    /// Whether this is what `by` makes of `field` of `fields`.
+    fn is(&self, fields: &Arc<Fields>, field: u64, by: &By<&[Value], &Value>) -> bool {
+        let (same, by_rows) = match (&self.by, by) {
+            _ if self.field != field => return false,
+            (By::Rows(a, m), By::Rows(b, n)) => (m == n && a == b, Some((*b, *n))),
+            (By::Set(()), By::Set(v)) => (self.to.get(&field) == Some(*v), None),
+            _ => return false,
+        };
+        if !same || std::ptr::eq(self.of.as_ptr(), Arc::as_ptr(fields)) {
+            return same;
+        }
+        let others = |f: &Fields| f.len() - usize::from(f.contains_key(&field));
+        others(fields) == others(&self.to)
+            && (fields.iter()).all(|(n, v)| *n == field || self.to.get(n) == Some(v))
+            && by_rows.is_none_or(|(rows, len)| {
+                let (now, to) = (fields.get(&field), self.to.get(&field));
+                to.is_some_and(|to| crate::edit::rows_give(now, rows, len, to))
+            })
+    }
+}
+
+/// What `by` makes of `field` of `fields`, where a tree made it before.
+fn made(fields: &Arc<Fields>, field: u64, by: &By<&[Value], &Value>) -> Option<Arc<Fields>> {
+    // Compared with the lock free: the clock may ask meanwhile.
+    let kept: Vec<Arc<Made>> = last().iter().rev().cloned().collect();
+    let found = kept.iter().find(|m| m.is(fields, field, by));
+    found.map(|m| Arc::clone(&m.to))
+}
+
+/// Keeps that `field` of `of` changed `by` this gives `to`, for the other trees.
+fn keep(of: &Arc<Fields>, field: u64, by: By<Vec<Value>, ()>, to: &Arc<Fields>) {
+    forget();
+    let mut kept = last();
+    let oldest = (kept.len() == KEPT).then(|| kept.pop_front());
+    kept.push_back(Arc::new(Made {
+        of: Arc::downgrade(of),
+        field,
+        by,
+        to: Arc::clone(to),
+    }));
+    drop(kept);
+    drop(oldest);
+}
+
 /// `fields` with `rows` put into `field` ([`crate::effects::rows_into`], its refusals too), shared with every tree that
-/// makes the same change of the same fields; none where the field is small or the rows are many, and each makes its own.
+/// makes the same change of the same fields; none where the field is small or the rows are many.
 pub(super) fn fields_with(
     fields: &Arc<Fields>,
     field: u64,
@@ -68,37 +123,44 @@ pub(super) fn fields_with(
     if encoded_len(now) < LARGE || rows.iter().map(encoded_len).sum::<usize>() > ROWS_MOST {
         return Ok(None);
     }
-    let same = |m: &&Made| {
-        std::ptr::eq(m.of.as_ptr(), Arc::as_ptr(fields))
-            && m.field == field
-            && m.len == len
-            && m.rows == rows
-    };
-    if let Some(m) = last().iter().find(same) {
-        return Ok(Some(Arc::clone(&m.to)));
+    if let Some(to) = made(fields, field, &By::Rows(rows, len)) {
+        return Ok(Some(to));
     }
-    let to = Arc::new(but(
-        fields,
-        field,
-        crate::effects::rows_into(Some(now), rows, len)?,
-    ));
-    forget();
-    let mut kept = last();
-    let oldest = (kept.len() == KEPT).then(|| kept.pop_front());
-    kept.push_back(Made {
-        of: Arc::downgrade(fields),
-        field,
-        rows: rows.to_vec(),
-        len,
-        to: Arc::clone(&to),
-    });
-    drop(kept);
-    drop(oldest);
+    let to = crate::effects::rows_into(Some(now), rows, len)?;
+    let to = Arc::new(but(fields, field, to));
+    keep(fields, field, By::Rows(rows.to_vec(), len), &to);
     Ok(Some(to))
 }
 
+/// Whether these are the only `fields` there are, and may be written in place.
+pub(super) fn alone(fields: &Arc<Fields>) -> bool {
+    if Arc::strong_count(fields) > 1 && large(fields) {
+        // What is kept of a change that no tree can ask for any more is nobody's.
+        forget();
+    }
+    Arc::strong_count(fields) == 1
+}
+
+/// `fields` with `to` in `field`: shared with every tree that makes the same change of the same fields where they hold a
+/// large field, that one or another, which is not copied again then.
+pub(super) fn fields_but(fields: &Arc<Fields>, field: u64, to: Value) -> Arc<Fields> {
+    if !large(fields) {
+        return Arc::new(but(fields, field, to));
+    }
+    if let Some(to) = made(fields, field, &By::Set(&to)) {
+        return to;
+    }
+    let to = Arc::new(but(fields, field, to));
+    keep(fields, field, By::Set(()), &to);
+    to
+}
+
+fn large(fields: &Fields) -> bool {
+    fields.values().any(|v| encoded_len(v) >= LARGE)
+}
+
 /// A copy of `fields` with `to` in `field`: the value it replaces is not copied first.
-pub(super) fn but(fields: &Fields, field: u64, to: Value) -> Fields {
+fn but(fields: &Fields, field: u64, to: Value) -> Fields {
     let mut out: Fields = fields
         .iter()
         .filter(|(n, _)| **n != field)
@@ -152,6 +214,73 @@ mod tests {
             panic!("a field of rows")
         };
         assert_eq!((&rows[7], &rows[9]), (&seventh[0], &ninth[0]));
+    }
+
+    /// What `change` gives is one and the same twice, once at least of many tries: another test of this process may push
+    /// the change out between two.
+    fn shared(change: impl Fn() -> (Arc<Fields>, Arc<Fields>)) -> bool {
+        (0..100).any(|_| {
+            let (a, b) = change();
+            Arc::ptr_eq(&a, &b)
+        })
+    }
+
+    #[test]
+    fn fields_that_read_the_same_share_a_change_again_and_others_do_not() {
+        let was = fields(300);
+        let again = Arc::new((*was).clone());
+        let rows = [row(7, 2, 4096), row(301, 5, 4096)];
+        let made = |of: &Arc<Fields>| fields_with(of, 25, &rows, Some(301)).unwrap().unwrap();
+        assert!(shared(|| (made(&was), made(&again))), "rows put in");
+        let set = |of: &Arc<Fields>| fields_but(of, 24, Value::Uint(1));
+        assert!(shared(|| (set(&was), set(&again))), "a small field set");
+        // One that differs in a row, in another field or in how many fields it has is given its own.
+        for (n, to) in [
+            (25, fields_with(&was, 25, &[row(8, 9, 4096)], None).unwrap().unwrap()[&25].clone()),
+            (26, Value::Uint(3)),
+        ] {
+            let mut other = (*was).clone();
+            other.insert(n, to);
+            let other = Arc::new(other);
+            for _ in 0..20 {
+                (made(&was), set(&was));
+                let mut alone = (*other).clone();
+                let now = crate::effects::rows_into(other.get(&25), &rows, Some(301));
+                alone.insert(25, now.unwrap());
+                assert!(*made(&other) == alone, "rows put in, field {n} another");
+                let mut alone = (*other).clone();
+                alone.insert(24, Value::Uint(1));
+                assert!(*set(&other) == alone, "a field set, field {n} another");
+            }
+        }
+    }
+
+    /// #10541: a tree that sets a small field beside the ground goes on sharing the ground, and one alone writes in place.
+    #[test]
+    fn a_field_set_beside_a_large_one_is_shared_and_alone_it_is_written_in_place() {
+        let was = fields(300);
+        let both = |of: &Arc<Fields>| {
+            let next = fields_but(of, 24, Value::Uint(7));
+            fields_with(&next, 25, &[row(9, 4, 4096)], None)
+                .unwrap()
+                .unwrap()
+        };
+        assert!(shared(|| (both(&was), both(&was))), "one, then the other");
+        let two = both(&was);
+        assert_eq!(two.get(&24), Some(&Value::Uint(7)));
+        let small = Arc::new(Fields::from([(24, Value::Uint(1))]));
+        let of = |to| fields_but(&small, 24, Value::Uint(to));
+        assert!(!Arc::ptr_eq(&of(2), &of(2)), "small fields are each tree's own");
+        // What is kept of a change that nobody can ask for again leaves its last holder alone.
+        let mut tree = fields(300);
+        tree = fields_but(&tree, 24, Value::Uint(2));
+        assert!((0..2000).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            alone(&tree)
+        }));
+        let held = Arc::clone(&tree);
+        assert!(!alone(&tree));
+        drop(held);
     }
 
     #[test]

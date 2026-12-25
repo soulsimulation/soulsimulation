@@ -687,9 +687,9 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Inverse {
     let mut created = Vec::new();
     let mut linked = Vec::new();
     let mut changed = BTreeSet::new();
-    // The fields the batch wrote as rows: they go back as rows too (#8380). With each the rows it wrote, or none where
-    // it wrote the field's length; and the fields it set whole.
-    let mut rowed: BTreeMap<(Id, u64), Option<Vec<&Value>>> = BTreeMap::new();
+    // The fields the batch wrote as rows, with the rows it wrote: they go back as rows too (#8380). And the fields it
+    // set whole.
+    let mut rowed: BTreeMap<(Id, u64), Vec<&Value>> = BTreeMap::new();
     let mut set = BTreeSet::new();
     for e in &part.effects {
         let cs = match &e.body {
@@ -707,17 +707,10 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Inverse {
                 Change::Link { link, .. } => linked.push(*link),
                 Change::Remove { .. } => {}
                 Change::Rows {
-                    node,
-                    field,
-                    rows,
-                    len,
+                    node, field, rows, ..
                 } => {
                     changed.insert(*node);
-                    let all = rowed.entry((*node, *field)).or_insert(Some(Vec::new()));
-                    match all {
-                        Some(all) if len.is_none() => all.extend(rows),
-                        _ => *all = None,
-                    }
+                    rowed.entry((*node, *field)).or_default().extend(rows);
                 }
                 Change::Set { node, field, .. } => {
                     changed.insert(*node);
@@ -877,17 +870,17 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Inverse {
         for (field, to) in w.fields.iter() {
             let at = (*id, *field);
             let here = n.fields().get(field);
-            // #10197: of a field in blocks, which may be as large as the world, only the rows written are compared.
-            let written = rowed.get(&at).and_then(Option::as_ref);
-            let only = here
-                .zip(written)
+            // #10197: of a field in blocks, which may be as large as the world, only the rows written are compared, and
+            // how many there are (#10541).
+            let written = here.zip(rowed.get(&at));
+            let only = written
                 .filter(|(h, _)| !set.contains(&at) && tree.keeps_in_blocks(*field, h))
-                .and_then(|(h, rows)| replica::edit::rows_written(h, to, rows));
-            let (here, was) = match &only {
-                Some((here, was)) => (Some(here), was),
-                None => (here, to),
+                .and_then(|(h, rows)| tree.rows_undone(*field, h, to, rows));
+            let same = match &only {
+                Some((rows, len)) => rows.is_empty() && len.is_none(),
+                None => here == Some(to),
             };
-            if here == Some(was) {
+            if same {
                 continue;
             }
             if !goes(*field) {
@@ -895,9 +888,10 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Inverse {
                 continue;
             }
             // #8380: a field the batch wrote as rows goes back as the rows it changed.
-            let rows = here
-                .filter(|_| rowed.contains_key(&at))
-                .and_then(|h| tree.rows_to(*field, h, was));
+            let rows = match only {
+                Some(one) => Some(vec![one]),
+                None => written.and_then(|(h, _)| tree.rows_to(*field, h, to)),
+            };
             let changes = match rows {
                 Some(all) => all
                     .into_iter()
