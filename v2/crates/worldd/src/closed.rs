@@ -3595,6 +3595,11 @@ mod tests {
                 rights,
             ),
             (
+                "a thing to what a Soul holds",
+                vec![tie("garden:beside", [node(post), node(held)], None)],
+                rights,
+            ),
+            (
                 "into a Soul's hand",
                 vec![Op::Place {
                     name: 1,

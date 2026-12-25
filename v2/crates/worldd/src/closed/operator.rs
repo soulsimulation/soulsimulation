@@ -406,7 +406,7 @@ impl Closed {
     fn why_not(&self, tree: &Tree, w: &Write) -> Option<&'static str> {
         let hidden = |at: &At| matches!(at, At::There(id) if self.hidden_from_all(tree, *id));
         let body = |at: &At| match at {
-            At::There(id) => is_body(tree, *id),
+            At::There(id) => of_a_body(tree, *id),
             At::Soul => true,
             At::New(_) | At::Whole => false,
         };
