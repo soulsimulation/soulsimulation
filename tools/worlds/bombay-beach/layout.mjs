@@ -165,7 +165,8 @@ export const shoreZ = (x) => { const i = Math.max(1, SHORE.findIndex(([a]) => a 
 /** The long low bank of earth between the town and its beach, open where the beach road and the beach path go through. It is low
  *  enough that the sea shows over it from 5th Street. */
 export const BANK = { height: 1.1, width: 13, lines: [[[-1925, 1450], [-1800, 1468], [-1588, 1478]], [[-1552, 1478], [-1484, 1480]], [[-1456, 1480], [-1200, 1484], [-1078, 1482]]] };
-export const SEA_LEVEL = -1.2;
+/** The sea is shallow far out. Its bed falls fast at the line, so that the water begins where the engine lets a walker go no further. */
+export const SEA_LEVEL = -0.4, SEA_DEPTH = 1, SEA_EDGE = 12;
 /** A line's corners cut off twice (Chaikin), so that it runs as a curve. */
 function curve(path) {
   for (let k = 0; k < 2; k++) path = [path[0], ...path.slice(1).flatMap((b, i) => { const a = path[i]; return [0.25, 0.75].map((t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }), path.at(-1)];

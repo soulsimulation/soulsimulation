@@ -118,7 +118,7 @@ export const LEFT_THERE = [['boat', [-1600, -22], 0.5], ['boat', [-1352, -22], 2
 
 /** What people built on the beach, invented for this world: [kind, x, metres down the beach from the water's edge (minus: on land), turn, size, name, title, what, other names]. */
 export const WORKS = [
-  ['sea-swing@1', -1612, 5, Math.PI, 1, 'swing-in-the-sea', 'The Swing in the Sea', 'A swing that stands out in the shallow water of the Salton Sea.', ['swing', 'sea swing', 'swing in the water']],
+  ['sea-swing@1', -1612, 3.2, Math.PI, 1, 'swing-in-the-sea', 'The Swing in the Sea', 'A swing that stands out in the shallow water of the Salton Sea.', ['swing', 'sea swing', 'swing in the water']],
   ['pipe-ribs@1', -1440, -262, 0.15, 1.3, 'the-ribs', 'The Ribs', 'Seven bent ribs of rusty pipe beside the path to the beach. One can walk through them.', ['ribs', 'pipe ribs', 'whale']],
   ['post-ring@1', -1428, -172, 0, 1.3, 'the-post-ring', 'The Ring of Posts', 'Old pier posts in a ring, with coloured bottles on their tops.', ['ring of posts', 'bottle posts', 'bottles']],
   ['tyre-tower@1', -1500, -92, 0.4, 1.5, 'the-tyre-tower', 'The Tyre Tower', 'A leaning tower of painted tyres with a tin star on top.', ['tyre tower', 'tire tower', 'tin star']],
