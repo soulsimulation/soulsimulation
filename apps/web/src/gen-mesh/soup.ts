@@ -196,14 +196,12 @@ export function vertexMaterial(): THREE.MeshStandardMaterial {
   return (vcMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
 }
 /**
- * The drawing order of a ground painted on the land: between 0 and 1, a smaller one after (so over) a wider one. Where two
- * overlap they are at one height, and the one drawn last is seen; without this, distance and chance would say which. It hangs on
- * nothing but the ground itself, so laying, moving or taking away one changes no other. `id` settles two of one size.
+ * The drawing order of a ground painted on the land, between 0 and 1: the one laid later (`born`, the step it was made in) after,
+ * so over, the earlier ones; of those laid in one step the smaller over the wider. Where two overlap they are at one height, and
+ * the one drawn last is seen; without this, distance and chance would say which. It hangs on nothing but the ground itself, so
+ * laying, moving or taking away one changes no other.
  */
-export function layerOf(poly: [number, number][], id: string): number {
-  let hash = 0; for (let i = 0; i < id.length; i++) hash = (Math.imul(hash, 31) + id.charCodeAt(i)) >>> 0;
-  return (1 - hash / 2 ** 32 * 1e-6) / (1 + Math.sqrt(wideOf(poly)));
-}
+export function layerOf(poly: [number, number][], born: number): number { return (Math.max(0, born) + 1 - Math.log2(1 + wideOf(poly)) / 64) / 2 ** 40; }
 export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receive?: boolean; layer?: number } = {}): THREE.Mesh | null {
   if (!s.tris) return null;
   const m = new THREE.Mesh(s.geometry(), vertexMaterial());
