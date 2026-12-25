@@ -131,7 +131,8 @@ export function installLookToneCurve() {
 const DETAIL = { x: 0, y: 0.10, z: 0.07, w: 0.55 };
 /** The ground's patches from high up. All of one size (a cell of 6 m) they lie over a plain like scales; so from 25 m above it on they
  *  gather in some places and thin out in others, over patches of some fifty metres whose outline they bend, and what is finer than
- *  the picture there is left out. On foot nothing changes. Not on a phone. */
+ *  the picture there is left out. What counts is how far the eye is above
+ *  that ground: level ground on foot stays as it is, a plain seen from a hill, a roof or a window that high changes too. Not on a phone. */
 const HIGH_GLSL = /* glsl */`
 		float edenHigh = smoothstep( 25.0, 90.0, cameraPosition.y - edenP.y ) * edenUp;
 		if ( edenHigh > 0.0 ) {
