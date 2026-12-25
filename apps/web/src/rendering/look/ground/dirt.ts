@@ -28,10 +28,10 @@ vec3 dirt( vec2 uv ) {
   float skin = smoothstep( 0.44, 0.56, fbm( uv, 5, 81, 5 ) ), loose = 1.0 - skin, dents = fbm( uv, 7, 21, 4 ), rough = fbm( uv, 34, 41, 5 ), knob = 1.0 - abs( 2.0 * fbm( bent, 19, 27, 4 ) - 1.0 );
   vec2 grit = bodies( uv, 170, 61, 0.10, 0.46, 0.16 + 0.34 * loose ), stone = bodies( uv + 0.0025 * vec2( noise( uv, 160, 65 ), noise( uv, 160, 66 ) ), 31, 71, 0.05, 0.20, 0.20 );
   float g = grit.x * ${CRUST_M} / 170.0, s = stone.x * ${CRUST_M} / 31.0 * 0.85, body = max( g, s );
-  float high = 0.016 * dents + 0.0035 * rough + ( 0.004 + 0.008 * loose ) * knob * knob + 0.004 * skin;
+  float high = 0.013 * dents + 0.0035 * rough + ( 0.004 + 0.008 * loose ) * knob * knob + 0.004 * skin;
   float tone = 0.52 + 0.34 * ( rough - 0.5 ) + 0.16 * ( fbm( uv, 90, 43, 3 ) - 0.5 ) - 0.07 * loose + 0.20 * ( dents - 0.5 );
-  if ( body > 0.0 ) tone = mix( tone, s > g ? 0.24 + 0.46 * stone.y : 0.30 + 0.40 * grit.y, smoothstep( 0.0, 0.0012, body ) );
-  return vec3( high + body, tone, 0.35 * fbm( uv, 4, 301, 7 ) + 0.2 * dents + 0.55 * rough + 0.10 * skin - 0.10 );
+  if ( body > 0.0 ) tone = mix( tone, s > g ? 0.30 + 0.48 * stone.y : 0.34 + 0.40 * grit.y, smoothstep( 0.0, 0.0012, body ) );
+  return vec3( high + 0.6 * body, tone, 0.35 * fbm( uv, 4, 301, 7 ) + 0.2 * dents + 0.55 * rough + 0.10 * skin - 0.10 );
 }
 void main() {
   float e = uTexel, tile = uLayer == 1 ? ${GRAIN_M} : ${CRUST_M.toFixed(2)};
@@ -96,15 +96,15 @@ if ( uDirtHow.x > 0.0 ) {
   #endif
   // puddles have dried here and there; hardly one where a picture says how the ground is trodden and driven
   #ifdef USE_MAP
-    const float dDry = 0.69;
+    const float dDry = 0.62;
   #else
-    const float dDry = 0.61;
+    const float dDry = 0.545;
   #endif
   float dMud = smoothstep( dDry, dDry + 0.06, 0.55 * dC.w + 0.45 * dB.w + 0.05 * ( dA.w - 0.5 ) ) * smoothstep( 0.020, 0.005, dPoint );
   if ( dMud > 0.0 ) dD = ${read('dp', CRUST_M, 2, 52, '0.0, 0.0')};
   // two soils: a pale crust, and darker loose dirt where it has worn through, with a ragged border drawn by the tiles' own height
-  float dLie = dBlur * 3.0 + ( dC.w - 0.5 ) * 1.1 + ( dB.w - 0.5 ) * 1.3 + ( dA.w - 0.5 ) * 2.4, dPale = smoothstep( -0.55, 0.50, dLie );
-  float dTone = 1.0 + uDirtHow.w * ( ( dPale - 0.55 ) * 0.20 + ( dA.z - 0.47 ) * 0.95 * ( 1.0 - 0.6 * dMud ) + ( dB.z - 0.47 ) * 0.55 + ( dC.z - 0.47 ) * 0.20 + ( dG.z - 0.42 ) * 0.65 );
+  float dLie = dBlur * 3.0 + ( dC.w - 0.5 ) * 1.1 + ( dB.w - 0.5 ) * 0.9 + ( dA.w - 0.5 ) * 2.6, dPale = smoothstep( -0.65, 0.60, dLie );
+  float dTone = 1.0 + uDirtHow.w * ( ( dPale - 0.55 ) * 0.155 + ( dA.z - 0.47 ) * 0.95 * ( 1.0 - 0.6 * dMud ) + ( dB.z - 0.47 ) * 0.55 + ( dC.z - 0.47 ) * 0.20 + ( dG.z - 0.42 ) * 0.65 );
   dTone += uDirtHow.w * dMud * ( dD.z - 0.47 );
   vec3 dColour = dOwn * max( dTone, 0.25 ) * mix( vec3( 1.03, 0.99, 0.95 ), vec3( 1.0, 1.0, 1.0 ), dPale );
   vec2 dS = ( dA.xy * mix( 1.0, 0.7, dPale ) * ( 1.0 - 0.7 * dMud ) + dD.xy * dMud * 0.9 + dB.xy * 0.45 + dG.xy * 0.60 ) * uDirtHow.y;
@@ -128,7 +128,7 @@ export const TRACK_MAIN = /* glsl */`{
   float across = vTrack.x, off = abs( across ) + ( tHigh - 0.5 ) * 1.1, deep = smoothstep( 0.78, 0.38, off ) * vTrack.z * smoothstep( 0.24, 0.52, tBroken + 0.25 * ( tHigh - 0.5 ) );
   float rim = smoothstep( 0.62, 0.80, off ) * smoothstep( 1.0, 0.86, abs( across ) ) * vTrack.z * smoothstep( 0.24, 0.52, tBroken ), wall = smoothstep( 0.25, 0.55, off ) * smoothstep( 0.85, 0.65, off ) * sign( across ) * vTrack.z;
   float cx = dFdx( across ), cy = dFdy( across ), det = dirtDx.x * dirtDy.y - dirtDx.y * dirtDy.x; vec2 out_ = vec2( cx * dirtDy.y - cy * dirtDx.y, cy * dirtDx.x - cx * dirtDy.x ) * sign( det ); out_ /= max( length( out_ ), 1e-6 );
-  float lug = smoothstep( 0.35, 0.5, abs( fract( ( vTrack.y + abs( across ) * 0.05 ) / 0.085 ) - 0.5 ) * 2.0 ) * smoothstep( 0.012, 0.004, tPoint );
+  float lug = smoothstep( 0.35, 0.5, abs( fract( ( vTrack.y + abs( across ) * 0.05 ) / 0.085 ) - 0.5 ) * 2.0 ) * smoothstep( 0.022, 0.007, tPoint );
   float left = 1.0 - 0.27 * deep - 0.12 * lug * deep + 0.09 * rim - 0.22 * wall * dot( out_, normalize( uDirtSun.xz + 1e-4 ) ) * smoothstep( 0.0, 0.25, uDirtSun.y ) * tNear;
-  gl_FragColor = vec4( mix( vec3( 1.0 ), vec3( 1.0, 0.985, 0.96 ) * left, uDirtHow.x ), 1.0 );
+  gl_FragColor = vec4( mix( vec3( 1.0 ), vec3( 1.0, 0.985, 0.96 ) * left, uDirtHow.x * mix( 0.4, 1.0, smoothstep( 0.14, 0.05, tPoint ) ) ), 1.0 );
 }`;
