@@ -192,6 +192,14 @@ const STREET: [(&str, [i64; 2], [i64; 2]); 2] = [
     ("block-east", [132_200, -180_000], [30_000, 30_000]),
 ];
 
+/// Two roads 8 m wide that meet, in a world with [`ROAD_CAR`]: their lines, mm. Both are driven in both directions, on the
+/// right.
+const ROADS: [(&str, [[i64; 2]; 2]); 2] = [
+    ("road-north", [[80_000, 10_000], [80_000, -140_000]]),
+    ("road-east", [[60_000, -140_000], [190_000, -140_000]]),
+];
+const ROAD_WIDE: i64 = 8_000;
+
 /// Where the first driven thing stands at the start, mm.
 const START: [i64; 2] = [20_000, 22_000];
 
@@ -230,6 +238,18 @@ const CAR: Thing = Thing {
     half: [850, 1_850],
     turn: Some(4_500),
     speed: 9_000,
+};
+
+/// A car near the one end of [`ROADS`], and a bicycle at the other.
+const ROAD_CAR: Thing = Thing {
+    name: "road-car",
+    ..CAR
+};
+const ROAD_BICYCLE: Thing = Thing {
+    name: "road-bicycle",
+    at: [180_000, -125_000],
+    yaw: 270_000,
+    ..BICYCLE
 };
 
 /// Two cars, one before each end of [`STREET`], their fronts to it, each far enough off for the other to drive past it.
@@ -327,7 +347,19 @@ fn world(driven: &[Thing]) -> String {
                 }
                 a.push(on_ground(LOAD.0, "testworld-rack-upright", (LOAD.1, 0), ""));
                 let alone = driven.iter().map(|d| d.name).eq([CAR.name]);
-                let far = FAR_OUT.into_iter().filter(|_| alone);
+                let roads = driven.iter().any(|d| d.name == ROAD_CAR.name);
+                let far = FAR_OUT.into_iter().filter(|_| alone || roads);
+                for (id, [[ax, az], [bx, bz]]) in ROADS.into_iter().filter(|_| roads) {
+                    a.push(
+                        json::parse(&format!(
+                            r#"{{"id": "{id}", "def": "testworld-box@1", "ref": "testworld-box@1", "parent": null,
+                                "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "{id}",
+                                "worldShape": true, "shape": {{"path": [[{ax}, {az}], [{bx}, {bz}]],
+                                "width": {ROAD_WIDE}, "road": [2]}}}}"#
+                        ))
+                        .unwrap(),
+                    );
+                }
                 let street = driven.iter().any(|d| d.name == STREET_CARS[0].name);
                 let street = STREET.into_iter().filter(|_| street);
                 for (id, at, half) in BOXES.into_iter().chain(far).chain(street) {
@@ -1388,6 +1420,102 @@ fn a_way_laid_on_is_gone_after_a_restart() {
     assert!(beside(end.at, to[1].map(|v| v * 1_000), 300), "{end:?}");
     let rows = place.on_foot(driver);
     assert_eq!(rows.last().and_then(|r| r.seat), Some(place.thing));
+    drop(served);
+    place.end();
+}
+
+/// How far right of the middle of the road it is on `p` is, µm, as it faces, and how far it faces off the road's line,
+/// millidegrees; `None` off [`ROADS`], and within 25 m of where they meet.
+fn right_of_middle(p: Pose) -> Option<(i64, i64)> {
+    let [north, east] = ROADS.map(|r| r.1);
+    let (x, z) = (p.at[0] - north[0][0] * 1_000, p.at[1] - east[0][1] * 1_000);
+    if x.abs().max(z.abs()) < 25_000_000 {
+        return None;
+    }
+    // The right of a direction (dx, dz) is (-dz, dx): facing -z it is +x, facing +x it is +z.
+    let half = ROAD_WIDE * 500;
+    let down = |yaw: i64, along: i64| (yaw - along + 540_000).rem_euclid(360_000) - 180_000;
+    let (off, a, b) = if x.abs() <= half && z > 0 {
+        (x, 180_000, 0)
+    } else if z.abs() <= half && x > 0 {
+        (z, 90_000, 270_000)
+    } else {
+        return None;
+    };
+    // `a` has the greater coordinate on its right, `b` on its left.
+    let by = [down(p.yaw, a).abs(), down(p.yaw, b).abs()];
+    Some(if by[0] < by[1] {
+        (off, by[0])
+    } else {
+        (-off, by[1])
+    })
+}
+
+/// A car goes over open ground to a road, along it and round its corner, and a bicycle comes the other way: each keeps to
+/// its own right, they pass each other there without a wait, and each comes to its place. Back again they do the same.
+#[test]
+fn a_car_and_a_bicycle_keep_to_the_right_of_the_road_and_pass_each_other() {
+    let place = Place::with("roads", &[ROAD_CAR, ROAD_BICYCLE]);
+    let served = serve(&place.dir);
+    let ids = [place.thing, place.im.nodes[ROAD_BICYCLE.name]];
+    let (mut a, _) = place.join(1);
+    let (mut b, _) = place.join(2);
+    b.done("eden:walk", place.ground, on_foot([181_500, -123_000]));
+    a.form("ride", ids[0]);
+    b.form("ride", ids[1]);
+    // Each comes onto the road, and leaves it, on the side its own lane is on where the other is near: neither crosses the
+    // other's lane before it, where one would have to wait.
+    let to = [[170_000, -128_000], [110_000, 5_000]];
+    let back = [[30_000, 12_000], [180_000, -125_000]];
+    let mut trips = Vec::new();
+    for to in [to, back] {
+        trips.push(answers::now());
+        a.done("carrier:steer", ids[0], there(to[0]));
+        b.done("carrier:steer", ids[1], there(to[1]));
+        for k in [0, 1] {
+            let ride = place.stands_of(k, Duration::from_secs(200));
+            let end = ride.now();
+            assert!(
+                beside(end.at, to[k].map(|v| v * 1_000), 300),
+                "{k}: {end:?}"
+            );
+        }
+    }
+    let rides = [place.ride_of(0), place.ride_of(1)];
+    let waited = [0, 1].map(|k| {
+        let waits = rides[k].said.iter();
+        let waits = waits.filter(|s| matches!(s.1, Some(Does::Waits { .. })));
+        let waits = waits.inspect(|(at, does)| {
+            let [p, q] = [rides[k].at(*at), rides[1 - k].at(*at)];
+            println!("{k} waits at {p:?}, the other at {q:?}: {does:?}");
+        });
+        waits.count()
+    });
+    trips.push(answers::now());
+    for (k, ride) in rides.iter().enumerate() {
+        ride.check(&[]);
+        for (n, trip) in trips.windows(2).enumerate() {
+            // From where it is first in its lane to where it is last: before, it comes onto the road, and after, it leaves it.
+            let on = (trip[0]..trip[1]).step_by(50_000);
+            let on = on.filter_map(|t| right_of_middle(ride.at(t)));
+            let lane =
+                |(right, off): (i64, i64)| (right - 2_000_000).abs() < 350_000 && off < 5_000;
+            let on: Vec<bool> = on.map(lane).collect();
+            let first = on.iter().position(|is| *is).unwrap_or(0);
+            let last = on.iter().rposition(|is| *is).unwrap_or(0);
+            let out = on.iter().take(last).skip(first).filter(|is| !**is).count();
+            let all = last - first;
+            println!("{k}, trip {n}: {all} ticks from lane to lane, {out} out of it");
+            assert!(all > 150 && out == 0, "{k}, trip {n}: {all}, {out}");
+        }
+    }
+    assert_eq!(waited, [0, 0], "neither waits for anybody");
+    let near = nearest(&rides);
+    println!("nearest to each other {:.3} m", near as f64 / 1e6);
+    assert!(
+        (1_000_000..4_000_000).contains(&near),
+        "they pass each other, each in its lane: {near}"
+    );
     drop(served);
     place.end();
 }

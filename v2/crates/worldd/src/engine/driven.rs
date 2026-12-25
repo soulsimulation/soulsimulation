@@ -3,7 +3,7 @@
 //! turning circle are its own ([`Make`]).
 //!
 //! - **`carrier:steer`** from the drive seat, parameter 1 a point on the ground as for a boat. Its way is searched off
-//!   the clock ([`DriveAsk`], [`sim::courses::driven::Seek`]) and is one it has room for and that is level enough, all
+//!   the clock ([`DriveAsk`], [`sim::courses::driven::Search`]) and is one it has room for and that is level enough, all
 //!   along. None: `no-way-for-its-size`, nothing moved, and the nearest place a way was found to. Asked under way, it brakes
 //!   first and goes on from where it stands. Asked within [`ON_FROM`] of the end of its way, for a place onward of that end,
 //!   it goes on there without a stand: the way is searched from that end while it goes, and laid on to its course
@@ -54,7 +54,7 @@ use replica::tree::Tree;
 use replica::world_model::show;
 use sim::activity::carry::Carry;
 use sim::controller::{Controller, Stance};
-use sim::courses::driven::{self as way, Found, Ground, Make, Moving, Pose, Seek, Swept};
+use sim::courses::driven::{self as way, Found, Ground, Make, Moving, Pose, Search, Swept};
 use sim::courses::punts::STEER_RANGE;
 use sim::ground::scene::{Solid, Terrain, Xz, solids_there, solids_under};
 use sim::mover::{self, Surface};
@@ -210,7 +210,7 @@ pub struct DriveAsk {
     from: Pose,
     to: Xz,
     /// What is searched; nothing once that is known: all it read is let go of by whoever searches, not by the clock.
-    seek: Option<Seek>,
+    seek: Option<Search>,
     /// Nobody asks for it any more: the search ends where it is.
     over: Arc<AtomicBool>,
 }
@@ -402,6 +402,26 @@ fn boxes_on(tree: &Tree, ground: Id, id: Id) -> Vec<Solid> {
     on.filter(|&(g, h)| sim::ground::scene::fixed(tree, g, h))
         .and_then(|(g, h)| solids_under(tree, h, g).ok())
         .unwrap_or_default()
+}
+
+/// The ways on `ground` that say they are roads ([`replica::road`]).
+fn roads_on(tree: &Tree, ground: Id) -> Vec<way::Road> {
+    let Some(g) = tree.handle(ground) else {
+        return Vec::new();
+    };
+    let road = |&h: &_| {
+        let n = tree.node(h)?;
+        let says = replica::road::read(n.fields().get(&replica::road::F_ROAD)?);
+        let (says, drawn) = (says.ok()??, crate::lines::drawn(tree, h, g, &n)?);
+        Some(way::Road {
+            line: drawn.line,
+            wide: drawn.width,
+            both: says.both,
+            left: says.left,
+        })
+    };
+    let all = tree.children(g).unwrap_or(&[]).iter();
+    all.filter_map(road).collect()
 }
 
 /// Points along the box on `ring` that cover it, and how far about each it reaches: so a long one is no wider than it is.
@@ -700,6 +720,7 @@ impl Engine {
             near,
             about: Vec::new(),
             from: Some((from.at, make.reach() + 1_000_000)),
+            roads: Arc::default(),
         })
     }
 
@@ -1591,7 +1612,8 @@ impl Engine {
         match self.ground_for(town, id, &d.going.make, from) {
             Ok(mut ground) if !self.road.off => {
                 ground.about = self.standing_about(live, c, id, town, now);
-                let seek = Seek::new(ground, d.going.make.clone(), from, to);
+                ground.roads = roads_on(&town.tree, town.ground).into();
+                let seek = Search::new(ground, d.going.make.clone(), from, to);
                 self.road.ask(id, intent, (from, to), seek);
                 d.looks = Looks::Out(intent);
             }
@@ -1994,11 +2016,12 @@ impl Engine {
             if stands || onward.is_some() && !on {
                 let mut ground = self.ground_for(town, id, &driven.make, from)?;
                 ground.about = self.standing_about(live, c, id, town, now);
+                ground.roads = roads_on(&town.tree, town.ground).into();
                 // They got on where it set off, not at the end of its way: there they step off as anywhere.
                 if let Some(d) = self.road.on.get(&id) {
                     ground.from = d.ground.from;
                 }
-                let seek = Seek::new(ground, driven.make, from, to);
+                let seek = Search::new(ground, driven.make, from, to);
                 self.road.ask(id, Some(a.id), (from, to), seek);
             }
             self.waiting.insert(a.id, a.clone());
@@ -2223,7 +2246,7 @@ impl Road {
     }
 
     /// A way for thing `id` is to be searched, for the steer `intent` or for the world itself.
-    fn ask(&mut self, thing: Id, intent: Option<Id>, (from, to): (Pose, Xz), seek: Seek) {
+    fn ask(&mut self, thing: Id, intent: Option<Id>, (from, to): (Pose, Xz), seek: Search) {
         let over = Arc::new(AtomicBool::new(false));
         if let Some(intent) = intent {
             self.searched.insert(intent, (thing, over.clone()));
@@ -2246,7 +2269,7 @@ impl Road {
                 Looks::Ask(to, Some(intent)) if intent != later => {
                     d.looks = Looks::No;
                     let from = way::pose_of(&d.going.table, d.going.placed, 0);
-                    let seek = Seek::new(d.ground.clone(), d.going.make.clone(), from, to);
+                    let seek = Search::new(d.ground.clone(), d.going.make.clone(), from, to);
                     self.ask(id, Some(intent), (from, to), seek);
                 }
                 Looks::Out(Some(intent)) | Looks::On(intent) if intent != later => {

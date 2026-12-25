@@ -548,6 +548,16 @@ and it goes to the end of its way. Any rider stops it
 where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
 everybody may be told of that one. It has no other memory of its ride: started again in
 the middle, a world has it go on from there, to where it was steered before when a later steer's way was still looked for.
+**On roads** (#4932, `v2/crates/sim/src/courses/driven/ways.rs`). A way in the world that says it is a road (its template's
+`drive`: `both` directions or `along` its line; `side`: `right` or `left`; field 120 of its node) is kept to by every
+driven thing: where a road helps, it comes onto it from the open ground, drives in the middle of its own side's half, turns
+into the next road where the two meet, and leaves it for the last stretch. Steered to a point on a road, it stands in its lane
+beside that point. A road counts as helping where the way by it is
+shorter than the way over the ground, a metre off the roads counted as three on them. In a road with no room for two of
+the thing side by side, and in one driven one way, it keeps to the middle; by the roads it never drives against one driven one
+way. Past what stands in its lane it goes aside, first toward the middle of the road and no farther than it has to, and back
+into the lane. With no way by the roads, or none found soon, it looks for one as if there were none: that one knows no lanes and
+no directions. So does it where the way by the roads takes more than three times as long. On ground without roads nothing is different.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.

@@ -108,8 +108,9 @@ pub struct Seek {
     pub(super) most: usize,
     since: usize,
     lines: usize,
-    /// For how many poses the ground was asked.
+    /// For how many poses the ground was asked, and for how many it may be.
     asked: usize,
+    asks: usize,
     /// Set once no way to the point asked for is proven: the search is for the nearest place, and this says so.
     short: bool,
     /// Set once nothing more can be proven.
@@ -142,6 +143,7 @@ impl Seek {
             since: 0,
             lines: 0,
             asked: 0,
+            asks: ASKS_MOST,
             short: false,
             cut: false,
             nearest: None,
@@ -172,10 +174,27 @@ impl Seek {
         None
     }
 
+    /// The same, that gives up once it has asked for `most` poses, or judged [`BLOCKS_A_POSE`] blocks for each.
+    pub(super) fn within(mut self, most: usize) -> Seek {
+        self.asks = most.min(ASKS_MOST);
+        self.most = (most * BLOCKS_A_POSE).min(BLOCKS_MOST);
+        self
+    }
+
+    /// For how many poses the ground was asked, and the blocks judged, as so many poses.
+    pub(super) fn spent(&self) -> usize {
+        self.asked + self.blocks.read / BLOCKS_A_POSE
+    }
+
     /// For how many poses the ground was asked.
     #[cfg(test)]
     pub(super) fn asked(&self) -> usize {
         self.asked
+    }
+
+    /// What it was asked till now for something else counts no more.
+    pub(super) fn afresh(&mut self) {
+        self.asked = 0;
     }
 
     fn none(&self, near: Option<Xz>) -> Found {
@@ -344,7 +363,7 @@ impl Seek {
 
     /// Tries the way on from one pose.
     fn tries_on(&mut self) -> Option<Found> {
-        let may = self.tries > 0 && self.asked < ASKS_MOST && self.since < STUCK;
+        let may = self.tries > 0 && self.asked < self.asks && self.since < STUCK;
         if may && self.open.is_empty() && self.lines == 1 && self.came.is_none() {
             // Not one step from where it stands has room: no other line changes that.
             return Some(Found::None(None));
@@ -371,7 +390,7 @@ impl Seek {
 
     /// Where a thing that goes `way` at its pace has no room after all. Its course is cut into other poses than those
     /// the way was tried with, so between two that had room it may meet one that has none.
-    fn slips(&mut self, way: &[Pose]) -> Option<Pose> {
+    pub(super) fn slips(&mut self, way: &[Pose]) -> Option<Pose> {
         let first = *way.first().filter(|_| way.len() > 1)?;
         let course = course(way, &self.make, |p| self.ground.height(p), 0);
         let table = course.ok()?.load().ok()?;
@@ -379,6 +398,12 @@ impl Seek {
             .map(|(_, p)| p)
             .collect();
         goes.into_iter().find(|p| !self.clear(*p))
+    }
+
+    /// How long a thing takes that goes `way` at its pace.
+    pub(super) fn takes(&self, way: &[Pose]) -> Option<Micros> {
+        let course = course(way, &self.make, |p| self.ground.height(p), 0);
+        Some(course.ok()?.within)
     }
 
     /// The point of the line that a way there goes toward from `p`.
@@ -400,7 +425,7 @@ impl Seek {
         let Stage::Way(line) = &self.stage else {
             return None;
         };
-        if self.tries == 0 || self.asked >= ASKS_MOST || self.lines >= LINES {
+        if self.tries == 0 || self.asked >= self.asks || self.lines >= LINES {
             return Some(self.none(near));
         }
         // The narrowest place of the line within its own length and a bend of the pose that came farthest.
@@ -546,7 +571,7 @@ impl Seek {
 
     /// Whether the thing has room all along `line` from pose `from`. Every pose is read, those far apart first: a long
     /// line that is walled is so found out with few of them.
-    fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
+    pub(super) fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
         let ends = std::iter::once(&from).chain(line).zip(line);
         let poses: Vec<Pose> = ends.flat_map(|(a, b)| self.make.between(*a, *b)).collect();
         [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {
