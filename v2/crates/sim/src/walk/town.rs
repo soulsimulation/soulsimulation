@@ -1190,6 +1190,8 @@ impl Installing<'_> {
                     bs,
                     versions,
                 );
+                let _lp = crate::laps::on("put: squares dropped");
+                std::mem::drop(squares);
             }
             Fresh::Buildings(bs) => put_buildings(
                 self.map,
@@ -3084,6 +3086,7 @@ impl Town {
         self.keep_scratches();
         self.check_install(r)?;
         drop(lp);
+        let lp = crate::laps::on("put: part");
         let mut p = part.clone();
         let mut effects: Vec<_> = r
             .prerequisites
@@ -3142,6 +3145,7 @@ impl Town {
         let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
         // #7607: the nodes copied in are the world's, as it admitted them: applied, not judged again; the part's own
         // effects are committed with the map's rules.
+        drop(lp);
         let lp = crate::laps::on("put: commit");
         let committed = self.tree.commit_copied_then(
             &self.doors.header,
@@ -3188,6 +3192,7 @@ impl Town {
             }
             Some(cut)
         });
+        let lp = crate::laps::on("put: classes");
         let ground = self.ground;
         let floors = touched.iter().copied().filter(|n| *n != ground);
         self.recut.floors.extend(floors);
@@ -3211,9 +3216,11 @@ impl Town {
             square_pieces: &mut self.square_pieces,
         }
         .put(&self.tree, ground, fresh, after, &versions);
+        drop(lp);
         let lp = crate::laps::on("put: versions");
         self.versions = versions;
         drop(lp);
+        let _lp = crate::laps::on("put: stale");
         // The wet surfaces follow the map's wet pieces (#3225).
         if self.water.built {
             self.water
