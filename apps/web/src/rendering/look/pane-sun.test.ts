@@ -78,6 +78,12 @@ void test('a picture that lacked a program is drawn again in the next frame, and
   ready = true; for (let i = 0; i < 3; i++) frame(); assert.equal(drawn.length, 4); first.whole = own; look.dispose();
 });
 
+void test('glass that comes while the driver is still at the last programs keeps its sunlight: it is drawn as soon as the driver is through', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {}), { drawn, frame, look, scene } = view('full'), { first } = look as unknown as { first: { whole: (draw: () => void, needed?: boolean) => boolean } }, own = first.whole; assert.equal(drawn.length, 0);
+  first.whole = () => false; const glass = pane(0, 0.5); scene.add(glass); scene.updateMatrixWorld(true); look.scan(glass); for (let i = 0; i < 3; i++) frame(); assert.equal(drawn.length, 0); assert.equal(warn.mock.callCount(), 0, 'nothing was left out for good');
+  first.whole = own; for (let i = 0; i < 3; i++) frame(); assert.equal(drawn.length, 1); assert.equal(drawn[0].children, 1); look.dispose();
+});
+
 void test('with soft edges the panes go into a picture of their own first, and one more draw brings it to the volume, only when it is drawn anew', () => {
   const { look, drawn, frame, sun } = view('full', pane(0, 0.5)); look.values({ glass: { ...world.glass, sunSoft: true } }); drawn.length = 0; frame(); frame();
   assert.equal(drawn.length, 2, JSON.stringify(drawn.map((d) => d.children))); assert.ok(drawn[0].target && drawn[1].target && drawn[0].target !== drawn[1].target); assert.ok((drawn[1].target as { isWebGL3DRenderTarget?: boolean }).isWebGL3DRenderTarget);

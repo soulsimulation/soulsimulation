@@ -51,7 +51,8 @@ export type LookFrameContext = {
    *  begins after that, for it would wait for things the first picture doesn't even show. Never on a `?shot` page. */
   early: boolean;
   /** Draws into something that is kept and leaves out what has no program yet, so that nobody waits; false: some of it was left out, make it
-   *  again in the next frame. `needed`: the page's cover stays until it is whole. */
+   *  again in the next frame. `needed`: the page's cover stays until it is whole; with no cover up it is
+   *  made at once. */
   whole: Whole;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;

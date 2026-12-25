@@ -15,7 +15,8 @@ const LONGEST_MS = 15_000;
  *  own keeper of them (still-sun.ts) is waited for so long. */
 const SHADE_MS = 200, SETTLES_MS = 600;
 
-/** Draws into something that is kept. False: something was left out of it, so it counts for nothing and is to be made again. */
+/** Draws into something that is kept. False: something was left out of it, so it counts for nothing and is to be made again. `needed`: the
+ *  picture is wrong without it. Behind the cover, the cover stays for it; without one it is made at once and waited for, as three does. */
 export type Whole = (draw: () => void, needed?: boolean) => boolean;
 /** The page waits for every program, as three does. */
 export const plainly: Whole = (draw) => { draw(); return true; };
@@ -94,7 +95,7 @@ export class FirstPicture {
     this.marked = 0; if (this.waited) this.most = Math.max(1, Math.round((this.waiting ? SHARE_MS : SEEN_MS) * this.last / took)); else if (this.last >= this.most) this.most *= 2; return this.waited = false;
   }
   readonly whole: Whole = (draw, needed = false) => {
-    if (!this.undo) { draw(); return true; }
+    if (!this.undo || needed && !this.waiting) { draw(); return true; }
     if (this.late) { if (needed) this.needed++; return false; } // nothing new could be begun: do not draw the rest in vain
     const { kept, missed } = this; this.kept = true; this.missed = 0;
     try { draw(); if (needed) this.needed += this.missed; return !this.missed; } finally { this.kept = kept; this.missed = missed; }

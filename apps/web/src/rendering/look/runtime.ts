@@ -3,7 +3,7 @@ import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
 import { beforeLink } from '../../gen-mesh/texture-budget.ts';
 import type { StillShadow } from '../SunShadowCache.ts';
 import { sceneFinish } from '../WorldLook.ts';
-import { FirstPicture, linkRest, plainly } from './first-picture.ts';
+import { FirstPicture, linkRest, plainly, type Whole } from './first-picture.ts';
 import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
@@ -91,8 +91,10 @@ export class LookNext {
   }
   private readonly askLink = (root: THREE.Object3D) => { if (this.options.tier === 'full' && !arrivalOver()) return false; this.scan(root); return true; };
   private readonly dress = (root: THREE.Object3D) => this.scan(root);
+  /** Behind a cover that does not wait yet: a first try, which only asks for the programs. The frames finish it. */
+  private readonly ahead: Whole = (draw) => this.first.whole(draw);
   private beforeLink() {
-    const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record, whole: this.first.whole };
+    const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record, whole: arrivalOver() ? plainly : this.ahead };
     for (const f of this.features) if (f.beforeLink) try { const undo = f.beforeLink(ctx); if (undo) this.early.set(f.id, undo); } catch (e) { lookWarn(f.id, e); }
   }
   /** three keeps the scene's draw list under the number of renders that are open, and it never closes one that ended in an

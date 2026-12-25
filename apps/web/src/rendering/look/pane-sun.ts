@@ -304,6 +304,7 @@ registerLookFrame({
       depth.value.set(middle, v.rimDepth, Math.max(v.sunRimWidth, 1e-3));
       toSun.value.copy(sun); if (whole(() => draw(renderer, v.sunSoft), true)) drawnAt.copy(sun); else drawnAt.setScalar(0); // again in the next frame
     }
+    if (!target) return; // not even begun: the driver is still at the last programs, and the cover is up (#10212)
     paneSunUniforms.uPaneSunHow.value.y = 0.15 / deep;
     kept = { texture: lamps.uVolume.value }; lamps.uVolume.value = target!.texture as unknown as THREE.Data3DTexture;
   },

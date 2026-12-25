@@ -8,6 +8,7 @@ import { GroundDetail } from './ground/detail.ts';
 import { ScenePasses } from './scene-passes.ts';
 import { WorldPost, sceneFinish } from '../WorldLook.ts';
 import { resolveLook } from './record.ts';
+import { LookNext } from './runtime.ts';
 import './index.ts';
 import { compileSceneAsync } from '../../gen-mesh/texture-budget.ts';
 
@@ -66,6 +67,18 @@ void test('a picture the first one needs keeps the cover, one it does not need l
   }
 });
 
+void test('the light of the sky: behind the cover it is waited for by the cover alone; where none is up it is there with the first frame, never a dark world', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now);
+  for (const cover of [true, false]) {
+    now = cover ? 1000 : 30_000; const { seen, renderer } = canvas(), { scene, camera } = world(), sun = new THREE.DirectionalLight(); sun.position.set(1, 3, 2); scene.background = new THREE.Color(0x88aadd); let lit = 0;
+    const gl = renderer.getContext() as unknown as Record<string, () => void>, count = gl.drawElements; Object.assign(gl, { drawElements: () => { count(); if (renderer.getRenderTarget()?.texture === scene.environment) lit++; } });
+    const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: { environment: { on: true } } } }); look.scan(scene); sceneFinish.set(scene, (look as unknown as { passes: ScenePasses }).passes); assert.equal(look.asksItself(), cover);
+    const frame = () => { look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); };
+    frame(); if (cover) { assert.deepEqual([lit, seen.held, look.waiting], [0, 0, true]); seen.ready = true; for (let i = 0; i < 9 && !lit; i++) { look.collect(); now += 20; frame(); } assert.equal(seen.held, 0); }
+    assert.ok(lit > 0, cover ? 'behind the cover' : 'at once'); assert.equal(look.waiting, cover); look.dispose();
+  }
+});
+
 void test('a shadow whose program is not there holds nobody: the maps are asked for again until they are whole, and only then may the cover go', (t) => {
   let now = 1000; t.mock.method(performance, 'now', () => now);
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), { shadowMap } = renderer, asked: boolean[] = []; let settled = false;
@@ -121,7 +134,7 @@ void test('what is drawn once and kept is drawn again until nothing was left out
   ];
   for (const [name, make] of things) {
     const own = canvas(), plain = make(own.renderer); own.seen.drawn = 0; assert.equal(plain(plainly), true); const all = own.seen.drawn; assert.ok(all > 0, name);
-    const { seen, renderer } = canvas(), draw = make(renderer), first = new FirstPicture(); first.attach(renderer); let last: boolean[] = [], drawn = 0;
+    const { seen, renderer } = canvas(), draw = make(renderer), first = new FirstPicture(); begin(first, renderer); let last: boolean[] = [], drawn = 0;
     const whole: Whole = (what, needed) => { const was = seen.drawn, ok = first.whole(what, needed); if (ok) { drawn += seen.drawn - was; } last.push(ok); return ok; };
     for (let i = 0; i < 3; i++) { first.frame(); assert.equal(draw(whole), false, name); first.over(); } assert.equal(drawn, 0, `${name}: nothing of it counts`);
     seen.ready = true; let n = 0, done = false; for (; n < 20 && !done; n++) { last = []; first.frame(); done = draw(whole); first.over(); } assert.ok(done && last.every(Boolean), name);
