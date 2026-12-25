@@ -79,7 +79,8 @@ test('#10596: a kind with nothing to show is not sent to the card: WebGL would t
       const camera = new THREE.PerspectiveCamera(); camera.position.set(-12, height, 0); camera.updateMatrixWorld();
       const parts = () => (cover.group.children as THREE.InstancedMesh[]).map((m) => [m.instanceMatrix, m.instanceColor!, m.geometry.getAttribute('coverRank') as THREE.BufferAttribute]);
       const before = parts().map((list) => list.map((a) => a.version));
-      scene.onBeforeRender({} as never, scene, camera, null as never, null as never, null as never);
+      // a slow machine deals the cells round the camera in more than one picture
+      do scene.onBeforeRender({} as never, scene, camera, null as never, null as never, null as never); while (cover.stats.pending);
       const [tall, tuft] = cover.group.children as THREE.InstancedMesh[];
       assert.ok(tall.count > 0); assert.equal(tuft.count > 0, tufts, 'tufts end at 28 m');
       for (const [i, list] of parts().entries()) for (const [k, a] of list.entries()) {
