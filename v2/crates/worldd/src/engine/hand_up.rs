@@ -222,9 +222,15 @@ struct Asked {
     others: Vec<Vec3>,
 }
 
-/// The places of those above for each place of a build that a part is handed up to, kept while nothing changes there.
+/// Where those above stand to hand a part up to a place, if anywhere, and what that was asked for.
+struct Plan {
+    asked: Asked,
+    stands: Option<Stations>,
+}
+
+/// The [`Plan`] for each place of a build that a part is handed up to, kept while nothing changes there.
 #[derive(Default)]
-pub(super) struct Plans(std::sync::Mutex<BTreeMap<(Id, u64), (Asked, Option<Stations>)>>);
+pub(super) struct Plans(std::sync::Mutex<BTreeMap<(Id, u64), Plan>>);
 
 impl Plans {
     /// The plan for place `at`, made by `make` when nothing is kept for `asked`.
@@ -237,14 +243,16 @@ impl Plans {
         let Ok(mut kept) = self.0.lock() else {
             return make();
         };
-        if let Some((for_, plan)) = kept.get(&at)
-            && *for_ == asked
-        {
-            return plan.clone();
+        if let Some(plan) = kept.get(&at).filter(|p| p.asked == asked) {
+            return plan.stands.clone();
         }
-        let plan = make();
-        kept.insert(at, (asked, plan.clone()));
-        plan
+        let stands = make();
+        let plan = Plan {
+            asked,
+            stands: stands.clone(),
+        };
+        kept.insert(at, plan);
+        stands
     }
 
     pub(super) fn retain(&mut self, keep: impl Fn(&Id) -> bool) {
