@@ -617,7 +617,9 @@ impl Engine {
         let on_it = nearest(at, &|p, room| apart(p, at) < room);
         // Only an ordinary station can use the nearby places. Once per
         // refusal, at most two fine rings. These lookups grant no walk.
+        // #9142: too low for its head, it is another's to go to, whatever room there is beside it.
         if station
+            && !low
             && from.is_none()
             && on_it.is_none()
             && let Some(points) = station_points(b, body, node, at)
