@@ -190,7 +190,10 @@ export function deferLoad(sha: string, start: () => unknown | Promise<unknown>, 
       if (owner) owner.getWorldPosition(at);
       return [2, owner ? at.distanceTo(camera) : Infinity];
     }
-    if (BY_SIZE) return near || backgroundReady ? [0, loadRank(size, distance, visible, !!stands?.())] : null;
+    if (BY_SIZE) { // an empty place in the picture comes before anything behind one's back, however large that is
+      if (!near && !backgroundReady) return null;
+      const there = !!stands?.(); return [visible && !there && size > LARGE * distance ? 0 : 1, loadRank(size, distance, visible, there)];
+    }
     return near ? [visible ? 0 : 1, distance] : backgroundReady ? [2, distance] : null;
   } }) : null;
   const hook = makeHook((cam) => {

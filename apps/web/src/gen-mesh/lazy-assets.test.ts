@@ -102,3 +102,15 @@ test('what looks largest loads first; out of view it waits, and the finer versio
   await turn(); frame(); await turn(); assert.deepEqual(started.slice(3), ['mast far off', 'stone', 'finer hall']);
   jobs[1].resolve(); parent.children.slice().forEach((o) => o.removeFromParent());
 });
+
+test('a large empty place in the picture is filled before what is far larger behind one (#10212)', async () => {
+  const parent = new THREE.Group(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000), callbacks: (() => void)[] = [], started: string[] = [], first = [deferred(), deferred()];
+  const thing = (name: string, z: number, size: number) => { const owner = new THREE.Group(); owner.position.set(0, 0, z); parent.add(owner);
+    owner.add(deferLoad(`in-picture ${name}`, () => { started.push(name); return first[started.length - 1]?.promise; }, (fn) => { callbacks.push(() => fn(camera)); return new THREE.Object3D(); }, owner, size)); };
+  thing('camp behind', 29, 40); thing('roof behind', 28, 30); thing('trailer', -55, 5); thing('shed', -60, 3); thing('pebble', -30, 0.3);
+  camera.updateMatrixWorld(true); parent.updateMatrixWorld(true); callbacks.forEach((fn) => fn()); await turn();
+  assert.deepEqual(started, ['trailer', 'shed']);
+  first[0].resolve(); first[1].resolve(); await turn(); await turn(); await turn();
+  assert.deepEqual(started, ['trailer', 'shed', 'camp behind', 'roof behind', 'pebble']);
+  parent.children.slice().forEach((o) => o.removeFromParent());
+});
