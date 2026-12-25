@@ -60,6 +60,12 @@ export function hourOfDay(clock: string | null): number | null {
   return m ? Number(m[1]) + Number(m[2]) / 60 + Number(m[3] ?? 0) / 3600 : null;
 }
 
+/** By scene, while its look is on: does the look dress this material, worn by this thing, because of a name? A merge that makes a
+ *  nameless material of it would take the dress away. No entry on phones and without the look. */
+export const dressedByName = new WeakMap<THREE.Object3D, (m: THREE.Material, o: THREE.Object3D) => boolean>();
+/** Goes up whenever such an answer may have changed. */
+export const dressing = { count: 0 };
+
 type Compile = THREE.Material['onBeforeCompile'];
 type Key = THREE.Material['customProgramCacheKey'];
 /** What the look put on materials (material-hooks.ts): the hook and the key beneath each of its own, and how many of a
