@@ -6,6 +6,7 @@
 // again, no matrix is updated and no object is moved, and everything set for the draw is put back in the same call.
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
+import { programsThere } from './first-picture.ts';
 
 /** Sides drawn at this many times the size, then averaged. */
 const FINER = 2;
@@ -83,6 +84,9 @@ export class InsideMirror {
   /** Filtered as three filters an environment; holds the last whole capture. */
   get texture(): THREE.CubeTexture { return this.out.texture; }
   get busy() { return this.side < 6; }
+  /** Are the programs of its own passes there? Asks for them the first time. */
+  there(renderer: THREE.WebGLRenderer): boolean { return this.made ||= programsThere(renderer, [[this.toLight, this.sides], [this.filter, this.out]]); }
+  private made = false;
   /** Draw it anew, from this point. */
   begin(at: THREE.Vector3) { this.eye.position.copy(at); this.eye.updateMatrixWorld(true); this.side = 0; }
 

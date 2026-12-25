@@ -3,6 +3,7 @@
 // shimmers far away), its height (z) and one more value (w). The last layer holds four slow changes that have nothing to do
 // with one another, for patches of this and of that.
 import * as THREE from 'three';
+import { programThere } from '../first-picture.ts';
 
 /** Side of a layer's tile in metres. The shader reads each at more than one size, so no tile shows. */
 export const TILE = { grains: 0.7, lumps: 3.1, crust: 2.9, ripples: 5, bedrock: 7.3, soft: 60 } as const;
@@ -94,18 +95,21 @@ void main() {
 
 export class GroundDetail {
   readonly target: THREE.WebGLArrayRenderTarget;
-  private drawn = false;
+  private drawn = false; private readonly material: THREE.ShaderMaterial;
   constructor(size = 1024, anisotropy = 8) {
     this.target = new THREE.WebGLArrayRenderTarget(size, size, 6, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy });
+    this.material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uLayer: { value: 0 }, uTexel: { value: 1 / size } }, depthTest: false, depthWrite: false, toneMapped: false });
   }
   get texture() { return this.target.texture; }
+  /** Asks for its program, which takes the driver a second or more, and says whether it is there (#10212). */
+  there(renderer: THREE.WebGLRenderer) { return this.drawn || programThere(renderer, this.material, this.target); }
   draw(renderer: THREE.WebGLRenderer) {
     if (this.drawn) return; this.drawn = true;
-    const material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uLayer: { value: 0 }, uTexel: { value: 1 / this.target.width } }, depthTest: false, depthWrite: false, toneMapped: false });
+    const { material } = this;
     drawFull(renderer, material, (draw) => { for (let i = 0; i < 6; i++) { material.uniforms.uLayer.value = i; draw(this.target, i); } });
     material.dispose();
   }
-  dispose() { this.target.dispose(); }
+  dispose() { this.target.dispose(); this.material.dispose(); }
 }
 
 /** Full-screen draws that leave the renderer as they found it. */
