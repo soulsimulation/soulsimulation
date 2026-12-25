@@ -557,8 +557,9 @@ scripted Souls around it.
 walking in a local Eden, seeded and served as soul.game serves one (fake minds). It opens the page as a desktop, as a
 laptop (the processor slowed twice) and as a phone (slowed four times), with the free view and with the live director
 (`--cameras free,follow` adds one Soul's own link), and writes when the loading card lifts, how long bodies stand as
-plain figures after it, frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
-profile by source file, with the owner's bars marked. It needs a graphics card: a software renderer ends the run.
+plain figures after it, how many bodies a frame poses, frame times, long tasks, draws, triangles, memory, the time until the
+first Soul moves and a processor profile by source file, with the owner's bars marked. It needs a graphics card: a software
+renderer ends the run.
 
 The Souls first walk in from where they are seeded, for up to `--gather-sec` (900). `--hour` (12:00) is the time of day
 the page shows: lamps cost at night. A page that does not arrive in five minutes is a result: its row says so, with a
