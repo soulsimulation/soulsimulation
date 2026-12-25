@@ -45,8 +45,8 @@ test('the sea beyond the world takes the same air as the lake inside it, the loo
   } finally { THREE.ShaderChunk.fog_pars_fragment = was; }
 });
 test('the shallow runs out where the shore leaves this water for another surface, and never where the shore is whole', () => {
-  const line = Array.from({ length: 41 }, (_, i): [number, number] => [-600 + i * 30, 0]), ends = (g: ReturnType<typeof shoreWater>) => { const p = g.attributes.position, u = g.attributes.waterUv; return Array.from({ length: p.count }, (_, i) => ({ x: p.getX(i), z: p.getZ(i), end: u.getY(i) })); };
-  for (const v of ends(shoreWater([...line, [600, 700], [-600, 700]], [-500, -500, 500, 500]))) if (v.z < 4) { if (Math.abs(v.x) < 280) assert.equal(v.end, 0, `${v.x}`); if (Math.abs(v.x) > 530) assert.ok(v.end > 0.9, `${v.x} ${v.end}`); }
+  const line = Array.from({ length: 41 }, (_, i): [number, number] => [-600 + i * 30, Math.sin(i)]), ends = (g: ReturnType<typeof shoreWater>) => { const p = g.attributes.position, u = g.attributes.waterUv; return Array.from({ length: p.count }, (_, i) => ({ x: p.getX(i), z: p.getZ(i), end: u.getY(i) })); };
+  for (const v of ends(shoreWater([...line, [600, 700], [-600, 700]], [-500, -500, 500, 500]))) if (v.z < 4) { if (Math.abs(v.x) < 380) assert.equal(v.end, 0, `${v.x}`); if (Math.abs(v.x) === 600) assert.ok(v.end > 0.99, `${v.x} ${v.end}`); }
   for (const v of ends(shoreWater([[0, 0], [40, 0], [40, 40], [0, 40]], [-500, -500, 500, 500]))) assert.equal(v.end, 0);
 });
 test('a surface that fills both of its water coordinates with one large number, for `far from any shore`, keeps its colour', () => {
@@ -89,4 +89,8 @@ test('a calm sea mirrors the sun and lamps, not the fill light that stands in no
   assert.match(THREE.ShaderChunk.lights_physical_pars_fragment, /#define RE_Direct\s+RE_Direct_Physical/, 'three\'s own name for it');
   // the fill is the last of the directional lights: three puts those that cast shadows first, and the page adds it after the sun
   const page = readFileSync(new URL('../daylight.ts', import.meta.url), 'utf8'), sun = page.indexOf('scene.add(this.hemi, this.sun'), fill = page.indexOf('scene.add(this.fill'); assert.ok(sun > 0 && fill > sun); assert.ok(!/this\.fill\.castShadow/.test(page));
+});
+test('the shore goes on past the world as far as the outline does: nothing but the outline\'s own cut is no shore, and out there no bed covers the first metres (#10681)', () => {
+  const line = Array.from({ length: 41 }, (_, i): [number, number] => [-600 + i * 30, Math.sin(i)]), { at } = facts([...line, [600, 700], [-600, 700]], [-500, -500, 500, 500]), along = at.filter(([x, z]) => line.some((p) => Math.hypot(p[0] - x, p[1] - z) < 1e-3) && Math.abs(x) < 590);
+  for (const [x, , away] of along) assert.ok(Math.abs(away - (Math.abs(x) > 500 ? 3.3 : 0)) < 1e-3, `${x} ${away}`); assert.ok(along.some(([x]) => x > 500) && along.some(([x]) => x < -500));
 });

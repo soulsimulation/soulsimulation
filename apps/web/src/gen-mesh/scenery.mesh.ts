@@ -297,7 +297,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   // ---- ribbons: strips (lateral bands with tracks) and roads; triangles inside the extent are dropped (exactly enough:
   // straddling quads are split in 4 up to 3 times), the rest drawn over the ground with a polygon offset
   const inside = (box: number[]) => (x: number, z: number) => x > box[0] && x < box[2] && z > box[1] && z < box[3], insideRect = inside(rect);
-  const ribbon = (b: Buf, path: V2[], bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[], lift: number, jag: number, jseed: number, box = rect, step = 18, narrow = (_x: number, _z: number) => 1) => {
+  const ribbon = (b: Buf, path: V2[], bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[], lift: number, jag: number, jseed: number, box = rect, step = 18, narrow = (_x: number, _z: number) => 1, least = -Infinity) => {
     const pts = resample(path, step), within = box === rect ? insideRect : inside(box);
     for (const piece of outsideRect(pts, box)) {
       if (piece.length < 2) continue;
@@ -309,7 +309,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
           const [px, pz] = piece[i], [nx, nz] = nrm[i];
           const j0 = band.o0 === bands[0].o0 ? (vn1(sAt[i] / 37, jseed) - 0.5) * jag : 0, j1 = band.o1 === bands[bands.length - 1].o1 ? (vn1(sAt[i] / 41, jseed + 5) - 0.5) * jag : 0;
           const ids: number[] = [];
-          const thin = narrow(px, pz); for (const o of [band.o0 + j0, band.o1 + j1]) { const x = px + nx * o * thin, z = pz + nz * o * thin; ids.push(b.v(x, heightAt(x, z) + lift, z, band.col(x, z, o), band.det ?? NO_DET)); }
+          const thin = narrow(px, pz); for (const o of [band.o0 + j0, band.o1 + j1]) { const x = px + nx * o * thin, z = pz + nz * o * thin; ids.push(b.v(x, Math.max(heightAt(x, z) + lift, least), z, band.col(x, z, o), band.det ?? NO_DET)); }
           row.push(ids);
         }
         for (let i = 1; i < row.length; i++) {
@@ -353,10 +353,29 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     if (shore.length > 1) {
       const [[ax, az], [bx, bz]] = shore, l = Math.hypot(bx - ax, bz - az) || 1, land = inPoly((ax + bx) / 2 - (bz - az) / l, (az + bz) / 2 + (bx - ax) / l, poly) ? -1 : 1;   // on which side of its line; under water the sea nearby lies too close over it to hide it, so it ends a step in
       // no softer edge towards the land: there lies what the world paints past its own edge
-      const b = new Buf(), [o0, o1] = land > 0 ? [-Math.min(1, under), up] : [-up, Math.min(1, under)]; ribbon(b, shore, [{ o0, o1, col: () => c }], 0.05, up / 2, seed + 171, rect, 36);
+      const b = new Buf(), [o0, o1] = land > 0 ? [-Math.min(1, under), up] : [-up, Math.min(1, under)]; ribbon(b, shore, [{ o0, o1, col: () => c }], 0.05, up / 2, seed + 171, rect, 36, undefined, sea.level - 0.1);   // no deeper than just under the water: lower, and the ring's long triangles stand out over it, a pale thread along the shore
       over.add(b, cx, cz, OVER_M); b.within(cx, cz, R);
       if (b.tris) { const mesh = new THREE.Mesh(b.geometry(), landMat(2 + strips.length)); mesh.name = 'far land: wet strip'; group.add(mesh); stats.tris += b.tris; stats.draws++; }
     }
+  }
+  // ---- the ground under the world's own shore, on past the world's edge: the ring's triangles are 25 m long there and lay up to a metre lower than the
+  // ground they meet, which the page's shade in corners drew as a dark line. The section of the ground along the edge goes on beside the shore,
+  // and sinks into the ring at its end and, softly, at its two sides.
+  const lake = sea?.still ? (m.ground().waters.find((w) => w.area && Math.abs(w.level - sea.level) < 0.05)?.area as V2[] | undefined) : undefined, lakeBox = lake && bbox(lake, 0);
+  if (lake && lakeBox) {
+    const cut = (a: V2, b: V2) => [0, 1].some((k) => [lakeBox[k], lakeBox[k + 2]].some((v) => Math.abs(a[k] - v) < 0.01 && Math.abs(b[k] - v) < 0.01)), b = new Buf(), n = lake.length, WIDE = 34;
+    const first = lake.findIndex((p, i) => cut(lake[(i + n - 1) % n], p) && !cut(p, lake[(i + 1) % n])), shore: V2[] = first < 0 ? [] : [lake[first]];
+    for (let i = first; shore.length && i < first + n && !cut(lake[i % n], lake[(i + 1) % n]); i++) shore.push(lake[(i + 1) % n]);
+    const from = (p: V2) => ([0, 1] as const).flatMap((k) => ([k, k + 2] as const).filter((e) => Math.abs(p[k] - rect[e]) < 0.01).map((e) => ({ k, inward: e < 2 ? 0.05 : -0.05 })))[0];
+    for (const found of shore.length ? outsideRect(shore, rect) : []) {
+      const piece = from(found[0]) ? found : [...found].reverse(), start = from(piece[0]); if (!start) continue;   // it begins at the world's edge
+      const [x0, z0] = piece[0], side = (p: V2, o: number): V2 => (start.k ? [p[0] + o, p[1]] : [p[0], p[1] + o]), section = Array.from({ length: 2 * WIDE + 1 }, (_, i) => { const [x, z] = side([x0, z0], i - WIDE); return m.terrain.sample(start.k ? x : x + start.inward, start.k ? z + start.inward : z); });
+      const way = resample(piece, 6), long = way.reduce((l, p, i) => l + (i ? Math.hypot(p[0] - way[i - 1][0], p[1] - way[i - 1][1]) : 0), 0); let gone = 0;
+      const rows = way.map((p, i) => { gone += i ? Math.hypot(p[0] - way[i - 1][0], p[1] - way[i - 1][1]) : 0; const sink = 1.5 * sstep(long - 40, long, gone); return section.map((y, j) => { const [x, z] = side(p, j - WIDE), d = detailAt(x, z, 0); return b.v(x, y - sink - 0.15 * sstep(WIDE - 8, WIDE, Math.abs(j - WIDE)) * sstep(0, 10, gone), z, colourAt(x, z, 0), d); }); });
+      const a = b.pos.slice(rows[0][0] * 3, rows[0][0] * 3 + 3), up = (way[1][0] - a[0]) * (side([0, 0], 1)[1]) - (way[1][1] - z0) * (side([0, 0], 1)[0]) > 0;
+      for (let i = 1; i < rows.length; i++) for (let j = 1; j < section.length; j++) { const [p, q, s, t] = [rows[i - 1][j - 1], rows[i][j - 1], rows[i - 1][j], rows[i][j]]; if (up) b.quad(p, q, s, t); else b.quad(p, s, q, t); }
+    }
+    if (b.tris) { const mesh = new THREE.Mesh(b.geometry(), landMat(0)); mesh.name = 'far land: ground by the shore'; group.add(mesh); stats.tris += b.tris; stats.draws++; }
   }
   // ---- roads: shoulders, edge lines, lanes, a double yellow centre line; poles and wires on one side
   if (roads.length) {
@@ -436,10 +455,13 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     const shape = new THREE.Shape((open ? withinBox(open, cx, cz, NEAR_SEA_M) : sea.poly).map(([x, z]) => new THREE.Vector2(x, z)));
     const geo = new THREE.ShapeGeometry(shape); geo.rotateX(Math.PI / 2); geo.translate(0, sea.level, 0);
     if (sea.still) setWaterUv(geo, new Array<number>(geo.attributes.position.count * 2).fill(999));   // out here no shore is near enough to see its bed
-    const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, still: sea.still && { ...sea.still, without: rect }, letGo: goesOn || largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
+    // the world's own lake at the same level goes on past the world's edge as far as its outline does, and its shore with it: this sea begins behind it,
+    // half a metre in, or a row of dots shows between the two
+    const without: typeof rect = lakeBox ? [Math.min(rect[0], lakeBox[0] + 0.5), Math.min(rect[1], lakeBox[1] + 0.5), Math.max(rect[2], lakeBox[2] - 0.5), Math.max(rect[3], lakeBox[3] - 0.5)] : rect;
+    const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, still: sea.still && { ...sea.still, without }, letGo: goesOn || largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
     if (goesOn) {
-      const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk * 0.99999, still: sea.still && { ...sea.still, without: rect } }), base, true);   // of a material that nothing nearby wears: the page works on those (WorldWaterDetail.ts), and a copy would be worked on twice
+      const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk * 0.99999, still: sea.still && { ...sea.still, without } }), base, true);   // of a material that nothing nearby wears: the page works on those (WorldWaterDetail.ts), and a copy would be worked on twice
       if (sea.still) setWaterUv(on, new Array<number>(on.attributes.position.count * 2).fill(999));   // the same still water as this side of the view's end, or a dull band lies below the horizon
       group.addEventListener('removed', () => mat.dispose());
       const p = on.attributes.position, blue = rgb(BED), n = over.pos.length / 3; for (let i = 0; i < p.count; i++) { over.v(p.getX(i), p.getY(i), p.getZ(i), blue); over.idx.push(n + i); }   // its bed, over the ground and over ways that run on under it
