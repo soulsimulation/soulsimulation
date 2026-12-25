@@ -269,10 +269,10 @@ test('a request that hangs is asked for again 4 s after the host fell silent, an
   }
 });
 
-test('two hosts: the own copy is asked for only once the shared host is silent, and through the cache', async () => {
+test('two hosts: the own copy is asked for after 4 s, though the shared host sends other files, and through the cache', async () => {
   const w = runtime((url, _init, clock) => url === cdnUrl ? new Promise(() => {}) : Promise.resolve(url === cdnOther.url ? sends(clock, 3000) : response()), undefined, { crypto: slowDigest });
   void w.send({ id: 2, url: other, cdn: cdnOther }); void w.send({ id: 1, url: origin, cdn }); await flush();
-  await w.clock.tick(6999); assert.deepEqual(asked(w), [cdnOther.url, cdnUrl]);
+  await w.clock.tick(3999); assert.deepEqual(asked(w), [cdnOther.url, cdnUrl]);
   await w.clock.tick(1); assert.deepEqual(asked(w), [cdnOther.url, cdnUrl, origin]); assert.equal(w.requests[2].cache, undefined);
   for (const end = Date.now() + 5000; terminal(w).length < 2 && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 1));
   assert.ok(terminal(w).every((m) => !m.error)); clean(w);
