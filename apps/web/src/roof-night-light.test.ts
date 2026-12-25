@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GodWorldLiving } from './world-env.ts';
-import { installNightLighting, poolBase, UNDER_ROOF_GLSL } from './WorldNightLights.ts';
+import { installNightLighting, poolBase, UNDER_ROOF_GLSL, underRoofs } from './WorldNightLights.ts';
 
 const [, args, body] = /float edenUnderRoof\(([^)]*)\)\s*\{([\s\S]*?)\n\}/.exec(UNDER_ROOF_GLSL)!;
 const fn = new Function('smoothstep', ...args.split(',').map((a) => a.trim().split(' ')[1]), body) as (s: (a: number, b: number, x: number) => number, rise: number, up: number) => number;
@@ -17,10 +17,10 @@ test('a roof over a lamp keeps none of its light; floors, tables, walls and ceil
   let most = 0; for (let y = 0; y < 4; y += 0.01) most = Math.max(most, kept(y, 1) - kept(y + 0.01, 1));
   assert.ok(most < 0.035, `no line across a stair or a slope: ${most} in a centimetre`);
 });
-test('the shader asks it with the way the surface faces in the world, and only of a map with no upper storey', () => {
+test('the shader asks it with the way the surface faces in the world, and only where the rule is on', () => {
   installNightLighting(); const end = THREE.ShaderChunk.lights_fragment_end;
   assert.equal(end.match(/edenUnderRoof\(/g)?.length, 1);
-  assert.match(end, /if\(uEdenLightMap\.layers<1\.5\)edenSum\*=edenUnderRoof\(vEdenNightWorld\.y-edenLight\.a,dot\(geometryNormal,viewMatrix\[1\]\.xyz\)\);/);
+  assert.match(end, /if\(uEdenLightMap\.roofs>0\.5\)edenSum\*=edenUnderRoof\(vEdenNightWorld\.y-edenLight\.a,dot\(geometryNormal,viewMatrix\[1\]\.xyz\)\);/);
   assert.match(THREE.ShaderChunk.lights_pars_begin, /float edenUnderRoof\(/); assert.match(THREE.ShaderChunk.lights_fragment_begin, /vec3 geometryNormal = /);
 });
 test('ground stays lit on a hill however steep; on ground that climbs little a pool keeps its height', () => {
@@ -53,4 +53,30 @@ test('a world with a light on an upper storey is left as it was, and by day noth
   const desk = { def: {}, pose: { y: 3 } }, up = { def: lamp, pose: { y: 3.75 }, in: { parent: 'e1' } }, w = world([{ def: lamp }, desk, up], (x) => x);
   assert.deepEqual(w.found.map((s) => [s.layer ?? 0, s.base]), [[0, 0], [1, 3]]); assert.equal(w.bases(), null, 'no base is lifted'); assert.ok(w.asked < 8, `${w.asked} ground questions`);
   const day = world([{ def: lamp }], (x) => x, 1); assert.ok(day.asked < 8, `${day.asked} by day`); assert.ok(day.night() >= 16, 'asked when night falls'); assert.equal(day.night(), 0, 'and once');
+});
+/** A page that asks one floor a frame: ground lamps, and lamps standing on a slab 3 m up. */
+const streamed = (t: { mock: { method(o: object, k: string, f: () => number): unknown } }, all: [string, number, number][], slab: boolean, drawn = (_: string) => true) => {
+  let clock = 0, now = 1000; t.mock.method(performance, 'now', () => clock += 4);
+  const group = new THREE.Group(); if (slab) { const m = new THREE.Mesh(new THREE.BoxGeometry(60, 0.2, 6), new THREE.MeshBasicMaterial()); m.position.y = 2.9; group.add(m); group.updateMatrixWorld(true); }
+  const entities = new Map(all.map(([id, x, y]) => [id, { id, def: 'lamp', p: [x, y, 0] }])), model = { entities, state: {}, constants: { extent: 100 }, ground: () => ({ extent: [-100, -100, 100, 100] }), resolvedDef: () => lamp, worldPose: (e: { p: number[] }) => ({ x: e.p[0], y: e.p[1], z: 0, yaw: 0, s: 1 }) };
+  const layer = { active: true, seq: 1, group, model, groundAt: () => 0, lightCandidates: () => [...entities.values()].filter((e) => drawn(e.id)) }, living = new GodWorldLiving(layer as never);
+  return { layer, living, frame: () => { now += 600; living.update(now, 0); return underRoofs(); }, pools: () => (living as unknown as { sourcePools: Pool[] }).sourcePools };
+};
+test('ground lamps first, an upstairs one known later: the rule is never on, and once seen it stays off', (t) => {
+  const up: [string, number, number][] = [0, 1, 2, 3].map((i) => [`up${i}`, i * 5, 3]), seen = new Set(['a', 'b']);
+  const w = streamed(t, [['a', 0, 0], ['b', 5, 0], ...up], true, (id) => seen.has(id));
+  for (let i = 0; i < 5; i++) assert.equal(w.frame(), false, 'only ground lamps drawn, the others in the record');
+  for (const [id] of up) seen.add(id); w.layer.seq++;
+  for (let i = 0; i < 8; i++) assert.equal(w.frame(), false, `floors being asked, frame ${i}`);
+  assert.equal(w.pools().filter((s) => s.layer).length, 4); assert.ok(w.pools().every((s) => Math.abs((s.base ?? 0) - (s.layer ? 3 : 0)) < 1e-6));
+  for (const [id] of up) { seen.delete(id); w.layer.model.entities.delete(id); } w.layer.seq++;
+  for (let i = 0; i < 5; i++) assert.equal(w.frame(), false, 'gone again: still off for this visit');
+  w.living.dispose();
+});
+test('a world of one storey: the rule comes on once, when the last floor is known, and stays', (t) => {
+  const w = streamed(t, [['a', 0, 0], ['tall', 5, 6], ['tall2', 9, 6]], false), on = Array.from({ length: 10 }, () => w.frame());
+  assert.equal(on[0], false, 'two floors still to ask'); assert.equal(on.at(-1), true); assert.equal(on.filter((v, i) => i && v !== on[i - 1]).length, 1, on.join());
+  w.layer.model.entities.set('new', { id: 'new', def: 'lamp', p: [12, 6, 0] }); w.layer.seq++;
+  for (let i = 0; i < 5; i++) assert.equal(w.frame(), true, 'a new lamp being asked does not switch it');
+  w.living.dispose(); assert.equal(underRoofs(), false);
 });

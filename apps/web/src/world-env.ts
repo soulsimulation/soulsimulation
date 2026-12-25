@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { SetWeather } from './WorldAtmosphere.ts';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
-import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
+import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, setUnderRoofs, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 
@@ -228,6 +228,8 @@ export class GodWorldLiving {
    *  rule needs (`roofBases`): they are worked out at night only. */
   private poolTops:number[]=[];
   private based=false;
+  /** Has the world a light on an upper storey? Null until every light's floor is known; once true it stays so for the visit. */
+  private storeys:boolean|null=null;
   private bounds:NightBounds|null=null;
   private moveVersion=0;
   private sourceScans=0;
@@ -263,7 +265,25 @@ export class GodWorldLiving {
   }
   private readonly peek = (x: number, z: number) => this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z);
   /** The roof rule (UNDER_ROOF_GLSL) runs at night, in a world with no light on an upper storey. */
-  private get roofed() { return nightLightStrength() > 0 && !this.sourcePools.some((s) => s.layer); }
+  private get roofed() { return nightLightStrength() > 0 && this.storeys === false; }
+  /** Answers `storeys` from all the world's lights, drawn or not, lit or not. One standing high whose floor nobody has asked
+   *  yet, or whose ground isn't drawn, leaves it open. A strand never paints a storey's layer. */
+  private judgeStoreys(m: ModelLike) {
+    if (this.storeys) return;
+    if (this.sourcePools.some((s) => s.layer)) { this.storeys = true; return; }
+    if (this.storeys === false) return;
+    for (const key of this.floorQueue.keys()) if (!this.floors.has(key)) return;
+    const asked = new Set([...this.floors.keys()].map((key) => key.slice(0, key.lastIndexOf('|', key.lastIndexOf('|', key.lastIndexOf('|') - 1) - 1))));
+    let open = false;
+    const read = () => { for (const e of m.entities.values()) {
+      const def = m.resolvedDef(e.def); if (!defLights(def?.components).length || isStrand(e.def, def?.tags) || def?.tags?.includes('recorded-item')) continue;
+      const p = m.worldPose(e), ground = this.peek(p.x, p.z) ?? 0, holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
+      if (holder && m.worldPose(holder).y - ground > UPPER_STOREY) { this.storeys = true; return; }
+      if (p.y - ground > UPPER_STOREY && !asked.has(e.id)) open = true;
+    } };
+    if (m.readPass) m.readPass(read); else read();
+    if (this.storeys === null && !open) { this.storeys = false; this.based = false; }
+  }
   /** Each pool's base for the roof rule, or null where it doesn't run. */
   private roofBases(): number[] | null {
     return this.roofed ? this.sourcePools.map((s, i) => poolBase(this.peek, s.x, s.z, s.base ?? 0, s.halo ?? s.radius, this.poolTops[i])) : null;
@@ -331,7 +351,7 @@ export class GodWorldLiving {
     if (this.paintedShare !== sharedNightLights() && this.bounds) this.paint(nowMs, reducedMotion);
     // the first of the night: painted again only where a pool's base differs from the ground under its lamp
     if (this.bounds && !this.based && nightLightStrength() > 0) {
-      this.based = true;
+      this.based = true; setUnderRoofs(this.roofed);
       if (this.roofBases()?.some((b, i) => b !== (this.sourcePools[i].base ?? 0)) || (this.roofed && this.paintedShare?.pools.length)) this.paint(nowMs, reducedMotion);
     }
     if (this.patterns && this.renderer && (moved||(this.patterned&&(!reducedMotion || reducedMotion !== this.reduced)))) this.patterns.render(this.renderer, worldSeconds(nowMs / 1000), reducedMotion);
@@ -427,17 +447,18 @@ export class GodWorldLiving {
     const bounds = worldNightBounds(m.constants?.extent, m.ground?.().extent);
     const sig = JSON.stringify([sources, marks, bounds, beacons]);
     this.portable=portable;
-    if (sig === this.signature) return;
+    if (sig === this.signature) { this.judgeStoreys(m); return; }
     this.signature = sig; this.lights = sources.length;
     this.sourcePools=sources;this.poolTops=tops;this.sourceHalos=marks;this.poolLights=poolLights;this.bounds=bounds;
     this.group.userData.edenLightSources = marks;
     this.group.userData.edenLighthouses = beacons;
+    this.judgeStoreys(m);
     this.paint(nowMs, reducedMotion);
   }
   /** The painted map of these lights: all of them, but for those the look's light volume shows (#9600). */
   private paint(nowMs: number, reducedMotion: boolean) {
     const share = this.paintedShare = sharedNightLights(), bounds = this.bounds!;
-    const bases = this.roofBases(); this.based = nightLightStrength() > 0;
+    const bases = this.roofBases(); this.based = nightLightStrength() > 0; setUnderRoofs(!!bases);
     const pools = bases ? this.sourcePools.map((s, i) => ({ ...s, base: bases[i] })) : this.sourcePools;
     let painted = pools;
     this.paintedAt = painted.map((_, i) => i);
@@ -471,7 +492,7 @@ export class GodWorldLiving {
     const probe = sharedCoverProbe(this.layer.group); if (!probe.candidates && this.layer.coverCandidates) probe.candidates = this.layer.coverCandidates;
     return { weather: setWeatherOf(then === undefined ? entityWorldState(this.layer) : then, tick), indoors: (x, y, z) => this.layer.active && probe.test(x, y, z) };
   }
-  dispose() { setClockNight(null); this.patterns?.dispose(); this.patterns = null; this.group.removeFromParent(); }
+  dispose() { setClockNight(null); setUnderRoofs(false); this.patterns?.dispose(); this.patterns = null; this.group.removeFromParent(); }
 }
 
 // ---------------------------------------------------------------- broadcast: a god world's establishing views
