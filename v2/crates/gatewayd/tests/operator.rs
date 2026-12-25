@@ -179,14 +179,16 @@ async fn sign_in(base: &str, token: &Token) -> (Ws, String) {
 
 /// An intent of `actor`'s: an act or an order with a body, or an undo.
 fn intent(actor: Actor, sequence: u64, verb: &str, body: Option<Id>) -> Message {
-    let undo = verb == wire::VERB;
+    let parameters = if verb == wire::VERB {
+        wire::parameters_of(&wire::Asked::Undo)
+    } else {
+        BTreeMap::new()
+    };
     let i = Intent {
         actor,
         verb: Name::new(verb).unwrap(),
         target: None,
-        parameters: undo
-            .then(|| wire::parameters_of(&wire::Asked::Undo))
-            .unwrap_or_default(),
+        parameters,
         sequence,
         basis: Version {
             lineage: Scope([7; 16]),
