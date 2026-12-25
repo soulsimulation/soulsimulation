@@ -50,6 +50,11 @@ test('a minute is counted, and two pages that saw the same say the same', () => 
   assert.equal(a[2].walked.m, 15_000);
   assert.deepEqual([a[2].gaps, a[2].jumps, a[2].in_solid, a[2].met], [0, [], [], []]);
 });
+test('a first word from long ago is not a day to go through', () => {
+  const lines = [], w = new Watch({ name: 'A', minute: (l) => lines.push(l) });
+  w.said({ t: 'pointer', p: { quietUntil: 0 } }); w.said({ t: 'pointer', p: { quietUntil: 1.798e15 } });
+  assert.deepEqual([lines.length, w.done], [0, (1.798e15 - 1_500_000) / 1e5]);
+});
 test('a wall it goes through and a Soul it goes through are told', () => {
   const { lines } = seen({ solids: [[16_000, 0, 60, 2000, 0, 0, 2800, 1, 0]], soul: 20e6, seconds: 190 });
   const through = lines.flatMap((l) => l.in_solid), met = lines.flatMap((l) => l.met);

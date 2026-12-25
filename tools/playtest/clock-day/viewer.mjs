@@ -23,6 +23,8 @@ const STEP = 100_000, ROW = 10, MINUTE = 600;
 const BEHIND = 1_500_000;
 /** Half the thing's own size and a standing body's half width, mm; how near two middles are when one is in the other. */
 export const THING = 185, BODY = 200, IN = 150;
+/** Farther behind the newest than this, steps, a page goes on at the newest: what lies between was not seen. */
+const LOST = 6_000;
 /** A body counts as having just set out this long, steps. */
 const SOON = 40;
 const mm = (p) => [p[0] / 1000, p[1] / 1000, p[2] / 1000];
@@ -89,7 +91,12 @@ export class Watch {
   draw() {
     if (!Number.isFinite(this.played)) return;
     const end = Math.floor((this.played - BEHIND) / STEP);
-    if (this.done === null) { this.done = end; return; }
+    if (this.done === null || end - this.done > LOST) {
+      if (this.now) this.now.whole = false;
+      this.done = end; this.last.clear();
+      for (const t of this.told.values()) for (const step of t.keys()) if (step <= end) t.delete(step);
+      return;
+    }
     if (!this.boxes) {
       this.boxes = boxesOf(this.nodes, (id) => !!this.nodes.get(id).roam || this.nodes.get(id).kind.startsWith('souls:body'));
       this.waters = [...this.nodes.values()].filter((n) => n.waterLevel !== undefined && n.outline?.length > 2).map((n) => ({ ring: n.outline.map(([x, z]) => mm(inWorld(this.nodes, n.id, [x * 1000, 0, z * 1000]) ?? [NaN, 0, NaN])).map((p) => [p[0], p[2]]), name: n.kind }));
