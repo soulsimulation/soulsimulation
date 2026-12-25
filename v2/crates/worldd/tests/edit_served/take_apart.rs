@@ -627,7 +627,10 @@ fn i7794_an_idle_member_where_a_frame_comes_down_steps_clear() {
                 return None;
             }
             let crew = n.parent().filter(|p| *p != y.w.ground)?;
-            let on = sim::ground::scene::xform_to(t, h, g).ok()?;
+            // While it turns, its crew's node has a motion and no place.
+            let on = sim::ground::scene::xform_to(t, h, g)
+                .or_else(|_| super::held_unstuck::carried_pose(t, id, y.w.ground))
+                .ok()?;
             let [foot, head] = [0, 3_600_000].map(|h| on.point(v3(0, h, 0)).unwrap());
             let (dx, dz) = (head.x - foot.x, head.z - foot.z);
             let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
@@ -645,20 +648,30 @@ fn i7794_an_idle_member_where_a_frame_comes_down_steps_clear() {
         );
         pass(&y.w, Duration::from_millis(200));
     };
-    let to = v3(
-        foot.x + dx * 2_000 / (far / 1_000),
-        0,
-        foot.z + dz * 2_000 / (far / 1_000),
-    );
+    // The one who holds nothing, and the place nearest to it that the frame comes down on.
     let crew = who(&y.w, crew);
-    let near = |k: &usize| {
-        let p = body_at(&y.w, y.bodies[*k]);
-        i128::from(p.x - to.x).pow(2) + i128::from(p.z - to.z).pow(2)
+    let holding: Vec<Id> = {
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        (nodes(t, y.w.ground).into_iter())
+            .filter_map(|a| worldd::engine::holds_on(t, a))
+            .flat_map(|h| h.holds.into_iter().map(|h| h.body))
+            .collect()
     };
     let k = (0..4)
-        .filter(|k| !crew.contains(&y.bodies[*k]))
-        .min_by_key(near)
-        .unwrap();
+        .find(|k| !crew.contains(&y.bodies[*k]) && !holding.contains(&y.bodies[*k]))
+        .expect("one with nothing to do");
+    let at = body_at(&y.w, y.bodies[k]);
+    let (u, far_mm) = ([dx / 1_000, dz / 1_000], far / 1_000);
+    let from_foot = [(at.x - foot.x) / 1_000, (at.z - foot.z) / 1_000];
+    let along = (from_foot[0] * u[0] + from_foot[1] * u[1]) / far_mm;
+    let along = along.clamp(1_800, 3_200);
+    let side = (from_foot[1] * u[0] - from_foot[0] * u[1]).signum() * 300;
+    let to = v3(
+        foot.x + (u[0] * along - u[1] * side) * 1_000 / far_mm,
+        0,
+        foot.z + (u[1] * along + u[0] * side) * 1_000 / far_mm,
+    );
     println!(
         "{} leans {far} um after {:?}; Soul {} is sent to {to:?}:{}",
         show(frame),
