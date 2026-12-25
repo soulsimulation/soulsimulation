@@ -41,6 +41,8 @@ struct Made {
 }
 
 /// The changes kept: an edit makes one or two of the ground, and a tree may take them some edits later.
+/// A part that changes one node's field more often than this outruns them, and each tree then makes its own: the same
+/// fields, but the work and the memory are each tree's again. No client sends one.
 const KEPT: usize = 4;
 /// Fields of fewer bytes are copied in well under a millisecond: each tree makes its own.
 const LARGE: usize = 1 << 20;
