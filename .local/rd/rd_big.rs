@@ -130,8 +130,12 @@ fn set(node: Id, field: u64, to: Value) -> Told {
 }
 
 /// A world of its own, told from its beginning: `rooms` of ten bodies and `things` things, then `more` as one part.
-fn own(rooms: usize, things: usize, more: &dyn Fn(&mut script::World) -> Vec<Told>) -> (script::World, How, Vec<Vec<u8>>) {
+fn own(blocks: bool, rooms: usize, things: usize, more: &dyn Fn(&mut script::World) -> Vec<Told>) -> (script::World, How, Vec<Vec<u8>>) {
     let mut w = script::World::new();
+    if blocks {
+        // A world made now, which keeps tiles in blocks.
+        w.header = w.header.beginning(1).expect("a header");
+    }
     let told = std::rc::Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
     let to = told.clone();
     w.log = Some(Box::new(move |b: &[u8]| to.borrow_mut().push(b.to_vec())));
@@ -162,7 +166,7 @@ fn moving(fork: bool) -> (How, Vec<Vec<u8>>, Vec<usize>) {
     };
     let cups: Vec<Id> = (1..5).map(|i| Id::new(Scope([0x33; 16]), i).expect("an id")).collect();
     // An own world tells its whole beginning; a fork begins with its parent's checkpoint.
-    let (mut w, how, mut parts) = own(3, 10, &made);
+    let (mut w, how, mut parts) = own(false, 3, 10, &made);
     let (how, t0) = if fork {
         let (how, head) = forked("moving", &mut w);
         parts = vec![head];
@@ -298,7 +302,7 @@ fn near() {
             let fields = BTreeMap::from([(1, Value::Uint(1))]);
             vec![(w.rooms[0], audience, Change::Create { node: mine, kind, pose, audience, fields })]
         };
-        let (mut w, how, parts) = own(1, 0, &cup);
+        let (mut w, how, parts) = own(false, 1, 0, &cup);
         let (room, soul) = (w.rooms[0], w.souls[0]);
         let store = Memory::default();
         let mut a = how.open(&store);
@@ -352,8 +356,8 @@ fn takes() {
             set(room, TILES, Value::Array(rows.clone())),
         ]
     };
-    let (mut w, how, mut first) = own(1, 0, &lay);
-    let (how, t0) = if c[0] == "fork" {
+    let (mut w, how, mut first) = own(c[0].ends_with("blocks"), 1, 0, &lay);
+    let (how, t0) = if c[0].starts_with("fork") {
         let (how, head) = forked("takes", &mut w);
         first = vec![head];
         (how, 3_600 * SECOND)

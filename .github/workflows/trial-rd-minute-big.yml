@@ -2,21 +2,21 @@
 name: trial-rd-minute-big
 on: { push: { branches: [trial/rd-minute-big] } }
 permissions: { contents: read }
-concurrency: { group: trial-rd-minute-big-5, cancel-in-progress: false }
+concurrency: { group: trial-rd-minute-big-6, cancel-in-progress: false }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   big:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { part: [around] } }
+    strategy: { fail-fast: false, matrix: { part: [around, takes, same] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: trial }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: base, ref: 530fe39048ca44384d2ff0c5806222c7a956d136 }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: head, ref: 78be3cf33928a1086968fc30c6076497dc0d4a91 }
+        with: { persist-credentials: false, path: head, ref: fb998981e7b3deca77165204d89541917e48eee1 }
       - name: Build both
         run: |
           (cd head/v2 && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update)
@@ -28,5 +28,13 @@ jobs:
             cp "$(ls -t $b/v2/target/release/deps/large_ground-* | grep -v '\.d$' | head -1)" t/$b; echo "== $b $(git -C $b rev-parse HEAD) $(date +%T)"
           done
           cmp t/base t/head && exit 1 || true
+          [ ${{ matrix.part }} = same ] || exit 0
+          for b in base head; do
+            cp trial/.local/rd/rd_same.rs $b/v2/tools/archive/tests/
+            (cd $b/v2 && cargo test --release --locked -q -p archive --test rd_same --no-run) 2> build.log || { grep -A14 '^error' build.log | head -80; exit 1; }
+            cp "$(ls -t $b/v2/target/release/deps/rd_same-* | grep -v '\.d      - name: Both
+        run: bash trial/.local/rd/big.sh ${{ matrix.part }}
+ | head -1)" t/same-$b
+          done
       - name: Both
         run: bash trial/.local/rd/big.sh ${{ matrix.part }}
