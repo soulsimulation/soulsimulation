@@ -9,6 +9,7 @@
 //! let go of it as it sets off ([`Engine::out_of_hands`]). Where there is none, the load goes down as any other does
 //! ([`Engine::place_beside`]).
 use super::*;
+use sim::spots::to_segment;
 
 /// Why a load is set down beside where it would come straight down, with nobody in its way there and enough to rest on.
 pub(super) const NO_ROOM_TO_TAKE: &str = "carry.no-room-to-take";
@@ -31,16 +32,21 @@ pub(super) struct TakenUp {
     high: i64,
     /// How far beside it is worth looking: from over a thing until the whole load and one at its end are past it.
     pub(super) far: i64,
+    /// The ways in and up near there: at a ladder's foot nobody stands to take it up.
+    passages: Vec<([Vec3; 2], i64)>,
 }
 
 impl TakenUp {
-    /// Whether both have room among the boxes `fixed`, those of their floor, with the load set down `d` aside.
+    /// Whether both have room among the boxes `fixed`, those of their floor, and stand in nobody's way in or up, with the
+    /// load set down `d` aside.
     pub(super) fn room(&self, fixed: &Fixed, d: [i64; 2]) -> bool {
         let free = |p: &[i64; 2]| {
             let [x, z] = [p[0] + d[0], p[1] + d[1]];
             let ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
             let body = ring.map(|[a, b]| [x + a * ROOM, z + b * ROOM]);
-            fixed.hit(&body).is_none()
+            let at = Vec3::new(x, 0, z);
+            let mut ways = self.passages.iter();
+            fixed.hit(&body).is_none() && ways.all(|(w, by)| to_segment(at, w[0], w[1]) >= *by)
         };
         self.two.iter().any(|two| two.iter().all(free))
     }
@@ -72,8 +78,13 @@ impl Engine {
         let middle = [under.x, under.z];
         let two = steps::takers(load, entry, (middle, axis), handed).ok()?;
         let out = |p: &[i64; 2]| (p[0] - middle[0]).abs().max((p[1] - middle[1]).abs());
+        let far = two.iter().flatten().map(out).max()? + ROOM + load.half_length;
+        let near = |(w, by): &&([Vec3; 2], i64)| to_segment(under, w[0], w[1]) < 2 * far + by;
+        let (on, all) = (self.passages.0, self.passages.1.iter());
+        let here = on.is_some_and(|(ground, _)| ground == carry.ground);
         Some(TakenUp {
-            far: two.iter().flatten().map(out).max()? + ROOM + load.half_length,
+            passages: all.filter(|_| here).filter(near).copied().collect(),
+            far,
             two,
             floor: under.y,
             // As its entry has it: a carry found by a restart has its load at the height it was found at.
@@ -350,6 +361,7 @@ mod tests {
                 floor: 0,
                 high: load.carried,
                 far: 0,
+                passages: Vec::new(),
             };
             assert!(!up.room(&fixed, [0, 0]));
             assert!(!up.room(&fixed, [-200_000, 0]));

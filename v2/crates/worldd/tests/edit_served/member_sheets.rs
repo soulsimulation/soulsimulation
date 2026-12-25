@@ -199,11 +199,13 @@ fn open_plan(
         hands,
         (site, [stand, open].concat()),
     );
-    // One 2.00 m tall reaches higher by as much as it is taller.
-    let tall = |b: &&str| ["tall", "medium"].contains(b);
-    if bodies.iter().flatten().any(tall) {
-        row.reach = row.reach * 2_000 / 1_750;
-    }
+    // A tall one reaches higher by as much as it is taller.
+    let tall = |b: &&str| match *b {
+        "tall" | "medium" => 2_000,
+        "taller" => 2_100,
+        _ => 1_750,
+    };
+    row.reach = row.reach * bodies.iter().flatten().map(tall).max().unwrap_or(1_750) / 1_750;
     Floor {
         build,
         first,
@@ -430,7 +432,11 @@ impl Floor {
 /// One of those who hold the sheet, the `which`th, is gone from the world with it `past` a point of its way up. It comes
 /// down where it can be taken up again, held by nobody from farther off than they reach, and the five left lay it.
 fn one_gone(tag: &str, which: usize, past: impl Fn(&Vec3) -> bool) {
-    let mut one = floor(tag, 6, 1);
+    gone_of(floor(tag, 6, 1), which, past);
+}
+
+/// [`one_gone`] of the six in `one`.
+fn gone_of(mut one: Floor, which: usize, past: impl Fn(&Vec3) -> bool) {
     let crew = one.goes(past);
     let start = logged_all(&one.row.w).len();
     let hold = one.holders(crew);
@@ -612,6 +618,25 @@ fn i9142_wide_bodies_lay_their_sheet_after_a_restart() {
     );
 }
 
+/// The first two are too wide or too tall to raise it both, so another crew does, from the side where the ladder stands:
+/// the sheet is not let down with an end at the ladder's foot, where nobody stands to take it up.
+#[test]
+fn i9142_a_sheet_comes_down_clear_of_the_ladder_after_a_restart() {
+    for first in ["wide", "medium"] {
+        let bodies = Some([first, "usual", "usual", "usual", "usual"]);
+        let one = open_as(FIRST, &format!("upper-foot-{first}"), 5, 1, bodies, false);
+        again(one, false, |p| p.y > 3_000_000);
+    }
+}
+
+/// The same as one of those above is gone.
+#[test]
+fn i9142_a_sheet_comes_down_clear_of_the_ladder_as_one_above_goes() {
+    let bodies = Some(["wide", "usual", "usual", "usual", "usual"]);
+    let one = open_as(FIRST, "upper-foot-gone", 6, 1, bodies, false);
+    gone_of(one, 0, |p| p.y > 3_000_000);
+}
+
 /// The ground falls away from the row where the sheet comes down.
 #[test]
 fn i9142_a_sheet_comes_down_on_a_slope_after_a_restart() {
@@ -758,11 +783,80 @@ fn i9142_a_sheet_goes_up_with_a_wide_and_a_tall_one_first() {
     whoever_comes_first(["medium", "tall"]);
 }
 
+impl Floor {
+    /// How often the one sheet was set out with.
+    fn lifted(&self) -> usize {
+        let out = |t: &String| t.starts_with("souls:lift ");
+        self.told().iter().filter(|t| out(t)).count()
+    }
+}
+
+/// Five `bodies` lay a sheet, and it goes up at the first try.
+fn at_the_first_try(tag: &str, bodies: [&str; 5]) {
+    let one = open_as(FIRST, tag, 5, 1, Some(bodies), false);
+    one.lay(1, Duration::from_secs(300));
+    println!("told:\n{}", one.told().join("\n"));
+    assert_eq!(one.lifted(), 1);
+}
+
+/// One who reaches less high than the others: those who do not take the sheet over there do not count, and who comes
+/// last goes up only if it has to.
+#[test]
+fn i9142_a_sheet_goes_up_with_a_short_one_last() {
+    at_the_first_try("upper-short-last", ["usual", "usual", "usual", "usual", "short"]);
+}
+
+#[test]
+fn i9142_a_sheet_goes_up_with_a_short_one_first() {
+    at_the_first_try("upper-short-first", ["short", "usual", "usual", "usual", "usual"]);
+}
+
+#[test]
+fn i9142_a_sheet_goes_up_with_a_still_shorter_one() {
+    at_the_first_try("upper-shorter", ["usual", "usual", "shorter", "usual", "usual"]);
+}
+
+/// The sheet would go in over their heads lower than the one who is taller than the other reaches: another raises it.
+#[test]
+fn i9142_a_sheet_goes_up_with_one_taller_than_the_other_reaches() {
+    at_the_first_try("upper-taller", ["taller", "usual", "usual", "usual", "usual"]);
+}
+
+/// None of them reaches the sheet's far holds from the floor above.
+#[test]
+fn i9142_those_who_all_are_too_short_are_told_before_they_lift() {
+    told_before("upper-all-shorter", ["shorter"; 5], "shorter");
+}
+
+/// Two of the five do for two who are too wide to raise it, but three have joined: they are told how many it takes.
+#[test]
+fn i9142_too_few_are_told_how_many_it_takes_whoever_they_are() {
+    let bodies = Some(["wide", "wide", "usual", "usual", "usual"]);
+    let mut one = open_as(FIRST, "upper-three", 5, 1, bodies, false);
+    let build = one.build;
+    for k in [4, 3] {
+        let got = one.row.hands[k].act("activity:leave", build, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    let from = one.told().len();
+    pass(&one.row.w, Duration::from_secs(20));
+    let told = one.told();
+    println!("told:\n{}", told.join("\n"));
+    assert!(told[from..].iter().all(|t| !t.contains("nobody-reaches")), "{told:?}");
+    let last = told.last().unwrap();
+    assert!(last.contains("this build has 3; next: 2 more join this build"), "{last}");
+}
+
 /// Five of whom none finds room where the sheet is raised are told so, with who could make way for another, before any of
 /// them lifts it.
 #[test]
 fn i9142_those_who_all_find_no_room_are_told_before_they_lift() {
-    let one = open_as(FIRST, "upper-all-tall", 5, 1, Some(["tall"; 5]), false);
+    told_before("upper-all-tall", ["tall"; 5], "wider or taller");
+}
+
+/// Five `bodies` who cannot lay the sheet are told to have one join who is no `other` than most, and do not lift it.
+fn told_before(tag: &str, bodies: [&str; 5], other: &str) {
+    let one = open_as(FIRST, tag, 5, 1, Some(bodies), false);
     while world_since(&one.row.w, one.from) < Duration::from_secs(40) {
         pass(&one.row.w, Duration::from_secs(1));
     }
@@ -771,8 +865,8 @@ fn i9142_those_who_all_find_no_room_are_told_before_they_lift() {
     assert!(!told.iter().any(|t| t.starts_with("souls:")), "{told:?}");
     let said = told.last().unwrap();
     assert!(said.starts_with("member.nobody-reaches"), "{said}");
-    let next = "; next: one no wider or taller than most joins, or takes the place of ";
-    assert!(said.contains(next), "{said}");
+    let next = format!("; next: one no {other} than most joins, or takes the place of ");
+    assert!(said.contains(&next), "{said}");
 }
 
 /// A stage 1.83 m wide and 2.01 m high that is open below and stands by itself, with a flight of steps to it, and a long
