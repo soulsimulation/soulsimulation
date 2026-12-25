@@ -55,8 +55,11 @@ try {
     const words = ['place', 'eden:floor_lamp', '--each', ids], short = (a) => ({ ok: a.ok, code: a.code, detail: a.detail, count: a.count, expect: a.expect, did: a.did, passed: a.passed, not: a.not?.split(',').length, raw: a.raw });
     note(`${kind}: picked`, { of: inRooms.length, picked: some.length, in_rooms: rooms.size });
     let a = await god(...words), not = null; note(`${kind}: the sentence`, short(a));
-    if (a.not ?? (a.code === 'place.no-room' || a.code === 'place.blocks-stand' ? /--not (\S+?),? or/.exec(a.detail)?.[1] : null)) { not = a.not ?? /--not (\S+?),? or/.exec(a.detail)[1]; a = await god(...words, '--not', not); note(`${kind}: with --not for those without room`, short(a)); }
-    if (a.code === 'select.how-many') { a = await god(...words, ...(not ? ['--not', not] : []), '--expect', a.expect); note(`${kind}: on the yes`, short(a)); }
+    // as a creator goes on: the ids it names are left out, the count is said yes to, until it stands (six sentences at most)
+    for (let i = 0, yes = null; i < 6 && !a.ok; i++) {
+      if (a.not) { not = a.not; yes = null; } else if (a.code === 'select.how-many') yes = a.expect; else break;
+      a = await god(...words, ...(not ? ['--not', not] : []), ...(yes ? ['--expect', yes] : [])); note(`${kind}: ${yes ? 'on the yes' : 'without those it named'}`, short(a));
+    }
     if (a.ok) {
       await sleep(1500); const s = await snap();
       note(`${kind}: where the lamps stand`, { asked: some.length, without_room: not ? not.split(',').length : 0, ...count(s, Object.values(a.names), rooms) });
