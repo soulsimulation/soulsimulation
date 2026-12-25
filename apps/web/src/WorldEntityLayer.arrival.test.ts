@@ -174,6 +174,10 @@ test('a thing the world itself moves goes on at an even pace between the page\'s
   assert.equal(xs.at(-1), 4);
   // a creator's move of the same thing is at its place in the first picture
   f.change([{ ...structuredClone(e), p: [6, 0, 0] } as Entity]); f.frame(); assert.equal(f.d(e.id)!.obj.position.x, 6);
+  // also when the diff before it failed half way
+  const layer = f.layer as unknown as { draw: (...a: unknown[]) => void }, draw = layer.draw; layer.draw = () => { throw Error('one that cannot be drawn'); };
+  try { f.change([{ ...structuredClone(e), p: [7, 0, 0] } as Entity], { glides: [e.id] }); } catch { /* as the page has it */ } layer.draw = draw;
+  f.change([{ ...structuredClone(e), p: [8, 0, 0] } as Entity]); f.frame(); assert.equal(f.d(e.id)!.obj.position.x, 8);
 });
 
 test('while somebody looks back, what is changed today waits, and is as it is today when they are back', async (t) => {
