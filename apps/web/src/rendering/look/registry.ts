@@ -1,6 +1,7 @@
 // What the look lanes register: material patches, per-frame features and screen passes. index.ts has the overview and examples.
 import type * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
+import type { Whole } from './first-picture.ts';
 import type { LookRecord } from './record.ts';
 import type { LookTier } from './tiered.ts';
 
@@ -49,11 +50,14 @@ export type LookFrameContext = {
   /** True behind the page's cover and until the programs of everything in the scene are there: whoever draws the whole scene for itself
    *  begins after that, for it would wait for things the first picture doesn't even show. Never on a `?shot` page. */
   early: boolean;
+  /** Draws into something that is kept and leaves out what has no program yet, so that nobody waits; false: some of it was left out, make it
+   *  again in the next frame. `needed`: the page's cover stays until it is whole. */
+  whole: Whole;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };
 /** What there is before the page's first frame: no camera, no clock yet. */
-export type LookEarlyContext = Pick<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId'>;
+export type LookEarlyContext = Pick<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'whole'>;
 export type LookFrame = {
   id: string; order?: number;
   /** Before the scene's programs are first linked, while the page's cover hides it: neither `start` nor `frame` has run, and no frame

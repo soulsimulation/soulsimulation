@@ -6,7 +6,7 @@
 // again, no matrix is updated and no object is moved, and everything set for the draw is put back in the same call.
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
-import { programsThere } from './first-picture.ts';
+import { plainly, programsThere, type Whole } from './first-picture.ts';
 
 /** Sides drawn at this many times the size, then averaged. */
 const FINER = 2;
@@ -92,12 +92,12 @@ export class InsideMirror {
 
   /** One side, and with the last one the filtered map: true when that is done. `left` are not drawn, `still` lose their
    *  own hooks for the draw, `tone` is the curve the materials wear. */
-  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sky: THREE.Texture, day: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[], tone: { curve: string; veil: number } = { curve: 'page', veil: 0 }): boolean {
+  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sky: THREE.Texture, day: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[], tone: { curve: string; veil: number } = { curve: 'page', veil: 0 }, whole: Whole = plainly): boolean {
     if (this.side >= 6) return false;
     const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
     const side = SIDES[this.side], camera = this.eye.children[side] as THREE.PerspectiveCamera, u = this.toLight.uniforms;
     try {
-      u.uExposure.value = this.draw(renderer, scene, camera, 1 + (DIMMED - 1) * day, left, still);
+      if (!whole(() => { u.uExposure.value = this.draw(renderer, scene, camera, 1 + (DIMMED - 1) * day, left, still); })) return false; // the same side again
       u.uNeutral.value = tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = tone.veil; u.uDrawn.value = this.view.texture; u.uSky.value = sky;
       this.sides.texture.mipmapsAutoUpdate = this.side === 5;
       this.face(renderer, this.sides, 0, side, this.toLight);

@@ -54,7 +54,7 @@ type ShadowRender = THREE.WebGLRenderer['shadowMap']['render'];
  *  holds; the rest is drawn into the sun's own map, with what moves. Of copies drawn together his map may hold a part:
  *  `outside` shows the others for that pass, until the function that comes back is called. Until his first map is complete
  *  he is not `ready` and answers nothing, and the page keeps the cached map as it does without him. */
-export type StillShadow = { readonly ready: boolean; draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] | undefined; outside(scene: THREE.Scene): () => void };
+export type StillShadow = { readonly ready: boolean; /** Nothing of his map is still to be drawn. */ readonly settled?: boolean; draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] | undefined; outside(scene: THREE.Scene): () => void };
 export type SunShadowSource = {
   /** False: the cached map is cleared (casts nothing) and the sun's map draws everything, as without the cache. */
   enabled: () => boolean;

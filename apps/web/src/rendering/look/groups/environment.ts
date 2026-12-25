@@ -39,15 +39,15 @@ registerLookFrame({
   id: 'environment', order: -50,
   // whether there is a map, and its size, is part of every lit program: put there only by the first frame, the programs linked
   // before it are linked a second time. It is the map itself, still empty, so nothing about it can differ later
-  beforeLink: ({ renderer, scene, record: { environment: k } }) => { if (!k.on) return; hang(renderer, scene, k.strength); return () => off(scene); },
+  beforeLink: ({ renderer, scene, record: { environment: k }, whole }) => { if (!k.on) return; hang(renderer, scene, k.strength).map.shape(whole); return () => off(scene); },
   start: ({ scene, light, renderer }) => () => { off(scene, light); queueMicrotask(() => applyAnisotropy(renderer)); },   // after the materials gave theirs back
-  frame: ({ renderer, scene, light, record: { environment: k }, daylight, changed, shot }) => {
+  frame: ({ renderer, scene, light, record: { environment: k }, daylight, changed, shot, whole }) => {
     applyAnisotropy(renderer);
     if (!k.on) { off(scene, light); return; }
     const { map } = hang(renderer, scene, k.strength);
     light.setSkyShare(k.hemi); divided.skyShare = k.hemi;
     const dome = (scene.userData.skyNow as (() => SkyDome['uniforms'] | null) | undefined)?.() ?? null;
-    map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1 }, k, colours), map.draws === 0 || changed || shot);
+    map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1 }, k, colours), map.draws === 0 || changed || shot, whole);
     if (k.hold) scene.environmentIntensity = k.strength * (1 + (k.nightSky - 1) * (1 - (daylight ?? 1))) * (1 - k.hemi) * divided.sky / Math.max(1e-3, Math.PI * skyOnGround(colours));
   },
 });

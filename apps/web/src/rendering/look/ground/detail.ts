@@ -3,7 +3,7 @@
 // shimmers far away), its height (z) and one more value (w). The last layer holds four slow changes that have nothing to do
 // with one another, for patches of this and of that.
 import * as THREE from 'three';
-import { programThere } from '../first-picture.ts';
+import { plainly, type Whole } from '../first-picture.ts';
 
 /** Side of a layer's tile in metres. The shader reads each at more than one size, so no tile shows. */
 export const TILE = { grains: 0.7, lumps: 3.1, crust: 2.9, ripples: 5, bedrock: 7.3, soft: 60 } as const;
@@ -101,13 +101,11 @@ export class GroundDetail {
     this.material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uLayer: { value: 0 }, uTexel: { value: 1 / size } }, depthTest: false, depthWrite: false, toneMapped: false });
   }
   get texture() { return this.target.texture; }
-  /** Asks for its program, which takes the driver a second or more, and says whether it is there (#10212). */
-  there(renderer: THREE.WebGLRenderer) { return this.drawn || programThere(renderer, this.material, this.target); }
-  draw(renderer: THREE.WebGLRenderer) {
-    if (this.drawn) return; this.drawn = true;
+  /** Once; true when it is there. Its program takes the driver a second or more: `whole` asks for it, and this is called again (#10212). */
+  draw(renderer: THREE.WebGLRenderer, whole: Whole = plainly): boolean {
     const { material } = this;
-    drawFull(renderer, material, (draw) => { for (let i = 0; i < 6; i++) { material.uniforms.uLayer.value = i; draw(this.target, i); } });
-    material.dispose();
+    if (this.drawn || !whole(() => drawFull(renderer, material, (draw) => { for (let i = 0; i < 6; i++) { material.uniforms.uLayer.value = i; draw(this.target, i); } }), true)) return this.drawn;
+    material.dispose(); return this.drawn = true;
   }
   dispose() { this.target.dispose(); this.material.dispose(); }
 }

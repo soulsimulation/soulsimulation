@@ -150,7 +150,7 @@ registerLookFrame({
       anew = false; mirror.begin(mirrorPlace.uMirrorAt.value);
       if (!shot) return show(record); // looking and drawing are not for one frame
     }
-    do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
+    do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone, ctx.whole)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
     show(record);
   },
 });

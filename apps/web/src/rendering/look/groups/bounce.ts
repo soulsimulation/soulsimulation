@@ -91,7 +91,7 @@ let mine: GroundLight | null = null;
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
   start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
-  frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, early, groundHeight, record: { bounce: k, tone, volume: v, glass, subjects } }) {
+  frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, early, whole, groundHeight, record: { bounce: k, tone, volume: v, glass, subjects } }) {
     if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; volumeShell.wanted = false; return; }
     volumeShell.wanted = k.walls > 0;
     mine ??= new GroundLight();
@@ -100,7 +100,7 @@ registerLookFrame({
     mine.tone = tone; roofs.uGroundLightRoofs.value = k.roofs * daylight; roofs.uRoomLight.value.set(k.rooms / Math.max(0.02, divided.hemi * divided.skyShare), k.roomMirrors);
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
     const named = k.walls > 0 && v.strength > 0 && v.shell.length > 0 && subjects.box !== null;
-    mine.frame({ noHall: !named || (volumeShell.none && !arrivalGate.pending()), renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
+    mine.frame({ whole, noHall: !named || (volumeShell.none && !arrivalGate.pending()), renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
       shell: volumeShell.now && k.walls > 0 ? { mask: volumeShell.now, is: (mesh) => lookMatches(v.shell, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh) } : null });
   },
 });

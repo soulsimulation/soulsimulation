@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { FirstPicture, linkRest, programThere } from './first-picture.ts';
+import { ceramicMaps } from './ceramic/maps.ts';
+import { SkyLight } from './environment/sky-light.ts';
+import { FirstPicture, linkRest, plainly, programThere, type Whole } from './first-picture.ts';
+import { GroundDetail } from './ground/detail.ts';
 import { ScenePasses } from './scene-passes.ts';
 import { WorldPost, sceneFinish } from '../WorldLook.ts';
 import { resolveLook } from './record.ts';
@@ -31,44 +34,102 @@ function world() {
   return { scene, camera };
 }
 
-const frames = (first: FirstPicture, renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) => () => { first.drawing(scene); renderer.render(scene, camera); first.drawing(null); return first.over(); };
+const begin = (first: FirstPicture, renderer: THREE.WebGLRenderer) => first.attach(renderer) && first.start();
+const frames = (first: FirstPicture, renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) => () => { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); return first.over(); };
 
 void test('three itself holds the page for every program; behind the cover no draw does, all are asked for at once, and the cover waits for the first whole picture', () => {
   const own = canvas(), a = world(); own.renderer.render(a.scene, a.camera); assert.ok(own.seen.held >= 3); const { linked, drawn } = own.seen;
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), draw = renderer.renderBufferDirect, frame = frames(first, renderer, scene, camera);
-  assert.equal(first.start(renderer), true); assert.equal(first.waiting, true);
+  assert.equal(begin(first, renderer), true); assert.equal(first.waiting, true);
   assert.equal(frame(), false); assert.equal(seen.linked, linked, 'all at once'); assert.equal(frame(), false); assert.deepEqual([seen.held, seen.drawn, first.waiting], [0, 0, true], 'nobody waits');
-  seen.ready = true; let n = 1; while (!frame() && n < 9) n++; assert.ok(n < 5, `${n}`); assert.equal(first.waiting, false); assert.equal(renderer.renderBufferDirect, draw); assert.ok(!Object.hasOwn(renderer.info.programs!, 'push'));
+  seen.ready = true; let n = 1; while (!frame() && n < 9) n++; assert.ok(n < 5, `${n}`); assert.equal(first.waiting, false); first.detach(); assert.equal(renderer.renderBufferDirect, draw); assert.ok(!Object.hasOwn(renderer.info.programs!, 'push'));
   seen.drawn = 0; renderer.render(scene, camera); assert.equal(seen.drawn, drawn, 'and all of it is drawn'); assert.equal(seen.linked, linked);
 });
 
-void test('what is drawn once and kept, and a shadow map, are never left out; a renderer that cannot tell is left alone', () => {
-  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(); renderer.shadowMap.enabled = true; first.start(renderer);
-  const kept = world(); first.drawing(scene); renderer.render(kept.scene, kept.camera); assert.ok(seen.held >= 3, 'kept'); first.stop();
-  const own = canvas(), shaded = new FirstPicture(); own.renderer.shadowMap.enabled = true; shaded.start(own.renderer); shaded.drawing(scene); own.renderer.render(scene, camera); assert.ok(own.seen.held > 0 && own.seen.drawn > 0, 'the map of the shadows is drawn whole'); shaded.stop();
-  assert.equal(new FirstPicture().start({ info: { programs: [] }, extensions: { has: () => false }, renderBufferDirect() {} } as unknown as THREE.WebGLRenderer), false);
+void test('another scene drawn meanwhile waits as ever; drawn through `whole` nobody waits, and it is made again until nothing was left out; a renderer that cannot tell is left alone', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), kept = world(), other = world(), first = new FirstPicture(), draw = () => renderer.render(kept.scene, kept.camera); begin(first, renderer);
+  first.frame(); first.drawing(scene); renderer.render(other.scene, other.camera); assert.ok(seen.held >= 3, 'as ever'); const { held } = seen;
+  for (const m of kept.scene.children as THREE.Mesh[]) if (m.isMesh) (m.material as THREE.Material).defines = { KEPT: '' };
+  assert.equal(first.whole(draw), false); assert.equal(seen.held, held, 'nobody waits'); first.over(); seen.ready = true;
+  let n = 1; for (; n < 9; n++) { first.frame(); if (first.whole(draw)) break; first.over(); } assert.ok(n < 5, `${n}`); assert.equal(seen.held, held);
+  first.detach(); seen.ready = false; assert.equal(first.whole(draw), true, 'without it a draw is a draw');
+  assert.equal(new FirstPicture().attach({ info: { programs: [] }, extensions: { has: () => false }, renderBufferDirect() {} } as unknown as THREE.WebGLRenderer), false);
+});
+
+void test('a picture the first one needs keeps the cover, one it does not need lets it go', () => {
+  for (const needed of [true, false]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), late = new THREE.Scene(); late.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial())); seen.ready = true; renderer.render(scene, camera); begin(first, renderer);
+    let gone = false; for (let i = 0; i < 9 && !gone; i++) { first.frame(); seen.ready = false; first.whole(() => renderer.render(late, camera), needed); seen.ready = true; first.drawing(scene); renderer.render(scene, camera); first.drawing(null); gone = first.over(); }
+    assert.equal(gone, !needed);
+  }
+});
+
+void test('a shadow whose program is not there holds nobody: the maps are asked for again until they are whole, and only then may the cover go', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now);
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), { shadowMap } = renderer, asked: boolean[] = []; let settled = false;
+  shadowMap.enabled = true; shadowMap.autoUpdate = false; shadowMap.needsUpdate = true; begin(first, renderer);
+  const frame = () => { now += 50; first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); return first.over((anew) => { asked.push(anew); shadowMap.needsUpdate = true; }, () => settled); };
+  assert.equal(frame(), false); assert.equal(seen.held, 0, 'nobody waits'); assert.equal(asked.at(-1), true, 'those of still things too'); assert.equal(frame(), false); assert.equal(seen.held, 0);
+  seen.ready = true; let last = now; while (!asked.length || asked.at(-1)) { last = now; assert.equal(frame(), false); assert.ok(now < 3000); }
+  assert.equal(asked.at(-1), false, 'drawn whole, but the page may not have drawn those of still things yet'); while (asked.length < 40 && shadowMap.needsUpdate) { asked.length = 0; assert.equal(frame(), false); if (!asked.length) break; }
+  assert.ok(now - last >= 200, `${now - last}`); assert.equal(first.waiting, true, 'the look has a map of its own under way'); settled = true; assert.equal(frame(), true); assert.equal(seen.held, 0);
+});
+
+void test('where nothing throws a shadow the cover does not wait for one', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(); seen.ready = true; let asked = 0; begin(first, renderer); let n = 1;
+  for (; n < 9; n++) { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); if (first.over(() => { asked++; })) break; } assert.ok(n < 5, `${n}`); assert.equal(asked, 0);
 });
 
 void test('copies of which there are none yet are not missing', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), none = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial(), 4), frame = frames(first, renderer, scene, camera);
-  none.count = 0; none.frustumCulled = false; seen.ready = true; first.start(renderer); let n = 0; while (!frame() && n < 9) n++; first.start(renderer); scene.add(none); const { linked } = seen; seen.ready = false; assert.equal(frame(), true); assert.equal(seen.linked, linked);
+  none.count = 0; none.frustumCulled = false; seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; begin(first, renderer); scene.add(none); const { linked } = seen; seen.ready = false; assert.equal(frame(), true); assert.equal(seen.linked, linked);
 });
 
 void test('the cover does not stay for ever: after fifteen seconds the page waits for what is missing, and says so once', (t) => {
   const { renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), told = t.mock.method(console, 'warn', () => {}), frame = frames(first, renderer, scene, camera); let now = 1000; t.mock.method(performance, 'now', () => now);
-  first.start(renderer); assert.equal(frame(), false); now += 14_900; assert.equal(frame(), false); now += 200; assert.equal(frame(), true); assert.equal(first.waiting, false); assert.equal(told.mock.calls.length, 1);
+  begin(first, renderer); assert.equal(frame(), false); now += 14_900; assert.equal(frame(), false); now += 200; assert.equal(frame(), true); assert.equal(first.waiting, false); assert.equal(told.mock.calls.length, 1);
 });
 
 void test('nothing new is begun while the graphics process is still at the last', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>, frame = frames(first, renderer, scene, camera); let done = false;
   for (let i = 0; i < 6; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
   Object.assign(gl, { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({}), getSyncParameter: () => done ? 3 : 2 });
-  first.start(renderer); frame(); seen.ready = true; frame(); const some = seen.drawn; assert.ok(some > 0); seen.drawn = 0; frame(); assert.equal(seen.drawn, some, 'only what was begun before'); done = true; seen.drawn = 0; frame(); assert.ok(seen.drawn > some); first.stop();
+  begin(first, renderer); frame(); seen.ready = true; frame(); const some = seen.drawn; assert.ok(some > 0); seen.drawn = 0; frame(); assert.equal(seen.drawn, some, 'only what was begun before'); done = true; seen.drawn = 0; frame(); assert.ok(seen.drawn > some); first.stop();
+});
+
+void test('a page that is slow for itself does not begin with fewer programs in a frame, a driver that is slow does', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now);
+  const run = (page: number, driver: number) => {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>, frame = frames(first, renderer, scene, camera), made = new WeakSet<object>(); let until = 0, fresh = 0, most = 0, n = 1;
+    for (let i = 0; i < 40; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
+    // the driver works on a program in its first draw, on nothing else
+    Object.assign(gl, { useProgram: (p: object) => { if (p && !made.has(p)) { made.add(p); fresh++; } }, SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => { until = Math.max(until, now) + fresh * driver; return {}; }, getSyncParameter: () => now >= until ? 3 : 2 });
+    seen.ready = true; begin(first, renderer); for (; n < 400 && !frame(); n++) { most = Math.max(most, fresh); fresh = 0; now += page; } first.detach(); return { n, most };
+  };
+  const slowPage = run(500, 1), slowDriver = run(20, 100); assert.ok(slowPage.n <= 8, `${slowPage.n} frames`);
+  assert.ok(slowDriver.n > 40, `${slowDriver.n} frames`); assert.ok(slowDriver.most <= 4, `${slowDriver.most} at once`);
+});
+
+void test('what is drawn once and kept is drawn again until nothing was left out of it, and only then is it said to be there', () => {
+  const things: [string, (r: THREE.WebGLRenderer) => (whole: Whole) => boolean][] = [
+    ['the light of the sky', (r) => { const s = new SkyLight(r); return (whole) => s.shape(whole); }],
+    ['the grain of the ground', (r) => { const d = new GroundDetail(16, 1); return (whole) => d.draw(r, whole); }],
+    ['the marks in the clay', (r) => { const m = ceramicMaps(r, 16); return (whole) => m.draw(whole); }],
+  ];
+  for (const [name, make] of things) {
+    const own = canvas(), plain = make(own.renderer); own.seen.drawn = 0; assert.equal(plain(plainly), true); const all = own.seen.drawn; assert.ok(all > 0, name);
+    const { seen, renderer } = canvas(), draw = make(renderer), first = new FirstPicture(); first.attach(renderer); let last: boolean[] = [], drawn = 0;
+    const whole: Whole = (what, needed) => { const was = seen.drawn, ok = first.whole(what, needed); if (ok) { drawn += seen.drawn - was; } last.push(ok); return ok; };
+    for (let i = 0; i < 3; i++) { first.frame(); assert.equal(draw(whole), false, name); first.over(); } assert.equal(drawn, 0, `${name}: nothing of it counts`);
+    seen.ready = true; let n = 0, done = false; for (; n < 20 && !done; n++) { last = []; first.frame(); done = draw(whole); first.over(); } assert.ok(done && last.every(Boolean), name);
+    assert.equal(drawn, all, `${name}: made in one piece, as without all this`); assert.equal(seen.held, 0, `${name}: nobody waited`);
+    seen.drawn = 0; assert.equal(draw(whole), true); assert.equal(seen.drawn, 0, `${name}: once`); first.detach();
+  }
 });
 
 void test('the screen passes over the picture are left out as well, and once the picture is whole it is as without all this', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), passes = new ScenePasses(first, scene), post = new WorldPost();
-  passes.choose(resolveLook('full', {}), 'full'); sceneFinish.set(scene, passes); first.start(renderer); post.render(renderer, scene, camera); assert.equal(post.failed, false); assert.equal(seen.held, 0); assert.equal(first.over(), false); first.stop(); sceneFinish.delete(scene);
+  passes.choose(resolveLook('full', {}), 'full'); sceneFinish.set(scene, passes); begin(first, renderer); post.render(renderer, scene, camera); assert.equal(post.failed, false); assert.equal(seen.held, 0); assert.equal(first.over(), false); first.stop(); sceneFinish.delete(scene);
 });
 
 void test('the rest is linked after the cover, once for each way a material is drawn, and nobody waits; what is there is not linked again', async () => {

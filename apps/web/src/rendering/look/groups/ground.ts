@@ -184,19 +184,19 @@ const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 
 
 registerLookFrame({
   id: 'ground', order: 60,
-  beforeLink({ renderer, scene, record: { ground: v }, tier }) {
+  beforeLink({ renderer, scene, record: { ground: v }, tier, whole }) {
     if (tier !== 'full' || !v.of.length) return;
-    detail ??= new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.there(renderer);
+    detail ??= new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer, whole);
     if (!v.skyline) return () => forget(scene);
     if (behind) { soughtAt = -Infinity; readySkyline(renderer, scene, performance.now() + BEHIND_MS); skyline?.linked(); } else behind = behindCard('start', (until) => readySkyline(renderer, scene, until));
     return () => { behind?.(); behind = lamp = null; soughtAt = -Infinity; forget(scene); };
   },
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
-  frame({ renderer, scene, camera, record, tier, changed, light, target, shot }: LookFrameContext) {
+  frame({ renderer, scene, camera, record, tier, changed, light, target, shot, whole }: LookFrameContext) {
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
     const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
-    detail ??= new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer); u.uGroundDetail.value = detail.texture;
+    detail ??= new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); const grained = detail.draw(renderer, whole); u.uGroundDetail.value = detail.texture;
     map ??= new GroundMap();
     if (changed) {
       u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, 0, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
@@ -213,7 +213,7 @@ registerLookFrame({
     }
     strewn?.nearest(camera.position, anew);
     // the pictures from above, a piece a frame: when the camera has gone on, and when something was built, moved or taken away
-    if (worn.length && !map.busy && !breaking) {
+    if (worn.length && !map.busy && !breaking && grained) {
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
       if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
         why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
@@ -223,7 +223,7 @@ registerLookFrame({
         drift.touch(changes); still.drew(); changes = [];
       }
     }
-    map.step(shot ? Infinity : now + (map.version ? NOTES_MS : FIRST_MS));
+    map.step(shot ? Infinity : now + (map.version ? NOTES_MS : FIRST_MS), whole);
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
       if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); laidAt ||= now; }

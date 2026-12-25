@@ -22,7 +22,7 @@ import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
-import { programsThere } from './first-picture.ts';
+import { plainly, programsThere, type Whole } from './first-picture.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
 import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
@@ -205,6 +205,8 @@ export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene
   lamps: { uVolume: { value: THREE.Data3DTexture | null }; uVolumeMin: { value: THREE.Vector3 }; uVolumeSize: { value: THREE.Vector3 }; uVolumeLight: { value: THREE.Color } } | null;
   /** The walls of a closed hall as far as they are worked out (groups/volume.ts), and which meshes they are. */
   shell: { mask: ShellMask; is: (mesh: THREE.Mesh) => boolean } | null;
+  /** How the scene is drawn: what was left out for want of a program is drawn again in the next frame. */
+  whole?: Whole;
   /** No closed hall is to come here: the record names none, or it was looked for and is not there. */
   noHall: boolean;
   /** The height of the ground, null where there is none. */
@@ -379,12 +381,12 @@ export class GroundLight {
   }
 
   private step(now: GroundLightNow) {
-    const w = this.work!, { renderer, tuning } = now, half = tuning.across / 2;
+    const w = this.work!, { renderer, tuning, whole = plainly } = now, half = tuning.across / 2;
     // a quarter at a time: first what lies on the ground, then the roofs over it
     const quarter = w.part % 4, px = (w.part < 4 ? DRAWN : LIT) / 2, i = quarter % 2, j = quarter >> 1, top = w.level + tuning.cut;
     const left = -half + i * half, bottom = -half + j * half, part = [i * px, j * px, px, px] as const;
-    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked); }
-    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked); }
+    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!whole(() => this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked))) return; }
+    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!whole(() => this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked))) return; }
     if (++w.part < 8) return;
     this.understand(renderer, tuning);
     this.work = null; this.drawings++; this.ready = true;
@@ -523,7 +525,7 @@ export class GroundLight {
       if (!m.isMesh || !shell!.is(m) || transmission > 0 || transparent !== panes) left.push(m); else if (panes) glass.push(m as THREE.Mesh);
     });
     this.eye.up.set(...upFor(n)); this.eye.lookAt(new THREE.Vector3(...LOOKS[n]).add(this.eye.position)); this.eye.updateMatrixWorld(true);
-    this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye);
+    if (!(now.whole ?? plainly)(() => this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye))) return;
     if (++h.next < 12) return;
     h.thick = thickPanes(glass, now.glass ?? {}); h.seen = true;
     const u = this.sums.uniforms; u.uSeen.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.sums, this.shell); this.frames = 0;

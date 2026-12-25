@@ -286,7 +286,7 @@ registerLookFrame({ id: 'pane-sun-before', order: -90, frame: handBack });
 registerLookFrame({
   id: 'pane-sun', order: 61, // after the panes, and the volume
   start: () => () => { handBack(); letGo(); },
-  frame({ renderer, light, night, tier, changed, record: { glass: v, volume, subjects } }) {
+  frame({ renderer, light, night, tier, changed, whole, record: { glass: v, volume, subjects } }) {
     const { meshes: panes, version } = panesNow, lamps = volumeUniforms();
     if (!(v.sunlight > 0) || !(v.thickness > 0) || !subjects.box || !(volume.strength > 0) || tier !== 'full' || !panes.length || !lamps) { if (drawnFor >= 0) letGo(); return; }
     const dark = night || 0, picture = 1 - THREE.MathUtils.smoothstep(dark, ...PICTURE_ENDS), anew = version !== drawnFor || changed;
@@ -302,7 +302,7 @@ registerLookFrame({
       const middle = at(v.lowSunMiddle, v.sunMiddle), thinner = v.sunOnThings !== 0 && middle > v.sunOnThings;
       paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, thinner ? v.sunBright / Math.max(bright.value, 1e-3) - 1 : 0, 1 - bright.value || 1e-3);
       depth.value.set(middle, v.rimDepth, Math.max(v.sunRimWidth, 1e-3));
-      toSun.value.copy(sun); draw(renderer, v.sunSoft); drawnAt.copy(sun);
+      toSun.value.copy(sun); if (whole(() => draw(renderer, v.sunSoft), true)) drawnAt.copy(sun); else drawnAt.setScalar(0); // again in the next frame
     }
     paneSunUniforms.uPaneSunHow.value.y = 0.15 / deep;
     kept = { texture: lamps.uVolume.value }; lamps.uVolume.value = target!.texture as unknown as THREE.Data3DTexture;

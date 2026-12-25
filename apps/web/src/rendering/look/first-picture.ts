@@ -4,81 +4,121 @@ import * as THREE from 'three';
 
 type Program = { getUniforms(): unknown; isReady?(): boolean };
 const NOT_YET = new Error('look: this program is not ready');
-/** The driver ends its work on a program in the first draw with it. So a frame begins with a few: twice as many as the last when that
- *  one was over within `EASY_MS`, half as many when it took over `HARD_MS`; and with none while the graphics process is still at the last. */
-const FIRST = 4, EASY_MS = 60, HARD_MS = 300;
+/** The driver ends its work on a program in the first draw with it, a tenth of a second each, once for every kind of target. So a frame
+ *  begins with a few: twice as many as the last time when the graphics process was through with those before the page came round again,
+ *  otherwise as many as it does in `SHARE_MS`; and with none while it is still at the last, `BEHIND_MS` at most. How long the page itself took
+ *  between two frames says nothing about the driver: a page that is busy with the world does not begin with fewer. */
+const FIRST = 4, SHARE_MS = 300, BEHIND_MS = 3000;
 /** After this long the page waits for what is missing, as it does without all this. */
 const LONGEST_MS = 15_000;
+/** The page draws the shadow of still things again this long after the last time (BAKE_REVISION_MS in ../SunShadowCache.ts), and the look's
+ *  own keeper of them (still-sun.ts) is waited for so long. */
+const SHADE_MS = 200, SETTLES_MS = 600;
 
-/** While the cover is up, a draw whose program is not ready is left out, and nothing waits: the draws of one frame ask for all the
- *  programs of the picture at once, each for the very one it will use, and the driver makes them beside the page. `waiting` ends with
- *  the first frame that left nothing out; only then may the cover go. From then on every draw is three's own again.
- *
+/** Draws into something that is kept. False: something was left out of it, so it counts for nothing and is to be made again. */
+export type Whole = (draw: () => void, needed?: boolean) => boolean;
+/** The page waits for every program, as three does. */
+export const plainly: Whole = (draw) => { draw(); return true; };
+
+/** While the look is on, no draw of these waits for its program, and all are asked for at once, each by the very draw that will use it; the
+ *  driver makes them beside the page. A draw whose program is not ready is left out:
+ *  - of the page's picture while the cover is up: `waiting` ends with the first frame that left nothing out, and only then may the cover go.
+ *    From then on those draws are three's own again;
+ *  - of its shadows, just as long: the maps are drawn again until they are whole;
+ *  - of a picture that is drawn once and kept (`whole`), at any time.
  *  three calls `getUniforms` on a program before it touches any state of the canvas for a draw, and that call is the one that holds
  *  the page: a program that is not ready throws there, and the draw is over. */
 export class FirstPicture {
   /** The first picture is not whole yet. */
   waiting = false;
-  /** What may be left out now: draws of this scene; of any, for the screen passes after it, which are drawn anew in every frame. What is
-   *  drawn once and kept is neither, nor is a shadow map, which three draws without a scene: those wait, as ever. */
+  /** What may be left out now: draws of this scene; of any, for the screen passes after it, which are drawn anew in every frame. */
   private open: THREE.Object3D | 'any' | null = null;
-  private inside = false; private missed = 0; private begun = 0; private most = FIRST; private from = 0; private last = 0;
-  private late: boolean | null = null;
+  private kept = false; private inside = false; private missed = 0; private needed = 0; private begun = 0; private most = FIRST; private last = 0; private turn = 0;
+  /** When the cover began to wait, when this frame began, and since when the graphics process has been at the last programs. */
+  private from = 0; private frameAt = 0; private marked = 0;
+  private readonly shade = { missed: 0, drawn: 0, /** The last time one was left out (-Infinity: not looked at yet); 0: they are whole. */ since: 0, /** A pass was asked for. */ asked: false, whole: 0 };
+  private late = false; private waited = false;
+  private renderer: THREE.WebGLRenderer | null = null;
   private undo: (() => void) | null = null;
-  private behind = () => false; private mark = () => {};
+  private busy = () => false; private mark = () => {};
+  private readonly drawnInto = new WeakMap<Program, Set<string>>(); private readonly askedIn = new WeakMap<Program, number>();
+  private kindOf: THREE.WebGLRenderTarget | null = null; private kind = '';
 
   /** False: this renderer cannot tell whether a program is ready, and everything stays three's own. */
-  start(renderer: THREE.WebGLRenderer): boolean {
-    if (this.undo) return true;
+  attach(renderer: THREE.WebGLRenderer): boolean {
+    if (this.undo && this.renderer === renderer) return true; this.detach();
     const programs = renderer.info?.programs as unknown as Program[] | null | undefined, draw = renderer.renderBufferDirect;
     if (!Array.isArray(programs) || typeof draw !== 'function' || !renderer.extensions?.has('KHR_parallel_shader_compile')) return false;
-    const watched = new Map<Program, () => void>(), push = programs.push;
+    const owns = new WeakMap<Program, () => unknown>(), push = programs.push;
     const watch = (p: Program) => {
-      const own = p.getUniforms; if (watched.has(p) || typeof own !== 'function' || typeof p.isReady !== 'function') return;
-      const back = () => { p.getUniforms = own; watched.delete(p); };
-      p.getUniforms = () => { if (this.inside && !this.ready(p)) throw NOT_YET; back(); return own.call(p); };
-      watched.set(p, back);
+      const own = p.getUniforms; if (owns.has(p) || typeof own !== 'function' || typeof p.isReady !== 'function') return;
+      owns.set(p, own); p.getUniforms = () => { if (this.inside && !this.may(p)) throw NOT_YET; return own.call(p); };
     };
     programs.forEach(watch); programs.push = (...more) => { more.forEach(watch); return push.apply(programs, more); };
     const patient: typeof draw = (camera, scene, geometry, material, object, group) => {
-      const own = () => draw.call(renderer, camera, scene, geometry, material, object, group);
       // a picture three itself makes in the middle of a draw (a material's surroundings, in three's own form) is kept: it waits
-      if (this.inside) { this.inside = false; try { own(); } finally { this.inside = true; } return; }
-      if (!scene || this.open !== 'any' && this.open !== scene) { own(); return; }
+      if (this.inside) { this.inside = false; try { draw.call(renderer, camera, scene, geometry, material, object, group); } finally { this.inside = true; } return; }
+      const shade = !scene; // three draws the map of a shadow without a scene
+      if (shade ? !this.waiting : !this.kept && this.open !== 'any' && this.open !== scene) { draw.call(renderer, camera, scene, geometry, material, object, group); return; }
       if ((object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return; // none of it is there: nothing is missing
       this.inside = true;
-      try { own(); } catch (e) { if (e !== NOT_YET) throw e; this.missed++; } finally { this.inside = false; }
+      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; } catch (e) { if (e !== NOT_YET) throw e; if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
     };
-    renderer.renderBufferDirect = patient;
+    renderer.renderBufferDirect = patient; this.renderer = renderer;
     const gl = renderer.getContext() as WebGL2RenderingContext; let fence: WebGLSync | null = null;
-    this.behind = () => !!fence && gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.UNSIGNALED;
+    this.busy = () => !!fence && gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.UNSIGNALED;
     this.mark = () => { if (fence) gl.deleteSync(fence); fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); };
     this.undo = () => {
       if (fence) gl.deleteSync(fence); fence = null; if (renderer.renderBufferDirect === patient) renderer.renderBufferDirect = draw;
-      if (Object.hasOwn(programs, 'push')) delete (programs as { push?: unknown }).push; for (const back of [...watched.values()]) back();
+      if (Object.hasOwn(programs, 'push')) delete (programs as { push?: unknown }).push; for (const p of programs) { const own = owns.get(p); if (own) p.getUniforms = own; }
     };
-    this.from = 0; this.most = FIRST; this.missed = this.begun = 0; this.late = null;
+    return true;
+  }
+  /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
+  start(): boolean {
+    if (!this.undo) return false;
+    this.from = 0; this.most = FIRST; this.waited = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
     return this.waiting = true;
   }
-  private ready(p: Program): boolean {
-    if (this.begun >= this.most || !p.isReady!() || (this.late ??= this.behind())) return false;
-    this.begun++; return true;
+  /** May this program be drawn with now? */
+  private may(p: Program): boolean {
+    const to = this.renderer!.getRenderTarget(); if (to !== this.kindOf || !this.kind) { this.kindOf = to; this.kind = kindOfTarget(to); }
+    let into = this.drawnInto.get(p); if (into?.has(this.kind)) return true;
+    if (this.begun >= this.most || this.askedIn.get(p) === this.turn) return false;
+    if (this.late || !p.isReady!()) { this.askedIn.set(p, this.turn); return false; }
+    this.begun++; if (!into) this.drawnInto.set(p, into = new Set()); into.add(this.kind); return true;
   }
+  /** Is the graphics process still at the programs it was given last? */
+  private behind(): boolean {
+    if (!this.marked) return false; const took = performance.now() - this.marked; if (this.busy() && took < BEHIND_MS) return this.waited = true;
+    this.marked = 0; if (this.waited) this.most = Math.max(1, Math.round(SHARE_MS * this.last / took)); else if (this.last >= this.most) this.most *= 2; return this.waited = false;
+  }
+  readonly whole: Whole = (draw, needed = false) => {
+    if (!this.undo) { draw(); return true; }
+    const { kept, missed } = this; this.kept = true; this.missed = 0;
+    try { draw(); if (needed) this.needed += this.missed; return !this.missed; } finally { this.kept = kept; this.missed = missed; }
+  };
+  /** A frame begins, before the page looks which shadows are due. */
+  frame() { this.frameAt = performance.now(); this.missed = 0; this.shade.missed = this.shade.drawn = 0; this.late = this.behind(); }
   /** The draws from here on belong to the picture of this scene, to the passes over it, or to neither. */
   drawing(what: THREE.Object3D | 'any' | null) { this.open = this.waiting ? what : null; }
-  /** After a frame: was it whole? */
-  over(): boolean {
-    this.open = null; if (!this.waiting) return true;
-    const now = performance.now(), { missed, begun } = this; this.from ||= now;
-    if (begun && this.last) { const took = now - this.last; if (took > HARD_MS) this.most = Math.max(1, this.most >> 1); else if (took < EASY_MS && begun >= this.most) this.most *= 2; }
-    this.last = now; this.missed = this.begun = 0; this.late = null;
-    if (begun) this.mark();
-    if (missed && now - this.from <= LONGEST_MS) return false;
-    if (missed) console.warn(`look: ${missed} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`);
-    this.stop(); return true;
+  /** After a frame. True: the first picture was whole, this once. `again` has the shadows drawn anew in the next frame, `anew` those of still
+   *  things too; `settled`: is the look's keeper of them through? */
+  over(again: (anew: boolean) => void = () => {}, settled: () => boolean = () => true): boolean {
+    this.open = null; this.turn++; if (this.begun) { this.last = this.begun; this.marked = performance.now(); this.mark(); } this.begun = 0;
+    const missed = this.missed + this.needed; this.missed = this.needed = 0; if (!this.waiting) return false;
+    const now = performance.now(), { shade } = this; this.from ||= now;
+    if (shade.missed) shade.since = now; else if (shade.since && (shade.drawn ? this.frameAt - shade.since >= SHADE_MS : shade.asked)) { shade.since = 0; shade.whole = now; } // asked for and none drawn: nothing throws one
+    if (shade.asked = !!shade.since) again(shade.missed > 0);
+    if ((missed || shade.since || !settled() && now - shade.whole < SETTLES_MS) && now - this.from <= LONGEST_MS) return false;
+    if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`);
+    this.waiting = false; return true;
   }
-  stop() { this.waiting = false; this.open = null; this.last = 0; this.undo?.(); this.undo = null; }
+  stop() { this.waiting = false; this.open = null; }
+  detach() { this.stop(); this.undo?.(); this.undo = null; this.renderer = null; this.marked = this.begun = 0; }
 }
+/** How a pixel and its depth are stored, and how many samples it has. */
+const kindOfTarget = (t: THREE.WebGLRenderTarget | null) => t ? [t.samples, t.texture.type, t.texture.format, t.texture.internalFormat, t.texture.colorSpace, t.depthBuffer, t.depthTexture?.type].join() : 'canvas';
 
 /** What makes three write another program for the same material: how the thing is drawn, and what its shape brings along. */
 function kindOf(o: THREE.Object3D): string {
