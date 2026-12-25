@@ -124,6 +124,13 @@ impl Thing {
 }
 
 impl Edit {
+    /// Leaves out the things in closed containers, and counts them in `more`.
+    pub fn leave_closed_out(&mut self) {
+        let told = self.things.len();
+        self.things.retain(|t| !t.closed);
+        self.more += (told - self.things.len()) as u64;
+    }
+
     pub fn to_value(&self) -> Value {
         let mut m = BTreeMap::from([
             (1, Value::Uint(self.first)),
