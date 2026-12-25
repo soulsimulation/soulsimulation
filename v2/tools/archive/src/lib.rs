@@ -1118,7 +1118,9 @@ impl Bundler {
     }
     /// The window as a bundle, read in place: the open one is published every few seconds (M20, #5554).
     fn close_based(&self, header: &Header, open: &BasedWindow) -> R<Option<Bundle>> {
-        if open.rows.is_empty() && open.view.output().records.is_empty() {
+        if self.left_out == Some(open.start)
+            || open.rows.is_empty() && open.view.output().records.is_empty()
+        {
             return Ok(None);
         }
         let terminal = open
@@ -1343,7 +1345,7 @@ impl Bundler {
             return Ok(None);
         };
         let out = view.output();
-        if out.records.is_empty() {
+        if out.records.is_empty() || self.left_out == Some(start) {
             return Ok(None);
         }
         let made = Bundle::new(h.hash().to_bytes(), start, WINDOW, snapshot, out.to_value())?;
@@ -1405,6 +1407,9 @@ impl Bundler {
         let (Some((start, snapshot, view)), Some(h)) = (&self.open, &self.header) else {
             return Ok(None);
         };
+        if self.left_out == Some(*start) {
+            return Ok(None);
+        }
         let out = view.output();
         if out.records.is_empty() {
             return Ok(None);
