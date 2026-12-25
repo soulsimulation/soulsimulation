@@ -1,4 +1,4 @@
-# TRIAL, never merged: #6503, why a crew holds the second frame with no reason given (printed, nothing changed).
+# TRIAL, never merged: why a carrier creeps up to its place and is set back again and again (#10449).
 name: ci
 on:
   workflow_dispatch:
@@ -9,9 +9,9 @@ defaults:
     shell: bash {0}
 jobs:
   trial:
-    name: second frame, trace
+    name: creeping carrier, trace
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
     env:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -24,15 +24,14 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 1 }
       - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
         working-directory: v2
-      - name: the frame whose old place is taken
-        run: |
-          git apply trial/probe4.patch || exit 1
+      - run: |
+          git apply trial/creep-mend3.patch && git apply trial/n30probe2.patch || exit 1
           cd v2; export SERVED_ECHO=1
           cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=1 i6503_a_frame_with_no_rest_is_put_down_beside > /tmp/t.log 2>&1; code=$?
           grep -aE "^error" -A14 /tmp/t.log | head -120
           sed -E 's/^served: //' /tmp/t.log > /tmp/s.log
-          grep -aE "^test |its place taken|panicked|place-tried|map-installed" /tmp/s.log | cut -c1-500 | head -200
-          n=$(grep -an "frame_2 taken by" /tmp/s.log | head -1 | cut -d: -f1); echo "=== from line ${n:-1} of $(wc -l < /tmp/s.log)"
-          tail -n "+${n:-1}" /tmp/s.log | cut -c1-1300 | head -420
-          echo "=== the end"; tail -160 /tmp/s.log | cut -c1-1300
+          grep -aE "^test |its place taken|panicked" /tmp/s.log | cut -c1-300 | head -60
+          grep -a "N30 .* lies" /tmp/s.log | sed -E 's/N30 [0-9]+ ms //' | sort | uniq -c | sort -rn | head -40
+          echo "=== words from the second frame on"
+          n=$(grep -an "frame_2 taken by.*lifted" /tmp/s.log | head -1 | cut -d: -f1); tail -n "+${n:-1}" /tmp/s.log | grep -a "waits\|frame_\|beam_\|filled" | cut -c1-330 | head -120
           exit $code
