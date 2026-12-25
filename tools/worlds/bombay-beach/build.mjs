@@ -187,14 +187,22 @@ const LOT = {
   shade: () => kitted('car-shade@1'), fence: () => kitted('lot-fence@1'), 'fence-wide': () => kitted('lot-fence-wide@1'), boards: () => kitted('lot-fence-boards@1'), debris: () => kitted('core/debris-pile@1'),
   lean: ({ tone }) => kitted(pick(['wall-lean-boards@1', 'wall-lean-gas@1', 'wall-lean-chairs@1'], tone)),
   heap: ({ tone }) => kitted(pick(['yard-heap-boards@1', 'yard-heap-boards@1', 'yard-heap-tyres@1', 'yard-heap-tyres@1', 'yard-heap-boat@1'], tone)),
-  car: ({ tone }) => kitted('core/family-car@1', { condition: 'worn', ...pick(CARS, tone) }), pickup: ({ tone }) => kitted('core/pickup-truck@1', { condition: 'worn', paint: pick(['#e4e2dc', '#7a5140'], tone) }), wreck: ({ tone }) => kitted('core/family-car@1', { condition: 'damaged', ...pick(WRECKS, tone) }),
+  car: ({ tone }) => kitted('core/family-car@1', { condition: 'worn', ...pick(CARS, tone) }), pickup: ({ tone }) => kitted('old-pickup@1', { paint: pick(['#e4e2dc', '#8a5f4a', '#8fa3a8'], tone) }), wreck: ({ tone }) => kitted('core/family-car@1', { condition: 'damaged', ...pick(WRECKS, tone) }),
   tree: ({ tone }) => ({ def: 'core/tree@1', params: OLIVE, s: 0.6 + Math.round(tone * 3) * 0.12 }), palm: () => ({ def: 'core/palm@1', s: 1.3 }),
 };
 const OLIVE = { bark: '#6b5a48', leaf: '#6f7a4a', leaf2: '#7d8656', leaf3: '#8a9160' };
 /** Every nineteenth trailer is the library's furnished one: a sofa, a kitchen and a bath to find. */
 const FURNISHED = 19;
 let trailers = 0, homes = 0;
-const onLots = T.town().map((t) => ({ op: 'place', ...(t.home ? { name: `house-${++homes}` } : {}), p: t.p, r: r3(t.r), ...(t.what === 'trailer' && trailers++ % FURNISHED === 5 ? { def: 'core/mobile-home@1', params: { wall: '#e8e6df' } } : LOT[t.what](t)) }));
+const FURNITURE = { trailer: [['core/bed@1', 'bed', [0, 0, -4.3], 0], ['core/bench-seat@1', 'bench', [-1.5, 0, 3.6], 90]], house: [['core/bed@1', 'bed', [-2.6, 0, -2.1], 0], ['core/bench-seat@1', 'bench', [-4.1, 0, 1], 90]] };
+const onLots = T.town().flatMap((t) => {
+  const at = { p: t.p, r: r3(t.r) };
+  if (!t.home) return [{ op: 'place', ...at, ...LOT[t.what](t) }];
+  const name = `house-${++homes}`;
+  if (t.what === 'trailer' && trailers++ % FURNISHED === 5) return [{ op: 'place', name, ...at, def: 'core/mobile-home@1', params: { wall: '#e8e6df' } }];
+  // a bed in every home, a bench in every fourth
+  return [{ op: 'place', name, ...at, ...LOT[t.what](t) }, ...(FURNITURE[t.what] ?? []).slice(0, homes % 4 ? 1 : 2).map(([def, what, p, turn]) => ({ op: 'place', def, name: `${name}-${what}`, in: { parent: name, slot: 'home' }, p, ...(turn ? { r: r3((turn * Math.PI) / 180) } : {}) }))];
+});
 const trees = [...T.TREES.map(([p, s]) => ({ op: 'place', def: 'core/tree@1', p, s: r3(Math.round(s * 10) / 10), params: OLIVE })), ...T.PALMS.map((p) => ({ op: 'place', def: 'core/palm@1', p, s: 1.3 }))];
 /** The bus stops: the open side (−x) toward the road. */
 const STOP_SAYS = { camp: ['Camp Bus Stop', 'at the west end of the camp, on the Camp Road'], inn: ['Inn Bus Stop', 'across Avenue A from the inn'], cafe: ['Café Bus Stop', 'in front of the café on 2nd Street'], beach: ['Beach Bus Stop', 'on Beach Road, above the beach'] };
@@ -245,7 +253,7 @@ const places = [
   { op: 'place', def: 'core/corner-shop@1', name: 'the-market', p: T.MARKET.at, r: r3(yawOf[T.MARKET.front]), params: { roof: 'flat', roofPitch: 0, wall: '#d2583a', trim: '#8a3a28', roofColor: '#a98a78', porch: 1.2 },
     about: { title: 'The Market', what: 'The town’s one shop, a low orange-red box on Avenue A at 3rd Street with a wide bare forecourt.', aliases: ['market', 'shop', 'store', 'the shop'], kind: 'shop', role: 'landmark', salience: 3 } },
   { op: 'place', def: sign('market-sign', ['The Market', 'cold drinks'], '#f1e3c2'), p: [T.MARKET.at[0] - 14, T.MARKET.at[1] + 13], r: r3(-Math.PI / 2 - 0.5), s: 2 },
-  ...[[-10, -4, 0.1], [-11, 5, 3.2]].map(([x, z, r], k) => ({ op: 'place', def: 'core/pickup-truck@1', p: [T.MARKET.at[0] + x, T.MARKET.at[1] + z], r, params: { condition: 'worn', paint: k ? '#7a5140' : '#e4e2dc' } })),
+  ...[[-10, -4, 0.1], [-11, 5, 3.2]].map(([x, z, r], k) => ({ op: 'place', def: 'old-pickup@1', p: [T.MARKET.at[0] + x, T.MARKET.at[1] + z], r, params: { paint: k ? '#8a5f4a' : '#e4e2dc' } })),
   { op: 'place', def: 'core/hall@1', name: 'the-little-theatre', p: T.THEATRE.at, r: r3(yawOf[T.THEATRE.front]), params: { w: 9, d: 12, floorHeight: 3.6, roof: 'gable', roofPitch: 12, wall: '#4f7f96', trim: '#e0b64c', roofColor: '#8d8a82', porch: 1.6 },
     about: { title: 'The Little Theatre', what: 'A small blue hall on Avenue E below 4th Street, where the town makes music and plays.', aliases: ['theatre', 'theater', 'little theatre', 'music hall'], kind: 'theatre', role: 'landmark', salience: 2 } },
   ...T.CAMPING.vans.map(([x, z, r], k) => ({ op: 'place', def: 'core/caravan@1', p: [T.CAMPING.at[0] + x, T.CAMPING.at[1] + z], r, params: { paint: k % 2 ? '#dfe6e4' : '#efe8d8', condition: 'worn' } })),
@@ -256,7 +264,7 @@ const places = [
     about: { title: 'The Community Hall', what: 'The town’s hall on 3rd Street, with a park of round trees along Avenue C.', aliases: ['community hall', 'town hall', 'community center', 'the park'], kind: 'hall', role: 'landmark', salience: 2 } },
   { op: 'place', def: 'core/chapel@1', name: 'the-church', p: T.CHURCH.at, r: r3(yawOf[T.CHURCH.front]), params: { w: 11, d: 17, floorHeight: 3.2, roofPitch: 16, wall: '#eceae4', trim: '#8f9a98', roofColor: '#c9cbc7' },
     about: { title: 'The Church', what: 'A plain white church on 4th Street at Avenue H.', aliases: ['church', 'chapel'], kind: 'church', role: 'landmark', salience: 2 } },
-  { op: 'place', def: 'core/garage@1', name: 'the-fire-house', p: T.FIRE_HOUSE.at, r: r3(yawOf[T.FIRE_HOUSE.front]), params: { roofPitch: 6, wall: '#e2dfd6', trim: '#a83c2e', roofColor: '#b5b2a9' },
+  { op: 'place', def: 'fire-hall@1', name: 'the-fire-house', p: T.FIRE_HOUSE.at, r: r3(yawOf[T.FIRE_HOUSE.front]),
     about: { title: 'The Fire House', what: 'The pale hall of the town’s volunteer fire crew, on 3rd Street near Avenue B.', aliases: ['fire house', 'fire station', 'fire department'], kind: 'fire station', role: 'landmark', salience: 2 } },
   { op: 'place', def: 'core/hall@1', name: 'the-north-hall', p: T.NORTH_HALL.at, r: r3(yawOf[T.NORTH_HALL.front]), params: { w: 24, d: 9, floorHeight: 3, roof: 'gable', roofPitch: 5, wall: '#eeece6', trim: '#8f9a98', roofColor: '#d5d4ce' },
     about: { title: 'The Veterans’ Hall', what: 'A long low white hall on the open ground north of 1st Street, with a flagpole.', aliases: ['north hall', 'veterans hall', 'the legion'], kind: 'hall', role: 'landmark', salience: 2 } },

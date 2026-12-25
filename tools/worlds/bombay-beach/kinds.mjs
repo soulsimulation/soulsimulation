@@ -2,7 +2,8 @@
 //
 // Why not the library's buildings: the page draws each of those on its own (about seven draws a house), and a furnished one
 // brings nine more things along. A kind made of simple shapes is pooled: a hundred trailers of one colour cost what one does.
-// Each home keeps a real doorway, a floor and a room (`footprint`, which admission walks through), a bed and a bench.
+// Each home keeps a real doorway, a floor and a room (`footprint`, which admission walks through). Its bed and its bench are
+// things of their own in that room (build.mjs): a place of the house itself would be judged from the ground outside it.
 // Frame: metres, +z to the street, the middle on the ground.
 const box = (at, size, tint, more = {}) => ({ kind: 'box', at, size, tint, ...more });
 const post = (x, z, h, tint = 'post', w = 0.09) => box([x, h / 2, z], [w, h, w], tint);
@@ -18,8 +19,8 @@ const def = (name, description, tags, shapes, params, more = {}) => {
 };
 
 /** One room of w x d, its door in one wall: walls, floor, roof, dark window panes. `door`: [wall, along it]. */
-function room({ w, d, h, door: [wall, at], panes, eaves = 0.25, wide = 0.95 }) {
-  const t = 0.12, X = w / 2 - t / 2, Z = d / 2 - t / 2, out = [], top = 2.08;
+function room({ w, d, h, door: [wall, at], panes, eaves = 0.25, wide = 0.95, top = 2.08 }) {
+  const t = 0.12, X = w / 2 - t / 2, Z = d / 2 - t / 2, out = [];
   const piece = (side, a, b, y0, y1) => { const m = (a + b) / 2, l = round(b - a), y = round((y0 + y1) / 2), hh = round(y1 - y0); if (l > 0.01) out.push(side === 'e' || side === 'w' ? box([side === 'e' ? X : -X, y, round(m)], [t, hh, l], 'wall') : box([round(m), y, side === 's' ? Z : -Z], [l, hh, t], 'wall')); };
   for (const side of ['n', 's', 'e', 'w']) {
     const half = side === 'e' || side === 'w' ? d / 2 - t : w / 2;
@@ -34,7 +35,6 @@ function room({ w, d, h, door: [wall, at], panes, eaves = 0.25, wide = 0.95 }) {
       portals: [{ id: 'front-door', kind: 'door', level: 0, center: [n[0] ? n[0] * X : at, 1, n[1] ? n[1] * Z : at], normal: [n[0], 0, n[1]], width: wide, y0: 0, y1: top }] },
   };
 }
-const body = { accepts: { tags: ['body'] }, capacity: 1 };
 const HOME = { wall: color('#e6e3da'), roof: color('#d5d4ce'), trim: color('#8d9a98'), glass: color('#3a444a'), floor: color('#8a7a66'), post: color('#7a6a58'), cloth: color('#8fa3ad') };
 const yard = { type: 'enum', values: ['none', 'awning', 'porch', 'patched'], default: 'none' };
 const on = (side, shapes) => shapes.map((s) => ({ ...s, when: `side=${side}` }));
@@ -71,25 +71,28 @@ const SETS = (() => {
 const RUIN = [[-2.9, 0, 0.16, 6, 2.3], [2.9, -1.4, 0.16, 3.2, 1.7], [2.9, 1.9, 0.16, 2.2, 0.7], [-1.9, -2.9, 2, 0.16, 2.4], [1.3, -2.9, 3, 0.16, 1.2], [-2.1, 2.9, 1.7, 0.16, 1.9], [1.7, 2.9, 2.5, 0.16, 2.2], [0.4, -0.6, 0.12, 2.6, 0.9]]
   .map(([x, z, w, d, h]) => box([x, h / 2, z], [w, h, d], 'wall'));
 
+const shed = room({ w: 10, d: 12, h: 3.8, door: ['s', 0.6], wide: 3.6, top: 3.1, panes: [['s', -3.4, 1.4, 1.6, 0.9], ['e', -2, 1.6, 2.4, 0.8], ['w', 2, 1.6, 2.4, 0.8]] });
+/** A wheel of a car, its axle across. */
+const roller = (x, z) => ({ kind: 'cyl', at: [x, 0.36, z], r: 0.36, h: 0.24, segments: 9, tint: 'tyre', roll: 1.571, ...thin });
 const wheel = (x, y, z, flat) => ({ kind: 'cyl', at: [x, y, z], r: 0.33, h: 0.22, segments: 9, tint: 'tyre', ...(flat ? {} : { pitch: 1.571 }) });
 const JUNK = { wood: color('#8f7c63'), rust: color('#8a5236'), white: color('#dcd9d0'), tyre: color('#2b2826'), blue: color('#4f7f96') };
 
 export const KINDS = [
-  def('desert-trailer', 'An old house trailer of the desert (4 x 11 m): thin pale walls, a flat roof, a door in its long side, one room with a bed, a bench and a counter.', ['building', 'home', 'trailer'],
-    [...trailer.shapes, box([-0.6, 0.28, -4.3], [2, 0.5, 1.9], 'cloth'), box([-1.5, 0.45, -0.6], [0.55, 0.9, 2.2], 'trim'), box([-1.45, 0.22, 4.1], [0.6, 0.44, 1.8], 'cloth'),
+  def('desert-trailer', 'An old house trailer of the desert (4 x 11 m): thin pale walls, a flat roof, a door in its long side, one room with a counter.', ['building', 'home', 'trailer'],
+    [...trailer.shapes, box([-1.5, 0.45, -0.6], [0.55, 0.9, 2.2], 'trim'), 
       box([0.3, 2.8, -2.2], [0.75, 0.6, 0.75], 'trim', thin), box([-1.93, 0.55, 0], [0.03, 0.16, 10.8], 'trim', thin), box([1.93, 0.55, -2.4], [0.03, 0.16, 5.8], 'trim', thin), box([1.95, 1.04, 2.55], [0.05, 2, 0.9], 'trim', thin), ...awning(1.9, 2.7, -1.5, 5.2, 2.3),
       // a flat deck with a rail before the door, a chair on it
       ...on('porch', [box([3, 0.02, 1.8], [2.2, 0.04, 4], 'post', thin), box([4.05, 0.95, 1.8], [0.06, 0.08, 4], 'post', thin), ...[-0.15, 1.8, 3.75].map((z) => box([4.05, 0.48, z], [0.08, 0.96, 0.08], 'post', thin)), box([2.5, 0.42, 3.4], [0.5, 0.06, 0.5], 'cloth', thin), box([2.5, 0.7, 3.62], [0.5, 0.5, 0.05], 'cloth', thin), box([2.95, 2.25, 1.6], [2.1, 0.06, 1.8], 'trim', thin)]),
       // boards over windows, a cloth on the roof held down with planks, a panel of another colour
       ...on('patched', [box([1.94, 1.45, -2.8], [0.05, 1, 1.5], 'post', thin), box([0, 1.5, 5.54], [1.9, 1, 0.05], 'post', thin), box([-0.2, 2.56, 2.2], [3.9, 0.05, 3.6], 'cloth', thin), box([-0.2, 2.62, 1], [4.2, 0.07, 0.14], 'post', thin), box([-0.2, 2.62, 3.3], [4.2, 0.07, 0.14], 'post', thin), box([1.93, 1.2, -4.6], [0.03, 2.2, 1.5], 'trim', thin)])],
-    { ...HOME, side: yard }, { args: { footprint: trailer.footprint, slots: [{ id: 'bed', kind: 'bed', p: [-0.6, 0.53, -4.3], yaw: Math.PI / 2, height: 0.53, ...body }, { id: 'bench', kind: 'seat', p: [-1.4, 0.44, 4.1], yaw: Math.PI / 2, height: 0.44, ...body }] } }),
-  def('desert-house', 'A low small house of the desert (9 x 7 m): plastered walls, a nearly flat roof with wide eaves, one room with a bed, a table and a bench.', ['building', 'home', 'house'],
-    [...house.shapes, box([3.1, 0.28, -2.1], [2, 0.5, 1.6], 'cloth'), box([-3.2, 0.38, -2.3], [1.8, 0.76, 0.9], 'floor'), box([-4, 0.22, 0.4], [0.6, 0.44, 1.8], 'cloth'), box([2, 2.9, -1], [0.75, 0.5, 0.75], 'trim', thin), box([-1.74, 1.04, 3.34], [0.9, 2, 0.05], 'trim', thin),
+    { ...HOME, side: yard }, { args: { footprint: trailer.footprint } }),
+  def('desert-house', 'A low small house of the desert (9 x 7 m): plastered walls, a nearly flat roof with wide eaves, one room with a table.', ['building', 'home', 'house'],
+    [...house.shapes, box([3.2, 0.38, -2.3], [1.8, 0.76, 0.9], 'floor'), box([2, 2.9, -1], [0.75, 0.5, 0.75], 'trim', thin), box([-1.74, 1.04, 3.34], [0.9, 2, 0.05], 'trim', thin),
       // a slab with a low wall of blocks and a bench; boards over windows and a cloth on the roof
       ...on('porch', [box([0.4, 0.02, 4.4], [6.4, 0.04, 2], 'floor', thin), box([2.2, 0.3, 5.35], [2.8, 0.6, 0.2], 'wall', thin), box([-2.6, 0.3, 5.35], [0.6, 0.6, 0.2], 'wall', thin), box([2.4, 0.42, 3.85], [1.5, 0.07, 0.45], 'post', thin)]),
       ...on('patched', [box([2.4, 1.45, 3.34], [2.2, 1.15, 0.05], 'post', thin), box([-2.4, 2.67, 0], [3.4, 0.05, 5], 'cloth', thin), box([-2.4, 2.72, 1.6], [3.8, 0.07, 0.14], 'post', thin), box([4.53, 1.2, -1.6], [0.04, 2, 1.7], 'trim', thin)]),
       box([-0.4, 2.45, 4.5], [6, 0.08, 2.2], 'roof', { when: 'side=awning' }), ...[-3.2, 2.4].map((x) => box([x, 1.2, 5.4], [0.12, 2.4, 0.12], 'post', { when: 'side=awning' }))],
-    { ...HOME, roof: color('#a9a59b'), side: yard }, { args: { footprint: house.footprint, slots: [{ id: 'bed', kind: 'bed', p: [3.1, 0.53, -2.1], yaw: -Math.PI / 2, height: 0.53, ...body }, { id: 'bench', kind: 'seat', p: [-3.95, 0.44, 0.4], yaw: Math.PI / 2, height: 0.44, ...body }] } }),
+    { ...HOME, roof: color('#a9a59b'), side: yard }, { args: { footprint: house.footprint } }),
   def('fallen-house', 'What is left of a small house: broken walls of uneven height, no roof, sand on the floor.', ['structure', 'building', 'ruin'], [...RUIN, box([0, 0.012, 0], [5.8, 0.024, 5.8], 'floor', thin), box([0.9, 0.12, 0.9], [1.6, 0.1, 0.24], 'floor', { yaw: 0.6, collide: false }), box([-1.2, 0.1, 1.4], [2.2, 0.1, 0.2], 'floor', { yaw: -0.4, collide: false })], { wall: color('#cfc4b2'), floor: color('#a8977e') }),
   def('yard-hut', 'A small shed of boards and sheet metal, open at the front.', ['structure', 'shed'],
     [box([-1.24, 1.05, 0], [0.08, 2.1, 2.2], 'wall'), box([1.24, 1.05, 0], [0.08, 2.1, 2.2], 'wall'), box([0, 1.05, -1.06], [2.4, 2.1, 0.08], 'wall'), box([-0.85, 1.05, 1.06], [0.7, 2.1, 0.08], 'wall'), box([0.85, 1.05, 1.06], [0.7, 2.1, 0.08], 'wall'), box([0, 2.16, 0], [2.8, 0.07, 2.6], 'roof')], { wall: color('#b5aa98'), roof: color('#c9c6bd') }),
@@ -97,6 +100,12 @@ export const KINDS = [
   def('wall-lean-boards', 'Boards, a ladder and a sheet of tin that lean on a wall.', ['clutter'], [box([-0.5, 0.85, 0.28], [0.9, 1.7, 0.05], 'tin', { pitch: -0.24, ...thin }), box([0.3, 1, 0.3], [0.22, 2.05, 0.05], 'wood', { pitch: -0.24, ...thin }), box([0.62, 0.9, 0.28], [0.16, 1.85, 0.05], 'wood', { pitch: -0.24, ...thin }), box([1.2, 1.1, 0.32], [0.06, 2.3, 0.06], 'wood', { pitch: -0.24, ...thin }), box([1.62, 1.1, 0.32], [0.06, 2.3, 0.06], 'wood', { pitch: -0.24, ...thin }), ...[0.4, 0.8, 1.2, 1.6, 2].map((y) => box([1.41, y, round(0.32 - (y - 1.1) * 0.24)], [0.4, 0.05, 0.05], 'wood', thin))], { wood: color('#9a8468'), tin: color('#a9aca8') }),
   def('wall-lean-gas', 'Two gas bottles, a cool box and a bucket beside a wall.', ['clutter'], [cyl([-0.4, 0.55, 0.3], 0.17, 1.1, 'white', thin), cyl([0, 0.55, 0.3], 0.17, 1.1, 'white', thin), box([0.75, 0.24, 0.35], [0.75, 0.48, 0.45], 'blue', thin), cyl([1.35, 0.17, 0.4], 0.16, 0.34, 'rust', thin)], { white: color('#dcd9d0'), blue: color('#4f7f96'), rust: color('#8a5236') }),
   def('wall-lean-chairs', 'Two worn garden chairs and a cable drum for a table.', ['clutter'], [...[-0.95, 0.95].flatMap((x) => [box([x, 0.4, 0.5], [0.52, 0.06, 0.5], 'seat', thin), box([x, 0.72, 0.26], [0.52, 0.55, 0.05], 'seat', thin), ...[-0.22, 0.22].map((d) => box([round(x + d), 0.2, 0.5], [0.04, 0.4, 0.46], 'leg', thin))]), cyl([0, 0.06, 0.6], 0.4, 0.06, 'wood', thin), cyl([0, 0.3, 0.6], 0.16, 0.42, 'wood', thin), cyl([0, 0.54, 0.6], 0.4, 0.06, 'wood', thin)], { seat: color('#5f9a94'), leg: color('#b9bcb8'), wood: color('#9a8468') }),
+  def('old-pickup', 'An old pickup truck, sun-bleached and rusty at the edges, a load under a tarp in its bed.', ['vehicle', 'scenery'], [box([0, 0.62, 0], [1.8, 0.4, 5.2], 'paint', { collide: true }), box([0, 0.95, 1.85], [1.74, 0.34, 1.5], 'paint', { collide: true }), box([0, 1.2, 0.35], [1.7, 0.84, 1.5], 'paint', { collide: true }), box([0, 1.36, 0.36], [1.73, 0.4, 1.2], 'glass', thin), box([0, 1.36, 0.36], [1.4, 0.4, 1.54], 'glass', thin), box([0, 1.645, 0.35], [1.72, 0.06, 1.42], 'paint', thin),
+    box([0, 0.98, -1.5], [1.64, 0.34, 2.1], 'load', { collide: true }), ...[-0.86, 0.86].map((x) => box([x, 1.02, -1.5], [0.08, 0.42, 2.2], 'paint', { collide: true })), box([0, 1.02, -2.56], [1.8, 0.42, 0.08], 'rust', { collide: true }), box([0, 0.55, 2.64], [1.84, 0.2, 0.1], 'rust', thin), box([0, 0.55, -2.64], [1.84, 0.18, 0.1], 'rust', thin), ...[-0.62, 0.62].map((x) => box([x, 0.92, 2.61], [0.26, 0.2, 0.04], 'lamp', thin)), ...[-0.8, 0.8].flatMap((x) => [roller(x, 1.7), roller(x, -1.6)])],
+    { paint: color('#e4e2dc'), rust: color('#7d5a44'), load: color('#6f7f7c'), glass: color('#3a444a'), tyre: color('#2b2826'), lamp: color('#d8d3c0') }),
+  def('fire-hall', 'A pale hall of sheet metal with a wide open gate, for the fire crew and its truck.', ['building', 'hall'], [...shed.shapes, box([0, 3.45, 6.03], [10, 0.3, 0.04], 'trim', thin), box([3.2, 0.22, -5.4], [3, 0.44, 0.5], 'trim'), box([-4.6, 0.95, -2], [0.45, 1.9, 3], 'trim')], { wall: color('#e2dfd6'), roof: color('#b5b2a9'), trim: color('#a83c2e'), glass: color('#3a444a'), floor: color('#a39a8c') }, { args: { footprint: shed.footprint } }),
+  def('sea-swing', 'Two old swings on a frame of grey poles, out in the shallow water.', ['structure', 'art'], [...[-1.7, 1.7].flatMap((x) => [-1, 1].map((k) => cyl([x, 1.45, k * 0.62], 0.07, 3.2, 'pole', { pitch: k * -0.39 }))), cyl([0, 2.9, 0], 0.08, 3.9, 'pole', { roll: 1.571, ...thin }),
+    ...[-0.8, 0.8].flatMap((x) => [...[-0.24, 0.24].map((k) => box([x + k, 1.72, 0], [0.025, 2.3, 0.025], 'rope', thin)), box([x, 0.56, 0], [0.56, 0.05, 0.22], 'seat', thin)])], { pole: color('#9b948a'), rope: color('#4c463f'), seat: color('#b9503a') }),
   def('car-shade', 'A flat roof on four posts, for one car.', ['structure', 'shade'], [box([0, 2.3, 0], [3.2, 0.08, 5.8], 'roof'), ...[-1.5, 1.5].flatMap((x) => [-2.7, 2.7].map((z) => post(x, z, 2.26)))], { roof: color('#d5d4ce'), post: color('#7a6a58') }),
   def('lot-fence', 'Thin posts with wires round a lot of the town, with a way in at the front.', ['boundary', 'fence'], lotFence(15.6, 27, [2.2, 7], false), FENCE),
   def('lot-fence-wide', 'Thin posts with wires round a wide lot of the town, with a way in at the front.', ['boundary', 'fence'], lotFence(18.4, 30, [2.6, 7.6], false), FENCE),
