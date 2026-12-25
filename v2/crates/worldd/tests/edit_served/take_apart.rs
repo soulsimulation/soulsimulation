@@ -657,8 +657,13 @@ fn all_down(y: &Yard) {
 
 /// The same from the middle on: `but`, set down on its way, may lie where that was.
 fn rest_down(y: &Yard, but: Option<Id>) {
-    let from = world_tick(&y.w);
-    let (mut seen, mut last, mut said) = (BTreeSet::new(), from, None);
+    let (from, began) = (world_tick(&y.w), std::time::Instant::now());
+    // A world started again runs on the machine's clock.
+    let now = || match world_tick(&y.w) {
+        0 => began.elapsed(),
+        _ => world_since(&y.w, from),
+    };
+    let (mut seen, mut last, mut said) = (BTreeSet::new(), now(), None);
     while seen.len() < y.beams.len() {
         pass(&y.w, Duration::from_secs(2));
         // One copy for each look: a copy reads the world's whole log.
@@ -666,7 +671,7 @@ fn rest_down(y: &Yard, but: Option<Id>) {
         let t = copy.tree();
         let why = super::teardown::says_in(t, y.apart);
         if why != said {
-            println!("{:?}: {why:?}", world_since(&y.w, from));
+            println!("{:?}: {why:?}", now());
             said = why;
         }
         for (k, id, lay) in &y.beams {
@@ -678,12 +683,12 @@ fn rest_down(y: &Yard, but: Option<Id>) {
                 && crews_in(t, *id).0 == 0
                 && seen.insert(k.clone())
             {
-                println!("{k} down after {:?}", world_since(&y.w, from));
-                last = world_tick(&y.w);
+                last = now();
+                println!("{k} down after {last:?}");
             }
         }
         assert!(
-            world_since(&y.w, last) <= Duration::from_secs(120),
+            now().saturating_sub(last) <= Duration::from_secs(120),
             "{} of the {} parts down, no progress for two minutes, last wait {said:?}:{}",
             seen.len(),
             y.beams.len(),

@@ -8470,7 +8470,8 @@ impl Engine {
         let mut checked_offset = false;
         let mut bends = BTreeMap::new();
         let between = self.between.get(&activity).copied();
-        let mut look = |shift: Option<[i64; 2]>, up: Option<&taken_up::TakenUp>| {
+        // `freely`: as where several hold it, wherever its one holder reaches.
+        let mut look = |shift: Option<[i64; 2]>, up: Option<&taken_up::TakenUp>, freely: bool| {
             fixed.as_ref().and_then(|f| {
                 let seen = up.map(|up| (up, f.seen_from(up.floor)));
                 let room = |d: [i64; 2]| seen.as_ref().is_none_or(|(up, f)| up.room(f, d));
@@ -8491,8 +8492,12 @@ impl Engine {
                     .map(|h| h.at)
                     .or_else(|| carry.track.last().map(|t| (t.1, t.2)))
                     .or(from);
-                let selected = held
-                    .filter(|h| h.holds.len() == 1 && h.load == load && h.phase == grips::CARRY);
+                let selected = held.filter(|h| {
+                    !freely
+                        && h.holds.len() == 1
+                        && h.load == load
+                        && h.phase == grips::CARRY
+                });
                 let Some((h, start)) = selected
                     .zip(start)
                     .filter(|(_, (_, q))| matches!(q.parts(), [_, 0, _, 0]))
@@ -8551,8 +8556,8 @@ impl Engine {
                     .ok()
             })
         };
-        let mut found = |shift, up| {
-            let found = look(shift, up);
+        let mut found = |shift, up, freely| {
+            let found = look(shift, up, freely);
             // A look that could not be made says nothing of what barred it.
             barred.borrow_mut().more |= found.is_none();
             found.into_iter().flatten().map(Some)
@@ -8561,13 +8566,18 @@ impl Engine {
             places.push(None);
         }
         if up.is_some() {
-            places.extend(found(None, up.as_ref()));
+            places.extend(found(None, up.as_ref(), false));
+            // A restart takes it out of everybody's hands. One who alone had it, being handed up, may reach no place
+            // where it can be taken up again: it goes there all the same, past nobody.
+            if places.is_empty() && why == RESTARTED {
+                places.extend(found(None, up.as_ref(), true));
+            }
         }
         if straight && !below {
             places.push(None);
         }
         if places.len() < PROBE_PLACES {
-            for more in found(None, None) {
+            for more in found(None, None, false) {
                 if !places.contains(&more) {
                     places.push(more);
                 }
@@ -8575,7 +8585,7 @@ impl Engine {
         }
         let rings = places.len();
         if let Some(n) = between {
-            places.extend(found(Some(shift_of(n)), None));
+            places.extend(found(Some(shift_of(n)), None, false));
         }
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
