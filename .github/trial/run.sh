@@ -54,6 +54,7 @@ case $PART in
     cargo test -p worldd --test edit_served redo 2>&1 | grep -v "\.\.\. ok$" | tail -80 || red served-redo
     ;;
   rows)
+    cargo test -p worldd --lib an_operator_ -- --nocapture 2>&1 | cut -c1-900 | tail -40 || red unit
     cargo clippy -p worldd --all-targets -- -D warnings 2>&1 | grep -v "Compiling\|Checking\|Download" | tail -100 || red clippy
     cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | cut -c1-900 | tail -60 || red operator
     cargo test -p worldd --lib closed 2>&1 | grep -v "\.\.\. ok$" | tail -40 || red closed
@@ -78,23 +79,31 @@ case $PART in
       git checkout -q -- crates
     }
     git add -A crates && git -c user.name=t -c user.email=t@example.invalid commit -qm fmt
-    OPS="-p worldd --test edit_served an_operator_neither"
-    T "with every repair"
-    cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | cut -c1-900 | tail -60 || red operator
-    without refusal $OPS
-    without edit $OPS
-    without claims $OPS
-    without undo $OPS
+    IN="-p worldd --test edit_served an_operator_neither"
+    WAYS="-p worldd --test edit_served an_operator_lets_nobody"
+    UNIT="-p worldd --lib an_operator_changes_who_may"
+    for c in rowlink tielink turned locks; do without $c $WAYS; done
+    for c in rowlink tielink turned locks defined newkept unlinked; do without $c $UNIT; done
+    without written $WAYS
+    without refusal $IN
+    without edit $IN
+    without claims $IN
+    without undo $IN
     without tick -p worldd --lib an_operator_writes_nothing
-    without removed -p gatewayd --test operator the_log_says
-    without days -p directoryd --lib an_operators_connection
-    without older -p directoryd --lib an_operators_connection
-    without web -p directoryd --lib operators::
     ;;
   back)
     OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)") || red fetch
     export OLDER_WORLDD
     cargo test -p worldd --test edit_served goes_back_to_an_older -- --ignored --nocapture 2>&1 | tail -80 || red back
+    ;;
+  cut)
+    # The way back to the engine of a commit of main, built in a folder of its own.
+    git worktree add -q --detach "$RUNNER_TEMP/cut" "$CUT" || red worktree
+    (cd "$RUNNER_TEMP/cut/v2" && CARGO_TARGET_DIR="$RUNNER_TEMP/cut-target" cargo build -p worldd --bin worldd 2>&1 | tail -3) || red "build $CUT"
+    export OLDER_WORLDD="$RUNNER_TEMP/cut-target/debug/worldd"
+    echo "older: $CUT"; sha256sum "$OLDER_WORLDD"
+    cargo test -p worldd --test edit_served goes_back_to_an_older -- --ignored --nocapture 2>&1 | tail -60 || red back
+    sha256sum target/debug/worldd
     ;;
   page)
     cd ..
