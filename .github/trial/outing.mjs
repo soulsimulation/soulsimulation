@@ -95,16 +95,26 @@ try {
   const act = async (k, ...words) => settled(k, await run(k, ...words, '--wait'));
   const goTo = async (k, p, near = 2.5) => { for (let n = 0; n < 5; n++) { const a = await act(k, 'walk', p.map(r1).join(',')), at = where(k); if (at && at !== 'in the car' && off(at, p) < near) return true; if (!a.ok) say('walks not', { who: k, answer: code(a) }); await sleep(1500); } return false; };
   const getsIn = async (k, how) => { for (let n = 0; n < 6; n++) { const a = await act(k, 'act', `${how}:${id}`); if (a.ok) return true; say('is not in', { who: k, how, answer: code(a) }); await act(k, 'act', `walk:${id}`); await sleep(1500); } return false; };
+  /** Gets in as its help page says, and believes the answer: `ok` means it sits, by the world's own stream. */
+  const getsInOnce = async (round, k, how) => {
+    for (let n = 0; n < 6; n++) {
+      const t = Date.now(), a = await run(k, 'act', `${how}:${id}`, '--wait'), ms = Date.now() - t;
+      if (a.ok !== true) { say('is not in', { who: k, how, answer: code(a) }); await sleep(1500); continue; }
+      const at = Date.now(); while (where(k) !== 'in the car' && Date.now() - at < 10_000) await sleep(50);
+      check(a.phase === 'done' && where(k) === 'in the car', `${k}'s "${how} --wait" answered ok as ${a.phase} after ${r1(ms / 1000)} s, and it sits in the car (the stream ${Date.now() - at} ms later)`, round); return true;
+    }
+    return false;
+  };
   const getsOut = async (k) => { for (let n = 0; n < 8; n++) { const a = await act(k, 'act', 'rise'); if (a.ok) return true; say('is not out', { who: k, answer: code(a) }); await sleep(1500); } return false; };
   // Everybody's listener is open the whole time, as an agent's is. What it brings is kept with the hour it came.
   const heard = Object.fromEntries(NAMES.map((k) => [k, []]));
   for (const k of NAMES) (async () => { while (!over) { const a = await cli(k, ['next', '--within', '60s']); for (const l of a.out.split('\n')) { try { const e = JSON.parse(l); if (e.kind) { heard[k].push({ at: Date.now(), kind: e.kind, what: e.what, words: l.slice(0, 400) }); writeFileSync(join(dir, 'heard.jsonl'), JSON.stringify({ at: r1((Date.now() - t0) / 1000), who: k, ...e }) + '\n', { flag: 'a' }); } } catch { /* nothing came */ } } await sleep(200); } })();
   /** The driver sets off once `look` has both others at 0 m from it, the only sign it gives of who sits in the car. */
   const seesAll = async (k) => { let words = ''; for (const end = Date.now() + 60_000; Date.now() < end; await sleep(1000)) { const a = await run(k, 'look'); words = `${a.ride} | near: ${(a.souls_near ?? []).join(', ')}`; if (NAMES.filter((n) => n !== k).every((n) => words.includes(`${n} (0 m)`))) return words; } return `NOT ALL: ${words}`; };
-  const drives = async (round, driver, to, name) => {
-    const riders = NAMES.filter((k) => k !== driver), saw = await seesAll(driver), from = Date.now(), inside = aboard(); say('the driver sees', { round, words: saw });
+  const drives = async (round, driver, to, name, blind = false) => {
+    const riders = NAMES.filter((k) => k !== driver), saw = blind ? `asks at once, with ${aboard().join(', ')} in it` : await seesAll(driver), from = Date.now(), inside = aboard(); say('the driver sees', { round, words: saw });
    
-    check(inside.length === 3, `all three sit in it before it sets off for ${name}: ${inside.join(', ')}`, round);
+    if (!blind) check(inside.length === 3, `all three sit in it before it sets off for ${name}: ${inside.join(', ')}`, round);
     let end = null, again = 0;
     for (; again < 4 && !end; again++) {
       const a = await run(driver, 'act', `drive:${to}`); if (!a.sequence) { say('the drive is refused', { round, to: name, answer: code(a) }); await sleep(3000); continue; }
@@ -130,7 +140,7 @@ try {
       s[0] += p.d; if (right) { s[1] += p.d; left = 0; } else { left += p.d; if (left > 8 && !leftAt) leftAt = [r1(p.x), r1(p.z), n.name]; } if (Math.abs(n.right - n.wide / 4) < 0.5) s[2] += p.d; }
     const during = sits.filter((s, i) => s.us <= rows[end]?.t && (sits[i + 1]?.us ?? Infinity) >= rows[Math.max(0, first)]?.t).map((s) => s.inside), share = ([m, r, l]) => ({ metres: Math.round(m), rightOfMiddle: m ? `${(100 * r / m).toFixed(1)} %` : null, inLane: m ? `${(100 * l / m).toFixed(1)} %` : null });
     const m = rows.reduce((s, r) => s + r.d, 0), t = (rows[end]?.t - rows[first]?.t) / 1e6, far = rows.reduce((a, b) => (b.d > a.d ? b : a)), bend = rows.reduce((a, b) => (b.w > a.w ? b : a));
-    const out = { drive: d.name, setsOffAfterS: r1((rows[first]?.t - from) / 1e6), seconds: r1(t), metres: Math.round(m), mean: r1(m / t), highway: share(on.highway), streets: share(on.streets), openGroundM: Math.round(open), left8mAt: leftAt, standsOnTheWay: stands, longestStandS: Math.max(0, ...stands.map((s) => s.s)), biggestStepMm: Math.round(far.d * 1000), biggestTurnDeg: r1(bend.w), stepAt: [r1(far.x), r1(far.z)], turnAt: [r1(bend.x), r1(bend.z)], aboard: during, startsUs: rows[first]?.t, endsUs: rows[end]?.t };
+    const out = { drive: d.name, setsOffAfterS: r1((rows[first]?.t - from) / 1e6), goesFrom: Math.round(rows[first]?.t / 1000), goesTo: Math.round(rows[end]?.t / 1000), seconds: r1(t), metres: Math.round(m), mean: r1(m / t), highway: share(on.highway), streets: share(on.streets), openGroundM: Math.round(open), left8mAt: leftAt, standsOnTheWay: stands, longestStandS: Math.max(0, ...stands.map((s) => s.s)), biggestStepMm: Math.round(far.d * 1000), biggestTurnDeg: r1(bend.w), stepAt: [r1(far.x), r1(far.z)], turnAt: [r1(bend.x), r1(bend.z)], aboard: during, startsUs: rows[first]?.t, endsUs: rows[end]?.t };
     say('COUNTED', { round, ...out }); writeFileSync(join(dir, `round-${round}-${d.name.replace(/\W+/g, '-')}.json`), JSON.stringify(rows.map((r) => [r.t, +r.x.toFixed(3), +r.z.toFixed(3), +r.yaw.toFixed(4), +r.y.toFixed(3)])));
     check(during.length === 1 && during[0] === NAMES.join(','), `all three sit in it all the way to ${d.name}: ${during.join(' | ')}`, round);
     check(out.longestStandS <= 10, `no stand over 10 s on the way to ${d.name}: ${out.longestStandS} s`, round);
@@ -158,14 +168,21 @@ try {
       for (const [i, k] of NAMES.entries()) { const p = where(k); check(there[i], `${k} is where it wants to be at ${where_}: ${p && p !== 'in the car' ? `${r1(off(p, wish[k]))} m off` : p}`, round); }
       say('out', { round, place: where_, seconds: r1((Date.now() - stood) / 1000), car: [r1(nowCar().x), r1(nowCar().z)], walkedAtMost: Math.max(...NAMES.map((k) => r1(off(nowCar(), wish[k])))) });
     };
+    /** The driver is in and asks to drive as soon as the others have asked to get in: they still walk to the car. */
+    const blindIn = async (where_) => { await getsInOnce(round, driver, 'ride'); const t = Date.now(), all = Promise.all(riders.map((k) => getsInOnce(round, k, 'board'))); await sleep(1500); say('the driver asks', { round, place: where_, askedToGetInMsAgo: Date.now() - t, in: aboard() }); return { all }; };
     await allIn('the camp'); if (round === 1) say('inspect the full car', { answer: JSON.stringify(await run('Bo', 'inspect', id)).slice(0, 1500) });
     { const d = await drives(round, driver, 'Bombay Beach', 'Bombay Beach'); sum.push(count(round, d)); }
-    { const d = await drives(round, driver, 'the pier', 'the pier'); const c = nowCar(); await allOut(d, 'the pier', WISH); sum.push(count(round, d)); say('the car at the pier', { round, stands: [r1(c.x), r1(c.z)], fromTheWalkers: r1(off(c, WISH.Ada)) }); }
+    { const d = await drives(round, driver, 'the pier', 'the pier'); const c = nowCar(), was = sum[0]; await allOut(d, 'the pier', WISH); sum.push(count(round, d)); { const gap = r1((sum[1].goesFrom - was.goesTo) / 1000); check(gap < 10, `it stands ${gap} s between two goals`, round); } say('the car at the pier', { round, stands: [r1(c.x), r1(c.z)], fromTheWalkers: r1(off(c, WISH.Ada)) }); }
     await sleep(12_000);
     await run(driver, 'say', `${riders.join(' and ')}, I am driving back to the camp now, please get in.`);
-    await allIn('the pier');
-    { const d = await drives(round, driver, START.join(','), 'the camp'); await allOut(d, 'the camp', BESIDE); sum.push(count(round, d)); const c = nowCar(); check(off(c, START) < 8, `the car is back where it set off: ${r1(off(c, START))} m off`, round); }
+    const riding = await blindIn('the pier');
+    { const d = await drives(round, driver, START.join(','), 'the camp', true); await riding.all; await allOut(d, 'the camp', BESIDE); sum.push(count(round, d)); const c = nowCar(); check(off(c, START) < 8, `the car is back where it set off: ${r1(off(c, START))} m off`, round); }
     say(wrong.length === before ? 'ROUND PASSED' : 'ROUND FAILED', { round, driver, minutes: r1((Date.now() - began) / 60_000), driveSeconds: sum.map((s) => s.seconds), metres: sum.map((s) => s.metres), failed: wrong.slice(before) });
+  }
+  // nobody is told to get out while the car goes: where it was as each line came, by its own course
+  for (const k of NAMES) for (const e of heard[k].filter((x) => x.what === 'ride-stands')) {
+    const at = (ms) => placedOf(seen, Math.max(0, seen.findLastIndex((r) => r.until / 1000 - 500 <= ms)), ms * 1000), a = at(e.at - 600), b = at(e.at - 300), gone = Math.hypot(a.x - b.x, a.z - b.z);
+    check(gone < 0.05, `${k} was told that the car stands as it stood: it went ${Math.round(gone * 1000)} mm in the 300 ms before`, 'all');
   }
   writeFileSync(join(dir, 'record.json'), JSON.stringify({ car, bodies: Object.fromEntries(NAMES.map((k) => [k, seat[k].body])), sits }));
   await sleep(8000);   // the last records reach the history
