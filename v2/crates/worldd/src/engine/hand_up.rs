@@ -251,7 +251,9 @@ fn held_from(
         _ => {
             let others = near(0, 1);
             let alike = sizes[0] == sizes[1];
-            let pairs = ones.iter().flat_map(|i| others.iter().map(move |j| (*i, *j)));
+            let pairs = ones
+                .iter()
+                .flat_map(|i| others.iter().map(move |j| (*i, *j)));
             (pairs.filter(|(i, j)| (i < j || !alike) && apart((*i, 0), (*j, 1))))
                 .map(|(i, j)| weigh(vec![i, j]))
                 .min()?
@@ -600,7 +602,8 @@ impl Engine {
             });
             let (hands, above) = who.split_at_checked(crew)?;
             let (grips, theirs) = self.taken_at(goes)?;
-            let mut stands = [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, &others, step));
+            let mut stands =
+                [STAND_STEP, STAND_FINE].map(|step| Stands::on(b, goes, &others, step));
             let (_, got) = self.ways_in((tree, b), goes, (hands, under), |way| {
                 let mut all = stands.iter_mut();
                 all.find_map(|s| s.over(way, (&grips, &theirs), crew, above))
@@ -823,12 +826,23 @@ mod tests {
         let set = on(&floor, &sizes).expect("places for a part that slides 1.9 m");
         assert_eq!(set.len(), 3);
         let feet: Vec<Vec3> = set.iter().map(|k| floor[*k]).collect();
-        assert_eq!(w.held((&grips, &[0, 1]), 2, &feet, GRIP_REACH - SPARE), w.rests.len());
+        assert_eq!(
+            w.held((&grips, &[0, 1]), 2, &feet, GRIP_REACH - SPARE),
+            w.rests.len()
+        );
         for (i, a) in feet.iter().enumerate() {
-            assert!(feet[..i].iter().all(|b| off(*a, *b) >= i128::from(610 * MM).pow(2)));
+            assert!(
+                feet[..i]
+                    .iter()
+                    .all(|b| off(*a, *b) >= i128::from(610 * MM).pow(2))
+            );
         }
         assert_eq!(on(&floor, &sizes[..2]), None, "two lose it on the way");
-        assert_eq!(on(&cells(300), &sizes), None, "a floor that ends too far away");
+        assert_eq!(
+            on(&cells(300), &sizes),
+            None,
+            "a floor that ends too far away"
+        );
     }
 
     /// The nearest place beside comes first: to a side of the part's length before one as far beyond its end.
