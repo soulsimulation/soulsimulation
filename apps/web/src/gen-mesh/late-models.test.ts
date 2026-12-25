@@ -27,10 +27,10 @@ test('a world of nothing but later things: the card waits until the models of th
 });
 test('#10877: a model of the first view is on its way from its file until it stands, as a pool when equal ones are drawn as one', (t) => {
   const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(sha), file = () => new THREE.Group(), at = () => new THREE.Group(); page(t, [[a, 1e5], [b, 1e5], [c, 1e5]]); const coming = () => comingModels().map((m) => m.pool);
-  const place = at(), read = file(); modelRead(a, read, true); assert.deepEqual(coming(), [], 'nobody has said where'); modelPlace(a, place, true); assert.deepEqual(comingModels(), [{ root: read, at: place, pool: false }]);
-  modelPlace(a, at(), true); assert.deepEqual(comingModels(), [{ root: read, at: place, pool: true }]); assetShown(a); assert.deepEqual(coming(), [], 'it stands'); modelPlace(a, at(), true); modelRead(a, read, true); assert.deepEqual(coming(), []);
-  modelPlace(b, at(), true); modelPlace(b, at(), true); assert.deepEqual(coming(), [], 'its file is not read yet'); modelRead(b, file(), false); assert.deepEqual(coming(), [false], 'one that moves is drawn by itself');
-  modelPlace(d, at(), true); modelRead(d, file(), true); assert.deepEqual(coming(), [false], 'not one of the first view');
+  const BOX = [1, 1, 1], place = at(), read = file(); modelRead(a, read, true); assert.deepEqual(coming(), [], 'nobody has said where'); modelPlace(a, place, BOX, true); assert.deepEqual(comingModels(), [{ root: read, places: [{ at: place, box: BOX }], pool: false }]);
+  modelPlace(a, at(), BOX, true); assert.deepEqual(coming(), [true]); assetShown(a); assert.deepEqual(coming(), [], 'it stands'); modelPlace(a, at(), BOX, true); modelRead(a, read, true); assert.deepEqual(coming(), []);
+  modelPlace(b, at(), BOX, true); modelPlace(b, at(), BOX, true); assert.deepEqual(coming(), [], 'its file is not read yet'); modelRead(b, file(), false); assert.deepEqual(coming(), [false], 'one that moves is drawn by itself');
+  modelPlace(d, at(), BOX, true); modelRead(d, file(), true); assert.deepEqual(coming(), [false], 'not one of the first view');
   planEager({ entities: [] }, () => undefined, () => null); assert.deepEqual(coming(), [], 'another world');
 });
 test('things drawn before they are planned: their models load now, as the card waits for them', async (t) => {

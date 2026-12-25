@@ -70,7 +70,7 @@ const meshBuilder: MeshBuilder = {
       holder.userData.lodAsset = sha;
     };
     // VOCAB-MECH: GLBs outside the eager set load when the thing comes near the camera or in the background (lazy-assets.ts)
-    const load = (sha: string = make.asset, target: THREE.Object3D = holder) => { modelPlace(sha, target, GLB_INSTANCING && !b && !lookKey(ctx)); return loadAsset(sha).then((gltf) => {
+    const load = (sha: string = make.asset, target: THREE.Object3D = holder) => { modelPlace(sha, target, ctx.def.size.box, GLB_INSTANCING && !b && !lookKey(ctx)); return loadAsset(sha).then((gltf) => {
       kept.add(sha);
       if (gone) return;
       const loaded = instantiate(gltf, { box: ctx.def.size.box as [number, number, number] });

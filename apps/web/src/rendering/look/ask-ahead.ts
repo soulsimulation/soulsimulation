@@ -26,8 +26,8 @@ export type Ahead = { renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   dress: (m: THREE.Material, o: THREE.Object3D) => void;
   /** What the look will put on this thing in place of its own material with the first frame; null: nothing. */
   instead?: (m: THREE.Material, o: THREE.Object3D) => THREE.Material | null;
-  /** Models that will stand in the picture and do not yet: dressed as if they stood there. `forget` afterwards, for the look decides about them when they do. */
-  coming?: () => readonly { root: THREE.Object3D; at: THREE.Object3D; pool: boolean }[];
+  /** Models that do not stand yet: those that will be in the picture are dressed as if they stood there. `forget` afterwards, for the look decides about them when they do. */
+  coming?: () => readonly { root: THREE.Object3D; places: readonly { at: THREE.Object3D; box: readonly number[] }[]; pool: boolean }[];
   forget?: (m: THREE.Material) => void;
   /** Another number: the world has come to stand, and what was out of the picture before is looked at once more. */
   round?: () => number;
@@ -60,7 +60,10 @@ export async function askAhead({ renderer, scene, view, dress, going, instead = 
       for (const c of object.children) look(c);
     };
     look(scene);
-    for (const { root, at, pool } of coming()) root.traverse((o) => { const { material } = o as THREE.Mesh; if (!material || o.userData.shadowProxy) return; const object = pool ? inPool(o) : o; want(material, object, kindOf(object), 0, pool ? undefined : { root, at }); });
+    for (const { root, places, pool } of coming()) {
+      let away: number | null = null; for (const p of places) if ((away = awayAt(p.at, p.box, seen)) !== null) break; if (away === null) continue;
+      root.traverse((o) => { const { material } = o as THREE.Mesh; if (!material || o.userData.shadowProxy) return; const object = pool ? inPool(o) : o; want(material, object, kindOf(object), away!, pool ? undefined : { root, at: places[0].at }); });
+    }
     // the lights and the rest of the scene go into every program: only when they were the same twice running is anything asked for
     if (now !== under) { under = now; asked = new WeakMap(); continue; }
     todo.sort((a, b) => a.away - b.away); const until = performance.now() + TURN_MS;
@@ -90,16 +93,18 @@ function picture(camera: THREE.Camera): Picture {
 const ball = new THREE.Sphere(), at = new THREE.Vector3(), one = new THREE.Matrix4();
 /** Read only. three's own way to ask for a thing's size keeps the answer for good, and this one is still being built: it would be left out of a
  *  picture later. And what three last worked out for the place of a thing that was moved while frozen is out of date. */
-function awayFrom(object: THREE.Object3D, { sides, eye }: Picture): number | null {
+function awayFrom(object: THREE.Object3D, seen: Picture): number | null {
   const { isInstancedMesh, count, instanceMatrix, geometry, frustumCulled } = object as THREE.InstancedMesh, size = geometry && sizeOf(geometry); if (!size) return null;
-  const place = placeOf(object), here = () => {
-    if (!(ball.radius > 0) || !sides.every((p) => p.distanceToPoint(ball.center) >= -ball.radius - MARGIN_M)) return null;
-    return Math.max(0, ball.center.distanceTo(eye) - ball.radius);
-  };
+  const place = placeOf(object), here = () => awayOf(ball, seen);
   if (!isInstancedMesh) { ball.copy(size).applyMatrix4(place); return frustumCulled ? here() : 0; }
   for (let i = 0; i < count; i++) { ball.copy(size).applyMatrix4(one.fromArray(instanceMatrix.array, i * 16).premultiply(place)); const away = here(); if (away !== null) return away; }
   return null;
 }
+function awayOf({ center, radius }: THREE.Sphere, { sides, eye }: Picture): number | null {
+  return radius > 0 && sides.every((p) => p.distanceToPoint(center) >= -radius - MARGIN_M) ? Math.max(0, center.distanceTo(eye) - radius) : null;
+}
+/** A box that will stand here, on its base. */
+const awayAt = (where: THREE.Object3D, [w, h, d]: readonly number[], seen: Picture) => awayOf(ball.set(at.set(0, h / 2, 0), Math.hypot(w, h, d) / 2).applyMatrix4(placeOf(where)), seen);
 function placeOf(object: THREE.Object3D): THREE.Matrix4 {
   const m = new THREE.Matrix4(); for (let o: THREE.Object3D | null = object; o; o = o.parent) m.premultiply(o.matrixAutoUpdate ? one.compose(o.position, o.quaternion, o.scale) : o.matrix); return m;
 }

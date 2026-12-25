@@ -171,15 +171,17 @@ if (typeof window !== 'undefined') (window as unknown as { __arrivalGate?: unkno
 export function assetShown(sha: string) { stands.add(sha); coming.delete(sha); const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
 /** #10877: the models of the first view between their file and their place: the file is read, its pictures are still on their way to the graphics card, a
  *  few a frame, and only then does the model stand in the world. The look asks for their programs meanwhile (rendering/look/ask-ahead.ts). */
-type Coming = { root: THREE.Object3D | null; /** Where the first of them will stand. */ at: THREE.Object3D | null; places: number; shares: boolean };
+/** Where one will stand, and how large it will be there: width, height, depth. */
+export type ModelPlace = { at: THREE.Object3D; box: readonly number[] };
+type Coming = { root: THREE.Object3D | null; places: ModelPlace[]; shares: boolean };
 const coming = new Map<string, Coming>();
-const comes = (sha: string) => { if (!covered() || !eager?.has(sha) || stands.has(sha)) return null; let c = coming.get(sha); if (!c) coming.set(sha, c = { root: null, at: null, places: 0, shares: true }); return c; };
-/** A thing waits for this file, at this place; `shares`: equal ones are drawn as one pool (glb-instances.ts). */
-export function modelPlace(sha: string, at: THREE.Object3D, shares: boolean) { const c = comes(sha); if (c) { c.at ??= at; c.places++; c.shares &&= shares; } }
+const comes = (sha: string) => { if (!covered() || !eager?.has(sha) || stands.has(sha)) return null; let c = coming.get(sha); if (!c) coming.set(sha, c = { root: null, places: [], shares: true }); return c; };
+/** A thing waits for this file; `shares`: equal ones are drawn as one pool (glb-instances.ts). */
+export function modelPlace(sha: string, at: THREE.Object3D, box: readonly number[], shares: boolean) { const c = comes(sha); if (c) { c.places.push({ at, box }); c.shares &&= shares; } }
 /** Its file is read. */
 export function modelRead(sha: string, root: THREE.Object3D, shares: boolean) { const c = comes(sha); if (c) { c.root = root; c.shares &&= shares; } }
 /** Those of which both are known. `pool`: drawn as one, for it stands in more than one place. */
-export const comingModels = (): { root: THREE.Object3D; at: THREE.Object3D; pool: boolean }[] => covered() ? [...coming.values()].flatMap(({ root, at, places, shares }) => root && at ? [{ root, at, pool: shares && places > 1 }] : []) : [];
+export const comingModels = (): { root: THREE.Object3D; places: readonly ModelPlace[]; pool: boolean }[] => covered() ? [...coming.values()].flatMap(({ root, places, shares }) => root && places.length ? [{ root, places, pool: shares && places.length > 1 }] : []) : [];
 /** Whether the card still covers the world (never longer than it may wait at all, for a page that has none). */
 export const covered = () => LAZY && !cardGone && performance.now() < gateUntil;
 /** Whether it may wait for more (planLate). */
