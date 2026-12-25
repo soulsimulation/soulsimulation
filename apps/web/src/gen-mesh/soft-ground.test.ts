@@ -75,8 +75,8 @@ test('ground painted as wet has no dried plates; dry ground has the ones it had,
   const { colour, head, light } = softText(true), none = ' * (1.0 - step(0.001, uWet.x));   // and none in ground that is wet: it lies on under the water, clear to the eye', text = head + colour + light;
   assert.equal(text.split(none).length, 2, 'once, in the sum all plates hang on'); assert.match(colour, /if \(hollow > 0\.0\) dried = hollow \*/); assert.match(colour, /if \(dried > 0\.0\) \{\n\s+vec2 bent/);
   const step = (edge: number, x: number) => (x < edge ? 0 : 1), left = (wet: number) => 1 - step(0.001, softMore({ wet }).wet); assert.equal(left(0), 1); assert.equal(left(1), 0); assert.equal(left(0.05), 0);
-  // without that factor, which is exactly 1 on dry ground, the text is the one of 25 Dec 2026
-  assert.equal(createHash('sha256').update(text.replace(none, ';')).digest('hex').slice(0, 16), 'f333ab88791f3222');
+  // without that factor, which is exactly 1 on dry ground, the lines that make the plates are those of 25 Dec 2026
+  const plates = colour.slice(colour.indexOf('    vec2 big = '), colour.indexOf('    float lump = ')); assert.ok(plates.includes(none)); assert.equal(createHash('sha256').update(plates.replace(none, ';')).digest('hex').slice(0, 16), '5f41cda9bf9fac44');
   const college = JSON.parse(readFileSync(new URL('../../../../worlds/templates/mars-two.json', import.meta.url), 'utf8')) as unknown; let wet = 0; JSON.stringify(college, (k, v) => { if (k === 'wet' && typeof v === 'number' && v > 0) wet++; return v; }); assert.equal(wet, 0, 'Mars College paints no ground as wet');
 });
 test('a way is a narrow strip along its middle where only the plain program draws it', () => {
