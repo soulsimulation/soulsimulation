@@ -265,7 +265,8 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   gBase = mix( gBase, gSand * 0.80, strewn * 0.62 );
   if ( dry > 0.0 ) { // plates of slightly different tone, dark in the gaps; blown sand lies in the gaps of some
     float gap = smoothstep( 0.55, 0.12, crust.z ), filled = smoothstep( 0.30, 0.70, 0.6 * gDark + 0.9 * ( fine.z - 0.5 ) + 0.7 * ( soft.z - 0.5 ) + 0.18 );
-    gLight *= mix( 1.0, ( 0.93 + 0.16 * crust.w ) * ( 1.0 - 0.50 * gap * ( 1.0 - 0.8 * filled ) ), split );
+    groundTouch = max( groundTouch, 0.85 * split * gap * ( 1.0 - 0.5 * filled ) * smoothstep( 0.65, 0.25, uGroundSun.y ) ); // a low sun does not reach down into them
+    gLight *= mix( 1.0, ( 0.93 + 0.16 * crust.w ) * ( 1.0 - 0.55 * gap * ( 1.0 - 0.8 * filled ) ), split );
     gLight *= mix( 1.0, ( 0.94 + 0.12 * broad.w ) * ( 1.0 - 0.22 * smoothstep( 0.55, 0.12, broad.z ) ), 1.0 - filled );
     gBase *= mix( vec3( 1.0 + 0.14 * dry ), vec3( 0.82, 0.79, 0.76 ), damp ); // the dry crust is a little paler than the whole, which keeps its brightness
   }
