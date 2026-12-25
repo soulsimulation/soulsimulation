@@ -2744,7 +2744,7 @@ impl Bodies {
     /// [`HELD_BESIDE_MM`] of the point, on ground from which its walk may reach that one's place (`View::stand_reached`).
     /// Asked of that place and not of the point: by a counter or a wall nobody can stand on the point itself, and
     /// whoever was sent there stands a little off it.
-    fn beside_taken(&self, body: Id, node: Id, p: Vec3) -> bool {
+    fn beside_taken(&mut self, body: Id, node: Id, p: Vec3) -> bool {
         self.gap_to(body, node, p)
             .is_some_and(|mm| mm <= HELD_BESIDE_MM)
             && self
