@@ -1254,7 +1254,7 @@ fn a_decks_tread_grown_back_inside_a_fence_equals_the_whole() {
 }
 
 /// The effects of `parts` as one part, numbered in turn from the zone's next sequence.
-fn together<const N: usize>(t: &Town, parts: [Part; N]) -> Part {
+fn together(t: &Town, parts: impl IntoIterator<Item = Part>) -> Part {
     let mut parts = parts.into_iter();
     let mut all = parts.next().expect("a part");
     all.effects.extend(parts.flat_map(|p| p.effects));
@@ -2311,12 +2311,14 @@ fn groups_of_things_taken_away_and_brought_back_equal_the_whole() {
             }
             let pick: Vec<Id> = pick.into_iter().collect();
             let again = all_placed_again(&t, &pick);
-            let gone = pick.iter().map(|&node| Change::Remove { node }).collect();
-            for (what, changes) in [("taken away", gone), ("brought back", again)] {
-                let p = part(&t, changes);
+            let gone = |&node: &Id| part_on(&t, node, vec![Change::Remove { node }]);
+            let gone = together(&t, pick.iter().map(gone));
+            for (what, p) in [("taken away", Some(gone)), ("brought back", None)] {
+                let p = p.unwrap_or_else(|| part(&t, again.clone()));
                 let (whole, why, ms) = apply(&mut t, &p);
                 local += usize::from(!whole);
-                let d = differences(&mut t, &mut whole_of(&t), 60);
+                let mut anew = whole_of(&t);
+                let d = differences(&mut t, &mut anew, 60);
                 println!(
                     "{world} {round}: {many} {} {what} in {ms:.0} ms, whole: {why:?}, {} differences",
                     if spread { "all over" } else { "about one place" },

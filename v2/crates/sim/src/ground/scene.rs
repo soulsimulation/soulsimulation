@@ -1056,6 +1056,13 @@ impl Terrain {
         ))
     }
 
+    /// The tops it carries whose bounds may come into the box `b` (µm), in their one order: each one's height and its
+    /// outline.
+    pub(super) fn tops_by(&self, b: [i64; 4]) -> impl Iterator<Item = (i64, &[Xz])> {
+        let near = self.tops.grid.near(b).into_iter();
+        near.map(|k| (self.tops.list[k].1, &self.tops.list[k].0[..]))
+    }
+
     /// Whether `other` carries the same tops (its tiles aside).
     pub fn same_tops(&self, other: &Terrain) -> bool {
         self.tops == other.tops

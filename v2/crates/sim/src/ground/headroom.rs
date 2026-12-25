@@ -20,7 +20,7 @@ const BAND: i64 = BODY_HIGH * 1000;
 /// every body released (the tallest, with what it floats at, about 3 m). What hangs there takes nothing from the
 /// square, and only a head higher than this asks for it ([`Headroom::roofs`]). Before, each roof's outline was laid over
 /// every top under it for each body size, most of what an edit's cut took.
-const HIGH: i64 = 4_000_000;
+pub(super) const HIGH: i64 = 4_000_000;
 
 #[derive(Debug)]
 struct Limit {
@@ -41,11 +41,24 @@ impl Limit {
 
 /// A top a body stands on under what hangs over it: its height (µm), its outline and the bounds a solid's outline
 /// over it may reach ([`over`]).
-#[derive(Debug)]
 struct Top {
     y: i64,
     ring: Vec<P>,
     bounds: [i32; 4],
+}
+
+impl Top {
+    /// The top of outline `ring` (µm) at `y`; none for an outline of no area.
+    fn of(y: i64, ring: &[Xz]) -> Result<Option<Top>, String> {
+        let on = |p: &Xz| on_grid(&Quat::IDENTITY, &Turn::NONE, *p);
+        let ring = ccw(ring.iter().map(on).collect::<Result<Vec<_>, _>>()?);
+        if ring.len() < 3 {
+            return Ok(None);
+        }
+        let [x, z, u, v] = bounds(&ring);
+        let bounds = [x - 4, z - 4, u + 4, v + 4];
+        Ok(Some(Top { y, ring, bounds }))
+    }
 }
 
 /// One square's limits. With each, whether the square's ground is cut round the solid's whole outline
@@ -58,8 +71,6 @@ pub(crate) struct Headroom(
     BTreeMap<Square, Arc<Here>>,
     BTreeMap<Square, Arc<Lying>>,
     BTreeMap<Square, Arc<Standing>>,
-    /// The tops of each square that holds a limit read against its terrain in part, for [`Headroom::roofs`].
-    BTreeMap<Square, Arc<Vec<Arc<Top>>>>,
 );
 
 /// The outlines (µm) of the things lying loose on one square, within a stride's height.
@@ -214,30 +225,20 @@ impl Headroom {
                 Arc::make_mut(out.1.entry(sq).or_default()).push(solid.ring);
             }
         }
-        let mut faces: Vec<Arc<Top>> = Vec::new();
+        let mut faces: Vec<Top> = Vec::new();
         let mut nearby: BTreeMap<Square, Vec<usize>> = BTreeMap::new();
         if s.terrain.is_some() {
             for top in s.tops.iter().chain(&s.covers) {
-                let ring = ccw(top
-                    .ring
-                    .iter()
-                    .map(|p| on_grid(&Quat::IDENTITY, &Turn::NONE, *p))
-                    .collect::<Result<Vec<_>, _>>()?);
-                if ring.len() < 3 {
+                let Some(top) = Top::of(top.y, &top.ring)? else {
                     continue;
-                }
-                let [x, z, u, v] = bounds(&ring);
-                let bb = [x - 4, z - 4, u + 4, v + 4];
+                };
                 // Past the bounds by more than the rounding of an outline over the top ([`over`]), so that every
                 // top whose overlay reaches a square is found from that square.
-                for sq in squares([x - 12, z - 12, u + 12, v + 12]) {
+                let [x, z, u, v] = top.bounds;
+                for sq in squares([x - 8, z - 8, u + 8, v + 8]) {
                     nearby.entry(sq).or_default().push(faces.len());
                 }
-                faces.push(Arc::new(Top {
-                    y: top.y,
-                    ring,
-                    bounds: bb,
-                }));
+                faces.push(top);
             }
         }
         // The lowest ground under each square, read once.
@@ -332,28 +333,31 @@ impl Headroom {
         crate::laps::n("# overlays empty", done.values().filter(|v| v.is_empty()).count());
         crate::laps::n("# solids", boxes.len());
         crate::laps::n("# tops", faces.len());
-        for (sq, limits) in &out.0 {
-            let in_part = |(limit, whole): &(Arc<Limit>, bool)| limit.terrain && !whole;
-            if limits.iter().any(in_part)
-                && let Some(near) = nearby.get(sq)
-            {
-                let tops = near.iter().map(|&k| Arc::clone(&faces[k])).collect();
-                out.3.insert(*sq, Arc::new(tops));
-            }
-        }
         Ok(out)
     }
 
-    /// The limits of `sq` over its tops, from `from` (µm) over one up to `height`, that meet `bb` (µm): what
-    /// [`Headroom::prepare`] left out, worked out for a head that reaches so high, as it would have been there.
-    fn roofs(&self, sq: Square, bb: [i64; 4], from: i64, height: i64) -> Vec<Limit> {
+    /// The limits of `sq` over the tops `t` carries ([`Terrain::with_tops`]), from `from` (µm) over one up to
+    /// `height`, that meet `bb` (µm): what [`Headroom::prepare`] left out, worked out for a head that reaches so high,
+    /// as it would have been there.
+    fn roofs(
+        &self,
+        t: Option<&Terrain>,
+        sq: Square,
+        bb: [i64; 4],
+        (from, height): (i64, i64),
+    ) -> Vec<Limit> {
         let mut out = Vec::new();
         if height <= from {
             return out;
         }
-        let (Some(limits), Some(tops)) = (self.0.get(&sq), self.3.get(&sq)) else {
+        let (Some(limits), Some(t)) = (self.0.get(&sq), t) else {
             return out;
         };
+        let about = [bb[0] - 12_000, bb[1] - 12_000, bb[2] + 12_000, bb[3] + 12_000];
+        let near = t.tops_by(about);
+        let tops: Vec<Top> = near
+            .filter_map(|(y, ring)| Top::of(y, ring).ok().flatten())
+            .collect();
         let um = |b: [i32; 4]| b.map(|x| i64::from(x) * 1000);
         for (limit, whole) in limits.iter() {
             if *whole || !limit.terrain || overlap(bb, um(limit.bounds)).is_none() {
@@ -398,11 +402,6 @@ impl Headroom {
             self.2.insert(sq, Arc::clone(standing));
         } else {
             self.2.remove(&sq);
-        }
-        if let Some(tops) = source.3.get(&sq) {
-            self.3.insert(sq, Arc::clone(tops));
-        } else {
-            self.3.remove(&sq);
         }
     }
 
@@ -524,7 +523,7 @@ impl Headroom {
                     out.push(limit.ring.iter().map(um).collect());
                 }
             }
-            for limit in self.roofs(sq, here, HIGH, height) {
+            for limit in self.roofs(t, sq, here, (HIGH, height)) {
                 if overlap(here, limit.bounds.map(|x| i64::from(x) * 1000)).is_some() {
                     out.push(limit.ring.iter().map(um).collect());
                 }
@@ -584,7 +583,7 @@ impl Headroom {
                     return false;
                 }
             }
-            for limit in self.roofs(sq, line, HIGH, height) {
+            for limit in self.roofs(t, sq, line, (HIGH, height)) {
                 if overlap(line, limit.bounds.map(|x| i64::from(x) * 1000)).is_some()
                     && crosses(&limit.ring, a, b)
                 {
@@ -702,12 +701,12 @@ mod tests {
     }
 
     /// Every limit of each square, by its text, with what hangs `high` or more over a top worked out.
-    fn all(h: &Headroom, high: i64) -> BTreeMap<Square, BTreeSet<String>> {
+    fn all(h: &Headroom, t: Option<&Terrain>, high: i64) -> BTreeMap<Square, BTreeSet<String>> {
         let everywhere = [-(1 << 50), -(1 << 50), 1 << 50, 1 << 50];
         h.0.iter()
             .map(|(&sq, limits)| {
                 let kept = limits.iter().map(|(l, whole)| format!("{l:?} {whole}"));
-                let asked = h.roofs(sq, everywhere, high, i64::MAX);
+                let asked = h.roofs(t, sq, everywhere, (high, i64::MAX));
                 let asked = asked.iter().map(|l| format!("{l:?} false"));
                 (sq, kept.chain(asked).collect())
             })
@@ -717,12 +716,16 @@ mod tests {
     fn same(s: &Scene, radius: i64, what: &str) -> (Headroom, Headroom, Option<Terrain>) {
         let g = super::super::prepare(s, radius, Turn::NONE).expect("the ground is prepared");
         let full = Headroom::prepare_to(s, &g.boxes, None, i64::MAX).expect("in full");
-        let (kept, asked) = (all(&full, i64::MAX), all(&g.headroom, HIGH));
+        // As an asker holds it: the terrain with the tops over it.
+        let tops: Vec<_> = s.covers.iter().chain(&s.tops).cloned().collect();
+        let t = s.terrain.as_ref().map(|t| t.with_tops(&tops));
+        let kept = all(&full, t.as_ref(), i64::MAX);
+        let asked = all(&g.headroom, t.as_ref(), HIGH);
         assert!(kept.keys().eq(asked.keys()), "{what}: the same squares");
         for (sq, limits) in &kept {
             assert_eq!(limits, &asked[sq], "{what}: square {sq:?}");
         }
-        (g.headroom, full, s.terrain.clone())
+        (g.headroom, full, t)
     }
 
     /// #10130: with what hangs far over a top left to who asks, a square has the limits it had with all of them worked

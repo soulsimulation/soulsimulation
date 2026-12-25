@@ -30,7 +30,7 @@ use super::scene::{
     TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges, kind_of, looks_about, may_fill,
     ring_mm, span_of, surfaces_held, um, xform_to,
 };
-use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
+use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, jambs, prepare_on};
 use replica::ids::Id;
 use replica::pose::Vec3;
 use replica::tree::{Handle, Tree};
@@ -450,6 +450,7 @@ fn roofed(
             };
             // Where the ground lies nowhere far enough under it no body stands under it.
             if s.y1 > c.y
+                && s.y0 - c.y < super::headroom::HIGH
                 && meets(&b, &bb)
                 && own.iter().any(|o| meets(&grow(*o, SQUARE * 1000), &b))
                 && terrain.lowest(b) <= s.y0 - BODY_HIGH * 1000
@@ -1129,8 +1130,8 @@ impl Index {
                 terrain_at,
             });
         }
-        // Each change, grown, and with each doorway near it (a box beside one sets its depth), as the squares it meets
-        // (least i, least j, most i, most j). Changes that share a square are cut together, from one scene of the box
+        // Each change, grown, with each doorway near it that reads otherwise for it (a box beside one sets its depth, one
+        // in its passage its width), as the squares they meet (least i, least j, most i, most j). Changes that share a square are cut together, from one scene of the box
         // about them; changes apart are cut apart. The squares that no change meets are left as they are, between two
         // changes (#5216) and beside a long one (#10541).
         drop(lp);
@@ -1139,36 +1140,40 @@ impl Index {
         let sq = SQUARE * 1000;
         type Group = ([i64; 4], BTreeSet<(i64, i64)>);
         let mut groups: Vec<Group> = Vec::new();
-        {
-            let mut alone: BTreeSet<(i64, i64)> = BTreeSet::new();
-            let mut bare: BTreeSet<(i64, i64)> = BTreeSet::new();
-            for bb in &changed_bbs {
-                let own = grow(*bb, affect(radius));
-                let mut put = |b: [i64; 4], bare: Option<&mut BTreeSet<(i64, i64)>>| {
-                    let [i0, j0, i1, j1] = b.map(|v| v.div_euclid(sq));
-                    let all: Vec<_> = (j0..=j1).flat_map(|j| (i0..=i1).map(move |i| (j, i))).collect();
-                    alone.extend(all.iter().copied());
-                    if let Some(b) = bare { b.extend(all); }
-                };
-                put(own, Some(&mut bare));
-                for d in &doors {
-                    let b = door_bb(d);
-                    if meets(&b, &own) { put(b, None); }
-                }
-            }
-            crate::laps::n("squares with doors apart", alone.len());
-            crate::laps::n("squares with no doors", bare.len());
-            crate::laps::n("changed boxes", changed_bbs.len());
+        // Whether each doorway reads otherwise, asked once and only of one near a change (#10130): most doorways of a
+        // street stand near what changed and read as they did, and then no square of theirs is another for it.
+        let mut was: BTreeMap<Id, Vec<&Doorway>> = BTreeMap::new();
+        let old = self.parts.values().flat_map(|p| &p.scene.doorways);
+        for d in old.chain(self.gates.iter()) {
+            was.entry(d.link).or_default().push(d);
         }
+        let read = |of: &Index, d: &Doorway| {
+            let about = grow(door_bb(d), affect(radius));
+            let near = |b: &Option<[i64; 4]>| b.is_some_and(|b| meets(&b, &about));
+            let parts = of.parts.values().filter(|p| near(&p.bb));
+            let boxes = parts.flat_map(|p| &p.scene.solids);
+            let boxes = boxes.filter(|b| near(&ring_bounds(&b.ring)));
+            jambs(d, of.terrain.as_deref(), boxes, radius).ok()
+        };
+        let otherwise = |d: &Doorway| {
+            let stood = was.get(&d.link).is_some_and(|w| w.contains(&d));
+            let (a, b) = (read(self, d), read(&index, d));
+            !stood || a.is_none() || a != b
+        };
+        let mut asked: Vec<Option<bool>> = vec![None; doors.len()];
         for bb in changed_bbs {
             let own = grow(bb, affect(radius));
-            // A doorway's depth is set by the boxes beside it, so the change reaches as far as each one it comes near,
-            // and no farther: not on from that one to the next along a street of them (#10130).
-            let near = doors.iter().map(door_bb).filter(|b| meets(b, &own));
+            let mut of = vec![own];
+            for (d, asked) in doors.iter().zip(&mut asked) {
+                let b = door_bb(d);
+                if meets(&b, &own) && *asked.get_or_insert_with(|| otherwise(d)) {
+                    of.push(b);
+                }
+            }
             let mut met: BTreeSet<(i64, i64)> = BTreeSet::new();
-            for b in std::iter::once(own).chain(near) {
+            for b in of {
                 // By row, then along it, as they are cut.
-                let [i0, j0, i1, j1] = join(Some(own), b).map(|v| v.div_euclid(sq));
+                let [i0, j0, i1, j1] = b.map(|v| v.div_euclid(sq));
                 met.extend((j0..=j1).flat_map(|j| (i0..=i1).map(move |i| (j, i))));
             }
             let held = |g, &(j, i): &(i64, i64)| Some(join(g, [i, j, i, j]));

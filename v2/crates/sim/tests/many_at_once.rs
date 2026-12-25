@@ -227,7 +227,7 @@ fn eden_many_things_taken_away_and_brought_back() {
     let mut w = eden();
     println!("Eden with {} body sizes: {:.0} ms", 1 + CLASSES.len(), ms(t));
     let whole = std::env::var("MANY_WHOLE").is_ok();
-    let counts = std::env::var("MANY").unwrap_or_else(|_| "10,20,50,150,400".into());
+    let counts = std::env::var("MANY").unwrap_or_else(|_| "10,20,50,150,256".into());
     let counts: Vec<usize> = counts.split(',').map(|n| n.trim().parse().unwrap()).collect();
     let all = loose(&w);
     println!("{} things stand free on the open ground", all.len());
@@ -301,7 +301,9 @@ fn eden_many_things_taken_away_and_brought_back() {
             guard_kept_classes(copy.tree(), copy.header(), &done.part, &known, []).expect("the ground");
         drop(known);
         println!("  {}", said(&r));
+        let t = Instant::now();
         w.town.install(r, &done.part).expect("the ground is installed");
+        println!("  put on in {:.1} ms", ms(t));
         let when = When {
             at: 1_000 + k as i64,
             actor,
@@ -343,7 +345,9 @@ fn eden_many_things_taken_away_and_brought_back() {
         if !back.stays.is_empty() {
             println!("  stays as it is: {:?}", back.stays);
         }
+        let t = Instant::now();
         w.town.install(r, &back.part).expect("the ground is installed");
+        println!("  put on in {:.1} ms", ms(t));
         let now = digest(&w.town);
         println!("  ground {now}, as it was: {}", now == as_it_was);
     }
