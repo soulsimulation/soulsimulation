@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { TILE_M } from '@souls/ground';
 import type { WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
+import { edgePaint } from './areas.mesh.ts';
 import { terrainColorFor } from './ground-palette.ts';
 import { isBare } from './playa-mottle.ts';
 import { AIR_CAP_M, seaMurk, waterMaterial, waterMesh } from './water.ts';
@@ -268,11 +269,11 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   // ever longer steps to beyond the horizon, each place there the mean of a few round it
   {
     const ROWS = K + Math.ceil(Math.log(LAND_TO_M / R) / Math.log(WIDER)) + 1, FIRST = 24, FAR_ROWS = ROWS - FIRST * 3 / 4;   // the ring's nearest rows are seen from outside only: one in four
-    const b = new Buf(), far = new Buf();
+    const b = new Buf(), far = new Buf(), painted = edgePaint(m);
     for (let s = 0; s <= SEG; s++) {
       const a = (s / SEG) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a), d0 = edge(a), span = Math.max(50, R - d0);
       const ex = cx + ca * (d0 - 0.5), ez = cz + sa * (d0 - 0.5), hEdge = m.terrain.sample(ex, ez);
-      terrainColor(tc, hEdge, m.terrain.slope(ex, ez), base, ex, ez); const cEdge: RGB = [tc.r, tc.g, tc.b];
+      terrainColor(tc, hEdge, m.terrain.slope(ex, ez), base, ex, ez); const cEdge: RGB = painted?.(ex, ez) ?? [tc.r, tc.g, tc.b];
       for (let k = 0; k <= K; k++) {
         const r = d0 + (span * (Math.pow(q, k) - 1)) / (qK - 1), x = cx + ca * r, z = cz + sa * r, out = r - d0;
         const step = (span * (q - 1) * Math.pow(q, k)) / (qK - 1);

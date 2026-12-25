@@ -277,3 +277,15 @@ test('sky, foot of the mountains, land, ways and ranges stand apart in steps of 
     } finally { SKY_DEPTH.value = skyDepth(2400); }
   }
 });
+
+test('the far land begins in the colour of the paint that reaches the world\'s edge, and in the ground\'s own where none does (#10677)', () => {
+  const far = { ground: '#93612f', mottle: 0, areas: [], strips: [], roads: [], sea: null }, plain = world(1200, far), painted = world(1200, far);
+  const lay = (area: number[][], params: Record<string, unknown>) => { const r = applyBatch(painted, { ops: [{ op: 'place', def: 'core/ground-paint@1', shape: { area }, params: { material: 'sand', edge: 0, stripes: false, ...params } }] } as never, 'god', 2); assert.equal(r.result.accepted, true, JSON.stringify(r.result)); };
+  lay([[-603, -603], [0, -603], [0, 603], [-603, 603]], { color: '#a67847' });          // the west half, up to the edge and past it
+  lay([[100, -590], [590, -590], [590, 590], [100, 590]], { color: '#203040' });         // ends 10 m before the edge: no matter out there
+  const ring = (w: WorldModel) => { const g = (build(w, 'far-land/1').obj.getObjectByName('far land: ground') as THREE.Mesh).geometry, p = g.attributes.position, c = g.attributes.color, out: [number, number, number[]][] = []; for (let i = 0; i < p.count; i++) if (Math.abs(Math.max(Math.abs(p.getX(i)), Math.abs(p.getZ(i))) - 640) < 0.01) out.push([p.getX(i), p.getZ(i), [c.getX(i), c.getY(i), c.getZ(i)]]); return out; };
+  const was = ring(plain), now = ring(painted), paint = new THREE.Color('#a67847').toArray(); assert.ok(now.length >= 300, `${now.length}`); let west = 0;
+  const level = (v: number) => new THREE.Color(v, v, v).convertLinearToSRGB().r * 255, apart = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(level(v) - level(b[i]))));
+  now.forEach(([x, , c], i) => { if (x < -5) { west++; assert.ok(apart(c, paint) < 3, `${x}: ${c.map(level)}`); assert.ok(apart(was[i][2], paint) > 20, 'this test tells the two apart'); } else if (x > 5) assert.deepEqual(c, was[i][2]); });
+  assert.ok(west > 100);
+});
