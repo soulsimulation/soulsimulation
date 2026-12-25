@@ -4462,6 +4462,8 @@ mod undo_after;
 mod undo_first;
 #[path = "edit_served/undo_named.rs"]
 mod undo_named;
+#[path = "edit_served/undo_shaped.rs"]
+mod undo_shaped;
 #[path = "edit_served/undo_places.rs"]
 mod undo_places;
 
