@@ -3471,9 +3471,9 @@ fn a_large_sit_is_not_stood_beside_its_exit_across_a_cut() {
     assert_eq!(w.slots.holder(w.chair), Some(b), "its place held");
 }
 
-/// A landing with room for one (a board over water, 1 m behind the seat) and another body there, standing or on its way
-/// down to it: the rise is refused, says who that is and what to do next, and the body stays seated. Once the other is
-/// gone, asked again, it climbs out.
+/// #10586: a landing with room for one (a board over water, 1 m behind the seat) and another body there, standing or
+/// on its way down to it: the rise is refused, says who that is and what to do next, and the body stays seated. Once
+/// the other is gone, asked again, it climbs out.
 #[test]
 fn a_rise_kept_by_another_body_says_who_and_what_to_do() {
     let frame = Frame {

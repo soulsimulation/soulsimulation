@@ -797,9 +797,9 @@ fn place_at(thing: Id, floor: Id, at: (i64, i64)) -> PlaceAt {
     }
 }
 
-/// A seat whose only landing is a board with room for one (a boat's at its steps), and another body standing on it: the
-/// rise is answered with who keeps it there and what to do next, a body its Soul may not be told of as "somebody". Once
-/// that one is gone, asked again, it stands on the board.
+/// #10586: a seat whose only landing is a board with room for one (a boat's at its steps), and another body standing
+/// on it: the rise is answered with who keeps it there and what to do next, a body its Soul may not be told of as
+/// "somebody". Once that one is gone, asked again, it stands on the board.
 #[test]
 fn a_rise_kept_by_another_body_is_answered_with_who_and_what_to_do() {
     for hidden in [false, true] {

@@ -3252,8 +3252,8 @@ impl Bodies {
     /// [`Closed::tells_of`]: crate::closed::Closed::tells_of
     fn told_to(&self, tree: &Tree, body: Id, r: &Refusal) -> Refusal {
         let detail = crate::closed::said_as(&r.detail, &mut |scope, n| {
-            let mut said = (self.runner.controller.ids())
-                .filter(|id| crate::closed::is_said(id, scope, n));
+            let mut said =
+                (self.runner.controller.ids()).filter(|id| crate::closed::is_said(id, scope, n));
             said.any(|id| !self.closed.tells_of(tree, id, Some(body)))
                 .then_some("somebody")
         });
