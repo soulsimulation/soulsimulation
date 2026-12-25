@@ -720,7 +720,7 @@ impl Engine {
             near,
             about: Vec::new(),
             from: Some((from.at, make.reach() + 1_000_000)),
-            roads: roads_on(&town.tree, town.ground).into(),
+            roads: Arc::default(),
         })
     }
 
@@ -1612,6 +1612,7 @@ impl Engine {
         match self.ground_for(town, id, &d.going.make, from) {
             Ok(mut ground) if !self.road.off => {
                 ground.about = self.standing_about(live, c, id, town, now);
+                ground.roads = roads_on(&town.tree, town.ground).into();
                 let seek = Search::new(ground, d.going.make.clone(), from, to);
                 self.road.ask(id, intent, (from, to), seek);
                 d.looks = Looks::Out(intent);
@@ -2015,6 +2016,7 @@ impl Engine {
             if stands || onward.is_some() && !on {
                 let mut ground = self.ground_for(town, id, &driven.make, from)?;
                 ground.about = self.standing_about(live, c, id, town, now);
+                ground.roads = roads_on(&town.tree, town.ground).into();
                 // They got on where it set off, not at the end of its way: there they step off as anywhere.
                 if let Some(d) = self.road.on.get(&id) {
                     ground.from = d.ground.from;
