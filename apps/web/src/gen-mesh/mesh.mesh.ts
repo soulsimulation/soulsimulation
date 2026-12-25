@@ -58,7 +58,7 @@ const meshBuilder: MeshBuilder = {
     // one for the current distance is visible. A model loads the first time it is wanted; until it is in, the other
     // stays shown. One-model defs add their model straight to the holder, as before.
     const variants = new Map<string, { root: THREE.Object3D; inst?: ModelInstance; failed?: boolean }>();
-    let wanted = make.asset, clipHooked = false;
+    let wanted = make.asset, clipHooked = false, share: (() => void) | undefined;
     const show = () => {
       const v = variants.get(wanted); if (!v || (!v.inst && !v.failed)) return;   // keep the shown one until this one is in
       if (v.inst) inst = v.inst;
@@ -78,7 +78,7 @@ const meshBuilder: MeshBuilder = {
       trackShadowProxies(loaded.object);   // lane PERF2: its one shadow caster draws only in the shadow pass (shadow-proxy.ts)
       // lane PERF2: repeated static copies (no clips, no roof to hide, no motion rig, no look) share one InstancedMesh per
       // part (glb-instances.ts); the holder (or the model's lod group) stays the anchor the layer eases, carries and removes
-      if (GLB_INSTANCING && !loaded.clips.length && !b && !lookKey(ctx) && !loaded.object.getObjectByName('roof')) adoptInstance(sha, target, loaded.object);
+      if (GLB_INSTANCING && !loaded.clips.length && !b && !lookKey(ctx) && !loaded.object.getObjectByName('roof')) { const join = () => adoptInstance(sha, target, loaded.object); if (holder.userData.fills) share = join; else join(); }
       if (loaded.clips.length && !clipHooked) { clipHooked = true; loaded.play('Idle', Date.now() / 1000, { phase }); const hook = clipHook(); hook.userData.animates = true; holder.add(hook); }  // P1: an animated model never freezes (WorldEntityLayer.freeze)
       // a building cut with a `roof` group (the Mars campus pieces): hidden in the roofs-off view (?hideRoofs=1 or the
       // viewer's toggle). PARITY: not when the camera is inside — sim.mars.college keeps every ceiling, and its rooms are
@@ -122,7 +122,12 @@ const meshBuilder: MeshBuilder = {
     } else if (mayBeMany(ctx.def.name)) {   // #10653: the look may draw it from other files, and then never asks for its own
       const own = new THREE.Group(); levelSource.load ??= loadLevel;
       addOwn({ name: ctx.def.name, entity: ctx.entity.id, file: make.asset, holder, own, load: () => start(make.asset, own) });
-    } else void start(make.asset);
+    } else {
+      // empty until the file is in, also one that the page has (a promise later): WorldEntityLayer.draw keeps the picture that
+      // this one replaces until then, or the thing was gone for a picture at each new colour or state
+      const filled = holder.userData.fills = start(make.asset).then(() => { delete holder.userData.fills; });
+      void filled.then(() => {}).then(() => share?.());   // after the other has gone: two copies of a one-off would make a pool
+    }
     holder.addEventListener('removed', () => { gone = true; if (variants.size) for (const v of variants.values()) { v.inst?.dispose(); v.root.removeFromParent(); } else inst?.dispose(); });
     return holder;
   },
