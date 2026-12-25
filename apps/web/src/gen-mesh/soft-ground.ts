@@ -78,9 +78,9 @@ vec2 softPlate(vec2 p){ vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0,
     vec2 g = vec2(x, y); float h = softHash(i + g); vec2 d = g + 0.5 + 0.42 * vec2(sin(h * 40.0), cos(h * 57.0)) - f; float l = dot(d, d);
     if (l < a) { b = a; a = l; id = h; } else if (l < b) b = l; }
   return vec2(sqrt(b) - sqrt(a), id); }
-// one wheel's mark, where a car went once: lines far apart that bend, start and stop; .x how much of it, .y how far along
-vec2 softTrack(vec2 p, vec2 way, float seed, float m){ float t = dot(p, way), s = dot(p, vec2(-way.y, way.x)) + (softNoise(vec2(t / 61.0, seed)) - 0.5) * 34.0, one = floor(s / 41.0), off = abs(abs(s - (one + 0.5) * 41.0) - 0.78);
-  return vec2((1.0 - smoothstep(0.1, 0.15 + m, off)) * smoothstep(0.5, 0.62, softNoise(vec2(t / 83.0 + one * 3.7, seed + one))) * (1.0 - smoothstep(0.12, 0.5, m)), t); }
+// one wheel's mark, where a car went once: lines far apart that bend, start and stop; .x how much of it, .y how far along, .z how far to one side of its middle
+vec3 softTrack(vec2 p, vec2 way, float seed, float m){ float t = dot(p, way), s = dot(p, vec2(-way.y, way.x)) + (softNoise(vec2(t / 61.0, seed)) - 0.5) * 34.0, one = floor(s / 41.0), side = abs(s - (one + 0.5) * 41.0) - 0.78, off = abs(side) + (softNoise(p / 0.11) - 0.5) * 0.05;
+  return vec3((1.0 - smoothstep(0.07, 0.15 + m, off)) * smoothstep(0.5, 0.62, softNoise(vec2(t / 83.0 + one * 3.7, seed + one))) * (1.0 - smoothstep(0.12, 0.5, m)), t, side); }
 // broken shells and grit lying at random, so many to the metre: .x how much of this point one covers, .y which one it is
 vec2 softGrit(vec2 p, float per, float m, float many){ vec2 l = mat2(0.83, -0.56, 0.56, 0.83) * p * per, i = floor(l); float h = softHash(i + 7.0), t = h * 90.0;
   vec2 q = l - i - 0.5 - 0.24 * vec2(sin(h * 311.0), cos(h * 173.0)); q = mat2(cos(t), -sin(t), sin(t), cos(t)) * q;
@@ -138,11 +138,11 @@ const COLOUR = /* glsl */`
     // low plates of crust with ragged edges, a few steps wide: a lit rim, a thin line of shadow below it
     float plates = step(0.01, uMore.w) * smoothstep(0.4, 0.85, uMore.z) * (1.0 - uWet.w) * (1.0 - 0.8 * smoothstep(70.0, 200.0, far));
     if (plates > 0.0) { vec2 at = vSoftAt.xz, lie = mat2(0.8, 0.6, -0.6, 0.8) * at;
-      float high = softNoise(at / 5.3 + vec2(0.0, 71.0)) * 0.4 + softNoise(lie / 1.7 + vec2(43.0, 0.0)) * 0.27 + mix(softNoise(at / 0.47 + vec2(5.0, 0.0)), 0.5, smoothstep(0.25, 0.7, m)) * 0.21 + mix(softNoise(lie / 0.15), 0.5, smoothstep(0.06, 0.2, m)) * 0.12;
+      float high = softNoise(at / 5.3 + vec2(0.0, 71.0)) * 0.4 + softNoise(lie / 1.7 + vec2(43.0, 0.0)) * 0.27 + mix(softNoise(at / 0.47 + vec2(5.0, 0.0)), 0.5, smoothstep(0.25, 0.7, m)) * 0.21 + mix(softNoise(lie / 0.15), 0.5, smoothstep(0.06, 0.2, m)) * 0.12 + (mix(softNoise(at / 0.043), 0.5, smoothstep(0.015, 0.05, m)) - 0.5) * 0.07;
       if (far < 36.0) { vec2 broke = softPlate(at / 0.62 + 0.35 * vec2(softNoise(at * 1.7), softNoise(at * 1.7 + vec2(0.0, 11.0)))); high += (broke.y - 0.5) * 0.17 * smoothstep(0.0, 0.13 + m, broke.x) * (1.0 - smoothstep(16.0, 34.0, far)); }   // dried crust breaks at angles
       float soft = 0.012 + 0.16 * min(m, 0.8), top = smoothstep(0.5 - soft, 0.5 + soft, high), close = 1.0 - smoothstep(14.0, 32.0, far);
       float under = smoothstep(0.478, 0.492, high) * (1.0 - smoothstep(0.492, 0.502, high)) * close * smoothstep(0.3, 0.6, softNoise(at / 2.9 + vec2(0.0, 13.0))), lit = smoothstep(0.5, 0.512, high) * (1.0 - smoothstep(0.52, 0.56, high)) * close;
-      salt = clamp(salt * (1.0 - 0.25 * plates * (1.0 - top)) + plates * (0.24 * top - 0.08 + 0.22 * lit), 0.0, 1.0); dim = plates * (0.26 * under + 0.05 * (1.0 - top)); softHigh += plates * 0.026 * top * close * (1.0 - smoothstep(0.03, 0.12, m)); }
+      salt = clamp(salt * (1.0 - 0.25 * plates * (1.0 - top)) + plates * (0.24 * top - 0.08 + 0.1 * lit), 0.0, 1.0); dim = plates * (0.13 * under + 0.05 * (1.0 - top)); softHigh += plates * 0.018 * smoothstep(0.47, 0.54, high) * close * (1.0 - smoothstep(0.03, 0.12, m)); }
   }
   if (uMore.x > 0.0) {   // the shores of other years, a bundle of thin pale lines of salt with dark weed between them, no two as wide or as far apart
     float at = (away + (softNoise(vSoftAt.xz / 88.0 + 7.0) - 0.5) * 18.0 + (softNoise(vSoftAt.xz / 23.0 + 3.0) - 0.5) * 3.2 + (softNoise(vSoftAt.xz / 6.0) - 0.5) * 0.9) / uMore.y, blur = px / uMore.y;
@@ -178,9 +178,10 @@ const COLOUR = /* glsl */`
     softHigh += near * (calm * ((lump - 0.5) * 0.011 + (mid - 0.5) * 0.012) + (sand - 0.5) * 0.002 - rim * (1.0 - smoothstep(0.012, 0.045, m)) * mix(0.012, 0.002, up) - crack * 0.006 * (1.0 - up) + a.x * 0.0022 + b.x * 0.0009);
   }
   if (uWet.y > 0.0 && m < 0.5) {   // tyre marks press the crust in and turn up the damp ground under it
-    vec2 a = softTrack(vSoftAt.xz, vec2(0.94, 0.34), 3.0, m), b = softTrack(vSoftAt.xz, vec2(-0.5, 0.866), 11.0, m); if (b.x > a.x) a = b; b = softTrack(vSoftAt.xz, vec2(-0.93, 0.37), 23.0, m); if (b.x > a.x) a = b;
-    float tread = mix(0.7 + 0.3 * step(0.5, fract(a.y * 7.0)), 0.85, smoothstep(0.01, 0.04, m)), pressed = a.x * uWet.y;
-    salt *= 1.0 - 0.7 * pressed; c *= 1.0 - 0.3 * pressed * tread; softHigh -= 0.025 * pressed * tread;
+    vec3 a = softTrack(vSoftAt.xz, vec2(0.94, 0.34), 3.0, m), b = softTrack(vSoftAt.xz, vec2(-0.5, 0.866), 11.0, m); if (b.x > a.x) a = b; b = softTrack(vSoftAt.xz, vec2(-0.93, 0.37), 23.0, m); if (b.x > a.x) a = b;
+    // slanted lugs, to both sides of the middle, left only where the ground was damp enough to hold them
+    float kept = smoothstep(0.45, 0.7, softNoise(vSoftAt.xz / 0.8 + vec2(0.0, 31.0)) * 0.6 + softNoise(vSoftAt.xz / 3.7) * 0.4) * (1.0 - smoothstep(0.006, 0.02, m)), lug = 0.5 + 0.5 * sin(a.y * 52.0 + abs(a.z) * 46.0), tread = 0.85 + (lug - 0.5) * 0.3 * kept, pressed = a.x * uWet.y * (0.7 + 0.3 * softNoise(vSoftAt.xz / 1.3 + vec2(17.0, 0.0)));
+    salt *= 1.0 - 0.7 * pressed; c *= 1.0 - 0.3 * pressed * tread; softHigh -= pressed * (0.012 + 0.004 * lug * kept);
   }
   if (uMore.z > 0.0 && uMore.w > 0.0 && m < 0.1) { float trod = max(softSteps(vSoftAt.xz, vec2(0.6, 0.8), 5.0, m), softSteps(vSoftAt.xz, vec2(0.98, -0.2), 17.0, m)); c *= 1.0 - 0.24 * trod; salt *= 1.0 - 0.5 * trod; softHigh -= 0.014 * trod; }
   float edge = 1.0;
@@ -209,7 +210,7 @@ const COLOUR = /* glsl */`
 /** What stands up from it takes the light: from its height at the points beside this one, as a bump map does. */
 const LIGHT = /* glsl */`
 {
-  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition); float hx = dFdx(softHigh), hy = dFdy(softHigh);
+  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition); vec2 most = 0.6 * vec2(length(sx), length(sy)); float hx = clamp(dFdx(softHigh), -most.x, most.x), hy = clamp(dFdy(softHigh), -most.y, most.y);   // no step is steeper than this: at a hard one the light tipped over into black dots
   if (uMore.x + uMore.w + uWet.y + uWet.z > 0.0) { vec3 a = cross(sy, normal), b = cross(normal, sx); float det = dot(sx, a); normal = normalize(max(abs(det), 1e-9) * normal - sign(det) * (hx * a + hy * b)); }
 }`;
 const made = new Map<string, THREE.MeshStandardMaterial>();
