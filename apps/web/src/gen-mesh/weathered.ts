@@ -92,7 +92,7 @@ const WEATHER = /* glsl */`
 #endif
     }
    }else if(kind<6.5){ // rubber
-    c=mix(c,vec3(.06,.055,.05),.5*mid);dusty=.9;
+    c=mix(c,vec3(.06,.055,.05),.5*mid);dusty=.25;
    }else{ // a slab or a floor of earth
     c*=.8+.25*mid+.15*fine;dusty=.9;
    }
