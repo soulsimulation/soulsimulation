@@ -1,7 +1,7 @@
 // Offline: node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.arrival.test.ts
-// #6519: a thing a creator's edit places is seen arriving (it drops in onto its place); a batch's things start one after
-// another in the edit's order, all within 2 s; a removal goes with the 0.6 s ease; with reduced motion things appear and go
-// in place; a Soul's own ground work is drawn in place at once, as before.
+// A thing a creator's edit places on its own is seen arriving (it drops in onto its place, 0.6 s); many placed at once, a
+// move and another colour are as the world has them in the first picture; a removal goes with the 0.6 s ease; with reduced
+// motion things appear and go in place; a Soul's own ground work is drawn in place at once, as before.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -16,7 +16,7 @@ async function fixture() {
   (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
-  const { WorldEntityLayer, ARRIVAL_SPREAD_S } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await import('./gen-mesh/kit.mesh.ts');
+  const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await import('./gen-mesh/kit.mesh.ts');
   const model = new WorldModel({ constants: { ground: 'land', extent: 350 }, seed: 'arrival' }); model.library = coreLibrary();
   const layer = new WorldEntityLayer((p) => p), inner = layer as unknown as Inner;
   inner.model = model; layer.active = true; inner.seq = 10; inner.now = 1000; inner.signal = new AbortController().signal;
@@ -40,9 +40,11 @@ async function fixture() {
     setHandStep((_, at) => { if (gone || at < tick) return []; gone = true; return [{ type: 'edge', kind: 'world-diff', seq: 0, at: 0, by: 'engine', handed: ids, diff: { upserts: [], removes: ids, defs: [], tiles: [] } }]; });
     return (depicted: number) => layer.applyEdge(log as never, depicted);
   };
+  /** Things of the world as an edit leaves them (moved, turned, another colour), sent to the layer as one diff. */
+  const change = (es: Entity[]) => layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: ++seq, by: 'god', diff: { upserts: es, removes: [], defs: [], tiles: [] } } as never]);
   const d = (id: string) => inner.drawn.get(id);
   const shown = (x: Drawn) => (x.inst ? x.shown !== false : x.obj.visible);
-  return { layer, model, frame, place, remove, handOver, d, shown, spread: ARRIVAL_SPREAD_S, now: () => now };
+  return { layer, model, frame, place, change, remove, handOver, d, shown };
 }
 
 test('a thing a creator places starts above its place and ends on it', async (t) => {
@@ -50,27 +52,42 @@ test('a thing a creator places starts above its place and ends on it', async (t)
   const [e] = f.place(1, 'god'), d = f.d(e.id)!, at = f.model.worldPose(e);
   f.frame();
   assert.ok(f.shown(d), 'seen from the first frame');
-  assert.ok(d.obj.position.y > at.y + 30, `starts high above its place (${d.obj.position.y})`);
-  assert.ok(d.obj.scale.x < 0.5, 'and small');
-  for (let i = 0; i < 170; i++) f.frame();
+  assert.ok(d.obj.position.y > at.y + 2 && d.obj.position.y < at.y + 4, `starts a little above its place (${d.obj.position.y})`);
+  assert.ok(d.obj.scale.x < 0.7 * at.s, 'and smaller');
+  for (let i = 0; i < 38; i++) f.frame();   // 0.6 s
   assert.deepEqual(d.obj.position.toArray(), [at.x, at.y, at.z]);
   assert.equal(d.obj.scale.x, at.s);
 });
 
-test('30 things placed at once start one after another, in the edit order, all within 2 s', async (t) => {
+test('50 things placed at once stand on their places, whole, in the first picture', async (t) => {
   const f = await fixture(); t.after(() => f.layer.dispose());
-  const made = f.place(30, 'god'), ds = made.map((e) => f.d(e.id)!);
-  const starts = ds.map((d) => d.t0);
-  assert.ok(new Set(starts).size > 1, 'not all in the same frame');
-  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] > starts[i - 1], `thing ${i} starts after thing ${i - 1}`);
-  assert.ok(starts.at(-1)! - starts[0] <= f.spread * 1000 + 1e-6, `all started within ${f.spread} s (${starts.at(-1)! - starts[0]} ms)`);
-  f.frame();
-  assert.ok(f.shown(ds[0]) && !f.shown(ds.at(-1)!), 'the first is dropping; the last is not drawn before its start');
-  const from = ds.map((d) => d.from.p.y);
-  while (f.now() < starts[0] + f.spread * 1000 + 50) f.frame();
-  ds.forEach((d, i) => { assert.ok(f.shown(d), `thing ${i} shown by 2 s`); assert.ok(d.obj.position.y < from[i], `thing ${i} has started its drop by 2 s`); });
-  for (let i = 0; i < 300; i++) f.frame();
-  made.forEach((e, i) => assert.equal(ds[i].obj.position.y, f.model.worldPose(e).y, `thing ${i} on its place`));
+  const made = f.place(50, 'god'); f.frame();
+  for (const e of made) { const d = f.d(e.id)!, at = f.model.worldPose(e); assert.ok(f.shown(d)); assert.deepEqual(d.obj.position.toArray(), [at.x, at.y, at.z]); assert.equal(d.obj.scale.x, at.s); }
+});
+
+test('a thing that is moved, and one that gets another look, are so in the first picture', async (t) => {
+  const f = await fixture(); t.after(() => f.layer.dispose());
+  const [e] = f.place(1, 'god'); for (let i = 0; i < 60; i++) f.frame();
+  const moved = { ...structuredClone(e), p: [3, 0, 5] } as Entity; f.change([moved]); f.frame();
+  let d = f.d(e.id)!, at = f.model.worldPose(moved);
+  assert.deepEqual(d.obj.position.toArray(), [at.x, at.y, at.z]);
+  f.change([{ ...structuredClone(moved), params: { colour: '#c0392b' } } as Entity]); f.frame(); f.frame();
+  d = f.d(e.id)!; at = f.model.worldPose(moved);
+  assert.deepEqual(d.obj.position.toArray(), [at.x, at.y, at.z]); assert.equal(d.obj.scale.x, at.s); assert.ok(d.dur < 0.01, 'and at rest');
+});
+
+test('one thing placed with what stands on it lands as one; a thing placed beside one that is moved still drops in', async (t) => {
+  const f = await fixture(); t.after(() => f.layer.dispose());
+  const [a, b] = f.place(2, 'god').map((e) => structuredClone(e)); f.remove([a.id, b.id]); for (let i = 0; i < 60; i++) f.frame();
+  const on = { ...b, p: [0, 1, 0], in: { ...b.in, parent: a.id } } as Entity; f.change([a, on]); f.frame();
+  const over = (e: Entity) => f.d(e.id)!.obj.position.y - f.model.worldPose(e).y;
+  assert.ok(over(a) > 2, 'it drops in'); assert.ok(Math.abs(over(a) - over(on)) < 1e-9, 'both are as high over their places');
+  assert.equal(f.d(on.id)!.obj.scale.x, f.model.worldPose(on).s, 'neither grows away from the other');
+  for (let i = 0; i < 38; i++) f.frame();
+  assert.equal(over(a), 0); assert.equal(over(on), 0);
+  const c = { ...structuredClone(b), id: 'e_other1', name: 'other', p: [8, 0, 8] } as Entity, far = { ...structuredClone(a), p: [-6, 0, 9] } as Entity;
+  f.change([far, c]); f.frame();
+  assert.ok(over(c) > 2); assert.equal(over(far), 0);
 });
 
 test('a removal (undo, remove) goes with the 0.6 s ease', async (t) => {
@@ -138,5 +155,5 @@ test('what stood in the world before the visitor came stands there when the cove
   for (const { at, d } of before) { assert.ok(f.shown(d), 'none hidden until its turn'); assert.ok(d.obj.position.distanceTo(new THREE.Vector3(at.x, at.y, at.z)) < 1e-3, `on its place, not at ${d.obj.position.y}`); assert.equal(d.obj.scale.x, at.s); }
   arrivalMark('card-done'); await Promise.resolve();
   f.remove([before[0].id]); // room for the next
-  const [e] = f.place(1, 'god'), d = f.d(e.id)!; f.frame(); assert.ok(d.obj.position.y > f.model.worldPose(e).y + 30, 'seen falling');
+  const [e] = f.place(1, 'god'), d = f.d(e.id)!; f.frame(); assert.ok(d.obj.position.y > f.model.worldPose(e).y + 2, 'seen falling');
 });

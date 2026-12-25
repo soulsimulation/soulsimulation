@@ -12,7 +12,7 @@ import {frozenMatrixWorld} from './rendering/FrozenMatrixWorld.ts';
 // The entity world's picture (spec <eden4>/28 §8): terrain baked from the
 // same ground recipe the server uses, water, a horizon ring, and one mesh per
 // placed entity drawn from its def. Diffs arrive over the hub as
-// `{type:'edge', kind:'world-diff'}`; new or moved things ease in over ~2.5 s.
+// `{type:'edge', kind:'world-diff'}`; one thing placed on its own drops in (0.6 s).
 // Inactive (and invisible) on worlds that have no entity layer.
 import { noteModeration, noteSnapshotVersion } from './moderation-hidden.ts';
 import { godFeature, isFlagDef } from './god-ui/features.ts';
@@ -90,10 +90,10 @@ type DiffMsg = { type: 'edge'; kind: 'world-diff'; seq: number; handed?: string[
 const SECTOR_TILES = 4;              // 4×4 tiles (256 m) per terrain mesh
 const TERRAIN_STEP = 2;              // metres between terrain vertices in the picture
 const WATER_SINK_M = 0.03;          // still water drawn this far below its level (no z-fighting with a rim at the level)
-const EASE_IN_S = 2.5, EASE_OUT_S = 0.6, DROP_M = 40;
-/** #6519: the things one edit places drop in one after another, in the order it lists them: STEP apart, all started
- *  within SPREAD. Drawing only: each is in the world (solid, usable) from the diff on. */
-export const ARRIVAL_STEP_S = 0.1, ARRIVAL_SPREAD_S = 1;   // #8151: 1 s (was 2), so a sentence is seen built within 5 s
+/** One thing placed on its own drops in from DROP_M over its place, at DROP_SCALE of its size: seen near its place from the
+ *  first picture, and standing after EASE_IN_S. Whatever else an edit changes (a move, another colour, many things at
+ *  once) is as the world has it in the first picture. Drawing only: a thing is in the world from the diff on. */
+const EASE_IN_S = 0.6, EASE_OUT_S = 0.6, DROP_M = 3, DROP_SCALE = 0.5;
 const easeOut = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
 /** P1 phones: motion that only changes a light's glow (lamps: ~790 on Eden 2026); no part of the thing moves. */
 const glowOnly = (def: StoredDef) => !!(def.components.light || def.components.lights) && !hasMotion({ ...def, components: { ...def.components, light: undefined, lights: undefined } } as StoredDef);
@@ -121,6 +121,7 @@ const LAND_FIRST_MS = 1500;
  *  then drawn whole, and the next change of the ground asks again). */
 export async function loadFarGround() { return farGround ??= await import('./FarGround.ts').catch(() => null); }
 
+const NONE: ReadonlySet<string> = new Set();
 export class WorldEntityLayer {
   readonly group = new THREE.Group();
   active = false;
@@ -529,8 +530,8 @@ export class WorldEntityLayer {
   private now = 0;
   /** #6519: the viewer asked for reduced motion (prefers-reduced-motion, live): things appear and go without the drop. */
   reducedMotion: () => boolean = (() => { const q = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null; return () => q?.matches ?? false; })();
-  /** #6519: while a diff is drawn, the things that drop in, in the order it lists them (applyDiff staggers their starts). */
-  private arriving: Drawn[] | null = null;
+  /** The thing that drops in while a diff is drawn, with what is in or on it; nearly always none (`placedAlone`). */
+  private dropping: ReadonlySet<string> = NONE;
   private readonly api: (p: string) => string;
   constructor(api: (p: string) => string) {
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.addEventListener('childadded', this.onPoolGeometryAdded);
@@ -617,7 +618,7 @@ export class WorldEntityLayer {
     if (typeof delta.counter === 'number') m.seq = delta.counter;
     this.seq = delta.seq;
     this.sites.reset((delta.builds ?? []) as PublicSite[], delta.buildsRev ?? 0, delta.now);
-    // entities: a record that differs from ours is replaced and drawn again (eased only when it is new to the picture)
+    // entities: a record that differs from ours is replaced and drawn again (a building site's own easing only when it is new to the picture)
     const existingParents = new Set(delta.upserts.map(e => e.in.parent).filter(id => m.entities.has(id)));
     const queue: { id: string; ease: boolean }[] = [], upserted = new Set<string>();
     for (const e of delta.upserts as unknown as Entity[]) {
@@ -816,11 +817,13 @@ export class WorldEntityLayer {
     for (const d of handStep(this as unknown as LayerLike, tick, again)) try { this.applyDiff({ ...d, seq: this.seq } as unknown as DiffMsg); } catch (e) { this.stats.lastError = String(e); }
   }
   onContextChanged?:()=>void;
-  /** #6519: one edit's drop-ins start one after another in the order it lists them, ARRIVAL_STEP_S apart and all within
-   *  ARRIVAL_SPREAD_S; the first starts at once (a single thing arrives as it always has). Each is hidden until it starts. */
-  private stagger(arriving: Drawn[]) {
-    const step = arriving.length > 1 ? Math.min(ARRIVAL_STEP_S, ARRIVAL_SPREAD_S / (arriving.length - 1)) : 0;
-    arriving.forEach((d, i) => { d.t0 += i * step * 1000; });
+  /** What drops in of a diff's things: the one new thing it places in the world, with all that came in or on it. None when it
+   *  places more than one, or none; `stand`: those that come out of a hand, or in the place of a thing already there. */
+  private placedAlone(upserts: readonly Entity[], stand: (id: string) => boolean): ReadonlySet<string> {
+    const fresh = new Set(upserts.filter((e) => !this.model!.entities.has(e.id) && !stand(e.id)).map((e) => e.id));
+    let own = 0;
+    for (const e of upserts) if (fresh.has(e.id) && !fresh.has(e.in.parent) && ++own > 1) return NONE;
+    return own ? fresh : NONE;
   }
   private applyDiff(d: DiffMsg) {
     if (!this.model) return;
@@ -839,6 +842,7 @@ export class WorldEntityLayer {
       if (planning) this.opening ??= worldArrivalPose(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
       for (const id of d.diff.removes) { this.touched.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
+      const alone = covered() ? NONE : this.placedAlone(d.diff.upserts, (id) => handed.has(id) || inPlace.has(id));   // #10759: nobody sees a thing fall into place behind the cover, but they would see it hang there when the cover goes
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
       for (const e of d.diff.upserts) this.touched.add(e.id);
       if (d.ground || d.diff.world) this.groundTouched = true;
@@ -851,9 +855,9 @@ export class WorldEntityLayer {
       if (d.ground) { const grew = JSON.stringify(d.ground.extent) !== JSON.stringify(this.model.ground().extent); this.model.terrain = sameBase(this.model.ground(), d.ground) ? this.model.terrain.retile(d.ground, d.diff.tiles) : new Terrain(d.ground); this.rebuildTerrain(new Set(d.diff.tiles)); this.rebuildWater(); if (grew) this.buildHorizon(); }
       if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.rebuildTerrain(); this.buildHorizon(); } }   // #8148: a creator's palette, live
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
-      this.arriving = []; const dropIn = !covered();   // #10759: nobody sees a thing fall into place behind the cover, but they would see it hang there when the cover goes
       if (planning) planLate(d.diff.upserts.flatMap((e) => { const def = this.model!.resolvedDef(e.def); if (def?.make.kind !== 'mesh') return []; try { const p = this.model!.worldPose(e); return [{ def, at: [p.x, p.y, p.z] as const, scale: p.s }]; } catch { return []; } }), this.opening!.eye, this.opening!.target, innerWidth / Math.max(1, innerHeight));   // #10759: before they are drawn
-      try { for (const e of d.diff.upserts) this.draw(e, dropIn && !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.stagger(this.arriving); this.arriving = null; }
+      this.dropping = alone;
+      try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.dropping = NONE; }
       // children ride with a moved parent: refresh their targets without easing
       const upserted = new Set(d.diff.upserts.map(e => e.id));
       for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.draw(c, false); }
@@ -2012,11 +2016,12 @@ export class WorldEntityLayer {
     const isWorld = !!builder?.world;
     const wp = m.worldPose(e);
     const target = isWorld ? new THREE.Vector3(0, 0, 0) : new THREE.Vector3(wp.x, wp.y, wp.z);
-    // Soul Actions entry 33: a fire or neon sign lit by hand in place is redrawn at once (no 2.5 s edit ease, during which
+    // Soul Actions entry 33: a fire or neon sign lit by hand in place is redrawn at once (no edit ease, during which
     // nothing animates), so its catch or strike plays from the contact
     const inPlace = !!existing && !existing.removing && existing.to.p.distanceTo(target) < 1e-6 && existing.to.s === wp.s && def.tags.includes('hand-operated') && (def.tags.includes('neon') || hasFlames(def));
     if (inPlace) ease = false;
     const refinement = ease && !isWorld ? this.sites.refinement(e, m) : null;
+    if (!refinement && !this.dropping.has(e.id)) ease = false;   // moved, changed, or one of many: as the world has it, at once
     // #1664: a newly admitted surface child is already supported, not an airborne God creation.
     // Preserve construction refinement and all births without a parent that existed before this update.
     if (!existing && existingParent && !refinement && parent && pdef?.slots.some(slot => slot.id === e.in.slot && slot.kind === 'surface')) ease = false;
@@ -2084,14 +2089,13 @@ export class WorldEntityLayer {
     if (instKey) { this.instancer.ensure(instKey, built, def); this.releaseGeometry(built); built = new THREE.Object3D(); }
     if (!isWorld) { built.rotation.set(0, wp.yaw, 0); applyTilt(built, e); }
     const fresh = !existing;
-    const from = refinement ? { p: target.clone(), s: wp.s * refinement.scale } : fresh && ease ? { p: target.clone().add(new THREE.Vector3(0, DROP_M, 0)), s: wp.s * 0.2 } : { p: target.clone(), s: wp.s };
+    const from = refinement ? { p: target.clone(), s: wp.s * refinement.scale } : fresh && ease ? { p: target.clone().add(new THREE.Vector3(0, DROP_M, 0)), s: this.dropping.size > 1 ? wp.s : wp.s * DROP_SCALE } : { p: target.clone(), s: wp.s };
     built.position.copy(from.p); built.scale.setScalar(from.s);
     if (!instKey) this.thingsGroup.add(built);
     const to = { p: target, s: isWorld ? 1 : wp.s };
     if (isWorld) { from.s = fresh && ease ? 1 : 1; }
     const mdef = rideMotionDef(def);  // BALLOON-BODY: a ride balloon does not hover; Core's vehicle owns its motion
     this.drawn.set(e.id, { ...(opening ? {opening} : {}), ...(instKey ? { inst: instKey, settled: false } : {}), obj: built, from, to, t0: this.now, dur: ease ? refinement?.seconds ?? EASE_IN_S : 0.001, defHash, world: isWorld, ...(hasMotion(mdef) ? { motion: { entity: e, def: mdef, yaw: wp.yaw, glowOnly: glowOnly(mdef) } } : {}) });
-    if (fresh && ease && !refinement) this.arriving?.push(this.drawn.get(e.id)!);
     if (this.motionInstancing && !instKey && hasMotion(mdef) && !glowOnly(mdef) && !hasFlames(mdef) && !rainbow) this.motionInstancer.track(built);   // PERF-BATCH round 2
     // entry 42: a thing kept in a shut container is hidden from its first frame (a resync can draw before the next update)
     if (this.keptIn.has(e.id)) { const k = this.drawn.get(e.id)!, v = this.interiorVisible(e.id, k); if (k.inst) k.shown = v; else k.obj.visible = v; }
