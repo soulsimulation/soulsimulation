@@ -608,8 +608,13 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
     if a.index.gates() != b.index.gates() {
         out.push("the index's gates".into());
     }
-    if a.index.parts() != b.index.parts() {
-        out.push("the index's parts".into());
+    let (x, y) = (a.index.parts(), b.index.parts());
+    if let Some(k) = (x.keys().chain(y.keys())).find(|k| x.get(*k) != y.get(*k)) {
+        let of = |m: &BTreeMap<Id, String>| m.get(k).cloned().unwrap_or_default();
+        let (p, q) = (of(&x), of(&y));
+        let same = p.bytes().zip(q.bytes()).take_while(|(a, b)| a == b).count();
+        let from = |s: &str| s.chars().skip(same.saturating_sub(60)).take(200).collect::<String>();
+        out.push(format!("the index's parts: {k:?} {} or {}", from(&p), from(&q)));
     }
     // #9584: a floor whose plan is not kept, or too narrow, misses the next change beside it.
     let unwatched = a.index.unwatched(&b.index);
