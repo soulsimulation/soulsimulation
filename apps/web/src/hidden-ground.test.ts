@@ -48,11 +48,35 @@ test('only what is certain is left out: not where the heights differ, nor under 
   assert.equal(drawn(paint(box(-40, -40, 40, 40), 5, (x, z) => hill(x, z) - 0.5)), all, 'the land came up through it');
   const glass = paint(box(-40, -40, 40, 40), 5); glass.material = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.5 }); assert.equal(drawn(glass), all);
   assert.equal(drawn(paint(box(-3, -3, 3, 3), 5)), all, 'one that may be drawn away for being small');
-  assert.equal(drawn(paint(box(-41, -41, 41, 41), 5)), all - 40 * 40 * 2, 'its cut squares cover none');
+  assert.equal(drawn(paint(box(-41, -41, 41, 41), 5)), all - 38 * 38 * 2, 'its cut squares cover none, and under its rim the land goes on for a square');
   const soft = new Soup(); drapeArea(soft, box(-40, -40, 40, 40), 2, hill, 0.014, () => [1, 1, 1]); const edge = soupMesh(soft, 'soft ground', { shadow: false })!; edge.renderOrder = -1.06; assert.equal(drawn(edge), all, 'one with a soft edge (soft-ground.ts): the land shows through it');
   const far = paint(box(-40, -40, 40, 40), 5); far.name = 'x'; far.userData.laid = undefined; assert.equal(drawn(far), all, 'not known to be painted on the land');
 });
 
 test('one that is wholly under others is not drawn at all, #10581', () => {
   const low = paint(box(-20, -20, 20, 20), 2), high = paint(box(-40, -40, 40, 40), 5), root = scene(low, high), h = new HiddenGround(); settle(h, root); h.apply(); assert.equal(low.visible, false); assert.equal(high.visible, true); h.restore(); assert.equal(low.visible, true); h.dispose();
+});
+
+test('past the rim of a sheet no eye looks in under it at nothing, #10581', () => {
+  // the outline runs on the squares, a few centimetres past them and one metre past them: from a Soul's eye and from farther up, across each side
+  for (const past of [0, 0.03, 1]) {
+    const e = 40 + past, ground = land(() => 0), lawn = paint(box(-e, -e, e, e), 5, () => 0), root = scene(ground, lawn), h = new HiddenGround(); settle(h, root); for (const m of [ground, lawn]) (m.material as THREE.Material).side = THREE.DoubleSide;
+    h.apply(); assert.ok(ground.geometry.index!.count < 64 * 64 * 6); const ray = new THREE.Raycaster();
+    for (const [high, far] of [[1.7, 5], [1.7, 15], [6, 20]]) for (const [sx, sz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let y = 0.0005; y < 0.02; y += 0.0015) for (const along of [0.3, 7.1]) {
+      const from = new THREE.Vector3(sx * (e + far) + (sx ? 0 : along), high, sz * (e + far) + (sz ? 0 : along)), to = new THREE.Vector3(sx * e + (sx ? 0 : along), y, sz * e + (sz ? 0 : along));   // through the gap between the land and the sheet
+      ray.set(from, to.sub(from).normalize()); assert.ok(ray.intersectObjects([ground, lawn], false).length, `${past} m past the squares, eye ${high} m up, ${far} m away: nothing there`);
+    }
+    h.restore(); h.dispose();
+  }
+});
+
+test('a change far away leaves the lists that stay equal as they are, #10581', () => {
+  const ground = land(), low = paint(box(-60, -60, 10, 10), 2), high = paint(box(-60, -60, 0, 0), 5), root = scene(ground, low, high), h = new HiddenGround(), list = (m: THREE.Mesh) => { h.apply(); const g = m.geometry; h.restore(); return g; }; settle(h, root); const before = list(low); assert.notEqual(before, low.geometry);
+  root.add(paint(box(20, 20, 60, 60), 9)); root.updateMatrixWorld(true); const was = list(ground); settle(h, root); assert.equal(list(low), before, 'not touched by it'); assert.notEqual(list(ground), was, 'more of the land lies under others now'); h.dispose();
+});
+
+test('a cut piece of a lower sheet goes only where the upper one lies on it, #10581', () => {
+  const low = paint([[-31, -30.5], [30.5, -29], [29, 31], [-30, 29.5]], 2), high = paint(box(-40, -40, 40, 40), 5), root = scene(low, high), h = new HiddenGround(); settle(h, root); h.apply(); assert.equal(low.visible, false); h.restore(); h.dispose();
+  const p = low.geometry.attributes.position as THREE.BufferAttribute; let bent = 0; for (let i = 0; i < p.count; i++) if (p.getX(i) % 2 || p.getZ(i) % 2) { p.setY(i, p.getY(i) + 0.05); bent++; } assert.ok(bent > 50);
+  const again = new HiddenGround(); settle(again, root); again.apply(); assert.equal(low.visible, true, 'its rim stands out of the upper one'); again.restore(); again.dispose();
 });
