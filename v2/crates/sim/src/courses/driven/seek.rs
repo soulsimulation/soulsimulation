@@ -32,6 +32,10 @@ const ASKS_MOST: usize = 100_000;
 const NAMED: u8 = 4;
 /// How far off a place is at most that a way is laid straight to in one step, µm.
 const AIM: i64 = 64_000_000;
+/// How far a bend may lead off the line that the tightest one gives, µm, for the thing to go through it faster.
+const STRAYS: i64 = 1_000_000;
+/// How long a piece of such a bend is, µm.
+const BENDS: i64 = 2_000_000;
 /// The squares by which it is kept where the ground ends near them, µm a side.
 const EASY: i64 = 4_000_000;
 
@@ -464,10 +468,11 @@ impl Seek {
             if far || !self.blocks.sees(&self.ground, mid, aim) {
                 continue;
             }
-            let Some(line) = self.toward(pose, aim) else {
+            let Some(line) = self.toward(pose, aim, self.make.turn) else {
                 continue;
             };
             if self.goes(pose, &line) {
+                let line = self.wider(pose, aim, line);
                 if n == 0 {
                     return Some(self.way(k, line));
                 }
@@ -486,6 +491,42 @@ impl Seek {
             }
         }
         None
+    }
+
+    /// `line`, which goes from `pose` to `aim`, with its bend as wide as the thing needs to go through it at its full speed,
+    /// or as wide as leads it at most [`STRAYS`] off; half as wide where that has no room; else as it is.
+    fn wider(&mut self, pose: Pose, aim: Xz, line: Vec<Pose>) -> Vec<Pose> {
+        let turns = |line: &[Pose]| -> i64 {
+            let ends = std::iter::once(&pose).chain(line).zip(line);
+            ends.map(|(a, b)| turn(a.yaw, b.yaw).abs()).sum()
+        };
+        let by = turns(&line);
+        if std::env::var_os("N8_TIGHT").is_some() || by == 0 || by > 90_000 {
+            return line;
+        }
+        // On a circle of radius r it comes r · (1 - cos a) to the side in a bend of the angle a.
+        let full = i128::from(self.make.speed) * i128::from(self.make.speed);
+        let widest = |by: i64| {
+            let aside = i128::from(ONE - axes(by.min(180_000))[1][1]).max(1);
+            let most = i128::from(STRAYS) * i128::from(ONE) / aside;
+            most.min(full / i128::from(SIDEWAYS)) as i64
+        };
+        // The wider the bend the more it has to turn to face the point: the angle of one too wide is on the safe side.
+        let more = self.toward(pose, aim, widest(by));
+        let most = widest(more.map_or(2 * by, |on| turns(&on)));
+        for wide in [most, most / 2] {
+            if wide <= self.make.turn {
+                break;
+            }
+            let Some(on) = self.toward(pose, aim, wide) else {
+                continue;
+            };
+            // A point too near for so wide a bend is come to only by going about.
+            if turns(&on) <= 2 * by && self.goes(pose, &on) {
+                return on;
+            }
+        }
+        line
     }
 
     /// Whether the thing has room all along `line` from pose `from`. Every pose is read, those far apart first: a long
@@ -589,16 +630,12 @@ impl Seek {
         out
     }
 
-    /// `pose` turned by `by` on its turning circle, going forward (or back).
-    fn turned(&self, pose: Pose, by: i64, backward: bool) -> Pose {
+    /// `pose` turned by `by` on a circle of the radius `turn`, going forward (or back).
+    fn turned(&self, pose: Pose, by: i64, turn: i64, backward: bool) -> Pose {
         let yaw = (pose.yaw + by).rem_euclid(360_000);
         let ([a, _], [b, _]) = (axes(pose.yaw), axes(yaw));
         // Forward with the yaw growing it circles a point off its own +x; else one off its -x.
-        let r = if (by > 0) != backward {
-            self.make.turn
-        } else {
-            -self.make.turn
-        };
+        let r = if (by > 0) != backward { turn } else { -turn };
         let on = |k: usize| ((i128::from(a[k] - b[k]) * i128::from(r)) >> 20) as i64;
         Pose {
             at: [pose.at[0] + on(0), pose.at[1] + on(1)],
@@ -616,13 +653,13 @@ impl Seek {
                 yaw: pose.yaw,
             }];
         }
-        let half = self.turned(pose, side * PIECE, backward);
-        vec![half, self.turned(pose, side * 2 * PIECE, backward)]
+        let turned = |by| self.turned(pose, side * by, self.make.turn, backward);
+        vec![turned(PIECE), turned(2 * PIECE)]
     }
 
-    /// The bend from `pose` that brings its front to face `aim`, and the straight there; `None` for a point inside its
-    /// turning circle.
-    fn toward(&self, pose: Pose, aim: Xz) -> Option<Vec<Pose>> {
+    /// The bend from `pose`, on a circle of the radius `turn`, that brings its front to face `aim`, and the straight there;
+    /// `None` for a point inside that circle.
+    pub(super) fn toward(&self, pose: Pose, aim: Xz, turn: i64) -> Option<Vec<Pose>> {
         // Which side the point lies of the front, seen from pose `p`: +, its own +x; 0, straight on.
         let side = |p: Pose| {
             let [right, ahead] = axes(p.yaw);
@@ -637,23 +674,22 @@ impl Seek {
         // Off by less than a thousandth of the way it is straight on.
         if on <= 0 || off.abs() * 1000 > on {
             let to = if off >= 0 { 1 } else { -1 };
+            let turned = |by: i64| self.turned(pose, to * by, turn, false);
             let past = |by: i64| {
-                let (off, on) = side(self.turned(pose, to * by, false));
+                let (off, on) = side(turned(by));
                 off * i128::from(to) <= 0 && on > 0
             };
             let mut hi = (1..=32).map(|k| k * PIECE).find(|by| past(*by))?;
             let mut lo = hi - PIECE;
-            line.extend(
-                (1..)
-                    .map(|k| k * PIECE)
-                    .take_while(|by| *by <= lo)
-                    .map(|by| self.turned(pose, to * by, false)),
-            );
             while hi - lo > 1 {
                 let mid = (lo + hi) / 2;
                 if past(mid) { hi = mid } else { lo = mid }
             }
-            end = self.turned(pose, to * hi, false);
+            // In pieces of [`PIECE`], or shorter ones of a wide bend.
+            let piece = (BENDS * 57_296 / turn.max(1)).clamp(1, PIECE);
+            let pieces = (1..).map(|k| k * piece).take_while(|by| *by < hi);
+            line.extend(pieces.map(turned));
+            end = turned(hi);
             line.push(end);
         }
         if end.at != aim {

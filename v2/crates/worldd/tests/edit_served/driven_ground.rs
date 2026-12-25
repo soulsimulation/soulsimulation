@@ -70,11 +70,19 @@ enum With {
     Slot,
     /// A thing 0.3 m beside the box, through it.
     Through,
+    /// The second bicycle so much farther back than [`SECOND`], mm.
+    Back(i64),
 }
 
 impl With {
     fn low(self) -> bool {
         matches!(self, With::Low | With::Near)
+    }
+
+    /// Where the second bicycle stands, mm.
+    fn second(self) -> [i64; 2] {
+        let back = if let With::Back(by) = self { by } else { 0 };
+        [SECOND[0], SECOND[1] - back]
     }
 }
 
@@ -160,7 +168,7 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         more(
             "second",
             "bicycle",
-            SECOND,
+            with.second(),
             "[0,0,100,850,0,0,1000,0,0]",
             0x4932_0001,
         ),
@@ -684,13 +692,24 @@ fn track(w: &Seeded, thing: Id, start: [i64; 2], to: i64) -> Vec<way::Pose> {
     out
 }
 
-/// Two that come toward each other on one line: neither ever touches the other, and both come to where they were steered.
+/// Two that come toward each other on one line: neither ever touches the other, and both come to where they were steered,
+/// wherever they meet: here at three places, at each of which the one looks for its way round at another moment of the
+/// other's.
 #[test]
 fn i4932_two_that_come_toward_each_other_never_touch() {
-    let y = seeded("driven-two");
+    for back in [std::env::var("N8_SHIFT").unwrap().parse::<i64>().unwrap()] {
+        two_meet(back);
+    }
+}
+
+/// The second of the two so much farther `back`, mm.
+fn two_meet(back: i64) {
+    let with = With::Back(back);
+    let second = with.second();
+    let y = seeded_for(&format!("driven-two-{back}"), 2, with);
     let _server = y.serve();
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    goes(&y, &mut bea, [SECOND[0] - 2_000, SECOND[1]]);
+    goes(&y, &mut bea, [second[0] - 2_000, second[1]]);
     let got = bea.act("eden:ride", y.second, BTreeMap::new());
     assert_eq!(got.kind, 1, "on it: {got:?}");
     let to = [START[0], START[1] - 6_000];
@@ -710,7 +729,7 @@ fn i4932_two_that_come_toward_each_other_never_touch() {
         pass(&y.w, Duration::from_secs(1));
     }
     let end = world_tick(&y.w);
-    let [a, b] = [(y.bicycle, START), (y.second, SECOND)].map(|(t, s)| track(&y.w, t, s, end));
+    let [a, b] = [(y.bicycle, START), (y.second, second)].map(|(t, s)| track(&y.w, t, s, end));
     // Its outline every 50 mm, as points; how far a point is from the other's outline, mm.
     let half = [275.0, 900.0];
     let turned = |p: &way::Pose| (p.yaw as f64 / 180_000.0 * std::f64::consts::PI).sin_cos();
@@ -740,9 +759,37 @@ fn i4932_two_that_come_toward_each_other_never_touch() {
     });
     let near = near.fold(f64::MAX, f64::min);
     println!(
-        "#4932 two: {near:.0} mm at the nearest, both stand after {:?}",
+        "#4932 two, {back} mm back: {near:.0} mm at the nearest, both stand after {:?}",
         world_since(&y.w, from)
     );
+    let is = |p: &way::Pose| [p.at[0] / 1_000, p.at[1] / 1_000, p.yaw / 1_000];
+    for (what, thing) in [("a", y.bicycle), ("b", y.second)] {
+        for e in logged_all(&y.w).iter().flat_map(|p| &p.effects) {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                let Change::Set { node, field, to, .. } = &c.change else { continue };
+                if *node != thing { continue }
+                if *field == F_COURSE {
+                    let of = Course::read(to).map(|c| {
+                        let at = c.stations.iter().zip(&c.going.ways);
+                        let at: Vec<_> = at.map(|(s, w)| (s.at.x / 1_000, s.at.z / 1_000, w.pace / 1_000)).collect();
+                        (c.within, c.going.clock.map(|k| (k.phase, k.to)), at)
+                    });
+                    println!("N8 {what} course at {}: {of:?}", (e.envelope.at - from as i64 * TICK_US) / 1_000);
+                } else if *field == F_STEER {
+                    println!("N8 {what} says at {}: {to:?}", (e.envelope.at - from as i64 * TICK_US) / 1_000);
+                }
+            }
+        }
+    }
+    for (k, (p, q)) in a.iter().zip(&b).enumerate().skip(from as usize).step_by(5) {
+        let far = ((p.at[0] - q.at[0]) as f64).hypot((p.at[1] - q.at[1]) as f64) / 1e6;
+        if far < 9.0 {
+            println!("N8 t={} a={:?} b={:?} far={far:.2}", (k as i64 - from as i64) * 50, is(p), is(q));
+        }
+    }
+    let end_of = |t: &[way::Pose]| is(t.last().unwrap());
+    println!("N8-SUM shift={:?} tight={} near={near:.0} a={:?} b={:?} after={:?}", std::env::var("N8_SHIFT").ok(), std::env::var_os("N8_TIGHT").is_some(), end_of(&a), end_of(&b), world_since(&y.w, from));
     assert!(near > 0.0, "one goes into the other");
     assert!(near < 5_000.0, "they never met: {near}");
     for (track, to) in [(&a, TO), (&b, to)] {

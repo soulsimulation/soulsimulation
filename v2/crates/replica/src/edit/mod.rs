@@ -7,7 +7,8 @@
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
 //! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
-//!   (`edit.shape-too-large`, [`reach`], #10471).
+//!   (`edit.shape-too-large`, [`reach`], #10471). Those of what is drawn along a line or round an outline on the open
+//!   ground may lie anywhere on it (#10541).
 //! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
 //!   subtree counted whole (`edit.too-many-nodes`).
 //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
@@ -707,6 +708,23 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 Ref::New(_) => None,
             })
         };
+        // #10541: whether a node is drawn along a line or round an outline; and whether `field` of a node of kind `kind` in
+        // `parent` is measured by its lengths alone: the boxes of what is so drawn on the ground, which lie in the ground's
+        // frame whatever the thing's own place is, and the surfaces of its floors, which follow that place (as
+        // `sim::ground::scene` reads both). Such a thing stands at the ground's middle as a rule, so its floors lie far out too.
+        let drawn = |of: Ref| reach::DRAWN.iter().any(|&f| value(of, f).is_some());
+        let laid = |field: u64, kind: &str, parent: Option<Ref>, itself: &dyn Fn() -> bool| {
+            let on_ground = |of: Option<Ref>| {
+                of.and_then(|of| named(of).ok())
+                    .is_some_and(|(k, _)| crate::arrival::is_ground(&k))
+            };
+            let floor = plain(kind) == crate::kinds::ways::FLOOR;
+            reach::has_shape(field)
+                && (on_ground(parent) && itself()
+                    || parent.filter(|_| floor).is_some_and(|of| {
+                        on_ground(named(of).ok().and_then(|(_, up)| up)) && drawn(of)
+                    }))
+        };
         // A place's outline and line as the batch has left them (#5006).
         let place_fields = |node: Ref| -> BTreeMap<u64, Value> {
             crate::arrival::READS
@@ -831,7 +849,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::tint::check(*f, v) {
                         return refuse(here, "edit.tint-malformed", why);
                     }
-                    if let Err(why) = reach::check(*f, v).and(reach::points(*f, None, v)) {
+                    let itself = || reach::DRAWN.iter().any(|f| initial_fields.contains_key(f));
+                    let laid = laid(*f, k, Some(*parent), &itself);
+                    if let Err(why) = reach::check(*f, v, laid).and(reach::points(*f, None, v)) {
                         return refuse(here, reach::TOO_LARGE, why);
                     }
                     // #8148: the ground's palette, on the open ground alone and a palette of the list
@@ -886,7 +906,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Some((code, words)) = crate::fields::world_only(*field) {
                     return refuse(here, code, words);
                 }
-                let (k, _) = named(*node)?;
+                let (k, parent) = named(*node)?;
                 // #8148: the ground's palette, on the open ground alone and a palette of the list
                 if let Err(why) = crate::ground_palette::check(*field, &k, to) {
                     return refuse(here, crate::ground_palette::UNKNOWN, why);
@@ -905,7 +925,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
-                if let Err(why) = reach::check(*field, to) {
+                let laid = laid(*field, &k, parent, &|| drawn(*node));
+                if let Err(why) = reach::check(*field, to, laid) {
                     return refuse(here, reach::TOO_LARGE, why);
                 }
                 if reach::has_points(*field)
@@ -991,7 +1012,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "a rows operation carries at least one row",
                     );
                 }
-                named(*node)?;
+                let (k, parent) = named(*node)?;
                 let now = value(*node, *field);
                 let to = match rows_merged(now.as_ref(), rows) {
                     Ok(to) => to,
@@ -1017,7 +1038,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
-                if let Err(why) = reach::check(*field, &Value::Array(rows.clone())) {
+                let laid = laid(*field, &k, parent, &|| drawn(*node));
+                if let Err(why) = reach::check(*field, &Value::Array(rows.clone()), laid) {
                     return refuse(here, reach::TOO_LARGE, why);
                 }
                 if let Err(why) = reach::points(*field, now.as_ref(), &to) {
@@ -1149,7 +1171,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, "edit.name-twice", format!("{name} is placed twice"));
                 }
                 for rows in [closed, open] {
-                    if let Err(why) = reach::check(SOLIDS, &Value::Array(rows.clone())) {
+                    if let Err(why) = reach::check(SOLIDS, &Value::Array(rows.clone()), false) {
                         return refuse(here, reach::TOO_LARGE, why);
                     }
                 }

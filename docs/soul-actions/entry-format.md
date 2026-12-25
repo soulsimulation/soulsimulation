@@ -186,14 +186,20 @@ longest rest, and the released body it is drawn with (left out: its own look). T
 `body` or by its kind's own parts: one whose `looks.model` names a look the page has is drawn by that, any other as a plain
 round body of its size. It is a thing, never a Soul: no mind, no
 owner, in no list and no count of Souls, and nobody can tell it what to do. It walks on ground a grown body may stand on,
-clear of doors, stairs and places where somebody stands to use a thing, and makes way for everybody. The entry says
+clear of doors, stairs and places where somebody stands to use a thing. It keeps to the floor it was put on, the open
+ground, a storey of a building, a flat roof or a deck, and makes way for everybody there. It is its middle that keeps as
+far from a wall or an edge as a grown body's (0.34 m): one longer than 0.68 m may reach over it. Its walk is kept in its
+parent's frame: where a creator moves the building, it goes along. The entry says
 `geometry.bounds_mm` (no side over 1.5 m), `motion.how: "fixed"`, no solids, no slots and nothing it holds. The world
 keeps its walk in fields 112 and 113 of the thing, which nobody else writes; its place in the tree stays its home, and
-moving it there moves its home. Placed or moved, it takes its first step within 5 s; many placed at once are given their
-walks one after another, and do not set out together. Placed where neither its place nor the ground right beside it
-(0.6 m) is such ground, on a roof or next to where somebody stands to use a thing, it stays there and has no walk: field
-112 is an empty map and field 113 says why, `{8: "souls:no-open-ground"}`. The world tries again once a minute and
-whenever the ground there changes.
+moving it there moves its home. Placed or moved, it is given a walk and takes its first step on it within 5 s, unless
+somebody stands in its way or comes to it; many placed at once are given their walks one after another, and do not set out
+together. Placed where neither its place nor the ground right beside it (0.6 m) is such ground, on a shelf, at a roof's
+edge or next to where somebody stands to use a thing, it stays there and has no walk, as on anything that is under way
+itself: field 112 is an empty map and field 113 says why, `{8: "souls:no-open-ground"}`. The world tries again once a minute and
+whenever the ground there changes. One that walks when its floor goes, is turned against what it stands on, or sets out
+stops where it is and stands there until it has a floor again: field 112 is a walk of that one place, and field 113 has the
+same `8` beside the change.
 
 **How it moves and how long it lasts loose** (sections 18 and 19, SA-F10, [#2882](https://github.com/soulsimulation/soulsimulation/issues/2882)).
 Every kind of thing states both. `motion.how` is one closed list, shared with Engine v2 E5
@@ -521,9 +527,12 @@ steer is refused `no-way-for-its-size`, naming its size, how wide a way it needs
 the nearest place a way was found to, and nothing moves; where none was found by the act's deadline, or within what one search may read, it is refused
 `no-way-in-time`, which says that there may be one all the same. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
-waits up to 4 s, looks for a way round, and after three of those is put down where it stands. No walker steps onto the
-ground it needs: whoever is kept standing by it says so on their body (field 52, `v2/docs/bodies.md`) and their walk goes on
-once it has gone by. Nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
+waits up to 4 s, or 20 s for another vehicle that drives by or, of two in each other's way, goes first; then it looks for
+a way round, and after three of those is put down where it stands. No walker steps onto the ground it needs: whoever is
+kept standing by it says so on their body (field 52, `v2/docs/bodies.md`) and their walk goes on once it has gone by. Nothing can be put down where it stands or is about to go (`ground-in-use`). Steered elsewhere
+on its way it brakes and goes there from where it stands. Steered on in the last 10 s of its way, to a place that is not behind
+it there, it goes on without a stand; one steered so too late stands first, and where there is no way on the steer is refused
+and it goes to the end of its way. Any rider stops it
 (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
 where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
 everybody may be told of that one. It has no other memory of its ride: started again in

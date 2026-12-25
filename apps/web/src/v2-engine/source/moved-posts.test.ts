@@ -1,7 +1,8 @@
 // #10179: a world in which the world itself moves nothing pays nothing for it: the reader's worker posts the same bytes as with
 // a replica that cannot tell where such a thing is, never asks for one, and no post has a field for them. One such thing: its
 // posts say it is one and have its rows, and nothing else in them changes. With an older world's replica, which cannot tell where
-// it is, and with one that refuses its walk, they say neither: the page draws it where it was placed, like any other thing.
+// it is, and with one that refuses its walk, they say neither: the page draws it where it was placed, like any other thing; but one whose kind has
+// a look of its own is said to stand there, and its look draws it (#10510).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,6 +13,9 @@ import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { encode } from 'cborg';
 import { PERIOD_US } from './clock.ts';
+import { setKindEntries } from '../kind-entries.ts';
+import { V2Bridge } from '../bridge.ts';
+import { KIND_MODELS } from './kind-models.ts';
 import { ROW } from './moving.ts';
 
 const work = mkdtempSync(join(tmpdir(), 'v2-moved-posts-'));
@@ -39,6 +43,7 @@ export class StreamPlayer {
 `;
 writeFileSync(join(work, 'without.mjs'), fake('export const roamAt = undefined;'));
 writeFileSync(join(work, 'with.mjs'), fake(`export const roamAt = (w, c, from, step, count) => { globalThis.__asked++; return new BigInt64Array(count * ${ROW}); };`));
+writeFileSync(join(work, 'silent.mjs'), fake(`export const roamAt = (w, c, from, step, count) => w.length > 4 ? new BigInt64Array(0) : new BigInt64Array(count * ${ROW}).map((_, i) => i % ${ROW} === 0 ? 7_000_000n : i % ${ROW} === 4 ? 1_000_000n : 0n);`));
 writeFileSync(join(work, 'refuses.mjs'), fake(`export const roamAt = (w, c, from, step, count) => { if (w.length > 4) throw Error('roam-malformed'); return new BigInt64Array(count * ${ROW}); };`));
 let replica = '';
 registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: `${pathToFileURL(join(work, `${replica}.mjs`)).href}?${replica}`, shortCircuit: true } : next(s, c)) });
@@ -48,9 +53,9 @@ const before = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, s
 after(() => { globalThis.fetch = before.fetch; globalThis.setInterval = before.setInterval; Date.now = before.now; (globalThis as { self?: unknown }).self = before.self; });
 
 /** Everything the worker posts of a stream of three parts and then a quiet pointer, read with replica `which`. */
-async function posts(which: 'with' | 'without' | 'refuses', things: Map<number, unknown>[]): Promise<Posted[]> {
+async function posts(which: 'with' | 'without' | 'refuses' | 'silent', things: Map<number, unknown>[], kinds: string[] = [], run = 0): Promise<Posted[]> {
   const world = [new Uint8Array(16).fill(7), 1], g = globalThis as { __snapshot?: Uint8Array; __asked?: number };
-  g.__snapshot = encode([new Map<number, unknown>([[1, world], [2, 'world']]), ...things.map((f, i) => new Map<number, unknown>([[1, [new Uint8Array(16).fill(9), i + 1]], [2, 'yard:small'], [3, world], [6, f]]))]);
+  g.__snapshot = encode([new Map<number, unknown>([[1, world], [2, 'world']]), ...things.map((f, i) => new Map<number, unknown>([[1, [new Uint8Array(16).fill(9), i + 1]], [2, kinds[i] ?? 'yard:small'], [3, world], [6, f], ...(kinds[i] ? [[7, new Map<number, unknown>([[2, [3_000_000 + i, 0, 1_000_000]], [3, [2 ** 30, 0, 0, 0]]])] as [number, unknown]] : [])]))]);
   g.__asked = 0; replica = which;
   Date.now = () => 5_000_000;
   const baseline = encode(new Map([[3, new Map([[1, 0]])]])), generation = createHash('sha256').update(baseline).digest('hex'), base = `/a/b/c/d/g/${generation}/`;
@@ -67,7 +72,7 @@ async function posts(which: 'with' | 'without' | 'refuses', things: Map<number, 
   }) as typeof fetch;
   (globalThis as { setInterval: unknown }).setInterval = (fn: () => Promise<void>) => (polls.push(fn), 1);
   (globalThis as { self?: unknown }).self = { onmessage: null, postMessage: (m: Posted) => posted.push(structuredClone(m)) };
-  await import(new URL(`./worker.ts?${which}-${things.length}-${things[0]?.size}`, import.meta.url).href);
+  await import(new URL(`./worker.ts?${which}-${things.length}-${things[0]?.size}-${run}`, import.meta.url).href);
   (globalThis as unknown as { self: { onmessage: (e: unknown) => void } }).self.onmessage({ data: { stream: 'https://stream.example.invalid/a/b/c/d/' } });
   const until = performance.now() + 20_000;
   while (posted.filter((m) => m.t === 'part').length < 3 && !posted.some((m) => m.t === 'error') && performance.now() < until) await new Promise((r) => setTimeout(r, 5));
@@ -108,4 +113,22 @@ test('a walk the replica refuses leaves its thing where it was placed, and the o
   const nodes = now.flatMap((m) => (m as { s?: { nodes: { id: string; roam?: unknown }[] } }).s?.nodes ?? []).filter((n) => mine(n.id));
   assert.deepEqual(Object.fromEntries(nodes.map((n) => [last(n.id), !!n.roam])), { 1: false, 2: true });
   assert.deepEqual([...new Set(now.flatMap((m) => Object.keys(m.p?.moved ?? {})).map(last))], ['2']);
+});
+
+test('one with a look of its own stands on the page where it was placed, whatever the replica lacks, and the others walk (#10510)', async () => {
+  KIND_MODELS['yard:bug'] = 'look:bug';
+  setKindEntries(new Map([['yard:bug', new TextEncoder().encode(JSON.stringify({ geometry: { bounds_mm: [370, 430, 370] }, looks: { model: 'look:bug' } }))]]));
+  const walks = (long: boolean) => new Map<number, unknown>([[30, 1], [112, new Map([[2, long ? 250_000 : 1]])]]);
+  try {
+    for (const [run, which] of (['without', 'refuses', 'silent'] as const).entries()) {
+      // the first one's walk is one this replica cannot read; the third has no look
+      const now = await posts(which, [walks(true), walks(false), walks(true)], ['yard:bug@1220ab', 'yard:bug@1220ab', 'yard:small'], run + 1);
+      const b = new V2Bridge({ rulesVersion: 'test/1' }); for (const m of now) b.receive(m as never);
+      const t = 3 * PERIOD_US / 1000, there = Object.fromEntries(b.movers.at(t).map((x) => { const s = x.at(t); return [x.id.split('.').at(-1)!, [x.look, s.x, s.z, s.heading, s.speed, s.doing]]; }));
+      const stands = (x: number) => ['look:bug', x, 1000, 0, 0, 'stands'];
+      assert.deepEqual(there[1], stands(3000), which);
+      if (which === 'without') assert.deepEqual(there[2], stands(3000.001)); else { assert.equal(there[2][0], 'look:bug'); assert.equal(there[2][5], 'walks'); assert.notEqual(there[2][1], 3000.001); }
+      assert.deepEqual(Object.keys(there), ['1', '2'], 'the one without a look is a thing like any other');
+    }
+  } finally { delete KIND_MODELS['yard:bug']; setKindEntries(new Map()); }
 });

@@ -252,7 +252,7 @@ impl NoReach {
         Some(Refusal {
             name: u.why,
             detail: format!(
-                "{form} walks to {} of {}: {} (for {})",
+                "{form} walks to {} of {}: {} (for {}); next: choose another one, or ask a creator to move it",
                 u.point,
                 id_text(thing),
                 match u.why {
