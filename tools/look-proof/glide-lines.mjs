@@ -21,3 +21,8 @@ export const PLACES = {
   'eden-2026': { avenue: [[-60, 1.7, 90.5], [200, 1.7, 90.5]], road: [[105, 2.4, -36], [105, 2, 300]], over: [[-100, 40, 110], [20, 0, 40]] },
   'mars-two': { camp: [[-60, 1.7, 62], [10, 1.7, 2]], over: [[-160, 45, 160], [0, 0, 0]] },
 };
+// Places for plants with and without their shadow.
+export const PLANTS = {
+  'eden-2026': { avenue: [[-60, 1.7, 90.5], [200, 1.7, 90.5]], air: [[-75, 32, 125], [-15, 0, 85]] },
+  'littlemartians-two': { glazed: [[-24, 1.7, 41], [-60, 0.5, 36]], air: [[-20, 16, 62], [-42, 0, 42]] },
+};

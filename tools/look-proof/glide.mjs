@@ -10,9 +10,9 @@ import { parseArgs } from 'node:util';
 import { startOldPage } from '../playtest/arena/new-engine/old-page.mjs';
 import { resolvePlaywright } from '../playtest/lib/platform.mjs';
 import { waitLive, watchConsole } from '../first-day/page.mjs';
-import { LINES, PLACES } from './glide-lines.mjs';
+import { LINES, PLACES, PLANTS } from './glide-lines.mjs';
 
-const { values: o } = parseArgs({ options: { world: { type: 'string' }, out: { type: 'string', default: process.env.LOOKS_OUT }, hour: { type: 'string', default: '12:00' }, query: { type: 'string', default: '' }, arms: { type: 'string', default: '' }, lines: { type: 'string' }, wide: { type: 'boolean', default: false }, live: { type: 'boolean', default: false }, mbit: { type: 'string' }, pairs: { type: 'string' }, size: { type: 'string', default: '1920x1080' } } });
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, out: { type: 'string', default: process.env.LOOKS_OUT }, hour: { type: 'string', default: '12:00' }, query: { type: 'string', default: '' }, arms: { type: 'string', default: '' }, lines: { type: 'string' }, wide: { type: 'boolean', default: false }, live: { type: 'boolean', default: false }, mbit: { type: 'string' }, plants: { type: 'boolean', default: false }, pairs: { type: 'string' }, size: { type: 'string', default: '1920x1080' } } });
 const out = resolve(o.out), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a.map((x) => typeof x === 'string' ? x : JSON.stringify(x))); mkdirSync(join(out, 'world'), { recursive: true });
 let world = null, browser = null, turn = null;
 const down = async () => { const b = browser, w = world; browser = world = null; await b?.close().catch(() => {}); turn?.release('done'); turn = null; await w?.stop().catch(() => {}); };
@@ -33,8 +33,9 @@ try {
     for (const hour of o.pairs.split(',')) {
       if (hour !== o.hour) { await page.goto(`${world.page}?shot=1&merged=1&hour=${hour}&weather=clear&eye=${first.from}&at=${first.look}&${o.query}`); await waitLive(page, 90); await page.waitForFunction(() => window.__soulsEntity?.camera && window.__glide.renderer, null, { timeout: 60_000 }); }
       await settle(40_000);
-      for (const [place, [from, look]] of Object.entries(PLACES[o.world])) {
+      for (const [place, [from, look]] of Object.entries((o.plants ? PLANTS : PLACES)[o.world])) {
         await page.evaluate((l) => window.__glide.place(l), { from, to: from, look, ahead: Math.min(100, Math.max(12, from[1] * 2)) }); await settle(8_000);
+        if (o.plants) { for (const [n, on] of [['0-was', false], ['1-new', true]]) { const said = await page.evaluate((on) => window.__glide.plants(on), on); await new Promise((r) => setTimeout(r, 2500)); save(`plants-${o.world}-${hour.replace(':', '')}-${place}${/look=next/.test(o.query) ? '-look' : ''}-${n}.jpg`, await page.evaluate(() => window.__glide.still())); say('PLANTS', hour, place, n, said); } continue; }
         for (const [n, rim, contact] of [['0-was', false, 0], ['1-soft', true, 0], ['2-both', true, 1]]) { const u = await page.evaluate(({ rim, contact }) => { globalThis.__rim = rim; if (globalThis.__contact) globalThis.__contact.value = contact; return window.__glide.still(); }, { rim, contact }); save(`pair-${o.world}-${hour.replace(':', '')}-${place}-${n}.jpg`, u); }
         say('PAIR', hour, place, await page.evaluate(() => ({ contact: !!globalThis.__contact, shadows: window.__glide.lightsNow() })));
       }
