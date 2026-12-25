@@ -8,7 +8,8 @@
 // Motion: a def with a `behavior` component gets L4's creature rig (no role pivots: the GLB's own clips
 // move the legs), so motion.ts walks, grazes, flies or swims it like a kit creature.
 import * as THREE from 'three';
-import { frameHook, instantiate, loadAsset, type ModelInstance } from './gltf-assets.ts';
+import { frameHook, instantiate, loadAsset, loadLevel, type ModelInstance } from './gltf-assets.ts';
+import { levelSource } from './placed-models.ts';
 import { assetShown, deferLoad, isEager, noteDeferred, plannedArrivalEye } from './lazy-assets.ts';
 import { registerMesh, type MeshBuilder } from './registry.ts';
 import { assetHidden } from '../moderation-hidden.ts';
@@ -19,6 +20,7 @@ import { lookKey } from './vocab-look.ts';
 import { trackShadowProxies } from './shadow-proxy.ts';
 import { meshLodAsset, type LodMake } from './mesh-lod.ts';
 import { variantOf } from './material-variants.ts';
+import { addOwn, mayBeMany } from '../rendering/look/first-names.ts';
 
 const HIDE_ROOFS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hideRoofs') && new URLSearchParams(location.search).get('hideRoofs') !== '0';
 const MOVING = new Set(['wander', 'graze', 'fly', 'swim', 'follow']);
@@ -99,12 +101,12 @@ const meshBuilder: MeshBuilder = {
     }); };
     // G8: a file hidden by moderation is not drawn at all (no request, no placeholder)
     if (assetHidden(make.asset)) return holder;
-    const start = (sha: string, target?: THREE.Object3D) => { if (isEager(sha)) void load(sha, target); else { holder.add(deferLoad(sha, () => load(sha, target), frameHook, holder)); noteDeferred(); } };
+    const start = (sha: string, target?: THREE.Object3D): Promise<void> => { if (isEager(sha)) return load(sha, target); return new Promise((done) => { holder.add(deferLoad(sha, () => load(sha, target).then(done), frameHook, holder)); noteDeferred(); }); };
     if (make.lod1 && !assetHidden(make.lod1)) {
       const at = new THREE.Vector3(); let tick = Math.floor(phase * 7) % 8;
       const want = (sha: string) => {
         wanted = sha;
-        if (!variants.has(sha)) { const root = new THREE.Group(); root.name = sha === make.asset ? 'lod0' : 'lod1'; root.visible = false; variants.set(sha, { root }); holder.add(root); start(sha, root); }
+        if (!variants.has(sha)) { const root = new THREE.Group(); root.name = sha === make.asset ? 'lod0' : 'lod1'; root.visible = false; variants.set(sha, { root }); holder.add(root); void start(sha, root); }
         show();
       };
       // t4-phone-new: with an arrival plan, the model the plan chose from the arrival eye starts now (lazy-assets.ts
@@ -117,7 +119,10 @@ const meshBuilder: MeshBuilder = {
         holder.getWorldPosition(at);
         want(meshLodAsset(make, ctx.def.size.box, Math.hypot(at.x - cam.position.x, at.z - cam.position.z), ctx.entity.s ?? 1, variants.size ? wanted : undefined));
       }));
-    } else start(make.asset);
+    } else if (mayBeMany(ctx.def.name)) {   // #10653: the look may draw it from other files, and then never asks for its own
+      const own = new THREE.Group(); levelSource.load ??= loadLevel;
+      addOwn({ name: ctx.def.name, entity: ctx.entity.id, file: make.asset, holder, own, load: () => start(make.asset, own) });
+    } else void start(make.asset);
     holder.addEventListener('removed', () => { gone = true; if (variants.size) for (const v of variants.values()) { v.inst?.dispose(); v.root.removeFromParent(); } else inst?.dispose(); });
     return holder;
   },
