@@ -18,13 +18,16 @@ export const tone = {
   /** Takes off up to this much of the light every colour channel shares (linear, 0 to about 0.1): dark parts get deeper
    *  and colours fuller. Neutral has 0.04 of it built in. */
   veil: 0,
+  /** Neutral, by night: how far what is dark keeps its colour on the way through the curve, 0 to 1. At 0 the curve takes the blue
+   *  out of dark wood; the page then holds it for lamplit and does not grey it as it greys what the moon lights (grade.ts). */
+  nightColour: 0,
 };
 
 /** The page's exposure under the look, and what the look last wrote: any other number there is the page's. */
 type Held = { page: number; written: number | null };
 const held = new WeakMap<THREE.WebGLRenderer, Held>();
 const readPage = (renderer: THREE.WebGLRenderer, h: Held) => { if (renderer.toneMappingExposure !== h.written) h.page = renderer.toneMappingExposure; };
-const veil = { value: 0 };
+const veil = { value: 0 }, dark = { value: 0 };
 
 registerLookFrame({
   id: 'tone',
@@ -36,6 +39,7 @@ registerLookFrame({
   frame: ({ renderer, daylight, changed, record: { tone: k } }) => {
     const h = held.get(renderer)!, day = lookExposure(daylight, 0);
     if (changed) veil.value = k.veil;
+    dark.value = k.nightColour * (1 - day);
     readPage(renderer, h);
     renderer.toneMappingExposure = h.written = h.page * (k.nightExposure + (k.exposure - k.nightExposure) * day);
   },
@@ -48,8 +52,26 @@ const VEIL = /* glsl */`{ // the toe of Khronos PBR Neutral, by any amount
 		float toneLeast = max( min( gl_FragColor.r, min( gl_FragColor.g, gl_FragColor.b ) ) * toneMappingExposure, 0.0 );
 		gl_FragColor.rgb -= ( toneLeast < 2.0 * uToneVeil ? toneLeast - toneLeast * toneLeast / ( 4.0 * uToneVeil ) : uToneVeil ) / toneMappingExposure;
 	}`;
+/** What Neutral takes off all three colours for the `least` of them, and, for the least that is left, what it took. */
+export const TOE_GLSL = 'least < 0.08 ? least - 6.25 * least * least : 0.04', TOOK_GLSL = 'least < 0.04 ? 0.4 * sqrt( least ) - least : 0.04';
+/** Neutral takes the least of the three colours off all of them, nearly all of it in the dark: a dark brown goes olive or orange.
+ *  Where the colour is to stay, in a room by day (`bounce.roomColour`) or by `nightColour`, the same brightness goes and no colour;
+ *  what the curve will take is laid on before it. Elsewhere nothing is touched. */
+export const TRUE_DARK = /* glsl */`{
+		float keep = uToneDark;
+		#ifdef LOOK_ROOMS
+		keep = max( keep, lookRoom );
+		#endif
+		if ( keep > 0.0 ) {
+			vec3 full = max( gl_FragColor.rgb * toneMappingExposure, vec3( 0.0 ) );
+			float least = min( full.r, min( full.g, full.b ) ), toe = ${TOE_GLSL};
+			full = mix( full - toe, full * ( 1.0 - toe / max( dot( full, vec3( 0.2126, 0.7152, 0.0722 ) ), 1e-4 ) ), keep );
+			least = max( 0.0, min( full.r, min( full.g, full.b ) ) );
+			gl_FragColor.rgb = ( full + ( ${TOOK_GLSL} ) ) / toneMappingExposure;
+		}
+	}`;
 const CHUNK = '#include <tonemapping_fragment>', ENCODE = '#include <colorspace_fragment>';
-const asks = ({ tone: k }: LookRecord) => [CURVES[k.curve] ?? '', k.veil > 0 ? 'veil' : ''];
+const asks = ({ tone: k, bounce }: LookRecord) => [CURVES[k.curve] ?? '', k.veil > 0 ? 'veil' : '', k.curve === 'neutral' && (k.nightColour > 0 || bounce.roomColour > 0) ? 'dark' : ''];
 /** Where the curve goes in a material's text: three's own place; in a hand-written shader that stands in the scene's fog
  *  but has no curve (far land), before its display encoding, or it would part from the ground it continues. */
 function place(material: THREE.Material): string | null {
@@ -59,14 +81,15 @@ function place(material: THREE.Material): string | null {
   return own.fog && !own.transparent && own.fragmentShader.includes(ENCODE) ? ENCODE : null;
 }
 registerLookPatch({
-  id: 'tone', order: 900, uniforms: { uToneVeil: veil }, // last: what the others add goes through the same curve
+  id: 'tone', order: 900, uniforms: { uToneVeil: veil, uToneDark: dark }, // last: what the others add goes through the same curve
   variant: (record) => asks(record).join('+'),
   applies: (material, _object, record) => asks(record).some(Boolean) && place(material) !== null,
   patch: (shader, { material, record }) => {
-    const [curve, veiled] = asks(record), at = place(material)!, before = veiled && VEIL;
+    const [curve, veiled, darkened] = asks(record), at = place(material)!, before = [veiled && VEIL, darkened && TRUE_DARK].filter(Boolean).join('\n');
     const text = at === CHUNK ? curve && `#define toneMapping ${curve}` : `gl_FragColor.rgb = ${curve || 'toneMapping'}( gl_FragColor.rgb );`;
     if (!insertShaderText(shader, 'fragmentShader', at, `#ifdef TONE_MAPPING\n${before}\n${text}\n#endif`, 'before')) return false;
     if (curve && at === CHUNK) insertShaderText(shader, 'fragmentShader', CHUNK, '#undef toneMapping');
     if (veiled) shader.fragmentShader = `uniform float uToneVeil;\n${shader.fragmentShader}`;
+    if (darkened) shader.fragmentShader = `uniform float uToneDark;\n${shader.fragmentShader}`;
   },
 });

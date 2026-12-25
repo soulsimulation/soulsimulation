@@ -31,6 +31,10 @@ export const bounce = {
   rooms: 0.9,
   /** What is left of the mirrored sky in there. */
   roomMirrors: 0.4,
+  /** How far a room keeps the colours the page gives it, 0 to 1, by day: what comes up from below is as strong as ever and takes
+   *  the page's own colour of light there, and the dark end of the tone curve (./tone.ts) takes brightness and no colour. Without
+   *  it a dark ceiling is olive: the curve takes the least of three colours away, and nearly all of it in the dark (#10238). */
+  roomColour: 0,
   /** Metres up to which the light is worked out; higher up it is as there. */
   high: 60,
 };
@@ -57,18 +61,27 @@ registerLookPatch({
     && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', /* glsl */`#if defined( RE_IndirectDiffuse )
 if ( uGroundLightOn > 0.0 ) {
 	vec3 groundN = transformNormalByInverseViewMatrix( normal, viewMatrix );
+	#ifdef LOOK_ROOMS
+	vec3 pageLight = irradiance; const vec3 LUMA = vec3( 0.2126, 0.7152, 0.0722 );
+	#endif
 	#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM ) && ( defined( STANDARD ) || defined( LAMBERT ) || defined( PHONG ) )
 	// the page has light from below already, in the sky's map and its hemisphere light: this puts the ground's own in its place
 	iblIrradiance = max( vec3( 0.0 ), iblIrradiance + groundLightFor( vEdenNightWorld, groundN, true ) );
+	#ifdef LOOK_ROOMS
+	if ( lookRoom > 0.0 ) iblIrradiance = mix( iblIrradiance, pageLight * dot( iblIrradiance, LUMA ) / max( dot( pageLight, LUMA ), 1e-4 ), lookRoom );
+	#endif
 	#else
 	irradiance = max( vec3( 0.0 ), irradiance + groundLightFor( vEdenNightWorld, groundN, false ) );
+	#ifdef LOOK_ROOMS
+	if ( lookRoom > 0.0 ) irradiance = mix( irradiance, pageLight * dot( irradiance, LUMA ) / max( dot( pageLight, LUMA ), 1e-4 ), lookRoom );
+	#endif
 	#endif
 }
 #endif`, 'before'),
 });
 
 // Before what comes up from below is put in: that is worked out for the place itself, and stays whole.
-const roofs = { uGroundLightRoofs: { value: 0 }, uRoomLight: { value: new THREE.Vector2(1, 1) } }, END = '#include <lights_fragment_end>';
+const roofs = { uGroundLightRoofs: { value: 0 }, uRoomLight: { value: new THREE.Vector3(1, 1, 0) } }, END = '#include <lights_fragment_end>';
 registerLookPatch({
   id: 'roofs', order: 130, uniforms: roofs,
   applies: (m, object, record, tier) => record.bounce.roofs > 0 && lookPatches().find((p) => p.id === 'bounce')!.applies(m, object, record, tier),
@@ -77,6 +90,7 @@ registerLookPatch({
 if ( uGroundLightRoofs > 0.0 ) {
 	vec3 roofN = transformNormalByInverseViewMatrix( normal, viewMatrix );
 	float roofed = roofOver( vEdenNightWorld, roofN );
+	lookRoom = uRoomLight.z * min( 1.0, roofed / uGroundLightRoofs ) * smoothstep( 0.0, 0.25, uGroundLightRoofs ); // whole until dusk is nearly over
 	irradiance *= mix( 1.0, uRoomLight.x, roofed ); // so far the page's hemisphere light and nothing else, by day
 	iblIrradiance *= 1.0 - roofed;
 	#if defined( RE_IndirectSpecular )
@@ -97,7 +111,7 @@ registerLookFrame({
     mine ??= new GroundLight();
     if (changed) mine.forget();
     if (!shot && (early || !mine.there(renderer) || !mine.tried(renderer, whole))) return; // #10212: the light comes up a little later, and holds nothing up
-    mine.tone = tone; roofs.uGroundLightRoofs.value = k.roofs * daylight; roofs.uRoomLight.value.set(k.rooms / Math.max(0.02, divided.hemi * divided.skyShare), k.roomMirrors);
+    mine.tone = tone; roofs.uGroundLightRoofs.value = k.roofs * daylight; roofs.uRoomLight.value.set(k.rooms / Math.max(0.02, divided.hemi * divided.skyShare), k.roomMirrors, k.roomColour);
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
     const named = k.walls > 0 && v.strength > 0 && v.shell.length > 0 && subjects.box !== null;
     if (rough && !roughly) mine.renew(); rough = !!roughly;
