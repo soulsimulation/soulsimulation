@@ -4329,6 +4329,8 @@ mod closed_public;
 mod creator_timed;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
+#[path = "edit_served/hand_up.rs"]
+mod hand_up;
 #[path = "edit_served/heard.rs"]
 mod heard;
 #[path = "edit_served/held_entries.rs"]
@@ -4382,6 +4384,8 @@ mod put_holders;
 
 #[path = "edit_served/build_kept.rs"]
 mod build_kept;
+#[path = "edit_served/busy_edits.rs"]
+mod busy_edits;
 #[path = "edit_served/carry_blocked.rs"]
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
@@ -4410,6 +4414,8 @@ mod live_cut_off;
 mod live_ground;
 #[path = "edit_served/member_bay.rs"]
 mod member_bay;
+#[path = "edit_served/member_choice.rs"]
+mod member_choice;
 #[path = "edit_served/member_crew.rs"]
 mod member_crew;
 #[path = "edit_served/member_frame.rs"]

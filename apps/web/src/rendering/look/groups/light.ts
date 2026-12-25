@@ -1,6 +1,6 @@
 // #9592: how strong the sun is against the fill. Multipliers on what daylight.ts computes.
 import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
-import { BodyShadows, bodyShade, stepPastBodies } from '../body-shadows.ts';
+import { BodyShadows, bodyShade, giveBack, stepPastBodies } from '../body-shadows.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { stillSun } from '../still-sun.ts';
 import { sunShadePatch } from '../sun-shade.ts';
@@ -18,6 +18,8 @@ export const light = {
   /** Every still thing in `subjects.box` throws its shadow, however far from the camera (../still-sun.ts); false: the page's
    *  own shadows, in a square that follows the camera. Computers only. */
   wholeShadows: false,
+  /** With them: a soft edge from nine reads placed by the map's texels (../sun-shade.ts); false: from the page's sixteen. */
+  placedReads: true,
 };
 /** How much of the sun's light is left at this height. Whatever draws or keeps shadows of the sun has only to follow the
  *  strength of the page's sun: at 0 there is nothing to shade. */
@@ -34,8 +36,8 @@ registerLookFrame({
 const bodies = new WeakMap<object, BodyShadows>();
 registerLookFrame({
   id: 'body-shadows', order: -30,
-  start: ({ scene }) => { const all = new BodyShadows(scene); bodies.set(scene, all); return () => { bodies.delete(scene); all.dispose(); }; },
-  frame: ({ scene, record, light }) => { const all = bodies.get(scene)!; all.update(record.subjects.bodies, arrivalGate.pending()); if (all.deep) stepPastBodies(all.deep, light.sun.shadow.camera); },
+  start: ({ scene, light }) => { const all = new BodyShadows(scene); bodies.set(scene, all); return () => { bodies.delete(scene); all.dispose(); giveBack(light.sun?.shadow, false); }; },
+  frame: ({ scene, record, light }) => { const all = bodies.get(scene)!; all.update(record.subjects.bodies, arrivalGate.pending()); if (all.deep) stepPastBodies(all.deep, light.sun.shadow.camera); giveBack(light.sun?.shadow); },
 });
 // #10272: and they stand in the shade of ribs, trees, walls and each other.
 registerLookPatch(bodyShade);

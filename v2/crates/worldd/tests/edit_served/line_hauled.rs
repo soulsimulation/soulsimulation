@@ -370,6 +370,44 @@ fn i10182_whichever_comes_first_stops_before_who_is_on_the_rails() {
     l.at("near");
 }
 
+/// Somebody crosses the rails as it comes: she stands until the last of them has gone by, and has said until when from the
+/// start.
+#[test]
+fn i4932_whoever_lets_it_by_waits_for_the_last_of_them() {
+    let l = seeded("line-lets-all-by");
+    let (_server, _) = l.serve(&[]);
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    let b = goes(&l, &mut bea, [0, -97_400]);
+    l.at("near");
+    l.between(0);
+    let on = tables(&l);
+    let x = |k: usize, t: i64| on[k].at(t).expect("where it is").0.x;
+    let from = l.now();
+    while x(0, l.now()) < -16 * M {
+        assert!(l.now() - from < 60 * M, "it comes");
+        pass(&l.w, Duration::from_millis(100));
+    }
+    goes(&l, &mut bea, [0, -104_000]);
+    let [at, until, gone] = lets_by(&l, b);
+    let [first, last] = [(0, FIRST[1]), (2, CAR[1])].map(|(k, half)| {
+        let by = (at..at + 60 * M).step_by(50_000).find(|&t| x(k, t) > half);
+        by.expect("it goes by")
+    });
+    println!(
+        "#4932 the first has gone by after {} ms, the last after {}",
+        (first - at) / 1000,
+        (last - at) / 1000
+    );
+    assert!(first < last && last <= until, "until then: {until}");
+    assert!(gone >= last - M, "not before: {gone}");
+    let near = all(&l).map(|id| l.near_of(id, if id == l.bus { FIRST } else { CAR }, b));
+    println!("#4932 they went by {near:?} um from her");
+    assert!(
+        near.iter().all(|&n| n >= 280_000),
+        "none touched her: {near:?}"
+    );
+}
+
 /// A creator takes the first one away while it is under way with a rider behind it: those it hauled stand where they are,
 /// say nothing of a line any more, their rider gets off, and walkers go round them where they stand.
 #[test]

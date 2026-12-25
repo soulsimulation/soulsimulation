@@ -40,6 +40,45 @@ test('A1: a vehicle that leaves out what Engine v2 needs is refused, at the fiel
   e = copy(bike); e.ride = load('content/kinds/rides/cable_car.json').ride; refused(e, 'ride', 'not both');
 });
 
+test('#4932: a driven thing has a fastest speed and a widest bend', () => {
+  for (const [file, part] of [['vehicles/open_car', 'vehicle'], ['vehicles/open_bus', 'ride'], ['rides/balloon', 'ride']]) {
+    const e = load(`content/kinds/${file}.json`);
+    e[part].speed_mm_s = F.FASTEST_MM_S;
+    assert.deepEqual(F.validateEntry(e), [], file);
+    e[part].speed_mm_s += 1;
+    refused(e, `${part}.speed_mm_s`, '30000 at most');
+  }
+  for (const [file, part] of [['open_car', 'vehicle'], ['open_bus', 'ride']]) {
+    const e = load(`content/kinds/vehicles/${file}.json`);
+    e[part].turn_mm = F.WIDEST_TURN_MM;
+    assert.deepEqual(F.validateEntry(e), [], file);
+    e[part].turn_mm += 1;
+    refused(e, `${part}.turn_mm`, '1000000 at most');
+  }
+});
+
+test('#4932: the car is driven over level ground from its wheel and says its tightest bend, which only a thing on level ground may', () => {
+  const e = load('content/kinds/vehicles/open_car.json');
+  assert.deepEqual(F.validateEntry(e), []);
+  assert.deepEqual(e.vehicle, {drive: 'driver', steer: 'steer', speed_mm_s: 9000, turn_mm: 4500, ground: 'level'});
+  assert.equal(Object.values(e.slots).filter(s => s.admits === 'body').length, 4);
+  let x = copy(e); x.vehicle.turn_mm = 0; refused(x, 'vehicle.turn_mm', 'above zero');
+  x = copy(e); x.vehicle.turn_mm = 4.5; refused(x, 'vehicle.turn_mm', 'floating-point');
+  x = copy(load('content/kinds/vehicles/rowing_boat.json')); x.vehicle.turn_mm = 4500; refused(x, 'vehicle.turn_mm', 'level ground');
+});
+
+test('#4932: nothing of the car stands between where its riders get in and their places, but a sill on its floor', () => {
+  const e = load('content/kinds/vehicles/open_car.json'), floor = 380, half = 140; // as wide as their legs
+  for (const [name, slot] of Object.entries(e.slots)) {
+    const [from, to] = [e.points[slot.stand].at_mm, slot.at_mm], out = 640; // where its own seat begins
+    const between = e.looks.shape.shapes.filter(({kind, role, at, size, r, h}) => {
+      const [w, hi, d] = kind === 'box' ? size : kind === 'cyl' ? [h, 2 * r, 2 * r] : [2 * r, 2 * r, 2 * r], near = Math.sign(from[0]) * at[0];
+      return near + w / 2 > out && at[1] + hi / 2 > floor + 50 && Math.abs(at[2] - to[2]) < half + d / 2;
+    });
+    assert.deepEqual(between, [], name);
+  }
+});
+
 test('A2: a copy of a cable car validates as a ride with a set trip', () => {
   const e = copy(load('content/kinds/rides/cable_car.json'));
   assert.deepEqual(F.validateEntry(e), []);

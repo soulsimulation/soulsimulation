@@ -30,6 +30,7 @@ import type { LookRecord } from './record.ts';
 import { insertShaderText } from './material-hooks.ts';
 import { markPaneSides } from './pane-sides.ts';
 import { registerLookFrame, registerLookPatch, type LookShader } from './registry.ts';
+import { drawnList } from './drawn-list.ts';
 
 export const paneGlass = {
   /** Metres of glass that have the pane's own colour, looking straight through. 0: panes are drawn as the film above. */
@@ -429,7 +430,7 @@ registerLookFrame({
     const picture = inside.uPaneInside.value = v.inside > 0 ? insidePicture() : null;
     inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1, v.insideSoft);
     // a merged batch or a second copy wears the same material: what was drawn last names them all
-    for (const { object, material } of renderer.renderLists.get(scene, 0).transparent) if (material && wears.has(material) && (object as THREE.Mesh).isMesh) found.add(object as THREE.Mesh);
+    for (const { object, material } of drawnList(renderer, scene).transparent) if (material && wears.has(material) && (object as THREE.Mesh).isMesh) found.add(object as THREE.Mesh);
     // one that was drawn and now is not may have made room for another (a level of detail, a merge). No list names that one before its first draw, which would be without its colour
     let gone = false; for (const mesh of shown) { const { root, visible } = top(mesh); if (root !== scene || !visible) { gone = true; shown.delete(mesh); } }
     if (gone) scene.traverseVisible((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh && wears.has(mesh.material as Glass)) found.add(mesh); });

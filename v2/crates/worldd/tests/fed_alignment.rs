@@ -124,6 +124,7 @@ fn check_feed(
             radius: &|_| sim::ground::HUMAN_RADIUS,
             apart: &[],
             grips: &[],
+            over: &|_, _| None,
             reads: &|_| worldd::assembly::Reads {
                 fixed: None,
                 ground: 0,
