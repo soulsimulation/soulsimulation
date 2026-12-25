@@ -19,13 +19,13 @@
 // roof, a door's size) are the def's defaults. Things a creator places later are not here: creator-kinds.ts sends them as the stream shows them.
 // The snapshot reaches the layer through scene-offer.ts.
 import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
-import { GROUND_PALETTES as PALETTES, TILE_M, type Ground } from '@souls/ground';
+import { GROUND_PALETTES as PALETTES, MEDIUM, TILE_M, type Ground } from '@souls/ground';
 import { inHand, placedOf } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
 import type { PlanPlaces } from '../plan-entry.ts';
 import type { NodeRec } from './source.ts';
 import { offerScene } from './scene-offer.ts';
-import { groundTime, tileHeights } from '../ground-time.ts';
+import { groundTime, ownTiles, tileHeights } from '../ground-time.ts';
 import { KIND_COVER } from './kind-bounds.ts';
 import type { GroundMsg } from './far-ground.ts';
 import { SheetGround } from './sheet-ground.ts';
@@ -145,6 +145,28 @@ export function speciesDefs(params: unknown): string[] {
   return Array.isArray(p) ? p.flatMap((x) => (typeof (x as { def?: unknown } | null)?.def === 'string' ? [(x as { def: string }).def] : [])) : [];
 }
 
+type Box = [number, number, number, number];
+/** #10828: how far the world goes, m, from the box its ground's 64 m tiles cover. Whole tiles reach past the world, and
+ *  their classes say where it ends: a 1 m cell past its bounds is `outside`. Where no cell is (a large world's sheets carry
+ *  none), a side ends at the whole hundred in its last tile, as most worlds do, else with that tile. */
+export function worldExtent(covered: readonly number[], tiles: readonly [number, number, Uint8Array, Uint8Array?][] = []): Box {
+  const N = TILE_M, box: Box = [Infinity, Infinity, -Infinity, -Infinity]; let said = false;
+  for (const [tx, tz, , classes] of tiles) {
+    const x = tx * N, z = tz * N;
+    if (x >= box[0] && z >= box[1] && x + N <= box[2] && z + N <= box[3]) continue; // it cannot widen the box
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      if (classes?.length === N * N && classes[j * N + i] === MEDIUM.outside) { said = true; continue; }
+      box[0] = Math.min(box[0], x + i); box[1] = Math.min(box[1], z + j); box[2] = Math.max(box[2], x + i + 1); box[3] = Math.max(box[3], z + j + 1);
+    }
+  }
+  if (said && box[2] > box[0]) return box;
+  const ext = covered.map((v, k) => {
+    const hundred = (k < 2 ? Math.ceil(v / 100) : Math.floor(v / 100)) * 100 + 0;
+    return Math.abs(hundred - v) < N ? hundred : v;
+  }) as Box;
+  return ext[2] > ext[0] && ext[3] > ext[1] ? ext : covered as Box;
+}
+
 const watersOf = (nodes: readonly NodeRec[]) => { const w = new Waters(); w.take(nodes); return w.list; };
 /** The snapshot of the world the stream's nodes hold. */
 export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER, land: SheetGround | null = null): StreamSnapshot {
@@ -152,13 +174,10 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
   const ground = nodes.find((n) => plainKind(n.kind).endsWith(':ground') && (n.tiles || n.far));
   const heights = land ?? tileHeights(ground);
   const keys = 'keys' in heights ? [...heights.keys()].map((k) => k.split(',').map(Number)) : [];
-  // the world's extent: today's worlds are whole hundreds of metres, and their tiles cover them to the next tile edge
-  const toward0 = (v: number) => Math.sign(v) * Math.floor(Math.abs(v) / 100) * 100;
   const covered = keys.length
     ? [Math.min(...keys.map((k) => k[0])) * TILE_M, Math.min(...keys.map((k) => k[1])) * TILE_M, (Math.max(...keys.map((k) => k[0])) + 1) * TILE_M, (Math.max(...keys.map((k) => k[1])) + 1) * TILE_M]
     : ground?.farBox ?? land?.covered() ?? [-500, -500, 500, 500];
-  const hundreds = covered.map(toward0);
-  const ext = (hundreds[2] > hundreds[0] && hundreds[3] > hundreds[1] ? hundreds : covered) as [number, number, number, number];
+  const ext = worldExtent(covered, ownTiles(ground));
   const defs = new Map<string, StoredDef>(), entities: Entity[] = [], held: Entity[] = [], plain = new Set<string>();
   const own = worldDefs(nodes);
   for (const n of nodes) {

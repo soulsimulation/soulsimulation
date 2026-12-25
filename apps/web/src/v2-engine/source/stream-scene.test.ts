@@ -2,9 +2,9 @@
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { Terrain, TILE_N } from '@souls/ground';
+import { MEDIUM, Terrain, TILE_N } from '@souls/ground';
 import { WorldModel } from '@souls/world-compiler';
-import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot } from './stream-scene.ts';
+import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot, worldExtent } from './stream-scene.ts';
 import { streamed } from '../ground-versions.ts';
 import { groundTime, tileHeights } from '../ground-time.ts';
 import { fixTerrain, fixedTerrain } from './scene-offer.ts';
@@ -84,6 +84,41 @@ test('the terrain draws the stream\'s heights, flat at the base off its tiles', 
   assert.equal(t.peek(10, 10), 1.5);
   assert.equal(t.sample(-10, -10), 0);
   assert.equal(tileHeights({ ...WORLD[1], tileSize: 32_000 }).size, 0, 'tiles of another size are not the page\'s');
+});
+
+/** The open ground of a world with these bounds, as the export writes it: whole tiles, the cells past the bounds `outside`. */
+const groundOf = ([x0, z0, x1, z1]: number[], known = true): NodeRec => {
+  const tiles: [number, number, Uint8Array, Uint8Array][] = [], heights = tile(1500)[2];
+  for (let tz = Math.floor(z0 / 64); tz < Math.ceil(z1 / 64); tz++) for (let tx = Math.floor(x0 / 64); tx < Math.ceil(x1 / 64); tx++) {
+    const classes = new Uint8Array(64 * 64);
+    if (known) for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) { const x = tx * 64 + i + 0.5, z = tz * 64 + j + 0.5; if (x < x0 || x >= x1 || z < z0 || z >= z1) classes[j * 64 + i] = MEDIUM.outside; }
+    tiles.push([tx, tz, heights, classes]);
+  }
+  return { ...WORLD[1], tiles };
+};
+const extentOf = (bounds: number[], known = true) => [...streamSnapshot([WORLD[0], groundOf(bounds, known)], 'w').ground.extent];
+/** The tiles the page draws of an extent (WorldEntityLayer `tileRange`). */
+const drawn = ([x0, z0, x1, z1]: readonly number[]) => [Math.floor(x0 / 64), Math.floor(z0 / 64), Math.ceil(x1 / 64) - 1, Math.ceil(z1 / 64) - 1];
+
+test('#10828: a world has its own ground to its bounds, whole hundreds of metres or not, and none past them', () => {
+  for (const b of [[-430, -430, 1370, 1370], [-1950, -650, 500, 2048], [-90, -64, 70, 129], [130, 200, 700, 830], [-900, -830, -130, -200]]) {
+    assert.deepEqual(extentOf(b), b);
+    // where nothing says where it ends (a large world's sheets, a ground without classes): every tile it has, and no other
+    assert.deepEqual(drawn(extentOf(b, false)), drawn(b), `the tiles of ${b}`);
+    const box = drawn(b).map((t, k) => (k < 2 ? t : t + 1) * 64), far = { ...WORLD[1], tiles: undefined, far: [], farBox: box } as unknown as NodeRec;
+    assert.deepEqual(drawn(streamSnapshot([WORLD[0], far], 'w').ground.extent), drawn(b), `the tiles of ${b}, large`);
+  }
+});
+
+test('#10828: a world of whole hundreds keeps the extent it always had, with classes or without', () => {
+  const before = (v: number) => Math.sign(v) * Math.floor(Math.abs(v) / 100) * 100; // the rounding toward zero there was
+  for (let h = 100; h <= 6400; h += 100) for (const b of [[-h, -h, h, h], [-h, -100, 1300, h]]) {
+    if (h > 2000 && h % 1600) continue;
+    const box = drawn(b).map((t, k) => (k < 2 ? t : t + 1) * 64);
+    assert.deepEqual(box.map(before), b);
+    assert.deepEqual(worldExtent(box), b);
+    if (h <= 1300) for (const known of [true, false]) assert.deepEqual(extentOf(b, known), b);
+  }
 });
 
 test('a kind draws by its imported ref, else by the newest library def of its name', () => {
