@@ -150,6 +150,7 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
   const lost = () => { allPlain(); packer = make(gl); asking = null; clock = undefined; }, canvas = renderer.domElement;
   const back = () => { if (!packer.reads('bc7')) ended = true; };
   canvas.addEventListener('webglcontextlost', lost); canvas.addEventListener('webglcontextrestored', back);
+  try { packer.ready(); } catch { /* said when the first picture asks */ }   // its programs are built from now on, while the arrival card is up
   setPacking(me);
   for (const r of everyone) { const t = r.deref(); if (t && onCard.has(t)) me.plain(t); }   // those that were there first
   return () => { if (!ended) allPlain(); ended = true; canvas.removeEventListener('webglcontextlost', lost); canvas.removeEventListener('webglcontextrestored', back); packer.dispose(); setPacking(null); };
