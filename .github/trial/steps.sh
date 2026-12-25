@@ -46,7 +46,7 @@ case "$1" in
     for by in 0 400 800 1200 1600 2000 2400 2800 3200 3600 4000 4400; do
       N8_SHIFT=$by two wide
       N8_SHIFT=$by N8_TIGHT=1 two tight
-      N8_SHIFT=$((by + 4800)) N8_TIGHT=1 N8_OLD=1 two main
+      N8_SHIFT=$((by + 4800)) N8_TIGHT=1 two tight
       N8_SHIFT=$((by + 4800)) two wide
     done ;;
   sits)
