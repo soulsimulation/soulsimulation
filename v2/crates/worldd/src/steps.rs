@@ -6698,29 +6698,28 @@ fn carry_places(load: &Load, crew: Option<&replica::kinds::crew::Crew>) -> R<[[i
 }
 
 /// Where on the plan (µm) the two stand who take `load` up by its ends, its middle at `middle` and its long axis along
-/// `axis`: on its line, as one handed up is taken, and where its `entry` stands them off that, there too, on either
-/// side of it. Each a whole answer: they take it up where all the points of one of them can be stood on.
+/// `axis`: on its line, or where its `entry` stands them off it, on either side of it; one `handed` on is taken on its
+/// line alone (#9142, [`stations`]). Each a whole answer.
 pub(crate) fn takers(
     load: &Load,
     entry: Option<&Json>,
     (middle, axis): ([i64; 2], [i64; 2]),
-) -> R<Vec<Vec<[i64; 2]>>> {
+    handed: bool,
+) -> R<Vec<[[i64; 2]; 2]>> {
     let crew = crew_of(entry)?;
-    let ends = carry_places(load, crew.as_ref())?;
-    let off = (crew.and_then(|c| c.put_off_mm))
-        .map(|mm| mm.checked_mul(1000).ok_or_else(invalid_station))
-        .transpose()?;
-    let at = |p: [i64; 2]| Load::stand_at(middle, axis, p);
-    let Some(off) = off else {
-        return Ok(vec![ends.map(at).to_vec()]);
+    let [back, front] = carry_places(load, crew.as_ref())?;
+    let off = crew.and_then(|c| c.put_off_mm);
+    let two = match off {
+        _ if handed => vec![[[back[0], 0], [front[0], 0]]],
+        None => vec![[back, front]],
+        Some(mm) => {
+            let off = mm.checked_mul(1000).ok_or_else(invalid_station)?;
+            let on = |s: i64| [[back[0], -s], [front[0], s]];
+            vec![on(off), on(-off)]
+        }
     };
-    let [back, front] = ends.map(|[along, _]| along);
-    let line = [[back, 0], [front, 0]];
-    let on = |s: i64| line.into_iter().chain([[back, -s], [front, s]]);
-    Ok(vec![
-        on(off).map(at).collect(),
-        on(-off).map(at).collect(),
-    ])
+    let at = |p: [i64; 2]| Load::stand_at(middle, axis, p);
+    Ok(two.into_iter().map(|ends| ends.map(at)).collect())
 }
 
 /// End stations follow the lying load's own axis: its back and front carriers as far along it as its entry's

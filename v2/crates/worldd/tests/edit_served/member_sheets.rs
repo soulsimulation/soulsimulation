@@ -24,6 +24,8 @@ const LIE: [(i64, i64); 4] = [
 struct Floor {
     row: Deck,
     build: Id,
+    /// The first of the plan's places that is open.
+    first: usize,
     /// The loose sheets and the names of the places they are laid for.
     sheets: Vec<Id>,
     names: Vec<String>,
@@ -34,6 +36,11 @@ struct Floor {
 /// The row with all its places before [`FIRST`] filled, `sheets` loose ones beside it, and `joins` Souls who start 9 m
 /// west of it and join its build once each.
 fn floor(tag: &str, joins: u64, sheets: usize) -> Floor {
+    open_from(FIRST, tag, joins, sheets)
+}
+
+/// As [`floor`], with the places from `first` on open and a loose part for each of the first `sheets` of them.
+fn open_from(first: usize, tag: &str, joins: u64, sheets: usize) -> Floor {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -52,7 +59,7 @@ fn floor(tag: &str, joins: u64, sheets: usize) -> Floor {
     }
     let plan = std::fs::read_to_string(kinds.join(PLAN)).unwrap();
     let plan = json::parse(&plan).unwrap();
-    let (stand, open) = (plan.get("slots").and_then(J::obj).unwrap()).split_at(FIRST - 1);
+    let (stand, open) = (plan.get("slots").and_then(J::obj).unwrap()).split_at(first - 1);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
         &d,
@@ -119,6 +126,7 @@ fn floor(tag: &str, joins: u64, sheets: usize) -> Floor {
     }
     Floor {
         build,
+        first,
         sheets: (2..2 + sheets as u64).map(|k| ids[&k]).collect(),
         names: open.iter().map(|s| s.0.clone()).collect(),
         from: world_tick(&w),
@@ -221,13 +229,18 @@ impl Floor {
 
     /// The crew that has the one sheet, once that is on its way up past `high` mm.
     fn rises(&self, high: i64) -> Id {
+        self.goes(|p| p.y > high * 1_000)
+    }
+
+    /// The crew that has the one part, once its way has come `past` a point.
+    fn goes(&self, past: impl Fn(&Vec3) -> bool) -> Id {
         loop {
             let crew = self.row.lies(self.sheets[0]).0;
             let up = |c: &Id| {
                 let way = super::deck::node_samples(&self.row.w, *c);
-                way.last().is_some_and(|p| p.y > high * 1_000)
+                way.last().is_some_and(&past)
             };
-            assert!(!self.in_place(), "never seen above {high} mm");
+            assert!(!self.in_place(), "never seen there on its way");
             if let Some(crew) = crew.filter(up) {
                 return crew;
             }
@@ -270,19 +283,18 @@ fn i9142_one_below_leaves_a_joined_build_as_the_sheet_goes_up() {
     one.lay(1, Duration::from_secs(1_200));
 }
 
-/// The world is started again with the sheet on its way up: it comes down from there, and the same five, whose joins
-/// stand, lay it.
-#[test]
-fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
-    let mut one = floor("upper-sheet-restart", 5, 1);
-    let crew = one.rises(3_000);
+/// The world is started again as the one loose part, for the place `first`, has come `past` a point of its way up: it
+/// comes down from there, and the same five, whose joins stand, take it up again and put it in its place.
+fn started_again(tag: &str, first: usize, past: impl Fn(&Vec3) -> bool) {
+    let mut one = open_from(first, tag, 5, 1);
+    let crew = one.goes(past);
     let w = &one.row.w;
     let tick = world_tick(w);
     one.row.hands.clear();
     let _ = one.row.server.child.kill();
     let _ = one.row.server.child.wait();
     let old = super::deck::node_samples(w, crew);
-    println!("RESTARTED with the sheet at {:?}", old.last());
+    println!("RESTARTED with the part at {:?}", old.last());
     CLOCKS.lock().unwrap().remove(&w.dir);
     one.row.server = super::deck_kinds::member_part::restart_on_time(w, tick);
     one.row.server.line("listening ", 120);
@@ -312,14 +324,41 @@ fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
         std::thread::sleep(Duration::from_millis(500));
     }
     println!("in its place after {:?}", served.elapsed());
+    println!("told:\n{}", one.told().join("\n"));
     assert!(down, "it came down first");
     let (start, had) = one.set_off(one.sheets[0]);
     let place = served_copy(&one.row.w).0;
-    let place = (FIRST as u64..FIRST as u64 + 4)
+    let place = (one.first as u64..)
+        .take(one.names.len())
         .find(|k| in_slot(place.tree(), one.row.row, *k).is_some())
         .unwrap();
-    let name = &one.names[place as usize - FIRST];
+    let name = &one.names[place as usize - one.first];
     (one.row).judge(start, had, one.sheets[0], name, true);
+}
+
+/// Those below have let go of the sheet, and the two above hold it alone.
+#[test]
+fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_up() {
+    started_again("upper-sheet-restart", FIRST, |p| p.y > 3_000_000);
+}
+
+/// The sheet is over the floor it is handed up from, on its way in.
+#[test]
+fn i9142_a_joined_build_lays_its_sheet_after_a_restart_on_its_way_in() {
+    let (x, high) = (testworld::SITE_X * 1000 - 1_200_000, 3_000_000);
+    started_again("upper-sheet-in", FIRST, |p| p.y > high && p.x > x);
+}
+
+/// A 2x4 on its way up to the same floor.
+#[test]
+fn i9142_a_joined_build_lays_its_joist_after_a_restart_on_its_way_up() {
+    started_again("upper-joist-restart", 30, |p| p.y > 2_500_000);
+}
+
+/// A beam on its way up to the upper storey.
+#[test]
+fn i9142_a_joined_build_seats_its_beam_after_a_restart_on_its_way_up() {
+    started_again("upper-beam-restart", 26, |p| p.y > 2_000_000);
 }
 
 /// Three are too few for a sheet. The build says once how many it takes, and says that still while its four places are

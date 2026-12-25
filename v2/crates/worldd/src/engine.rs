@@ -94,6 +94,7 @@ mod route;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
 pub mod steps;
+mod taken_up;
 mod turning;
 mod wait_told;
 pub(crate) use wait_told::told_of;
@@ -1916,27 +1917,6 @@ fn break_off(
         let_go(activities, tree, a, (now, actor, cause));
     }
     Ok(())
-}
-
-/// #9142: why a load is set down beside where it would come straight down, with nobody in its way there and enough to
-/// rest on: those who take it up again have no room at its ends.
-const NO_ROOM_TO_TAKE: &str = "carry.no-room-to-take";
-
-/// #9142: where the two who take a load up by its ends would stand, for one that the world sets down and a build goes on
-/// with ([`Engine::taken_up_at`]). Each a whole answer ([`steps::takers`]), the load straight under where it is held.
-struct TakenUp(Vec<Vec<[i64; 2]>>);
-
-impl TakenUp {
-    /// Whether both have room among the boxes `fixed`, those of their floor, with the load set down `d` aside.
-    fn room(&self, fixed: &Fixed, d: [i64; 2]) -> bool {
-        let r = (sim::ground::HUMAN_RADIUS + sim::ground::CUT_ROOM + 1) * 1000;
-        let free = |p: &[i64; 2]| {
-            let [x, z] = [p[0] + d[0], p[1] + d[1]];
-            let body = [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]];
-            fixed.hit(&body).is_none()
-        };
-        self.0.iter().any(|w| w.iter().all(free))
-    }
 }
 
 /// What a look for a place to put a load down found ([`Engine::place_beside`]).
@@ -8343,7 +8323,7 @@ impl Engine {
         } else if !borne {
             sim::activity::carry::UNBALANCED
         } else if !self.taken_up_below(tree, &carry, here, fixed.as_ref()) {
-            NO_ROOM_TO_TAKE
+            taken_up::NO_ROOM_TO_TAKE
         } else {
             replica::edit::BURIES
         };
@@ -8421,35 +8401,6 @@ impl Engine {
             );
         }
         None
-    }
-
-    /// #9142: where the two would stand who take `carry`'s load up again from straight under where it is held. Only for a
-    /// crew of a build, which goes on with it by itself: one held or set down by hand is its carriers' own to place. None
-    /// too for a load that would not come to lie.
-    fn taken_up_at(&self, tree: &Tree, carry: &Carry, here: Option<Here>) -> Option<TakenUp> {
-        steps::member_parent(tree, carry.activity)?;
-        let n = tree.node(tree.handle(carry.board)?)?;
-        let load = self.loads.for_kind(n.kind().as_str())?;
-        let (under, turn) = carry.release_under(here)?;
-        let axis = load.lies_along(turn.then(carry.load.turn).ok()?).ok()??;
-        let entry = self.entries.get(plain(n.kind().as_str()));
-        (steps::takers(load, entry, ([under.x, under.z], axis)).ok()).map(TakenUp)
-    }
-
-    /// Whether `carry`'s load can be taken up again from where it comes straight down ([`Engine::taken_up_at`]); yes of
-    /// one that nobody is to take up.
-    fn taken_up_below(
-        &self,
-        tree: &Tree,
-        carry: &Carry,
-        here: Option<Here>,
-        fixed: Option<&Fixed>,
-    ) -> bool {
-        let Some((fixed, up)) = fixed.zip(self.taken_up_at(tree, carry, here)) else {
-            return true;
-        };
-        let floor = carry.release_under(here).map_or(0, |(p, _)| p.y);
-        up.room(&fixed.seen_from(floor), [0, 0])
     }
 
     /// Where `carry`'s load goes down: straight down first when `straight`, then the nearest places beside, each judged
@@ -20078,13 +20029,19 @@ mod kept_reads_tests {
 
     /// `more` boxes standing on `carry`'s ground, 500 m from it and farther off, each of its load's kind.
     pub(super) fn far_boxes(e: &Engine, tree: &mut Tree, carry: &Carry, more: i64) {
+        let far = |k| Vec3::new(500_000_000 + 3_000_000 * k, 0, 0);
+        boxes_at(e, tree, carry, (0..more).map(far).collect());
+    }
+
+    /// A box 0.4 m wide both ways and 1.2 m high at each of `places` on `carry`'s ground, of its load's kind.
+    pub(super) fn boxes_at(e: &Engine, tree: &mut Tree, carry: &Carry, places: Vec<Vec3>) {
         let ground = carry.ground;
         let board = tree.node(tree.handle(carry.board).unwrap()).unwrap();
         let kind = board.kind().clone();
         let mut mint = Minter::new(Scope([0x73; 16]));
         let row = Value::Array([0, 0, 400, 400, 0, 0, 1200].map(Value::Uint).to_vec());
-        let creates: Vec<ChangeRec> = (0..more)
-            .map(|k| ChangeRec {
+        let creates: Vec<ChangeRec> = (places.into_iter())
+            .map(|position| ChangeRec {
                 change: Change::Create {
                     node: mint.mint().unwrap(),
                     kind: kind.clone(),
@@ -20093,7 +20050,7 @@ mod kept_reads_tests {
                             node: ground,
                             slot: None,
                         },
-                        position: Vec3::new(500_000_000 + 3_000_000 * k, 0, 0),
+                        position,
                         orientation: Quat::IDENTITY,
                         support: Support::Surface {
                             surface: ground,
@@ -20109,7 +20066,7 @@ mod kept_reads_tests {
                 rest: Rest::new(),
             })
             .collect();
-        if more > 0 {
+        if !creates.is_empty() {
             let effect = Effect {
                 envelope: Envelope {
                     sequence: tree.next(),
