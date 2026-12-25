@@ -166,7 +166,7 @@ fn no_road_takes_more_than_three_times_as_long() {
 /// On ground without roads it is the search over the ground, whatever that comes to.
 #[test]
 fn without_roads_it_is_the_search_it_was() {
-    let ground = without(&lanes(13_050_257_668_569_308_669));
+    let ground = without(&lanes(&mut Dice(13_050_257_668_569_308_669)));
     let mut d = Dice(77);
     let mut n = 0;
     while n < 12 {
