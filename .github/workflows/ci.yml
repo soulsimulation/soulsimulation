@@ -47,12 +47,12 @@ jobs:
       - name: What clippy says
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh clippy
+      - name: The core
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh core
+      - name: The new test, with the mend and without it
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh beside
       - name: The rides, served
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh ride
-      - name: The lines, served
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh held
-      - name: The wheels and the types
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh wheels
