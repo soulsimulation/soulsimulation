@@ -3126,22 +3126,25 @@ fn a_cover_moved_under_a_stair_foot_past_the_decks_reach_equals_the_whole() {
 /// though the terrain changed only elsewhere.
 #[test]
 fn a_cover_moved_under_a_stair_foot_while_land_changes_elsewhere_equals_the_whole() {
-    let path = import_eden::load(STAIR_FOOT).unwrap().nodes["e_path"];
-    let mut t = town_of(STAIR_FOOT);
+    // A ground of 80 m a side, so that the land that changes lies far from the deck and within the ground.
+    let (head, rest) = STAIR_FOOT.split_once(r#""tiles": ["#).unwrap();
+    let (tiles, tail) = rest.split_once("]},").unwrap();
+    let flat = tiles.split_once(r#""tz":-1,"#).unwrap().1;
+    let flat = flat.split_once('}').unwrap().0;
+    let tile = |k: i64| format!(r#"{{"tx":{},"tz":{},{flat}}}"#, k / 4 - 2, k % 4 - 2);
+    let tiles: Vec<String> = (0..16).map(tile).collect();
+    let text = format!(r#"{head}"tiles": [{}]}},{tail}"#, tiles.join(","));
+    let path = import_eden::load(&text).unwrap().nodes["e_path"];
+    let mut t = town_of(&text);
     t.prepare_classes(CLASSES).unwrap();
     let from = stands_at(&t, path);
     let to = Pose {
         position: Vec3::new(4_400_000, 0, 0),
         ..from
     };
-    // A box far out, so that the ground is cut as far as the land that changes.
-    let far = Vec3::new(-19_000_000, 0, -19_000_000);
-    let p = boxes_at(&t, 40, &[(far, 100, 100)]);
-    apply(&mut t, &p);
     let (side, flat) = tile_rows(&t);
-    // The last sample of the ground's corner: a cell of 10 m, 10 m and more from the deck's middle each way.
-    let corner = |x: i64, z: i64| i64::from((x, z) == (-20_000, -20_000)) * 300;
-    let (Value::Array(raised), 1) = bumped(side, &flat, &corner) else {
+    let hill = |x: i64, z: i64| i64::from((x, z) == (-30_000, -30_000)) * 300;
+    let (Value::Array(raised), 1) = bumped(side, &flat, &hill) else {
         panic!("one tile changes")
     };
     for (what, pose, rows) in [("moved", to, raised), ("taken back", from, flat)] {
