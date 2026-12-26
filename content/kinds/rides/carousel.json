@@ -15,7 +15,7 @@
     "horse_5": {"admits":"body","posture":"sit","most":1,"at_mm":[-1500,1500,-2598],"stand":"exit_gate"},
     "horse_6": {"admits":"body","posture":"sit","most":1,"at_mm":[1500,1500,-2598],"stand":"exit_gate"}
   },
-  "geometry": {"bounds_mm":[9000,6300,9000]},
+  "geometry": {"bounds_mm":[9000,6300,9000], "solids_mm": [[0, 0, 4200, 1740, 0, 0, 460], [0, 0, 1740, 4200, 0, 0, 460], [0, 0, 2970, 2970, 0, 0, 460], [0, 0, 350, 350, 0, 460, 4500]]},
   "forms": {
     "ride": {
       "who": "anyone",

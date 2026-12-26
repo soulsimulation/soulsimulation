@@ -277,7 +277,13 @@ fn a_balloon_put_down_in_a_running_world_flies_with_its_rider() {
     let [_, up, _] = y.at(balloon);
     assert!(up > 5_000, "aloft: {up} mm");
     y.until(balloon, home, true);
-    pass(&y.w, Duration::from_secs(5));
+    // It comes down straight above its stop: 60 m at 6 m/s.
+    let from = world_tick(&y.w);
+    while y.at(balloon)[1] > 0 {
+        assert!(world_since(&y.w, from) < Duration::from_secs(30));
+        pass(&y.w, Duration::from_millis(500));
+    }
+    pass(&y.w, Duration::from_secs(1));
     let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
     assert_eq!(got.kind, 1, "off it: {got:?}");
 }

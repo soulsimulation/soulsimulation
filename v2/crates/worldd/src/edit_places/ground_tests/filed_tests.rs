@@ -221,7 +221,8 @@ impl Field {
         let w = &mut self.w;
         let places = crate::places::register(&mut w.town, &w.kinds).0;
         let runs = crate::places::runs(&w.town, &w.kinds, &places);
-        let trips = crate::places::ride_trips(&w.town, &w.kinds, &places);
+        let to_go = crate::places::rides_given(&w.town, &w.kinds);
+        let trips = crate::places::ride_trips(&w.town, &w.kinds, &places, &to_go);
         let own = places.iter().find(|p| p.thing == thing);
         let own = own.map(|p| crate::places::footprint(&w.town.tree, thing, p.floor));
         let mut slots = Slots::new();
@@ -242,7 +243,7 @@ impl Field {
             own.unwrap_or_default(),
             show(runs.iter().filter(|(t, _)| *t == thing).map(|(_, r)| r)),
             ends.flat_map(|(_, e)| e).collect(),
-            given(crate::places::rides_given(&w.town, &w.kinds), thing),
+            given(to_go, thing),
         );
         let live = std::mem::replace(&mut w.slots, slots);
         let due = std::mem::take(&mut w.due);
