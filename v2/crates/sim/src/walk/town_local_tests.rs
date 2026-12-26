@@ -2430,9 +2430,10 @@ struct Judged {
     said: String,
 }
 
-/// The edit `p` checked on `t`'s kept ground and put on it. The guard judges bodies all over and by `at` as one on the
-/// ground built whole does, in every size of `classes` and the standard one, and the commit lets those stand on who
-/// stand the same on that ground ([`stand_on`]); then the town equals one built whole from the same tree.
+/// The edit `p` checked on `t`'s kept ground and put on it. What it stands through and the slots it fills are those
+/// found with every thing read again; the guard judges bodies all over and by `at` as one on the ground built whole
+/// does, in every size of `classes` and the standard one, and the commit lets those stand on who stand the same on that
+/// ground ([`stand_on`]); then the town equals one built whole from the same tree.
 fn judged_and_put_on(
     t: &mut Town,
     p: &Part,
@@ -2440,9 +2441,18 @@ fn judged_and_put_on(
     classes: &[Size],
     routes: usize,
 ) -> Judged {
-    use crate::edit::safety::{Known, guard_for, guard_kept_classes};
+    use crate::edit::safety::{Known, filled_both, guard_for, guard_kept_classes, overlaps_read};
     let who = standing_about(t, at);
     let header = t.doors.header.clone();
+    let mut wrong = Vec::new();
+    let through = |skip| overlaps_read(&t.tree, &header, t.ground, p, (skip, false));
+    if through(true) != through(false) {
+        wrong.push("stands through otherwise".to_string());
+    }
+    let (part_of_it, all_of_it, _) = filled_both(&t.tree, &header, t.ground, p).expect("the slots");
+    if part_of_it != all_of_it {
+        wrong.push(format!("fills {part_of_it:?}, not {all_of_it:?}"));
+    }
     let t0 = Instant::now();
     let (standard, mut kept, r) =
         guard_kept_classes(&t.tree, &header, p, &Known::of(t), classes.iter().copied())
@@ -2450,7 +2460,7 @@ fn judged_and_put_on(
     let ms = t0.elapsed().as_secs_f64() * 1e3;
     let cut = format!("{} squares, {} buildings", r.squares(), r.buildings());
     kept.insert(Size::Standard, standard);
-    let (mut wrong, mut unsafe_) = (Vec::new(), 0);
+    let mut unsafe_ = 0;
     // What the guard finds somebody unsafe on: the edit is refused, so nobody there is placed again.
     let mut refused = BTreeSet::new();
     for (&size, guard) in &kept {
@@ -2594,8 +2604,9 @@ enum Shape {
 
 /// #10130: random edits in a row, each of up to a dozen things at once: small things, walls, gates, roofs hung low and
 /// high, and floors that join a neighbour's, set down anywhere, beside another of them or beside what the world has
-/// there, moved, turned and taken away, and some of the edits taken back. Each is judged and put on as on a ground
-/// built whole ([`judged_and_put_on`]). `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
+/// there, moved, turned and taken away, with some of the world's own things taken away and brought back beside them, and
+/// some of the edits taken back. Each is judged and put on as on a ground built whole ([`judged_and_put_on`]).
+/// `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
 fn random_edits_of_many_things(seed: u64) {
     const THINGS: usize = 24;
     let number = |name: &str, or: u64| {
@@ -2621,15 +2632,31 @@ fn random_edits_of_many_things(seed: u64) {
     // What an edit is cut alone beside: the world's own things off its ground's edge, and the building.
     let gh = t.tree.handle(t.ground).unwrap();
     let mut beside: Vec<Vec3> = Vec::new();
+    // Those of them that go alone and come back, each with what brings it back, and whether it is away.
+    let mut own: Vec<(Id, Vec3, Vec<Change>, bool)> = Vec::new();
     for &c in t.tree.children(gh).unwrap() {
         let n = t.tree.node(c).unwrap();
         let Some(at) = n.place().map(|p| p.position) else {
             continue;
         };
-        if !rebuilt(&t, &boxes_at(&t, 900, &[(at, 100, 100)])).0.whole() {
-            beside.push(at);
+        if rebuilt(&t, &boxes_at(&t, 900, &[(at, 100, 100)])).0.whole() {
+            continue;
+        }
+        beside.push(at);
+        let node = n.id();
+        let back = placed_again(&t, node);
+        let made = |id: &Id| {
+            let one = |c: &Change| matches!(c, Change::Create { node, .. } if node == id);
+            *id == t.ground || back.iter().any(one)
+        };
+        let alone = (back.iter())
+            .all(|c| !matches!(c, Change::Link { ends, .. } if !ends.iter().all(made)));
+        let gone = part_on(&t, node, vec![Change::Remove { node }]);
+        if alone && !rebuilt(&t, &gone).0.whole() {
+            own.push((node, at, back, false));
         }
     }
+    assert!(own.len() > 3, "things that go and come: {}", own.len());
     assert!(beside.len() > 3, "things to stand beside: {}", beside.len());
     let floor_kind = building_kinds(&t).0;
     let mut there: Vec<Option<Stands>> = vec![None; THINGS];
@@ -2723,34 +2750,48 @@ fn random_edits_of_many_things(seed: u64) {
                 }),
             };
         }
+        let mut swapped = BTreeSet::new();
+        for _ in 0..draw(4) {
+            swapped.insert(draw(own.len() as i64) as usize);
+        }
         let back = draw(3) == 0;
         for undo in [false, true] {
             if undo && !back {
                 continue;
             }
             let (from, to) = if undo { (&there, &was) } else { (&was, &there) };
-            let parts: Vec<Part> = touched
+            let mut parts: Vec<Part> = touched
                 .iter()
                 .filter_map(|&k| step(&t, k, &from[k], &to[k]))
                 .collect();
-            if parts.is_empty() {
-                continue;
-            }
-            let at: Vec<Vec3> = (touched.iter())
+            let mut at: Vec<Vec3> = (touched.iter())
                 .flat_map(|&k| [&from[k], &to[k]])
                 .flatten()
                 .map(|s| s.at)
                 .collect();
+            for &k in &swapped {
+                let (node, place, again, away) = &mut own[k];
+                let node = *node;
+                parts.push(match *away {
+                    true => part(&t, again.clone()),
+                    false => part_on(&t, node, vec![Change::Remove { node }]),
+                });
+                at.push(*place);
+                *away = !*away;
+            }
+            if parts.is_empty() {
+                continue;
+            }
             let p = together(&t, parts);
             let j = judged_and_put_on(&mut t, &p, &at, &classes, 40);
             println!(
                 "edit {n} of {} things, undone {undo}: {}",
-                touched.len(),
+                touched.len() + swapped.len(),
                 j.said
             );
             assert!(
                 j.wrong.is_empty(),
-                "edit {n} of {touched:?} (undone {undo}) is as on the whole: {:#?}; from {from:?} to {to:?}",
+                "edit {n} of {touched:?} and {swapped:?} (undone {undo}) is as on the whole: {:#?}; from {from:?} to {to:?}",
                 j.wrong
             );
             refused += j.refused;

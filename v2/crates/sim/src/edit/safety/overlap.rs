@@ -203,9 +203,9 @@ pub(crate) fn overlaps_read(
     // The new boxes, each with its node, and each node of a moved subtree with the subtree's root: a changed node
     // under another changed node is of that one's subtree.
     let roots: BTreeSet<Id> = changed.iter().copied().collect();
-    // #8463: a ground the change names only for its tiles, or as a link's end, moves nothing under it. Under it, only what the change names
-    // (with its subtree after it) and their ancestors can have boxes or a top on legs other than they had: the rest is
-    // still walked, each with its subtree's root, but its boxes are not read again.
+    // #8463: a ground the change names only for its tiles, or as a link's end, moves nothing under it. Under it, only
+    // what the change names (with its subtree after it) and their ancestors can have boxes or a top on legs other than
+    // they had: the rest is still walked, each with its subtree's root, but its boxes are not read again.
     let read = match skip && roots.contains(&ground) {
         true => untouched(before, &after, ground, part),
         false => None,
@@ -402,10 +402,11 @@ pub(crate) fn reads_in_part(before: &Tree, header: &Header, ground: Id, part: &P
     after.apply(header, part).is_ok() && untouched(before, &after, ground, part).is_some()
 }
 
-/// What a change names under an open ground it changes only in its tiles, or names only as a link's end ([`untouched`]): the nodes it makes, moves,
-/// removes or sets a field of (`named`), read with their subtrees after it; and the frames it puts them in or takes
-/// them from, with each named node's and each frame's ancestors up to the ground in the tree before it and after it
-/// (`above`), read themselves: a top on legs is read from its node's children (a floor under it makes it a building's).
+/// What a change names under an open ground it changes only in its tiles, or names only as a link's end
+/// ([`untouched`]): the nodes it makes, moves, removes or sets a field of (`named`), read with their subtrees after it;
+/// and the frames it puts them in or takes them from, with each named node's and each frame's ancestors up to the
+/// ground in the tree before it and after it (`above`), read themselves: a top on legs is read from its node's children
+/// (a floor under it makes it a building's).
 pub(crate) struct Named {
     pub(crate) named: BTreeSet<Id>,
     above: BTreeSet<Id>,
