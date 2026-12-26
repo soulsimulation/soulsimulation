@@ -160,6 +160,7 @@ import { retryImport } from './retry-import.ts';
 import { useGod } from './god-ui/god-store.ts';
 import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
+import { thingTarget } from './v2-engine/thing-facts.ts';
 import { WorldBroadcast, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
 import { LiveClock } from './live-clock.ts';
 import { liveDelay, serverTickAt, stepLive } from './live-target.ts';
@@ -251,10 +252,12 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 type ShotPin = { eye: number[]; at: number[]; lifted: number; closer: number; raised: number };
 const shotPin = (): ShotPin | null => { const p = (window as unknown as { __shotCamera?: ShotPin }).__shotCamera; return p && p.eye?.length === 3 && p.at?.length === 3 && [...p.eye, ...p.at].every(Number.isFinite) ? p : null; };
 
-export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle, onViewerState, onInitialProgress, hideControls = false, embedded = false, hideSoulInfo = false, publishSpeechAnchors = false, humanPresets = false, viewportInsets, depictionBeatAt, edenExpansion = false, edenExpected = false, localClassroomPresentation, bootWorldId, ownedIds, mySoulIds }: {
+export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onViewerHandle, onViewerState, onInitialProgress, hideControls = false, embedded = false, hideSoulInfo = false, publishSpeechAnchors = false, humanPresets = false, viewportInsets, depictionBeatAt, edenExpansion = false, edenExpected = false, localClassroomPresentation, bootWorldId, ownedIds, mySoulIds }: {
   sim: Souls; selected: string | null;
   /** #892: 'chip' when a touch followed this Soul: the App shows its bottom chip, not the full card. */
   onSelect(id: string | null, how?: 'chip'): void;
+  /** A click on a thing of the world's stream (its entity's id: the App shows its card), or on anything else (null). */
+  onThing?(entity: string | null): void;
   /** #892: a short word for the follow chip (a swipe with no other Soul here). */
   onChipNote?(note: string): void;
   onViewerHandle?(handle: WorldViewerHandle | null): void;
@@ -318,8 +321,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
   const entitiesAt = useCallback((seq: number) => entityLayerRef.current?.entitiesAt(seq) ?? null, []);
   /** Entity worlds: the person's camera across scene re-mounts of this page (framed once, on first arrival). */
   const entityView = useRef<{eye:[number,number,number];target:[number,number,number];pending?:boolean;broadcast?:boolean}|null>(null);
-  const context = useRef({ placeCard, sim, selected, onSelect, onChipNote, follow, cameraMode, setCameraMode, thing, setThing, onViewerState, loading, graphicsUnavailable, viewportInsets, manualNavigation, setManualNavigation, depictionBeatAt, publishSpeechAnchors, edenExpansion, localClassroomPresentation, ownedIds, mySoulIds });
-  context.current = { placeCard, sim, selected, onSelect, onChipNote, follow, cameraMode, setCameraMode, thing, setThing, onViewerState, loading, graphicsUnavailable, viewportInsets, manualNavigation, setManualNavigation, depictionBeatAt, publishSpeechAnchors, edenExpansion, localClassroomPresentation, ownedIds, mySoulIds };
+  const context = useRef({ placeCard, sim, selected, onSelect, onThing, onChipNote, follow, cameraMode, setCameraMode, thing, setThing, onViewerState, loading, graphicsUnavailable, viewportInsets, manualNavigation, setManualNavigation, depictionBeatAt, publishSpeechAnchors, edenExpansion, localClassroomPresentation, ownedIds, mySoulIds });
+  context.current = { placeCard, sim, selected, onSelect, onThing, onChipNote, follow, cameraMode, setCameraMode, thing, setThing, onViewerState, loading, graphicsUnavailable, viewportInsets, manualNavigation, setManualNavigation, depictionBeatAt, publishSpeechAnchors, edenExpansion, localClassroomPresentation, ownedIds, mySoulIds };
   const past = useRef<Past | null>(null);
   /** The world's tick now as a seek was told it, where that is later than the stream's (headNow). */
   const nowFloor = useRef<{ tick: number; at: number } | null>(null);
@@ -509,7 +512,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       const again=()=>{if(abort.signal.aborted||camera.position.distanceTo(set)>.5)return;const next=placeShotFor(listed,thing);
         if(next.how!==view.how||moved(next.p,view.p)||moved(next.target,view.target))placeLocation(listed,thing,left-1);else if(--left>0)placeRetake=setTimeout(again,500);};
       if(left>0)placeRetake=setTimeout(again,500);};
-    const rts=new WorldRtsCamera(renderer.domElement,camera,{arrived:()=>hapticTick(),controls:()=>controls,mode:()=>context.current.cameraMode,takeOver:()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;if(!navigation?.sync(true))navigation?.release(false);context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},scene:()=>scene,pickRoots:()=>[floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],focusAt:(x,y)=>{const target=hover.pick(x,y);if(target){inspectHover(target);const c=target.point.toArray(),shot=target.kind==='soul'?null:placeShotFor({p:camera.position.toArray(),target:c,radius:target.radius},target.kind==='object'?target.id:null);return {center:target.point,radius:target.radius,...(shot&&(shot.how==='under'||shot.how==='front')?{shot}:{})};}return null;},
+    const rts=new WorldRtsCamera(renderer.domElement,camera,{arrived:()=>hapticTick(),controls:()=>controls,mode:()=>context.current.cameraMode,takeOver:()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;if(!navigation?.sync(true))navigation?.release(false);context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},scene:()=>scene,pickRoots:()=>[floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],focusAt:(x,y)=>{const target=hover.pick(x,y);if(target&&(!target.card||records[target.id])){inspectHover(target);const c=target.point.toArray(),shot=target.kind==='soul'?null:placeShotFor({p:camera.position.toArray(),target:c,radius:target.radius},target.kind==='object'?target.id:null);return {center:target.point,radius:target.radius,...(shot&&(shot.how==='under'||shot.how==='front')?{shot}:{})};}return null;},
       // #7925: a double-click on a roof (or on what stands under one) is a fly under it, at eye height
       shotAt:point=>{const shot=placeShotFor({p:camera.position.toArray(),target:[point.x,point.y+.05,point.z],radius:3},null);return shot.how==='under'?shot:null;},enabled:()=>!(context.current.cameraMode==='manual'&&context.current.manualNavigation==='free'),
       columnAt:(x,z)=>entityLayer.active?entityLayer.coverCandidates(x,z):[],extent:()=>(entityLayer.active?entityLayer.groundExtent():null)??(expansion?EDEN_TERRAIN_EXTENT:geometry.bounds),home:()=>{context.current.setCameraMode('manual');controlsApi.current?.overview();}});scene.add(rts.marker);  // VF2: your camera (keys, pivot, double-click)
@@ -1550,8 +1553,11 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
     };
 
     // click (not drag) to select a Soul, a thing, or a kin
-    const inspectHover=(t:HoverTarget)=>{if(t.kind==='soul'){setPlaceCard(null);context.current.setThing(null);context.current.onSelect(t.id);}else if(t.kind==='object'){setPlaceCard(null);context.current.onSelect(null);context.current.setThing(t.id);}else setPlaceCard(t);};
-    const hover=new WorldHover(renderer.domElement,camera,{scene:()=>scene,roots:()=>[entityLayer.sites.group,floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],entity:id=>{const site=entityLayer.sites.hoverTarget(id);if(site)return site;const soul=[...context.current.sim.conn.replica.souls.values()].find(s=>s.entityId===id);if(soul){const q=shown.current.entities[id]?.p??[0,0,0];return {kind:'soul',id:soul.id,name:soul.name,point:new THREE.Vector3(q[0],markHeight(waterDetail.regions,q[0],q[1],q[2]),q[2]),detail:doingText(soul.doing,shown.current.entities[id]?.activity,soul.id)};}const rec=records[id];return rec?{kind:'object',id,name:rec.label??plainWords(rec.def),point:new THREE.Vector3(...(shown.current.entities[id]?.p??[0,0,0])),detail:plainWords(shown.current.entities[id]?.activity)}:null;},places:()=>entityLayer.active?[]:expansion?EDEN_VIEWER_PLACES.filter(p=>p.kind!=='world'):Object.entries(shown.current.take?.finalState.regions??{}).flatMap(([id,r])=>r.polygon&&r.label?[{id,name:r.label,polygon:r.polygon}]:[]),available:()=>(entityLayer.active||drawnTick.current!==null)&&!context.current.loading&&!context.current.graphicsUnavailable,inspect:inspectHover});scene.add(hover.marker);
+    let pressed=false;  // a long touch opened a thing's card: letting go is no tap
+    const inspectHover=(t:HoverTarget)=>{const c=context.current;
+      if(t.card){setPlaceCard(null);if(records[t.id]){c.onSelect(null);c.setThing(t.id);}/* a ride the takes carry: Follow goes to it, as before */c.onThing?.(t.id);return;}
+      c.onThing?.(null);if(t.kind==='soul'){setPlaceCard(null);context.current.setThing(null);context.current.onSelect(t.id);}else if(t.kind==='object'){setPlaceCard(null);context.current.onSelect(null);context.current.setThing(t.id);}else setPlaceCard(t);};
+    const hover=new WorldHover(renderer.domElement,camera,{scene:()=>scene,roots:()=>[entityLayer.sites.group,floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],entity:id=>{const site=entityLayer.sites.hoverTarget(id);if(site)return site;const soul=[...context.current.sim.conn.replica.souls.values()].find(s=>s.entityId===id);if(soul){const q=shown.current.entities[id]?.p??[0,0,0];return {kind:'soul',id:soul.id,name:soul.name,point:new THREE.Vector3(q[0],markHeight(waterDetail.regions,q[0],q[1],q[2]),q[2]),detail:doingText(soul.doing,shown.current.entities[id]?.activity,soul.id)};}const thing=thingTarget(id);if(thing)return {kind:'object',id,name:thing.name,point:new THREE.Vector3(...(shown.current.entities[id]?.p??thing.at)),card:true,marked:thing.marked};const rec=records[id];return rec?{kind:'object',id,name:rec.label??plainWords(rec.def),point:new THREE.Vector3(...(shown.current.entities[id]?.p??[0,0,0])),detail:plainWords(shown.current.entities[id]?.activity)}:null;},places:()=>entityLayer.active?[]:expansion?EDEN_VIEWER_PLACES.filter(p=>p.kind!=='world'):Object.entries(shown.current.take?.finalState.regions??{}).flatMap(([id,r])=>r.polygon&&r.label?[{id,name:r.label,polygon:r.polygon}]:[]),available:()=>(entityLayer.active||drawnTick.current!==null)&&!context.current.loading&&!context.current.graphicsUnavailable,copy:(mesh,place)=>entityLayer.instancer.copyAt(mesh,place),inspect:t=>{if(t.card&&buildTakesClicks())return;pressed=!!t.card;inspectHover(t);}});scene.add(hover.marker);
     // #892 (touch Follow): a fast one-finger sideways flick switches Souls (SoulSwipe: the order is made on a swipe only)
     const touchesDown=new Set<number>(),swipe=new SoulSwipe();let flick:{id:number;x:number;y:number;at:number}|null=null;
     const swipeSoul=(dir:1|-1)=>{
@@ -1567,7 +1573,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       controlsApi.current?.flyToSoul(next,{chip:true});
     };
     const onDown = (e: PointerEvent) => {
-      groupSelection.clear(); down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+      pressed=false;groupSelection.clear(); down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
       if(e.pointerType==='touch'){if(e.isPrimary)touchesDown.clear();touchesDown.add(e.pointerId);flick=touchesDown.size===1?{id:e.pointerId,x:e.clientX,y:e.clientY,at:e.timeStamp}:null;}
     };
     const onCancel=(e:PointerEvent)=>{touchesDown.delete(e.pointerId);if(flick?.id===e.pointerId)flick=null;};
@@ -1580,13 +1586,13 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       if (touchFree.consumed(e.pointerId)) { down = null; return; }  // #891: a touch gesture (stick, look, pinch, rise, double-tap), not a tap
       if(started&&(context.current.cameraMode==='follow'||chipFlight())&&context.current.selected){const dir=swipeStep(e.clientX-started.x,e.clientY-started.y,e.timeStamp-started.at);if(dir){down=null;swipeSoul(dir);return;}}  // #892: a flick switches; a slower drag orbited
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) { down = null; return; }
-      down = null;
+      down = null;if(pressed){pressed=false;return;}
       if (entityLayer.active && godFeature('flags') && (e.altKey || flagModeRef.current)) return;  // a flag drop (onFlagClick), not a selection: no place card over the god panel
       if (buildTakesClicks()) return;  // 0.133 item 6: the creator panel's Build places or selects (god-ui/BuildBar.tsx), not a card
       const target=hover.pick(e.clientX,e.clientY);
       if(touch&&target?.kind==='soul'&&controlsApi.current?.flyToSoul(target.id,{chip:true}))return;  // #892: one tap follows (the card's flight)
-      if(touch&&(!target||target.kind==='place')&&(context.current.cameraMode==='follow'||chipFlight())){setPlaceCard(null);soulFlight=null;rts.flyToGround(e);return;}  // #892: a tap on the ground frees the camera there
-      if(target)inspectHover(target);else{setPlaceCard(null);context.current.setThing(null);}rts.clickPivot(e);  // C1 + CAMERA-PIVOT: the clicked point (thing or ground) becomes the pivot (manual camera only)
+      if(touch&&(!target||target.kind==='place'||target.card&&!records[target.id])&&(context.current.cameraMode==='follow'||chipFlight())){setPlaceCard(null);context.current.onThing?.(null);soulFlight=null;rts.flyToGround(e);return;}  // #892: a tap on the ground frees the camera there
+      if(target)hover.click(target);else{setPlaceCard(null);context.current.setThing(null);context.current.onThing?.(null);}rts.clickPivot(e);  // C1 + CAMERA-PIVOT: the clicked point (thing or ground) becomes the pivot (manual camera only)
 
     };
     renderer.domElement.addEventListener('pointerdown', onDown);
@@ -1808,7 +1814,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         {placeCard&&<article className="world-place-card" aria-label="Selected place"><button className="panel-close" aria-label="Close place" onClick={()=>setPlaceCard(null)}>×</button><h2>{placeCard.name}</h2>{placeCard.detail&&<p>{placeCard.detail}</p>}<p>{[...sim.conn.replica.souls.values()].filter(soul=>{const e=shown.current.entities[soul.entityId];return e&&Math.hypot(e.p[0]-placeCard.point.x,e.p[2]-placeCard.point.z)<placeCard.radius;}).map(soul=>soul.name).join(', ')||'No Souls nearby in the current frame.'}</p><button onClick={()=>{controlsApi.current?.framePoint(placeCard.point,placeCard.radius);setPlaceCard(null);}}>Go to</button></article>}
         {linkNotice&&<div role="status" className="world-link-note" style={{position:'absolute',left:'50%',top:'calc(var(--app-hud-bottom, 56px) + 8px)',transform:'translateX(-50%)',maxWidth:'min(420px, calc(100% - 24px))',padding:'8px 12px',background:'rgba(238,233,221,.94)',color:'#463f32',borderRadius:6,display:'flex',gap:8,alignItems:'baseline',zIndex:5}}><span>{linkNotice}</span><button type="button" aria-label="Dismiss" onClick={()=>setLinkNotice(null)} style={{background:'none',border:0,color:'inherit',cursor:'pointer',padding:0}}>×</button></div>}
         {sceneryNotice&&<div role="status" className="world-scenery-note" style={{position:'absolute',left:12,bottom:12,maxWidth:'min(420px, calc(100% - 24px))',padding:'8px 12px',background:'rgba(238,233,221,.94)',color:'#463f32',borderRadius:6,pointerEvents:'none'}}>{sceneryNotice}</div>}
-        {(soul ? !hideSoulInfo : !!thing) && <InfoPanel sim={sim} soul={soul ?? null} thing={thing} shown={s} card={soul ? cardText(cards.get(soul.id)) : ''} past={!!p} close={() => { setThing(null); if (soul) onSelect(null); }} />}
+        {(soul ? !hideSoulInfo : !!thing && !(onThing && thingTarget(thing))) && <InfoPanel sim={sim} soul={soul ?? null} thing={thing} shown={s} card={soul ? cardText(cards.get(soul.id)) : ''} past={!!p} close={() => { setThing(null); if (soul) onSelect(null); }} />}
       </div>
       {!hideControls && <div className="row">
         <span className={mode === 'live' ? 'ok' : 'warn'} style={{ minWidth: 96 }}>{mode === 'live' ? 'Live now' : `Earlier · ${ago}`}</span>
