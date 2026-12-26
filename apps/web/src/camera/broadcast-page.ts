@@ -15,6 +15,8 @@ import { freshOpening, inView, Programme, Trajectories, type Beat, type Programm
 import type { Beat as Step, Scale, Sequences } from './broadcast-sequences.ts';
 import { Moves, want, type MoveKind } from './broadcast-moves.ts';
 import { INTERIOR, sizeFor } from './interior.ts';
+import { RoomTurn, type RoomBody } from './room-turn.ts';
+import { BLOCKED } from './space-map/space-map.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 
@@ -50,6 +52,8 @@ export class BroadcastStage {
    *  its own view, not the moved one) and the one shown; the lead, and whether it was acting or speaking last frame. */
   private readonly moves: Moves;
   private planned: Pose | null = null; private moved: Pose | null = null;
+  /** #11164: in a room, the turn to a Soul that settles near the camera, on top of those. */
+  readonly turn = new RoomTurn();
   private cueLead: string | null = null; private wasActing = false; private wasSpeaking = false;
   /** #6577: the last beat was a move round the story: the next planned beat starts from the planner's own last view. */
   private rounded = false;
@@ -99,7 +103,7 @@ export class BroadcastStage {
   leave(): void {
     if (this.away) return;
     this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
-    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null; this.rounded = false; this.traj.reset();
+    this.moves.reset(); this.turn.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null; this.rounded = false; this.traj.reset();
   }
 
   /** #6577: the move round the story showed its first frame (its beat runs from now); or there is none clear (the
@@ -204,13 +208,18 @@ export class BroadcastStage {
     const cue = b.kind !== 'scene' && this.cueLead === b.lead && ((acting && !this.wasActing) || (talking && !this.wasSpeaking));
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
     // (a camera in a room, whatever the planner calls its shot: a hall is also filmed by the ordinary ones)
-    const most = out.shot.startsWith('room') || this.follow.world.space.map.roomAt(out.eye[0], out.eye[1], out.eye[2]) !== 0 ? INTERIOR.direct.fov : Infinity;
+    const map = this.follow.world.space.map, room = map.roomAt(out.eye[0], out.eye[1], out.eye[2]), most = out.shot.startsWith('room') || room !== 0 ? INTERIOR.direct.fov : Infinity;
     const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
     this.planned = out;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the
     // planner's own lens, and no close measured C)
     this.moved = m.move || asked ? { ...out, eye: m.eye, look: m.look, fov: m.fov } : out;
     if (this.moved.fov > most) this.moved = { ...this.moved, fov: most };
+    // #11164: whoever settles near the camera, cut off at the edge, is turned to
+    const p = this.moved, all = f.nearby ?? f.entities, here: RoomBody[] = [];
+    if (room) for (const id in all) { const e = all[id]; if (e && Math.abs(e.p[1] - p.eye[1]) < 3 && map.roomAt(e.p[0], e.p[1] + 1, e.p[2]) === room) here.push({ id, p: e.p, yaw: e.yaw ?? 0, sits: typeof e.activity === 'string' && /^sit/.test(e.activity) }); }
+    const to = this.turn.look(now, { eye: p.eye, look: p.look, fov: p.fov, aspect: f.aspect }, out.cut, ids[0], here, (q) => map.sight(p.eye[0], p.eye[1], p.eye[2], q[0], q[1], q[2]) !== BLOCKED);
+    if (!same(to, p.look)) this.moved = { ...p, look: to };
     // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
     const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
     return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move ?? this.traj.took, souls: shows, ...(asked ? { scale: asked.scale } : {}) };
