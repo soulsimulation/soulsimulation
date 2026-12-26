@@ -266,6 +266,9 @@ test('the physical manifest and its checker select the soul-tools leg', () => {
   for (const file of ['docs/design/physical-coordination-manifest.json', 'tools/physical-manifest/check.mjs', 'tools/physical-manifest/check.test.mjs']) {
     assert.deepEqual(names([file]), ['soul-tools']);
   }
+  // #11205: the check reads the kit's lists of assets
+  assert.ok(names(['packages/world-compiler/src/core-kit/furniture.json']).includes('soul-tools'));
+  assert.ok(!names(['packages/world-compiler/src/joints.ts']).includes('soul-tools'));
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const tools = workflow.slice(workflow.indexOf('            soul-tools)'), workflow.indexOf('            kinds)'));
   assert.match(tools, /node --test tools\/physical-manifest\/check\.test\.mjs/);

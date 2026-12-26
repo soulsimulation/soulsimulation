@@ -149,8 +149,9 @@ export const JOBS = [
   { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
   // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul. It runs the tools' own tests
   // too (tool-tests.mjs, #8840); one holds docs/site/client to the client the pin names, so the pin picks it. Others import
-  // about a hundred of the page's modules, or read its files by their text, so the page's code picks it (#11205).
-  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:tools/(?:soul-runtime|soul-trace|world-launcher/soul|physical-manifest)|content|packages/form-rules|docs/site/client|apps/web/(?:src|test)|${TOOL_DIRS.join('|')})/|docs/design/physical-coordination-manifest\.json$|v2/client/release\.json$)`) },
+  // about a hundred of the page's modules, or read its files by their text, so the page's code picks it, and
+  // the physical manifest's check reads the kit's lists of assets (core-kit/*.json) (#11205).
+  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:tools/(?:soul-runtime|soul-trace|world-launcher/soul|physical-manifest)|content|packages/form-rules|packages/world-compiler/src/core-kit|docs/site/client|apps/web/(?:src|test)|${TOOL_DIRS.join('|')})/|docs/design/physical-coordination-manifest\.json$|v2/client/release\.json$)`) },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
   // an activity's short file (content/activities, #6478), a case, the form rules or the entry tools change (`pathsOnly`:
   // full scope on a pull request, merge group or push never adds it), and in the daily full run on main. Two entry tests
