@@ -701,13 +701,15 @@ fn i9142_one_of_many_at_a_tall_frame_leaves_and_the_rest_comes_down() {
 #[ignore = "nightly: a lower storey of 23 parts taken down past one who stands under the first of them"]
 fn i9142_one_who_stands_under_a_sheet_on_its_way_down_is_sent_clear() {
     // The two sheets that still stand go back to each other's piles, as that build had put them up.
-    let pile = |label: &str| match label {
-        "sheet_1_1" => "sheet_2_1",
-        "sheet_1_2" => "sheet_1_1",
-        "sheet_2_1" => "sheet_1_2",
-        _ => label,
-    }
-    .to_owned();
+    let pile = |label: &str| {
+        match label {
+            "sheet_1_1" => "sheet_2_1",
+            "sheet_1_2" => "sheet_1_1",
+            "sheet_2_1" => "sheet_1_2",
+            _ => label,
+        }
+        .to_owned()
+    };
     let lay = |label: &str| Some(lies(&pile(label)));
     let stand = [
         (-4_240, -6_300),

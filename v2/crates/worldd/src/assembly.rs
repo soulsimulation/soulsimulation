@@ -6579,7 +6579,10 @@ impl Assembly {
             // clear ([`Assembly::held_up`]) and the crew is told.
             let blocked = if s.paused.is_some() {
                 Some(Stated {
-                    refusal: refusal("part.way-back-held", "a carrier cannot walk back beside the part. Clear the path or restore the footing"),
+                    refusal: refusal(
+                        "part.way-back-held",
+                        "a carrier cannot walk back beside the part. Clear the path or restore the footing",
+                    ),
                     tested: s.paused_by.map(Tested::Body),
                 })
             } else {
