@@ -741,9 +741,7 @@ pub fn say(records: &mut [Effect], tree: &Tree) {
     let mut said: BTreeMap<Id, Option<Option<Value>>> = BTreeMap::new();
     for e in records {
         let body = e.envelope.node;
-        let held = said
-            .entry(body)
-            .or_insert_with(|| public::held(tree, body));
+        let held = said.entry(body).or_insert_with(|| public::held(tree, body));
         let Some(now) = held else {
             continue;
         };
@@ -755,7 +753,9 @@ pub fn say(records: &mut [Effect], tree: &Tree) {
             e.body = Body::Changes(vec![set(body, to)]);
         } else if let Body::Changes(made) = &e.body {
             for c in made {
-                if let Change::Set { node, field, to, .. } = &c.change
+                if let Change::Set {
+                    node, field, to, ..
+                } = &c.change
                     && (*node, *field) == (body, F_WIND_DOWN)
                 {
                     *now = Some(to.clone());

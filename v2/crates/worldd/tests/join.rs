@@ -2244,7 +2244,10 @@ fn before_the_field(log: &[u8]) -> Vec<u8> {
             panic!("a record")
         };
         if m.contains_key(&2) {
-            m.insert(2, Value::Array(effects.iter().map(Effect::to_value).collect()));
+            m.insert(
+                2,
+                Value::Array(effects.iter().map(Effect::to_value).collect()),
+            );
         }
         out.append(encode(&Value::Map(m)).unwrap()).unwrap();
     }
@@ -2265,22 +2268,43 @@ fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
             leg_min: 500_000,
             leg_max: 500_000,
             bound: 6_000_000,
+            leg_min_um: 1_000_000,
+            leg_max_um: 2_000_000,
+            spot_gap_um: 15_000_000,
             ..skills::wind_down::KNOBS
         }))
     });
-    let soul = Id::new(Scope([0x5b; 16]), 8).unwrap();
+    // Two Souls side by side on open ground: the first lies down where it stands, the other walks out of its way first.
+    let two = [8, 9].map(|n| Id::new(Scope([0x5b; 16]), n).unwrap());
     let cy = || p(&[(1, words("Cy"))]);
-    let join = soul_intent(soul, JOIN, cy());
-    let (slept, _) = lockstep_on(Vec::new(), None, None, vec![(2, join)], 400);
-    let body = {
+    let joins = two.map(|soul| (2, soul_intent(soul, JOIN, cy())));
+    let (slept, _) = lockstep_on(Vec::new(), None, None, joins.to_vec(), 400);
+    let bodies = {
         let r = replayed(&slept);
-        let t = r.tree();
-        t.links_at(soul)
-            .iter()
-            .filter(|e| t.ty(e).as_str() == "souls:body-of")
-            .find_map(|e| Some(t.link(e.link).unwrap().1[0]))
-            .expect("born")
+        two.map(|soul| {
+            let t = r.tree();
+            t.links_at(soul)
+                .iter()
+                .filter(|e| t.ty(e).as_str() == "souls:body-of")
+                .map(|e| t.link(e.link).unwrap().1[0])
+                .next()
+                .expect("born")
+        })
     };
+    let walked = |body: &Id| {
+        let (events, _) = wind_said(&slept, *body);
+        events.iter().any(|(n, _, _)| n == "souls:zombie")
+    };
+    let nth = bodies
+        .iter()
+        .position(walked)
+        .expect("one of them walks out");
+    let (soul, body) = (two[nth], bodies[nth]);
+    let (other, _) = wind_said(&slept, bodies[1 - nth]);
+    assert_eq!(
+        other.last().map(|e| (&*e.0, e.2)),
+        Some(("souls:asleep", true))
+    );
     let (events, silent) = wind_said(&slept, body);
     println!("#10989 {events:?}");
     let words_of = |events: &[(String, i64, bool)], all: bool| -> Vec<String> {
@@ -2313,7 +2337,7 @@ fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
                 continue;
             }
             let says = part.effects.iter().filter_map(skills::wind_down::read);
-            let says = says.filter(|(b, _)| *b == body).last();
+            let says = says.filter(|(b, _)| *b == body).next_back();
             let before = says.map(|_| public::project(r.header(), &r.tree().to_state()).unwrap());
             r.apply(&part).expect("the log replays");
             let (Some((_, s)), Some(before)) = (says, before) else {
@@ -2321,15 +2345,27 @@ fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
             };
             let now = held(r.tree(), body).expect("a public body");
             let now = now.map(|v| read(&v).expect("it reads"));
-            assert_eq!(now.map_or(AWAKE, |n| n.0), s.word().code(), "the world's own");
+            assert_eq!(
+                now.map_or(AWAKE, |n| n.0),
+                s.word().code(),
+                "the world's own"
+            );
             let state = r.tree().to_state();
             let start = public::baseline(r.header(), &state, 7).unwrap();
             let player = public::PublicPlayer::start(r.header().stored(), &start).unwrap();
-            assert_eq!(shown_wind_down(player.state(), body), now, "a starting picture");
+            assert_eq!(
+                shown_wind_down(player.state(), body),
+                now,
+                "a starting picture"
+            );
             let after = public::project(r.header(), &state).unwrap();
             let delta = public::observation_delta(r.header(), &before, &after).unwrap();
             let gap = public::apply_observation(r.header(), &before, &delta).unwrap();
-            assert_eq!(shown_wind_down(&gap, body), now, "a copy given what changed");
+            assert_eq!(
+                shown_wind_down(&gap, body),
+                now,
+                "a copy given what changed"
+            );
             if let Some(now) = now
                 && seen.last() != Some(&now)
             {
@@ -2368,7 +2404,11 @@ fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
     };
     assert!(one.events.is_none(), "{one:?}");
     assert_eq!(
-        (one.envelope.actor, one.envelope.cause, one.envelope.audience),
+        (
+            one.envelope.actor,
+            one.envelope.cause,
+            one.envelope.audience
+        ),
         (Actor::World, Cause::World, Audience::Everyone)
     );
     let says = |log: &[u8]| read(&held(replayed(log).tree(), body)??);
