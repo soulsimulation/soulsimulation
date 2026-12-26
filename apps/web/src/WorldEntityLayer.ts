@@ -9,6 +9,7 @@ import { drivenThings } from './v2-engine/driven-things.ts';
 import { handStep } from './v2-engine/hand-step.ts';
 import type { LayerLike } from './v2-engine/world-state.ts';
 import {frozenMatrixWorld} from './rendering/FrozenMatrixWorld.ts';
+import { comesNew } from './rendering/newly-come.ts';
 // The entity world's picture (spec <eden4>/28 §8): terrain baked from the
 // same ground recipe the server uses, water, a horizon ring, and one mesh per
 // placed entity drawn from its def. Diffs arrive over the hub as
@@ -74,7 +75,6 @@ import { holdRainbow, isRainbowDef } from './atmosphere/rainbow-things.ts';
 import {WorldEntityStairs,pendingStairDiff} from './WorldEntityStairs.ts';
 import { ScatterPools } from './ScatterPools.ts';
 import { MotionInstancer } from './MotionInstancer.ts';
-import { standsIn } from './rendering/stand-ins.ts';
 import { StreamRing } from './StreamRing.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import type { GroundHost, GroundMaker } from './ground-maker.ts';
@@ -2130,6 +2130,7 @@ export class WorldEntityLayer {
     const opening=existing&&def.tags.includes('hand-operated')?beginOpeningMotion(built,existing.obj,this.now):undefined;
     // Shared builders can hand back the very geometry the old object owns. Register the new owner first, so replacing
     // the sole drawn copy cannot dispose a buffer the replacement or its pool is about to use.
+    if (!existing) comesNew(built);   // before it goes into a pool; one built anew stands in for what was seen
     this.retainGeometry(built, isWorld);   // #10275: also in a small world for what is laid on the ground, which each edit of the ground draws again
     if (builder?.ground) built.userData.builtOn = landOf(m.ground());
     // a field whose plants come from a worker is empty until they are here: the one that stood there stays until then (#10191)
@@ -2140,9 +2141,7 @@ export class WorldEntityLayer {
     const rainbow = isRainbowDef(def); if (rainbow) holdRainbow(built);
     // static things with an instance key share one InstancedMesh per part (a few draws for hundreds of props)
     const instKey = !this.immutable && !isWorld && !rainbow && !hasMotion(def) && typeof built.userData.instanceKey === 'string' && instanceable(built) ? built.userData.instanceKey as string : undefined;
-    // built anew where one stood: the new look must not leave it out until its program is there
-    if (existing) built.traverse((o) => { standsIn.add(o); });
-    if (instKey) { this.instancer.ensure(instKey, built, def); if (existing) this.instancer.standsIn(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
+    if (instKey) { this.instancer.ensure(instKey, built, def); if (existing) this.instancer.takesPlace(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
     if (!isWorld) { built.rotation.set(0, wp.yaw, 0); applyTilt(built, e); }
     const fresh = !existing;
     const from = refinement ? { p: target.clone(), s: wp.s * refinement.scale } : fresh && ease ? { p: target.clone().add(new THREE.Vector3(0, DROP_M, 0)), s: this.dropping.size > 1 ? wp.s : wp.s * DROP_SCALE } : { p: target.clone(), s: wp.s };
@@ -2152,7 +2151,7 @@ export class WorldEntityLayer {
     if (isWorld) { from.s = fresh && ease ? 1 : 1; }
     const mdef = rideMotionDef(def);  // BALLOON-BODY: a ride balloon does not hover; Core's vehicle owns its motion
     this.drawn.set(e.id, { ...(opening ? {opening} : {}), ...(instKey ? { inst: instKey, settled: false } : {}), obj: built, from, to, t0: this.now, dur: ease ? refinement?.seconds ?? EASE_IN_S : 0.001, defHash, world: isWorld, ...(hasMotion(mdef) ? { motion: { entity: e, def: mdef, yaw: wp.yaw, glowOnly: glowOnly(mdef) } } : {}) });
-    if (this.motionInstancing && !instKey && hasMotion(mdef) && !glowOnly(mdef) && !hasFlames(mdef) && !rainbow) this.motionInstancer.track(built, !existing);   // PERF-BATCH round 2
+    if (this.motionInstancing && !instKey && hasMotion(mdef) && !glowOnly(mdef) && !hasFlames(mdef) && !rainbow) this.motionInstancer.track(built);   // PERF-BATCH round 2
     // entry 42: a thing kept in a shut container is hidden from its first frame (a resync can draw before the next update)
     if (this.keptIn.has(e.id)) { const k = this.drawn.get(e.id)!, v = this.interiorVisible(e.id, k); if (k.inst) k.shown = v; else k.obj.visible = v; }
   }

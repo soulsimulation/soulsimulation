@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { MotionInstancer, NEVER_DRAWN, motionInstanceable } from './MotionInstancer.ts';
-import { comesNew, standsIn } from './rendering/stand-ins.ts';
+import { comesNew, takesPlace, unseen } from './rendering/newly-come.ts';
 import { FixtureViews } from '../../../mars/viewer/app/engine-view/fixtures.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 
@@ -91,11 +91,13 @@ test('real FixtureViews stock updates release detached nested meshes and instanc
   inst.dispose(); views.dispose();
 });
 
-test('a pool begun for a root that has just come says so, also when it grows; one that something seen went into does not', () => {
-  const scene = new THREE.Scene(), inst = new MotionInstancer(); scene.add(inst.group); const geo = new THREE.BoxGeometry(), mat = new THREE.MeshStandardMaterial(), pools = () => inst.group.children;
-  const a = duck(geo, mat, 1); scene.add(a.g); inst.track(a.g); assert.ok(comesNew.has(pools()[0]));
-  a.head.material = new THREE.MeshStandardMaterial(); inst.sync(); assert.equal(pools().length, 2); assert.ok(standsIn.has(pools()[1]) && !comesNew.has(pools()[1]));
-  for (let i = 0; i < 9; i++) { const d = duck(geo, mat, i); scene.add(d.g); inst.track(d.g); }
-  const grown = pools().find((p) => (p as THREE.InstancedMesh).instanceMatrix.count > 8)!; assert.ok(comesNew.has(grown) && !standsIn.has(grown));
-  const again = duck(geo, mat, 3); scene.add(again.g); inst.track(again.g, false); assert.ok(standsIn.has(grown));
+test('a pool begun for a new thing is new, also for a model that comes later; not one for a part that was drawn, or that comes where one goes', () => {
+  const scene = new THREE.Scene(), inst = new MotionInstancer(); scene.add(inst.group); const geo = new THREE.BoxGeometry(), mat = () => new THREE.MeshStandardMaterial(), last = () => inst.group.children.at(-1)!, first = mat();
+  const at = (x: number, m: THREE.Material, isNew = true) => { const d = duck(geo, m, x); if (isNew) comesNew(d.g); scene.add(d.g); inst.track(d.g); return d; };
+  const a = at(1, first); assert.ok(unseen(last())); for (let i = 0; i < 9; i++) at(i, first); assert.ok(unseen(last()), 'also when it grows');
+  a.pivot.add(new THREE.Mesh(geo, mat())); inst.sync(); assert.equal(inst.group.children.length, 2); assert.ok(unseen(last()), 'its model came later');
+  a.head.material = mat(); inst.sync(); assert.equal(inst.group.children.length, 3); assert.ok(unseen(last()), 'dressed anew before it was drawn');
+  takesPlace(last()); a.head.material = mat(); inst.sync(); assert.equal(inst.group.children.length, 4); assert.equal(unseen(last()), false, 'dressed anew after');
+  a.pivot.remove(a.head); a.pivot.add(new THREE.Mesh(geo, mat())); inst.sync(); assert.equal(inst.group.children.length, 5); assert.equal(unseen(last()), false, 'one goes, one comes');
+  at(2, mat(), false); assert.equal(unseen(last()), false); const other = mat(); at(3, other); assert.ok(unseen(last())); at(4, other, false); assert.equal(unseen(last()), false, 'something that was seen went into it');
 });

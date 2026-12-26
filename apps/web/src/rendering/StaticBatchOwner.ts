@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {StaticBatchSnapshot} from './StaticBatchSnapshot.ts';
-import {standsIn} from './stand-ins.ts';
+import {takesPlace} from './newly-come.ts';
 // A look patch (rendering/look) reads nothing per object, so hooks, keys and versions are compared as they are beneath it.
 import {dressedByName,compileUnderLook,keyUnderLook,keyValueUnderLook,versionUnderLook} from './look/first-load.ts';
 
@@ -271,7 +271,7 @@ export class StaticBatchOwner{
     }if(!workspaceExceeded){if(sliced){const pause=breathe();if(pause)await pause;}merged=mergeGeometries(copies,false);}}finally{for(const g of copies)this.cleanup(()=>g.dispose());}
     if(workspaceExceeded){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}
     if(!merged)continue;
-    try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');merged.computeBoundingBox();merged.computeBoundingSphere();const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';standsIn.add(mesh);mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;const batch:Batch={mesh,geometry:merged,geometryStamp:geometryStamp(merged),material,sources:part,bytes,key,okay:false};releaseAfterUpload(batch,this.released);next.push(batch);built.push(batch);retained+=bytes;builtBytes+=bytes;}catch(error){this.cleanup(()=>merged!.dispose());throw error;}
+    try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');merged.computeBoundingBox();merged.computeBoundingSphere();const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;const batch:Batch={mesh,geometry:merged,geometryStamp:geometryStamp(merged),material,sources:part,bytes,key,okay:false};releaseAfterUpload(batch,this.released);next.push(batch);built.push(batch);retained+=bytes;builtBytes+=bytes;}catch(error){this.cleanup(()=>merged!.dispose());throw error;}
    }
    if(link&&built.length){await link(built.map(b=>b.mesh));if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');}
    // PERF-BATCH: a root whose every drawable is in a batch is hidden whole while its batches draw, so three.js walks
@@ -298,7 +298,7 @@ export class StaticBatchOwner{
     if(roots.length!==inputLength||inputStamps.some(s=>roots[s.index]!==s.root)||!this.scene.matrixWorld.clone().invert().equals(inverseScene)||[...finalWindow.sources].some(([m,s])=>m.material!==s.input)||!next.every(b=>b.sources.every(s=>unchanged(s,finalWindow,b.material,shaderMerge))))throw Error('static-batches.source-changed');
     if(!next.every(b=>candidateCurrent(b,this.group)))throw Error('static-batches.candidate-changed');
     // drawn in the batch's place as soon as something in it moves: the new look must not take them for new (rendering/look/first-picture.ts)
-    for(const b of built)for(const s of b.sources)standsIn.add(s.mesh);
+    for(const b of built)for(const s of b.sources)takesPlace(s.mesh);
     this.batches=next;this.roots=nextRoots;this.snapshot=snapshot;this.rootInfo=rootInfo;this.shaderMerge=shaderMerge;this.sharedMaterials=ownedMaterials;this.generation=generation;this.validatedRevision=null;this.callsSaved=this.used=this.fallback=0;
     this.sourceMaterials=materials.size;this.budgetSkippedMeshes=budgetSkippedMeshes;this.budgetSkippedBatches=budgetSkippedBatches;this.workingGeometryPeakBytes=workingGeometryPeakBytes;this.reusedBatches=reusedBatches;this.preparationError=null;
     built.length=0;newMaterials.clear();this.release([...previous.values()],retiredMaterials);

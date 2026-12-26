@@ -12,7 +12,7 @@ import { LookNext } from './runtime.ts';
 import { GroundLight, type GroundLightNow } from './ground-light.ts';
 import { quiet } from './ground/stones.ts';
 import { registerLookFrame } from './registry.ts';
-import { comesNew, standsIn } from '../stand-ins.ts';
+import { comesNew, takesPlace } from '../newly-come.ts';
 import { arrivalMark } from '../../arrival-marks.ts';
 import './index.ts';
 import { compileSceneAsync } from '../../gen-mesh/texture-budget.ts';
@@ -233,7 +233,7 @@ void test('after the cover a frame begins with two short programs or with one of
 /** A page whose cover has just gone; `put` adds a thing, `frame` draws and says how many draws there were. */
 const uncovered = () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), one = frames(first, renderer, scene, camera); seen.ready = true; begin(first, renderer); for (let i = 0; first.waiting; i++) { assert.ok(i < 9); one(); }
-  const frame = () => { seen.drawn = 0; one(); return seen.drawn; }, put = (material: THREE.Material, instanced = false) => { const o = instanced ? new THREE.InstancedMesh(new THREE.BoxGeometry(), material, 2) : new THREE.Mesh(new THREE.BoxGeometry(), material); o.frustumCulled = false; scene.add(o); return o; };
+  const frame = () => { seen.drawn = 0; one(); return seen.drawn; }, put = (material: THREE.Material, instanced = false, comes = true) => { const o = instanced ? new THREE.InstancedMesh(new THREE.BoxGeometry(), material, 2) : new THREE.Mesh(new THREE.BoxGeometry(), material); o.frustumCulled = false; if (comes) comesNew(o); scene.add(o); return o; };
   const all = frame(); seen.held = 0; return { seen, renderer, scene, first, frame, put, all };
 };
 void test('after the cover a new thing is left out until its program is there, one new program a frame, and never goes again', () => {
@@ -245,8 +245,9 @@ void test('after the cover a new thing is left out until its program is there, o
 });
 void test('what stands in for something seen is never left out: many drawn as one, a merged batch', () => {
   const { seen, scene, first, frame, put, all } = uncovered(), was = scene.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh; seen.ready = false;
-  was.visible = false; put(was.material as THREE.Material, true); assert.equal(frame(), all, 'nothing is missing'); assert.equal(seen.held, 1);
-  const batch = put(new THREE.MeshPhongMaterial()); standsIn.add(batch); assert.equal(frame(), all + 1); assert.equal(seen.held, 2); first.detach();
+  was.visible = false; put(was.material as THREE.Material, true, false); assert.equal(frame(), all, 'nothing is missing'); assert.equal(seen.held, 1);
+  put(new THREE.MeshPhongMaterial(), false, false); assert.equal(frame(), all + 1); assert.equal(seen.held, 2);
+  const source = put(new THREE.MeshToonMaterial()); takesPlace(source); assert.equal(frame(), all + 2, 'new, and drawn in a batch before it was ever drawn itself'); assert.equal(seen.held, 3); first.detach();
 });
 void test('a new thing is left out for three seconds at most; and where no first picture was waited for, nothing is', (t) => {
   let now = 1000; t.mock.method(performance, 'now', () => now); const { seen, first, frame, put, all } = uncovered(); seen.ready = false; put(new THREE.MeshPhongMaterial()); assert.equal(frame(), all); now += 2900; assert.equal(frame(), all); now += 200; assert.equal(frame(), all + 1); assert.equal(seen.held, 1); first.detach();
@@ -274,7 +275,7 @@ void test('it is said when something that is kept, or laid on the ground later, 
 
 void test('grass that comes into range after the cover has its program already: nobody waits; before its turn came it is asked for beside the page and appears a little later', async () => {
   for (const early of [false, true]) {
-    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), grass = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ name: 'grass' }), 4); grass.count = 0; grass.frustumCulled = false; scene.add(grass);
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), grass = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ name: 'grass' }), 4); grass.count = 0; grass.frustumCulled = false; comesNew(grass); scene.add(grass);
     seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; const { linked, held } = seen;
     if (!early) { await linkRest(renderer, scene, camera, () => {}, () => true); assert.equal(seen.linked, linked + 1, 'linked though there is none of it yet'); }
     seen.ready = false; grass.count = 3; frame(); assert.deepEqual([seen.linked - linked, seen.held - held], [1, 0]);
@@ -329,7 +330,7 @@ void test('the first map from above, drawn in the rough, has every roof the full
 
 void test('a thing of the world, or what the look lays on the ground, appears after the cover when its program is there, and never goes again', () => {
   for (const laid of [false, true]) {
-    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), wear = new THREE.MeshPhongMaterial(), drift = new THREE.Mesh(new THREE.BoxGeometry(), wear), other = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()); if (laid) quiet(drift, 'drift');
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), wear = new THREE.MeshPhongMaterial(), drift = new THREE.Mesh(new THREE.BoxGeometry(), wear), other = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()); if (laid) quiet(drift, 'drift'); else comesNew(drift); comesNew(other);
     seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; const { linked, held } = seen; seen.drawn = 0; frame(); const all = seen.drawn;
     seen.ready = false; scene.add(drift); for (let i = 0; i < 3; i++) { seen.drawn = 0; frame(); assert.equal(seen.drawn, all, 'the rest of the picture is there'); } assert.deepEqual([seen.linked - linked, seen.held - held], [1, 0], 'nobody waits');
     seen.ready = true; for (let i = 0; i < 3; i++) { seen.drawn = 0; frame(); } assert.equal(seen.drawn, all + 1, 'there');
@@ -377,7 +378,7 @@ const shaded = () => {
 };
 void test('after the cover the shadow of a new thing waits for its program and comes by itself, and the standing ones stay', () => {
   const { seen, scene, first, asks, frame, draws, shadows } = shaded(), standing = shadows(); assert.ok(standing >= 3); const all = draws(false);
-  const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial({ alphaTest: 0.5, map: new THREE.Texture() })); o.castShadow = true; scene.add(o); // another program for its shadow
+  const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial({ alphaTest: 0.5, map: new THREE.Texture() })); o.castShadow = true; comesNew(o); scene.add(o); // another program for its shadow
   seen.ready = false; const { held } = seen; asks.n = 0; for (let i = 0; i < 3; i++) assert.equal(draws(true), all + standing, 'all but the new one');
   assert.equal(seen.held, held, 'nobody waits'); assert.ok(asks.n >= 3, 'the map is drawn again until it is whole');
   seen.ready = true; for (let i = 0; i < 6; i++) frame(); asks.n = 0; frame(); assert.equal(asks.n, 0, 'whole'); assert.equal(draws(true), all + standing + 2); first.detach();
@@ -388,6 +389,16 @@ void test('one light more asks for another program for every shadow, and none of
 });
 void test('a pool of moving things that have just come waits for its program, also in a material that was seen', () => {
   const { seen, scene, first, frame, put, all } = uncovered(), was = scene.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh; seen.ready = false;
-  const pool = put(was.material as THREE.Material, true); comesNew.add(pool); for (let i = 0; i < 3; i++) assert.equal(frame(), all); assert.equal(seen.held, 0);
+  put(was.material as THREE.Material, true); for (let i = 0; i < 3; i++) assert.equal(frame(), all); assert.equal(seen.held, 0);
   seen.ready = true; for (let i = 0; i < 4; i++) frame(); assert.equal(frame(), all + 1); first.detach();
+});
+void test('a model that comes long after its thing is as new as that; one that takes the place of another in it is not; and the time is one for all parts', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); const { seen, scene, first, frame, all } = uncovered(); seen.ready = false; const box = (m: THREE.Material) => { const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.frustumCulled = false; return o; };
+  const thing = new THREE.Group(); comesNew(thing); scene.add(thing); assert.equal(frame(), all); now += 9000; thing.add(box(new THREE.MeshPhongMaterial())); assert.equal(frame(), all, 'it is not there yet'); assert.equal(seen.held, 0);
+  const other = box(new THREE.MeshToonMaterial()); takesPlace(other); thing.add(other); assert.equal(frame(), all + 1); assert.equal(seen.held, 1);
+  now += 2000; const late = box(new THREE.MeshMatcapMaterial()); thing.add(late); assert.equal(frame(), all + 1); now += 1100; assert.equal(frame(), all + 3, 'three seconds after the first of it'); assert.equal(seen.held, 3); first.detach();
+});
+void test('what the picture behind the cover had is not new: a second part of it is waited for', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), one = frames(first, renderer, scene, camera); scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) comesNew(o); }); seen.ready = true; begin(first, renderer); for (let i = 0; first.waiting; i++) { assert.ok(i < 9); one(); }
+  const thing = scene.children.find((o) => (o as THREE.Mesh).isMesh)!, more = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); more.frustumCulled = false; one(); seen.held = 0; seen.ready = false; thing.add(more); one(); assert.equal(seen.held, 1); first.detach();
 });

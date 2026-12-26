@@ -15,7 +15,6 @@
  *  the flat faces stray from the curve, in pixels, and shadows are cast by a coarse level whatever is drawn. */
 import * as THREE from 'three';
 import type { EntityInstancer } from '../../EntityInstancer.ts';
-import { standsIn } from '../stand-ins.ts';
 import { pickLevel } from './detail-levels.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
@@ -115,7 +114,7 @@ class Kind {
   private start(points: number, corners: number, material: THREE.Material) {
     const mesh = new THREE.BatchedMesh(Math.max(16, this.pool.slots.size * 2), points, corners, material);
     mesh.name = 'grown forms'; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;   // each plant is tested on its own
-    mesh.userData.keepDetail = true; mesh.userData.cameraTransparent = true; standsIn.add(mesh); mesh.raycast = () => {};
+    mesh.userData.keepDetail = true; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
     const as = (of: (p: Placed, k: number) => number) => { for (const p of this.placed.values()) p.ids.forEach((i, k) => mesh.setGeometryIdAt(i, this.grown[p.variant][k].levels[of(p, k)])); };
     const before = mesh.onBeforeShadow as (...a: unknown[]) => void;
     mesh.onBeforeShadow = ((...a: unknown[]) => { as(() => SHADOW); before.apply(mesh, a); }) as never; mesh.onAfterShadow = () => as((p, k) => p.level[k]);

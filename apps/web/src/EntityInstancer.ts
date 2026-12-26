@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { drawOrder } from './draw-order.ts';
 import type { InstanceOrder } from './InstanceOrder.ts';
-import { handOn, standsIn } from './rendering/stand-ins.ts';
+import { comesNew, handOn, takesPlace, unseen } from './rendering/newly-come.ts';
 import { isShadowProxyMaterial, markShadowProxy } from './gen-mesh/shadow-proxy.ts';
 
 type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; local: THREE.Matrix4; castShadow: boolean; receiveShadow: boolean; windMode?: string; name: string };
@@ -49,11 +49,11 @@ export class EntityInstancer {
     const box = new THREE.Box3().setFromObject(proto), radius = box.isEmpty() ? 1 : box.getBoundingSphere(new THREE.Sphere()).radius + box.getBoundingSphere(new THREE.Sphere()).center.length();
     const pool: Pool = { key, def, parts, meshes: [], capacity: 0, count: 0, slots: new Map(), free: [], radius, dirty: true, orders: null };
     this.pools.set(key, pool);
-    this.grow(pool, 8);
+    this.grow(pool, 8); if (unseen(proto)) pool.meshes.forEach(comesNew);
   }
   has(key: string) { return this.pools.has(key); }
-  /** Something of `key` takes the place of one that was seen (rendering/stand-ins.ts). */
-  standsIn(key: string) { for (const m of this.pools.get(key)?.meshes ?? []) standsIn.add(m); }
+  /** Something of `key` takes the place of one that was seen (rendering/newly-come.ts). */
+  takesPlace(key: string) { this.pools.get(key)?.meshes.forEach(takesPlace); }
   /** How far from its place an instance of `key` reaches, at scale 1. */
   radius(key: string) { return this.pools.get(key)?.radius ?? 0; }
 

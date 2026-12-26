@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
-import {standsIn} from '../src/rendering/stand-ins.ts';
+import {comesNew,unseen} from '../src/rendering/newly-come.ts';
 import {StaticBatchOwner} from '../src/rendering/StaticBatchOwner.ts';
 // PERF-HEAP (#1473): a merged batch drops its CPU arrays after its first upload and still validates and draws.
 // Node has no GL, so the test plays WebGLAttributes' part: it calls each uploaded attribute's onUploadCallback.
@@ -36,7 +36,7 @@ test('a wireframe batch keeps its arrays (three builds its line index from them)
  if(!owner.inspection().batches){owner.dispose();return;}  // not eligible to merge at all: nothing to keep
  const [g]=merged(owner);upload(g);assert.ok(g.attributes.position.array.length>0);assert.equal(owner.inspection().releasedBytes,0);owner.dispose();
 });
-test('the new look takes neither a batch nor what it was made of for new, and nothing is written on the things',async()=>{
- const f=fixture(),before=JSON.stringify(f.a.userData),owner=new StaticBatchOwner(f.scene);assert.equal(standsIn.has(f.a),false);await owner.prepare([f.root],{generation:1});
- assert.ok(standsIn.has(f.a));assert.ok(owner.group.children.length&&owner.group.children.every(o=>standsIn.has(o)));assert.equal(JSON.stringify(f.a.userData),before);owner.dispose();
+test('what a batch was made of is not new when it is drawn by itself again, and nothing is written on the things',async()=>{
+ const f=fixture(),before=JSON.stringify(f.a.userData),owner=new StaticBatchOwner(f.scene);comesNew(f.root);assert.ok(unseen(f.a));await owner.prepare([f.root],{generation:1});
+ assert.equal(unseen(f.a),false);assert.ok(owner.group.children.length&&!owner.group.children.some(unseen));assert.equal(JSON.stringify(f.a.userData),before);owner.dispose();
 });
