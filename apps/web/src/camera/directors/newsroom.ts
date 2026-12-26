@@ -9,7 +9,7 @@
 // The same for all: nobody comes back within two minutes unless something new began there; the viewer's own Souls only where two scenes are as
 // good as each other; the draw is among scenes nearly as good as the best, by the seed; no town view while a Soul does something.
 // Every decision is made for a half second of the world's time, from what is true then, so the frame rate changes nothing.
-import { activityScore, drawLandmark, type DirectorChoice, type DirectorInput, type Landmark, type ShotRecord } from '../../WorldDirector.ts';
+import { activityScore, drawLandmark, type DirectorChoice, type DirectorInput, type Landmark, type ShotRecord, type SubjectChoice } from '../../WorldDirector.ts';
 import type { WorldFacts } from '../world-facts.ts';
 import { instrumentOf } from '../../v2-engine/take-bodies.ts';
 import { DOING, Scenes, type Scene, type SceneBody } from './scenes.ts';
@@ -23,6 +23,8 @@ export type Director = {
   reject(key: string, now: number, atOnce?: boolean): void;
   remember(r: ShotRecord): void;
   noteCut(now: number): void; noteFresh(now: number): void; restViews(now: number): void; reset(): void;
+  /** WorldDirector's own: whom it had to choose from, and whether the shot on screen is to be begun again. */
+  readonly offered?: readonly SubjectChoice[] | null; readonly anew?: boolean;
 };
 /** The page's facts of the world, and its bodies' ids in them (follow-page.ts `Shared`). */
 export type World = { facts: WorldFacts; nodeOf: ReadonlyMap<string, string> };
@@ -115,7 +117,8 @@ export class Newsroom implements Director {
   }
 
   choose(input: DirectorInput): DirectorChoice | null {
-    const w = input.past || input.us === undefined ? null : this.world();
+    // (#10946: the scene the viewer stays on is no director's to leave)
+    const w = input.past || input.stay || input.us === undefined ? null : this.world();
     if (!w || !w.facts.version) { this.on = null; return this.plain.choose(input); }
     const step = Math.floor(input.us! / 1e6 / RULES.grid + 1e-6);
     if (step !== this.step || !this.on) {

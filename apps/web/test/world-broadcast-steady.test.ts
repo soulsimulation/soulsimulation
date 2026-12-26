@@ -1,0 +1,42 @@
+// #10945: a director that stays (`stays` on its choice) has its picture held as a scene stayed on is; the planner is the stand-in.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { WorldBroadcast } from '../src/WorldBroadcast.ts';
+import { fakeStage, loaded, type FakeStage } from './broadcast-stage-fake.ts';
+import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
+import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
+
+let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + clock * 1000;
+const ground = { bounds: [-200, -200, 200, 200] as [number, number, number, number], levels: [], surfaces: [], obstacles: [], links: [] };
+type V = [number, number, number];
+/** Two in talk by the origin, one 60 m off. The planner cuts to their other side every 8 s (they face both). */
+async function open(stays: boolean) {
+  const stage: FakeStage = { answer: 'shot', calls: 0 }, b = new WorldBroadcast(fakeStage(stage), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {};
+  for (const [id, x] of [['ann', 0], ['bob', 1.5], ['cid', 60]] as const) { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity: 'idle', state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; }
+  clock = 0; b.hints = () => ({ soulEntity: () => null, eden: false, past: false }); await loaded();
+  let on = 'ann', told: number[] = [], t = 0, late = false, was = '', cutAt = 0, deg = 0; const cuts: number[] = [], eyes: V[] = [];
+  const inner = b as unknown as { picker: object; framing: { cut: boolean; souls: string[] } | null; stage: { shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; cut: boolean }; souls: string[]; lead: string } }; rendered: { reach(): number; clear(): boolean } };
+  inner.rendered.reach = () => 1e9; inner.rendered.clear = () => false; // (nothing stands in the way of a look; no way round is free)
+  inner.picker = { openingShown: false, choose: () => ({ kind: 'subjects', key: 'k:' + on, label: 'talk', score: 1, focus: on, members: on === 'ann' ? ['ann', 'bob'] : [on], phase: 'talk', twoShot: false, since: 0, ...(stays ? { stays: true } : {}) }),
+    reject() {}, remember() {}, noteCut: () => told.push(t), noteFresh() {}, restViews() {}, reset() {} };
+  const shot = inner.stage.shot.bind(inner.stage);
+  inner.stage.shot = (...a) => { const s = shot(...a), who = late ? 'ann' : on, x = frame[who].p[0]; s.pose.cut = was !== who || t - cutAt >= 8; if (s.pose.cut) { was = who; cutAt = t; deg = deg === 50 ? -50 : 50; }
+    s.souls = who === 'ann' ? ['ann', 'bob'] : [who]; s.lead = who; s.pose.look = [x, 1.4, 0]; s.pose.eye = [x + 6 * Math.cos(deg * Math.PI / 180), 1.6, 6 * Math.sin(deg * Math.PI / 180)]; return s; };
+  const play = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); if (inner.framing?.cut) cuts.push(t); if (s?.pose) eyes.push([...s.pose.position] as V); } };
+  return { play, cuts, eyes, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
+}
+const gaps = (c: number[]) => c.slice(1).map((x, i) => x - c[i]);
+
+test('held: no picture under 15 s while its director stays; not held without `stays`', async () => {
+  const held = await open(true), plain = await open(false); held.play(100); plain.play(100);
+  assert.ok(gaps(held.cuts).length >= 2 && gaps(held.cuts).every((g) => g >= 15), gaps(held.cuts).map((g) => g.toFixed(1)).join());
+  assert.ok(gaps(plain.cuts).every((g) => g < 9), 'automatic has the planner\'s own cuts');
+  // (told of the cuts on screen only: it may not leave within 6 s of one)
+  assert.deepEqual(held.told.map((t) => t.toFixed(2)), held.cuts.slice(-held.told.length).map((t) => t.toFixed(2)));
+});
+test('the next choice is on screen at once, by one cut, and not before the planner films it', async () => {
+  const w = await open(true); w.play(20); const n = w.cuts.length, at = w.now(); w.go('cid', true); w.play(3);
+  assert.ok(w.eyes.at(-1)![0] < 20 && w.cuts.length - n <= 1, 'the old picture until then, not a cut a frame');
+  const m = w.cuts.length; w.arrive(); w.play(10);
+  assert.equal(w.cuts.length, m + 1); assert.ok(w.cuts.at(-1)! - at < 3.2); assert.ok(w.eyes.at(-1)![0] > 50);
+});

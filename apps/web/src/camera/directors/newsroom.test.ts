@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { WorldDirector, type DirectorChoice, type DirectorInput, type SubjectChoice } from '../../WorldDirector.ts';
 import type { Happening, Over, What } from '../happenings.ts';
 import type { WorldFacts } from '../world-facts.ts';
+import { Sequences } from '../broadcast-sequences.ts';
+import { sideOf } from './side.ts';
 import { Newsroom, RULES, type Director, type Name, type World } from './newsroom.ts';
 
 /** `end`: when it is over; `known`: told beforehand; `quiet`: a talk that fell silent (nobody said that it is over). */
@@ -199,4 +201,18 @@ test('a second of work with 200 bodies takes under 2 ms', () => {
   const d = new Newsroom(1, 'ahead', () => w, new WorldDirector(1));
   for (let t = 0; t < 60; t++) { const from = performance.now(); for (let k = 0; k < 4; k++) d.choose({ bodies, landmarks: [], speaking: new Map(), now: 1000 + t + k / 4, us: (t + k / 4) * S } as unknown as DirectorInput); took.push(performance.now() - from); }
   took.sort((a, b) => a - b); assert.ok(took[30] < 2, `the middle second took ${took[30].toFixed(2)} ms`);
+});
+
+test('a scene its director stays with is filmed whole from its first frame, near and wide by turns, never by one of its Souls', () => {
+  const group = { id: 'g', age: 0, cast: ['ann', 'bob'], members: ['ann', 'bob'] };
+  const beats = (stays: boolean) => { const s = new Sequences(3), out: string[] = [];
+    for (let t = 0, cut = 0; t < 90; t += .1) { const b = s.next(t, { key: 'k', focus: 'ann', members: ['ann', 'bob'], tier: 1, ...(stays ? { stays: true as const } : {}) }, { ...group, age: t }, cut, 0, () => true); if ('kind' in b && `${b.kind} ${b.scale}` !== out.at(-1)) { out.push(`${b.kind} ${b.scale}`); cut = t; } }
+    return out; };
+  const on = beats(true); assert.deepEqual(on.slice(0, 4), ['scene W', 'scene M', 'scene W', 'scene M']); assert.ok(on.every((b) => b.startsWith('scene')), on.join());
+  assert.equal(beats(false)[0], 'soul M', 'automatic waits until they have stood together');
+});
+
+test('another turn within a group is not filmed from the side it was filmed from', () => {
+  const souls = [[10, 0, 5], [12, 0, 5]], places = sideOf([11, 1.6, 11], souls), kept = (deg: number, far: number) => { const a = deg / 180 * Math.PI, p = [11 + far * Math.cos(a), 1.6, 5 + far * Math.sin(a)]; return !places.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1.5); };
+  for (const far of [3, 5, 8, 11]) { for (const by of [-40, -20, 0, 20, 40]) assert.equal(kept(90 + by, far), false, `${by} at ${far}`); for (const by of [90, 135, 180, 225, 270]) assert.equal(kept(90 + by, far), true, `${by} at ${far}`); }
 });

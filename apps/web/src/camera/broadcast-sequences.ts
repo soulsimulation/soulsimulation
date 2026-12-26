@@ -361,7 +361,7 @@ export class Sequences {
 
   private want(t: number, choice: ProgrammeChoice, group: ProgrammeGroup | null, drawn: (id: string) => boolean): Held | null {
     const cur = this.cur;
-    const isScene = !!group && choice.members.length > 1 && group.age >= SEQUENCES.age && choice.members.filter((id) => group.members.includes(id)).length >= 2;
+    const isScene = !!group && choice.members.length > 1 && (group.age >= SEQUENCES.age || !!choice.stays) && choice.members.filter((id) => group.members.includes(id)).length >= 2;
     if (!isScene || !group) {
       if (cur && cur.kind === 'soul' && cur.lead === choice.focus) { cur.key = choice.key; return this.event(t, cur, choice); }
       // (#7010, the bands: a Soul acting when it is chosen opens on its close where its medium would be the third in a
@@ -369,6 +369,7 @@ export class Sequences {
       const close = this.threes('M') && !this.threes('C') && this.talk.acting?.has(choice.focus);
       return this.held(t, choice, SEQUENCES.event[close ? 1 : 0], close ? 1 : 0, 0, 'soul', choice.focus, null, [], 'event');
     }
+    if (choice.stays) return this.whole(t, choice, group, drawn);
     // (#7010: the scene on screen chosen under another key, the same Souls as another story of theirs, goes on with its
     // sequence, as one Soul's does: opened again, each change of key began its close anew, 30 s on one face)
     if (cur && cur.key !== choice.key && cur.scene === group.id && cur.seq === 'scene' && cur.why !== 'whole' && cur.why !== 'closing') cur.key = choice.key;
@@ -403,6 +404,15 @@ export class Sequences {
     }
     if (t < cur.until && drawn(cur.lead)) return cur;
     return this.after(t, cur, choice, group, drawn);
+  }
+
+  /** #10945: a scene its director stays with is filmed whole, near and wide by turns: no shot of one of them stands for them all. */
+  private whole(t: number, choice: ProgrammeChoice, group: ProgrammeGroup, drawn: (id: string) => boolean): Held {
+    const cur = this.cur, on = !!cur && cur.key === choice.key && cur.scene === group.id && cur.kind === 'scene', [establish, medium] = SEQUENCES.sequence;
+    if (on && t < cur.until && drawn(cur.lead)) return cur;
+    this.sceneMembers.set(group.id, group.members);
+    const first = !on && this.lastShown(group, t) === -Infinity, step = on ? (cur.scale === 'W' ? medium : establish) : first ? establish : medium;
+    return { ...this.held(t, choice, step, 0, on ? cur.n + 1 : 0, 'scene', group.id, group.id, group.cast, 'scene'), wide: first, ...(on ? { fresh: true as const } : {}) };
   }
 
   /** #6509: the event sequence of one Soul: a medium; a close once it acts (`settle` s into a beat at the earliest);

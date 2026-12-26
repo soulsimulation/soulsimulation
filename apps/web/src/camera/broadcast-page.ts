@@ -162,6 +162,8 @@ export class BroadcastStage {
     const next = () => this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
     let b = next();
     if (choice.stays && 'why' in b && b.why === 'spent') b = next(); // (#10945: its group has broken up, its director stays: from its first beat again)
+    // (and those it chose together are filmed together as soon as they stand so, not after a first shot of one)
+    if (choice.stays && 'kind' in b && b.kind === 'soul' && group && [choice.focus, ...choice.members.filter((id) => id !== choice.focus)].filter((id) => group.members.includes(id)).length > 1) { this.programme.reset(); b = next(); }
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
     const scene = b.scene ? this.groups.find((x) => x.id === b.scene) ?? null : null;

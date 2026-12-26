@@ -34,12 +34,18 @@ export function soulRing(followed: string, souls: readonly SwipeSoul[], score: R
   return [followed, ...rest.map(s => s.id)];
 }
 
-/** Walks one ring across swipes; makes it again when it went stale. */
+/** Walks one ring across swipes; makes it again when it went stale. #10946: with `keep` (Broadcast's scenes) only its age
+ *  makes it stale: what is new joins at its end, and what is gone stays in it and is stepped over. */
 export class SoulSwipe {
   private ring: string[] | null = null;
   private at = -Infinity;
   /** The Soul to follow for this swipe, or null when no other Soul is here. `make` builds a fresh ring (only called here). */
-  step(followed: string, present: readonly string[], dir: 1 | -1, now: number, make: () => string[]): string | null {
+  step(followed: string, present: readonly string[], dir: 1 | -1, now: number, make: () => string[], keep = false, held = false): string | null {
+    if (keep) {
+      const ring = this.hold(present, now, make, held), here = new Set(present), n = ring.length, i = ring.indexOf(followed), from = i >= 0 ? i : dir > 0 ? -1 : 0;
+      for (let k = 1; k <= n; k++) { const id = ring[(((from + dir * k) % n) + n) % n]!; if (here.has(id)) return id; }
+      return null;
+    }
     const here = new Set(present);
     const stale = !this.ring || now - this.at > RING_FRESH_MS || !this.ring.includes(followed)
       || this.ring.length !== here.size || this.ring.some(id => !here.has(id));
@@ -50,5 +56,44 @@ export class SoulSwipe {
     const i = ring.indexOf(followed);
     return i < 0 ? null : ring[(i + dir + ring.length) % ring.length];
   }
+  /** #10946: the kept ring, made if there is none or it is old (`held`: it never is, while somebody stays), and held from now on. */
+  hold(present: readonly string[], now: number, make: () => string[], held = false): readonly string[] {
+    this.ring = [...(this.kept(present, now, held) ?? make())]; this.at = now;
+    return this.ring;
+  }
+  /** #10946: the kept ring with what is new at its end, or null when it is old. */
+  kept(present: readonly string[], now: number, held = false): readonly string[] | null {
+    if (!this.ring || !held && now - this.at > RING_FRESH_MS) return null;
+    for (const id of present) if (!this.ring.includes(id)) this.ring.push(id);
+    return this.ring;
+  }
   reset() { this.ring = null; this.at = -Infinity; }
+}
+
+/** #10946: this near the left and the right edge a swipe is the phone's own (back, forward), px. */
+export const EDGE_PX = 24;
+/** #10946: a sideways flick over the picture while Broadcast runs goes to the next scene. While one finger's move may still
+ *  become a flick it is held back from the cameras (they take over at the first move); a slow or an upright drag and a
+ *  second finger reach them as before. Returns what stops it. */
+export function onSceneSwipe(step: (dir: 1 | -1) => void, win: Window = window): () => void {
+  let from: { id: number; x: number; y: number; at: number } | null = null, held = false;
+  const down = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch') return;
+    held = !from && e.isPrimary && (e.target as Element | null)?.tagName === 'CANVAS' && e.clientX >= EDGE_PX && e.clientX <= win.innerWidth - EDGE_PX;
+    from = held ? { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp } : null;
+  };
+  const move = (e: PointerEvent) => {
+    if (!held || !from || e.pointerId !== from.id) return;
+    const dx = e.clientX - from.x, dy = e.clientY - from.y;
+    if (e.timeStamp - from.at > SWIPE_MAX_MS || (Math.hypot(dx, dy) > 12 && Math.abs(dx) < SWIPE_RATIO * Math.abs(dy))) { held = false; return; }
+    e.stopImmediatePropagation();
+  };
+  const up = (e: PointerEvent) => {
+    if (!from || e.pointerId !== from.id) return;
+    const dir = held && e.type === 'pointerup' ? swipeStep(e.clientX - from.x, e.clientY - from.y, e.timeStamp - from.at) : 0;
+    from = null; held = false; if (dir) step(dir);
+  };
+  const on: [string, (e: PointerEvent) => void][] = [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', up]];
+  for (const [name, f] of on) win.addEventListener(name, f as EventListener, true);
+  return () => { for (const [name, f] of on) win.removeEventListener(name, f as EventListener, true); };
 }
