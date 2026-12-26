@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { ALONE } from './app-cdn.ts';
 import { loadAlone } from './quietly.ts';
 
@@ -16,15 +17,25 @@ test('a part loaded alone that does not come: its asker is told, and its error i
   assert.equal(noted()!.has(Error('gone')), false, 'only that one');
 });
 
+test('Broadcast\'s camera planner does not come the first time: it is asked for once more, comes, and the page is not loaded anew', async () => {
+  const noted = () => (globalThis as unknown as Record<string, WeakSet<object> | undefined>)[ALONE], errors: Error[] = [];
+  const hook = registerHooks({ resolve(at, ctx, next) { if (at.endsWith('/broadcast-page.ts') && !errors.length) { errors.push(Error('not there')); throw errors[0]; }
+    return at.endsWith('/broadcast-page.ts') ? { url: 'data:text/javascript,export class BroadcastStage {}', shortCircuit: true } : next(at, ctx); } });   // a stand-in: the planner itself wants a browser
+  const { WorldBroadcast } = await import('./WorldBroadcast.ts'), b = new WorldBroadcast({ retryMs: 5, views: () => new Promise(() => {}) }, 1) as unknown as { stage: object | null };
+  for (let i = 0; i < 400 && !b.stage; i++) await new Promise((ok) => setTimeout(ok, 10));
+  hook.deregister();
+  assert.equal(errors.length, 1); assert.equal(noted()?.has(errors[0]), true, 'the page\'s rule leaves it alone'); assert.ok(b.stage, 'the planner is here');
+});
+
 // #11100: what the page fetches late, by file: how many of its parts are loaded alone, how many reload a page that takes its code from the CDN
 // when they do not come, and why those do. A new one has to choose: alone, if nobody asked for it and the page goes on without it.
 const ASKED = 'somebody pressed for it, or its place in the page is empty without it', PICTURE = 'the picture is wrong without it, from the start', WORLD = 'the page has no world, or cannot act in it, without it';
-const TOOL = 'only by a word in the address', CAMERA = 'the camera session\'s file: to be asked';
+const TOOL = 'only by a word in the address';
 const LATE: Record<string, readonly [alone: number, reloads: number, why?: string]> = {
   'GodPanel.tsx': [0, 3, ASKED], 'OldWorldApprovals.tsx': [0, 2, ASKED], 'Shell.tsx': [0, 8, ASKED], 'SoulHome.tsx': [0, 1, ASKED],
   'god-ui/HomeSoulCards.tsx': [0, 1, ASKED], 'god-ui/HomeSouls.tsx': [1, 1, ASKED], 'god-ui/OfferCard.tsx': [0, 1, ASKED], 'god-ui/god-panel-part.tsx': [0, 1, ASKED],
   'main.tsx': [1, 3, ASKED], 'time-panel-part.tsx': [1, 0], 'god-ui/GodButton.tsx': [1, 0], 'god-ui/home-portraits.ts': [1, 0],
-  'LiveWorld.tsx': [0, 9, `${CAMERA}; its kits are ${PICTURE}`], 'WorldBroadcast.ts': [0, 2, CAMERA], 'WorldRtsCamera.ts': [0, 1, CAMERA], 'camera/broadcast-page.ts': [0, 2, CAMERA], 'place-names.ts': [0, 1, CAMERA],
+  'LiveWorld.tsx': [0, 9, `${ASKED}; its kits: ${PICTURE}`], 'WorldBroadcast.ts': [2, 0], 'WorldRtsCamera.ts': [0, 1, ASKED], 'camera/broadcast-page.ts': [2, 0], 'place-names.ts': [1, 0],
   'WorldBodyModels.ts': [0, 2, PICTURE], 'build-sites-late.ts': [0, 1, PICTURE], 'creatures/looks.ts': [0, 1, PICTURE], 'gen-mesh/animals.mesh.ts': [0, 1, PICTURE], 'gen-mesh/gltf-assets.ts': [0, 1, PICTURE],
   'rendering/look/first-load.ts': [0, 1, PICTURE], 'rendering/look/sky/moons.ts': [0, 1, PICTURE], 'v2-engine/take-bodies.ts': [0, 1, PICTURE],
   'WorldEntityLayer.ts': [2, 1, WORLD], 'WorldMovedBodies.ts': [1, 0], 'moved-looks.ts': [1, 0],
