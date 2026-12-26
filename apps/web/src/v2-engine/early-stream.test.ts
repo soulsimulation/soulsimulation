@@ -9,6 +9,7 @@ const g = globalThis as { location?: unknown }, suiteLocation = Object.getOwnPro
 Object.defineProperty(g, 'location', { value: new URL('https://example.invalid/w/eden/'), configurable: true, writable: true });
 after(() => { if (suiteLocation) Object.defineProperty(g, 'location', suiteLocation); else delete g.location; });
 const { EarlyReader, claimEarlyReader, startEarlyReader, takeEarlyScene, v2Stream } = await import('./early-stream.ts');
+const { readerRuns } = await import('./reader-runs.ts');
 /** Leaves no early reader, timer or scene request behind a test, whatever it asserted. */
 async function settle() { claimEarlyReader('/s/none/', ''); await takeEarlyScene(); }
 
@@ -54,7 +55,7 @@ test('what the worker posted before the bridge started is delivered first, in or
 
 test('the bridge has all that was held first; then each held message reaches the listeners, one per task when slow', LIMIT, async (t) => {
   const worker = new FakeWorker(), reader = new EarlyReader(worker, STREAM, 'r');
-  worker.say({ t: 'snapshot', n: 1 }); worker.say({ n: 2 });
+  worker.say({ n: 1 }); worker.say({ n: 2 });
   const order: string[] = [];
   const busy = () => { const until = performance.now() + 10; while (performance.now() < until); };   // longer than a slice
   const n = (e: Event) => ((e as MessageEvent).data as { n: number }).n;
@@ -69,45 +70,6 @@ test('the bridge has all that was held first; then each held message reaches the
   assert.equal(reader.pending, 0);
   worker.say({ n: 4 });
   assert.deepEqual(order.slice(-3), ['world 4', 'parts 4', 'bridge 4'], 'after the replay, straight on, as from a worker');
-});
-
-test('#11010: a bridge that asks before the first picture has come still has it before the watchers, and what follows goes straight on', LIMIT, async (t) => {
-  const worker = new FakeWorker(), reader = new EarlyReader(worker, STREAM, 'r');
-  const order: string[] = [], n = (e: Event) => ((e as MessageEvent).data as { n: number }).n;
-  reader.addEventListener('message', (e) => order.push(`world ${n(e)}`));
-  reader.addEventListener('message', (e) => order.push(`parts ${n(e)}`));
-  reader.onmessage = (e) => order.push(`bridge ${n(e)}`);
-  reader.postMessage({ stream: STREAM });
-  await turn(); await turn();   // nothing was held
-  worker.say({ t: 'catching', n: 1 });
-  assert.deepEqual(order, ['bridge 1'], 'at once');
-  await delivered(reader, t); await turn();
-  worker.say({ t: 'snapshot', n: 2 }); worker.say({ t: 'part', n: 3 });
-  assert.deepEqual(order.slice(3), ['bridge 2', 'bridge 3'], 'the first picture too: no watcher is ahead of the bridge');
-  await delivered(reader, t); await turn();
-  worker.say({ t: 'part', n: 4 });
-  assert.deepEqual(order, ['bridge 1', 'world 1', 'parts 1', 'bridge 2', 'bridge 3', 'world 2', 'parts 2', 'world 3', 'parts 3', 'world 4', 'parts 4', 'bridge 4'],
-    'each watcher every message once, in order; after the picture as from a worker');
-});
-
-test('#11010: a first picture that is long in coming holds nothing back: an error and what is said are handed on at once, the picture when it comes', LIMIT, async (t) => {
-  const worker = new FakeWorker(), reader = new EarlyReader(worker, STREAM, 'r');
-  const bridge: string[] = [], world: string[] = [];
-  reader.addEventListener('message', (e) => world.push((e as MessageEvent).data.t));
-  reader.addEventListener('error', (e) => world.push((e as ErrorEvent).message));
-  reader.onmessage = (e) => bridge.push(e.data.t); reader.onerror = (e) => bridge.push(e.message);
-  reader.postMessage({ stream: STREAM }); await turn();
-  worker.say({ t: 'error' }); worker.dispatchEvent(Object.assign(new Event('error'), { message: 'boom' })); worker.say({ t: 'format' });
-  assert.deepEqual(bridge, ['error', 'boom', 'format']);
-  await delivered(reader, t);
-  assert.deepEqual([world, reader.pending], [['error', 'boom', 'format'], 0], 'nothing is kept');
-  await turn();
-  worker.say({ t: 'snapshot' }); worker.say({ t: 'snapshot' });
-  await delivered(reader, t); await turn();
-  worker.say({ t: 'part' });
-  assert.deepEqual([bridge, world], [['error', 'boom', 'format', 'snapshot', 'snapshot', 'part'], ['error', 'boom', 'format', 'snapshot', 'snapshot', 'part']]);
-  reader.postMessage({ stream: STREAM }); reader.terminate(); worker.say({ t: 'part' });
-  assert.equal(reader.pending, 0, 'stopped: nothing more is taken');
 });
 
 test('a worker error held before the start reaches the bridge\'s onerror; a throwing listener stops nothing', LIMIT, async (t) => {
@@ -178,5 +140,29 @@ test('a reader for another stream is stopped, not handed over', async () => {
     assert.equal(takeEarlyScene(), null, 'no old views: no scene asked for');
     assert.equal(claimEarlyReader('/s/w/z-0/views/a/b/', reader!.replica), null);
     assert.equal((made as unknown as FakeWorker).terminated, true);
+  } finally { await settle(); Object.assign(w, saved); delete w.__simConfig; }
+});
+
+test('#11010: the page can wait for the reader\'s worker to run: until it says so, or fails; for nothing where no stream is named', async () => {
+  const w = globalThis as { window?: unknown; Worker?: unknown; __simConfig?: unknown; fetch?: unknown };
+  const saved = { window: w.window, Worker: w.Worker, fetch: w.fetch };
+  w.window = globalThis; w.Worker = FakeWorker; w.fetch = undefined;
+  try {
+    w.__simConfig = {}; const before = readerRuns(); startEarlyReader(() => new FakeWorker());
+    assert.equal(readerRuns(), before, 'no stream: nothing to wait for');
+    w.__simConfig = { v2Stream: '/s/w/y-0/views/a/b/', v2Views: false };
+    for (const how of ['runs', 'fails'] as const) {
+      const worker = new FakeWorker(); let say = () => {};
+      startEarlyReader((_replica, runs) => { say = runs; return worker; });
+      const wait = readerRuns(); assert.ok(wait, 'it is starting');
+      if (how === 'runs') say(); else worker.dispatchEvent(Object.assign(new Event('error'), { message: '' }));
+      await wait; assert.equal(readerRuns(), null, 'nothing more to wait for');
+      await settle();
+    }
+    startEarlyReader((_replica, runs) => { runs(); return new FakeWorker(); });
+    assert.equal(readerRuns(), null, 'said while it was made');
+    await settle();
+    assert.throws(() => startEarlyReader(() => { throw new Error('no worker here'); }), /no worker here/);
+    assert.equal(readerRuns(), null, 'none could be made');
   } finally { await settle(); Object.assign(w, saved); delete w.__simConfig; }
 });

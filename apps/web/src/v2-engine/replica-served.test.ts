@@ -16,8 +16,10 @@ test('the served replica is loaded from the posted address, and that message nev
   let stopped = 0;
   for (const f of listeners) f({ data: { stream: 'https://x/s/eden/' }, stopImmediatePropagation: () => { stopped++; } });
   assert.equal(stopped, 0, 'the stream message is the reader\'s');
-  for (const f of listeners) f({ data: { replica: pathToFileURL(join(dir, 'replica.js')).href }, stopImmediatePropagation: () => { stopped++; } });
+  const said: unknown[] = [];
+  for (const f of listeners) f({ data: { replica: pathToFileURL(join(dir, 'replica.js')).href, runs: { postMessage: (m: unknown) => said.push(m) } }, stopImmediatePropagation: () => { stopped++; } });
   await init;
   assert.equal(stopped, 1, 'the replica message stops there');
+  assert.deepEqual(said, [0], '#11010: the page is told that the worker runs, over its own port');
   assert.equal(typeof m.StreamPlayer, 'function'); assert.equal(m.readPointer(), '{}');
 });

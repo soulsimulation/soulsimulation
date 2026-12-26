@@ -8,9 +8,10 @@ type Replica = { default: () => Promise<unknown>; StreamPlayer: unknown; readPoi
 let address: (url: string) => void = () => {};
 const served = new Promise<string>((y) => { address = y; });
 (globalThis as unknown as { addEventListener?: (type: 'message', f: (e: MessageEvent) => void) => void }).addEventListener?.('message', (e) => {
-  const url = (e.data as { replica?: unknown } | null)?.replica;
+  const { replica: url, runs } = (e.data ?? {}) as { replica?: unknown; runs?: MessagePort };
   if (typeof url !== 'string') return;
   e.stopImmediatePropagation();
+  runs?.postMessage(0);   // #11010: the page waits a moment for this before it draws (mount-root.ts)
   address(url);
 });
 

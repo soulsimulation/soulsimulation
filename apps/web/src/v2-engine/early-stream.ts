@@ -6,6 +6,7 @@
 // The world's /v1/scene, which the bridge needs before it starts, leaves at the same time (takeEarlyScene).
 // Small on purpose: phase one loads it.
 import { makeReader } from './reader.ts';
+import { readerStarts } from './reader-runs.ts';
 import { streamReadUrl } from './stream-cdn.ts';
 import { apiPath } from '../world-path.ts';
 import { arrivalMark } from '../arrival-marks.ts';
@@ -44,9 +45,7 @@ type WorkerLike = Pick<Worker, 'postMessage' | 'terminate' | 'addEventListener'>
  *  scene, the world's state), and handed to all of them in one task it made the page's longest (1.7 s), with the bridge
  *  last. Now the bridge (`onmessage`, `onerror`) has everything held first, and what comes while the watchers catch up
  *  at once; then each held message goes to each `message` listener in turn, a listener a task when it is slow. Each
- *  still has every message in order, and the watchers each message before the next.
- *  #11010: so it is for the world's first picture (`snapshot`) also when the bridge asks before the worker has posted it, which a
- *  computer does now and then: handed straight on, the watchers had it first, and the first figures came 2 to 3 s late. */
+ *  still has every message in order, and the watchers each message before the next. */
 export class EarlyReader extends EventTarget {
   onmessage: ((e: MessageEvent) => void) | null = null;
   onerror: ((e: ErrorEvent) => void) | null = null;
@@ -61,9 +60,6 @@ export class EarlyReader extends EventTarget {
   private handed = 0;
   private started = false;
   private replaying = false;
-  /** The bridge has the first picture; until then a replay with nothing left to hand on waits (`waiting`) for it. */
-  private pictured = false;
-  private waiting = false;
   private stopped = false;
   constructor(worker: WorkerLike, stream: string, replica: string) {
     super();
@@ -96,30 +92,24 @@ export class EarlyReader extends EventTarget {
     const caughtUp = this.replaying && this.bridged === this.held.length;
     this.held.push(x);
     if (caughtUp) { this.bridged++; this.toBridge(x); }
-    if (this.waiting) { this.waiting = false; setTimeout(this.step, 0); }
   }
   private replay() {
     this.replaying = true; arrivalMark('stream-claimed');
-    setTimeout(this.step, 0);
+    const step = () => {
+      const until = performance.now() + SLICE_MS;
+      while (this.held.length && !this.stopped) {
+        if (this.bridged < this.held.length) this.toBridge(this.held[this.bridged++]!); else this.handOne();
+        if (performance.now() >= until) break;
+      }
+      if (this.held.length && !this.stopped) { setTimeout(step, 0); return; }
+      this.replaying = false; arrivalMark('stream-replayed');
+    };
+    setTimeout(step, 0);
   }
-  private readonly step = () => {
-    const until = performance.now() + SLICE_MS;
-    while (this.held.length && !this.stopped) {
-      if (this.bridged < this.held.length) this.toBridge(this.held[this.bridged++]!); else this.handOne();
-      if (performance.now() >= until) break;
-    }
-    if (this.held.length && !this.stopped) { setTimeout(this.step, 0); return; }
-    if (!this.pictured && !this.stopped) { this.waiting = true; return; }
-    this.replaying = false; arrivalMark('stream-replayed');
-  };
   private toBridge(x: Got) {
     try {
       if ('error' in x) this.onerror?.(errorEvent(x.error));
-      else {
-        const e = x.message ??= new MessageEvent('message', { data: x.event.data });
-        if ((e.data as { t?: unknown } | null)?.t === 'snapshot') this.pictured = true;
-        this.onmessage?.(e);
-      }
+      else this.onmessage?.(x.message ??= new MessageEvent('message', { data: x.event.data }));
     } catch (error) { report(error); }   // as a worker's listener's would be: reported, and the next message still delivered
   }
   /** The first held message (the bridge has had it) to its next listener; once all have it, it is done. */
@@ -145,13 +135,15 @@ const errorEvent = (message: string): ErrorEvent => typeof ErrorEvent === 'funct
 let early: EarlyReader | null = null, scene: Promise<unknown> | null = null, unclaimed: ReturnType<typeof setTimeout> | undefined;
 
 /** Starts this page's stream reader and its /v1/scene request, when its inline config names a v2 stream (once). */
-export function startEarlyReader(make: (replica: string) => WorkerLike = makeReader): EarlyReader | null {
+export function startEarlyReader(make: (replica: string, runs: () => void) => WorkerLike = makeReader): EarlyReader | null {
   if (early || typeof window === 'undefined' || typeof Worker === 'undefined') return early;
   const stream = v2Stream(); if (!stream) return null;
   const config = pageConfig();
   if (config?.v2Views !== false && typeof fetch === 'function') scene = fetch(apiPath('/v1/scene')).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const replica = replicaUrl(config?.v2Replica);
-  const reader = early = new EarlyReader(make(replica), new URL(streamReadUrl(stream, config, location.search), location.href).href, replica);
+  const runs = readerStarts(); let worker: WorkerLike;   // #11010: the mount waits a moment for it (mount-root.ts)
+  try { worker = make(replica, runs); worker.addEventListener('error', runs); } catch (error) { runs(); throw error; }
+  const reader = early = new EarlyReader(worker, new URL(streamReadUrl(stream, config, location.search), location.href).href, replica);
   unclaimed = setTimeout(() => { if (early === reader) { early = null; reader.terminate(); } }, UNCLAIMED_MS);
   return reader;
 }
