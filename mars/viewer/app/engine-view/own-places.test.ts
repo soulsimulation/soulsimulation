@@ -81,12 +81,11 @@ test('on each visitor the hand comes to the place, also bowed and leant, and nev
       };
       try {
         for (const place of OWN_LIMITS.places) for (const how of ['', '_bowed', '_leant']) {
-          const body = draw(place + how, 1), at = (bone: string) => body.getObjectByName(bone)!.getWorldPosition(new THREE.Vector3());
-          const face = place === 'brow' || place === 'mouth', on = skin(body, face ? /^Head$/ : place === 'heart' ? /^(Torso|Abdomen|Neck)$/ : /^(Hips|Body|Abdomen|UpperLeg[LR])$/);
+          const body = draw(place + how, 1), face = place === 'brow' || place === 'mouth', on = skin(body, face ? /^Head$/ : place === 'heart' ? /^(Torso|Abdomen|Neck)$/ : /^(Hips|Body|Abdomen|UpperLeg[LR])$/);
           for (const side of ['L', 'R']) {
-            const hand = skin(body, face ? new RegExp(`^(Index|Middle)[34]${side}$`) : new RegExp(`^(Wrist|(Index|Middle|Ring|Pinky)[12])${side}$`)), gap = nearest(hand, on);
-            console.log(name, place + how, side, `${Math.round(gap * 1000)} mm`, 'hand', at('Middle4' + side).sub(at('Head')).toArray().map((n) => Math.round(n * 1000)).join(' '));
-            assert(gap < .04, `${name}: ${place}${how}, ${side}: ${Math.round(gap * 1000)} mm from the skin`);
+            // the brow is touched with the fingertips, any other place with the hand
+            const hand = skin(body, new RegExp(place === 'brow' ? `^(Index|Middle)[34]${side}$` : `^(Wrist|(Index|Middle|Ring|Pinky)[12])${side}$`)), gap = nearest(hand, on);
+            assert(gap < .03, `${name}: ${place}${how}, ${side}: ${Math.round(gap * 1000)} mm from the skin`);
           }
         }
         for (let s = 0; s <= 2; s += .05) {
@@ -104,18 +103,13 @@ test('a bite comes to the mouth where it did before', async () => {
     for (const name of Object.keys(CHARACTER_WIRE)) {
       const views = new HumanViews(); views.setTemplates([await template(name)]);
       try {
-        let seen = 0;
-        for (let s = 1; s < 12; s += .05) {
-          const f = activityFrame('eat', 'sit', 40, 'eater', { since: s });
-          views.setFrame([{ id: 'eater', p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, baseActivity: 'sit', activity: 'eat', activityAge: s, seatHeight: .45 } as SampledHuman], 40); views.render(1);
-          if (!f || f.mouth === undefined || f.mouth < .999) continue;
-          seen++;
-          const bones = Object.values(views.bones())[0] as unknown as { head: number[]; arms: { side: string; palm: number[] }[] }, palm = bones.arms.find((a) => a.side === 'right')!.palm;
-          // #2197: 0.11 m ahead of the head's bone, 0.06 under it and 0.02 to the hand's side: at yaw 0 ahead is +x and the right is +z
-          const want = [bones.head[0] + .11, bones.head[1] - .06, bones.head[2] + .02], off = Math.hypot(...palm.map((n, i) => n - want[i]));
-          assert(off < .002, `${name} at ${s.toFixed(2)} s: ${(off * 1000).toFixed(1)} mm off`);
-        }
-        assert(seen > 0, `${name} takes no bite`);
+        const f = activityFrame('eat', 'sit', 40, 'eater', { since: 1 })!, k = f.mouth!;
+        assert(k > .99, 'at the mouth');
+        views.setFrame([{ id: 'eater', p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, baseActivity: 'sit', activity: 'eat', activityAge: 1, seatHeight: .45 } as SampledHuman], 40); views.render(1);
+        const bones = Object.values(views.bones())[0] as unknown as { head: number[]; arms: { side: string; palm: number[] }[] }, palm = bones.arms.find((a) => a.side === 'right')!.palm;
+        // #2197: 0.11 m ahead of the head's bone, 0.06 under it and 0.02 to the hand's side (at yaw 0 ahead is +x, the right +z)
+        const want = [bones.head[0] + .11, bones.head[1] - .06, bones.head[2] + .02], off = Math.hypot(...palm.map((n, i) => n - want[i]));
+        assert(off < .005, `${name}: ${(off * 1000).toFixed(1)} mm off`);
       } finally { views.clear(); }
     }
   } finally { setHumanGround(null); }

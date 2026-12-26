@@ -9,10 +9,11 @@ const cases: Case[] = read('packages/form-rules/cases/words/own-moves.json').cas
 const salute = () => structuredClone(cases[0].entry.moves!.salute) as { phases: Record<string, number>; draw: { loop?: boolean; keys: { hands: unknown }[] } };
 
 void test('the page draws within the limits the world has', () => {
-  const { limits, values, clips } = read('content/own-moves.json');
+  const { limits, values, clips, places } = read('content/own-moves.json');
   assert.deepEqual([OWN_LIMITS.us, OWN_LIMITS.keys, OWN_LIMITS.key_gap_us, OWN_LIMITS.hand_mm], [limits.us, limits.keys, limits.key_gap_us, limits.hand_mm]);
   assert.deepEqual(OWN_LIMITS.values, Object.fromEntries(Object.entries(values).map(([k, v]) => [k, (v as { range: number[] }).range])));
   assert.deepEqual(OWN_LIMITS.clips, clips);
+  assert.deepEqual(OWN_LIMITS.places, places);
 });
 
 void test('every movement the world takes is drawn, and none whose drawing it refuses', () => {
