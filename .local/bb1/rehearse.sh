@@ -9,6 +9,7 @@ say() { echo "STEP +$((SECONDS - t0))s $*"; }
 yes() { echo "YES  $*"; }
 nay() { echo "NO   $*"; bad=$((bad + 1)); }
 expect() { local want=$1 what=$2; shift 2; "$@" > /tmp/out 2>&1; local s=$?; sed 's/^/     /' /tmp/out | cut -c1-600; if { [ "$want" = ok ] && [ $s = 0 ]; } || { [ "$want" = no ] && [ $s != 0 ]; }; then yes "$what (exit $s)"; else nay "$what (exit $s)"; fi; }
+refuses() { local why=$1 what=$2; shift 2; "$@" > /tmp/out 2>&1; local s=$?; sed 's/^/     /' /tmp/out | cut -c1-600; if [ $s != 0 ] && grep -qE "$why" /tmp/out; then yes "refused: $what"; else nay "$what: not refused for its reason (exit $s)"; fi; }
 bring() { sudo env PATH="$PATH" bash "$T/.local/bb1/bring-in.sh" "$FACTS" --owner-of alpha --same-as beta --port 8101 "$@"; }
 
 say "the machine, as the repository's install lays it"
@@ -17,6 +18,7 @@ node v2/client/pin.mjs served --out /tmp/client > /dev/null || nay "no served cl
 bash v2/tools/ops/install.sh bundle "$T/.local/install" "$BIN" "$PAGE" "" /tmp/client | tail -1
 sudo env PATH="$PATH" bash .local/install/install.sh apply --from "$T/.local/install" > /tmp/apply 2>&1; say "install: exit $?, $(grep -c '^did' /tmp/apply) changes"; tail -2 /tmp/apply
 sudo sed -i 's#--public-url https://soul.game#--public-url http://127.0.0.1:7320 --test-sign-in#' $E/directory.args
+sudo sed -i "s#^DIRECTORYD_ARGS=.*#& --pairing $D/directory/pairing.sqlite#" $E/directory.args   # by hand on a real machine too: the install leaves it out
 BUILD=$(sudo node -p 'JSON.parse(require("fs").readFileSync("/etc/souls/placement.json")).build')
 sudo install -d -o souls -g souls "$D/worlds/builds/$BUILD"; sudo install -m 755 "$BIN/worldd" "$D/worlds/builds/$BUILD/worldd"
 printf 'WORLDD_STORE=folder:%s\nWORLDD_MACHINE=one\nBRAIN_MODE=fake\n' "$D/worlds/directory" | sudo tee $E/directory.env > /dev/null
@@ -41,7 +43,8 @@ for n in alpha beta gamma; do
   node -e 'const f=require("fs"),j=JSON.parse(f.readFileSync(process.argv[1]));f.writeFileSync(process.argv[2],JSON.stringify({world:"made-up-"+process.argv[3],...j}))' worlds/templates/empty/facts.json "/tmp/$n.json" "$n"
   "$BIN/worldd" seed --facts "/tmp/$n.json" --souls 0 --at 0,0 --entries content/kinds --dir "/tmp/$n" --creator "${o/:/-}" > "/tmp/$n.log" 2>&1 || nay "seed $n: $(tail -2 "/tmp/$n.log")"
   i=$(sed -n 's/.*"name": *"\([0-9a-f-]*\)".*/\1/p' "/tmp/$n/world.json")
-  sudo env WORLDS_ROOT=$D/worlds $L/supervisor pin "$i" "$BUILD"; sudo env PATH="$PATH" bash $L/ops/place-world.sh "/tmp/$n" --port $port --build "$BUILD" --start > /dev/null
+  sudo env WORLDS_ROOT=$D/worlds $L/supervisor pin "$i" "$BUILD"; sudo env PATH="$PATH" bash $L/ops/place-world.sh "/tmp/$n" --port $port --build "$BUILD" > /dev/null
+  sudo touch "$D/worlds/worlds/$i/tokens"; sudo chown -R souls:souls "$D/worlds"; sudo systemctl daemon-reload; sudo systemctl start "worldd@$i" "souls-gateway@$i" || sudo journalctl -n 8 --no-pager -o cat -u "worldd@$i"
   sudo env DIRECTORYD_WORLD_STORE=$D/worlds/directory $L/register-world $n --instance "$i" --creator "$o" --authority $E/placement-data/authority.json > /dev/null
   for _ in $(seq 60); do sudo test -f "$D/worlds/worlds/$i/views/world.json" && break; sleep 1; done
   s=$(sudo sed -n 's/.*"stream": *"\([^"]*\)".*/\1/p' "$D/worlds/worlds/$i/views/world.json")
@@ -62,14 +65,15 @@ stands > /tmp/stands0; units > /tmp/units0
 as_before() { stands > /tmp/stands1; units > /tmp/units1; if diff /tmp/stands0 /tmp/stands1 && diff /tmp/units0 /tmp/units1; then yes "$1: the machine stands as before, no other unit started again"; else nay "$1: something differs"; fi; }
 
 say "WHAT IT REFUSES"
-expect no "owners differ" sudo env PATH="$PATH" bash .local/bb1/bring-in.sh "$FACTS" --owner-of alpha --same-as gamma --port 8101 check
-expect no "a port that New world gives out" sudo env PATH="$PATH" bash .local/bb1/bring-in.sh "$FACTS" --owner-of alpha --same-as beta --port 7600 check
-expect no "a port in use" sudo env PATH="$PATH" bash .local/bb1/bring-in.sh "$FACTS" --owner-of alpha --same-as beta --port 7310 check
+refuses "different owners" "owners differ" sudo env PATH="$PATH" bash .local/bb1/bring-in.sh "$FACTS" --owner-of alpha --same-as gamma --port 8101 check
+refuses "New world gives out" "a port that New world gives out" sudo env PATH="$PATH" bash .local/bb1/bring-in.sh "$FACTS" --owner-of alpha --same-as beta --port 7600 check
+refuses "is taken" "a port in use" sudo env PATH="$PATH" bash .local/bb1/bring-in.sh "$FACTS" --owner-of alpha --same-as beta --port 7310 check
 sudo flock -x "$D/worlds/release.lock" sleep 6 & sleep 1
-expect no "a release is running" bring check
+refuses "a release is running" "a release is running" bring check
 wait %2 2> /dev/null; sleep 6
-expect no "step 3 before step 1" bring 3
+refuses "step 1 is not done" "step 3 before step 1" bring 3
 expect ok "check" bring check
+if [ $bad != 0 ]; then say "$bad THINGS ARE NOT AS THEY SHOULD BE: ended here"; sudo journalctl --no-pager -n 60 -u souls-host -u souls-directory -u 'worldd@*' -o cat | sed -E 's/[0-9a-f]{32}/<id>/g' | cut -c1-240; for n in alpha beta gamma; do echo "$n: $(sudo sh -c "ls -l $D/worlds/worlds/*/tokens" | wc -l) tokens files"; done; exit 1; fi
 as_before "after the refusals and the check"
 
 for n in 1 2 3; do
@@ -81,12 +85,12 @@ done
 say "STEP 3 FAILS HALFWAY (its data stands, its unit settings do not), THEN BACK"
 expect ok "step 1" bring 1; expect ok "step 2" bring 2
 W=$(sudo cat $D/bring-in/bombay-beach/name); sudo mkdir "$E/gateway-$W.env"
-expect no "step 3 stops halfway" bring 3
+refuses "already placed: unit configuration" "step 3 stops halfway" bring 3
 echo "     its folder stands: $(sudo test -d "$D/worlds/worlds/$W" && echo yes || echo no); its unit runs: $(systemctl is-active "worldd@$W")"
-expect no "step 4 is refused then" bring 4
+refuses "step 3 is not done" "step 4 is refused then" bring 4
 sudo rmdir "$E/gateway-$W.env"; expect ok "back from halfway" bring back; as_before "failed halfway and taken back"
 say "STEP 3 FAILS HALFWAY, THEN GOES ON"
-expect ok "step 1" bring 1; expect ok "step 2" bring 2; sudo mkdir "$E/gateway-$W.env"; expect no "step 3 stops halfway" bring 3; sudo rmdir "$E/gateway-$W.env"
+expect ok "step 1" bring 1; expect ok "step 2" bring 2; sudo mkdir "$E/gateway-$W.env"; refuses "already placed: unit configuration" "step 3 stops halfway" bring 3; sudo rmdir "$E/gateway-$W.env"
 
 say "ALL OF IT, with the memory looked at five times a second"
 ( while sleep 0.2; do g=/sys/fs/cgroup$(systemctl show "worldd@$W" -p ControlGroup --value); [ -f "$g/memory.current" ] && echo "$(date +%s.%N | cut -c1-14) $(($(cat "$g/memory.current") / 1048576)) $(awk '$1=="anon"{print int($2/1048576)}' "$g/memory.stat")"; done > /tmp/mem 2> /dev/null ) & sampler=$!
@@ -102,7 +106,7 @@ say "THE OWNER'S LINE: who writes it"
 line() { sudo grep -c '^# souls-creator/1 ' "$D/worlds/worlds/$W/tokens"; }
 own() { sudo grep -qx "# souls-creator/1 0 $OWNER" "$D/worlds/worlds/$W/tokens" && echo "it names the owner of alpha" || echo "it names nobody or somebody else"; }
 echo "     before anybody joins: $(line) line(s)"; for t in 60; do sleep $t; echo "     $t s later: $(line)"; done
-echo "     the owner opens the list of their worlds (POST /v1/worlds/mine): $(post /v1/worlds/mine '{"test_person":"Ada"}' | head -c 200 | sed -E 's/[0-9a-f]{32}(:[0-9]+)?/<id>/g'); lines: $(line)"
+echo "     the owner opens the list of their worlds (POST /v1/worlds/mine): $(curl -sS -m 20 -H 'content-type: application/json' -H 'authorization: Bearer test:Ada' -d '{}' $DIR/v1/worlds/mine | head -c 200 | sed -E 's/[0-9a-f]{32}(:[0-9]+)?/<id>/g'); lines: $(line)"
 sec=$(openssl rand -hex 32); hash=$(printf %s "$sec" | sha256sum | cut -c1-64)
 code=$(post /v1/pair/request "{\"secret_hash\":\"$hash\",\"device\":\"a laptop\",\"label\":\"an agent\",\"new\":true,\"scope\":\"soul\",\"world\":\"bombay-beach\"}" | node -p 'JSON.parse(require("fs").readFileSync(0)).code')
 post /v1/pair/approve "{\"code\":\"$code\",\"confirm\":true,\"test_person\":\"Bea\"}" | head -c 200 | sed -E 's/[0-9a-f]{32}(:[0-9]+)?/<id>/g'; echo

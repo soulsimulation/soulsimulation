@@ -151,7 +151,7 @@ step() {
       mv "$H/seed.try" "$H/seed"; echo "$seeded" > "$H/name"; W=$seeded
       say "seeded ${W:0:6}…, $(du -sh "$H/seed" | cut -f1)"; mark 1 ;;
     2)
-      (store_env; "$L/supervisor" pin "$W" "$BUILD") 2>&1 | mask
+      (store_env; as_souls "$L/supervisor" pin "$W" "$BUILD") 2>&1 | mask   # as the account that reads it: a file of root's there stops the world
       [ "$(store_env; "$L/deploy" pinned "$W")" = "$BUILD" ] || no "the pin did not take"
       mark 2 ;;
     3)
@@ -170,6 +170,8 @@ step() {
       row "$MAP" "owners' map before"
       mapfile -t k < <(settings)
       DIRECTORYD_WORLD_STORE=$D/worlds/directory "$L/register-world" "$SLUG" --instance "$W" --creator "$OWNER" --label "$LABEL" "${k[@]}" --authority "$MAP" 2>&1 | mask
+      # with a folder for a store, what root just wrote there belongs to the directory's account
+      [ ! -d "$D/worlds/directory" ] || find "$D/worlds/directory" -user root -newer "$H/done.3" -exec chown souls:souls {} +
       [ "$(instance_of "$SLUG")" = "$W" ] || no "register-world did not write the owners' map"
       row "$MAP" "owners' map after register-world"
       # Archive asks for lineage, zone and port, which a create writes and register-world does not. The same writer as a create's.
