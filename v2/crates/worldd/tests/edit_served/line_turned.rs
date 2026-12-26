@@ -47,12 +47,7 @@ fn i11232_one_turned_where_it_stands_is_read_anew() {
     let back = then(&l, "turned back");
     assert_eq!(
         [round, undone, again, back],
-        [
-            refused.clone(),
-            (None, true),
-            refused,
-            (None, true)
-        ],
+        [refused.clone(), (None, true), refused, (None, true)],
         "turned round, that undone, turned round again and turned back"
     );
     l.at("stop_2");
@@ -129,7 +124,10 @@ fn i11232_one_with_a_rider_is_not_turned() {
         let node = Ref::Node(l.bus);
         let ops = [Op::Move { node, at }];
         let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, &ops, true);
-        println!("#11232 a rider in it: {} {} {}", got.kind, got.reason, got.detail);
+        println!(
+            "#11232 a rider in it: {} {} {}",
+            got.kind, got.reason, got.detail
+        );
         (got.kind, got.reason)
     };
     let moved = tries(1, 1_000_000, 180_000);
