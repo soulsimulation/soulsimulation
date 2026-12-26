@@ -51,7 +51,8 @@ const cut = async (p, v, name) => {
   const two = await p.evaluate((v) => new Promise((done) => {
     const s = window.__soulsEntity, c = s.camera, canvas = s.renderer.domElement, out = [];
     s.controls.target.set(...v.at); c.position.set(...v.eye); c.lookAt(...v.at); c.updateProjectionMatrix(); s.controls.update?.();
-    const read = () => { out.push(canvas.toDataURL('image/jpeg', 0.88)); if (out.length < 2) requestAnimationFrame(read); else done(out); };
+    let drew = s.renderer.info.render.frame;
+    const read = () => { if (s.renderer.info.render.frame === drew) return void requestAnimationFrame(read); /* the page skipped this one */ drew = s.renderer.info.render.frame; out.push(canvas.toDataURL('image/jpeg', 0.88)); if (out.length < 2) requestAnimationFrame(read); else done(out); };
     requestAnimationFrame(read); // asked for after the page's own, so it runs after the page has drawn
   }), v);
   two.forEach((d, i) => writeFileSync(join(OUT, `${name}-${i + 1}.jpg`), Buffer.from(d.split(',')[1], 'base64')));
@@ -71,7 +72,7 @@ async function start() { browsersPath(); browser = await resolvePlaywright().chr
 async function end() { await browser?.close().catch(() => {}); browser = null; turn?.release(); turn = null; }
 async function film(name, fromMs, toMs, cam, fps) {
   const fromUs = fromMs * 1000, toUs = toMs * 1000;
-  await historyCovering({ history: join(dir, 'world/world/world/history'), fromUs, toUs });
+  await historyCovering({ history: join(dir, 'world/world/world/history'), fromUs, toUs, waitS: 200 });
   await place();
   try { const clip = await capture({ url: page.page, out: join(OUT, `${name}.mp4`), size: '1280x720', fps, hour: '13:00', preset: 'veryfast', step: true, shot: rangeShot(cam, { fromUs, toUs, aspect: 1280 / 720 }), log: () => {} }); say('filmed from history', { name, seconds: clip.seconds, frames: clip.pacing?.frames, errors: clip.pageErrors?.length }); }
   catch (e) { say('not filmed', { name, why: String(e.message ?? e).slice(0, 400) }); } finally { turn?.release(); turn = null; }
@@ -113,7 +114,7 @@ async function works() {
   const ali = await seat('ali'), E = 'street-easel-1';
   if (!await viewer.until(() => node(E), 60_000)) say('no easel there');
   const id = clientKey(node(E).id); say('Ali stands there', { answer: brief(await ali.cli('act', `walk:${id}`, '--wait')) });
-  await place(); await start(); const front = view(E, [0.45, 1.4, 1.05]), a = await open(front);
+  await place(); await start(); const front = view(E, [1.15, 1.35, 0.95]), a = await open(front);
   await still(a.p, 'work-0-empty'); say('empty', { page: await drawn(a.p, E) });
   const WORKS = [['long', 'A pond at dawn, mist lying over the water, two herons in the reeds on the left and a third one far out where the light comes through. '.repeat(3).trim(), 'The Pond Before Anybody Else Was Awake, Painted from the Jetty on a Cold Morning in Late November'],
     ['foreign', '池のほとり、春の朝。\nпруд на рассвете\nبركة عند الفجر', 'Drei Sprachen'], ['cat', ' /\\_/\\\n( o.o )\n > ^ <', 'Cat'],
@@ -138,7 +139,7 @@ async function boat() {
   say('the boat, as the world has it', { p: world() });
   await place(); await start();
   // the shore and the way over the lake in one fixed picture, and a close one that goes along
-  const shore = { eye: [-112, 7, 14], at: [-133, 0, 4] }, a = await open(shore), c = await open({ eye: [-126, 2.4, 27], at: [-130, 0.3, 23] });
+  const shore = { eye: [-108, 8, 40], at: [-133, 0, 4] }, a = await open(shore), c = await open({ eye: [-126, 2.4, 27], at: [-130, 0.3, 23] });
   await still(a.p, 'shore-00'); await still(c.p, 'close-00'); say('moored', { world: world(), page: await drawn(a.p, NAME), people: await people(a.p) });
   const t1 = Date.now(); say('Sol rows', { answer: brief(await sol.cli('act', `carrier:steer:${b}`, 'x=-140', 'z=-37')) });
   for (let k = 1; k <= 22; k++) {
@@ -153,7 +154,7 @@ async function boat() {
     }
   }
   const t2 = Date.now(); await a.close(); await c.close(); await end();
-  await film('boat-shore', t1 - 2000, Math.min(t2, t1 + 45_000), { fixed: { position: shore.eye, target: shore.at, fov: 50 } }, 10);
+  await film('boat-shore', t1 - 1000, Math.min(t2, t1 + 24_000), { fixed: { position: shore.eye, target: shore.at, fov: 50 } }, 10);
 }
 let bad = 0;
 try {
