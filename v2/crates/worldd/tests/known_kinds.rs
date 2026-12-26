@@ -90,8 +90,17 @@ impl Empty {
     }
 
     fn edit_by(&mut self, actor: Id, ops: Vec<Op>) -> Result<BTreeMap<u64, Id>, Refused> {
+        self.edit_under(None, actor, ops)
+    }
+
+    fn edit_under(
+        &mut self,
+        claim: Option<&str>,
+        actor: Id,
+        ops: Vec<Op>,
+    ) -> Result<BTreeMap<u64, Id>, Refused> {
         let edit = Edit {
-            claim: None,
+            claim: claim.map(|c| Name::new(c).expect("a name")),
             intent: id(0xde, 1),
             actor: Actor::Creator(actor),
             planned: self.live.version(),
@@ -210,6 +219,11 @@ fn what_the_release_does_not_know_and_who_is_not_the_creator_are_refused() {
     ] {
         assert_eq!(w.edit(vec![w.ask(1, pin)]).expect_err(pin).name, code);
     }
+    // one far too long is no name, and is not said again
+    let long = format!("eden:{}@{hash}", "a".repeat(9_000));
+    let r = w.edit(vec![w.ask(1, &long)]).expect_err("too long");
+    assert_eq!(r.name, "kind.invalid");
+    assert!(r.detail.len() < 400, "{} bytes", r.detail.len());
     // what is no thing (the ground's own kind) and what the world has, by whatever hash
     let ground = w
         .live
@@ -268,4 +282,83 @@ fn a_kind_asked_for_goes_with_its_things_and_comes_back_as_the_world_kept_it() {
     w.edit(vec![back, w.thing(2, &table)])
         .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
     assert_eq!(w.defined(), vec![(table, vec![])]);
+}
+
+#[test]
+fn a_helper_and_an_operator_have_no_kind_defined_by_its_name() {
+    use replica::edit::claims::F_CLAIMS;
+    let mut w = Empty::new();
+    let [table, _] = two();
+    let own = w.world.creator;
+    let helper = id(0xc0, replica::operator::HELPERS + 7);
+    let name = |t: &str| Value::Text(Name::new(t).expect("a name"));
+    // all about the middle, where the ask says its definition is
+    let mut row = vec![name("c:house"), name("part:house")];
+    row.extend([Value::Nint(9_999), Value::Nint(9_999)]);
+    row.extend([Value::Uint(10_000), Value::Uint(10_000)]);
+    row.push(helper.to_value());
+    w.edit(vec![Op::Set {
+        node: Ref::Node(w.root),
+        field: F_CLAIMS,
+        to: Value::Array(vec![Value::Array(row)]),
+    }])
+    .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+    let before = w.live.version();
+    let sign = r#"{"format":"souls-entry/1","kind":"gene:sign","owner":"thing",
+  "forms":{"ring":{"who":"anyone","effects":[]}}}"#;
+    let record = Value::Bytes(sign.as_bytes().to_vec());
+    let theirs = Empty::place(
+        1,
+        &defined::kind().0,
+        Ref::Node(w.root),
+        None,
+        [(defined::ENTRY, record)].into(),
+    );
+    let kept = [
+        (defined::NAME, name(&table)),
+        (defined::ENTRY, Value::Bytes(vec![])),
+    ];
+    let kept = Empty::place(1, &defined::kind().0, Ref::Node(w.root), None, kept.into());
+    for ask in [w.ask(1, &table), kept] {
+        for (claim, by) in [(Some("c:house"), helper), (Some("c:house"), own)] {
+            let r = w.edit_under(claim, by, vec![ask.clone()]);
+            assert_eq!(r.expect_err("under a claim").name, "kind.not-the-creators");
+        }
+        let operator = replica::operator::of_principal(id(0xaa, 3)).expect("an operator");
+        w.world.creator = operator;
+        let r = w.edit_by(operator, vec![ask]);
+        assert_eq!(r.expect_err("an operator").name, "kind.not-the-creators");
+        w.world.creator = own;
+    }
+    assert_eq!(w.live.version(), before, "nothing written");
+    // The helper is let in at all: what they are refused is the asking.
+    w.edit_under(Some("c:house"), helper, vec![theirs])
+        .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+}
+
+#[test]
+fn a_form_makes_a_known_kind_only_once_the_world_has_it() {
+    let mut w = Empty::new();
+    let [_, pot] = two();
+    let entry = format!(
+        r#"{{"format":"souls-entry/1","kind":"gene:potter","owner":"thing","forms":{{"make":{{"who":"anyone",
+  "effects":[{{"change":"create","kind":"{pot}","into":"here"}}]}}}}}}"#
+    );
+    let record = Value::Bytes(entry.into_bytes());
+    let potter = Empty::place(
+        1,
+        &defined::kind().0,
+        Ref::Node(w.root),
+        None,
+        [(defined::ENTRY, record)].into(),
+    );
+    let r = w.edit(vec![potter.clone()]).expect_err("not here yet");
+    assert_eq!(r.name, "kind.effects", "{}", r.detail);
+    let names = w
+        .edit(vec![potter, w.ask(2, &pot)])
+        .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+    let r = w.edit(vec![Op::Remove {
+        node: Ref::Node(names[&2]),
+    }]);
+    assert_eq!(r.expect_err("a form makes it").name, "kind.in-use");
 }

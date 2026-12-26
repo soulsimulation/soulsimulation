@@ -86,6 +86,12 @@ fn i11113_a_kind_the_release_knows_is_defined_by_its_name_alone_and_no_other() {
     // The world started again knows it, and defines it no second time.
     drop(server);
     let _server = y.serve();
+    let text = std::fs::read_to_string(y.w.dir.join("world.kinds")).unwrap();
+    let list = replica::world_model::known_kinds(&text).expect("the list");
+    assert!(
+        list.contains_key(&pin),
+        "its rules are still the release's, by its line"
+    );
     let got = edits(260, &[places(&y, 1, &pin, Some(55_000), &[])]);
     assert_eq!(got.kind, 1, "{got:?}");
     let copy = served_copy(&y.w).0;
