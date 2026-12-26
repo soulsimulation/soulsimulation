@@ -23,6 +23,9 @@ const TRIES: usize = 6;
 /// Nobody is sent any more once the part is out of its place for this long.
 const OUT_FOR: Duration = Duration::from_secs(5);
 
+/// Of the 43 parts, how many had somebody in their way at the least.
+const LEAST: usize = 30;
+
 /// By a part's place: the four places beside it where it comes down.
 type Ways = BTreeMap<u64, [Vec3; 4]>;
 
@@ -174,8 +177,15 @@ impl Down {
         let stopped = loop {
             let now = world_tick(&self.w);
             let at = now - from;
+            let was = why.clone();
             for part in self.read.read_on() {
                 self.says(&part, at, &told, &mut feet, &mut why);
+            }
+            if why != was {
+                println!(
+                    "tick {at} STANDS {:?}",
+                    self.stand(self.read.copy.tree(), &feet)
+                );
             }
             for (h, (k, seq)) in sent.clone() {
                 if let Some(got) = self.walked(h, seq) {
@@ -318,4 +328,5 @@ fn i9142_a_row_comes_down_past_one_who_stands_in_the_way_of_each_part() {
     let (stood, _) = row("9142-in-the-way").all_down_past(Some((&ways, &order)));
     let met = stood.values().filter(|d| **d <= THERE).count();
     println!("IN THE WAY of {met} of 43");
+    assert!(met >= LEAST, "somebody stood in the way of {met} parts only");
 }

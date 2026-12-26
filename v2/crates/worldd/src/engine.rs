@@ -1215,6 +1215,8 @@ pub struct Engine {
     /// The joined builds seen with a crew at work: the pass that finds one finished sends its members back from it once
     /// ([`Engine::stand_back`]). In memory only: after a restart nobody is sent back from what stands finished.
     unfinished: BTreeSet<Id>,
+    /// #9142: what each joined build was seen to do since it last made progress ([`Engine::stalled_stand_back`]).
+    no_progress: BTreeMap<Id, steps::NoProgress>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
     /// leader has come to it, and since when it has come no nearer ([`steps::LED_SAID`], [`steps::LED_GIVEN_UP`]).
     led_stalls: BTreeMap<Id, (Vec3, i64, Micros)>,
@@ -4806,6 +4808,7 @@ impl Engine {
                 && std::env::var_os("WORLDD_TEST_NO_ROUTES").is_some(),
             step_clears: BTreeMap::new(),
             unfinished: BTreeSet::new(),
+            no_progress: BTreeMap::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),

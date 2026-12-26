@@ -16,6 +16,9 @@ pub(super) use lies_there::Lies;
 mod who_carries;
 pub(super) use who_carries::Failed;
 use who_carries::Whose;
+#[path = "engine/no_progress.rs"]
+mod no_progress;
+pub(super) use no_progress::NoProgress;
 #[path = "engine/lies_above.rs"]
 pub(crate) mod lies_above;
 use lies_above::lies_above;
@@ -2643,6 +2646,18 @@ impl Engine {
         who: &[&Member],
         now: Micros,
     ) -> Vec<(Id, StepClear)> {
+        self.stand_back_from(tree, b, (activity, plan), (who, Vec::new()), now)
+    }
+
+    /// [`Engine::stand_back`], clear of `more` as well.
+    fn stand_back_from(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        (activity, plan): (Id, Id),
+        (who, more): (&[&Member], Vec<Way>),
+        now: Micros,
+    ) -> Vec<(Id, StepClear)> {
         let (c, town) = (&b.runner.controller, &b.town);
         let site = || {
             let h = tree.handle(plan)?;
@@ -2669,9 +2684,10 @@ impl Engine {
             let middle = Vec3::new(sum(|p| p.x), sum(|p| p.y), sum(|p| p.z));
             Some((ground, ways, middle))
         };
-        let Some((ground, ways, middle)) = site() else {
+        let Some((ground, mut ways, middle)) = site() else {
             return Vec::new();
         };
+        ways.extend(more);
         let level = (tree.handle(plan))
             .and_then(|h| tree.node(h)?.place())
             .map(|p| p.position.y);
@@ -2794,6 +2810,7 @@ impl Engine {
         b.stand_by.clear();
         self.hand_up_plans.next_pass();
         self.step_clear_places(live, queued, b, now, todo, joins);
+        let stepping_clear = todo.len();
         let candidates: Vec<_> = self
             .activities
             .memberships()
@@ -2837,6 +2854,7 @@ impl Engine {
         self.counted.retain(|a, _| active(a));
         self.bracing.retain(|a, _| active(a));
         self.unfinished.retain(active);
+        self.no_progress.retain(|a, _| active(a));
         let joined = |b: &Id| {
             let mut all = candidates.iter().flat_map(|(_, _, m)| m);
             all.any(|m| m.body == *b)
@@ -2920,6 +2938,7 @@ impl Engine {
                     };
                     let free = self.idle(b, &members, taken, |_| false);
                     self.clear_pass(&tree, b, (activity, plan, a), &free, now);
+                    self.stalled_stand_back(&tree, b, (activity, plan, Some(a)), &free, now);
                 }
                 // A crew whose load cannot rest where it stands is led back to where it lay (one walk a pass).
                 if let Some((place, join)) =
@@ -2969,6 +2988,10 @@ impl Engine {
             });
             if let (Some(asm), Some(part)) = (self.asm.as_mut(), has) {
                 asm.lifted(plan, part);
+            }
+            // #9142: whatever stops it, those with nothing to do make room.
+            if self.stalled_stand_back(&tree, b, (activity, plan, child), &free, now) {
+                free.retain(|m| !self.step_clears.contains_key(&m.body));
             }
             // #8500: a part that waits on its way for a body in its arc is still its crew's work, and the build's wait
             // while it lasts, naming the body.
@@ -3975,6 +3998,8 @@ impl Engine {
                 joins.insert(key, m.intent);
             }
         }
+        let c = &b.runner.controller;
+        self.told_where(&tree, c, &todo[stepping_clear..], &assigned, now);
         // A leave or another step can bypass the usual update above. Withdraw only this
         // provisional notice, never a reason the new step has supplied in its place.
         let ended: Vec<_> = self
@@ -5137,38 +5162,30 @@ impl Engine {
         Some((held.part, held.ground, held.by, ways.collect()))
     }
 
-    /// #9142: take-apart crew `crew` has its part in hand and its leader has stood still for [`LED_SAID`]: the part, its
-    /// ground, and what it needs clear to go on: the part where it would come down now and where it is to lie, each over
-    /// the length of its middle by half its width, and each carrier's walk between.
-    fn laying_ways(
-        &self,
-        tree: &Tree,
-        c: &Controller,
-        crew: Id,
-        now: Micros,
-    ) -> Option<(Id, Id, Vec<Way>)> {
-        let tries = self.lay_tries.get(&crew)?;
-        tries.stood.filter(|(_, since)| now - since >= LED_SAID)?;
+    /// #9142: crew `crew` has its part in hand: its ground, and what it needs clear to go on: the part where it would come
+    /// down now and, for a take-apart, where it is to lie, each over the length of its middle by half its width, and
+    /// each carrier's walk between.
+    fn laying_ways(&self, tree: &Tree, c: &Controller, crew: Id) -> Option<(Id, Vec<Way>)> {
         let k = self.carries.get(&crew)?;
         let [f, h, ..] = self.activities.members(crew)? else {
             return None;
         };
         let feet = |m: &Member| stands_on(tree, c, k.ground, m.body).ok();
         let here = [feet(f)?, feet(h)?];
-        let there = tries.pile.unwrap_or(here);
+        let there = (self.lay_tries.get(&crew)).and_then(|t| t.pile).unwrap_or(here);
         let lies = |[a, z]: [Vec3; 2]| Some(middle_of_lay(&k.landing(a, z).ok()?));
         let mut ways = vec![lies(here)?, lies(there)?];
         for (m, i) in [(f, 0), (h, 1)] {
             ways.push(([here[i], there[i]], class_radius(c, m.body) * 1000));
         }
-        Some((k.board, k.ground, ways))
+        Some((k.ground, ways))
     }
 
     /// #7794: crew `crew` of build `parent` takes its part out, or back, walking beside it, or lets it down from standing,
     /// and one of the build's own stands in the way with nothing to do: it steps clear of their ways, or of where the
     /// part comes down ([`StepClear`]), and the crew goes on once it is past. Nothing else sends it anywhere. Nobody but
-    /// a member of the same build is sent. #9142: so it is under a part that is let down level ([`Engine::held_up_ways`]),
-    /// and so is each who stands where a crew that gets no further is to lay its part ([`Engine::laying_ways`]).
+    /// a member of the same build is sent. #9142: so it is under a part that is let down level ([`Engine::held_up_ways`]).
+    /// Who stands in the way with nothing said of it is sent later ([`Engine::stalled_stand_back`]).
     fn clear_pass(
         &mut self,
         tree: &Tree,
@@ -5190,39 +5207,25 @@ impl Engine {
         let lowered = |(part, ground, by, way)| (part, ground, by, vec![way]);
         let held = (paused.map(walks))
             .or_else(|| self.lowering_held_by(c, crew).map(lowered))
-            .or_else(|| self.held_up_ways(tree, c, crew))
-            .map(|(part, ground, by, ways)| (part, ground, Some(by), ways))
-            .or_else(|| {
-                let (part, ground, ways) = self.laying_ways(tree, c, crew, now)?;
-                Some((part, ground, None, ways))
-            });
+            .or_else(|| self.held_up_ways(tree, c, crew));
         let Some((part, ground, by, ways)) = held else {
             return;
         };
-        // Whoever the step was refused for, or else each who stands no further off than one steps clear.
-        let there = |id: Id| match by {
-            Some(by) => id == by,
-            None => c.body(id).is_some_and(|m| {
-                let more = class_radius(c, id) * 1000 + STEP_CLEAR_MORE;
-                let near = |(way, by): &Way| off_way(m.pose.position, *way) < by + more;
-                ways.iter().any(near)
-            }),
-        };
         let idle = |m: &&&Member| {
-            there(m.body)
+            m.body == by
                 && !self.step_clears.contains_key(&m.body)
                 && self.may_send(tree, c, (plan, part), m)
         };
+        let Some(m) = free.iter().find(idle) else {
+            return;
+        };
         // Clear of where they work beside the part as well, where there is such ground.
-        let sent = free.iter().filter(idle).find_map(|m| {
-            let to = [STEP_CLEAR_WORK, 0].into_iter().find_map(|least| {
-                let wide = |(way, by): &Way| (*way, least.max(*by));
-                let ways: Vec<Way> = ways.iter().map(wide).collect();
-                step_clear_to(c, &b.town, m.body, ground, &ways)
-            });
-            Some((*m, to?.0))
+        let to = [STEP_CLEAR_WORK, 0].into_iter().find_map(|least| {
+            let wide = |(way, by): &Way| (*way, least.max(*by));
+            let ways: Vec<Way> = ways.iter().map(wide).collect();
+            step_clear_to(c, &b.town, m.body, ground, &ways)
         });
-        let Some((m, to)) = sent else { return };
+        let Some((to, _)) = to else { return };
         let middle = (tree.handle(plan))
             .and_then(|h| tree.node(h)?.place())
             .map_or(to, |p| p.position);
