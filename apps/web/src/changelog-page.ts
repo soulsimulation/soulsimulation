@@ -132,9 +132,9 @@ function renderJournal(e: PublicJournal): string {
     <a href="#${esc(releaseId(e.version))}">← Back to release ${esc(e.version)}</a></article></details>`;
 }
 
-/** #8288: /changelog shows the newest releases in full, at most RECENT of them and only while their text stays within
- *  RECENT_BYTES (one release, 0.169, is 88 KB alone), so the page stays well under 100 KB; every release is also on its
- *  month's archive page. */
+/** #8288: /changelog shows the newest releases in full, at most RECENT of them. Older ones are only added while the text
+ *  stays within RECENT_BYTES, which keeps the page under 100 KB. The newest is always shown whole and may alone take the
+ *  page past that (0.199 is 109 KB); every release is also on its month's archive page. */
 export const RECENT = 20, RECENT_BYTES = 64_000;
 const MONTH = new Intl.DateTimeFormat('en', { year: 'numeric', month: 'long', timeZone: 'UTC' });
 /** `2026-10` → `October 2026`. */

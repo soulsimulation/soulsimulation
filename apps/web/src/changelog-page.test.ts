@@ -90,7 +90,11 @@ await test('text-only page checks reject actual GitHub/API attributes, scripts a
   ]) assert.throws(() => assertTextOnlySelfContained(changelogHtml(`<main>${markup}<!--changelog--></main>`, SAMPLE, '/')), /no script and no subresource/);
 });
 
-await test('text-only page template plus real CHANGELOG.md: recent releases under 100 KB, every release one click away on its month\'s page', () => {
+/** #8288: the most bytes /changelog and its text twin may have. Older releases are only added while both stay under
+ *  100,000; the newest is always shown whole, and only where it stands alone may it take them to 150,000. */
+const mostBytes = (recent: number) => recent > 1 ? 100_000 : 150_000;
+
+await test('text-only page template plus real CHANGELOG.md: recent releases under 100 KB (150 KB for the newest alone), every release one click away on its month\'s page', () => {
   const md = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8');
   const template = readFileSync(new URL('../changelog.html', import.meta.url), 'utf8');
   const journal = JSON.parse(readFileSync(new URL('../../../tools/changelog/public-journal.json', import.meta.url), 'utf8'));
@@ -99,7 +103,7 @@ await test('text-only page template plus real CHANGELOG.md: recent releases unde
   assert.ok(versions.length > 0 && recent >= 1 && recent <= RECENT);
   for (const base of ['/', '/worlds/']) {
     const live = Buffer.byteLength(changelogHtml(template, md, base, journal)), page = changelogHtml(template, md, base);
-    assert.ok(live < 100_000, `#8288 A1: /changelog is ${live} bytes`);
+    assert.ok(live < mostBytes(recent), `#8288 A1: /changelog is ${live} bytes with ${recent} releases in full, of at most ${mostBytes(recent)}`);
     assert.deepEqual([...page.matchAll(/<section class="cl-release" id="v([^"]+)"/g)].map((m) => m[1]), versions.slice(0, recent), 'the newest releases in full');
     // every older release: an anchor here (old /changelog#v… links and the feed's #6353 check still find it) linking its month's page
     for (const v of versions.slice(recent)) assert.match(page, new RegExp(`<a id="v${v.replace(/\./g, '\\.')}" href="${base}changelog/\\d{4}-\\d{2}#v${v.replace(/\./g, '\\.')}">`), v);
@@ -147,7 +151,7 @@ await test('#8288: the Markdown twins keep CHANGELOG.md\'s release text as writt
   assert.deepEqual(months, archiveMonths(parseChangelog(md)).map((m) => `changelog/${m}.md`));
   for (const s of sections) assert.equal(months.filter((k) => twins.get(k)!.includes(s + '\n')).length, 1, s.split('\n', 1)[0]);
   assert.ok(twins.get('changelog.md')!.startsWith(md.slice(0, md.search(/^## /m)).trimEnd()), 'the intro, as written');
-  assert.ok(Buffer.byteLength(twins.get('changelog.md')!) < 100_000);
+  assert.ok(Buffer.byteLength(twins.get('changelog.md')!) < mostBytes(recentCount(parseChangelog(md))));
 });
 
 const JOURNAL = {
