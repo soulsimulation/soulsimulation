@@ -3044,7 +3044,7 @@ mod tests {
                 r#"{{"format":"souls-entry/1","kind":"yard:cart","owner":"thing",{vehicle}"geometry":{{"bounds_mm":[900,1000,2000]}}}}"#
             )
         };
-        let driven = cart(r#""vehicle":{"drive":"seat","ground":"level"},"#);
+        let driven = cart(r#""vehicle":{"drive":"driver","ground":"level"},"#);
         for read in [read, read_new] {
             assert_eq!(
                 read(driven.as_bytes(), &|_| false).err(),
