@@ -13,6 +13,9 @@
 //!   sight (60 m) it is refused `out-of-reach`, its answer's words saying how far it is, the reach and the sight.
 use super::*;
 
+#[path = "walked_off.rs"]
+mod walked_off;
+
 const HUMANOID: &str = include_str!("../../../../../content/kinds/body/humanoid.json");
 
 /// A thing with a card and no forms, 3 m east and 2 m south of the first birth's spot.
@@ -80,6 +83,8 @@ fn mat_ring() -> [Vec3; 4] {
 /// The entries: the family's, a card for the things (the rack's kind), the bench's and the mat's, the body given the
 /// family's by the rule.
 fn base_entries() -> Json {
+    let mut humanoid = parse(HUMANOID).unwrap();
+    walked_off::crawls(&mut humanoid);
     let card = r#"{ "format": "souls-entry/1", "kind": "test:rack", "owner": "thing",
       "text": { "card": "A thing with a card and no forms of its own." }, "card": { "text": "card" } }"#;
     let bench = r#"{ "format": "souls-entry/1", "kind": "test:bench", "owner": "thing",
@@ -92,7 +97,7 @@ fn base_entries() -> Json {
       "geometry": { "bounds_mm": [3000, 20, 2000] }, "areas": { "top": { "allows": { "sit": "on" } } },
       "text": { "card": "A mat to stand on." }, "card": { "text": "card" } }"#;
     let mut kinds = vec![
-        ("eden:humanoid".to_owned(), parse(HUMANOID).unwrap()),
+        ("eden:humanoid".to_owned(), humanoid),
         (RACK.to_owned(), parse(card).unwrap()),
         ("test:bench".to_owned(), parse(bench).unwrap()),
         ("test:mat".to_owned(), parse(mat).unwrap()),
@@ -197,7 +202,11 @@ fn eyed() -> Family {
 }
 
 fn serve_base(tag: &str) -> (Run, Client) {
-    let store = Mem::with(Vec::new());
+    serve_base_on(tag, Mem::with(Vec::new()))
+}
+
+/// [`serve_base`] over `store`: a restart when it holds a log.
+fn serve_base_on(tag: &str, store: Mem) -> (Run, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
