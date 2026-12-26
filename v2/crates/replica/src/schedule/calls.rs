@@ -2,12 +2,14 @@
 //! next, and whom it waits for, on the thing's own node ([`F_CALLS`]). Its times are not said here: they are read from its
 //! course ([`super::stops`], each call's `station`), so nothing is written while it goes.
 //!
-//! - **Stored** as `{1: [[station, stop], ...], 2: at, 3: next, 4: [who, until], 5: name, 6: words, 7: first}`: 1, the calls of
+//! - **Stored** as `{1: [[station, stop], ...], 2: at, 3: next, 4: [who, until], 5: name, 6: words, 7: first, 8: place}`: 1, the calls of
 //!   one lap in the order it makes them, each the station of its course and the thing it stands at there (there and back,
 //!   a stop between the ends comes twice); 2, the call it stands at, by its place in 1, absent on its way; 3, the call it
 //!   makes next; 4, whom or what it waits for, [`SOMEBODY`] for one that not everybody may be told of, and `until`; 5 and
 //!   6, why it runs no line, in a refusal's name and words, both as bytes, with nothing else; 7, on a thing that is hauled
-//!   behind another, that other: its calls are the same, each at a station of its own course.
+//!   behind another, that other: its calls are the same, each at a station of its own course; 8, the number of the place it is
+//!   driven from while nobody sits there (#10926): it goes no farther than its next stop, or stands at this one, waiting for
+//!   [`SOMEBODY`], and leaves at no time it could name. A reader that does not know 8 promises no time there for the wait.
 //!   At a stop, `until` is when it leaves without the one who walks to it; without one that body is getting on or off, or
 //!   something is in its way, and it stays for as long as that lasts. Between two stops, `until` is when it is put down
 //!   there, if it still stands; without one it has been, and its riders may get off.
@@ -53,6 +55,8 @@ pub struct Calls {
     pub fault: Option<(Name, String)>,
     /// The thing it is hauled behind.
     pub behind: Option<Id>,
+    /// The number of the place it is driven from, while nobody drives it.
+    pub alone: Option<u64>,
 }
 
 /// Whether the line whose [`F_CALLS`] is `v` is on its way between two stops, not put down: where its thing was put last
@@ -86,6 +90,7 @@ impl Calls {
             m.insert(6, Value::Bytes(words.clone().into_bytes()));
         }
         m.extend(self.behind.map(|first| (7, first.to_value())));
+        m.extend(self.alone.map(|place| (8, Value::Uint(place))));
         Value::Map(m)
     }
 
@@ -146,6 +151,11 @@ impl Calls {
             None => None,
             Some(first) => Some(read_id(first).ok()?),
         };
+        let alone = match m.get(&8) {
+            None => None,
+            Some(Value::Uint(place)) => Some(*place),
+            Some(_) => return None,
+        };
         Some(Calls {
             calls,
             at,
@@ -153,6 +163,7 @@ impl Calls {
             waits,
             fault,
             behind,
+            alone,
         })
     }
 }
@@ -176,6 +187,7 @@ mod tests {
             waits: Some((Some(id(9)), Some(-5))),
             fault: None,
             behind: None,
+            alone: None,
         };
         let hauled = Calls {
             behind: Some(id(8)),
@@ -199,12 +211,24 @@ mod tests {
             waits: None,
             ..under_way.clone()
         };
+        // Nobody drives it: it stands at its stop for somebody, or rolls to the next.
+        let stands = Calls {
+            waits: Some((None, None)),
+            alone: Some(4),
+            ..runs.clone()
+        };
+        let rolls = Calls {
+            alone: Some(4),
+            ..goes.clone()
+        };
         for (c, goes) in [
             (runs.clone(), false),
             (hauled, false),
             (under_way, false),
             (held, true),
             (goes, true),
+            (stands, false),
+            (rolls, true),
             (none, false),
         ] {
             assert_eq!(on_its_way(&c.to_value()), goes, "{c:?}");

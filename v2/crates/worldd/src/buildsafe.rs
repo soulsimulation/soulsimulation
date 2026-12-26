@@ -383,7 +383,7 @@ pub fn rest_as_kinds(
 /// Left as it is: a place that gives its own solids (a clone's or an import's copy, which brings its own rooms in its
 /// next edits), one whose batch already places a floor in it, a kind the world does not let hold a floor, every place
 /// in a world that pins no floor or room kind, and a helper's edit under a build claim. The world reserved the parts'
-/// ids when it took the edit in ([`parts_ids`]); a batch its parts would take over `OPS_MOST` is refused at the
+/// ids when it took the edit in ([`parts_ids`]); a batch its parts would take over `OPS_WITH_PARTS_MOST` is refused at the
 /// building's place, saying so. A plan the mapping cannot read refuses the edit
 /// (`edit.building-plan`), never placing a shell. Gives the batch names of the parts it placed, which
 /// [`stand_as_kinds`] leaves as the plan has them (a structural window is no furniture window's box).
@@ -504,15 +504,15 @@ pub fn with_buildings(
                         plain(kind.as_str())
                     ),
                 })?;
-            if edit_len + added.len() + more.len() > replica::edit::OPS_MOST {
+            if edit_len + added.len() + more.len() > replica::edit::OPS_WITH_PARTS_MOST {
                 return Err(replica::edit::Refused {
                     op: Some(k),
                     name: "edit.too-many-operations",
                     detail: format!(
-                        "{} brings {} parts (its floors and their ways), which takes this batch over {}: place fewer in one batch",
+                        "{} brings {} parts (its floors and their ways), which takes this batch over {} with its parts: its first {k} operations fit in one",
                         plain(kind.as_str()),
                         more.len(),
-                        replica::edit::OPS_MOST
+                        replica::edit::OPS_WITH_PARTS_MOST
                     ),
                 });
             }
@@ -543,15 +543,15 @@ pub fn with_buildings(
                     ),
                 }
             })?;
-        if edit_len + added.len() + more.len() > replica::edit::OPS_MOST {
+        if edit_len + added.len() + more.len() > replica::edit::OPS_WITH_PARTS_MOST {
             return Err(replica::edit::Refused {
                 op: Some(k),
                 name: "edit.too-many-operations",
                 detail: format!(
-                    "{} brings {} parts (floors, rooms, doors and their ways), which takes this batch over {}: place fewer buildings in one batch",
+                    "{} brings {} parts (floors, rooms, doors and their ways), which takes this batch over {} with its parts: its first {k} operations fit in one",
                     plain(kind.as_str()),
                     more.len(),
-                    replica::edit::OPS_MOST
+                    replica::edit::OPS_WITH_PARTS_MOST
                 ),
             });
         }
