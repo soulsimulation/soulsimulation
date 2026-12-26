@@ -33,11 +33,12 @@ const PARTS = {
  *  fewer sides, thin sheets and posts with square edges. A part whose fields are the first object's gets the second's. */
 const LEANER = {
   'core-bike-rack': [[{ kind: 'torus' }, { segments: 6 }], [{ kind: 'cyl' }, { segments: 4 }]],
-  'core-firewood': [[{ tint: 'post' }, { round: 0 }]],
+  'core-firewood': [[{ tint: 'post', h: 0.65 }, { round: 0 }]],
+  'core-floor-lamp': [[{ size: [0.4, 0.008, 0.008] }, { size: [0.37, 0.008, 0.008] }], [{ size: [0.008, 0.008, 0.4] }, { size: [0.008, 0.008, 0.37] }]], // inside the shade, not through it
   'core-parasol-table': [[{ tint: 'chair', kind: 'cyl' }, { segments: 3 }], [{ tint: 'chair', kind: 'extrude' }, { round: 0 }], [{ r: 0.02 }, { segments: 4 }], [{ r: 0.3 }, { segments: 6 }]],
   'core-wind-chime': [[{ r: 0.003 }, { segments: 3 }]],
 };
-const leaner = (name, s) => ({ ...s, ...LEANER[name]?.find(([is]) => Object.entries(is).every(([k, v]) => s[k] === v))?.[1] });
+const leaner = (name, s) => ({ ...s, ...LEANER[name]?.find(([is]) => Object.entries(is).every(([k, v]) => same(s[k], v)))?.[1] });
 
 const shapeOf = (file) => shapeInMetres(JSON.parse(readFileSync(new URL(`../../../../../content/kinds/${file}.json`, import.meta.url), 'utf8')).looks.shape);
 
@@ -52,10 +53,16 @@ const near = (a, b) => Math.hypot(...a.at.map((v, i) => v - b.at[i]));
  *  the def wrote it, so nothing else that is worked out from it moves either (the windmill's levelled ground). */
 const same = (a, b) => a === b || (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= 0.0011
   : Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i])));
-const PLACE = ['kind', 'tint', 'at', 'size', 'r', 'h', 'r2', 'yaw', 'pitch', 'roll', 'scale', 'polygon', 'profile', 'path'];
+const PLACE = ['kind', 'tint', 'when', 'at', 'size', 'r', 'h', 'r2', 'yaw', 'pitch', 'roll', 'scale', 'polygon', 'profile', 'path'];
+/** dsl.mjs `resolveCbox` writes a flat box as an extruded rectangle, for its softer edge; the entry says a box. One part. */
+function asBox(s) {
+  const p = s.kind === 'extrude' && s.polygon.length === 4 && !s.yaw && !s.pitch && !s.roll ? s.polygon : null; if (!p) return s;
+  const [hx, hz] = p[2]; if (!same(p, [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]])) return s;
+  const { polygon: _p, h, ...rest } = s; return { ...rest, kind: 'box', at: [s.at[0], s.at[1] + h / 2, s.at[2]], size: [2 * hx, h, 2 * hz] };
+}
 function blocksTheSame(parts, was, decor) {
   return parts.flatMap((s) => {
-    const kept = was.find((o) => PLACE.every((k) => same(o[k], s[k]))); if (kept) return [kept];
+    const box = asBox(s), kept = was.find((o) => { const b = asBox(o); return PLACE.every((k) => same(b[k], box[k])); }); if (kept) return [kept];
     if (decor || blocks(s) === '[]') return [s];
     const own = was.filter((o) => o.kind === s.kind && near(o, s) <= 0.15 && blocks(o) !== '[]').sort((a, b) => near(a, s) - near(b, s))[0];
     if (own && blocks(own) === blocks(s)) return [s];
@@ -65,7 +72,11 @@ function blocksTheSame(parts, was, decor) {
 }
 
 /** build.mjs measures a def by this estimate too (dsl.mjs `kitDef` writes it the same way). */
-const counted = (def) => Object.defineProperty(def, '__tris', { value: kitPhysics(def.make.args).tris, enumerable: false });
+function counted(def) {
+  const parts = def.make.args.shapes.map((s) => JSON.stringify(s)), twice = parts.find((s, i) => parts.indexOf(s) !== i);
+  if (twice) throw new Error(`${def.name}: a part is there twice, so another was lost: ${twice}`);
+  return Object.defineProperty(def, '__tris', { value: kitPhysics(def.make.args).tris, enumerable: false });
+}
 
 /** `def` with its entry's parts, or as it is. */
 export function asEntry(def) {
