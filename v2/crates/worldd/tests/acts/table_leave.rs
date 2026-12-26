@@ -265,6 +265,7 @@ fn sit_and_count() -> String {
 /// `sit_on_top` seats it and puts it on top, as a seat's form that takes nothing else of the table; `clear_away` takes
 /// the table out of the world; `tidy_up` sets the pile after 15 s where the actor stands, and needs nobody's card on
 /// top; `leave_if_clear` is a leave with that need. `keep_shuffling` is a move that repeats for a minute, as a dance does.
+/// `keep_tally` ties the actor by a link it keeps only while near ([`TALLIER`]), and `drop_tally` is that link's leave.
 fn walkers_forms() -> String {
     let sit = |name: &str, need: &str, link: &str| {
         format!(
@@ -309,6 +310,20 @@ fn walkers_forms() -> String {
       "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "move", "move": "play_card", "for_s": 60 }],
       "effects": [{ "change": "set", "field": "pile", "to": 1, "event": "shuffled" }]
     },
+    "keep_tally": {
+      "who": "anyone", "starts": "act", "needs": [{ "need": "unlinked", "link": "tallier" }], "steps": [],
+      "effects": [
+        { "change": "link", "link": "tallier", "from": "actor", "event": "took_up_the_tally" },
+        { "change": "set", "field": "pile", "to": 2, "event": "tallied" }
+      ]
+    },
+    "drop_tally": {
+      "who": { "link": "tallier" }, "starts": "act", "needs": [], "steps": [],
+      "effects": [
+        { "change": "set", "field": "pile", "to": 0, "event": "tally_cleared" },
+        { "change": "unlink", "link": "tallier", "from": "actor", "event": "dropped_the_tally" }
+      ]
+    },
 "#;
     [
         tidy,
@@ -319,6 +334,11 @@ fn walkers_forms() -> String {
     ]
     .concat()
 }
+
+/// The link of `keep_tally` ([`walkers_forms`]).
+const TALLIER: &str = r#"  "links": {
+    "tallier": {"n": 9, "from": "soul", "most": 1, "within_mm": 8000, "audience": {"rule": "everyone"}},
+"#;
 
 /// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
 /// locker's entry when `locker`.
@@ -357,6 +377,13 @@ fn opened(
                 match more {
                     More::Ballot => VOTES,
                     _ => "  \"state\": {\n",
+                },
+            )
+            .replace(
+                "  \"links\": {\n",
+                match more {
+                    More::Shipped => "  \"links\": {\n",
+                    _ => TALLIER,
                 },
             )
             .replace(
@@ -741,6 +768,23 @@ impl Game {
     /// for good (`life:leave`).
     pub(super) fn of_souls(starts: Vec<Vec3>) -> Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Souls)
+    }
+
+    /// [`Game::of_souls`] in a world an engine before #10978 saved: a Soul that has left it for good still holds
+    /// `keep_tally`'s link at the table, whose count is as that act set it.
+    pub(super) fn with_a_link_left(starts: Vec<Vec3>) -> Game {
+        let mut g = Game::built(
+            false,
+            BTreeMap::from([(30, Value::Uint(2))]),
+            starts,
+            Shut::Open,
+            More::Souls,
+        );
+        g.world.stop();
+        write_link(&mut g.initial, "test:tallier", soul(9), Audience::Everyone);
+        g.store = Mem::with(Vec::new());
+        g.world = opened(&g.initial, &g.store, &g.starts, false, More::Souls);
+        g
     }
 
     /// Who acts for member `k`: its Soul, where it has one ([`Game::of_souls`]).
@@ -1400,7 +1444,11 @@ impl Game {
 
 /// Writes the first player's `top` link on `r`, in an audience of its own.
 fn private_link(r: &mut Replica) {
-    let audience = Audience::Of(id(740));
+    write_link(r, "test:top", member(0), Audience::Of(id(740)));
+}
+
+/// Writes a link `ty` from `who` at the table on `r`, in `audience`.
+fn write_link(r: &mut Replica, ty: &str, who: Id, audience: Audience) {
     let effect = Effect {
         envelope: Envelope {
             sequence: r.version(),
@@ -1413,8 +1461,8 @@ fn private_link(r: &mut Replica) {
         body: Body::Changes(vec![ChangeRec {
             change: Change::Link {
                 link: id(741),
-                ty: name("test:top"),
-                ends: [member(0), wheel()],
+                ty: name(ty),
+                ends: [who, wheel()],
                 owner: replica::world_model::End::Second,
                 audience,
             },
@@ -1429,7 +1477,7 @@ fn private_link(r: &mut Replica) {
     ])))
     .unwrap();
     r.apply(&Part::read(&part).unwrap())
-        .expect("the card on top");
+        .expect("the link is written");
 }
 
 /// Four cards go 0, 1, 2, 0, so the first player's is on top, the pile is full and the turn is still its own (#9298). It
