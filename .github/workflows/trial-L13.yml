@@ -1,0 +1,39 @@
+# Trial, never merged: #11052's own checks on hosted runners.
+name: trial-L13-kneel-1
+on: { push: { branches: [trial/L13-kneel-1] } }
+permissions: { contents: read }
+concurrency: { group: trial-L13-kneel-1, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  page:
+    name: page-${{ matrix.leg }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { leg: [renderer, slow, bundle, web0, web1, web2, web3] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - run: node tools/world-launcher/soul/inline.mjs
+      - run: timeout 840 pnpm assets:pull --quiet
+      - if: matrix.leg == 'renderer'
+        run: |
+          pnpm typecheck
+          mapfile -t files < <(node .github/scripts/tool-tests.mjs renderer | grep .)
+          printf '%s\n' "${files[@]}" | grep clip-stays
+          node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 "${files[@]}"
+      - if: matrix.leg == 'slow'
+        run: node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=2 mars/viewer/app/engine-view/humans-gesture-ground.test.ts mars/viewer/app/engine-view/humans-gesture-jump.test.ts
+      - if: matrix.leg == 'bundle'
+        run: |
+          pnpm --filter @souls/web build
+          node tools/test-harness/bundle-budget/budget.mjs --check
+      - if: startsWith(matrix.leg, 'web')
+        env: { LEG: '${{ matrix.leg }}' }
+        run: |
+          pnpm --filter @souls/web build
+          bash tools/test-harness/web-suite.sh "${LEG#web}"
