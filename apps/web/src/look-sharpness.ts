@@ -6,7 +6,7 @@
 //     middle picture is 16.7 or 33.3 ms and nothing between, however the two are mixed.
 //   - Too slow and quick enough lie apart: under 41 a second it goes down, up only where 46 would hold, a good step at least, and after
 //     twenty steady seconds. Between two changes lie ten seconds. A size that proved too much is not tried again for two minutes,
-//     then four, eight at most. Only the first look may have been wrong, on a machine busy with the opening: from it the way back is short.
+//     then four, eight at most; the same where a view goes down again within two minutes of a step up. Only the first look may have been wrong, on a machine busy with the opening: from it the way back is short.
 //   - It gets no softer than SHARP while 38 a second hold there, and comes back up to it where 40 would.
 //   - Under one pixel a point it goes only when 30 a second don't hold there, and never to less than half in one step.
 
@@ -36,7 +36,9 @@ export class LookSharpness {
   private fixed = FIXED; private changedAt = -Infinity;
   /** The last change: from which size, what a picture took there, and what it has taken since. */
   private last: { from: number; ms: number; now: number[] } | null = null;
-  private noDownUntil = 0; private noUpUntil = 0; private held = HELD_MS; private kept = HELD_MS;
+  /** Before a step too small to tell what it saved: the next one is judged from there. */
+  private before: { from: number; ms: number } | null = null;
+  private raisedAt = -Infinity; private noDownUntil = 0; private noUpUntil = 0; private held = HELD_MS; private kept = HELD_MS;
   private readonly most: number; private readonly least: number;
   constructor(most: number, least: number) { this.most = most; this.least = least; }
 
@@ -61,15 +63,22 @@ export class LookSharpness {
     if (now - this.changedAt < REST_MS) { this.good = 0; return null; }
     if (last) {
       this.last = null; const before = last.ms, after = Math.min(...last.now);
-      // fewer pixels did not help: it is not they that take the time; a small step cannot tell, another view hides what it saved
-      if (ratio < last.from && after > before * 0.95 && ratio >= 1 && this.at(before, last.from, ratio) < before * 0.87) { this.noDownUntil = now + this.kept; this.kept = Math.min(HELD_MOST, this.kept * 2); return this.change(now, last.from, ratio, ms, false); }
-      if (ratio > last.from && this.slow >= 2) { this.noUpUntil = now + this.held; this.held = Math.min(HELD_MOST, this.held * 2); return this.change(now, last.from, ratio, ms, false); }
+      // fewer pixels did not help: it is not they that take the time. A small step cannot tell, another view hides what it saved
+      const noHelp = ratio < last.from && after > before * 0.95 && ratio >= 1;
+      if (noHelp && this.at(before, last.from, ratio) >= before * 0.87) this.before = { from: last.from, ms: before };
+      else if (noHelp) { this.noDownUntil = now + this.kept; this.kept = Math.min(HELD_MOST, this.kept * 2); return this.change(now, last.from, ratio, ms, false); }
+      if (ratio > last.from && this.slow >= 2) { this.waitBelow(now); return this.change(now, last.from, ratio, ms, false); }
     }
-    if (this.slow >= 2) return now < this.noDownUntil ? null : this.down(now, ms, ratio);
-    const hasty = now < this.hastyUntil, up = Math.min(this.most, ratio * (hasty ? 2 : Math.SQRT2), Math.max(this.sizeFor(SPARE, ms, ratio), this.at(ms, ratio, SHARP) <= FOR_SHARP ? SHARP : 0, Math.min(1, this.sizeFor(1000 / 31, ms, ratio)))), worth = up >= Math.min(this.most, ratio * 1.12) && up > ratio * 1.01;
+    if (this.slow >= 2) {
+      if (now < this.noDownUntil) return null;
+      if (now - this.raisedAt < HELD_MS) { this.raisedAt = -Infinity; this.waitBelow(now); }   // dear and easy views in turn, longer than the steady time: not up and down with each
+      return this.down(now, ms, ratio);
+    }
+    const hasty = now < this.hastyUntil, up = Math.min(this.most, Math.max(ratio * (hasty ? 2 : Math.SQRT2), ratio >= 1 ? SHARP : 0), Math.max(this.sizeFor(SPARE, ms, ratio), this.at(ms, ratio, SHARP) <= FOR_SHARP ? SHARP : 0, Math.min(1, this.sizeFor(1000 / 31, ms, ratio)))), worth = up >= Math.min(this.most, ratio * 1.12) && up > ratio * 1.01;
     if (now < this.noUpUntil || !worth) { this.good = 0; return null; }
     return ++this.good < (hasty ? STEADY_HASTY : STEADY) ? null : this.change(now, up, ratio, ms);
   }
+  private waitBelow(now: number) { this.noUpUntil = now + this.held; this.held = Math.min(HELD_MOST, this.held * 2); }
   private down(now: number, ms: number, ratio: number) {
     let to = this.sizeFor(AIM, ms, ratio);
     if (to < SHARP && ratio > SHARP && this.at(ms, ratio, SHARP) <= TRY_SHARP) return this.change(now, SHARP, ratio, ms);
@@ -83,7 +92,8 @@ export class LookSharpness {
   }
   private change(now: number, to: number, ratio: number, ms: number, watch = true) {
     to = to > this.most * 0.97 ? this.most : Math.round(to * 100) / 100; if (Math.abs(to - ratio) < 0.01) return null;
-    this.hastyUntil = 0; this.last = watch ? { from: ratio, ms, now: [] } : null; this.changedAt = now; this.slow = this.good = 0; this.times = []; this.from = now;
+    if (to > ratio) { this.raisedAt = now; this.before = null; }
+    this.hastyUntil = 0; this.last = watch ? { ...this.before ?? { from: ratio, ms }, now: [] } : null; this.before = null; this.changedAt = now; this.slow = this.good = 0; this.times = []; this.from = now;
     return { ratio: to, ms };
   }
 }
