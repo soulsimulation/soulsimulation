@@ -4910,9 +4910,13 @@ impl Forms {
                     .map(|h| h.resource)
                     .collect();
                 let kept = hands::empty_for(w.tree, &self.hand_rules, w.controller, body, &found);
-                if let Err(r) = kept {
-                    return self.refused(w, run, r, now);
-                }
+                let kept = match kept {
+                    Ok(kept) => kept,
+                    Err(r) => return self.refused(w, run, r, now),
+                };
+                let with = holding
+                    .and_then(|h| hands::one_hand(&found, h))
+                    .or_else(|| hands::as_written(w.tree, w.controller, body, &found, &kept));
                 let mut start = |mv: &Move| {
                     w.moves.start_with_empty(
                         w.controller,
@@ -4927,7 +4931,7 @@ impl Forms {
                     )
                 };
                 // Refused so (that hand is in another move, or out of reach), it is made as before.
-                let begun = match holding.and_then(|h| hands::one_hand(&found, h)) {
+                let begun = match with {
                     Some(with) => start(&with).or_else(|_| start(&found)),
                     None => start(&found),
                 };

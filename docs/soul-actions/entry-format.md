@@ -1665,7 +1665,8 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
       { "at_permille": 1000, "hands": [null, [60, 20, -600]] } ] }
   }
 },
-"forms": { "greet": { "who": "anyone", "starts": "act", "steps": [{ "step": "move", "move": "salute" }] } }
+"forms": { "greet": { "who": "anyone", "starts": "act", "needs": [], "effects": [],
+  "steps": [{ "step": "move", "move": "salute" }] } }
 ```
 
 - **Named by its kind.** A step (`move`) or a role (`move`) of the same record names it plainly. The world stores and
@@ -1681,9 +1682,9 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
   "fit_us", "body": "stand"}`, a clip of the list in [content/own-moves.json](../../content/own-moves.json). A pose built
   into the page is not open to it: to use one, name the common move.
 - **What it draws, it claims:** `manipulator` for a hand, `gaze` for `look_mrad`, `locomotion` for the lean, the hop, the
-  side lean and the feet, all three for a clip. One hand drawn is made with a hand that holds nothing, whichever is
-  free; with both drawn (or a clip) both must be empty, else the act is refused `hands-full`. One with `uses_held` is
-  made with what the hand holds, as a common one is.
+  side lean and the feet, all three for a clip. One hand drawn is made with that hand when it holds nothing, else with
+  the other; with both drawn (or a clip) both must be empty, else the act is refused `hands-full`. One with
+  `uses_held` is made with what the hand holds, as a common one is.
 - **The limits** are numbers in one file, `content/own-moves.json`: a hand at most 700 mm from its shoulder, lean -60 to
   550 mrad, head -200 to 450, side 280 either way, hop and feet 320 mm, half a second to a minute in all. The world asks
   them of a new record wherever it is defined, and refuses it `kind.invalid`, naming the value and the limit
