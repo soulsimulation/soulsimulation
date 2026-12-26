@@ -48,21 +48,6 @@ export function editableEvent(event: KeyboardEvent): boolean {
   });
 }
 
-/** #10946: while Broadcast runs, left and right go to the scene before (-1) or after (1), in place of taking the camera; 0: the
- *  key is not Broadcast's. Not while something is typed, a dialog is open, a menu, a slider or a list has the focus (each has
- *  arrows of its own), or Build is open (`building`). `within`: the scene line itself, where the arrows count too. */
-export function sceneKey(e:KeyboardEvent,doc:Pick<Document,'activeElement'|'querySelector'|'body'>,building:boolean,within='.scene-line'):-1|0|1 {
-  if((e.code!=='ArrowLeft'&&e.code!=='ArrowRight')||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||building||editableEvent(e)||doc.querySelector('[aria-modal="true"],dialog[open]'))return 0;
-  const a=doc.activeElement,own=!!a?.closest?.(within);
-  if(a&&a!==doc.body&&!own&&(a.closest('[role=dialog],[role=radiogroup],[role=listbox],[role=menu],[role=slider],[role=tablist]')||!/^(CANVAS|BUTTON)$/.test(a.tagName)))return 0;
-  return e.code==='ArrowRight'?1:-1;
-}
-/** Hears those keys before the cameras do (LiveWorld.tsx's hear them on the window too); held down, a key is one press. */
-export function onSceneKeys(step:(dir:1|-1)=>void,building:()=>boolean,win:Window=window):()=>void {
-  const key=(e:KeyboardEvent)=>{const dir=sceneKey(e,win.document,building());if(!dir)return;e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)step(dir);};
-  win.addEventListener('keydown',key,true);return()=>win.removeEventListener('keydown',key,true);
-}
-
 /** Recreate through the public API to discard latent drag/damping state.
  * Preserve the current camera pose and pivot across input release. */
 export function createWorldOrbitControls(camera: PerspectiveCamera,canvas: HTMLCanvasElement,target: Vector3 | undefined,context:NavigationContext,onUserInput?:(before:Vector3,after:Vector3)=>void): OrbitControls {

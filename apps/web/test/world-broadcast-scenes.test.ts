@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { channels } from '../src/scene-channels.ts';
 import { HOLD } from '../src/scene-hold.ts';
+import { SceneStay } from '../src/scene-stay.ts';
+import { loadScenes } from '../src/scenes-load.ts';
 import { MAX_HOLD, WorldDirector, type DirectorInput } from '../src/WorldDirector.ts';
 import { setBuildNodes } from '../src/v2-engine/creator-build.ts';
 import { speakingNow } from '../src/dialogue-speaking.ts';
@@ -16,6 +18,7 @@ let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + c
 const ground = { bounds: [-200, -200, 200, 200] as [number, number, number, number], levels: [], surfaces: [], obstacles: [], links: [] };
 const PLACE: Record<string, [number, string]> = { ada: [0, 'paint'], bo: [1.5, 'paint'], cass: [40, 'dance'], dov: [41, 'dance'], eli: [90, 'idle'] };
 type Row = { t: number; key: string; souls: string[]; path: string; stay: string | null; cut: boolean; shot: string };
+await loadScenes(async () => ({ SceneStay, channels, SceneLine: null as never })); // (on the page: once the line is due)
 async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = false) {
   const b = new WorldBroadcast(fakeStage(stage), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {};
   const put = (id: string, x: number, activity: string) => { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity, state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; };
@@ -27,10 +30,12 @@ async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = fals
   const play = (seconds: number, each?: () => void) => { const from = rows.length; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); rows.push({ t, key: inner.choice?.key ?? '', souls: inner.framing?.souls ?? [], path: inner.framing?.path ?? '', stay: channels.on, cut: !!inner.framing?.cut, shot: s?.shot ?? '' }); } return rows.slice(from); };
   return { b, frame, put, play, stage, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, now: () => t };
 }
+/** Broadcast's part of staying (scene-stay.ts), there from the first picture on. */
+const stayOf = (w: Awaited<ReturnType<typeof open>>) => (w.b as unknown as { stay: unknown }).stay;
 /** The planner's stand-in films from now on from `deg` round its Soul, 7 m away, as a cut. */
 const films = (w: Awaited<ReturnType<typeof open>>) => { const inner = w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; cut: boolean } } }; rendered: { reach(a: number[], b: number[]): number; clear(): boolean } }; const shot = inner.stage.shot.bind(inner.stage); let deg = 0, asked = false;
   inner.stage.shot = (...a) => { const s = shot(...a), k = deg * Math.PI / 180; s.pose.eye = [s.pose.look[0]! + 7 * Math.cos(k), 1.6, s.pose.look[2]! + 7 * Math.sin(k)]; if (asked) s.pose.cut = true; asked = false; return s; }; return { rendered: inner.rendered, to: (d: number) => { deg = d; asked = true; } }; };
-const onAda = async () => { const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1); return w; };
+const onAda = async (first?: (w: Awaited<ReturnType<typeof open>>) => void) => { const w = await open(); w.play(5); first?.(w); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1); return w; };
 const with_ = (rows: Row[], ...ids: string[]) => rows.every((r) => r.souls.length > 0 && r.souls.every((s) => ids.includes(s)));
 
 test('without a press Broadcast is as it was; the line only counts', async () => {
@@ -40,7 +45,7 @@ test('without a press Broadcast is as it was; the line only counts', async () =>
   assert.deepEqual(listed, plain);
 });
 test('the list costs no story of the director\'s: his crowds are never worked out for it, nor a name while nobody looks', async () => {
-  const w = await open(), inner = w.b as unknown as { stage: { stories(): unknown[] }; reader: { facts(...a: unknown[]): unknown } }; let crowds = 0, names = 0;
+  const w = await open(); w.play(.05); const inner = { stage: (w.b as unknown as { stage: { stories(): unknown[] } }).stage, reader: (stayOf(w) as { reader: { facts(...a: unknown[]): unknown } }).reader }; let crowds = 0, names = 0;
   inner.stage.stories = () => { crowds++; return []; }; const facts = inner.reader.facts.bind(inner.reader); inner.reader.facts = (...a) => { names++; return facts(...a); };
   w.play(30); assert.equal(channels.read().count, 3); assert.equal(names, 0); channels.step(1); assert.ok(channels.read().on?.name, 'the press has its name at once'); assert.ok(names > 0); w.play(30); assert.equal(crowds, 0); w.close();
 });
@@ -113,24 +118,31 @@ test('staying on a ride: another side within a minute, the rider on it all along
   assert.ok(Math.max(...sides) - Math.min(...sides) > 2); assert.ok(Math.max(...sides.slice(1).map((s, i) => Math.abs(s - sides[i]!))) < .02, 'slowly'); w.close();
 });
 test('somebody stayed on turns their back: the camera goes to the planner\'s view of the face within 5 s, though the shot is young', async () => {
-  const w = await onAda(), f = films(w); f.to(0); w.play(1); f.to(100); w.play(1); const me = w.play(.1).at(-1)!.souls[0]!, hold = (w.b as unknown as { hold: { still: boolean } }).hold; assert.ok(hold.still); w.play(2); assert.ok(hold.still);
+  const w = await onAda(), f = films(w); f.to(0); w.play(1); f.to(100); w.play(1); const me = w.play(.1).at(-1)!.souls[0]!, hold = (stayOf(w) as { hold: { still: boolean } }).hold; assert.ok(hold.still); w.play(2); assert.ok(hold.still);
   w.frame[me]!.yaw = Math.PI; w.play(2.5); assert.ok(hold.still); w.play(2); assert.ok(!hold.still); w.close();
 });
+test('of two in the picture the one who speaks turns their back: the camera goes to their face; the back of one who only listens is no reason', async () => {
+  const two = (w: Awaited<ReturnType<typeof open>>) => { const stage = (w.b as unknown as { stage: { shot(...a: unknown[]): { souls: string[] } } }).stage, shot = stage.shot.bind(stage); stage.shot = (...a) => { const s = shot(...a); s.souls = s.souls[0] === 'ada' ? ['ada', 'bo'] : s.souls[0] === 'bo' ? ['bo', 'ada'] : s.souls; return s; }; };
+  const run = async (speaks: boolean) => { const w = await onAda(two), f = films(w); f.to(0); w.play(1); f.to(140); w.play(1); const both = w.play(.1).at(-1)!.souls, hold = (stayOf(w) as { hold: { still: boolean } }).hold; assert.equal(both.length, 2); assert.ok(hold.still);
+    // (the other spoke too, a moment before)
+    if (speaks) both.forEach((id, i) => speakingNow.set('s_' + id, { colour: '', since: clock * 1000 - (i ? 0 : 1500), thread: 't', text: 'x'.repeat(200) })); w.play(2); w.frame[both[1]!]!.yaw = Math.PI; w.play(2.5); assert.ok(hold.still); w.play(2); const still = hold.still; w.close(); return still; };
+  assert.equal(await run(true), false); assert.equal(await run(false), true);
+});
 test('somebody else stands before them: the camera leaves after 3 s for the planner\'s view that shows them', async () => {
-  const w = await onAda(), f = films(w); f.to(0); w.play(1); f.to(100); w.play(2); const me = w.play(.1).at(-1)!.souls[0]!, hold = (w.b as unknown as { hold: { still: boolean; view: { position: number[] } } }).hold; w.put('zed', 1000, 'idle'); w.play(2); assert.ok(hold.still);
+  const w = await onAda(), f = films(w); f.to(0); w.play(1); f.to(100); w.play(2); const me = w.play(.1).at(-1)!.souls[0]!, hold = (stayOf(w) as { hold: { still: boolean; view: { position: number[] } } }).hold; w.put('zed', 1000, 'idle'); w.play(2); assert.ok(hold.still);
   // (halfway between them and the camera)
   const at = w.frame[me]!.p, eye = hold.view.position; w.frame.zed!.p = [(at[0]! + eye[0]!) / 2, 0, (at[2]! + eye[2]!) / 2]; w.play(2.5); assert.ok(hold.still); w.play(1.5); assert.ok(!hold.still); w.close();
 });
 test('a speed that wavers round the limit takes the camera one way once, not back and forth; a fast one is never held', async () => {
-  const run = async (speed: (t: number) => number) => { const w = await onAda(), f = films(w); w.put('bo', 150, 'idle'); f.to(0); w.play(1); const hold = (w.b as unknown as { hold: { step(x: { fast?: boolean }): unknown } }).hold, step = hold.step.bind(hold), fast: boolean[] = []; hold.step = (x) => { fast.push(!!x.fast); return step(x); };
-    const own = () => (w.b as unknown as { steadied: boolean }).steadied, held: boolean[] = []; w.play(20, () => { w.frame.ada!.activity = 'sit'; w.frame.ada!.p = [w.frame.ada!.p[0]! + speed(w.now()) * .05, 0, 0]; if (Math.round(w.now() * 20) % 80 === 0) f.to((w.now() * 40) % 360); held.push(own()); }); w.close(); return { fast, held }; };
+  const run = async (speed: (t: number) => number) => { const w = await onAda(), f = films(w); w.put('bo', 150, 'idle'); f.to(0); w.play(1); const hold = (stayOf(w) as { hold: { step(x: { fast?: boolean }): unknown } }).hold, step = hold.step.bind(hold), fast: boolean[] = []; hold.step = (x) => { fast.push(!!x.fast); return step(x); };
+    const own = () => (stayOf(w) as { steadied: boolean }).steadied, held: boolean[] = []; w.play(20, () => { w.frame.ada!.activity = 'sit'; w.frame.ada!.p = [w.frame.ada!.p[0]! + speed(w.now()) * .05, 0, 0]; if (Math.round(w.now() * 20) % 80 === 0) f.to((w.now() * 40) % 360); held.push(own()); }); w.close(); return { fast, held }; };
   const { fast } = await run((t) => 3.5 + .8 * Math.sin(t * 3)); assert.equal(fast.filter((x, i) => i && x !== fast[i - 1]).length, 1); assert.equal(fast.at(-1), true);
   const quick = await run(() => 9); assert.ok(quick.held.slice(40).every((x) => !x)); const slow = await run(() => 1); assert.ok(slow.fast.every((x) => !x)); assert.ok(slow.held.some((x) => x));
 });
 test('staying asks the drawn scene for little in any one picture: no walk of it for a sight line, one place of a way at a time, its list once a second and alone', async () => {
   const w = await onAda(), f = films(w), r = (w.b as unknown as { rendered: Record<'evaluate' | 'drawn' | 'prepare' | 'clear', (...a: unknown[]) => unknown> }).rendered, n = { evaluate: 0, drawn: 0, prepare: 0, clear: 0 };
   for (const k of ['evaluate', 'drawn', 'prepare', 'clear'] as const) { const was = r[k].bind(r); r[k] = (...a) => { n[k]++; return was(...a); }; }
-  f.to(0); w.play(6); f.to(120); const each: (typeof n)[] = []; let moved = false; for (let i = 0; i < 600; i++) { Object.assign(n, { evaluate: 0, drawn: 0, prepare: 0, clear: 0 }); w.play(.05); each.push({ ...n }); moved ||= (w.b as unknown as { hold: { mode: string } }).hold.mode === 'move'; }
+  f.to(0); w.play(6); f.to(120); const each: (typeof n)[] = []; let moved = false; for (let i = 0; i < 600; i++) { Object.assign(n, { evaluate: 0, drawn: 0, prepare: 0, clear: 0 }); w.play(.05); each.push({ ...n }); moved ||= (stayOf(w) as { hold: { mode: string } }).hold.mode === 'move'; }
   const sum = (k: keyof typeof n) => each.reduce((s, x) => s + x[k], 0); assert.ok(moved, 'a way was looked at'); assert.equal(sum('evaluate'), 0); assert.ok(sum('prepare') <= 31 && sum('prepare') >= 5, `${sum('prepare')}`); assert.ok(each.every((x) => !(x.prepare && x.drawn))); assert.ok(each.every((x) => x.drawn <= 2 && x.clear <= 1)); assert.ok(sum('drawn') < 180, `${sum('drawn')}`); w.close();
 });
 test('leaving a ride for automatic in the middle of a move round it: automatic\'s ride drifts on from there at its ordinary distance, by one cut', async () => {
@@ -138,7 +150,7 @@ test('leaving a ride for automatic in the middle of a move round it: automatic\'
   const inner = w.b as unknown as { ride: Ride | null }; for (let i = 0; i < 1400 && !inner.ride?.move; i++) w.play(.05); w.play(3); assert.ok(inner.ride!.move && inner.ride!.near! < 1); const same = inner.ride;
   channels.automatic(); let rows = w.play(.05); for (let i = 0; i < 4000 && rows[0]!.path !== 'ride'; i++) rows = w.play(.05); assert.equal(rows[0]!.path, 'ride'); assert.equal(inner.ride, same, 'the same ride goes on'); assert.equal(inner.ride!.near ?? 1, 1); assert.ok(!inner.ride!.move); assert.ok(rows[0]!.cut); const from = inner.ride!.azimuth, later = w.play(5); assert.ok(later.every((r) => r.path === 'ride' && !r.cut)); assert.ok(inner.ride!.azimuth > from); w.close();
 });
-test('leaving for another camera ends the stay though the line is gone already', async () => { const w = await onAda(); const inner = w.b as unknown as { staying: unknown }; assert.ok(inner.staying); w.close(); w.b.reset(); assert.equal(inner.staying, null); });
+test('leaving for another camera ends the stay though the line is gone already', async () => { const w = await onAda(); const inner = stayOf(w) as { staying: unknown }; assert.ok(inner.staying); w.close(); w.b.reset(); assert.equal(inner.staying, null); });
 test('two at work stop and only stand there: the scene stayed on goes on with both', async () => {
   const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
   const id = channels.on, count = channels.read().count; w.put('ada', 0, 'idle'); w.put('bo', 1.5, 'idle'); w.play(20); assert.equal(channels.on, id); assert.equal(channels.read().on?.ended, false); assert.equal(channels.read().count, count); w.close();

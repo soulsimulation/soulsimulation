@@ -22,8 +22,7 @@ import { v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { landingNow, momentTick } from './v2-engine/moment-link.ts';
 import { TimePanel } from './TimePanel.tsx';
-import { SceneLine } from './SceneLine.tsx';
-import { channels } from './scene-channels.ts';
+import { loadScenes, quietly, scenesPiece } from './scenes-load.ts';
 import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
 const landingMoment = typeof location === 'undefined' ? null : momentTick(location.hash);
@@ -211,6 +210,9 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
     : state!.presentation === 'history' ? 'Earlier' : 'Live';
   // #892: a glide to a Soul (flyToSoul) is Follow on its way, not your camera (no "Free" flash between two Souls)
   const kind = state?.cameraMode === 'follow' || state?.flyingTo ? 'follow' : state?.cameraMode === 'manual' ? 'yours' : 'broadcast';
+  // #10946: Broadcast's scenes as channels, once the world is drawn and nothing is before it; loaded in a quiet moment
+  const scenesDue = kind === 'broadcast' && !arriving && !arrivalShown && !!handle, [scenes, setScenes] = useState(scenesPiece);
+  useEffect(() => { if (!scenesDue || scenes) return; let here = true; const off = quietly(() => { void loadScenes().then((m) => { if (here && m) setScenes(m); }); }); return () => { here = false; off(); }; }, [scenesDue, !scenes]); // eslint-disable-line
   // Touch gestures on phones/tablets, read when the help is shown (the window may have been resized since).
   const touch = navigationOpen && (() => { try { return matchMedia('(pointer: coarse)').matches || matchMedia('(max-width: 700px)').matches; } catch { return false; } })();
   const close = () => { onNavigationChange(false); setCameraNote(''); document.querySelector<HTMLElement>('.camera-menu .navbar-menu-trigger')?.focus(); };
@@ -234,7 +236,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
     addEventListener('keydown', key); return () => removeEventListener('keydown', key);
   }, [navigationOpen, handle, onNavigationChange]);
-  const toBroadcast = () => { setCameraNote(''); channels.automatic(); requestBroadcast(); handle?.setCameraMode('broadcast'); };
+  const toBroadcast = () => { setCameraNote(''); scenesPiece()?.channels.automatic(); requestBroadcast(); handle?.setCameraMode('broadcast'); };
   const yourCamera = () => { setCameraNote(''); if (handle?.setManualNavigation) handle.setManualNavigation('orbit'); else handle?.setCameraMode('manual'); };
   // VF3 (Gene): the status and the camera chip live in the top bar (Shell's slots); nothing sits at the bottom of the screen.
   // Gene (24 Nov): the top bar holds ONE time control, the pill ("● Live", or "● Earlier · <clock of the moment shown>").
@@ -314,7 +316,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
       : followCue === 'follow'
       ? coarse ? <>Following <b>{followName ?? 'a Soul'}</b> · swipe for the next Soul · tap the ground to take over</> : <>Following <b>{followName ?? 'a Soul'}</b> · drag to look around, scroll to zoom · press <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to look around freely</>
       : <>Your camera · <b>Return to Broadcast</b> is top left</>}</div>}
-    {kind === 'broadcast' && !arriving && !arrivalShown && !!handle && <SceneLine phone={phoneSheet} />}
+    {scenesDue && scenes && <scenes.SceneLine phone={phoneSheet} />}
     {navigationOpen && <div className="camera-help-scrim" onPointerDown={e => { if (e.target === e.currentTarget) close(); }}>
       <div className="camera-help" role="dialog" aria-modal="true" aria-labelledby="camera-help-title" tabIndex={-1} ref={help}>
         <button type="button" className="camera-help-close" aria-label="Close" title="Close (Esc)" onClick={close}><span aria-hidden="true">×</span></button>

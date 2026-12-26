@@ -1,8 +1,9 @@
 // #10946: whose are left and right, and whose is a finger's move, while Broadcast runs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { onSceneKeys, sceneKey } from '../src/WorldNavigation.ts';
-import { EDGE_PX, onSceneSwipe, SoulSwipe, RING_FRESH_MS, SWIPE_MAX_MS } from '../src/touch/soul-swipe.ts';
+import { EDGE_PX, onSceneKeys, onSceneSwipe, sceneKey } from '../src/scene-press.ts';
+import { SceneRing } from '../src/scene-channels.ts';
+import { RING_FRESH_MS, SoulSwipe, SWIPE_MAX_MS } from '../src/touch/soul-swipe.ts';
 
 type Fake = { tagName: string; inside?: string[]; isContentEditable?: boolean };
 const el = ({ tagName, inside = [], isContentEditable = false }: Fake) => ({ tagName, isContentEditable, getAttribute: () => null, closest: (s: string) => (s.split(',').some((x) => inside.includes(x.trim())) ? {} : null) });
@@ -49,8 +50,8 @@ test('a swipe from the edge is the phone\'s own way back: it is no scene, and th
   assert.deepEqual(finger(back, { from: EDGE_PX }).steps, [-1]); assert.deepEqual(finger(on, { from: 390 - EDGE_PX }).steps, [1]);
 });
 test('the kept order: new ones join at its end, gone ones are stepped over; without `keep` Follow\'s ring is made again as before', () => {
-  const s = new SoulSwipe(), make = () => ['a', 'b', 'c'];
-  assert.equal(s.step('a', ['a', 'b', 'c'], 1, 0, make, true), 'b'); assert.equal(s.step('b', ['x', 'a', 'c'], 1, 1000, () => ['x', 'a', 'c'], true), 'c'); assert.equal(s.step('c', ['x', 'a', 'c'], 1, 2000, make, true), 'x');
-  assert.equal(s.step('x', ['x', 'a', 'c'], 1, 2001 + RING_FRESH_MS, () => ['c', 'x', 'a'], true), 'a', 'made again when old');
+  const s = new SceneRing(), make = () => ['a', 'b', 'c'];
+  assert.equal(s.step('a', ['a', 'b', 'c'], 1, 0, make), 'b'); assert.equal(s.step('b', ['x', 'a', 'c'], 1, 1000, () => ['x', 'a', 'c']), 'c'); assert.equal(s.step('c', ['x', 'a', 'c'], 1, 2000, make), 'x');
+  assert.equal(s.step('x', ['x', 'a', 'c'], 1, 2001 + RING_FRESH_MS, () => ['c', 'x', 'a']), 'a', 'made again when old');
   const f = new SoulSwipe(); assert.equal(f.step('a', ['a', 'b', 'c'], 1, 0, make), 'b'); assert.equal(f.step('b', ['a', 'b', 'x'], 1, 1000, () => ['b', 'x', 'a']), 'x');
 });

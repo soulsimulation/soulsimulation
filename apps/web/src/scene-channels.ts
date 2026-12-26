@@ -2,12 +2,12 @@
 // there; the camera goes on covering it with its usual shots until the viewer goes on, or back to automatic.
 // - `groupScenes`: who belongs together, from the director's own candidates (WorldDirector.ts); every Soul is in one scene.
 // - `SceneBook`: a scene stays the same scene while people join and leave, and until it has been gone for a moment.
-// - `Channels`: the order the arrows walk (touch/soul-swipe.ts keeps it), the scene stayed on, its end and the count back.
+// - `Channels`: the order the arrows walk (`SceneRing` keeps it), the scene stayed on, its end and the count back.
 // WorldBroadcast.ts tells `channels` what goes on, only while the page shows the line (SceneLine.tsx). No page, no three.js,
 // no clock of its own.
 import { activityScore, type DirectorBody, type SubjectChoice } from './WorldDirector.ts';
 import type { SceneFacts, SceneName } from './scene-names.ts';
-import { SoulSwipe } from './touch/soul-swipe.ts';
+import { RING_FRESH_MS } from './touch/soul-swipe.ts';
 
 /** `rank`: 0 several Souls, 1 one doing something, 2 one idle. `core`: the first so many members make the scene (they talk, they
  *  dance); the others only stand or sit with them. */
@@ -155,6 +155,28 @@ export class SceneBook {
   }
 }
 
+/** #10946: the order the arrows walk, kept across presses: what is new joins at its end, what is gone stays in it and is stepped
+ *  over. It is made again when nobody pressed for as long as a swipe's ring lasts (`held`: never, while somebody stays). */
+export class SceneRing {
+  private ring: string[] | null = null; private at = -Infinity;
+  /** The next of `present` from `from`, or null. */
+  step(from: string, present: readonly string[], dir: 1 | -1, now: number, make: () => string[], held = false): string | null {
+    const ring = this.hold(present, now, make, held), here = new Set(present), n = ring.length, i = ring.indexOf(from), at = i >= 0 ? i : dir > 0 ? -1 : 0;
+    for (let k = 1; k <= n; k++) { const id = ring[(((at + dir * k) % n) + n) % n]!; if (here.has(id)) return id; }
+    return null;
+  }
+  hold(present: readonly string[], now: number, make: () => string[], held = false): readonly string[] {
+    this.ring = [...(this.kept(present, now, held) ?? make())]; this.at = now; return this.ring;
+  }
+  /** The kept ring with what is new at its end, or null when it is old. */
+  kept(present: readonly string[], now: number, held = false): readonly string[] | null {
+    if (!this.ring || !held && now - this.at > RING_FRESH_MS) return null;
+    for (const id of present) if (!this.ring.includes(id)) this.ring.push(id);
+    return this.ring;
+  }
+  reset() { this.ring = null; this.at = -Infinity; }
+}
+
 /** A scene as the line shows it. */
 export type SceneRow = { id: string; name: string; detail: string; mine: boolean; idle: boolean; ended: boolean };
 /** `on`: the scene stayed on, null while Broadcast chooses; `lit`: the scene in the picture; `ended`: seconds until automatic,
@@ -166,7 +188,7 @@ const LOOKED_MS = 6_000;
 const NONE: SceneList = { rows: [], count: 0, on: null, lit: null, at: 0, ended: null, nobody: false, presses: 0 };
 
 export class Channels {
-  private readonly swipe = new SoulSwipe();
+  private readonly swipe = new SceneRing();
   private readonly hears = new Set<() => void>();
   private live: readonly SceneRow[] = []; private known = new Map<string, SceneRow>();
   private lit: string | null = null; private stay: string | null = null; private place = 0;
@@ -199,7 +221,7 @@ export class Channels {
   /** The next (1) or the scene before (-1), from the one stayed on or in the picture; and stay there. */
   step(dir: 1 | -1): void {
     this.nobody = !this.live.length;
-    const next = this.swipe.step(this.stay ?? this.lit ?? '', this.live.map((s) => s.id), dir, this.clock(), () => this.order(), true, this.stay !== null);
+    const next = this.swipe.step(this.stay ?? this.lit ?? '', this.live.map((s) => s.id), dir, this.clock(), () => this.order(), this.stay !== null);
     if (next) this.go(next); else { this.pressed++; this.tell(); }
   }
   go(id: string): void {

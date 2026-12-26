@@ -4,8 +4,8 @@
 // the camera or takes room from the picture.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from 'react';
 import { channels, type SceneList, type SceneRow } from './scene-channels.ts';
-import { onSceneKeys } from './WorldNavigation.ts';
-import { onSceneSwipe } from './touch/soul-swipe.ts';
+import { onSceneKeys, onSceneSwipe } from './scene-press.ts';
+import './scene-line.css';
 import { buildTakesClicks } from './v2-engine/creator-build.ts';
 
 /** The list is shown this long after the last press; a press is told to a screen reader once it has settled. */

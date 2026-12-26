@@ -1,0 +1,52 @@
+/* #10946: Broadcast's scenes (SceneLine.tsx): a line under the camera button, on a phone beside the menu button, and its list. It takes no
+   room from the picture. Hidden while the camera menu or the time panel is open over it. */
+.scene-line{position:static}
+/* (a sideways drag that begins on them is not the browser's own way back) */
+.scene-row,.scene-list,.scene-list ul{touch-action:pan-y}
+.scene-line .scene-row{position:absolute;z-index:7;top:calc(var(--app-hud-bottom,50px) + 8px);left:var(--scene-left,170px);display:flex;align-items:center;gap:8px;max-width:calc(100% - var(--scene-left,170px) - 16px)}
+.scene-line .scene-pill,.scene-line .scene-auto{height:38px;box-sizing:border-box;border:1px solid var(--glass-line);border-radius:999px;background:var(--glass);-webkit-backdrop-filter:blur(14px) saturate(1.3);backdrop-filter:blur(14px) saturate(1.3);box-shadow:var(--glass-shadow);color:var(--fg);font:600 13px/1.2 system-ui,sans-serif}
+.scene-line .scene-pill{display:flex;align-items:center;min-width:0;max-width:360px}
+.human-world .scene-line .scene-arrow{display:grid;place-items:center;flex:none;width:36px;height:36px;min-height:36px;padding:0;border:0;border-radius:50%;background:transparent;color:inherit}
+@media(hover:hover){.human-world .scene-line .scene-arrow:hover:not(:disabled),.human-world .scene-line .scene-name:hover{background:color-mix(in srgb,var(--fg) 12%,transparent)}}
+.human-world .scene-line .scene-arrow:disabled{opacity:.35;background:transparent}
+.scene-line svg{width:16px;height:16px;flex:none}
+.human-world .scene-line .scene-name{display:flex;align-items:center;gap:7px;min-width:0;height:36px;min-height:36px;padding:0 6px;border:0;border-radius:10px;background:transparent;color:inherit;font:inherit;white-space:nowrap}
+.scene-line .scene-label{overflow:hidden;text-overflow:ellipsis;animation:scene-in .18s ease-out}
+.scene-line .scene-count{flex:none;font-weight:500;color:color-mix(in srgb,var(--fg) 68%,transparent);font-variant-numeric:tabular-nums}
+.human-world .scene-line .scene-auto{display:flex;align-items:center;gap:7px;flex:none;min-height:38px;padding:0 15px 0 12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.human-world .scene-line .scene-auto:hover{background:color-mix(in srgb,var(--fg) 12%,var(--panel))}
+.human-world .scene-line .scene-auto.ending{border-color:transparent;background:var(--fg);color:var(--bg);padding:0 15px}
+.scene-list{position:absolute;z-index:8;top:calc(var(--app-hud-bottom,50px) + 54px);left:var(--scene-left,170px);box-sizing:border-box;width:290px;max-width:calc(100% - 32px);padding:6px;border:1px solid var(--glass-line);border-radius:14px;background:color-mix(in srgb,var(--panel) 90%,transparent);-webkit-backdrop-filter:blur(14px) saturate(1.3);backdrop-filter:blur(14px) saturate(1.3);box-shadow:0 12px 40px #0005;color:var(--fg);animation:scene-in .18s ease-out}
+.scene-list ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;max-height:calc(100dvh - 220px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.scene-list ul.more{max-height:min(384px,calc(100dvh - 220px));padding-bottom:18px;-webkit-mask-image:linear-gradient(#000 calc(100% - 22px),transparent);mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
+.human-world .scene-list li button{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;box-sizing:border-box;padding:7px 10px;border:0;border-radius:9px;background:transparent;color:inherit;text-align:left;cursor:pointer}
+.human-world .scene-list li button:hover:not(:disabled){background:color-mix(in srgb,var(--fg) 9%,transparent)}
+.human-world .scene-list li button[aria-current=true],.human-world .scene-list li button[aria-current=true]:hover{background:var(--fg);color:var(--bg)}
+.human-world .scene-list li button:disabled{opacity:.5;cursor:default}
+.scene-text{flex:1;min-width:0;display:flex;flex-direction:column}
+.scene-what{font:600 13.5px/1.25 system-ui,sans-serif;overflow-wrap:anywhere}
+.scene-who{font:400 12.5px/1.35 system-ui,sans-serif;color:color-mix(in srgb,currentColor 68%,transparent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scene-yours{flex:none;padding:3px 7px;border:1px solid currentColor;border-radius:999px;font:600 11px/1 system-ui,sans-serif;color:var(--accent)}
+.scene-list button[aria-current=true] .scene-yours{color:inherit}
+.scene-list .scene-quiet{margin-top:3px;padding-top:4px;border-top:1px solid color-mix(in srgb,var(--fg) 12%,transparent)}
+.scene-list .scene-more{margin:0;padding:6px 10px 4px;font:12.5px/1.3 system-ui,sans-serif;color:color-mix(in srgb,var(--fg) 66%,transparent)}
+.scene-told{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.scene-line .scene-hint{width:max-content}
+@keyframes scene-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.human-world:has(.camera-menu .navbar-menu-trigger[aria-expanded=true],.time-pill[aria-expanded=true]) .scene-line{visibility:hidden}
+.human-world.has-advanced .scene-line{display:none}
+@media(pointer:coarse){.scene-line .scene-pill,.human-world .scene-line .scene-auto{height:44px;min-height:44px}.human-world .scene-line .scene-arrow,.human-world .scene-line .scene-name{height:42px;min-height:42px}.human-world .scene-line .scene-arrow{width:42px}.human-world .scene-list li button{min-height:52px}.scene-list{top:calc(var(--app-hud-bottom,50px) + 60px)}}
+/* (the conversation panel, top left, begins under the line; its own top is set inline) */
+@media (min-width:701px){.human-world:has(.scene-row) .dialogue-dock.contextual{margin-top:50px;max-height:calc(100% - var(--app-hud-bottom,50px) - 86px)!important}}
+@media (max-width:700px){
+ .scene-line.phone .scene-row{z-index:11;top:calc(8px + var(--sa-t,0px));left:calc(58px + var(--sa-l,0px));right:calc(8px + var(--sa-r,0px));max-width:none;gap:6px}
+ .scene-line.phone .scene-pill{flex:0 1 auto;max-width:none}
+ .scene-line.phone.staying .scene-pill{flex:1 1 0}
+ .human-world .scene-line.phone.staying .scene-name{flex:1;flex-direction:column;justify-content:center;gap:1px;font-size:13.5px;text-align:center}
+ .scene-line.phone.staying .scene-label{max-width:100%}
+ .scene-line.phone.staying .scene-count{font-size:12px}
+ .scene-line.phone .scene-list{left:calc(8px + var(--sa-l,0px));right:calc(8px + var(--sa-r,0px));top:calc(60px + var(--sa-t,0px));width:auto;max-width:none}
+ .scene-line.phone .scene-list ul.more{max-height:min(440px,calc(100dvh - 200px))}
+ .viewer-follow-hint.scene-hint{top:calc(64px + var(--sa-t,0px));font-size:12.5px;padding:7px 14px}
+}
+@media (prefers-reduced-motion:reduce){.scene-line .scene-label,.scene-list{animation:none}}
