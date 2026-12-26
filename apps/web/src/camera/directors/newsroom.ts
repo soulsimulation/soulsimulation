@@ -209,10 +209,11 @@ export class Newsroom implements Director {
       if (!this.go(next(does), t, input, 'began') && !here!.soon && !this.go(this.pick(soon, RULES.band, input, t), t, input, 'soon') && held >= on.length) this.quiet(rest, here, t, input, scenes);
       return;
     }
-    // silent after a talk: they are waited with, until something begins elsewhere (and nobody is left again as soon as the camera has come)
+    // silent after a talk: they are waited with, until something begins elsewhere or somebody has waited too long (and nobody is left again as soon as the camera has come)
     const begins = here!.quiet === null || held < RULES.settled ? [] : does.filter((s) => s.quiet === null && s.begun.some((b) => b.at > t - here!.quiet!));
     const several = here!.quiet !== null && held >= RULES.settled && (begins.length || here!.quiet >= RULES.silent) ? does.filter(goes) : [];
-    if (several.length || begins.length) return void this.go(next(several.length ? several : begins), t, input, 'began');
+    const late = here!.quiet !== null && here!.quiet >= RULES.silent && held >= RULES.settled ? this.overdue(does, t) : null;
+    if (late || several.length || begins.length) return void this.go(late ?? next(several.length ? several : begins), t, input, 'began');
     // one alone, and nothing new
     if (on.who.length === 1 && held >= RULES.one[0] && t - here!.news >= RULES.one[0] && !this.waitsFor(here!, live, held, t)) {
       if (this.go(next(does), t, input, 'long') || this.go(this.pick(live, RULES.band, input, t), t, input, 'long')) return;
@@ -225,7 +226,7 @@ export class Newsroom implements Director {
     // one alone is left for several who have just begun something; and, once shown for a while, for any who go on
     const group = on.who.length > 1 ? [] : does.filter((s) => goes(s) && (s.begun.some((b) => b.together && t - b.at < RULES.new) || (held >= RULES.glance[1] && t - here!.news >= RULES.glance[1])));
     if (group.length && !this.waitsFor(here!, group, held, t)) return void this.go(next(group), t, input, 'back');
-    const others = most ? live.filter(goes) : on.visit && held < RULES.glance[1] ? [] : live;
+    const others = most || here!.quiet !== null ? live.filter(goes) : on.visit && held < RULES.glance[1] ? [] : live;
     if (this.name === 'rota') this.rota(others, here!, held, t, input); else this.stay(others, here!, held, t, input);
   }
 

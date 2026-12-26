@@ -58,7 +58,7 @@ test('two people at a table are silent for 25 s: the camera waits with them, who
     facts: [...talk(['ann', 'bob'], [0, 4, 8, 35, 39, 43, 47]), { what: 'walk', who: ['cid'], from: 12, end: 34 }, { what: 'walk', who: ['dee'], from: 20, end: 30 }], views: 3 };
   for (const name of NAMES) for (let seed = 1; seed <= 20; seed++) {
     const on = watch(town, name, seed, 50), first = on.find((s) => s.who === 'ann+bob')!;
-    assert.ok(first.at < 1, list(on)); assert.equal(at(on, name === 'rota' ? 28 : 49).key, first.key, `${name} ${seed}: ${list(on)}`);
+    assert.ok(first.at < 1, list(on)); assert.equal(at(on, 49).key, first.key, `${name} ${seed}: ${list(on)}`);
   }
 });
 
@@ -253,6 +253,14 @@ test('one who sits at a thing is busy by what they do, not by what the thing is 
   for (const name of NAMES) for (const target of ['piano-bench', 'drum_kit', 'stool']) {
     watch({ souls, facts: sits(target) }, name, 1, 40, { each: (t, c) => { if (t > 1 && c!.kind === 'subjects') assert.equal(c!.label, 'idle'); } });
     let label = ''; watch({ souls, facts: [...sits(target), { what: 'move', who: ['ann'], from: 5, end: 40 }] }, name, 1, 30, { each: (_t, c) => { label = c!.label; } }); assert.equal(label, 'busy');
+  }
+});
+
+test('silent after a talk: who has worked alone for more than four minutes unseen comes then, not only when it is over', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], pat: [80, 0] };
+  for (const name of NAMES) for (let seed = 1; seed <= 10; seed++) {
+    const on = watch({ souls, facts: [...talk(['ann', 'bob'], every(4, 0, 300)), works('pat', -300, 400, 'easel')] }, name, seed, 320, { mine: ['ann'] }), pat = on.find((s) => s.who === 'pat');
+    assert.ok(pat && pat.at >= 308 && pat.at <= 312, `${name} ${seed}: ${list(on)}`);
   }
 });
 
