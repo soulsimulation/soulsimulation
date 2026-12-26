@@ -434,8 +434,10 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
             if order == ChangeAt::NearEnd {
                 pass(&y.w, Duration::from_millis(650));
             }
+            // The last edit that the landing still meets: written in the tick the landing's own map is begun in. None is
+            // written in the tick the landing is, since one map is made at a time (#10418).
             if order == ChangeAt::AtCommit {
-                pass(&y.w, Duration::from_millis(750));
+                pass(&y.w, Duration::from_millis(700));
             }
             super::super::member_bay::edit_from(
                 &y.w,
@@ -453,7 +455,7 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     let changed = world_tick(&y.w);
     match order {
         ChangeAt::NearEnd => assert_eq!(changed - started, 17),
-        ChangeAt::AtCommit => assert_eq!(changed - started, 19),
+        ChangeAt::AtCommit => assert_eq!(changed - started, 18),
         ChangeAt::Occupied => assert_eq!(changed - started, 20),
         _ => (),
     }

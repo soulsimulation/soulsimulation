@@ -3,23 +3,24 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
 import { LookNext, registerLookPass, type LookPass, type LookPassContext } from './index.ts';
+import { SCENE_GLSL } from './scene-passes.ts';
 import { sceneFinish, type SceneDrawn } from '../WorldLook.ts';
 
 const FLOATS = { extensions: { has: () => true }, getContext: () => ({ getInternalformatParameter: () => [4, 2] }) };
 /** A view whose renderer only remembers what was filled, in order. */
 function view(tier: 'full' | 'phone' = 'full', device: object = FLOATS) {
-  const filled: (string | null)[] = [], shaders: string[] = [], scene = new THREE.Scene();
+  const filled: (string | null)[] = [], shaders: string[] = [], ends: THREE.Material[] = [], scene = new THREE.Scene();
   let to: THREE.WebGLRenderTarget | null = null;
   const renderer = { ...device, toneMappingExposure: 1, renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) }, setRenderTarget: (t: typeof to) => { to = t; },
-    render: (s: THREE.Scene) => { filled.push(to ? `${to.width}x${to.height}` : null); shaders.push(((s.children[0] as THREE.Mesh).material as THREE.ShaderMaterial).fragmentShader); } } as unknown as THREE.WebGLRenderer;
+    render: (s: THREE.Scene) => { const { material } = s.children[0] as THREE.Mesh; filled.push(to ? `${to.width}x${to.height}` : null); if (!to) ends.push(material as THREE.Material); shaders.push(((s.children[0] as THREE.Mesh).material as THREE.ShaderMaterial).fragmentShader); } } as unknown as THREE.WebGLRenderer;
   const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: {} });
   const camera = new THREE.PerspectiveCamera(), light = { setLookScale() {} } as unknown as Daylight;
   const draw = (width = 100, height = 60) => {
-    look.frame({ camera, light, daylight: 1, night: 0, hour: 12, dt: 0, seconds: 0, target: new THREE.Vector3(), shot: true });
+    look.frame({ camera, light, daylight: 1, night: 0, hour: 12, dt: 0, seconds: 0, target: new THREE.Vector3(), shot: true, groundHeight: () => null });
     const target = new THREE.WebGLRenderTarget(width, height, { depthTexture: new THREE.DepthTexture(width, height) });
     return sceneFinish.get(scene)?.finish({ renderer, camera, target, output: null, contact: new THREE.Texture(), strength: 0.6 } satisfies SceneDrawn);
   };
-  return { look, scene, draw, filled, shaders };
+  return { look, scene, draw, filled, shaders, ends };
 }
 const pass = (over: Partial<LookPass> = {}) => {
   const said: string[] = [], material = new THREE.ShaderMaterial();
@@ -54,6 +55,18 @@ void test('maps follow the scene\'s size, the canvas comes last, and a pass that
   } finally { good.off(); bad.off(); }
 });
 
+void test('a pass with nothing to give for a while costs no new program when it gives again', () => {
+  let gives = true; const { off } = pass({ draw: (ctx) => { const to = ctx.map('p', 0.5); return gives ? to.texture : null; } });
+  try {
+    const { look, draw, ends } = view(), gone: THREE.Material[] = []; look.values({ light: { sun: 2 } });
+    for (const g of [true, false, true, false]) { gives = g; draw(); }
+    assert.equal(ends.length, 4); assert.notEqual(ends[0], ends[1]); assert.equal(ends[2], ends[0]); assert.equal(ends[3], ends[1]);
+    for (const m of new Set(ends)) m.addEventListener('dispose', () => gone.push(m));
+    look.set(false); assert.deepEqual(new Set(gone), new Set(ends)); assert.equal(gone.length, 2, 'off: both are let go');
+    look.dispose();
+  } finally { off(); }
+});
+
 void test('the share of sky and bounced light goes into the alpha of opaque lit materials, when a pass shades', () => {
   const { off } = pass({ gives: 'shade' });
   try {
@@ -75,4 +88,16 @@ void test('the share of sky and bounced light goes into the alpha of opaque lit 
     look.set(false); assert.deepEqual([glow[0].blending, glow[0].blendSrcAlpha, glow[1].blendDstAlpha], [THREE.AdditiveBlending, null, null], 'the look is off: as they were');
     look.dispose();
   } finally { off(); }
+});
+
+void test('a surface\'s side is taken from inside the picture at its rim, and from the nearer neighbour elsewhere', () => {
+  const rule = /bool right = ([^;]*), above = ([^;]*);/.exec(SCENE_GLSL)!; // the shader's own words, which are also JavaScript
+  const at = (words: string, axis: 'x' | 'y', pixel: number, next: number, before: number) => {
+    const own = { p: { [axis]: pixel }, last: { [axis]: 99 }, r: { z: next }, l: { z: before }, u: { z: next }, d: { z: before }, abs: Math.abs };
+    return new Function(...Object.keys(own), `return ${words};`)(...Object.values(own)) as boolean;
+  };
+  for (const [words, axis] of [[rule[1], 'x'], [rule[2], 'y']] as const) {
+    assert.equal(at(words, axis, 0, 5, 0), true, 'first: the next one, though the one outside, the pixel itself, is nearer'); assert.equal(at(words, axis, 99, 0, 5), false, 'last: the one before');
+    assert.equal(at(words, axis, 50, -1, 2), true); assert.equal(at(words, axis, 50, 3, -2), false);
+  }
 });

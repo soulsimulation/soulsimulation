@@ -31,6 +31,19 @@
       "effects": [
         { "change": "transfer", "field": "oil", "from": "this", "into": { "arg": "lantern" }, "amount": 1, "event": "refilled" }
       ]
+    },
+    "fill_oil": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "oil", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "oil", "to": 3, "event": "oil_filled" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -50,7 +63,8 @@
     "light": "light",
     "oil": "oil",
     "lamp_oil": "lamp oil",
-    "howto_refill": "Set an empty, unlit lantern on the tray, refill it with empty hands for ten seconds, then take it and light it."
+    "howto_refill": "Set an empty, unlit lantern on the tray, refill it with empty hands for ten seconds, then take it and light it.",
+    "still_enough": "There is oil left: refill a lantern with it first."
   },
   "card": { "text": "card", "category": "light", "synonyms": ["oil", "lamp_oil"] },
   "howtos": {

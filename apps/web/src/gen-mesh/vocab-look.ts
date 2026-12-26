@@ -84,6 +84,7 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
       mesh.onBeforeRender = function (...a) { before.apply(this, a); const placed = place(), key = JSON.stringify(placed); if (key !== last) { last = key; placeParts(root, placed); } };
     }
   }
+  if (ctx.preview) { placeParts(root, place()); return; } // a picture of another moment under a live thing's id: nothing eases from it, nor to it
   // #8444: a row with `over_us` takes that long to go from the state before to this one, counted from when the page has
   // the world's change (the state the picture of this thing drew last); a new picture comes with each change of state
   const span_ms = Math.max(0, ...table.map((r) => r.over_us ?? 0)) / 1000, key = JSON.stringify(state), was = lastDrawn.get(ctx.entity.id);

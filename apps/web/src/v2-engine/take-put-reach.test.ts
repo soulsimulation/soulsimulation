@@ -14,7 +14,7 @@ await seededLooksReady();
 const Q = 2 ** 30, T0 = 1_000_000_000_000, HALF = Math.round(Math.SQRT1_2 * Q), E = entityWithLook('v2_b_7', defaultLookOf('b.7'));
 const CUP = 'fixture:cup@1', TABLE = 'fixture:table@1', enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 /** The cup's grip, 60 mm up its side; the table's two places for things, 750 mm up, 0.8 m apart. */
-const CUP_ENTRY = { owner: 'thing', points: { grip: { role: 'grip', at_mm: [40, 60, 0] }, rim: { role: 'contact', at_mm: [0, 95, 0] } } };
+const CUP_ENTRY = { owner: 'thing', points: { grip: { role: 'grip', at_mm: [40, 60, 0] }, rim: { role: 'contact', at_mm: [0, 95, 0] }, over: { role: 'hand_over', at_mm: [-40, 20, 0] } } };
 const TAKE = T0 + 1_300_000, PUT = T0 + 3_200_000, IN_HAND: [number, number, number] = [0, 0, 100_000];
 
 function play() {

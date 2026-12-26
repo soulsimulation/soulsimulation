@@ -211,11 +211,17 @@ test('#9142: the row of two storeys stands on the 6.1 m frame: storey 1 as the o
     for (const grip of grips) assert.ok(rise + grip.at_mm[1] <= 2060, n);
   }
   // A served build still has to get each upper part onto the first deck by a hand-up (#9131).
-  // The ladder to the second deck is on the frame's front face only, and the end frames have it outward: frame 1 stands
-  // a half turn round. Check the stock beam offsets at both ends, including the turned frame.
+  // Frame 1 stands a half turn round. Check the stock beam offsets at both ends, including the turned frame.
   assert.deepEqual([e.slots.frame_1.turn_mdeg, e.slots.frame_2.turn_mdeg, e.slots.frame_3.turn_mdeg], [180000, undefined, undefined]);
+  // Both end frames lie with their heads away from the row, and are raised from outside it: turn and lay together.
+  assert.deepEqual([1, 2, 3].map(i => e.slots[`frame_${i}`].approach_mdeg), [180000, undefined, 180000]);
+  assert.deepEqual(e.children, {build: {kind: 'mars:carry_activity', most: 1}});
   const tall = kinds.get('mars:rack_upright_6m');
-  assert.deepEqual(tall.geometry.ladders.map(l => [l.face, l.top_mm]), [['back', 1800], ['front', 1800], ['front', 3840]]);
+  assert.deepEqual(tall.geometry.ladders.map(l => [l.face, l.top_mm]), [['back', 3840], ['back', 1800], ['front', 1800], ['front', 3840]]);
+  assert.equal(tall.state.symmetry.default, 'front_back');
+  const round = l => ({...l, face: l.face === 'front' ? 'back' : 'front', at_mm: -l.at_mm, holds_mm: l.holds_mm.map(([x, y, z]) => [-x, y, -z])});
+  const sorted = ladders => ladders.map(l => JSON.stringify(Object.entries(l).sort())).sort();
+  assert.deepEqual(sorted(tall.geometry.ladders.map(round)), sorted(tall.geometry.ladders), 'the same after half a turn');
   // Each ladder uses the top edge of the drawn bars on its own face and lane.
   const bars = tall.looks.shape.shapes.filter(b => b.size[0] > b.size[1]).sort((a, b) => a.at[1] - b.at[1]);
   assert.equal(bars.length, 20);

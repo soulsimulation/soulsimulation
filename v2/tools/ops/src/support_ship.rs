@@ -739,9 +739,8 @@ fn whole(dir: &Path, name: &str) -> Result<Whole, String> {
     let now = worldd::boot::boot_of(dir, &kinds, &names).map_err(|e| format!("boot names {e}"))?;
     let mut note = String::new();
     if fork {
-        if now != boot {
-            return Err("a file boot names differs".into());
-        }
+        // By the start's own rule: an entry a release changed stands for the one `boot` names (#10234).
+        worldd::boot::fits(dir, &kinds).map_err(|_| "a file boot names differs")?;
         // A copy brought back alone has no header beside it; a world's folder does, and its start asks this first.
         if dir.join("header").exists() {
             worldd::boot::fork_fits(dir)?;

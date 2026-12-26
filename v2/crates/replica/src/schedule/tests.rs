@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use super::course::{Course, Shape, Station};
+use super::course::{Course, FULL_RATE, Going, Shape, Station, Way, pose_at, turn};
 use super::{
     F_COURSE, F_END, F_HOURS, F_PLACE, F_POSTED_BY, F_START, F_TEXT, Hours, calendar, hours, stops,
 };
@@ -73,6 +73,7 @@ fn ride() -> Course {
         speed: 3_000_000,
         t0: 0,
         within: 60_000_000,
+        going: Default::default(),
     }
 }
 
@@ -456,6 +457,7 @@ fn a_track_run_once_stands_at_its_last_station_and_a_place_is_read_from_the_fiel
         speed: 600_000,
         t0: 1_000_000,
         within: 20_000_000,
+        going: Default::default(),
     };
     let table = once.load().expect("a track run once loads");
     // 10 m at 0.6 m/s: 16.666667 s, rounded up to the microsecond.
@@ -498,4 +500,215 @@ fn a_track_run_once_stands_at_its_last_station_and_a_place_is_read_from_the_fiel
         (placed, Vec3::ZERO),
         "no course"
     );
+}
+
+/// #4932: a course that says its headings and paces turns its frame evenly from station to station the shorter way round,
+/// runs each leg at that leg's own speed, turns on the spot between two stations at one point, and stands as it came.
+#[test]
+fn a_course_that_says_its_headings_turns_and_changes_its_pace() {
+    let st = |x: i64, z: i64| Station {
+        at: Vec3::new(x, 0, z),
+        dwell: 0,
+    };
+    let way = |yaw: i64, pace: i64| Way { yaw, pace };
+    let mut c = Course {
+        // 8 m along +z at 2 m/s, a bend of 90 degrees over 3 m of +x and 4 m of +z at 1 m/s, a turn on the spot.
+        stations: vec![
+            st(0, 0),
+            st(0, 8_000_000),
+            st(3_000_000, 12_000_000),
+            st(3_000_000, 12_000_000),
+        ],
+        shape: Shape::Once,
+        speed: 2_000_000,
+        t0: 1_000_000,
+        within: 60_000_000,
+        going: Going {
+            ways: vec![
+                way(350_000, 2_000_000),
+                way(350_000, 1_000_000),
+                way(80_000, 1_000_000),
+                way(260_000, 1),
+            ],
+            clock: None,
+        },
+    };
+    let t = c.load().expect("it loads");
+    let at = |s: i64| {
+        (
+            t.at(1_000_000 + s).unwrap().0,
+            t.yaw(1_000_000 + s).unwrap().unwrap(),
+        )
+    };
+    assert_eq!(at(0), (Vec3::ZERO, 350_000));
+    assert_eq!(
+        at(2_000_000),
+        (Vec3::new(0, 0, 4_000_000), 350_000),
+        "2 m/s, not turned"
+    );
+    assert_eq!(at(4_000_000).0, Vec3::new(0, 0, 8_000_000));
+    assert_eq!(
+        at(6_500_000),
+        (Vec3::new(1_500_000, 0, 10_000_000), 35_000),
+        "half of 5 m at 1 m/s, through 0"
+    );
+    assert_eq!(at(9_000_000), (Vec3::new(3_000_000, 0, 12_000_000), 80_000));
+    assert_eq!(
+        at(10_000_000),
+        (Vec3::new(3_000_000, 0, 12_000_000), 170_000),
+        "a half turn on the spot takes 2 s"
+    );
+    assert_eq!(at(11_000_000).1, 260_000);
+    assert_eq!(t.stopped(12_000_000).unwrap().map(|s| s.station), Some(3));
+    assert_eq!(at(DAY_US).1, 260_000, "it stands as it came");
+    // Read back whole; its node turned with it.
+    assert_eq!(Course::read(&c.to_value()), Some(c.clone()));
+    let fields = BTreeMap::from([(F_COURSE, c.to_value())]);
+    let placed = (Vec3::new(9, 9, 9), Quat::IDENTITY);
+    assert_eq!(
+        pose_at(&fields, placed, 10_000_000 + 1),
+        (
+            Vec3::new(3_000_000, 0, 12_000_000),
+            Quat::from_yaw_mdeg(at(9_000_001).1).unwrap()
+        )
+    );
+    assert_eq!(pose_at(&fields, placed, 0), placed, "before it starts");
+    // One heading a station, each with a speed.
+    c.going.ways[1].pace = 0;
+    assert_eq!(c.load().unwrap_err().name, "track-malformed");
+    c.going.ways[1].pace = 1;
+    c.going.ways.pop();
+    assert_eq!(c.load().unwrap_err().name, "track-malformed");
+    assert_eq!(
+        [
+            turn(350_000, 80_000),
+            turn(10_000, 350_000),
+            turn(0, 180_000),
+            turn(180_000, 0)
+        ],
+        [90_000, -20_000, 180_000, 180_000]
+    );
+}
+
+/// #4932: a course with no headings is stored as it always was, and has none; one with headings is no course to a reader
+/// from before them (it knows shapes 1 to 3), so such a reader leaves the node where it was placed.
+#[test]
+fn a_course_without_headings_is_stored_as_before_and_one_with_them_is_refused_by_an_older_reader() {
+    let plain = ride();
+    let Value::Map(m) = plain.to_value() else {
+        panic!("a map");
+    };
+    assert_eq!(m.keys().copied().collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+    assert_eq!(m[&2], Value::Uint(1));
+    assert_eq!(plain.load().unwrap().yaw(30_000_000).unwrap(), None);
+    let fields = BTreeMap::from([(F_COURSE, plain.to_value())]);
+    let turned = Quat::from_yaw_mdeg(45_000).unwrap();
+    assert_eq!(pose_at(&fields, (Vec3::ZERO, turned), 30_000_000).1, turned);
+    for shape in [Shape::Loop, Shape::ThereAndBack, Shape::Once] {
+        let mut headed = Course {
+            shape,
+            ..plain.clone()
+        };
+        let Value::Map(before) = headed.to_value() else {
+            panic!("a map");
+        };
+        headed.going.ways = vec![
+            Way {
+                yaw: 0,
+                pace: 1_000_000
+            };
+            headed.stations.len()
+        ];
+        let Value::Map(m) = headed.to_value() else {
+            panic!("a map");
+        };
+        let (Value::Uint(was), Value::Uint(is)) = (&before[&2], &m[&2]) else {
+            panic!("two shapes");
+        };
+        assert_eq!((*is, (4..=6).contains(is)), (was + 3, true));
+        assert_eq!(Course::read(&Value::Map(m.clone())), Some(headed));
+        // Neither half alone is a course.
+        let mut torn = m.clone();
+        torn.remove(&6);
+        assert_eq!(Course::read(&Value::Map(torn)), None);
+        let mut torn = m;
+        torn.insert(2, Value::Uint(*was));
+        assert_eq!(Course::read(&Value::Map(torn)), None);
+    }
+}
+
+/// #4932: braked by its own clock a frame comes to a stand on its way in half the time's length, waits there at no stop,
+/// and goes on from there at the speed it had, its place never jumping; what it brakes over and the stops still to come
+/// are read from the course; the entry is read back whole.
+#[test]
+fn a_course_with_its_own_clock_brakes_waits_and_goes_on_without_a_jump() {
+    const S: Micros = 1_000_000;
+    // A leg takes whole µs, so where it is on one is what its speed says to within a few µm.
+    let is = |(at, v): (Vec3, Vec3), (x, vx): (i64, i64)| {
+        assert!((at.x - x).abs() <= 3 && at.z == 0, "{at:?}, not {x}");
+        assert_eq!(v, Vec3::new(vx, 0, 0));
+    };
+    let run = ride();
+    let plain = run.load().unwrap();
+    // On its first leg (40 m along +x at 3 m/s, after 20 s at the first corner), 4 s after it left.
+    let now = 24 * S;
+    let (was, v) = plain.at(now).unwrap();
+    is((was, v), (12_000_000, 3_000_000));
+    let braked = run.clocked(now, 0, 2 * S).unwrap();
+    let t = braked.load().unwrap();
+    assert_eq!(t.at(now).unwrap(), (was, v), "no jump as it brakes");
+    is(t.at(now + S).unwrap(), (14_250_000, 1_500_000));
+    let stands = plain.at(25 * S).unwrap().0;
+    is((stands, Vec3::ZERO), (15_000_000, 0));
+    assert_eq!(t.at(now + 2 * S).unwrap(), (stands, Vec3::ZERO));
+    assert_eq!(t.at(now + HOUR).unwrap(), (stands, Vec3::ZERO), "it waits");
+    assert_eq!(t.stopped(now + HOUR).unwrap(), None, "at no stop");
+    assert_eq!(t.pose(t.phase(now + HOUR).unwrap().0).0, stands);
+    // The way it has read ahead: the pose 1 s of its own time further on.
+    assert_eq!(plain.pose(25 * S).0, stands);
+    // The next stop is the third corner, 25 m + 30 m on; soonest, had it run up again at once over the same 2 s.
+    let soonest = |t: Micros| braked.load().unwrap().next(t, None, 1)[0];
+    let far = 55 * S / 3 + S; // 18.33 s at full speed, and the second a run-up of 2 s costs
+    let stop = soonest(now + HOUR);
+    assert!((stop.arrives - (now + HOUR + far)).abs() <= 2, "{stop:?}");
+    assert_eq!(stop.leaves - stop.arrives, 10 * S);
+    // It goes on after a minute, and its timetable is all later by what it waited, braking and running up told in.
+    let on = braked.clocked(now + 60 * S, FULL_RATE, 2 * S).unwrap();
+    let t = on.load().unwrap();
+    assert_eq!(
+        t.at(now + 60 * S).unwrap(),
+        (stands, Vec3::ZERO),
+        "no jump as it goes on"
+    );
+    is(t.at(now + 62 * S).unwrap(), (18_000_000, 3_000_000));
+    // 60 s of the world's, of which 1 s of its own as it braked: 59 s later, and 1 s more as it ran up.
+    let (a, b) = (plain.next(now, None, 4), t.next(now + 60 * S, None, 4));
+    for (a, b) in a.iter().zip(&b) {
+        assert_eq!(a.station, b.station);
+        assert!((b.arrives - a.arrives - 60 * S).abs() <= 2, "{a:?} {b:?}");
+        assert!((b.leaves - a.leaves - 60 * S).abs() <= 2, "{a:?} {b:?}");
+        let at = t.stopped(b.arrives + 1).unwrap().expect("it stands there");
+        assert_eq!(at.station, b.station);
+        assert!((b.arrives + 1 + at.left - b.leaves).abs() <= 2);
+    }
+    // Braked as it still runs up: from the speed it has, not from its full one.
+    let half = on.clocked(now + 61 * S, 0, 2 * S).unwrap().load().unwrap();
+    assert_eq!(half.at(now + 61 * S).unwrap(), t.at(now + 61 * S).unwrap());
+    is(half.at(now + 63 * S).unwrap(), (17_250_000, 0));
+    // At once, where it must; held at a stop, it stays.
+    let once = run.clocked(now, 0, 0).unwrap().load().unwrap();
+    assert_eq!(once.at(now).unwrap(), (was, Vec3::ZERO));
+    let held = run.clocked(5 * S, 0, 0).unwrap().load().unwrap();
+    assert!(
+        held.stopped(HOUR)
+            .unwrap()
+            .is_some_and(|s| s.station == 0 && s.left > HOUR)
+    );
+    for c in [&braked, &on] {
+        assert_eq!(Course::read(&c.to_value()), Some(c.clone()));
+        assert!(matches!(c.to_value(), Value::Map(m) if m[&2] == Value::Uint(4)));
+    }
+    let mut torn = on.clone();
+    torn.going.clock.as_mut().unwrap().to = FULL_RATE + 1;
+    assert_eq!(torn.load().unwrap_err().name, "track-malformed");
 }

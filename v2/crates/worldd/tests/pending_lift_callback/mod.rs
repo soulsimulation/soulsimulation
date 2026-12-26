@@ -176,13 +176,18 @@ fn world_of(changes: Vec<(Id, Change)>) -> Replica {
     let mut r = Replica::start(h.stored()).unwrap();
     let mut effects = im.effects;
     for (node, change) in changes {
+        // An entry's audience is that of what it creates.
+        let audience = match &change {
+            Change::Create { audience, .. } => *audience,
+            _ => Audience::Everyone,
+        };
         effects.push(Effect {
             envelope: Envelope {
                 sequence: effects.len() as u64,
                 at: 0,
                 cause: Cause::World,
                 actor: Actor::World,
-                audience: Audience::Everyone,
+                audience,
                 node,
             },
             body: Body::Changes(vec![ChangeRec {
@@ -340,6 +345,9 @@ enum Scene {
     Two,
     /// [`Scene::Load`], its carriers bodies of Souls that can leave the world.
     Souls,
+    /// [`Scene::Load`], the first carrier for its own Soul alone, and a standing first carrier taken to stand at its
+    /// approach.
+    Own,
 }
 
 fn w4() -> Id {
@@ -399,6 +407,11 @@ fn world_in(scene: Scene) -> Replica {
         .into_iter()
         .map(|(who, at)| create(who, WALKER, g, at))
         .collect();
+    if scene == Scene::Own
+        && let Change::Create { audience, .. } = &mut made[0].1
+    {
+        *audience = Audience::Of(w1());
+    }
     let m = middle();
     match scene {
         Scene::Seated => {
@@ -951,7 +964,7 @@ fn entries(scene: Scene) -> Rules {
     let end = r#""end":{"role":"joint","connector":"end","mates":"seat","at_mm":[1000,25,0]},"#;
     let along = r#""end_a":{"role":"grip","at_mm":[-1000,25,0]},"end_b":{"role":"grip","at_mm":[1000,25,0]}"#;
     let up = r#""foot":{"role":"contact","at_mm":[0,0,0]},"low":{"role":"grip","at_mm":[0,300,0]},"high":{"role":"grip","at_mm":[0,1900,0]}"#;
-    let plain = matches!(scene, Scene::Load | Scene::Two | Scene::Souls);
+    let plain = matches!(scene, Scene::Load | Scene::Two | Scene::Souls | Scene::Own);
     let (facts, end) = match plain {
         true => (String::new(), ""),
         false => (format!("{hold}{joint}{crew}"), end),
@@ -1005,6 +1018,7 @@ fn config(scene: Scene) -> Config {
     ));
     // A Soul whose client is gone is out of its crew at once here, not after minutes.
     cfg.gone_after = 500_000;
+    cfg.at_approach = scene == Scene::Own;
     if let Scene::Held(_) | Scene::Souls = scene {
         cfg.join = Some(answers::Join {
             entry: (ground(), at3()),
@@ -1963,4 +1977,57 @@ fn i9477_a_set_down_held_up_past_its_deadline_is_handed_to_the_world() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(caused(&k.store, id), wrote, "nothing more is the act's");
     k.live.stop();
+}
+
+/// #3915: a carrier whose follow ended by the rule it starts by waits while its crew's front stands at its approach, as
+/// one whose place could not be reached does (#8776): it stands and holds, and the crew keeps its load.
+#[test]
+fn i3915_a_carrier_whose_follow_ended_waits_while_its_front_stands() {
+    let mut c = Crew::new(Scene::Own);
+    c.done(w1(), "carry:lift", p(&[(1, plank().to_value())]));
+    c.step(60);
+    let crew = std::mem::replace(&mut c.crew, ground());
+    // The front's walk names its crew (parameter 4).
+    let mut to = point(Vec3::new(at1().x + 200_000, 0, at1().z));
+    to.insert(4, crew.to_value());
+    c.done(w1(), "eden:walk", to);
+    c.crew = crew;
+    // The second carrier's orders in the log, and the names in the entries that end them.
+    let orders = |c: &Crew| {
+        let (mut asked, mut ends) = (0, BTreeSet::new());
+        for record in recover(&c.store.0.lock().unwrap().bytes).unwrap().records {
+            if sim::recorder::is_input(&record) {
+                continue;
+            }
+            let part = Part::read(&record).unwrap();
+            for e in part.effects.iter().filter(|e| e.envelope.node == w2()) {
+                for event in e.events.iter().flatten() {
+                    match event.name.as_str() {
+                        "souls:order" => asked += 1,
+                        "souls:order-ended" => {
+                            ends.extend(event.fields.values().filter_map(|v| match v {
+                                Value::Text(t) => Some(t.as_str().to_owned()),
+                                _ => None,
+                            }))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        (asked, ends)
+    };
+    c.step(2);
+    let (before, ends) = orders(&c);
+    c.step(20);
+    let (after, all) = orders(&c);
+    println!("#3915 crew: {before} orders ended by {ends:?}, then {after} by {all:?}");
+    assert!(before > 0, "its follow was asked");
+    assert!(ends.contains(sim::orders::TARGET_GONE), "{ends:?}");
+    assert_eq!(
+        after, before,
+        "it waits: no order in 20 ticks of a standing front"
+    );
+    assert_eq!(c.has(), (true, true), "the crew keeps its load");
+    c.live.stop();
 }

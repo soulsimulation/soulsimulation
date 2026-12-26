@@ -388,6 +388,12 @@ pub fn steer(mv: &Move, hands: &[Name]) -> Move {
     out
 }
 
+/// `mv` made with `hand` ([`steer`]), when it claims one manipulator and leaves open which; none for any other.
+pub fn one_hand(mv: &Move, hand: Name) -> Option<Move> {
+    let open = |w: &&Want| **w == Want::One(Class::Manipulator);
+    (mv.claims.iter().filter(open).count() == 1).then(|| steer(mv, &[hand]))
+}
+
 /// The pose a thing arrives at in `to`: the frame's origin, held by the slot, or standing on the parent with none.
 fn arrival(to: Frame) -> Pose {
     Pose {

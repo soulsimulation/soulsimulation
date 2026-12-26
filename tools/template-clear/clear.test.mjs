@@ -42,10 +42,19 @@ test('a thing in a path, not one at its edge, over it or lying flat', () => {
 });
 test('a path or a whole thing under water', () => {
   const dip = (x) => (Math.abs(x) < 6 ? -2 : 0);
-  assert.deepEqual(rules([...road(), pond('pond', 0, 0, 5)], dip), ['path under water: road / pond']);
-  assert.deepEqual(rules([...road(), pond('pond', 0, 9, 5)], dip), []);
+  // the dip's edge is dry beside this pond and the whole of it is with the pond beside the road: the road hangs there too
+  assert.deepEqual(rules([...road(), pond('pond', 0, 0, 5)], dip), ['over the ground: road', 'path under water: road / pond']);
+  assert.deepEqual(rules([...road(), pond('pond', 0, 9, 5)], dip), ['over the ground: road']);
   assert.deepEqual(rules([thing('lamp', 0, 0, { y: -2 }), pond('pond', 0, 0, 5)], dip), ['under water: lamp / pond']);
   assert.deepEqual(rules([thing('lamp', 0, 0, { y: -0.5 }), pond('pond', 0, 0, 5)], dip), []);
+});
+test('what lies on the ground hangs where the dry ground falls away, not over water or a small dip', () => {
+  const bank = (down) => (x) => (x > 10 ? -down : 0);
+  assert.deepEqual(rules(road(), bank(1)), ['over the ground: road']);
+  assert.deepEqual(rules(road(), bank(0.2)), []);
+  assert.deepEqual(rules([path('road', -20, 9), thing('west', -21, 0), thing('east', 10, 0)], bank(1)), []);
+  const lake = { ...pond('lake', 24, 0, 14), water: { level: 0.1 } };
+  assert.deepEqual(rules([...road(), lake], bank(1)), ['path under water: road / lake']);
 });
 test('one thing in another; a hall counts wall by wall', () => {
   assert.deepEqual(rules([thing('crate', 0, 0), thing('barrel', 0.05, 0)]), ['in a thing: barrel / crate']);
@@ -70,6 +79,9 @@ test("ground over a building's floor; a path that ends short", () => {
   assert.deepEqual(rules([house('house', 0, 0)], (x) => (x > 0 ? 0.5 : 0)), ['ground over a floor: house']);
   assert.deepEqual(rules([house('house', 0, 0)], (x) => (x > 3 ? 0.5 : 0)), []);
   assert.deepEqual(rules([path('road', -20, 20), thing('west', -21, 0)]), ['ends in open ground: road']);
+  // at the rim of the world's own ground the far land takes it on
+  assert.deepEqual(rules([path('road', -64, 64)]), []);
+  assert.deepEqual(rules([path('road', -64, 62), thing('east', 40, 20)]), ['ends in open ground: road']);
 });
 test('known.json is held by place: a new one, one that moved and one that grew are new; a mended one must come out', () => {
   const k = { rule: 'in a path', thing: 'lamp', by: 'road', at: [5, 0], m: 0.5 };

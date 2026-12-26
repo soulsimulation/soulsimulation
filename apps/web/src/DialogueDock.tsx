@@ -2,8 +2,10 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState,type RefObject} from '
 import {createPortal} from 'react-dom';
 import type {TalkLine} from '@souls/protocol';
 import type {WorldViewerHandle,WorldViewerState} from './WorldViewer.ts';
-import {createDialogueStore,hearingLabel,ingestDialogue,keepDialogue,keptDialogue,joinNames,participants,threadSoulColours,type DialogueEdgeMessage,type DialogueLine,type DialogueStore,type DialogueThread} from './dialogue-threads.ts';
-import {dialogueRequests,speakingNow,speakNow} from './dialogue-speaking.ts';
+import {createDialogueStore,hearingLabel,ingestDialogue,keepDialogue,keptDialogue,joinNames,participants,type DialogueEdgeMessage,type DialogueLine,type DialogueStore,type DialogueThread} from './dialogue-threads.ts';
+import {dialogueRequests,speakingNow,speakNow,wantAnchors} from './dialogue-speaking.ts';
+import {soulColours} from './soul-colours.ts';
+import {Subtitles,underSubtitles,useScreen,useSpeechLook} from './Subtitles.tsx';
 import './DialogueDock.css';
 
 /** A thread counts as current (auto-expanded) while its last line is this recent. */
@@ -23,6 +25,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
  if(stores.current?.scope!==scope){const store=createDialogueStore(),kept=scope?keptDialogue(scope):[];ingestDialogue(store,kept);stores.current={scope,store,kept};}
  const store=stores.current.store;
  const version=useMemo(()=>{ingestDialogue(store,edge??[],talk);return store.version;},[store,edge,talk]);
+ const screen=useScreen(scope,()=>store.threads.values()); // #10938: kept here, while Subtitles comes and goes
  useEffect(()=>{const s=stores.current;if(s?.scope)s.kept=keepDialogue(s.scope,s.kept,edge??[]);},[version]);
  const [focus,setFocus]=useState<string|null>(null);
  const [soulContext,setSoulContext]=useState<string|null>(null);
@@ -37,7 +40,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
  useEffect(()=>setCardOpen(undefined),[selected,focus]);
  const shown=useMemo(()=>{
   const out:Shown[]=[];
-  for(const t of store.threads.values()){const lines=held?t.lines.filter(l=>l.tick<=shownTick!):t.lines;if(!lines.length)continue;out.push({t,lines,lastAt:lines.at(-1)!.at,names:participants(t),colours:threadSoulColours(t)});}
+  for(const t of store.threads.values()){const lines=held?t.lines.filter(l=>l.tick<=shownTick!):t.lines;if(!lines.length)continue;out.push({t,lines,lastAt:lines.at(-1)!.at,names:participants(t),colours:soulColours.of(participants(t),t.id)});}
   return out.sort((a,b)=>b.lastAt-a.lastAt);
  },[store,version,held,shownTick]);
  const announced=useRef(new Set<string>());
@@ -68,17 +71,28 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
  const cardThreads=inCard?[...own.filter(s=>s.t.id===focus),...own.filter(s=>s.t.id!==focus)].slice(0,3):[];
  const frameGroup=(s:Shown)=>{const ids=participants(s.t);handle?.frameSouls?.(ids);setSoulContext(null);setFocus(s.t.id);};
  const anchors=new Map((held?state?.speechAnchors??[]:[]).filter(a=>a.visible&&(a.distance??Infinity)<=48).map(a=>[a.soulId,a]));
+ const threads=useMemo(()=>shown.map(s=>s.t),[shown]),speech=useSpeechLook(active?state:null,threads,held);
  const viewport=root.current?.querySelector('.world-viewport');const frame=root.current;
  const offset=viewport&&frame?{x:viewport.getBoundingClientRect().left-frame.getBoundingClientRect().left,y:viewport.getBoundingClientRect().top-frame.getBoundingClientRect().top}:{x:0,y:0};
- const markers=held&&state?.presentation==='live'?shown.filter(s=>!s.t.closed&&now-s.lastAt<60_000).flatMap(s=>{const ids=participants(s.t),points=ids.flatMap(id=>{const a=anchors.get(id);return a?[a]:[];});if(points.length<2)return [];return [{s,x:points.reduce((n,a)=>n+a.x,0)/points.length+offset.x,y:Math.min(...points.map(a=>a.y))+offset.y-34}];}).slice(0,6):[];
+ const talks=held&&speech.look!=='off'&&state?.presentation==='live'?shown.filter(s=>!s.t.closed&&now-s.lastAt<60_000).map(s=>({s,ids:participants(s.t)})):[];
+ const talking=[...new Set([...talks.flatMap(({ids})=>ids.length>1?ids:[]),...speech.wanted])].sort().join('\n');
+ useEffect(()=>{wantAnchors(talking?talking.split('\n'):[]);},[talking]);
+ useEffect(()=>()=>wantAnchors([]),[]);
+ const markers=talks.flatMap(({s,ids})=>{const points=ids.flatMap(id=>{const a=anchors.get(id);return a?[a]:[];});if(points.length<2)return [];return [{s,x:points.reduce((n,a)=>n+a.x,0)/points.length+offset.x,y:Math.min(...points.map(a=>a.y))+offset.y-34}];}).slice(0,6);
  return <>
-  {active&&markers.map(({s,x,y})=><button key={s.t.id} className="conversation-marker" style={{left:x,top:y,['--thread' as string]:s.t.colour}} aria-label={`Open conversation with ${joinNames(s.names.map(nameOf))}`} title="Open live conversation and frame speakers" onClick={()=>frameGroup(s)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" fill="currentColor"/><circle cx="8" cy="11" r="1"/><circle cx="12" cy="11" r="1"/><circle cx="16" cy="11" r="1"/></svg></button>)}
+  {active&&<Subtitles root={root} screen={screen} state={state} threads={threads} held={held} look={speech.look}/>}
+  {active&&<Markers list={markers} hidden={t=>speech.look==='subtitles'&&underSubtitles(screen,t.id,shownTick??0)} nameOf={nameOf} open={frameGroup}/>}
   {inCard&&cardThreads.length>0&&createPortal(<CardThreads list={cardThreads} now={now} nameOf={nameOf} open={cardOpen} setOpen={setCardOpen} follow={frameGroup}/>,slot!)}
   {active&&(focus||soulContext)&&!inCard&&<section className="dialogue-dock open contextual" style={{top,maxHeight:`calc(100% - ${top+16}px)`,['--lines-max' as string]:'35dvh'}} aria-label={soulContext?`${nameOf(soulContext)} conversations`:'Live conversation'}>
    <div className="dlg-dock-head"><span>{soulContext?`${nameOf(soulContext)} · conversations`:'Live conversation'}</span><button className="dlg-icon" aria-label="Close conversation" onClick={close}>×</button></div>
    <div className="dlg-scroll">{relevant.length?relevant.map(s=><ThreadCard key={s.t.id} s={s} now={now} nameOf={nameOf} pinned={null} flash={false} onFollow={()=>frameGroup(s)} onCollapse={close}/>):<p className="dlg-empty">No conversations in this recent window.</p>}</div>
   </section>}
  </>;
+}
+
+/** Over each talking group in the picture; none over the one whose words are the subtitles (#10938). Drawn after them, so it knows. */
+function Markers({list,hidden,nameOf,open}:{list:{s:Shown;x:number;y:number}[];hidden:(t:DialogueThread)=>boolean;nameOf:(id:string)=>string;open:(s:Shown)=>void}){
+ return <>{list.filter(m=>!hidden(m.s.t)).map(({s,x,y})=><button key={s.t.id} className="conversation-marker" style={{left:x,top:y,['--thread' as string]:s.t.colour}} aria-label={`Open conversation with ${joinNames(s.names.map(nameOf))}`} title="Open live conversation and frame speakers" onClick={()=>open(s)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" fill="currentColor"/><circle cx="8" cy="11" r="1"/><circle cx="12" cy="11" r="1"/><circle cx="16" cy="11" r="1"/></svg></button>)}</>;
 }
 
 /** The selected Soul's own threads inside its card: one expanded, the rest one line each. */

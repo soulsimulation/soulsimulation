@@ -1086,7 +1086,7 @@ fn release_site(tag: &str) -> (Yard, Id) {
     (y, second)
 }
 
-fn transition(tag: &str, short: bool) {
+fn transition(tag: &str) {
     use super::super::member_steps::SupportRelease;
     use replica::effects::Cause;
     use sim::activity::carry::grips;
@@ -1094,7 +1094,7 @@ fn transition(tag: &str, short: bool) {
     let site = y.id("deck-bay");
     let first = y.id("deck-frame-2");
     let beam = y.id("deck-beam-high-l");
-    let workers = if short { 3 } else { 4 };
+    let workers = 4;
     let sequences = y.hands.iter().map(|h| h.sequence + 1).collect::<Vec<_>>();
     let kind = pinned_activity(&y.w, "mars:carry_activity");
     let got = y.hands[4].act("activity:propose", site, BTreeMap::from([(1, kind)]));
@@ -1143,20 +1143,11 @@ fn transition(tag: &str, short: bool) {
     for e in prefix.iter().flat_map(|p| &p.effects) {
         accepted += usize::from(release.observe(e, parent, &members).unwrap());
     }
-    assert_eq!(accepted, usize::from(!short));
+    assert_eq!(accepted, 1);
     assert_eq!(reason(w, "member.crew-missing").unwrap().0, parent);
     assert_eq!(where_is(w, second).1, Some(y.slots["upright_a"]));
     assert_eq!(crews_on(w, second), (1, 0));
     assert_eq!(crews_on(w, first), (1, 0));
-    if short {
-        // The third worker is free but cannot lift the beam alone.
-        pass(w, Duration::from_secs(1));
-        assert_eq!(where_is(w, beam).0, Some(w.ground));
-        assert!(!phase(w, beam, "souls:lift"));
-        assert_eq!(tree_members(w, parent), Some(3));
-        y.ok(3, "activity:join", parent, BTreeMap::new(), "fourth joins");
-    }
-    let w = &y.w;
     until(w, || phase(w, beam, "souls:fitted"));
     let all = logged(w);
     let (copy, _) = served_copy(w);
@@ -1182,8 +1173,6 @@ fn transition(tag: &str, short: bool) {
     let mut result = Ok(false);
     for e in all.iter().flat_map(|p| &p.effects) {
         let env = e.envelope;
-        // Even if given the eventual four members, the matcher must reject a wait
-        // that persisted beyond release in the short-crew control.
         if result.is_ok() {
             result = proof.observe(e, parent, &after);
             physical_wait |= result == Ok(true);
@@ -1199,7 +1188,11 @@ fn transition(tag: &str, short: bool) {
                 "souls:member-waiting" => {
                     assert_eq!(env.node, parent);
                     assert_eq!((env.actor, env.cause), (Actor::World, Cause::World));
-                    waits.push((env.sequence, f[&2].clone()));
+                    // #10180: how many more it needs is said from the first join and withdrawn with the fourth.
+                    let withdrawn = waits.is_empty() && f[&2] == Value::Bytes(vec![]);
+                    if fourth.is_some() && !withdrawn {
+                        waits.push((env.sequence, f[&2].clone()));
+                    }
                 }
                 "souls:member-step" if env.node == parent => {
                     walks.push((env.sequence, env.actor, env.cause))
@@ -1236,23 +1229,27 @@ fn transition(tag: &str, short: bool) {
             }
         }
     }
-    if !short {
-        refused_finish(&all, parent, &after, first, second);
-    }
+    refused_finish(&all, parent, &after, first, second);
     assert!(physical_wait);
-    if short {
-        assert_eq!(result, Err("crew wait persisted after release"));
-    } else {
-        result.unwrap();
-    }
-    assert_eq!(proof.cleared(), !short);
+    result.unwrap();
+    assert!(proof.cleared());
     let [(wait, why), (clear, empty)] = waits.as_slice() else {
         panic!("{waits:?}")
     };
     assert_eq!(*why, Value::Bytes(b"member.crew-missing".to_vec()));
     assert_eq!(*empty, Value::Bytes(vec![]));
     assert!(fourth.unwrap() < *clear);
-    assert_eq!(*wait < fourth.unwrap(), short);
+    assert!(fourth.unwrap() < *wait);
+    // The matcher rejects a wait that persists beyond the release.
+    let mut kept = SupportRelease::default();
+    let effects = || all.iter().flat_map(|p| &p.effects);
+    for e in effects().take_while(|e| e.envelope.sequence != *clear) {
+        kept.observe(e, parent, &after).unwrap();
+    }
+    assert_eq!(
+        kept.observe(effects().last().unwrap(), parent, &after),
+        Err("crew wait persisted after release")
+    );
     for m in [spare, &after[3]] {
         assert!(walks.iter().any(|&(seq, actor, cause)| seq > *clear
             && actor == Actor::Soul(m.soul)
@@ -1352,12 +1349,53 @@ fn refused_finish(
 
 #[test]
 fn a_second_raise_releases_a_spare_for_the_next_placement() {
-    transition("spare4", false);
+    transition("spare4");
 }
 
+/// #6499: one of three holds the standing frame. The other two could raise the second, but one of them would then hold
+/// it and the last cannot bring the beam alone. So the frame stays where it lies until a fourth joins.
 #[test]
-fn a_third_member_still_needs_a_fourth_after_the_raise() {
-    transition("spare3", true);
+fn a_third_member_needs_a_fourth_before_the_raise() {
+    let (mut y, second) = release_site("spare3");
+    let (site, first) = (y.id("deck-bay"), y.id("deck-frame-2"));
+    let beam = y.id("deck-beam-high-l");
+    let kind = pinned_activity(&y.w, "mars:carry_activity");
+    let got = y.hands[4].act("activity:propose", site, BTreeMap::from([(1, kind)]));
+    assert_eq!(got.kind, 1);
+    let parent = created_by(&y.w, &got.entries, "mars:carry_activity@");
+    let lay = where_is(&y.w, second);
+    for h in &mut y.hands[..3] {
+        h.send("activity:join", parent, BTreeMap::new());
+    }
+    for h in &mut y.hands[..3] {
+        assert_eq!(socket_end(&mut h.s).kind, 1);
+    }
+    let w = &y.w;
+    // #10180: said from the first join, one fewer with each.
+    let one_more = |v: &replica::effects::Event| {
+        let said = match v.fields.get(&3) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b),
+            _ => return false,
+        };
+        v.name.as_str() == "souls:member-waiting" && said.contains("next: 1 more join this build")
+    };
+    until(w, || {
+        let log = logged(w);
+        let mut on = log.iter().flat_map(|p| &p.effects);
+        on.any(|e| e.envelope.node == parent && e.events.iter().flatten().any(one_more))
+    });
+    pass(w, Duration::from_secs(20));
+    assert_eq!(where_is(w, second), lay, "it stays where it lies");
+    assert_eq!(where_is(w, beam).0, Some(w.ground));
+    assert_eq!(crews_on(w, first), (1, 0));
+    assert_eq!(tree_members(w, parent), Some(3));
+    y.ok(3, "activity:join", parent, BTreeMap::new(), "fourth joins");
+    let w = &y.w;
+    until(w, || phase(w, second, "souls:raised"));
+    until(w, || phase(w, beam, "souls:fitted"));
+    let mut frames = [first, second];
+    frames.sort();
+    assert_eq!(y.joined(beam), frames);
 }
 
 #[path = "explicit_put.rs"]

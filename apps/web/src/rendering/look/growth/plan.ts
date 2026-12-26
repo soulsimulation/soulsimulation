@@ -1,9 +1,10 @@
 // From the shapes a kind is published with to what grows in their place (#9941). The record's rules say which shape grows
 // as what; no rule, no change. Pure: a kind's published arguments in, geometries out.
 import * as THREE from 'three';
+import { Curve } from './curve.ts';
 import { lookMatches } from '../groups/subjects.ts';
 import { BUD, bud, CROWN, crown as leaves, leaf, ROSETTE, rosette, STEM, stem, stemStrays, type BudLook, type CrownLook, type RosetteLook, type StemLook, type Stalk, type StemShape, type V3 } from './forms.ts';
-import { blend, dice, Growth, rgb, type Dice, type Rgb } from './sheet.ts';
+import { blend, dice, Growth, rgb, type Dice, type Rgb, type Sheet } from './sheet.ts';
 
 /** Which published shapes a rule is for: the first rule that fits one takes it. */
 type From = { /** 'sphere', 'sweep', 'capsule' ... */ kind: string; /** repeated round an axis */ radial?: boolean; /** least and most radius, in the kind's own metres */ r?: readonly [number, number] };
@@ -66,7 +67,7 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
   /** A side shoot with a leaf or two. */
   const twig = (path: readonly V3[], r: number, colour: Rgb, k: StemLook, c: Dice) => {
     if (c() < 0.3) return;   // not every one
-    const curve = new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p))), t = c.between(0.3, 0.8), p = curve.getPointAt(t), a = c() * Math.PI * 2, long = r * c.between(5, 10), thick = r * c.between(0.2, 0.3), dx = Math.cos(a), dz = Math.sin(a);
+    const curve = new Curve(path.map((p) => new THREE.Vector3(...p))), t = c.between(0.3, 0.8), p = curve.getPointAt(t), a = c() * Math.PI * 2, long = r * c.between(5, 10), thick = r * c.between(0.2, 0.3), dx = Math.cos(a), dz = Math.sin(a);
     if (p.y < 5 * r) return;   // none on what runs along the ground
     const go = curve.getTangentAt(t).multiplyScalar(r * 2.2), line: V3[] = [[p.x, p.y, p.z], [p.x + go.x + dx * r * 0.5, p.y + go.y, p.z + go.z + dz * r * 0.5], [p.x + go.x + dx * long * 0.5, p.y + go.y + long * 0.3, p.z + go.z + dz * long * 0.5], [p.x + dx * long, p.y + go.y + long * c.between(0.5, 0.9), p.z + dz * long]], length = Math.min(0.75, r * c.between(6, 10));
     rod({ path: line, radius: thick, colour, laid: true, joint: thickAt(r, k.taper, t) }, { ...k, ribs: 3 }, c, c.fork('sway')());
@@ -145,11 +146,11 @@ const thickAt = (r: number, taper: number, u: number) => r * (1.04 + (taper - 1.
 /** Metres over which the stem under a crown divides. */
 const dividesOver = (cap: Shape) => (cap.r ?? 1) * 0.9;
 /** The point this far before a line's end. */
-const backAlong = (path: readonly V3[], far: number): V3 => { const c = new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p))), p = c.getPointAt(Math.max(0, 1 - far / c.getLength())); return [p.x, p.y, p.z]; };
+const backAlong = (path: readonly V3[], far: number): V3 => { const c = new Curve(path.map((p) => new THREE.Vector3(...p))), p = c.getPointAt(Math.max(0, 1 - far / c.getLength())); return [p.x, p.y, p.z]; };
 /** The line each stem follows: the published one, wandering a little. One that ends close under a crown goes on to its middle;
  *  a straight one is a branch, and starts inside the stem it stands nearest to. */
 function layLines(mine: readonly { s: Shape; rule: GrowthRule | null }[], d: Dice) {
-  const out = new Map<Shape, { path: V3[]; /** how thick the stem is that it grows out of, there (0: none) */ joint: number; wood?: Rgb; /** the crown it ends in */ over?: Shape }>(), trunks: { curve: THREE.CatmullRomCurve3; /** its points, 60 steps along it */ walk: THREE.Vector3[]; r: number; rule: GrowthRule; taper: number; colour: Rgb }[] = [], of = (as: GrowthRule['as']) => mine.filter((m) => m.rule?.as === as).map((m) => m.s), pads = of('crown'), buds = of('bud');
+  const out = new Map<Shape, { path: V3[]; /** how thick the stem is that it grows out of, there (0: none) */ joint: number; wood?: Rgb; /** the crown it ends in */ over?: Shape }>(), trunks: { curve: Curve; /** its points, 60 steps along it */ walk: THREE.Vector3[]; r: number; rule: GrowthRule; taper: number; colour: Rgb }[] = [], of = (as: GrowthRule['as']) => mine.filter((m) => m.rule?.as === as).map((m) => m.s), pads = of('crown'), buds = of('bud');
   /** The bud a stem ends at. */ const budAt = (p: V3) => buds.find((b) => Math.hypot(b.at[0] - p[0], b.at[1] - p[1], b.at[2] - p[2]) < (b.r ?? 0) * 3);
   /** The end goes on into the bud's collar. */ const into = (b: Shape): V3 => [b.at[0], b.at[1] - ((b.h ?? 0) / 2 + (b.r ?? 0)) * (b.scale?.[1] ?? 1) * 0.8, b.at[2]];
   /** Points that crowd together (a line may even turn back on itself) made one; corners cut twice: no kink in the curve through them. */
@@ -167,7 +168,7 @@ function layLines(mine: readonly { s: Shape; rule: GrowthRule | null }[], d: Dic
     if (over) { const from = line[last - 1]; line[last] = [mixed(over.at[0], end[0], 0.06), over.at[1] - (over.r ?? 1) * (over.scale?.[1] ?? 1) * 0.72, mixed(over.at[2], end[2], 0.06)]; if (last > 2) line[last - 1] = blendAt(from, blendAt(line[last - 2], line[last], 0.62), 0.7); }   // no elbow: it sweeps up into the crown
     // a root that comes out of the foot of a trunk and runs along the ground begins well inside it
     if (end[1] < r && line[0][1] > 1.5 * r) { const [a, b] = line, f = (5 * r) / (Math.hypot(b[0] - a[0], b[2] - a[2]) || 1); line.unshift([a[0] + (a[0] - b[0]) * f, a[1] + 2.5 * r, a[2] + (a[2] - b[2]) * f]); }
-    const path = eased(line, r); out.set(s, { path, joint: 0, over: over ?? undefined }); const curve = new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p))); trunks.push({ curve, walk: Array.from({ length: 61 }, (_, n) => curve.getPointAt(n / 60)), r, rule, taper: rule.taper ?? STEM.taper, colour: rgb(s.color ?? '#ffffff') });
+    const path = eased(line, r); out.set(s, { path, joint: 0, over: over ?? undefined }); const curve = new Curve(path.map((p) => new THREE.Vector3(...p))); trunks.push({ curve, walk: Array.from({ length: 61 }, (_, n) => curve.getPointAt(n / 60)), r, rule, taper: rule.taper ?? STEM.taper, colour: rgb(s.color ?? '#ffffff') });
   });
   mine.forEach(({ s, rule }, i) => {
     if (!rule || !s.from || !s.to || (rule.as !== 'stem')) return;
@@ -209,8 +210,26 @@ export const unitOf = (shapes: readonly Shape[]) => 1.4 * Math.max(0.5, ...shape
 export function* measure(group: Group, fine: number): Generator<void, { points: number; corners: number }> { const g = new Growth(); for (const job of group.jobs) { yield* job(g, fine) ?? []; yield; } return { points: g.points, corners: g.corners }; }
 /** All of a growth at once. */
 export function whole<T>(steps: Generator<void, T>): T { let n = steps.next(); while (!n.done) n = steps.next(); return n.value; }
-/** A group's geometry, a form a step. */
-export function* grow(group: Group, fine: number, unit: number, room = whole(measure(group, fine))): Generator<void, THREE.BufferGeometry> {
+/** A group grown, a form a step. */
+export function* grow(group: Group, fine: number, unit: number, room = whole(measure(group, fine))): Generator<void, Sheet> {
   const g = new Growth(unit, room); for (const job of group.jobs) { yield* job(g, fine) ?? []; yield; }
-  return g.geometry();
+  return g.data()!;
+}
+/** What a worker hands over: a group's error, and its levels. */
+export type Packed = { error: number; levels: Sheet[] };
+/** Every plant of a kind, group by group, at every level; null when its shapes cannot be read or nothing grows. */
+export function packed(args: unknown, rule: GrownKind, levels: readonly number[]): Packed[][] | null {
+  const shapes = shapesOf(args); if (!shapes) return null; const unit = unitOf(shapes), out: Packed[][] = [];
+  // only what is used goes over, not the room it was grown in
+  const own = <T extends Int16Array | Int8Array | Uint8Array | Uint32Array>(a: T) => (a.byteLength === a.buffer.byteLength ? a : a.slice()) as T;
+  for (let v = 0; v < rule.variants; v++) {
+    const groups = plan(shapes, rule, v); if (!groups.length) return null;
+    out.push(groups.map((group) => ({ error: group.error, levels: levels.map((fine) => { const g = whole(grow(group, fine, unit)); return { ...g, index: own(g.index), parts: Object.fromEntries(Object.entries(g.parts).map(([name, a]) => [name, { ...a, array: own(a.array) }])) }; }) })));
+  }
+  return out;
+}
+/** Its bounds come with it: nobody need read the points again. */
+export function unpacked({ parts, index, low, high, radius }: Sheet): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry(); for (const [name, { array, size, share }] of Object.entries(parts)) g.setAttribute(name, new THREE.BufferAttribute(array, size, share));
+  g.setIndex(new THREE.BufferAttribute(index, 1)); g.boundingBox = new THREE.Box3(new THREE.Vector3(...low), new THREE.Vector3(...high)); g.boundingSphere = new THREE.Sphere(g.boundingBox.getCenter(new THREE.Vector3()), radius); return g;
 }

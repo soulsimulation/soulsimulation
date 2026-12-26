@@ -25,7 +25,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::Build;
 use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
-use replica::tree::Tree;
+use replica::tree::{Rules, Tree};
 use replica::world_model::show;
 use skills::form_runner::{Effect, Of};
 
@@ -263,19 +263,18 @@ fn place_at(tree: &Tree, node: Id, entry: &Json, n: u64, offset: Option<Vec3>) -
 }
 
 /// The hand places a form's bound `effects` at `node` (whose entry is `entry`) put a thing at or take one from, as
-/// `tree` is now, each with its slot's name: a put into a slot of `node`, at the place it would take now (its first
-/// free one, `crate::ground::scene::slot_spot`); a take of a thing in a slot of `node`, at the place it is at. A place
-/// the world cannot read is left out (unknown is not no). Each carries the thing's grips ([`Grips`]) where they are
-/// about the place: for a take as the thing is turned in the slot, for a put as the slot turns what it seats
-/// (`turn_mdeg`), else unturned.
+/// `tree` is now, each with its slot's name: a put into a slot of `node`, at the place it would take now (a free one
+/// with nothing loose in the way, by the put's own choice, `crate::forms::amounts::spot_now`); a take of a thing in a
+/// slot of `node`, at the place it is at. A place the world cannot read is left out (unknown is not no). Each carries the
+/// thing's grips ([`Grips`]) where they are about the place: for a take as the thing is turned in the slot, for a put as
+/// the slot turns what it seats (`turn_mdeg`), else unturned.
 pub fn hand_places(
-    tree: &Tree,
+    (tree, rules): (&Tree, &Rules),
     node: Id,
     entry: &Json,
     effects: &[Effect],
     grips: Grips<'_>,
 ) -> Vec<HandPlace> {
-    use crate::ground::scene::{F_SLOTS, slot_holders, slot_spot};
     let mut out = Vec::new();
     for e in effects {
         let (n, place, held, turn) = match e {
@@ -284,17 +283,14 @@ pub fn hand_places(
                 on: None,
                 what,
             } => {
-                let Some(h) = tree.handle(node) else { continue };
-                let taken = slot_holders(tree, h, *slot);
-                let offset = tree
-                    .node(h)
-                    .and_then(|x| x.fields().get(&F_SLOTS).cloned())
-                    .and_then(|v| slot_spot(&v, *slot, &taken))
-                    .map(|(o, _)| o);
-                let held = match what {
-                    Of::Node(t) => grips(*t),
-                    Of::This => Vec::new(),
+                if tree.handle(node).is_none() {
+                    continue;
+                }
+                let (thing, held) = match what {
+                    Of::Node(t) => (*t, grips(*t)),
+                    Of::This => (node, Vec::new()),
                 };
+                let offset = crate::forms::amounts::spot_now(tree, rules, thing, node, *slot);
                 let turn = slot_turn(entry, *slot);
                 (
                     *slot,
@@ -359,14 +355,14 @@ fn slot_turn(entry: &Json, n: u64) -> Option<replica::pose::Quat> {
 /// Whether every hand place a form's bound `effects` use at `node` ([`hand_places`]) is reached by a body of build
 /// `build` ([`check_hand_place`]): the first that is not is refused.
 pub fn check_hand_places(
-    tree: &Tree,
+    world: (&Tree, &Rules),
     node: Id,
     entry: &Json,
     effects: &[Effect],
     grips: Grips<'_>,
     build: Build,
 ) -> R<()> {
-    for hp in hand_places(tree, node, entry, effects, grips) {
+    for hp in hand_places(world, node, entry, effects, grips) {
         check_held(node, &hp, entry, build)?;
     }
     Ok(())
@@ -417,7 +413,7 @@ fn reaching_held(entry: &Json, hp: &HandPlace, build: Build) -> Option<(String, 
 /// stand point that does ([`reaching_stand`]), facing as that point says. With none, `place-out-of-reach`. A form with
 /// no such walk (a diner's take from its seat) is left as it is: [`check_hand_places`] judges it.
 pub fn aim_walk(
-    tree: &Tree,
+    world: (&Tree, &Rules),
     node: Id,
     entry: &Json,
     effects: &[Effect],
@@ -426,7 +422,7 @@ pub fn aim_walk(
     steps: &mut [skills::form_runner::Step],
 ) -> R<()> {
     use skills::form_runner::Step;
-    let Some(hp) = hand_places(tree, node, entry, effects, grips)
+    let Some(hp) = hand_places(world, node, entry, effects, grips)
         .into_iter()
         .next()
     else {

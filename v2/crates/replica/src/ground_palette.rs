@@ -72,11 +72,12 @@ mod tests {
     }
 
     #[test]
-    fn the_list_is_the_nine_palettes_the_page_draws() {
+    fn the_list_is_the_palettes_the_page_draws() {
         assert_eq!(
             palettes().collect::<Vec<_>>(),
             [
-                "grass", "desert", "dust", "sand", "snow", "rock", "garden", "playa", "meadow"
+                "grass", "desert", "dust", "sand", "snow", "rock", "garden", "playa", "meadow",
+                "clay"
             ]
         );
     }

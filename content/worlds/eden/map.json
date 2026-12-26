@@ -206,7 +206,7 @@
     {"def": "core/ladder@1", "placed": 1, "entry": "eden:ladder", "forms": "own", "pr": 7263, "note": "carried and set down; climbed to its top by its line of holds (#7454; the page draws the climb's contacts in #7453)"},
     {"def": "core/lectern@1", "placed": 1, "entry": "eden:lectern", "forms": "own", "pr": 3045, "issue": 6232, "state": {"book": "default"}},
     {"def": "core/lighthouse@4", "placed": 1, "entry": "eden:lighthouse", "forms": "own", "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}, "pr": 3076},
-    {"def": "core/locomotive@1", "placed": 1, "entry": "eden:locomotive", "forms": "own", "pr": 3049, "state": {"fire": {"from": "on"}, "under_way": "default"}},
+    {"def": "core/locomotive@1", "placed": 1, "entry": "eden:locomotive", "forms": "own", "pr": 3049, "state": {"fire": {"from": "on"}}},
     {"def": "core/motorboat@1", "placed": 1, "entry": "eden:motorboat", "forms": "own", "pr": 3049, "state": {"running": {"from": "on"}}},
     {"def": "core/narrowboat@1", "placed": 1, "entry": "eden:narrowboat", "forms": "own", "pr": 3049, "state": {"open": {"from": "open"}}},
     {"def": "core/orchard@1", "placed": 1, "entry": "eden:orchard", "forms": "own", "pr": 3060},

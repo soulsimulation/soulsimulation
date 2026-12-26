@@ -464,16 +464,23 @@ impl Measures {
         }
         clock_json(&mut o);
         crate::stalled::json(&mut o);
+        crate::engine::driven::json(&mut o);
         DISK.json(&mut o);
-        if let Some((kinds, act)) = ENTRIES_MISSING.get() {
+        if let Some((files, act)) = ENTRIES_UNREAD.get() {
+            let _ = write!(
+                o,
+                ",\"entries\":{{\"state\":\"unread\",\"files\":{files},\"do\":\"{}\"}}",
+                quoted(act)
+            );
+        } else if let Some((kinds, act)) = ENTRIES_MISSING.get() {
             let _ = write!(
                 o,
                 ",\"entries\":{{\"state\":\"missing\",\"kinds\":{kinds},\"do\":\"{}\"}}",
                 quoted(act)
             );
         }
-        if let Some((held, pinned)) = ENTRIES_HELD.get() {
-            let _ = write!(o, ",\"entries_held\":{held},\"entries_pinned\":{pinned}");
+        if let Some(held) = ENTRIES_HELD.get() {
+            let _ = write!(o, ",\"entries_held\":{held}");
         }
         o.push_str(",\"sync\":");
         SYNCS.json(&mut o);
@@ -498,6 +505,7 @@ impl Measures {
             ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest},\"leaning_needs_crew\":{leaning},\"not_looked_yet\":{new}}}"
         );
         OWED_MAPS.json(&mut o);
+        SHARED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
         STREAM_ANEW.json("stream_anew", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
@@ -552,7 +560,9 @@ impl Measures {
         );
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
+        HISTORY_KEPT.json("history_kept", &mut o);
         KEPT_WORDS.json("kept_words", &mut o);
+        TILES.json("tiles", &mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
         ACTIVITIES.json("activities", &mut o);
@@ -581,9 +591,13 @@ pub type MemoryReader = fn() -> Option<(u64, u64)>;
 /// operator does (`entries` in `health.json`, set by `worldd serve`); a world with its entries has no such field.
 pub static ENTRIES_MISSING: std::sync::OnceLock<(usize, String)> = std::sync::OnceLock::new();
 
-/// #7412: the kinds this world runs on its own entry of though the release has another, a JSON list of `{kind, why}`, and
-/// how many a fork's start pins (`entries_held` and `entries_pinned` in `health.json`); none, neither field.
-pub static ENTRIES_HELD: std::sync::OnceLock<(String, usize)> = std::sync::OnceLock::new();
+/// #10016: how many entry files this start could not read and passed over, and what an operator does (`entries` in
+/// `health.json`, as [`ENTRIES_MISSING`]'s).
+pub static ENTRIES_UNREAD: std::sync::OnceLock<(usize, &str)> = std::sync::OnceLock::new();
+
+/// #7412: the kinds this world runs on its own entry of though the release has another, a JSON list of `{kind, why}`
+/// (`entries_held` in `health.json`); none, no field.
+pub static ENTRIES_HELD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// How far the world's clock runs ahead of the machine's, ms (O10, #2806): set by a restart that found the machine's
 /// clock behind its last logged tick, and by the watchdog, which compares the two every half second. Under a second either
@@ -1112,6 +1126,61 @@ impl OwedMaps {
     }
 }
 
+/// The walkers' maps that several set-downs and pick-ups shared (`shared_maps` in `health.json`, #10418).
+pub struct SharedMaps {
+    /// The maps written, the acts written with them, and the most with one.
+    maps: AtomicU64,
+    acts: AtomicU64,
+    most: AtomicU64,
+    /// The maps not written: one of its acts stood no longer, or somebody was in the way of them all.
+    unwritten: AtomicU64,
+    /// The longest preparation, on the checker's thread.
+    longest_us: AtomicU64,
+}
+
+/// This process's shared maps.
+pub static SHARED_MAPS: SharedMaps = SharedMaps {
+    maps: AtomicU64::new(0),
+    acts: AtomicU64::new(0),
+    most: AtomicU64::new(0),
+    unwritten: AtomicU64::new(0),
+    longest_us: AtomicU64::new(0),
+};
+
+impl SharedMaps {
+    /// Clock thread: a map written with `acts` acts.
+    pub fn written(&self, acts: usize) {
+        self.maps.fetch_add(1, Ordering::Relaxed);
+        self.acts.fetch_add(acts as u64, Ordering::Relaxed);
+        self.most.fetch_max(acts as u64, Ordering::Relaxed);
+    }
+
+    /// Clock thread: a map that came back and was not written.
+    pub fn unwritten(&self) {
+        self.unwritten.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The checker's thread: a map prepared, or none.
+    pub fn took(&self, time: std::time::Duration) {
+        let us = u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+        self.longest_us.fetch_max(us, Ordering::Relaxed);
+    }
+
+    /// `,"shared_maps":{"maps":n,"acts":n,"most":n,"unwritten":n,"longest_us":n}`
+    pub fn json(&self, o: &mut String) {
+        let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        let _ = write!(
+            o,
+            ",\"shared_maps\":{{\"maps\":{},\"acts\":{},\"most\":{},\"unwritten\":{},\"longest_us\":{}}}",
+            n(&self.maps),
+            n(&self.acts),
+            n(&self.most),
+            n(&self.unwritten),
+            n(&self.longest_us)
+        );
+    }
+}
+
 /// This process's sunk bodies.
 pub static SUNK: Sunk = Sunk {
     now: AtomicU64::new(0),
@@ -1368,7 +1437,11 @@ fn log_waits() -> Option<String> {
     let mut held = LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner());
     let (mark, waits) = held.as_mut()?;
     let (n, age) = waits.look(mark.landed(), mark.handed(), Instant::now());
-    Some(format!("\"waiting\":{n},\"behind_s\":{}", age.as_secs()))
+    Some(format!(
+        "\"waiting\":{n},\"behind_s\":{},{}",
+        age.as_secs(),
+        SHIP_QUEUE.fields()
+    ))
 }
 
 /// #9769: since when the health writer has seen a helper behind its store.
@@ -1420,6 +1493,9 @@ pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// back until the removal list is mended, and in how many places the files are damaged that no start has filled;
 /// `worldd::words::tell`). No field where nothing was ever damaged.
 pub static KEPT_WORDS: Stream = Stream(Mutex::new(String::new()));
+/// #10197: what was asked of a world made before its tiles were kept in blocks, and what came of it (`tiles` in
+/// `health.json`; `supervisor::tiles`). No field where nothing was ever asked.
+pub static TILES: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
 pub static ARCHIVE: Stream = Stream(Mutex::new(String::new()));
 /// R17: the creator's record in the directory, as [`SHIPPING`]. While it is degraded, edits fail closed.
@@ -1485,6 +1561,12 @@ pub struct Copies(Mutex<Option<(u64, u64, u64)>>);
 /// This process's public history copies.
 pub static HISTORY_COPIES: Copies = Copies(Mutex::new(None));
 
+/// What this world's saved history weighs (`history_kept` in `health.json`, #10378): its minutes and the files of large
+/// grounds, `bytes` as its limit counts them, the limit (`most_bytes`) or null, and the world time before which only the
+/// first minute of each hour is kept (`thinned_to_us`) or null. `over`: it weighs more than it may though every hour that
+/// may be thinned is, so nothing more goes. No field until it is weighed first.
+pub static HISTORY_KEPT: Stream = Stream(Mutex::new(String::new()));
+
 impl Copies {
     /// `keys` copies wait now, with `bytes` in memory; `in_store` of them wait without theirs.
     pub fn waiting(&self, keys: u64, bytes: u64, in_store: u64) {
@@ -1531,6 +1613,11 @@ impl Faults {
         }
     }
 }
+
+/// The log's shipper's backlog (#10474; `queued`, `queued_bytes` and `in_log` of `shipping` in `health.json`): the
+/// records waiting in its channel and their bytes (at most its window), and the records past them left in the log for
+/// it to read.
+pub static SHIP_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
 
 /// This process's archiver's backlog.
 pub static ARCHIVE_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));

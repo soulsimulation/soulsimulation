@@ -42,7 +42,7 @@ with no network, archive or browser. CI's `floaters` job runs it on every change
    floater's radius. Stairs/ladders/climbs/beams are refused by name (`floater.stairs-unsupported`, …,
    with the link ids); level changes only through link ids declared in `openings` (or `ramp` links),
    glided continuously. `sampleFloat(track, s)` gives ground point (for `pose.p`), hover point and yaw.
-4. **Rendering.** `const v = new FloaterView(scene, { baseUrl: '/worlds/littlemartians/characters/', dracoDecoderPath })`;
+4. **Rendering.** `const v = new FloaterView(scene, { baseUrl: '/worlds/littlemartians/characters/', loader })`;
    `v.sync(floaterBodiesOfTake(take))`; each redraw `v.update(frame.entities, take.startTick + frame.tick, take.dt)`.
    Pass the **absolute** tick so the bob is continuous across streamed take chunks. TakePeople must skip
    floater ids (it would draw a humanoid rig). The GLBs use `KHR_draco_mesh_compression` +

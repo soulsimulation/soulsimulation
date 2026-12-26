@@ -30,7 +30,8 @@
 //!   follower's place in a group that moves as its leader walks, such as a carry's crew whose front walks. The place is
 //!   a target, as beside, and a place not kept ends the same way ([`LOST_PLACE`]). A place it cannot reach while its
 //!   leader stands (a body stands on it or in the way, and nothing moves a body aside) ends by name after a walk's
-//!   stall watch ([`NO_WAY`], #8776). With a **turn** (a leader's goal
+//!   stall watch ([`NO_WAY`], #8776), and so does one that is to stand exactly on it and is stopped a few millimetres
+//!   short (#10138). With a **turn** (a leader's goal
 //!   and the offset there), the group turns as the leader goes: the offset swings from the first to the second, about
 //!   the leader, by the share of the way to its goal the leader has walked since the follow began, and keeps its
 //!   length ([`Follow::turning`]), at most [`SWING`] a second, so a large turn on a short walk is a pivot that goes on
@@ -57,7 +58,8 @@ use std::collections::BTreeMap;
 
 /// Walking pace, µm a second.
 pub const SPEED: i64 = 1_400_000;
-/// The most a follower or a body going near walks at while it closes, µm a second.
+/// The most a follower or a body going near walks at while it closes, µm a second (a follower in a world whose walk is
+/// its own: [`Follow::closing`]).
 pub const FAST: i64 = 2_400_000;
 /// The fastest gait on dry ground (`sim::gaits`' run), µm a second: a follower keeps up with a leader who runs.
 pub const FASTEST: i64 = 4_000_000;
@@ -443,10 +445,14 @@ pub struct Follow {
     swing: Option<([i64; 2], Micros)>,
     /// With `at`: the place at the last step, and when, for its pace.
     place: Option<(Vec3, Micros)>,
-    /// With `at` (#8776): how far the body was from its place at its last step, when, and the speed it asked for; and
-    /// the ticks in a row it has come less than a quarter of that way nearer its place while its leader stood.
+    /// With `at` (#8776): how far the body was from its place at its last step (an exact arrival within [`THERE`] of it:
+    /// the nearest it has come, #10138), when, and the speed it asked for; and the ticks in a row it has come less than a
+    /// quarter of that way nearer its place while its leader stood.
     asked: Option<(i64, Micros, i64)>,
     short: u32,
+    /// The most it goes at while it closes up on a leader no faster than that, µm a second: [`FAST`], or its world's
+    /// own ([`Follow::closing`]).
+    closing: i64,
 }
 
 impl Follow {
@@ -473,7 +479,18 @@ impl Follow {
             place: None,
             asked: None,
             short: 0,
+            closing: FAST,
         }
+    }
+
+    /// Closes up at `most` µm a second in place of [`FAST`], never over [`FASTEST`]: in a world whose walk is its own
+    /// (#8641), a follower no faster than its leader's walk would never catch it up. A place in a crew
+    /// ([`Follow::at`]) keeps [`FAST`]: a crew carries at the engine's own pace in every world.
+    pub fn closing(mut self, most: i64) -> Self {
+        if self.at.is_none() {
+            self.closing = most.min(FASTEST);
+        }
+        self
     }
 
     pub fn with_arrival(mut self, arrival: FollowArrival) -> Self {
@@ -577,12 +594,21 @@ impl Follow {
         // way it asks for nearer its place for [`STALL_END`] ticks (3 s, a walk's stall watch) cannot arrive: something
         // stands in its way or on its place, and nothing moves it aside. Stepping aside round a body counts no more than
         // standing. It stops where it stands and ends by name ([`NO_WAY`]), as a walk does, never creeping on.
+        // #10138: one that is to stand exactly on its place goes on within [`THERE`] of it, so it is counted there too,
+        // and, once there, from the nearest it has come: stopped by a body a few millimetres short, it steps to and
+        // fro, a little nearer and a little farther, and nothing else would ever end it.
+        let exact = matches!(self.arrival, FollowArrival::Exact { .. });
+        let there = if exact { 0 } else { THERE };
+        let nearest = match self.asked {
+            Some((was, ..)) if exact && pace < THERE && was <= THERE => gap.min(was),
+            _ => gap,
+        };
         if let Some((was, at, speed)) = self.asked
             && speed > 0
             && now > at
         {
             let asked = i128::from(speed) * i128::from(now - at) / i128::from(MICROS_PER_SECOND);
-            let short = pace < THERE && gap > THERE && i128::from(was - gap) * 4 < asked;
+            let short = pace < THERE && gap > there && i128::from(was - gap) * 4 < asked;
             self.short = if short { self.short + 1 } else { 0 };
         }
         if self.short >= STALL_END {
@@ -618,7 +644,7 @@ impl Follow {
                         (square <= i128::from(FAST).pow(2)).then_some(Vec3::new(x, 0, z))
                     });
                 if let Some(v) = velocity {
-                    self.asked = Some((gap, now, apart(Vec3::ZERO, v)));
+                    self.asked = Some((nearest, now, apart(Vec3::ZERO, v)));
                     go(host, v);
                     return Progress::Going;
                 }
@@ -633,7 +659,7 @@ impl Follow {
         } else {
             (pace + gap * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
         };
-        self.asked = Some((gap, now, speed));
+        self.asked = Some((nearest, now, speed));
         go(host, along(place.x - me.x, place.z - me.z, speed));
         Progress::Going
     }
@@ -692,7 +718,7 @@ impl Follow {
         let speed = if gap <= THERE && pace == 0 {
             0
         } else {
-            (pace + gap * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
+            (pace + gap * 2 / 3).clamp(0, pace.clamp(self.closing, FASTEST))
         };
         // Never through the leader's body: a way to the place that passes nearer its middle than [`KEEP_APART`]
         // goes round it instead, by a point on the circle of the place's width halfway to the place.
@@ -836,7 +862,8 @@ impl Skill for Follow {
             return Progress::Failed(name(NO_WAY));
         }
         // The leader's pace, plus the gap to the band's middle closed in a second and a half; at most the leader's
-        // gait (its pace, to the fastest gait), and never under FAST while it closes (0.135 G2: the leader's gait).
+        // gait (its pace, to the fastest gait), and never under its closing pace while it closes (0.135 G2: the
+        // leader's gait; [`Follow::closing`]).
         // #7183: and never less than closing to the gap in half a second, so a follower whose leader stops closes up to
         // its gap and stands there, not anywhere short of the band's middle.
         let speed = if behind <= near + THERE {
@@ -844,7 +871,7 @@ impl Skill for Follow {
         } else {
             (pace + (behind - mid) * 2 / 3)
                 .max((behind - near) * 2)
-                .clamp(0, pace.clamp(FAST, FASTEST))
+                .clamp(0, pace.clamp(self.closing, FASTEST))
         };
         let aim = self
             .route

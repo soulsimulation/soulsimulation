@@ -19,8 +19,9 @@
 //!   so one routed again and again still ends.
 //! - **The rungs** (the declared timings, [`REROUTE`], [`MAKE_WAY`], [`SHOULDER`], [`END`]): at 3 s it is routed
 //!   again once from where it stands; at 5 s each still body in its way (within [`NEAR`] of it, or within [`ROOM`]
-//!   of the far end of the link it waits for) that has no order to stay there is sent `make-way`, and the world steps
-//!   it aside ([`Rung::StepAside`]); at 9 s it passes with a shoulder turn (no neighbour pushes it, and it may squeeze
+//!   of the far end of the link it waits for or stands at the end of) that has no order to stay there is sent
+//!   `make-way`, and the world steps it aside ([`Rung::StepAside`]); at 9 s it passes with a shoulder turn (no
+//!   neighbour pushes it, and it may squeeze
 //!   past the still bodies within [`NEAR`] of it then, named in `F_SHOULDER`: `skills::route`, E16); at 15 s its
 //!   order ends by name, `goal-unreachable`, naming what it
 //!   waited for and a next step ([`UNREACHABLE_NEXT`]); one that ends inside another body's room is then stepped back
@@ -71,13 +72,14 @@
 
 pub mod town;
 
-use crate::controller::Track;
+use crate::controller::{Controller, Track};
 use crate::gaits::Ground;
 use crate::ground::Piece;
 use crate::ground::exits::{self, Finding};
 use crate::host::{Runner, named, waiting};
 use crate::links::turns::ROOM;
 use crate::routes::Mask;
+use crate::walk::stall::OnLine;
 use crate::walk::town::Town;
 use crate::walk::{Leg, World, node_of};
 use replica::effects::Refusal;
@@ -710,6 +712,11 @@ pub enum Rest {
 pub trait Unstick: World {
     /// When the owner of link `link` last let someone in or turned it, µs, if it takes it in turns.
     fn moved(&self, link: Id) -> Option<Micros>;
+    /// What link `link` is, in plain words, for what a Soul is told.
+    fn called(&self, link: Id) -> &'static str {
+        let _ = link;
+        "way through"
+    }
     /// The far end of `link` for a body on `node` at `at`: its node and middle (µm, that node's frame).
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)>;
     /// The nearest legal point on `node` to `at` (µm): `at` itself when it is legal.
@@ -821,6 +828,19 @@ struct Clock {
     long: (i64, Micros),
     /// A reroute has given this clock a new leg's end.
     moved: bool,
+    /// Back at a leg's end it had left, and not yet nearer it than it had been ([`Clock::back`]).
+    behind: bool,
+    /// The way left now, and at the last second's mark.
+    way: i64,
+    way_mark: i64,
+}
+
+impl Walker {
+    /// A reroute led it away from the leg's end `to` on node `node`, where its clock stood at `clock`.
+    fn leaves(&mut self, node: Id, to: Vec3, clock: Clock) {
+        self.left.retain(|l| l.0 != (node, to));
+        self.left.push(((node, to), clock));
+    }
 }
 
 impl Clock {
@@ -841,6 +861,9 @@ impl Clock {
             gone: [([0, 0], 0, Micros::MIN); GONE],
             long: (UNSET, now),
             moved: false,
+            behind: false,
+            way: UNSET,
+            way_mark: UNSET,
         }
     }
 
@@ -857,6 +880,8 @@ impl Clock {
             // Measured from here; the backstop's time goes on.
             (self.best, self.mark, self.from, self.long.0) = (left, left, here, left);
         }
+        self.behind &= left >= self.best;
+        self.way = left;
         self.best = self.best.min(left);
         if self.best.saturating_add(GAIN) <= self.long.0 {
             self.long = (self.best, now);
@@ -886,7 +911,9 @@ impl Clock {
     /// A second's mark, the walker at `here` at free speed `speed`. Progress is coming a quarter of that speed's
     /// worth nearer than ever by the way left, or, while the backstop holds, nearer the corner aimed at: aimed at the
     /// whole second, nearer than ever while aimed at; turned to this second, nearer than where it stood at the last
-    /// mark. It takes the second off the time without progress (to no less than none); any other second adds itself.
+    /// mark. It takes the second off the time without progress (to no less than none); any other second adds itself, but
+    /// one that brings a walker back ([`Clock::back`]) as much nearer than at the last mark: it is on its way again to
+    /// where it had stood, which is neither.
     fn second(&mut self, now: Micros, here: [i64; 2], speed: i64) {
         let span = now - self.at;
         // At least 1 µm: a walker given no speed still climbs.
@@ -902,9 +929,10 @@ impl Clock {
             });
         if on_left || on_corner {
             self.idle = (self.idle - span).max(0);
-        } else {
+        } else if !(self.behind && self.way_mark.saturating_sub(self.way) >= q) {
             self.idle += span;
         }
+        self.way_mark = self.way;
         (self.mark, self.near_mark, self.from, self.at, self.turned) =
             (self.best, self.near, here, now, false);
     }
@@ -917,6 +945,15 @@ impl Clock {
         if !self.moved {
             (self.moved, self.best, self.mark) = (true, UNSET, UNSET);
         }
+    }
+
+    /// This clock going on at `now` on leg `leg`, the walker at `here`: on its way again to the leg's end a reroute led it
+    /// away from, from wherever the way round brought it. Until it is nearer than it had been, coming nearer costs it no
+    /// time and gives it none.
+    fn back(mut self, leg: usize, now: Micros, here: [i64; 2]) -> Clock {
+        (self.leg, self.from, self.at, self.turned) = (leg, here, now, false);
+        (self.behind, self.way, self.way_mark) = (true, UNSET, UNSET);
+        self
     }
 }
 
@@ -940,6 +977,9 @@ struct Walker {
     legs: Vec<Leg>,
     leg: usize,
     carried: bool,
+    /// Each leg's end (node and point) a reroute led it away from, and its clock there: led round over a link and back to
+    /// it, the walk is on no new leg (#10258).
+    left: Vec<((Id, Vec3), Clock)>,
 }
 
 /// A body the ladder steps on its own ground: a still one stepped aside ([`Ladder::make_way`]), each tick's step guarded
@@ -1006,9 +1046,13 @@ pub struct Ladder {
     aside: Vec<(Id, Vec3, Size)>,
     /// The still bodies being stepped aside ([`Stepping`]).
     stepping: BTreeMap<Id, Stepping>,
-    /// Who stood on the line of each walk this ended `goal-unreachable` ([`Ladder::closers`], #9344), by its order, read
-    /// before the ending let the line go: the caller takes them as it answers the walk.
-    pub closed: BTreeMap<Id, Vec<(Id, i64, bool)>>,
+    /// Who stood on the line of each walk this ended `goal-unreachable`, by its order, read before the ending let the line
+    /// go: those who could step aside ([`Ladder::closers`], #9344) and those in their places
+    /// ([`Ladder::placed_closers`]). The caller takes them as it answers the walk.
+    pub closed: BTreeMap<Id, (OnLine, OnLine)>,
+    /// Who stands for something on its way that goes by, as long as an end of that is known (#4932): no rung for them,
+    /// and their time without progress begins anew after it. The caller says who.
+    pub let_by: BTreeSet<Id>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1093,13 +1137,16 @@ impl Ladder {
         };
         let old = w.legs.get(w.leg).copied();
         (w.legs, w.leg) = (legs, 0);
-        if let (Some(c), Some(first), Some(_)) = (
+        if let (Some(c), Some(first), Some(body)) = (
             self.clocks.get_mut(&who),
-            w.legs.first(),
+            w.legs.first().copied(),
             runner.controller.body(who),
         ) {
             c.leg = 0;
             if old.is_none_or(|l| l.to != first.to) {
+                if let Some(old) = old {
+                    w.leaves(node_of(body), old.to, *c);
+                }
                 c.rerouted();
             }
         }
@@ -1119,6 +1166,7 @@ impl Ladder {
                 legs,
                 leg: 0,
                 carried: false,
+                left: Vec::new(),
             },
         );
     }
@@ -1145,7 +1193,22 @@ impl Ladder {
     /// that walks freely is in nobody's hands), while it waits for a link taken in turns or is held at one's end (what
     /// it waits for is over there), and with no line. One the ground keeps it from walking up to (a wall put up since,
     /// between the two) is left out. No route is searched.
-    pub fn closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<Vec<(Id, i64, bool)>> {
+    pub fn closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<OnLine> {
+        self.on_line(runner, town, who, crate::walk::stall::closers)
+    }
+
+    /// [`Ladder::closers`] of those held in a place of a thing (#10423, [`crate::walk::stall::placed_closers`]).
+    pub fn placed_closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<OnLine> {
+        self.on_line(runner, town, who, crate::walk::stall::placed_closers)
+    }
+
+    fn on_line(
+        &self,
+        runner: &Runner,
+        town: &Town,
+        who: Id,
+        closers: fn(&Controller, Id, Id, [i64; 2], [i64; 2]) -> OnLine,
+    ) -> Option<OnLine> {
         let c = self.clocks.get(&who).filter(|c| c.idle >= REROUTE)?;
         let on = &runner.controller;
         if waiting(runner.fields.get(&who)).is_some() || on.carrying(who).is_some() {
@@ -1160,12 +1223,13 @@ impl Ladder {
             .filter(|&(n, _, to)| n == node && to == Some(end))
             .map(|(_, aim, _)| aim)
             .or(c.aim)?;
-        let mut by = crate::walk::stall::closers(on, who, node, [p.x, p.z], aim);
+        let mut by = closers(on, who, node, [p.x, p.z], aim);
         // Up to it is nearer than both bodies' radii: with a wall between them they stand farther apart than that.
         let radius = |b: Id| size_of(runner, b).radius_mm() * 1000;
         by.retain(|&(id, _, _)| {
             on.body(id).is_some_and(|b| {
-                town.walks_within(body, b.pose.position, radius(who) + radius(id) - 1)
+                let at = crate::host::near_point(on, b);
+                town.walks_within(body, at, radius(who) + radius(id) - 1)
             })
         });
         Some(by)
@@ -1805,6 +1869,7 @@ impl Ladder {
             if !runs
                 || self.outs.contains(&who)
                 || runner.staying.contains(&who)
+                || self.let_by.contains(&who)
                 || (carried && !held)
             {
                 self.clocks.remove(&who);
@@ -1815,6 +1880,7 @@ impl Ladder {
                 continue;
             };
             let (order, speed, wleg) = (w.order, w.speed, w.leg);
+            let last = wleg + 1 == w.legs.len();
             let p = body.pose.position;
             let gap = len(p, leg.to);
             // The corner its line aims at on the way to this leg's end: the way left goes through it. A route round a
@@ -1828,13 +1894,17 @@ impl Ladder {
                 .filter(|&(n, _, to)| n == node_of(&body) && to == Some(end))
                 .map(|(_, c, _)| c);
             let fresh = Clock::new(wleg, now);
-            let c = self.clocks.entry(who).or_insert(fresh);
+            // Back at the leg's end a reroute led it away from, its clock goes on (#10258): else one led round over a
+            // deck and back to where it had stood would begin again each time, for ever.
+            let left = w.left.iter().find(|l| l.0 == (node_of(&body), leg.to));
+            let next = left.map_or(fresh, |l| l.1.back(wleg, now, here));
+            let c = self.clocks.entry(who).or_insert(next);
             // A new leg, or a queue that moved, starts the clock again.
             let moved = waits
                 .and_then(|(l, _)| town.moved(l))
                 .is_some_and(|m| m > c.at);
             if c.leg != wleg || moved {
-                *c = fresh;
+                *c = if moved { fresh } else { next };
                 c.seen(now, here, aim, end);
                 if let Some(f) = runner.fields.get_mut(&who) {
                     f.remove(&F_SHOULDER);
@@ -1856,24 +1926,37 @@ impl Ladder {
             let idle = c.idle;
             if idle >= END {
                 // E16: the ending names a next step, as every refusal does.
-                let detail = match waits {
-                    Some((l, _)) => format!(
-                        "no progress for {} ms, waiting for {}; {UNREACHABLE_NEXT}",
-                        idle / 1000,
-                        replica::world_model::show(l)
-                    ),
-                    None => format!(
-                        "no progress for {} ms, {} um from its leg's end; {UNREACHABLE_NEXT}",
-                        idle / 1000,
-                        gap
-                    ),
+                let way =
+                    |l: Id| format!("the {} ({})", town.called(l), replica::world_model::show(l));
+                let place = match (waits, leg.link) {
+                    (_, Some(l)) if held => {
+                        format!("waiting for room at the other end of {}", way(l))
+                    }
+                    (Some((l, _)), _) => format!("waiting for your turn at {}", way(l)),
+                    (None, link) => {
+                        let point = match last {
+                            true => "where you were going",
+                            false => "the next point on your way",
+                        };
+                        format!(
+                            "{}.{} m short of {}",
+                            gap / 1_000_000,
+                            gap % 1_000_000 / 100_000,
+                            link.map_or(point.to_owned(), way)
+                        )
+                    }
                 };
+                let detail = format!(
+                    "you came no nearer for {} seconds, {place}; {UNREACHABLE_NEXT}",
+                    idle / SECOND
+                );
                 // #5711: read before the ending drops its ask.
                 let thing = runner.thing_of(who);
                 if self.served
                     && let Some(by) = self.closers(runner, town, who)
                 {
-                    self.closed.insert(order, by);
+                    let placed = self.placed_closers(runner, town, who);
+                    self.closed.insert(order, (by, placed.unwrap_or_default()));
                 }
                 self.end(runner, who, order, "goal-unreachable", detail);
                 if held {
@@ -1921,11 +2004,15 @@ impl Ladder {
             } else if idle >= MAKE_WAY && c.rung < 2 {
                 c.rung = 2;
                 let node = node_of(&body);
-                // A held carry: where it lands is what it waits at (#6263).
+                // A held carry: where it lands is what it waits at (#6263). One at its link's end is held by whoever
+                // stands beyond it, waiting its turn or not (#10258).
                 let far = if held {
                     runner.controller.lands_at(who)
                 } else {
-                    waits.and_then(|(l, _)| town.far_end(l, node, p))
+                    waits
+                        .map(|(l, _)| l)
+                        .or(leg.link.filter(|_| gap <= skills::route::NEAR_LINK))
+                        .and_then(|l| town.far_end(l, node, p))
                 };
                 let way = Way {
                     walker: (who, order, speed),
@@ -1961,10 +2048,11 @@ impl Ladder {
                 if let (false, Some(c), Some(w)) = (
                     self.served,
                     self.clocks.get_mut(&who),
-                    self.walkers.get(&who),
+                    self.walkers.get_mut(&who),
                 ) {
                     c.leg = 0;
                     if w.legs[0].to != leg.to {
+                        w.leaves(node_of(&body), leg.to, *c);
                         c.rerouted();
                     }
                 }
@@ -2014,7 +2102,7 @@ impl Ladder {
 
     /// The one make-way (0.132 A2-3, #6188): each still body in `way`'s way is asked to step aside, and is carried
     /// there by the world by [`way_aside`]'s way, at the walker's speed. A body is in the way within [`NEAR`] of the
-    /// walker on its node, or (a walker waiting at a link, or a held carry) within [`ROOM`] of the far end it waits at.
+    /// walker on its node, or (a walker waiting at a link or at its end, or a held carry) within [`ROOM`] of the far end.
     /// A still body has no walk, no move (none the host keeps in place, [`Runner::in_place`]), no seat, no order to stay,
     /// is not carried and is not walking out. One that holds a running claim (#6940: a hand on what it holds) is never
     /// stepped aside for a walker that does not share that claim, which would take it off its hold; a walk whose
@@ -2422,6 +2510,60 @@ mod tests {
         let at = at.expect("ends with its end moved");
         assert!(n >= 5, "routed again {n} times");
         assert!(at <= 32_000_000, "rerouted every 3 s, ended at {at} µs");
+    }
+
+    /// One walk to one leg's end, `stops` in turn: from so many metres before it freely to so many, held there, and led
+    /// round over a link and back `away` seconds later; from the last it is free all the way. How far from the end its
+    /// order ends, µm, if it does.
+    fn led_round(stops: &[(i64, i64)], away: i64) -> Option<i64> {
+        let end = [0, 0];
+        let mut now = 0;
+        let mut c = Clock::new(0, now);
+        for (k, &(from, to)) in stops.iter().enumerate() {
+            let (mut x, to) = (from * 1_000_000, to * 1_000_000);
+            if k > 0 {
+                now += away * SECOND;
+                c = c.back(0, now, [x, 0]);
+            }
+            let mut rerouted = false;
+            while !rerouted {
+                if x == 0 {
+                    return None;
+                }
+                x = (x - 70_000).max(to);
+                now += TICK;
+                c.seen(now, [x, 0], Some(end), end);
+                if now - c.at >= SECOND {
+                    c.second(now, [x, 0], SPEED);
+                    if c.idle == 0 {
+                        c.rung = 0;
+                    }
+                }
+                if c.idle >= END {
+                    return Some(x);
+                }
+                if c.idle >= REROUTE && c.rung == 0 {
+                    c.rung = 1;
+                    rerouted = true;
+                }
+            }
+        }
+        panic!("the last stretch is free: {stops:?}");
+    }
+
+    /// #10258: a walker led round and back to where it had stood goes on with the time it had stood there, or it would
+    /// begin again each time, for ever; but its way back there is no standing: held twice, then free, it arrives.
+    #[test]
+    fn a_walker_led_round_and_back_arrives_when_free_and_ends_when_held() {
+        for away in [5, 15, 40, 90] {
+            for (first, second) in [(45, 25), (45, 38), (45, 50), (60, 60)] {
+                let free = [(60, 40), (first, 20), (second, 0)];
+                assert_eq!(led_round(&free, away), None, "{free:?}, {away} s round");
+            }
+            // Held at the same place each time: from the second it stands on until its order ends there.
+            let held = [(5, 2), (4, 2), (4, 2)];
+            assert_eq!(led_round(&held, away), Some(2_000_000), "{away} s round");
+        }
     }
 
     /// #4914's long walks, in a served world: the planner's line comes on its third tick, then leads 14 m away from
@@ -2834,5 +2976,122 @@ mod tests {
             if held { on += 1 } else { off += 1 }
         }
         assert!(on > 1000 && off > 1000, "{on} on, {off} off");
+    }
+
+    /// A surface keeps a point (its cells) exactly when `exits::nearest` (every triangle) gives that point back: on the
+    /// ground, off it, within a few µm of edges and corners and of a cell's line, and at the centres of triangles so
+    /// thin that the centre, rounded, lies off them. The nearest point is asked for such a centre and for nothing else.
+    #[test]
+    fn a_surface_keeps_the_points_that_are_their_own_nearest() {
+        let node = Id::new(replica::ids::Scope([7; 16]), 2).unwrap();
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |m: i64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % (2 * m as u64 + 1)) as i64 - m
+        };
+        let mut triangles = vec![
+            [[10_000, 10_000], [22_000, 10_000], [22_000, 22_000]],
+            [[10_000, 10_000], [10_000, 22_000], [22_000, 22_000]],
+            // Ends on a line of cells; of no area.
+            [[-3_000, -3_000], [0, -2_000], [-2_000, 7_000]],
+            [[12_000, 12_000], [14_000, 14_000], [18_000, 18_000]],
+            // With corners and an edge exactly on lines of cells.
+            [[-16_000, 0], [16_000, 0], [0, -16_000]],
+        ];
+        // Two so thin that the rounded centre lies off them, beside one long edge and beside another.
+        let thin = [
+            [[7_502, 33_931], [7_501, 31_310], [7_505, 41_793]],
+            [[2_905, 42_566], [-302, 42_568], [2_904, 42_566]],
+        ];
+        triangles.extend(thin);
+        // A 6 m square of ground moved to (30 m, -20 m) and turned by some degrees, cut in 1 m squares, on whole mm.
+        for turn in [7.0_f64, 30.0, 45.0, 211.0] {
+            let (sin, cos) = turn.to_radians().sin_cos();
+            let at = |x: i32, z: i32| {
+                let (x, z) = (f64::from(x) * 1000.0, f64::from(z) * 1000.0);
+                let c = (x * cos - z * sin, x * sin + z * cos);
+                [30_000 + c.0.round() as i32, -20_000 + c.1.round() as i32]
+            };
+            for (x, z) in (-3..3).flat_map(|x| (-3..3).map(move |z| (x, z))) {
+                let corners = [at(x, z), at(x + 1, z), at(x + 1, z + 1), at(x, z + 1)];
+                triangles.push([corners[0], corners[1], corners[2]]);
+                triangles.push([corners[0], corners[2], corners[3]]);
+            }
+        }
+        // Slivers: 1 mm² or so over some metres, wherever they lie.
+        for _ in 0..400 {
+            let a = [next(15_000) as i32, next(15_000) as i32];
+            let e = [next(4_000) as i32, next(4_000) as i32];
+            let off = [next(1) as i32, next(1) as i32];
+            triangles.push([
+                a,
+                [a[0] + e[0], a[1] + e[1]],
+                [a[0] + 2 * e[0] + off[0], a[1] + 2 * e[1] + off[1]],
+            ]);
+        }
+        let pieces: Vec<_> = triangles
+            .iter()
+            .map(|t| {
+                let vertices: Vec<[i32; 3]> = t.iter().map(|p| [p[0], 0, p[1]]).collect();
+                crate::ground::Piece {
+                    outline: vec![vertices.clone()],
+                    vertices,
+                    triangles: vec![[0, 1, 2]],
+                    ground: Ground::Dry,
+                }
+            })
+            .collect();
+        let surface = crate::mover::Surface::new(node, pieces.clone());
+        let um = |v: i32| i64::from(v) * 1000;
+        let centre =
+            |t: &[[i32; 2]; 3]| [0, 1].map(|k| (um(t[0][k]) + um(t[1][k]) + um(t[2][k])) / 3);
+        let off_theirs = thin.map(|t| centre(&t)).map(|[x, z]| {
+            let at = Vec3::new(x, 0, z);
+            let given = crate::ground::exits::nearest(&pieces, at).map(|(_, p)| p);
+            (surface.holds([x, z]), given == Some(at), surface.keeps(at))
+        });
+        assert_eq!(off_theirs, [(false, true, true); 2], "on, given back, kept");
+        let centres: BTreeSet<[i64; 2]> = triangles.iter().map(centre).collect();
+        let asked = &crate::mover::NEAREST_ASKED;
+        asked.set(0);
+        let mut centres_off = 0;
+        let (mut on, mut off, mut rounded) = (0, 0, 0);
+        for case in 0..20_000 {
+            let t = triangles[next(1 << 40).unsigned_abs() as usize % triangles.len()];
+            let along = |k: usize, i: i64| um(t[0][k]) + (um(t[1][k]) - um(t[0][k])) * i / 10;
+            let (x, z) = match case % 4 {
+                0 => (next(25_000_000), next(25_000_000)),
+                // On an edge or a corner (tenths of a whole number of mm are whole µm), and beside it.
+                1 => {
+                    let i = next(10).abs();
+                    let by = next(1) * next(4);
+                    (along(0, i) + by, along(1, i) + next(1) * by)
+                }
+                // On a line of cells and beside it, along either axis, on the ground's own edges too.
+                2 => {
+                    let line = next(2) * 16_000_000 + next(1) * next(4);
+                    let other = [next(24_000_000), along(1, next(10).abs())][case / 4 % 2];
+                    [(line, other), (other, line)][case / 8 % 2]
+                }
+                _ => centre(&t).into(),
+            };
+            let at = Vec3::new(x, 0, z);
+            let nearest = crate::ground::exits::nearest(&pieces, at).map(|(_, p)| p);
+            let kept = surface.holds([x, z]) || nearest == Some(at);
+            assert_eq!(surface.keeps(at), kept, "{at:?}");
+            rounded += i32::from(kept && !surface.holds([x, z]));
+            centres_off += usize::from(!surface.holds([x, z]) && centres.contains(&[x, z]));
+            if kept { on += 1 } else { off += 1 }
+        }
+        println!("{on} kept, {off} not, {rounded} of those kept only as a rounded centre");
+        assert!(on > 1000 && off > 1000, "{on} kept, {off} not");
+        assert!(rounded > 0, "no rounded centre was met");
+        assert_eq!(
+            asked.get(),
+            centres_off,
+            "the nearest point is asked for a rounded centre only"
+        );
     }
 }

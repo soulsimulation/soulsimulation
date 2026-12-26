@@ -7,8 +7,9 @@ import { terrainColorFor, terrainColorDeferred, GROUND_PALETTES } from './ground
 import { mottleColors } from './playa-mottle.ts';
 
 test('deferred playa colours + mottleColors equal terrainColorFor (float32), other palettes not deferred', () => {
-  for (const p of GROUND_PALETTES) if (p !== 'playa') assert.equal(terrainColorDeferred(p), null, p);
-  const whole = terrainColorFor('playa'), part = terrainColorDeferred('playa')!;
+  for (const p of GROUND_PALETTES) if (p !== 'playa' && p !== 'clay') assert.equal(terrainColorDeferred(p), null, p);
+  for (const palette of ['playa', 'clay']) {
+  const whole = terrainColorFor(palette), part = terrainColorDeferred(palette)!;
   let s = 7; const r = () => ((s = (s * 1103515245 + 12345) >>> 0) / 4294967296);
   const n = 20000, base = -3, rgb = new Float64Array(n * 3), xz = new Float64Array(n * 2), out = new Float32Array(n * 3), want = new Float32Array(n * 3), idx: number[] = [];
   const c = new THREE.Color();
@@ -19,6 +20,7 @@ test('deferred playa colours + mottleColors equal terrainColorFor (float32), oth
     rgb[i * 3] = c.r; rgb[i * 3 + 1] = c.g; rgb[i * 3 + 2] = c.b; out[i * 3] = c.r; out[i * 3 + 1] = c.g; out[i * 3 + 2] = c.b; xz[i * 2] = x; xz[i * 2 + 1] = z;
   }
   assert.ok(idx.length > n / 2 && idx.length < n, `mottled ${idx.length}`);
-  mottleColors(rgb, xz, out, Uint32Array.from(idx));
-  assert.deepEqual(out, want);
+  mottleColors(rgb, xz, out, Uint32Array.from(idx), palette);
+  assert.deepEqual(out, want, palette);
+  }
 });

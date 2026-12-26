@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../mars/viewer/engine/take/types.ts';
-import { pastDoing } from './past-doing.ts';
+import { pastDoing, pastDoingAt } from './past-doing.ts';
 import { doingText } from './place-names.ts';
 import { BEHIND_US, V2Bridge } from './v2-engine/bridge.ts';
 import { loadOf, pastLoad, setCarryPage } from './v2-engine/carry-page.ts';
@@ -13,7 +13,8 @@ import { V2History } from './v2-engine/history.ts';
 import { crewMembers } from './v2-engine/source/carry-fields.ts';
 import { nodeRec } from './v2-engine/history-nodes.ts';
 import { CarriedParts } from './v2-engine/take-parts.ts';
-import { DT, TICK_US } from './v2-engine/takes.ts';
+import { activitiesOf } from './v2-engine/past-activities.ts';
+import { DT, TICK_US, type RecordedChunk } from './v2-engine/takes.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, S = 1_000_000, PART = 500_000;
 type V3 = [number, number, number];
@@ -90,6 +91,34 @@ test('a look back says the same as the page said then, and only what the past ha
   h.stop();
 });
 
+test('#10151: the side card, which has no picture in hand, says at every moment what the label beside the body says', async () => {
+  const h = await past(), from = T0 / TICK_US, ada = { id: 's_1', entityId: '' }, ids = new Set<string>();
+  assert.equal(pastDoingAt(h, { id: 's_1', entityId: 'v2_b_1' }, from + 20, DT), null, 'no past at hand yet: nothing is said');
+  const chunks = await h.chunks(from, from + (END - 2 * S) / TICK_US, 20), heard = new Set<string>();
+  for (let tick = from; tick < chunks.at(-1)!.toTick; tick += 0.7) {
+    const c = chunks.filter((k) => k.fromTick <= tick).at(-1)!, drawn = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities as Record<string, { activity?: string }>;
+    for (const [entityId, e] of Object.entries(drawn)) {
+      const soul = { ...ada, entityId }, said = pastDoingAt(h, soul, tick, DT); ids.add(entityId); heard.add(said!.split(' ')[0]);
+      assert.equal(said, pastDoing(h, soul, e.activity, tick, DT), `${entityId} at tick ${tick - from}`);
+    }
+  }
+  assert.ok(ids.size === 3 && heard.has('Carrying') && heard.has('Holding') && heard.has('Standing'), [...heard].join(', '));
+  assert.equal(pastDoingAt(h, { id: 's_9', entityId: 'v2_b_9' }, from + 20, DT), null, 'a Soul that was not there: nothing is said');
+  assert.equal(pastDoingAt(h, { id: 's_1', entityId: [...ids][0] }, from + 1e6, DT), null, 'a moment the past at hand does not hold');
+  assert.equal(pastDoingAt(null, ada, from, DT), null);
+  // an activity that changes within a recorded second, and a second the record at hand skips
+  const cy = { ...ada, entityId: [...ids].find((e) => e.startsWith('v2_b_3'))! }, one = structuredClone(chunks[0]) as unknown as { fromTick: number; toTick: number; take: Take };
+  one.take.changes = [...one.take.changes.filter((c) => c[1] !== cy.entityId || c[2] !== 'activity'), [0, cy.entityId, 'activity', 'sit'], [12, cy.entityId, 'activity', 'dance']].sort((x, y) => (x[0] as number) - (y[0] as number)) as Take['changes'];
+  const later = { ...one, fromTick: one.toTick + 40, toTick: 2 * one.toTick - one.fromTick + 40 }, next = (c: typeof one, take: object) => ({ fromTick: c.toTick, toTick: 2 * c.toTick - c.fromTick, take: { ...one.take, ...take } as Take });
+  const goes = next(later, { changes: [...one.take.changes, [8, cy.entityId, 'present', false]] }), none = next(goes, { tracks: {}, changes: [] }), activity = activitiesOf([none, later, one, goes] as unknown as RecordedChunk[]), two = { carry: (at: number) => { const c = h.carry(at); return c && { ...c, activity }; } };
+  assert.deepEqual([2, 10, 13, 18].map((k) => pastDoingAt(two, cy, one.fromTick + k, DT)), ['Sitting', 'Sitting', 'Dancing', 'Dancing']);
+  assert.deepEqual([pastDoingAt(two, cy, one.toTick + 20, DT), pastDoingAt(two, cy, later.fromTick + 2, DT)], [null, 'Sitting'], 'in the gap the last thing seen is not said again');
+  assert.deepEqual([5, 10].map((k) => pastDoingAt(two, cy, goes.fromTick + k, DT)), ['Sitting', null], 'gone within the second');
+  const other = { ...ada, entityId: [...ids].find((e) => e !== cy.entityId)! };
+  assert.ok(pastDoingAt(two, other, goes.fromTick + 10, DT)); assert.equal(pastDoingAt(two, other, none.fromTick + 3, DT), null, 'gone from the next one');
+  h.stop();
+});
+
 test('the record of the holds: run out, let go, a crew that is gone, or a record with a fault says nothing; read once for all who ask at a moment', () => {
   const parts = new CarriedParts({ apply: () => {} }), r = parts.recorded;
   const part = (n: number, extra: object) => parts.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, nodes: [], removed: [], samples: [], ...extra } } as never);
@@ -100,7 +129,10 @@ test('the record of the holds: run out, let go, a crew that is gone, or a record
   assert.equal(loadOf(r, 'b.1', T0 + S), null, 'run out');
   part(2, { carryChanges: [{ at: T0 + S, node: 'c.1', grips: grips('souls:carry', T0 + S) }] });
   assert.equal(loadOf(r, 'b.1', T0 + 1.2 * S)?.what, 'frame 1');
-  part(3, { removed: ['c.1'] });
+  part(2, { nodes: [node('c.2', 'w.0', { kind: 'mars:carry_activity@1', crewMembers: members, carryField: 'valid' }), node('f.2', 'c.2', { kind: 'mars:rack_upright@1', placeName: 'frame 2' })],
+    carryChanges: [{ at: T0 + 1.3 * S, node: 'c.2', grips: { ...grips('souls:carry', T0 + 1.3 * S), crew: 'c.2', load: 'f.2' } }] });
+  assert.deepEqual([loadOf(r, 'b.1', T0 + 1.2 * S)?.what, loadOf(r, 'b.1', T0 + 1.4 * S)?.what], ['frame 1', 'frame 2'], 'of two crews that name one body, the newer hold');
+  part(3, { removed: ['c.1', 'c.2'] });
   assert.deepEqual([loadOf(r, 'b.1', T0 + 1.2 * S)?.what, loadOf(r, 'b.1', T0 + 1.6 * S)], ['frame 1', null], 'the crew is gone');
   r.error = 'fault';
   part(4, {});
@@ -116,6 +148,7 @@ test('the words: alone, for nothing built, a thing without a name; a sentence an
   assert.equal(doingOf(n, [], T0, true, undefined, 'idle', undefined, load), 'speaking');
   assert.equal(doingOf(n, [], T0, false, { at: T0, word: 'zombie' }, 'idle', undefined, load), 'zombie');
   assert.equal(doingOf(n, [], T0, false, undefined, 'look-around', undefined, load), 'holding frame 1');
+  assert.match(doingOf(n, [], T0, false, undefined, 'ride', 5, load), /^aboard/, 'waiting for a ride it is about to take is said first');
   assert.equal(doingText('holding frame 1', 'look-around', 's_1'), 'Holding frame 1', 'what the body does beside it is not said over it');
 });
 

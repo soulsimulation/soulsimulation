@@ -4,7 +4,7 @@ import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { addresses, runArgs, stockFor, stopWorld, WORLD } from './world.mjs';
+import { addresses, mapFor, runArgs, stockFor, stopWorld, WORLD } from './world.mjs';
 import { lastJson, pairArgs, seatEnv } from './seat.mjs';
 import { noOldServer } from './smoke.mjs';
 import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed, localCreate, pinnedClient } from './old-page.mjs';
@@ -45,6 +45,20 @@ test('run.sh is given its port, folder and facts, and its programs are where its
   assert.equal(a.page, `http://127.0.0.1:7400/w/${WORLD}/`);
   assert.equal(a.directory, 'http://127.0.0.1:7401');
   assert.equal(a.gateway, 'ws://127.0.0.1:7402/v2/ws');
+});
+
+test('#10339: a copy of Eden with things added, under another name, has Eden\'s map and stock; another template has none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'eden-copy-'));
+  try {
+    writeFileSync(join(dir, 'eden-two-cups.json'), JSON.stringify({ schema: 'genesis/1', name: 'Eden 2026', batches: [] }));
+    writeFileSync(join(dir, 'camp.json'), JSON.stringify({ schema: 'genesis/1', name: 'A camp', batches: [] }));
+    for (const [of, file] of [[mapFor, 'map.json'], [stockFor, 'stock.json']]) {
+      assert.equal(of(join(dir, 'eden-two-cups.json'), '/r'), `/r/content/worlds/eden/${file}`);
+      assert.equal(of(join(dir, 'camp.json'), '/r'), null);
+      assert.equal(of(join(dir, 'none.json'), '/r'), null);
+      assert.equal(of(null, '/r'), null);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a seat pairs as the e2e test pairs, with only the client in its environment', () => {

@@ -2286,6 +2286,90 @@ fn i10094_a_newer_approval_for_the_same_world_replaces_the_older_by_any_of_its_n
     }
 }
 
+/// One creator paired in garden and in forest, collected in `order`: the store, garden's owner and tokens file, the
+/// creator's grant, and each world's `(world, daemon's secret, token)`.
+#[allow(clippy::type_complexity)]
+fn creator_paired_in(
+    order: [&'static str; 2],
+) -> (
+    Pairing,
+    Answer,
+    PathBuf,
+    String,
+    [(&'static str, String, String); 2],
+) {
+    use replica::ids::{Id, Scope};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = std::sync::Arc::new(std::sync::RwLock::new(owned_by(Some(a), 0)));
+    let file = two_worlds(&mut p, garden.clone(), None);
+    let grant = p
+        .authority(Some("garden"))
+        .unwrap()
+        .unwrap()
+        .creator_grant();
+    p.register(&grant, "acct_owner").unwrap();
+    let paired = order.map(|world| {
+        let secret = creator_approved(&p, &grant, world, T0);
+        let Poll::Token { token, .. } = p.poll(&secret, T0 + 10) else {
+            panic!("{world}'s approval collects")
+        };
+        (world, secret, token)
+    });
+    (p, garden, file, grant, paired)
+}
+
+#[test]
+fn i10094_a_world_handed_over_ends_its_old_creators_token_there_and_in_no_other_world() {
+    use replica::ids::{Id, Scope};
+    // Whichever of the two was collected last.
+    for order in [["garden", "forest"], ["forest", "garden"]] {
+        let (p, garden, file, grant, paired) = creator_paired_in(order);
+        hand_over(&p, &garden, Id::new(Scope([2; 16]), 0).unwrap());
+        // Both answers were lost and are asked for again: the world still theirs answers, the one given away does not.
+        for (world, secret, token) in paired {
+            let again = p.poll(&secret, T0 + 20);
+            if world == "forest" {
+                assert_eq!(
+                    again,
+                    Poll::Token {
+                        token,
+                        grant: grant.clone()
+                    },
+                    "{order:?}"
+                );
+            } else {
+                assert_eq!(again, Poll::Refused("delivered".into(), None), "{order:?}");
+                let text = std::fs::read_to_string(&file).unwrap();
+                assert!(!text.contains(&to_hex(&sha256(token.as_bytes()))), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn i10094_the_token_of_a_world_handed_over_is_nobodys_and_the_other_worlds_is_known_as_before() {
+    use replica::ids::{Id, Scope};
+    for order in [["garden", "forest"], ["forest", "garden"]] {
+        let (p, garden, _, grant, paired) = creator_paired_in(order);
+        let token = |of: &str| &paired.iter().find(|(world, ..)| *world == of).unwrap().2;
+        // What the directory's own requests make of a token: the creator's (a world's welcome), and a Soul's.
+        let known = |token: &str| (p.creator_by_token(token), p.token_owner(token));
+        let before = known(token("forest"));
+        assert_eq!(before.0, Ok(Some(grant.clone())));
+        assert_eq!(known(token("garden")).0, Ok(Some(grant.clone())));
+        hand_over(&p, &garden, Id::new(Scope([2; 16]), 0).unwrap());
+        assert_eq!(
+            known(token("garden")),
+            (Ok(None), Err("unknown-token")),
+            "{order:?}"
+        );
+        assert_eq!(known(token("forest")), before, "{order:?}");
+        let device = p.soul_of(&grant).unwrap().unwrap().1;
+        assert_eq!(device.is_some(), order[1] == "forest", "{order:?}");
+    }
+}
+
 #[test]
 fn a_handoff_between_a_passs_owner_read_and_its_write_is_never_written_over() {
     use replica::ids::{Id, Scope};
@@ -2717,6 +2801,7 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
             dir: "hello-hamlet".into(),
             lineage: [0xe0; 16],
             zone,
+            hash: format!("1220{}", "e0".repeat(32)),
         },
     );
     let worlds = Worlds::new(
@@ -2985,6 +3070,7 @@ fn a_created_world_names_its_creator_in_its_tokens_file_once_placed() {
             dir: "hello-hamlet".into(),
             lineage: [0xe0; 16],
             zone,
+            hash: format!("1220{}", "e0".repeat(32)),
         },
     );
     // The placement, as place-created-world.mjs runs it: the fork's tokens file (no marker) and the registry row, both

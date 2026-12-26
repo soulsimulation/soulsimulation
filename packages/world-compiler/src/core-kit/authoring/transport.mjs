@@ -1,5 +1,7 @@
 // Transport (L4): cart, bicycle, car, rowing boat, sailboat, balloon, rail wagon, canoe. Things that
 // move carry `route` (follow a path ref at a speed) or hover/sway; boats float. Front +z.
+import { readFileSync } from 'node:fs';
+import { shapeInMetres } from '../../../../../tools/entry/look.mjs';
 import { box, cap, cbox, cone, cyl, kitDef, lathe, limb, rbox, seat, sph, tor } from './dsl.mjs';
 
 const WOOD = '#9a6b46', DWOOD = '#6e4a30', TYRE = '#262626', STEEL = '#7d8783';
@@ -8,6 +10,9 @@ const wheel = (x, y, z, r, w, c = 'tyre', seg = 10) => cyl([x, y, z], r, w, c, {
 // an open hull: outer skin up to the gunwale, then back down the inside to a floor (so you see into it)
 const hull = (L, W, D, c) => lathe([0, 0, 0], [[0, 0], [0.32, 0.02], [0.46, D * 0.6], [0.5, D], [0.45, D], [0.41, D * 0.6], [0.28, D * 0.22], [0, D * 0.2]], c, { seg: 12, scale: [W, 1, L] });
 
+// #4932: the bicycle's parts (its cranks, pedals, hubs and spokes among them) are its kind entry's own, read here so there is one list
+const BICYCLE = shapeInMetres(JSON.parse(readFileSync(new URL('../../../../../content/kinds/vehicles/bicycle.json', import.meta.url), 'utf8')).looks.shape);
+
 const ROUTE = { route: { speed: 2, loop: true, altitude: 0 } };
 export default [
   veh('cart', 'A two-wheeled wooden hand cart for hauling goods (a container).', ['cart', 'market', 'farm'],
@@ -15,10 +20,7 @@ export default [
       wheel(-0.64, 0.42, 0.1, 0.42, 0.08, 'rim', 12), wheel(0.64, 0.42, 0.1, 0.42, 0.08, 'rim', 12), box([-0.3, 0.6, 1.2], [0.05, 0.05, 1.1], 'dark'), box([0.3, 0.6, 1.2], [0.05, 0.05, 1.1], 'dark'), cyl([0, 0.42, 0.1], 0.04, 1.3, 'dark', { roll: Math.PI / 2, seg: 5 })],
     { wood: '#a47a4c', rim: DWOOD, dark: DWOOD }, { components: { container: { capacity: 8 } } }),
   veh('bicycle', 'A city bicycle with a basket (parked; carryable by two hands).', ['bicycle', 'bike'],
-    [tor([0, 0.33, -0.52], 0.32, 0.025, 'tyre', { yaw: Math.PI / 2, seg: 14 }), tor([0, 0.33, 0.52], 0.32, 0.025, 'tyre', { yaw: Math.PI / 2, seg: 14 }),
-      limb([0, 0.33, -0.52], [0, 0.72, -0.15], 0.02, 'frame', { kind: 'cyl', seg: 5 }), limb([0, 0.72, -0.15], [0, 0.75, 0.38], 0.02, 'frame', { kind: 'cyl', seg: 5 }), limb([0, 0.33, -0.05], [0, 0.75, 0.38], 0.02, 'frame', { kind: 'cyl', seg: 5 }), limb([0, 0.33, -0.05], [0, 0.72, -0.15], 0.02, 'frame', { kind: 'cyl', seg: 5 }), limb([0, 0.33, -0.52], [0, 0.33, -0.05], 0.018, 'frame', { kind: 'cyl', seg: 5 }),
-      limb([0, 0.33, 0.52], [0, 0.95, 0.42], 0.02, 'frame', { kind: 'cyl', seg: 5 }), cyl([0, 0.95, 0.42], 0.018, 0.5, 'dark', { roll: Math.PI / 2, seg: 5 }), cap([0, 0.8, -0.2], 0.05, 0.14, 'dark', { pitch: Math.PI / 2, seg: 5 }), cbox([0, 0.88, 0.62], [0.32, 0.2, 0.24], 'basket')],
-    { tyre: TYRE, frame: '#3f7f86', dark: '#2b2b2b', basket: '#c9a77a' }, { components: { carryable: { mass: 14, grips: 2 } } }),
+    BICYCLE.shapes, BICYCLE.palette, { round: BICYCLE.round, components: { carryable: { mass: 14, grips: 2 } } }),
   veh('car', 'A small rounded hatchback car (route: drives a loop along a road ref).', ['car', 'road', 'moving'],
     [rbox([0, 0.5, 0], [1.6, 0.55, 3.6], 'body', { round: 0.18 }), rbox([0, 0.98, -0.25], [1.42, 0.5, 2.0], 'body', { round: 0.2 }), rbox([0, 0.99, -0.25], [1.44, 0.36, 1.8], 'glass', { round: 0.12, material: 'glass' }),
       ...[[-0.72, 1.15], [0.72, 1.15], [-0.72, -1.15], [0.72, -1.15]].map(([x, z]) => wheel(x, 0.32, z, 0.32, 0.22, 'tyre', 10)), ...[-0.5, 0.5].map((x) => sph([x, 0.6, 1.79], 0.11, 'lamp', { scale: [1, 0.7, 0.4], seg: 5, glow: 0.6 })), box([0, 0.38, 1.81], [1.2, 0.12, 0.04], 'trim'), box([0, 0.38, -1.81], [1.2, 0.12, 0.04], 'trim')],
@@ -41,4 +43,12 @@ export default [
   veh('rail-wagon', 'A rail wagon (open goods car) on four wheels; rolls along a rail path ref.', ['rail', 'train', 'wagon', 'moving'],
     [cbox([0, 0.95, 0], [1.6, 0.9, 3.4], 'body'), box([0, 1.42, 0], [1.66, 0.06, 3.46], 'trim'), cbox([0, 0.45, 0], [1.2, 0.18, 3.6], 'chassis'), ...[[-0.6, 1.1], [0.6, 1.1], [-0.6, -1.1], [0.6, -1.1]].map(([x, z]) => wheel(x, 0.35, z, 0.35, 0.12, 'wheel', 10)), sph([0, 0.45, 1.9], 0.12, 'chassis', { seg: 5 }), sph([0, 0.45, -1.9], 0.12, 'chassis', { seg: 5 })],
     { body: '#3f6b4f', trim: '#c9b26b', chassis: '#2b2b2b', wheel: '#4a4f4d' }, { components: { carrier: { seats: 6 }, container: { capacity: 30 }, ...ROUTE } }),
+  // #10182: the wagon as one that carries riders: low open sides with a gap where one steps in and six seats to sit on,
+  // instead of a solid body up to its rim. Outline, wheels and places are the first one's.
+  { ...veh('rail-wagon', 'An open rail wagon with six seats on four wheels, its sides low and open in the middle where one gets in; coupled behind a locomotive it goes along the railway.', ['rail', 'train', 'wagon', 'moving'],
+    [cbox([0, 0.45, 0], [1.56, 0.12, 3.6], 'chassis', { collide: true }), ...[-0.77, 0.77].flatMap((x) => [-1.09, 1.09].flatMap((z) => [box([x, 0.76, z], [0.06, 0.5, 1.26], 'body'), box([x, 1.03, z], [0.1, 0.05, 1.3], 'trim')])),
+      ...[-1.7, 1.7].flatMap((z) => [box([0, 0.98, z], [1.6, 0.94, 0.06], 'body'), box([0, 1.42, z], [1.66, 0.06, 0.1], 'trim')]),
+      ...[-1.2, 0, 1.2].flatMap((z) => [-0.45, 0.45].flatMap((x) => [cbox([x, 0.66, z], [0.5, 0.08, 0.42], 'seat'), box([x, 0.565, z], [0.4, 0.11, 0.06], 'chassis')])),
+      ...[[-0.6, 1.1], [0.6, 1.1], [-0.6, -1.1], [0.6, -1.1]].map(([x, z]) => wheel(x, 0.35, z, 0.35, 0.12, 'wheel', 10)), sph([0, 0.45, 1.9], 0.12, 'chassis', { seg: 5 }), sph([0, 0.45, -1.9], 0.12, 'chassis', { seg: 5 })],
+    { body: '#3f6b4f', trim: '#c9b26b', chassis: '#2b2b2b', wheel: '#4a4f4d', seat: '#8a5a3a' }, { components: { carrier: { seats: 6 }, container: { capacity: 30 } } }), version: 2 },
 ];

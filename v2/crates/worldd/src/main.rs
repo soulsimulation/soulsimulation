@@ -18,6 +18,7 @@ mod serve;
 mod sleep;
 mod stopped;
 mod time_zone;
+mod turning;
 mod watchdog;
 
 /// M3 (#5483): the world's allocator is jemalloc, which gives freed memory back by itself. A busy world keeps freeing,
@@ -53,12 +54,16 @@ fn main() {
         Some("gateway-link") => std::process::exit(gateway_link::run(&args)),
         Some("fork") => std::process::exit(fork::run(&args)),
         // A real world from its folder, behind the gateway (C1, #3365); `seed` makes the folder.
-        Some("serve") => std::process::exit(serve::run(&args)),
+        Some("serve") => worldd::said::exit(serve::run(&args), Vec::new()),
         Some("seed") => std::process::exit(serve::seed(&args)),
         // Where a world's joining Souls arrive: a place its facts name.
         Some("arrival") => std::process::exit(serve::set_arrival(&args)),
+        // How fast a walk, a jog and a run go in a world (#8641).
+        Some("pace") => std::process::exit(worldd::paces::run(&args)),
         // A running world's entries brought up to a release's (`entries_upgrade`), by the release's move.
         Some("entries") => std::process::exit(entries_upgrade::run(&args)),
+        // How a world keeps its tiles, and the ask to turn one made before blocks (#10197).
+        Some("tiles") => std::process::exit(turning::run(&args)),
         // One person's words taken out of what a stopped world serves (W7, #2826).
         Some("remove-words") => std::process::exit(worldd::removal::run(&args)),
         // The schemas this build reads and writes, by hash (T6), which a rollback compares (O7, #2804).
@@ -66,9 +71,11 @@ fn main() {
             let h = replica::effects::schema_hash();
             println!("reads {h}\nwrites {h}");
             // #9486: the public stream's baseline formats, which a rollback says aloud and never refuses on.
-            use replica::stream::public::{FORMAT, PACKED_FORMAT, PLAIN_FORMAT};
+            // The last only for a world of large ground (#10197), made since its own checkpoint format.
+            use replica::stream::public::{FAR_FORMAT, FORMAT, PACKED_FORMAT, PLAIN_FORMAT};
             println!(
-                "stream-reads {PLAIN_FORMAT} {PACKED_FORMAT} {FORMAT}\nstream-writes {FORMAT}"
+                "stream-reads {PLAIN_FORMAT} {PACKED_FORMAT} {FORMAT} {FAR_FORMAT}\n\
+                 stream-writes {FORMAT} {FAR_FORMAT}"
             );
             // #9726: what a world's folder keeps beside its records, which a rollback asks too: one line a format.
             for (part, format) in [
@@ -77,8 +84,17 @@ fn main() {
                 ("cut", sim::log::compact::FORMAT),
                 ("log", sim::log::FORMAT),
             ] {
-                println!("kept-reads {part} {format}\nkept-writes {part} {format}");
+                // Every format up to it is read: each so far only added to the one before.
+                for read in 1..=format {
+                    println!("kept-reads {part} {read}");
+                }
+                println!("kept-writes {part} {format}");
             }
+            // #10197: a world turned to blocks since it was made, which the first builds with blocks do not know.
+            let turned = supervisor::tiles::TURNED_KEPT;
+            println!("kept-reads {turned}\nkept-writes {turned}");
+            // #10197: that it can turn a world made before its tiles were kept in blocks, when asked to.
+            println!("{}", supervisor::tiles::SAYS);
         }
         _ => std::process::exit(watchdog::run(&args)),
     }

@@ -7,7 +7,10 @@ import type { CarryChange, CarryGrips, CrewMember } from './carry-record.ts';
 import type { Happened } from './sound-record.ts';
 import type { SkyFields } from './sky-record.ts';
 import type { DefaultFamily } from './family-record.ts';
+import type { SheetName } from './far-ground.ts';
 import type { Fields } from './kinds-state.ts';
+import type { MovedRows, Roam } from './moving.ts';
+import type { Change } from './early-rows.ts';
 
 /** One node as the page needs it, read from R1's replica after a part. */
 export type NodeRec = {
@@ -61,9 +64,17 @@ export type NodeRec = {
   waterLevel?: number;
   /** Scale in parts per million (field 23). */
   scale?: number;
+  /** A place whose outline is the world's bounds, once a creator has added land. */
+  bounds?: true;
   /** The open ground's terrain tiles: side mm (field 24) and `[tx, tz, heights, classes]` (field 25). */
   tileSize?: number;
   tiles?: [number, number, Uint8Array, Uint8Array][];
+  /** Which of them (`tx,tz`) are other than the page was last given; absent where all may be. */
+  tilesChanged?: string[];
+  /** #10197: in a large world, in place of `tiles`, the names of its ground's sheets (far-ground.ts, which reads them). */
+  far?: SheetName[];
+  /** With `far`: the box the ground covers, `[x0, z0, x1, z1]` m, known before any sheet is here. */
+  farBox?: number[];
   /** A body's public name and one-line description (fields 30, 31, by reference; V1b), null while unknown. */
   name?: string | null;
   description?: string | null;
@@ -89,6 +100,10 @@ export type NodeRec = {
   /** A moving node's course (field 80, `replica::schedule::F_COURSE`), its value's canonical bytes, for the replica's
    *  `courseAt` (#3603). */
   course?: Uint8Array;
+  /** #4932: its course says its headings: it is turned as it goes, and whoever sits in it stays seated. */
+  turns?: true;
+  /** #10179: the walk of a thing the world itself moves (fields 112, 113), for the replica's `roamAt` (moving.ts). */
+  roam?: Roam;
   /** N14: the courses of a ride's seats that move with their cabins (field 88, `replica::schedule::F_SEAT_COURSES`), by
    *  slot, each its value's canonical bytes for `courseAt`: the slot's point in the thing's frame. */
   seats?: Record<number, Uint8Array>;
@@ -171,14 +186,18 @@ export type PartRec = { number: number; from: number; to: number; nodes: NodeRec
   /** #5584: the samples, in this part, of the drawn nodes it removed (`samples` has none of theirs), in entry order; absent
    *  when there are none. Only the carry recording reads them: a load's way down with a crew that goes as it lands. */
   removedSamples?: SampleRec[];
+  /** What is drawn over it of the newest edit of this page's own creator, whose part has not come (early-rows.ts). */
+  early?: Change;
   /** K4 (0.135): where each node on a course is over the part (../course-samples.ts). */
   courses?: Record<string, number[]>;
   /** First-day round 4: when each still node on a course moves on, world µs (../course-samples.ts `courseLeaves`). */
-  leaves?: Record<string, number> };
+  leaves?: Record<string, number>;
+  /** #10179: where each thing the world itself moves is over the part, and a little past it (moving.ts). */
+  moved?: MovedRows };
 
 /** The COMPLETE currently drawable public state, including no opaque-frame descendants. A new source/worker
  * cannot know the caller's previous nodes. No invented part time, effects, events or motion. */
-export type SnapshotRec = { nodes: NodeRec[]; removed: string[] };
+export type SnapshotRec = { nodes: NodeRec[]; removed: string[]; early?: Change };
 
 /** Reconcile a full snapshot against the actual caller's retained state, including a history/live/source restart. */
 export function reconcileSnapshot(previous: Iterable<string>, snapshot: SnapshotRec): SnapshotRec {

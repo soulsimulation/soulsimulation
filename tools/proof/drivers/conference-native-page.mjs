@@ -107,7 +107,7 @@ export async function conferencePublicLecture({ paths, recipe, nativeLecture }) 
   } else player = new StreamPlayer(header);
   try {
     let parts = 0;
-    while (Number(player.next()) <= pointer.newest) {
+    while (Number(player.next()) <= (pointer.newest ?? -1)) {   // none yet: a new world's baseline holds all of it
       assert(++parts <= 2048, 'conference identity public catch-up bound exceeded');
       player.play(read(file(String(player.next()))));
     }

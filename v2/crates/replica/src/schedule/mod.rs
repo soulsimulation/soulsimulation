@@ -21,6 +21,7 @@
 //! Not here: reminders (the world never schedules for a mind), posting and interest (`sim::calendar`), the
 //! calendar's page, any start time or condition on an intent.
 
+pub mod calls;
 pub mod course;
 #[cfg(test)]
 mod tests;

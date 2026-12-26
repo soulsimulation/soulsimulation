@@ -58,6 +58,7 @@ const RESERVED: &[Reserved] = &[
     r(crate::host::F_LINE, "host::F_LINE", On::Body),
     r(crate::host::F_GIVES_WAY, "host::F_GIVES_WAY", On::Body),
     r(crate::walk::F_MANNER, "walk::F_MANNER", On::Body),
+    r(crate::host::F_LETS_BY, "host::F_LETS_BY", On::Body),
     r(crate::sky::F_DAY_S, "sky::F_DAY_S", On::World),
     r(crate::sky::F_CIVIL_ORIGIN, "sky::F_CIVIL_ORIGIN", On::World),
     r(crate::sky::F_OFFSETS, "sky::F_OFFSETS", On::World),
@@ -88,6 +89,9 @@ const RESERVED: &[Reserved] = &[
     r(crate::sky::F_WEATHER_NEXT, "sky::F_WEATHER_NEXT", On::World),
     r(crate::arrival::F_ARRIVAL, "arrival::F_ARRIVAL", On::World),
     r(crate::arrival::F_POINT, "arrival::F_POINT", On::World),
+    // #8641: a world's own paces, on its root, written by the world alone. Kept on things too, so no kind's state
+    // takes the number.
+    r(crate::paces::F_PACES, "paces::F_PACES", On::Thing),
     r(crate::schedule::F_COURSE, "schedule::F_COURSE", On::Thing),
     r(crate::schedule::F_HOURS, "schedule::F_HOURS", On::Thing),
     r(crate::schedule::F_PLACE, "schedule::F_PLACE", On::Thing),
@@ -128,6 +132,16 @@ const RESERVED: &[Reserved] = &[
         "kinds::defined::F_UNDER_OPEN",
         On::Thing,
     ),
+    // #10179: the walk of a thing the world itself moves, and its last change.
+    r(crate::roam::F_ROAM, "roam::F_ROAM", On::Thing),
+    r(crate::roam::F_ROAM_NOW, "roam::F_ROAM_NOW", On::Thing),
+    r(
+        crate::schedule::calls::F_CALLS,
+        "schedule::calls::F_CALLS",
+        On::Thing,
+    ),
+    // #4932: a way that is a road, and how it is driven.
+    r(crate::road::F_ROAD, "road::F_ROAD", On::Thing),
     r(140, "edit::claims F_DISTRICTS (#3879)", On::Place),
     r(141, "edit::claims F_CLAIMS (#3879)", On::Place),
     r(142, "F_ZONES (#3913)", On::Place),
@@ -143,6 +157,9 @@ const RESERVED: &[Reserved] = &[
         "bodies::F_DEFAULT_FAMILY",
         On::Thing,
     ),
+    // #10197: a world made before its tiles were kept in blocks, turned since; on its root, written by the world alone.
+    // Kept on things too, as the one above.
+    r(crate::tree::F_IN_BLOCKS, "tree::F_IN_BLOCKS", On::Thing),
 ];
 
 /// A thing's words, as a creator's naming pass sets them: its title (the import's name field, 4), its other names
@@ -180,8 +197,8 @@ pub fn on_things(n: u64) -> Option<&'static Reserved> {
     RESERVED.iter().find(|f| f.n == n && f.on == On::Thing)
 }
 
-/// The root fields only the world writes (#6723): an edit that sets one, or creates a node holding it, is refused
-/// with the refusal's name and words. `None` for every other field.
+/// The fields only the world writes, on its root (#6723) and on a thing it moves itself (#10179): an edit that sets one,
+/// or creates a node holding it, is refused with the refusal's name and words. `None` for every other field.
 pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
     match field {
         crate::bodies::F_DEFAULT_FAMILY => Some((
@@ -191,6 +208,18 @@ pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
         crate::arrival::F_POINT => Some((
             crate::arrival::POINT_REFUSED,
             "where the world's host puts new Souls is written only by the world",
+        )),
+        crate::paces::F_PACES => Some((
+            crate::paces::REFUSED,
+            "how fast a walk, a jog and a run go is set by the world's host (`worldd pace`), from the next start",
+        )),
+        crate::roam::F_ROAM | crate::roam::F_ROAM_NOW => Some((
+            crate::roam::WORLD_ONLY,
+            "where a thing the world moves itself walks is written only by the world",
+        )),
+        crate::tree::F_IN_BLOCKS => Some((
+            crate::tree::IN_BLOCKS_REFUSED,
+            "whether the world keeps its tiles in blocks is written only by the world",
         )),
         _ => None,
     }

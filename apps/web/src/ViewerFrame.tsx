@@ -1,5 +1,6 @@
 import {NavbarMenu} from './NavbarMenu.tsx';
 import {FullscreenToggle} from './FullscreenToggle.tsx';
+import {ConversationChoice} from './Subtitles.tsx';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import {ImportCredits} from './ImportCredits.tsx';
 import { createPortal } from 'react-dom';
@@ -13,17 +14,19 @@ import { ArrivalLag, arrivalCatching } from './arrival-catching.ts';
 import { ArrivalLight } from './ArrivalLight.tsx';
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
 import { assetBytes } from './asset-bytes.ts';
-import { momentAgo, momentClock, momentDay } from './moment-clock.ts';
+import { asItWasAt, momentClock } from './moment-clock.ts';
 import { subscribeWorldZone, worldZone } from './world-zone.ts';
 import { arrivalGate } from './gen-mesh/lazy-assets.ts';
 import { TouchHints } from './touch/hints.tsx';
-import { playSpeed, setPlaySpeed, v2History } from './v2-engine/history.ts';
+import { v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
-import { landingNow, momentLink, momentTick } from './v2-engine/moment-link.ts';
-import { MomentLinkButton } from './MomentLinkButton.tsx';
+import { landingNow, momentTick } from './v2-engine/moment-link.ts';
+import { TimePanel } from './TimePanel.tsx';
 import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
 const landingMoment = typeof location === 'undefined' ? null : momentTick(location.hash);
+/** A world time later than this (2001) is a real date: a world made on the page counts from its own beginning. */
+const REAL_CLOCK_US = 1e15;
 const landingPlace = typeof location === 'undefined' ? null : linkPlace(location.search);
 
 /** Edge overlays are measured against World's actual viewport, never the window. */
@@ -135,31 +138,6 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
     const id = setTimeout(() => { if (seeked) sayLinkNote(LINK_NOTES.noHistory); setLanding(false); }, seeked ? 2000 : 60_000);
     return () => clearTimeout(id);
   }, [landing, seeked, state?.presentation]);
-  // K3: a moved world plays from its first moment, at a chosen speed, with a scrub bar over everything since
-  const [firstTick, setFirstTick] = useState<number | null>(null), [speed, setSpeed] = useState(playSpeed), [scrub, setScrub] = useState<number | null>(null);
-  // a drag shows where it is going and goes there when let go, or after 0.6 s still (keys, and a release the bar never hears)
-  const scrubTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scrubTo = (v: number) => { if (scrubTimer.current) clearTimeout(scrubTimer.current); scrubTimer.current = null; setScrub(null); void handle?.seek(v); };
-  const scrubbing = (v: number) => { setScrub(v); if (scrubTimer.current) clearTimeout(scrubTimer.current); scrubTimer.current = setTimeout(() => scrubTo(v), 600); };
-  useEffect(() => () => { if (scrubTimer.current) clearTimeout(scrubTimer.current); }, []);
-  const fromStart = async () => {
-    const h = v2History(), now = state?.shownTick;
-    if (!h || now == null) return;
-    const us = firstTick !== null ? firstTick * TICK_US : await h.first(now * TICK_US).catch(() => null);
-    if (us === null) return;
-    setFirstTick(Math.floor(us / TICK_US));
-    void handle?.seek(Math.floor(us / TICK_US));
-  };
-  // the scrub bar's left end (the world's first moment), looked up once the time panel opens or a recording plays
-  const shown = state?.shownTick != null;
-  useEffect(() => { if ((hourOpen || state?.presentation === 'history') && firstTick === null && state?.shownTick != null) void v2History()?.first(state.shownTick * TICK_US).then((us) => { if (us !== null) setFirstTick(Math.floor(us / TICK_US)); }).catch(() => {}); }, [hourOpen, state?.presentation, firstTick, shown]);
-  // #3358: the panel open, what Back 1 min and From the start would read is read ahead (history.ts prepare)
-  useEffect(() => {
-    const h = v2History(), now = state?.shownTick;
-    if (!hourOpen || !h || now == null) return;
-    void h.prepare(now - 60e6 / TICK_US, now).catch(() => {});
-    void h.first(now * TICK_US).then((us) => (us === null ? undefined : h.prepare(Math.floor(us / TICK_US), now))).catch(() => {});
-  }, [hourOpen]);
   const help = useRef<HTMLDivElement>(null);
   const unavailable = !!state?.unavailableReason;
   const current = state?.shownTick != null && !state.loading && !unavailable;
@@ -204,7 +182,8 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   // P7 lever D: a phone's new world drawn before the live data came: only the nearest assets still hold the card
   const early = useSyncExternalStore(earlyArrival.subscribe, earlyArrival.shown, earlyArrival.shown);
   if (early) drawnOnce.current = true;
-  const card = ((!early && (arriving || preparing)) || assetsNear) && initial?.stage !== 'failed';
+  const others = !early && (arriving || preparing), card = (others || assetsNear) && initial?.stage !== 'failed';
+  useEffect(() => { if (!others) arrivalGate.ready(); }, [others]);   // #10759: from here on the card waits for models placed later, for a short while only
   // P7d: a world already drawn before this page part came shows no light (index.html's boot light finishes that arrival).
   // #1166: the light plays once; it never returns over a world it has dissolved into.
   const [arrivalShown, setArrivalShown] = useState(() => !earlyArrival.shown());
@@ -227,7 +206,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
     : arriving || state!.loading ? 'Loading…'
     : lost ? 'Reconnecting…'
     : settledReason ? heldLabel(settledReason)
-    : state!.presentation === 'history' ? 'Recorded' : 'Live';
+    : state!.presentation === 'history' ? 'Earlier' : 'Live';
   // #892: a glide to a Soul (flyToSoul) is Follow on its way, not your camera (no "Free" flash between two Souls)
   const kind = state?.cameraMode === 'follow' || state?.flyingTo ? 'follow' : state?.cameraMode === 'manual' ? 'yours' : 'broadcast';
   // Touch gestures on phones/tablets, read when the help is shown (the window may have been resized since).
@@ -256,17 +235,20 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   const toBroadcast = () => { setCameraNote(''); requestBroadcast(); handle?.setCameraMode('broadcast'); };
   const yourCamera = () => { setCameraNote(''); if (handle?.setManualNavigation) handle.setManualNavigation('orbit'); else handle?.setCameraMode('manual'); };
   // VF3 (Gene): the status and the camera chip live in the top bar (Shell's slots); nothing sits at the bottom of the screen.
-  // Gene (24 Nov): the top bar holds ONE time control, the pill ("● Live", or "● Recorded · <clock of the moment shown>").
-  // Everything else about time is in the panel it opens: the one clock, Back 1 min, Pause/Play, speed, the scrub bar,
-  // From the start, Link to this moment and Return to live. The old time-of-day preview (a second, view-only clock) is gone.
-  const v2 = !!v2History();
+  // Gene (24 Nov): the top bar holds ONE time control, the pill ("● Live", or "● Earlier · <clock of the moment shown>").
+  // Everything else about time is in the panel it opens (TimePanel.tsx).
+  const v2 = !!v2History(), liveAt = useRef<{ us: number; at: number } | null>(null);
   const shownTick = state?.shownTick ?? null;
   const recorded = state?.presentation === 'history';
   // a moved world's tick is world time in µs since the epoch: its clock is the real time of the moment shown
   const shownMs = v2 && shownTick != null ? shownTick * TICK_US / 1000 : null;
   const clock = shownMs !== null ? momentClock(shownMs, zone) : worldTime?.split(' · ').slice(-1)[0] ?? '';
-  const day = shownMs !== null ? momentDay(shownMs, zone) : worldTime?.includes(' · ') ? worldTime.split(' · ')[0] : '';
-  const ago = recorded && shownMs !== null ? momentAgo(shownMs, Date.now()) : '';
+  // the world's time now: the wall's where its clock is real, else the last live moment's, run on since
+  if (shownMs !== null && !recorded && !state?.loading) liveAt.current = { us: shownMs * 1000, at: performance.now() };
+  const nowUs = () => { const l = liveAt.current, wall = Date.now() * 1000; return shownMs !== null && shownMs * 1000 > REAL_CLOCK_US ? wall : l ? l.us + (performance.now() - l.at) * 1000 : (shownMs ?? 0) * 1000; };
+  // #10378: the world keeps only the first minute of its oldest hours: a moment after it is shown as that minute left it
+  const wasUs = recorded && shownMs !== null ? v2History()?.asItWasAt(shownMs * 1000) ?? null : null;
+  const was = wasUs !== null ? asItWasAt(wasUs / 1000, shownMs!, zone) : '';
   // 27 Nov: a cold arrival's first picture is the stream's checkpoint, up to an hour back: Catching up until it is at
   // now, once (arrival-catching.ts); later lags say why through the reasons above, as before
   const drawnAt = useRef<number | null>(null), reachedNow = useRef(false), lag = useRef<ArrivalLag | null>(null);
@@ -276,13 +258,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   const catchingUp = v2 && !recorded && !arriving && shownMs !== null && !reachedNow.current
     && arrivalCatching(shownMs, Date.now(), performance.now() - (drawnAt.current ?? performance.now()), gaining);
   if (shownMs !== null && !arriving && !state?.loading && !catchingUp) reachedNow.current = true;
-  const busy = !handle || shownTick == null || !!state?.loading;
-  const minute = v2 ? 60e6 / TICK_US : 60 / dt;
-  const back = () => { if (shownTick != null) void handle?.seek(Math.max(0, shownTick - minute)); };
-  // Pause from live holds the moment shown: a seek to it (the recording plays from there), then paused
-  const pause = async () => { if (shownTick == null || !handle) return; if (!recorded) await handle.seek(shownTick); handle.setPlaying(false); };
-  const playing = recorded && state?.playback === 'playing';
-  const pillText = arriving || state?.loading || lost || settledReason ? status : catchingUp ? 'Catching up' : recorded ? clock ? `Recorded · ${clock}` : 'Recorded' : 'Live';
+  const pillText = arriving || state?.loading || lost || settledReason ? status : catchingUp ? 'Catching up' : recorded ? was || clock ? `Earlier · ${was || clock}` : 'Earlier' : 'Live';
   // #7958: the arrival's last hops as the page's own marks (sim:catching-up, sim:live): the time to Live the release's
   // look waits for, split by tools/speed/time-to-live.mjs
   useEffect(() => { if (pillText === 'Catching up') arrivalMark('catching-up'); else if (pillText === 'Live' && connected) arrivalMark('live'); }, [pillText, connected]);
@@ -291,33 +267,14 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   const pillClass = arriving || state?.loading ? 'loading' : lost || settledReason || !current || !connected ? 'warn' : catchingUp ? 'loading' : recorded ? 'recorded' : 'ok';
   const panelPlace = (): CSSProperties => {
     const r = hourButton.current?.getBoundingClientRect(), top = r?.height ? r.bottom + 8 : 60;  // a phone's pill is hidden behind the menu
-    return innerWidth <= 700 ? { top, left: 16, right: 16, width: 'auto' } : { top, left: Math.max(16, Math.min((r?.left ?? 16) - 4, innerWidth - 336)) };
+    return innerWidth <= 700 ? { top, left: 16, right: 16, width: 'auto' } : { top, left: Math.max(16, Math.min((r?.left ?? 16) - 4, innerWidth - 380)) };
   };
   const statusBlock = <div className="viewer-history" data-viewer-navigation={state?.manualNavigation ?? ''} data-viewer-input={state?.inputOwned ?? false} data-viewer-mode={state?.cameraMode ?? ''} data-viewer-presentation={state?.presentation ?? ''} data-viewer-tick={state?.shownTick ?? ''} data-viewer-selection={state?.selection.soulId ?? state?.selection.entityId ?? ''} data-viewer-ready={!!handle}>
       <div className="row viewer-status">
         {line.pill !== null && <button ref={hourButton} type="button" className="time-pill" disabled={arriving} aria-expanded={hourOpen} aria-haspopup="dialog" aria-label={`${pillText}: time controls`} title="Time: go back, pause, play, share this moment" onClick={() => setHourOpen(!hourOpen)}>
           <span className={pillClass} data-viewer-status data-viewer-live={live && !catchingUp}>{line.pill}</span>
         </button>}
-        {hourOpen && !arriving && line.pill !== null && createPortal(<div ref={hourPanel} className="time-panel" role="dialog" aria-label="Time" data-time-panel={recorded ? 'recorded' : 'live'} style={panelPlace()}>
-          <div className="time-panel-head">
-            <span className="time-panel-clock" data-moment-clock={shownTick ?? ''}>{clock || '—'}</span>
-            <span className={recorded ? 'time-panel-tag recorded' : 'time-panel-tag'}>{recorded ? 'Recorded' : 'Live'}</span>
-          </div>
-          <span className="time-panel-day">{[day, ago, zone ? `time in ${zone.replace(/_/g, ' ')}` : ''].filter(Boolean).join(' · ')}{state?.loading ? ' · loading that moment…' : ''}</span>
-          <div className="time-panel-row" role="group" aria-label="Playback">
-            <button type="button" disabled={busy} onClick={back}>Back 1 min</button>
-            {playing ? <button type="button" disabled={busy} onClick={() => handle?.setPlaying(false)}>Pause</button>
-              : recorded ? <button type="button" disabled={busy} onClick={() => handle?.setPlaying(true)}>Play</button>
-              : <button type="button" disabled={busy} onClick={() => void pause()}>Pause</button>}
-            {v2 && recorded && <button type="button" title="Playback speed" aria-label={`Speed ×${speed}: play faster`} onClick={() => { const x = speed >= 8 ? 1 : speed * 2; setPlaySpeed(x); setSpeed(x); }}>×{speed}</button>}
-          </div>
-          {v2 && firstTick !== null && shownTick != null && <input type="range" aria-label="Every moment since the world began" min={firstTick} max={Math.max(firstTick + 1, Math.floor(Date.now() * 1000 / TICK_US))} step={1} value={scrub ?? shownTick} onChange={(e) => scrubbing(Number(e.target.value))} onPointerUp={(e) => scrubTo(Number((e.target as HTMLInputElement).value))} />}
-          <div className="time-panel-row" role="group" aria-label="Moments">
-            {v2 && <button type="button" disabled={busy} title="Play this world from the first moment it ran" onClick={() => void fromStart()}>From the start</button>}
-            {v2 && <MomentLinkButton link={shownTick == null ? null : () => momentLink(location.href, shownTick)} />}
-            {recorded && <button type="button" className="time-panel-live" onClick={() => handle?.live()}>Return to live</button>}
-          </div>
-        </div>, document.body)}
+        {hourOpen && !arriving && line.pill !== null && createPortal(<TimePanel handle={handle} state={state} zone={zone} dt={dt} worldClock={worldTime} was={was} nowUs={nowUs} style={panelPlace()} panel={hourPanel} />, document.body)}
         {line.reason && <span role="status" className="warn viewer-reason" title={line.reason}>{line.reason}</span>}
         {/* 0.156: a context the browser never restores (a GPU runner's) left the view paused for good: one plain way out */}
         {settledReason && GRAPHICS_LOST.test(settledReason) && <button type="button" className="graphics-reload" data-graphics-reload onClick={() => location.reload()}>Graphics were reset · Reload</button>}
@@ -343,6 +300,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
       {phoneSheet&&kind!=='follow'&&followable&&state?.flyingTo!==followable&&<button type="button" disabled={!handle||arriving||state?.presentation==='history'} onClick={()=>{handle?.flyToSoul?.(followable,{chip:coarse});dismiss();}}>Follow {selectedName ?? 'this Soul'}</button>}
       {held&&followable&&<button type="button" disabled={!handle||arriving||state?.presentation==='history'} onClick={()=>{handle?.flyToSoul?.(followable,{chip:coarse});dismiss();}}>Follow {followName ?? 'this Soul'} again</button>}
       {kind==='follow'&&<button type="button" onClick={()=>{yourCamera();dismiss();}}>Stop following</button>}
+      <ConversationChoice/>
       <button type="button" onClick={()=>{dismiss();onNavigationChange(true);}}>Camera controls</button><FullscreenToggle/></>}
     </NavbarMenu>
   </div>;
@@ -361,7 +319,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
         <p><b>Broadcast</b> directs itself, cutting between Souls and whatever is happening. Any drag, scroll or move key gives you the camera; <b>the camera button</b> (top left, beside Live) returns it.</p>
         {touch ? <><h3>Touch</h3>
           <ul className="camera-keys"><li><span>Thumb, lower left</span><span>walk (hold still first to keep walking)</span></li><li><span>One finger</span><span>look around in place</span></li><li><span>Pinch</span><span>glide toward or away</span></li><li><span>Two fingers up · down</span><span>rise · lower</span></li><li><span>Double-tap</span><span>fly there</span></li><li><span>Tap a Soul or its name plate</span><span>follow it</span></li><li><span>Swipe sideways while following</span><span>the next Soul</span></li><li><span>Tap the ground while following</span><span>your camera, there</span></li></ul></> : <><h3>Mouse</h3>
-          <ul className="camera-keys"><li><span>Drag</span><span>orbit around the centre</span></li><li><span>Right-drag</span><span>look around in place</span></li><li><span>Scroll</span><span>zoom toward the pointer</span></li><li><span>Double-click</span><span>fly there</span></li><li><span>Click a name plate</span><span>meet that Soul</span></li></ul>
+          <ul className="camera-keys"><li><span>Drag</span><span>turn around what you press</span></li><li><span>Right-drag</span><span>look around in place</span></li><li><span>Scroll</span><span>zoom toward the pointer</span></li><li><span>Double-click</span><span>fly there</span></li><li><span>Click a name plate</span><span>meet that Soul</span></li></ul>
           <h3>Keyboard</h3>
           <ul className="camera-keys"><li><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>forward · back · sideways, staying level</span></li><li><span>← → · ↑ ↓</span><span>turn · look up and down</span></li><li><span><kbd>Q</kbd><kbd>E</kbd></span><span>lower · raise</span></li><li><span><kbd>R</kbd><kbd>F</kbd></span><span>raise · lower, too</span></li><li><span><kbd>Shift</kbd></span><span>faster</span></li><li><span><kbd>Alt</kbd></span><span>slow precision movement</span></li></ul></>}
         <p className="camera-help-follow"><b>Follow</b> a Soul from its card{touch ? ' (or tap it)' : ''}: the camera stays on it. Drag orbits around it, scroll zooms{touch ? ', pinch zooms' : ''}. {touch ? 'Tap the ground or choose Free to stop following' : 'Right-drag, a navigation key, or Free stops following'}, right where you are.</p>

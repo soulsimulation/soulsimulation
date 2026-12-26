@@ -1,0 +1,50 @@
+// #10526: a ground without an outline: where it fades to, and that two halves of one agree.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
+import { Soup, drapeAreaSteps } from './soup.ts';
+
+const box = (x0: number, z0: number, x1: number, z1: number): [number, number][] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+test('it fades to every side but those it is whole toward, whichever way its outline runs', () => {
+  for (const poly of [box(0, 0, 400, 100), box(0, 0, 400, 100).reverse()]) {
+    assert.equal(softSides(poly).fade.length, 4);
+    const open = softSides(poly, 'se').fade; assert.equal(open.length, 2);
+    assert.equal(softAway(open)(399, 99), 99);          // from the north side, not from the south or the east one a metre off
+    assert.equal(softAway(softSides(poly).fade)(399, 99), 1);
+  }
+  assert.equal(softAway([])(0, 0), EDGE_M);
+});
+test('an end toward the edge of the world only runs out, and no other piece that faces the same way does', () => {
+  const step: [number, number][] = [[0, 0], [300, 0], [300, 100], [600, 100], [600, 300], [0, 300]], { fade, past } = softSides(step, 's', 'e');
+  assert.deepEqual(past, [[[600, 100], [600, 300]]]); assert.equal(fade.length, 4); assert.equal(softAway(past)(590, 200), 10); assert.equal(softAway(fade)(290, 50), 10);
+});
+test('two halves of one ground say the same at their seam, and their streaks run the same way', () => {
+  const west = softSides(box(0, 0, 500, 200), 'e').fade, east = softSides(box(500, 0, 900, 200), 'w').fade;
+  for (const z of [10, 60, 100]) assert.equal(softAway(west)(500, z), softAway(east)(500, z));
+  assert.deepEqual(softAlong([[0, 0], [500, 40], [500, 200], [0, 160]]), softAlong(box(500, 0, 900, 200)));
+});
+test('the short lists of a block say what all pieces say', () => {
+  const poly = Array.from({ length: 60 }, (_, i): [number, number] => { const a = (i / 60) * Math.PI * 2, r = 300 + 40 * Math.sin(a * 7); return [Math.cos(a) * r, Math.sin(a) * r]; }), sides = softSides(poly).fade, away = softAway(sides);
+  for (let i = 0; i < 400; i++) { const x = ((i * 97) % 700) - 350, z = ((i * 53) % 700) - 350, all = Math.min(EDGE_M, ...sides.map((s) => softAway([s])(x, z))); assert.ok(Math.abs(away(x, z) - all) < 1e-9, `${x}, ${z}`); }
+});
+test('one material for one look; it is blended, and never hides what lies on it', () => {
+  const of = { color: '#aaacaa', fade: 40, streaks: 0.5, streak: '#ffffff', along: [1, 0] as [number, number] }, m = softGround(of);
+  assert.equal(softGround({ ...of }), m); assert.notEqual(softGround({ ...of, fade: 20 }), m); assert.equal(m.transparent, true); assert.equal(m.depthWrite, false);
+});
+test('it lies over the ground and under every ordinary painted ground, whatever squares are joined, and which of two is on top is fixed', () => {
+  const uneven = (x: number, z: number) => 3 + 0.004 * Math.sin(x / 9) * Math.cos(z / 7), area = box(-131, -90, 140, 101);
+  const sheet = (cell: number, lift: number, far?: { cells: number; edge: number }) => {   // its height at each whole metre
+    const s = new Soup(), at = new Map<string, number>(); s.settle = () => {}; for (const _ of drapeAreaSteps(s, area, cell, uneven, lift, () => [1, 0, 0], far)) { /* all */ }
+    for (let i = 0; i < s.tris * 9; i += 9) {
+      const [ax, ay, az, bx, by, bz, cx, cy, cz] = s.pos.slice(i, i + 9), m = (bx - ax) * (cz - az) - (cx - ax) * (bz - az); if (Math.abs(m) < 1e-9) continue;
+      for (let x = Math.ceil(Math.min(ax, bx, cx)); x <= Math.max(ax, bx, cx); x++) for (let z = Math.ceil(Math.min(az, bz, cz)); z <= Math.max(az, bz, cz); z++) {
+        const u = ((x - ax) * (cz - az) - (cx - ax) * (z - az)) / m, v = ((bx - ax) * (z - az) - (x - ax) * (bz - az)) / m; if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) at.set(`${x},${z}`, ay + u * (by - ay) + v * (cy - ay));
+      }
+    }
+    return { at, tris: s.tris };
+  };
+  const soft = sheet(2, SOFT_LIFT, { cells: 4, edge: 0 }), plain = sheet(1.5, 0.02), whole = sheet(2, SOFT_LIFT); assert.ok(soft.tris < whole.tris / 2, `${soft.tris} of ${whole.tris}: squares are joined`);
+  let over = 1, under = 1; for (const [k, y] of soft.at) { const [x, z] = k.split(',').map(Number); over = Math.min(over, y - uneven(x, z)); under = Math.min(under, plain.at.get(k)! - y); }
+  assert.ok(soft.at.size > 50_000 && over > 0.005 && under > 0.0002, `${over} m over the ground, ${under} m under the other`);
+  assert.ok(softOrder(60, 1e6) < softOrder(50, 1e6) && softOrder(24, 2e6) < softOrder(24, 1e6) && softOrder(7, 9e9) < 0 && softOrder(25, 0) < softOrder(24, 9e9));
+});

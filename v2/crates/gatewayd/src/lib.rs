@@ -85,6 +85,7 @@ pub mod inbox;
 pub mod kept_mail;
 pub mod listed;
 pub mod mailbox;
+pub mod operator;
 pub mod receipts;
 pub mod resume;
 pub mod socket;
@@ -165,6 +166,8 @@ pub struct Gateway {
     pub entries: std::sync::OnceLock<entries::Entries>,
     /// The creator's live helpers (#3727): each helper's actor id and its token's hash, until it lapses.
     pub helpers: Mutex<BTreeMap<replica::ids::Id, [u8; 32]>>,
+    /// The operators of the site signed in here ([`operator`]).
+    pub operators: Mutex<BTreeMap<replica::ids::Id, operator::Live>>,
     /// A creator's bulk edits' counts (#3695, `bulk.rs`).
     pub bulk: bulk::Gauge,
     /// A creator's uploads (`--uploads`, #3697, `uploads.rs`); unset, the routes answer 404.
@@ -314,6 +317,9 @@ struct Held {
     /// #5924: the grant's last [`CLOSED_KEPT`] messages whose close the directory took, and when (the steady clock,
     /// µs): one reply sent after the close is told to the owner's page within [`CLOSED_REPLY_US`].
     closed: std::collections::VecDeque<(String, u64)>,
+    /// #10276: the grant's last [`CLOSED_KEPT`] messages whose close went to the directory with no answer in time, and
+    /// when: it may have taken that close. Kept as long as those in `closed`.
+    unsure: std::collections::VecDeque<(String, u64)>,
     /// Whether the view sockets were last told the grant's agent listens ([`Held::listening`]): a socket let go for a
     /// full queue leaves without a word, so a change is found against what was said, not what was.
     said_listening: bool,
@@ -490,6 +496,7 @@ impl Gateway {
             exchange: std::sync::OnceLock::new(),
             entries: std::sync::OnceLock::new(),
             helpers: Mutex::new(BTreeMap::new()),
+            operators: Mutex::new(BTreeMap::new()),
             bulk: bulk::Gauge::default(),
             uploads: std::sync::OnceLock::new(),
             floor: std::sync::OnceLock::new(),
@@ -882,10 +889,38 @@ impl Gateway {
         }
     }
 
+    /// #10276: `grant`'s close of message `id` went to the directory and no answer came in time. One whose close it
+    /// took before is not unsure: that frame was the reply after it, and is still allowed.
+    pub fn close_unsure(&self, grant: Grant, id: &str) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = hub.grants.get_mut(&grant.key())
+            && !held.closed.iter().any(|(c, _)| c == id)
+        {
+            held.unsure.retain(|(c, _)| c != id);
+            held.unsure.push_back((id.to_owned(), times::stamp()));
+            while held.unsure.len() > CLOSED_KEPT {
+                held.unsure.pop_front();
+            }
+        }
+    }
+
+    /// #10276: whether message `id`, found closed already, is one whose close by `grant` was unsure
+    /// ([`Gateway::close_unsure`]) within [`CLOSED_REPLY_US`]: then that close was taken, and this one is its repeat.
+    pub fn was_unsure(&self, grant: Grant, id: &str) -> bool {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let now = times::stamp();
+        hub.grants.get(&grant.key()).is_some_and(|held| {
+            held.unsure
+                .iter()
+                .any(|(c, at)| c == id && now.saturating_sub(*at) < CLOSED_REPLY_US)
+        })
+    }
+
     /// #5924: the directory took `grant`'s close of message `id`: kept, the newest [`CLOSED_KEPT`], for a reply after it.
     pub fn closed_mail(&self, grant: Grant, id: &str) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = hub.grants.get_mut(&grant.key()) {
+            held.unsure.retain(|(c, _)| c != id);
             held.closed.retain(|(c, _)| c != id);
             held.closed.push_back((id.to_owned(), times::stamp()));
             while held.closed.len() > CLOSED_KEPT {
@@ -979,6 +1014,24 @@ impl Gateway {
         );
     }
 
+    /// An edit of the creator `key` was carried out: told to the creator's own open pages ([`mailbox::edited`]), whichever
+    /// of the creator's sockets sent it. The answer is read only while such a page is open.
+    fn tell_edited(&self, key: &[u8], frame: &[u8]) {
+        let w = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pages = w
+            .values()
+            .filter(|(keys, _)| keys.iter().any(|k| k == key))
+            .peekable();
+        if pages.peek().is_none() || !token::creators(key) {
+            return;
+        }
+        if let Some(to) = mailbox::carried_out(frame) {
+            for (_, tx) in pages {
+                let _ = tx.try_send(mailbox::edited(to));
+            }
+        }
+    }
+
     /// A text frame for the socket signed in as `session` for `key`, now (G11: the directory's reply to that socket's
     /// prayer frame). Dropped if it has gone.
     pub fn post_text(&self, key: &[u8], session: u64, frame: String) {
@@ -1049,6 +1102,7 @@ impl Gateway {
         // #4978: an answer names a sequence sent for the grant, also one sent before the gateway restarted.
         held.newest = held.newest.max(a.sequence);
         self.answered(held, &key, &frame);
+        self.tell_edited(&key, &frame);
         held.kept.push(at, frame.clone());
         let trace = world_link::delivery_trace(&frame);
         let to = held.route(a);
@@ -1257,6 +1311,36 @@ mod tests {
         gw.detach(b, second.session);
         gw.tell_agents();
         assert_eq!(*told.lock().unwrap(), [0, 1, 0]);
+    }
+
+    /// An edit carried out is told to its creator's own open pages, and to nobody else's: not another creator's page, not
+    /// a Soul's owner's, and nothing of an answer that carried nothing out.
+    #[test]
+    fn a_creators_open_page_is_told_of_the_creators_edits_alone() {
+        let gw = gateway();
+        let (creator, soul) = (grant("creator"), grant("soul"));
+        let other = Grant::parse(&format!("creator-{}-1", "6b".repeat(16))).unwrap();
+        let (_, _, mut page) = gw.watch(&[creator]);
+        let (_, _, mut others) = gw.watch(&[other, soul]);
+        let answer = |kind: u64, entries: &[u64]| {
+            let entries = entries.iter().map(|n| Value::Uint(*n)).collect();
+            let answer = [
+                (2, Value::Uint(1)),
+                (3, Value::Uint(kind)),
+                (5, Value::Array(entries)),
+            ];
+            let answer = Value::Map([(2, Value::Map(answer.into()))].into());
+            replica::encode::encode(&answer).unwrap()
+        };
+        gw.deliver(creator.key(), ends(1), at(1), answer(1, &[41, 42]));
+        gw.deliver(creator.key(), ends(2), at(2), answer(2, &[43]));
+        gw.deliver(creator.key(), ends(3), at(3), answer(1, &[]));
+        gw.deliver(soul.key(), ends(1), at(4), answer(1, &[44]));
+        let told = |p: &mut WatchedMail| -> Vec<String> {
+            std::iter::from_fn(|| p.changes.try_recv().ok()).collect()
+        };
+        assert_eq!(told(&mut page), [r#"{"edited":{"to":42}}"#]);
+        assert_eq!(told(&mut others), Vec::<String>::new());
     }
 
     fn ends(sequence: u64) -> Answering {
@@ -1953,6 +2037,28 @@ mod tests {
         }
         assert!(!gw.reply_after_close(soul, "m_0"));
         assert!(gw.reply_after_close(soul, &format!("m_{CLOSED_KEPT}")));
+    }
+
+    /// #10276: a close was taken, and the one reply after it went to the directory with no answer in time: the reply's
+    /// repeat is that one reply, told once, and allows no second.
+    #[test]
+    fn a10276_a_reply_after_a_close_whose_answer_was_late_is_still_the_only_one() {
+        let gw = gateway();
+        let soul = grant("soul");
+        let _a = sign_in(&gw, soul);
+        gw.closed_mail(soul, "m_1");
+        gw.close_unsure(soul, "m_1");
+        assert!(!gw.was_unsure(soul, "m_1"), "its close was taken before");
+        assert!(gw.reply_after_close(soul, "m_1"), "the repeat is told");
+        assert!(!gw.was_unsure(soul, "m_1"));
+        assert!(!gw.reply_after_close(soul, "m_1"), "and no second reply");
+        // A close no answer came for: its repeat is that close, and the one reply after it is still to come.
+        gw.close_unsure(soul, "m_2");
+        assert!(gw.was_unsure(soul, "m_2"));
+        gw.closed_mail(soul, "m_2");
+        assert!(!gw.was_unsure(soul, "m_2"), "once");
+        assert!(gw.reply_after_close(soul, "m_2"));
+        assert!(!gw.reply_after_close(soul, "m_2"));
     }
 
     /// All a watching page is told now.

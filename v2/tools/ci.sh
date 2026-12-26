@@ -6,8 +6,8 @@
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
 # worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, optimised, speed-bars, facts-sim-0 to -1, facts-worldd-0 to -6,
-# facts-tools or crowd-gate (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, speed-bars, crowd-gate and
-# the facts legs only in the daily and manual full runs). No argument
+# facts-tools, crowd-gate or walk (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, speed-bars, crowd-gate and
+# the facts legs only in the daily and manual full runs, walk only when a world template changes). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
@@ -15,7 +15,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | optimised | speed-bars | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | optimised | speed-bars | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 # V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.
 skip=${V2_SKIP:-}
 case "$skip" in '' | sim-tests) ;; *) echo "ci.sh: unknown V2_SKIP '$skip'" >&2; exit 2 ;; esac
@@ -254,6 +254,20 @@ nightly_tests() {
   rm -f "$NIGHTLY_ROWS"
   return "$rc"
 }
+# The way back to the last engine from before checkpoint format 2, with that engine itself (#10197), and to the same one,
+# which knows no operators, with an operator's edits in the log: its download and two tests, about two minutes once this
+# leg's tests are built.
+older_worldd() { step older-worldd older_run; }
+# Its failure is kept (`older_failed`) and ends the leg after the other nightly tests ran: the older build is fetched
+# from another machine, and a fetch that fails says nothing of this commit's other tests.
+older_run() {
+  bash -c 'set -euo pipefail
+    OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)")
+    export OLDER_WORLDD
+    cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --exact \
+      i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it \
+      operator::a_world_with_an_operators_edits_goes_back_to_an_older_engine' || older_failed=1
+}
 gap_rows() {
   cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | awk '
     /#\[ignore = "gap: #/ { if (n != "") exit 1; n = $0; sub(/.*gap: /, "", n); sub(/".*/, "", n) }
@@ -383,10 +397,16 @@ small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
 # processes.test.mjs: the origin's several processes on one port, which need SO_REUSEPORT (Linux, as here; #7684).
-step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
 step page-reuse node --test tools/dev/page-reuse.test.mjs
+# What a local world lacks is said, then fetched (#9473): a made-up kit from a file server on loopback, nothing built.
+step ready node --test tools/dev/ready.test.mjs
+# What a copy says and does about the time its computer slept (#10888).
+step slept node --test tools/dev/slept.test.mjs
+# A copy that another engine runs, and the way back from it (#10888).
+step before node --test tools/dev/before.test.mjs
 # What ends a throwaway copy of a world (#9623), with stand-ins for its programs; the real ones run in ci.yml's smoke job.
 step copy node --test tools/dev/copy.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
@@ -468,6 +488,9 @@ native=$(cargo run -p wasm-load --locked --quiet -- "$input")
 echo "native: load_probe($input) = $native"
 step load-node node tools/wasm-load/node.mjs target/wasm-load/pkg "$input" "$native"
 step load-browser node tools/wasm-load/browser.mjs target/wasm-load/pkg "$input" "$native"
+# Where a thing the world itself moves is, read by both builds from the same fields (#10179).
+step roam-reads bash -c 'cargo run -p wasm-load --locked --quiet -- roam 400 > target/wasm-load/roam.jsonl &&
+  node tools/wasm-load/roam.mjs target/wasm-load/pkg target/wasm-load/roam.jsonl'
 
 # The encoding vectors (T0, #2639) through the same WASM build and the cborg library, in Node. The native build runs
 # them in `cargo test` (crates/replica/tests/encoding.rs).
@@ -665,7 +688,7 @@ step creator-terrain bash -c 'npm install --no-save --no-package-lock --no-audit
 step together-clear node --test tools/import-eden/export/together-clear.test.mjs
 # The exporter's things and slots against the entries the engine numbers them by, and the two operators' tools that read
 # Eden's things, on the same linked packages (#8840).
-step export-with node --test tools/import-eden/export/with.test.ts tools/import-eden/export/upstairs-pieces.test.ts tools/ops/fountain-rim-seats.test.mjs tools/ops/tennis-court-gate.test.mjs
+step export-with node --test tools/import-eden/export/with.test.ts tools/import-eden/export/road.test.ts tools/import-eden/export/upstairs-pieces.test.ts tools/ops/fountain-rim-seats.test.mjs tools/ops/tennis-court-gate.test.mjs
 # The standing sweep's plan step (#8468): a showcase plan's place, move and remove applied to a template's facts.
 step standing-sweep-plans node --test tools/standing-sweep/plans.test.mjs
 }
@@ -807,8 +830,10 @@ if on worldd-long; then tests_worldd_long; fi
 if on worldd-slow; then tests_worldd_slow; fi
 for k in 0 1; do if on "worldd-edit-$k"; then tests_worldd_edit "$k"; fi; done
 if on worldd-nightly && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
+if on worldd-nightly && [[ -n $full ]]; then older_worldd; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 [[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
+[[ -z ${older_failed:-} ]] || { echo "ci.sh: a world an older build made did not pass here, or that build could not be fetched (#10197)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
@@ -832,6 +857,17 @@ if on facts-tools && [[ -n $full ]]; then for c in templates import-world import
   # an edited world's import by the runbook's command, with the crate built above (#8840)
   step import-world-runbook node --test tools/import-world/test/import-world.test.ts; fi
 if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
+# Every committed template walked against its baseline, for a pull request that changes one (#10160). Named by its leg, not
+# `on`: a run of every leg has it above, with the faults it plants (facts-sim-1), and in the gate's V3-walk.
+if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
+# Two of worldd's facts tests on Eden's export, for a pull request that changes its template (#10448), which alone
+# turns them red: each water has its punt, and a medium body can use what a standard one can.
+eden_uses() {
+  (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json) &&
+    cargo test -p worldd --release --locked --test eden -- --ignored --exact every_punt_lies_at_its_landing uses_by_class |
+    tee /dev/stderr | grep "^test result: ok. 2 passed" >/dev/null
+}
+if [[ $leg == eden-uses ]]; then step eden-uses eden_uses; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

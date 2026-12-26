@@ -880,8 +880,33 @@ fn hall_world_with(
     notice: Option<bool>,
     hall: bool,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
-    let old = world();
-    let header = hall_header(&old);
+    hall_world_on(
+        &world(),
+        tag,
+        lockstep,
+        store,
+        gone_after,
+        checkpoints,
+        standing,
+        notice,
+        hall,
+    )
+}
+
+/// [`hall_world_with`] on the test world `old`.
+#[allow(clippy::too_many_arguments)]
+fn hall_world_on(
+    old: &Replica,
+    tag: &str,
+    lockstep: bool,
+    store: Mem,
+    gone_after: replica::time::Micros,
+    checkpoints: Option<std::path::PathBuf>,
+    standing: bool,
+    notice: Option<bool>,
+    hall: bool,
+) -> (answers::World, Mem, Replica, std::path::PathBuf) {
+    let header = hall_header(old);
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
     initial
         .apply(&furniture_part(
@@ -2962,6 +2987,52 @@ fn refused_with(
         panic!("its words: {a:?}")
     };
     (name, String::from_utf8_lossy(words).into_owned())
+}
+
+/// #9990: `play_on` is for the piano's player. Asked by a Soul that is not, it names the act that makes it one, and that
+/// act is done, and then `play_on`. While the first plays, the second is told what stands in the way, and no act that
+/// would be refused in turn; `stop` gives up a part that is the first's, so it names no way to it.
+#[test]
+fn i9990_an_act_for_a_part_names_the_act_that_gives_the_part() {
+    let (world, ..) = hall_world(
+        "piano-part",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let send = |who, n, verb| intent_bytes(who, n, verb, Some(piano()), BTreeMap::new());
+    let (name, words) = refused_with(&world, (1, 20), send(w1(), 1, "eden:play_on"));
+    println!("#9990 nobody plays: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert_eq!(
+        words,
+        "who may: its player, and it has none now; next: play"
+    );
+    let (done, t, _) = run_to(&world, 600, Some((21, send(w1(), 2, "eden:play"))));
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    let (done, t, _) = run_to(&world, t + 60, Some((t + 1, send(w1(), 3, "eden:play_on"))));
+    assert!(matches!(done, Some(Ok(_))), "played on: {done:?}");
+
+    let (name, words) = refused_with(&world, (t + 1, t + 20), send(w2(), 1, "eden:play_on"));
+    println!("#9990 another plays: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert!(
+        words.contains("; play makes you that, but not now: its music is calm"),
+        "{words}"
+    );
+    assert!(words.ends_with("; next: choose another act"), "{words}");
+    let (name, words) = refused_with(&world, (t + 21, t + 40), send(w2(), 2, "eden:stop"));
+    println!("#9990 another's to stop: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert!(
+        words.starts_with("who may: its player") && words.ends_with("; next: choose another act"),
+        "{words}"
+    );
+    assert!(!words.contains("makes you that"), "{words}");
+    world.stop();
 }
 
 /// #8122: one Soul plays the piano from its bench, so another's `play_primo`, which needs the bench free too, is refused.

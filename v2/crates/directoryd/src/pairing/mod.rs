@@ -1238,12 +1238,7 @@ impl Pairing {
                     }
                     // #7283: this grant's other sealed copies name a token it no longer holds; this one is sealed, so a
                     // poll whose answer was lost is handed it again for a while. A creator's in another world stays.
-                    tx.execute(
-                        "DELETE FROM pair_handed_v1 WHERE grant_text = ?1 AND secret_hash <> ?2
-                            AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 t
-                                 WHERE t.grant_text = ?1 AND t.token_hash = pair_handed_v1.token_hash)",
-                        params![grant, to_hex(&hash)],
-                    )?;
+                    Self::forget_ended(&tx, &grant)?;
                     tx.execute(
                         "INSERT OR REPLACE INTO pair_handed_v1(secret_hash, grant_text, token_hash, nonce, sealed, at)
                          VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1393,6 +1388,18 @@ impl Pairing {
     pub(crate) fn forget_handed(db: &Connection, grant: &str) -> Result<(), rusqlite::Error> {
         db.execute(
             "DELETE FROM pair_handed_v1 WHERE grant_text = ?1",
+            params![grant],
+        )
+        .map(|_| ())
+    }
+
+    /// #10094: a grant's token ended in one world: its sealed copies go, but for those of a token it still holds in
+    /// another (a creator holds one in each of their worlds).
+    pub(crate) fn forget_ended(db: &Connection, grant: &str) -> Result<(), rusqlite::Error> {
+        db.execute(
+            "DELETE FROM pair_handed_v1 WHERE grant_text = ?1
+                AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 t
+                     WHERE t.grant_text = ?1 AND t.token_hash = pair_handed_v1.token_hash)",
             params![grant],
         )
         .map(|_| ())

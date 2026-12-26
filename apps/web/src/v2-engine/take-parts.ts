@@ -3,6 +3,7 @@
 
 import {RecordedCarry} from './recorded-carry.ts';
 import type {NodeRec,PartRec,SnapshotRec} from './source/source.ts';
+import { earlyIn } from './source/early-rows.ts';
 import { layerDraws, OLD_ENTITY } from './layer-draws.ts';
 import { HandLine, quickTransfers } from './hand-line.ts';
 
@@ -16,7 +17,9 @@ type Msg = { t: 'part'; p: { nodes: PartNode[]; removed: string[]; samples: Samp
 type Sample = { at: number; frame: string; slot: number | null; p: [number, number, number] };
 
 const Q = 2 ** 30;
-const plain = (k: string) => k.split('@')[0];
+/** A kind's name without its revision; kept, since it is asked of every record some times a second (#8116) and the kinds are few. */
+const PLAIN = new Map<string, string>();
+const plain = (k: string) => { let p = PLAIN.get(k); if (p === undefined) PLAIN.set(k, p = k.split('@')[0]); return p; };
 const isBody = (n: PartNode) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
 /** Whether an entry is a part's: it names the points it joins by. */
 const isPart = (entry: Uint8Array | undefined) => {
@@ -117,6 +120,11 @@ export class CarriedParts {
   fork(){const out=new CarriedParts({apply:()=>{}},this.entries);out.addLooks(this.looks);return out;}
 
   receive(m: Msg): void {
+    this.take(m);
+    // a thing drawn before its part (source/early-rows.ts) needs its kind's shape too; the rest of it comes with the part
+    for (const n of earlyIn(m)?.nodes ?? []) this.define(n);
+  }
+  private take(m: Msg): void {
     if(m.t==='snapshot'){this.nodes.clear();this.unheld.clear();this.prior.clear();for(const[id,h]of this.hands)if(h.left||h.line.changes.some(c=>c.was.record.gone))this.leaving.push(id);this.hands.clear();}
     let reindex=false;
     const definitions=m.t==='part'&&'p'in m?m.p.nodes:m.t==='snapshot'&&'s'in m?m.s.nodes:[];
@@ -125,7 +133,7 @@ export class CarriedParts {
     const raw=m as unknown as {t:'part';p:PartRec}|{t:'snapshot';s:SnapshotRec};
     if(raw.t==='part'||raw.t==='snapshot'){
       const p=raw.t==='part'?raw.p:raw.s;
-      const nodes=p.nodes.map(n=>{const slots=n.slots??this.points.get(plain(n.kind));return slots?{...n,slots}:n;});
+      const nodes=p.nodes.map(n=>{const slots=n.slots??this.points.get(plain(n.kind));return slots?{...n,slots}:n;}).map(n=>'tiles'in n?{...n,tiles:undefined}:n); // #10275: not the ground's heights with every edit of it
       this.recorded.receive(raw.t==='part'?{t:'part',p:{...raw.p,nodes}}:{t:'snapshot',s:{...raw.s,nodes}});
     }
     const nodes = m.t === 'part' && 'p' in m ? m.p.nodes : m.t === 'snapshot' && 's' in m ? m.s.nodes : [];
@@ -161,12 +169,7 @@ export class CarriedParts {
       // is its look before the library's (`part:`, kept with the kinds' own defs): the library's rack defs are another
       // frame (core-rack-upright lies flat along x, 3.66 m; the kind's upright stands 2.44 m along y). Any thing the
       // layer does not draw itself is CreatorKinds' (a furnished piece named `e_…/bedroom-bed` too), so its kind's too.
-      if (layerDraws(n)) continue;
-      const own = this.partKinds.get(k), seen = own ? undefined : this.entries.get(k), entry = own ?? (seen && (this.holders.get(k) ?? this.looks.get(k) ?? seen));
-      if (entry && !this.defined.has(n.kind)) {
-        this.defined.add(n.kind);
-        this.kinds.apply([{ id: `${own ? 'part' : 'entry'}:${n.kind}`, kind: 'souls:kind', parent: null, defines: n.kind, entry }], []);
-      }
+      this.define(n);
     }
     if (m.t !== 'part' || !('p' in m)) return;
     // K5: a load lifted into a moving frame or set down from one changes when the part ends, as world-state.ts has a
@@ -239,6 +242,14 @@ export class CarriedParts {
     if (again.length) this.kinds.apply(again, []);
   }
 
+  private define(n: PartNode): void {
+    if (layerDraws(n)) return;
+    const k = plain(n.kind), own = this.partKinds.get(k), seen = own ? undefined : this.entries.get(k), entry = own ?? (seen && (this.holders.get(k) ?? this.looks.get(k) ?? seen));
+    if (!entry || this.defined.has(n.kind)) return;
+    this.defined.add(n.kind);
+    this.kinds.apply([{ id: `${own ? 'part' : 'entry'}:${n.kind}`, kind: 'souls:kind', parent: null, defines: n.kind, entry }], []);
+  }
+
   /** Listens to the reader's worker, as WorldState.watch does; returns it. */
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
     w.addEventListener('message', (e: MessageEvent) => this.receive(e.data as Msg));
@@ -286,11 +297,15 @@ export class CarriedParts {
     }
     for (const [id, n] of held) if (!this.unheld.has(id)) out.push(n);
     for (const id of this.unheld) { const n = held.get(id) ?? this.nodes.get(id); if (n) out.push({ ...n, origin: undefined }); }
-    for (const n of this.nodes.values()) {
-      const p = n.slots?.length ? undefined : this.points.get(plain(n.kind));
-      if (p) out.push({ ...n, slots: p });
+    // (#8116: one walk over the records, and each frame above them asked for once: thousands stand on the one ground)
+    const moves = new Map<string, boolean>();
+    for (const r of this.nodes.values()) {
+      const p = r.slots?.length ? undefined : this.points.get(plain(r.kind));
+      if (p) out.push({ ...r, slots: p });
+      const on = (held.size ? held.get(r.id) ?? r : r).parent; if (!on) continue;
+      let m = moves.get(on); if (m === undefined) moves.set(on, m = this.recorded.hasSamples(on));
+      if (m) carrying.add(on);
     }
-    for (const r of this.nodes.values()) { const n = held.get(r.id) ?? r; if (n.parent && this.recorded.hasSamples(n.parent)) carrying.add(n.parent); }
     for (const id of carrying) {
       const n=this.nodes.get(id),here=this.recorded.localPose(id,at);if(!n||!here)continue;
       out.push({...n,parent:here.parent,slot:here.slot,pos:here.p.map(x=>Math.round(x*1e6))as[number,number,number],rot:here.q.map(x=>Math.round(x*Q))as[number,number,number,number]});

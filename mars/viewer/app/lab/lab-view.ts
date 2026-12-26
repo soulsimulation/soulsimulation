@@ -58,10 +58,10 @@ export class LabView {
   private agents = new AgentOverlays();
   private groups: Record<OverlayName, THREE.Group>;
   private statics?: Backdrop;
-  private floaters=new FloaterView(this.scene,{baseUrl:'/world-assets/littlemartians/characters',dracoDecoderPath:'/mars-assets/draco/'});
-  private kin=new KinScenery(this.scene,{baseUrl:'/world-assets/littlemartians/characters',dracoDecoderPath:'/mars-assets/draco/'});
   private buildingDecoder=new DRACOLoader().setDecoderPath('/mars-assets/draco/');
   private buildingLoader=new GLTFLoader().setDRACOLoader(this.buildingDecoder);
+  private floaters=new FloaterView(this.scene,{baseUrl:'/world-assets/littlemartians/characters',loader:this.buildingLoader});
+  private kin=new KinScenery(this.scene,{baseUrl:'/world-assets/littlemartians/characters',loader:this.buildingLoader});
   private resources = new ThreeResources();
   private abort = new AbortController();
   private raf = 0;

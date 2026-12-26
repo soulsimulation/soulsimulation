@@ -34,12 +34,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use replica::effects::Change;
-use replica::effects::{Actor, Body, Cause, ChangeRec, Effect, Envelope, Refusal, Rest};
+use replica::effects::{Actor, Body, Cause, ChangeRec, Effect, Envelope, Header, Refusal, Rest};
 use replica::encode::Value;
 use replica::ids::Id;
-use replica::pose::Vec3;
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::schedule::calls::{Calls, F_CALLS};
 use replica::schedule::course::{Course, place_at};
-use replica::schedule::{F_COURSE, F_STEER};
+use replica::schedule::{F_COURSE, F_SEAT_COURSES, F_STEER};
 use replica::sky::as_int;
 use replica::time::Micros;
 use replica::tree::Tree;
@@ -107,6 +108,62 @@ pub(crate) fn entry(
     })
 }
 
+/// Thing `thing` on a course is put down where it is: at `at` and turned to `yaw` in its parent's frame, on that ground,
+/// whoever sits in it with it. Its entries, the leave under the new id `transfer`; its course is the caller's to end.
+#[allow(clippy::too_many_arguments)]
+pub fn put_down(
+    live: &Tree,
+    header: &Header,
+    transfer: Id,
+    thing: Id,
+    at: Vec3,
+    yaw: i64,
+    now: Micros,
+    (cause, actor): (Cause, Actor),
+) -> R<Vec<Effect>> {
+    let node = live.handle(thing).and_then(|h| live.node(h));
+    let node = node.ok_or_else(|| refusal("not-a-carrier", show(thing)))?;
+    let ground = node
+        .parent()
+        .filter(|_| node.slot().is_none())
+        .ok_or_else(|| {
+            refusal(
+                "not-a-carrier",
+                format!("{} stands on no ground", show(thing)),
+            )
+        })?;
+    let pose = Pose {
+        frame: Frame {
+            node: ground,
+            slot: None,
+        },
+        position: at,
+        orientation: Quat::from_yaw_mdeg(yaw)
+            .map_err(|e| refusal("not-a-carrier", format!("its turn: {e:?}")))?,
+        support: Support::Surface {
+            surface: ground,
+            height: 0,
+        },
+    };
+    let entries = sim::slots::hands::transfer_at(header, thing, node.audience(), pose, transfer);
+    Ok(entries
+        .into_iter()
+        .map(|(node, audience, body)| Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: now,
+                cause,
+                actor,
+                audience,
+                node,
+            },
+            body,
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect())
+}
+
 pub(crate) fn set(node: Id, field: u64, to: Value) -> Change {
     Change::Set {
         node,
@@ -117,7 +174,7 @@ pub(crate) fn set(node: Id, field: u64, to: Value) -> Change {
 }
 
 /// A steer's point, parameter 1: `[x, z]` or `[x, y, z]` µm.
-fn point(params: &BTreeMap<u64, Value>) -> R<[i64; 2]> {
+pub(crate) fn point(params: &BTreeMap<u64, Value>) -> R<[i64; 2]> {
     let bad = || {
         refusal(
             "steer-needs-a-point",
@@ -169,6 +226,17 @@ pub fn act(
         return Err(refusal(
             "not-aboard",
             format!("{} is not seated in {}", show(body), show(punt)),
+        ));
+    }
+    // #10182: one that goes from stop to stop is nobody's to steer: it stands at its next stop, and every one gets off there.
+    if fields.get(&F_CALLS).and_then(Calls::read).is_some() {
+        let when = slots.leavable(punt, now).err().map_or_else(
+            || format!("{} stands at a stop: rise to get off", show(punt)),
+            |r| r.detail,
+        );
+        return Err(refusal(
+            "on-its-course",
+            format!("it goes from stop to stop by itself; {when}"),
         ));
     }
     let steering = fields.get(&F_STEER).and_then(Steer::read);
@@ -429,9 +497,25 @@ pub fn restore(live: &Tree, slots: &mut Slots) -> R<BTreeSet<Id>> {
     while let Some(h) = stack.pop() {
         stack.extend(live.children(h).unwrap_or(&[]).iter().copied());
         let Some(n) = live.node(h) else { continue };
+        // #10108: the courses of its seats as an earlier start wrote them. Its entry may be another since, with none.
+        if n.fields().contains_key(&F_SEAT_COURSES) {
+            slots.runs_written(n.id());
+        }
         let Some(course) = n.fields().get(&F_COURSE).and_then(Course::read) else {
             continue;
         };
+        // One that goes from stop to stop stands where it was last put down; its stops are said by `crate::lines`.
+        if let Some(c) = n.fields().get(&F_CALLS).and_then(Calls::read) {
+            let stops = crate::lines::stops_of(live, &c);
+            let home = n.place().map_or(Vec3::ZERO, |p| p.position);
+            slots.calls(n.id(), &course, home, stops, 0)?;
+            continue;
+        }
+        // One somebody drives over the ground is the engine's to go on with ([`crate::engine::driven`]).
+        if crate::engine::driven::order_of(n.fields()).is_some() {
+            slots.drives(n.id(), &course)?;
+            continue;
+        }
         let home = match n.fields().get(&F_STEER).and_then(Steer::read) {
             Some(s) => {
                 steered.insert(n.id());
@@ -442,4 +526,42 @@ pub fn restore(live: &Tree, slots: &mut Slots) -> R<BTreeSet<Id>> {
         slots.moving(n.id(), &course, home)?;
     }
     Ok(steered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    /// A boat steered again and again while it rows (#4932) goes on from where it is each time: it stands only where the
+    /// last leg ends. What a thing driven over the ground does before the end of its way is no matter of its.
+    #[test]
+    fn a_boat_steered_anew_under_way_stands_nowhere_between() {
+        const M: i64 = 1_000_000;
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let at = |x: i64, z: i64| Vec3::new(x * M, 0, z * M);
+        let own = punts::once_through(at(0, 0), &[(at(0, 10), 0)], 0, punts::ROWING).unwrap();
+        let (mut course, mut steer) = (own, None);
+        let (mut now, mut stood) = (5 * M, 0);
+        for to in [at(0, 20), at(15, 25), at(-10, 5), at(-10, -30), at(30, -30)] {
+            let here = course.load().unwrap().at(now).unwrap().0;
+            let (ask, by) = (Ask::Steer, id(2));
+            let (next, s) = plan(ask, id(1), &course, steer, by, here, Some(to), now).unwrap();
+            assert_eq!(next.t0, now, "on at once");
+            let table = next.load().unwrap();
+            assert_eq!(table.at(now).unwrap().0, here, "from where it is");
+            for t in (now..now + 6 * M).step_by(50_000) {
+                stood += usize::from(table.at(t).unwrap().0 == table.at(t + 50_000).unwrap().0);
+            }
+            (course, steer, now) = (next, Some(s), now + 6 * M);
+        }
+        assert_eq!(stood, 0, "ticks it stood in while it was steered on");
+        // With nobody steering it on it comes to the last place, and holds there.
+        let table = course.load().unwrap();
+        let comes = (now..).step_by(50_000).take(10_000);
+        let end = comes
+            .map(|t| table.at(t).unwrap().0)
+            .find(|p| *p == at(30, -30));
+        assert!(end.is_some(), "it comes to where it was steered last");
+    }
 }

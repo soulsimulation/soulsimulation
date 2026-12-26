@@ -33,7 +33,7 @@
     "apple_side": { "role": "stand", "at_mm": [550, 0, 700], "yaw_mdeg": 180000 },
     "fruit": { "role": "contact", "at_mm": [550, 1120, 120] }
   },
-  "geometry": { "bounds_mm": [2060, 1341, 760] },
+  "geometry": { "bounds_mm": [2060, 1341, 760], "tops": [{ "top_mm": 1045, "size_mm": [1590, 240], "at_mm": [-230, -5] }] },
   "forms": {
     "take_apple": {
       "who": "anyone",

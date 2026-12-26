@@ -79,6 +79,19 @@
           "event": "prepared"
         }
       ]
+    },
+    "lay_out_dough": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "dough", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "dough", "to": 3, "event": "dough_laid_out" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -92,7 +105,8 @@
     "kitchen": "kitchen",
     "bread": "bread",
     "baking": "baking",
-    "howto_roll": "With a hand free, prepare a dough portion for ten seconds; take the roll off the rack before the next."
+    "howto_roll": "With a hand free, prepare a dough portion for ten seconds; take the roll off the rack before the next.",
+    "still_enough": "There is dough left: prepare it first."
   },
   "card": {
     "text": "card",

@@ -5,7 +5,7 @@
   "geometry": {"bounds_mm":[8000,1600,8000]},
   "looks": {"model":"look:deck"},
   "text": {
-    "card": "A raised wooden deck on posts, with rails: walk out onto it.",
+    "card": "A wooden deck: walk out onto it.",
     "ground": "ground",
     "boardwalk": "boardwalk",
     "platform": "platform"

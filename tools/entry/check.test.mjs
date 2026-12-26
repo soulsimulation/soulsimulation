@@ -70,6 +70,14 @@ test('#9210: an act that gives a Soul a place and also changes its thing is warn
   assert.deepEqual([apart.findings, apart.warnings], [[], []]);
   // a value the sitter sets is the same whoever sets it: the world holds only the place for it
   assert.deepEqual(C.checkText(bench(e => { e.forms.sit.effects.push({change: 'set', field: 'sat', to: 1, event: 'counted'}); })).warnings, []);
+  // #10388: nor is it held for one taken from a count into the sitter's own hand; the world asks the count again as it is taken
+  const takes = [{change: 'set', field: 'sat', by: -1, event: 'counted'}, {change: 'create', kind: 'eden:ladle', into: 'actor_hand', event: 'counted'}];
+  assert.deepEqual(C.checkText(bench(e => { e.forms.sit.needs.push({need: 'state', field: 'sat', at_least: 1}); e.forms.sit.effects.push(...takes); })).warnings, []);
+  // but it is where the act's need asks for too little, or the act begins with a rise: whoever came too late could not be told
+  const low = (at_least, rises) => C.checkText(bench(e => { const f = e.forms.sit; f.needs.push({need: 'state', field: 'sat', at_least}); f.effects.push(...takes); if (rises) f.steps.unshift({step: 'rise'}); })).warnings.map(w => w.rule);
+  assert.deepEqual([low(1, false), low(0, false), low(1, true)], [[], ['seat-holds-thing'], ['seat-holds-thing']]);
+  // and where the act also sets that count to a value
+  assert.deepEqual(C.checkText(bench(e => { const f = e.forms.sit; f.needs.push({need: 'state', field: 'sat', at_least: 1}); f.effects.push(...takes, {change: 'set', field: 'sat', to: 1, event: 'counted'}); })).warnings.map(w => w.rule), ['seat-holds-thing']);
   const file = join(dir, 'counting-bench.json');
   writeFileSync(file, bench(e => { e.forms.sit.effects.push(count); }));
   const r = run(file);
@@ -221,6 +229,8 @@ test('#8533: an act\'s count, thing or slot argument needs a published value: a 
   assert.deepEqual(targets(pour), ['forms.pour.takes.grams']);
   pour.howtos = {...pour.howtos, measure: {text: 'card', steps: [{form: 'pour', args: {grams: 1}}]}};
   assert.deepEqual(targets(pour), [], 'a how-to step that gives the count passes');
+  delete pour.howtos.measure; pour.forms.pour.takes.grams.default = 1;
+  assert.deepEqual(targets(pour), [], 'a count that states what it is when left out passes (#10154)');
   // a thing or slot with no selector
   const bench = ex(1); delete bench.forms.sit.takes.seat.select;
   assert.deepEqual(targets(bench), ['forms.sit.takes.seat']);

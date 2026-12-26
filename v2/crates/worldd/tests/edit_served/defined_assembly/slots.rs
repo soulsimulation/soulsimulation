@@ -346,9 +346,9 @@ fn a_prepared_slot_edit_is_refused_after_a_competing_placement() {
         slot_case_child(2, Ref::Node(parent), 1, Vec3::ZERO),
     ];
 
-    // Queue both commands before advancing the lockstep tick. The checker prepares both against the
-    // same live map and definition basis. The first commit installs a new map and fills slot one
-    // before the second prepared edit is admitted. No helper may silently retry the stale answer.
+    // Queue both commands before advancing the lockstep tick. The first commit installs a new map and fills slot one;
+    // the second has its turn after it (#10418), on the world as the first left it, and is told what is in its way there.
+    // No helper may silently retry the answer.
     let (maker, actor) = creator(0xe3);
     let clock = clock_of(&live.w.dir);
     let basis = live.basis;
@@ -369,19 +369,15 @@ fn a_prepared_slot_edit_is_refused_after_a_competing_placement() {
         clock_sent(stream, clock.as_ref(), maker, live.seq);
     }
     let placed = socket_end(&mut live.maker);
-    let stale = socket_end(&mut challenger);
+    let late = socket_end(&mut challenger);
     assert_eq!(placed.kind, 1, "the competing edit commits: {placed:?}");
     assert_eq!(
-        (stale.kind, stale.reason.as_str()),
-        (2, "edit.stale"),
-        "{stale:?}"
+        (late.kind, late.reason.as_str()),
+        (2, "edit.overlaps-thing"),
+        "looked at after the first, and told of what that placed: {late:?}"
     );
-    assert_eq!(
-        stale.detail, "the prepared map changed; next: look again (describe), then ask again",
-        "the prepared decision was stale, rather than the wire basis: {stale:?}"
-    );
-    assert!(stale.names.is_empty());
-    live.basis = placed.version.max(stale.version);
+    assert!(late.names.is_empty());
+    live.basis = placed.version.max(late.version);
 
     let inspect = |live: &Live| {
         let (copy, _) = served_copy(&live.w);

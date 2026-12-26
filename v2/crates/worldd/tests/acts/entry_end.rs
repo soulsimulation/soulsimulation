@@ -75,6 +75,14 @@ pub(super) const HELD_POST_ENTRY: &str = r#"{
       "steps": [],
       "effects": [{ "change": "set", "field": "open", "to": true, "event": "opened" }]
     },
+    "tend": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "wait", "us": 2000000 }, { "step": "wait", "us": 2000000 }, { "step": "wait", "us": 2000000 },
+        { "step": "wait", "us": 2000000 }, { "step": "wait", "us": 2000000 }, { "step": "wait", "us": 2000000 }],
+      "effects": [{ "change": "set", "field": "open", "to": true, "event": "tended" }]
+    },
     "watch": {
       "who": "anyone",
       "starts": "act",
@@ -505,6 +513,75 @@ fn i7911_a_refused_exit_is_told_by_name_and_the_end_is_written_after_a_minute_wi
         2
     );
     world.stop();
+}
+
+/// An exit refused because another holds the thing is told at the member's body, for everybody to read: who holds it is
+/// named only if everybody may see them.
+#[test]
+fn i10487_a_refused_exit_names_nobody_kept_from_everyone() {
+    for hidden in [false, true] {
+        let mut changes = built();
+        for (_, change) in &mut changes {
+            if let Change::Create { node, audience, .. } = change
+                && hidden
+                && *node == w2()
+            {
+                *audience = Audience::Of(w2());
+            }
+        }
+        let (world, store, _, _) = hall_world_on(
+            &world_of(zone_place(), changes),
+            "entry-end-held",
+            true,
+            Mem::default(),
+            worldd::away::GONE_AFTER,
+            None,
+            true,
+            None,
+            false,
+        );
+        tell(&world, vec![(w1(), true), (w2(), true)], true);
+        let ask = |soul, n, form: &str, t: i64| {
+            let bytes = intent_bytes(soul, n, form, Some(held_post()), BTreeMap::new());
+            run_to(&world, t + SECOND / 2, Some((t + 1, bytes)))
+        };
+        let (done, t, _) = ask(w1(), 1, "test:take_hold", 0);
+        assert!(matches!(done, Some(Ok(_))), "keeps the post: {done:?}");
+        let (done, t, _) = ask(w2(), 1, "test:open_up", t);
+        assert!(matches!(done, Some(Ok(_))), "opened: {done:?}");
+        let end = at_tick(&store, t) + 4_000_000;
+        let (done, t, _) = set_end(&world, w1(), 2, post_notice(), end, t);
+        assert!(matches!(done, Some(Ok(_))), "the end is posted: {done:?}");
+        let mut t = ask(w2(), 2, "test:tend", t).1;
+        while at_tick(&store, t) < end + 7_000_000 {
+            t = run_to(&world, t + 2, None).1;
+        }
+        world.stop();
+        let notes = logged(&store).into_iter().flat_map(|e| {
+            let to = e.envelope.audience;
+            let events = e.events.into_iter().flatten();
+            events.map(move |ev| (to, ev))
+        });
+        let refused: Vec<_> = notes
+            .filter(|(_, ev)| ev.name.as_str() == "souls:not-released")
+            .map(|(to, ev)| {
+                let words = match &ev.fields[&3] {
+                    Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+                    other => format!("{other:?}"),
+                };
+                (to, ev.fields[&2].clone(), words)
+            })
+            .collect();
+        println!("#10487 hidden {hidden}: an exit refused: {refused:?}");
+        let [(to, why, words)] = refused.as_slice() else {
+            panic!("SETUP: told once: {refused:?}");
+        };
+        assert_eq!(*to, Audience::Everyone, "SETUP");
+        let reserved = Value::Text(name("souls:thing-reserved"));
+        assert_eq!(*why, reserved, "SETUP: {words}");
+        let named = words.contains(&replica::world_model::show(w2()));
+        assert_eq!(named, !hidden, "hidden {hidden}: {words}");
+    }
 }
 
 /// #8306: an exit refused once and let through when it is asked again, two seconds on, tells its Soul nothing but the

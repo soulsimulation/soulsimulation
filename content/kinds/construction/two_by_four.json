@@ -82,6 +82,42 @@
     44,
     0
    ]
+  },
+  "hand_over_1": {
+   "role": "hand_over",
+   "at_mm": [
+    -890,
+    44,
+    -19
+   ],
+   "hand_offsets_mm": [[0, 0, 0], [0, 0, 0]]
+  },
+  "hand_over_2": {
+   "role": "hand_over",
+   "at_mm": [
+    -890,
+    44,
+    19
+   ],
+   "hand_offsets_mm": [[0, 0, 0], [0, 0, 0]]
+  },
+  "hand_over_3": {
+   "role": "hand_over",
+   "at_mm": [
+    890,
+    44,
+    -19
+   ],
+   "hand_offsets_mm": [[0, 0, 0], [0, 0, 0]]
+  },
+  "hand_over_4": {
+   "role": "hand_over",
+   "at_mm": [
+    890,
+    44,
+    19
+   ],
+   "hand_offsets_mm": [[0, 0, 0], [0, 0, 0]]
   }
  },
  "crew": {

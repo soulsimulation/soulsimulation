@@ -1,0 +1,14 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:mars_presenter_laptop",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "The laptop a speaker shows their pages from.",
+    "computer": "computer",
+    "laptop": "laptop",
+    "notebook_computer": "notebook computer"
+  },
+  "card": { "text": "card", "category": "computer", "synonyms": ["laptop", "notebook_computer"] }
+}

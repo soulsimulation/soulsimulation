@@ -279,6 +279,24 @@
           "event": "portion_added"
         }
       ]
+    },
+    "lay_out_fillings": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "sum", "fields": ["greens", "tomato", "beans"], "at_most": 6, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [
+        { "change": "set", "field": "greens", "to": 3, "event": "greens_laid_out" },
+        { "change": "set", "field": "tomato", "to": 3, "event": "tomato_laid_out" },
+        { "change": "set", "field": "beans", "to": 3, "event": "beans_laid_out" },
+        { "change": "set", "field": "portions", "to": 9, "event": "portions_counted" }
+      ]
     }
   },
   "motion": { "how": "fixed" },
@@ -293,7 +311,8 @@
     "meal": "meal",
     "salad": "salad",
     "howto_wrap": "Put a wrap on the board, then add each portion you choose for ten seconds; take the wrap and eat it.",
-    "finish_first": "Finish the partly eaten meal before preparing another."
+    "finish_first": "Finish the partly eaten meal before preparing another.",
+    "still_enough": "There is enough of everything left: use that first."
   },
   "card": {
     "text": "card",

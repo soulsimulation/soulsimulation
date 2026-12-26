@@ -344,12 +344,41 @@ test('W1: one binding file, two worlds: each switches and turns back alone, its 
   assert.deepEqual([table.eden.canonical, table.mars.canonical], [false, true]);
 });
 
+test('#10497: a page that lists worlds waits for the directory to say which are listed, also when it is the first ask', async () => {
+  const { createServer } = await import('node:http');
+  const all = mkdtempSync(new URL('told-', scratch)), route = (s) => ({ canonical: true, gateway: 'http://127.0.0.1:1', stream: `/s/${s}/`, history: `/s/h-${s}/` });
+  let n = 0;
+  // with `old`, the registry has a listed world of its own: then a short list is shown, never an empty one that looks right
+  for (const says of ['late', 'nothing']) for (const [first, old] of [['/llms.txt'], ['/sitemap.xml'], ['/'], ['/__sim/worlds.json'], ['/__sim/worlds.json', true], ['/w/fresh/llms.txt'], ['/w/quiet/llms.txt']]) {
+    const dir = join(all, String(n++)), data = join(dir, 'data'), web = join(dir, 'web'), routes = join(dir, 'routes.json'), file = join(dir, 'binding.json');
+    for (const d of [data, web]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(web, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body></body></html>'); writeFileSync(join(web, 'llms.txt'), '# Souls\n');
+    if (old) writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'meadow', name: 'Meadow', template: 'empty', createdAt: 1, owner: 'synthetic-owner' }] }));
+    writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: route('eden'), fresh: route('fresh'), quiet: route('quiet') } }));
+    writeFileSync(file, JSON.stringify({ oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile: routes, clientDir: web }));
+    // quiet is unlisted, so the directory's public list leaves it out
+    const rows = JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields' }] });
+    const directory = createServer((req, res) => setTimeout(() => (says === 'late' ? res.writeHead(200, { 'content-type': 'application/json' }).end(rows) : res.writeHead(503).end()), 400));
+    const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
+    const P = await testPort(3), launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file, webDir: web, v2DirectoryUrl: `http://127.0.0.1:${D}`, thingsAboutMs: 50 });
+    try {
+      const r = await fetch(`http://127.0.0.1:${P}${first}`, { headers: { accept: first === '/' ? 'text/markdown' : '*/*' } }), text = await r.text(), at = `${first}, the directory says ${says}: ${r.status} ${text}`;
+      if (first === '/__sim/worlds.json' && says === 'nothing' && !old) { assert.equal(r.status, 503, at); assert.equal(JSON.parse(text).code, 'cutover.activation-unavailable'); continue; }
+      if (old) assert.match(text, /"slug":"meadow"/, at);
+      // a world's own address goes on answering while the directory is silent
+      if (first.startsWith('/w/')) assert.equal(r.status, says === 'late' && first.includes('quiet') ? 404 : 200, at);
+      else { assert.equal(r.status, 200, at); assert.doesNotMatch(text, /quiet/, at); assert.equal(/w\/fresh\//.test(text), says === 'late', at); }
+    } finally { await launcher.close(); directory.closeAllConnections(); directory.close(); }
+  }
+});
+
 test('D2: a world with only a new-engine route is served at /w/<slug>/ by the old page, with no old process, and listed', async t => {
   const dir = mkdtempSync(new URL('d2-route-only-', scratch)), data = join(dir, 'data'), file = join(dir, 'binding.json'), routes = join(dir, 'routes.json');
   const client = join(dir, 'client'), bodies = join(dir, 'bodies'), web = join(dir, 'web');
   for (const d of [data, client, bodies, web]) mkdirSync(d, { recursive: true });
   const described = (name, text) => { const bytes = Buffer.from(text); writeFileSync(join(client, name), bytes); return { name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; };
   const files = [described('replica.js', 'test module'), described('replica_bg.wasm', 'test wasm')];
+  writeFileSync(join(web, 'llms.txt'), '# Souls\n');
   writeFileSync(join(client, 'soul-client.json'), JSON.stringify(listing(described, files)));
   // #6398: the pin's copy the release lays beside the set (v2/client/pin.mjs `served`)
   writeFileSync(join(client, 'release.json'), JSON.stringify({ version: '3.0.0', sha256: 'a'.repeat(64), bytes: 1, kit: { version: '2.2', protocol: 2 }, minVersion: '2.9.0',
@@ -393,6 +422,9 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   const fresh = list.worlds.find(w => w.slug === 'fresh');
   assert.equal(fresh?.name, 'Fresh Fields', 'listed under its directory label'); assert.equal(fresh.engine, 'new'); assert.equal(fresh.url, '/w/fresh/?dev=1');
   assert.deepEqual(list.worlds.map(w => w.slug).sort(), ['eden', 'fresh'], 'the unlisted, previewed and archived routes are not listed');
+  const told = await (await get('/llms.txt')).text(), map = await (await get('/sitemap.xml')).text();
+  assert.ok(told.includes('[Fresh Fields]') && map.includes('/w/fresh/'), '#10497: an agent and a crawler are told of it too');
+  for (const text of [told, map]) assert.doesNotMatch(text, /w\/(quiet|draft|gone)\//, 'and of no unlisted, previewed or archived one');
   assert.equal(fresh.souls, 3, '26 Nov: the Souls in it now, from the directory\'s row');
   assert.equal(fresh.activities, 1, '#6808: its started joint activities, from the directory\'s row');
 

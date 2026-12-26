@@ -252,6 +252,7 @@ fn setdown_with(
         ground: &mut flat,
         sized: None,
         outlines: &outline,
+        unseen: &|_| false,
         header: &h,
         mint: &mut mint,
     };
@@ -264,6 +265,7 @@ fn setdown_with(
         facing,
         bodies,
         reach: None,
+        ahead: sim::setdown::AHEAD,
     };
     sim::setdown::plan(&mut world, &ask, 2)
 }

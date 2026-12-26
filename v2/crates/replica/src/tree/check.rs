@@ -9,6 +9,7 @@ use crate::effects::{
 };
 use crate::encode::{Name, Value, encode};
 use crate::ids::{Hash, Id, Purpose};
+use crate::kinds::ways::Top;
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
 use crate::world_model::{Audience, Draft, End, Kind, Link, Node, plain, takes, within};
 use std::borrow::Cow;
@@ -16,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The field naming the Soul Actions entry a thing borrows (27, the import's `F_ENTRY`): a Mars planter's `eden:planter`.
 pub const F_BORROWS: u64 = 27;
+/// The field of a thing's scale in parts per million, when it is not 1 (`import_eden::F_SCALE`).
+pub const F_SCALE: u64 = 23;
 
 /// What a commit is checked against: the kinds by full name (what each admits), the Souls the world knows, and each
 /// audience's members as resolved when written (T8).
@@ -44,6 +47,18 @@ pub struct Sizes {
     /// The room of each of its places for things, by the slot's number (`fits_mm`): only of one that names no kinds. A
     /// place that names its kinds takes them whatever their size: that is its author's word.
     pub places: BTreeMap<u64, [i64; 3]>,
+    /// The places for things it gives a point (`at_mm`), by the slot's number. One it gives none (a hand, a carry) holds
+    /// what is in it without.
+    pub pointed: BTreeSet<u64>,
+    /// Whether a body sits or lies on its thing itself (a blanket, a mat): an area of it, or a place, is for that. Other
+    /// things are put down on such a thing as well.
+    pub lain_on: bool,
+    /// Whether a hand carries it, one or two (`motion`).
+    pub carried: bool,
+    /// The tops things are set down on (`geometry.tops`, #10175): where its entry states them, they are its tops, and its
+    /// boxes, which may leave a thin top out or reach over what stands on it, are not asked. They are its own kind's,
+    /// never a borrowed entry's ([`Rules::sizes_of`]).
+    pub tops: Vec<Top>,
 }
 
 impl Sizes {
@@ -59,27 +74,62 @@ impl Sizes {
             all.try_into().ok()
         };
         let slots = e.get("slots").and_then(Json::obj).unwrap_or(&[]);
+        let for_things = |s: &Json| s.get("admits").and_then(Json::str) == Some("thing");
+        let pointed = (1u64..)
+            .zip(slots)
+            .filter(|(_, (_, s))| for_things(s) && three(s.get("at_mm")).is_some())
+            .map(|(n, _)| n);
         let places = (1u64..).zip(slots).filter_map(|(n, (_, s))| {
-            let things = s.get("admits").and_then(Json::str) == Some("thing");
+            let things = for_things(s);
             let named = s.get("kinds").and_then(Json::arr);
             (things && named.is_none_or(|k| k.is_empty()))
                 .then(|| three(s.get("fits_mm")))
                 .flatten()
                 .map(|room| (n, room))
         });
+        let lying = |s: &Json| {
+            s.get("admits").and_then(Json::str) == Some("body")
+                && s.get("posture").and_then(Json::str) == Some("lie")
+        };
+        let areas = e.get("areas").and_then(Json::obj).unwrap_or(&[]);
+        let on_area = |a: &Json| {
+            let on = |p: &str| a.get("allows").and_then(|w| w.get(p)).is_some();
+            on("sit") || on("lie")
+        };
         Sizes {
+            carried: matches!(
+                e.get("motion")
+                    .and_then(|m| m.get("how"))
+                    .and_then(Json::str),
+                Some("one_hand" | "two_hands")
+            ),
+            lain_on: slots.iter().any(|(_, s)| lying(s)) || areas.iter().any(|(_, a)| on_area(a)),
             thing: three(e.get("geometry").and_then(|g| g.get("bounds_mm"))),
             places: places.collect(),
+            pointed: pointed.collect(),
+            // One that cannot be read is refused where the entry comes in (`tools/entry/format.mjs`, a creator's kind by
+            // `kinds::defined::read_new`): here it states none.
+            tops: Top::all(e).unwrap_or_default(),
         }
     }
 
-    /// The sizes of one placed at `ppm` parts per million of its own size: itself and the room of its places.
+    /// Each of `entries` by its plain name, as [`Rules::sizes`] holds them.
+    pub fn all(entries: &crate::rules::json::Value) -> BTreeMap<String, Sizes> {
+        let rows = entries.obj().unwrap_or(&[]).iter();
+        rows.map(|(name, e)| (plain(name).to_owned(), Sizes::of(e)))
+            .collect()
+    }
+
+    /// The sizes of one placed at `ppm` parts per million of its own size: itself, the room of its places and its tops.
     pub fn scaled(mut self, ppm: u64) -> Sizes {
         let of =
             |v: i64| i64::try_from(i128::from(v) * i128::from(ppm) / 1_000_000).unwrap_or(i64::MAX);
         self.thing = self.thing.map(|s| s.map(of));
         for room in self.places.values_mut() {
             *room = room.map(of);
+        }
+        for t in &mut self.tops {
+            (t.top, t.size, t.at) = (of(t.top), t.size.map(of), t.at.map(of));
         }
         self
     }
@@ -379,6 +429,45 @@ impl Rules {
             return None;
         }
         lent_by(&self.kinds, entry.as_str())
+    }
+
+    /// The sizes of `node` ([`Sizes`]): its entry's, the borrowed one's included, else those of the record a creator
+    /// defined its kind by; at the scale it is placed at. None where neither is known, or these rules hold no sizes.
+    pub fn sizes_of(&self, tree: &Tree, node: Id) -> Option<Cow<'_, Sizes>> {
+        if self.sizes.is_empty() {
+            return None;
+        }
+        let n = tree.node(tree.handle(node)?)?;
+        let f = n.fields();
+        let entry = match f.get(&F_BORROWS) {
+            Some(Value::Text(t)) => t.as_str(),
+            _ => n.kind().as_str(),
+        };
+        let sizes = match self.sizes.get(plain(entry)) {
+            Some(s) => Cow::Borrowed(s),
+            None => {
+                let own = crate::kinds::defined::defined_named(tree, n.kind().as_str())?;
+                Cow::Owned(Sizes::of(&own.entry))
+            }
+        };
+        // Tops are a kind's own shape (#10175): a thing that only borrows an entry's words is not drawn as that entry is.
+        let kind = plain(n.kind().as_str());
+        let sizes = if plain(entry) == kind {
+            sizes
+        } else {
+            let made = || {
+                let own = crate::kinds::defined::defined_named(tree, n.kind().as_str())?;
+                Some(Sizes::of(&own.entry).tops)
+            };
+            let tops = self.sizes.get(kind).map(|s| s.tops.clone());
+            let mut lent = sizes.into_owned();
+            lent.tops = tops.or_else(made).unwrap_or_default();
+            Cow::Owned(lent)
+        };
+        Some(match f.get(&F_SCALE) {
+            Some(Value::Uint(ppm)) => Cow::Owned(sizes.into_owned().scaled(*ppm)),
+            _ => sizes,
+        })
     }
 
     /// The hands `node` takes when held (section 18): 1 or 2, or none when it is not held in a hand. Read from the entry
@@ -1359,7 +1448,8 @@ mod admission_tests {
     #[test]
     fn a_place_has_room_for_what_stands_in_it() {
         let entry = crate::rules::json::parse(
-            r#"{"geometry": {"bounds_mm": [900, 800, 500]}, "slots": {
+            r#"{"geometry": {"bounds_mm": [900, 800, 500],
+                "tops": [{"top_mm": 700, "size_mm": [880, 480], "at_mm": [-10, 0]}]}, "slots": {
               "rest": {"admits": "body", "fits_mm": [10, 10, 10]},
               "shelf": {"admits": "thing", "fits_mm": [400, 300, 200]},
               "hook": {"admits": "thing", "kinds": ["eden:coat"], "fits_mm": [10, 10, 10]},
@@ -1377,6 +1467,10 @@ mod admission_tests {
         let half = s.clone().scaled(500_000);
         assert_eq!(half.thing, Some([450, 400, 250]));
         assert_eq!(half.places[&2], [200, 150, 100]);
+        let [top] = half.tops[..] else {
+            panic!("one top: {:?}", half.tops)
+        };
+        assert_eq!((top.top, top.size, top.at), (350, [440, 240], [-5, 0]));
         let ask = |size, slot| Rules::room_in(&s, size, slot).map_err(|r| r.name);
         let no = Err("child-not-admitted");
         for (size, want) in [

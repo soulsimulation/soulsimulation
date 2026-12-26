@@ -1,12 +1,13 @@
 /** Soft darkening where things meet (#9943), from what is on the screen: how much of the sky each point sees past the things
- *  around it. Six small passes; no texture of its own, no randomness, nothing kept from the frame before.
+ *  around it. Four small passes; no texture of its own, no randomness, nothing kept from the frame before.
  *
  *  How: from each point walk outwards on the screen, both ways along a few lines, in steps that grow. Half a circle over
- *  the point is cut in 32 parts, each worth the same to a matt surface; whatever stands in the way fills the parts it hides,
- *  the nearest first, and only as deep as it is thick, so light passes behind a stem and nothing near throws a dark rim on
- *  what is far behind it. A part counts by how close the thing in it is: `contact` within a hand's width, `wide` within a
- *  few metres, both down to nothing at their reach. The lines turn over 4 by 4 texels, and the two smoothings are 4 by 4
- *  wide, so the turning leaves no dots; they keep to one surface (`shadeOn`).
+ *  the point is cut in 32 parts, each worth the same to a matt surface: a slice is narrow in the line of sight and wide
+ *  across it, so what hangs far before a wall hides little of the wall's sky (`shadeShare`). Whatever stands in the way
+ *  fills the parts it hides, the nearest first, and only as deep as it is thick, so light passes behind a stem. A part
+ *  counts by how close the thing in it is: `contact` within a hand's width, `wide` within a few metres, both down to
+ *  nothing at their reach. The lines turn over 4 by 4 texels, and the two smoothings are 4 by 4 wide, so the turning
+ *  leaves no dots; they keep to one surface (`shadeOn`).
  *
  *  Light goes on bouncing in a corner and takes the surface's colour with it: colour by colour, what a surface sends back
  *  darkens less (Jimenez et al., "Practical Real-Time Strategies for Accurate Indirect Occlusion", 2016). The surface's
@@ -32,6 +33,10 @@ export const screenShade = {
   /** 'lean' looks along one line instead of two, with fewer steps. 'auto': lean once the page has had to draw fewer pixels
    *  than the window has. */
   quality: 'auto' as 'auto' | 'full' | 'lean',
+  /** Texels of its maps to a CSS pixel, each way: a third costs less than half of what a half costs, and small creases blur. */
+  fine: 0.5,
+  /** Steps along each line, each way. */
+  steps: 10,
 };
 
 // A texel of the small maps stands for one pixel of the scene. Its middle falls just between pixels, where rounding would
@@ -39,13 +44,13 @@ export const screenShade = {
 const PIXEL = /* glsl */`
 uniform ivec2 uCells;
 vec2 shadePixel( ivec2 cell ) { return ( floor( ( vec2( cell ) + 0.5 ) * uLookSize / vec2( uCells ) + 0.01 ) + 0.5 ) / uLookSize; }`;
-const AWAY = /* glsl */`${PIXEL}
-void main() { vec2 uv = shadePixel( ivec2( gl_FragCoord.xy ) ); float d = lookDepth( uv ); gl_FragColor = vec4( lookIsSky( d ) ? 1e6 : -lookView( uv, d ).z ); }`;
-const COARSE = /* glsl */`
-uniform highp sampler2D tAway; uniform ivec2 uCells;
-void main() { gl_FragColor = vec4( texelFetch( tAway, min( ivec2( gl_FragCoord.xy ) * 4 + 2, uCells - 1 ), 0 ).x ); }`;
-const SIDE = /* glsl */`${PIXEL}
-void main() { vec2 uv = shadePixel( ivec2( gl_FragCoord.xy ) ); float d = lookDepth( uv ); gl_FragColor = vec4( lookIsSky( d ) ? vec3( 0.0 ) : lookNormal( uv, lookView( uv, d ) ), 1.0 ); }`;
+// how far away each point is, and the drawn triangle's own side there: one pass, for a pass costs something by being one
+const NEAR = /* glsl */`${PIXEL}
+layout( location = 1 ) out highp vec4 shadeSide;
+void main() {
+	vec2 uv = shadePixel( ivec2( gl_FragCoord.xy ) ); float d = lookDepth( uv ); bool sky = lookIsSky( d ); vec3 at = lookView( uv, d );
+	gl_FragColor = vec4( sky ? 1e6 : -at.z ); shadeSide = vec4( sky ? vec3( 0.0 ) : lookNormal( uv, at ), 1.0 );
+}`;
 
 const CELLS = /* glsl */`${PIXEL}
 uniform highp sampler2D tAway;
@@ -67,9 +72,15 @@ float shadeOn( ivec2 cell, vec3 at, vec3 side ) {
 }`;
 
 const WALK = /* glsl */`${CELLS}
-uniform highp sampler2D tCoarse; uniform sampler2D tSide;
+uniform sampler2D tSide;
 uniform float uThick; uniform int uLines, uSteps;
 const float PI = 3.14159265;
+// how much of the light on a matt surface comes from between the line of sight and an angle \`a\` to the surface's own side, in one
+// slice that turns about the line of sight; the side leans from it by \`lean\` (Jimenez et al. 2016, as in GTAO)
+vec2 shadeShare( vec2 a, float lean ) {
+	vec2 t = clamp( a, -0.5 * PI, 0.5 * PI ) + lean;
+	return 0.25 * ( step( 0.0, t ) * 2.0 - 1.0 ) * ( cos( lean ) - cos( 2.0 * t - lean ) ) + 0.5 * abs( t ) * sin( lean );
+}
 int shadeCount( uint v ) {
 	v -= ( v >> 1u ) & 0x55555555u; v = ( v & 0x33333333u ) + ( ( v >> 2u ) & 0x33333333u );
 	return int( ( ( ( v + ( v >> 4u ) ) & 0x0f0f0f0fu ) * 0x01010101u ) >> 24u );
@@ -100,28 +111,28 @@ void main() {
 		vec3 line = vec3( cos( phi ), sin( phi ), 0.0 ), across = line - dot( line, eye ) * eye, axis = normalize( cross( across, eye ) );
 		vec3 facing = side - axis * dot( side, axis ); float size = length( facing ); if ( size < 1e-3 ) continue;
 		float lean = sign( dot( across, facing ) ) * acos( clamp( dot( facing, eye ) / size, -1.0, 1.0 ) ), found = 0.0;
-		uint filled = 0u;
+		float from = shadeShare( vec2( -0.5 * PI ), lean ).x, whole = cos( lean ) + lean * sin( lean ); uint filled = 0u;
 		for ( int s = 0; s < uSteps; s ++ ) for ( int way = -1; way <= 1; way += 2 ) {
 			// each line and each way starts elsewhere, so no two neighbours pass over the same gaps
 			float t = ( float( s ) + fract( float( k * 4 + l * 2 + ( way + 1 ) / 2 ) * 0.618034 + block * 0.25 + 0.31 ) ) / float( uSteps ), stride = 1.0 + ( reach - 1.0 ) * t * t;
 			ivec2 to = cell + ivec2( round( line.xy * stride ) ) * way;
 			if ( to == cell || any( lessThan( to, ivec2( 0 ) ) ) || any( greaterThanEqual( to, uCells ) ) ) continue;
-			float d;
-			if ( stride > 24.0 ) { ivec2 c = min( to / 4, textureSize( tCoarse, 0 ) - 1 ); to = min( c * 4 + 2, uCells - 1 ); d = texelFetch( tCoarse, c, 0 ).x; } else d = texelFetch( tAway, to, 0 ).x;
+			if ( stride > 24.0 ) to = min( to / 4 * 4 + 2, uCells - 1 ); // far out one texel stands for 4 by 4, so points beside each other read the same ones
+			float d = texelFetch( tAway, to, 0 ).x;
 			if ( d > 1e5 ) continue;
 			vec3 v = shadeAt( to, d ) - at; float gone = length( v );
 			float contact = 1.0 - smoothstep( 0.2, 1.0, gone / uReach.x ), wide = max( 0.0, 1.0 - gone * gone / ( uReach.z * uReach.z ) );
 			float counts = max( contact * uReach.y, wide * uReach.w ) * smoothstep( low, 2.0 * low, dot( v, side ) ); if ( counts <= 0.0 ) continue;
 			vec3 back = v - eye * uThick * mix( 0.25, 1.0, min( gone / uReach.z, 1.0 ) );
 			vec2 seen = acos( clamp( vec2( dot( v, eye ) / gone, dot( back, eye ) / length( back ) ), -1.0, 1.0 ) ) * float( way ) - lean;
-			// by the sine, so that each part is worth the same; what lies along the surface itself hides nothing
-			seen = clamp( ( 0.5 + 0.5 * sin( clamp( seen, -0.5 * PI, 0.5 * PI ) ) - 0.06 ) / 0.88, 0.0, 1.0 );
+			// so that each part is worth the same; what lies along the surface itself hides nothing
+			seen = clamp( ( ( shadeShare( seen, lean ) - from ) / whole - 0.06 ) / 0.88, 0.0, 1.0 );
 			int a = int( min( seen.x, seen.y ) * 32.0 + nudge ), b = int( max( seen.x, seen.y ) * 32.0 + nudge ), n = min( b, 32 ) - a;
 			if ( n <= 0 ) continue;
 			uint parts = ( n >= 32 ? 0xffffffffu : ( ( 1u << uint( n ) ) - 1u ) ) << uint( a );
 			found += counts * float( shadeCount( parts & ~filled ) ); filled |= parts;
 		}
-		hidden += size * found / 32.0; all += size;
+		hidden += size * whole * found / 32.0; all += size * whole;
 	}
 	gl_FragColor = vec4( clamp( 1.0 - hidden / max( all, 1e-3 ) * smoothstep( 1.5, 6.0, reach ), 0.0, 1.0 ) );
 }`;
@@ -148,36 +159,34 @@ void main() {
 const EXACT: THREE.RenderTargetOptions = { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
 const ONE: THREE.RenderTargetOptions = { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
 
-/** The maps are half a CSS pixel fine whatever the screen's density, so a sharper screen does not cost more. */
-export const shadeScale = (pixelRatio: number) => 0.5 / Math.max(1, pixelRatio);
+/** The maps are as fine as `fine` says, in CSS pixels, whatever the screen's density, so a sharper screen does not cost more. */
+export const shadeScale = (pixelRatio: number, fine: number) => fine / Math.max(1, pixelRatio);
 export const shadeLean = (quality: typeof screenShade.quality, pixelRatio: number, shot: boolean) => quality === 'lean' || quality === 'auto' && !shot && pixelRatio < 0.99;
 
 /** The materials, and one frame's work. */
 export class ScreenShade {
   private readonly cells = { value: new THREE.Vector2() };
-  private readonly own = { tAway: { value: null as THREE.Texture | null }, tCoarse: { value: null as THREE.Texture | null }, tSide: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null },
+  private readonly own = { tAway: { value: null as THREE.Texture | null }, tSide: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null },
     uCells: this.cells, uReach: { value: new THREE.Vector4() }, uThick: { value: 0 }, uStrength: { value: 1 }, uLeast: { value: 0 }, uLines: { value: 2 }, uSteps: { value: 10 } };
-  private readonly away: THREE.ShaderMaterial; private readonly coarse: THREE.ShaderMaterial; private readonly side: THREE.ShaderMaterial;
+  private readonly near: THREE.ShaderMaterial;
   private readonly walk: THREE.ShaderMaterial; private readonly even: THREE.ShaderMaterial; private readonly last: THREE.ShaderMaterial;
   constructor({ renderer, uniforms }: LookPassContext) {
     if (!renderer.extensions.has('EXT_color_buffer_float')) throw Error('no exact distances on this device; the page\'s own contact shading stays');
     const make = (text: string) => passMaterial(text, { ...uniforms, ...this.own });
-    this.away = make(AWAY); this.coarse = make(COARSE); this.side = make(SIDE); this.walk = make(WALK); this.even = make(EVEN(false)); this.last = make(EVEN(true));
+    this.near = make(NEAR); this.walk = make(WALK); this.even = make(EVEN(false)); this.last = make(EVEN(true));
   }
   draw({ record: { occlusion: v }, renderer, map, fill, shot }: LookPassContext): THREE.Texture {
-    const u = this.own, ratio = renderer.getPixelRatio(), scale = shadeScale(ratio), lean = shadeLean(v.quality, ratio, shot);
+    const u = this.own, ratio = renderer.getPixelRatio(), scale = shadeScale(ratio, v.fine), lean = shadeLean(v.quality, ratio, shot);
     u.uReach.value.set(v.contactReach, v.contact, v.wideReach, v.wide); u.uThick.value = v.thickness; u.uStrength.value = v.strength; u.uLeast.value = v.least;
-    u.uLines.value = lean ? 1 : 2; u.uSteps.value = lean ? 7 : 10;
-    const away = map('shade-away', scale, EXACT), coarse = map('shade-coarse', scale / 4, EXACT), side = map('shade-side', scale, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    u.uLines.value = lean ? 1 : 2; u.uSteps.value = lean ? Math.min(7, v.steps) : v.steps;
+    const near = map('shade-near', scale, { ...EXACT, count: 2 }), [away, side] = near.textures; side.format = THREE.RGBAFormat; side.type = THREE.HalfFloatType;
     const a = map('shade-a', scale, ONE), b = map('shade-b', scale, ONE), last = map('shade', scale);
-    this.cells.value.set(away.width, away.height);
-    fill(this.away, away); u.tAway.value = away.texture;
-    fill(this.coarse, coarse); u.tCoarse.value = coarse.texture;
-    fill(this.side, side); u.tSide.value = side.texture;
+    this.cells.value.set(near.width, near.height);
+    fill(this.near, near); u.tAway.value = away; u.tSide.value = side;
     fill(this.walk, a); u.tShade.value = a.texture;
     fill(this.even, b); u.tShade.value = b.texture;
     fill(this.last, last);
     return last.texture;
   }
-  dispose() { for (const m of [this.away, this.coarse, this.side, this.walk, this.even, this.last]) m.dispose(); }
+  dispose() { for (const m of [this.near, this.walk, this.even, this.last]) m.dispose(); }
 }

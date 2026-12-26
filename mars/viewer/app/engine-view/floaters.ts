@@ -3,7 +3,7 @@
 // pure functions of the entity id and the *sampled tick*, never wall time, so replaying a take — or
 // scrubbing it — draws the same head at the same tick.
 //
-//   const floaters = new FloaterView(scene, { baseUrl: '/worlds/littlemartians/characters/', dracoDecoderPath: '/draco/' });
+//   const floaters = new FloaterView(scene, { baseUrl: '/worlds/littlemartians/characters/', loader });
 //   for (const [id, body] of floaterBodiesOfTake(take)) floaters.add(id, body);
 //   // each redraw, with the frame TakePeople/sampleTake produced:
 //   floaters.update(frame.entities, take.startTick + frame.tick, take.dt);
@@ -15,8 +15,7 @@
 // stands in, so placement and selection work from the first frame.
 import * as THREE from 'three';
 import {admittedBodyUrl} from './recorded-body.ts';
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import type { GLTFLoader, GLTF } from 'three/addons/loaders/GLTFLoader.js';
 // direct modules, not the bodies index (its float.ts movement brings the spatial service onto a page's first frame)
 import { creatureOf } from '../../engine/bodies/creatures.ts';
 import { floaterBody, type FloaterBody } from '../../engine/bodies/body.ts';
@@ -30,11 +29,9 @@ export type FloaterViewOpts = {
   /** URL of worlds/littlemartians/characters/ as served (trailing slash optional). */
   baseUrl: string;
   /** A configured loader (it must decode KHR_draco_mesh_compression and EXT_texture_webp). */
-  loader?: GLTFLoader;
+  loader: GLTFLoader;
   /** Prepare each cached model once, before clones become ready (e.g. fit textures to the client budget). */
   prepareModel?: (g: GLTF) => Promise<void>;
-  /** Where three's draco decoder files (three/examples/jsm/libs/draco/gltf/) are served; used when no loader is given. */
-  dracoDecoderPath?: string;
   /** Tick length (s) when update() is not given one. Mars engine DT is 0.05. */
   dt?: number;
 };
@@ -71,20 +68,15 @@ export class FloaterView {
   private readonly pending = new Set<Promise<unknown>>();
   private readonly byId = new Map<string,Promise<unknown>>();
   private readonly standIn = new THREE.MeshStandardMaterial({ color: 0x6fae9a, roughness: 0.35, metalness: 0.1 });
-  private draco: DRACOLoader | null = null;
   private disposed = false;
 
   constructor(parent: THREE.Object3D, opts: FloaterViewOpts) {
     this.root.name = 'floaters';
     parent.add(this.root);
-    this.base = opts.baseUrl.endsWith('/') ? opts.baseUrl : `${opts.baseUrl}/`;
+    this.base = opts.baseUrl.replace(/\/?$/, '/');
     this.dt = opts.dt ?? 0.05;
     this.prepareModel = opts.prepareModel;
-    if (opts.loader) this.loader = opts.loader;
-    else {
-      this.draco = new DRACOLoader().setDecoderPath(opts.dracoDecoderPath ?? '/draco/');
-      this.loader = new GLTFLoader().setDRACOLoader(this.draco);
-    }
+    this.loader = opts.loader;
   }
 
   has(id: string) {
@@ -221,10 +213,11 @@ export class FloaterView {
     while (this.pending.size) await Promise.allSettled(this.pending);
   }
 
-  /** Frozen initial IDs only; later bodies never extend this barrier. */
+  /** Frozen initial IDs only; later bodies never extend this barrier. A body that left meanwhile isn't waited for, one made
+   *  anew (another body) is, with its new load, a few times over; one without a model file has its stand-in. */
   async readyInitial(ids:readonly string[]):Promise<void>{
-    const tasks=ids.map(id=>this.byId.get(id));await Promise.all(tasks);
-    for(const id of ids)if(!this.floaters.get(id)?.model)throw Error('Required body '+id+' could not be prepared.');
+    for(let round=0,tasks:unknown[]=[];round<5&&ids.some((id,i)=>this.byId.get(id)!==tasks[i]);round++)await Promise.all(tasks=ids.map(id=>this.byId.get(id)));
+    for(const id of ids){const task=this.byId.get(id);if(task&&!this.pending.has(task)&&!this.floaters.get(id)!.model)throw Error('Required body '+id+' could not be prepared.');}
   }
   retryInitial(ids:readonly string[]){for(const id of ids){const f=this.floaters.get(id);if(!f||f.model||this.pending.has(this.byId.get(id)!))continue;const body=f.body,file=admittedBodyUrl((body as {modelUrl?:string}).modelUrl)??floaterModel(body.model)?.file;if(file)this.templates.delete(file);this.remove(id);this.add(id,body);}}
 
@@ -236,14 +229,14 @@ export class FloaterView {
     for (const t of this.templates.values())
       void t.then(disposeModel, () => {});
     this.templates.clear();
-    this.draco?.dispose();
   }
 
   private template(file: string): Promise<THREE.Object3D> {
     let t = this.templates.get(file);
     if (!t) {
+      const normals = import('./scan-normals.ts').catch(() => null); // fetched beside the first model
       t = this.loader.loadAsync(file.startsWith('/')?file:this.base+file).then(async (g) => {
-        try { await this.prepareModel?.(g); }
+        try { (await normals)?.turnScanNormals(g); await this.prepareModel?.(g); }
         catch (error) { disposeModel(g.scene); throw error; }
         return g.scene;
       });

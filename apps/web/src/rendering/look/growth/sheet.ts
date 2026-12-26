@@ -48,6 +48,10 @@ const PER = 6;   // place and normal of each point of the grid in hand, before t
 
 /** Grids gathered into one indexed geometry, packed as they come: 28 bytes a point. Places are kept as fractions of
  *  `unit` metres, so whoever draws it scales it up by `unit`. Given no `room` it grows nothing and only counts the room. */
+type V3 = [number, number, number];
+type Numbers = Int16Array | Int8Array | Uint8Array;
+/** A geometry as plain numbers, as a worker can hand it over. `share`: whole numbers that stand for 0 to 1. `radius`: round the middle of its box. */
+export type Sheet = { parts: Record<string, { array: Numbers; size: number; share: boolean }>; index: Uint32Array; low: V3; high: V3; radius: number };
 export class Growth {
   points = 0;
   corners = 0;
@@ -107,17 +111,12 @@ export class Growth {
   /** `color`: the square root of linear light, and openness. `grain`: along, across, height above the ground and phase, in
    *  thousandths: the last two are what wind needs (#9946). `leaf`: thin, upper, skin / 3, cells round (then `across` is in
    *  sixteenths of them). Its bounds come with it: nobody need read the points again. */
-  geometry(): THREE.BufferGeometry {
-    const { to, points: n } = this, g = new THREE.BufferGeometry(); if (!to) return g;
-    const { place } = to, box = new THREE.Box3(), v = new THREE.Vector3(), low = [1, 1, 1], high = [-1, -1, -1];
+  data(): Sheet | null {
+    const { to, points: n } = this; if (!to) return null;
+    const { place } = to, low: V3 = [1, 1, 1], high: V3 = [-1, -1, -1]; let far = 0;
     for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const x = place[i * 4 + k] / 32767; if (x < low[k]) low[k] = x; if (x > high[k]) high[k] = x; }
-    box.set(new THREE.Vector3(...low), new THREE.Vector3(...high)); const c = box.getCenter(new THREE.Vector3()); let far = 0;
-    for (let i = 0; i < n; i++) far = Math.max(far, v.set(place[i * 4] / 32767, place[i * 4 + 1] / 32767, place[i * 4 + 2] / 32767).distanceToSquared(c));
-    const cut = <T extends Int16Array | Int8Array | Uint8Array>(x: T) => x.subarray(0, n * 4) as T;
-    g.setAttribute('position', new THREE.BufferAttribute(cut(place), 4, true)); g.setAttribute('normal', new THREE.BufferAttribute(cut(to.normal), 4, true));
-    g.setAttribute('color', new THREE.BufferAttribute(cut(to.color), 4, true)); g.setAttribute('grain', new THREE.BufferAttribute(cut(to.grain), 4)); g.setAttribute('leaf', new THREE.BufferAttribute(cut(to.leaf), 4, true));
-    g.setIndex(new THREE.BufferAttribute(to.index.subarray(0, this.corners), 1));
-    g.boundingBox = box; g.boundingSphere = new THREE.Sphere(c, Math.sqrt(far));
-    return g;
+    const c = low.map((x, k) => (x + high[k]) / 2); for (let i = 0; i < n; i++) far = Math.max(far, (place[i * 4] / 32767 - c[0]) ** 2 + (place[i * 4 + 1] / 32767 - c[1]) ** 2 + (place[i * 4 + 2] / 32767 - c[2]) ** 2);
+    const part = (x: Numbers, share: boolean) => ({ array: x.subarray(0, n * 4), size: 4, share });
+    return { parts: { position: part(place, true), normal: part(to.normal, true), color: part(to.color, true), grain: part(to.grain, false), leaf: part(to.leaf, true) }, index: to.index.subarray(0, this.corners), low, high, radius: Math.sqrt(far) };
   }
 }

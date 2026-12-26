@@ -28,8 +28,17 @@ const PUT: &str = r#"{ "who": "anyone", "starts": "act",
   "steps": [{ "step": "walk_to", "point": "front" }],
   "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "PLACE", "event": "put" }] }"#;
 
+/// [`RACK`] whole: an act puts what is held into each of its places.
+pub(super) fn rack() -> String {
+    let put = |place: &str| PUT.replace("PLACE", place);
+    let places = ["low", "high", "kept"].iter();
+    places.fold(RACK.to_owned(), |r, p| {
+        r.replace(&format!("PUT_{p}"), &put(p))
+    })
+}
+
 /// A made-up thing of one hand, `size` mm.
-fn thing(kind: &str, size: [i64; 3]) -> String {
+pub(super) fn thing(kind: &str, size: [i64; 3]) -> String {
     format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:{kind}", "owner": "thing",
   "motion": {{ "how": "one_hand" }}, "loose": {{ "ever": true }},
@@ -41,12 +50,7 @@ fn thing(kind: &str, size: [i64; 3]) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_place_that_names_no_kinds_takes_what_stands_in_it() {
-    let put = |place: &str| PUT.replace("PLACE", place);
-    let rack = ["low", "high", "kept"]
-        .iter()
-        .fold(RACK.to_owned(), |r, p| {
-            r.replace(&format!("PUT_{p}"), &put(p))
-        });
+    let rack = rack();
     // `turned` stands in `low` a quarter turned; `crate` is too high for it; `lying` would go in only on its side.
     let (turned, crate_, lying) = (
         thing("turned", [180, 200, 390]),

@@ -108,6 +108,45 @@
           "event": "vase_made"
         }
       ]
+    },
+    "lay_out_clay": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "clay",
+          "at_most": 0,
+          "says": "still_enough"
+        },
+        {
+          "need": "hand",
+          "free": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "front"
+        },
+        {
+          "step": "move",
+          "move": "press",
+          "at": "wheel"
+        },
+        {
+          "step": "wait",
+          "us": 4000000
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "clay",
+          "to": 3,
+          "event": "clay_laid_out"
+        }
+      ]
     }
   },
   "motion": {
@@ -318,7 +357,8 @@
     "art": "art",
     "pottery": "pottery",
     "workbench": "workbench",
-    "howto_vase": "With a hand free and the tray clear, make a vase: ten seconds and one clay portion. Take it from the tray to make the next."
+    "howto_vase": "With a hand free and the tray clear, make a vase: ten seconds and one clay portion. Take it from the tray to make the next.",
+    "still_enough": "There is clay left: make a vase from it first."
   },
   "card": {
     "text": "card",

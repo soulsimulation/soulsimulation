@@ -344,7 +344,9 @@ test('26 Nov: a created world answers its agents: the bootstrap the client pairs
 
   // a world with no route is still not served, and its socket is refused as before
   const none = await fetch(`${base}/w/nowhere/v1/bootstrap`);
-  assert.deepEqual([none.status, (await none.json()).code], [404, 'world.not-served']);
+  const said = await none.json();
+  assert.deepEqual([none.status, said.code], [404, 'world.not-served']);
+  assert.match(said.message, /\/llms\.txt, under Worlds\.$/, '#10497: it says where the worlds are listed');
   assert.match(await upgrade('/w/nowhere/v2/ws'), /^HTTP\/1\.1 404/);
 });
 

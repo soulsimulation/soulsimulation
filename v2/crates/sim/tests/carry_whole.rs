@@ -384,6 +384,55 @@ fn the_ground_kept_is_the_ground_after_every_change() {
     assert!(counts.len() > 20, "the changes change it");
 }
 
+/// #10083: while a tree is only read, its ground is read once and is the ground; a copy that is changed meanwhile is read
+/// for itself, and what is read afterwards is the ground as it then is.
+#[test]
+fn i10083_a_ground_is_read_once_at_one_time() {
+    let mut im = town(0);
+    let mut w = world(&im);
+    let ground = w.ground;
+    let (mut other, mut after) = (0, 0);
+    for k in 0..100 {
+        w.change(&mut im.tree);
+        let tree = &im.tree;
+        let was = Fixed::of(tree, ground).unwrap();
+        let nodes = |t: &Tree, n: usize| {
+            t.reset_reads();
+            (0..n).for_each(|_| drop(Fixed::of(t, ground).unwrap()));
+            t.reads().0
+        };
+        let one = nodes(tree, 1);
+        assert_eq!(nodes(tree, 3), 3 * one, "change {k}: each reads it");
+        let mut copy = tree.frozen();
+        Fixed::at_one_time(tree, || {
+            // A debug build reads a copy of the tree to compare, which counts nothing here.
+            assert_eq!(nodes(tree, 3), one, "change {k}: the first reads it");
+            let x = 90 + w.any(20) as i64;
+            let c = Change::Create {
+                node: w.mint.mint().unwrap(),
+                kind: w.kind.clone(),
+                pose: w.pose(x * M, 0, 0),
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(F_SOLIDS, a_box([0, 0], 300, 600))]),
+            };
+            w.commit(&mut copy, c);
+            held(&copy, ground, &format!("change {k}, the copy"));
+            other += usize::from(Fixed::of(&copy, ground).unwrap() != was);
+            // A time within it, for the copy, leaves this one as it was.
+            Fixed::at_one_time(&copy, || {
+                held(&copy, ground, &format!("change {k}, within"))
+            });
+            assert_eq!(nodes(tree, 3), 0, "change {k}: still read");
+            held(tree, ground, &format!("change {k}, the tree"));
+        });
+        w.change(&mut im.tree);
+        held(&im.tree, ground, &format!("change {k}, afterwards"));
+        after += usize::from(Fixed::of(&im.tree, ground).unwrap() != was);
+    }
+    println!("{other} copies and {after} trees had another ground");
+    assert!(other > 20 && after > 20, "{other} copies, {after} trees");
+}
+
 /// #9812: a reading handed to somebody else says of a square whether it is still as it was read. After every change
 /// that shows there it says no, treads that a thing beside them takes or gives back too; it says yes of most others.
 #[test]

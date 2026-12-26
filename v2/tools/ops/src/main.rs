@@ -11,6 +11,8 @@
 //! - `ops world-restore <instance> --to <folder> [--from <support>] [--store <store>]`: a placed world's folder, the one
 //!   `worldd serve` runs, rebuilt from the bucket alone (#6590), `world_restore.rs`; the operator's wrapper is
 //!   `world-restore.sh`.
+//! - `ops archive-compare <instance>` and `ops archive-remake <instance>`: whether a world's archive is its log's, and a
+//!   new one made of the shipped log when it is not, `world_archive.rs`.
 //! - `ops stores-restore <root> [--store <bucket>]`: the machine's own stores (the directory's accounts, pairing,
 //!   gateway tokens and world list, ...) back from the bucket alone into an empty data folder (#7781),
 //!   `stores_restore.rs`.
@@ -27,6 +29,7 @@ mod restore;
 mod stores_restore;
 mod support_ship;
 mod world;
+mod world_archive;
 mod world_restore;
 
 fn main() {
@@ -34,6 +37,8 @@ fn main() {
     let out = match args.first().map(String::as_str) {
         Some("world") => world::run(&args[1..]),
         Some("world-restore") => world_restore::run(&args[1..]),
+        Some("archive-compare") => world_archive::compare(&args[1..]),
+        Some("archive-remake") => world_archive::remake(&args[1..]),
         Some("stores-restore") => stores_restore::run(&args[1..]),
         Some("support-ship") => std::process::exit(support_ship::run(&args[1..])),
         Some("move") => moving::run(&args[1..]),
@@ -56,7 +61,7 @@ fn main() {
         Some("ship-count") => drill::count(std::path::Path::new(args.get(1).map_or("", |a| a))),
         _ => {
             eprintln!(
-                "usage: ops move|restore|world|world-restore|stores-restore|support-ship|ship|rebuild|ship-count ... (see the crate's docs)"
+                "usage: ops move|restore|world|world-restore|archive-compare|archive-remake|stores-restore|support-ship|ship|rebuild|ship-count ... (see the crate's docs)"
             );
             std::process::exit(2);
         }

@@ -28,11 +28,13 @@ import {loadOf,setCarryPage,setNativeBodyEntities} from './carry-page.ts';
 import { bundledEntries, CarriedParts } from './take-parts.ts';
 import { setAssetSource } from '../gen-mesh/gltf-assets.ts';
 import { historyBase, setV2History, V2History } from './history.ts';
-import { streamReadUrl } from './stream-cdn.ts';
+import { nearHost, streamReadUrl } from './stream-cdn.ts';
 import { arrivalMark } from '../arrival-marks.ts';
 import { forgetAllText } from '../gen-mesh/kits/slide.ts';
 import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
 import { pausesWhenHidden, watchHidden } from './hidden-pause.ts';
+import { lookClock } from './look-clock.ts';
+import { hearEdits } from './early-edit.ts';
 
 // The inline config as the page arrived with it: the app takes (deletes) window.__simConfig at its first config read
 // (inline-config.ts), before this hook's effect reads v2Replica, v2History and v2Bodies, so it is kept at load.
@@ -110,6 +112,8 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const made = bridge = new V2Bridge(frame, hour);
       if (followsConnection(location.search)) { made.view.follow = new PlayDelay(PLAY_DELAY); made.view.back = new FurtherBack(); } // #8093, #9657
       made.onTakes = () => handOver(made, st, setNativeBodyEntities); // #8088: before start, a reader started early has parts in hand
+      hearEdits((to) => made.edited(to)); // an edit of this page's own creator is drawn before its part (source/early-rows.ts)
+      made.onPart = () => look.part(); // what a part changed is looked at when it has come (look-clock.ts)
       bridge.loadOf = (body, at) => loadOf(parts.recorded, body, at); // #10147: `parts` hears each part before the bridge (below)
       // K4: a thing on a course (a balloon) and its riders move where its course has them: the reader's worker posts the
       // places with each part (course-samples.ts), so the page never loads the replica itself
@@ -124,10 +128,11 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const replica = replicaUrl(PAGE_CONFIG?.v2Replica);
       // R2: the old page's rewind reads this world's past from its history export (history.ts)
       const past = historyBase(stream, PAGE_CONFIG);
-      const history = past ? new V2History(past, () => makeHistoryReader(replica), frame, hour, parts) : null;
+      const history = past ? new V2History(past, () => makeHistoryReader(replica, nearHost(PAGE_CONFIG, location.search)), frame, hour, parts) : null;
       if (history) setV2History(history);
       // W2: the world's first picture from the stream, for a world with no captured snapshot (stream-scene.ts)
-      const fromStream = new SceneFromStream(conn.welcome?.worldId ?? 'v2');
+      const fromStream = SceneFromStream.of(conn.welcome?.worldId ?? 'v2', world);
+      fromStream.ask = (squares) => made.wantGround(squares); made.ground((m) => fromStream.ground(m)); // #10191
       // #4159: the live stream from the CDN when the launcher names it (stream-cdn.ts), else from this page's origin
       // time to Live: the reader the page's first phase started (early-stream.ts), with all it has read so far, else a new one
       // #5006: Build's catalogue reads the kinds the world pins from the header the reader reads (creator-build.ts)
@@ -140,26 +145,29 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         paused = false; bridge?.hidden(false);
         if (life.lastPartAt !== null) life.lastPartAt = performance.now();
       });
+      // The world's body catalogue, where its config (or `?bodies=`, as on the v2 page) names the v2 body assets: each
+      // body is then drawn in the look the v2 world gives it (take-bodies.ts); without it, body kinds stay default people.
+      // Asked for before anything here is waited for: a link to a moment asks for the past at once (`looksComing`).
+      const bodies = (async () => {
+        const { bodiesUrl, catalogueOf, loadBodyResources } = await import('./take-bodies.ts');
+        const url = bodiesUrl(new URLSearchParams(location.search).get('bodies') ?? PAGE_CONFIG?.v2Bodies);
+        const rows = url ? catalogueOf(await fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)) : null;
+        if (!rows || !url || stopped) return;
+        made.looks(rows); history?.looks(rows);   // #5780: the past too, in the bodies the live page draws
+        const resolved = await loadBodyResources(rows, url.slice(0, url.lastIndexOf('/') + 1));
+        if (!stopped) { made.looks(resolved); history?.looks(resolved); }
+      })();
+      history?.looksComing(bodies);
       members = (await import('./member-turns.ts')).memberTurns((h) => bridge?.heard(h), (grants) => bridge?.bodiesOf(grants) ?? []); // R3b: private turns, to their members
       if (stopped) members.stop();
       // read-only, for checks and proof: what the stream gave (parts played, newest time, the reader's last error)
       (window as unknown as { __soulsV2?: unknown }).__soulsV2 = bridge.view;
-      // The world's body catalogue, where its config (or `?bodies=`, as on the v2 page) names the v2 body assets: each
-      // body is then drawn in the look the v2 world gives it (take-bodies.ts); without it, body kinds stay default people.
-      const { bodiesUrl, catalogueOf, loadBodyResources } = await import('./take-bodies.ts');
-      const cfg = PAGE_CONFIG?.v2Bodies;
-      const url = bodiesUrl(new URLSearchParams(location.search).get('bodies') ?? cfg);
-      const rows = url ? catalogueOf(await fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)) : null;
-      if (rows && url && !stopped) {
-        bridge.looks(rows); history?.looks(rows);   // #5780: the past too, in the bodies the live page draws
-        const resolved = await loadBodyResources(rows, url.slice(0, url.lastIndexOf('/') + 1));
-        if (!stopped) { bridge.looks(resolved); history?.looks(resolved); }
-      }
+      await bodies;
      } catch (e) { failed = true; console.warn('v2 stream:', e); }
     })();
     const get = (path: string) => fetch(apiPath(path)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (oldViews()) void get('/v1/kernel').then((v) => { if (v && !st.kernel) st.kernel = v; });
-    const t = setInterval(() => {
+    const look = lookClock(() => {
       if (bridge) {
         const v = bridge.view;
         bridge.goOn(); // #9657: a still world's next chunk, before the playhead comes to it
@@ -191,8 +199,8 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       // string). The anchor, the replica's tick and the moving frames are read through the ref each frame and need none.
       const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];
       if (now.some((x, i) => x !== shown[i])) { shown = now; force((n) => n + 1); }
-    }, 200);
-    return () => { stopped = true; clearInterval(t); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
+    });
+    return () => { stopped = true; look.stop(); hearEdits(null); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
   return s.current;
 }

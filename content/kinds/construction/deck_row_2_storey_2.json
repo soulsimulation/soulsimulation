@@ -18,7 +18,8 @@
    ],
    "most": 1,
    "at_mm": [0, 0, -2896],
-   "turn_mdeg": 180000
+   "turn_mdeg": 180000,
+   "approach_mdeg": 180000
   },
   "beam_1_low_l": {
    "admits": "thing",
@@ -106,7 +107,8 @@
     "mars:rack_upright_6m"
    ],
    "most": 1,
-   "at_mm": [0, 0, 2896]
+   "at_mm": [0, 0, 2896],
+   "approach_mdeg": 180000
   },
   "beam_2_low_l": {
    "admits": "thing",
@@ -812,6 +814,12 @@
      "tint": "line"
     }
    ]
+  }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
   }
  }
 }

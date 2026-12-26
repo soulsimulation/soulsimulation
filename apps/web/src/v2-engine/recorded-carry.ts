@@ -67,6 +67,9 @@ export class RecordedCarry{
  private readonly isBody:(n:NodeRec)=>boolean;
  /** `isBody`: whether a node is a body, whose pose is never composed through a removed frame. */
  constructor(isLoad:(kind:string)=>boolean=()=>false,isBody:(n:NodeRec)=>boolean=n=>!!n.soul){this.isLoad=isLoad;this.isBody=isBody;}
+ /** #10151: nothing is missing up to `time`. A past window is told change by change, each a part of no length, and the time between two
+  *  is no gap in what is known: its bundles are whole. A live stream says its own stretch with each part. */
+ wholeTo(time:number){this.drawingTo=Math.max(this.drawingTo??time,time);}
  private index(n:NodeRec){if(!this.loadIds.has(n.id)&&this.isLoad(n.kind))this.loadIds.add(n.id);}
  /** The load kinds changed (a new part kind was defined): index the kept revisions again. */
  reindex(){this.loadIds.clear();for(const r of this.records.values())for(const x of r)if(x.value)this.index(x.value);}

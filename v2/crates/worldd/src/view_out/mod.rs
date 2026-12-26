@@ -82,6 +82,8 @@
 //! Not here: serving (V2), history (V3), snapshot chunks for a reader that joins late, and drawing the words (W4).
 
 mod backup;
+mod early;
+mod grounds;
 #[cfg(test)]
 mod tests;
 
@@ -482,6 +484,10 @@ pub const ACTIVITIES_EVERY_US: Micros = 10_000_000;
 /// Parts in one public generation before the next baseline (#3825): 2 minutes of a busy world at 2 parts a second,
 /// so a new viewer fetches the baseline and at most 2 minutes of parts.
 pub const GENERATION_PARTS: u64 = 240;
+/// A world whose first cut makes this many things or more has it in a baseline, never in a part
+/// ([`PublicWriter::begins_large`]). A smaller first part costs a visitor less than a tenth of a second on a slow line,
+/// and stays as it was.
+const LARGE_FIRST_CUT: usize = 1000;
 /// Recovery-store objects of old generations deleted after each published part (#3833): a generation's few hundred
 /// objects go in about a minute of a busy world, and no part waits on more than this many deletes.
 const DELETES_PER_PART: usize = 16;
@@ -553,9 +559,10 @@ fn io(e: std::io::Error) -> Refusal {
     fault("stream-write", e.to_string())
 }
 
-/// #9486: the record of a public stream begun anew, `<world>/stream-anew` beside the spool: four lines, `n` (how many
-/// times), `state`, `at` (the machine's clock, ms) and `why` (the refusal of the stream set aside). Text an earlier
-/// build never reads; nothing in the stream or its recovery chain says a stream was begun anew.
+/// #9486: the record of a public stream begun anew, `<world>/stream-anew` beside the spool: five lines, `n` (how many
+/// times), `state`, `at` (the machine's clock, ms), `hides` ([`crate::closed::Closed::digest`] of the start that began
+/// it) and `why` (the refusal of the stream set aside). Text an earlier build never reads, or reads without `hides`;
+/// nothing in the stream or its recovery chain says a stream was begun anew.
 pub const ANEW: &str = "stream-anew";
 /// [`ANEW`]'s states: set aside and no generation yet; its first generation begun; recovered by a later start.
 pub const ANEW_PENDING: &str = "pending";
@@ -577,6 +584,8 @@ pub struct Anew {
     pub n: u64,
     pub state: String,
     pub at_ms: i64,
+    /// None in a record written before this line was.
+    pub hides: Option<String>,
     pub why: String,
 }
 
@@ -596,14 +605,19 @@ impl Anew {
             n: of("n")?.parse().ok()?,
             state: of("state")?,
             at_ms: of("at")?.parse().ok()?,
+            hides: of("hides"),
             why: of("why")?,
         })
     }
     fn write(&self, spool: &Path) -> R<()> {
         let why = self.why.replace(['\n', '\r'], " ");
+        let hides = self.hides.as_ref().map(|h| format!("hides {h}\n"));
         let text = format!(
-            "n {}\nstate {}\nat {}\nwhy {why}\n",
-            self.n, self.state, self.at_ms
+            "n {}\nstate {}\nat {}\n{}why {why}\n",
+            self.n,
+            self.state,
+            self.at_ms,
+            hides.unwrap_or_default()
         );
         write_whole(&Self::path(spool), text.as_bytes())
     }
@@ -680,14 +694,16 @@ pub fn cannot_continue(e: &Refusal) -> bool {
 /// and no chain, and refuses as it refused before.
 ///
 /// Refused (`stream-anew-again`) for a stream that was itself begun anew less than [`ANEW_AGAIN_MS`] ago and that no
-/// start has recovered since: it is left as it is, with what was set aside before it. Safe to repeat: a kill after any
-/// step leaves a record that says `pending`, which the next call takes up.
+/// start has recovered since: it is left as it is, with what was set aside before it. Not so when it was begun by a start
+/// that hid other things than this one does (`hides`): it is refused for that, and the next one need not be. Safe to
+/// repeat: a kill after any step leaves a record that says `pending`, which the next call takes up.
 pub fn set_aside<S: ObjectStore>(
     spool: &Path,
     pointer: &Path,
     header: &Header,
     store: &S,
     why: &str,
+    hides: &str,
     now_ms: i64,
 ) -> R<Anew> {
     let head = format!("stream-recovery/{}/head", id_of(header));
@@ -699,9 +715,14 @@ pub fn set_aside<S: ObjectStore>(
             if a.state == ANEW_PENDING
                 && !(a.aside(spool).exists() && spool.join(&head).is_file()) =>
         {
-            a
+            let hides = Some(hides.to_owned());
+            Anew { hides, ..a }
         }
-        Some(a) if a.state == ANEW_BEGUN && now_ms.saturating_sub(a.at_ms) < ANEW_AGAIN_MS => {
+        Some(a)
+            if a.state == ANEW_BEGUN
+                && now_ms.saturating_sub(a.at_ms) < ANEW_AGAIN_MS
+                && a.hides.as_ref().is_none_or(|h| h == hides) =>
+        {
             return Err(fault(
                 "stream-anew-again",
                 format!(
@@ -720,6 +741,7 @@ pub fn set_aside<S: ObjectStore>(
                 .saturating_add(1),
             state: ANEW_PENDING.to_owned(),
             at_ms: now_ms,
+            hides: Some(hides.to_owned()),
             why: why.to_owned(),
         },
     };
@@ -1639,6 +1661,7 @@ use directoryd::directory::store::{Store as ObjectStore, When};
 use replica::stream::public::{PublicPlayer, digest, project};
 use replica::views::{Redactions, View};
 
+use self::grounds::{Grounds, Rules, Sheets};
 use crate::closed::{Closed, Inside};
 
 /// The public projection of `tree` (#3948): with `closed`, what a closed container holds is left out, its links and
@@ -1646,13 +1669,20 @@ use crate::closed::{Closed, Inside};
 /// field of a node in the open (#9226: an activity's member, a crew's load). Without, the projection as before.
 ///
 /// With `keeps`, each node is without the fields its kind keeps to some ([`Inside::unkept`]): the public is nobody.
+///
+/// The tiles of `grounds` are given as sheets (#10197).
 fn shown(
     header: &Header,
     closed: Option<(&Closed, bool)>,
     keeps: Option<&Inside>,
+    grounds: &std::cell::RefCell<Grounds>,
     tree: &replica::tree::Tree,
 ) -> R<Value> {
-    let mut state = tree.to_state();
+    let rules = Rules {
+        closed: closed.map(|(c, _)| c),
+        keeps,
+    };
+    let mut state = tree.to_state_with(&grounds.borrow_mut().given(rules, tree)?);
     if let Some(k) = keeps.filter(|k| !k.keeps_none()) {
         for n in state.nodes.values_mut() {
             k.unkept(n.kind.as_str(), &mut n.fields);
@@ -1681,6 +1711,24 @@ fn shown(
     project(header, &state)
 }
 
+/// What a generation begun now from `tree` starts with: the grounds it gives as sheets, and the public state.
+fn begun_from(
+    header: &Header,
+    closed: &Closed,
+    inside: &Inside,
+    tree: &replica::tree::Tree,
+) -> R<(std::cell::RefCell<Grounds>, Value)> {
+    let keeps = keeps_new().then_some(inside);
+    let rules = Rules {
+        closed: Some(closed),
+        keeps,
+    };
+    let grounds = Grounds::begin(header, rules, tree);
+    let closed = Some((closed, unnames_new()));
+    let state = shown(header, closed, keeps, &grounds, tree)?;
+    Ok((grounds, state))
+}
+
 /// `state` without `ids`, the links with an end in them and their timers.
 fn leave_out(state: &mut replica::effects::State, ids: &std::collections::BTreeSet<Id>) {
     if ids.is_empty() {
@@ -1691,6 +1739,18 @@ fn leave_out(state: &mut replica::effects::State, ids: &std::collections::BTreeS
         .links
         .retain(|_, l| !l.ends.iter().any(|e| ids.contains(e)));
     state.timers.retain(|_, t| !ids.contains(&t.node));
+}
+
+/// Whether an entry is what a creator's own intent did, or their undo or redo ([`replica::edit::reverses`]: its cause is
+/// the edit it takes back), not what followed from it.
+fn by_a_creator(e: &Effect) -> bool {
+    matches!(
+        (e.envelope.cause, e.envelope.actor),
+        (
+            replica::effects::Cause::Intent(_),
+            replica::effects::Actor::Creator(_)
+        )
+    ) || replica::edit::reverses(e).is_some()
 }
 
 /// A node's `fields` without what is `hidden` (#9226, [`replica::unnamed`]); untouched when they name none.
@@ -1838,6 +1898,13 @@ pub struct PublicWriter<S> {
     gone: std::collections::BTreeSet<Id>,
     /// Those of `gone` that were in a closed container: a field that names one is as it was written from then (#9226).
     gone_hidden: std::collections::BTreeSet<Id>,
+    /// The nodes the open cut's creators' edits changed, made or took out, and whether the newest record held such an
+    /// edit ([`early`]).
+    edited: std::collections::BTreeSet<Id>,
+    edit_came: bool,
+    /// Whether the open cut's edits were told early: what a later one takes back is then told too.
+    told_early: bool,
+    early: early::Early,
     /// Cuts worked out whole since the writer opened (#4192).
     pub whole_cuts: u64,
     /// The references each node row of the published state holds, and those of the rest of it (#3799).
@@ -1891,6 +1958,8 @@ pub struct PublicWriter<S> {
     broken: bool,
     /// The world's closed kinds (#3948) and the containers and things it follows them by, for the entries.
     closed_kinds: Closed,
+    /// The grounds this generation gives as sheets (#10197).
+    grounds: std::cell::RefCell<Grounds>,
     inside: Inside,
     /// Whether this generation keeps what closed containers hold out (#3948): its recovery seed's field 17. A stream
     /// begun before keeps it all until its next generation ([`PublicWriter::rollover`]).
@@ -2455,6 +2524,8 @@ enum Op {
     ),
     /// An immutable file ([`immutable`]): a new generation's baseline.
     Immutable(PathBuf, Vec<u8>),
+    /// A large ground's files (#10197): before the part or the baseline that names them.
+    Sheets(Sheets),
     /// A text file written again from the store ([`text_again`]): a new generation's words.
     TextAgain(PathBuf, Vec<u8>),
     /// Old generations' folders, removed on the stream's clean-up thread ([`backup::Spool::prune_folders`]).
@@ -2471,7 +2542,10 @@ impl Op {
     /// Whether it is done on its own, after every step before it and before every step after it: what it does is not
     /// only naming files, and a step written with it would look at the disk, or at the chain, too early.
     fn alone(&self) -> bool {
-        matches!(self, Op::Chain(..) | Op::Prune(_) | Op::TextAgain(..))
+        matches!(
+            self,
+            Op::Chain(..) | Op::Prune(_) | Op::Sheets(_) | Op::TextAgain(..)
+        )
     }
     /// Whether it may be written together with `ops`, which wait before it: not a [`LARGE`] one behind a part.
     fn joins(&self, ops: &[Op]) -> bool {
@@ -2492,6 +2566,7 @@ impl Op {
             Op::Head(..) => "head",
             Op::Chain(..) => "chain",
             Op::Immutable(..) => "immutable",
+            Op::Sheets(_) => "sheets",
             Op::TextAgain(..) => "text",
             Op::Prune(_) => "prune",
             Op::Pointer(..) => "pointer",
@@ -2514,6 +2589,7 @@ impl Op {
             | Op::Immutable(_, b)
             | Op::TextAgain(_, b)
             | Op::Pointer(_, b, _) => b.len(),
+            Op::Sheets(s) => s.bytes(),
             Op::Chain(..) | Op::Prune(_) | Op::Durable(_) | Op::Done(_) => 0,
         };
         n as u64
@@ -2685,7 +2761,12 @@ impl Disk<'_> {
             Op::Head(key, bytes) => self.spool()?.head_into(key, bytes, &mut group, taking)?,
             Op::Immutable(path, bytes) => group.immutable(path, bytes, taking)?,
             Op::Pointer(path, bytes, _) => group.last(path, bytes, taking)?,
-            Op::Chain(..) | Op::Prune(_) | Op::TextAgain(..) | Op::Durable(_) | Op::Done(_) => {}
+            Op::Chain(..)
+            | Op::Prune(_)
+            | Op::Sheets(_)
+            | Op::TextAgain(..)
+            | Op::Durable(_)
+            | Op::Done(_) => {}
         }
         Ok(group)
     }
@@ -2723,7 +2804,7 @@ impl Disk<'_> {
                 let _ = answer.send(());
             }
             Op::Object(..) | Op::Immutable(..) => {}
-            Op::Chain(..) | Op::Prune(_) | Op::TextAgain(..) => {}
+            Op::Chain(..) | Op::Prune(_) | Op::Sheets(_) | Op::TextAgain(..) => {}
         }
         Ok(())
     }
@@ -2739,6 +2820,7 @@ impl Disk<'_> {
                 }
             }
             Op::TextAgain(path, bytes) => text_again(self.text, path, bytes)?,
+            Op::Sheets(sheets) => sheets.write()?,
             Op::Prune(old) => match self.spool {
                 Some(spool) => spool.prune_folders(old.clone()),
                 None => remove_old_generations(old),
@@ -3296,19 +3378,18 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         let mut inside = Inside::new(&closed);
         inside.seed(initial.tree());
-        let baseline = replica::stream::public::baseline_from_projection(
+        let (grounds, state) = begun_from(header, &closed, &inside, initial.tree())?;
+        let baseline = replica::stream::public::baseline_in(
+            grounds.borrow().format(),
             header,
-            &shown(
-                header,
-                Some((&closed, unnames_new())),
-                keeps_new().then_some(&inside),
-                initial.tree(),
-            )?,
+            &state,
             record,
         )?;
+        drop(state);
         let player = PublicPlayer::start(header.stored(), &baseline)?;
         let prefix = format!("stream-recovery/{}/", id_of(header));
         let dir = root.join(stream::dir(header, &key));
+        let early = early::Early::new(&dir);
         let mut w = Self {
             store,
             prefix,
@@ -3361,6 +3442,10 @@ impl<S: ObjectStore> PublicWriter<S> {
             moved: std::collections::BTreeSet::new(),
             gone: std::collections::BTreeSet::new(),
             gone_hidden: std::collections::BTreeSet::new(),
+            edited: std::collections::BTreeSet::new(),
+            edit_came: false,
+            told_early: false,
+            early,
             whole_cuts: 0,
             refs: None,
             held: None,
@@ -3377,6 +3462,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             files: None,
             broken: false,
             closed_kinds: closed,
+            grounds,
             inside,
             hides: true,
             unnames: unnames_new(),
@@ -3400,6 +3486,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         if let Ok(generations) = fs::read_dir(w.dir.join("g")) {
             for g in generations.flatten() {
                 sweep_temporaries(&g.path());
+                sweep_temporaries(&g.path().join(grounds::FOLDER));
             }
         }
         let head_key = format!("{}head", w.prefix);
@@ -3662,6 +3749,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             w.commit(&manifest)?;
         }
         immutable(&w.root.join(stream::header_path(header)), header.stored())?;
+        w.sheets(w.generation_dir(), None)?;
         immutable(&w.generation_dir().join("baseline"), &opened)?;
         drop(opened);
         w.text_again(
@@ -3944,6 +4032,17 @@ impl<S: ObjectStore> PublicWriter<S> {
             && self.chunks.is_empty()
             && !self.force_remainder
     }
+    /// Whether the open cut is a new world's first and holds a large world: what it is made of, from its template or
+    /// from another world's export. A part holds each thing twice, as the entry that makes it and as its row in the state,
+    /// and every visitor of the first generation reads that part (Eden: 3.1 MB on the wire, where its baseline is 1.1).
+    /// So such a cut begins the next generation, whose baseline holds it once. Only where the public has nothing yet but
+    /// the world's root: later on a generation without a hand-off would make every open page start again.
+    fn begins_large(&self) -> bool {
+        self.player.next() == 0
+            && self.made.len() >= LARGE_FIRST_CUT
+            && matches!(self.player.state(), Value::Map(state)
+                if matches!(state.get(&2), Some(Value::Array(nodes)) if nodes.len() <= 1))
+    }
     /// The sequences of `part`'s entries that put a thing into a closed container or touch one in it, as the view
     /// hub keeps them to their actor (#3915, [`Inside`]): the public is nobody's, so they are left out (#3948). Each
     /// part is followed once, in order, whether or not this generation keeps them out.
@@ -3973,6 +4072,15 @@ impl<S: ObjectStore> PublicWriter<S> {
                     }
                 }
             }
+            // A ground's tiles that the state gives as sheets are told nowhere else (#10197).
+            match self.grounds.borrow().told(cut.as_ref().unwrap_or(e)) {
+                Some(Some(e)) => cut = Some(e),
+                Some(None) => {
+                    out.insert(sequence);
+                    continue;
+                }
+                None => {}
+            }
             if self.hides && self.unnames {
                 let now = cut.as_ref().unwrap_or(e);
                 let named = self.inside.named(now, &[]);
@@ -3996,7 +4104,29 @@ impl<S: ObjectStore> PublicWriter<S> {
     fn shown(&self, tree: &replica::tree::Tree) -> R<Value> {
         let closed = self.hides.then_some((&self.closed_kinds, self.unnames));
         let keeps = self.keeps.then_some(&self.inside);
-        shown(&self.header, closed, keeps, tree)
+        shown(&self.header, closed, keeps, &self.grounds, tree)
+    }
+    /// This generation's rule for whose tiles everyone may have.
+    fn rules(&self) -> Rules<'_> {
+        Rules {
+            closed: self.hides.then_some(&self.closed_kinds),
+            keeps: self.keeps.then_some(&self.inside),
+        }
+    }
+    /// The files the state names that `generation`'s folder does not hold go there, and those it takes `over` from the
+    /// generation before: before anything that names them (#10197).
+    fn sheets(&self, generation: PathBuf, over: Option<PathBuf>) -> R<()> {
+        let mut grounds = self.grounds.borrow_mut();
+        let sheets = Sheets {
+            generation,
+            over: over.map(|from| (from, grounds.go_on())),
+            files: grounds.files(),
+        };
+        if sheets.is_empty() {
+            return Ok(());
+        }
+        drop(grounds);
+        self.send(Op::Sheets(sheets))
     }
     /// Whether node `id` of `tree` is kept out of this generation as in a closed container (#3948).
     fn hidden(&self, tree: &replica::tree::Tree, id: Id) -> bool {
@@ -4028,18 +4158,19 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// The next generation's baseline: the public state now, at the source cursor (#3825).
     fn generation_baseline(&self) -> R<Vec<u8>> {
-        replica::stream::public::baseline_from_projection(
+        replica::stream::public::baseline_in(
+            self.grounds.borrow().format(),
             &self.header,
             self.player.state(),
             self.cursor,
         )
     }
-    /// What the next generation is made of, `state` being the public state it begins with (#8092). This thread cuts no
+    /// What the next generation is made of, `state` being the public state it begins with, in the format `new` (#8092). This thread cuts no
     /// part meanwhile, so every step reads the state, the writer's copy or the words' store in place, copying none, and
     /// half of them run beside the other half: on one thread, never more, as the clock and the answers may have few
     /// processors to share with it. A refusal, or a panic there, is told once both halves are done and before anything
     /// of the new generation is written.
-    fn make(&self, state: &Value) -> R<Made> {
+    fn make(&self, state: &Value, new: u64) -> R<Made> {
         let (published, format) = (self.player.state(), self.baseline_id().1);
         let tree = self.canonical.tree();
         #[cfg(test)]
@@ -4051,7 +4182,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             });
             let words = self.words_held(state);
             let baseline =
-                replica::stream::public::baseline_from_projection(&self.header, state, self.cursor);
+                replica::stream::public::baseline_in(new, &self.header, state, self.cursor);
             let (digest, tree) = other.join("a new generation's seed panicked")?;
             Ok(Made {
                 baseline: baseline?,
@@ -4133,28 +4264,46 @@ impl<S: ObjectStore> PublicWriter<S> {
         // The rule the next generation begins with ([`UNNAMES_NEW`], [`KEEPS_NEW`]): one that goes by another has no
         // hand-off either.
         let (unnames, keeps) = (unnames_new(), keeps_new());
-        let switch = !self.hides || self.unnames != unnames || self.keeps != keeps || self.fresh;
+        // Nor has one that gives other grounds as sheets (#10197): its state is another.
+        let large = Grounds::large(
+            &self.header,
+            Rules {
+                closed: Some(&self.closed_kinds),
+                keeps: keeps.then_some(&self.inside),
+            },
+            self.canonical.tree(),
+        );
+        let switch = !self.hides
+            || self.unnames != unnames
+            || self.keeps != keeps
+            || self.fresh
+            || !self.grounds.borrow().are(&large);
         let was = (self.hides, self.unnames, self.keeps);
+        let before = self.generation_dir();
+        let mut grounds = None;
         // A new generation's baseline text holds every public name, as the first baseline's does (#3574).
         let at = self.text.as_ref().map(|s| s.list_entries());
         let begun;
         let state = if switch {
-            begun = shown(
+            let (g, state) = begun_from(
                 &self.header,
-                Some((&self.closed_kinds, unnames)),
-                keeps.then_some(&self.inside),
+                &self.closed_kinds,
+                &self.inside,
                 self.canonical.tree(),
             )?;
+            begun = state;
+            grounds = Some(g);
             &begun
         } else {
             self.player.state()
         };
+        let format = grounds.as_ref().unwrap_or(&self.grounds).borrow().format();
         let Made {
             baseline,
             words,
             digest,
             tree,
-        } = self.make(state)?;
+        } = self.make(state, format)?;
         let (words, held) = words;
         let text = self.put(&words)?;
         let closed_at = crate::answers::now();
@@ -4229,6 +4378,12 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.held = Some(held);
         }
         self.held_at = at;
+        // Grounds worked out anew have every file to write; those that go on have most of theirs in the last folder.
+        let over = grounds.is_none().then_some(before);
+        if let Some(grounds) = grounds {
+            self.grounds = grounds;
+        }
+        self.sheets(self.generation_dir(), over)?;
         self.send(Op::Immutable(
             self.generation_dir().join("baseline"),
             baseline,
@@ -4296,15 +4451,17 @@ impl<S: ObjectStore> PublicWriter<S> {
         if (!now && real.saturating_sub(since) < ANEW_STILL_US) || a.taken_at == Some(self.cursor) {
             return Ok(false);
         }
-        let baseline = replica::stream::public::baseline_from_projection(
+        // As the rollover makes it, by the rules a new generation begins with: the same bytes, so the same address.
+        let (grounds, state) = begun_from(
             &self.header,
-            // As the rollover makes it, by the rules a new generation begins with: the same bytes, so the same address.
-            &shown(
-                &self.header,
-                Some((&self.closed_kinds, unnames_new())),
-                keeps_new().then_some(&self.inside),
-                self.canonical.tree(),
-            )?,
+            &self.closed_kinds,
+            &self.inside,
+            self.canonical.tree(),
+        )?;
+        let baseline = replica::stream::public::baseline_in(
+            grounds.borrow().format(),
+            &self.header,
+            &state,
             self.cursor,
         )?;
         let g = self
@@ -4312,8 +4469,11 @@ impl<S: ObjectStore> PublicWriter<S> {
             .join("g")
             .join(replica::encode::to_hex(&replica::ids::sha256(&baseline)));
         let taken = fs::read_dir(&g).is_ok_and(|d| {
-            d.flatten()
-                .any(|e| !e.file_name().to_string_lossy().starts_with("baseline"))
+            d.flatten().any(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                !name.starts_with("baseline") && name != grounds::FOLDER
+            })
         });
         if taken {
             if let Some(a) = &mut self.anew {
@@ -4800,6 +4960,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         };
         self.inside = Inside::new(&self.closed_kinds);
         self.inside.seed(self.canonical.tree());
+        self.grounds = Grounds::named(&self.header, self.player.state());
         self.cursor = record;
         self.chunk_start = record;
         if let Some(Value::Bytes(old_header)) = seed.get(&8)
@@ -4927,6 +5088,11 @@ impl<S: ObjectStore> PublicWriter<S> {
             let bytes = self.get(&part)?;
             self.player.play_deferred(&bytes)?;
             played = true;
+            // The part's ground, whose files are written again with the generation's (#10197).
+            let rules = self.rules();
+            self.grounds
+                .borrow_mut()
+                .given(rules, self.canonical.tree())?;
             let text = obj_bytes(&m, 6)?;
             // Each file's name and object, read again when it is written (#6010): a generation's bytes are not held.
             if write {
@@ -4947,6 +5113,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         if played && self.shown(self.canonical.tree())? != *self.player.state() {
             return Err(fault("stream-recovery", "canonical projection differs"));
         }
+        self.sheets(self.generation_dir(), None)?;
         for (name, hash) in files {
             let path = self.generation_dir().join(&name);
             let bytes = self.get(&hash)?;
@@ -5241,9 +5408,14 @@ impl<S: ObjectStore> PublicWriter<S> {
             // rows; links made or ended only theirs; a leave whose arrive is in the same cut only the rows of what it
             // moved (#4192); a remove only the rows of what it took out.
             for e in &part.effects {
+                // A creator's own edit (their weather, a thing placed, moved, changed or taken away), told early.
+                let edit = by_a_creator(e);
                 match &e.body {
                     Body::Changes(cs) => {
                         for c in cs {
+                            if edit {
+                                self.note_edit(&c.change);
+                            }
                             match &c.change {
                                 replica::effects::Change::Motion(h) => {
                                     self.touched.insert(h.node);
@@ -5411,6 +5583,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         {
             self.flush()?;
         }
+        // Cut by now, the edit is in that part and nothing of it is left to tell.
+        if std::mem::take(&mut self.edit_came) && !self.edited.is_empty() {
+            self.tell_early();
+        }
         Ok(())
     }
     /// Keeps a public entry for the next cut; one of a part a restart replays is dropped, as the part's end clears it
@@ -5437,6 +5613,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.moved.clear();
         self.gone.clear();
         self.gone_hidden.clear();
+        self.edited.clear();
+        self.told_early = false;
     }
     /// Notes what each remove in `part` takes out, read on the writer's tree before the part applies: the node and
     /// every node under it in `gone`, the links at any of them in `links` and their timers in `timers`, so the cut can
@@ -5476,6 +5654,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                 while let Some(h) = todo.pop() {
                     if let Some(n) = tree.node(h) {
                         gone.insert(n.id());
+                        if by_a_creator(e) {
+                            self.edited.insert(n.id());
+                        }
                     }
                     self.links
                         .extend(tree.links_of(h).unwrap_or(&[]).iter().map(|e| e.link));
@@ -5495,6 +5676,22 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.gone.extend(gone);
         waiting
     }
+    /// Notes what a creator's edit changed ([`early`]); what it took out, with all that went with it, was noted before the
+    /// part applied ([`PublicWriter::note_removed`]). A body's motion is no edit.
+    fn note_edit(&mut self, change: &replica::effects::Change) {
+        use replica::effects::Change;
+        match change {
+            Change::Create { node, .. }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. }
+            | Change::Reparent { node, .. } => {
+                self.edited.insert(*node);
+            }
+            Change::Remove { .. } => {}
+            Change::Motion(_) | Change::Link { .. } | Change::Unlink { .. } => return,
+        }
+        self.edit_came = true;
+    }
     /// After a part applied: the links that waited for a node it made ([`PublicWriter::note_removed`]) are noted
     /// when the part also took that node out, so the cut publishes them gone.
     fn note_landed(&mut self, waiting: Vec<(Id, Vec<Id>)>) {
@@ -5503,6 +5700,96 @@ impl<S: ObjectStore> PublicWriter<S> {
                 self.links.extend(links);
             }
         }
+    }
+    /// The rows of the nodes `ids` as the public state holds them now, in the open cut: for a cut by rows, and for what is
+    /// told of an edit before its part ([`early`]). One that is not public, or is hidden in a closed container (#3948), is
+    /// not among them. A node a remove took out: its row gone; one the cut made and took out was never public. Any other
+    /// not live here (sent away, or moved under one taken out before it went) is left to the whole cut: false beside them.
+    #[allow(clippy::type_complexity)]
+    fn public_rows(
+        &self,
+        tree: &replica::tree::Tree,
+        ids: &std::collections::BTreeSet<Id>,
+    ) -> R<(Vec<(Id, Option<Value>)>, bool)> {
+        let mut sure = true;
+        let given = self.grounds.borrow_mut().given(self.rules(), tree)?;
+        let rows =
+            ids.iter()
+                .filter_map(|id| match tree.node_state_of_with(*id, &given) {
+                    Some(mut n) => (n.audience == Audience::Everyone && !self.hidden(tree, *id))
+                        .then(|| {
+                            if self.unnames {
+                                unname(&mut n.fields, &|id| self.hidden(tree, id));
+                            }
+                            if self.keeps {
+                                self.inside.unkept(n.kind.as_str(), &mut n.fields);
+                            }
+                            (*id, Some(n.to_value()))
+                        }),
+                    None if self.gone.contains(id) || self.made.contains(id) => Some((*id, None)),
+                    None => {
+                        sure = false;
+                        None
+                    }
+                })
+                .collect();
+        Ok((rows, sure))
+    }
+    /// What the creators' edits of the open cut changed, as its part will say it, written beside the pointer at once for
+    /// their own open pages ([`early`]). None when the cut would not be sure of it by rows, or it is large, or anything
+    /// refuses: the page then waits for the part.
+    fn tell_early(&mut self) {
+        if self.replaying || self.anew.is_some() || self.migration_cut.is_some() || self.fresh {
+            return;
+        }
+        let began = trace::on().then(trace::now_ms);
+        let bytes = self.early_bytes();
+        if let Some(began) = began {
+            eprintln!(
+                "stream-trace early {:?} bytes for part {} in {} ms",
+                bytes.as_ref().map(|b| b.as_ref().map(Vec::len)),
+                self.player.next(),
+                trace::now_ms() - began
+            );
+        }
+        if let Ok(Some(bytes)) = bytes {
+            self.early.write(bytes);
+            self.told_early = true;
+        }
+    }
+    fn early_bytes(&self) -> R<Option<Vec<u8>>> {
+        let tree = self.canonical.tree();
+        let mut left = early::MOST;
+        let small = self.edited.iter().all(|id| {
+            tree.handle(*id)
+                .and_then(|h| tree.node(h))
+                .is_none_or(|n| n.fields().values().all(|v| early::fits(v, &mut left)))
+        });
+        if !small {
+            return Ok(None);
+        }
+        let (rows, sure) = self.public_rows(tree, &self.edited)?;
+        if !sure {
+            return Ok(None);
+        }
+        let delta = self
+            .player
+            .row_delta(tree.next(), rows, Vec::new(), Vec::new(), &self.made)?;
+        let Some(delta @ Value::Map(_)) = delta else {
+            return Ok(None);
+        };
+        // Nothing public in it: an edit of what nobody but its creator sees. After one that was told, that all is as the
+        // last part left it again (an undo at once) is told.
+        if !self.told_early && !matches!(&delta, Value::Map(m) if m.contains_key(&2)) {
+            return Ok(None);
+        }
+        let bytes = wire(Value::Map(BTreeMap::from([
+            (1, Value::Uint(1)),
+            (2, Value::Bytes(self.baseline_id().0.to_vec())),
+            (3, Value::Uint(self.player.next())),
+            (4, delta),
+        ])))?;
+        Ok((bytes.len() <= early::MOST).then_some(bytes))
     }
     /// Refused (`stream-write`) once a part's write was refused after it was played ([`PublicWriter::flush`]): what
     /// it would write next would name a part, or a chain, that is not on the disk. A restart recovers from the disk.
@@ -5531,6 +5818,21 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.clear_pending();
             return Ok(());
         }
+        // A ground that this cut makes too large to give whole begins the next generation, which holds the cut (#10197);
+        // so does a new world's first cut, when it is large.
+        if self.migration_cut.is_none()
+            && !self.force_remainder
+            && (self.begins_large()
+                || self.grounds.borrow().grown(
+                    &self.header,
+                    self.rules(),
+                    self.canonical.tree(),
+                    self.touched.iter(),
+                ))
+        {
+            self.fresh = true;
+            return self.fresh_generation();
+        }
         let began = trace::on().then(trace::now_ms);
         let mut lap = prof::Lap::start();
         // A cut of motion and fields set only (#3799): the published state with the touched nodes' rows replaced, its
@@ -5556,31 +5858,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                     );
                 }
             }
-            // A node a remove took out: its row gone; one the cut made and took out was never public. Any other not
-            // live here (sent away, or moved under one taken out before it went) is left to the whole cut.
             ids.extend(&self.gone);
             ids.extend(self.name_one_turned(tree));
-            let mut sure = true;
-            let rows = ids
-                .iter()
-                .filter_map(|id| match tree.node_state_of(*id) {
-                    Some(mut n) => (n.audience == Audience::Everyone && !self.hidden(tree, *id))
-                        .then(|| {
-                            if self.unnames {
-                                unname(&mut n.fields, &|id| self.hidden(tree, id));
-                            }
-                            if self.keeps {
-                                self.inside.unkept(n.kind.as_str(), &mut n.fields);
-                            }
-                            (*id, Some(n.to_value()))
-                        }),
-                    None if self.gone.contains(id) || self.made.contains(id) => Some((*id, None)),
-                    None => {
-                        sure = false;
-                        None
-                    }
-                })
-                .collect();
+            let (rows, mut sure) = self.public_rows(tree, &ids)?;
             // A node taken out while a public flight is open is left to the whole cut: a flight's link to it, or a
             // flying node framed by it, is in rows (keys 4, 8 and 9) this cut does not hold. No flying node, no flight.
             sure &= self.gone.is_empty()
@@ -6007,6 +6287,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             list,
         });
         files.durable = self.cursor;
+        self.sheets(self.generation_dir(), None)?;
         self.send(Op::Part(Box::new(files)))?;
         // #7986: what the part's text gave a reader, held from now on (a cut that failed before here wrote none)
         self.held = Some(held);
@@ -6145,6 +6426,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
     }
     pub fn idle(&mut self, real: i64) -> R<()> {
+        self.early.let_go();
         self.quiet_now(real).map(|_| ())
     }
     /// #6893: every record before world time `to` has been pushed; idle cuts and quiet time stay at or before it.

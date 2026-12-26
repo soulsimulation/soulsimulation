@@ -178,6 +178,28 @@ one final answer comes with its end: a receipt once the Soul has left, over a re
 passes first is refused `intent.expired` in words that say it is still in the crew (and, in a joined build, still holds
 its part), and nothing is done for it later; a new request waits again. A leave of an activity the Soul is not in, or of one that
 is over, is refused `not-a-member` in words that say so.
+In a joined build too, one who leaves and holds a standing part that falls without it lays that part down first, where
+there is room at that moment. Only when that is refused does its leave wait while the others brace the part
+(`member.leave-bracing`, #9983): enough are there, each place that braces it has a part of its own lying ready or in
+their hands, and no standing part is on its way down. Until then the build begins only what braces it, and one whose
+hands are free leaves at once. After a minute with nothing in hand between two parts brought in, laying it down is asked
+again; refused for ten seconds, the build goes on once more.
+Where the plan is being taken apart (#7793) the others go on taking out what hangs in that part, and only that
+(`member.leave-unloading`), as long as two of them have their hands free of a standing part. The last of it out, one of
+them takes hold of the standing part as well, for it is their next work, and the member goes. As the last move of its
+join it steps clear of where that part comes down, of where the others take hold of it, of the way to where it lay and
+of where any held part would be laid down by one alone, and its leave's answer says so; with no such ground it is out all
+the same.
+Where nobody can take the part over, for the others are too few or got nowhere for a minute, the member lays it down
+alone beside the assembly once nothing hangs in it any more, and goes. While parts still hang in it and fewer than two
+others have their hands free, the leave waits until somebody joins, and says so. Only for this last lay-down what stands
+and lies around is read by its own outline, not as a square as wide as it is long; no body and no other part may be in
+the way of it. It is one step, from standing to lying, with no motion between. One lay-down of a crew is prepared at a
+time.
+One who is no carrier and holds a load up on its way between two levels waits as well where too few would hold the load
+without it (`member.leave-holding`, #9142): the load goes back with it still holding, and it is out once the crew has
+its load again. Where those who hold it up there are gone another way, or the way back stays blocked, the load comes
+down from where it is, as after a restart.
 Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
 taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
 on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and
@@ -188,7 +210,9 @@ That is said only while the crew moves: a walk back that stands still for 3 s sa
 A crew that is not walked back says why, by the rule's own name, and what would end it: somebody stands where the
 load lay (`edit.would-bury`; it is carried back once that place is free), or it would not rest there either (the
 set-down's own refusal, such as `carry.unbalanced`). A request that runs out quotes the last of these.
-No other place is searched: with none, or once the way or the place is no longer as checked, the crew holds as before.
+No other place is searched for a leave: with none, or once the way or the place is no longer as checked, the crew holds
+as before. In a joined build a crew of two carries its part aside once no leave waits any more (#9242,
+[group builds](../../docs/architecture/group-builds-v1.md)); once it lies there, one who asks again leaves at once.
 The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
 part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
 stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was
@@ -206,9 +230,29 @@ load's own length; where the rings have none, places between them too, 25 mm apa
 it stays where it is, unsupported, judged again each tick, and the world says so by name (`carry.no-clear-ground`); a
 last carrier gone leaves it there on the ground, out of the crew. Each time a carry is kept, the world says why on the
 crew (`souls:set-down-waiting`: `edit.would-bury`, the break-off it waits on, who stands there, and the leaver for a
-leave), again only when who stands there changes. Its members are told, wherever they stand; one in the way, or a
-leaver, whom any of them may not see is said as `souls:somebody` (#8109, #9552). A load on its way down that stops for
-a body under it says so once (`souls:rest-blocked`), with who it is by the same rule (#9563).
+leave), again only when who stands there changes. Its members are told, wherever they stand, and so is each one it
+names in the way, crew or not, where everybody may see the load (#10083); one in the way, or a leaver, whom any member
+may not see is said as `souls:somebody` (#8109, #9552). A load on its way down that stops for a body under it says so
+once (`souls:rest-blocked`), with who it is by the same rule (#9563).
+
+**Let down where it can be taken up again (#9142).** A joined build goes on by itself with a load the world has let down,
+so a load that a build's crew holds goes first where both who take it up by its ends have room to stand, no higher over
+their floor than they carry it, and neither of them at the foot of a ladder or in another way in: straight down if that
+is so there, else the nearest such places beside, as far out as
+brings the load and the one at its end past what it is over (`carry.no-room-to-take` in `souls:set-down-waiting`, with how
+far aside). Where one alone still holds it, after a restart or with another holder gone, and reaches no such place, it goes
+to one all the same, past every body there. With no such place it goes down as any other. A load handed up between floors
+needs it: it goes in over the build while those below stand still. Whoever holds such a load is said to hold it on its way
+down only if they reach it both where it sets off and where it comes to rest; otherwise all let go as it sets off
+(`souls:released`), and it comes down by itself.
+
+**Whoever fits hands it up (#9142).** Who of a joined build raises a part from below, and who takes it over above, follows
+who joined first, unless those find no place: then others of a different size or height are asked for in their stead. Each
+carrier needs the room of its own body on its way, not that of the widest of the crew. The two who raise it have to bring
+it as high as the floor above and, where it goes in over their heads, reach it over both, and each of those above has to
+reach it from there: how high the others of the build reach does not count. Where nobody of the build fits, it says so
+before anybody lifts (`member.nobody-reaches`), with who could make way for one no wider, taller or shorter than most;
+where they are too few, how many it takes.
 
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
 break-off, led or not, a member's leave), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight

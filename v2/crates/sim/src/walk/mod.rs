@@ -23,6 +23,8 @@
 //! - **Round what lies on the ground** (#8555, `lying`). A line that runs along a loose thing low enough to step over
 //!   goes round it where the ground allows, and over it where it does not. Only out in the open: near
 //!   anything that stands a body still walks over loose things, on purpose.
+//! - **Round what hangs too low** (#8145, `under`). The ground is cut for a usual body; a taller one's line goes round
+//!   what its head would meet.
 //! - **Through water** (#3225, [`water`]): a body that may wade or swim walks a route across shore links, its ground
 //!   and gait changing at each shore.
 //! - **Integers.** Positions in µm, time in µs.
@@ -30,6 +32,7 @@
 mod lying;
 pub mod stall;
 pub mod town;
+mod under;
 pub mod water;
 
 use crate::mover::Body;

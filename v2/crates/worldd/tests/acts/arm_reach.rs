@@ -1136,28 +1136,35 @@ fn second_walker_by_the_far_stop() -> Result<Bodies, replica::effects::Refusal> 
 /// #8990: the entries with a walker's `pick_up`: a take of the body made from where the one taking stands (`"from":
 /// "here"`: no walk first), so intake asks its reach before the act starts.
 fn with_a_pick_up() -> Json {
+    with_a_form(
+        WALKER,
+        "pick_up",
+        r#"{ "who": "anyone", "starts": "act", "steps": [{ "step": "take", "from": "here" }], "effects": [] }"#,
+    )
+}
+
+/// The entries, `kind`'s with the form `form` as well.
+fn with_a_form(kind: &str, name: &str, form: &str) -> Json {
     let Json::Obj(mut all) = entries() else {
         unreachable!("the entries")
     };
-    let pick_up = replica::rules::json::parse(
-        r#"{ "who": "anyone", "starts": "act", "steps": [{ "step": "take", "from": "here" }], "effects": [] }"#,
-    )
-    .unwrap();
-    for (kind, entry) in &mut all {
-        if kind.as_str() == WALKER
+    let form = parse(form).unwrap();
+    for (k, entry) in &mut all {
+        if k.as_str() == kind
             && let Json::Obj(fields) = entry
             && let Some((_, Json::Obj(forms))) = fields.iter_mut().find(|(k, _)| k == "forms")
         {
-            forms.push(("pick_up".into(), pick_up.clone()));
+            forms.push((name.into(), form.clone()));
         }
     }
     Json::Obj(all)
 }
 
-/// #8990: a target that is itself in a seat that runs is measured where its run has it, as the one asking is (#8971),
-/// at intake and at the run's hand step. The first walker rides the lift's cabin to its far stop; the second, standing
-/// 1.2 m from it there, picks it up. The take is done: the rider is in the second walker's hand. On main the rider was
-/// measured at its slot's still point, at the low stop 4 m off, and the take was refused `out-of-reach`.
+/// #8990: a target that is itself in a seat that runs is measured where its run has it, as the one asking is (#8971).
+/// The second walker reaches for the first from the lift's far stop: out of its reach where that one starts, and within
+/// it once it has ridden the cabin there, 1.2 m off. So it is refused there only for being a body (`not-a-thing`), and
+/// the rider keeps its seat. Before, the rider was measured at its slot's still point, at the low stop 4 m off, and
+/// refused as out of reach there too. A thing in the cabin is taken there: #9048.
 #[test]
 fn i8990_a_target_riding_a_seat_that_runs_is_measured_where_its_seat_is_now() {
     let run = lockstep_kinds(
@@ -1166,7 +1173,8 @@ fn i8990_a_target_riding_a_seat_that_runs_is_measured_where_its_seat_is_now() {
         Mem::with(Vec::new()),
         with_a_pick_up(),
     );
-    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    let far = asked_by(&run, (w2(), 1), "test:pick_up", w1(), 1, 10);
+    let boarded = asked(&run, 1, "test:board", lift(), 11, 150);
     assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
     let (done, ran) = std::sync::mpsc::channel();
     run.world
@@ -1176,18 +1184,79 @@ fn i8990_a_target_riding_a_seat_that_runs_is_measured_where_its_seat_is_now() {
     ran.recv().unwrap();
     let before = parent(&run.replay_on(second_by_the_far_stop()), w1());
     assert_eq!(before, (Some(lift()), Some(1)), "the rider is in the cabin");
-    let got = asked_by(&run, (w2(), 1), "test:pick_up", w1(), 260, 340);
+    let got = asked_by(&run, (w2(), 2), "test:pick_up", w1(), 260, 340);
     let after = parent(&run.replay_on(second_by_the_far_stop()), w1());
     run.stop();
     println!(
-        "#8990 the second walker picks up the rider at the far stop: {got:?}; the rider then in {after:?}"
+        "#8990 the second walker reaches for the first: {far:?}, and at the far stop {got:?}; the rider then in {after:?}"
     );
-    let (answer, words) = got.expect("the take ended within 4 s");
-    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    let (answer, words) = far.expect("refused at once");
+    assert_eq!(
+        answer.map(|_| ()),
+        Err("out_of_reach".to_owned()),
+        "{words}"
+    );
+    let (answer, words) = got.expect("refused within 4 s");
+    assert_eq!(answer.map(|_| ()), Err("not-a-thing".to_owned()), "{words}");
     assert_eq!(
         after,
-        (Some(w2()), Some(1)),
-        "the rider is in the second walker's hand"
+        (Some(lift()), Some(1)),
+        "the rider is in its own seat"
+    );
+}
+
+/// Where the two walkers start for the sofa: the first before its first seat, the second a little behind.
+fn by_the_sofa() -> [Vec3; 2] {
+    [(-500_000, 2_000_000), (500_000, 3_000_000)]
+        .map(|(x, z)| Vec3::new(sofa_at().x + x, 0, sofa_at().z + z))
+}
+
+/// A thing whose form removes the thing it is given takes no body out of the world: the first walker sits on the sofa,
+/// and the second asks the sofa's `clear` for that walker. Refused `not-a-thing` before any walk, with what to do next;
+/// the first keeps its seat.
+#[test]
+fn a_seated_body_is_no_thing_to_clear_away() {
+    let made = || {
+        let [first, second] = by_the_sofa();
+        let all = built().into_iter().map(|(on, c)| match c {
+            Change::Create { node, .. } if node == w1() => create(node, WALKER, ground(), first),
+            Change::Create { node, .. } if node == w2() => create(node, WALKER, ground(), second),
+            c => (on, c),
+        });
+        world_of(zone_place(), all.collect())
+    };
+    let clear = r#"{ "who": "anyone", "starts": "act", "takes": { "what": { "type": "thing" } },
+      "steps": [{ "step": "walk_to", "point": "by_lamp" }],
+      "effects": [{ "change": "remove", "what": { "arg": "what" }, "event": "cleared" }] }"#;
+    let run = lockstep_kinds(
+        made(),
+        || {
+            let (town, ground) = town();
+            bodies_on(town, ground, by_the_sofa().map(|p| (ground, p)))
+        },
+        Mem::with(Vec::new()),
+        with_a_form(SOFA, "clear", clear),
+    );
+    let sat = asked(&run, 1, "test:sit_first", sofa(), 1, 200);
+    assert_eq!(sat.map(|b| b.0.map(|_| ())), Some(Ok(())), "seated");
+    let what = BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"what".to_vec()),
+            w1().to_value(),
+        ])]),
+    )]);
+    let got = asked_with(&run, (w2(), 1), ("test:clear", sofa(), what), 201, 400);
+    let then = run.replay_on(made());
+    run.stop();
+    println!("the second walker asks to clear the first away: {got:?}");
+    let (answer, words) = got.expect("answered within 10 s");
+    assert_eq!(answer.map(|_| ()), Err("not-a-thing".to_owned()), "{words}");
+    assert!(words.contains("next: name a thing"), "{words}");
+    assert_eq!(
+        parent(&then, w1()),
+        (Some(sofa()), Some(1)),
+        "still in its seat"
     );
 }
 
@@ -1395,6 +1464,7 @@ fn vessel_on_course(dwell: i64) -> Replica {
         speed: 5_000_000,
         t0: 0,
         within: 20_000_000,
+        going: Default::default(),
     };
     let mut all: Vec<_> = built()
         .into_iter()
@@ -1594,6 +1664,7 @@ fn vessel_from(placed: Vec3, to: Vec3) -> Replica {
         speed: 5_000_000,
         t0: 0,
         within: 20_000_000,
+        going: Default::default(),
     };
     vessel_from_course(placed, course)
 }
@@ -1697,6 +1768,7 @@ fn the_vessel_out_and_back() -> Replica {
         speed: 5_000_000,
         t0: 0,
         within: 20_000_000,
+        going: Default::default(),
     };
     vessel_from_course(placed, course)
 }
@@ -1762,6 +1834,7 @@ fn a_planter_come_near() -> Replica {
                     speed: 5_000_000,
                     t0: 0,
                     within: 20_000_000,
+                    going: Default::default(),
                 };
                 fields.insert(replica::schedule::F_COURSE, course.to_value());
                 (

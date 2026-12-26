@@ -1062,8 +1062,9 @@ impl Pairing {
         )
         .map_err(|_| "store")?;
         for grant in old {
-            tx.execute("UPDATE paired_souls_v1 SET device=NULL,token_hash=NULL WHERE grant_text=?1 AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 WHERE grant_text=?1)",params![grant]).map_err(|_| "store")?;
-            Pairing::forget_handed(&tx, &grant).map_err(|_| "store")?;
+            // The grant's own row names the token collected last, in whichever world: it goes when that token ended here.
+            tx.execute("UPDATE paired_souls_v1 SET device=NULL,token_hash=NULL WHERE grant_text=?1 AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 t WHERE t.grant_text=?1 AND t.token_hash=paired_souls_v1.token_hash)",params![grant]).map_err(|_| "store")?;
+            Pairing::forget_ended(&tx, &grant).map_err(|_| "store")?;
         }
         let grant = format!(
             "creator-{}",

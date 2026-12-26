@@ -40,20 +40,24 @@ test('cancelled fitting does not mutate the source rig',async()=>{
  assert.equal(JSON.stringify(gltf.scene.toJSON()),before);
 });
 
-type Refs={mesh:THREE.SkinnedMesh;idx:number[]}[];
+type Refs={mesh:THREE.SkinnedMesh;idx:readonly number[]}[];
 type MeasuredBody={rig:{model:THREE.Object3D};dims:{lieHip:number};surf:{body:Refs;foot:Map<number,Refs>;hand:Map<number,Refs>}};
 const measuredBodies=(v:HumanViews)=>(v as unknown as {views:Map<string,MeasuredBody>}).views;
 const surfaceRows=(v:MeasuredBody)=>[...v.surf.body,...[...v.surf.foot.values(),...v.surf.hand.values()].flat()];
+// The lists of points are one for all bodies of a template (read-only by type); the meshes are each body's own.
 test('reused standing measurements keep every surface bound to its own actor and survive the first actor leaving',async()=>{
  const template=templateFromGltf('casual',await load('casual')),view=new HumanViews();view.setTemplates([template]);
  const actor=(id:string)=>({id,p:[0,0,0] as [number,number,number],yaw:0,walk:0,walkDist:0});
  view.setFrame([actor('a')],0);view.render(1);view.setFrame([actor('a'),actor('b')],1);
  const a=measuredBodies(view).get('a')!,b=measuredBodies(view).get('b')!,ar=surfaceRows(a),br=surfaceRows(b);
  assert.deepEqual(b.dims,a.dims);assert.equal(br.length,ar.length);assert.ok(br.length>0);
- for(let i=0;i<br.length;i++){assert.deepEqual(br[i].idx,ar[i].idx);assert.notEqual(br[i].idx,ar[i].idx);assert.notEqual(br[i].mesh,ar[i].mesh);assert.equal(b.rig.model.getObjectById(br[i].mesh.id),br[i].mesh);}
- ar[0].idx[0]=-1;view.setFrame([actor('b'),actor('c')],2);const c=measuredBodies(view).get('c')!;
- assert.deepEqual(surfaceRows(c).map(r=>r.idx),br.map(r=>r.idx),'cached indices never alias an actor-owned array');
- for(const r of surfaceRows(c))assert.equal(c.rig.model.getObjectById(r.mesh.id),r.mesh);
+ for(let i=0;i<br.length;i++){assert.equal(br[i].idx,ar[i].idx);assert.notEqual(br[i].mesh,ar[i].mesh);assert.equal(b.rig.model.getObjectById(br[i].mesh.id),br[i].mesh);}
+ const lists=ar.map(r=>[...r.idx]);view.setFrame([actor('b'),actor('c')],2);view.render(1);const c=measuredBodies(view).get('c')!;
+ assert.ok(!measuredBodies(view).has('a'));
+ for(const v of[b,c]){
+  assert.deepEqual(surfaceRows(v).map(r=>r.idx),lists,'the lists are as measured after the first body has left');
+  for(const r of surfaceRows(v))assert.equal(v.rig.model.getObjectById(r.mesh.id),r.mesh);
+ }
  view.clear();
 });
 test('standing shape measurements refresh after a source geometry attribute changes',async()=>{

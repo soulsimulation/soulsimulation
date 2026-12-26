@@ -111,9 +111,30 @@ prove interrupted pending operations or crash replay.
    sequence, ...], 6: {name: id}}`, naming the entries that carried it out (one act may be several, since each entry
    writes one node); 6 is an edit's (rule 15), left out when empty. An undo's or redo's that left something its edit
    had set as it is now adds `8: words` and `11: [name, ...]` (#9771: `souls:weather`, a creator's weather that has
-   ended by itself since; the rest of the edit is undone), and so does an edit's whose state values were brought to
-   ones their fields take (rule 15: `souls:state-value`, #9928). A refusal is `{.., 3: 2, 4: reason, 5: version
-   now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
+   ended by itself since; #10401: `souls:changed-since`, what somebody has changed since or has put something else in
+   the place of, and `souls:gone-on`, what went behind another on a line that has gone on without it: a move of it is
+   not taken back, for it would stand in the way there, and one that was removed is back by itself, each with what to
+   do; the rest of the edit is undone;
+   #10422: `souls:no-undo`, what the world has no way back from, and `souls:at-rest`, what was in motion when it was
+   taken away and is back at rest; #10415: `souls:put-beside`, what stands beside its place, for another thing stands
+   there by now),
+   and so does an edit's whose state values were brought to ones their fields take (rule 15: `souls:state-value`,
+   #9928), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). An edit,
+   an undo or a redo that put something down where nobody can board it says so too (`souls:no-ground`, #10384: a boat
+   with no ground to stand on near enough). With those of #10401, #10422 and #10415,
+   `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
+   at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why
+   `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it or on it since), `in-use` (things are
+   of the kind it defines), `gone`, `nowhere` (what it was in or joined to is gone), `with` (it only makes sense with
+   5, which stays: 1 itself where that is another fact of it; where 5 is the ground, its tiles there were shaped
+   since, or stay), `gone-on` (it went behind 5; of a `place` it stays where it is, of `there` it is back) or `behind`
+   (it goes behind 5 on a line again); with `souls:no-undo`, `no-undo`, with `souls:at-rest`, `stopped` of a `place`,
+   and with `souls:put-beside`, `beside` of a `place` (5 stands there by now); and `taken` (5 stands there by now, and
+   there is no other spot for it: it stays where it is, in its shape, or away). 5 is left out where it is not for
+   everyone. Each fact that stays is said
+   once, and again by the undo after a redo for as long as it stays; one of a thing that is not for everyone is
+   only counted in the words. A refusal is `{.., 3: 2, 4: reason, 5: version now, 6: [node, ...], 7: operation, 8:
+   detail}`, naming what changed since its basis (6 left out when empty), for an
    edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
    (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a
    next step, last after `; next: `, is kept whole: the words before it are cut, and only a step over 240 alone is cut,
@@ -152,7 +173,9 @@ prove interrupted pending operations or crash replay.
    out of reach carries one (as its place is chosen, and again as it is written, where the body stood), a rider's set-down
    while its seat runs (the ride and the stand point of the stop it gets off at next, in the ride's own axes, with 4), and a crew's lift or take whose asker is the carrier out of reach of its
    grip (the other carrier's answer has the words alone), and a join of an activity on an assembly from too far off
-   (`together.too-far`: ground beside the assembly, within the join's distance of its nearest place, with 3), and an act
+   (`together.too-far`: ground beside the assembly, within the join's distance of its nearest place, with 3), and a join
+   of a full one (`activity-full`) whose asker stands where the crews of an unfinished assembly work (#9242: ground
+   beside it, clear of that), and an act
    that says to walk to its thing because what it seeks is told only within reach (#9480: ground in reach of that
    thing, with 3; its words stay `walk to it, then ask again` and name no point). That one is left out where no way on
    foot leads near the thing, where somebody stands at the place, and for a thing under way or in a hand.
@@ -191,6 +214,11 @@ prove interrupted pending operations or crash replay.
    neither an act nor a wait in it, and reads the words. **Left out means "read the words", never "there is no
    step"**: a thing to find that no kind is named for, a hand to empty, an argument to choose, a wait of no known
    length and another Soul's act are in the words alone. The world checks the step as any act when it is sent.
+   A refusal of a kind's need gives its words in their parts too, `13: {1: what, 2: own, 3: then, 4:
+   step}`, each UTF-8 bytes, at most 240, left out when empty: what is wrong and what changes by itself (1, 3) and what to
+   do next (4) are the world's words, 2 is the kind's own (its `says`). The world's words can hold
+   names the kind gave its fields, values, places and forms. A reader takes the step from 4; 8 says the four in
+   one, for a reader that knows no parts.
    Today the refusals of a kind's needs (`worldd::needs`) carry one, and those of a thing the act chooses by itself
    and finds none of (`thing.none-selected`).
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
@@ -226,9 +254,19 @@ it and the free places (`free: mars:back, mars:side (4)`), one at a full activit
 role's `within` (else the largest of its kind's roles') twice over of the activity's first member, on one floor, or is
 refused `together.too-far`; an activity on an assembly (a build on its plan) is joined from as near to the assembly as
 well, whichever is nearer (#9184): on the plan to the nearest of its places, filled or open, on the floor it stands on, its
-opener being one who walks about with the work, and that refusal names where to stand beside it (answer field 9); one
+opener being one who walks about with the work, and that refusal names where to stand beside it (answer field 9). While
+one of its places is open, a walk to that assembly ends beside it too (#9242): 1.2 m and the body's own room clear of its
+places, of the loose parts they take and of the ground on which a part is laid down to be raised, on the side the body
+comes from where there is such ground. It keeps clear of other unfinished assemblies close by where it can. With the
+ground within 8 m taken it ends up to 16 m off, then as near as the crowd lets it. A walk under way goes on to beside the
+assembly when that is moved. One who takes part in a build on it or in a carry, or with a part for it in hand, walks to it as to any other thing, and so does anybody once
+every place is filled; a walk to a point ends at that point. One
 resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
 the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
+
+On an assembly, an activity whose members the world gives their work there (a build on its plan) is open once: a second of
+its kind, proposed or offered, is refused `activity-open-here` (#10278). The refusal names the open one, how many are in it,
+and the join, or that it has no free place. Anywhere else any number may be open.
 
 While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
 whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`), and a step asked again once done
@@ -349,7 +387,14 @@ where it stepped off.
     most 16 values) to the owner's `field` and, with `8`, has that door name it in field 7 (8 left out when none).
     It cuts no wall. A `souls:` type, field 7 or 100, or equal ends are refused `edit.link`; so is a doorway link
     owned by its second end, or one whose row is not in field 22 with at least 5 values. The claim check judges
-    both ends and the door. A node is an id, or the
+    both ends and the door. Rows `{1: 7, 2: node, 3: field, 4: [row, ...]}` (#3728) puts each row in place of the one
+    whose first two values are its own, or after the last. Rows out `{1: 8, 2: node, 3: field, 4: [[first, second,
+    hash], ...]}` (#10541) takes rows out, each named by its first two values and by the SHA-256 of the whole row's
+    encoding as it was put in; the rows that stay keep their order. It needs no history, so it takes back what was laid
+    before the world's last start. All of them go or none: `edit.rows-changed` names one that is another by now or not
+    there. Of the open ground's tiles none goes from under what is on it: `edit.terrain-stands-on` names each thing and
+    the tiles it stands on, a line for each, `edit.terrain-under-soul` each Soul. In the JSON batch its `op` is
+    `rows-out`. A node is an id, or the
     temporary name of one placed earlier in the batch (an integer). A spot is
     `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them (4 left out when none). The kind is
     split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its
@@ -370,13 +415,41 @@ where it stepped off.
     which thing, in what, whether that is a closed container, whether it was undone or redone since, and by whom; at
     most 64, the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the
     public event index keeps silent on a closed container. Who that is the world reads each 30 s, so a hand-over counts
-    within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
+    within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An operator of
+    the site (`replica::operator`, `docs/architecture/godmode.md`) edits, undoes and redoes beside the creator, as an
+    actor of its own, `1: 2` with an id whose counter is 2^45 or more. The world asks the site's directory for each such
+    edit: `not-an-operator` when it says no, `operator.not-confirmed` when it cannot be asked. It is told the kept edits
+    too, but of what is in a closed container only that there is more. What is in one, or shown to some alone, it neither
+    changes, undoes nor redoes (`operator.not-in-the-open`), and an id kept from it gets what an id that never was gets;
+    nor the claims (`operator.claims`). Its refusals say "somebody" or "something you cannot see" for what is hidden. An undo's or
     redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
-    Nothing is written: no part, no log row, no kept answer, and the creator's own mailbox calls it a question, not an
-    edit (#8881). The history is in memory, so a start has none: a creator who edited before it and has no edit since is
+    An undo takes back what its edit wrote and still reads as the edit left it; what has changed since stays and is
+    named (rule 8, #10401). A removed thing comes back with its pending timers, due when they were. An undo is in the
+    log as the changes it wrote, so a replay never works it out again. For the question, nothing is written: no part,
+    no log row, no kept answer, and the creator's own mailbox calls it a question, not an edit (#8881). The history is in memory, so a start has none: a creator who edited before it and has no edit since is
     refused an undo or a redo `undo.before-start` (#10099), whose detail says that those edits stand and are changed by
     hand; `undo.nothing` and `undo.nothing-to-redo` are for one with none at all. A world
-    before it refuses the question unread, `intent.edit-not-a-batch`.
+    before it refuses the question unread, `intent.edit-not-a-batch`. An undo or a redo may name the edit it means
+    (#10541) by its `first` in that list, `{5: 1, 9: first}`: the world turns that one, wherever it is among those
+    kept, and no other. What a newer edit wrote stays as it is, with the thing it is on, and is named like whatever else
+    stayed. Where all of it stays, by what somebody put or changed there since, the answer says so and the edit is not
+    turned: named again once that is gone, it is taken back. Named or not, an undo takes no ground from under what stands
+    on it by now: the ground's tiles stay and are named with that thing (`taken`), but for what stood there before that
+    ground was laid. Nor does it make the ground higher or lower where a building stands by now or a thing rests that it
+    doesn't move: the tiles stay, named so, and with them what the edit had lifted or lowered and the places it had laid
+    on them (`with`). Nor does it put a thing back into ground that was shaped since, or over it in the air: that
+    thing stays where it is, or away (`with` the ground); and what something was set on since is not taken from under
+    it (`holds`), nor what a newer edit joined from where it was joined. While a Soul stands where it would do so, it
+    is refused `edit.terrain-under-soul`, as an edit is, or `edit.would-bury` where the ground it stands on would go;
+    both name the Soul. One that is not there to turn, for it was turned already, is refused `undo.not-kept`. So one
+    sent a second time after a late answer, or after an edit from the creator's other window, never reaches an edit that
+    was not meant. A world before it refuses `9` unread, as above.
+    An undo or a redo with no name is of the newest edit of the asker's own side: the creator's, or that operator's of
+    the site. One of the other side is turned by its name alone, and the receipt says then whose edit it was and how long
+    ago it was made (rule 8: `souls:operators-edit`, to an operator `souls:creators-edit`). What the other side wrote
+    since stays, for a redo too, and a new edit clears the redo of its own side alone. Where all of the asker's newest
+    edit stays, some of it by the other side's, it is not turned and is the next one still: the answer says so, and that
+    an older one is turned by its name.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
@@ -386,16 +459,29 @@ where it stepped off.
     judges it off the clock thread (E4's `sim::setdown` and G2's rule, on the edit checker's thread), then commits it
     at a tick with lookups only (still in the same hand, its new parent still there, the bodies judged by the kept
     guard) as one transfer under the intent: one receipt, or a refusal by name (`not-held`, `setdown.no-room`,
+    `setdown.place-taken` where others took its place each time it was planned again: ask again,
     `edit.would-bury`, `edit.overlaps-thing` where it would rest inside another thing's solid, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
     that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
-    `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
-    near, the refusal says to move and try again, or to set it down on a surface. It is put down only within the
+    `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. `here` is in front
+    of the body, the way it faces, then beside it, then behind it, in each the nearest place first; what lies past a
+    wall, a fence or anything else that stands between comes last. A place where it would bury a Soul or shut one in
+    is passed over for the next. With none left the refusal says what is in the way and one next step. By a thing that stands on another's
+    top (`next_to`, `against`, `in_front_of`, `behind`) what is at most 550 mm high and has room on that top when it is
+    empty goes on that same top, or is refused `setdown.no-room` with the next step (#10338); what is higher or larger
+    goes on the ground by it. It is put down only within the
     reach a form's own put has (#8798: 1.5 m and what the body's size adds, `acts::reach_um`), on the plan from where
     the body stands, sits or lies to the nearest point of the thing's outline where it would go. The reach is asked when
     the place is chosen and again at the tick that writes it. Past it the refusal is `out-of-reach`: how far it is, how
     far the body reaches, and a point to stand at from which the same words choose the same place; the thing stays in
     the hand. `here` looks for a place only within the reach. What the world itself sets down (a leave's, a crew's) is
-    not asked this. Code: `worldd::setdown`; the
+    not asked this. A set-down `on` a thing that is private to someone else is refused `object.private`, as every other
+    use of it is, with whose it is and what to do instead; it is asked when the place is chosen and again when it is
+    written, and the thing stays in the hand. On private ground or a private floor it is never refused: whoever holds
+    something may always put it down where it stands. A thing with no owner or access of its own counts as whatever it
+    is in, so the receipt of a set-down into something private to another adds `8: words` and `11: [souls:counts-as]`:
+    whose the thing counts as now, and who can take it from there. Nothing in an older world is rewritten: an unmarked
+    thing that lies on such a table is still its owner's to take, and is anyone's again once they put it down on what is
+    everyone's. Code: `worldd::setdown`; the
     daemon's `set-down` command sends it.
 
 **Step 0.** The five orders are ranked fallbacks, a held stance, follow, standing in a queue and taking part.

@@ -130,15 +130,13 @@
       },
       "expect": {
         "verdict": "no",
-        "reason": "field_differs",
+        "reason": "not_enough",
         "need": 1,
         "detail": {
           "node": "d1",
           "field": "ink",
-          "found": 0,
-          "wanted": {
-            "at_least": 1
-          }
+          "has": 0,
+          "amount": 1
         },
         "fix": null,
         "says": "no_ink"

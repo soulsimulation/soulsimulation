@@ -4,9 +4,9 @@
 //! and keeps nothing of it.
 //!
 //! Only a refusal the walk does not change is told at the start ([`KNOWN`]): a role already full, a count past its limit,
-//! no room for an amount, too few free hands, a place that never takes the thing. Of any other (a thing out of reach
-//! from here, in use or held by another now, a place taken) nothing is told, nor of what comes after it, which it may
-//! change: the landing asks everything again, on the world as it is then.
+//! no room for an amount, too few free hands, a place that never takes the thing or that this one has not. Of any other
+//! (a thing out of reach from here, in use or held by another now, a place taken) nothing is told, nor of what comes
+//! after it, which it may change: the landing asks everything again, on the world as it is then.
 //!
 //! One thing the walk does change is refused all the same: a card player who walks off gives its cards back, which frees
 //! the hand they were in. It is told to put down what it holds, which works too.
@@ -15,7 +15,8 @@ use super::*;
 use form_runner::Effect as Bound;
 
 /// The refusals of an effect that are told as the act starts.
-const KNOWN: [&str; 7] = [
+const KNOWN: [&str; 9] = [
+    "not-a-thing",
     "link-full",
     "out-of-range",
     "no-room",
@@ -23,6 +24,7 @@ const KNOWN: [&str; 7] = [
     "take-needs-hands",
     "child-not-admitted",
     "solid-into-slot",
+    "slot-unknown",
 ];
 
 /// An act about to start, bound: what [`Forms::refused_ahead`] is asked of.
@@ -47,6 +49,36 @@ impl Forms {
         act: &Asking<'_>,
         now: Micros,
     ) -> Option<(usize, Refusal)> {
+        let mut out = std::mem::take(&mut self.out);
+        let found = self.refused_on(&mut out, tree, controller, mint, act, now);
+        self.out = out;
+        found
+    }
+
+    /// [`Forms::refused_ahead`] of an act nobody has asked for yet, which a refusal is about to name as the way on (#9990):
+    /// `out` is a copy of this tick's entries, as it was when this returns, so one serves for all a refusal asks about.
+    pub fn refused_if_asked(
+        &self,
+        out: &mut Vec<Effect>,
+        tree: &Tree,
+        controller: &Controller,
+        mint: &Minter,
+        act: &Asking<'_>,
+        now: Micros,
+    ) -> Option<(usize, Refusal)> {
+        self.refused_on(out, tree, controller, mint, act, now)
+    }
+
+    /// [`Forms::refused_ahead`] after the entries `out` of this tick, which are as they were when it returns.
+    fn refused_on(
+        &self,
+        out: &mut Vec<Effect>,
+        tree: &Tree,
+        controller: &Controller,
+        mint: &Minter,
+        act: &Asking<'_>,
+        now: Micros,
+    ) -> Option<(usize, Refusal)> {
         if amounts::lets_go(act.form.0, act.form.1, act.steps, act.effects) {
             return None;
         }
@@ -56,7 +88,7 @@ impl Forms {
             .unwrap_or_default();
         let kinds = amounts::kinds_named(tree, act.node, act.effects);
         let mut mint = mint.clone();
-        let len = self.out.len();
+        let len = out.len();
         let mut found = None;
         for (n, e) in act.effects.iter().enumerate() {
             // Told by the forms' own writer, or placed by the world once the steps are done: neither is refused here.
@@ -75,7 +107,7 @@ impl Forms {
             let cx = amounts::Cx {
                 view: amounts::View {
                     tree,
-                    out: &self.out,
+                    out: out.as_slice(),
                 },
                 limits: &self.limits,
                 defs: &self.defs,
@@ -103,20 +135,19 @@ impl Forms {
             };
             match cx.entries(&mut mint, e) {
                 Ok(entries) => {
-                    self.out
-                        .extend(entries.into_iter().map(|(node, audience, body)| Effect {
-                            envelope: Envelope {
-                                sequence: 0,
-                                at: now,
-                                cause: Cause::World,
-                                actor: act.actor,
-                                audience,
-                                node,
-                            },
-                            body,
-                            events: None,
-                            rest: Rest::new(),
-                        }))
+                    out.extend(entries.into_iter().map(|(node, audience, body)| Effect {
+                        envelope: Envelope {
+                            sequence: 0,
+                            at: now,
+                            cause: Cause::World,
+                            actor: act.actor,
+                            audience,
+                            node,
+                        },
+                        body,
+                        events: None,
+                        rest: Rest::new(),
+                    }))
                 }
                 Err(r) => {
                     // A hand another of its effects empties may be free by then: its steps may do that one first.
@@ -134,7 +165,7 @@ impl Forms {
                 }
             }
         }
-        self.out.truncate(len);
+        out.truncate(len);
         found
     }
 }

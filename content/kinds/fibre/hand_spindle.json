@@ -60,7 +60,7 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "amount": {"type": "count"}
+        "amount": {"type": "count", "default": 1}
       },
       "needs": [
         {"need": "hand", "empty": true, "says": "put_down_first"},
@@ -87,7 +87,7 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "amount": {"type": "count"}
+        "amount": {"type": "count", "default": 1}
       },
       "needs": [
         {"need": "hand", "empty": true, "says": "put_down_first"},
@@ -114,7 +114,7 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "amount": {"type": "count"}
+        "amount": {"type": "count", "default": 1}
       },
       "needs": [
         {"need": "hand", "empty": true, "says": "put_down_first"},
@@ -141,7 +141,7 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "amount": {"type": "count"}
+        "amount": {"type": "count", "default": 1}
       },
       "needs": [
         {"need": "state", "field": "yarn", "at_least": 1, "says": "no_winding"},
@@ -218,7 +218,7 @@
     "spindle": "spindle",
     "spin": "spin",
     "yarn": "yarn",
-    "howto_spin": "Set the spindle on a table, empty your hands, and spin one or two portions soft, firm or hard; unspin a portion to get its fibre back."
+    "howto_spin": "Set the spindle on a table, empty your hands, and spin a portion soft, firm or hard, or name how many with amount; unspin a portion to get its fibre back."
   },
   "card": {
     "text": "card",

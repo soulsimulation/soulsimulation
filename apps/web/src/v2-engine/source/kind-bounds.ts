@@ -11,10 +11,14 @@ export const KIND_LOOKS_URL: string | null = null;
 // file the build writes beside the bundle, for world-state.ts (`setKindFields`): what a thing's fields say of it, named
 // by its entry. Null outside the build.
 export const KIND_STATE_URL: string | null = null;
+// Each content kind's one line for people (its entry's `text.card`) and its open words fields, by kind name, in one data file
+// the build writes beside the bundle: read when a visitor first opens a thing's card (thing-facts.ts `kindCard`). Null
+// outside the build.
+export const KIND_CARDS_URL: string | null = null;
 
 /** Entry slot numbers are one-based, in declaration order. A missing posture declares a standing place; it is not
  *  a seat. Public stream slot coordinates take precedence over these entry coordinates when present. */
-export type BodySlot = { row: number[]; posture: 'stand' | 'sit' | 'lie' };
+export type BodySlot = { row: number[]; posture: 'stand' | 'sit' | 'lie'; /** #4932: the place the thing is driven from holds this, mm in the thing's own frame */ holds?: number[]; /** #10414: and its two pedals, where its cranks are as built, mm in the thing's own frame */ pedals?: [number[], number[]]; /** #4932: how high over the thing's base the feet of whoever sits there rest, mm */ feet?: number };
 export const KIND_SLOTS: Record<string, BodySlot[]> = {};
 // #7967: how many bodies may join a content kind's thing at once (the `most` of its links from bodies, summed), by kind
 // name, for the kinds more than one may join: Explore lists a place holding one that many join as a gathering

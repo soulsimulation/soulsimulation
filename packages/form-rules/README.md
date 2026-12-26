@@ -35,7 +35,8 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
   turn on), or whose `transfer` into the thing would meet it at the field's
   `max` (out of it: at its `min`). A fix's own needs on this thing that the rules can check (its state needs, its link
   needs) hold now, or it is no fix. A form that needs no argument first, then by name (a form's argument with a
-  `select` is the world's to choose, so it needs none); a fix whose form needs arguments names them, sorted, in `takes`
+  `select` is the world's to choose and one with a `default` has that value when left out, so it needs neither); a fix
+  whose form needs arguments names them, sorted, in `takes`
   (`{"form": "show", "takes": ["words"]}`); the same form with another free slot; or a closed step (`walk_to` a point,
   `take`, `put`). Where the data offers none, `fix` is `null`. An act that takes no argument and whose every effect
   already holds (unlock an unlocked door) names only an inverse fix anyone may do (switch off a lamp that is on, the

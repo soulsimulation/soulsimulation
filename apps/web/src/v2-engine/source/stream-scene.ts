@@ -4,7 +4,8 @@
 // stream's nodes, as import-eden wrote them:
 //
 // - the ground: the open ground's terrain tiles (fields 24, 25: heights in mm), drawn as the stream has them; the
-//   terrain keeps them instead of baking its recipe (`fixTerrain`); and its palette (field 103: a Mars camp's desert);
+//   terrain keeps them instead of baking its recipe (`fixTerrain`); a large world's from its sheets and the squares near
+//   the camera (sheet-ground.ts); and its palette (field 103: a Mars camp's desert);
 // - water: each thing with a water level (field 18) and an outline (11) or a line (16, 17) is one of the recipe's waters;
 // - things, buildings, paths and areas: every node that is an imported thing (its `origin`, today's id, with no `/` or
 //   `.`: a building's floors, rooms and windows and a place derived from a thing are drawn by the thing), at its world
@@ -18,19 +19,25 @@
 // roof, a door's size) are the def's defaults. Things a creator places later are not here: creator-kinds.ts sends them as the stream shows them.
 // The snapshot reaches the layer through scene-offer.ts.
 import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
-import { GROUND_PALETTES as PALETTES, TILE_M, TILE_N, tileKey, type Ground } from '@souls/ground';
-import { placedOf } from '../world-state.ts';
+import { GROUND_PALETTES as PALETTES, type Ground } from '@souls/ground';
+import { landIn, landOfTiles } from '../../ground-size.ts';
+import { inHand, placedOf, type WorldState } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
 import type { PlanPlaces } from '../plan-entry.ts';
 import type { NodeRec } from './source.ts';
 import { offerScene } from './scene-offer.ts';
+import { groundTime, tileHeights } from '../ground-time.ts';
 import { KIND_COVER } from './kind-bounds.ts';
+import type { GroundMsg } from './far-ground.ts';
+import { SheetGround } from './sheet-ground.ts';
+import { Waters } from '../waters.ts';
 import type { CoverFact, CoverThing } from '../../gen-mesh/ground-cover-recipe.ts';
 
 type Lib = { get(key: string): StoredDef | undefined; all(): readonly StoredDef[] };
 /** The snapshot the entity layer draws (WorldEntityLayer's EntitySnapshot), and the terrain's heights by tile. */
 export type StreamSnapshot = { contract: 'world/1'; worldId: string; seq: number; counter: number; seed: string; constants: { extent: number; ground: 'land'; base: number };
-  state: Record<string, unknown>; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; heights: Map<string, Float32Array>; plain: string[] };
+  state: Record<string, unknown>; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; heights: Map<string, Float32Array> | SheetGround; plain: string[];
+  /** #10185: the things in a hand, with no place of their own: the page knows them (world-state.ts), and draws none here. */ held: Entity[] };
 
 const plainKind = (k: string) => k.split('@')[0];
 /** Nodes the page draws as part of a thing, or as no thing at all: the world, the ground, a building's parts, places. */
@@ -139,41 +146,29 @@ export function speciesDefs(params: unknown): string[] {
   return Array.isArray(p) ? p.flatMap((x) => (typeof (x as { def?: unknown } | null)?.def === 'string' ? [(x as { def: string }).def] : [])) : [];
 }
 
-/** The open ground's heights by tile (`tx,tz` -> TILE_N² metres), when its tiles are the page's own size. */
-export function tileHeights(ground: NodeRec | undefined): Map<string, Float32Array> {
-  const out = new Map<string, Float32Array>();
-  if (!ground?.tiles || ground.tileSize !== TILE_M * 1000) return out;
-  for (const [tx, tz, bytes] of ground.tiles) {
-    if (bytes.byteLength !== TILE_N * TILE_N * 4) continue;
-    const mm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), h = new Float32Array(TILE_N * TILE_N);
-    for (let i = 0; i < h.length; i++) h[i] = mm.getInt32(i * 4, true) / 1000;
-    out.set(tileKey(tx, tz), h);
+/** The bounds the world says it has, m: the outline of the place that is them (land a creator added); null: it says none. */
+function boundsOf(nodes: Iterable<NodeRec>): { id: string; box: [number, number, number, number] } | null {
+  for (const n of nodes) if (n.bounds && (n.outline?.length ?? 0) >= 3) {
+    const xs = n.outline!.map((p) => p[0]), zs = n.outline!.map((p) => p[1]);
+    return { id: n.id, box: [m(Math.min(...xs)), m(Math.min(...zs)), m(Math.max(...xs)), m(Math.max(...zs))] };
   }
-  return out;
+  return null;
 }
 
+const watersOf = (nodes: readonly NodeRec[]) => { const w = new Waters(); w.take(nodes); return w.list; };
 /** The snapshot of the world the stream's nodes hold. */
-export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER): StreamSnapshot {
+export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER, land: SheetGround | null = null): StreamSnapshot {
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const ground = nodes.find((n) => plainKind(n.kind).endsWith(':ground') && n.tiles);
-  const heights = tileHeights(ground);
-  const keys = [...heights.keys()].map((k) => k.split(',').map(Number));
-  // the world's extent: today's worlds are whole hundreds of metres, and their tiles cover them to the next tile edge
-  const toward0 = (v: number) => Math.sign(v) * Math.floor(Math.abs(v) / 100) * 100;
-  const covered = keys.length
-    ? [Math.min(...keys.map((k) => k[0])) * TILE_M, Math.min(...keys.map((k) => k[1])) * TILE_M, (Math.max(...keys.map((k) => k[0])) + 1) * TILE_M, (Math.max(...keys.map((k) => k[1])) + 1) * TILE_M]
-    : [-500, -500, 500, 500];
-  const hundreds = covered.map(toward0);
-  const ext = (hundreds[2] > hundreds[0] && hundreds[3] > hundreds[1] ? hundreds : covered) as [number, number, number, number];
-  const defs = new Map<string, StoredDef>(), entities: Entity[] = [], waters: Ground['waters'] = [], plain = new Set<string>();
+  const ground = nodes.find((n) => plainKind(n.kind).endsWith(':ground') && (n.tiles || n.far));
+  const heights = land ?? tileHeights(ground);
+  const said = boundsOf(nodes)?.box, ext = ('keys' in heights ? landOfTiles(heights.keys(), said) : null) ?? landIn(ground?.farBox ?? land?.covered() ?? [-500, -500, 500, 500], said);
+  const defs = new Map<string, StoredDef>(), entities: Entity[] = [], held: Entity[] = [], plain = new Set<string>();
   const own = worldDefs(nodes);
   for (const n of nodes) {
+    if (n.roam) continue; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
     const o = n.origin;
     if (!o || o.includes('/') || o.includes('.') || isBody(n) || NOT_THINGS.has(plainKind(n.kind).split(':').pop() ?? '')) continue;
     if (!/^[eh]_[a-z0-9]{4,12}$/.test(o)) continue;
-    // water: the recipe's, as the old world kept it (an area or a path, its level)
-    if (n.waterLevel !== undefined && n.outline && n.outline.length >= 3) waters.push({ id: o, area: n.outline.map(([x, z]) => [m(x), m(z)] as [number, number]), level: m(n.waterLevel) });
-    else if (n.waterLevel !== undefined && n.line && n.line.length >= 2) waters.push({ id: o, path: n.line.map(([x, z]) => [m(x), m(z)] as [number, number]), w: m(n.lineWidth ?? 4000), level: m(n.waterLevel) });
     let def = (n.def ? own.get(n.def) : undefined) ?? libraryDef(n.kind, n.def, lib) ?? null;
     // a thing on a course no library def draws (a punt) is drawn by the takes, where its course has it (takes.ts)
     if (!def && n.course) continue;
@@ -186,12 +181,11 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     // #8371: what its kind says it is as ground cover, as the world publishes it with the kind (ground-cover-recipe.ts)
     const fact = covers[plainKind(n.kind)];
     if (fact) (e as CoverThing).cover = fact;
-    const shape = shapeOf(def, n);
+    const shape = shapeOf(def, n), at = shape ? null : placedOf(byId, n.id);
     if (shape) e.shape = shape;
     else {
-      const at = placedOf(byId, n.id);
-      if (!at) continue; // in a hand: the bodies' adapter draws it
-      e.p = at.p; e.r = at.yaw;
+      if (at) { e.p = at.p; e.r = at.yaw; }
+      else if (!inHand(byId, n.id)) continue;
       if (n.scale && n.scale !== 1_000_000) e.s = n.scale / 1e6;
     }
     // its recorded params (W3) by the def it was imported from; else, from an older import, a building's size from its floors
@@ -203,14 +197,28 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     // a scatter's species named by def (a Mars camp's rock-fields: grass tufts, rocks, cacti) are drawn by those defs,
     // which the layer has only when the snapshot carries them: without, it draws each as an oak
     for (const ref of speciesDefs(e.params)) { const d = own.get(ref) ?? lib.get(ref); if (d) defs.set(d.ref, d); }
-    entities.push(e);
+    (shape || at ? entities : held).push(e); // in a hand: the bodies' adapter draws it until it is set down
   }
   if (entities.length && !nodes.some((n) => n.params)) plain.add("params this world's import does not carry (before W3: colours, roofs, a door's size): the def's defaults");
   return {
     contract: 'world/1', worldId, seq: 0, counter: 0, seed: `v2:${worldId}`, constants: { extent: Math.max(ext[2] - ext[0], ext[3] - ext[1]), ground: 'land', base: 0 },
-    state: stateOf(nodes.find((n) => n.parent === null), ground), ground: { schema: 'ground/1', base: 0, extent: ext, landforms: [], waters } as Ground,
-    defs: [...defs.values()], entities, tiles: {}, heights, plain: [...plain],
+    state: stateOf(nodes.find((n) => n.parent === null), ground), ground: { schema: 'ground/1', base: 0, extent: ext, landforms: [], waters: watersOf(nodes) } as Ground,
+    defs: [...defs.values()], entities, tiles: {}, heights, plain: [...plain], held,
   };
+}
+
+/** These of the world's own things as the first scene has them, made from the nodes of now: what came after that scene
+ *  (world-state.ts `makes`). With them go the frames they stand in, their own parts, and the world's own defs. */
+export function laterScene(ids: ReadonlySet<string>, nodes: ReadonlyMap<string, NodeRec>): { entities: Entity[]; defs: StoredDef[] } {
+  const frames = new Set<string>(), of: NodeRec[] = [];
+  for (const id of ids) for (let up = nodes.get(id)?.parent ?? null, depth = 0; up !== null && depth < 32 && !frames.has(up); up = nodes.get(up)?.parent ?? null, depth++) frames.add(up);
+  for (const n of nodes.values()) {
+    if (ids.has(n.id) || (n.parent !== null && ids.has(n.parent))) of.push(n);
+    // a frame gives its place and the ground its defs: neither is a thing to make again, nor its land
+    else if (frames.has(n.id) || n.defBodies) of.push({ ...n, origin: undefined, tiles: undefined, far: undefined });
+  }
+  const s = streamSnapshot(of, 'later'), own = new Set([...ids].map((id) => nodes.get(id)?.origin)), entities = s.entities.filter((e) => own.has(e.id));
+  return { entities, defs: entities.length ? s.defs : [] };
 }
 
 /** The ground palettes the old page colours terrain by (world-compiler's `state.ground.palette`; the one list, #8148). */
@@ -227,22 +235,72 @@ export function stateOf(world: NodeRec | undefined, ground?: NodeRec): Record<st
     ...(f[60] === undefined || Number(f[60]) === 86_400 ? { time: { clock: 'real' } } : {}) };
 }
 
+/** How long the first picture waits for a sheet of a large ground that is late. */
+const SHEETS_MS = 3000;
 /** Keeps the stream's nodes as the reader shows them, and offers the snapshot once the open ground is there. */
 export class SceneFromStream {
   private readonly nodes = new Map<string, NodeRec>();
   private done = false;
+  private land: SheetGround | null = null;
+  /** Asks the reader for squares of a large world's ground (V2Bridge.wantGround). */
+  ask: (squares: [number, number][]) => void = () => {};
   private readonly worldId: string;
-  constructor(worldId: string) { this.worldId = worldId; }
+  private readonly onHeld: (held: readonly Entity[]) => void;
+  /** `onHeld`: hears of the things in a hand in that snapshot (WorldState.knows). */
+  constructor(worldId: string, onHeld: (held: readonly Entity[]) => void = () => {}) { this.worldId = worldId; this.onHeld = onHeld; }
+  /** The first scene of a world, which knows what is in a hand in it and has what comes after it made the same way. */
+  static of(worldId: string, world: Pick<WorldState, 'knows' | 'makes'>): SceneFromStream {
+    world.makes = (ids, nodes) => laterScene(ids, nodes as ReadonlyMap<string, NodeRec>);
+    return new SceneFromStream(worldId, (held) => world.knows(held));
+  }
+  /** A large world's ground as it comes (V2Bridge.ground): before the first picture, and with each change after it. */
+  ground(m: GroundMsg): void { this.sheets().receive(m); this.offer(); if (this.done) this.turn(); }
+  /** The names of the sheets its ground has, once it is large. */
+  private names: NodeRec['far'] | null = null;
+  /** The open ground as a later message has it: the layer takes it over (ground-maker.ts; WorldEntityLayer `followForm`). */
+  private again(n: NodeRec): void {
+    if (n.far) { this.names = n.far; if (n.farBox) groundTime.box = n.farBox; this.turn(); return; }
+    if (!this.names) { groundTime.named = groundTime.named ? { ...n, tilesChanged: undefined } : n; return; }
+    this.names = null; groundTime.named = null; groundTime.now = tileHeights(n); groundTime.sheets = null; // small again
+  }
+  /** The place that says the world's bounds, as it is now. */
+  private saidBy: string | null = null;
+  private says(nodes: readonly NodeRec[], removed: readonly string[], whole: boolean): void {
+    if (this.saidBy && (whole || removed.includes(this.saidBy))) { this.saidBy = null; groundTime.bounds = null; }
+    const b = boundsOf(nodes); if (b) { this.saidBy = b.id; groundTime.bounds = b.box; }
+  }
+  /** A world that has grown large while the page is open: by its sheets, once all are here. */
+  private turn(): void { if (this.names && this.sheets().has(this.names)) groundTime.sheets = this.sheets(); }
+  private sheets(): SheetGround { if (!this.land) { this.land = new SheetGround(); this.land.ask = (squares) => this.ask(squares); } return this.land; }
+  private readonly waters = new Waters();
+  private waits = false; private waited = false;
   receive(msg: { t: string; s?: { nodes: NodeRec[]; removed: string[] }; p?: { nodes: NodeRec[]; removed: string[] } }): void {
     const c = msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : undefined;
-    if (!c || this.done) return;
+    if (!c) return;
+    if (this.waters.take(c.nodes, c.removed, msg.t === 'snapshot') && this.done) groundTime.waters = this.waters.list; // dug, filled, raised or taken away: the layer draws it so
+    this.says(c.nodes, c.removed, msg.t === 'snapshot'); // before the ground: both change in one message
+    if (this.done) { for (const n of c.nodes) if ((n.tiles || n.far) && plainKind(n.kind).endsWith(':ground')) this.again(n); return; } // a creator shapes the ground: the layer takes it (ground-maker.ts)
     for (const id of c.removed) this.nodes.delete(id);
     for (const n of c.nodes) this.nodes.set(n.id, n);
     // the open ground, with its terrain tiles or none (flat ground: N2's test world)
-    if (![...this.nodes.values()].some((n) => plainKind(n.kind).endsWith(':ground'))) return;
-    this.done = true;
-    const s = streamSnapshot([...this.nodes.values()], this.worldId);
+    this.offer();
+  }
+  private offer(): void {
+    const ground = [...this.nodes.values()].find((n) => plainKind(n.kind).endsWith(':ground')); if (this.done || !ground) return;
+    // its sheets come with the first nodes, or right after them; where the ground says how large it is, a late one is not
+    // waited for long: its land is level until it comes
+    if (ground.far && !this.land?.has(ground.far) && !(ground.farBox && this.waited)) {
+      if (ground.farBox && !this.waits) { this.waits = true; setTimeout(() => { this.waited = true; this.offer(); }, SHEETS_MS); }
+      return;
+    }
+    this.done = true; this.names = ground.far ?? null;
+    const s = streamSnapshot([...this.nodes.values()], this.worldId, undefined, undefined, ground.far ? this.sheets() : null);
     (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene = { entities: s.entities.length, defs: s.defs.length, tiles: s.heights.size, waters: s.ground.waters.length, plain: s.plain };
+    // a renewed connection names its ground as an edit does: only the tiles that differ are taken, and one that waits is older
+    // (a large world's says itself what changed: sheet-ground.ts)
+    if ('want' in s.heights) groundTime.sheets = s.heights; else if (groundTime.sheets) { groundTime.sheets = null; groundTime.now = s.heights; } else if (!groundTime.now) groundTime.now = s.heights; else groundTime.named = [...this.nodes.values()].find((n) => n.tiles && plainKind(n.kind).endsWith(':ground')) ?? null;
+    groundTime.waters = s.ground.waters;
+    this.onHeld(s.held);
     offerScene(s);
   }
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {

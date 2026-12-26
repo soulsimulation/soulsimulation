@@ -21,6 +21,9 @@
 //!   aloud to that Soul; its entry names that body (`replica::speech::TO`). A parameter 2 that names no body there now is
 //!   refused [`TO_NOT_A_BODY`] ([`to_a_body`]). A whisper names its listener as its target and a turn into an activity is its members' alone:
 //!   neither takes one.
+//! - **A line with nothing to see in it is not said**: a `say` (into an activity too), a `shout` or a `whisper` whose
+//!   words are empty, or only spaces, line breaks and most hidden characters, is refused [`NO_WORDS`] before they are kept
+//!   ([`something_said`]). A name or a description may be empty.
 //!
 //! Not here: who else hears ordinary talk (the view tier works it out, `views::subscription`: a member of an activity
 //! is heard by that activity's members within [`CIRCLE_REACH_MM`] and nobody else, one in none within a say's reach,
@@ -58,6 +61,8 @@ pub const SAY_REACH_MM: u64 = (sim::speech::LEAVE / 1_000) as u64;
 pub const TO: u64 = 2;
 /// A `say` or a `shout` whose parameter [`TO`] is not a body's id.
 pub const TO_NOT_A_BODY: &str = "say.to-not-a-body";
+/// A `say`, a `shout` or a `whisper` with no words, or with none that can be seen; a `describe` with no words.
+pub const NO_WORDS: &str = "intent.no-words";
 /// How far a whisper carries, mm.
 pub const WHISPER_REACH_MM: u64 = 1_000;
 /// How far a shout carries, mm: a raised voice's reach (`replica::speech::Radii::loud`), farther than talk's.
@@ -79,14 +84,40 @@ pub fn scope(lineage: Scope) -> Scope {
 
 /// What the world's backup saves of its words and of its removal list when a file of them is damaged, or was when the
 /// world started ([`Store::mended`]: the file is mended with its copy); said when the number of damaged places changes.
-pub fn mend(text: &Arc<Store>) -> directoryd::backup::Mend {
+/// The first time after a start, records that only the copy saved last has are put back ([`Store::regain`]); nothing is
+/// written then, and the next look copies the files anew. The words wait until the removal list has been compared: their
+/// copy's own list can be older, and a word erased since would be read again. At a world's first start (`first`)
+/// nothing is put back: the copy is that of the world before it under the same name.
+pub fn mend(text: &Arc<Store>, first: bool) -> directoryd::backup::Mend {
     let text = Arc::downgrade(text);
     let said = std::cell::RefCell::new(BTreeMap::<String, (usize, usize)>::new());
+    let compared = std::cell::RefCell::new(BTreeSet::<String>::new());
     Box::new(move |store, files, last| {
         if !["text", "removals"].contains(&store.name.as_str()) {
             return Ok(None);
         }
         let text = text.upgrade();
+        if let Some(text) = &text
+            && !first
+            && !compared.borrow().contains(&store.name)
+        {
+            if store.name == "text" && !compared.borrow().contains("removals") {
+                return Err(Refusal {
+                    name: "text-waits",
+                    detail: "the removal list has not been compared with its saved copy yet".into(),
+                });
+            }
+            let back = last()?.map_or(Ok(0), |last| text.regain(&last))?;
+            compared.borrow_mut().insert(store.name.clone());
+            if back > 0 {
+                return Err(Refusal {
+                    name: "text-short",
+                    detail: format!(
+                        "{back} record(s) were missing at the end of its file and are back from the copy saved last"
+                    ),
+                });
+            }
+        }
         let mended = match &text {
             Some(text) => text.mended(files, last)?,
             None => sim::text::mended(files, last)?,
@@ -268,6 +299,29 @@ pub fn to_a_body(tree: &Tree, form: Form, intent: &Intent) -> Result<(), &'stati
     }
 }
 
+/// Refuses a line said in any [`Form`] (aloud, shouted, whispered, into an activity) whose words hold nothing that can be
+/// seen: by [`NO_WORDS`], as one that carries no words is. What can be seen is what a Soul's status line keeps
+/// (`directoryd::accounts::now::clean`). Asked before the words are kept; a line that passes is kept as it was sent, its
+/// spaces included. Words that are not one line's (a `describe`'s, a form's own) are not asked.
+pub fn something_said(form: Form, intent: &Intent) -> R<()> {
+    if matches!(form, Form::Describe | Form::Other) {
+        return Ok(());
+    }
+    let Some(Value::Map(line)) = intent.parameters.get(&1) else {
+        return Ok(());
+    };
+    let Some(Value::Bytes(words)) = line.get(&WORDS) else {
+        return Ok(());
+    };
+    if directoryd::accounts::now::clean(&String::from_utf8_lossy(words)) != Ok(None) {
+        return Ok(());
+    }
+    Err(Refusal {
+        name: NO_WORDS,
+        detail: "a line needs at least one character that can be seen".into(),
+    })
+}
+
 /// The body a logged `say`'s or `shout`'s parameter [`TO`] names (`{4: {2: id}}`), which [`to_a_body`] let in.
 fn addressee(value: &Value) -> Option<Id> {
     let Value::Map(m) = value else { return None };
@@ -316,7 +370,7 @@ pub fn entry(
             };
             Ok(sim::speech::entry(envelope, body, &s))
         }
-        _ => Err("intent.no-words"),
+        _ => Err(NO_WORDS),
     };
     // Said aloud to a named Soul (#8719): its entry names that Soul's body.
     let aloud = |reach_mm| {
@@ -350,7 +404,7 @@ pub fn entry(
                 .filter_map(|(field, n)| parameter(value, n).map(|r| set(field, r)))
                 .collect();
             if changes.is_empty() {
-                Err("intent.no-words")
+                Err(NO_WORDS)
             } else {
                 Ok(Effect {
                     envelope: Envelope {
@@ -403,7 +457,63 @@ pub fn envelope(sequence: u64, at: Micros, intent: Id, actor: Actor, node: Id) -
 #[cfg(test)]
 mod damage_tests {
     use super::*;
-    use sim::text::Files;
+    use std::path::{Path, PathBuf};
+
+    use directoryd::backup::{Copy, Entry, Mend};
+    use sim::text::{Files, Grade};
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("souls-9986-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn open(dir: &Path) -> Arc<Store> {
+        let minter = Minter::new(scope(Scope([9; 16])));
+        Arc::new(Store::open_dir(dir, minter).expect("opens"))
+    }
+
+    fn say(text: &Store, words: &str) -> Id {
+        let author = Id::new(Scope([7; 16]), 1).expect("an id");
+        let said = text.write(words.as_bytes(), Audience::Everyone, author);
+        said.expect("written")
+    }
+
+    /// What the backup takes of the store named `name`, as the files are now.
+    fn copied(dir: &Path, name: &str) -> Files {
+        let read = |file: &str| std::fs::read(dir.join(file)).expect("a file");
+        match name {
+            "removals" => vec![(String::new(), read("removed"))],
+            _ => ["text", "removed"]
+                .map(|file| (file.to_owned(), read(file)))
+                .into(),
+        }
+    }
+
+    /// The backup's look at the store named `name`, whose copy saved last is `last`, or cannot be read.
+    fn look(
+        save: &Mend,
+        dir: &Path,
+        name: &str,
+        last: Result<Option<&Files>, ()>,
+    ) -> Result<Option<Files>, &'static str> {
+        let entry = Entry {
+            name: name.into(),
+            owner: String::new(),
+            path: "log.text/".into(),
+            kind: String::new(),
+            copy: Copy::TextStore,
+            ship_s: 1,
+        };
+        let last = || {
+            let unread = |()| Refusal {
+                name: "unread",
+                detail: String::new(),
+            };
+            last.map(|last| last.cloned()).map_err(unread)
+        };
+        save(&entry, &copied(dir, name), &last).map_err(|e| e.name)
+    }
 
     /// #9986: a word that no copy has is told as lost, and not as damage that stands: nobody can mend it. Damage under
     /// the running world is told until a start has filled it.
@@ -411,17 +521,10 @@ mod damage_tests {
     fn a_word_lost_for_good_is_no_standing_damage() {
         /// A record's frame, its kind, reference, audience and author.
         const BEFORE_WORDS: usize = 8 + 74;
-        let dir = std::env::temp_dir().join(format!("souls-9986-told-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let open = || {
-            let minter = Minter::new(scope(Scope([9; 16])));
-            Arc::new(Store::open_dir(&dir, minter).expect("opens"))
-        };
-        let text = open();
+        let dir = folder("told");
+        let text = open(&dir);
         for words in ["one", "two", "three"] {
-            let author = Id::new(Scope([7; 16]), 1).expect("an id");
-            let said = text.write(words.as_bytes(), Audience::Everyone, author);
-            said.expect("written");
+            say(&text, words);
         }
         drop(text);
         let damage = |at: usize| {
@@ -429,18 +532,9 @@ mod damage_tests {
             b[at] ^= 1;
             std::fs::write(dir.join("text"), b).expect("written");
         };
-        let save = |save: &directoryd::backup::Mend, last: Option<Files>| {
-            let entry = directoryd::backup::Entry {
-                name: "text".into(),
-                owner: String::new(),
-                path: "log.text/".into(),
-                kind: String::new(),
-                copy: directoryd::backup::Copy::TextStore,
-                ship_s: 1,
-            };
-            let now = ["text", "removed"]
-                .map(|name| (name.to_owned(), std::fs::read(dir.join(name)).expect(name)));
-            save(&entry, &now.into(), &|| Ok(last.clone())).expect("saved");
+        let save = |save: &Mend, last: Option<&Files>| {
+            look(save, &dir, "removals", Ok(None)).expect("saved");
+            look(save, &dir, "text", Ok(last)).expect("saved");
             let mut told = String::new();
             crate::measures::KEPT_WORDS.json("kept_words", &mut told);
             told
@@ -450,17 +544,105 @@ mod damage_tests {
             assert!(told.contains(&want), "{told}, not {want}");
         };
         damage(BEFORE_WORDS);
-        let text = open();
-        let mended = mend(&text);
-        let without = ["text", "removed"].map(|name| (name.to_owned(), Vec::<u8>::new()));
-        for last in [None, Some(without.into())] {
+        let text = open(&dir);
+        let mended = mend(&text, false);
+        let without: Files = ["text", "removed"]
+            .map(|name| (name.to_owned(), Vec::<u8>::new()))
+            .into();
+        for last in [None, Some(&without)] {
             says(&save(&mended, last), 1, 0);
         }
         damage(2 * BEFORE_WORDS + "one".len());
         says(&save(&mended, None), 1, 1);
         drop((mended, text));
-        let text = open();
-        says(&save(&mend(&text), None), 2, 0);
+        let text = open(&dir);
+        says(&save(&mend(&text, false), None), 2, 0);
+        drop(text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9986: a file that ends too early is not saved over the copy that has more. The first save after a start puts the
+    /// missing words back and refuses, and the next one saves them all.
+    #[test]
+    fn a_shorter_file_is_never_saved_over_a_longer_copy() {
+        let dir = folder("short");
+        let text = open(&dir);
+        let one = say(&text, "one");
+        let short = std::fs::read(dir.join("text")).expect("the words");
+        let two = say(&text, "two");
+        drop(text);
+        let last = copied(&dir, "text");
+        std::fs::write(dir.join("text"), short).expect("written");
+        let text = open(&dir);
+        // As a start does (`answers::start`).
+        text.number_from(1_000);
+        let three = say(&text, "three");
+        let save = mend(&text, false);
+        assert_eq!(look(&save, &dir, "removals", Ok(None)), Ok(None));
+        let refused = look(&save, &dir, "text", Ok(Some(&last)));
+        assert_eq!(refused, Err("text-short"));
+        for (reference, words) in [(one, "one"), (two, "two"), (three, "three")] {
+            assert_eq!(text.read(reference, &[]).expect(words), words.as_bytes());
+        }
+        // Whole now, so it is saved as it is.
+        assert_eq!(look(&save, &dir, "text", Ok(Some(&last))), Ok(None));
+        drop(text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9986: the words' copy can be older than the removal list's. No word comes back before the list has been compared,
+    /// so one erased in between is never read again.
+    #[test]
+    fn words_come_back_only_after_the_removal_list() {
+        let dir = folder("waits");
+        let text = open(&dir);
+        say(&text, "one");
+        let short = copied(&dir, "text");
+        let two = say(&text, "two");
+        let words = copied(&dir, "text");
+        let by = Id::new(Scope([7; 16]), 1).expect("an id");
+        text.remove(two, by, 0, Grade::Erased).expect("erased");
+        let list = copied(&dir, "removals");
+        drop(text);
+        for (file, bytes) in &short {
+            std::fs::write(dir.join(file), bytes).expect("written");
+        }
+        let text = open(&dir);
+        let save = mend(&text, false);
+        let before = copied(&dir, "text");
+        assert_eq!(look(&save, &dir, "removals", Err(())), Err("unread"));
+        assert_eq!(
+            look(&save, &dir, "text", Ok(Some(&words))),
+            Err("text-waits")
+        );
+        assert_eq!(copied(&dir, "text"), before, "nothing is back yet");
+        for (name, last) in [("removals", &list), ("text", &words)] {
+            assert_eq!(look(&save, &dir, name, Ok(Some(last))), Err("text-short"));
+            let read = text.read(two, &[]);
+            assert!(read.is_err(), "erased, and read after {name}");
+        }
+        drop(text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9986: a world made anew under a name used before finds the copy of the world before it. It takes nothing from it.
+    #[test]
+    fn a_first_start_takes_no_words_from_the_copy() {
+        let dir = folder("first");
+        let text = open(&dir);
+        say(&text, "one");
+        let two = say(&text, "two");
+        text.remove(two, two, 0, Grade::Hidden).expect("hidden");
+        drop(text);
+        let (words, list) = (copied(&dir, "text"), copied(&dir, "removals"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let text = open(&dir);
+        let save = mend(&text, true);
+        let before = copied(&dir, "text");
+        for (name, last) in [("text", &words), ("removals", &list)] {
+            assert_eq!(look(&save, &dir, name, Ok(Some(last))), Ok(None));
+        }
+        assert_eq!(copied(&dir, "text"), before);
         drop(text);
         let _ = std::fs::remove_dir_all(&dir);
     }

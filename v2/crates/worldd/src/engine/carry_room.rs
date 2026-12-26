@@ -1500,6 +1500,47 @@ mod tests {
         assert!(!sweep.clear(tall));
     }
 
+    /// #10258: a crew keeps further off one who lies than one who walks alone does: neither a holder nor its load comes
+    /// within a walker's room of the head, the middle or the feet, whichever way it comes.
+    #[test]
+    fn i10258_a_crew_keeps_off_the_head_and_the_feet_of_one_who_lies() {
+        let height = 1_700_000;
+        let lies = Path {
+            feet: [Vec3::ZERO; 2],
+            size: Size::Standard,
+            height,
+            length: height,
+        };
+        let points = [-570_000, 0, 570_000];
+        let mut held = 0;
+        for x in (-4_000_000..=4_000_000).step_by(100_000) {
+            for z in (-4_000_000..=4_000_000).step_by(100_000) {
+                let at = Vec3::new(x, 0, z);
+                let nearest = points
+                    .iter()
+                    .map(|p| (i128::from(x).pow(2) + i128::from(z - p).pow(2)).isqrt())
+                    .min()
+                    .unwrap();
+                let holder = Path {
+                    feet: [at; 2],
+                    length: 0,
+                    ..lies
+                };
+                if nearest < 315_000 {
+                    held += 1;
+                    // From half a metre further out, a step of a tick to there.
+                    let out = Vec3::new(x * 2, 0, z * 2 + 4_000_000);
+                    let step = Path {
+                        feet: [out, at],
+                        ..holder
+                    };
+                    assert!(!apart(step, lies), "a holder comes to {x}, {z}");
+                }
+            }
+        }
+        assert!(held > 50, "{held} places looked at");
+    }
+
     /// #9097 (R2): one joint serves every tick of the controller the bodies catch up in. A Soul seated between two of
     /// them, in a place its thing lists no point for, is read at the next: it does not hold the crew as one whose place
     /// was never asked about. Read once a joint, it held the crew for the rest of the step.

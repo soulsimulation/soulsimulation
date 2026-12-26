@@ -778,7 +778,7 @@ pub const TO_MEMBERS: [&str; 13] = [
     "souls:activity-expired",
     "souls:carry-set-down",
     // #8109: why its load may not come down yet, with a member's leave waiting for that.
-    "souls:set-down-waiting",
+    SET_DOWN_WAITING,
     // #9545: why an activity's work, or the leave of one of its members, waits.
     "souls:member-waiting",
     // #5412: a crew ready for its load's next step.
@@ -789,6 +789,23 @@ pub const TO_MEMBERS: [&str; 13] = [
     HOLD_OUT_OF_REACH,
     HOLD_KEPT,
 ];
+
+/// The world's word on why a crew's load may not come down yet (#8109): `{1: crew, 2: load, 3: rule, 4: why, 5: [who is
+/// in the way], 6?: who asks to leave, 7?: [x, z] µm aside}`.
+pub const SET_DOWN_WAITING: &str = "souls:set-down-waiting";
+
+/// The load of event `name` and the bodies it says are in that load's way, who are told so too, members or not (#10083):
+/// one who let go first may stand there, and has left the crew. `None` for any other word.
+pub fn in_loads_way(name: &str, fields: &BTreeMap<u64, Value>) -> Option<(Id, Vec<Id>)> {
+    if name != SET_DOWN_WAITING {
+        return None;
+    }
+    let load = read_id(fields.get(&2)?).ok()?;
+    let Value::Array(who) = fields.get(&5)? else {
+        return None;
+    };
+    Some((load, who.iter().filter_map(|v| read_id(v).ok()).collect()))
+}
 
 /// The world's word to a member that it holds nothing of its crew's part, and where it stands to hold it (#9110):
 /// `{1: crew, 2: part, 3: the member's body, 4: ground, 5: [x, y, z] µm, 6?: souls:hands-full, 7?: [who holds it, ...],
