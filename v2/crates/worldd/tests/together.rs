@@ -953,6 +953,11 @@ fn serve_built(
     }));
     let world =
         answers::start(world_of(souls), rules, store.clone(), cfg).expect("the world starts");
+    at_its_socket(tag, store, world)
+}
+
+/// `world`, started on `store`'s log, answering at a socket of its own.
+fn at_its_socket(tag: &str, store: Mem, world: answers::World) -> Run {
     let path = std::env::temp_dir().join(format!("t1-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
@@ -2878,7 +2883,8 @@ fn named(records: &[Vec<u8>], name: &str) -> usize {
 /// - **Replay:** a fresh world fed the run's intents at their ticks and its recorded presence words at theirs
 ///   (`Event::InputAt`) writes the same effects, byte for byte (`recorder::effect_hash`).
 /// - **Restore:** the same run stopped at tick 10, just after the gateway went and before anyone is gone, and started
-///   again from its log, reads the presence words from the log and frees both on the same ticks.
+///   again from its log, reads the presence words from the log and frees both a second after its first tick (#10926):
+///   the time before the restart is not counted. With both back before that second is over, nobody is freed.
 #[test]
 fn t8_a_log_with_presence_words_replays_and_restores_to_the_same_effects() {
     let kind = [(1, Value::Text(name(&full(GROUP))))];
@@ -2902,8 +2908,8 @@ fn t8_a_log_with_presence_words_replays_and_restores_to_the_same_effects() {
             .collect()
     };
     // The script: propose at tick 2, the whole word, both join at tick 5, the gateway goes after tick 8; stopped and
-    // started again after tick 10 when `restart`; run to tick 60.
-    let run = |restart: bool| {
+    // started again after tick 10 when `restart`, both back after tick 29 when `back`; run to tick 60.
+    let run = |restart: bool, back: bool| {
         let store = Mem::with(Vec::new());
         let mut w = lockstep(store.clone());
         let mut replies = vec![arrive(&w, &propose)];
@@ -2940,6 +2946,12 @@ fn t8_a_log_with_presence_words_replays_and_restores_to_the_same_effects() {
             w.stop();
             w = lockstep(store.clone());
         }
+        if back {
+            run_to(&w, 29);
+            let rows = vec![(soul(1), true), (soul(2), true)];
+            let word = answers::Event::Presence(1, rows, true);
+            w.events.send(word).unwrap();
+        }
         run_to(&w, 60);
         w.stop();
         drop(replies);
@@ -2958,7 +2970,7 @@ fn t8_a_log_with_presence_words_replays_and_restores_to_the_same_effects() {
             .map(|e| e.envelope.at)
             .collect()
     };
-    let (records, words, joins) = run(false);
+    let (records, words, joins) = run(false, false);
     assert_eq!(
         named(&records, replica::activity::MEMBER_GONE),
         2,
@@ -3002,12 +3014,19 @@ fn t8_a_log_with_presence_words_replays_and_restores_to_the_same_effects() {
     );
 
     // Restore: stopped after tick 10 and started again from its log.
-    let (restored, _, _) = run(true);
-    assert_eq!(
-        gone_at(&restored),
-        gone_at(&records),
-        "the restarted world frees both from the logged presence words, on the same ticks"
+    let (restored, _, _) = run(true, false);
+    let (first, tick) = (gone_at(&records), 50_000);
+    let later: Vec<Micros> = gone_at(&restored);
+    println!("t8 restore: gone at {later:?}, without the restart at {first:?}");
+    assert_eq!(later.len(), 2, "both, from the logged presence words");
+    // The gateway's end was taken at tick 9; the start's first tick is 11.
+    assert!(
+        later.iter().zip(&first).all(|(l, f)| l - f == 2 * tick),
+        "a second after the first tick: {later:?} {first:?}"
     );
+    // #10926: both back 18 ticks after the start, 20 after the gateway went.
+    let (kept, _, _) = run(true, true);
+    assert!(gone_at(&kept).is_empty(), "the restart took nobody out");
 }
 
 /// #5378 T8.3: when the gateway's connection ends nobody's client is connected; after the time away every member is
@@ -3040,6 +3059,47 @@ fn t8_3_an_activity_with_nobody_connected_ends() {
     let who: BTreeSet<Id> = gones(&run).iter().map(|g| g.1).collect();
     println!("t8.3: gone {who:?}; the activity's node removed");
     assert_eq!(who, BTreeSet::from([soul(1), soul(2)]));
+    run.stop();
+}
+
+/// #10926: what a world's loading takes counts for nobody away. Two in a group whose clients went with the world: it
+/// loads for 5 s, longer than the 3 s after which one is gone, and then runs the ticks it owes back to back. Both are
+/// back a second after it has loaded, and nobody is taken out, then or later.
+#[test]
+fn i10926_what_loading_takes_counts_for_nobody_away() {
+    const AFTER: Micros = 3_000_000;
+    let store = Mem::with(Vec::new());
+    let run = serve_gone("load-before", store.clone(), false, AFTER);
+    let mut c: Vec<Client> = (1..=2).map(|n| run.client(n)).collect();
+    let mut gw = UnixStream::connect(&run.path).unwrap();
+    tell(&mut gw, &[(1, true), (2, true)], true);
+    let kind = [(1, Value::Text(name(&full(GROUP))))];
+    let group = c[0].act("activity:propose", Some(ground()), &kind);
+    let group = run.created(&group.expect("proposed"));
+    for k in [0, 1] {
+        c[k].act("activity:join", Some(group), &[]).expect("joined");
+    }
+    drop(gw);
+    assert!(until(&run, |run| logged(&run.store).1.len() > 1), "it went");
+    run.stop();
+
+    let (mut cfg, rules) = config(false, AFTER);
+    let (has, loaded) = std::sync::mpsc::channel();
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        std::thread::sleep(Duration::from_secs(5));
+        let made = bodies_of(false, placed, 4);
+        has.send(()).unwrap();
+        made
+    }));
+    let world = answers::start(world_of(4), rules, store.clone(), cfg).expect("again");
+    let run = at_its_socket("load-after", store, world);
+    loaded.recv_timeout(Duration::from_secs(60)).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let mut gw = UnixStream::connect(&run.path).unwrap();
+    tell(&mut gw, &[(1, true), (2, true)], true);
+    std::thread::sleep(Duration::from_secs(4));
+    let gone: Vec<Id> = gones(&run).iter().map(|g| g.1).collect();
+    assert!(gone.is_empty(), "back in time: {gone:?}");
     run.stop();
 }
 

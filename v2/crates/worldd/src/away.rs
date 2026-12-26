@@ -4,8 +4,9 @@
 //! by group activities (a member away [`GONE_AFTER`] is taken out of its activities, `crate::engine::Engine::gone`).
 //!
 //! - **An ordinary logged input.** Each word the clock thread takes is recorded as `sim::recorder::Input::Presence`
-//!   with the tick that took it, and [`Away::apply`] is the only way it changes the state, so a run fed back from its
-//!   inputs gives the same result.
+//!   with the tick that took it, and [`Away::apply`] is the only way it changes who is away and since when, so a run fed
+//!   back from its inputs gives the same result. From when the time away is counted after a start ([`Away::begins`]) is
+//!   the machine's clock's to say, and no input: it is not in the log.
 //! - **Unknown until told.** A world starts knowing nobody's presence, as after a restart: nothing is gone until the
 //!   gateway's first whole word, which comes as it connects. A world no gateway tells (a test's, a tool's) never takes
 //!   anyone out.
@@ -15,8 +16,11 @@
 //! - **Asked once.** A Soul away [`GONE_AFTER`] is given to the engine once. One that is the only holder of a part is
 //!   asked again by the engine when its crew changes; one refused for a passing reason (its part on its way up) is
 //!   asked again after [`AGAIN`].
-//! - **Awake while one is due.** A world with a Soul due here does not go to sleep (at most [`GONE_AFTER`]): this
-//!   state is not kept over a sleep or a restart, after which the gateway's next whole word starts the count again.
+//! - **Awake while one is due.** A world with a Soul due here does not go to sleep (at most [`GONE_AFTER`]).
+//! - **Counted while the world runs** (#10926). Since when a Soul is away is kept over a restart, but nobody can be here
+//!   while the world is down or loads: [`GONE_AFTER`] is counted from where loading ended at the earliest
+//!   ([`Away::begins`]), not from the first of the ticks a world owes after a stop, which it runs back to back. So
+//!   whoever is back within it finds themselves as they were, however long the world was down.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +37,10 @@ pub const PRESENCE: u64 = 33;
 
 /// How long after a Soul the engine could not free for a passing reason is asked again.
 pub const AGAIN: Micros = 10 * MICROS_PER_SECOND;
+
+/// How many Souls gone are given to the engine in one tick at most, the longest away first: two minutes after a start
+/// everybody who has not come back is due at once.
+pub const EACH_TICK: usize = 4;
 
 /// A presence frame's rows (Soul, here) and whether it is whole; `None` when `bytes` is not one. A grant that is not a
 /// Soul's is passed over.
@@ -108,6 +116,8 @@ pub struct Away {
     since: BTreeMap<Id, Micros>,
     /// When each away Soul is next given to the engine, and the Soul.
     due: BTreeSet<(Micros, Id)>,
+    /// The newest tick due as this start's first ran: what the time away is counted from at the earliest. None before.
+    began: Option<Micros>,
 }
 
 impl Default for Away {
@@ -126,7 +136,22 @@ impl Away {
             here: BTreeSet::new(),
             since: BTreeMap::new(),
             due: BTreeSet::new(),
+            began: None,
         }
+    }
+
+    /// The world runs its first tick since it started, `at` the newest tick due then: whoever is away gets the whole time
+    /// again from there, as nobody could be back before it. The ticks a world owes, for the time it was down and the time
+    /// it loaded, run back to back first, all of them before `at`. Any later tick is passed over.
+    pub fn begins(&mut self, at: Micros) {
+        if self.began.is_some() {
+            return;
+        }
+        self.began = Some(at);
+        self.due = std::mem::take(&mut self.due)
+            .into_iter()
+            .map(|(due, soul)| (due.max(at + self.after), soul))
+            .collect();
     }
 
     /// A presence frame on gateway connection `conn`: the input to record and apply at the next tick, or `None` when
@@ -213,8 +238,13 @@ impl Away {
     fn left(&mut self, soul: Id, now: Micros) {
         if let std::collections::btree_map::Entry::Vacant(e) = self.since.entry(soul) {
             e.insert(now);
-            self.due.insert((now + self.after, soul));
+            self.due.insert((self.counted(now) + self.after, soul));
         }
+    }
+
+    /// What the time of one away since `since` is counted from.
+    fn counted(&self, since: Micros) -> Micros {
+        self.began.map_or(since, |began| since.max(began))
     }
 
     /// Since when `soul`'s client has been away, if the world knows it is.
@@ -224,20 +254,24 @@ impl Away {
 
     /// Whether `soul`'s client has been away [`GONE_AFTER`] at `now`, as far as the world knows.
     pub fn is_gone(&self, soul: Id, now: Micros) -> bool {
-        self.known && self.since(soul).is_some_and(|at| now - at >= self.after)
+        self.known
+            && self
+                .since(soul)
+                .is_some_and(|since| now >= self.counted(since) + self.after)
     }
 
     /// The Souls away [`GONE_AFTER`] or more by `now` not yet given to the engine (or due again), with since when;
-    /// each is taken off the due list. Nothing before the first whole word.
+    /// each is taken off the due list, [`EACH_TICK`] at most, the rest at the next ticks. Nothing before the first
+    /// whole word.
     pub fn gone(&mut self, now: Micros) -> Vec<(Id, Micros)> {
         if !self.known {
             return Vec::new();
         }
         let mut out = Vec::new();
-        while let Some(&(at, soul)) = self.due.first() {
-            if at > now {
-                break;
-            }
+        while out.len() < EACH_TICK
+            && let Some(&(at, soul)) = self.due.first()
+            && at <= now
+        {
             self.due.pop_first();
             if let Some(&since) = self.since.get(&soul) {
                 out.push((soul, since));
@@ -405,5 +439,47 @@ mod tests {
         back.carried(&w.to_value()).expect("it reads");
         assert_eq!(back.to_value(), w.to_value());
         assert_eq!((back.since(a), back.since(b)), (None, Some(0)));
+    }
+
+    /// #10926: eighty gone at once are given to the engine over twenty ticks, each once.
+    #[test]
+    fn i10926_many_gone_at_once_are_spread_over_the_ticks() {
+        let mut w = Away::default();
+        let all: BTreeSet<Id> = (1..=80).map(id).collect();
+        let i = w.told(1, all.iter().map(|s| (*s, false)).collect(), true);
+        w.apply(&i.expect("a whole word"), 0);
+        let mut given = BTreeSet::new();
+        for tick in 0..20 {
+            let now = GONE_AFTER + tick * 50_000;
+            assert_eq!(w.next_due(), Some(GONE_AFTER), "the rest are due");
+            let gone = w.gone(now);
+            assert_eq!(gone.len(), EACH_TICK);
+            given.extend(gone.into_iter().map(|g| g.0));
+        }
+        assert_eq!(given, all);
+        assert_eq!(w.next_due(), None);
+    }
+
+    /// #10926: a world down for an hour gives everybody away the whole time again from its first tick on, by the newest
+    /// one due, whether they went before it stopped or are not there as it starts; since when they are away stays.
+    #[test]
+    fn i10926_the_time_a_world_is_down_counts_for_nobody() {
+        let (a, b) = (id(1), id(2));
+        let mut before = Away::default();
+        let i = before.told(1, vec![(a, false), (b, true)], true);
+        before.apply(&i.expect("a whole word"), 0);
+        let mut w = Away::default();
+        w.carried(&before.to_value()).expect("it reads");
+        let start = 3_600 * MICROS_PER_SECOND;
+        w.begins(start);
+        w.begins(start + GONE_AFTER);
+        // The ticks it owes come first, back to back, and the gateway's word with one of them.
+        assert!(!w.is_gone(a, start - 5) && w.gone(start - 5).is_empty());
+        let i = w.told(1, vec![(a, false), (b, false)], true);
+        w.apply(&i.expect("a whole word"), start - 5);
+        assert!(!w.is_gone(a, start + GONE_AFTER - 1));
+        assert!(w.gone(start + GONE_AFTER - 1).is_empty());
+        assert!(w.is_gone(a, start + GONE_AFTER));
+        assert_eq!(w.gone(start + GONE_AFTER), vec![(a, 0), (b, start - 5)]);
     }
 }
