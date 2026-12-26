@@ -1828,7 +1828,8 @@ fn define(edit: &mut Edit, copy: &Replica, world: &World) -> Result<Made, Refuse
             if !own {
                 return Err(no(
                     "kind.not-the-creators",
-                    "only the world's own creator has it define a kind by its name".into(),
+                    "only the world's own creator has it define a kind by its name, and not under a claim"
+                        .into(),
                 ));
             }
             let pins = copy.header().kinds.iter().map(Name::as_str);
