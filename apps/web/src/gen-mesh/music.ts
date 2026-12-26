@@ -126,7 +126,7 @@ function fetchPiece(id: string, why: string) {
   let p = pieceReady.get(id);
   if (!p) {
     note({ ev: 'load', piece: id, reason: why, source: 'tone' });
-    p = loadPiece!(id).then((m) => { m.default(Sim!, Tone); note({ ev: 'loaded', piece: id, source: 'tone' }); });
+    p = loadAlone(() => loadPiece!(id)).then((m) => { m.default(Sim!, Tone); note({ ev: 'loaded', piece: id, source: 'tone' }); });
     p.catch(() => pieceReady.delete(id));   // a failed fetch is tried again the next time round
     pieceReady.set(id, p);
   }
