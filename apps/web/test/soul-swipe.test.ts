@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { directed } from '../src/WorldBroadcast.ts';
 import { swipeStep, soulRing, interestScores, SoulSwipe, RING_FRESH_MS, SWIPE_MAX_MS } from '../src/touch/soul-swipe.ts';
 
 // #892: a fast one-finger flick switches Souls; a slow or vertical drag is Follow's orbit.
@@ -29,6 +30,16 @@ test('interest: the director candidates rank a speaker above an idle body', () =
   const score = interestScores(bodies, new Map([['d', { thread: 't1', at: 10 }]]), 10);
   assert.ok((score.get('d') ?? 0) > (score.get('a') ?? 0));
   assert.equal(soulRing('s_a', souls, score)[1], 's_d');
+});
+
+test('interest: who rides or swims is judged as Broadcast judges it, not by height', () => {
+  const water = (x: number) => x > 25 ? { level: 0, ground: -3 } : null, carriers = [{ p: [9, 20, 0] as [number, number, number], yaw: 0 }];
+  // c stands on a roof, b paints while afloat, d stands in a balloon's basket, a (followed) stands on the ground
+  const at: Record<string, { p: [number, number, number]; activity: string }> = { a: { p: [0, 0, 0], activity: 'idle' }, b: { p: [30, 0, 0], activity: 'paint' }, c: { p: [5, 9, 0], activity: 'idle' }, d: { p: [9, 20.1, 0], activity: 'idle' } };
+  const score = interestScores(souls.map(s => directed(s.entityId, { yaw: 0, pitch: 0, roll: 0, state: {}, ...at[s.entityId] }, undefined, carriers, water)), new Map(), 10);
+  assert.equal(score.get('c'), score.get('a'), 'a roof is no balloon');
+  assert.ok(score.get('d')! > 8, 'riding'); assert.ok(score.get('b')! < 1, 'a swimmer, whatever it does there');
+  assert.deepEqual(soulRing('s_a', souls, score), ['s_a', 's_d', 's_b', 's_c']);
 });
 
 test('swipes walk one ring: left, left, right is three different Souls; made only on a swipe', () => {

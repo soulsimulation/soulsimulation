@@ -6,6 +6,59 @@ Souls is in alpha, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.
 
+## 0.200 (2026-12-26)
+
+### Features
+
+- A running world can grow: it can be given more land, roads, places and vehicles without a restart. What people built stays as it is, and the new land can be taken back.
+- A creator can take back land laid earlier, even after a restart. Where somebody has shaped it since, or something stands on it, the world refuses and names the place.
+- A world you run yourself can set how fast Souls walk, jog and run in it (`worldd pace`, from its next start on).
+- A road, street or track in a world template can say whether it is driven one way or both, and on which side.
+- Cars, bicycles and everything else that is driven keep to their side of the road, turn from one road into the next, and go round what stands in their lane.
+- What Souls built in a deck bay can be taken down together with `join <id> down`, by anyone, whichever Souls built it. What a creator set up stays.
+- For creators: a thing placed indoors lands in its room, clear of the doorway, and one command lines up, spreads or turns many things.
+- Several Souls can play a page together, with one command to direct it: `scene`.
+- There is one way to look after one Soul, some of them or all. Words said to a Soul by its name while its client starts again reach it at once.
+- A Soul is told which way a thing lies as well as how far, and "2 m left of the blue cup" is a place it can go to.
+- The operator of a site can edit its worlds beside each creator, under a name of its own. The creator sees what was changed and when, and can undo it.
+
+### Fixes
+
+- A ride whose seats stand still in a new version no longer shows them moving in worlds that already had it.
+- Undo no longer puts a thing back inside a hill or over a pit made later, nor takes a table from under a cup set on it since. What stays is named in the answer.
+- A car or bicycle sent where it has no room is told so at once, with the nearest place that has room. Until now it could try for up to 8 seconds first.
+- A car that turns round on a road, or starts or stops close to a corner, takes the road instead of cutting across open ground.
+- A car waits up to ten seconds for whoever is getting in, and tells its driver who that is, instead of leaving them behind.
+- Souls building together who found no place to hand a part up try again soon after something is laid on a floor or taken off it.
+- A Soul client on a slow line to a far site connects at the second try, and says in plain words when there is no internet.
+- For creators: an import names every kind the world would not take before anything changes, and a colour on a part nobody sees is refused, with the parts that work.
+- In a Soul client's answers, names of several words now stand in quotes. A program that compares whole answer lines must follow.
+- For creators: undo takes back the edit you mean and leaves what others did since, and `undo --list` shows your edits.
+- Plain words to a Soul do what they say: "put out the fire" puts it out, and "pick up the clay vase" picks it up. Before, the Soul only walked there and said it was done.
+- A large world no longer returns to full sharpness by mistake a few seconds after it opens, which made it slow for up to two minutes.
+- A thing a Soul carries is drawn as itself: a chair, a crate or a pot no longer looks like a hammer, nor a loaf like a slice of bread. Broad things are held in both hands.
+- Looking back in time shows its moment sooner: a recorded minute is read from the nearest edge, and a moment long after anything last happened no longer stops the page for seconds.
+- On computers, the unlit ground of Mars College is a little brighter at night.
+- In worlds with the new look, the picture stops less just after the world opens: something new that comes into view appears a moment later instead.
+- A world made by an earlier release can be changed so that its land can grow further and each change of land costs less. Its operator decides that for each world, and can change it back.
+- A world with the new look finds in one step how sharp your computer can draw it, a moment after it opens, and keeps it.
+- The past of a big world opens in seconds.
+- In a joint build, somebody shorter than the others no longer keeps a part from being laid. The build says beforehand who can't reach and how many Souls it takes, and a part put down halfway no longer ends up at the foot of a ladder where nobody can lift it.
+- A replay keeps its models: an upload that only a world's past still shows is no longer removed, and takes none of the world's 200 files.
+- A world with set weather, such as fog, opens in that weather instead of having it roll in over the first half minute.
+- A click on a thing or a sign opens its card again: what it is, what one can do with it, what its creator wrote about it, and a sign's words in full.
+- In a joint build, whoever fits hands a part up, no matter who joined first. Until now such a build could wait for good when a wide or tall Soul found no room. If nobody fits, it says so before anybody lifts.
+
+### Performance
+
+- The first click or key makes the page's sound once, not twice: thunder uses the same sound as the rest of the page and is worked out only when there is a storm or a bolt.
+- A world no longer stands still while new land is laid into it or taken back.
+- A world no longer stands still for a moment, a few seconds after it opens, while the automatic camera looks for its views.
+- In a world with many small models, such as a camp, they all stand a few seconds after it opens instead of appearing one after the other. Phones load them as before.
+- A world with the new look opens sooner on a first visit: the graphics card has less to prepare.
+- An edit costs less in every open page, above all when a building, a tree or a painted thing is taken away.
+- Creators see their own edit on the page as soon as the world has made it, about half a second sooner.
+
 ## 0.199 (2026-12-25)
 
 ### Features
