@@ -45,14 +45,36 @@ export function ringTurn(rests: readonly V3[], now: readonly V3[]): SeatTurn | n
   return { axis: AXES[i], angle: Math.atan2(s, c) };
 }
 
+type RideEntry = { ride?: { ground?: unknown; returns?: unknown; stops?: unknown; seats?: unknown }; points?: Record<string, { at_mm?: unknown }>; slots?: Record<string, { at_mm?: unknown }>;
+  geometry?: { parts?: unknown }; looks?: { model?: unknown; table?: unknown; shape?: unknown } };
+/** #11025: the parts of a ride, drawn from its entry's own shape, that go round with its seats: those its looks table turns about the
+ *  axis of the ring its seats stand in. The table can turn a part once, from one state to the other; the seats go all the way,
+ *  so the parts are drawn where the seats are (gen-mesh/motion.ts, `components.spin`). `role`: the one that turns about its
+ *  middle. `hung`: others hang from it and stay upright, each with its rider in it. `parts`: all of them. */
+export function turningParts(e: RideEntry | null): { axis: Axis; role: string; hung: boolean; parts: ReadonlySet<string> } | null {
+  const shapes = (e?.looks?.shape as { shapes?: unknown } | undefined)?.shapes, table = e?.looks?.table;
+  if (!e?.ride || !Array.isArray(shapes) || !Array.isArray(table) || (Array.isArray(e.geometry?.parts) && e.geometry.parts.length)) return null;
+  const at = (Array.isArray(e.ride.seats) ? e.ride.seats : []).map((s) => e.slots?.[String(s)]?.at_mm).filter(Array.isArray) as [number, number, number][];
+  const axis = ringTurn(at, at)?.axis;
+  if (!axis) return null;
+  const turned = new Set<string>(table.filter((r) => r?.do === 'rotate' && r.axis === axis && typeof r.part === 'string').map((r) => r.part));
+  const pivots = (role: string) => new Set(shapes.filter((x) => x?.role === role && x.pivot).map((x) => String(x.pivot))).size;
+  const role = [...turned].find((r) => pivots(r) === 1);
+  if (!role) return null;
+  const hung = axis === 'z' && turned.has(HUNG) && pivots(HUNG) > 1;
+  return { axis, role, hung, parts: new Set([role, ...(hung ? [HUNG] : [])]) };
+}
+/** The kit's role for what hangs from a turning part, each at a point of its own (gen-mesh/motion.ts `hangsOf`). */
+const HUNG = 'gondola';
+
 /** What a kind's entry says of its ride that this page asks (`ride`, docs/soul-actions/entry-format.md); `apart`: how far its two
  *  furthest stops are from each other, mm. */
-export type RideFacts = { ground?: unknown; returns?: unknown; apart: number };
+export type RideFacts = { ground?: unknown; returns?: unknown; apart: number; hung?: true };
 /** That, read from an entry; null when it has no ride. */
-export function rideFacts(e: { ride?: { ground?: unknown; returns?: unknown; stops?: unknown }; points?: Record<string, { at_mm?: unknown }> } | null): RideFacts | null {
+export function rideFacts(e: RideEntry | null): RideFacts | null {
   if (!e?.ride) return null;
   const at = (Array.isArray(e.ride.stops) ? e.ride.stops : []).map((s) => e.points?.[String(s)]?.at_mm).filter(Array.isArray) as [number, number, number][];
-  return { ground: e.ride.ground, returns: e.ride.returns, apart: Math.max(0, ...at.flatMap((a) => at.map((b) => Math.hypot(...sub(a, b))))) };
+  return { ground: e.ride.ground, returns: e.ride.returns, apart: Math.max(0, ...at.flatMap((a) => at.map((b) => Math.hypot(...sub(a, b))))), ...(turningParts(e)?.hung ? { hung: true as const } : {}) };
 }
 /** How far apart the heights of a ring's seats may be, mm, for it to lie level. */
 const LEVEL_MM = 1000;
@@ -61,12 +83,12 @@ const LEVEL_MM = 1000;
 const CAB_MM = 5000;
 /** #10093: whether the page draws a car under each rider of a ride whose seats the world moves: only where what the thing
  *  itself draws at the seat can't have them in it. That is a ride through the air (its cabins leave the station the thing was
- *  built with) and a ring that turns over (its riders would tip out; one whose thing has hanging cars of its own is left out by
- *  LiveWorld), and one that goes there and back between stops further apart than a cab is wide, for only its seats go (a tram). On
+ *  built with) and a ring that turns over (its riders would tip out), unless they sit in what hangs from it (`hung`; of the
+ *  world's own things LiveWorld leaves those out), and one that goes there and back between stops further apart than a cab is wide, for only its seats go (a tram). On
  *  level ground, from side to side of a cab or round a level ring, the rider sits in or on the thing: an engine, a wooden horse.
  *  `heights`: the seats' declared heights, mm. A ride whose entry the page does not have gets the car. */
 export const needsCar = (ride: RideFacts | null, heights: readonly number[]): boolean =>
-  ride?.ground !== 'level' || (ride.returns === true ? ride.apart > CAB_MM : Math.max(...heights) - Math.min(...heights) > LEVEL_MM);
+  !ride?.hung && (ride?.ground !== 'level' || (ride.returns === true ? ride.apart > CAB_MM : Math.max(...heights) - Math.min(...heights) > LEVEL_MM));
 
 let source: { at: (entity: string, t: number) => SeatTurn | null; entities: () => readonly string[] } | null = null;
 /** The live bridge registers its answer (null when it stops). */
