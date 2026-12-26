@@ -66,5 +66,15 @@ test('production rig press is continuous, uses its recorded free hand and retain
   assert.ok(distance(hand(slideAt(.45),'left'),hand(draw(.45,{activity:'idle'},false),'left'))<.015,'the other hand stays as it was');
   for(const boundary of [.25,.65,.95])assert.ok(delta(slideAt(boundary-1e-6),slideAt(boundary+1e-6))<.001,'skin continuity at '+boundary);
   let before=slideAt(-1/60);for(let age=0;age<=1;age+=1/60){const now=slideAt(age);assert.ok(delta(before,now)<.15,'bounded frame displacement at '+age);before=now;}
+  // #10973: a point the thing's kind declares: the palm is on it; one out of reach is pointed at with a straight arm, near, far, low or high; a slide goes on from it
+  const pressAt=(age:number,at:[number,number,number],p=slide)=>{views.setFrame([{id:'press-rig',p:[2,0,1],yaw:0,walk:0,walkDist:0,activity:age<0||age>=.95?'idle':'operate',activityAge:Math.max(0,age),restAge:20,formPress:[{...p,at,declared:true}]}],100+age);views.render(1);
+    return {points:views.meshPoints('press-rig',1),bones:views.bones('press-rig')['press-rig'],root:views.bodyObject('press-rig')!.position.clone()};};
+  const near:[number,number,number]=[2.4,1.05,1.15];assert.ok(distance(hand(pressAt(.25,near),'right'),near)<.03,'on the point: '+distance(hand(pressAt(.25,near),'right'),near));
+  assert.ok(distance(hand(pressAt(.25,near),'right'),hand(pressAt(.65,near),'right'))>.15,'and on from it');
+  for(const far of [[4,.75,1],[3.2,.05,1.2],[2.05,.02,1.2],[2.5,2.6,1.1],[2.7,1.9,1.3]] as [number,number,number][]){
+    let was=pressAt(-1/60,far),most=0;for(let age=0;age<=1;age+=1/60){const now=pressAt(age,far);most=Math.max(most,delta(was,now));assert.ok(delta(was,now)<.25,`bounded towards ${far} at ${age}: ${delta(was,now)}`);assert.deepEqual(now.root.toArray(),[2,0,1]);was=now;}
+    console.log('towards',far,'most a frame (m)',most);const a=pressAt(.25,far).bones.arms.find(x=>x.side==='right')!,to=far.map((x,k)=>x-a.shoulder[k]),out=a.palm.map((x,k)=>x-a.shoulder[k]),n=Math.hypot(...to),m=Math.hypot(...out);
+    assert.ok(to.reduce((t,x,k)=>t+x*out[k],0)/n/m>.995,`the arm points at ${far}`);assert.ok(m>.9*a.len&&m<=a.len*1.001,`stretched out, no longer than it is: ${m} of ${a.len}`);
+  }
   views.clear();setHumanGround(null);
 });
