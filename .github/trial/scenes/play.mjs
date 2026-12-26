@@ -1,6 +1,6 @@
 // TRIAL, never merged: two scenes of a fresh Eden world with scripted Souls, seen on its page as they happen, then again
 // from the world's history: a picture saved on an easel, and a rowing boat rowed over the lake.
-//   node .github/trial/scenes/play.mjs easel|boat
+//   node .github/trial/scenes/play.mjs easel|works|boat
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -46,6 +46,16 @@ async function open(v, more = '') {
   return { p, con, close: () => c.close() };
 }
 const still = (p, name) => p.screenshot({ path: join(OUT, `${name}.jpg`), type: 'jpeg', quality: 88 });
+/** The first picture after a cut to `v`, and the one after it: read in the same frame the page drew it. */
+const cut = async (p, v, name) => {
+  const two = await p.evaluate((v) => new Promise((done) => {
+    const s = window.__soulsEntity, c = s.camera, canvas = s.renderer.domElement, out = [];
+    s.controls.target.set(...v.at); c.position.set(...v.eye); c.lookAt(...v.at); c.updateProjectionMatrix(); s.controls.update?.();
+    const read = () => { out.push(canvas.toDataURL('image/jpeg', 0.88)); if (out.length < 2) requestAnimationFrame(read); else done(out); };
+    requestAnimationFrame(read); // asked for after the page's own, so it runs after the page has drawn
+  }), v);
+  two.forEach((d, i) => writeFileSync(join(OUT, `${name}-${i + 1}.jpg`), Buffer.from(d.split(',')[1], 'base64')));
+};
 /** What the page draws of a thing of the world's scene: its record in the layer, and where its object is. */
 const drawn = (p, name) => p.evaluate(({ own, made }) => {
   const s = window.__soulsEntity, e = [...s.layer.model.entities.values()].find((x) => x.id === own || x.id === made); if (!e) return null;
@@ -89,13 +99,34 @@ async function easel() {
   }
   const to = Date.now(); say('after', { texts: node('street-easel-1')?.texts, page: await drawn(a.p, 'street-easel-1') });
   say('Ali paints', { answer: brief(await ali.cli('act', `paint:${id('street-easel-2')}`, 'picture=One red square on a black field', 'title=Signal', '--wait')) });
-  await Promise.all([june.cli('act', 'walk:70,-8', '--wait'), ali.cli('act', 'walk:71,-9', '--wait')]);
+  say('both step away', { answers: (await Promise.all([june.cli('act', 'walk:70,-8', '--wait'), ali.cli('act', 'walk:66,-24', '--wait')])).map(brief) });
   await sleep(2000);
   const late = await open(side);
-  for (const [n, p] of [['stayed', a.p], ['late', late.p]]) for (const e of ['street-easel-1', 'street-easel-2', 'street-easel-3']) { await go(p, view(e, [0, 1.35, 1.7])); await sleep(1500); await still(p, `front-${e}-${n}`); say(`${e}, ${n}`, { page: await drawn(p, e) }); }
+  for (const [n, p] of [['stayed', a.p], ['late', late.p]]) for (const e of ['street-easel-1', 'street-easel-2', 'street-easel-3']) { await go(p, view(e, [0.45, 1.4, 1.05])); await sleep(1500); await still(p, `front-${e}-${n}`); say(`${e}, ${n}`, { page: await drawn(p, e) }); }
   await late.close(); await a.close(); await end();
   await film('easel-save', to - 14_000, to, { fixed: { position: side.eye, target: side.at, fov: 45 } }, 10);
   return from0;
+}
+
+/** Works of every sort on one easel, one after another, and the scene's other signs as they stand. */
+async function works() {
+  const ali = await seat('ali'), E = 'street-easel-1';
+  if (!await viewer.until(() => node(E), 60_000)) say('no easel there');
+  const id = clientKey(node(E).id); say('Ali stands there', { answer: brief(await ali.cli('act', `walk:${id}`, '--wait')) });
+  await place(); await start(); const front = view(E, [0.45, 1.4, 1.05]), a = await open(front);
+  await still(a.p, 'work-0-empty'); say('empty', { page: await drawn(a.p, E) });
+  const WORKS = [['long', 'A pond at dawn, mist lying over the water, two herons in the reeds on the left and a third one far out where the light comes through. '.repeat(3).trim(), 'The Pond Before Anybody Else Was Awake, Painted from the Jetty on a Cold Morning in Late November'],
+    ['foreign', '池のほとり、春の朝。\nпруд на рассвете\nبركة عند الفجر', 'Drei Sprachen'], ['cat', ' /\\_/\\\n( o.o )\n > ^ <', 'Cat'],
+    ['address', 'https://elsewhere.example/x.png', 'An address'], ['markup', '<img src=/x.png onerror=alert(1)> <b>bold</b>', '<i>T</i>'], ['flowers', FLOWERS, 'Five Flowers in a Pot'], ['changed', FLOWERS.replaceAll('🟡', '🔵').replaceAll('🟣', '🔴'), 'Five Flowers, Again']];
+  for (const [name, picture, title] of WORKS) {
+    const answer = brief(await ali.cli('act', `paint:${id}`, `picture=${picture}`, `title=${title}`, '--wait')); await sleep(2500);
+    await go(a.p, front); await sleep(400); await still(a.p, `work-${name}`); say(name, { answer, texts: node(E)?.texts, page: (await drawn(a.p, E))?.state });
+  }
+  const asked = await a.p.evaluate(() => performance.getEntriesByType('resource').map((r) => r.name).filter((n) => /elsewhere|x\.png/.test(n))); say('addresses the page asked for out of a work', { asked });
+  // the layer's own copy of each sign, looked at from its front
+  const SIGNS = [['signpost', 64.92, 3.02, 3.14], ['banner', 52.35, 3.25, 0], ['chalkboard', 66.2, 25.6, -1.57], ['easel-beside', 61.6, -20.2, -1.1]];
+  for (const [name, x, z, r] of SIGNS) { const at = [x, z, r]; await go(a.p, { eye: from(at, [0.4, 1.8, 3.4]), at: from(at, [0, 1.3, 0]) }); await sleep(2500); await still(a.p, `sign-${name}`); }
+  await a.close(); await end();
 }
 
 async function boat() {
@@ -115,6 +146,11 @@ async function boat() {
     await go(c.p, { eye: [p[0] + 4.5, 2.6, p[2] + 3.5], at: [p[0], 0.4, p[2]] }); await sleep(250);
     await Promise.all([still(a.p, `shore-${String(k).padStart(2, '0')}`), still(c.p, `close-${String(k).padStart(2, '0')}`)]);
     say(`crossing ${k}`, { world: world(), sol: who, page: await drawn(a.p, NAME) }); await sleep(1300);
+    if (k === 6 || k === 12 || k === 18) { // away for three seconds, then a cut to where the rider is now
+      await go(c.p, { eye: [60, 20, 0], at: [80, 0, -10] }); await sleep(3000);
+      const q = (await people(c.p)).find((s) => s.name === 'Sol')?.p ?? p;
+      await cut(c.p, { eye: [q[0] + 6, 3, q[2] + 5], at: [q[0], 0.4, q[2]] }, `cut-${k}`);
+    }
   }
   const t2 = Date.now(); await a.close(); await c.close(); await end();
   await film('boat-shore', t1 - 2000, Math.min(t2, t1 + 45_000), { fixed: { position: shore.eye, target: shore.at, fov: 50 } }, 10);
@@ -123,7 +159,7 @@ let bad = 0;
 try {
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), timeoutMs: 500_000, log: () => {} }); say('the world and its page run', { commit: process.env.SCENE_OF ?? null });
   viewer = await streamViewer({ world: page.world }); await viewer.until((v) => v.nodes.size > 100, 60_000);
-  await (what === 'boat' ? boat : easel)();
+  await ({ boat, works }[what] ?? easel)();
 } catch (e) { bad = 1; say('failed', { why: String(e?.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1200) }); }
 finally { await end(); closeViewers(); for (const s of seats) await s.stop().catch(() => {}); await page?.stop().catch(() => {}); }
 process.exit(bad);
