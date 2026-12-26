@@ -10541,7 +10541,7 @@ impl Clock {
         };
         self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
-        let wind = std::mem::take(&mut b.wind_log);
+        let mut wind = std::mem::take(&mut b.wind_log);
         let sit_waits = std::mem::take(&mut b.sit_waits);
         let mut deadlines = Vec::new();
         let mut made_way = Vec::new();
@@ -10577,6 +10577,7 @@ impl Clock {
             self.write_orders(orders, "standing orders");
         }
         if !wind.is_empty() {
+            skills::wind_down::say(&mut wind, self.replica.tree());
             self.write_own(wind, "the wind-down");
         }
         // #8853: a bare sit that began to wait on a body standing still in its way: named once in its receipt, and
@@ -16055,6 +16056,9 @@ pub fn start<S: Storage + 'static>(
                             wind_since,
                             &births,
                         );
+                        // #10989: written with the first tick's records.
+                        let missing = b.wind.missing(c.replica.tree(), at);
+                        b.wind_log.extend(missing);
                         if let Some(w) = &c.walkers {
                             w.offer_map(&b, c.replica.version(), 0);
                         }

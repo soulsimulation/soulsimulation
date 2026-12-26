@@ -59,6 +59,8 @@ const RESERVED: &[Reserved] = &[
     r(crate::host::F_GIVES_WAY, "host::F_GIVES_WAY", On::Body),
     r(crate::walk::F_MANNER, "walk::F_MANNER", On::Body),
     r(crate::host::F_LETS_BY, "host::F_LETS_BY", On::Body),
+    // #10989: whether a Soul has wound down, written by the world alone.
+    r(crate::wind_down::F_AWAKE, "wind_down::F_AWAKE", On::Body),
     r(crate::sky::F_DAY_S, "sky::F_DAY_S", On::World),
     r(crate::sky::F_CIVIL_ORIGIN, "sky::F_CIVIL_ORIGIN", On::World),
     r(crate::sky::F_OFFSETS, "sky::F_OFFSETS", On::World),
@@ -199,7 +201,8 @@ pub fn on_things(n: u64) -> Option<&'static Reserved> {
     RESERVED.iter().find(|f| f.n == n && f.on == On::Thing)
 }
 
-/// The fields only the world writes, on its root (#6723) and on a thing it moves itself (#10179): an edit that sets one,
+/// The fields only the world writes, on its root (#6723), on a thing it moves itself (#10179) and on a body
+/// (#10989): an edit that sets one,
 /// or creates a node holding it, is refused with the refusal's name and words. `None` for every other field.
 pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
     match field {
@@ -222,6 +225,10 @@ pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
         crate::roam::F_ROAM | crate::roam::F_ROAM_NOW => Some((
             crate::roam::WORLD_ONLY,
             "where a thing the world moves itself walks is written only by the world",
+        )),
+        crate::wind_down::F_AWAKE => Some((
+            crate::wind_down::REFUSED,
+            "whether a Soul is awake or has wound down is written only by the world",
         )),
         crate::tree::F_IN_BLOCKS => Some((
             crate::tree::IN_BLOCKS_REFUSED,

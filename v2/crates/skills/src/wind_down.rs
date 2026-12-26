@@ -22,10 +22,12 @@
 
 use std::collections::BTreeMap;
 
-use replica::effects::{Actor, Body, Cause, Effect, Envelope, Event, Rest};
+use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Rest};
 use replica::encode::{Name, Value};
 use replica::ids::Id;
 use replica::time::{MICROS_PER_SECOND, Micros};
+use replica::tree::Tree;
+use replica::wind_down::{self as public, F_AWAKE};
 use replica::world_model::Audience;
 
 /// The rule's name, as today's.
@@ -88,6 +90,16 @@ impl Word {
             Word::Idle => "idle",
             Word::Zombie => "zombie",
             Word::Asleep => "asleep",
+        }
+    }
+
+    /// Its number in a body's public field ([`F_AWAKE`]).
+    pub fn code(self) -> u64 {
+        match self {
+            Word::Awake => public::AWAKE,
+            Word::Idle => public::IDLE,
+            Word::Zombie => public::ZOMBIE,
+            Word::Asleep => public::ASLEEP,
         }
     }
 }
@@ -433,6 +445,36 @@ impl WindDown {
         self.souls.insert(body, (s, None));
     }
 
+    /// At a start at `now` (#10989): the public field of each body that does not say its word, as records of the world with
+    /// no event, since nobody fell asleep or woke: a Soul that had wound down before its world wrote the field, one whose
+    /// hour ran out while the world was down. Its state is since when the rule has it; one asleep, whose moment the rule
+    /// does not keep, since its walk out.
+    pub fn missing(&self, tree: &Tree, now: Micros) -> Vec<Effect> {
+        let one = |(&body, (s, _)): (&Id, &(State, Option<Micros>))| {
+            let since = match s.word() {
+                Word::Awake => Some(s.last),
+                Word::Idle => s.wander,
+                Word::Zombie | Word::Asleep => s.zombie.or(s.wander),
+            };
+            let held = public::held(tree, body)?;
+            let to = unsaid(s.word(), since.unwrap_or(now), held.as_ref())?;
+            Some(Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: body,
+                },
+                body: Body::Changes(vec![set(body, to)]),
+                events: None,
+                rest: Rest::new(),
+            })
+        };
+        self.souls.iter().filter_map(one).collect()
+    }
+
     /// The tick of Wander's k-th leg (k ≥ 1).
     fn leg(&self, body: Id, wander: Micros, k: u64) -> Micros {
         let kn = &self.knobs;
@@ -688,6 +730,55 @@ pub fn record(o: &Order, s: &State, at: Micros, sequence: u64) -> Effect {
             changes: Vec::new(),
             rest: Rest::new(),
         }]),
+        rest: Rest::new(),
+    }
+}
+
+/// The body's public field ([`F_AWAKE`], #10989) said with the rule's `records`, in the very record whose event says
+/// the word, so the two never disagree. One whose word `tree` holds already (another leg of the same wandering) changes
+/// nothing: its time is when the state began. A body `tree` does not hold for everyone keeps its record as it is.
+pub fn say(records: &mut [Effect], tree: &Tree) {
+    let mut said: BTreeMap<Id, Option<Option<Value>>> = BTreeMap::new();
+    for e in records {
+        let body = e.envelope.node;
+        let held = said.entry(body).or_insert_with(|| public::held(tree, body));
+        let Some(now) = held else {
+            continue;
+        };
+        if let Some((_, s)) = read(e) {
+            let Some(to) = unsaid(s.word(), e.envelope.at, now.as_ref()) else {
+                continue;
+            };
+            *now = Some(to.clone());
+            e.body = Body::Changes(vec![set(body, to)]);
+        } else if let Body::Changes(made) = &e.body {
+            for c in made {
+                if let Change::Set {
+                    node, field, to, ..
+                } = &c.change
+                    && (*node, *field) == (body, F_AWAKE)
+                {
+                    *now = Some(to.clone());
+                }
+            }
+        }
+    }
+}
+
+/// The field for `word` since `since`, where a body that holds `held` does not say that word yet.
+fn unsaid(word: Word, since: Micros, held: Option<&Value>) -> Option<Value> {
+    let says = held.map_or(Some(public::AWAKE), |v| public::read(v).map(|(s, _)| s));
+    (says != Some(word.code())).then(|| public::value(word.code(), since))
+}
+
+fn set(node: Id, to: Value) -> ChangeRec {
+    ChangeRec {
+        change: Change::Set {
+            node,
+            field: F_AWAKE,
+            to,
+            by: None,
+        },
         rest: Rest::new(),
     }
 }
