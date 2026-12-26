@@ -752,9 +752,11 @@
     }
   },
   "text": {
-    "card": "Curtains inside a window: draw them open or shut at the pull cord."
+    "card": "Curtains inside a window: draw them open or shut at the pull cord.",
+    "curtains": "curtains",
+    "drapes": "drapes"
   },
   "card": {
-    "text": "card"
+    "text": "card", "synonyms": ["curtains", "drapes"]
   }
 }

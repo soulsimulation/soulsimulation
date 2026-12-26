@@ -89,6 +89,18 @@ fn open_as(
     bodies: Option<[&str; 5]>,
     slope: bool,
 ) -> Floor {
+    open_plan((PLAN, &[]), first, tag, (joins, sheets), bodies, slope)
+}
+
+/// As [`open_as`], for the plan of that name: one of the content's, or one of the kinds given besides, each with its name.
+fn open_plan(
+    (plan, more): (&str, &[(&str, String)]),
+    first: usize,
+    tag: &str,
+    (joins, sheets): (u64, usize),
+    bodies: Option<[&str; 5]>,
+    slope: bool,
+) -> Floor {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -105,7 +117,11 @@ fn open_as(
     ] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
-    let plan = std::fs::read_to_string(kinds.join(PLAN)).unwrap();
+    for (name, text) in more {
+        std::fs::write(entries.join(format!("{name}.json")), text).unwrap();
+    }
+    let given = more.iter().find(|m| m.0 == plan).map(|m| m.1.clone());
+    let plan = given.unwrap_or_else(|| std::fs::read_to_string(kinds.join(plan)).unwrap());
     let plan = json::parse(&plan).unwrap();
     let (stand, open) = (plan.get("slots").and_then(J::obj).unwrap()).split_at(first - 1);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -178,17 +194,25 @@ fn open_as(
         let got = h.act("activity:join", build, BTreeMap::new());
         assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
     }
+    let mut row = Deck::of(
+        (w, server, socket, author),
+        hands,
+        (site, [stand, open].concat()),
+    );
+    // A tall one reaches higher by as much as it is taller.
+    let tall = |b: &&str| match *b {
+        "tall" | "medium" => 2_000,
+        "taller" => 2_100,
+        _ => 1_750,
+    };
+    row.reach = row.reach * bodies.iter().flatten().map(tall).max().unwrap_or(1_750) / 1_750;
     Floor {
         build,
         first,
         sheets: (2..2 + sheets as u64).map(|k| ids[&k]).collect(),
         names: open.iter().map(|s| s.0.clone()).collect(),
-        from: world_tick(&w),
-        row: Deck::of(
-            (w, server, socket, author),
-            hands,
-            (site, [stand, open].concat()),
-        ),
+        from: world_tick(&row.w),
+        row,
     }
 }
 
@@ -246,7 +270,7 @@ impl Floor {
         loop {
             let (copy, _) = served_copy(&self.row.w);
             let since = world_since(&self.row.w, self.from);
-            for k in FIRST as u64..FIRST as u64 + 4 {
+            for k in self.first as u64..(self.first + self.names.len()) as u64 {
                 match in_slot(copy.tree(), self.row.row, k) {
                     Some(id) if laid.insert(k, id).is_none() => {
                         println!("place {k} filled after {since:?}");
@@ -259,8 +283,11 @@ impl Floor {
             }
             assert!(
                 since < most,
-                "{} of {n} sheets lie; the build told:\n{}",
+                "{} of {n} sheets lie; they stand at {:?}; the build told:\n{}",
                 laid.len(),
+                (self.row.bodies.iter())
+                    .map(|b| self.row.mm(*b))
+                    .collect::<Vec<_>>(),
                 self.told().join("\n")
             );
             pass(&self.row.w, Duration::from_secs(1));
@@ -268,7 +295,7 @@ impl Floor {
         for (k, id) in laid {
             assert!(self.sheets.contains(&id));
             let (start, crew) = self.set_off(id);
-            let name = &self.names[k as usize - FIRST];
+            let name = &self.names[k as usize - self.first];
             self.row.judge(start, crew, id, name, true);
         }
         self.row.nobody_jumped();
@@ -405,7 +432,11 @@ impl Floor {
 /// One of those who hold the sheet, the `which`th, is gone from the world with it `past` a point of its way up. It comes
 /// down where it can be taken up again, held by nobody from farther off than they reach, and the five left lay it.
 fn one_gone(tag: &str, which: usize, past: impl Fn(&Vec3) -> bool) {
-    let mut one = floor(tag, 6, 1);
+    gone_of(floor(tag, 6, 1), which, past);
+}
+
+/// [`one_gone`] of the six in `one`.
+fn gone_of(mut one: Floor, which: usize, past: impl Fn(&Vec3) -> bool) {
     let crew = one.goes(past);
     let start = logged_all(&one.row.w).len();
     let hold = one.holders(crew);
@@ -567,7 +598,7 @@ fn again_as(tag: &str, bodies: Option<[&str; 5]>, slope: bool) {
     }
 }
 
-/// Those above are 2.00 m tall. (Two so tall on the ground never begin it: no place serves them there.)
+/// Those above are 2.00 m tall.
 #[test]
 fn i9142_tall_bodies_lay_their_sheet_after_a_restart() {
     again_as(
@@ -577,8 +608,7 @@ fn i9142_tall_bodies_lay_their_sheet_after_a_restart() {
     );
 }
 
-/// One of those above is wider than most, and alone holds it in the end. (Three so wide never begin it: the floors have no
-/// room for them.)
+/// One of those above is wider than most, and alone holds it in the end.
 #[test]
 fn i9142_wide_bodies_lay_their_sheet_after_a_restart() {
     again_as(
@@ -586,6 +616,25 @@ fn i9142_wide_bodies_lay_their_sheet_after_a_restart() {
         Some(["usual", "usual", "usual", "usual", "wide"]),
         false,
     );
+}
+
+/// The first two are too wide or too tall to raise it both, so another crew does, from the side where the ladder stands:
+/// the sheet is not let down with an end at the ladder's foot, where nobody stands to take it up.
+#[test]
+fn i9142_a_sheet_comes_down_clear_of_the_ladder_after_a_restart() {
+    for first in ["wide", "medium"] {
+        let bodies = Some([first, "usual", "usual", "usual", "usual"]);
+        let one = open_as(FIRST, &format!("upper-foot-{first}"), 5, 1, bodies, false);
+        again(one, false, |p| p.y > 3_000_000);
+    }
+}
+
+/// The same as one of those above is gone.
+#[test]
+fn i9142_a_sheet_comes_down_clear_of_the_ladder_as_one_above_goes() {
+    let bodies = Some(["wide", "usual", "usual", "usual", "usual"]);
+    let one = open_as(FIRST, "upper-foot-gone", 6, 1, bodies, false);
+    gone_of(one, 0, |p| p.y > 3_000_000);
 }
 
 /// The ground falls away from the row where the sheet comes down.
@@ -636,6 +685,63 @@ fn i9142_three_hear_once_how_many_a_sheet_takes() {
     assert!(said.len() <= 3, "said {} times in a minute", said.len());
 }
 
+/// Stools stand all over the floor from which the sheet would be taken over, so nobody has a place there, and the creator
+/// clears them away again. Nothing on the ground has moved meanwhile. The build finds its places then and lays the sheet.
+#[test]
+fn i9142_a_joined_build_goes_on_once_the_floor_above_is_cleared() {
+    let mut one = floor("upper-sheet-cleared", 5, 1);
+    let (w, (socket, author)) = (&one.row.w, one.row.creator());
+    let (copy, rules) = served_copy(w);
+    let t = copy.tree();
+    let floors = one.row.slots[..FIRST - 1].iter().zip(1..);
+    let floors = floors.filter(|(s, _)| slot_kind(&s.1) == "mars:plywood_sheet");
+    let floors: Vec<Id> = floors
+        .map(|(_, k)| in_slot(t, one.row.row, k).unwrap())
+        .flat_map(|sheet| t.children(t.handle(sheet).unwrap()).unwrap().to_vec())
+        .map(|h| t.node(h).unwrap())
+        .filter(|n| n.kind().as_str().starts_with(replica::kinds::ways::FLOOR))
+        .map(|n| n.id())
+        .collect();
+    assert_eq!(floors.len(), 4);
+    let spots = [-650, 0, 650].into_iter();
+    let spots = spots.flat_map(|x| [-300, 300].map(|z| v3(x * 1_000, 19_000, z * 1_000)));
+    let ops: Vec<Op> = (floors.iter())
+        .flat_map(|on| spots.clone().map(move |p| (*on, p)))
+        .zip(1..)
+        .map(|((on, p), k)| {
+            let mut op = on_ground(w, &rules, "eden:stool", (0, 0));
+            let Op::Place {
+                name, parent, at, ..
+            } = &mut op
+            else {
+                unreachable!()
+            };
+            (*name, *parent, at.position) = (k, Ref::Node(on), p);
+            at.support = Support::Surface {
+                surface: on,
+                height: 19_000,
+            };
+            op
+        })
+        .collect();
+    // Numbers no other edit of the run has.
+    let stools = super::member_bay::edit_from(w, socket, author, 1_000_000, &ops, true);
+    let nobody =
+        |one: &Floor| (one.told().last()).is_some_and(|t| t.contains("no place on the floors"));
+    pass(w, Duration::from_secs(60));
+    println!("with the stools there:\n{}", one.told().join("\n"));
+    assert!(nobody(&one), "{:?}", one.told());
+    let ops: Vec<Op> = (stools.values())
+        .map(|id| Op::Remove {
+            node: Ref::Node(*id),
+        })
+        .collect();
+    super::member_bay::edit_from(w, socket, author, 1_000_100, &ops, true);
+    one.from = world_tick(w);
+    one.lay(1, Duration::from_secs(300));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
 /// Six lay the upper floor, one sheet after another.
 #[test]
 fn i9142_a_joined_build_lays_its_upper_floor() {
@@ -650,4 +756,268 @@ fn i9142_five_lay_one_sheet_of_an_upper_floor() {
     let one = floor("upper-sheet", 5, 1);
     one.lay(1, Duration::from_secs(600));
     println!("told:\n{}", one.told().join("\n"));
+}
+
+/// Five of whom the first two are as given and the others as usual lay a sheet: whoever finds no room where it is raised
+/// goes up, and another raises it.
+fn whoever_comes_first(first: [&str; 2]) {
+    let bodies = [first[0], first[1], "usual", "usual", "usual"];
+    let tag = format!("upper-{}-{}", first[0], first[1]);
+    let one = open_as(FIRST, &tag, 5, 1, Some(bodies), false);
+    one.lay(1, Duration::from_secs(600));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
+#[test]
+fn i9142_a_sheet_goes_up_with_two_tall_ones_first() {
+    whoever_comes_first(["tall", "tall"]);
+}
+
+#[test]
+fn i9142_a_sheet_goes_up_with_two_wide_ones_first() {
+    whoever_comes_first(["wide", "wide"]);
+}
+
+#[test]
+fn i9142_a_sheet_goes_up_with_a_wide_and_a_tall_one_first() {
+    whoever_comes_first(["medium", "tall"]);
+}
+
+impl Floor {
+    /// How often the one sheet was set out with.
+    fn lifted(&self) -> usize {
+        let out = |t: &String| t.starts_with("souls:lift ");
+        self.told().iter().filter(|t| out(t)).count()
+    }
+}
+
+/// Five `bodies` lay a sheet, and it goes up at the first try.
+fn at_the_first_try(tag: &str, bodies: [&str; 5]) {
+    let one = open_as(FIRST, tag, 5, 1, Some(bodies), false);
+    one.lay(1, Duration::from_secs(300));
+    let told = one.told();
+    println!("told:\n{}", told.join("\n"));
+    assert_eq!(one.lifted(), 1);
+    assert!(!told.iter().any(|t| t.starts_with("member.nobody-reaches")));
+}
+
+/// One who reaches less high than the others: those who do not take the sheet over there do not count, and who comes
+/// last goes up only if it has to.
+#[test]
+fn i9142_a_sheet_goes_up_with_a_short_one_last() {
+    at_the_first_try(
+        "upper-short-last",
+        ["usual", "usual", "usual", "usual", "short"],
+    );
+}
+
+#[test]
+fn i9142_a_sheet_goes_up_with_a_short_one_first() {
+    at_the_first_try(
+        "upper-short-first",
+        ["short", "usual", "usual", "usual", "usual"],
+    );
+}
+
+#[test]
+fn i9142_a_sheet_goes_up_with_a_still_shorter_one() {
+    at_the_first_try(
+        "upper-shorter",
+        ["usual", "usual", "shorter", "usual", "usual"],
+    );
+}
+
+/// These two can't raise it: it goes in over the head of the one, higher than the other reaches. Others do.
+#[test]
+fn i9142_a_sheet_goes_up_with_a_tall_and_a_short_one_first() {
+    at_the_first_try(
+        "upper-tall-shorter",
+        ["tall", "shorter", "usual", "usual", "usual"],
+    );
+}
+
+/// One who reaches it neither from the floor above nor over the heads of those who raise it: it takes another in that
+/// one's place, or a sixth.
+#[test]
+fn i9142_those_with_one_too_short_for_it_are_told_before_they_lift() {
+    let bodies = ["shortest", "usual", "usual", "usual", "usual"];
+    told_before("upper-shortest", bodies, "shorter");
+}
+
+/// The sheet goes in over their heads lower than one of them is tall, below as above: nobody lifts it with that one.
+#[test]
+fn i9142_those_with_one_too_tall_for_it_are_told_before_they_lift() {
+    let bodies = ["taller", "usual", "usual", "usual", "usual"];
+    told_before("upper-taller", bodies, "wider or taller");
+}
+
+/// None of them reaches the sheet's far holds from the floor above.
+#[test]
+fn i9142_those_who_all_are_too_short_are_told_before_they_lift() {
+    told_before("upper-all-shorter", ["shorter"; 5], "shorter");
+}
+
+/// Five of them lay it, though the first two are too wide to raise it both. Three are told how many it takes.
+#[test]
+fn i9142_too_few_are_told_how_many_it_takes_whoever_they_are() {
+    let bodies = Some(["wide", "wide", "usual", "usual", "usual"]);
+    let mut one = open_as(FIRST, "upper-three", 5, 1, bodies, false);
+    let build = one.build;
+    for k in [4, 3] {
+        let got = one.row.hands[k].act("activity:leave", build, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    let from = one.told().len();
+    pass(&one.row.w, Duration::from_secs(20));
+    let told = one.told();
+    println!("told:\n{}", told.join("\n"));
+    assert!(
+        told[from..].iter().all(|t| !t.contains("nobody-reaches")),
+        "{told:?}"
+    );
+    let last = told.last().unwrap();
+    assert!(
+        last.contains("this build has 3; next: 2 more join this build"),
+        "{last}"
+    );
+}
+
+/// Five of whom none finds room where the sheet is raised are told so, with who could make way for another, before any of
+/// them lifts it.
+#[test]
+fn i9142_those_who_all_find_no_room_are_told_before_they_lift() {
+    told_before("upper-all-tall", ["tall"; 5], "wider or taller");
+}
+
+/// Five `bodies` who cannot lay the sheet are told to have one join who is no `other` than most, and do not lift it.
+fn told_before(tag: &str, bodies: [&str; 5], other: &str) {
+    let one = open_as(FIRST, tag, 5, 1, Some(bodies), false);
+    while world_since(&one.row.w, one.from) < Duration::from_secs(40) {
+        pass(&one.row.w, Duration::from_secs(1));
+    }
+    let told = one.told();
+    println!("told:\n{}", told.join("\n"));
+    assert!(!told.iter().any(|t| t.starts_with("souls:")), "{told:?}");
+    let said = told.last().unwrap();
+    assert!(said.starts_with("member.nobody-reaches"), "{said}");
+    let next = format!("; next: one no {other} than most joins, or takes the place of ");
+    assert!(said.contains(&next), "{said}");
+}
+
+/// A stage 1.83 m wide and 2.01 m high that is open below and stands by itself, with a flight of steps to it, and a long
+/// chest that goes across it on a post, 2 m over its floor: the two on the ground do not reach its place. No rack.
+fn stage() -> [(&'static str, String); 4] {
+    let looks = |size: [i64; 3]| {
+        let [x, y, z] = size;
+        format!(
+            r##""looks":{{"shape":{{"round":2,"palette":{{"wood":"#a47a4c"}},"tags":["wood"],"shapes":[
+              {{"kind":"box","at":[0,{},0],"size":[{x},{y},{z}],"tint":"wood"}}]}}}},
+              "text":{{"card":"Wood."}},"card":{{"text":"card"}},"loose":{{"ever":true}}"##,
+            y / 2
+        )
+    };
+    let block = format!(
+        r#"{{"format":"souls-entry/1","kind":"mars:stage_block","owner":"thing","motion":{{"how":"fixed"}},
+          "state":{{"brace_levels":{{"n":31,"type":"int","unit":"count","default":0,"audience":{{"rule":"everyone"}}}}}},
+          "points":{{"rest":{{"role":"joint","brace":"top","connector":"stage_top","mates":"chest_foot","at_mm":[0,4010,-1500]}}}},
+          "geometry":{{"under":"open","bounds_mm":[1828,4010,6000],
+            "solids_mm":[[0,0,914,3000,0,1910,2010],[0,2900,50,50,0,0,1910],[0,-2900,50,50,0,0,1910],[0,-1500,100,100,0,2010,4010]],
+            "floors":[{{"top_mm":2010,"size_mm":[1828,6000]}}]}},{}}}"#,
+        looks([1_828, 2_010, 6_000])
+    );
+    let steps = format!(
+        r#"{{"format":"souls-entry/1","kind":"mars:stage_steps","owner":"thing","motion":{{"how":"fixed"}},
+          "geometry":{{"bounds_mm":[2500,1980,900],
+            "solids_mm":[[0,-431,1250,19,0,0,1980],[0,431,1250,19,0,0,1980]],
+            "stairs":[{{"from_mm":[-1250,0],"to_mm":[1250,0],"bottom_mm":0,"top_mm":2010,"width_mm":900}}],
+            "floors":[{{"top_mm":2010,"size_mm":[500,900],"at_mm":[1500,0]}}]}},{}}}"#,
+        looks([2_500, 1_980, 900])
+    );
+    let grips: String = [(-500, -350), (500, -350), (-500, 350), (500, 350)]
+        .iter()
+        .chain(&[(-900, -250), (-900, 250), (900, -250), (900, 250)])
+        .enumerate()
+        .map(|(k, (x, z))| {
+            let (role, hands) = match k < 4 {
+                true => ("grip", ""),
+                false => ("hand_over", r#","hand_offsets_mm":[[0,0,-50],[0,0,50]]"#),
+            };
+            format!(r#","{role}_{k}":{{"role":"{role}","at_mm":[{x},9,{z}]{hands}}}"#)
+        })
+        .collect();
+    let crew = |n: u64, name: &str| {
+        format!(
+            r#""{name}":{{"n":{n},"type":"int","unit":"count","default":2,"audience":{{"rule":"everyone"}}}}"#
+        )
+    };
+    let chest = format!(
+        r#"{{"format":"souls-entry/1","kind":"mars:long_chest","owner":"thing","state":{{{},{}}},
+          "links":{{"joint":{{"n":1,"from":"mars:stage_block","most":1,"most_per":4,"audience":{{"rule":"everyone"}}}}}},
+          "points":{{"feet":{{"role":"joint","connector":"chest_foot","mates":"stage_top","at_mm":[0,0,0]}},
+            "grip_back":{{"role":"grip","at_mm":[-900,9,0]}},
+            "grip_front":{{"role":"grip","at_mm":[900,9,0]}}{grips}}},
+          "crew":{{"carry_mm":[[-1250,0,0],[1250,0,0]]}},"motion":{{"how":"two_souls"}},
+          "geometry":{{"bounds_mm":[1800,40,700]}},{}}}"#,
+        crew(28, "hold_crew"),
+        crew(29, "carry_crew"),
+        looks([1_800, 40, 700])
+    );
+    let slot = |name: &str, kind: &str, [x, y, z]: [i64; 3]| {
+        let joins = match name {
+            "chest" => r#","joins":[{"to":"block","own":"feet","its":"rest"}]"#,
+            _ => "",
+        };
+        format!(
+            r#""{name}":{{"admits":"thing","kinds":["mars:{kind}"],"most":1,"at_mm":[{x},{y},{z}]{joins}}}"#
+        )
+    };
+    let plan = format!(
+        r#"{{"format":"souls-entry/1","kind":"mars:stage_plan","owner":"thing","motion":{{"how":"fixed"}},
+          "slots":{{{},{},{}}},"children":{{"build":{{"kind":"mars:carry_activity","most":1}}}},
+          "geometry":{{"bounds_mm":[8000,3000,6200]}},{}}}"#,
+        slot("block", "stage_block", [0, 0, 0]),
+        slot("stairs", "stage_steps", [-2_164, 0, 2_400]),
+        slot("chest", "long_chest", [0, 4_010, -1_500]),
+        looks([2_400, 10, 6_000])
+    );
+    [
+        ("stage_plan", plan),
+        ("stage_block", block),
+        ("stage_steps", steps),
+        ("long_chest", chest),
+    ]
+}
+
+/// The same with no rack: five hand a long chest up over a stage, two like `first` before the others.
+fn over_a_stage(first: &str) {
+    let bodies = [first, first, "usual", "usual", "usual"];
+    let plan = ("stage_plan", &stage()[..]);
+    let one = open_plan(
+        plan,
+        3,
+        &format!("stage-{first}"),
+        (5, 1),
+        Some(bodies),
+        false,
+    );
+    one.lay(1, Duration::from_secs(300));
+    let told = one.told();
+    println!("told:\n{}", told.join("\n"));
+    let down = |t: &String| t.starts_with("souls:set-down");
+    assert!(!told.iter().any(down), "it goes up at once");
+}
+
+#[test]
+fn i9142_a_long_chest_goes_up_over_a_stage() {
+    over_a_stage("usual");
+}
+
+#[test]
+fn i9142_a_long_chest_goes_up_over_a_stage_with_two_tall_ones_first() {
+    over_a_stage("tall");
+}
+
+#[test]
+fn i9142_a_long_chest_goes_up_over_a_stage_with_two_wide_ones_first() {
+    over_a_stage("wide");
 }

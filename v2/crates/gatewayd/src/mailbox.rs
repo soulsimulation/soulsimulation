@@ -579,6 +579,33 @@ pub fn phase_of(frame: &[u8]) -> Option<(u64, &'static str, Option<String>)> {
     }
 }
 
+/// The newest log entry an answer (`{1: version, 2: answer}`) says carried its edit out; none for any other answer.
+pub fn carried_out(frame: &[u8]) -> Option<u64> {
+    let Value::Map(mut m) = decode(frame).ok()?.value else {
+        return None;
+    };
+    let Some(Value::Map(mut a)) = m.remove(&2) else {
+        return None;
+    };
+    match (a.remove(&3)?, a.remove(&5)?) {
+        (Value::Uint(1), Value::Array(entries)) => entries
+            .iter()
+            .filter_map(|e| match e {
+                Value::Uint(n) => Some(*n),
+                _ => None,
+            })
+            .max(),
+        _ => None,
+    }
+}
+
+/// `{"edited": {"to": n}}`, to the open pages of the creator whose edit log entries up to `n` carried out: the world has
+/// told it beside its stream (worldd's `view_out/early.rs`), and the page can draw it before its part comes. A page from
+/// before it passes the frame over.
+pub fn edited(to: u64) -> String {
+    format!(r#"{{"edited":{{"to":{to}}}}}"#)
+}
+
 #[cfg(test)]
 mod busy_tests {
     use super::busy;
