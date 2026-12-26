@@ -210,6 +210,7 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (ways) rec.ways = ways;
   // C06: a doorway's owning end, `[link, kind, x, z, yaw mdeg, width, height]` (import-eden's field 22), for the space map
   if (Array.isArray(f.get(22))) rec.doorways = (f.get(22) as unknown[]).flatMap((r) => (Array.isArray(r) && r.length >= 7 ? [r.slice(2, 7).map(num)] : []));
+  if (f.get(20) === 'eden:extent') rec.bounds = true; // a place whose outline is the world's bounds: land a creator added (field 20: what a place is made from)
   if (f.has(24)) rec.tileSize = num(f.get(24));
   const tiles = f.get(25);
   if (Array.isArray(tiles)) rec.tiles = (tiles as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);

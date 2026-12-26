@@ -39,7 +39,9 @@ snapshot/view meaning, and field 7 carries an authorized observation chain. Its 
 hashes, the digest the SHA-256 of field 1, field 7 and the field hashes, so the archiver hashes again only the buckets an effect changed. Its version-1 fields are: header hash (2), initial
 public projection (3), physical record/effect-offset cursor (4), rows (5), terminal projection digest (6), terminal
 cursor (7), and original private-base digest (8). Each row binds the genuine physical cursor, effect sequence and
-world time, prior/result public digests, and the existing public projection delta. The producer validates each
+world time, prior/result public digests, and the existing public projection delta. A node's row over 64 KB that changed
+only in some rows of one field, as a ground dug in one tile, is told in the delta as those rows (`FIELD_ROWS`), so a
+minute of many digs holds their tiles and not the ground again for each. The producer validates each
 whole canonical Part first. The projection retains authorized carry/flight state and real opaque parent references;
 it never publishes private flight identity, private arrived bookkeeping or private fields. References and genuine
 Sampled records are scrubbed before hashing. A private-only change emits no observation row or private timestamp. The same existing
