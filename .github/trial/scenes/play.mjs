@@ -11,7 +11,7 @@ import { browsersPath, resolvePlaywright } from '../../../tools/playtest/lib/pla
 import { waitLive, watchConsole } from '../../../tools/first-day/page.mjs';
 import { capture } from '../../../tools/launch-video/capture.mjs';
 import { entityId } from '../../../apps/web/src/v2-engine/entity-id.ts';
-import { historyCovering, namedShot, rangeShot } from '../../../tools/launch-video/scene.mjs';
+import { cameraShot, historyCovering, namedShot, rangeShot } from '../../../tools/launch-video/scene.mjs';
 
 const what = process.argv[2] ?? 'easel', dir = resolve(`.local/scene-${what}`), OUT = process.env.LOOKS_OUT ?? dir;
 rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
@@ -210,9 +210,12 @@ async function hands() {
   }
   await god.quit(); await sleep(4000);
   for (const [name, from, to, cam] of cuts) await film(name, from, to, cam, 12);
-  const [, from, , cam] = cuts.at(-1); await place(); // the same moment at real speed, with the page's own sound
-  try { const clip = await capture({ url: page.page, out: join(OUT, 'chime-heard.mp4'), size: '1280x720', fps: 30, hour: '13:00', preset: 'veryfast', shot: rangeShot(cam, { fromUs: from * 1000 - 3e6, toUs: from * 1000 + 6e6, aspect: 1280 / 720 }), log: () => {} }); say('heard', { seconds: clip.seconds, audio: clip.pacing?.audio, errors: clip.pageErrors }); }
+  // live, with the page's own sound: it is rung every 5 s while the page is recorded, and the clip's sidecar says from which tick it runs
+  const cam = cuts.at(-1)[3], seconds = 16; await place(); let on = true; const rung = [];
+  const ringing = (async () => { while (on) { const sent = Date.now(), a = await mia.cli('act', `ring:${clientKey(at('wind_chime').id)}`, '--wait'); rung.push({ sent, ended: Date.now(), answer: brief(a) }); await sleep(3000); } })();
+  try { const clip = await capture({ url: page.page, out: join(OUT, 'chime-live.mp4'), size: '1280x720', fps: 30, seconds, hour: '13:00', preset: 'veryfast', shot: cameraShot(cam, seconds, 1280 / 720), log: () => {} }); say('heard live', { ended: Date.now(), seconds: clip.seconds, audio: clip.pacing?.audio, errors: clip.pageErrors }); }
   catch (e) { say('not heard', { why: String(e.message ?? e).slice(0, 400) }); } finally { turn?.release(); turn = null; }
+  on = false; await ringing; say('rung', { rung });
 }
 /** A crowd of seeded Souls that walk among the things of the middle (signed in as tools/bench/capacity/page does), at noon, under a camera that keeps moving. */
 async function crowd() {
