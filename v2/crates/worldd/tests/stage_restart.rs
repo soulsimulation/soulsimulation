@@ -440,7 +440,11 @@ fn seeded(d: &Path) -> (PathBuf, Scope, BTreeMap<String, Id>) {
 
 /// [`seeded`] without the things named in `skip`.
 fn seeded_without(d: &Path, skip: &[&str]) -> (PathBuf, Scope, BTreeMap<String, Id>) {
-    let text = facts_without(&d.join("entries"), skip);
+    seeded_from(d, facts_without(&d.join("entries"), skip))
+}
+
+/// The world of the facts `text` and the entries in `d`, seeded there.
+fn seeded_from(d: &Path, text: String) -> (PathBuf, Scope, BTreeMap<String, Id>) {
     let path = d.join("facts.json");
     std::fs::write(&path, &text).unwrap();
     let im = import_eden::load(&text).expect("the facts load");
@@ -634,6 +638,29 @@ fn sets(dir: &Path, node: Id, f: u64) -> Vec<Option<Value>> {
     out
 }
 
+/// The world in `dir`, stopped, opens next with the entries of `d` as `change` leaves a copy of them, as at a release:
+/// what the staging said.
+fn released(d: &Path, dir: &Path, change: impl Fn(&Path)) -> String {
+    let release = d.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    for f in std::fs::read_dir(d.join("entries")).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), release.join(f.file_name())).unwrap();
+    }
+    change(&release);
+    let staged = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .args(["entries", "stage", "--dir"])
+        .arg(dir)
+        .arg("--kinds")
+        .arg(&release)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&staged.stdout).into_owned();
+    assert!(staged.status.success(), "{log}");
+    supervisor::deploy::swap_entries(dir, true).unwrap();
+    log
+}
+
 /// #10108: a release's entry that moves a ride's seats no more takes their courses off the ride at the next start: the
 /// cable car's go, the carousel's stay as they are, and a start after that writes neither again.
 ///
@@ -666,31 +693,17 @@ fn i10108_seats_a_new_entry_no_longer_moves_lose_their_courses() {
     let carousel_said = said(carousel);
 
     // The release: the same entries, but the cable car's has no ride.
-    let release = d.join("release");
-    std::fs::create_dir_all(&release).unwrap();
-    for f in std::fs::read_dir(d.join("entries")).unwrap() {
-        let f = f.unwrap();
-        std::fs::copy(f.path(), release.join(f.file_name())).unwrap();
-    }
-    let at = release.join("cable_car.json");
-    let mut entry = json::parse(&std::fs::read_to_string(&at).unwrap()).unwrap();
-    let Json::Obj(sections) = &mut entry else {
-        panic!("an entry")
-    };
-    sections.retain(|(k, _)| k != "ride");
-    std::fs::write(&at, entry.to_json()).unwrap();
-    let staged = Command::new(env!("CARGO_BIN_EXE_worldd"))
-        .args(["entries", "stage", "--dir"])
-        .arg(&dir)
-        .arg("--kinds")
-        .arg(&release)
-        .output()
-        .unwrap();
-    let log = String::from_utf8_lossy(&staged.stdout).into_owned();
+    let log = released(&d, &dir, |release| {
+        let at = release.join("cable_car.json");
+        let mut entry = json::parse(&std::fs::read_to_string(&at).unwrap()).unwrap();
+        let Json::Obj(sections) = &mut entry else {
+            panic!("an entry")
+        };
+        sections.retain(|(k, _)| k != "ride");
+        std::fs::write(&at, entry.to_json()).unwrap();
+    });
     println!("#10108 {log}");
-    assert!(staged.status.success(), "{log}");
     assert!(log.contains("change eden:cable_car "), "{log}");
-    supervisor::deploy::swap_entries(&dir, true).unwrap();
 
     let served = serve(&dir);
     until("the cable car's courses gone", &|| !runs(car));
@@ -1363,6 +1376,116 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// #11118: a world saved while its big wheel turns on straight ways, a station at each of its 16 stops, opens with the
+/// wheel on its circle, which has points between its stops too: the numbers of all its stops but the first are others.
+/// The ways and which stations are by the platform are made together at every start, from the entry, and no station's
+/// number is saved. So whoever rides it is in their gondola, and puts a bowl down where the new ways have it stand by
+/// the platform, at a station that by the old numbers was up the wheel.
+#[test]
+fn i11118_a_world_saved_mid_turn_opens_on_the_rings_new_ways() {
+    use replica::schedule::F_SEAT_COURSES;
+    use replica::schedule::course::Course;
+    const S: i64 = 1_000_000;
+    // The wheel as a world of the release before has it: one gondola 10 mm out is a ring on no circle.
+    let old = |d: &Path| {
+        let text = facts_without(&d.join("entries"), &[]);
+        let at = d.join("entries/big_wheel.json");
+        let entry = std::fs::read_to_string(&at).unwrap();
+        let out = entry.replace("[0,27500,0]", "[0,27510,0]");
+        assert_ne!(out, entry, "the top gondola's point");
+        std::fs::write(&at, out).unwrap();
+        seeded_from(d, text)
+    };
+    // The wheel's courses, once the world in `dir` has written `stations` for each.
+    let courses = |dir: &Path, wheel: Id, stations: usize| -> BTreeMap<u64, Course> {
+        let from = answers::now();
+        loop {
+            if let Some(Value::Map(m)) = last_set(dir, wheel, F_SEAT_COURSES) {
+                let read = |v| Course::read(v).expect("a run");
+                let all: BTreeMap<u64, Course> = m.iter().map(|(k, v)| (*k, read(v))).collect();
+                if all.values().all(|c| c.stations.len() == stations) {
+                    return all;
+                }
+            }
+            assert!(answers::now() - from < 60 * S, "{stations} stations a seat");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let d = scratch("i11118-new");
+    let (dir, _, things) = seeded(&d);
+    let served = serve(&dir);
+    let new = courses(&dir, things["big_wheel"], 32);
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    let d = scratch("i11118-old");
+    let (dir, _, things) = old(&d);
+    let served = serve(&dir);
+    let was = courses(&dir, things["big_wheel"], 16);
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    let stands = |of: &BTreeMap<u64, Course>, slot: u64, at: i64| {
+        let t = of[&slot].load().expect("it loads");
+        t.stopped(at).unwrap().map(|s| (s.station, s.left))
+    };
+    let low = |of: &BTreeMap<u64, Course>, slot: u64, station: usize| {
+        sim::courses::rides::in_reach(of[&slot].stations[station].at.y)
+    };
+    // A moment when the old wheel stands a minute more, so that a Soul boards the first of the two gondolas by the
+    // platform, and, once it has turned on and the world has been opened again, the new one has that gondola by the
+    // platform, at a station that by the old numbers is up the wheel.
+    let (step, slot) = (0..2_000_000)
+        .map(|s| s * S)
+        .find_map(|step| {
+            let at = answers::now() + step;
+            let (_, left) = stands(&was, 1, at).filter(|(_, l)| (60 * S..80 * S).contains(l))?;
+            let by = |k: &u64| stands(&was, *k, at).is_some_and(|(n, _)| low(&was, *k, n));
+            let slot = (1..=16).find(by)?;
+            let (n, left) = stands(&new, slot, at + left + 5 * S)?;
+            let other = n >= 16 || !low(&was, slot, n);
+            (low(&new, slot, n) && other && left > 120 * S).then_some((step, slot))
+        })
+        .expect("such a moment");
+
+    let d = scratch("i11118");
+    let (dir, lineage, things) = old(&d);
+    let (wheel, bowl) = (things["big_wheel"], things["bowl"]);
+    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
+    let now = || answers::now() + step;
+    let served = serve(&dir);
+    let (mut soul, body) = born(&dir, 1, lineage);
+    soul.act("eden:pick_up", Some(body), item(bowl))
+        .expect("a bowl in hand");
+    soul.act("eden:board", Some(wheel), BTreeMap::new())
+        .expect("aboard");
+    let seat = || {
+        let (on, slot, ..) = last_rows(&dir)[&body];
+        (on, slot)
+    };
+    assert_eq!(seat(), (wheel, Some(slot)), "in the first gondola there");
+    // It turns: the world is stopped there, and opens with the shipped wheel.
+    while stands(&was, slot, now()).is_some() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(served);
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/rides/big_wheel.json");
+    let log = released(&d, &dir, |release| {
+        std::fs::copy(&shipped, release.join("big_wheel.json")).unwrap();
+    });
+    assert!(log.contains("change eden:big_wheel "), "{log}");
+    let served = serve(&dir);
+    assert_eq!(courses(&dir, wheel, 32), new, "the saved ways are replaced");
+    let mut soul = connect(&dir, 1, soul.2, lineage);
+    assert_eq!(seat(), (wheel, Some(slot)), "in its gondola still");
+    let (station, left) = stands(&new, slot, now()).expect("it stands");
+    assert!(low(&new, slot, station) && left > 20 * S, "{station}, {left}");
+    let down = soul.act_said("hands:set-down", Some(bowl), here());
+    println!("#11118 gondola {slot} by the platform at station {station}: {down:?}");
+    assert!(down.is_ok(), "by the platform: {down:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// #9010: a bowl left on the cable car on its way up, in a world seeded without the things in `skip`: its folders, the
