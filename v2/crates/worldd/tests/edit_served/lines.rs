@@ -20,6 +20,8 @@ mod hauled;
 mod undone;
 #[path = "line_driven.rs"]
 mod wheel;
+#[path = "many_away.rs"]
+mod many_away;
 
 /// The way's edges, least and most x and z, mm: a rectangle with round corners on the ground south of everything of the
 /// test world.

@@ -343,6 +343,60 @@ fn i9776_a_part_laid_down_alone_has_no_share_kept() {
     k.nobody_missing();
 }
 
+/// #10926: the one who holds a part alone is at it still after a restart in the middle of it, though its client has been
+/// away for longer than the time by then, counted from before the restart: when it is back in time, nothing is said of
+/// it. When it is not, it holds on as it would have without the restart, and that is said once.
+// The waits are real: a world started again so runs on the machine's clock.
+#[allow(clippy::disallowed_methods)]
+fn alone_over_a_restart(tag: &str, back: bool) {
+    let mut k = Kept::new(tag, true);
+    k.client(1, false, 100);
+    let holds = |k: &Kept| {
+        let h = hold(&k.y.w, k.crew).expect("the crew holds it");
+        (h.linked, h.part, h.kept, k.stands(0))
+    };
+    let (before, said) = (holds(&k), k.words());
+    let feet = body_at(&k.y.w, k.body(1));
+    assert_eq!(before.0, [k.body(1)].into(), "SETUP: alone");
+    let tick = world_tick(&k.y.w);
+    k.y._s.child.kill().unwrap();
+    k.y._s.child.wait().unwrap();
+    CLOCKS.lock().unwrap().remove(&k.y.w.dir);
+    let soon = [("WORLDD_GONE_AFTER_MS", "6000")];
+    k.y._s = super::super::super::member_part::restart_on_time_as(&k.y.w, tick, &soon);
+    k.y._s.line("listening ", 120);
+    k.gateway = connect_socket(&k.y.w.dir.with_file_name("r"));
+    let rows = [(0, false), (1, false), (2, true), (3, true)];
+    here(&k.y.w, &mut k.gateway, &rows, true);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((holds(&k), k.words()), (before.clone(), said.clone()));
+    if back {
+        k.client(1, true, 0);
+    }
+    std::thread::sleep(Duration::from_secs(12));
+    println!("#10926 {tag}: {:?} {:?}", holds(&k), k.words());
+    assert_eq!(holds(&k), before, "it holds on and the part stands");
+    let off = body_at(&k.y.w, k.body(1));
+    let off = ((off.x - feet.x).pow(2) + (off.z - feet.z).pow(2)).isqrt();
+    assert!(off < 50_000, "nobody was moved: {off} µm");
+    let mut now = said;
+    if !back {
+        let why = Value::Text(Name::new(replica::activity::MEMBER_GONE).unwrap());
+        now.push((why, k.y.w.souls[1].to_value()));
+    }
+    assert_eq!(k.words(), now, "said once, and only of one who is gone");
+}
+
+#[test]
+fn i10926_one_who_holds_a_part_alone_over_a_restart_is_back_in_time() {
+    alone_over_a_restart("k10926-b", true);
+}
+
+#[test]
+fn i10926_one_who_holds_a_part_alone_over_a_restart_and_stays_away_holds_on() {
+    alone_over_a_restart("k10926-g", false);
+}
+
 /// The crew takes the part out and puts it back, and then Soul 3 goes for good too: it is missing from this hold, Soul 1
 /// from none that is left.
 #[test]

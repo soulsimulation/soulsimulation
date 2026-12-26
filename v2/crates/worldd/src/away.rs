@@ -36,6 +36,10 @@ pub const PRESENCE: u64 = 33;
 /// How long after a Soul the engine could not free for a passing reason is asked again.
 pub const AGAIN: Micros = 10 * MICROS_PER_SECOND;
 
+/// How many Souls gone are given to the engine in one tick at most, the longest away first: two minutes after a start
+/// everybody who has not come back is due at once.
+pub const EACH_TICK: usize = 4;
+
 /// A presence frame's rows (Soul, here) and whether it is whole; `None` when `bytes` is not one. A grant that is not a
 /// Soul's is passed over.
 pub fn read_frame(bytes: &[u8]) -> Option<(Vec<(Id, bool)>, bool)> {
@@ -249,16 +253,17 @@ impl Away {
     }
 
     /// The Souls away [`GONE_AFTER`] or more by `now` not yet given to the engine (or due again), with since when;
-    /// each is taken off the due list. Nothing before the first whole word.
+    /// each is taken off the due list, [`EACH_TICK`] at most, the rest at the next ticks. Nothing before the first
+    /// whole word.
     pub fn gone(&mut self, now: Micros) -> Vec<(Id, Micros)> {
         if !self.known {
             return Vec::new();
         }
         let mut out = Vec::new();
-        while let Some(&(at, soul)) = self.due.first() {
-            if at > now {
-                break;
-            }
+        while out.len() < EACH_TICK
+            && let Some(&(at, soul)) = self.due.first()
+            && at <= now
+        {
             self.due.pop_first();
             if let Some(&since) = self.since.get(&soul) {
                 out.push((soul, since));
@@ -427,6 +432,25 @@ mod tests {
         back.carried(&w.to_value()).expect("it reads");
         assert_eq!(back.to_value(), w.to_value());
         assert_eq!((back.since(a), back.since(b)), (None, Some(0)));
+    }
+
+    /// #10926: eighty gone at once are given to the engine over twenty ticks, each once.
+    #[test]
+    fn i10926_many_gone_at_once_are_spread_over_the_ticks() {
+        let mut w = Away::default();
+        let all: BTreeSet<Id> = (1..=80).map(id).collect();
+        let i = w.told(1, all.iter().map(|s| (*s, false)).collect(), true);
+        w.apply(&i.expect("a whole word"), 0);
+        let mut given = BTreeSet::new();
+        for tick in 0..20 {
+            let now = GONE_AFTER + tick * 50_000;
+            assert_eq!(w.next_due(), Some(GONE_AFTER), "the rest are due");
+            let gone = w.gone(now);
+            assert_eq!(gone.len(), EACH_TICK);
+            given.extend(gone.into_iter().map(|g| g.0));
+        }
+        assert_eq!(given, all);
+        assert_eq!(w.next_due(), None);
     }
 
     /// #10926: a world down for an hour gives everybody away the whole time again from its first tick, whether they

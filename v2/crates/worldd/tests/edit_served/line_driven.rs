@@ -37,11 +37,11 @@ fn stays(l: &Line, s: u64) {
 }
 
 /// The gateway's connection, which says whose client is there.
-struct Gate(UnixStream);
+pub(super) struct Gate(pub(super) UnixStream);
 
 impl Gate {
     /// All but `away` are there; `whole`: its first word.
-    fn says(&mut self, l: &Line, away: &[Id], whole: bool) {
+    pub(super) fn says(&mut self, l: &Line, away: &[Id], whole: bool) {
         let rows: Vec<(String, bool)> = (l.w.souls.iter())
             .map(|s| {
                 let scope = replica::encode::to_hex(&s.scope().0);
