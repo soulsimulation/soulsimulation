@@ -505,6 +505,7 @@ impl Measures {
             ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest},\"leaning_needs_crew\":{leaning},\"not_looked_yet\":{new}}}"
         );
         OWED_MAPS.json(&mut o);
+        SHARED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
         STREAM_ANEW.json("stream_anew", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
@@ -1119,6 +1120,61 @@ impl OwedMaps {
             n(&self.out),
             n(&self.asked),
             n(&self.installed),
+            n(&self.longest_us)
+        );
+    }
+}
+
+/// The walkers' maps that several set-downs and pick-ups shared (`shared_maps` in `health.json`, #10418).
+pub struct SharedMaps {
+    /// The maps written, the acts written with them, and the most with one.
+    maps: AtomicU64,
+    acts: AtomicU64,
+    most: AtomicU64,
+    /// The maps not written: one of its acts stood no longer, or somebody was in the way of them all.
+    unwritten: AtomicU64,
+    /// The longest preparation, on the checker's thread.
+    longest_us: AtomicU64,
+}
+
+/// This process's shared maps.
+pub static SHARED_MAPS: SharedMaps = SharedMaps {
+    maps: AtomicU64::new(0),
+    acts: AtomicU64::new(0),
+    most: AtomicU64::new(0),
+    unwritten: AtomicU64::new(0),
+    longest_us: AtomicU64::new(0),
+};
+
+impl SharedMaps {
+    /// Clock thread: a map written with `acts` acts.
+    pub fn written(&self, acts: usize) {
+        self.maps.fetch_add(1, Ordering::Relaxed);
+        self.acts.fetch_add(acts as u64, Ordering::Relaxed);
+        self.most.fetch_max(acts as u64, Ordering::Relaxed);
+    }
+
+    /// Clock thread: a map that came back and was not written.
+    pub fn unwritten(&self) {
+        self.unwritten.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The checker's thread: a map prepared, or none.
+    pub fn took(&self, time: std::time::Duration) {
+        let us = u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+        self.longest_us.fetch_max(us, Ordering::Relaxed);
+    }
+
+    /// `,"shared_maps":{"maps":n,"acts":n,"most":n,"unwritten":n,"longest_us":n}`
+    pub fn json(&self, o: &mut String) {
+        let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        let _ = write!(
+            o,
+            ",\"shared_maps\":{{\"maps\":{},\"acts\":{},\"most\":{},\"unwritten\":{},\"longest_us\":{}}}",
+            n(&self.maps),
+            n(&self.acts),
+            n(&self.most),
+            n(&self.unwritten),
             n(&self.longest_us)
         );
     }

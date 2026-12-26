@@ -1388,6 +1388,17 @@ impl Moving {
         self.2.fetch_max(version, Ordering::Release);
     }
 
+    /// Clock thread: something was put down as `part`, with the ground `made` for it, if it changed any. One that changed
+    /// none (a cup set on a table) is not told to the edit checker's town, which then holds what the walkers' own does.
+    /// Told, it had the whole ground built again, seconds in a large world, for the first cup a newcomer put down: it had
+    /// never heard of the body that held it.
+    pub fn moved(&self, part: &Arc<Part>, version: u64, made: Option<Option<Rebuilt>>) {
+        match made {
+            Some(map) => self.committed(Arc::clone(part), version, map),
+            None => _ = self.2.fetch_max(version, Ordering::Release),
+        }
+    }
+
     /// Clock thread: the walkers' map caught up with a load let go without one (#9369), as `part` puts it there.
     pub fn caught_up(&self, part: Arc<Part>, map: Option<Rebuilt>) {
         self.1
@@ -2276,6 +2287,37 @@ mod checker_town_tests {
             Some(next),
             "the seed's"
         );
+    }
+
+    /// What is put down with no new ground made for it (a cup on a table) is not told to the checker's town, which has
+    /// never heard of a newcomer's things: told of one, it had the whole ground built again. A check still waits for a
+    /// copy that has it.
+    #[test]
+    fn what_changes_no_ground_has_none_built_again() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (imported.nodes["world"], imported.nodes["ground"]);
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let copy = Replica::restored(header.clone(), imported.tree.frozen(), next);
+        let doors = Doors::new(header.clone(), imported.rules.clone(), next);
+        let town = Town::new(imported.tree, ground, doors).unwrap();
+        let theirs = Id::new(ground.scope(), 0x7000_0000).unwrap();
+        // The version the checker's town was read or built at, once a thing it does not hold was put down.
+        let built_at = |told: &dyn Fn(&Moving, Arc<Part>)| {
+            let mut checker = TownCopy::new(imported.rules.kinds.clone());
+            let moving = Moving::default();
+            moving.1.lock().unwrap().seed = Some((next - 1, town.duplicate()));
+            told(&moving, Arc::new(crate_box(&header, theirs, next, 90)));
+            assert_eq!(moving.edited(), next + 1, "a check waits for it");
+            checker.add(moving.take());
+            assert!(checker.on(&copy, Some(ground), false).is_some());
+            checker.built.as_ref().map(|b| b.0)
+        };
+        let whole = built_at(&|m, part| m.moved(&part, next + 1, Some(None)));
+        assert_eq!(whole, Some(next), "told of it, it is built whole again");
+        let kept = built_at(&|m, part| m.moved(&part, next + 1, None));
+        assert_eq!(kept, Some(next - 1), "the seed's");
     }
 
     /// #9369: a crew's part is prepared off the clock and committed later, its numbers those of its preparation. The
