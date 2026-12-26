@@ -15,7 +15,7 @@ const WHOLE = {
   'core-sailboat': ['vehicles/sailboat'],
   'core-see-saw': ['play/see_saw'], 'core-slide': ['play/slide'],
   'core-wheelbarrow': ['garden/wheelbarrow'], 'core-wind-chime': ['music/wind_chime'],
-  'core-windmill': ['places/windmill'], 'core-workbench': ['furniture/workbench', 'shavings'],
+  'core-workbench': ['furniture/workbench', 'shavings'],
 };
 
 /** Defs that differ from their entry on purpose (a striped awning, a lit screen): only these parts are the entry's. `at`: the
@@ -27,6 +27,7 @@ const PARTS = {
   'core-open-bus': { file: 'vehicles/open_bus', add: [29] },
   'core-open-car': { file: 'vehicles/open_car', add: [33, 34] },
   'core-string-lights': { file: 'lights/string_lights', at: [2, 3, 4, 5, 6, 7, 8, 9] },
+  'core-windmill': { file: 'places/windmill', add: [8, 10, 12, 14] }, // its own spars stay: the ground under it is levelled by its width
 };
 
 /** Leaner parts where the def would go over its limit of triangles (build.mjs, library.test.ts): thin legs, cords and hoops with
@@ -61,7 +62,10 @@ function asBox(s) {
   const { polygon: _p, h, ...rest } = s; return { ...rest, kind: 'box', at: [s.at[0], s.at[1] + h / 2, s.at[2]], size: [2 * hx, h, 2 * hz] };
 }
 function blocksTheSame(parts, was, decor) {
-  return parts.flatMap((s) => {
+  return parts.flatMap((part) => {
+    // an angle that is the def's own but for rounding is written as the def writes it
+    const by = was.filter((o) => o.kind === part.kind && near(o, part) <= 0.15).sort((a, b) => near(a, part) - near(b, part))[0];
+    const s = { ...part, ...Object.fromEntries(['yaw', 'pitch', 'roll'].filter((k) => by?.[k] !== undefined && same(by[k], part[k])).map((k) => [k, by[k]])) };
     const box = asBox(s), kept = was.find((o) => { const b = asBox(o); return PLACE.every((k) => same(b[k], box[k])); }); if (kept) return [kept];
     if (decor || blocks(s) === '[]') return [s];
     const own = was.filter((o) => o.kind === s.kind && near(o, s) <= 0.15 && blocks(o) !== '[]').sort((a, b) => near(a, s) - near(b, s))[0];
