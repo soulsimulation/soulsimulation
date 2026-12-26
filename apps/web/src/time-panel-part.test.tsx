@@ -50,3 +50,8 @@ test('a press on the clock before the part is there opens the panel when it come
   const later = mount(); await later.show('8:00 AM'); assert.equal(later.box.textContent, 'world8:00 AM', 'here by now: at once');
   await kept.end(); await closed.end(); await later.end();
 });
+
+test('a press on "Try again" is not a press outside the panel, which would put it away before it is tried', async () => {
+  const src = await (await import('node:fs/promises')).readFile(new URL('./time-panel-part.tsx', import.meta.url), 'utf8');
+  assert.match(src, /lazyPart\('Time', load, Again\)/); assert.match(src, /onPointerDown=\{\(e\) => e\.stopPropagation\(\)\}><FloatRetry/);
+});
