@@ -30,9 +30,9 @@ learnOwn(KIND, {
   kneel: { phases, draw: { clip: 'Fixing_Kneeling', mode: 'loop', body: 'stand' } },
   sway: { phases, draw: { clip: 'Dance_Loop', mode: 'loop', body: 'stand' } },
   knead: { phases: { start_up_us: 400_000, contact_us: 1_200_000, recover_us: 400_000 }, draw: { loop: true, keys: [
-    { at_permille: 0, hands: [[-120, -200, 330], [120, -200, 330]], lean_mrad: 200 },
-    { at_permille: 500, hands: [[-120, -300, 480], [120, -300, 480]], lean_mrad: 320 },
-    { at_permille: 1000, hands: [[-120, -200, 330], [120, -200, 330]], lean_mrad: 200 }] } },
+    { at_permille: 0, hands: [[330, -60, -200], [330, -60, -200]], lean_mrad: 200 },
+    { at_permille: 500, hands: [[480, -60, -300], [480, -60, -300]], lean_mrad: 320 },
+    { at_permille: 1000, hands: [[330, -60, -200], [330, -60, -200]], lean_mrad: 200 }] } },
 });
 const act = (name: string) => { const id = ownActivity(`${KIND}/${name}`); assert(id, `${name} is drawn`); return id; };
 
