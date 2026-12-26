@@ -32,6 +32,14 @@ export function thingSize(n: BuildNode, of: (kind: string) => Size | null): Size
   const s = of(n.kind), k = (n.scale ?? 1e6) / 1e6;
   return s && [s[0] * k, s[1] * k, s[2] * k];
 }
+/** Who draws many things of one look as copies of it (EntityInstancer.ts). */
+export type Copies = { copyAt(mesh: THREE.Object3D, place: number): { id: string } | null };
+/** The entities a ray's hit is on, the innermost first: the copy it met (a book, a mug), or what the object hit hangs in. */
+export function drawnFor(hit: THREE.Intersection, copies?: Copies): string[] {
+  const copy = hit.instanceId === undefined ? null : copies?.copyAt(hit.object, hit.instanceId), out = copy ? [copy.id] : [];
+  for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) if (typeof o.userData.entity === 'string') out.push(o.userData.entity);
+  return out;
+}
 /** Whether thing `id` is in `room`: on its floor, or on something that is. */
 export function within(nodes: ReadonlyMap<string, BuildNode>, id: string, room: string): boolean {
   let n = nodes.get(id);

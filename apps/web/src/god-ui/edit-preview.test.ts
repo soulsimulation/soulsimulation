@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { EditPreview, PREVIEW_BOXES, floorUnder, kindSize, previewBoxes, thingIn, thingSize, within, type Box, type DrawnThing } from './edit-preview.ts';
+import { EditPreview, PREVIEW_BOXES, drawnFor, floorUnder, kindSize, previewBoxes, thingIn, thingSize, within, type Box, type DrawnThing } from './edit-preview.ts';
 import type { BuildNode } from '../v2-engine/creator-build.ts';
 import { previewedAt } from '../v2-engine/previewed.ts';
+import { EntityInstancer } from '../EntityInstancer.ts';
 
 const box: Box = { at: [3, 1, -2], yaw: 0.5, size: [1.6, 0.9, 0.5] };
 function page() {
@@ -80,4 +81,14 @@ test('in a room a thing stands on its floor, turned as the room is; outside it, 
   assert.equal(at([10, 2.4, -3]), 'v'); assert.equal(at([10, 1.5, -3]), 'b1');
   assert.ok(within(nodes, 'v', 'r')); assert.ok(!within(nodes, 'v', 'up')); assert.ok(!within(nodes, 'out', 'r')); assert.ok(!within(nodes, 'h', 'r'));
   assert.deepEqual(thingSize({ ...nodes.get('v')!, scale: 1_500_000 }, () => [2, 1, 0.5]), [3, 1.5, 0.75]); assert.deepEqual(thingSize(nodes.get('v')!, () => [2, 1, 0.5]), [2, 1, 0.5]); assert.equal(thingSize(nodes.get('v')!, () => null), null);
+});
+
+test('a click on a book on a desk is on the book, also where all books are drawn as copies of one', () => {
+  const things = new THREE.Group(), desk = new THREE.Group(), pool = new EntityInstancer(), book = new THREE.Group(); desk.userData.entity = 'desk';
+  const top = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.8)); top.position.y = 0.7; desk.add(top);
+  book.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.3))); pool.ensure('book', book, null);
+  pool.set('book', 'far', new THREE.Vector3(5, 0, 0), 0, 1); pool.set('book', 'near', new THREE.Vector3(0.3, 0.78, 0), 0, 1); pool.updateBounds();
+  things.add(desk, pool.group); things.updateMatrixWorld(true);
+  const at = (x: number) => new THREE.Raycaster(new THREE.Vector3(x, 3, 0), new THREE.Vector3(0, -1, 0)).intersectObject(things, true).flatMap((h) => drawnFor(h, pool));
+  assert.equal(at(0.3)[0], 'near'); assert.equal(at(-0.5)[0], 'desk'); assert.equal(at(5)[0], 'far'); assert.deepEqual(at(9), []);
 });

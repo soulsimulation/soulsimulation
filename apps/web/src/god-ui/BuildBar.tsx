@@ -16,9 +16,9 @@ import { choose, chosen } from './message-about.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
 import { refusedName, refusedPlainly } from './refused-plainly.ts';
-import { EditPreview, floorUnder, kindSize, previewBoxes, roomRound, thingIn, thingSize, within, type Box, type DrawnThing } from './edit-preview.ts';
+import { EditPreview, drawnFor, floorUnder, kindSize, previewBoxes, roomRound, thingIn, thingSize, within, type Box, type Copies, type DrawnThing } from './edit-preview.ts';
 
-type Entity = { layer?: { group?: THREE.Object3D; drawn?: ReadonlyMap<string, DrawnThing>; terrainMeshes?(): THREE.Object3D[] }; camera?: THREE.Camera; scene?: THREE.Scene;
+type Entity = { layer?: { group?: THREE.Object3D; drawn?: ReadonlyMap<string, DrawnThing>; terrainMeshes?(): THREE.Object3D[]; instancer?: Copies }; camera?: THREE.Camera; scene?: THREE.Scene;
   renderer?: { domElement: HTMLCanvasElement; compile?(o: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): unknown }; controls?: { enabled: boolean } };
 const world = () => (window as unknown as { __soulsEntity?: Entity }).__soulsEntity ?? null;
 /** An arrow key's step, metres. */
@@ -140,10 +140,10 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       const here = boxed && roomRound(nodes, ray.ray.origin);
       const hits = w.layer?.group ? ray.intersectObject(w.layer.group, true) : [];
       if (here) { // what is drawn there, if it is in this room; else the box the pointer is in
-        for (const h of hits) for (let o: THREE.Object3D | null = h.object; o; o = o.parent) { const e = o.userData.entity, id = typeof e === 'string' ? thingOf(nodes, e) : null; if (id && within(nodes, id, here.room)) return id; }
+        for (const h of hits) for (const e of drawnFor(h, w.layer?.instancer)) { const id = thingOf(nodes, e); if (id && within(nodes, id, here.room)) return id; }
         return thingIn(nodes, here.room, ray.ray, (k) => kindSize(k, live.current.entries));
       }
-      for (const h of hits) for (let o: THREE.Object3D | null = h.object; o; o = o.parent) { const e = o.userData.entity; const id = typeof e === 'string' ? thingOf(nodes, e) : null; if (id) return id; }
+      for (const h of hits) for (const e of drawnFor(h, w.layer?.instancer)) { const id = thingOf(nodes, e); if (id) return id; }
       const at = hits[0]?.point ?? groundAt(x, y);
       return at ? thingNear(nodes, [at.x, at.z]) : null;
     };
