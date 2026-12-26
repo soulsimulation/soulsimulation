@@ -7157,7 +7157,7 @@ impl Acts {
                 let gap = |x: i64, y: i64| i128::from(x - y).pow(2);
                 from == on && gap(was.x, at.x) + gap(was.z, at.z) <= i128::from(STOOD).pow(2)
             });
-            let far = !near(within) && !(stands && near(within.saturating_add(LET_IN_BESIDE)));
+            let far = !(near(within) || stands && near(within.saturating_add(LET_IN_BESIDE)));
             let why = if far {
                 OUT_OF_REACH
             } else if away.contains(&a.body) {
