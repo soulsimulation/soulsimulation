@@ -1,12 +1,18 @@
 // #10941: what the world tells everyone about when things start and end, read from its named events: one row an event, in the
 // order they were written. The live stream's parts and a recording's bundles hold the same events and are read by the same
 // function. Only events the page already receives are read (the public stream's, `PublicPlayer::events`), and of each only what
-// is named here: a line's words are not, nor a move's words on what was in its way. A private turn says who and when, nothing else.
+// is named here: a line's words are not, nor a move's words on what was in its way.
+//
+// Two things about people are left out here, in the page's worker (`ToldRows`), as the camera does not need them:
+// - how long a private talk lasted. These rows add nothing on it: only its single turns are among them. The page has its activity's
+//   node, with its members and the times that node carries, from the stream's state, with these rows or without them.
+// - why an offer is over. The rows say that it is open and that it is over: not till when it could be answered, nor who said no or
+//   never answered.
 import { nativeId } from './carry-fields.ts';
 import { moveRec } from './move-record.ts';
 import type { MoveRec } from './source.ts';
 
-/** World times are µs; a body, thing, activity or offer is its node id as the page keys it. */
+/** What the page is told. World times are µs; a body, thing, activity or offer is its node id as the page keys it. */
 export type Told =
   /** `souls:move-started` (worldd answers.rs `note_with`): a body walks (or sits, lies, rises); `to`: the body or thing it goes to. */
   | { t: 'walk'; at: number; body: string; to: string | null }
@@ -25,14 +31,12 @@ export type Told =
   | { t: 'said'; at: number; body: string; length: number; reach: number; to: string | null; heard: string[] }
   /** `souls:said-privately` (sim speech/mod.rs `private_record`): it has no length, on purpose. */
   | { t: 'private'; at: number; body: string; talk: string; members: string[] }
-  /** `souls:offer` (sim activity/offer.rs `offer`): `offer` is also the id of the activity it is for; `thing`: what a give hands over;
-   *  `group`: all who accept come into that one activity (else each makes a pair of its own). */
-  | { t: 'offer'; at: number; offer: string; kind: string; by: string; asked: string[]; until: number; thing: string | null; group: boolean }
-  /** `souls:offer-declined`, `souls:offer-lapsed`: the bodies that said no, or that never answered; `pair`: an accepted pair that never started. */
-  | { t: 'declined' | 'lapsed'; at: number; offer: string; bodies: string[]; pair: string | null }
-  /** `souls:activity-joined` (offer.rs `accept`, mod.rs `join`): `activity` null when an accept made a pair of its own; `until`: how
-   *  long the offer stays open now. */
-  | { t: 'joined'; at: number; activity: string | null; offer: string | null; until: number | null }
+  /** `souls:offer` (sim activity/offer.rs `offer`): `offer` is also the id of the activity it is for; `thing`: what a give hands over. */
+  | { t: 'offer'; at: number; offer: string; kind: string; by: string; asked: string[]; thing: string | null }
+  /** Nobody can take the offer any more (`ToldRows`): all have answered, or its time is up. Not which. */
+  | { t: 'over'; at: number; offer: string }
+  /** `souls:activity-joined` (offer.rs `accept`, mod.rs `join`): `activity` null when an accept made a pair of its own. */
+  | { t: 'joined'; at: number; activity: string | null; offer: string | null }
   /** `souls:activity-proposed` (mod.rs `propose`): written at its place; the activity is the node that came with it. */
   | { t: 'proposed'; at: number; place: string }
   /** `souls:activity-started`, `-left`: who left is not said (the members' list says it). */
@@ -41,6 +45,12 @@ export type Told =
   | { t: 'closed'; at: number; activity: string; why: string }
   /** `souls:given` (offer.rs `GIVEN`). */
   | { t: 'given'; at: number; offer: string; thing: string; from: string; to: string };
+
+/** What the world wrote, before `ToldRows`. `until`: how long the offer stays open, now that it is made or one has joined (null: no longer).
+ *  `group`: all who accept come into that one activity (else each makes a pair of its own).
+ *  `souls:offer-declined`, `souls:offer-lapsed`: the bodies that said no, or that never answered; `pair`: an accepted pair that never started. */
+export type Wrote = Exclude<Told, { t: 'offer' | 'joined' | 'over' }> | (Extract<Told, { t: 'offer' }> & { until: number; group: boolean }) | (Extract<Told, { t: 'joined' }> & { until: number | null })
+  | { t: 'declined' | 'lapsed'; at: number; offer: string; bodies: string[]; pair: string | null };
 
 type Fields = Map<number, unknown>;
 const num = (v: unknown): number => {
@@ -60,7 +70,7 @@ const ids = (v: unknown): string[] => (Array.isArray(v) ? v.map(id) : []);
 const run = (v: unknown): string => (typeof v === 'number' || typeof v === 'bigint' ? String(v) : id(v));
 
 /** Each event's row, from its fields, the node it was written at, and its time. */
-const READ: Record<string, (f: Fields, node: unknown, at: number) => Told> = {
+const READ: Record<string, (f: Fields, node: unknown, at: number) => Wrote> = {
   'move-started': (f, _, at) => ({ t: 'walk', at, body: id(f.get(1)), to: maybe(f, 6, id) }),
   'move-ended': (f, _, at) => ({ t: 'walked', at, body: id(f.get(1)), how: maybe(f, 2, text) ?? 'done', ...(f.has(7) ? { short: num(f.get(7)) } : {}) }),
   'act-deadline': (f, _, at) => ({ t: 'due', at, body: id(f.get(1)), by: num(f.get(5)) }),
@@ -83,18 +93,73 @@ const READ: Record<string, (f: Fields, node: unknown, at: number) => Told> = {
 
 /** One named event as a row: its name, its fields, the node it was written at and its time. Null for an event of another name,
  *  and for one that cannot be read (as gestures are: it says nothing). */
-export function toldOf(name: unknown, fields: unknown, node: unknown, at: number): Told | null {
+export function toldOf(name: unknown, fields: unknown, node: unknown, at: number): Wrote | null {
   const read = typeof name === 'string' && name.startsWith('souls:') && Object.hasOwn(READ, name.slice(6)) ? READ[name.slice(6)] : null;
   if (!read) return null;
   try { return read(fields instanceof Map ? fields : new Map(), node, at); } catch { return null; }
 }
 
-/** The rows of a list of log entries (`{2: at, 6: node, 8: events}`), as a history bundle's view holds them (`6: {8}`). */
-export function toldIn(entries: unknown): Told[] {
-  const out: Told[] = [];
+/** Whether an activity of this kind is a private talk itself (replica/fixtures/activities/conversation.diag): its members' words are
+ *  for them alone, and its start and end say how long they talked. */
+export const isTalk = (kind: string): boolean => kind.split('@')[0] === 'souls:conversation';
+
+/** An offer whose end was in a part this page passed over is over so long after its time (µs). */
+const LATE_US = 1_000_000;
+
+type Seen = { id: string; kind: string; crewMembers?: readonly unknown[] };
+
+/** Leaves out what the page's main thread is not to hold (see the top). One for a stream, fed in order: an offer's rows tell of it by
+ *  its id alone. What cannot be told to be no private talk's is left out too. */
+export class ToldRows {
+  /** The offers still open: how many may still answer. */
+  private readonly offers = new Map<string, { talk: boolean; group: boolean; left: number; until: number }>();
+
+  /** `nodes`: those the same part brings; `known`: the kind of one the page had before; `to`: the part's end. */
+  rows(wrote: readonly Wrote[], nodes: readonly Seen[], known: (id: string) => string | undefined, to: number): Told[] {
+    const out: Told[] = [], here = new Map(nodes.map((n) => [n.id, n.kind]));
+    const plain = (id: string | null) => { if (id === null) return false; const o = this.offers.get(id), kind = here.get(id) ?? known(id); return o ? !o.talk : kind !== undefined && !isTalk(kind); };
+    const over = (offer: string, at: number) => { const o = this.offers.get(offer); if (this.offers.delete(offer) && !o!.talk) out.push({ t: 'over', at, offer }); };
+    for (const e of wrote) switch (e.t) {
+      case 'offer': {
+        const { group, until, ...row } = e, talk = isTalk(e.kind);
+        this.offers.set(e.offer, { talk, group, left: e.asked.length, until });
+        if (!talk) out.push(row);
+        break;
+      }
+      case 'declined': case 'lapsed': {
+        const o = this.offers.get(e.offer);
+        if (e.pair) { if (plain(e.pair)) out.push({ t: 'closed', at: e.at, activity: e.pair, why: 'over' }); break; }
+        if (o && !o.talk && ((o.left -= e.bodies.length) <= 0 || e.t === 'lapsed')) over(e.offer, e.at);
+        break;
+      }
+      case 'joined': {
+        const { until, ...row } = e, o = e.offer === null ? undefined : this.offers.get(e.offer);
+        if (o ? o.talk : !plain(e.activity)) break;
+        out.push(row);
+        if (!o) break;
+        if (until !== null) o.until = until;
+        if (--o.left <= 0 || (o.group && until === null)) over(e.offer!, e.at);
+        break;
+      }
+      case 'given': out.push(e); over(e.offer, e.at); break;
+      case 'started': case 'left': case 'closed': if (plain(e.activity)) out.push(e); break;
+      // it does not name its activity: only the part's new ones can say that it is no talk
+      case 'proposed': { const made = nodes.filter((n) => n.crewMembers && known(n.id) === undefined); if (made.length && !made.some((n) => isTalk(n.kind))) out.push(e); break; }
+      default: out.push(e);
+    }
+    for (const [id, o] of [...this.offers]) if (o.until + LATE_US < to) over(id, to);
+    return out;
+  }
+}
+
+/** The rows of a list of log entries (`{2: at, 6: node, 8: events}`), as a history bundle's view holds them (`6: {8}`), as the page's
+ *  worker would pass them on: `keep` the same from one list to the next, `nodes` and `known` as `ToldRows.rows` has them, `to` the end of the
+ *  time the list covers (left out: its last row's). */
+export function toldIn(entries: unknown, keep = new ToldRows(), nodes: readonly Seen[] = [], known: (id: string) => string | undefined = () => undefined, to?: number): Told[] {
+  const out: Wrote[] = [];
   for (const e of Array.isArray(entries) ? entries : []) if (e instanceof Map) for (const v of (e.get(8) as unknown[] | undefined) ?? []) {
     const row = v instanceof Map ? toldOf(v.get(1), v.get(2), e.get(6), Number(e.get(2))) : null;
     if (row) out.push(row);
   }
-  return out;
+  return keep.rows(out, nodes, known, to ?? out.at(-1)?.at ?? -Infinity);
 }

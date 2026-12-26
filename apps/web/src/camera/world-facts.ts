@@ -16,6 +16,7 @@
 //   facts.roomAt(floor, x, z)       // the room of `floor` that holds the point (mm, the floor's frame), or null
 //   facts.version                   // goes up whenever anything changed: a planner can skip work while it stands
 //   facts.changesSince(version)     // #6510: things added, removed or with a published state field changed since then
+//   facts.happenings                // #10941: what goes on, when it started and ends, what is announced (happenings.ts)
 //
 // What each answer is read from (all of it public, at the page's audience):
 //
@@ -49,6 +50,7 @@ import { kindState, type Fields, type StateDef } from '../v2-engine/source/kinds
 import { kindEntriesGeneration, kindEntry } from '../v2-engine/kind-entries.ts';
 import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
 import { strikesOf, type Strike, type Struck } from '../gen-mesh/struck.ts';
+import { Happenings } from './happenings.ts';
 
 export type Member = { body: string; role: string | null; soul: string | null };
 export type Activity = {
@@ -204,6 +206,8 @@ function intoFrame(pos: [number, number, number], rot: [number, number, number, 
 export class WorldFacts {
   /** Goes up whenever a snapshot or part changed anything this module answers from. */
   version = 0;
+  /** #10941: what each Soul and group is doing, since when, and when it ends. It has a `version` of its own. */
+  readonly happenings = new Happenings();
   private nodes = new Map<string, Node>();
   /** Nodes holding links of either type, and activity nodes (those with members): the few the indexes are built from. */
   private linked = new Set<string>();
@@ -237,9 +241,13 @@ export class WorldFacts {
   private looked = false;
 
   /** A baseline (a first look, a catch-up): what it holds is no change. */
-  snapshot(s: SnapshotRec): void { this.looked = true; this.apply(s.nodes, s.removed, [], [], null); }
+  snapshot(s: SnapshotRec): void { this.looked = true; this.apply(s.nodes, s.removed, [], [], null); this.hear(() => this.happenings.snapshot(s)); }
 
-  part(p: PartRec): void { const first = !this.looked; this.looked = true; this.apply(p.nodes, p.removed, p.samples, p.said ?? [], first ? null : p.to, p.happened); }
+  part(p: PartRec): void { const first = !this.looked; this.looked = true; this.apply(p.nodes, p.removed, p.samples, p.said ?? [], first ? null : p.to, p.happened); this.hear(() => this.happenings.part(p)); }
+
+  /** #10941: a fault in what goes on is said once and stops nothing else the camera reads. */
+  private hear(f: () => void): void { try { f(); } catch (e) { if (!this.unheard) console.error(e); this.unheard = true; } }
+  private unheard = false;
 
   /** #6510: the changes told after `version` (a `version` read earlier; -1 or less for every one kept), oldest first.
    *  The first look is no change: nothing is told until a part has been read after it. */

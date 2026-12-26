@@ -3,6 +3,7 @@
 // (a snapshot) and what changed (parts). V1's stream of numbered files is the first; V9 (history) and V13 add theirs
 // by implementing `Source`. Times are world microseconds; positions micrometres in the node's parent frame (T4).
 
+import type { Told } from './told-record.ts';
 import type { CarryChange, CarryGrips, CrewMember } from './carry-record.ts';
 import type { Happened } from './sound-record.ts';
 import type { SkyFields } from './sky-record.ts';
@@ -182,6 +183,8 @@ export type RunEndRec = { body: string; at: number; how: string; run?: string };
 /** What one part changed, in the order played; `samples` is every motion sample in it, in entry order; `said` every
  * utterance in it (V1b). */
 export type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: SampleRec[]; hash: boolean | null; said?: SaidRec[]; happened?: Happened[]; moves?: MoveRec[]; runEnds?: RunEndRec[]; carryChanges?: CarryChange[];
+  /** #10941: when things started and ended, and what was announced, in the order told (told-record.ts). Only the camera reads it. */
+  told?: Told[];
   carryError?: string;
   /** #5584: the samples, in this part, of the drawn nodes it removed (`samples` has none of theirs), in entry order; absent
    *  when there are none. Only the carry recording reads them: a load's way down with a crew that goes as it lands. */

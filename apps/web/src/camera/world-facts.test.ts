@@ -301,3 +301,14 @@ test('#6832: a thing whose kind the stream does not define reads the page\'s con
     assert.deepEqual(f.looks('e_harp2')!.table, [moodRow]);
   } finally { setKindEntries(new Map()); }
 });
+
+test('#10941: the facts hold what goes on, from the parts the page is given; a fault there stops no other fact', (c) => {
+  const f = new WorldFacts(), said = c.mock.method(console, 'error', () => {});
+  f.snapshot(world);
+  f.part(part(1, [], { told: [{ t: 'walk', at: 1.2e6, body: 'a', to: 'b' }, { t: 'said', at: 1.5e6, body: 'b', length: 2e6, reach: 5000, to: 'a', heard: [] }] }));
+  assert.deepEqual(f.happenings.now(1.6e6).map((h) => [h.what, h.who, h.target]), [['walk', ['a'], 'b'], ['line', ['b'], 'a'], ['talk', ['b', 'a'], null]]);
+  f.part(part(2, [])); // a part with nothing told (an older reader's) says nothing new
+  assert.deepEqual(f.happenings.over(1.6e6, 4e6).map((o) => [o.happening.what, o.at]), [['line', 3.5e6]]);
+  for (const n of [3, 4]) f.part(part(n, [node(`lamp${n}`, 'core/lamp@1', 'ground')], { told: [null as never] }));
+  assert.deepEqual([f.changesSince(-1).map((x) => x.id), said.mock.callCount()], [['lamp3', 'lamp4'], 1]);
+});

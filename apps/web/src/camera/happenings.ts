@@ -14,14 +14,12 @@
 //   h.announced(t)                 // who is asked to what, who is on the way to what
 //   h.of(body, t)                  // what goes on at t that this body takes part in
 import type { NodeRec } from '../v2-engine/source/source.ts';
-import type { Told } from '../v2-engine/source/told-record.ts';
+import { isTalk, type Told } from '../v2-engine/source/told-record.ts';
 
 const S = 1_000_000;
 /** A public talk is over when nobody of it has spoken for this long since its last line's end (µs), or when one walks off. The
  *  world cannot say it: minds decide to go on. */
 export const TALK_QUIET_US = 8 * S;
-/** A private talk is over this long after its last turn began: its turns' lengths are not told, so not worked out either. */
-export const PRIVATE_QUIET_US = 40 * S;
 /** What has ended is kept this long. */
 export const KEEP_US = 60 * S;
 /** A walk's latest end is its route's time, plus half of that again (at least 5 s), plus 15 s (worldd acts.rs `walk_span`). */
@@ -32,9 +30,10 @@ const LONG_MOVE_US = 12 * S;
 const GOES_ON_US = 2.5 * S;
 
 /** `walk` a way on foot · `act` a use of a thing or a gesture, its walk there included · `move` one movement of it · `seat` sitting or
- *  lying · `line` one line said aloud · `talk` lines that answer one another · `offer` an invitation · `activity` a joint one · `give`
- *  a thing handed over, at one moment. */
-export type What = 'walk' | 'act' | 'move' | 'seat' | 'line' | 'talk' | 'offer' | 'activity' | 'give';
+ *  lying · `line` one line said aloud · `talk` lines that answer one another · `turn` something said in private, at one moment: by the
+ *  first of `who`, among them all; its words, its length and the talk it is of are not told · `offer` an invitation · `activity` a joint
+ *  one, a private talk never · `give` a thing handed over, at one moment. */
+export type What = 'walk' | 'act' | 'move' | 'seat' | 'line' | 'talk' | 'turn' | 'offer' | 'activity' | 'give';
 /** When it ends. `known`: at `at`, unless it is cut. `guess`: about `at`. `open`: the world doesn't know either. `by`: the latest it
  *  goes on if nothing more is told of it, null when there is none. */
 export type Ends = { sure: 'known' | 'guess' | 'open'; at: number | null; by: number | null };
@@ -50,15 +49,14 @@ export type Happening = {
   target: string | null;
   /** Null: since before the page looked. */
   since: number | null;
-  /** When what it is for began: an act's first move after the walk there, an activity's start. Null: not yet, or not told. */
+  /** When what it is for began: an act's first move after the walk there, a seat's first touch, an activity's start. Null: not yet, or
+   *  not told. */
   begun: number | null;
   ends: Ends;
-  /** As told, or as worked out for a talk; null while nothing says so. It may lie ahead of the picture. */
+  /** As told, or as worked out for a talk; null while nothing says so. It may lie ahead of the picture. Of an offer only `over`. */
   ended: { at: number; how: string } | null;
   /** An offer: those asked who have not answered. */
   asked?: string[];
-  /** A talk only its members hear: no words, no lengths. */
-  private?: true;
 };
 /** What is announced: `offer` those in `who` are asked; `use` one walks to the thing it will use; `reach` one walks to a body or thing;
  *  `join` one who joined the activity `of` is still on the way. `at`: about when, null when not known. */
@@ -77,7 +75,7 @@ const at = (t: number): Ends => ({ sure: 'known', at: t, by: t });
 /** When it is over, as far as told: Infinity while nothing says so. */
 export const endOf = (h: Happening): number => h.ended?.at ?? h.ends.by ?? Infinity;
 /** How it ended: as told, else by itself. */
-const howOf = (h: Happening): string => h.ended?.how ?? (h.ends.sure === 'known' ? 'done' : h.what === 'talk' ? 'quiet' : h.what === 'offer' ? 'lapsed' : 'timed-out');
+const howOf = (h: Happening): string => h.ended?.how ?? (h.ends.sure === 'known' ? 'done' : h.what === 'talk' ? 'quiet' : h.what === 'offer' ? 'over' : 'timed-out');
 const goes = (h: Happening, t: number) => (h.since ?? -Infinity) <= t && t < endOf(h);
 
 export class Happenings {
@@ -88,7 +86,9 @@ export class Happenings {
   private all = new Map<string, Happening>();
   private n = 0;
   private walks = new Map<string, Happening>();
+  /** Each body's seat, and the one it moved over from. */
   private seats = new Map<string, Happening>();
+  private leftSeats = new Map<string, Happening>();
   /** The latest act and move of each run, by body and run; the latest act of each body. */
   private runs = new Map<string, Happening>();
   private moves = new Map<string, Happening>();
@@ -96,10 +96,7 @@ export class Happenings {
   /** A deadline told just before the start it is for. */
   private due = new Map<string, { at: number; by: number }>();
   private talks: Happening[] = [];
-  private privates = new Map<string, Happening>();
   private offers = new Map<string, Happening>();
-  /** The offers whose takers all come into one activity: closed to the rest once it is full. */
-  private crewed = new Set<string>();
   private groups = new Map<string, Happening>();
   /** When each member joined, by activity. */
   private joined = new Map<string, Map<string, number>>();
@@ -109,7 +106,7 @@ export class Happenings {
     const t = this.to, crews = new Set<string>(), uses = new Map<string, string>(), here = new Set<string>(), seated = new Set<string>();
     for (const n of s.nodes) {
       here.add(n.id);
-      if (n.crewMembers) crews.add(n.id);
+      if (n.crewMembers && !isTalk(n.kind)) crews.add(n.id);
       if (n.slot !== null && n.slot !== undefined) seated.add(n.id);
       if (n.soul || plain(n.kind) === 'body') for (const [type, other] of n.links ?? []) if (type.split('@')[0] === 'souls:reserves') uses.set(n.id, other);
     }
@@ -131,8 +128,10 @@ export class Happenings {
     for (const id of p.removed) {
       const g = this.groups.get(id);
       if (g) this.end(g, Math.min(this.lastLeft.get(id) ?? p.to, p.to), 'souls:left');
-      this.end(this.privates.get(id), p.to, 'souls:left');
-      for (const h of this.all.values()) if (h.who.includes(id) && h.what !== 'activity') {
+      for (const h of this.all.values()) {
+        // (the world lets nobody take away a thing one sits on, and writes no rise for one whose seat was gone when it started again)
+        if (h.what === 'seat' && h.target === id) this.end(h, p.to, 'thing-gone');
+        if (!h.who.includes(id) || h.what === 'activity') continue;
         if (h.what === 'talk') this.leaves(h, id, p.to, 'gone'); else this.end(h, p.to, 'gone');
       }
     }
@@ -184,36 +183,44 @@ export class Happenings {
     return x;
   }
   /** It ends then, unless it had already. */
-  private end(h: Happening | undefined, t: number, how: string): void { if (h && endOf(h) > t) h.ended = { at: t, how }; }
+  private end(h: Happening | undefined, t: number, how: string): void { if (h && endOf(h) > t) h.ended = { at: t, how: h.what === 'offer' ? 'over' : how }; }
 
   private tell(e: Told): void {
     switch (e.t) {
       case 'walk': {
         this.end(this.walks.get(e.body), e.at, 'replaced');
         this.walks.set(e.body, this.add({ what: 'walk', who: [e.body], target: e.to, since: e.at }));
-        for (const k of this.talks) if (goes(k, e.at) && k.who.includes(e.body) && !(e.to && k.who.includes(e.to))) this.leaves(k, e.body, e.at, 'walked-off');
         return;
       }
-      case 'walked': return this.end(this.walks.get(e.body), e.at, e.how);
+      case 'walked': this.cut(e.body, e.at, e.how); return this.end(this.walks.get(e.body), e.at, e.how);
       case 'due': {
         const w = this.walks.get(e.body), a = this.lastAct.get(e.body);
         if (w && w.ends.by === null && !w.ended) {
           const more = e.by - e.at - WALK_MORE_US;
           if (more < WALK_LEAST_US) { w.what = 'act'; w.begun = w.since; w.ends = open(e.by); } // no route: it sits, lies down or gets up
-          else w.ends = { sure: 'guess', at: e.at + Math.min(more - WALK_LEAST_US, more / 1.5), by: e.by };
+          else {
+            w.ends = { sure: 'guess', at: e.at + Math.min(more - WALK_LEAST_US, more / 1.5), by: e.by };
+            const seat = this.seats.get(e.body); // one that walks sits nowhere, also when its walk cut its sit or its rise short
+            if (seat && seat.since! <= w.since!) this.end(seat, w.since!, 'walked-off');
+            // only now is it known to have a way to go, and so to leave whom it talks with; one that sits down stays with them
+            for (const k of this.talks) if (goes(k, w.since!) && k.who.includes(e.body) && !(w.target && k.who.includes(w.target))) this.leaves(k, e.body, w.since!, 'walked-off');
+          }
         } else if (a && a.since === e.at && a.ends.by === null && !a.ended) a.ends = open(e.by);
         else this.due.set(e.body, { at: e.at, by: e.by });
         return;
       }
       case 'act': {
-        const d = this.due.get(e.body);
-        const a = this.add({ what: 'act', who: [e.body], target: e.thing, since: e.at, ends: open(d?.at === e.at ? d.by : null) });
+        const d = this.due.get(e.body), was = this.lastAct.get(e.body), ends = open(d?.at === e.at ? d.by : null);
+        // A body does one act at a time. One the page's first picture showed already, whose start is told after it, is that same act.
+        const same = was && was.since === null && !was.ended && was.target === e.thing;
+        if (!same) this.end(was, e.at, 'replaced');
+        const a = same ? Object.assign(was, { since: e.at, ends }) : this.add({ what: 'act', who: [e.body], target: e.thing, since: e.at, ends });
         this.due.delete(e.body); this.lastAct.set(e.body, a); this.runs.set(`${e.body} ${e.run}`, a);
         return;
       }
       case 'acted': {
         const k = `${e.body} ${e.run}`, a = this.runs.get(k) ?? this.lastAct.get(e.body);
-        this.end(a, e.at, e.how); this.end(this.moves.get(k), e.at, e.how);
+        this.end(a, e.at, e.how); this.end(this.moves.get(k), e.at, e.how); this.cut(e.body, e.at, e.how);
         this.runs.delete(k); this.moves.delete(k);
         if (this.lastAct.get(e.body) === a) this.lastAct.delete(e.body);
         return;
@@ -223,35 +230,14 @@ export class Happenings {
         this.add({ what: 'line', who: [e.body], target: e.to, since: e.at, begun: e.at, ends: at(e.at + e.length) });
         return this.said(e.body, [...new Set([...(e.to ? [e.to] : []), ...e.heard])].filter((b) => b !== e.body), e.at, e.at + e.length);
       }
-      case 'private': {
-        const who = [...new Set([e.body, ...e.members])], ends: Ends = { sure: 'open', at: null, by: e.at + PRIVATE_QUIET_US }, k = this.privates.get(e.talk);
-        if (k && goes(k, e.at)) { k.who = who; k.ends = ends; return; }
-        this.privates.set(e.talk, this.add({ what: 'talk', who, since: e.at, begun: e.at, ends, private: true }));
-        return;
-      }
-      case 'offer': if (e.group) this.crewed.add(e.offer); return void this.offers.set(e.offer, this.add({ what: 'offer', name: plain(e.kind), who: [e.by], asked: e.asked, target: e.thing, since: e.at, ends: open(e.until) }));
-      case 'declined': case 'lapsed': {
-        const o = this.offers.get(e.offer);
-        if (e.pair) return this.end(this.groups.get(e.pair), e.at, 'lapsed');
-        if (!o) return;
-        const left = o.asked!.filter((b) => !e.bodies.includes(b));
-        if (!left.length || e.t === 'lapsed') this.end(o, e.at, e.t);
-        o.asked = left;
-        return;
-      }
-      case 'joined': {
-        const o = e.offer ? this.offers.get(e.offer) : undefined;
-        if (o) { if (e.until !== null) o.ends = open(e.until); else if (o.asked!.length === 1 || this.crewed.has(e.offer!)) { this.end(o, e.at, 'accepted'); o.asked = []; } }
-        return;
-      }
-      case 'started': { const g = this.group(e.activity, e.at); g.begun ??= e.at; const o = this.offers.get(e.activity); if (o && !o.asked!.length) this.end(o, e.at, 'accepted'); return; }
+      case 'private': return void this.add({ what: 'turn', who: [...new Set([e.body, ...e.members])], since: e.at, begun: e.at, ends: at(e.at) });
+      case 'offer': return void this.offers.set(e.offer, this.add({ what: 'offer', name: plain(e.kind), who: [e.by], asked: e.asked, target: e.thing, since: e.at }));
+      case 'over': return this.end(this.offers.get(e.offer), e.at, 'over');
+      case 'joined': return; // (who joined, the activity's node says)
+      case 'started': this.group(e.activity, e.at).begun ??= e.at; return;
       case 'left': this.lastLeft.set(e.activity, e.at); return;
-      case 'closed': this.end(this.groups.get(e.activity), e.at, e.why); this.end(this.privates.get(e.activity), e.at, e.why); return;
-      case 'given': {
-        const o = this.offers.get(e.offer);
-        if (o) { this.end(o, e.at, 'accepted'); o.asked = []; }
-        this.add({ what: 'give', who: [e.from, e.to], target: e.thing, since: e.at, begun: e.at, ends: at(e.at) });
-      }
+      case 'closed': return this.end(this.groups.get(e.activity), e.at, e.why);
+      case 'given': this.add({ what: 'give', who: [e.from, e.to], target: e.thing, since: e.at, begun: e.at, ends: at(e.at) });
     }
   }
 
@@ -260,6 +246,9 @@ export class Happenings {
     const was = this.moves.get(k), same = was && was.name === name;
     if (m.ended) { // the record again, let go or cut: a held hand's plan had ended before
       if (same && was.since! <= m.start && (!was.ended || was.ended.at > m.ended.at)) was.ended = { at: m.ended.at, how: m.ended.how };
+      const seat = this.seats.get(m.body);
+      if (name === 'sit' || name === 'lie') this.cut(m.body, m.ended.at, m.ended.how);
+      else if (name === 'rise' && seat?.ended?.how === 'rose' && m.ended.at < m.ends[0]) seat.ended = null; // not on its feet yet: it sits still
       return;
     }
     const long = last - m.start > LONG_MOVE_US, ends: Ends = long ? { sure: 'guess', at: last, by: last } : at(last);
@@ -268,9 +257,19 @@ export class Happenings {
     const a = m.run === undefined ? undefined : this.runs.get(k);
     if (a) { a.begun ??= m.start; a.name ??= name; a.target ??= m.target; }
     if (name === 'sit' || name === 'lie') {
-      this.end(this.seats.get(m.body), told, 'replaced');
-      this.seats.set(m.body, this.add({ what: 'seat', name, who: [m.body], target: m.target, since: m.start, begun: last }));
+      const from = this.seats.get(m.body);
+      if (from && endOf(from) > told) { this.end(from, told, 'replaced'); this.leftSeats.set(m.body, from); } else this.leftSeats.delete(m.body);
+      this.seats.set(m.body, this.add({ what: 'seat', name, who: [m.body], target: m.target, since: m.start, begun: m.ends[0] }));
     } else if (name === 'rise') this.end(this.seats.get(m.body), last, 'rose');
+  }
+
+  /** What `body` did stopped at `t`: a sit that had not touched its seat yet gives it back, and one who was moving over stays where it
+   *  sat; one that had touched it sits (sim slots/mod.rs `cancelled`). */
+  private cut(body: string, t: number, how: string): void {
+    const s = this.seats.get(body), from = this.leftSeats.get(body);
+    if (!s || s.ended || !(s.since! < t && t < s.begun!)) return;
+    this.end(s, t, how);
+    if (from?.ended?.how === 'replaced') { from.ended = null; this.seats.set(body, from); this.leftSeats.delete(body); }
   }
 
   private said(body: string, to: string[], from: number, end: number): void {
@@ -293,6 +292,7 @@ export class Happenings {
   }
   /** An activity's node as it is now: its kind, its members, whether it has started. */
   private crew(n: Node, t: number | null): void {
+    if (isTalk(n.kind)) return; // a private talk: when it began and ended is not the camera's
     const g = this.group(n.id, t), j = this.joined.get(n.id) ?? new Map<string, number>();
     this.joined.set(n.id, j);
     g.name = plain(n.kind);
@@ -303,17 +303,16 @@ export class Happenings {
     if (g.begun === null && n.fields?.[2] === 2) g.begun = t;
     for (const o of this.offers.values()) if (o.asked!.length && g.who.includes(o.who[0]) && !o.ended) {
       o.asked = o.asked!.filter((b) => !g.who.includes(b));
-      if (!o.asked.length) this.end(o, t ?? this.to ?? 0, 'accepted');
+      if (!o.asked.length) this.end(o, t ?? this.to ?? 0, 'over');
     }
   }
 
   private forget(before: number): void {
     for (const [id, h] of this.all) if (endOf(h) < before) this.all.delete(id);
     const gone = (h: Happening) => !this.all.has(h.id);
-    for (const m of [this.walks, this.seats, this.runs, this.moves, this.lastAct, this.privates, this.offers, this.groups]) for (const [k, h] of m) if (gone(h)) m.delete(k);
+    for (const m of [this.walks, this.seats, this.leftSeats, this.runs, this.moves, this.lastAct, this.offers, this.groups]) for (const [k, h] of m) if (gone(h)) m.delete(k);
     this.talks = this.talks.filter((h) => !gone(h));
     for (const m of [this.joined, this.lastLeft]) for (const id of m.keys()) if (!this.groups.has(id)) m.delete(id);
-    for (const id of this.crewed) if (!this.offers.has(id)) this.crewed.delete(id);
     for (const [b, d] of this.due) if (d.at < before) this.due.delete(b);
   }
 }
