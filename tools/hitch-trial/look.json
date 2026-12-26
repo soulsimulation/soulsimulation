@@ -1,7 +1,7 @@
 {
  "template": "worlds/templates/mars-bombay-beach.json",
  "minutes": 34,
- "walkS": 240,
+ "walkS": 330,
  "souls": [
   {
    "name": "Anna",
