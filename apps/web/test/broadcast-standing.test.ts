@@ -180,23 +180,36 @@ test('a night with nobody there: views only, and they change', async () => {
   assert.ok(targets.size > 1, [...targets].join(' | '));
 });
 
-test('the night turn is for a night with nobody doing anything: not by day, not beside one who acts or walks, and never a swimmer', () => {
+test('an idle Soul\'s turn is for a world with nobody doing anything: by night, and by day with one view (#11185); not beside one who acts or walks, and never a swimmer', () => {
   const L: Landmark[] = [{ id: 'v', label: 'V', p: [35, 20, 35], target: [0, 1, 0] }];
-  const turns = (bodies: DirectorBody[], daylight: number, walk = 0) => { const d = new WorldDirector(1, { cast: true }), of: string[] = [];
-    for (let t = 0; t < 180; t += .25) { const c = d.choose({ bodies: bodies.map((b) => b.activity === 'walk' ? { ...b, p: [b.p[0] + t * walk, 0, 0] } : b), speaking: new Map(), now: t, landmarks: L, daylight }), k = c?.kind === 'subjects' ? c.focus : 'view'; if (of.at(-1) !== k) of.push(k); } return of; };
+  const turns = (bodies: DirectorBody[], daylight: number, walk = 0, views = L) => { const d = new WorldDirector(1, { cast: true }), of: string[] = [];
+    for (let t = 0; t < 180; t += .25) { const c = d.choose({ bodies: bodies.map((b) => b.activity === 'walk' ? { ...b, p: [b.p[0] + t * walk, 0, 0] } : b), speaking: new Map(), now: t, landmarks: views, daylight }), k = c?.kind === 'subjects' ? c.focus : 'view'; if (of.at(-1) !== k) of.push(k); } return of; };
   const idle = [body('a', 5, 0), body('b', 15, 0)];
-  assert.deepEqual(turns(idle, 0).slice(0, 5), ['view', 'a', 'view', 'b', 'view']);
-  assert.ok(!turns(idle, .8).includes('b'), 'by day the town, as before'); assert.ok(!turns([...idle, body('c', -20, 0, 'paint')], 0).some((k) => k === 'a' || k === 'b'), 'one paints');
-  assert.ok(!turns([...idle, body('c', -20, 0, 'walk')], 0, 1).some((k) => k === 'a' || k === 'b'), 'one walks');
-  assert.deepEqual(turns([body('s', 5, 0, 'idle', { inWater: true })], 0), ['view']);
+  for (const daylight of [0, .8]) {
+    assert.deepEqual(turns(idle, daylight).slice(0, 5), ['view', 'a', 'view', 'b', 'view']);
+    assert.ok(!turns([...idle, body('c', -20, 0, 'paint')], daylight).some((k) => k === 'a' || k === 'b'), 'one paints');
+    assert.ok(!turns([...idle, body('c', -20, 0, 'walk')], daylight, 1).some((k) => k === 'a' || k === 'b'), 'one walks');
+    assert.deepEqual(turns([body('s', 5, 0, 'idle', { inWater: true })], daylight), ['view']);
+  }
+  assert.ok(!turns(idle, .8, 0, [...L, { id: 'w', label: 'W', p: [0, 20, 40], target: [10, 1, 0] }]).includes('b'), 'by day with two views: the views in turn, as before');
 });
 
-for (const stories of [false, true]) test(`a Soul's turn at night${stories ? ', ?director=stories' : ''}: short while it stands idle, its whole beginning once it begins something, and a line heard at once`, () => {
+test('#11185: a small world with one view, by day: the Soul who stands or sits there alone has every other shot, two together in turn', () => {
+  const L: Landmark[] = [{ id: 'world:overview', label: 'The world', p: [14, 9, 14], target: [0, 1, 0] }];
+  for (const [name, bodies] of [['one idle', [body('a', 0, 0)]], ['one sitting', [body('a', 0, 0, 'sit')]], ['two idle together', [body('a', 0, 0), body('b', 1.5, 0)]]] as const) for (let seed = 1; seed <= 5; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), seen = new Set<string>(); let first = NaN, on = 0, without = 0, longest = 0;
+    for (let t = 0; t < 600; t += .25) { const c = d.choose({ bodies: [...bodies], speaking: new Map(), now: t, landmarks: L, daylight: .8 }), soul = c?.kind === 'subjects';
+      if (soul) { first = Number.isNaN(first) ? t : first; on += .25; without = 0; c.members.forEach((m) => seen.add(m)); } else longest = Math.max(longest, without += .25); }
+    assert.ok(first <= 45 && on / 600 >= .4 && longest <= 45 && seen.size === bodies.length, `${name}, seed ${seed}: first at ${first} s, ${(on / 6).toFixed(0)} % of ten minutes, ${longest} s without, ${[...seen]}`);
+  }
+});
+
+for (const daylight of [0, .8]) for (const stories of [false, true]) test(`an idle Soul's turn ${daylight ? 'by day' : 'at night'}${stories ? ', ?director=stories' : ''}: short while it stands idle, its whole beginning once it begins something, and a line heard at once`, () => {
   const L: Landmark[] = [{ id: 'v', label: 'V', p: [35, 20, 35], target: [0, 1, 0] }];
   /** Each shot: when it begins, and whom it is of (a line that is spoken: 'line'). */
   const film = (act: (t: number) => string[], line: [number, number] | null = null, end = 120) => { const d = new WorldDirector(1, { cast: true, stories }), out: [number, string][] = [];
     for (let t = 0; t < end; t += .25) {
-      const c = d.choose({ bodies: act(t).map((a, i) => body(`s${i}`, 3 + i * 12, 0, a)), speaking: new Map(line && t >= line[0] && t < line[1] ? [['s1', { thread: 'talk', at: t }]] : []), now: t, landmarks: L, daylight: 0, ...(stories ? { stories: [] } : {}) });
+      const c = d.choose({ bodies: act(t).map((a, i) => body(`s${i}`, 3 + i * 12, 0, a)), speaking: new Map(line && t >= line[0] && t < line[1] ? [['s1', { thread: 'talk', at: t }]] : []), now: t, landmarks: L, daylight, ...(stories ? { stories: [] } : {}) });
       const k = !c ? 'nothing' : c.kind !== 'subjects' ? 'view' : c.key.startsWith('conversation:') ? `line ${c.focus}` : c.focus; if (out.at(-1)?.[1] !== k) out.push([t, k]);
     } return out; };
   const paints = (from: number, to: number) => (t: number) => [t >= from && t < to ? 'paint' : 'idle', 'idle'];
