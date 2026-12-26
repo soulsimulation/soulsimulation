@@ -7,7 +7,9 @@ import { volumeUniforms } from './air-light.ts';
 import { atRest, findLamps, houseOf, volumeLamps } from './groups/volume.ts';
 import { animate } from '../../gen-mesh/motion.ts';
 import { resolveLook } from './record.ts';
-import { installNightLighting } from '../../WorldNightLights.ts';
+import { lookLayers } from './presets.ts';
+import { WORLD_LOOKS } from './worlds.ts';
+import { installNightLighting, sharedNightLights } from '../../WorldNightLights.ts';
 
 const BOX: VolumeBox = [-40, -3, -40, 40, 37, 40], OPTIONS = { cell: 2, reach: 18, soft: 2, limit: 0.3 };
 const lamp = (x: number, y: number, z: number, weight = 1): VolumeLamp => ({ x, y, z, weight, from: 'subject' });
@@ -163,6 +165,19 @@ void test('two houses side by side: a wall is as bright as with its own lamp alo
   assert.ok(now(1.9) > 0.995 && before(1.9) < 0.75, `a passage of 1.5 m between two walls of 20 cm: ${now(1.9)}, before ${before(1.9)}`);
   for (const gap of [0.3, 0.5, 0.8, 1.2]) assert.ok(now(gap) > before(gap), `${gap} m: ${now(gap)}, before ${before(gap)}`); // a cell on the other side still has a say there
 });
+void test('a room\'s lamps never make a wall darker than with the look off: a world of houses leaves every lamp to the page\'s own painted light', () => {
+  installNightLighting();
+  // one direction a cell, for all lamps: right in one closed hall, dark and blotched walls in a small room with several of them
+  for (const [id, entry] of Object.entries(WORLD_LOOKS)) { const { volume } = resolveLook('full', ...lookLayers(entry)); assert.ok(volume.strength === 0 || volume.shell.length > 0, `${id}: a light volume and no closed shell`); }
+  const { subjects, volume: eden } = WORLD_LOOKS['eden-2026-1'], lamp = new THREE.Object3D(), scene = new THREE.Scene(); lamp.userData.edenLightSources = [[103, 2.4, 27.8, 'lamp', 1]]; scene.add(lamp); scene.updateMatrixWorld(true);
+  const taken = (volume: LookValues['volume']) => {
+    const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next&shot=1', renderer: { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer, scene, available: true, worlds: { w: { subjects, volume } } }); look.scan(scene);
+    look.frame({ camera: null as never, light: { setLookScale() {} } as never, daylight: 0, night: 1, hour: 22, dt: 1, seconds: 0, target: null as never, shot: true, groundHeight: () => 0 });
+    const n = sharedNightLights()?.held.size ?? 0; look.dispose(); return n;
+  };
+  assert.equal(taken(eden), 0, 'the café\'s lamp is painted'); assert.equal(taken({ strength: 17 }), 1, 'a volume takes it from the page');
+});
+
 void test('a lamp in a house lights the open ground as before; one outdoors, or one house alone, changes no number', () => {
   const { houses, lamps, at } = backToBack(0.4, 0.3), up = new THREE.Vector3(0, 1, 0), front = at(3, 0, 5.5);
   assert.ok(reads([lamps[0]], [], front, up) > 0); assert.equal(reads([lamps[0]], houses, front, up), reads([lamps[0]], [], front, up));

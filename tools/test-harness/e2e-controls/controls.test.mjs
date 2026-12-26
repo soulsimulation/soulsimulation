@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayMissing, dayOfTick, eventfulDays, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, pastShown, settleMisses, settleUploads, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { keepNodes, namesOf, uploadOf } from '../../world-launcher/deploy/ship/walk.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -170,7 +171,7 @@ test('a real day\'s index missing still fails', async () => {
   // 20789 had public events: it wrote bundles, so its index is real and missing
   const busy = async (base, day) => base === BASE && day === 20789;
   assert.deepEqual(await settleMisses(held(20790, 20789, 20788), r, { nowDay: 20790, eventful: busy }),
-    [`404 GET ${ix(20789)} (a day with public events: its index is missing)`]);
+    [`404 GET ${ix(20789)} (a day with public events, or its event list could not be read: its index is missing)`]);
   assert.equal(walkBackMiss(20789, r.get(BASE), { eventful: true }), false);
   // the walk found no index at all: it ran past the world's first day
   assert.deepEqual(await settleMisses(held(2, 1, 0), reads({ 2: 404, 1: 404, 0: 404 }), { eventful: noEvents }), held(2, 1, 0).map((h) => h.line));
@@ -178,6 +179,45 @@ test('a real day\'s index missing still fails', async () => {
   assert.deepEqual(await settleMisses(held(1), reads({ 0: 200, 1: 404 }), { nowDay: 0, eventful: noEvents }), [`404 GET ${ix(1)}`]);
   // a day between the found day and the miss never read: not the walk
   assert.deepEqual(await settleMisses(held(5), reads({ 5: 404, 3: 200 }), { nowDay: 5, eventful: noEvents }), [`404 GET ${ix(5)}`]);
+});
+
+test('#10682: a day that has had no event yet has no counts; a day with events has', async () => {
+  const at = (day) => `${BASE}history/everyone/counts/day/${String(day).padStart(8, '0')}`;
+  // the response's line and the browser's own about it, as a step holds them
+  const miss = (day) => [`404 GET ${at(day)}`, `console: Failed to load resource (${at(day)})`].map((line) => ({ path: at(day), line }));
+  // day 5 has just begun and nothing has happened in it; no index was read, for the panel asks for the counts alone
+  assert.deepEqual(await settleMisses(miss(5), new Map(), { nowDay: 5, eventful: noEvents }), []);
+  const asked = [], busy = async (base, day) => { asked.push([base, day]); return day === 4; };
+  assert.deepEqual(await settleMisses([...miss(5), ...miss(4)], new Map(), { nowDay: 5, eventful: busy }),
+    miss(4).map((h) => `${h.line} (a day with public events, or its event list could not be read: its counts are missing)`));
+  assert.deepEqual(asked[0], [BASE, 5], 'asked of the world\'s own history');
+  assert.deepEqual(await settleMisses(miss(6), new Map(), { nowDay: 5, eventful: noEvents }), miss(6).map((h) => h.line), 'a day after the world\'s own today');
+});
+
+test('#10682: only a 404 of the event list says that a day had no event', async () => {
+  const path = `${BASE}history/everyone/counts/day/00000005`, miss = [{ path, line: `404 GET ${path}` }], asked = [];
+  const quiet = async (...answers) => {
+    const eventful = eventfulDays('https://x.test', async (url) => { asked.push(url); const a = answers.length > 1 ? answers.shift() : answers[0]; if (!a) throw Error('no answer'); return { status: a }; });
+    return [await settleMisses(miss, new Map(), { nowDay: 5, eventful }), await settleMisses(miss, new Map(), { nowDay: 5, eventful })].map((x) => x.length === 0);
+  };
+  assert.deepEqual(await quiet(404), [true, true]);
+  assert.deepEqual(await quiet(200), [false, false]);
+  assert.deepEqual(await quiet(500), [false, false], 'a list that could not be read');
+  assert.deepEqual(await quiet(0), [false, false], 'no answer at all');
+  assert.deepEqual(await quiet(404, 200), [true, false], 'the list came while the walk ran');
+  assert.deepEqual(await quiet(500, 404), [false, true], 'a failed read is not remembered');
+  assert.equal(asked[0], `https://x.test${BASE}history/everyone/events/00000005`);
+});
+
+test('#10682: the browser\'s line about a day\'s file is held for a 404 alone; a load that broke off stays an error', () => {
+  const at = (path) => `https://x.test${path}`, counts = `${BASE}history/everyone/counts/day/00000005`, gone = 'Failed to load resource: the server responded with a status of 404 ()';
+  assert.equal(dayMissing(gone, at(counts), 'x.test'), counts);
+  assert.equal(dayMissing(gone, at(ix(5)), 'x.test'), ix(5));
+  assert.equal(dayMissing('Failed to load resource: net::ERR_CONNECTION_RESET', at(counts), 'x.test'), null);
+  assert.equal(dayMissing('Failed to load resource: the server responded with a status of 500 ()', at(counts), 'x.test'), null);
+  assert.equal(dayMissing(gone, at(counts), 'other.test'), null, 'another site');
+  assert.equal(dayMissing(gone, at(`${BASE}history/everyone/counts/year/0000`), 'x.test'), null, 'a year\'s counts');
+  assert.equal(dayMissing(gone, '', 'x.test'), null);
 });
 
 test('a tick is 50 ms of world time', () => {
@@ -211,4 +251,68 @@ test('#8042: the load waits for Live within the arrival bound and records the la
   const behind = (now - 95_000) / 50;
   assert.equal(arrivalLine({ pill: 'Catching up', tick: behind }, 65_000, now), `not Live 65.0 s after the first moment: the pill reads "Catching up" (last drawn tick ${behind}, 95.0 s behind)`);
   assert.equal(arrivalLine({ pill: null, tick: null }, 65_000, now), 'not Live 65.0 s after the first moment: the pill reads "" (no tick drawn)');
+});
+
+// A moment of the past asks for the models it was made of. The world's creator may have taken some of them away since.
+const WORLD = 'https://sim.stub/w/camp/', fileOf = (c) => `1220${c.repeat(64)}`, asked = (c, status = 404, page = WORLD) => { const url = `${page}v2/uploads/${fileOf(c)}`; return { say: `${status} GET ${new URL(url).pathname}`, status, file: uploadOf(url, WORLD) }; };
+const lineOf = (c) => { const console = 'Failed to load resource: the server responded with a status of 404 ()'; return { say: `console: ${console}`, console, file: fileOf(c) }; };
+/** The world as it is now, on a page opened live: it opens from the last base state (`tent`, `couch`), and `tent` was taken away since. */
+function liveNow() {
+  const kind = (id, c) => ({ id, kind: 'souls:kind', defines: `camp:${id}@1`, entry: new TextEncoder().encode(JSON.stringify({ kind: `camp:${id}`, looks: { model: `upload:${fileOf(c)}` } })) });
+  const host = { Worker: class extends EventTarget {}, __simConfig: {}, __soulsEntity: { layer: { model: { entities: new Map([['t', { id: 't', def: 'tree@1' }]]), resolvedDef: () => undefined } } } };
+  keepNodes(host);
+  const reader = new host.Worker('reader.js');
+  for (const data of [{ t: 'snapshot', s: { nodes: [kind('tent', 'a'), kind('couch', 'b')], removed: [] } }, { t: 'part', p: { nodes: [], removed: ['tent'] } }]) reader.dispatchEvent(Object.assign(new Event('message'), { data }));
+  return (files) => namesOf(files, host);
+}
+
+test('a moment of the past asks for a file its creator took away: a note, with the browser\'s own line about it', async () => {
+  assert.deepEqual(await settleUploads([asked('a'), lineOf('a')], liveNow()), { errors: [], retired: [fileOf('a')] });
+  const noted = new Set(); await settleUploads([asked('a')], liveNow(), noted);
+  const late = await settleUploads([lineOf('a'), lineOf('b')], liveNow(), noted);
+  assert.deepEqual(late.errors.length, 1, 'the line that comes a step late is not an error; one about a file never noted is');
+});
+
+test('a file the world still names now fails the step, and says who names it', async () => {
+  const r = await settleUploads([asked('a'), lineOf('a'), asked('b'), lineOf('b')], liveNow());
+  assert.deepEqual(r.retired, [fileOf('a')]);
+  assert.deepEqual(r.errors.map((e) => e.slice(0, 40)), [`404 GET /w/camp/v2/uploads/${fileOf('b')}`.slice(0, 40), lineOf('b').say.slice(0, 40)]);
+  assert.match(r.errors[0], /still named by camp:couch@1/);
+});
+
+test('a file that was never there and that only the replayed moment names is a note too: the live world cannot tell it from one taken away', async () => {
+  assert.deepEqual(await settleUploads([asked('c')], liveNow()), { errors: [], retired: [fileOf('c')] });
+});
+
+test('a world that cannot be asked, another status and another world\'s file: each stays an error', async () => {
+  for (const ask of [async () => null, async () => { throw new Error('the page closed'); }]) {
+    const r = await settleUploads([asked('a')], ask);
+    assert.deepEqual(r.retired, []); assert.match(r.errors[0], /could not be asked/);
+  }
+  assert.deepEqual((await settleUploads([asked('a', 503)], liveNow())).retired, []);
+  assert.equal(asked('a', 404, 'https://sim.stub/w/eden/').file, null, 'not this world\'s: never held back, it fails as every other 404');
+  assert.deepEqual(await settleUploads([], () => assert.fail('nothing to ask')), { errors: [], retired: [] });
+});
+
+/** A page that asks for a moment of the past, on a clock of its own: `at(ms)` is what it shows then. */
+function pastPage(at, notice = () => null) {
+  let t = 0;
+  return { view: async () => at(t), notLoaded: async () => notice(t), now: () => t, wait: async (ms) => { t += ms; } };
+}
+const LOADING = { pres: 'live', tick: 900, pill: 'Loading…' }, SHOWN = { pres: 'history', tick: 10, pill: 'Recorded · 1:12:00 AM' }, past = (v) => v.pres === 'history';
+
+test('a moment of the past is waited for past the old limit while the page says Loading', async () => {
+  assert.deepEqual(await pastShown(pastPage((t) => (t < 3000 ? LOADING : SHOWN)), past, 25000, 60000), { ...SHOWN, s: '3.0 s', slow: false });
+  assert.deepEqual(await pastShown(pastPage((t) => (t < 40000 ? LOADING : SHOWN)), past, 25000, 60000), { ...SHOWN, s: '40.0 s', slow: true });
+});
+
+test('a page that is not loading fails at the old limit, and one that stops loading without the moment soon after', async () => {
+  const live = { ...LOADING, pill: 'Live' };
+  assert.equal((await pastShown(pastPage(() => live), past, 25000, 60000)).none, 'after 25.3 s: presentation live, tick 900, pill "Live"');
+  assert.equal((await pastShown(pastPage((t) => (t < 30000 ? LOADING : live)), past, 25000, 60000)).none, 'after 32.0 s: presentation live, tick 900, pill "Live"');
+});
+
+test('a page that loads for ever fails at the upper end, and one that says it could not load fails at once', async () => {
+  assert.equal((await pastShown(pastPage(() => LOADING), past, 25000, 60000)).none, 'after 60.3 s: presentation live, tick 900, pill "Loading…"');
+  assert.deepEqual(await pastShown(pastPage(() => LOADING, (t) => (t < 30000 ? null : 'This moment could not be loaded')), past, 25000, 60000), { bad: 'This moment could not be loaded' });
 });

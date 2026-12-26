@@ -39,7 +39,9 @@ snapshot/view meaning, and field 7 carries an authorized observation chain. Its 
 hashes, the digest the SHA-256 of field 1, field 7 and the field hashes, so the archiver hashes again only the buckets an effect changed. Its version-1 fields are: header hash (2), initial
 public projection (3), physical record/effect-offset cursor (4), rows (5), terminal projection digest (6), terminal
 cursor (7), and original private-base digest (8). Each row binds the genuine physical cursor, effect sequence and
-world time, prior/result public digests, and the existing public projection delta. The producer validates each
+world time, prior/result public digests, and the existing public projection delta. A node's row over 64 KB that changed
+only in some rows of one field, as a ground dug in one tile, is told in the delta as those rows (`FIELD_ROWS`), so a
+minute of many digs holds their tiles and not the ground again for each. The producer validates each
 whole canonical Part first. The projection retains authorized carry/flight state and real opaque parent references;
 it never publishes private flight identity, private arrived bookkeeping or private fields. References and genuine
 Sampled records are scrubbed before hashing. A private-only change emits no observation row or private timestamp. The same existing
@@ -143,6 +145,11 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    flight is put back first; a link such a thing owns, lost meanwhile, is made again when it lands (#8954).
    A link that a thing in flight carries to a thing gone inside meanwhile ends when the first lands (#3915).
    With a closed kind the bundler keeps the whole world beside the public's copy, to know what comes out.
+   **A minute whose bundle would hold more than one may inflate to (144 MiB) is left out** (`Bundler::fitting`): no
+   index names it, or, in the run that saved its beginning, only that. The minutes around it are as ever, each with the
+   whole public state at its start, so a seek into it finds the minute before. `health.json` counts it
+   (`history_export`) and the log says it once. One that an older build stored is passed over at a start, and the remake
+   removes it; a damaged bundle still stops the start.
    A window with no public record writes no bundle, so
    **a still world writes nothing.** A bundle is a view: its format may change, and bundles are made again from the
    archive (`rebuild_bundles`, given the world's closed kinds, as the archive tool's `record` and `restore` take

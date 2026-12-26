@@ -265,6 +265,7 @@ fn setdown_with(
         facing,
         bodies,
         reach: None,
+        ahead: sim::setdown::AHEAD,
     };
     sim::setdown::plan(&mut world, &ask, 2)
 }
@@ -608,8 +609,8 @@ fn set_down_avoids_an_ordinary_tilted_obstacles_actual_footprint() {
         if turn == Quat::IDENTITY {
             assert_eq!(
                 down.chosen.pose.position,
-                Vec3::new(0, 0, 100_000),
-                "unchanged level choice"
+                Vec3::new(200_000, 0, 0),
+                "the first free place in front of the body"
             );
         }
         assert_eq!(tree.to_state(), before);
@@ -632,7 +633,7 @@ fn set_down_obstacles_keep_empty_box_outline_fallback() {
         ]
         .into_iter()
         .map(|fields| {
-            let tree = ordinary_obstacle_tree(turn, fields, [0, 0, 100]);
+            let tree = ordinary_obstacle_tree(turn, fields, [200, 0, 0]);
             setdown(&tree, sim::setdown::What::Held(id(3)), Word::Here, &[])
         })
         .collect();
