@@ -39,7 +39,9 @@ snapshot/view meaning, and field 7 carries an authorized observation chain. Its 
 hashes, the digest the SHA-256 of field 1, field 7 and the field hashes, so the archiver hashes again only the buckets an effect changed. Its version-1 fields are: header hash (2), initial
 public projection (3), physical record/effect-offset cursor (4), rows (5), terminal projection digest (6), terminal
 cursor (7), and original private-base digest (8). Each row binds the genuine physical cursor, effect sequence and
-world time, prior/result public digests, and the existing public projection delta. The producer validates each
+world time, prior/result public digests, and the existing public projection delta. A node's row over 64 KB that changed
+only in some rows of one field, as a ground dug in one tile, is told in the delta as those rows (`FIELD_ROWS`), so a
+minute of many digs holds their tiles and not the ground again for each. The producer validates each
 whole canonical Part first. The projection retains authorized carry/flight state and real opaque parent references;
 it never publishes private flight identity, private arrived bookkeeping or private fields. References and genuine
 Sampled records are scrubbed before hashing. A private-only change emits no observation row or private timestamp. The same existing
@@ -188,6 +190,15 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    the history again, so it finishes what an end in the middle left and brings nothing back. The archive's objects and
    the event index are never thinned: with the mark removed, a start makes every minute again, byte for byte.
    A fork's history is its own: it is made from the fork's checkpoint, never from its parent's minutes.
+   **The uploads the past needs.** A minute shows a creator's kind by its record, which names its model by hash; the
+   file itself is in the world's `uploads` folder, not in the bundle, and a replay asks for it by that hash. So the
+   archiver notes each upload a definition ever named while it makes the history again at a start (`past.rs`; no stored
+   minute is read), and the world writes the names to `<world>/uploads.past`, with the time, by the machine's clock, up
+   to which they are all there (`replica::history::uploads`): within five seconds of a new name, else once a minute. The
+   gateway removes no file named there unless the creator says so ([install](runbook/install.md)). A world that never
+   recorded a history writes an empty list. The file is made again at each start and is in no backup. An uploaded
+   picture that a thing shows by its address, in words, is not among the names. An upload that was
+   removed before stays away, and its thing is drawn without its model, until the same bytes are sent again.
 7. **No words.** A record holds text by reference only (`{21: id}`, T8 and K4), so objects and bundles do too. Words
    reach a viewer beside a reference, at delivery ([audience.md](audience.md) rule 8), never from history. The check
    decodes every object, record and bundle, refuses a reference with words beside it, and searches the bytes for every

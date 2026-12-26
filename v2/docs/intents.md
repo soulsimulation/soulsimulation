@@ -457,8 +457,10 @@ where it stepped off.
     `setdown.place-taken` where others took its place each time it was planned again: ask again,
     `edit.would-bury`, `edit.overlaps-thing` where it would rest inside another thing's solid, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
     that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
-    `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
-    near, the refusal says to move and try again, or to set it down on a surface. By a thing that stands on another's
+    `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. `here` is in front
+    of the body, the way it faces, then beside it, then behind it, in each the nearest place first; what lies past a
+    wall, a fence or anything else that stands between comes last. A place where it would bury a Soul or shut one in
+    is passed over for the next. With none left the refusal says what is in the way and one next step. By a thing that stands on another's
     top (`next_to`, `against`, `in_front_of`, `behind`) what is at most 550 mm high and has room on that top when it is
     empty goes on that same top, or is refused `setdown.no-room` with the next step (#10338); what is higher or larger
     goes on the ground by it. It is put down only within the

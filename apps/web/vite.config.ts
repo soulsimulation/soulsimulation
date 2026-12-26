@@ -234,6 +234,12 @@ function checkChunks(): Plugin {
       walk(early.fileName);
       const late = [...seen].filter((f) => ['main', 'app-shared'].includes(byFile.get(f)?.name ?? ''));
       if (late.length) throw Error(`vendor chunks: phase one would load ${late.join(', ')}`);
+      // #10259: the reader of model files comes with a world's first model (gen-mesh/gltf-loader.ts), without the app
+      const reader = chunks.find((c) => c.name === 'gltf-loader');
+      if (!reader) throw Error('vendor chunks: the reader of model files has no chunk of its own');
+      const first = new Set(seen); seen.clear(); walk(reader.fileName);
+      const app = [...seen].filter((f) => ['main', 'app-shared'].includes(byFile.get(f)?.name ?? '')), heavy = [...first].filter((f) => byFile.get(f)?.name === 'model-reader');
+      if (app.length || heavy.length) throw Error(`vendor chunks: ${heavy.length ? 'phase one loads the reader of model files' : `the reader of model files would load ${app.join(', ')}`}`);
       const p = phaseOne(chunks, early.fileName);
       if (process.env.PHASE_ONE_TABLE === '1') {
         // the table: each file raw and compressed; each module over 20 KB with its share of its file's raw bytes (rendered
@@ -335,8 +341,12 @@ function vendorGroups() {
     while (out.length) { const m = out.pop()!; if (shared.delete(m)) out.push(...ctx.getModuleInfo(m)!.importers.filter((i) => shared.has(i))); }
     return (graph = { vendor: inVendor, shared });
   };
+  // the reader of model files, its decoders and the helper it needs: main has them at once, phase one asks for them with a world's first
+  // model. All it imports is named here or in vendor, or phase one would fetch app-shared (React) with it
+  const reads = (id: string) => pkg(id) === 'three' && /\/examples\/jsm\/(?:loaders\/(?:GLTF|DRACO)Loader|libs\/meshopt_decoder\.module|utils\/BufferGeometryUtils)\.js$/.test(id);
   return [
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).vendor(id) ? 'vendor' : null), priority: 3 },
+    { name: (id: string) => (reads(id) ? 'model-reader' : null), priority: 2, includeDependenciesRecursively: false },  // only these: three itself stays in vendor
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).shared.has(id) || isReact(id) ? 'app-shared' : null), priority: 1, includeDependenciesRecursively: false },
   ];
 }
