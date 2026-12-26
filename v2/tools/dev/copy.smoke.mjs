@@ -3,7 +3,7 @@
 // however it ends (stopped, killed, a program of it fallen over) no process and no folder is left. The second copy is of
 // the first one's world as its creator exported it, its kinds named as another release would name them. The last stays
 // (`--dir`, #10887): it is built in, stopped, killed and gone on with, its past is read as the page reads it, and it goes
-// on without that past too.
+// on without that past too. An engine that cannot read it leaves it as it was, and --back puts one from before in its place.
 // Run as pair.smoke.mjs is; V2_BIN, V2_REPLICA_PKG and V2_WEB name prebuilt ones.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -250,16 +250,28 @@ c.ids = running(dir);
 process.kill(-c.p.pid, 'SIGKILL');
 await over(c, 'killed');
 
+// Let at by another engine (#10888), which writes in the folder and then cannot read it: the folder is as it was.
+const bin = process.env.V2_BIN ?? join(import.meta.dirname, '../../target/debug');
+const engine = (name, serve) => {
+  const at = join(dir, '..', name);
+  mkdirSync(at);
+  for (const f of readdirSync(bin)) if (f !== 'worldd') symlinkSync(join(bin, f), join(at, f));
+  writeFileSync(join(at, 'worldd'), `#!/bin/sh\n${serve}\nexec '${join(bin, 'worldd')}' "$@"\n`, { mode: 0o700 });
+  return { V2_BIN: at };
+};
+const has = () => ['world/world.json', 'accounts.sqlite'].map((f) => readFileSync(join(dir, f), 'utf8')), held = has();
+const refused = spawnSync('bash', [RUN, '--dir', dir], { encoding: 'utf8', env: { ...process.env, ...engine('other', `[ "$1" != serve ] || { echo x > '${dir}/world/world.json'; echo x > '${dir}/accounts.sqlite'; echo 'cannot read it' >&2; exit 1; }`) } });
+assert.equal(refused.status, 1);
+assert.match(refused.stdout + refused.stderr, /\/other cannot open this world: cannot read it\n  The folder is as it was; what was tried, with its logs, is in .*\/pond\.before\/2-programs-tried\n  To go on with /);
+assert.deepEqual(has(), held);
+console.log('an engine that cannot read it: the folder is as it was');
+
 // Its past deleted: with the log whole, and, on a server that gives its log back early, with one that no longer begins at
 // the world's beginning. Either way the world goes on and takes its creator's edits. Emptied by hand: a file the system
 // keeps in a folder is still there.
 for (const f of readdirSync(join(dir, 'store'))) rmSync(join(dir, 'store', f), { recursive: true });
 writeFileSync(join(dir, 'store/.DS_Store'), '');
-const early = join(dir, '../early'), bin = process.env.V2_BIN ?? join(import.meta.dirname, '../../target/debug');
-mkdirSync(early);
-for (const f of readdirSync(bin)) if (f !== 'worldd') symlinkSync(join(bin, f), join(early, f));
-writeFileSync(join(early, 'worldd'), `#!/bin/sh\n[ "$1" = serve ] && set -- "$@" --checkpoint-every 20000 --compact-after 4096\nexec '${join(bin, 'worldd')}' "$@"\n`, { mode: 0o700 });
-for (const [log, env] of [['whole', { V2_BIN: early }], ['trimmed', {}]]) {
+for (const [log, env] of [['whole', engine('early', '[ "$1" = serve ] && set -- "$@" --checkpoint-every 20000 --compact-after 4096')], ['trimmed', {}]]) {
   c = await begin(['--dir', dir], env);
   assert.match(c.out, /store is gone or emptied: the world goes on where it was, and saves no more of its past/);
   assert.match(c.out, /^folder .* and no more of it is saved$/m);
@@ -272,4 +284,16 @@ for (const [log, env] of [['whole', { V2_BIN: early }], ['trimmed', {}]]) {
   await over(c, `without its past, its log ${log}`);
 }
 assert.deepEqual(readdirSync(join(dir, 'store')), ['.DS_Store'], 'a world gets no second past');
+
+// The world from before the first of those two engines, put back: the bench is where it was then.
+const way = (...n) => { const r = spawnSync('bash', [RUN, '--dir', dir, '--back', ...n], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+const number = /^  (\d+)  .* last run by /m.exec(way())?.[1];
+assert.match(way(number), /the world is back as it was .* ago\. What was built since is not in it: that world is kept, as number /);
+c = await begin(['--dir', dir]);
+assert.deepEqual([soul(c, 'status').soul, god(c, 'describe').nodes.find((n) => n.id === bench).at], [its, [-12, 0, -4]]);
+const stream = new URL(Object.values(JSON.parse(readFileSync(join(dir, 'routes.json'), 'utf8')).worlds)[0].stream, c.world).href;
+assert.match((await fetch(`${stream}pointer`)).headers.get('cache-control'), /no-cache/, 'a browser asks again: the same address has other bytes now');
+c.ids = running(dir);
+process.kill(-c.p.pid, 'SIGINT'); await c.closed;
+await over(c, 'the world from before');
 rmSync(join(dir, '..'), { recursive: true });

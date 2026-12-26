@@ -405,6 +405,8 @@ step page-reuse node --test tools/dev/page-reuse.test.mjs
 step ready node --test tools/dev/ready.test.mjs
 # What a copy says and does about the time its computer slept (#10888).
 step slept node --test tools/dev/slept.test.mjs
+# A copy that another engine runs, and the way back from it (#10888).
+step before node --test tools/dev/before.test.mjs
 # What ends a throwaway copy of a world (#9623), with stand-ins for its programs; the real ones run in ci.yml's smoke job.
 step copy node --test tools/dev/copy.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
