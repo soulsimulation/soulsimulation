@@ -12,13 +12,13 @@ const media=(q:string)=>{try{return matchMedia(q).matches;}catch{return false;}}
 
 /** The Camera menu's choice: how conversation is shown (#10938). */
 export function ConversationChoice(){
- const choice=useSyncExternalStore(onConversationChoice,conversationChoice);
+ const choice=useSyncExternalStore(onConversationChoice,conversationChoice,()=>'automatic' as const);
  return <label className="conversation-choice">Conversation<select value={choice} onChange={e=>chooseConversation(e.target.value as Choice)}>{CONVERSATION_CHOICES.map(c=><option key={c} value={c}>{CHOICE_WORDS[c]}</option>)}</select></label>;
 }
 
 /** How speech is shown now, and whose places in the picture the subtitles need. */
 export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean):{look:SpeechLook;wanted:readonly string[]}{
- const choice=useSyncExternalStore(onConversationChoice,conversationChoice),look=speechLook(choice,state);
+ const choice=useSyncExternalStore(onConversationChoice,conversationChoice,()=>'automatic' as const),look=speechLook(choice,state);
  const wanted=look==='subtitles'&&held?speakersLately(threads,state!.shownTick!*TICK_MS,TICK_MS,state!.presentation==='history').slice(0,24):NOBODY;
  return {look,wanted};
 }
@@ -74,7 +74,7 @@ export function Subtitles({root,state,threads,held,look}:{root:RefObject<HTMLDiv
   rows.current=next;
  });
  // read out once each, whole, when it first comes up: the parts and the rows are for the eye only
- for(const u of up)if(!said.current.seen.has(u.key)){said.current.seen.add(u.key);said.current.lines=[...said.current.lines,{key:u.key,text:`${u.name}${u.private?', privately':''}: ${u.whole}`}].slice(-6);}
+ for(const u of up)if(!said.current.seen.has(u.key)){said.current.seen.add(u.key);if(said.current.seen.size>400)said.current.seen.delete(said.current.seen.values().next().value!);said.current.lines=[...said.current.lines,{key:u.key,text:`${u.name}${u.private?', privately':''}: ${u.whole}`}].slice(-6);}
  if(look!=='subtitles')return null;
  return <>
   <div className="subtitles" ref={box} aria-hidden="true" hidden={!up.length}>{up.map(u=>{const arrow=arrowOf(places.get(u.soulId));
