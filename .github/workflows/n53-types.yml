@@ -15,10 +15,9 @@ jobs:
       matrix:
         include:
           - { what: main, sha: b417993e077bb71af95063ca97abe77b8c367a88 }
-          - { what: both-halves, sha: d969288ec821a2d03b29c413b31b3d918cf225df }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
       - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update -t wasm32-unknown-unknown
-      - run: cd v2 && cargo test -p gatewayd --lib token
-      - run: cd v2 && cargo test -p gatewayd --doc
+      - run: cd v2 && cargo test -p worldd --lib view_out
+      - run: cd v2 && cargo test -p gatewayd
