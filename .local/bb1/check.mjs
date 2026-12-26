@@ -4,7 +4,7 @@
 // no thinking. The page loads the replica of the client its world pins.
 //   node .local/bb1/check.mjs pictures   how long it takes to open, and pictures: above, camp, highway, town, beach, day and night, a phone
 //   node .local/bb1/check.mjs stay       eight Souls join at once and live there, two of them drive to the town and back; memory for 30 minutes, then a restart while everybody goes on
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -46,15 +46,15 @@ const now = (name) => { stage = name; say('--', name, JSON.stringify(Object.from
 
 // ------------------------------------------------------------ a browser place, a page
 const shut = async () => { await browser?.close().catch(() => {}); browser = null; try { await turn?.release?.(); } catch { /* gone */ } turn = null; };
-async function place(most = 460) {
-  await shut(); turn = await take({ who: 'BB1', run: process.env.LOOKS_RUN, say }); process.env.LOOKS_CARD = String(turn.card); browsersPath();
-  browser = await resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', env: { ...process.env }, args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl', '--enable-precise-memory-info'] });
+async function place(most = 460, timed = false) {
+  await shut(); turn = await take({ who: 'BB1', run: process.env.LOOKS_RUN, say, alone: timed }); process.env.LOOKS_CARD = String(turn.card); browsersPath();
+  browser = await resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', env: { ...process.env }, args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl', '--enable-precise-memory-info', ...(timed ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])] });
   const mine = turn, late = setTimeout(() => { if (turn === mine) { say('TIME IS UP in this browser place'); facts.timeUp = true; save(); void shut(); } }, most * 1000); late.unref();
 }
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, locale: 'en-US', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' };
 const misses = new Map(), missed = () => { const a = [...misses.values()], n = (f) => a.filter(f).length; return { addresses: a.length, ofTheStream: n((m) => m.stream), carryTheState: n((m) => m.state), servedLater: n((m) => m.later), neither: [...misses].filter(([, m]) => !(m.stream && m.state)).slice(0, 5).map(([u]) => plain(u)) }; };
 async function page(tag, ask, ctx = { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1, locale: 'en-US' }) {
-  const c = await browser.newContext(ctx), p = await c.newPage(), r = { tag, ask, errors: [], bad: [] };
+  const c = await browser.newContext(ctx); if (part === 'lamps') await c.addInitScript({ path: process.env.LOOKS_ROOT + '/bin/inpage.js' }); const p = await c.newPage(), r = { tag, ask, errors: [], bad: [] };
   p.on('console', (m) => { if (m.type() === 'error') r.errors.push(plain(m.text())); }); p.on('pageerror', (e) => r.errors.push(`pageerror: ${plain(e.stack ?? e)}`)); p.on('response', (q) => { const u = q.url(), gone = misses.get(u); if (gone && q.ok()) gone.later = true; if (q.status() === 404) { const m = misses.get(u) ?? { n: 0, state: true, later: false, stream: /\/views\/.*\/\d+$/.test(u) }; m.n++; m.state &&= !!q.headers()['x-souls-pointer']; misses.set(u, m); } if (q.status() >= 400) r.bad.push(`${q.status()} ${plain(q.url())}`); });
   const t = Date.now(); await p.goto(`${world.page}?weather=clear&${ask}`, { waitUntil: 'commit' });
   r.cardGoneMs = await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { timeout: 90_000, polling: 50 }).then(() => Date.now() - t, () => null);
@@ -143,6 +143,33 @@ async function night() {
     const v = await page(tag, `hour=${hour}`); await free(v.p); for (const [n, eye, at, far] of seen.filter(([n]) => which.test(n))) { if (!browser) break; await go(v.p, eye, at, far); await settle(v.p, 12_000, 2000); await go(v.p, eye, at, far); await sleep(500); await v.shot(n); const i = await info(v.p).catch(() => null); (facts.views ??= []).push([tag, n, i]); } await v.end(); }
   await shut(); await Promise.race([trip, sleep(300_000)]); step('memory', true, facts.memory[stage]);
 }
+/** Two worlds side by side, without and with the lamps: their exports, what the page takes to open and to draw each, by turns, and pictures at night. */
+const both = {};
+async function lamps() {
+  const run = (args, o) => new Promise((ok) => { const c = spawn(process.execPath, args, { ...o, stdio: ['ignore', 'pipe', 'pipe'] }); let text = '', err = ''; const late = setTimeout(() => c.kill('SIGKILL'), 120_000); c.stdout.on('data', (d) => { text += d; o.on?.(text); }); c.stderr.on('data', (d) => { err += d; }); c.on('close', (code) => { clearTimeout(late); ok({ code, text, err }); }); });
+  const seat = await import('../../tools/playtest/arena/new-engine/seat.mjs'), client = await seat.seatClient(), daemon = await import(join(client.src, 'daemon/client.mjs')), pkg = process.env.V2_REPLICA_PKG;
+  await Promise.all(['a', 'b'].map(async (k, i) => { await sleep(i * 4000); const t = Date.now();
+    both[k] = await startOldPage({ template: 'worlds/templates/mars-bombay-beach.json', facts: resolve(MADE, k, 'facts.json'), dir: join(scratch, `w-${k}`), pkg, bin, timeoutMs: 400_000, log: (l) => say(k, plain(l).slice(0, 120)) }); step(`world ${k} runs`, true, { s: Math.round((Date.now() - t) / 1000) }); }));
+  for (const k of ['a', 'b']) { // its creator's own export
+    const w = both[k].world, folder = join(scratch, `god-${k}`), home = join(folder, '.souls'); mkdirSync(folder, { recursive: true }); const env = seat.seatEnv(home, pkg);
+    const person = read(join(w.dir, 'creator-name')).trim() || 'Ada'; let asked = null;
+    const asking = run([client.pair, ...seat.pairArgs(w, 'creator'), '--creator', `creator-${read(join(w.dir, 'creator')).trim()}`], { cwd: folder, env, on: (t) => { asked ??= t.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve') ?? null; } });
+    for (let n = 0; n < 600 && !asked; n++) await sleep(100); if (!asked) throw new Error(`no code for the creator: ${plain(JSON.stringify(await asking))}`);
+    await fetch(new URL('/v1/pair/approve', w.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asked.code, confirm: true, test_person: person }) });
+    const id = seat.lastJson((await asking).text)?.soul; let a = null; for (let n = 0; n < 20; n++) { a = await daemon.call(home, id, { op: 'export', file: join(out, `${k}.world.json`) }, { pkg, ms: 120_000 }).catch((e) => ({ ok: false, why: plain(e) })); if (a.ok) break; await sleep(1500); }
+    step(`export ${k}`, a?.ok === true, { answer: plain(JSON.stringify(a)).slice(0, 160) }); await daemon.stopSoul(home, id).catch(() => null);
+  }
+  const V = { street: [[-1570, 1.8, 980], [-1570, 1.6, 1100]], above: [[-1290, 95, 1330], [-1540, 0, 1060], 4000], 'turn-off-town': [[-1770, 2, 398], [-1875, 1.5, 456], 4000], 'way-in': [[-1874, 1.8, 505], [-1871, 1.6, 640], 4000], 'avenue-a': [[-1870, 1.8, 845], [-1870, 1.6, 1000]], '2nd-street': [[-1690, 1.8, 925], [-1560, 1.8, 925]], cafe: [[-1562, 1.8, 916], [-1545, 2.2, 938]], 'turn-off-camp': [[-448, 2, -570], [-486, 1, -612], 4000], 'town-entry-above': [[-1800, 60, 330], [-1875, 0, 560], 4000] };
+  const at = async (v, n) => { const [eye, to, far] = V[n]; await go(v.p, eye, to, far); await settle(v.p, 9000, 1500); await go(v.p, eye, to, far); await sleep(400); };
+  const mid = (a, q = 0.5) => +(a.slice().sort((x, y) => x - y)[Math.floor(a.length * q)] ?? NaN).toFixed(2);
+  await place(330, true); facts.times = [];
+  for (const [n, k] of [['1', 'a'], ['1', 'b'], ['2', 'b'], ['2', 'a']]) { if (!browser) break; world = both[k]; const v = await page(`${k}${n}`, 'hour=22:30'); await free(v.p);
+    for (const at1 of ['street', 'above', 'turn-off-town']) { if (!browser) break; await at(v, at1); const r = await v.p.evaluate(() => window.__lookProof.time(240)).catch((e) => ({ why: plain(e) })), i = await info(v.p).catch(() => null);
+      const row = r.interval ? { k, n, at: at1, frameMs: mid(r.interval), frame95: mid(r.interval, 0.95), scriptMs: mid(r.cpu), cardMs: mid(r.gpu), tris: i?.tris, calls: i?.calls } : { k, n, at: at1, why: r.why }; facts.times.push(row); say('TIME', JSON.stringify(row)); save(); if (n === '1') await v.shot(at1); }
+    if (n === '2') for (const at1 of k === 'b' ? ['way-in', 'avenue-a', '2nd-street', 'cafe', 'turn-off-camp', 'town-entry-above'] : ['way-in', 'turn-off-camp']) { if (!browser) break; await at(v, at1); await v.shot(at1); }
+    await v.end(); }
+  await shut();
+}
 async function pictures() {
   await start(); for (const n of NAMES.slice(0, 3)) await soul(n); step('three Souls are in it', true);
   await place();
@@ -184,7 +211,7 @@ async function stay() {
   const again = []; going = false; await Promise.race([Promise.all(minds), sleep(60_000)]); for (const n of NAMES) again.push(`${n} ${did(await act(n, 'walk', '10,-10', '--wait'))}`); step('everybody can still walk', again.every((x) => / ok$/.test(x)), { again, commandsSince: Object.values(tally).reduce((a, b) => a + b, 0) - w0, memory: facts.memory[stage], tally });
 }
 
-let code = 0; const down = async () => { going = false; clearInterval(sampler); await shut(); for (const s of Object.values(seats)) await s.stop().catch(() => {}); const g = group; await world?.stop().catch((e) => say('stop', plain(e))); try { if (world) spawnSync('cp', ['-R', join(world.world.dir, 'logs'), join(out, 'world-logs')]); } catch { /* none */ } if (g && existsSync(`/sys/fs/cgroup${g}`)) spawnSync('systemctl', ['--user', 'stop', g.split('/').pop()]); spawnSync('rm', ['-rf', scratch]); };
+let code = 0; const down = async () => { going = false; clearInterval(sampler); await shut(); for (const s of Object.values(seats)) await s.stop().catch(() => {}); const g = group; for (const w of Object.values(both)) if (w !== world) await w.stop().catch((e) => say('stop', plain(e))); await world?.stop().catch((e) => say('stop', plain(e))); try { if (world) spawnSync('cp', ['-R', join(world.world.dir, 'logs'), join(out, 'world-logs')]); } catch { /* none */ } if (g && existsSync(`/sys/fs/cgroup${g}`)) spawnSync('systemctl', ['--user', 'stop', g.split('/').pop()]); spawnSync('rm', ['-rf', scratch]); };
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await down(); process.exit(143); });
-try { await ({ pictures, again, stay, ride, empty, night })[part](); } catch (e) { say('FAILED', plain(e.stack ?? e).slice(0, 300), String(e.stack ?? '').split('\n').slice(1, 5).join(' ').slice(0, 500)); facts.failed = plain(e); code = 1; } finally { save(); await down(); say('everything down', facts.steps.filter((s) => !s.ok).length, 'faults'); }
+try { await ({ pictures, again, stay, ride, empty, night, lamps })[part](); } catch (e) { say('FAILED', plain(e.stack ?? e).slice(0, 300), String(e.stack ?? '').split('\n').slice(1, 5).join(' ').slice(0, 500)); facts.failed = plain(e); code = 1; } finally { save(); await down(); say('everything down', facts.steps.filter((s) => !s.ok).length, 'faults'); }
 process.exit(code || Number(facts.steps.some((s) => !s.ok)));
