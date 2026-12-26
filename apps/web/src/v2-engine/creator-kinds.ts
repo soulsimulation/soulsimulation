@@ -283,6 +283,12 @@ export function wayOver<N extends { kind: string; line?: number[][]; lineWidth?:
   const k = side(0) + side(2) >= side(1) + side(3) ? 1 : 0, middle = (i: number) => [0, 1].map((d) => Math.round((c[i][d] + c[(i + 1) % 4][d]) / 2));
   return { ...n, line: [middle(k + 2 & 3), middle(k)], lineWidth: Math.round((side(k) + side(k + 2 & 3)) / 2) };
 }
+/** The width of a way laid over an area (`wayOver`) as its picture reads it: its def's `width`, between that field's least and
+ *  most. Not of one laid along a line: the client sends 2 m for each that names none, which would make every road narrow. */
+function wayWidth(def: StoredDef, w = 0): { width: number } {
+  const p = (def.params.width ?? {}) as { min?: number; max?: number };
+  return { width: Math.min(p.max ?? Infinity, Math.max(p.min ?? 0, mm(w))) };
+}
 const holds = (has: unknown, sent: unknown): boolean => has === sent || JSON.stringify(has ?? null) === JSON.stringify(sent ?? null);
 const same = (a: Uint8Array | undefined, b: Uint8Array) => a === b || (!!a && a.length === b.length && a.every((x, i) => x === b[i]));
 /** A thing's state as its def's picture reads it, from its node's fields: plain values only (a timed value's is read
@@ -756,14 +762,14 @@ export class CreatorKinds {
       // imported one is (stream-scene.ts), with no pose of its own; by the world's own roads' def, else the library's
       const way = own || isBody(n) ? n : wayOver(n), shaped = own || isBody(n) ? undefined : placedDef(n.kind, way), shape = shaped ? shapeOf(shaped, way) : null;
       if (shaped && shape) {
-        const ref = old ?? shaped.ref, key = JSON.stringify([ref, shape, tint ?? null]), send = !old && need(shaped);
+        const ref = old ?? shaped.ref, params = way === n ? undefined : wayWidth(shaped, way.lineWidth), key = JSON.stringify([ref, shape, tint ?? null, params ?? null]), send = !old && need(shaped);
         live.add(eid);
         const e = m.entities.get(eid);
-        if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds(e.state?.tint, tint) && !send) return;
+        if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds((e as Json).params, params) && holds(e.state?.tint, tint) && !send) return;
         if (send) give(shaped);
         // #8371: what its kind says it is as ground cover (the content kind's entry), for the page's ground cover
         const fact = KIND_COVER[plain(n.kind)];
-        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(tint !== undefined ? { state: { tint } } : {}), ...(fact ? { cover: fact } : {}) });
+        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(params ? { params } : {}), ...(tint !== undefined ? { state: { tint } } : {}), ...(fact ? { cover: fact } : {}) });
         this.sent.set(eid, key);
         return;
       }

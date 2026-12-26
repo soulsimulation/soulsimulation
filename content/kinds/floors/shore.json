@@ -5,11 +5,10 @@
   "geometry": {"bounds_mm":[20000,300,20000]},
   "looks": { "model": "look:shore", "shape": {
     "shapes": [
-      {"kind": "box", "at": [0, 40, -4000], "size": [20000, 80, 12000], "tint": "sand", "material": "sand"},
-      {"kind": "box", "at": [0, 25, 3000], "size": [20000, 50, 2000], "tint": "wet", "material": "sand"},
-      {"kind": "box", "at": [0, 20, 7000], "size": [20000, 40, 6000], "tint": "water"}
+      {"kind": "box", "at": [0, 40, -1500], "size": [20000, 80, 17000], "tint": "sand", "material": "sand"},
+      {"kind": "box", "at": [0, 25, 8500], "size": [20000, 50, 3000], "tint": "wet", "material": "sand"}
     ],
-    "round": 10, "palette": {"sand": "#d9bf86", "wet": "#b59a68", "water": "#4f86a6"}, "tags": ["ground", "sand", "water"] } },
+    "round": 10, "palette": {"sand": "#d9bf86", "wet": "#b59a68"}, "tags": ["ground", "sand"] } },
   "text": {
     "card": "The beach or stony edge of a lake or pond, down to the water.",
     "ground": "ground",

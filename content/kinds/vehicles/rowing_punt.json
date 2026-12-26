@@ -55,6 +55,7 @@
         360,
         0
       ],
+      "yaw_mdeg": 90000,
       "stand": "plank"
     },
     "rider_b": {
@@ -66,6 +67,7 @@
         360,
         0
       ],
+      "yaw_mdeg": 90000,
       "stand": "plank"
     }
   },
