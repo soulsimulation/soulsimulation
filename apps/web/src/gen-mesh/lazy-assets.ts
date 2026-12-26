@@ -5,7 +5,7 @@
 //     loading bar expects only those;
 //   - after arrival, GLBs load two asset SHAs at a time through attachment: what looks largest from the camera first, what
 //     is out of view later (loadRank, #10212); after a short delay, small far ones join the same queue so the complete
-//     world fills in;
+//     world fills in; the files that come next are downloaded meanwhile (AHEAD, #10877);
 //   - `?shot` pages (god `look`, thumbnails) and `?assets=eager` load everything at once, as before.
 //   - what a creator placed since the world began comes just after that snapshot: planLate plans what the first view shows
 //     of it, and the card waits for it a little longer (#10759);
@@ -43,6 +43,16 @@ export const LIGHT_FIRST = LAZY && !PHONE && qs.get('loadorder') !== 'near';
 /** `?loadorder=near`: by distance, as before (comparison only). */
 const BY_SIZE = qs.get('loadorder') !== 'near';
 
+/** #10877: the two places are for unpacking and adding; the small files among the next ones in the same order are downloaded meanwhile, unopened. For a small
+ *  file waits for nearly nothing but the server's answer: 90 models of a camp (5 kB the middle one) took 0.2 s each and 9.5 s in all, 0.18 of each that answer.
+ *  A larger one waits for its place without its bytes: it would share the line with what is in view, and that stood later (a world of 60 MB: the
+ *  third model after 8 to 11 s instead of 2 to 3). A phone's thin line stays with the two. `?loadahead=0`: none (comparison). */
+const AHEAD = PHONE ? 0 : Math.max(0, Number(qs.get('loadahead') ?? 6)), SMALL_BYTES = 128e3;
+/** Downloads a file that has to wait for its place, and says how large it is as soon as it knows. The undo lets go of it (nothing, once its load has taken
+ *  it); null when there is nothing to download. */
+export type FetchEarly = (sha: string, size: (bytes: number) => void) => (() => void) | null;
+export const early: { fetch: FetchEarly | null } = { fetch: null };   // gltf-assets.ts says how
+
 type LoadPriority = readonly [tier: number, rank: number];
 type QueuedLoad = { start: () => unknown | Promise<unknown>; priority: () => LoadPriority | null };
 /** One slot per asset SHA, held until every waiting copy has finished attaching (or failed). Priorities are read when
@@ -52,40 +62,68 @@ export class DeferredLoadQueue {
   private active = new Map<string, object>();
   private scheduled = false;
   private parallel: number;
-  constructor(parallel = BACKGROUND_PARALLEL) { this.parallel = parallel; }
+  /** Files downloaded before their place is free, each with its undo; and how large files are, as far as anybody has said. */
+  private ahead = new Map<string, () => void>();
+  private sizes = new Map<string, number>();
+  private files: number; private fetch: FetchEarly;
+  constructor(parallel = BACKGROUND_PARALLEL, files = 0, fetch: FetchEarly = () => null) { this.parallel = parallel; this.files = files; this.fetch = fetch; }
   add(sha: string, load: QueuedLoad): () => void {
     let copies = this.pending.get(sha); if (!copies) this.pending.set(sha, (copies = new Set()));
     copies.add(load);
-    return () => { const list = this.pending.get(sha); list?.delete(load); if (!list?.size) this.pending.delete(sha); };
+    return () => { const list = this.pending.get(sha); list?.delete(load); if (!list?.size) { this.pending.delete(sha); this.drop(sha); } };
   }
   stats() { return { pending: this.pending.size, active: this.active.size }; }
   /** A viewer remount abandons its old jobs even if a terminated decode worker never settles its promise. */
-  reset() { this.pending.clear(); this.active.clear(); }
+  reset(sizes: Record<string, number> = {}) { this.pending.clear(); this.active.clear(); for (const sha of [...this.ahead.keys()]) this.drop(sha); for (const sha in sizes) this.sizes.set(sha, sizes[sha]); }
+  /** What is downloaded, or under way, before its place is free. */
+  held() { let bytes = 0; for (const sha of this.ahead.keys()) bytes += this.sizes.get(sha) ?? 0; return { files: this.ahead.size, bytes }; }
+  private drop(sha: string) { const undo = this.ahead.get(sha); this.ahead.delete(sha); undo?.(); }
+  /** What waits and may load now, the first first. */
+  private next(): string[] {
+    const list: [sha: string, rank: LoadPriority][] = [];
+    for (const [sha, copies] of this.pending) {
+      if (this.active.has(sha)) continue;
+      let rank: LoadPriority | null = null;
+      for (const load of copies) { const p = load.priority(); if (p && (!rank || p[0] < rank[0] || p[0] === rank[0] && p[1] < rank[1])) rank = p; }
+      if (rank) list.push([sha, rank]);
+    }
+    return list.sort(([, a], [, b]) => a[0] - b[0] || a[1] - b[1]).map(([sha]) => sha);
+  }
+  /** `next`: what waits after the places are given out. A file goes again only when it is far from its turn (the camera has moved on), not when two
+   *  neighbours change places. */
+  private fetchAhead(next: string[]) {
+    const soon = new Set(next.slice(0, 2 * this.files));
+    for (const sha of [...this.ahead.keys()]) if (!soon.has(sha)) this.drop(sha);
+    for (const sha of next.slice(0, this.files)) {
+      if (this.ahead.size >= this.files) return;
+      if (this.ahead.has(sha) || (this.sizes.get(sha) ?? 0) > SMALL_BYTES) continue;
+      const undo = this.fetch(sha, (bytes) => { this.sizes.set(sha, Math.max(bytes, this.sizes.get(sha) ?? 0)); if (bytes > SMALL_BYTES) this.drop(sha); });   // nobody had said how large
+      if (undo) this.ahead.set(sha, undo);
+    }
+  }
   pump() {
     if (this.scheduled) return;
     this.scheduled = true;
     // Collect this frame's hooks before ranking: traversal order is not distance order.
     queueMicrotask(() => {
       this.scheduled = false;
-      while (this.active.size < this.parallel) {
-        let best: string | null = null, rank: LoadPriority | null = null;
-        for (const [sha, copies] of this.pending) for (const load of copies) {
-          if (this.active.has(sha)) continue;
-          const p = load.priority();
-          if (p && (!rank || p[0] < rank[0] || p[0] === rank[0] && p[1] < rank[1])) { best = sha; rank = p; }
-        }
-        if (best === null) break;
-        const sha = best, copies = this.pending.get(sha)!, token = {}; this.pending.delete(sha); this.active.set(sha, token);
+      if (this.active.size >= this.parallel) return;
+      const next = this.next();
+      while (this.active.size < this.parallel && next.length) {
+        const sha = next.shift()!, copies = this.pending.get(sha)!, token = {}; this.pending.delete(sha); this.active.set(sha, token);
+        const undo = this.ahead.get(sha); this.ahead.delete(sha);   // its load takes what is downloaded
         void Promise.allSettled([...copies].map((load) => Promise.resolve().then(load.start))).then(() => {
+          undo?.();   // or did not (the thing went away meanwhile)
           // An abandoned generation may finish after a new job for the same SHA has already claimed this slot.
           if (this.active.get(sha) !== token) return;
           this.active.delete(sha); this.pump();
         });
       }
+      this.fetchAhead(next);
     });
   }
 }
-const loadQueue = new DeferredLoadQueue();
+const loadQueue = new DeferredLoadQueue(BACKGROUND_PARALLEL, AHEAD, (sha, size) => early.fetch?.(sha, size) ?? null);
 let backgroundReady = false;
 const inFlight = new Set<Promise<unknown>>();
 
@@ -105,7 +143,7 @@ const shasOf = (d: StoredDef | undefined, distance = 0, scale = 1) => { const a 
 /** Choose the eager GLBs for a snapshot: nearest-first to `centre` until EAGER_BYTES. Returns the loading bar's sizes. */
 export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string, number> }, defOf: (ref: string) => StoredDef | undefined, posOf: (e: Entity) => [number, number] | null, centre: [number, number] = [0, 0], eye?: [number, number], seen?: (e: Entity) => boolean): Record<string, number> {
   // Called once by a new entity layer, before its holders are built. Old loader/worker promises do not own its slots.
-  loadQueue.reset(); waiting.clear(); inFlight.clear(); started.clear(); stands.clear(); backgroundReady = false; lateLeft.clear(); lateUntil = Infinity; plannedBytes = 0;
+  loadQueue.reset(snap.assetBytes); waiting.clear(); inFlight.clear(); started.clear(); stands.clear(); backgroundReady = false; lateLeft.clear(); lateUntil = Infinity; plannedBytes = 0;
   if (background) { clearTimeout(background); background = null; }
   // lane PERF: with the arrival eye known, rank by how big a thing looks from it: distance from the eye over the thing's
   // size, for things in front (a 60° half-cone towards the centre); things behind the camera come last. Measured on
@@ -282,4 +320,4 @@ function scheduleBackground() {
 export function noteDeferred() { if (LAZY && !background) scheduleBackground(); }
 
 /** Probe settling must include the complete deferred corpus, not a temporary plateau in triangle count. */
-if (typeof window !== 'undefined') (window as unknown as { __soulsLoadQueueStats?: unknown }).__soulsLoadQueueStats = () => ({ enabled: QUEUED, pending: waiting.size, activeCopies: inFlight.size, active: loadQueue.stats().active });
+if (typeof window !== 'undefined') (window as unknown as { __soulsLoadQueueStats?: unknown }).__soulsLoadQueueStats = () => ({ enabled: QUEUED, pending: waiting.size, activeCopies: inFlight.size, active: loadQueue.stats().active, ahead: loadQueue.held() });
