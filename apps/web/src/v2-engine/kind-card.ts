@@ -11,19 +11,23 @@ export type KindCard = [card: string, ...words: [name: string, n: number][]];
  *  words are in the stream, but nobody who looks at it sees them, so the card does not say them. */
 const OPEN = new Set(['sign', 'signage', 'sign-text', 'board', 'notice', 'note', 'poster', 'page']);
 
-/** What the build keeps of a content kind's entry for the card (vite.config.ts `kindBounds`), or null: no line. */
+/** Whether a look with these tags is one of them. */
+export const isSign = (tags: unknown): boolean => Array.isArray(tags) && tags.some((t) => OPEN.has(String(t)));
+
+/** What the build keeps of a content kind's entry for the card (vite.config.ts `kindBounds`), or null: no line and no words.
+ *  The line is the entry's own (`card.text` names it among its words). */
 export function kindCard(entry: unknown): KindCard | null {
-  const e = obj(entry), card = obj(e?.text)?.card;
-  if (typeof card !== 'string' || !card.trim()) return null;
-  const shape = obj(obj(e!.looks)?.shape), state = obj(e!.state) ?? {}, words = new Map<string, number>();
+  const e = obj(entry), line = obj(e?.text)?.[String(obj(e?.card)?.text ?? 'card')], card = typeof line === 'string' ? line.trim() : '';
+  const shape = obj(obj(e?.looks)?.shape), faces = Array.isArray(shape?.faces) ? shape.faces : [], state = obj(e?.state) ?? {}, words = new Map<string, number>();
   const field = (k: unknown) => { const f = typeof k === 'string' ? obj(state[k]) : null; return f?.type === 'text' && typeof f.n === 'number' && obj(f.audience)?.rule === 'everyone' ? f.n : 0; };
   // a face shows a field, one slide of it, what the thing it follows says (else its own), or a live board's lines
-  for (const f of Array.isArray(shape?.faces) ? shape.faces : []) {
+  for (const f of faces) {
     const shows = obj(f)?.shows, s = obj(shows);
     if (s && obj(s.board)) words.set('board', 0);
     else if (s && typeof s.link === 'string') words.set(`${s.link}.${String(s.field)}`, field(s.else));
     else { const k = s ? s.field : shows, n = field(k); if (n) words.set(String(k), n); }
   }
-  if (Array.isArray(shape?.tags) && shape.tags.some((t) => OPEN.has(String(t)))) for (const k of Object.keys(state)) { const n = field(k); if (n && ![...words.values()].includes(n)) words.set(k, n); }
-  return [card, ...words];
+  // a sign with no face says all its words fields; one with faces says what they show, and keeps the rest (a quiz's answer)
+  if (!faces.length && isSign(shape?.tags)) for (const k of Object.keys(state)) { const n = field(k); if (n) words.set(k, n); }
+  return card || words.size ? [card, ...words] : null;
 }

@@ -8,13 +8,16 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { EntityInstancer } from '../src/EntityInstancer.ts';
 import { WorldHover, type HoverTarget } from '../src/WorldHover.ts';
+import { CLICK_PIVOT_DELAY_MS, WorldRtsCamera } from '../src/WorldRtsCamera.ts';
+import { WorldTouchFree } from '../src/touch/WorldTouchFree.ts';
+import { showThingIn, type Panel } from '../src/thing-panel.ts';
 import { ThingCard } from '../src/ThingCard.tsx';
 import { InstanceOrder, drawOrder } from '../src/InstanceOrder.ts';
 import { forgetText, showWords } from '../src/gen-mesh/kits/slide.ts';
 import { CreatorKinds } from '../src/v2-engine/creator-kinds.ts';
 import { entityId } from '../src/v2-engine/entity-id.ts';
 import { kindCard, type KindCard } from '../src/v2-engine/kind-card.ts';
-import { cutWords, thingFacts, thingName, thingNode, type DrawnThing, type ThingNode } from '../src/v2-engine/thing-facts.ts';
+import { cutWords, plainLines, thingFacts, thingName, thingNode, thingTarget, type DrawnThing, type ThingNode } from '../src/v2-engine/thing-facts.ts';
 
 const KINDS = new URL('../../../content/kinds/', import.meta.url), CARDS: Record<string, KindCard> = {};
 for (const family of readdirSync(KINDS)) for (const f of readdirSync(new URL(`${family}/`, KINDS))) {
@@ -34,7 +37,7 @@ function page(t: { after(f: () => void): void }, root: THREE.Object3D, things: R
   const g = globalThis as { document?: unknown }, before = g.document; g.document = { createElement: part }; t.after(() => { g.document = before; });
   const canvas = { ...part(), parentElement: part(), getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) } as unknown as HTMLCanvasElement;
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500); camera.position.set(...(o.eye ?? [0, 1, 10])); camera.updateMatrixWorld(true); root.updateMatrixWorld(true);
-  const hover = new WorldHover(canvas, camera, { scene: () => root, roots: () => [root], places: () => [], available: () => true, inspect() {}, copy: o.copy ? (m, i) => o.copy!.idAt(m, i) : undefined,
+  const hover = new WorldHover(canvas, camera, { scene: () => root, roots: () => [root], places: () => [], available: () => true, inspect() {}, copy: o.copy ? (m, i) => o.copy!.copyAt(m, i) : undefined,
     entity: (id) => (o.souls?.includes(id) ? { kind: 'soul', id, name: id, point: new THREE.Vector3() } : things[id] ? { kind: 'object', id, name: id, point: new THREE.Vector3(...things[id]), card: true } : null) });
   /** What is under a point of the world. */
   const at = (x: number, y: number, z: number): HoverTarget | null => { camera.updateMatrixWorld(true); const p = new THREE.Vector3(x, y, z).project(camera); return hover.pick((p.x + 1) * 500, (1 - p.y) * 500); };
@@ -52,7 +55,7 @@ test('a chair among copies drawn together answers as itself, by either part, aft
   for (let i = 0; i < 12; i++) set(`e_chair${i}`, i - 6);   // more than a pool's first eight: its meshes are made again
   set('e_stool', 8, 'stool');
   const { at: under } = page(t, root, at, { copy: copies, eye: [0, 3, 12] });
-  for (const id of Object.keys(at)) for (const y of [0.5, 1]) { const hit = under(at[id][0], y, y === 0.5 ? 0.2 : -0.15); assert.equal(hit?.id, id, `${id} at ${y}`); assert.equal(hit!.markerPoint!.x, at[id][0]); assert.ok(hit!.radius < 1, 'its own size, not the whole pool\'s'); }
+  for (const id of Object.keys(at)) for (const y of [0.5, 1]) { const hit = under(at[id][0], y, y === 0.5 ? 0.2 : -0.15); assert.equal(hit?.id, id, `${id} at ${y}`); assert.equal(hit!.markerPoint!.x, at[id][0]); assert.ok(Math.abs(hit!.radius - Math.hypot(0.5, 0.7, 0.5) / 2) < 0.01, 'the size of the whole chair, not of the part or the pool'); }
   copies.remove('chair', 'e_chair3'); set('e_new', 9); copies.updateBounds(); // as before each frame
   assert.equal(under(-3, 0.5, 0.2), null, 'taken away'); assert.equal(under(9, 0.5, 0.2)?.id, 'e_new'); assert.equal(under(-2, 0.5, 0.2)?.id, 'e_chair4');
 });
@@ -63,11 +66,11 @@ test('copies the look draws back to front, each in another place of the mesh tha
   copies.ensure('chair', proto);
   for (let i = 0; i < 5; i++) { at[`e_chair${i}`] = [i - 2, 0, -i]; copies.set('chair', `e_chair${i}`, new THREE.Vector3(i - 2, 0, -i), 0, 1); }
   drawOrder.eye.set(0, 3, 12); copies.updateBounds();
-  const pool = [...copies.placed()][0], places = [...pool.slots.values()].map((_, i) => copies.idAt(pool.meshes[0], i));
+  const pool = [...copies.placed()][0], places = [...pool.slots.values()].map((_, i) => copies.copyAt(pool.meshes[0], i)?.id);
   assert.notDeepEqual(places, [...pool.slots.keys()], 'the order did change'); assert.deepEqual([...places].sort(), [...pool.slots.keys()].sort());
   const { at: under } = page(t, root, at, { copy: copies, eye: [0, 3, 12] });
   for (const [id, p] of Object.entries(at)) assert.equal(under(p[0], 0.5, p[2] + 0.2)?.id, id);
-  assert.equal(copies.idAt(new THREE.Mesh(), 0), null); assert.equal(copies.idAt(pool.meshes[0], 7), null, 'an empty place');
+  assert.equal(copies.copyAt(new THREE.Mesh(), 0), null); assert.equal(copies.copyAt(pool.meshes[0], 7), null, 'an empty place');
 });
 
 test('glass does not keep a click from the Soul or the thing behind it; with nothing behind, the glass itself answers', (t) => {
@@ -83,6 +86,62 @@ test('inside a house its walls are only what is round you; what stands in it ans
   const things = { e_house: [0, 0, 0], e_table: [0, 0, 0] } as Record<string, [number, number, number]>, { at, camera } = page(t, root, things, { eye: [0, 1.6, 3] });
   assert.equal(at(3, 2, -4), null); assert.equal(at(0, 0.8, 0.5)?.id, 'e_table');
   camera.position.set(0, 1.6, 30); assert.equal(at(0, 1, 4)?.id, 'e_house');
+});
+
+/** A page with a house, its camera, its touch gestures and a card that covers the whole view once it is open (a phone's sheet
+ *  under a thumb): what it covers never reaches the canvas. `up` is what LiveWorld does as a click ends. */
+function clicks(t: { after(f: () => void): void }) {
+  const g = globalThis as { document?: unknown }, before = g.document; g.document = { createElement: part };
+  const win = new EventTarget(), doc = Object.assign(new EventTarget(), { defaultView: win, activeElement: null, hidden: false, querySelector: () => null });
+  const canvas = Object.assign(new EventTarget(), { ownerDocument: doc, style: {}, parentElement: part(), focus() {}, setPointerCapture() {}, hasPointerCapture: () => false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 800 }) }) as unknown as HTMLCanvasElement;
+  const scene = new THREE.Scene(); scene.add(new THREE.Mesh(new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), mat()), box('e_house', 0, 3, 0, [8, 6, 8])); scene.updateMatrixWorld(true);
+  const camera = new THREE.PerspectiveCamera(50, 0.5, 0.1, 2000), controls = Object.assign(new THREE.EventDispatcher(), { target: new THREE.Vector3(0, 0, 0), maxPolarAngle: Math.PI });
+  camera.position.set(0, 25, 60); camera.lookAt(controls.target); camera.updateMatrixWorld(true);
+  const rts = new WorldRtsCamera(canvas, camera, { controls: () => controls as never, mode: () => 'manual', takeOver() {}, scene: () => scene, pickRoots: () => [scene], extent: () => null, home() {} });
+  const touch = new WorldTouchFree(canvas, { ownerDocument: doc } as unknown as HTMLElement, { camera: rts, free: () => true, soulAt: () => false }), opened: string[] = [];
+  const hover = new WorldHover(canvas, camera, { scene: () => scene, roots: () => [scene], places: () => [], available: () => true, inspect: (x) => { opened.push(x.id); }, entity: (id) => (id === 'e_house' ? { kind: 'object', id, name: 'House', point: new THREE.Vector3(), card: true } : null) });
+  t.after(() => { hover.dispose(); rts.dispose(); g.document = before; });
+  let flights = 0, finger = 0; for (const f of ['flyTo', 'flyToShot'] as const) { const was = rts[f].bind(rts) as (...a: unknown[]) => void; (rts as unknown as Record<string, unknown>)[f] = (...a: unknown[]) => { flights++; was(...a); }; }
+  const fire = (type: string, e: object) => { if (opened.length) return; const make = () => Object.assign(new Event(type, { cancelable: true }), { clientX: 200, clientY: 380, button: 0, buttons: 0, ...e }); canvas.dispatchEvent(make()); if (type !== 'dblclick') doc.dispatchEvent(make()); };
+  const press = (pointerType: 'mouse' | 'touch') => {
+    const e = { pointerType, pointerId: pointerType === 'touch' ? ++finger : 1, isPrimary: true }; fire('pointerdown', e); if (opened.length) return;
+    if (!touch.consumed(e.pointerId)) { const x = hover.pick(200, 380); assert.equal(x?.id, 'e_house'); hover.click(x!); rts.clickPivot({ clientX: 200, clientY: 380, pointerType }); }
+    fire('pointerup', e);
+  };
+  return { press, fire, opened, flights: () => flights };
+}
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('one click or tap on a thing opens its card, once the time for a second one is over', async (t) => {
+  for (const by of ['mouse', 'touch'] as const) { const p = clicks(t); p.press(by); assert.deepEqual(p.opened, [], 'not at once'); await wait(CLICK_PIVOT_DELAY_MS + 40); assert.deepEqual(p.opened, ['e_house'], by); assert.equal(p.flights(), 0); }
+});
+
+test('a double-click on a computer and a double-tap on a phone fly there as before, and leave no card open', async (t) => {
+  const computer = clicks(t); computer.press('mouse'); await wait(80); computer.press('mouse'); computer.fire('dblclick', {}); assert.equal(computer.flights(), 1);
+  const phone = clicks(t); phone.press('touch'); await wait(80); phone.press('touch'); assert.equal(phone.flights(), 1);
+  await wait(CLICK_PIVOT_DELAY_MS + 40); assert.deepEqual([computer.opened, phone.opened], [[], []]);
+});
+
+test('the mouse passing over shows the name and ring of a chair, of a sign and of what can be used, not of a house; a click finds all', (t) => {
+  const g = globalThis as { document?: unknown }, before = g.document; g.document = { createElement: part }; t.after(() => { g.document = before; });
+  const canvas = Object.assign(new EventTarget(), { style: {}, parentElement: part(), getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) }) as unknown as HTMLCanvasElement, camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500); camera.position.set(0, 0, 30); camera.updateMatrixWorld(true);
+  const root = new THREE.Group(), marked = new Set(['e_sign', 'e_stage']); root.add(box('e_house', -6, 0, 0, [4, 4, 4]), box('e_sign', 0, 0, 0, [5, 3, 0.2]), box('e_stage', 6, 0, 0, [5, 1, 5]), box('e_chair', 0, 6, 0, [0.6, 1, 0.6])); root.updateMatrixWorld(true);
+  const hover = new WorldHover(canvas, camera, { scene: () => root, roots: () => [root], places: () => [], available: () => true, inspect() {}, entity: (id) => (id.startsWith('e_') ? { kind: 'object', id, name: id, point: new THREE.Vector3(), card: true, marked: marked.has(id) } : null) });
+  let now = 0; for (const o of [...root.children]) {
+    const p = o.position.clone().project(camera), e = { clientX: (p.x + 1) * 500, clientY: (1 - p.y) * 500, buttons: 0 }, id = o.userData.entity as string; assert.equal(hover.pick(e.clientX, e.clientY)?.id, id);
+    canvas.dispatchEvent(Object.assign(new Event('pointermove'), e)); for (let i = 0; i < 50; i++) hover.update((now += 40)); assert.equal(hover.marker.visible, id !== 'e_house', id);
+  }
+  hover.dispose();
+  const w = world(node('n1', 'eden:stage@1'), node('n2', 'core:x@1', { fields: { 27: 'eden:swings@2' } }), node('n3', 'eden:house@1')), places = { 'eden:stage': [1], 'eden:swings': [1] };
+  assert.deepEqual(['n1', 'n2', 'n3'].map((n) => thingTarget(entityId(n), w, null, places)!.marked), [true, true, false]);
+  assert.equal(thingTarget(entityId('n3'), w, { def: { form: 'point', tags: ['banner', 'sign-text'] } }, places)!.marked, true, 'a sign as it is drawn'); assert.equal(thingTarget(entityId('n3'), w, { def: { form: 'path' } }, places), null, 'a road');
+});
+
+test('a thing\'s card gives the Soul\'s card its place back, and leaves the account tools alone', () => {
+  const shut: Panel = { tab: 'watch', open: false, thing: null, over: false }, soul = { ...shut, open: true }, on = showThingIn(soul, 'e_1', true);
+  assert.deepEqual(on, { tab: 'watch', open: true, thing: 'e_1', over: true }); assert.deepEqual(showThingIn(showThingIn(on, 'e_2', true), null, true), soul, 'also after a second thing');
+  assert.deepEqual(showThingIn(on, null, false), shut, 'the Soul is no longer chosen'); assert.deepEqual(showThingIn(showThingIn(shut, 'e_1', true), null, true), shut, 'a followed Soul whose card was shut');
+  const account = { ...soul, tab: 'my soul' }; assert.equal(showThingIn(account, 'e_1', true), account); assert.equal(showThingIn(soul, null, true), soul);
 });
 
 // --- What the card says ---------------------------------------------------------------------------------------------------
@@ -119,6 +178,8 @@ test('a sign\'s words: the stream\'s in full, what a screen shows now, else thos
   assert.equal(facts(node('b2', 'eden:pin_board@1'), printed)!.words, 'NOTICES\nMarket on Friday');
   assert.equal(facts(node('b3', 'eden:chalkboard@1'), { ...printed, state: { text: '', blank: true } })!.words, undefined, 'wiped');
   const tv = node('tv', 'eden:television@1', { texts: { 29: 'its own' } }), id = entityId('tv'); showWords(id, 'follows.slide', 'Tides\nTwice a day'); assert.equal(facts(tv)!.words, 'Tides\nTwice a day'); forgetText(id); assert.equal(facts(tv)!.words, 'its own');
+  showWords(id, 'follows.slide', null); assert.equal(facts(tv)!.words, undefined, 'dark: not its own old words'); forgetText(id);
+  const b2 = entityId('b2'); showWords(b2, 'words', null); assert.equal(thingFacts(b2, { 'eden:pin_board': ['A board.', ['words', 28]] }, world(node('b2', 'eden:pin_board@1')), printed, none)!.words, 'NOTICES\nMarket on Friday', 'a painted sign shows its print, whatever its empty field says'); forgetText(b2);
   assert.equal(facts(node('f1', 'eden:picture_frame@1', { texts: { 28: '/v1/media/1.webp', 29: 'The pond', 30: 'Ivo' } }))!.words, 'The pond\nIvo', 'an address is no words');
 });
 
@@ -127,6 +188,18 @@ test('no card for a body, a frame, an area, the ground, something gone or an id 
   for (const x of n.slice(0, 4)) assert.equal(thingNode(entityId(x.id), w), null, x.id);
   assert.equal(thingNode(entityId('c'), w)?.id, 'c'); assert.equal(thingNode('Mesh_12', w), null); assert.equal(thingNode(entityId('c'), null), null);
   w.set('late', node('late', 'eden:chair@1')); assert.equal(thingNode(entityId('late'), w)?.id, 'late'); w.delete('late'); assert.equal(thingNode(entityId('late'), w), null);
+});
+
+test('a kind\'s line has the key its entry names; a face says what it shows and keeps the rest of its thing\'s words', () => {
+  const text = (n: number) => ({ n, type: 'text', audience: { rule: 'everyone' } }), state = { question: text(28), answer: text(29), hidden: { ...text(30), audience: { rule: 'linked', link: 'x' } } };
+  const quiz = (faces: unknown[]) => ({ card: { text: 'about' }, text: { about: 'A quiz sign.' }, state, looks: { shape: { tags: ['sign'], faces } } });
+  assert.deepEqual(kindCard(quiz([{ shows: 'question' }])), ['A quiz sign.', ['question', 28]]);
+  assert.deepEqual(kindCard(quiz([])), ['A quiz sign.', ['question', 28], ['answer', 29]], 'no face: a sign\'s words, but never one that is not for everyone');
+  assert.deepEqual(kindCard({ ...quiz([{ shows: 'question' }]), text: {} }), ['', ['question', 28]], 'no line: its words still'); assert.equal(kindCard({ text: { about: 'x' } }), null);
+});
+
+test('marks nobody sees are taken out of people\'s words, the emoji\'s own stay', () => {
+  assert.equal(plainLines('a\u061cb\u00adc\u2060\u2064d\u{e0041}e\u202ef\u200bg\u3164h\u0007'), 'abcdefgh'); assert.equal(plainLines('I ❤️ it'), 'I ❤️ it');
 });
 
 // --- The card -------------------------------------------------------------------------------------------------------------

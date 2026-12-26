@@ -28,6 +28,7 @@ import {VisitorWelcome} from './VisitorWelcome.tsx';
 import { LiveWorld } from './LiveWorld.tsx';
 import { SoulFocus } from './SoulFocus.tsx';
 import { ThingCard } from './ThingCard.tsx';
+import { showThingIn, type Panel } from './thing-panel.ts';
 import {StrangerLine,awakeCount} from './StrangerLine.tsx';
 import {approvedMe,authIdentity} from './auth-projection.ts';
 import { useViewerInsets, ViewerFrame } from './ViewerFrame.tsx';
@@ -156,9 +157,11 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
     setPanelOpen(true);
   }, []);
   // A thing a visitor clicked, by its entity: its card stands in the Soul's place. The Soul chosen or followed stays so.
-  const [thing, setThing] = useState<string | null>(null), thingRef = useRef<string | null>(null); thingRef.current = thing;
+  const [thing, setThing] = useState<string | null>(null), panelNow = useRef<Panel & { soul: boolean }>({ tab, open: panelOpen, thing, over: false, soul: !!selected });
+  panelNow.current = { tab, open: panelOpen, thing, over: panelNow.current.over, soul: !!selected };
   const showThing = useCallback((entity: string | null) => {
-    if (entity) { setThing(entity); setTab('watch'); revealPanel(); } else if (thingRef.current) { setThing(null); setPanelOpen(false); }
+    const now = panelNow.current, next = showThingIn(now, entity, now.soul); if (next === now) return;
+    now.over = next.over; setThing(next.thing); setTab(next.tab as Tab); if (next.open) revealPanel(); else setPanelOpen(false);
   }, [revealPanel]);
   useEffect(() => { if (selected) setThing(null); }, [selected]);
   useEffect(() => { if (!panelOpen) setThing(null); }, [panelOpen]);
@@ -293,7 +296,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
         return showing?<SoulChip kind="broadcast" name={showing.name} follow={()=>{viewerHandle?.flyToSoul?.(showing.id,{chip:true});}}/>:null;
       })()}
       <aside id="soul-panel" tabIndex={-1} className="human-panel" hidden={advanced || !panelOpen || tab === 'my soul'} aria-label={thing ? 'Selected thing' : 'Selected Soul'}>
-        <button className="panel-close" aria-label="Close panel" title="Close" onClick={() => setPanelOpen(false)}>×</button>
+        <button className="panel-close" aria-label="Close panel" title="Close" onClick={() => thing ? showThing(null) : setPanelOpen(false)}>×</button>
         {thing&&<ThingCard key={thing} id={thing} past={!!past}/>}
         {lessonOpen&&localClassroomPresentation&&<ClassroomPresentation worldId={localClassroomPresentation.worldId} screenEntityId={localClassroomPresentation.screenEntityId} index={lessonIndex} onSelect={setLessonIndex}/>}
         {pairCode&&<button onClick={()=>{setAdvanced(false);setTab('my soul');revealPanel();}}>Finish assistant approval</button>}

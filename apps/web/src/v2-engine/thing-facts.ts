@@ -5,19 +5,20 @@
 // description and words are people's own: plain text, never markup, a link or an address to load.
 import { buildNodes, isThing, shortKind, type BuildNode } from './creator-build.ts';
 import { liveKinds } from './creator-kinds.ts';
-import { kindCard, type KindCard } from './kind-card.ts';
+import { isSign, kindCard, type KindCard } from './kind-card.ts';
 import { entityId } from './entity-id.ts';
-import { KIND_CARDS_URL } from './source/kind-bounds.ts';
+import { KIND_CARDS_URL, KIND_SLOTS } from './source/kind-bounds.ts';
 import { placedOf } from './world-state.ts';
 import { internalWhat } from '../named-locations.ts';
-import { DECK, wordsOf } from '../gen-mesh/kits/slide.ts';
+import { hasTextFaces, type SignDef } from './sign-words.ts';
+import { DECK, wordsHanded } from '../gen-mesh/kits/slide.ts';
 
 type Json = Record<string, unknown>;
 /** A node as the reader keeps it (source/source.ts NodeRec), the fields read here. */
 export type ThingNode = BuildNode & { creatorNamed?: true; what?: string | null; aliases?: string | null; gone?: true };
 type Nodes = ReadonlyMap<string, ThingNode>;
 /** The thing as the entity layer draws it: its state and its def. */
-export type DrawnThing = { state?: Json; def?: { form?: string; make?: unknown; components?: Json } };
+export type DrawnThing = { state?: Json; def?: { form?: string; make?: unknown; components?: Json; tags?: readonly string[] } };
 export type ThingFacts = { id: string; name: string; card?: string; what?: string; words?: string };
 
 const obj = (v: unknown): Json | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null);
@@ -69,10 +70,13 @@ export function drawnThing(entity: string): DrawnThing | null {
 /** Land, water, a road, a lawn: ground a visitor clicks to look from, never a thing to ask about. */
 const isGround = (d: DrawnThing | null) => !!d?.def && ((d.def.form !== undefined && d.def.form !== 'point') || LAND.test(String(obj(d.def.make)?.gen ?? '')));
 
-/** People's words as plain lines: control and format characters (bidi overrides, zero-width) dropped, spaces run together,
+/** What is in a text and not seen: control and format characters (bidi marks, zero-width, tag characters) and the rest that
+ *  draw nothing; but the two that say whether a sign is a picture or a letter stay. */
+const UNSEEN = /(?![\ufe0e\ufe0f])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+/** People's words as plain lines: what is not seen (`UNSEEN`) dropped, spaces run together,
  *  the empty lines at either end and all but one between two others left out. */
 export function plainLines(text: string): string {
-  const lines = text.split(/\r\n?|\n/).map((l) => l.replace(/\t/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim());
+  const lines = text.split(/\r\n?|\n/).map((l) => l.replace(/\t/g, ' ').replace(UNSEEN, '').replace(/\s+/g, ' ').trim());
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 /** `text` cut at a word to at most `chars` characters and `rows` lines, or null when it is no longer than that. */
@@ -95,14 +99,16 @@ export function thingName(n: ThingNode): string {
  *  library picture is no words. */
 const written = (w: string) => plainLines(w.split(/\r\n?|\n|\|/).map((l) => (l.trim() === DECK.rule || /^\s*picture:/i.test(l) ? '' : l)).join('\n'));
 
-/** The words on a thing, in full: what its face shows now, else its open words fields as the stream has them, else those its
- *  sign is drawn with (words that came with the world; none once it is wiped). */
+/** The words on a thing, in full: what its face shows now (nothing, while it is dark), else its open words fields as the
+ *  stream has them, else those its sign is drawn with (words that came with the world; none once it is wiped). */
 function wordsOn(entity: string, n: ThingNode, fields: readonly (readonly [string, number])[], drawn: DrawnThing | null): string {
+  let dark = false;
   const said = fields.map(([name, k]) => {
-    const w = wordsOf(entity, name) ?? (k ? n.texts?.[k] : null);
+    const face = wordsHanded(entity, name), w = face === undefined && k ? n.texts?.[k] : face;
+    if (face === null) dark = true;
     return typeof w === 'string' && !(name === 'picture' && ADDRESS.test(w.trim())) ? written(w) : '';
   }).filter(Boolean);
-  if (said.length) return said.join('\n');
+  if (said.length || (dark && hasTextFaces(drawn?.def as SignDef | undefined))) return said.join('\n');
   const text = drawn?.state?.text, lines = obj(drawn?.def?.components?.sign)?.lines;
   if (typeof text === 'string' && text.trim()) return written(text);
   return drawn?.state?.blank !== true && Array.isArray(lines) ? written(lines.filter((l) => typeof l === 'string').join('\n')) : '';
@@ -120,9 +126,12 @@ export function thingFacts(entity: string, cards: Readonly<Record<string, KindCa
   return { id: entity, name: thingName(n), ...(card ? { card } : {}), ...(what && what !== card && !internalWhat(what, names) ? { what } : {}), ...(words ? { words } : {}) };
 }
 
-/** The thing under the mouse for WorldHover (its name and where it stands), or null. */
-export function thingTarget(entity: string): { id: string; name: string; at: [number, number, number] } | null {
-  const nodes = buildNodes() as Nodes | null, n = thingNode(entity, nodes);
-  if (!n || isGround(drawnThing(entity))) return null;
-  return { id: entity, name: thingName(n), at: (placedOf(nodes!, n.id)?.p as [number, number, number] | undefined) ?? [0, 0, 0] };
+/** The thing under the mouse for WorldHover (its name and where it stands), or null. `marked`: a sign as it is drawn, or a
+ *  thing whose kind has places for a body to use. */
+export function thingTarget(entity: string, nodes: Nodes | null = buildNodes() as Nodes | null, drawn: DrawnThing | null = drawnThing(entity),
+  places: Readonly<Record<string, readonly unknown[]>> = KIND_SLOTS): { id: string; name: string; at: [number, number, number]; marked: boolean } | null {
+  const n = thingNode(entity, nodes);
+  if (!n || isGround(drawn)) return null;
+  const kinds = [n.kind, n.fields?.[F_ENTRY]].filter((k) => typeof k === 'string'), marked = isSign(drawn?.def?.tags) || kinds.some((k) => !!places[plain(k)]?.length);
+  return { id: entity, name: thingName(n), marked, at: (placedOf(nodes!, n.id)?.p as [number, number, number] | undefined) ?? [0, 0, 0] };
 }
