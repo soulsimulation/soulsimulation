@@ -1,0 +1,487 @@
+// Broadcast indoors: a lens that never warps the room, a camera at about eye height, and a place that shows the Soul's
+// body with nothing large before the lens. Follow keeps its own views (interior.test.ts).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { SpaceMap } from './space-map/space-map.ts';
+import { SpaceWorkerState } from './space-map/space-map.worker.ts';
+import type { MapNode } from './space-map/inputs.ts';
+import { Interior, INTERIOR } from './interior.ts';
+import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
+import type { SubjectIn, Vec3 } from './planner/subject.ts';
+import { headInView, onScreen, type Ask } from './broadcast-moves.ts';
+import { Lens } from './broadcast-sequences.ts';
+import { bodyPoints } from '../broadcast-empty.ts';
+
+/** The widest lens a room is drawn with (degrees tall), and what counts as about eye height (metres over the floor). */
+const WIDEST = 60, EYE = [1.4, 1.95];
+const Q = 2 ** 30;
+const node = (id: string, kind: string, at: Vec3, extra: Partial<MapNode> = {}): MapNode =>
+  ({ id, kind, parent: null, slot: null, pos: [at[0] * 1e6, at[1] * 1e6, at[2] * 1e6], rot: [Q, 0, 0, 0], ...extra });
+const wall = (id: string, x: number, z: number, hx: number, hz: number) => node(id, 'eden:wall', [x, 0, z], { solids: [[0, 0, hx * 1000, hz * 1000, 0, 0, 2600, 1, 0]] });
+/** A walled room `w` by `d` metres from (0, 0), its door in the west wall at z 1 to 2. */
+function room(w: number, d: number): SpaceMap {
+  const map = new SpaceMap();
+  map.apply(new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]),
+    node('r', 'eden:room', [0, 0, 0], { outline: [[0, 0], [w * 1000, 0], [w * 1000, d * 1000], [0, d * 1000]], fields: { 9: 2600 } }),
+    node('doors', 'eden:house', [0, 0, 0], { doorways: [[0, 1500, 90000, 1000, 2100]] }),
+    wall('n', w / 2, -0.1, w / 2 + 0.2, 0.1), wall('s', w / 2, d + 0.1, w / 2 + 0.2, 0.1), wall('e', w + 0.1, d / 2, 0.1, d / 2 + 0.2),
+    wall('w1', -0.1, 0.5, 0.1, 0.5), wall('w2', -0.1, 1 + d / 2, 0.1, d / 2 - 1)], removed: [] } })!);
+  return map;
+}
+type Box = [x0: number, y0: number, z0: number, x1: number, y1: number, z1: number];
+/** The drawn scene: things that are not on the map (they were moved there). */
+const drawn = (boxes: readonly Box[]) => (ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean => !boxes.some((o) => {
+  let lo = 0, hi = 1;
+  for (const [a, b, k] of [[ax, bx, 0], [ay, by, 1], [az, bz, 2]] as const) {
+    if (Math.abs(b - a) < 1e-9) { if (a < o[k] || a > o[k + 3]) return false; continue; }
+    const u = (o[k] - a) / (b - a), v = (o[k + 3] - a) / (b - a);
+    lo = Math.max(lo, Math.min(u, v)); hi = Math.min(hi, Math.max(u, v));
+  }
+  return lo <= hi;
+});
+const clear = (see: ReturnType<typeof drawn>, e: Vec3, p: Vec3) => bodyPoints(p, 1.75, e).filter(([x, y, z]) => see(e[0], e[1], e[2], x, y, z)).length / 9;
+/** `seconds` of the planner on Souls that stand where `at` says, facing `facing`; `each` frame sees the pose first. */
+function film(map: SpaceMap, see: ReturnType<typeof drawn>, at: (t: number) => Vec3[], seconds: number, o: { facing?: number; direct?: boolean; each?: (t: number, p: Pose, planner: FollowPlanner) => void } = {}) {
+  const planner = new FollowPlanner(map, see, new Interior(map)), dt = 1 / 30, frames: (Pose & { t: number })[] = [];
+  let view: View = { eye: [-12, 3, 8], look: [-6, 1, 3], fov: 45, aspect: 2 };
+  for (let i = 0; i < seconds / dt; i++) {
+    const t = i * dt, future = (k: number) => { const f: number[] = []; for (let s = 0.1; s <= 1 + 1e-9; s += 0.1) f.push(s, ...at(t + s)[k]); return f; };
+    const input: SubjectIn = { kind: at(t).length > 1 ? 'group' : 'soul', members: at(t).map((p, k) => ({ id: 'abc'[k], p, future: future(k), facing: o.facing ?? 0 })), ...(o.direct === false ? {} : { direct: true }) };
+    const pose = planner.update(t, dt, input, view);
+    frames.push({ ...pose, t }); o.each?.(t, pose, planner);
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  return frames;
+}
+const cuts = (frames: readonly (Pose & { t: number })[]) => frames.filter((f) => f.cut).map((f) => f.t);
+/** Degrees a view looks down. */
+const down = (p: { eye: Vec3; look: Vec3 }) => Math.atan2(p.eye[1] - p.look[1], Math.hypot(p.look[0] - p.eye[0], p.look[2] - p.eye[2])) * 180 / Math.PI;
+
+test('indoors the drawn lens never passes the cap, whatever the scale, the fit or the move asks; the lead keeps head and chest', () => {
+  const asks: Ask[] = [{ scale: 'W', move: 'pull-out' }, { scale: 'M', move: 'pan' }, { scale: 'M', move: 'still' }, { scale: 'C', move: 'push-in' }];
+  const casts: Vec3[][] = [[[0, 0, 2.5]], [[0, 0, 1.1]], [[0.4, 0, 1]], [[0, 0, 2], [3, 0, 1.2], [-3, 0, 1.2]], [[2, 0, 2.2], [-2.6, 0, 1.4]]];
+  for (const fov of [45, 58, 70, 75]) for (const souls of casts) for (const ask of asks) for (const wide of [false, true]) {
+    const lens = new Lens(), beat = {}, eye: Vec3 = [0, 1.55, 0];
+    let last: Vec3 | null = null;
+    for (let i = 0; i < 180; i++) {
+      const out = lens.apply({ t: i / 30, pose: { eye, look: [0, 1.1, 2], fov, cut: i === 0 }, aspect: 2, beat, kind: souls.length > 1 ? 'scene' : 'soul', wide, souls, cue: false, ask, most: INTERIOR.direct?.fov ?? WIDEST } as Parameters<Lens['apply']>[0]);
+      const what = `${fov} ${ask.scale} ${ask.move} ${JSON.stringify(souls)} frame ${i}`;
+      assert.ok(out.fov <= WIDEST + 1e-9, `${what}: ${out.fov}`);
+      assert.ok(headInView(eye, out.look, out.fov + 1e-6, 2, souls[0]), `${what}: the lead's head and chest`);
+      // (the look moves gently: no jump of the picture as a crop begins)
+      if (last) assert.ok(Math.hypot(out.look[0] - last[0], out.look[1] - last[1], out.look[2] - last[2]) < 0.2, `${what}: the look jumps`);
+      last = out.look;
+    }
+  }
+});
+
+test('guard: outdoors (no cap given) a group is still fitted by a wider lens', () => {
+  const lens = new Lens(), souls = [[0, 0, 5], [5.5, 0, 5], [-5.5, 0, 5]];
+  const out = lens.apply({ t: 0, pose: { eye: [0, 1.6, 0], look: [0, 1, 5], fov: 45, cut: true }, aspect: 16 / 9, beat: {}, kind: 'scene', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' } });
+  assert.ok(out.fov > 60, `${out.fov}`);
+  for (const p of souls) assert.ok(onScreen([0, 1.6, 0], out.look, out.fov, 16 / 9, [p[0], 1, p[2]]));
+});
+
+test('Broadcast stands at about eye height in a room, looks nearly level, on the Soul\'s face side and far from it', () => {
+  for (const [w, d, at] of [[6, 5, [3, 0, 3]], [6, 5, [1.4, 0, 3.9]], [3, 3, [1.5, 0, 2]]] as [number, number, Vec3][]) for (const facing of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const last = film(room(w, d), drawn([]), () => [at], 3, { facing }).at(-1)!, far = Math.hypot(last.eye[0] - at[0], last.eye[2] - at[2]);
+    const what = `${w} by ${d}, facing ${facing.toFixed(1)}: eye ${last.eye.map((x) => x.toFixed(2))}, ${down(last).toFixed(0)} degrees down, lens ${last.fov.toFixed(0)}`;
+    assert.ok(last.shot.startsWith('room'), what);
+    assert.ok(last.eye[1] >= EYE[0] && last.eye[1] <= EYE[1], what);
+    assert.ok(down(last) < 20, what);
+    assert.ok(last.fov <= WIDEST, what);
+    // (in the small room a Soul that faces the wall a metre before it is filmed from there)
+    assert.ok(far >= (w === 3 ? INTERIOR.nearMin : at[0] === 3 ? 2 : INTERIOR.leastSmall), `${what}: ${far.toFixed(2)} m off`);
+    if (w > 3) assert.ok(Math.cos(Math.atan2(last.eye[2] - at[2], last.eye[0] - at[0]) - facing) > -0.35, `${what}: its back`);
+  }
+});
+
+test('a thing moved in front of the lens is noticed: another place in the same room, one cut, and it stays', () => {
+  const map = room(6, 5), at: Vec3 = [3, 0, 2.5], first = film(map, drawn([]), () => [at], 9.9).at(-1)!;
+  // a loudspeaker on a stand, 1.2 m before the lens the camera stands at, on the line to the Soul; not on the map
+  const far = Math.hypot(at[0] - first.eye[0], at[2] - first.eye[2]), x = first.eye[0] + ((at[0] - first.eye[0]) * 1.2) / far, z = first.eye[2] + ((at[2] - first.eye[2]) * 1.2) / far;
+  // (at the height of that line, so that it hides the Soul from a high camera too)
+  const mid = first.eye[1] + ((at[1] + 1 - first.eye[1]) * 1.2) / far, speaker: Box = [x - 0.3, mid - 0.7, z - 0.3, x + 0.3, mid + 0.7, z + 0.3];
+  let there = false;
+  const see = drawn([speaker]), frames = film(map, (...a) => !there || see(...a), () => [at], 60, { each: (t) => { there = t >= 10; } });
+  const before = frames.filter((f) => f.t < 10).at(-1)!, last = frames.at(-1)!;
+  assert.ok(clear(see, before.eye, at) < 0.6, 'the thing hides the Soul from where the camera stood');
+  assert.ok(clear(see, last.eye, at) >= 0.6, `still behind it: ${last.eye}`);
+  assert.ok(last.shot.startsWith('room') && last.eye[1] <= EYE[1], `${last.shot} ${last.eye}`);
+  const after = cuts(frames).filter((t) => t >= 10);
+  assert.equal(after.length, 1, `cuts at ${after}`);
+  assert.ok(after[0] <= 12.5, `cut at ${after[0]}`);
+});
+
+test('a room is entered at a place no drawn thing blocks', () => {
+  const map = room(6, 5), at: Vec3 = [3, 0, 2.5];
+  for (const facing of [0, 2, 4]) {
+    const eye = film(map, drawn([]), () => [at], 1, { facing }).at(-1)!.eye, far = Math.hypot(at[0] - eye[0], at[2] - eye[2]);
+    const x = eye[0] + ((at[0] - eye[0]) * 1.2) / far, z = eye[2] + ((at[2] - eye[2]) * 1.2) / far, see = drawn([[x - 0.25, 0.7, z - 0.25, x + 0.25, 1.9, z + 0.25]]);
+    const frames = film(map, see, () => [at], 20, { facing });
+    assert.ok(clear(see, frames[0].eye, at) >= 0.6 && cuts(frames).length === 1, `${frames[0].eye}: cuts ${cuts(frames)}`);
+  }
+});
+
+test('the stage\'s word that a room shot is covered moves the camera to another place in the room, once', () => {
+  const map = room(6, 5), at: Vec3 = [3, 0, 2.5];
+  let from: Vec3 | null = null;
+  const frames = film(map, drawn([]), () => [at], 40, { each: (t, p, planner) => { if (t >= 10 && (!from || Math.hypot(p.eye[0] - from[0], p.eye[2] - from[2]) < 0.1)) { from ??= p.eye; planner.screened(t, p.eye); } } });
+  const last = frames.at(-1)!, after = cuts(frames).filter((t) => t >= 10);
+  assert.ok(last.shot.startsWith('room') && Math.hypot(last.eye[0] - from![0], last.eye[2] - from![2]) > 1.4, `${from} to ${last.eye}`);
+  assert.equal(after.length, 1, `cuts at ${after}`);
+});
+
+test('a Soul walking about a small room: no more cuts than the limiter allows, and none back and forth', () => {
+  const map = room(3.4, 3.4), at = (t: number): Vec3[] => [[1.7 + 0.8 * Math.cos(t * 0.6), 0, 1.7 + 0.8 * Math.sin(t * 0.6)]];
+  const frames = film(map, drawn([[1.5, 0, 1.5, 1.9, 1.4, 1.9]]), at, 60), c = cuts(frames);
+  for (let i = 1; i < c.length; i++) assert.ok(c[i] - c[i - 1] >= INTERIOR.gap, `cuts at ${c}`);
+  assert.ok(c.length <= 4, `cuts at ${c}`);
+  for (let i = 1; i < frames.length; i++) if (!frames[i].cut) assert.ok(Math.hypot(...frames[i].eye.map((v, k) => v - frames[i - 1].eye[k])) < 0.1, `the camera jumps at ${frames[i].t}`);
+});
+
+test('two Souls talking are both shown where a place shows both', () => {
+  const souls: Vec3[] = [[2.4, 0, 2.6], [3.6, 0, 2.6]], see = drawn([]), last = film(room(6, 5), see, () => souls, 4, { facing: Math.PI / 2 }).at(-1)!;
+  assert.ok(last.shot.startsWith('room') && last.eye[1] <= EYE[1] && last.fov <= WIDEST, `${last.shot} ${last.eye} ${last.fov}`);
+  for (const p of souls) assert.ok(onScreen(last.eye, last.look, last.fov, 2, [p[0], 1.6, p[2]]), `${last.eye} to ${p}`);
+});
+
+test('guard: Follow in the same room is as it was: its corner, its height, its lens', () => {
+  const last = film(room(6, 5), drawn([]), () => [[3, 0, 2.5]], 2, { direct: false }).at(-1)!;
+  assert.ok(last.eye[1] > 2 && last.fov > 62, `${last.eye} ${last.fov}`);
+});
+
+/** The page's stage in a room, with `boxes` drawn and not on the map. */
+async function stageIn(map: SpaceMap, boxes: readonly Box[], timetable: boolean) {
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} };
+  g.location ??= { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
+  g.window ??= globalThis;
+  const THREE = await import('three'), { BroadcastStage, sequences } = await import('./broadcast-page.ts');
+  const stage = new BroadcastStage(1, timetable ? undefined : await sequences(1)), roots = [new THREE.Group()];
+  stage.follow.world.space.map.apply({ tiles: [...map.tiles.values()], gone: [], rooms: map.rooms });
+  for (const o of boxes) { const m = new THREE.Mesh(new THREE.BoxGeometry(o[3] - o[0], o[4] - o[1], o[5] - o[2]), new THREE.MeshBasicMaterial()); m.position.set((o[0] + o[3]) / 2, (o[1] + o[4]) / 2, (o[2] + o[5]) / 2); roots[0].add(m); }
+  return { stage, roots };
+}
+
+test('in a hall the lens is under the cap in every frame, whatever its shot is called, and after a change of subject', async () => {
+  // a piano that is drawn and not on the map, and a cupboard
+  const map = room(10, 8), boxes: Box[] = [[4.2, 0, 3.4, 5.8, 1.7, 4.2], [7.4, 0, 1.2, 8.2, 2, 2]];
+  for (const timetable of [false, true]) {
+    const { stage, roots } = await stageIn(map, boxes, timetable);
+    let eye: Vec3 = [-4, 3, 9], look: Vec3 = [3, 1, 2.5], cutAt = -Infinity, over = 0, widest = 0;
+    for (let i = 0; i < 90 * 30; i++) {
+      const t = i / 30, id = t % 30 < 18 ? 'a' : 'b', walk = (s: number) => [5 + 3.4 * Math.cos(s * 0.25), 0, 4 + 2.7 * Math.sin(s * 0.25)];
+      const entities = { a: { p: walk(t), yaw: t * 0.25, activity: 'walk' }, b: { p: [8.8, 0, 5.8], yaw: 2, activity: 'idle' } };
+      const out = stage.shot({ key: `soul:${id}`, focus: id, members: [id] }, { id, entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect: 2, roots }, eye, look, t, cutAt, () => true);
+      if (!out || out === 'reject' || 'round' in out) continue;
+      const p = out.pose, inside = p.eye[0] > 0 && p.eye[0] < 10 && p.eye[2] > 0 && p.eye[2] < 8 && p.eye[1] < 2.6;
+      if (inside) { widest = Math.max(widest, p.fov); if (p.fov > WIDEST) over++; }
+      if (p.cut) cutAt = t;
+      eye = p.eye; look = p.look;
+    }
+    assert.equal(over, 0, `${over} frames over ${WIDEST} degrees, the widest ${widest.toFixed(0)}`);
+    assert.ok(widest > 0, 'filmed from inside the hall');
+  }
+});
+
+test('the lines of sight asked in one frame are few: with one Soul or eight, and where no place shows it', () => {
+  const eight: Vec3[] = Array.from({ length: 8 }, (_, k) => [2.2 + (k % 4) * 1.1, 0, 2 + Math.floor(k / 4) * 1.2]);
+  // (none: a screen round the Soul, that no place in the room sees over)
+  const shut: Box[] = [[2.4, 0, 1.9, 3.6, 2.6, 2], [2.4, 0, 3, 3.6, 2.6, 3.1], [2.4, 0, 1.9, 2.5, 2.6, 3.1], [3.5, 0, 1.9, 3.6, 2.6, 3.1]];
+  const pillars: Box[] = [[1.5, 0, 1, 1.9, 2, 1.4], [4.6, 0, 3.6, 5, 2, 4], [5.6, 0, 1, 6, 2, 1.4]];
+  for (const [what, map, souls, boxes] of [['one', room(6, 5), [[3, 0, 2.5]], []], ['eight', room(8, 6), eight, pillars], ['no place', room(6, 5), [[3, 0, 2.5]], shut]] as [string, SpaceMap, Vec3[], Box[]][]) {
+    let n = 0, all = 0, first = 0, most = 0, frames = 0;
+    const see = drawn(boxes);
+    film(map, (...a) => { n++; return see(...a); }, () => souls, 30, { each: () => { if (frames++) most = Math.max(most, n); else first = n; all += n; n = 0; } });
+    // (one frame may ask more: the one that has no shot to keep; `INTERIOR.direct` `first` and `lines`, and the views Follow has too)
+    assert.ok(first <= 90, `${what}: ${first} lines in the first frame`);
+    assert.ok(most <= 40, `${what}: ${most} lines in one frame`);
+    assert.ok(all / frames <= 6, `${what}: ${(all / frames).toFixed(1)} lines a frame on average`);
+  }
+});
+
+test('a thing set down before the lens: a Soul at rest is seen again within about five seconds wherever a clear place exists', () => {
+  // (150 rooms drawn from one seed: size, furniture, the Soul's place and the way it faces, how near the lens the thing comes down)
+  let n = 5;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, slow: string[] = [];
+  let rooms = 0;
+  for (let k = 0; k < 150; k++) {
+    const w = 3 + rnd() * 5, d = 3 + rnd() * 4, at: Vec3 = [0.8 + rnd() * (w - 1.6), 0, 0.8 + rnd() * (d - 1.6)], facing = rnd() * 2 * Math.PI, boxes: Box[] = [];
+    const things = Math.floor(rnd() * 5), off = 1 + rnd() * 0.6, half = 0.25 + rnd() * 0.35;
+    for (let i = 0; i < things; i++) { const x = 0.4 + rnd() * (w - 0.8), z = 0.4 + rnd() * (d - 0.8), h = [0.8, 1.2, 1.8][Math.floor(rnd() * 3)], r = 0.2 + rnd() * 0.25; if (Math.hypot(x - at[0], z - at[2]) > r + 0.6) boxes.push([x - r, 0, z - r, x + r, h, z + r]); }
+    const see = drawn(boxes);
+    let eye: Vec3 | null = null, down = false, hidden = 0;
+    film(room(w, d), see, () => [at], 24, { facing, each: (t, p) => {
+      if (down && clear(see, p.eye, at) < 0.6) hidden++;
+      eye = p.eye;
+      if (t < 10 || down) return;
+      const far = Math.hypot(at[0] - eye[0], at[2] - eye[2]), o = Math.min(off, far - half - 0.35), x = eye[0] + ((at[0] - eye[0]) * o) / far, z = eye[2] + ((at[2] - eye[2]) * o) / far;
+      boxes.push([x - half, 0, z - half, x + half, 1.95, z + half]); down = true;
+    } });
+    let open = false;
+    for (let x = 0.35; x <= w - 0.35 && !open; x += 0.15) for (let z = 0.35; z <= d - 0.35 && !open; z += 0.15) open = Math.hypot(x - at[0], z - at[2]) >= 0.8 && !boxes.some((o) => x > o[0] - 0.12 && x < o[3] + 0.12 && z > o[2] - 0.12 && z < o[5] + 0.12) && clear(see, [x, 1.55, z], at) >= 0.6;
+    if (!open) continue;
+    rooms++;
+    if (hidden / 30 > 5.5) slow.push(`room ${k} (${w.toFixed(1)} by ${d.toFixed(1)} m): ${(hidden / 30).toFixed(1)} s`);
+  }
+  assert.ok(rooms > 100, `${rooms} rooms with a clear place`);
+  assert.deepEqual(slow, []);
+});
+
+test('a new subject in a small room is filmed from inside it, also with the cut limit used up: never from the door, past both Souls', () => {
+  // (two Souls at rest; Broadcast cuts from one to the other and to both, every seven seconds: more cuts than the limiter has)
+  const shell = (w: number, d: number): Box[] => [[-0.2, 0, -0.2, w + 0.2, 2.6, 0], [-0.2, 0, d, w + 0.2, 2.6, d + 0.2], [w, 0, -0.2, w + 0.2, 2.6, d + 0.2], [-0.2, 0, -0.2, 0, 2.6, 1], [-0.2, 0, 2, 0, 2.6, d + 0.2], [-0.2, 2.1, 1, 0, 2.6, 2]];
+  let n = 11;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, outside: string[] = [];
+  for (let k = 0; k < 20; k++) {
+    const w = 4 + rnd() * 3, d = 4 + rnd() * 3, place = (): Vec3 => [1 + rnd() * (w - 2), 0, 1 + rnd() * (d - 2)], a = place();
+    let b = place();
+    while (Math.hypot(a[0] - b[0], a[2] - b[2]) < 1.2) b = place();
+    const map = room(w, d), see = drawn(shell(w, d)), planner = new FollowPlanner(map, see, new Interior(map)), dt = 1 / 30;
+    const soul = (id: string, p: Vec3) => ({ id, p, future: Array.from({ length: 10 }, (_, i) => [(i + 1) / 10, ...p]).flat(), facing: rnd() * 6 }), A = soul('a', a), B = soul('b', b);
+    let view: View = { eye: [-9, 2, 1.5], look: [1, 1, 1.5], fov: 45, aspect: 1.78 }, out = 0, hidden = 0;
+    for (const [i, members] of [[A], [B], [A, B], [B], [A, B], [A], [A, B], [B]].entries()) for (let f = 0; f < 210; f++) {
+      const pose = planner.update((i * 210 + f) * dt, dt, { kind: members.length > 1 ? 'group' : 'soul', direct: true, ...(i && !f ? { fresh: true } : {}), members }, view), e = pose.eye;
+      view = { ...view, eye: e, look: pose.look };
+      if (!(e[0] > 0 && e[0] < w && e[2] > 0 && e[2] < d)) out++;
+      if (members.some((m) => clear(see, e, m.p) < 0.6)) hidden++;
+    }
+    if (out || hidden) outside.push(`room ${k}: outside ${(out / 30).toFixed(1)} s, a Soul hidden ${(hidden / 30).toFixed(1)} s`);
+  }
+  assert.deepEqual(outside, []);
+});
+
+test('a room view that looks down more than 15 degrees is rare where a flatter place shows the Soul', () => {
+  let n = 3, rooms = 0;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, steep: string[] = [];
+  for (let k = 0; k < 200; k++) {
+    const w = 3 + rnd() * 2.5, d = 3 + rnd() * 2.5, at: Vec3 = [0.8 + rnd() * (w - 1.6), 0, 0.8 + rnd() * (d - 1.6)], boxes: Box[] = [];
+    for (let i = Math.floor(rnd() * 6); i > 0; i--) { const x = 0.4 + rnd() * (w - 0.8), z = 0.4 + rnd() * (d - 0.8), r = 0.2 + rnd() * 0.25; if (Math.hypot(x - at[0], z - at[2]) > r + 0.6) boxes.push([x - r, 0, z - r, x + r, 1.8, z + r]); }
+    const see = drawn(boxes), pose = film(room(w, d), see, () => [at], 6, { facing: rnd() * 6 }).at(-1)!;
+    // (a flatter place with room to spare: clear of the walls and the furniture, the whole body in sight)
+    let flat = 0;
+    for (let x = 0.5; x <= w - 0.5; x += 0.2) for (let z = 0.5; z <= d - 0.5; z += 0.2) if (Math.hypot(x - at[0], z - at[2]) > 2.1 && !boxes.some((o) => x > o[0] - 0.4 && x < o[3] + 0.4 && z > o[2] - 0.4 && z < o[5] + 0.4) && clear(see, [x, 1.55, z], at) === 1) flat++;
+    if (flat < 8) continue;
+    rooms++;
+    if (down(pose) > 16) steep.push(`room ${k} (${w.toFixed(1)} by ${d.toFixed(1)} m): ${down(pose).toFixed(0)} degrees, ${flat} flatter places`);
+  }
+  assert.ok(rooms > 60, `${rooms} rooms with a flatter place`);
+  assert.ok(steep.length <= rooms * 0.1, `${steep.length} of ${rooms} rooms: ${steep.join('; ')}`);
+});
+
+/** The share of the frame's height a standing person at `p` takes. */
+const tall = (e: Vec3, fov: number, p: readonly number[]) => 1.75 / (2 * Math.hypot(p[0] - e[0], p[2] - e[2]) * Math.tan((fov * Math.PI) / 360));
+
+test('people in a long room are not filmed small: two at about 40 percent of the picture, four at about 30, through every scale of the stage', async () => {
+  for (const [w, d] of [[7, 12], [12, 9]]) for (const [n, least] of [[2, 0.36], [4, 0.27]]) {
+    const map = room(w, d), { stage, roots } = await stageIn(map, [], false), at = [[3, 0, 2.6], [4.4, 0, 2.6], [3, 0, 3.8], [4.4, 0, 3.8]].slice(0, n);
+    const entities = Object.fromEntries(at.map((p, k) => ['abcd'[k], { p, yaw: k % 2 ? Math.PI : 0, activity: 'talk' }])), members = Object.keys(entities);
+    let eye: Vec3 = [-4, 3, 9], look: Vec3 = [3, 1, 2.5], cutAt = -Infinity, small = 0, all = 0, was: { eye: Vec3; fov: number } | null = null, jumps = 0;
+    for (let i = 0; i < 40 * 30; i++) {
+      const t = i / 30, out = stage.shot({ key: 'scene:a', focus: 'a', members }, { id: 'a', entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect: 16 / 9, roots }, eye, look, t, cutAt, () => true);
+      if (!out || out === 'reject' || 'round' in out) { was = null; continue; }
+      const p = out.pose, inside = p.eye[0] > 0 && p.eye[0] < w && p.eye[2] > 0 && p.eye[2] < d && p.eye[1] < 2.6;
+      if (inside) { all++; if (out.souls.some((id) => tall(p.eye, p.fov, (entities as Record<string, { p: number[] }>)[id].p) < least)) small++; }
+      // (the lens never jumps wider from the place it stands at)
+      if (was && Math.hypot(p.eye[0] - was.eye[0], p.eye[2] - was.eye[2]) < 0.5 && p.fov > was.fov + 3) jumps++;
+      was = inside ? { eye: p.eye, fov: p.fov } : null;
+      if (p.cut) cutAt = t;
+      eye = p.eye; look = p.look;
+    }
+    const what = `${n} in ${w} by ${d} m: small ${small} of ${all} frames, ${jumps} jumps of the lens`;
+    assert.ok(all > 600, what);
+    assert.ok(small <= all * 0.05, what);
+    assert.equal(jumps, 0, what);
+  }
+});
+
+test('a table between the lens and a Soul counts against a place', () => {
+  // (a low wide table on the map; the drawn scene has none of it: only the legs are behind it)
+  const plan = (table: boolean) => { const map = new SpaceMap(); map.apply(new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]),
+    node('r', 'eden:room', [0, 0, 0], { outline: [[0, 0], [7000, 0], [7000, 6000], [0, 6000]], fields: { 9: 2600 } }), node('doors', 'eden:house', [0, 0, 0], { doorways: [[0, 1500, 90000, 1000, 2100]] }),
+    wall('n', 3.5, -0.1, 3.7, 0.1), wall('s', 3.5, 6.1, 3.7, 0.1), wall('e', 7.1, 3, 0.1, 3.2), wall('w1', -0.1, 0.5, 0.1, 0.5), wall('w2', -0.1, 4, 0.1, 2),
+    ...(table ? [node('t', 'eden:table', [x, 0, z], { solids: [[0, 0, 500, 500, 0, 0, 750, 1, 0]] })] : [])], removed: [] } })!); return map; };
+  const at: Vec3 = [2, 0, 3];
+  let x = 0, z = 0, tried = 0, kept = 0;
+  // (turned further aside, its face counts for more than the table)
+  for (const facing of [0, 0.2, -0.2, 0.5, -0.5]) {
+    const e = film(plan(false), drawn([]), () => [at], 1, { facing }).at(-1)!.eye, far = Math.hypot(e[0] - at[0], e[2] - at[2]);
+    x = at[0] + ((e[0] - at[0]) * 1.4) / far; z = at[2] + ((e[2] - at[2]) * 1.4) / far;
+    const map = plan(true), now = film(map, drawn([]), () => [at], 1, { facing }).at(-1)!.eye;
+    assert.ok(map.sight(e[0], e[1], e[2], at[0], 0.2, at[2]) === 1, 'the table hides the feet from the first place');
+    tried++; if (map.sight(now[0], now[1], now[2], at[0], 0.2, at[2]) === 1) kept++;
+  }
+  assert.equal(kept, 0, `${kept} of ${tried} filmed over the table`);
+});
+
+test('a new subject already in the picture, best filmed from the same place: no cut, and the lens goes to it without a jump', () => {
+  let n = 7, same = 0;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, bad: string[] = [];
+  for (let k = 0; k < 20; k++) {
+    const w = 5 + rnd() * 5, d = 5 + rnd() * 4, a: Vec3 = [1 + rnd() * (w - 3.2), 0, 1 + rnd() * (d - 2)], side = a[2] < d / 2 ? Math.PI / 2 : -Math.PI / 2, dt = 1 / 30, map = room(w, d), planner = new FollowPlanner(map, drawn([]), new Interior(map));
+    const soul = (id: string, p: Vec3, facing: number) => ({ id, p, future: Array.from({ length: 10 }, (_, i) => [(i + 1) / 10, ...p]).flat(), facing }), A = soul('a', a, side), B = soul('b', [a[0] + 1.2, 0, a[2]], side);
+    let view: View = { eye: [-9, 2, 1.5], look: [1, 1, 1.5], fov: 45, aspect: 1.78 }, was: Pose | null = null;
+    for (const [i, members] of [[A], [A, B], [B], [B, A], [A]].entries()) for (let f = 0; f < 240; f++) {
+      const pose = planner.update((i * 240 + f) * dt, dt, { kind: members.length > 1 ? 'group' : 'soul', direct: true, ...(i && !f ? { fresh: true } : {}), members }, view);
+      if (was && Math.hypot(pose.eye[0] - was.eye[0], pose.eye[2] - was.eye[2]) < 0.5) {
+        if (!f) same++;
+        if (pose.cut || Math.abs(pose.fov - was.fov) > 1) bad.push(`room ${k}, subject ${i}: lens ${was.fov.toFixed(0)} to ${pose.fov.toFixed(0)}${pose.cut ? ', a cut' : ''}`);
+      }
+      view = { ...view, eye: pose.eye, look: pose.look }; was = pose;
+    }
+  }
+  assert.ok(same > 5, `${same} subjects filmed from the same place`);
+  assert.deepEqual(bad, []);
+});
+
+test('when the subject changes in a small room without a cut, the picture turns and its lens moves gently', async () => {
+  // (three Souls at rest and one that walks; Broadcast's subject changes every nine seconds)
+  let n = 3, changes = 0, frames = 0;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, bad: string[] = [];
+  for (let k = 0; k < 8; k++) {
+    const w = 4 + rnd() * 3, d = 4 + rnd() * 3, { stage, roots } = await stageIn(room(w, d), [], false), rest = Array.from({ length: 3 }, () => ({ p: [0.9 + rnd() * (w - 1.8), 0, 0.9 + rnd() * (d - 1.8)], yaw: rnd() * 6 }));
+    let eye: Vec3 = [-4, 3, 9], look: Vec3 = [3, 1, 2.5], cutAt = -Infinity, was: { eye: Vec3; dir: number[]; fov: number } | null = null, before = '';
+    for (let i = 0; i < 90 * 30; i++) {
+      const t = i / 30, lead = 'abcd'[Math.floor(t / 9) % 4], pair = Math.floor(t / 9) % 3 === 2, other = lead === 'a' ? 'b' : 'a', turn = t * 0.3;
+      const entities = { a: { ...rest[0], activity: 'talk' }, b: { ...rest[1], activity: 'idle' }, c: { ...rest[2], activity: 'wave' }, d: { p: [w / 2 + (w / 2 - 1) * Math.cos(turn), 0, d / 2 + (d / 2 - 1) * Math.sin(turn)], yaw: turn + Math.PI / 2, activity: 'walk' } };
+      const out = stage.shot({ key: `${pair ? 'scene' : 'soul'}:${lead}`, focus: lead, members: pair ? [lead, other] : [lead] }, { id: lead, entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect: 16 / 9, roots }, eye, look, t, cutAt, () => true);
+      if (!out || out === 'reject' || 'round' in out) { was = null; continue; }
+      const p = out.pose, v = p.look.map((q, j) => q - p.eye[j]), L = Math.hypot(...v), dir = v.map((q) => q / L);
+      if (was && !p.cut && Math.hypot(p.eye[0] - was.eye[0], p.eye[2] - was.eye[2]) < 0.2) {
+        frames++;
+        if (before !== lead) changes++;
+        const by = (Math.acos(Math.min(1, dir[0] * was.dir[0] + dir[1] * was.dir[1] + dir[2] * was.dir[2])) * 180) / Math.PI, lens = Math.abs(p.fov - was.fov);
+        if (by > 5 || lens > 3) bad.push(`room ${k} at ${t.toFixed(2)} s: ${by.toFixed(0)} degrees, lens by ${lens.toFixed(0)}`);
+      }
+      was = { eye: p.eye, dir, fov: p.fov }; before = lead;
+      if (p.cut) cutAt = t;
+      eye = p.eye; look = p.look;
+    }
+  }
+  assert.ok(frames > 10000 && changes > 5, `${changes} changes without a cut in ${frames} frames`);
+  assert.deepEqual(bad, []);
+});
+
+/** Broadcast on one Soul at rest at `a`, facing `facing`, with another where `b` says: each frame's view, and how far the other stands from the lens. */
+function besides(w: number, d: number, a: Vec3, b: (t: number, eye: Vec3 | null) => Vec3, seconds: number, facing: number) {
+  const map = room(w, d), planner = new FollowPlanner(map, drawn([]), new Interior(map)), dt = 1 / 30, out: { t: number; cut: boolean; eye: Vec3; other: number; ahead: boolean }[] = [];
+  const future = Array.from({ length: 10 }, (_, i) => [(i + 1) / 10, ...a]).flat();
+  let view: View = { eye: [-9, 2, 1.5], look: [1, 1, 1.5], fov: 45, aspect: 1.78 }, eye: Vec3 | null = null;
+  for (let i = 0; i < seconds / dt; i++) {
+    const p = b(i * dt, eye), pose = planner.update(i * dt, dt, { kind: 'soul', direct: true, members: [{ id: 'a', p: a, future, facing }], others: [p] }, view), e = pose.eye;
+    view = { ...view, eye: e, look: pose.look }; eye = [e[0], e[1], e[2]];
+    out.push({ t: i * dt, cut: !!pose.cut, eye, other: Math.hypot(e[0] - p[0], e[2] - p[2]), ahead: (p[0] - e[0]) * (pose.look[0] - e[0]) + (p[2] - e[2]) * (pose.look[2] - e[2]) > 0 });
+  }
+  return out;
+}
+
+test('no place is taken where another Soul fills the picture, while the room has one that shows the Soul without that', () => {
+  let n = 5, tried = 0;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, bad: string[] = [];
+  for (let k = 0; k < 60; k++) {
+    const w = 4 + rnd() * 2, d = 4 + rnd() * 2, a: Vec3 = [1 + rnd() * (w - 2), 0, 1 + rnd() * (d - 2)], facing = rnd() * 6.28;
+    // (the other Soul a metre before the place the camera takes when alone)
+    const alone = besides(w, d, a, () => [50, 0, 50], 1, facing).at(-1)!.eye, far = Math.hypot(a[0] - alone[0], a[2] - alone[2]);
+    if (far < 2.2) continue;
+    const b: Vec3 = [alone[0] + (a[0] - alone[0]) / far, 0, alone[2] + (a[2] - alone[2]) / far], last = besides(w, d, a, () => b, 1, facing).at(-1)!;
+    tried++;
+    if (last.other < 1.4) bad.push(`room ${k}: ${last.other.toFixed(2)} m`);
+  }
+  assert.ok(tried > 30, `${tried} rooms`);
+  assert.deepEqual(bad, []);
+});
+
+test('a Soul that walks up to the lens and stays is cut away from within seconds; one that passes is not', () => {
+  const a: Vec3 = [3.6, 0, 3.4], away: Vec3 = [50, 0, 50];
+  // (it stands 0.8 m before the lens, wherever the camera is when it comes)
+  const visit = (from: number, to: number) => { let at: Vec3 | null = null; return (t: number, e: Vec3 | null): Vec3 => { if (t < from || t >= to || !e) return away; const L = Math.hypot(a[0] - e[0], a[2] - e[2]); return at ??= [e[0] + (a[0] - e[0]) * 0.8 / L, 0, e[2] + (a[2] - e[2]) * 0.8 / L]; }; };
+  const stays = besides(5, 5, a, visit(20, 60), 40, Math.PI), near = stays.filter((f) => f.ahead && f.other < 1.4);
+  assert.ok(near.length && near.length / 30 < 2.5, `it fills the picture for ${(near.length / 30).toFixed(1)} s`);
+  assert.equal(stays.filter((f) => f.cut && f.t > 20).length, 1);
+  assert.equal(besides(5, 5, a, visit(20, 21.2), 40, Math.PI).filter((f) => f.cut && f.t > 20).length, 0);
+  // (one that comes up to every new place)
+  let from: Vec3 | null = null, at: Vec3 = away;
+  const chases = besides(5, 5, a, (t, e) => { if (t > 20 && e && (!from || Math.hypot(e[0] - from[0], e[2] - from[2]) > 0.3)) { from = e; const L = Math.hypot(a[0] - e[0], a[2] - e[2]); at = [e[0] + (a[0] - e[0]) * 0.8 / L, 0, e[2] + (a[2] - e[2]) * 0.8 / L]; } return at; }, 60, Math.PI);
+  const c = chases.filter((f) => f.cut && f.t > 20).map((f) => f.t);
+  assert.ok(c.length > 1, `cuts at ${c}`);
+  for (let i = 1; i < c.length; i++) assert.ok(c[i] - c[i - 1] >= 6, `cuts at ${c}`);
+});
+
+test('a thing moving to and fro before the camera: no more cuts than main makes, and no place taken again soon', () => {
+  // (the last number: the cuts main made in this very scene, counted on 26 December 2026)
+  for (const [walks, period, main] of [[false, 10, 2], [false, 6, 2], [true, 10, 7], [true, 15, 7]] as [boolean, number, number][]) {
+    const box: Box = [0, 0, 0, 0, 1.95, 0], see = drawn([box]), stops: Vec3[] = [[3, 0, 2.5], [4.6, 0, 3.6], [1.6, 0, 3.4], [3.2, 0, 1.4]];
+    const at = (t: number): Vec3[] => { if (!walks) return [stops[0]]; const k = Math.floor(t / 14), a = stops[k % 4], b = stops[(k + 1) % 4], u = Math.min(1, (t - k * 14) / 2.4); return [[a[0] + (b[0] - a[0]) * u, 0, a[2] + (b[2] - a[2]) * u]]; };
+    const from: { t: number; eye: Vec3 }[] = [];
+    let was: Vec3 | null = null;
+    const frames = film(room(6, 5), see, at, 120, { facing: 0.4, each: (t, p) => {
+      const u = Math.sin((2 * Math.PI * t) / period) * 1.4; box[0] = 4.1 - 0.4 * u - 0.3; box[3] = box[0] + 0.6; box[2] = 2.9 + 0.9 * u - 0.3; box[5] = box[2] + 0.6;
+      if (p.cut && was) { const back = from.find((f) => t - f.t < 18 && Math.hypot(f.eye[0] - p.eye[0], f.eye[2] - p.eye[2]) < 0.5); assert.ok(!back, `back at ${p.eye} at ${t.toFixed(1)} s, left at ${back?.t.toFixed(1)} s`); from.push({ t, eye: was }); }
+      was = p.eye;
+    } });
+    const c = cuts(frames);
+    assert.ok(c.length <= main, `${walks ? 'walking' : 'at rest'}, ${period} s: ${c.length} cuts at ${c.map((x) => x.toFixed(1))}, main ${main}`);
+  }
+});
+
+test('a camera the Soul comes too near to is moved: under a metre no longer than a few seconds', () => {
+  const map = room(6, 5), at0 = film(map, drawn([]), () => [[3, 0, 2.5]], 2).at(-1)!.eye;
+  // it walks up to the lens and stays there
+  const d = Math.hypot(at0[0] - 3, at0[2] - 2.5), to: Vec3 = [at0[0] + ((3 - at0[0]) * 0.9) / d, 0, at0[2] + ((2.5 - at0[2]) * 0.9) / d];
+  const at = (t: number): Vec3[] => { const u = Math.max(0, Math.min(1, (t - 5) / 2.5)); return [[3 + (to[0] - 3) * u, 0, 2.5 + (to[2] - 2.5) * u]]; };
+  const near = film(map, drawn([]), at, 40).filter((f) => Math.hypot(f.eye[0] - at(f.t)[0][0], f.eye[2] - at(f.t)[0][2]) < 1).length / 30;
+  assert.ok(near < 6, `${near.toFixed(1)} s nearer than a metre`);
+});
+
+test('the whole stage in a room: every scale under the cap at eye height, and a loudspeaker before the lens moves the camera', async () => {
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} };
+  g.location ??= { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
+  g.window ??= globalThis;
+  const THREE = await import('three'), { BroadcastStage, sequences } = await import('./broadcast-page.ts');
+  for (const timetable of [false, true]) {
+    const stage = new BroadcastStage(1, timetable ? undefined : await sequences(1)), map = room(6, 5), at = [3, 0, 2.5];
+    stage.follow.world.space.map.apply({ tiles: [...map.tiles.values()], gone: [], rooms: map.rooms });
+    const roots = [new THREE.Group()], speaker = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.2, 0.5), new THREE.MeshBasicMaterial());
+    let eye: Vec3 = [-4, 3, 9], look: Vec3 = [3, 1, 2.5], cutAt = -Infinity, from: Vec3 | null = null;
+    const after: number[] = [], scales = new Set<string>();
+    for (let i = 0; i < 60 * 30; i++) {
+      const t = i / 30;
+      if (i === 300) {
+        const far = Math.hypot(at[0] - eye[0], at[2] - eye[2]); from = eye;
+        speaker.position.set(eye[0] + ((at[0] - eye[0]) * 1.2) / far, 1.3, eye[2] + ((at[2] - eye[2]) * 1.2) / far); roots[0].add(speaker);
+      }
+      const out = stage.shot({ key: 'soul:a', focus: 'a', members: ['a'] }, { id: 'a', entities: { a: { p: at, yaw: 0, activity: t > 4 ? 'wave' : 'idle' } }, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect: 2, roots }, eye, look, t, cutAt, () => true);
+      assert.ok(out && out !== 'reject' && !('round' in out), `nothing filmed at ${t}`);
+      const p = out.pose;
+      assert.ok(p.shot.startsWith('room') && p.fov <= WIDEST + 1e-9 && p.eye[1] >= EYE[0] && p.eye[1] <= EYE[1], `${t}: ${p.shot}, lens ${p.fov}, eye ${p.eye}`);
+      if (p.cut) { cutAt = t; if (t >= 10) after.push(t); }
+      eye = p.eye; look = p.look; if (out.scale) scales.add(out.scale);
+    }
+    assert.ok(timetable || scales.size >= 2, `${[...scales]}`);
+    assert.ok(Math.hypot(eye[0] - from![0], eye[2] - from![2]) > 1, `still behind the loudspeaker: ${eye}`);
+    assert.equal(after.length, 1, `cuts at ${after}`);
+  }
+});
+
+// (a guard: the group tracker is not changed, and this holds on main as well)
+test('guard: a move round a group (the group tracker) is never made under a room\'s roof, and with the roof off keeps under the cap with the group in sight', async () => {
+  const { Tracker } = await import('../broadcast-tracking.ts');
+  const near = (p: readonly number[], o: Box) => Math.hypot(...[0, 1, 2].map((k) => Math.max(o[k] - p[k], 0, p[k] - o[k + 3])));
+  for (const [w, d] of [[6, 5], [20, 18]]) for (const roofed of [true, false]) {
+    const boxes: Box[] = [[-0.2, 0, -0.2, w + 0.2, 2.6, 0], [-0.2, 0, d, w + 0.2, 2.6, d + 0.2], [-0.2, 0, 0, 0, 2.6, d], [w, 0, 0, w + 0.2, 2.6, d], ...(roofed ? [[-0.2, 2.6, -0.2, w + 0.2, 2.8, d + 0.2] as Box] : [])];
+    const see = drawn(boxes), scenery = { clear: (p: readonly number[]) => boxes.every((o) => near(p, o) > 0.8), reach: (a: readonly number[], b: readonly number[]) => (see(a[0], a[1], a[2], b[0], b[1], b[2]) ? Infinity : 0) };
+    for (let seed = 0; seed < 8; seed++) {
+      const tracker = new Tracker(seed), at = [w / 2, 0, d / 2];
+      for (let i = 0; i < 20 * 30; i++) {
+        const r = tracker.pose('group:a', at, 1.5, i / 30, scenery);
+        if (!r || r === 'pending') continue;
+        const e = r.pose.position, what = `${w} by ${d}, roof ${roofed}, ${r.type} at ${(i / 30).toFixed(1)} s`;
+        assert.ok(!roofed, `${what}: a move under a roof`);
+        assert.ok(r.pose.fov <= WIDEST, `${what}: ${r.pose.fov}`);
+        assert.ok(see(e[0], e[1], e[2], at[0], 1.2, at[2]), `${what}: the group is hidden`);
+      }
+    }
+  }
+});
