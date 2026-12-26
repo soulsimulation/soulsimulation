@@ -596,10 +596,11 @@ const OVERLAYS = new Set(['eat', 'serve', 'drink', ...ACTIVITY_OVERLAYS]);
 /** Soul Actions 44: the lips from the rig's head bone, in the body frame of a 1.75 m body (scaled by height). */
 const CUP_LIPS = { fwd: 0.1, up: 0.02 } as const;
 /** Where the palm stops at the body itself, from a bone, m: ahead, up and to the hand's own side. `mouth` (#2197): in front of the
- *  chin, with what is eaten above it at the lips. The others are words of a creator's movement (#11059), the elbow `out` or not. */
-const OWN_PALM: Record<OwnPlace, { on: 'head' | 'torso' | 'hips'; fwd: number; up: number; side: number; out?: 1 }> = {
+ *  chin, with what is eaten above it at the lips. The others are words of a creator's movement (#11059), the elbow `out` or not;
+ *  `chest` is down from the head's bone, as high on every visitor while the torso's is not, and does not go along as the head is bowed. */
+const OWN_PALM: Record<OwnPlace, { on: 'head' | 'chest' | 'hips'; fwd: number; up: number; side: number; out?: 1 }> = {
   mouth: { on: 'head', fwd: 0.11, up: -0.06, side: 0.02 }, brow: { on: 'head', fwd: 0.065, up: 0.01, side: 0.145, out: 1 },
-  heart: { on: 'torso', fwd: 0.13, up: 0.12, side: 0 }, hip: { on: 'hips', fwd: 0.04, up: 0.08, side: 0.17, out: 1 } };
+  heart: { on: 'chest', fwd: 0.14, up: -0.21, side: 0 }, hip: { on: 'hips', fwd: -0.01, up: 0.2, side: 0.16, out: 1 } };
 /** #8301: how far above the point the world says an eating hand touches (its bowl's rim) the palm is drawn, m: a
  *  stand-in for the spoon between them; it moves the hand only up, never off the point across. The page has no list of
  *  its stand-ins in one place yet (each is listed where it is drawn, as hold-line-pose.ts lists its own): this is its
@@ -1898,7 +1899,7 @@ export class HumanViews {
     };
     // #11059: `bent`: the frame whose lean and look the place goes along with (the head is bowed after the arms are drawn)
     const ownPalm = (i: number, at: OwnPlace, bent?: ActivityFrame) => {
-      const p = OWN_PALM[at], bone = v.spine![p.on]!.getWorldPosition(V()), out = (bent ? V() : bone).addScaledVector(_fwd,p.fwd).addScaledVector(UP,p.up).addScaledVector(_right,armSide(v,i)==='left'?-p.side:p.side);
+      const p = OWN_PALM[at], bone = v.spine![p.on==='hips'?'hips':'head']!.getWorldPosition(V()), out = (bent ? V() : bone).addScaledVector(_fwd,p.fwd).addScaledVector(UP,p.up).addScaledVector(_right,armSide(v,i)==='left'?-p.side:p.side);
       if (bent && p.on !== 'hips') out.applyAxisAngle(_right,-bent.lean-(p.on==='head'?bent.look:0)).applyAxisAngle(_fwd,bent.side);
       return bent ? out.add(bone) : out;
     };
