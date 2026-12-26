@@ -2702,7 +2702,8 @@ impl Resting {
 /// seated in the bay by its kind's bounds as `loads` has them, each with the heights it spans above `floor` (the
 /// crew's feet, µm in the ground's frame, as [`sim::activity::carry::node_way`] reads them). A
 /// beam or a joist is too low to be cut out of a walker's ground where it lies, so the ground's own geometry leaves
-/// it out; seated at knee or head height it is still there to a part slid past it. The crew's own node is not read.
+/// it out; seated at knee or head height it is still there to a part slid past it. `but` moves, the crew's own node or
+/// a seated part, and is not read: neither among the seated parts nor, with boxes of its own, among the ground's.
 fn bay_fixed(
     tree: &Tree,
     loads: &BTreeMap<String, Load>,
@@ -2712,6 +2713,7 @@ fn bay_fixed(
     floor: i64,
 ) -> Option<Fixed> {
     let fixed = Fixed::of(tree, ground).ok()?;
+    let fixed = fixed.without(tree, ground, but).ok()?;
     let (mut quads, mut heights) = (fixed.quads.clone(), fixed.heights.clone());
     let (bh, gh) = (tree.handle(bay)?, tree.handle(ground)?);
     for &c in tree.children(bh)?.iter() {
