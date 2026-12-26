@@ -24,6 +24,16 @@ test('#1649 a clock jump of 20 minutes or more eases over the duration; smaller 
   t = 8000; assert.equal(ease('2026-11-10T09:00:00.250'), '2026-11-10T09:00:00.250', 'after no clock, the next is drawn as is');
 });
 
+test('#10091 an hour staged stays as it is over midnight, and a jump over midnight goes the short way', () => {
+  let t = 0; const ease = clockEaser({ now: () => t });
+  ease('2026-12-26T22:30:00');
+  for (t = 16; t < 6000; t += 500) { assert.equal(ease('2026-12-27T22:30:00'), '2026-12-27T22:30:00', 'the date turns, the sky does not'); assert.equal(ease.active(), false); }
+  // staged from 23:00 to 01:00 of the same date: two hours on, not back through the whole day
+  t = 7000; ease('2026-12-27T23:00:00', { cut: true }); t = 7001; ease('2026-12-27T01:00:00');
+  t = 9001; assert.match(ease('2026-12-27T01:00:00')!, /T00:00:00$/, 'half way');
+  t = 12000; assert.equal(ease('2026-12-27T01:00:00'), '2026-12-27T01:00:00');
+});
+
 test('#1649 the easer keeps the input format (seconds or milliseconds)', () => {
   let t = 0; const ease = clockEaser({ now: () => t, durationMs: 1000 });
   ease('2026-11-09T12:00:00.000'); const out = ease('2026-11-09T18:00:00.000')!;

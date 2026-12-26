@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { clockEaser } from './clock-ease.ts';
 import { shotClockAt, stagedHours } from './world-env.ts';
 
 const HOUR = 3_600_000_000;
@@ -21,6 +22,9 @@ test('the light is drawn at it on the world\'s own date, and the clock itself is
   const clock = '2026-12-26T11:42:07.250';
   assert.equal(shotClockAt(clock, stagedHours()(world(22.5 * HOUR))), '2026-12-26T22:30:00');
   assert.equal(shotClockAt(clock, stagedHours()(world('souls:live'))), clock);
+  let t = 0; const ease = clockEaser({ now: () => t }), night = (c: string) => ease(shotClockAt(c, stagedHours()(world(22.5 * HOUR))));
+  assert.equal(night('2026-12-26T23:59:59'), '2026-12-26T22:30:00');
+  t = 1000; assert.equal(night('2026-12-27T00:00:00'), '2026-12-27T22:30:00', 'the world\'s midnight moves no sky');
 });
 
 test('a moment looked back to, and a picture\'s or a visitor\'s own hour, come before it', () => {
