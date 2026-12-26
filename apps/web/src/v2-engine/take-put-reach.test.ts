@@ -68,6 +68,40 @@ test('#8364: at a put the hand carries the cup to where the world sets it, and h
   assert.deepEqual(held(at(PUT)), [], 'and let go on the put\'s own tick, not its part\'s start');
 });
 
+test('#11237: a thing given from one Soul to another: the hands meet halfway between the two at the height of a hand, and nobody goes down', () => {
+  const CHAIR = 'fixture:chair@1';
+  type Who = { parent?: string; slot?: number; pos?: number[]; m?: number };
+  const give = (giver: Who, taker: Who) => {
+    const b = new V2Bridge({ rulesVersion: 'take-put/1' });
+    const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos: pos as [number, number, number], slot: null as number | null, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
+    const body = (id: string, w: Who, at: number[]) => node(id, w.parent ?? 'w.0', 'souls:body@1', w.pos ?? at, { slot: w.slot ?? null, soul: `soul-${id}`, at: T0, look: JSON.stringify({ height: w.m ?? 1.75 }) });
+    const cup = node('c.1', 'b.7', CUP, IN_HAND, { slot: 5 });
+    b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0]),
+      node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc(CUP_ENTRY) }), node('h.1', 'w.0', CHAIR, [0, 0, 1_400_000], { slots: [[1, 0, 450, 0, 180, 1]] }),
+      body('b.7', giver, [0, 0, 0]), body('b.8', taker, [0, 0, 1_400_000]), cup], removed: [] } as never });
+    for (let n = 0; n < 16; n++) b.receive({ t: 'part', p: { number: n, from: T0 + n * 500_000, to: T0 + (n + 1) * 500_000, removed: [], samples: [], runEnds: [],
+      nodes: n === 2 ? [{ ...cup, parent: 'b.8', slot: 5, pos: IN_HAND }] : [],
+      carryChanges: n === 2 ? [{ at: TAKE, node: 'c.1', pose: { parent: 'b.8', slot: 5, pos: IN_HAND, rot: [Q, 0, 0, 0] } }] : [] } as never });
+    const tick = Math.round(TAKE / 50_000), t = b.view.takes.chunks.map((c) => c.take as unknown as Take).find((x) => x.startTick <= tick && tick < x.startTick + x.ticks)!;
+    const all = Object.entries(sampleTake(t, (tick - t.startTick) * 0.05).entities);
+    return ['v2_b_7', 'v2_b_8'].map((id) => { const e = all.find(([k]) => k.startsWith(id))![1]!; return { activity: e.activity, ...(e.state as Record<string, unknown>) } as Record<string, unknown> & { activity?: string }; });
+  };
+  for (const [what, giver, taker, up] of [
+    ['one standing to one standing', {}, {}, 1.05],
+    // the seat is 0.45 m up, a sitter's hand 0.45 m over it: 0.9 m, and the giver's 1.05 m
+    ['one standing to one sitting', {}, { parent: 'h.1', slot: 1, pos: [0, 0, 0] }, 0.975],
+    ['a small one to a small one', { m: 1.5 }, { m: 1.5 }, 0.9],
+    ['a small one to a tall one', { m: 1.5 }, { m: 2 }, 1.05],
+  ] as [string, Who, Who, number][]) {
+    const [a, c] = give(giver, taker);
+    for (const [s, who, z] of [[a, 'giver', 0.66], [c, 'taker', 0.74]] as const) {
+      assert.equal(s.activity, REACH, `${what}: the ${who} reaches`);
+      near(s.handAt, [0, up, z], `${what}: the hand of the ${who}`);
+      assert.ok(!s.lows, `${what}: the ${who} stays up`);
+    }
+  }
+});
+
 // The layer draws a thing out of a hand. Its records reach the page about a second before the picture reaches them; a
 // thing a hand takes stays where it rests until the picture reaches the take, and one a hand puts down is not drawn
 // where it is set until the picture reaches the put (CarriedParts, as use-v2-souls.ts runs it five times a second, a
