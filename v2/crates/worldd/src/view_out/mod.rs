@@ -6288,6 +6288,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         });
         files.durable = self.cursor;
         self.sheets(self.generation_dir(), None)?;
+        self.named.handed(); // #11186: it waits from here until its pointer is named
         self.send(Op::Part(Box::new(files)))?;
         // #7986: what the part's text gave a reader, held from now on (a cut that failed before here wrote none)
         self.held = Some(held);

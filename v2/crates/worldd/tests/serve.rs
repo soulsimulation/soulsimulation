@@ -5319,3 +5319,65 @@ fn live(socket: &Path, bodies: &[Id]) -> BTreeMap<Id, (replica::pose::Vec3, bool
     }
     out
 }
+
+/// TRIAL ONLY (#11186): a disk that takes nothing for the public stream's files for a while, in a world where a Soul
+/// walks: one line that says so, one more when it goes on, and the number. Needs a mounted folder and `sudo fsfreeze`.
+#[test]
+#[ignore = "a trial's own: needs root for a file system it can freeze"]
+#[allow(clippy::disallowed_methods)]
+fn a_frozen_disk_is_said_and_so_is_its_end() {
+    let sh = |script: &str, at: &Path| {
+        let ok = std::process::Command::new("sudo")
+            .args(["sh", "-c", script, "sh"])
+            .arg(at)
+            .status()
+            .expect("sudo")
+            .success();
+        assert!(ok, "{script}");
+    };
+    let d = scratch("frozen");
+    let (dir, body, root, ground) = seeded(&d);
+    let views = dir.join("views");
+    std::fs::create_dir_all(&views).unwrap();
+    sh(
+        "truncate -s 256M \"$1.img\" && mkfs.ext4 -q \"$1.img\" && mount -o loop \"$1.img\" \"$1\" && rm -rf \"$1/lost+found\" && chmod 777 \"$1\"",
+        &views,
+    );
+    let socket = d.join("s");
+    let w = serve(&dir, &socket);
+    w.line("worldd: started at tick");
+    let mut s = connect(&socket);
+    let mut n = 0;
+    let mut walk_on = |ms: u64| {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            n += 1;
+            walk(&mut s, body, root.scope(), ground, n, if n % 2 == 1 { -34 } else { -44 }, 30);
+            assert_eq!(answer(&mut s), (1, String::new()), "walk {n}");
+        }
+    };
+    let health = || std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+    let pause = || {
+        let h = health();
+        let at = h.find("\"stream_pause\"").expect("the number");
+        h[at..].chars().take(60).collect::<String>()
+    };
+    let said = || w.all.lock().unwrap().iter().filter(|l| l.contains("the public stream")).cloned().collect::<Vec<_>>();
+    walk_on(6_000);
+    println!("before: {:?} {}", said(), pause());
+    sh("fsfreeze -f \"$1\"", &views);
+    let frozen = Instant::now();
+    walk_on(9_000);
+    println!("frozen {:?}: {:?} {}", frozen.elapsed(), said(), pause());
+    sh("fsfreeze -u \"$1\"", &views);
+    println!("thawed after {:?}", frozen.elapsed());
+    walk_on(4_000);
+    println!("after: {:?} {}", said(), pause());
+    std::thread::sleep(Duration::from_secs(12));
+    println!("still 12 s: {:?} {}", said(), pause());
+    let lines = said();
+    w.kill();
+    sh("umount \"$1\"", &views);
+    assert_eq!(lines.iter().filter(|l| l.contains("has written nothing for")).count(), 1, "{lines:?}");
+    assert_eq!(lines.iter().filter(|l| l.contains("goes on after")).count(), 1, "{lines:?}");
+}
