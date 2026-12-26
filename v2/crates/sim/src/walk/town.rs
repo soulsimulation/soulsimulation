@@ -1630,6 +1630,34 @@ impl Town {
         in_passage_by(buildings, passages, self.ground, node, p, more)
     }
 
+    /// Every way in or up that starts on the open ground, as lines there and how near each nobody stands, µm: what
+    /// [`Town::in_passage_by`] asks for one point, for many at once (#9142). Within a doorway its whole width counts.
+    pub fn passages_on_ground(&self) -> Vec<Passage> {
+        let mut out = Vec::new();
+        for &(bi, li) in self
+            .passages
+            .on
+            .get(&self.ground)
+            .map_or(&[][..], |v| &v[..])
+        {
+            let b = &self.buildings[bi as usize];
+            let l = &b.links[li as usize];
+            if l.kind == Kind::Step && l.nodes[0] == l.nodes[1] {
+                continue;
+            }
+            let ends = l.ends.iter().flatten().filter(|e| e.floor == self.ground);
+            out.extend(ends.map(|e| ([e.a, e.b], CLEARS.0)));
+            let wide = match l.kind {
+                Kind::Step => 0,
+                _ => l.width / 2,
+            };
+            let at = |p: Vec3| b.place.point(p).unwrap_or(p);
+            let line = l.line.windows(2).map(|s| [at(s[0]), at(s[1])]);
+            out.extend(line.map(|s| (s, wide + CLEARS.1)));
+        }
+        out
+    }
+
     /// Keep active followers the same distance from strangers as walkers. Memberships come from the live
     /// activity tree, not this map snapshot; a shared activity exempts only that pair. This changes controller
     /// inputs, never poses. The mover probes the proposed input before it is handed to the real controller.
@@ -4410,6 +4438,9 @@ fn passage_indexed(
     }
     most
 }
+
+/// A way in or up as a line on the open ground, and how near it nobody stands, µm ([`Town::passages_on_ground`]).
+pub type Passage = ([Vec3; 2], i64);
 
 /// The passage's clearances [`in_passage_but`] tests (µm): [`CLEAR`] round a link's end on a floor, and half
 /// [`CLEAR`] past its width along its line.
