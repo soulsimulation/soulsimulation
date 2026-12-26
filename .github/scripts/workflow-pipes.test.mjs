@@ -3,6 +3,7 @@
 // job's or the workflow's `defaults.run.shell`, or the script's own `set -o pipefail` / `set -euo pipefail` /
 // `PIPESTATUS`. The repo job runs this file without installing anything, so it reads the small part of YAML that
 // workflows use itself.
+// And #10896: a change from a fork always runs on hosted machines, whatever the repository's variables say.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -61,7 +62,11 @@ export function readYaml(text) {
       const key = m[1].replace(/^["']|["']$/g, '');
       out[LINE][key] = row.i + 1;
       const value = (m[2] ?? '').replace(/^#.*/, '').trim();
-      if (value === '') { at = row.i + 1; out[key] = block(indent) ?? ''; }
+      if (value === '') {
+        at = row.i + 1;
+        const next = significant();   // a key as far left as an empty one is its neighbour; only a list may stand there
+        out[key] = next?.indent === indent && !/^-(\s|$)/.test(next.raw.trimStart()) ? '' : block(indent) ?? '';
+      }
       else out[key] = scalar(row, value, indent);
     }
     return out;
@@ -137,4 +142,132 @@ test('every workflow that pipes into tee runs that step with pipefail', () => {
   const found = readdirSync(WORKFLOWS).filter(f => /\.ya?ml$/.test(f)).sort()
     .flatMap(f => unguardedTees(readFileSync(WORKFLOWS + f, 'utf8')).map(t => `.github/workflows/${f}:${t.line} (${t.step}) ${t.text}`));
   assert.equal(found.join("\n"), "", "steps that pipe into tee without pipefail");
+});
+
+const HOSTED = /^(ubuntu|macos|windows)-(latest|\d+(\.\d+)?)(-arm|-intel)?$/;
+const OURS = '["self-hosted","ours"]';
+const FROM_FORK = { 'github.repository': 'souls/world', 'github.event.pull_request': true, 'github.event.pull_request.head.repo.full_name': 'stranger/world', 'github.event.pull_request.head.repo.fork': true };
+const FUNCTIONS = {
+  startsWith: (text, start) => String(text).startsWith(start), endsWith: (text, end) => String(text).endsWith(end),
+  contains: (all, one) => (Array.isArray(all) ? all : String(all)).includes(one), fromJSON: text => JSON.parse(text), always: () => true,
+};
+
+/** Every value a workflow's expression can have. What `known` does not tell is tried as nothing, as true and as each
+ *  text the expression holds; a variable of the repository also as a runner of our own. */
+export function outcomes(expression, known) {
+  const parts = expression.split(/('(?:[^']|'')*')/), texts = parts.filter((_, i) => i % 2).map(t => t.slice(1, -1).replaceAll("''", "'"));
+  const open = new Map();
+  const code = parts.map((part, i) => {
+    if (i % 2) return JSON.stringify(texts[(i - 1) / 2]);
+    if (!/^[\w\s.()!=&|,-]*$/.test(part)) throw new Error(`cannot read "${part.trim()}"`);
+    return part.replace(/[A-Za-z_][\w-]*(?:\.[\w-]+)*(\s*\((?:\s*\))?)?/g, (word, call) => {
+      if (/^(true|false|null)$/.test(word)) return word;
+      const status = /^(success|failure|cancelled)\s*\(\s*\)$/.test(word);
+      if (call && !status) {
+        if (!Object.hasOwn(FUNCTIONS, word.slice(0, -call.length))) throw new Error(`cannot read "${word}"`);
+        return `f.${word}`;
+      }
+      if (word in known) return JSON.stringify(known[word]);
+      if (word.startsWith('inputs.')) return '""';   // a pull request has none
+      open.set(word, status ? [true, false] : [...(word.startsWith('vars.') ? [OURS] : []), '', true, ...texts]);
+      return `v[${JSON.stringify(word)}]`;
+    });
+  }).join('');
+  const value = new Function('f', 'v', `return (${code});`), found = [];
+  const each = (names, v) => {
+    if (names.length) { for (const one of open.get(names[0])) each(names.slice(1), { ...v, [names[0]]: one }); return; }
+    try { found.push(value(FUNCTIONS, v)); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }   // fromJSON of what is no JSON: GitHub starts no job
+  };
+  each([...open.keys()], {});
+  return found;
+}
+const whole = text => /^\$\{\{((?:(?!\}\}).)*)\}\}$/s.exec(text.trim())?.[1];
+
+/** The jobs that a pull request from a fork could start on a machine that is not GitHub's: [{ line, job, why }]. */
+export function forksElsewhere(text) {
+  const wf = readYaml(text), out = [];
+  const events = (typeof wf.on === 'string' ? wf.on : Object.keys(wf.on ?? {}).join(' ')).match(/\bpull_request\w*/g) ?? [];
+  for (const event of new Set(events)) for (const [name, job] of Object.entries(wf.jobs ?? {})) {
+    const known = { ...FROM_FORK, 'github.event_name': event };
+    const runner = job['runs-on'], line = job[LINE]['runs-on'] ?? wf.jobs[LINE][name];
+    const say = why => out.push({ line, job: name, why });
+    try {
+      const key = typeof runner === 'string' && /^\$\{\{ *matrix\.([\w-]+) *\}\}$/.exec(runner)?.[1], list = key && job.strategy?.matrix?.[key];
+      const on = typeof runner !== 'string' ? [runner ?? 'a workflow it calls']
+        : typeof list === 'string' && !job.strategy.matrix.include ? list.replace(/^\[|\]$/g, '').split(',').map(one => one.trim())
+        : whole(runner) ? outcomes(whole(runner), known) : [runner.replace(/\s+#.*$/, '')];
+      const other = on.find(one => typeof one !== 'string' || !HOSTED.test(one));
+      if (other === undefined) continue;
+      const when = job.if === undefined ? 'true' : typeof job.if === 'string' ? job.if : job.if.text;
+      if (outcomes(whole(when) ?? when, known).some(Boolean)) say(`${JSON.stringify(other)} on ${event}`);
+    } catch (e) { say(e.message); }
+  }
+  return out;
+}
+
+const VARIABLE = "vars.LIGHT && (startsWith(vars.LIGHT, '[') && fromJSON(vars.LIGHT) || vars.LIGHT) || 'ubuntu-latest'";
+const FORK = 'github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository';
+const RUNNERS = `on:
+  push:
+  pull_request:
+    paths: [a]
+jobs:
+  hosted:
+    runs-on: ubuntu-24.04   # with a reason
+  each:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: \${{ matrix.os }}
+  fork-first:
+    runs-on: \${{ ${FORK} && 'ubuntu-latest' || ${VARIABLE} }}
+  own-only:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && needs.a.result == 'success')
+    runs-on: [self-hosted, ours]
+  by-hand:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      && inputs.pr != ''
+    runs-on: [self-hosted, ours]
+  variable:
+    runs-on: \${{ ${VARIABLE} }}
+  own:
+    if: needs.a.result == 'success' && !cancelled()
+    runs-on: [self-hosted, ours]
+  group:
+    runs-on:
+      group: ours
+  called:
+    uses: ./.github/workflows/other.yml
+  some:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ours]
+    runs-on: \${{ matrix.os }}
+  wrong-way-round:
+    runs-on: \${{ ${FORK} && vars.LIGHT || 'ubuntu-latest' }}
+  larger:
+    runs-on: macos-15-xlarge
+  unread:
+    runs-on: \${{ vars['LIGHT'] }}
+`;
+
+test('a job that a change from a fork could start on another machine is named (#10896)', () => {
+  assert.deepEqual(forksElsewhere(RUNNERS).map(j => j.job), ['variable', 'own', 'group', 'called', 'some', 'wrong-way-round', 'larger', 'unread']);
+  assert.deepEqual(forksElsewhere(RUNNERS.replace('  pull_request:\n    paths: [a]\n', '')), [], 'no pull request, no fork');
+  assert.equal(forksElsewhere(RUNNERS.replace('  pull_request:\n', '  pull_request_target:\n')).length, 8);
+});
+
+test('a change from a fork runs on hosted machines in every workflow, whatever the variables say (#10896)', () => {
+  const found = readdirSync(WORKFLOWS).filter(f => /\.ya?ml$/.test(f)).sort()
+    .flatMap(f => forksElsewhere(readFileSync(WORKFLOWS + f, 'utf8')).map(j => `.github/workflows/${f}:${j.line} (${j.job}) ${j.why}`));
+  assert.equal(found.join('\n'), '', 'jobs that a change from a fork could start elsewhere');
+});
+
+test("a change of the repository's own still goes where the variables say", () => {
+  const own = { ...FROM_FORK, 'github.event_name': 'pull_request', 'github.event.pull_request.head.repo.full_name': 'souls/world', 'matrix.heavy': true, 'matrix.light': false };
+  const { jobs } = readYaml(readFileSync(WORKFLOWS + 'ci.yml', 'utf8'));
+  for (const job of ['scope', 'repo', 'qualify', 'ci-ok']) {
+    assert.deepEqual(outcomes(whole(jobs[job]['runs-on']), own).find(Array.isArray), ['self-hosted', 'ours'], job);
+  }
 });

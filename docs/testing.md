@@ -444,7 +444,8 @@ loaded shared host misses (#1162). One runner instance takes one job at a time, 
 instances online; a leg moves between pools by its flag, and `ci-scope.test.mjs` pins the split. `tools/ci/setup-runners.sh` sets them up on one Linux host, run there as root: N instances, each a
 systemd service under one dedicated unprivileged user, with the label, and Playwright's Chromium system packages when
 the OS has them (not Ubuntu 20.04). It is idempotent, takes the registration token as an argument and names no host;
-its header shows the one-line invocation from a workstation. The steward sets and clears `CI_HEAVY_RUNNER`.
+its header shows the one-line invocation from a workstation. The steward sets and clears `CI_HEAVY_RUNNER`. A change from
+a fork always runs on hosted machines, whatever the variables say; `workflow-pipes.test.mjs` holds every workflow to that.
 
 **Wide runner (D5).** One more timed instance, `souls-wide-1` with the label `souls-wide`, runs on the timed-runner host.
 Its service is pinned (systemd `CPUAffinity=`) to the union of the CPUs of `souls-timed-3` to `souls-timed-6`: 12
