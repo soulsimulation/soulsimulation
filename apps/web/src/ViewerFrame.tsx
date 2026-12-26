@@ -20,7 +20,7 @@ import { arrivalGate } from './gen-mesh/lazy-assets.ts';
 import { TouchHints } from './touch/hints.tsx';
 import { v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
-import { landingNow, momentTick } from './v2-engine/moment-link.ts';
+import { landingNow, linkOpening, momentTick } from './v2-engine/moment-link.ts';
 import { TimePanel } from './TimePanel.tsx';
 import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
@@ -96,12 +96,14 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   // Until it lands, the arrival card stays up and the pill says Loading…: the present is never shown first. It lifts
   // anyway when the world keeps no history, or a while after a seek that found nothing, so a link never holds the page.
   const [landing, setLanding] = useState(landingMoment !== null), [seeked, setSeeked] = useState(false);
+  // until then the view does not yet list what its first picture needs (moment-link.ts mayListOpening)
+  useLayoutEffect(() => { linkOpening.awaitsPast = landing; return () => { linkOpening.awaitsPast = false; }; }, [landing]);
   // A link's seek does not wait for the live stream: the moment is read from the world's history, and the page's first
   // picture is then the recording's (LiveWorld's arrival takes whichever take it is given first). Opened cold on
   // soul.game, the stream starts at its last checkpoint (Eden: an hour back) and reached now 10 to 11 s in, and the
   // seek waited for that; now it leaves as soon as the view and the history are there, about 1 s in. The world's now a
   // seek is never past is then the wall clock's (moment-link.ts landingNow); a world whose clock is its own waits for
-  // the stream's clock to reach the moment or now, as before.
+  // the stream's clock to reach the moment or now: the stream's own word, since nothing is drawn until the seek is in.
   const open = () => {
     if (opened.current || !handle) return;
     const drawn = state?.shownTick != null && !state.loading, h = v2History();
@@ -118,7 +120,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
     }
     // #3358: the moment's bundle is read ahead, at once, so a seek that has to wait for the stream only applies it
     if (!readAhead.current) { readAhead.current = true; void h.prepare(landingMoment, null, true).catch(() => {}); }
-    const now = landingNow(drawn ? state!.shownTick : null, landingMoment, Date.now() * 1000);
+    const now = landingNow(drawn ? state!.shownTick : handle.streamNow?.() ?? null, landingMoment, Date.now() * 1000);
     if (now === null) return;
     opened.current = true;
     if (linkTimeVerdict(landingMoment, now, Date.now() * 1000, true, 0) === 'future') { sayLinkNote(LINK_NOTES.future); setLanding(false); return; }
