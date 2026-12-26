@@ -17,7 +17,7 @@ async function page(ids: string[], hints: () => Partial<Hints>, activity = 'idle
   b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .1, ...hints() });
   await loaded(); let tick = 0;
   const frame = Object.fromEntries(ids.map((id, i) => [id, soul(i * 50, 5, busy[id] ?? activity)])) as never, records = Object.fromEntries(ids.map(id => [id, human])) as never;
-  return { b, inner, at: (t: number) => b.sample(frame, records, scene, 100 + tick++, .05, 16 / 9, t, .016) };
+  return { b, inner, back: () => { tick = -50; }, at: (t: number) => b.sample(frame, records, scene, 100 + tick++, .05, 16 / 9, t, .016) };
 }
 /** Who is filmed from `from` to `to` s, each once, in order ('' a view, '-' nothing). */
 function filmed(p: Awaited<ReturnType<typeof page>>, from: number, to: number) { const out: string[] = []; for (let t = from; t < to; t += .1) { const s = p.at(t), w = !s?.pose ? '-' : p.inner.choice?.focus ?? ''; if (out.at(-1) !== w) out.push(w); } return out; }
@@ -110,8 +110,24 @@ test('the director is told who was there as the page opened, and not of who came
 
 test('by day, nobody awake: a sleeper at once and now and then; an awake Soul whose figure still loads is somebody awake (#11099)', async () => {
   const far = [{ ...hall[0], p: [-170, 12, 30] as [number, number, number], target: [-200, 2, 0] as [number, number, number] }, { ...hall[0], id: 'god:barn', p: [-170, 12, 90] as [number, number, number], target: [-200, 2, 60] as [number, number, number] }];
-  const p = await page(['a', 'b'], () => ({ views: far, daylight: .8 }), 'sleep'), seen = filmed(p, 0, 120);
+  const p = await page(['a', 'b'], () => ({ views: far, daylight: .8, sleep: () => new Map([['a', true], ['b', true]]) }), 'sleep'), seen = filmed(p, 0, 120);
   assert.ok(seen[0], seen.join()); assert.ok(seen.includes('') && seen.filter(Boolean).length >= 2, seen.join());
-  let late = new Set(['b']); const q = await page(['a', 'b'], () => ({ views: far, daylight: .8, undrawn: () => late }), 'sleep', { b: 'idle' });
+  let late = new Set(['b']); const q = await page(['a', 'b'], () => ({ views: far, daylight: .8, undrawn: () => late, sleep: () => new Map([['a', true], ['b', false]]) }), 'sleep', { b: 'idle' });
   assert.deepEqual(filmed(q, 0, 4), [''], 'not the sleeper: b is awake'); late = new Set(); filmed(q, 4, 11); assert.equal(q.inner.choice?.focus, 'b', 'b, once its figure is there');
+  // a figure no Soul plays (c: the world knows no Soul of it) keeps nobody awake and is no sleeper; the same figure with a Soul is somebody awake
+  const with_ = async (sleep: [string, boolean][]) => { const r = await page(['a', 'b', 'c'], () => ({ views: far, daylight: .8, sleep: () => new Map(sleep) }), 'sleep', { c: 'idle' }); return filmed(r, 0, 120); };
+  const r = await with_([['a', true], ['b', true]]); assert.match(r[0], /^[ab]$/); assert.ok(!r.includes('c'), r.join()); assert.ok(r.filter(Boolean).length >= 2, r.join());
+  assert.equal((await with_([['a', true], ['b', true], ['c', false]]))[0], 'c');
+  // nor is it filmed while somebody is awake, whatever it does; with no list of Souls yet, or none known, everybody is one, as before
+  const busy = async (sleep: (() => ReadonlyMap<string, boolean> | null) | undefined) => filmed(await page(['a', 'c'], () => ({ views: far, daylight: .8, ...(sleep ? { sleep } : {}) }), 'idle', { c: 'dance' }), 0, 60);
+  const one = await busy(() => new Map([['a', false]])); assert.ok(one.includes('a') && !one.includes('c'), one.join());
+  for (const none of [undefined, () => null, () => new Map()]) assert.equal((await busy(none))[0], 'c');
+});
+
+test('a look back starts without the live list of Souls; a Soul gone from the list is filmed 3 s longer (#11099)', async () => {
+  let list: Map<string, boolean> | null = new Map([['a', false]]); const p = await page(['a', 'c'], () => ({ sleep: () => list }), 'idle', { c: 'dance' });
+  p.at(0); p.at(.1); assert.equal(p.inner.choice?.focus, 'a'); list = null; p.back(); p.at(.2); assert.equal(p.inner.choice?.focus, 'c', 'gone since, there in the past');
+  list = new Map([['a', false], ['c', false]]); const q = await page(['a', 'c'], () => ({ sleep: () => list }), 'idle', { c: 'dance' });
+  assert.deepEqual(filmed(q, 0, 1), ['c']); list = new Map([['a', false]]); const here = () => (q.b as unknown as { people: string[] }).people.join();
+  filmed(q, 1, 3.7); assert.equal(here(), 'a,c'); filmed(q, 3.7, 4.3); assert.equal(here(), 'a'); filmed(q, 4.3, 10); assert.ok(!filmed(q, 10, 40).includes('c'), 'its shot has run out');
 });

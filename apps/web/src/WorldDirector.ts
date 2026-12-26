@@ -50,6 +50,8 @@ export type DirectorInput = {
   waited?: ReadonlySet<string>;
   /** #11099: somebody awake is there who is not among `bodies` (the figure is still loading). */
   awakeUnseen?: boolean;
+  /** #11099: whom the world itself calls asleep, whatever their bodies do: one afloat, on a chair. Who is not named is awake. */
+  asleep?: ReadonlySet<string>;
   /** #5182: the page's daylight (0 night, 1 noon), or null/absent when unknown (then never night). */
   daylight?: number | null;
   /** #6508: the bodies of the viewer's own Souls present (empty or absent: the plain programme). */
@@ -124,8 +126,8 @@ export const ACTING = 4;
 /** #6511: while Souls act, no view within WIDE_RECENT s of the end of a wide (A or W) shot. */
 export const WIDE_RECENT = 45;
 const night = (i: DirectorInput) => i.daylight != null && i.daylight < NIGHT;
-/** #11099: nobody is awake: Souls are there and every one of them sleeps. */
-const allAsleep = (i: DirectorInput) => !i.awakeUnseen && i.bodies.length > 0 && i.bodies.every(b => activityScore(b.activity).label === 'sleeping');
+/** #11099: nobody is awake: Souls are there and the world calls every one of them asleep. */
+const allAsleep = (i: DirectorInput) => !i.awakeUnseen && !!i.asleep && i.bodies.length > 0 && i.bodies.every(b => i.asleep!.has(b.id));
 /** #10939, #11099: a Soul doing nothing has a turn between the views: by night, and by day while nobody is awake. */
 const idleTurns = (i: DirectorInput) => night(i) || allAsleep(i);
 /** #11098: a refused Soul who is all there is to show is tried again after this long (s). */
@@ -380,6 +382,8 @@ export class WorldDirector {
   /** #10939: a Soul filmed by night who stood idle when its shot began: it still does ('idle'), it has begun something since
    *  ('begun'), or it has, and its first framing has run HOLD_LIMIT ('anew'). null: any other shot. */
   private turn: 'idle' | 'begun' | 'anew' | null = null;
+  /** #11099: the sleeper whose turn is on screen by day, while nobody was awake. */
+  private dozer: string | null = null;
   /** #10939: the shot on screen goes on, from a clearly different framing. */
   get anew(): boolean { return this.turn === 'anew'; }
   /** DIRECTOR2: a paired gesture lasts 2.5-5 s; when it starts inside the cut window of an unrelated cut it would be over
@@ -492,7 +496,7 @@ export class WorldDirector {
       // (awake: not asleep, and out of the water, where a lone Soul is never a shot of its own)
       const awake = input.bodies.filter(b => !/sleeping|swimming/.test(activityScore(b.activity).label) && !b.inWater);
       // (#11099: with nobody awake the sleepers count, those out of the water)
-      const there = allAsleep(input) ? input.bodies.filter(b => !b.inWater) : awake;
+      const there = allAsleep(input) ? input.bodies.filter(b => !b.inWater && activityScore(b.activity).label !== 'swimming') : awake;
       this.soulFirst = night(input) ? input.bodies.length > 0 : there.length > 0 && !nearView(input.landmarks[0], there);
       this.started = this.openingShown || this.soulFirst ? now - OPENING : now; this.openingShown = false; this.lastCut = -Infinity;
     }
@@ -521,7 +525,8 @@ export class WorldDirector {
     const mine = this.leanFor(input, all);
     const floor = this.floor(input, all);
     this.act(input, all);
-    const choice = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor) ?? this.always(input, raw);
+    // (#11098: several of the rules keep the choice on screen; one the page has refused is none)
+    const found = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && !this.banned.has(found.key) && !this.talkAlias(found.key, this.talkBanned) ? found : this.always(input, raw);
     if (choice) this.soulFirst = false;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
@@ -529,7 +534,7 @@ export class WorldDirector {
       if (this.current && now - this.lastCut < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
       this.lastCut = now; this.noise.clear();
     }
-    if (choice && choice !== this.current) { if (choice.key !== this.current?.key) { this.since = this.shownAt = now; this.turn = choice.kind === 'subjects' && choice.score < LANDMARK_SCORE && idleTurns(input) ? 'idle' : null; } this.current = choice; }
+    if (choice && choice !== this.current) { if (choice.key !== this.current?.key) { this.since = this.shownAt = now; this.turn = choice.kind === 'subjects' && choice.score < LANDMARK_SCORE && idleTurns(input) ? 'idle' : null; this.dozer = this.turn && !night(input) ? choice.key : null; } this.current = choice; }
     if (choice?.kind !== 'subjects' || choice.tier !== 1) this.waited = false;
     if (choice) this.mark(choice, input);
     this.rememberTalk();
@@ -646,7 +651,7 @@ export class WorldDirector {
    *  one awake, idle or not, else the view shown longest ago; with none of these the one refused longest ago, REFUSED_AGAIN s on. */
   private always(input: DirectorInput, raw: readonly SubjectChoice[]): DirectorChoice | null {
     const now = input.now, cur = this.current, until = (c: SubjectChoice) => this.refusedUntil(c.key, c.focus);
-    const bodies = input.bodies.filter(b => !b.inWater && !/sleeping|swimming/.test(activityScore(b.activity).label)), up = new Set(bodies.map(b => b.id));
+    const bodies = input.bodies.filter(b => !b.inWater && !input.asleep?.has(b.id) && !/sleeping|swimming/.test(activityScore(b.activity).label)), up = new Set(bodies.map(b => b.id));
     const on = cur?.kind === 'subjects' && up.has(cur.focus) && until(cur) <= now ? cur : null;
     // (a walker at rest HOLD_LIMIT at most without a cut or a fresh angle, as #5708 has it, while there is anything else)
     if (on && !(on.key.startsWith('cast:') && now - Math.max(this.lastCut, this.freshAt) >= HOLD_LIMIT)) return on;
@@ -891,6 +896,12 @@ export class WorldDirector {
     // #10939: by night, a Soul filmed while it stood idle begins something: its hold starts anew, once, so its beginning is
     // not cut off; until then its turn is as long as a view's
     if (this.turn === 'idle' && curNow && curNow.score >= LANDMARK_SCORE && idleTurns(input)) { this.turn = 'begun'; this.since = now; this.cooling.delete(curNow.key); }
+    // #11099: somebody wakes while a sleeper has its turn by day: the camera goes to them, as soon as a cut may come
+    if (this.dozer && cur?.key !== this.dozer) this.dozer = null;
+    if (this.dozer && !allAsleep(input) && now - this.lastCut >= MIN_CUT) {
+      const up = all.find(c => c.key.startsWith('soul:') && c.label !== 'swimming' && !input.asleep?.has(c.focus)); if (up) this.dozer = null;
+      if (up && up.key !== cur?.key) return up;
+    }
     const held = now - this.since, longest = this.turn === 'idle' && idleTurns(input) ? LANDMARK_HOLD : MAX_HOLD;
     const effective = (c: SubjectChoice) => this.effective(c, now);
     // Something happening: an event (conversation, game, paired gesture, arrival, ride) or a talk; one Soul busy alone is not.
@@ -956,7 +967,7 @@ export class WorldDirector {
       // (fresh after MIN_CUT, much better after 3 s, better after MIN_HOLD); then a town view
       const better = best && effective(best) >= LANDMARK_SCORE ? effective(best) - LANDMARK_SCORE : -Infinity;
       const taken = !!best && ((held >= MIN_CUT && this.fresh(best, now) && better > 0) || (held >= 3 && better >= 4) || (held >= MIN_HOLD && better >= 1));
-      if (!taken) { if (held < CAST_HOLD && this.walker(input, cur.focus) && this.refusedUntil(cur.key, cur.focus) <= now) return cur; return input.landmarks.length && !(this.viewHeld(now) && best) ? this.landmark(input, now, false) ?? this.spent(input, now, floor) ?? best : best; }
+      if (!taken) { if (held < CAST_HOLD && this.walker(input, cur.focus)) return cur; return input.landmarks.length && !(this.viewHeld(now) && best) ? this.landmark(input, now, false) ?? this.spent(input, now, floor) ?? best : best; }
     }
     if (cur?.kind === 'subjects') {
       if (curNow && !this.isCooling(cur.key)) {
@@ -1043,7 +1054,7 @@ export class WorldDirector {
     if (!idleTurns(input) || floor === 'only' || all.some(c => c.score >= LANDMARK_SCORE) || input.bodies.some(b => activityScore(b.activity).score >= ACTING || this.walker(input, b.id))) return null;
     const far = (c: SubjectChoice) => { const b = input.bodies.find(x => x.id === c.focus)!; return Math.hypot(b.p[0] - view.target[0], b.p[2] - view.target[2]); };
     const dry = all.filter(c => c.label !== 'swimming'), awake = dry.filter(c => c.label !== 'sleeping');
-    const turn = (awake.length ? awake : dry).map(c => ({ c, at: this.shown.focus.get(c.focus) ?? -1e9, far: far(c) })).sort((a, b) => a.at - b.at || a.far - b.far || a.c.key.localeCompare(b.c.key))[0]?.c;
+    const turn = (awake.length && !allAsleep(input) ? awake : dry).map(c => ({ c, at: this.shown.focus.get(c.focus) ?? -1e9, far: far(c) })).sort((a, b) => a.at - b.at || a.far - b.far || a.c.key.localeCompare(b.c.key))[0]?.c;
     // (its last turn's cooling is over: it would be left at once)
     if (turn) this.cooling.delete(turn.key);
     return turn ?? null;
