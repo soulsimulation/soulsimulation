@@ -422,6 +422,55 @@ async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_beyond_re
     drop(process);
 }
 
+/// #11060: a board used from one standing point serves whoever comes next, with a movement of the creator's as with a
+/// common one (#10293): the first Soul stays on the point, and the second one's walk ends beside it, within the movement's
+/// own reach.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_soul_reaches_the_point_while_the_first_rests_where_one_stands_for_it() {
+    let (w, socket, process, scope, mut god) = opened("ownnext", 2).await;
+    let steps =
+        r#"{"step":"walk_to","point":"front"},{"step":"move","move":"ring_wide","at":"knob"}"#;
+    let record = board(
+        "mine:board",
+        &format!(r#"{{"ring_wide":{}}}"#, to_the_point(400)),
+        steps,
+    )
+    // Not far enough to be made from behind the one who stands on the point.
+    .replacen("\"reach_mm\":700", "\"reach_mm\":500", 1)
+    .replacen(
+        r#""points":{"#,
+        r#""points":{"front":{"role":"stand","at_mm":[0,0,800],"yaw_mdeg":180000},"#,
+        1,
+    )
+    .replacen("[0,900,0]", "[0,1320,65]", 1)
+    .replacen("[300,900,300]", "[1600,1960,400]", 1);
+    let full = god.defines(&w, &record).await;
+    let at = god.places(&w, &full, 6 * M).await;
+    let front = v3(6 * M, 0, 6_800_000);
+    let mut stood = Vec::new();
+    for n in [1, 2] {
+        let mut h = Hand::new(&socket, &w, Id::new(scope, n).unwrap());
+        h.walk_to(w.ground, v3(6 * M, 0, 10 * M));
+        let got = socket_end(&mut h.s);
+        assert_eq!(got.kind, 1, "Soul {n} walks: {got:?}");
+        let body = body_of(&w, h.soul);
+        let got = does(&mut h, "mine:greet", at);
+        println!("Soul {n}: {got:?}, at {:?}", body_at(&w, body));
+        assert_eq!(got.kind, 1, "Soul {n}: {got:?}");
+        assert_eq!(names(&made(&w, body)), [&*format!("{full}/ring_wide")]);
+        stood.push((body, h));
+    }
+    let off = |b: Id| {
+        let p = body_at(&w, b);
+        (p.x - front.x).abs().max((p.z - front.z).abs())
+    };
+    let (first, second) = (off(stood[0].0), off(stood[1].0));
+    println!("from the standing point: the first {first} um, the second {second} um");
+    assert!(first < 100_000, "the first stays on the point: {first} um");
+    assert!(second > 300_000, "the second stands beside it: {second} um");
+    drop(process);
+}
+
 /// A movement longer than any of the world's own moves is made to its end, and the act ends well.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_movement_of_twelve_seconds_is_made_to_its_end() {
