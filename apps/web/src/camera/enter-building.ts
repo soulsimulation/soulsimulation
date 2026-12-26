@@ -278,8 +278,11 @@ export function enterBuilding({ click: c, world: w, nodes, thing, memo }: Ask): 
   }
   const node = nodes && thing ? nodes.get(thing) ?? null : null; let owner: string | null = null;
   if (node) for (let n: typeof node | null = node, i = 0; n && i < 32; i++) { if (all.some((r) => r.building === n!.id)) { owner = n.id; break; } n = n.parent === null ? null : nodes!.get(n.parent) ?? null; }
-  // a look in at a window goes into that room, also where it leaves by another window and meets the ground behind the house
-  const glass = nodes && !there && throughWindow(whole, all, c.eye, ray, l);
+  // a shell that is a thing of its own (a dome's glass) belongs to the room it stands round
+  const t = c.thing; if (node && !owner && t) owner = all.find((r) => { const n = r.ring.length, wide = Math.sqrt(r.area / Math.PI); return wide > t.radius * 0.35 && wide < t.radius * 1.2 && Math.hypot(r.ring.reduce((s, q) => s + q[0] / n, 0) - t.center[0], r.ring.reduce((s, q) => s + q[1] / n, 0) - t.center[2]) < t.radius * 0.3; })?.building ?? null;
+  // a look in at a window goes into that room, also where it leaves by another window and meets the ground behind the house; a
+  // thing seen through both (a mill, a tree) is itself what was clicked
+  const glass = nodes && !there && (owner || !node?.solids?.length) && throughWindow(whole, all, c.eye, ray, l);
   if (nodes && all.length && (glass || there || !node || owner)) {
     // seen through a window or an open door; else the first room behind the face, along the look and then straight in
     const ways: V3[] = [ray, ...(c.normal && Math.abs(c.normal[1]) < 0.7 ? [back(c.normal)] : [])]; let room = there ?? (glass || null);

@@ -89,6 +89,7 @@ test('an upstairs window gives the room upstairs, one below the room below, a wa
   const p = place(house()), street: V3 = [1, 1.7, 16];
   for (const [what, at, room] of [['the window upstairs', [2, 4.5, 3], 'bedroom'], ['the wall upstairs', [-2, 4.4, 3], 'bedroom'], ['the window below', [2, 1.6, 3], 'kitchen'], ['the wall below', [-3.4, 1.4, 3], 'hall']] as [string, V3, string][]) { const e = got(into(p, street, at)); assert.equal(e.how, 'inside', what); assert.equal(e.room, room, what); good(p.w, e, p.b.rooms.find((r) => r.id === room)!.y0, what); }
   assert.equal(got(into(place(house([windowAt('behind', 'bedroom', 2, -3, Math.PI)])), [2, 4.5, 16], [2, 4.5, 3], null)).room, 'bedroom', 'a look in at a window and out at the next');
+  assert.equal(into(place(house([windowAt('behind', 'bedroom', 2, -3, Math.PI), node('mill', 'mill', 'land', [2, 0, -30], { solids: [[0, 0, 2000, 2000, 0, 0, 9000, 0, 0]] } as Partial<MapNode>)])), [2, 4.5, 16], [2, 4.5, 3], 'mill'), null, 'a mill seen through both is the mill');
   const e = got(into(p, [3, 30, 9], [1, 6, 0])); assert.equal(e.room, 'bedroom'); assert.equal(got(into(p, [3, 30, 9], [1, 6, 0], null)).room, 'bedroom', 'the page does not say whose roof it is');
 });
 test('a tree or a cart before the wall is the tree or the cart; without one the wall is the house', () => {
@@ -120,6 +121,10 @@ test('chosen a slice a frame, the answer is the same one, and the rooms are read
     let got = next(), slices = 1; for (; !got && slices < 9999; slices++) got = next(); assert.ok(got && slices > 5, `${slices} slices`); assert.equal(reads, 2, 'the rooms once and the house once');
     assert.deepEqual(got.chosen, enterBuilding({ click: c, world: p.w, nodes: p.nodes, thing: null }));
   }
+});
+test('a dome\'s glass, a thing of its own round a room, leads into that room; a tree by the wall does not', () => {
+  const more = [node('glass', 'glass', 'land', [0, 0, 0]), node('tree', 'tree', 'land', [6, 0, 5])], ask = (p: ReturnType<typeof place>, thing: string, center: V3, radius: number) => enterBuilding({ click: { ...click(p.w, [16, 7, 16], [6, 4, 5]), thing: { center, radius, front: null } }, world: p.w, nodes: p.nodes, thing });
+  const e = got(ask(place(house(more)), 'glass', [0, 2.5, 0], 6)); assert.equal(e.how, 'inside'); assert.equal(ask(place(house(more), [], [6, 4, 5]), 'tree', [6, 4, 5], 1.5), null);
 });
 test('nobody is set down in a house that goes about', () => { assert.equal(into(place(house()), [2, 1.7, 16], [2, 1.6, 3]) === null, false); const nodes = house([], { course: new Uint8Array(1) } as Partial<MapNode>); assert.equal(roomsOf(nodes).length, 0); });
 
