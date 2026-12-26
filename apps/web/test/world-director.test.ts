@@ -454,3 +454,13 @@ test('#11098: when the rules find nothing for a walker come to rest, it stays HO
     assert.match(d.current!.key,then,say);
   }
 });
+
+test('#11098: whichever rule keeps the choice on screen, one the page has refused is left as soon as a cut may come, and not taken again for its 40 s', () => {
+  for(let seed=1;seed<=10;seed++)for(const other of [true,false]){
+    const d=new WorldDirector(seed,{cast:true,stories:true}),say=`seed ${seed}, ${other?'two Souls':'alone'}`,input=(t:number):DirectorInput=>({bodies:[body('w',t*1.2,0,'walk'),...(other?[body('o',-40,20,'idle')]:[])],speaking:new Map(),now:t,landmarks:L3,daylight:.8,stories:[]});let t=0;
+    for(;d.current?.key!=='cast:w'&&t<200;t+=.25)d.choose(input(t));
+    for(const end=t+9;t<end;t+=.25)d.choose(input(t));
+    assert.equal(d.current?.key,'cast:w',say);const kept=d.current!,at=t;d.reject('cast:w',t);(d as unknown as {decide:()=>unknown}).decide=()=>kept;
+    for(;t<at+39;t+=.25){const c=d.choose(input(t));assert.ok(c&&c.key!=='cast:w'&&c.key!=='soul:w',`${say}: ${c?.key} after ${t-at} s`);}
+  }
+});

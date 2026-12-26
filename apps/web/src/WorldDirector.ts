@@ -525,7 +525,8 @@ export class WorldDirector {
     const mine = this.leanFor(input, all);
     const floor = this.floor(input, all);
     this.act(input, all);
-    const choice = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor) ?? this.always(input, raw);
+    // (#11098: several of the rules keep the choice on screen; one the page has refused is none)
+    const found = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && !this.banned.has(found.key) && !this.talkAlias(found.key, this.talkBanned) ? found : this.always(input, raw);
     if (choice) this.soulFirst = false;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
@@ -966,7 +967,7 @@ export class WorldDirector {
       // (fresh after MIN_CUT, much better after 3 s, better after MIN_HOLD); then a town view
       const better = best && effective(best) >= LANDMARK_SCORE ? effective(best) - LANDMARK_SCORE : -Infinity;
       const taken = !!best && ((held >= MIN_CUT && this.fresh(best, now) && better > 0) || (held >= 3 && better >= 4) || (held >= MIN_HOLD && better >= 1));
-      if (!taken) { if (held < CAST_HOLD && this.walker(input, cur.focus) && this.refusedUntil(cur.key, cur.focus) <= now) return cur; return input.landmarks.length && !(this.viewHeld(now) && best) ? this.landmark(input, now, false) ?? this.spent(input, now, floor) ?? best : best; }
+      if (!taken) { if (held < CAST_HOLD && this.walker(input, cur.focus)) return cur; return input.landmarks.length && !(this.viewHeld(now) && best) ? this.landmark(input, now, false) ?? this.spent(input, now, floor) ?? best : best; }
     }
     if (cur?.kind === 'subjects') {
       if (curNow && !this.isCooling(cur.key)) {
