@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use replica::apply::Replica;
-use replica::edit::{Edit, Op, Ref, Spot, World, check};
+use replica::edit::{Edit, OPS_MOST, Op, Ref, Spot, World, check};
 use replica::effects::Actor;
 use replica::encode::Name;
 use replica::ids::{Id, Scope};
@@ -117,6 +117,31 @@ fn a_house_placed_in_an_empty_world_has_its_floors_rooms_and_doors() {
             "{house}: {floors} floors, {rooms} rooms, {ways} ways in"
         );
     }
+    // What an edit asks for is counted, not the rooms the world adds: 24 cottages are one edit.
+    let row = |n: u64| {
+        (1..=n)
+            .map(|name| place(name, "eden:cottage", Ref::Node(ground)))
+            .collect::<Vec<_>>()
+    };
+    assert!(placed(row(24)).1 >= 24, "each has its rooms");
+    // With its rooms an edit has a bound too, and the refusal says how much of it fits; that much does.
+    let mut e = Edit {
+        claim: None,
+        intent: Id::new(Scope([0x11; 16]), 2).expect("an id"),
+        actor: Actor::Creator(world.creator),
+        planned: live.version(),
+        ops: row(OPS_MOST as u64),
+    };
+    let r = worldd::buildsafe::with_buildings(&mut e, &boot, &kinds, live.tree())
+        .expect_err("more rooms than an edit holds");
+    assert_eq!(r.name, "edit.too-many-operations");
+    let fit = r.op.expect("the first that is too many") as u64;
+    assert!(
+        r.detail.ends_with(&format!("its first {fit} operations fit in one")),
+        "{}",
+        r.detail
+    );
+    placed(row(fit));
     // A floor in a kind whose entry declares none: a garden path's own, out of another world's file.
     let own = library
         .iter()

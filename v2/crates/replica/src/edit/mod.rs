@@ -10,8 +10,8 @@
 //! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
 //!   (`edit.shape-too-large`, [`reach`], #10471). Those of what is drawn along a line or round an outline on the open
 //!   ground may lie anywhere on it (#10541).
-//! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
-//!   subtree counted whole (`edit.too-many-nodes`).
+//! - **Size:** at most [`OPS_MOST`] operations asked for, [`OPS_WITH_PARTS_MOST`] with the parts the world adds
+//!   (`edit.too-many-operations`), and [`NODES_MOST`] changed nodes, a removed subtree counted whole (`edit.too-many-nodes`).
 //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
 //!   kind admits it in the slot named (`edit.child-not-admitted`), as T2 rule 5 says, or the entry the parent borrows
 //!   (field 27) does in that slot (#9050); so does a move's new slot.
@@ -46,8 +46,11 @@ use crate::world_model::{Audience, End, Kind, plain, show, takes};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The most operations a batch may carry.
+/// The most operations a batch may ask for: read from the intent ([`wire`]), before anything is added to it.
 pub const OPS_MOST: usize = 256;
+/// The most operations a batch may come to with what the world adds to it: a building's floors, rooms, doors and ways,
+/// a part's joints.
+pub const OPS_WITH_PARTS_MOST: usize = 4 * OPS_MOST;
 /// The most nodes a batch may change.
 pub const NODES_MOST: usize = 4096;
 
@@ -822,11 +825,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             "only the world's creator edits it, or a claim's helper under that claim",
         );
     }
-    if edit.ops.len() > OPS_MOST {
+    if edit.ops.len() > OPS_WITH_PARTS_MOST {
         return refuse(
             None,
             "edit.too-many-operations",
-            format!("{} operations, over {OPS_MOST}", edit.ops.len()),
+            format!("{} operations with their parts, over {OPS_WITH_PARTS_MOST}", edit.ops.len()),
         );
     }
     let tree = copy.tree();
