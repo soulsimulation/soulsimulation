@@ -1,7 +1,7 @@
 //! Checkpoints (K5, #2669). Each `aN_` test is one acceptance box; A1's and A5's timings are the `restart` bench
 //! (`v2/tools/bench`). Run with `cargo test -p sim checkpoint -- --nocapture` to see what each saw.
 
-use super::{Blobs, Checkpoints, replay, restore};
+use super::{Blobs, Checkpoints, First, replay, restore};
 use crate::log::crc32c;
 use replica::effects::{FIXTURE_HEADER, FIXTURES, Header, Part, Refusal, fixture_bytes};
 use replica::encode::Name;
@@ -115,6 +115,36 @@ fn a_restart_replays_the_log_after_its_checkpoint() {
     // Sealed a node at a time, the hashes are those of the same tree hashed whole.
     assert_eq!(tree(&h, "4-set").seal().unwrap().hashes(), hashes);
     fs::remove_dir_all(&d).unwrap();
+}
+
+/// #10936: the first checkpoint stays beside the last two until it is let go, and the next one written deletes it. With
+/// nobody to keep it, it goes as any other does.
+#[test]
+fn the_first_checkpoint_stays_until_it_is_let_go() {
+    let h = header();
+    for kept in [false, true] {
+        let d = dir(&format!("first-{kept}"));
+        let first = First::default();
+        let keeper = kept.then(|| first.clone());
+        let mut c = Checkpoints::open_keeping(&d, 1, Blobs::default(), keeper).unwrap();
+        let mut t = tree(&h, "0-base");
+        let mut after = |record: u64| -> Vec<u64> {
+            take(&mut c, &mut t, &h, record, b"").unwrap();
+            c.wait().unwrap();
+            super::listed(&d).unwrap().iter().map(|(n, _)| *n).collect()
+        };
+        assert_eq!(after(0), [0]);
+        assert_eq!(after(1), [1, 0]);
+        for record in 2..5 {
+            let mut want = vec![record, record - 1];
+            want.extend(kept.then_some(0));
+            assert_eq!(after(record), want, "kept: {kept}");
+        }
+        first.let_go();
+        assert_eq!(after(5), [5, 4], "let go, the next one written deletes it");
+        drop(c);
+        fs::remove_dir_all(&d).unwrap();
+    }
 }
 
 #[test]
