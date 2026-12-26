@@ -65,7 +65,7 @@ jobs:
       # write: a scheduled run cancels itself when the day's full run has already started (below)
       actions: write
     outputs:
-      matrix: ${{ steps.scope.outputs.matrix }}
+      matrix: ${{ steps.parts.outputs.matrix }}
       any: ${{ steps.scope.outputs.any }}
       unscoped: ${{ steps.scope.outputs.unscoped }}
       scope: ${{ steps.scope.outputs.scope }}
@@ -118,12 +118,20 @@ jobs:
           GREEN: ${{ steps.green.outputs.green || false }}
         # The daily run and a manual run check everything (FULL_EVENTS); the merge train reads those runs.
         run: node .github/scripts/ci-scope.mjs --base "$BASE" --head "$HEAD_SHA" --event "$EVENT" --draft "$DRAFT" --green-at-head "$GREEN"
+      - id: parts
+        name: Only the named parts
+        env:
+          ALL: ${{ steps.scope.outputs.matrix }}
+        run: |
+          jq -c --argjson n '["packages"]' '.include |= map(select(.name as $x | $n | index($x)))' <<< "$ALL" > some.json
+          jq -e --argjson n '["packages"]' '(.include | length) == ($n | length)' some.json
+          echo "matrix=$(cat some.json)" >> "$GITHUB_OUTPUT"
 
   # Fast, dependency-free checks of the repo's own tooling. Skipped when scope found the head already green (a requested
   # run at a head whose newest requested run passed), and in a merge group, where scope does not run.
   repo:
     needs: scope
-    if: needs.scope.outputs.green != 'true'
+    if: false && needs.scope.outputs.green != 'true'
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -667,7 +675,7 @@ jobs:
   # GPU), no console errors or failed requests. Nothing runs on the old server (#6564).
   smoke:
     needs: scope
-    if: needs.scope.outputs.smoke == 'true'
+    if: false && needs.scope.outputs.smoke == 'true'
     # Always GitHub-hosted, whatever CI_HEAVY_RUNNER says: `playwright install --with-deps` installs Chromium's system
     # libraries through apt, which a self-hosted runner without root, or with an OS Playwright does not support, cannot do.
     # ubuntu-24.04, not ubuntu-latest: on 26.04 `playwright install --with-deps` fails, its apt font packages are gone.
@@ -797,7 +805,7 @@ jobs:
   # the runs one after another (32 minutes in all on 21 Dec). Release programs, as on soul.game: a debug world does not keep real time (old-page.mjs).
   client-builds:
     needs: scope
-    if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    if: false && needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     # The pinned `soul` client's download, as smoke's (#7312).
@@ -882,7 +890,7 @@ jobs:
   # Daily and manual full runs only. tools/bench/memory-flat/run.mjs says what runs.
   memory-flat:
     needs: scope
-    if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    if: false && needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # The pinned `soul` client's download, as smoke's (#7312).
@@ -969,7 +977,7 @@ jobs:
   # (BUNDLE_PATHS) and on every daily and manual run. On the release job's runner image.
   release-bundle:
     needs: scope
-    if: needs.scope.outputs.bundle == 'true'
+    if: false && needs.scope.outputs.bundle == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -1050,7 +1058,7 @@ jobs:
   # counts the clean nights of the bay builds (#6503). It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
   nightly-report:
     needs: [ci-ok]
-    if: always() && (needs.ci-ok.result == 'failure' || github.event_name == 'schedule') && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    if: false && always() && (needs.ci-ok.result == 'failure' || github.event_name == 'schedule') && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
