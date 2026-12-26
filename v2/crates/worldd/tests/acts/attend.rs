@@ -32,9 +32,8 @@ const QUESTION: &str = "eden:conference_question";
 const CHEST: &str = "eden:chest";
 const LOCKERS: &str = "eden:lockers";
 const VIOLIN: &str = "eden:music_stand_violin";
-const KEYBOARD: &str = "eden:keyboard_stand";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 19] = [
+const KINDS: [&str; 18] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -53,7 +52,6 @@ const KINDS: [&str; 19] = [
     CHEST,
     LOCKERS,
     VIOLIN,
-    KEYBOARD,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -249,7 +247,6 @@ fn pinned(kind: &str) -> String {
         CHEST => 0x50,
         LOCKERS => 0x51,
         VIOLIN => 0x52,
-        KEYBOARD => 0x53,
         _ => 0x42,
     };
     full(kind, n)
@@ -284,7 +281,6 @@ fn entry(kind: &str) -> Json {
         CHEST => include_str!("../../../../../content/kinds/storage/chest.json"),
         LOCKERS => include_str!("../../../../../content/kinds/storage/lockers.json"),
         VIOLIN => include_str!("../../../../../content/kinds/music/music_stand_violin.json"),
-        KEYBOARD => include_str!("../../../../../content/kinds/music/keyboard_stand.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -474,7 +470,7 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
         ),
         (
             player_gone::far(),
-            KEYBOARD,
+            VIOLIN,
             player_gone::far_at(),
             BTreeMap::new(),
         ),
