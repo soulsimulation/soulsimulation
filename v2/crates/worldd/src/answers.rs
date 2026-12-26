@@ -3921,6 +3921,24 @@ fn has_words(v: &Value) -> bool {
 /// checker waits for the snapshot however long the tick takes, so the same inputs write the same log (S10c).
 const FRESH_WAIT: Duration = Duration::from_millis(100);
 
+/// Takes back the body the log has for `soul` (its `souls:body-of` link, after a restart): whether it has one.
+fn takes_back(life: &mut Life, tree: &Tree, soul: Id) -> bool {
+    let found = tree
+        .links_at(soul)
+        .iter()
+        .filter(|e| tree.ty(e).as_str() == BODY_OF)
+        .find_map(|e| {
+            let (_, [body, _], _, _) = tree.link(e.link)?;
+            tree.handle(body)?;
+            Some((body, e.link))
+        });
+    let Some((body, link)) = found else {
+        return false;
+    };
+    life.adopt(soul, body, link);
+    true
+}
+
 /// The body an intent drives: the Soul's own, or the one a creator names.
 fn body_of(intent: &Intent) -> Result<Id, &'static str> {
     match (intent.actor, intent.body) {
@@ -8404,23 +8422,7 @@ impl Clock {
         if l.life.body_of(soul).is_some() {
             return None;
         }
-        let tree = self.replica.tree();
-        let found = tree
-            .links_at(soul)
-            .iter()
-            .filter(|e| tree.ty(e).as_str() == BODY_OF)
-            .find_map(|e| {
-                let (_, [body, _], _, _) = tree.link(e.link)?;
-                tree.handle(body)?;
-                Some((body, e.link))
-            });
-        match found {
-            Some((body, link)) => {
-                l.life.adopt(soul, body, link);
-                None
-            }
-            None => Some(soul),
-        }
+        (!takes_back(&mut l.life, self.replica.tree(), soul)).then_some(soul)
     }
 
     /// #3784: each embodied Soul's wind-down word, compared with what the gateways were last told; only a change is
@@ -14181,6 +14183,14 @@ impl Clock {
         gone.extend(e.kept_changed());
         if gone.is_empty() {
             return;
+        }
+        // One who has not been back since the world started has its body in the log only.
+        if let Some(l) = self.life.as_mut() {
+            for &(soul, _) in &gone {
+                if l.life.body_of(soul).is_none() {
+                    takes_back(&mut l.life, self.replica.tree(), soul);
+                }
+            }
         }
         for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
             self.away.again(soul, now);

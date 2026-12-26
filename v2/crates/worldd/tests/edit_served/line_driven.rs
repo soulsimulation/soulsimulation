@@ -358,12 +358,17 @@ fn i10926_a_train_whose_driver_is_gone_gives_up_their_place_at_its_stop() {
     assert!(nobody(&l.says()), "{:?}", l.says());
 }
 
-/// The same over a restart between two stops, after which the driver's client never comes back: the bus goes on to its next
-/// stop, nobody is moved on the way, and there the driver is stood up and the rider keeps their seat.
-#[test]
-fn i10926_a_driver_gone_over_a_restart_gives_up_the_wheel_at_the_next_stop() {
-    let l = seeded_as("line-gone-restart", &ALL, &[], (0, BUS, 2));
-    let (server, _) = l.serve(&[]);
+/// The same over a restart between two stops, after which nobody's client comes back: the bus goes on to its next stop,
+/// nobody is moved on the way, and there the driver is stood up and the rider keeps their seat. `long`: they were gone
+/// already as the world stopped.
+fn over_a_restart(name: &str, long: bool) {
+    let soon_gone = [
+        ("WORLDD_TEST_CLOCK", "1"),
+        ("WORLDD_TEST_MAP", "1"),
+        ("WORLDD_GONE_AFTER_MS", "2000"),
+    ];
+    let l = seeded_as(name, &ALL, &[], (0, BUS, 2));
+    let (server, _) = l.serve_in(&[], &soon_gone);
     let mut hands: Vec<Hand> = (l.w.souls.iter())
         .map(|s| Hand::new(&l.socket, &l.w, *s))
         .collect();
@@ -377,16 +382,13 @@ fn i10926_a_driver_gone_over_a_restart_gives_up_the_wheel_at_the_next_stop() {
     let got = hands[0].act(DRIVE, l.bus, BTreeMap::new());
     assert_eq!(got.kind, 1, "at the wheel: {got:?}");
     l.between(2_000);
+    if long {
+        gate.says(&l, &l.w.souls, false);
+        pass(&l.w, Duration::from_secs(3));
+    }
     drop(gate);
     drop(server);
-    let (_server, _) = l.serve_in(
-        &[],
-        &[
-            ("WORLDD_TEST_CLOCK", "1"),
-            ("WORLDD_TEST_MAP", "1"),
-            ("WORLDD_GONE_AFTER_MS", "2000"),
-        ],
-    );
+    let (_server, _) = l.serve_in(&[], &soon_gone);
     let mut gate = Gate(connect_socket(&l.socket));
     gate.says(&l, &l.w.souls, true);
     let said = l.until("nobody drives it", |c| c.alone == Some(WHEEL));
@@ -396,4 +398,14 @@ fn i10926_a_driver_gone_over_a_restart_gives_up_the_wheel_at_the_next_stop() {
     off_soon(&l, bodies[0]);
     assert_eq!(l.seat(bodies[1]).1, Some(rider), "the rider");
     stays(&l, 60);
+}
+
+#[test]
+fn i10926_a_driver_gone_over_a_restart_gives_up_the_wheel_at_the_next_stop() {
+    over_a_restart("line-gone-restart", false);
+}
+
+#[test]
+fn i10926_a_driver_gone_before_a_restart_gives_up_the_wheel_at_the_next_stop() {
+    over_a_restart("line-gone-before", true);
 }
