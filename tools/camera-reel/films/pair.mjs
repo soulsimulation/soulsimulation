@@ -96,14 +96,15 @@ export function elsewhere(a, b) {
 }
 /** In which settings two takes differ besides the director, `[]` when in none. `but`: those that may. */
 export const differ = (a, b, but = []) => Object.entries(SAME).filter(([k, of]) => !but.includes(k) && (of(a) ?? null) !== (of(b) ?? null)).map(([k, of]) => `${k} ${of(a)} and ${of(b)}`);
-/** What makes two films no pair: `[]` when they are one. `a`, `b`: `{name, probe, run, ticks}`, `run` null for a film from elsewhere. */
-export function unlike(a, b, { known = false } = {}) {
-  const out = [];
+/** What makes two films no pair: `[]` when they are one. `a`, `b`: `{name, probe, run, ticks}`, `run` null for a film from elsewhere.
+ *  `other`: `{director, commit}`, the one director whose page may be another build's, of that commit (set.mjs `declared`). */
+export function unlike(a, b, { known = false, other = null } = {}) {
+  const out = [], theirs = other ? [a, b].filter((f) => f.run?.director === other.director) : [], may = theirs.length === 1 && theirs[0].run.build?.commit === other.commit ? ['page', 'commit'] : [];
   if (Math.abs(a.probe.seconds - b.probe.seconds) > .05) out.push(`length ${a.probe.seconds} and ${b.probe.seconds} s`);
   for (const k of ['width', 'height', 'fps']) if (a.probe[k] !== b.probe[k]) out.push(`${k} ${a.probe[k]} and ${b.probe[k]}`);
   for (const f of [a, b]) if (f.run) out.push(...flaws(f.run).map((x) => `${f.name}: ${x}`)); else if (!known) out.push(`${f.name}: no settings beside it (<film>.run.json), and only a pair chosen earlier may do without`);
   if (!a.run !== !b.run) out.push('only one has its settings beside it');
-  if (a.run && b.run) out.push(...differ(a.run, b.run));
+  if (a.run && b.run) out.push(...differ(a.run, b.run, may));
   if (a.run && b.run) { out.push(...elsewhere(a.run, b.run)); const ms = apart(a.ticks, b.ticks); if (ms === null) out.push('the moments of their pictures are not known (<film>.track.json)'); else if (ms > APART_MS) out.push(`they show other moments of the world, up to ${ms.toFixed(0)} ms apart`); }
   return out;
 }

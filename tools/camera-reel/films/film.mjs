@@ -31,7 +31,7 @@
 // for most visitors, and 30 a second is 33.3. <out>.run.json says in what share of the pictures it looked (`paced`).
 //
 // Beside the film: <out>.list.json (each shot: when, of whom, cut or not; when Broadcast chose nothing, and the picture stands) and <out>.run.json (all settings, and
-// the director the page said it runs: a film for which that is not the one asked for is not made; and the sums of the film and
+// in which seconds that chose nothing, and the director the page said it runs: a film for which that is not the one asked for is not made; and the sums of the film and
 // of the other two, so that no film is taken for another).
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -367,7 +367,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     wall.sort((a, b) => a - b);
     const run = { schema: 'souls-film/1', recording: { name: basename(recording), stream: generation.id }, build: buildOf(build), query, director, seed: past ? fromTick : seed, camera_seed: seed, past, from, to, from_us: startMs * 1000, lead, run_in_s: runIn / FPS, eye: past ? null : eye, at: past ? null : at, hold_s: hold, hour, weather: params.get('weather'), size, fps: FPS, video: VIDEO.join(' '), gl, browser: browser.version(), arrived_s: +arrived.toFixed(1),
       ms_a_picture: { p50: wall[wall.length >> 1], p95: wall[Math.floor(wall.length * .95)], max: wall.at(-1) }, filmed_in_s: +took.toFixed(1), paced: +(paced / n).toFixed(4), parts_late: late, errors, missing: [...missing].slice(0, 40) };
-    run.pictures = pictures(out, track); run.souls = souls; run.names = names;
+    run.nothing_chosen = idle; run.pictures = pictures(out, track); run.souls = souls; run.names = names;
     writeFileSync(`${out}.list.json`, JSON.stringify({ seconds, cuts: cutsOf(list), nothing_chosen: idle, shots: list }, null, 1));
     writeFileSync(`${out}.track.json`, JSON.stringify(track));
     run.sha256 = sumOf(out); run.beside = { list: sumOf(`${out}.list.json`), track: sumOf(`${out}.track.json`) };

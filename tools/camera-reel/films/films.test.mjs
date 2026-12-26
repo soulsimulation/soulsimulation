@@ -15,7 +15,7 @@ import { FramePace } from '../../../apps/web/src/broadcast-empty.ts';
 import { LiveClock } from '../../../apps/web/src/live-clock.ts';
 import { cutPictures, minutesOf } from './sheets.mjs';
 import { factsOf, flaws, rounds, sameSize, twins, unlike } from './pair.mjs';
-import { account, arrange, lot, set } from './set.mjs';
+import { account, arrange, declare, declared, lot, set } from './set.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
 
 const T0 = 1_700_000_000_000_000, HALF = 500_000, sha = (b) => createHash('sha256').update(b).digest();
@@ -184,6 +184,29 @@ test('a set has every two of a span\'s films a pair, and a span with two alike i
   assert.throws(() => arrange([one, [...two.slice(0, 2), { ...two[2], run: { ...two[2].run, parts_late: 1 } }]]), /100 to 130 s, today and plain: plain: 1 parts of the stream came late/);
   assert.throws(() => arrange([one, one]), /a span is there twice/);
   assert.throws(() => arrange([[{ file: 'x.mp4', run: null }, one[0]]]), /no settings beside it/);
+});
+
+test('one other build for one director counts if it was declared before the first take, and nothing else does', (t) => {
+  const [sha, wrong] = ['b'.repeat(40), 'e'.repeat(40)], other = { director: 'today', commit: sha, why: 'mended for the next release' };
+  const on = (films, build, who = 'today') => films.map((f) => (f.name === who ? { ...f, run: { ...f.run, build: { ...f.run.build, ...build } } } : f)), theirs = { page: 'q', commit: sha };
+  const [one, two] = [on(span(0), theirs), on(span(100), theirs)];
+  assert.deepEqual(arrange([one, two], [], other).spans, [one, two]);
+  assert.deepEqual(arrange([[...one].reverse(), two], [], other).passed_over, [], 'whichever is named first');
+  assert.throws(() => arrange([one, two]), /today and new: page q and p; .*commit b+ and c/, 'not declared');
+  assert.throws(() => arrange([one], [], { ...other, commit: wrong }), /today was filmed on another page/);
+  assert.throws(() => arrange([one, span(100)], [], other), /100 to 130 s: today was filmed on another page \(c\)/, 'in every span');
+  assert.throws(() => arrange([one, on(span(100), { ...theirs, page: 'r' })], [], other), /not as the first span, page q and r/);
+  assert.throws(() => arrange([on(one, theirs, 'new')], [], other), /new and plain: page q and p/, 'for one director only');
+  assert.throws(() => arrange([on(span(0), { ...theirs, main: 'n Another (#2)' })], [], other), /today and new: main m A thing \(#1\)|today and new: main n Another/);
+  assert.throws(() => arrange([one.map((f) => (f.name === 'today' ? { ...f, run: { ...f.run, hour: '13:00' } } : f))], [], other), /hour 13:00 and 12:00/, 'all else as before');
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'takes.jsonl'), read = () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)), take = { take: 'a', began: 'x' };
+  declare(file, other); assert.deepEqual(declared(read()), other);
+  assert.throws(() => declare(file, other), /has lines already/);
+  assert.deepEqual([declared([...read(), take]), declared([take])], [other, null]);
+  assert.throws(() => declared([take, ...read()]), /after the first take/);
+  assert.throws(() => declared([...read(), ...read()]), /more than one/);
+  for (const k of ['director', 'commit', 'why']) assert.throws(() => declare(join(dir, 'y'), { ...other, [k]: '' }), /names no/);
 });
 
 test('a film whose settings are another\'s, or name no sum, is refused', (t) => {
