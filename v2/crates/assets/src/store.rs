@@ -13,6 +13,9 @@
 //! - **Per world:** at most [`WorldLimits::default`]'s 2,000 uploads and 500 MB (`upload.world-count`,
 //!   `upload.world-bytes`), counted once per hash: a file already kept adds nothing. What the world held before this
 //!   store started is counted in with [`Store::counting`], so a limit holds across a restart.
+//! - **Counted apart:** the files a caller names with [`Store::count_apart`] (the gateway names those only the world's
+//!   recorded past needs) take nothing from the limits, up to bytes of their own; what they hold over that counts as
+//!   the others' bytes, so the two bounds together bound the disk. One of them is never refused for a limit.
 //! - **The upload call** is the creator's, as G1's gate checks an edit (`upload.not-the-creator`): one call takes the
 //!   file and answers with the reference or the refusal. Check (in a child), hold point, store.
 //! - **The place gate:** [`placeable`] runs beside G1's check on every edit. A placed or set value that is a
@@ -25,7 +28,7 @@ use replica::audience::reference;
 use replica::edit::{Edit, Op};
 use replica::effects::Actor;
 use replica::ids::{Hash, Id, Minter};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,6 +92,10 @@ pub struct Store {
     counted: BTreeMap<String, u64>,
     /// The sum of `counted`'s sizes.
     counted_bytes: u64,
+    /// The files counted apart, by the same names, held here or not, and the most bytes of them that cost the limits
+    /// nothing ([`Store::count_apart`]).
+    apart: BTreeSet<String>,
+    apart_most: u64,
     records: BTreeMap<Id, Record>,
 }
 
@@ -118,6 +125,8 @@ impl Store {
             minter,
             counted: BTreeMap::new(),
             counted_bytes: 0,
+            apart: BTreeSet::new(),
+            apart_most: 0,
             records: BTreeMap::new(),
         }
     }
@@ -131,11 +140,36 @@ impl Store {
         }
     }
 
+    /// The files `names` names are counted apart from now on, in place of those named before: up to `most` bytes of
+    /// them take nothing from the limits.
+    pub fn count_apart(&mut self, names: BTreeSet<String>, most: u64) {
+        (self.apart, self.apart_most) = (names, most);
+    }
+
+    /// The files counted apart that the world holds, and their bytes.
+    pub fn used_apart(&self) -> WorldLimits {
+        let sizes: Vec<u64> = self
+            .apart
+            .iter()
+            .filter_map(|h| self.counted.get(h).copied())
+            .collect();
+        WorldLimits {
+            count: sizes.len() as u64,
+            bytes: sizes.iter().sum(),
+        }
+    }
+
+    /// Whether a file counted apart is not held here: one that would be taken again whatever the limits say.
+    pub fn misses_one(&self) -> bool {
+        self.apart.iter().any(|h| !self.counted.contains_key(h))
+    }
+
     /// What the limits count now: files, and their bytes.
     pub fn used(&self) -> WorldLimits {
+        let apart = self.used_apart();
         WorldLimits {
-            count: self.counted.len() as u64,
-            bytes: self.counted_bytes,
+            count: self.counted.len() as u64 - apart.count,
+            bytes: self.counted_bytes - apart.bytes.min(self.apart_most),
         }
     }
 
@@ -153,9 +187,10 @@ impl Store {
         let checked = self.checker.check(file).result?;
         let key = checked.hash.to_string();
         let len = checked.bytes.len() as u64;
-        // A file the world holds already counts once.
-        let new = !self.counted.contains_key(&key);
-        let count = self.counted.len() as u64 + 1;
+        // A file the world holds already counts once, and one counted apart takes nothing here.
+        let new = !self.counted.contains_key(&key) && !self.apart.contains(&key);
+        let used = self.used();
+        let count = used.count + 1;
         if new && count > self.limits.count {
             return refuse(
                 "upload.world-count",
@@ -164,7 +199,7 @@ impl Store {
                 format!("{count} uploads, over {}", self.limits.count),
             );
         }
-        let bytes = self.counted_bytes + len;
+        let bytes = used.bytes + len;
         if new && bytes > self.limits.bytes {
             return refuse(
                 "upload.world-bytes",

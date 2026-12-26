@@ -33,7 +33,8 @@ export const POSE_IDS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...LYING
 /** Seat height used for sitting on the ground (pelvis on the grass). */
 export const GROUND_SEAT = 0.04;
 export const PROPS = ['book', 'tome', 'basket', 'brush', 'pen', 'letter', 'cup', 'plate', 'tool', 'cards', 'flower', 'food', 'frisbee', 'boule', 'dumbbell', 'rod', 'bread', 'spoon', 'guitar', 'bass', 'violin', 'viola', 'cello', 'flute', 'drumsticks'] as const;
-export type PropKind = (typeof PROPS)[number];
+/** `thing`: a held thing the page has no stand-in for. Not one of PROPS, for it draws nothing: the hands hold the thing itself. */
+export type PropKind = (typeof PROPS)[number] | 'thing';
 const DEFAULT_PROP: Record<string, PropKind> = { read: 'book', browse: 'book', write: 'pen', paint: 'brush', eat: 'plate', drink: 'cup', cook: 'tool', 'play-game': 'cards', craft: 'tool', 'post-letter': 'letter', fish: 'rod', feed: 'bread', garden: 'tool', picnic: 'food' };
 
 /** The posture an activity sits on, given the engine's baseActivity. */
@@ -44,7 +45,7 @@ export function activityBase(activity: string, base?: string): string {
 }
 /** The prop in the hands: the engine's `human.prop` when it names a known prop, else the activity's default. */
 export function propFor(activity: string, prop?: string, instrument?:string): PropKind | null {
-  if (prop && (PROPS as readonly string[]).includes(prop)) return prop as PropKind;
+  if (prop === 'thing' || prop && (PROPS as readonly string[]).includes(prop)) return prop as PropKind;
   if(activity==='play-music'){
     if(instrument==='drums')return 'drumsticks';
     if(['guitar','bass','violin','viola','cello','flute'].includes(instrument??''))return instrument as PropKind;
@@ -546,6 +547,7 @@ export function makeProp(kind: PropKind): THREE.Group {
       if(kind==='cello')g.add(part(k.cyl,M.metal,.005,.18,.005,0,-.47));break;
     }
     case 'flute': g.add(part(k.cyl,M.metal,.012,.58,.012,0,0,0,Math.PI/2));for(let i=0;i<7;i++)g.add(part(k.sphere,M.cover,.014,.005,.014,i*.055-.16,.012));break;
+    case 'thing': break; // nothing is drawn in its place
     case 'drumsticks': for(const side of ['left','right']){const stick=part(k.cyl,M.wood,.006,.3,.006);stick.name=side+' stick';g.add(stick);}break;
   }
   return g;

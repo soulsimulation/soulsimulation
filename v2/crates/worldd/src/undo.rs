@@ -1,7 +1,8 @@
 //! A creator's undo and redo, served (Engine v2 G4 on the wire, #3694). The engine's history (`sim::edit::undo`) is
 //! kept on the clock thread, which records each committed edit's before-values and, asked for an undo or a redo,
 //! previews the inverse effects it would write (G1's gate and what changed since, lookups only). The edit checker's
-//! thread then does here what it does for an edit: it confirms the asker is the world's creator, judges the would-be
+//! thread then does here what it does for an edit: it confirms the asker is the world's creator or an operator of its
+//! site (each undoes its own edits, and the other's by name), judges the would-be
 //! part by G2's safety rule on its town (BUILDSAFE: an undo that would bury a Soul, cut it off or change what it uses
 //! is refused by name, never repaired), and prepares the walkers' maps from the same part, and the places of what it
 //! brings back, takes away or moves (#10360). What would stand through another thing is put beside it first, or stays
@@ -9,8 +10,10 @@
 //! At the next tick the clock writes the undo through the history, whose rule
 //! finds the same effects and judges the bodies as they stand.
 
+use crate::answers::definition_basis;
 use crate::buildsafe::{self, PreparedMaps, TownCopy};
 use crate::edit_places::Projection;
+use crate::engine::Physical;
 use crate::measures;
 use aside::Settled;
 use replica::apply::Replica;
@@ -45,6 +48,9 @@ pub struct Checked {
     /// What of `effects` stands beside its place and what is not among them, for another thing stands there by now, and
     /// what the things they move, remove or reshape stand through before them.
     pub found: Found,
+    /// What the definitions it brings back or takes away leave the world with, by which of them there are then: the clock
+    /// need not read them all again (#10541). None where it changes none.
+    pub defined: Option<(Vec<String>, Physical)>,
     /// What it was found from, to be looked at again whole when the walkers' map changed meanwhile (#10418): on the world
     /// as it is then, another thing may stand in the way, or none.
     pub would: Preview,
@@ -79,12 +85,9 @@ fn part_from(header: &Header, first: u64, mut effects: Vec<Effect>) -> Result<Pa
     Part::read(&bytes).map_err(|r| refused(r.name, r.detail))
 }
 
-/// The first unsafe body, as an edit's refusal names it.
+/// The first unsafe body, in the words of an edit's refusal: who, where, and what to do.
 pub fn verdict(v: &[Unsafe]) -> Result<(), Refused> {
-    match v.first() {
-        Some(u) => Err(refused(u.name, format!("{:?} at {:?}", u.soul, u.node))),
-        None => Ok(()),
-    }
+    v.first().map_or(Ok(()), |u| Err(u.refused()))
 }
 
 /// Whether `a` writes what `b` does: the same changes by the same nodes to the same audiences, in order (their
@@ -233,6 +236,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     }
     let mut places = Projection::of_undo(a.copy, &part, a.entries)?;
     a.stages.end(measures::EDIT_PLACES);
+    let defined = defined_by(a.copy, a.entries, &part);
     let part = Arc::new(part);
     let maps = a
         .source
@@ -267,8 +271,18 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
             held,
             stood,
         },
+        defined,
         would: a.would,
     })
+}
+
+/// The definitions `part` leaves the world of `copy` with, and their reading; none where it leaves those there are. One
+/// that does not apply is refused by the clock, which applies it again.
+fn defined_by(copy: &Replica, entries: &Arc<Json>, part: &Part) -> Option<(Vec<String>, Physical)> {
+    let mut after = copy.tree().frozen();
+    after.apply(copy.header(), part).ok()?;
+    let then = definition_basis(&after);
+    (then != definition_basis(copy.tree())).then(|| (then, Physical::current(entries, &after)))
 }
 
 #[cfg(test)]

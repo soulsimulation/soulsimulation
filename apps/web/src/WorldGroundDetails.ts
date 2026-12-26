@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {edenExpansionLayout,inWater} from '../../../mars/viewer/app/engine-view/content/environment/eden-expansion-landscape/layout.mjs';
 import {edenExpansionPlanting} from '../../../mars/viewer/app/engine-view/content/environment/eden-expansion-landscape/planting.mjs';
+import {comesNew} from './rendering/newly-come.ts';
 import {EDEN_VIEWER_PLACES} from './WorldEdenPlaceData.ts';
 import {SPORTS_PLAN} from '../../../mars/viewer/app/engine-view/content/assets/eden-sports-kit/index.ts';
 /** Ground details for inner Eden (presentation only, camera-transparent, no collision):
@@ -69,7 +70,7 @@ class Meadow{
   const flower=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.9,side:THREE.DoubleSide});flower.name='meadow wildflower blooms';
   this.tufts=new THREE.InstancedMesh(tuftGeometry(),grass,maxTufts);this.tufts.name='meadow grass tufts (near camera)';
   this.blooms=new THREE.InstancedMesh(bloomGeometry(),flower,maxBlooms);this.blooms.name='meadow wildflower blooms (near camera)';
-  for(const x of [this.tufts,this.blooms]){x.count=0;x.frustumCulled=false;x.userData.cameraTransparent=true;x.raycast=()=>{};x.receiveShadow=true;x.castShadow=false;}
+  for(const x of [this.tufts,this.blooms]){comesNew(x);x.count=0;x.frustumCulled=false;x.userData.cameraTransparent=true;x.raycast=()=>{};x.receiveShadow=true;x.castShadow=false;}
   this.blooms.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(maxBlooms*3),3);
   const self=this;this.tufts.onBeforeRender=function(_r,_s,camera){self.follow(camera);};
  }

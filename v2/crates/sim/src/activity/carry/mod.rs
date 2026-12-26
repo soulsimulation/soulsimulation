@@ -350,6 +350,9 @@ struct Detour<'a> {
     corner: &'a mut Corner<'a>,
 }
 
+/// How far beside to look, between which rings if not on them, and which places are wanted by where they are.
+type Among<'a> = (i64, Option<Xz>, Option<&'a dyn Fn(Xz) -> bool>);
+
 /// Longest path that can be timed on a single hoist leg without speeding it up.
 const LEG_LIMIT: i64 = HOIST_PACE * HOIST_TICK * HOIST_MOST / 1_000_000;
 fn leg_distance(x: i64, z: i64) -> i64 {
@@ -4696,7 +4699,7 @@ impl Carry {
     /// that floor; with none, under `here` (the frame's pose, its second the carriers' floor when known); on a lift's
     /// track, under where the node is, on the floor its last sample or its track's end has. None when it is on a
     /// set-down's track already, goes back along its lift, or has no sample and no `here`.
-    fn release_under(&self, here: Option<((Vec3, Quat), Option<i64>)>) -> Option<(Vec3, Quat)> {
+    pub fn release_under(&self, here: Option<((Vec3, Quat), Option<i64>)>) -> Option<(Vec3, Quat)> {
         match self.hoist {
             Some(h) if h.phase == Phase::Lift && !self.back => {
                 let floor = match (self.track.last(), here) {
@@ -4727,6 +4730,18 @@ impl Carry {
             .or_else(|| self.track.last().map(|p| p.1))
             .or_else(|| here.map(|p| p.0.0));
         at.map_or(self.load, |p| self.load.at_height(p.y, floor))
+    }
+
+    /// How far above its carriers' floor the load comes to rest straight down ([`Carry::release_borne`]). None when that
+    /// is not known, or its landing is chosen already.
+    pub fn release_top(
+        &self,
+        fixed: &Fixed,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+    ) -> Option<i64> {
+        let (under, q) = self.release_under(here)?;
+        let load = self.releasing(here, under.y);
+        top_below(&fixed.seen_from(under.y), &load, (under, q), &[], true).ok()
     }
 
     /// A release straight down can balance on its highest contact. A lowering
@@ -4801,7 +4816,8 @@ impl Carry {
     ) -> R<Vec<Xz>> {
         let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
         let rests = |_, q: &Quad, band| rests(q, band);
-        self.search_asides(here, fixed, bodies, rests, most, (far, Some(shift)), None)
+        let among = (far, Some(shift), None);
+        self.search_asides(here, fixed, bodies, rests, most, among, None)
     }
 
     /// As [`Carry::clear_asides`], allowing a caller to check a
@@ -4852,7 +4868,24 @@ impl Carry {
         most: usize,
         far: i64,
     ) -> R<Vec<Xz>> {
-        self.search_asides(here, fixed, bodies, rests, most, (far, None), None)
+        self.search_asides(here, fixed, bodies, rests, most, (far, None, None), None)
+    }
+
+    /// As [`Carry::accepted_asides`], out to `far` and among those places alone that `wanted` takes by where they are:
+    /// that is asked first, before anything of the way there is worked out (#9142).
+    #[allow(clippy::too_many_arguments)]
+    pub fn asides_where(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
+        most: usize,
+        far: i64,
+        wanted: &dyn Fn(Xz) -> bool,
+    ) -> R<Vec<Xz>> {
+        let among = (far, None, Some(wanted));
+        self.search_asides(here, fixed, bodies, rests, most, among, None)
     }
 
     /// Same plan, with an active holder. Reject impossible offsets before testing
@@ -4877,7 +4910,7 @@ impl Carry {
             bodies,
             rests,
             most,
-            (far, shift),
+            (far, shift, None),
             Some(Detour { reaches, corner }),
         )
     }
@@ -4890,7 +4923,7 @@ impl Carry {
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
         mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
         most: usize,
-        (far, shift): (i64, Option<Xz>),
+        (far, shift, wanted): Among<'_>,
         mut detour: Option<Detour<'_>>,
     ) -> R<Vec<Xz>> {
         let (Some(landing), Some((under, turn))) = (
@@ -4987,6 +5020,9 @@ impl Carry {
         for look in looks {
             for (r, toward) in look {
                 let d = toward.map(|v| r * v / 1_000_000);
+                if wanted.is_some_and(|wanted| !wanted(d)) {
+                    continue;
+                }
                 if let Some(extra) = detour.as_ref()
                     && !(extra.reaches)(d)
                 {

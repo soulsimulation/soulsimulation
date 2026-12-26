@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:tyre_tower",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A leaning tower of painted tyres with a tin star at its top.",
+    "art": "art",
+    "tire_tower": "tire tower",
+    "tyre_sculpture": "tyre sculpture",
+    "sculpture": "sculpture"
+  },
+  "card": { "text": "card", "category": "art", "synonyms": ["tire_tower", "tyre_sculpture", "sculpture"] }
+}
