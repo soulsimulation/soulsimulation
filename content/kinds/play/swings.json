@@ -6,11 +6,11 @@
   "points": {
     "by_swing_1": { "role": "stand", "at_mm": [-700, 0, 700] },
     "by_swing_2": { "role": "stand", "at_mm": [700, 0, 700] },
-    "ropes_1_left": { "role": "contact", "at_mm": [-440, 1150, 0] },
-    "ropes_1_right": { "role": "contact", "at_mm": [-960, 1150, 0] },
+    "ropes_1_left": { "role": "contact", "at_mm": [-440, 1340, 0] },
+    "ropes_1_right": { "role": "contact", "at_mm": [-960, 1340, 0] },
     "feet_1": { "role": "contact", "at_mm": [-700, 90, 380] },
-    "ropes_2_left": { "role": "contact", "at_mm": [960, 1150, 0] },
-    "ropes_2_right": { "role": "contact", "at_mm": [440, 1150, 0] },
+    "ropes_2_left": { "role": "contact", "at_mm": [960, 1340, 0] },
+    "ropes_2_right": { "role": "contact", "at_mm": [440, 1340, 0] },
     "feet_2": { "role": "contact", "at_mm": [700, 90, 380] }
   },
   "slots": {
