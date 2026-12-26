@@ -86,6 +86,12 @@ test('on each visitor the hand comes to the place, also bowed and leant, and nev
             // the brow is touched with the fingertips, any other place with the hand
             const hand = skin(body, new RegExp(place === 'brow' ? `^(Index|Middle)[34]${side}$` : `^(Wrist|(Index|Middle|Ring|Pinky)[12])${side}$`)), gap = nearest(hand, on);
             assert(gap < .03, `${name}: ${place}${how}, ${side}: ${Math.round(gap * 1000)} mm from the skin`);
+            if (how) continue;
+            // and it is that place a watcher sees: on the chest and not the stomach, at the waist and not towards the middle
+            const mean = hand.reduce((a, b) => a.add(b), new THREE.Vector3()).divideScalar(hand.length), below = body.getObjectByName('UpperArm' + side)!.getWorldPosition(new THREE.Vector3()).y - mean.y;
+            const hips = body.getObjectByName('Hips')!.getWorldPosition(new THREE.Vector3()), over = mean.y - hips.y, middle = Math.min(...hand.map((p) => side === 'L' ? hips.z - p.z : p.z - hips.z));
+            if (place === 'heart') assert(below > .02 && below < .13, `${name}: ${side} hand ${below.toFixed(3)} m under the shoulder`);
+            if (place === 'hip') assert(over > .1 && middle > .06, `${name}: ${side} hand ${over.toFixed(3)} m over the hips, ${middle.toFixed(3)} m from the middle`);
           }
         }
         for (let s = 0; s <= 2; s += .05) {
