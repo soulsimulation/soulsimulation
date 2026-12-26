@@ -40,9 +40,7 @@ test('it stands as it did: the same size as the picture with its parts apart', (
   assert.notDeepEqual(box({ open: true }, false), box({ open: false }, false), 'the open door stands out');
 });
 
-test('a table with a move that takes time, a recoloured thing and one with many states are left alone', () => {
-  const def = FAMILY_KITS.find((d) => d.name === 'core-fridge')!, args = structuredClone((def.make as { args: Record<string, unknown> }).args); (args.looks_table as { over_us?: number }[])[0].over_us = 300_000;
-  assert.equal(made('fridge', { open: false }, { args }).key, null);
+test('a recoloured thing and one with many states are left alone', () => {
   assert.equal(made('fridge', { open: false, tint: '#336699' }).key, null);
   const wide = structuredClone((FAMILY_KITS.find((d) => d.name === 'core-bowl')!.make as { args: Record<string, unknown> }).args); (wide.looks_table as { range?: number[] }[])[0].range = [0, 400];
   assert.equal(made('bowl', { food: 2 }, { args: wide }).key, null, 'nor is one of hundreds of states');
@@ -80,4 +78,22 @@ test('#10998: every part keeps its tone: a tint of its own colour, and a part of
   const well = [box(0, {}), box(1, { role: 'fill', glow: 0.4 }), box(2, { role: 'fill' })], shows = [{ part: 'fill', field: 'runs', do: 'show', at: { true: 1, false: 0 } }];
   assert.equal(kit(well, shows, { runs: no }, { runs: true }).rest, null);
   assert.deepEqual(kit(well, shows, { runs: no }, { runs: true }).seen, kit(well, shows, { runs: no }, { runs: true }, true).seen);
+});
+
+test('#11005: a thing whose move takes time is shared until it moves, and again once it is made anew after the move', async () => {
+  const shapes = [box(0, {}), door], table = [{ ...turns[0], over_us: 60_000 }];
+  const pic = (id: string, open: boolean) => {
+    const def = { name: 'core-made', hash: 'made-slow', version: 1, tags: [], params: {}, state: { open: no }, components: {}, make: { kind: 'gen', gen: 'kit/2', args: { shapes, looks_table: table } } };
+    const ctx = { def, params: {}, args: def.make.args, entity: { id, state: { open } }, baked: { box: [1, 1, 1] }, materials, tint: (_k: string, f: string) => f } as unknown as MeshCtx;
+    const b = meshFor(def as never)!, key = b.instanceKey!(ctx), obj = b.build(ctx)!; let leaf: THREE.Object3D | undefined; obj.traverse((o) => { if (o.userData.role === 'door') leaf = o; });
+    return { key, after: b.instanceKey!(ctx), leaf };
+  };
+  const a = pic('slow-1', false), b = pic('slow-2', false);
+  assert.ok(a.key); assert.equal(a.key, b.key); assert.equal(a.after, a.key); assert.equal(a.leaf, undefined, 'nothing left to move');
+  const opens = pic('slow-1', true);
+  assert.equal(opens.key, null); assert.equal(opens.after, null, 'the same answer before and after it is built');
+  assert.ok(Math.abs(opens.leaf!.rotation.y) < 1, 'it starts from shut, not from open');
+  await new Promise((r) => setTimeout(r, 80));
+  const open = pic('slow-1', true);
+  assert.ok(open.key, 'open and still: shared again'); assert.equal(open.key, pic('slow-3', true).key); assert.notEqual(open.key, a.key);
 });

@@ -5,7 +5,7 @@
 import type * as THREE from 'three';
 import { declaredState, isTimed, looks, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
 import type { MeshCtx } from './registry.ts';
-import { lookOf, onOutlineOf } from './vocab-look.ts';
+import { lastDrawn, lookOf, onOutlineOf } from './vocab-look.ts';
 
 type Shape = { role?: string; pivot?: unknown; glow?: number; tint?: string } & Record<string, unknown>;
 const all = (v: readonly number[] | undefined, n: number) => !v || v.every((x) => x === n);
@@ -22,16 +22,25 @@ function placed(s: Shape, p: Placement): Shape | null | undefined {
 
 /** The most states a number may have for things in each of them to be shared. */
 const FEW = 8;
+/** #11005: whether thing `id` goes to `state` just now, by a move that takes time: it needs a picture of its own, which eases
+ *  from the state drawn last (vocab-look.ts tableRoles). Its first picture eases from nothing, and one made once the move is over
+ *  has nothing left to ease: those may be shared. What the first shows is noted here, where alone `lastDrawn` is written from outside, so that the next change has something to start from. */
+function moving(id: string, state: ReturnType<typeof declaredState>, span_ms: number): boolean {
+  const key = JSON.stringify(state), was = lastDrawn.get(id);
+  if (!was) lastDrawn.set(id, { key, state });
+  return !!was && (was.key !== key || (was.since !== undefined && performance.now() - was.since < span_ms));
+}
 /** What the table makes of each part now, for a kit whose picture is still between changes of state; null for any other thing. */
 function still(ctx: MeshCtx): Record<string, Placement> | null {
   const { def, args } = ctx, table = args?.looks_table as LookRow[] | undefined;
   if (def.make.kind !== 'gen' || def.make.gen !== 'kit/2' || !Array.isArray(table) || !table.length || !Array.isArray(args.shapes) || ctx.preview || def.tags?.includes('beat')) return null;
-  // a move that takes time starts from the thing's own last picture (vocab-look.ts tableRoles), which a shared one is not
-  if (table.some((r) => r.over_us || ['steam', 'flame', 'grow', 'wilt', 'sound'].includes(r.do))) return null;
+  if (table.some((r) => ['steam', 'flame', 'grow', 'wilt', 'sound'].includes(r.do))) return null;
   const look = lookOf(ctx);
   if (!look || look.recolour || look.sx !== 1 || look.sy !== 1 || look.sz !== 1 || look.taper || look.bend || look.skew || look.tint || look.vary > 0 || look.condition !== 'new' || onOutlineOf(ctx)) return null;
   const state = declaredState(look.state, (args.looks_units ?? {}) as Record<string, string>);
   if (Object.values(state).some(isTimed)) return null;
+  const span = Math.max(0, ...table.map((r) => r.over_us ?? 0));
+  if (span && moving(ctx.entity.id, state, span / 1000)) return null;
   return looks({ table, state, fields: (def.state ?? {}) as Record<string, { min?: number; max?: number }> });
 }
 

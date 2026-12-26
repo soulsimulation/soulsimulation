@@ -110,7 +110,7 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
 }
 /** #8444: each thing's state as its picture last drew it, and when that state reached the page (ms, performance.now()),
  *  so the next picture eases its moving parts from it over the row's `over_us`. */
-const lastDrawn = new Map<string, { key: string; state: ReturnType<typeof declaredState>; prev?: ReturnType<typeof declaredState>; since?: number }>();
+export const lastDrawn = new Map<string, { key: string; state: ReturnType<typeof declaredState>; prev?: ReturnType<typeof declaredState>; since?: number }>();
 function placeParts(root: THREE.Object3D, placed: Record<string, Placement>) {
   const tint = new THREE.Color();
   root.traverse((o) => {
