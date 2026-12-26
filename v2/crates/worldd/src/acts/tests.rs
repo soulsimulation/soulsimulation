@@ -5090,7 +5090,11 @@ fn i10978_a_retired_players_link_with_a_distance_is_taken_down_once() {
     put(&mut kinds, "eden:card_table", table);
     w.acts.kinds = Arc::new(kinds);
     let out = changes_of(&w.acts.retire_leaves(&w.tree, soul, body, 1_000));
-    assert_eq!(links_after(&w, &out), links_after(&plain, &before));
+    let player = replica::effects::Change::Unlink {
+        link: w.links["player51"],
+    };
+    assert_eq!(out.iter().filter(|c| **c == player).count(), 1, "{out:?}");
+    assert_eq!(out, before);
 }
 
 /// #10978: a thing's one leave without a step is done for a holder that walked off only when all it does is set fields
@@ -5108,7 +5112,10 @@ fn i10978_a_leave_that_does_more_than_set_fields_is_not_done_by_half() {
                 {{ "change": "set", "field": "tune", "to": 0, "event": "stopped" }},{more}
                 {{ "change": "unlink", "link": "player", "from": "actor", "event": "stepped_away" }}] }} }} }}"#
         );
-        about_leave_sets(&replica::rules::json::parse(&entry).expect("JSON"), "player")
+        about_leave_sets(
+            &replica::rules::json::parse(&entry).expect("JSON"),
+            "player",
+        )
     };
     let silent = (28, replica::encode::Value::Uint(0));
     assert_eq!(stand(""), vec![silent.clone()]);

@@ -7100,7 +7100,9 @@ impl Acts {
             stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
             for l in tree.links_of(h).unwrap_or(&[]) {
                 let gone = tree.handle(l.other).is_none()
-                    && !tree.links_at(l.other).iter()
+                    && !tree
+                        .links_at(l.other)
+                        .iter()
                         .any(|e| plain(tree.ty(e)) == "souls:body-of");
                 let Some((_, [soul, node], replica::world_model::End::Second, _)) =
                     tree.link(l.link).filter(|_| gone)
@@ -7415,7 +7417,8 @@ impl Acts {
                 node: l.other,
                 ty: ty.as_str().to_owned(),
             };
-            if !matches!(about.current(&self.kinds, tree), Some((_, None))) || !gone.insert(l.link) {
+            if !matches!(about.current(&self.kinds, tree), Some((_, None))) || !gone.insert(l.link)
+            {
                 continue;
             }
             let unlink = replica::effects::Change::Unlink { link: l.link };
