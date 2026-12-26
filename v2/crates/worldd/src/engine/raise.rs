@@ -55,9 +55,7 @@ use replica::tree::Tree;
 use replica::world_model::{plain, show};
 use sim::activity::carry::Carry;
 use sim::activity::carry::grips::{self, HAND_HALF, Hold, Holds};
-#[cfg(test)]
-use sim::activity::carry::raise::Spec;
-use sim::activity::carry::raise::{PACE, Place, Raise};
+use sim::activity::carry::raise::{PACE, Place, Raise, Spec};
 use sim::controller::{Controller, Track};
 use sim::ground::scene::xform_to;
 use sim::slots::Slots;
@@ -100,6 +98,125 @@ pub(super) fn crew_places(
             _ => Some(geo.place_at(places.next()?, geo.spec.height, size)),
         })
         .collect())
+}
+
+/// Whether a body of class `size` standing at `place` beside the standing part reaches its post from there (#9152): how
+/// far out its class stands and the step along, within a grip's reach.
+fn files_reach(size: replica::kinds::sizes::Size, place: Place) -> bool {
+    let (out, along) = (Raise::side_for(size), place.standing);
+    let squared = i128::from(out).pow(2) + i128::from(along).pow(2);
+    squared <= i128::from(sim::activity::carry::GRIP_REACH).pow(2)
+}
+
+/// #9142: who of `crew` stands where as the standing part `part`, its foot at `at` and turned `rot`, is laid down toward
+/// `toward`: the one who asks first, the footer second, then the other lifters, each by its number in `crew` with its
+/// point. Those are the places [`Engine::raise_act`] reads them at. Of all the ways to share them out it is the one with
+/// the least to walk, and who holds the part already (`true`) is the last to give up where it stands.
+pub(super) fn down_stations(
+    (spec, grips): (Spec, &[grips::Grip]),
+    (part, at, rot): (Id, Vec3, Quat),
+    toward: [i64; 2],
+    crew: &[(replica::kinds::sizes::Size, Vec3, bool)],
+) -> R<Vec<(usize, Vec3)>> {
+    let mut heights: Vec<i64> = grips.iter().map(|g| g.at.y).collect();
+    heights.sort();
+    let places = spec.places(crew.len().saturating_sub(1), &heights);
+    let places = places.ok_or_else(|| {
+        refusal(
+            "raise.crew-no-places",
+            format!(
+                "{} is laid down by {}, and has no places for as many",
+                show(part),
+                crew.len()
+            ),
+        )
+    })?;
+    let x = rot
+        .rotate(Vec3::new(M, 0, 0))
+        .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
+    // The lead on the side the first of them stands on, then on the other.
+    let first = crew.first().map_or(1, |(_, feet, _)| {
+        let (dx, dz) = (i128::from(feet.x - at.x), i128::from(feet.z - at.z));
+        match dx * i128::from(x.x) + dz * i128::from(x.z) < 0 {
+            true => -1,
+            false => 1,
+        }
+    });
+    let mut best = None;
+    for side in [first, -first] {
+        let lead = Vec3::new(at.x + side * x.x, at.y, at.z + side * x.z);
+        let geo = Raise::down(spec, at, rot, Some(toward), lead)?;
+        // How far number `k` has to go for the `i`th of the places, and where that is for a body of its size.
+        let goes = |i: usize, k: usize| {
+            let (size, feet, holds) = crew[k];
+            let to = match i {
+                1 => {
+                    let to = geo.footer_for(size);
+                    // One too wide for the base line would stand where a lifter behind it does.
+                    let on_line = geo.along_of(to).abs() <= 1_000;
+                    if Raise::side_for(size) > sim::activity::carry::GRIP_REACH
+                        || places.len() > 1 && !on_line
+                    {
+                        return None;
+                    }
+                    to
+                }
+                _ => {
+                    let place = places[i.saturating_sub(1)];
+                    if !files_reach(size, place) {
+                        return None;
+                    }
+                    geo.place_at(place, 0, size)
+                }
+            };
+            let to = Vec3::new(to.x, feet.y, to.z);
+            Some((
+                apart(feet, to).saturating_mul(if holds { 4 } else { 1 }),
+                to,
+            ))
+        };
+        share_out(crew.len(), &goes, (&mut Vec::new(), 0), &mut best);
+    }
+    best.map(|(_, places)| places).ok_or_else(|| {
+        refusal(
+            "part.grip-out-of-reach",
+            format!(
+                "not all of the {} reach {} from beside it. Next, have another worker take a place.",
+                crew.len(),
+                show(part)
+            ),
+        )
+    })
+}
+
+/// The best way found to share places out: how far everybody goes for it, and who goes where.
+type Shared = Option<(i64, Vec<(usize, Vec3)>)>;
+
+/// Every way to give the places after those `taken` (`far` to go for them) to others of the `n`, the nearest kept in
+/// `best`, the first of two as near.
+fn share_out(
+    n: usize,
+    goes: &dyn Fn(usize, usize) -> Option<(i64, Vec3)>,
+    (taken, far): (&mut Vec<(usize, Vec3)>, i64),
+    best: &mut Shared,
+) {
+    if best.as_ref().is_some_and(|(least, _)| far >= *least) {
+        return;
+    }
+    if taken.len() == n {
+        *best = Some((far, taken.clone()));
+        return;
+    }
+    for k in 0..n {
+        if taken.iter().any(|(who, _)| *who == k) {
+            continue;
+        }
+        if let Some((more, to)) = goes(taken.len(), k) {
+            taken.push((k, to));
+            share_out(n, goes, (&mut *taken, far.saturating_add(more)), best);
+            taken.pop();
+        }
+    }
 }
 
 /// Check both sides before asking either worker to walk or taking the part.
@@ -665,9 +782,7 @@ impl Raising {
         let places = std::iter::once((self.lifter, self.lead))
             .chain(self.more.iter().map(|l| (l.body, l.place)));
         for (body, place) in places {
-            let out = i128::from(Raise::side_for(super::body_class(c, body)));
-            let along = i128::from(place.standing);
-            if out * out + along * along > i128::from(sim::activity::carry::GRIP_REACH).pow(2) {
+            if !files_reach(super::body_class(c, body), place) {
                 return Err(refusal(
                     "part.grip-out-of-reach",
                     format!(
@@ -3421,6 +3536,98 @@ pub(super) mod contact_tests {
             assert!(r.detail.starts_with(&show(pair[i].0)));
             assert!(r.detail.contains("another worker"));
         }
+    }
+
+    /// #9142: four take a 6 m part down: who holds it at its ends stays there, the other two go beside them, half a
+    /// metre toward where it is laid, each on the side it comes from. Whoever is missing, the place left open is
+    /// filled, and one too wide to reach from there is given another place.
+    #[test]
+    fn i9142_those_who_come_to_take_a_part_down_stand_beside_those_who_hold_it() {
+        use replica::kinds::sizes::Size::{self, Giant, Large, Standard};
+        use sim::activity::carry::raise::{FILE, SIDE};
+        let spec = Spec {
+            height: 6_096_000,
+            half_width: 609_500,
+            half_thick: 38_000,
+            crew: 4,
+            symmetric: true,
+        };
+        let grips: Vec<grips::Grip> = [300_000, 2_498_000, 3_598_000, 5_965_000]
+            .iter()
+            .map(|y| grips::Grip {
+                name: format!("grip_{y}"),
+                at: Vec3::new(0, *y, 0),
+                along: *y,
+                hand_offsets: None,
+            })
+            .collect();
+        let end = spec.half_width + SIDE;
+        let held = spec.half_width + grips::HOLD_STAND;
+        let share = |toward: i64, crew: &[(Size, Vec3, bool)]| {
+            let at = (id(1), Vec3::ZERO, Quat::IDENTITY);
+            let mut to = down_stations((spec, &grips), at, [0, toward], crew)?;
+            to.sort_by_key(|(k, _)| *k);
+            Ok::<_, Refusal>(to.iter().map(|(_, p)| [p.x, p.z]).collect::<Vec<_>>())
+        };
+        let near = |got: &[[i64; 2]], want: &[[i64; 2]]| {
+            assert_eq!(got.len(), want.len());
+            for (g, w) in got.iter().zip(want) {
+                let off = [g[0] - w[0], g[1] - w[1]].map(i64::abs);
+                assert!(off.iter().all(|d| *d <= 10), "{got:?}, not {want:?}");
+            }
+        };
+        let at = |x: i64, z: i64| Vec3::new(x, 0, z);
+        let (minus, plus) = (
+            (Standard, at(-held, 0), true),
+            (Standard, at(held, 0), true),
+        );
+        for toward in [M, -M] {
+            let step = FILE * toward.signum();
+            for far in [[3 * M, 4 * M], [-3 * M, 4 * M], [5 * M, -4 * M]] {
+                let crew = [
+                    minus,
+                    plus,
+                    (Standard, at(far[0], far[1]), false),
+                    (Standard, at(far[0] - 2 * M, far[1]), false),
+                ];
+                let got = share(toward, &crew).unwrap();
+                near(&got[..2], &[[-end, 0], [end, 0]]);
+                near(&got[2..], &[[end, step], [-end, step]]);
+            }
+            // One who held an end has left: the one who comes takes its place, and nobody else moves.
+            let three = [
+                minus,
+                (Standard, at(-end, step), true),
+                (Standard, at(end, step), true),
+                (Standard, at(-4 * M, -3 * M), false),
+            ];
+            let got = share(toward, &three).unwrap();
+            near(&got, &[[-end, 0], [-end, step], [end, step], [end, 0]]);
+        }
+        // A large one does not reach from the step aside: it holds an end, and who held that one steps aside for it.
+        let wide = [
+            minus,
+            plus,
+            (Large, at(3 * M, M), false),
+            (Standard, at(-3 * M, M), false),
+        ];
+        let out = spec.half_width + Raise::side_for(Large);
+        near(
+            &share(M, &wide).unwrap(),
+            &[[-end, 0], [end, FILE], [out, 0], [-end, FILE]],
+        );
+        // One that reaches from none of the places has none.
+        let giant = [
+            minus,
+            plus,
+            (Standard, at(M, M), false),
+            (Giant, at(0, M), false),
+        ];
+        assert_eq!(share(M, &giant).unwrap_err().name, "part.grip-out-of-reach");
+        // Two are placed as they always were, five have no places.
+        near(&share(M, &[minus, plus]).unwrap(), &[[-end, 0], [end, 0]]);
+        let five = [minus, plus, minus, plus, minus];
+        assert_eq!(share(M, &five).unwrap_err().name, "raise.crew-no-places");
     }
 
     #[test]
