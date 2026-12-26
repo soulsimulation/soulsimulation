@@ -65,9 +65,9 @@ const roofed = (p: V) => reach(HOUSE, p, [p[0]!, p[1]! + 40, p[2]!]) < 39;
 const OUTSIDE: V = [-3, 1.6, 1.2];
 const cuts = (rows: { t: number; cut: boolean }[]) => rows.filter((r) => r.cut).map((r) => r.t), apart = (at: number[]) => at.every((t, i) => !i || t - at[i - 1]! >= HOLD.turns - .1);
 
-test('seen from outside through the open door; it shuts: within 5 s the picture is in the room with them, and stands there', async () => {
+test('the planner films through the open door: with the map the picture is in the room with them within 2 s, and stays there; without it, once the door has shut, within 5 s', async () => {
   for (const plans of [true, false]) {
-    const w = await stay(TWO, OUTSIDE, plans), open = w.play(12); assert.ok(open.every((r) => !w.inside(r.pose.position)), 'the planner films through the door'); w.boxes.push(DOOR);
+    const w = await stay(TWO, OUTSIDE, plans), open = w.play(12); assert.ok(open.slice(40).every((r) => w.inside(r.pose.position) === plans)); w.boxes.push(DOOR);
     const rows = w.play(60), late = rows.slice(100); assert.ok(late.every((r) => roofed(r.pose.position)), `under their roof, plans ${plans}`);
     if (plans) assert.ok(late.every((r) => w.inside(r.pose.position)));
     assert.ok(late.every((r) => w.sees(r.pose.position, 'ada') || w.sees(r.pose.position, 'bo')), 'somebody is seen'); assert.ok(late.slice(0, 200).some((r) => w.face(r.pose.position, 'ada') || w.face(r.pose.position, 'bo')), 'a face'); assert.ok(apart(cuts(rows)), `${cuts(rows)}`); w.close();
@@ -118,4 +118,15 @@ test('the plain view is spoilt as well: after 10 s the wide one, once', async ()
   const w = await stay(TWO, OUTSIDE); w.play(3); w.boxes.push(DOOR); const p = w.play(6).at(-1)!.pose.position, on = w.inner.stay.staying!; assert.ok(!on.wide && w.inside(p));
   // (something is put before the camera there)
   w.inner.rendered.reach = (a, b) => (Math.hypot(a[0]! - p[0]!, a[2]! - p[2]!) < .3 ? 0 : reach(w.boxes, a, b)); const rows = w.play(14); assert.equal(on.wide, true); rows.push(...w.play(46)); assert.equal(cuts(rows).length, 1); assert.ok(w.inside(rows.at(-1)!.pose.position)); w.close();
+});
+test('seen well in the room, and the planner goes on to a view through the open door, or to their backs: the camera stands for minutes', async () => {
+  // (Ada and Bo beside each other, both facing east)
+  const who: Who = { ada: { at: [3, 1.8], to: [5, 1.8] }, bo: { at: [3, 3.2], to: [5, 3.2] } };
+  for (const next of [OUTSIDE, [.6, 1.6, 2.5]]) { const w = await stay(who, [5.4, 1.6, 2.5]); w.play(5); const p = w.play(1).at(-1)!.pose.position; assert.ok(w.face(p, 'ada') && w.inside(p)); w.planner.eye = next; const rows = w.play(150); assert.deepEqual(cuts(rows), [], `${next}`); assert.ok(rows.every((r) => w.face(r.pose.position, 'ada') && w.inside(r.pose.position))); w.close(); }
+});
+test('only their backs, in the planner\'s view too: a place with a face is looked for; is there none, the picture stands', async () => {
+  const who: Who = { ada: { at: [3, 1.8], to: [5, 1.8] }, bo: { at: [3, 3.2], to: [5, 3.2] } };
+  const w = await stay(who, [.6, 1.6, 2.5]), rows = w.play(60); assert.ok(rows.slice(140).every((r) => w.face(r.pose.position, 'ada') || w.face(r.pose.position, 'bo'))); assert.ok(cuts(rows).length <= 1, `${cuts(rows)}`); w.close();
+  // (they stand with their faces at the east wall)
+  const at: Who = { ada: { at: [5.75, 1.8], to: [7, 1.8] }, bo: { at: [5.75, 3.2], to: [7, 3.2] } }, x = await stay(at, [3, 1.6, 2.5]), none = x.play(60); assert.deepEqual(cuts(none), []); x.close();
 });

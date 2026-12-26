@@ -35,7 +35,7 @@ export type HoldFrame = {
   fast?: boolean;
   /** Whether they are seen from a view; whether the camera can go through these places with them in sight. */
   sees(v: HeldView): boolean; /** Whether another Soul stands before them. */ covered?(v: HeldView): boolean;
-  /** Broadcast's own view does not show them either: the camera does not go there, whatever its reason; null: not known yet. */
+  /** Broadcast's own view does not show them, or from outside their room: the camera does not go there, whatever its reason; null: not known yet. */
   blind?: boolean | null;
   /** How far they turn to a view: 1 into it, 0 side on, -1 their back (whoever does most). */
   faces?(v: HeldView): number;
@@ -97,7 +97,7 @@ export class SceneHold {
     if (f.covered?.(v) && !f.covered(f.view)) this.coveredAt ??= f.now; else this.coveredAt = null;
     if (f.faces && f.faces(v) < -.35 && f.faces(f.view) > 0) this.awayAt ??= f.now; else this.awayAt = null;
     const may = f.now - this.turnedAt >= HOLD.turns, back = may && this.awayAt !== null && f.now - this.awayAt >= HOLD.away, front = may && this.coveredAt !== null && f.now - this.coveredAt >= HOLD.covered;
-    const age = f.now - this.since, worse = dark || !!f.covered?.(f.view) && !f.covered(v);
+    const age = f.now - this.since, worse = dark || !!f.covered?.(f.view) && !f.covered(v) || !!f.faces && f.faces(f.view) < -.35 && f.faces(v) > 0;
     // (hidden or gone: no looking for a way first)
     if (this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost && !dark) return this.take(f, true);
     if (!worse && (back || front || age >= least) && f.now - this.asked >= .5) {
