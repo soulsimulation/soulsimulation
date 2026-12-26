@@ -37,9 +37,8 @@ async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = fals
 }
 /** Broadcast's part of staying (scene-stay.ts), there from the first picture on. */
 const stayOf = (w: Awaited<ReturnType<typeof open>>) => (w.b as unknown as { stay: unknown }).stay;
-/** The planner's stand-in films from now on from `deg` round its Soul, 7 m away, as a cut. `faces`: the way everybody faces, so that
- *  no side the test goes to is their back. */
-const films = (w: Awaited<ReturnType<typeof open>>, faces?: number) => { if (faces !== undefined) for (const x of Object.values(w.frame)) x.yaw = faces * Math.PI / 180; const inner = w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; cut: boolean } } }; rendered: { reach(a: number[], b: number[]): number; clear(): boolean } }; const shot = inner.stage.shot.bind(inner.stage); let deg = 0, asked = false;
+/** The planner's stand-in films from now on from `deg` round its Soul, 7 m away, as a cut. */
+const films = (w: Awaited<ReturnType<typeof open>>) => { const inner = w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; cut: boolean } } }; rendered: { reach(a: number[], b: number[]): number; clear(): boolean } }; const shot = inner.stage.shot.bind(inner.stage); let deg = 0, asked = false;
   inner.stage.shot = (...a) => { const s = shot(...a), k = deg * Math.PI / 180; s.pose.eye = [s.pose.look[0]! + 7 * Math.cos(k), 1.6, s.pose.look[2]! + 7 * Math.sin(k)]; if (asked) s.pose.cut = true; asked = false; return s; }; return { rendered: inner.rendered, to: (d: number) => { deg = d; asked = true; } }; };
 const onAda = async (first?: (w: Awaited<ReturnType<typeof open>>) => void) => { const w = await open(); w.play(5); first?.(w); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1); return w; };
 const with_ = (rows: Row[], ...ids: string[]) => rows.every((r) => r.souls.length > 0 && r.souls.every((s) => ids.includes(s)));
@@ -111,7 +110,7 @@ test('nothing new for a minute: the planner is asked for another framing of the 
 });
 test('the slow move goes through nothing: a thin wall between two of its places, or somebody\'s head, and it is a cut', async () => {
   for (const what of ['free', 'wall', 'head'] as const) {
-    const w = await onAda(), f = films(w, 65); f.to(0); w.play(1); const me = w.play(.1).at(-1)!.souls[0]!, x = PLACE[me]![0];
+    const w = await onAda(), f = films(w); f.to(0); w.play(1); const me = w.play(.1).at(-1)!.souls[0]!, x = PLACE[me]![0];
     if (what === 'wall') { const reach = f.rendered.reach.bind(f.rendered); f.rendered.reach = (a, b) => ((a[0]! - x - 3) * (b[0]! - x - 3) < 0 && Math.hypot(a[0]! - b[0]!, a[2]! - b[2]!) < 2 ? .1 : reach(a, b)); }
     if (what === 'head') w.put('zed', 1000, 'idle');
     if (what === 'head') { w.frame.zed!.p = [x + 3, 0, 7.1]; }
@@ -119,7 +118,7 @@ test('the slow move goes through nothing: a thin wall between two of its places,
   }
 });
 test('where the drawn scene is never looked at the camera does not wait for a way for ever: it cuts', async () => {
-  const w = await onAda(), f = films(w, 65); (w.b as unknown as { empty: { due(): boolean } }).empty.due = () => false; f.to(0); w.play(7); f.to(135); assert.equal(w.play(20).filter((r) => r.cut).length, 1); w.close();
+  const w = await onAda(), f = films(w); (w.b as unknown as { empty: { due(): boolean } }).empty.due = () => false; f.to(0); w.play(7); f.to(135); assert.equal(w.play(20).filter((r) => r.cut).length, 1); w.close();
 });
 test('staying on a ride: another side within a minute, the rider on it all along; automatic\'s ride keeps its one side', async () => {
   const w = await onAda(), hints = w.b.hints!, sides: number[] = []; w.put('bo', .4, 'paint'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never }); const inner = w.b as unknown as { ride: { azimuth: number; near?: number } | null };
@@ -149,7 +148,7 @@ test('a speed that wavers round the limit takes the camera one way once, not bac
   const quick = await run(() => 9); assert.ok(quick.held.slice(40).every((x) => !x)); const slow = await run(() => 1); assert.ok(slow.fast.every((x) => !x)); assert.ok(slow.held.some((x) => x));
 });
 test('staying asks the drawn scene for nothing of its own: it looks along in Broadcast\'s one query, three places of a way at most; and automatic looks at nothing', async () => {
-  const w = await onAda(), f = films(w, 65), r = (w.b as unknown as { rendered: Record<'evaluate' | 'drawn' | 'prepare' | 'clear', (...a: unknown[]) => unknown> }).rendered; let queries = 0, places = 0;
+  const w = await onAda(), f = films(w), r = (w.b as unknown as { rendered: Record<'evaluate' | 'drawn' | 'prepare' | 'clear', (...a: unknown[]) => unknown> }).rendered; let queries = 0, places = 0;
   // (counted: what the part of staying asks by itself)
   for (const k of ['evaluate', 'drawn', 'prepare', 'clear'] as const) { const was = r[k].bind(r); r[k] = (...a) => { if (new Error().stack!.split('\n')[2]!.includes('scene-stay')) { if (k === 'clear') places++; else queries++; } return was(...a); }; }
   const watch = () => { const each: number[] = []; let moved = false; for (let i = 0; i < 600; i++) { places = 0; w.play(.05); each.push(places); moved ||= (stayOf(w) as { hold: { mode: string } }).hold.mode === 'move'; } return { each, moved }; };
