@@ -665,7 +665,8 @@ it compiles, engine-build gives the time now to every file whose content differs
 compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). `run.sh` first looks for a published kit
 of the same version and puts its programs into that folder (`v2/tools/dev/ready.mjs`,
 [a first copy without a build](development.md#a-first-copy-without-a-build)); the kit's WASM package lacks the `vectors`
-exports, which only `v2/tools/ci.sh`'s own builds use. Run `node v2/tools/dev/engine-build.mjs` alone to
+exports. `v2/tools/ci.sh` builds its own; `v2/tools/encoding-vectors/run.mjs`, `v2/tools/bench/replica-equal` and
+`v2/tools/import-body/refresh-metadata.mjs`, run by hand, stop with an error without them and need a build. Run `node v2/tools/dev/engine-build.mjs` alone to
 fetch a checkout's build for a tool that does not start a world (a bench). V2_BIN and V2_REPLICA_PKG still name
 other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 

@@ -142,6 +142,8 @@ export function publish(root, key, bin, pkg, from = { built: new Date().toISOStr
   for (const p of PROGRAMS) clone(join(bin, p), join(tmp, 'bin', p));
   for (const f of readdirSync(pkg)) if (statSync(join(pkg, f)).isFile()) clone(join(pkg, f), join(tmp, 'pkg', f));
   writeFileSync(join(tmp, 'key.json'), JSON.stringify({ key, ...from }) + '\n');
+  // Every publish is one rename, so a folder that is not whole is no build on its way: it has lost files since.
+  if (existsSync(join(root, key)) && !complete(join(root, key))) rmSync(join(root, key), { recursive: true, force: true });
   try { renameSync(tmp, join(root, key)); } catch (e) {
     rmSync(tmp, { recursive: true, force: true });
     if (!complete(join(root, key))) throw e;   // another checkout published the same key first: theirs stands

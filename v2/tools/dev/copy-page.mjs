@@ -41,17 +41,26 @@ export function fresh(repo = REPO) {
 /** Notes the page just built. `key` is what it was built from, taken before the build: a file saved during it is a change. */
 export const record = (repo = REPO, key = keyOf(repo)) => writeFileSync(kept(repo), JSON.stringify({ key, page: page(repo) }));
 
-/** What the page of `repo` cannot be built without and a person installs, in words, or null (ready.mjs asks too). */
-export const lacks = (repo = REPO) => existsSync(join(repo, 'apps/web/node_modules/vite')) ? null : `the drawn page needs this checkout's packages (about 600 MB): \`pnpm install --frozen-lockfile\` in ${repo}`;
+/** Runs node with nothing of the shell's settings: `vite.config.ts` reads some, a release's among them. */
+function node(cwd, ...args) {
+  const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+  return spawnSync(process.execPath, args, { cwd, env, encoding: 'utf8', maxBuffer: 1 << 28 });
+}
+const has = (repo, only) => node(repo, 'tools/assets/pull.mjs', '--check', '--quiet', '--only', only.join(',')).status === 0;
+
+/** What the page of `repo` cannot be built without and a person installs, all of it, in words, or null (ready.mjs asks too). */
+export function lacks(repo = REPO) {
+  const no = [
+    !existsSync(join(repo, 'apps/web/node_modules/vite')) && 'this checkout\'s packages (about 600 MB): `pnpm install --frozen-lockfile`',
+    !has(repo, MEDIA.slice(0, 1)) && 'the page\'s own pictures (270 MB with the models, a public download, no account): `pnpm assets:pull`',
+  ].filter(Boolean);
+  return no.length ? `the drawn page needs ${no.join('; and ')}; in ${repo}` : null;
+}
 
 function build() {
-  if (lacks()) throw Error(lacks());
-  // Nothing of the shell's settings: `vite.config.ts` reads some, a release's among them.
-  const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
-  const node = (cwd, ...args) => spawnSync(process.execPath, args, { cwd, env, encoding: 'utf8', maxBuffer: 1 << 28 });
-  const pull = (only) => node(REPO, 'tools/assets/pull.mjs', '--check', '--quiet', '--only', only.join(','));
-  if (pull(MEDIA.slice(0, 1)).status !== 0) throw Error(`the page's own pictures are not in this checkout: \`pnpm assets:pull\` in ${REPO} brings them (a public download, no account)`);
-  if (pull(MEDIA).status !== 0) console.error(`run.sh: some models are not in this checkout: people may be missing and things drawn as plain boxes, until \`pnpm assets:pull\` in ${REPO} brings them (a public download, no account)`);
+  const no = lacks();
+  if (no) throw Error(no);
+  if (!has(REPO, MEDIA)) console.error(`run.sh: some models are not in this checkout: people may be missing and things drawn as plain boxes, until \`pnpm assets:pull\` in ${REPO} brings them (a public download, no account)`);
   if (fresh()) return console.error('run.sh: the drawn page is unchanged since its last build here: reused');
   const t0 = Date.now(), key = keyOf();
   // What `pnpm build` runs for apps/web: its `prebuild` and `build`.

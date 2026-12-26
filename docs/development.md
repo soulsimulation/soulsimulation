@@ -146,8 +146,9 @@ the folder the `soul` line names:
 
 The engine's programs are published with each world kit, the package the Soul client is tested with. When a kit was built from
 the same `v2/` and `content/` as your checkout, `run.sh` uses its programs and builds nothing. Each release has a kit,
-so a clone of a release's tag needs no Rust (`<version>`: the newest one under
-[Releases](https://github.com/soulsimulation/soulsimulation/releases)):
+so a clone of a release's tag needs no Rust. **This holds for the releases after 0.199** (`<version>`: the one marked Latest under
+[Releases](https://github.com/soulsimulation/soulsimulation/releases); while that is 0.199 or older, see
+[below](#until-a-release-after-0199-is-out)):
 
 ```sh
 git clone --depth 1 --branch v<version> https://github.com/soulsimulation/soulsimulation && cd soulsimulation
@@ -177,6 +178,25 @@ what this run needs on this machine (linux-x64):
   they could the sources you cloned. Nothing here is signed. The sum of `caddy` is in the sources, so a file changed at its
   publisher later is refused too.
 - **A fork** that publishes kits of its own names its address in `SOULS_KITS`.
+
+#### Until a release after 0.199 is out
+
+The tags up to 0.199 have an older `run.sh`, which fetches nothing. Until there is a newer one, a first copy without Rust is
+main's checkout with a kit's programs that you name yourself. On Linux x64:
+
+```sh
+git clone --depth 1 https://github.com/soulsimulation/soulsimulation && cd soulsimulation
+mkdir -p .local/kit && (cd .local/kit &&
+  curl -fsSLO https://github.com/soulsimulation/soulsimulation/releases/download/kit-2.48/souls-kit-2.48.tar.gz &&
+  curl -fsSLO https://github.com/soulsimulation/soulsimulation/releases/download/kit-2.48/souls-kit-2.48.sha256 &&
+  sha256sum -c souls-kit-2.48.sha256 && tar -xzf souls-kit-2.48.tar.gz)
+V2_BIN="$PWD/.local/kit/bin/linux-x64" V2_REPLICA_PKG="$PWD/.local/kit/lib" v2/tools/dev/run.sh --copy pond-village
+```
+
+This runs the kit's engine, not your checkout's: a change of yours in `v2/` is not in it, and the line `copy` says "the engine
+of V2_BIN, not this checkout". Measured once, kit 2.48 with the checkout of 23 December 2026 (`9b2d6dff92`), on a clean hosted
+machine with 4 processors: 9 seconds to the line `end`, and the walk to the bench took 31. A newer
+checkout, or another kit, is not tried.
 
 ### What a creator does
 

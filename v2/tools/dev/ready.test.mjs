@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { hostPlatform, pack, PROGRAMS, readProtocol } from '../../../tools/kit/pack.mjs';
 import { engineBuild, engineTrees } from './engine-build.mjs';
-import { CADDY, caddyFor, fetchCaddy, fetchKit, look, newEnough, words } from './ready.mjs';
+import { CADDY, caddyFor, fetchCaddy, fetchKit, get, look, newEnough, words } from './ready.mjs';
 
 const REPO = join(import.meta.dirname, '../../..'), READY = join(import.meta.dirname, 'ready.mjs'), RUN = join(import.meta.dirname, 'run.sh');
 const root = mkdtempSync(join(tmpdir(), 'ready-')), www = join(root, 'www'), asked = join(root, 'asked'), VERSION = `${readProtocol()}.7`, OTHER = 'plan9-mips';
@@ -58,6 +58,7 @@ before(async () => {
   // a process of its own: what is tested waits for git, which waits for this
   server = spawn(process.execPath, ['-e', `const { appendFileSync, readFileSync } = require('node:fs');
     require('node:http').createServer((q, r) => { const p = new URL(q.url, 'http://x').pathname; appendFileSync(process.argv[2], q.method + ' ' + p + '\\n');
+      if (p.endsWith('/half')) { r.writeHead(200, { 'content-length': 3e6 }); r.write(Buffer.alloc(15e5)); return setTimeout(() => r.destroy(), 200); }
       let b; try { b = readFileSync(process.argv[1] + p); } catch { r.writeHead(404); return r.end(); }
       r.writeHead(200, { 'content-length': b.length }); r.end(q.method === 'HEAD' ? undefined : b); }).listen(0, '127.0.0.1', function () { console.log(this.address().port); });`, www, asked], { stdio: ['ignore', 'pipe', 'inherit'] });
   from = `http://127.0.0.1:${await new Promise((ok, no) => { server.stdout.once('data', (d) => ok(String(d).trim())); server.once('exit', () => no(new Error('no file server'))); })}`;
@@ -98,20 +99,20 @@ test('a changed file is built, said without asking for kits; a committed change 
   assert.deepEqual([edited.stops, requests().length], [[], before]);
   git(co, 'commit', '-qam', 'two');
   const committed = await look({ checkout: co, env: env('changed'), from });
-  assert.match(committed.engine.build, new RegExp(`^no published kit was built from these sources \\(the newest, ${VERSION}, is of others\\); a clone of the newest release's tag has one$`));
+  assert.match(committed.engine.build, new RegExp(`^no published programs were built from these sources \\(the newest, kit ${VERSION}, are of other ones\\); to start without a build, clone the newest release: git clone --depth 1 --branch v<its number> ${from}$`));
   assert.ok(!requests().slice(before).some((r) => r.startsWith('GET') && r.endsWith('.tar.gz')));
   const elsewhere = await look({ checkout: co, env: env('changed'), from, host: OTHER });
-  assert.equal(elsewhere.engine.build, `no published kit was built from these sources (the newest, ${VERSION}, has programs for ${hostPlatform()}, none for this machine (${OTHER}))`, 'no advice that would not help there');
+  assert.equal(elsewhere.engine.build, `no published programs were built from these sources (the newest, kit ${VERSION}, are for ${hostPlatform()}, none for this machine (${OTHER}))`, 'no advice that would not help there');
 });
 
 test('a clone that does not hold the kit\'s commit goes by the sources its kit.json names', async () => {
   const co = checkout('shallow'), trees = engineTrees(co), other = '2'.repeat(40);
   await publishKit(co, { commit: other });
-  assert.match((await look({ checkout: co, env: env('shallow'), from })).engine.build, /no published kit/, 'a kit that names none is not guessed at');
+  assert.match((await look({ checkout: co, env: env('shallow'), from })).engine.build, /no published programs/, 'a kit that names none is not guessed at');
   await publishKit(co, { commit: other, sources: trees });
   assert.equal((await look({ checkout: co, env: env('shallow'), from })).engine.kit?.version, VERSION);
   await publishKit(co, { commit: other, sources: { ...trees, content: other } });
-  assert.match((await look({ checkout: co, env: env('shallow'), from })).engine.build, /no published kit/);
+  assert.match((await look({ checkout: co, env: env('shallow'), from })).engine.build, /no published programs/);
 });
 
 test('a machine the kit has no programs for builds and is told so; with its file beside the kit it fetches both', async () => {
@@ -165,6 +166,29 @@ test('without a network it builds and says why; without Rust too it stops before
   assert.match(bare.stderr, /stops {4}a build needs Rust \(https:\/\/rustup\.rs\) and a C compiler, not found on PATH\nrun\.sh: it stops here, before anything is fetched or built\n$/);
   assert.equal(ready(co, env('offline-bare', { bare: true, SOULS_KITS: nowhere }), '--plan').status, 1);
   assert.ok(!existsSync(join(co, '.local')));
+});
+
+test('a download that breaks off is told from an address that is not reached; without caddy the way out is named', async () => {
+  await assert.rejects(get(`${from}/half`), /^Error: the download from 127\.0\.0\.1:\d+ broke off after 1\.5 MB: /);
+  await assert.rejects(get('http://127.0.0.1:1/half'), /^Error: 127\.0\.0\.1:1 was not reached: /);
+  const none = { fetch: { name: 'half', sha512: '' }, dir: join(root, 'half/caddy'), path: join(root, 'half/caddy/caddy') };
+  await assert.rejects(fetchCaddy(none, { version: '2.10.0', oldest: '2.10', from }), /^Error: caddy 2\.10\.0 was not fetched: the download .*; one of your own on PATH, 2\.10 or newer, does too$/);
+  assert.deepEqual(readdirSync(join(root, 'half')), []);
+});
+
+test('--page asks for all a person installs, before anything is fetched: the packages and the page\'s own pictures', async () => {
+  const co = checkout('page'); await publishKit(co);
+  const plan = () => ready(co, env('page'), '--page', '--plan'), stop = (r) => r.stdout.split('\n').filter((l) => l.startsWith('  stops')).join();
+  const both = plan();
+  assert.equal(both.status, 1);
+  assert.match(stop(both), /pnpm install --frozen-lockfile.*; and .*pnpm assets:pull/);
+  mkdirSync(join(co, 'apps/web/node_modules/vite'), { recursive: true }); put(join(co, 'tools/assets/pull.mjs'), 'process.exit(1);\n');
+  const pictures = plan();
+  assert.equal(pictures.status, 1);
+  assert.match(stop(pictures), /the page's own pictures .*pnpm assets:pull/); assert.doesNotMatch(stop(pictures), /pnpm install/);
+  writeFileSync(join(co, 'tools/assets/pull.mjs'), 'process.exit(0);\n');
+  const none = plan();
+  assert.deepEqual([none.status, stop(none)], [0, '']);
 });
 
 test('which caddy: a new enough one is used, an old one is named and left alone, the pinned one is fetched once', async () => {

@@ -70,7 +70,8 @@ export async function get(url, { head = false, stall = 30_000, tries = 2, name =
       }
       return Buffer.concat(parts);
     } catch (e) {
-      why = `${new URL(url).host} was not reached: ${quit.signal.aborted ? `nothing came for ${stall / 1000} s` : e.cause?.code ?? e.message}${proxied()}`;
+      const { host } = new URL(url), reason = quit.signal.aborted ? `nothing ${had ? 'more ' : ''}came for ${stall / 1000} s` : e.cause?.code ?? e.message;
+      why = had ? `the download from ${host} broke off after ${MB(had)}: ${reason}` : `${host} was not reached: ${reason}${proxied()}`;
     } finally { clearTimeout(timer); }
   }
   throw new Error(why);
@@ -111,7 +112,8 @@ export async function kitFor({ checkout, trees, host = hostPlatform(), from = KI
   if (!list.platforms.includes(host)) files.push({ name: `${whole}-${host}` });   // programs for one more machine, in a file beside the kit
   for (const f of files) { f.url = at(near, `${f.name}.tar.gz`); f.hash = at(near, `${f.name}.sha256`); f.bytes = await get(f.url, { head: true }); }
   const none = files.some((f) => f.bytes === null) && `${list.platforms.join(', ')}, none for this machine (${host})`;
-  if (!kit) return { why: `no published kit was built from these sources (the newest, ${near.version}, ${none ? `has programs for ${none}` : 'is of others'})${none ? '' : "; a clone of the newest release's tag has one"}` };
+  if (!kit) return { why: none ? `no published programs were built from these sources (the newest, kit ${near.version}, are for ${none})`
+    : `no published programs were built from these sources (the newest, kit ${near.version}, are of other ones); to start without a build, clone the newest release: git clone --depth 1 --branch v<its number> ${from}` };
   if (none) return { why: `kit ${kit.version} is built from these sources and has programs for ${none}` };
   const kept = list.files.filter((f) => f.name.startsWith('lib/') || f.name.startsWith(`bin/${host}/`));
   return { ...kit, files, bytes: files.reduce((n, f) => n + f.bytes, 0), unpacked: kept.reduce((n, f) => n + f.bytes, 0) };
@@ -172,7 +174,7 @@ export function caddyFor({ env = process.env, host = hostPlatform(), builds, pin
 
 export async function fetchCaddy({ fetch: file, dir, path }, pinned = CADDY) {
   await scratch(dirname(dir), async (tmp) => {
-    const bytes = await get(`${pinned.from}/${file.name}`, { name: 'caddy' });
+    const bytes = await get(`${pinned.from}/${file.name}`, { name: 'caddy' }).catch((e) => { throw new Error(`caddy ${pinned.version} was not fetched: ${e.message}; one of your own on PATH, ${pinned.oldest} or newer, does too`); });
     if (sha('sha512', bytes) !== file.sha512) throw new Error(`${file.name} is not the file its release published, and is thrown away`);
     writeFileSync(join(tmp, 'caddy.tar.gz'), bytes);
     const tar = run('tar', ['-xzf', join(tmp, 'caddy.tar.gz'), '-C', tmp, 'caddy']);
