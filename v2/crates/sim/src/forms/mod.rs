@@ -126,7 +126,7 @@ use replica::effects::{
 use replica::encode::{Name, Value};
 use replica::host::{F_SHORT, Progress, Skill};
 use replica::ids::{Id, Minter};
-use replica::intents::NextStep;
+use replica::intents::{NextStep, Said};
 use replica::moves::Move;
 use replica::pose::Vec3;
 use replica::time::Micros;
@@ -392,7 +392,12 @@ pub struct Ended {
     pub why: Option<String>,
     /// The step that refusal states beside its words (#9480), for its act's answer.
     pub next: Option<Box<NextStep>>,
+    /// That refusal's words in their parts, for its act's answer.
+    pub said: Option<Box<Said>>,
 }
+
+/// What a refusal states beside its words: its step, and its words in their parts.
+pub type Stated = (Option<Box<NextStep>>, Option<Box<Said>>);
 
 struct FormRun {
     body: Id,
@@ -1281,7 +1286,7 @@ pub struct Forms {
     timed: std::sync::Arc<crate::timed::Defaults>,
     /// While a run is woken by the world's refusal of its step ([`Forms::refused`]): the run, the refusal's name and
     /// its words and its step, which its end carries ([`Ended::why`]) when it ends by that name in the same wake.
-    refusal: Option<(RunId, Name, String, Option<Box<NextStep>>)>,
+    refusal: Option<(RunId, Name, String, Stated)>,
     /// Things whose activity a form said is over (#6929, [`OVER`]), as the log has it: why, the role link types it
     /// named, and the bodies told. A state change at the thing begins it anew ([`Forms::logged`]).
     over: BTreeMap<Id, Over>,
@@ -1626,6 +1631,7 @@ impl Forms {
                 how: name("restart"),
                 why: None,
                 next: None,
+                said: None,
             });
         }
         f
@@ -2104,6 +2110,7 @@ impl Forms {
                 how: name("left"),
                 why: None,
                 next: None,
+                said: None,
             });
             return Ok(());
         }
@@ -2196,6 +2203,7 @@ impl Forms {
                 how: name("body-gone"),
                 why: None,
                 next: None,
+                said: None,
             });
         }
         // A run that holds a seat of the thing, or holds it shared as its own (#4575), ends with it, as one that
@@ -3109,6 +3117,7 @@ impl Forms {
                         how: name("left"),
                         why: None,
                         next: None,
+                        said: None,
                     });
                 }
                 return Ok(Asked::Started(run));
@@ -4295,7 +4304,7 @@ impl Forms {
         woke: fn(Name) -> Woke,
     ) {
         let how = name(r.name);
-        self.refusal = Some((run, how.clone(), r.detail, None));
+        self.refusal = Some((run, how.clone(), r.detail, Stated::default()));
         self.wake(w, run, woke(how), now);
         self.refusal = None;
     }
@@ -4309,9 +4318,14 @@ impl Forms {
         r: impl Into<Told>,
         now: Micros,
     ) {
-        let Told { refusal, next, .. } = r.into();
+        let Told {
+            refusal,
+            next,
+            said,
+            ..
+        } = r.into();
         let how = name(refusal.name);
-        self.refusal = Some((run, how.clone(), refusal.detail, next));
+        self.refusal = Some((run, how.clone(), refusal.detail, (next, said)));
         self.finish(w, run, how, now);
         self.refusal = None;
     }
@@ -5107,13 +5121,13 @@ impl Forms {
                     run,
                     name("done"),
                     format!("{WAY_OUT_BLOCKED}: {words}"),
-                    None,
+                    Stated::default(),
                 ));
                 self.finish(w, run, name("done"), now);
             }
             // nothing was written early (it holds something): it ends by the reason, nothing written
             Some((_, words, false)) => {
-                self.refusal = Some((run, name(WAY_OUT_BLOCKED), words, None));
+                self.refusal = Some((run, name(WAY_OUT_BLOCKED), words, Stated::default()));
                 self.finish(w, run, name(WAY_OUT_BLOCKED), now);
             }
             None => self.finish(w, run, name("done"), now),
@@ -5219,7 +5233,7 @@ impl Forms {
         };
         let how = match lost {
             Some(r) => {
-                self.refusal = Some((run, name(r.name), r.detail, None));
+                self.refusal = Some((run, name(r.name), r.detail, Stated::default()));
                 name(r.name)
             }
             None => how,
@@ -5233,11 +5247,11 @@ impl Forms {
             link: fr.held.filter(|_| !removed).map(|(_, l)| l),
         };
         self.write_end(&o, now, how.clone());
-        let (why, next) = self
+        let (why, (next, said)) = self
             .refusal
             .take()
             .filter(|(r, n, ..)| *r == run && *n == how)
-            .map_or((None, None), |(.., why, next)| (Some(why), next));
+            .map_or_else(Default::default, |(.., why, stated)| (Some(why), stated));
         let why = why
             .or_else(|| fr.afar.clone().filter(|_| how.as_str() == "done"))
             .or_else(|| fr.runner.words(&how).map(str::to_owned));
@@ -5248,6 +5262,7 @@ impl Forms {
             how,
             why,
             next,
+            said,
         });
         if let Some(p) = self.waiting.remove(&fr.body) {
             let (body, run) = (fr.body, p.run);
@@ -5278,6 +5293,7 @@ impl Forms {
                     how: name(r.name),
                     why: Some(r.detail).filter(|d| !d.is_empty()),
                     next: None,
+                    said: None,
                 }),
             }
         }
@@ -5729,7 +5745,7 @@ impl Forms {
     }
 
     /// The words of run `run` should its step's deadline end it now (#10423): which step was not over in its time.
-    fn past_deadline(&self, run: RunId) -> Option<(RunId, Name, String, Option<Box<NextStep>>)> {
+    fn past_deadline(&self, run: RunId) -> Option<(RunId, Name, String, Stated)> {
         let fr = self.runs.get(&run)?;
         let limits = fr.runner.limits();
         let (what, time) = match fr.runner.step() {
@@ -5740,7 +5756,7 @@ impl Forms {
             Some(_) => ("its move was not over", limits.step_move),
         };
         let words = format!("{what} within {} s; next: ask again", time / 1_000_000);
-        Some((run, name("deadline-passed"), words, None))
+        Some((run, name("deadline-passed"), words, Stated::default()))
     }
 }
 

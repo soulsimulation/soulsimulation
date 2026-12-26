@@ -827,10 +827,12 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 /// after records were first stored, which only a new definition meets (#7748, [`slot_places_within`]: a thing slot of
 /// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it; #10391,
 /// [`not_too_many`]: no more places and boxes than a kind may have; #10434, #10440,
-/// [`numbers_within`]: no number past the most of its kind). A stored record is read by [`read`] alone, so a
+/// [`numbers_within`]: no number past the most of its kind; [`acts_spelled`]: its acts and their arguments by names an
+/// act is sent with). A stored record is read by [`read`] alone, so a
 /// revision kept before keeps its bytes and is still found (`stored`, [`kinds_in`], [`entry_named`]).
 pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     let d = read_as(sent, boot, true)?;
+    acts_spelled(&d.entry)?;
     not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
     tops_within(&d.entry)?;
@@ -1020,6 +1022,40 @@ pub const SLOT_PLACES_MOST: usize = 64;
 pub const PLACES_MOST: usize = 256;
 /// The most walk boxes a kind lists (#10391, `geometry.solids_mm`): the library's most is 7.
 pub const SOLIDS_MOST: usize = 64;
+
+/// A form and each argument it takes is asked for by its name, in one word (`fill:<thing> amount=2`): a small letter,
+/// then small letters, digits and `_`, as every kind of the library spells them. A name spelled otherwise is one no act
+/// can be sent with.
+fn acts_spelled(entry: &Json) -> Result<(), Why> {
+    let spelled = |name: &str| {
+        name.starts_with(|c: char| c.is_ascii_lowercase())
+            && (name.chars()).all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let names = |v: Option<&Json>| -> Vec<String> {
+        let all = v.and_then(Json::obj).unwrap_or(&[]).iter();
+        all.map(|(k, _)| k.clone()).collect()
+    };
+    let no = |what: &str, name: &str| {
+        // A long one is shown by its start, so the rule is still in the words however they are cut.
+        let mut shown: String = name.chars().take(40).collect();
+        if shown.len() < name.len() {
+            shown.push('…');
+        }
+        invalid(format!(
+            "{what} {shown:?} is no name an act is sent with: a small letter first, then small letters, digits and _"
+        ))
+    };
+    for form in names(entry.get("forms")) {
+        if !spelled(&form) {
+            return no("the form", &form);
+        }
+        let takes = entry.get("forms").and_then(|f| f.get(&form)?.get("takes"));
+        if let Some(arg) = names(takes).iter().find(|a| !spelled(a)) {
+            return no(&format!("{form}'s argument"), arg);
+        }
+    }
+    Ok(())
+}
 
 /// `kind.too-many` (#10391): a kind has at most [`SLOT_PLACES_MOST`] places in a slot for things, [`PLACES_MOST`] in all
 /// of them, and [`SOLIDS_MOST`] boxes.
@@ -2174,6 +2210,45 @@ mod tests {
                 "links": {{"holder": {{"n": 1, "from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}}},
                 "forms": {{"light": {{"who": "anyone", "starts": "act", "effects": [{effects}]}}}}}}"#
         )
+    }
+
+    /// A form or an argument no act can be sent with is refused when the kind is defined, by its name; a record stored
+    /// before is read as it was.
+    #[test]
+    fn a_form_or_an_argument_no_act_can_name_is_refused() {
+        let sent = |form: &str, arg: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:glow", "owner": "thing",
+                    "forms": {{"{form}": {{"who": "anyone", "starts": "act", "effects": [],
+                        "takes": {{"{arg}": {{"type": "value", "of": ["low", "high"]}}}}}}}}}}"#
+            )
+        };
+        assert!(read_new(sent("light_2", "how").as_bytes(), &|_| false).is_ok());
+        for (form, arg, says) in [
+            ("light it", "how", "the form \"light it\" is no name"),
+            ("Light", "how", "the form \"Light\" is no name"),
+            ("2_light", "how", "the form \"2_light\" is no name"),
+            ("", "how", "the form \"\" is no name"),
+            (
+                "rest by the gate and wait a while until somebody comes",
+                "how",
+                "the form \"rest by the gate and wait a while until …\" is no name",
+            ),
+            (
+                "light",
+                "how much",
+                "light's argument \"how much\" is no name",
+            ),
+            ("light", "how=", "light's argument \"how=\" is no name"),
+        ] {
+            let (name, detail) = read_new(sent(form, arg).as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{form} {arg}");
+            assert!(detail.starts_with(says), "{detail}");
+            assert!(
+                read(sent(form, arg).as_bytes(), &|_| false).is_ok(),
+                "a stored one"
+            );
+        }
     }
 
     /// #9535: a word the world does not know in an effect is refused when the kind is defined, with the word, where it
