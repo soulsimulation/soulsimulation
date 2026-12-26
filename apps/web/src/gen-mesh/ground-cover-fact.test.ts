@@ -8,8 +8,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CORE_KIT, WorldModel, applyBatch, coreLibrary, type DefInput, type Entity } from '@souls/world-compiler';
 import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
+import { inPoly } from './block-test.ts';
 import { blockCellsOf, BLOCK_CELL } from './ecology.mesh.ts';
-import { COVER_CELL, REC, areaKind, cellKind, cellSites, coverIndex, type CoverFact } from './ground-cover-recipe.ts';
+import { COVER_CELL, KINDS, REC, areaKind, cellKind, cellSites, coverIndex, type CoverFact } from './ground-cover-recipe.ts';
 import { libraryDef } from '../v2-engine/source/stream-scene.ts';
 import { CreatorKinds } from '../v2-engine/creator-kinds.ts';
 
@@ -106,4 +107,73 @@ test('a creator\'s own plants (mars:prairie_grass) placed on an outline are draw
   assert.ok(after > before * 2, `flowers: ${after} once its entry says it is a meadow, ${before} before`);
   // an entry the world would refuse says nothing here either
   assert.equal(flowers(drawn(entry({ cover: 'plants', palettes: ['Meadow'] }), 'cc'), [100, 0, 148, 48]), before);
+});
+
+// ---- nothing grows through a floor, a building or water
+const Q30 = 2 ** 30, still = [Q30, 0, 0, 0] as [number, number, number, number];
+const about = (deg: number) => [Math.round(Q30 * Math.cos(deg * Math.PI / 360)), 0, Math.round(Q30 * Math.sin(deg * Math.PI / 360)), 0] as [number, number, number, number];
+/** What a creator placed, as the stream says it and the page takes it in. */
+function put(w: WorldModel, k: CreatorKinds, nodes: unknown[]) {
+  k.apply(nodes as never, []);
+  const d = k.next({ seq: 1, model: w as never }, 1)!;
+  for (const def of d.diff.defs as never[]) w.defs.set((def as { ref: string }).ref, def);
+  for (const e of d.diff.upserts as Entity[]) w.insert(e);
+}
+const ROOT = { id: 'root', kind: 'souls:world', parent: null, pos: [0, 0, 0], rot: still, slot: null };
+type Plant = { kind: string; x: number; y: number; z: number; top: number };
+/** Every plant in a rectangle `w` by `d` about (x, z), turned by `deg`. */
+function plantsIn(m: WorldModel, x: number, z: number, w: number, d: number, deg = 0): Plant[] {
+  const ix = coverIndex(m, blockCellsOf(m), BLOCK_CELL), r = Math.hypot(w, d) / 2, a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), out: Plant[] = [];
+  for (let cj = Math.floor((z - r) / COVER_CELL); cj <= (z + r) / COVER_CELL; cj++) for (let ci = Math.floor((x - r) / COVER_CELL); ci <= (x + r) / COVER_CELL; ci++) KINDS.forEach((kind, k) => {
+    const rec = cellKind(ix, ci, cj, k, cellSites(ix, ci, cj));
+    for (let o = 0; o < rec.length; o += REC) {
+      const dx = rec[o] - x, dz = rec[o + 2] - z;
+      if (Math.abs(dx * c - dz * s) < w / 2 && Math.abs(dx * s + dz * c) < d / 2) out.push({ kind, x: rec[o], y: rec[o + 1], z: rec[o + 2], top: rec[o + 5] * { tall: 1.14, tuft: 0.28, flower: 0.48 }[kind] });
+    }
+  });
+  return out;
+}
+
+test('nothing grows on a floor of a building a creator places: every kind of building, at its own size, however it is turned', () => {
+  type Building = { floors?: { level: number; polygon: [number, number][] }[] };
+  const entries = readdirSync(kinds).flatMap((family) => readdirSync(join(kinds, family)).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(kinds, family, f), 'utf8')) as { kind: string; building?: Building })).filter((e) => e.building?.floors?.length);
+  assert.ok(entries.length >= 10, `${entries.length} buildings`);
+  for (const { kind, building } of entries) for (const deg of kind === 'eden:hall' ? [0, 30, 90] : [30]) {
+    // the floors on the ground, as the world has them
+    const floors = building!.floors!.filter((f) => f.level === 0).map((f) => f.polygon.map(([x, z]): [number, number] => [x / 1000, z / 1000]));
+    const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    const onFloor = (p: Plant) => { const dx = p.x - 38, dz = p.z - 17; return floors.some((f) => inPoly(dx * c - dz * s, dx * s + dz * c, f)); };
+    const w = model(), open = plantsIn(w, 38, 17, 40, 40).filter(onFloor).length;
+    put(w, new CreatorKinds(), [ROOT, { id: 'pp11.1', kind, parent: 'root', pos: [38_000_000, 0, 17_000_000], rot: about(deg), slot: null }]);
+    const on = plantsIn(w, 38, 17, 40, 40).filter(onFloor).length;
+    assert.ok(open > 5, `${kind}: ${open} on open ground`);
+    assert.equal(on, 0, `${kind} turned ${deg}: ${on} of ${open} plants on its floors`);
+  }
+});
+
+test('a creator\'s own low deck covers the grass under it; under a high one what is shorter than it grows', () => {
+  const deck = (under: number) => new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: 'mine:boards', owner: 'thing',
+    geometry: { bounds_mm: [3000, under + 100, 24000], parts: [{ kind: 'box', at: [0, under + 50, 0], size: [3000, 100, 24000], tint: 'wood' }], palette: { wood: '#a05a2c' } } }));
+  const under = (mm: number) => {
+    const w = model();
+    put(w, new CreatorKinds(), [ROOT, { id: 'kp', kind: 'souls:kind', parent: 'root', pos: [0, 0, 0], rot: still, slot: null, defines: 'mine:boards@aa', entry: deck(mm) },
+      { id: 'pp11.1', kind: 'mine:boards@aa', parent: 'root', pos: [38_000_000, 0, 17_000_000], rot: about(30), slot: null }]);
+    return plantsIn(w, 38, 17, 3, 24, 30);
+  };
+  const open = plantsIn(model(), 38, 17, 3, 24, 30).length;
+  assert.equal(under(0).length, 0);
+  assert.equal(under(100).length, 0, 'boards 10 cm up');
+  const high = under(900);
+  assert.ok(high.length > open * 0.8, `${high.length} of ${open} under boards 90 cm up`);
+  assert.ok(high.every((p) => p.y + p.top <= 0.9), 'none of them through the boards');
+});
+
+test('no tuft stands in the water at its edge, however the water lies across the page\'s squares', () => {
+  const w = model(), river = { id: 'river', path: [[10, 5], [60, 27]], w: 3, level: 0.4 };
+  const inRiver = (p: Plant) => { const [ax, az] = river.path[0], vx = 50, vz = 22, t = ((p.x - ax) * vx + (p.z - az) * vz) / (vx * vx + vz * vz); return t > 0.05 && t < 0.95 && Math.hypot(p.x - ax - vx * t, p.z - az - vz * t) < river.w - 0.05; };
+  assert.ok(plantsIn(w, 35, 16, 50, 30).filter(inRiver).length > 20, 'dry ground there grows');
+  w.ground().waters = [river] as never;
+  const all = plantsIn(w, 35, 16, 50, 30);
+  assert.ok(all.length > 100, 'its banks grow');
+  assert.equal(all.filter(inRiver).length, 0);
 });

@@ -1,18 +1,20 @@
 // #10938: conversation as subtitles, in a real browser: the page's own dialogue dock, camera menu, chip and bubble painter
 // over a still ground (stub world, no server). Three Souls talk in a car, two other pairs talk near. Run from the repository's root:
-// node apps/web/test/subtitles.browser.mjs   (SUBTITLES_BACK=<1280x720 picture> puts it behind, for a look)
+// node apps/web/test/subtitles.browser.mjs   (SUBTITLES_BACK=<1280x720 picture> puts it behind, for a look; SUBTITLES_PART=build: only with the Build bar)
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,existsSync,readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const root=process.cwd(),run=process.env.SUBTITLES_OUT??root+'/.e2e/runs/subtitles-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run,{recursive:true});
 const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const back=process.env.SUBTITLES_BACK?`url(data:image/png;base64,${readFileSync(process.env.SUBTITLES_BACK).toString('base64')})`:'linear-gradient(#cfe4f5 45%,#f4f6f8 45%)';
-const entry=`import './styles.css';import './world-chrome.css';import './Explore.css';import {createRoot} from 'react-dom/client';import {useRef,useState,useEffect} from 'react';
+const entry=`import './styles.css';import './world-chrome.css';import './Explore.css';import './god-ui/god-panel.css';import {BuildBar} from './god-ui/BuildBar.tsx';import {setBuildNodes} from './v2-engine/creator-build.ts';import {createRoot} from 'react-dom/client';import {useRef,useState,useEffect} from 'react';
 import {DialogueDock} from './DialogueDock.tsx';import {ViewerFrame} from './ViewerFrame.tsx';import {SoulChip} from './SoulChip.tsx';import {paintSpeakingDot,headPlaces} from './dialogue-speaking.ts';import {subtitlesOnAir,chooseConversation} from './subtitles.ts';import {setPlaySpeed} from './v2-engine/history.ts';import {publishSession} from './auth-session.ts';
 // the picture: 1280x720, whole on a wide screen, the car in the middle on a phone; heads where the picture has them
 const HEADS={kit:['Kit',687,292,[0,1,0],9],oona:['Oona',610,304,[1,1,0],9],bram:['Bram',581,279,[1,1,2],10],ada:['Ada',300,300,[12,1,0],20],basil:['Basil',340,300,[13,1,0],20],juno:['Juno',1100,300,[-12,1,0],22],otis:['Otis',1140,300,[-13,1,0],22]};
 const place=()=>{const s=Math.max(innerWidth/1280,innerHeight/720),x=Math.min(0,Math.max(innerWidth-1280*s,innerWidth/2-645*s));return {s,x,y:0};};
 const names=Object.fromEntries(Object.entries(HEADS).map(([id,h])=>[id,h[0]]));window.__away=new Set();window.__onAir=subtitlesOnAir;window.__speed=setPlaySpeed;window.__choose=c=>chooseConversation(c);window.__viewer=scope=>publishSession({mode:'dev',ready:true,authed:!!scope,scope,label:null,getToken:async()=>null,login(){},logout(){}});
+// forty kinds for the Build bar to offer
+const KINDS='park bench,camp stove,lantern,pine tree,water tank,picnic table,tent,canoe,signpost,wheelbarrow'.split(',').flatMap(k=>['small','old','red','tall'].map(a=>'eden:'+(a+' '+k).replaceAll(' ','_')+'@1'));setBuildNodes(()=>new Map(KINDS.map((defines,i)=>['k'+i,{id:'k'+i,kind:'souls:kind@1',parent:null,defines}])));const creator=Promise.resolve({entries:async()=>[]});
 let tick=20000,n=0;const HEARS={kit:['oona','bram'],oona:['kit','bram'],bram:['kit','oona'],ada:['basil'],basil:['ada'],juno:['otis'],otis:['juno']};
 const said=(who,text,more={})=>({type:'edge',kind:'speech',tick,at:Date.now(),id:'l'+ ++n,from:{soulId:who,name:names[who]},channel:{kind:'earshot',radius:5},text,heardBy:HEARS[who],...more});
 function Labels(){useEffect(()=>{const els=Object.entries(HEADS).map(([id,[name,x,y,p,distance]])=>{const bubble=document.createElement('div'),tag=document.createElement('div');
@@ -23,12 +25,12 @@ function Labels(){useEffect(()=>{const els=Object.entries(HEADS).map(([id,[name,
    e.tag.style.display=out?'none':'';e.tag.style.left=e.bubble.style.left=x+'px';e.tag.style.top=y+'px';e.bubble.style.top=(y-18)+'px';e.bubble.style.display=out?'none':'';
    headPlaces.set(e.id,{p:e.p,x:away?1.6:x/innerWidth*2-1,y:1-y/innerHeight*2,ahead:e.distance,distance:e.distance});paintSpeakingDot(e.bubble,e.id,true,performance.now(),e.distance,!out);}};
  paint();const t=setInterval(paint,100);return()=>clearInterval(t);},[]);return null;}
-function App(){const frame=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=useState(tick),[more,setMore]=useState({cameraMode:'broadcast',broadcastSoulId:'kit'}),[camera,setCamera]=useState(null),[scope,setScope]=useState('w'),[status,setStatus]=useState(null),[card,setCard]=useState(false),[active,setActive]=useState(true);
+function App(){const frame=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=useState(tick),[more,setMore]=useState({cameraMode:'broadcast',broadcastSoulId:'kit'}),[camera,setCamera]=useState(null),[scope,setScope]=useState('w'),[status,setStatus]=useState(null),[card,setCard]=useState(false),[active,setActive]=useState(true),[build,setBuild]=useState(null);
  useEffect(()=>{const t=setInterval(()=>{if(window.__still)return;tick+=5;setAt(tick);},250);return()=>clearInterval(t);},[]);
- window.__say=(who,text,x)=>setEdge(e=>[...e,said(who,text,x)]);window.__edge=m=>setEdge(e=>[...e,{type:'edge',tick,at:Date.now(),...m}]);window.__state=x=>setMore(m=>({...m,...x}));window.__at=t=>setAt(t);window.__tick=()=>tick;window.__card=setCard;window.__scope=setScope;window.__active=setActive;
+ window.__say=(who,text,x)=>setEdge(e=>[...e,said(who,text,x)]);window.__edge=m=>setEdge(e=>[...e,{type:'edge',tick,at:Date.now(),...m}]);window.__state=x=>setMore(m=>({...m,...x}));window.__at=t=>setAt(t);window.__tick=()=>tick;window.__card=setCard;window.__scope=setScope;window.__active=setActive;window.__build=setBuild;
  const mode=m=>setMore(s=>({...s,cameraMode:m})),handle={setCameraMode:mode,setManualNavigation:()=>mode('manual')};
  const state={shownTick:at,presentation:'live',selection:{soulId:null,entityId:null},speechAnchors:[],playback:'live',loading:false,unavailableReason:null,inputScope:'viewport-pointer',...more};
- return <div ref={frame} className="human-world"><div className="world-scene"><div className="world-viewport" style={{position:'absolute',inset:0,overflow:'hidden'}}><div id="back" style={{position:'absolute',inset:0}}/><Labels/></div></div>
+ return <div ref={frame} className="human-world"><div className="world-scene"><section className="wide world-viewer" style={{height:'100%',position:'relative'}}><div className="world-viewport" style={{position:'absolute',inset:0,overflow:'hidden'}}><div id="back" style={{position:'absolute',inset:0}}/><Labels/></div>{build&&<BuildBar creator={creator} start={build} onClose={()=>setBuild(null)}/>}</section></div>
   <DialogueDock root={frame} scope={scope} edge={edge} talk={[]} state={state} active={active} handle={handle} nameOf={id=>names[id]??'someone'}/>
   <ViewerFrame handle={handle} state={state} dt={0.05} navigationOpen={false} onNavigationChange={()=>{}} worldName="Test" slots={{status,camera}} initial={null}/>
   <header className="world-hud slim"><div className="hud-left"><div className="hud-status" ref={setStatus}/><div className="hud-camera-row"><div className="hud-camera-slot" ref={setCamera}/></div></div></header>
@@ -58,7 +60,25 @@ async function talk(page){for(const [who,text] of LINES){await page.evaluate(([w
 const sameToEar=s=>assert.deepEqual(s.read.map(t=>t.replace(', privately','').replace(/\s+/g,' ')),s.lines.map(l=>l.text.replace(/[←→]/g,'').replace('🔒 ','').replace(/\s+/g,' ')));
 const over=(a,b)=>Math.min(a.right,b.right)-Math.max(a.x,b.x)>0&&Math.min(a.bottom,b.bottom)-Math.max(a.y,b.y)>0;
 const summary={};
-await Promise.all([['desktop',{width:1280,height:720}],['phone',{width:390,height:844}]].map(async([name,size])=>{
+const SIZES=[['desktop',{width:1280,height:720}],['phone',{width:390,height:844}]];
+// #11103: God Mode's Build open. The world stands still meanwhile, so nothing but the bar itself can tell the lines to move
+const overBuild=async([name,size])=>{
+ const {page,context}=await open(size),phone=name==='phone',bar=()=>page.evaluate(()=>{const r=document.querySelector('[data-build-bar]')?.getBoundingClientRect();return r?{y:r.top,bottom:r.bottom}:null;});
+ for(const i of [1,3]){await page.evaluate(([w,t])=>window.__say(w,t),LINES[i]);await page.waitForTimeout(500);}await page.evaluate(()=>{window.__still=true;});await page.waitForTimeout(300);
+ const low=await read(page);assert.equal(low.lines.length,2);const bottom=s=>Math.max(...s.lines.map(l=>l.bottom)),heights=[];
+ const clear=async what=>{await page.waitForTimeout(250);const s=await read(page),b=await bar();await page.screenshot({path:`${run}/${name}-build-${what}.png`});heights.push([what,Math.round(b.y),s.lines.map(l=>[Math.round(l.y),Math.round(l.bottom)]),s.bubbles.length]);assert.equal(s.lines.length,2,what);assert.ok(bottom(s)<=b.y,`${what}: the lines end at ${bottom(s)}, the bar begins at ${b.y}`);assert.ok(b.y-bottom(s)<60,what+': just above it');return s;};
+ await page.evaluate(()=>window.__build('select'));await clear('select');
+ await page.click('[data-build-mode="place"]');await page.waitForTimeout(250);assert.ok(await page.evaluate(()=>document.querySelectorAll('[data-build-pick]').length)>30);
+ if(phone){const s=await read(page),b=await bar();heights.push(['place',Math.round(b.y),[],s.bubbles.length]);await page.screenshot({path:`${run}/${name}-build-place.png`});assert.equal(s.lines.length,0,'no room over the tall bar');assert.ok(s.bubbles.length>=2,'the words are over the heads');}
+ else await clear('place');
+ await page.click('[data-build-mode="select"]');await clear('select-again');
+ // with a card open as well: beside it on a wide screen, above the higher of the two on a phone
+ await page.evaluate(()=>window.__card(true));await page.evaluate(()=>window.__state({}));const both=await clear('and-card');for(const l of both.lines)assert.ok(!over(l,both.panel),'clear of the card');await page.evaluate(()=>window.__card(false));
+ await page.click('[data-build-close]');await page.waitForTimeout(250);const after=await read(page);await page.screenshot({path:`${run}/${name}-build-closed.png`});assert.deepEqual(after.lines.map(l=>l.y),low.lines.map(l=>l.y),'down again');
+ summary[name+'Build']=heights;await context.close();
+};
+if(process.env.SUBTITLES_PART==='build'){for(const s of SIZES)await overBuild(s);}
+else await Promise.all([...SIZES.map(overBuild),...SIZES.map(async([name,size])=>{
  const {page,context}=await open(size),phone=name==='phone';
  await page.evaluate(([w,t])=>window.__say(w,t),LINES[1]);await page.waitForTimeout(700);const one=await read(page);
  assert.equal(one.lines.length,1);await page.screenshot({path:`${run}/${name}-one-speaker.png`});
@@ -126,5 +146,5 @@ await Promise.all([['desktop',{width:1280,height:720}],['phone',{width:390,heigh
  await again.evaluate(()=>{window.__still=true;window.__at(300);});await again.waitForTimeout(500);
  const past=await read(again);assert.equal(past.lines.length+past.marks.length+past.bubbles.length+past.read.length,0);assert.equal(await again.evaluate(()=>document.querySelector('.subtitles').getClientRects().length),0,'no empty box');
  await context.close();
-}));
+})]);
 assert.deepEqual(errors,[]);writeFileSync(run+'/summary.json',JSON.stringify(summary,null,2));console.log(JSON.stringify({run,summary}));await browser.close();
