@@ -647,16 +647,19 @@ export class WorldDirector {
   private always(input: DirectorInput, raw: readonly SubjectChoice[]): DirectorChoice | null {
     const now = input.now, cur = this.current, until = (c: SubjectChoice) => this.refusedUntil(c.key, c.focus);
     const bodies = input.bodies.filter(b => !b.inWater && !/sleeping|swimming/.test(activityScore(b.activity).label)), up = new Set(bodies.map(b => b.id));
-    if (cur?.kind === 'subjects' && up.has(cur.focus) && until(cur) <= now) return cur;
+    const on = cur?.kind === 'subjects' && up.has(cur.focus) && until(cur) <= now ? cur : null;
+    // (a walker at rest HOLD_LIMIT at most without a cut or a fresh angle, as #5708 has it, while there is anything else)
+    if (on && !(on.key.startsWith('cast:') && now - Math.max(this.lastCut, this.freshAt) >= HOLD_LIMIT)) return on;
     // (each alone too: of a refused circle its members may well be shown one by one)
     const alone = bodies.map((b): SubjectChoice => { const a = activityScore(b.activity); return { kind: 'subjects', key: 'soul:' + b.id, label: a.label, score: a.score, focus: b.id, members: [b.id], phase: 'working', twoShot: false }; });
     for (const pool of [raw.filter(c => up.has(c.focus)), alone]) {
-      const free = pool.filter(c => until(c) <= now), other = this.draw(free.filter(c => !this.isCooling(c.key)), input, c => c.score) ?? this.draw(free, input, c => c.score);
+      const free = pool.filter(c => until(c) <= now && c.focus !== on?.focus), other = this.draw(free.filter(c => !this.isCooling(c.key)), input, c => c.score) ?? this.draw(free, input, c => c.score);
       if (other) return other;
     }
     if (cur?.kind === 'landmark' && input.landmarks.some(l => l.id === cur.landmark.id)) return cur;
     const l = [...input.landmarks].sort((a, b) => (this.viewAt.get(a.id) ?? -Infinity) - (this.viewAt.get(b.id) ?? -Infinity))[0];
     if (l) { this.viewAt.set(l.id, now); this.lastView = now; return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now }; }
+    if (on) return on;
     // (its refusal stands: refused again, the 40 s begin anew, so it is asked for once in REFUSED_AGAIN s)
     const again = alone.sort((a, b) => until(a) - until(b))[0];
     return again && until(again) - now <= BAN_SECONDS - REFUSED_AGAIN ? again : null;
