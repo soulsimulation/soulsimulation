@@ -99,12 +99,13 @@ export function* thingsThen(then: Nodes, now: Nodes, drawn: (eid: string) => Ent
     if (isFrame(n.kind) || n.kind.startsWith('souls:') || isBody(n as never)) return;
     const like = !!a && !!b && shaped(a, b);
     // on a course then: the takes move today's picture. Without one of it (gone since, or made another) it is made as it was
-    const goes = !!a && !!goingOf(then, id);
-    if (goes && like && !inHand(now as never, id)) return;
+    const goes = !!a && !!goingOf(then, id), taken = goes && like && !inHand(now as never, id);
+    if (taken && a!.course) return;
     // #10179: one that roams is drawn by its walk, so whether it did then or does now is another picture of it
     const eid = layerId(n), alike = like && !a?.roam === !b?.roam;
     const state = alike ? stateThen(a, b, drawn(eid), stateOf) : null, moved = !alike || elsewhere(id);
-    if (!moved && !state) return;
+    // what stands in one likewise, unless it looked another: a lamp in a boat, lit then, is shown lit, on the boat's way
+    if (!state && (!moved || taken)) return;
     const at = (nodes: Nodes, r: NodeRec | undefined) => (r && !r.roam && !inHand(nodes as never, id) ? placedOf(nodes as never, id) : null), p = at(then, a), q = at(now, b);
     if (!p && !q) return;
     const turn = (x: number, y: number) => Math.abs(((x - y) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);

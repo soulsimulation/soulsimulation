@@ -57,6 +57,14 @@ test('#11015: what stood in a thing on its way then goes with it: the takes\' wh
   assert.deepEqual(said(world(bike(1), loaf('c')), world(bike(2), loaf('c')))[id], [[1, 0, 0], true], 'in one that stood still then');
 });
 
+test('#11015: a lamp in a boat, lit then and out today, is told lit, on the boat\'s way; one that was as it is stays the takes\'', () => {
+  const boat = node('c', 'x:boat', [1, 0, 0], { course: new Uint8Array(1) }), lamp = (on: number, parent = 'c') => node('l', 'x:lamp', [0, 1, 0], { parent, fields: { 40: on } });
+  const told = (then: number, now: number, parent = 'c') => [...all(thingsThen(world(boat, lamp(then)), world(boat, lamp(now, parent)), () => ({ id: 'l' }) as never, (n) => ({ on: !!n.fields?.[40] }) as never))].map(([id, t]) => [id, t.state, t.way, t.same]);
+  assert.deepEqual(told(1, 0), [[entityId('l'), { on: true }, true, false]]);
+  assert.deepEqual(told(1, 0, 'root'), [[entityId('l'), { on: true }, true, false]], 'taken out since, too');
+  assert.deepEqual([told(1, 1), told(1, 1, 'root')], [[], []]);
+});
+
 const KIT = { format: 'souls-entry/1', kind: 'x:bath', owner: 'thing', geometry: { bounds_mm: [600, 900, 600], parts: [{ kind: 'cyl', at: [0, 400, 0], r: 80, h: 800, tint: 'stone' }], palette: { stone: '#9a9488' } } };
 test('a thing that is gone today is drawn by its kind, a thing of the world\'s own as its first scene has it', () => {
   const kind = node('k', 'souls:kind', [0, 0, 0], { defines: 'x:bath@aa', entry: bytes(KIT) }), then = world(node('a.1', 'x:bath@aa', [2, 0, -1]), node('a.2', 'eden:bench', [3, 0, 0], { origin: 'e_abcd1234' })), now = world(kind);

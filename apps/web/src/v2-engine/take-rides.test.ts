@@ -1,13 +1,13 @@
 // K4 (0.135): a thing on a course (a balloon) is in the takes, where its course has it, so the camera can follow it and
 // the page can frame a ride with it; a Soul in its slot rides with it, standing (bridge.ts, takes.ts).
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { pedallingFeet, steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
-import { V2Bridge, type CourseAt } from './bridge.ts';
+import { entityOf, V2Bridge, type CourseAt } from './bridge.ts';
 import { drivenThings } from './driven-things.ts';
 import { entityId } from './entity-id.ts';
 import { setKindEntries } from './kind-entries.ts';
@@ -323,6 +323,34 @@ test('#11015: what stands in a driven thing\'s basket goes and turns with it; wh
   assert.ok(drivenThings().has(entityId('w.61')), 'the layer draws it where the take has it');
   const carriers = (last.take as unknown as { finalState: { entities: Record<string, { carrier?: unknown }> } }).finalState.entities;
   assert.deepEqual(['w.60', 'w.61'].map((id) => !!carriers[entityId(id)].carrier), [true, false], 'nobody rides in a loaf');
+});
+
+// The page frames a rider with what the take marks as a carrier, and with nothing else (LiveWorld.tsx, ride-carriers.ts): so every kind that
+// carries somebody has the mark, live and looking back, under the name the page looks it up by; what lies in one has not.
+test('#11015: every ride of the library is marked as a carrier in the takes, live and looking back, and no load is', async () => {
+  const { coursePlaces, coursesOver } = await import('./course-samples.ts'), { feedBundle } = await import('./history-feed.ts'), { isRecordedCarrier, recordedCarriers } = await import('../ride-carriers.ts');
+  const dir = new URL('../../../../content/kinds/', import.meta.url), rides: { kind: string; vehicle?: object; ride?: { stops?: string[] } }[] = [];
+  for (const f of readdirSync(dir, { recursive: true }) as string[]) if (f.endsWith('.json')) { const e = JSON.parse(readFileSync(new URL(f, dir), 'utf8')); if (e.ride || e.vehicle) rides.push(e); }
+  const names = rides.map((e) => e.kind.slice(5));
+  for (const k of ['balloon', 'rowing_boat', 'open_car', 'open_bus', 'bicycle', 'cable_car', 'big_wheel', 'carousel']) assert.ok(names.includes(k), k);
+  const goes: CourseAt = (_f, t) => [0n, 1_000_000n, BigInt(Math.round((Number(t) - T0) * 2)), 0n, 0n, 2_000_000n];
+  const things = rides.flatMap((e, i) => { const own = new Set(e.ride?.stops).size < 2 /* as the engine: between two stops the seats move, else the thing */, id = `w.${100 + 2 * i}`;
+    const at = { parent: 'w.0', slot: null, pos: [i * 1e7, 0, 0] as [number, number, number], rot, at: null };
+    return [{ ...at, id, kind: `${e.kind}@1`, slots: [[1, 0, 450, 0, 0, 1], [2, 0, 900, 500, 0, 3]], ...(own ? { course: new Uint8Array([1]) } : { seats: { 1: new Uint8Array([1]) } }) },
+      ...(own ? [{ ...at, id: `w.${101 + 2 * i}`, kind: 'eden:loaf@1', parent: id, slot: 2, pos: [0, 0, 0] as [number, number, number] }] : [])]; });
+  const nodes = [world, ...things], on = things.filter((t) => 'course' in t || 'seats' in t);
+  const live = new V2Bridge({ rulesVersion: 'test/1' }); live.receive({ t: 'snapshot', s: { nodes, removed: [] } } as never);
+  for (let n = 0; n < 6; n++) { const p = part(n).p; live.receive({ t: 'part', p: { ...p, courses: coursePlaces(goes, on as never, p.from, p.to) } } as never); }
+  const past = new V2Bridge({ rulesVersion: 'test/1' }, undefined, TICKS), end = T0 + 8_000_000;
+  const s = { seq: 1, at: T0, start: T0, length: 8_000_000, next: null, nodes, samples: [], timeline: { from: T0, transitions: [] }, courses: coursesOver(goes, on as never, [], T0, end) };
+  feedBundle(s as unknown as Seeked, past, undefined, () => {}, true, 6 * TICKS * TICK_US);
+  for (let t = T0; t <= T0 + 4_000_000; t += 500_000) past.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: t } });
+  for (const [when, b] of [['live', live], ['looking back', past]] as const) {
+    const take = b.view.takes.chunks.at(-1)!.take as unknown as { entities0?: object; finalState: { entities: object } }, records = { ...take.entities0, ...take.finalState.entities } as Record<string, unknown>;
+    for (const t of things) { const name = 'seats' in t ? `${entityOf(t.id)}#cabin-1` : entityId(t.id), load = t.kind === 'eden:loaf@1';
+      assert.ok(records[name], `${t.kind} is in the take, ${when}`); assert.equal(isRecordedCarrier(records[name]), !load, `${t.kind}, ${when}`); }
+    assert.equal(recordedCarriers(records).length, on.length, when);
+  }
 });
 
 test('#4932: whoever sits in a thing that is driven faces as it stands, under way, parked, as they get up and after it, also when they stay seated for long or sit down in it again', async () => {
