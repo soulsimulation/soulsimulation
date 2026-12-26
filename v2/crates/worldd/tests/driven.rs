@@ -951,9 +951,6 @@ fn whoever_asks_to_get_off_all_the_while_steps_off_where_it_stands() {
     place.end();
 }
 
-/// The world is killed in mid-ride and served again: the bicycle and its rider are where the course has them, go on to
-/// the place, and the rider gets off there. So from its log alone, and from a checkpoint taken under way. Another Soul
-/// that walks straight at it then goes round it: what stands there is in its way.
 /// #11000: who rides goes far and takes no step. A Soul lies down beside the bicycle, gets on from where it lies and
 /// rides: its record is as its own acts left it, all the way. Its first step after getting off ends it.
 #[test]
@@ -1003,6 +1000,9 @@ fn a_ride_is_no_step_of_its_riders() {
     place.end();
 }
 
+/// The world is killed in mid-ride and served again: the bicycle and its rider are where the course has them, go on to
+/// the place, and the rider gets off there. So from its log alone, and from a checkpoint taken under way. Another Soul
+/// that walks straight at it then goes round it: what stands there is in its way.
 #[test]
 fn a_ride_goes_on_after_a_restart() {
     goes_on("restart", &[], |_| {

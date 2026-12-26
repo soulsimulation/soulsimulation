@@ -113,8 +113,9 @@ fn a_step_ends_every_posture_but_standing_and_writes_nothing_else() {
     assert!(Forms::new().stood_by_step(&tree, &all, 5).is_empty());
 }
 
-/// Printed, not judged: a tick in which 200 walk, all standing already.
+/// Printed, not judged: a tick in which 200 walk, all standing already. 14 µs in a release build.
 #[test]
+#[ignore = "a measurement"]
 #[allow(clippy::disallowed_methods)] // a measurement of real time
 fn what_200_walkers_cost_a_tick() {
     let (forms, tree, who) = bodies(&[Some("eden:stand"); 200]);
