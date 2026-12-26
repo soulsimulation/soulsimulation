@@ -443,8 +443,10 @@ test('a place left because somebody came too near (#11164): not for one where an
 test('the one who sat down by the camera is in the next picture too (#11164): both whole while both fit, the lead alone when the other has gone, and no jump then', async () => {
   // (the lead stays; the other walks in, sits down 1.45 m from the lens, and 11 s after the camera has left goes out along the wall)
   let both = 0, frames = 0, left = 0; const bad: string[] = [];
-  for (const facing of [-Math.PI / 2, 0, 0.8, Math.PI]) for (const side of [-1, 1]) {
+  // (at the scale the sequences ask, and at a wide throughout: a wide keeps the planner's own aim, which is the lead alone)
+  for (const scale of [null, 'W']) for (const facing of [-Math.PI / 2, 0, 0.8, Math.PI]) for (const side of [-1, 1]) {
     const { stage, roots } = await stageIn(room(10, 8), [], false), a = [5.3, 0, 4];
+    if (scale) { const p = (stage as unknown as { programme: { next(...x: unknown[]): object } }).programme, next = p.next.bind(p); let last: object | null = null, own: object | null = null; p.next = (...x) => { const b = next(...x); if (b !== last) { last = b; own = 'kind' in b ? { ...b, scale } : b; } return own!; }; }
     stage.follow.world.nodeOf.set('sits', 'sits');
     let eye: Vec3 = [-4, 3, 9], look: Vec3 = [3, 1, 2.5], cutAt = -Infinity, b = [1, 0, 1.5], sat = false, moved = -1, was: { dir: number[]; fov: number } | null = null, next = false;
     for (let i = 0; i < 45 * 30; i++) {
@@ -457,14 +459,14 @@ test('the one who sat down by the camera is in the next picture too (#11164): bo
       const p = out.pose, v = p.look.map((q, j) => q - p.eye[j]), L = Math.hypot(...v), dir = v.map((q) => q / L);
       if (p.cut) { if (moved > 0) next = true; else if (t > 8 && b[0] !== 1) { moved = t; left++; } cutAt = t; }
       if (moved > 0 && !next) {
-        if (!p.cut && was) { const by = Math.acos(Math.min(1, dir[0] * was.dir[0] + dir[1] * was.dir[1] + dir[2] * was.dir[2])) * 180 / Math.PI; if (by > 3 || Math.abs(p.fov - was.fov) > 3) bad.push(`facing ${facing.toFixed(1)} at ${t.toFixed(1)} s: ${by.toFixed(0)} degrees`); }
+        if (!p.cut && was) { const by = Math.acos(Math.min(1, dir[0] * was.dir[0] + dir[1] * was.dir[1] + dir[2] * was.dir[2])) * 180 / Math.PI; if (by > 3 || Math.abs(p.fov - was.fov) > 3) bad.push(`${scale ?? 'asked'}, facing ${facing.toFixed(1)} at ${t.toFixed(1)} s: ${by.toFixed(0)} degrees`); }
         // (a close-up is of the lead alone; the camera has turned to the two 1.5 s after it)
         if (t < moved + 5 && out.scale !== 'C') { frames++; if (soulInView(p.eye, p.look, p.fov, 16 / 9, a) && soulInView(p.eye, p.look, p.fov, 16 / 9, b)) both++; }
       }
       was = { dir, fov: p.fov }; eye = p.eye; look = p.look;
     }
   }
-  assert.ok(left >= 4 && frames > 300, `${left} places left, ${frames} frames`);
+  assert.ok(left >= 8 && frames > 600, `${left} places left, ${frames} frames`);
   assert.ok(both > 0.9 * frames, `both whole in ${both} of ${frames} frames`);
   assert.deepEqual(bad, []);
 });
