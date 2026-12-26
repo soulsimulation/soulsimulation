@@ -417,7 +417,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       bands[bands.length - 1].o1 = hw;
       // where a road of the world ends on its line, it goes on from there: over the ground inside in short steps, a lane at a time
       const { on, rest } = fromRoadEnds(r.path, rect, r.w, ways, (line) => freeOf(line, r.w));
-      const whole = (draw: (path: V2[], box: typeof rect, y?: typeof laid, step?: number, wide?: number) => void, box: typeof rect) => { draw(rest, box); for (const s of on) { draw(resample(s.inside, 2), NOWHERE, laid, 3, 2.5); draw(s.out, NOWHERE, laid); } };
+      const over = ([[x, z], [ax, az]]: V2[]): V2 => { const l = Math.hypot(ax - x, az - z) || 1; return [x - (ax - x) / l, z - (az - z) / l]; };   // 1 m over the end of the world's road, a little above it: no bare line at the join
+      const whole = (draw: (path: V2[], box: typeof rect, y?: typeof laid, step?: number, wide?: number) => void, box: typeof rect) => { draw(rest, box); for (const s of on) { draw(resample([over(s.inside), ...s.inside.slice(1)], 2), NOWHERE, laid, 3, 2.5); draw(s.out, NOWHERE, laid); } };
       const lanes = <T extends { o0: number; o1: number }>(of: T[], wide: number): T[] => of.flatMap((q) => { const n = Math.max(1, Math.ceil((q.o1 - q.o0) / wide)), at = (i: number) => q.o0 + ((q.o1 - q.o0) * i) / n; return n < 2 ? [q] : Array.from({ length: n }, (_, i) => ({ ...q, o0: at(i), o1: at(i + 1) })); });
       if (r.dashed) {
         // as core/street draws one inside the world (roads.mesh.ts): white lines at the edges, a dashed one in the middle, no shoulder

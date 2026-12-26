@@ -44,6 +44,7 @@ test('a road that ends inside is met there at both ends, on the ground, in the s
       if (sx < 0 || x > 501) { assert.notEqual(y, null, `${lines}: nothing at ${sx}, ${z}`); if (x < EDGE) assert.ok(Math.abs(y! - w.terrain.sample(sx, z) - 0.08) < 0.05, `${lines}: ${y} at ${sx}`); }
     }
     for (const x of [-440, -200, 0, 300, 490]) assert.equal(at(mesh, x, 41), null, `${lines}: it lies on the world's own road at ${x}`);
+    for (const x of [499.3, -449.3]) assert.notEqual(at(mesh, x, 41), null, `${lines}: a bare line at the join at ${x}`);
     assert.equal(draws, none.draws);
   }
 });
