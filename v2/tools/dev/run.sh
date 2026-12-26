@@ -286,7 +286,8 @@ until_ready directoryd said logs/directoryd.log "listening on $DIRECTORY"
 # The world's folder and socket by their full paths: a `pkill -f` aimed at another run's world then cannot match this
 # one (the same relative words in every run's command line let one run's cleanup stop every local world).
 rm -f w.sock
-start worldd "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock"
+# --addons: a rule of the world's own runs, if `worldd addon` set one: this is its owner's machine (#10895).
+start worldd "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" --addons
 WORLDD=$((${#PIDS[@]} - 1))
 # its ready signal: the "listening <socket>" line it prints once it serves (views/world.json can come after it, below)
 until_up worldd said logs/worldd.log "listening $DIR/w.sock"
@@ -360,7 +361,7 @@ restart_world() {
   # #8388: ready at its next "listening" line, for as long as it runs
   local before
   before=$(heard logs/worldd.log "listening $DIR/w.sock")
-  "${RUN[@]}" "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" >> logs/worldd.log 2>&1 &
+  "${RUN[@]}" "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" --addons >> logs/worldd.log 2>&1 &
   PIDS[$WORLDD]=$!
   while kill -0 "${PIDS[$WORLDD]}" 2> /dev/null; do
     [ "$(heard logs/worldd.log "listening $DIR/w.sock")" -gt "$before" ] && echo "restarted worldd" && return 0

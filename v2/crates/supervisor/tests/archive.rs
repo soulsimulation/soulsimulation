@@ -106,7 +106,7 @@ impl Machine {
             lineage: [7; 16],
             zone: Id::new(Scope([8; 16]), 1).unwrap(),
         };
-        let bytes = b"#!/bin/sh\necho started\n";
+        let bytes = b"#!/bin/sh\necho started \"$@\"\n";
         let build = supervisor::build_hash(bytes);
         let path = supervisor::build_path(&root, &build);
         std::fs::create_dir_all(root.join("fences")).unwrap();
@@ -164,9 +164,8 @@ impl Machine {
         );
     }
 
-    /// `launch <world>`: its exit code, whether the world's build ran, and what the journal has.
-    fn launch(&self, env: &[(&str, &str)]) -> (Option<i32>, bool, String) {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_supervisor"))
+    fn launched(&self, env: &[(&str, &str)]) -> std::process::Output {
+        std::process::Command::new(env!("CARGO_BIN_EXE_supervisor"))
             .args(["launch", &self.world.name()])
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -174,7 +173,12 @@ impl Machine {
             .env("SOULS_ARCHIVE_FENCES", self.root.join("fences"))
             .envs(env.iter().copied())
             .output()
-            .unwrap();
+            .unwrap()
+    }
+
+    /// `launch <world>`: its exit code, whether the world's build ran, and what the journal has.
+    fn launch(&self, env: &[(&str, &str)]) -> (Option<i32>, bool, String) {
+        let out = self.launched(env);
         let ran = String::from_utf8_lossy(&out.stdout).contains("started");
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         (out.status.code(), ran, said)
@@ -212,6 +216,25 @@ impl Drop for Machine {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+/// #10895: a world on a hosting machine never runs a rule of its own, whatever its folder brings along: its server is
+/// started without `--addons`, the one word that lets a world have one (`worldd::addons`).
+#[test]
+fn a_launched_world_is_not_started_for_rules_its_folder_brings_along() {
+    let m = Machine::new("rules");
+    m.row("");
+    let world = supervisor::world_folder(&m.root, &m.world);
+    std::fs::create_dir_all(world.join("addons")).unwrap();
+    std::fs::write(world.join("addons/1220.wasm"), b"a rule").unwrap();
+    let meta = r#"{"format":"souls/world/1","addons":{"weather":{"name":"rain","module":"1220"}}}"#;
+    std::fs::write(world.join("world.json"), meta).unwrap();
+    let out = m.launched(&[("SOULS_SLEEP", "1")]);
+    let out = String::from_utf8(out.stdout).unwrap();
+    let line = out.lines().find(|l| l.starts_with("started ")).expect("it ran");
+    let words: Vec<&str> = line.split(' ').collect();
+    assert_eq!(words[1..3], ["serve", "--dir"], "{line}");
+    assert!(!words.iter().any(|w| w.contains("addon")), "{line}");
 }
 
 const ARCHIVED: &str = r#","_archive":{"state":"archived"}"#;

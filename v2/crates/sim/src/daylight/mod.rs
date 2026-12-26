@@ -118,6 +118,18 @@ pub type Kinds = Result<Option<[u8; SLOTS]>, String>;
 /// A world's own rule for its weather (#10895): the same answer for the same day, whenever it is asked.
 pub type Rule = Box<dyn Fn(&Asked) -> Kinds + Send>;
 
+/// `said`, or why it is no answer: a kind the table does not have.
+pub fn checked(said: Kinds) -> Kinds {
+    let kinds = said?;
+    match (kinds.iter().flatten()).find(|k| usize::from(**k) >= KINDS.len()) {
+        Some(k) => Err(format!(
+            "{k} is no kind of weather: 0 to {}",
+            KINDS.len() - 1
+        )),
+        None => Ok(kinds),
+    }
+}
+
 /// A rule and what it answered for the day last asked for and the two after it.
 struct Ruled {
     rule: Rule,
@@ -137,17 +149,12 @@ impl Ruled {
             .map(|day| {
                 let said = self.days.entry(day).or_insert_with(|| {
                     let (date, weekday) = sky::civil_from_days(day);
-                    let kinds = rule(&Asked {
+                    checked(rule(&Asked {
                         day,
                         weekday,
                         date,
                         seed,
-                    })?;
-                    let odd = (kinds.iter().flatten()).find(|k| usize::from(**k) >= KINDS.len());
-                    match odd {
-                        Some(k) => Err(format!("{k} is no kind of weather: 0 to {}", KINDS.len() - 1)),
-                        None => Ok(kinds),
-                    }
+                    }))
                 });
                 said.as_ref().ok().copied().flatten()
             })
