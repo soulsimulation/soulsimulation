@@ -34,6 +34,8 @@ void test('surfaces with and without colours, sides, flat faces and wind have on
   const sorts: [string[], string?][] = [[[]], [['USE_COLOR']], [['USE_COLOR', 'DOUBLE_SIDED']], [['DOUBLE_SIDED']], [['FLIP_SIDED']], [['FLAT_SHADED']], [['USE_COLOR', 'FLAT_SHADED', 'DOUBLE_SIDED']], [['USE_COLOR', 'USE_INSTANCING', 'USE_INSTANCING_COLOR']], [['USE_COLOR'], '.32'], [['USE_COLOR'], '.12'], [['USE_COLOR'], '0.0']];
   const texts = (patch: boolean) => new Set(sorts.map(([d, wind]) => left(make(patch, wind).fragmentShader, [...LIGHTS, ...d])));
   assert.equal(texts(true).size, 1); assert.equal(texts(false).size, 9);
+  const relief = ['USE_MAP', 'USE_NORMALMAP', 'USE_NORMALMAP_TANGENTSPACE', 'USE_AOMAP', 'MAP_UV uv', 'NORMALMAP_UV uv', 'AOMAP_UV uv'];
+  assert.equal(new Set([[], ['DOUBLE_SIDED'], ['FLAT_SHADED'], ['USE_COLOR', 'USE_INSTANCING']].map((d) => left(make().fragmentShader, [...LIGHTS, ...relief, ...d]))).size, 1, 'and with a relief');
 });
 
 void test('what the fragment part reads, the vertex part gives: white where there are no colours, no normal where faces are flat, the wind in the colour', () => {

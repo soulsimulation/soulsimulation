@@ -32,12 +32,14 @@ const BEGIN = /#ifdef FLAT_SHADED\s+vec3 fdx[\s\S]+?#else\s+vec3 normal = normal
  *  what counts as its front is ever drawn. */
 const NORMAL = /* glsl */`vec3 flatX = dFdx( vViewPosition ), flatY = dFdy( vViewPosition );
 vec3 normal = dot( vNormal, vNormal ) > 0.0 ? normalize( vNormal ) * faceDirection : normalize( cross( flatX, flatY ) );`;
+/** Of the frame a relief is laid in, too, the far side is turned over only where one is seen. */
+const FRAME = /#ifdef DOUBLE_SIDED\s+(tbn2?\[0\] \*= faceDirection;\s+tbn2?\[1\] \*= faceDirection;)\s+#endif/g;
 const FLAT = (text: string) => `\n#ifdef FLAT_SHADED\n${text}\n#endif`;
 const normals: readonly Swap[] = [
   ['vertexShader', '#include <normal_pars_vertex>', (s) => s + FLAT('varying vec3 vNormal;')],
   ['vertexShader', '#include <normal_vertex>', (s) => s + FLAT('vNormal = vec3( 0.0 );')],
   ['fragmentShader', '#include <normal_pars_fragment>', (s) => s + FLAT('varying vec3 vNormal;')],
-  ['fragmentShader', '#include <normal_fragment_begin>', () => THREE.ShaderChunk.normal_fragment_begin.replace(BEGIN, () => NORMAL)],
+  ['fragmentShader', '#include <normal_fragment_begin>', () => THREE.ShaderChunk.normal_fragment_begin.replace(BEGIN, () => NORMAL).replace(FRAME, '$1')],
 ];
 /** Exported for its test: the text three would be given. */
 export function sameText(shader: LookShader): void { if (swap(shader, colours)) gust(shader); if (BEGIN.test(THREE.ShaderChunk.normal_fragment_begin)) swap(shader, normals); }
