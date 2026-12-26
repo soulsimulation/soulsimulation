@@ -112,7 +112,11 @@ async fn i11112_an_act_that_would_do_nothing_is_refused_as_its_kind_is_defined()
         ),
         (
             r#"{ "who": "anyone", "stage": "done", "stages": [{ "steps": [{ "step": "walk_to", "point": "nowhere" }] }] }"#,
-            "work: point-unknown",
+            "point-unknown: work: nowhere",
+        ),
+        (
+            r#"{ "who": "anyone", "stage": "done", "stages": [{ "steps": [{ "step": "wlak_to", "point": "front" }] }] }"#,
+            "work: ",
         ),
     ] {
         let got = r.define(&press("yard:press", act)).await;
