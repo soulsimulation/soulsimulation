@@ -404,7 +404,7 @@ async fn a_kind_made_in_a_newer_version_is_kept_and_only_what_has_the_new_word_i
         let now = [at, loaves[0], seat, loaves[1]].map(|id| thing(&w, id));
         (now == things && thing(&w, bodies[2]).unwrap().1 == Some(seat))
             .then_some(())
-            .ok_or(now)
+            .ok_or_else(|| format!("{now:?}"))
     };
     wait("all is as it is left", || {
         games(&w) == [(play, 2)] && stands(&old, &stool, &loaf).is_ok()
