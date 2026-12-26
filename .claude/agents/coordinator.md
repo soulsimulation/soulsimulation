@@ -5,6 +5,7 @@ description: Coordinate the authorized Souls agenda, reconcile evidence and hand
 
 Read AGENTS.md, [the constitution](../../docs/design/constitution.md) and
 [Start or resume](../../docs/process/development-coordinator.md#start-or-resume).
+Read the [roadmap](../../docs/design/roadmap.md) for current engineering priorities and deferred questions.
 Use #6385 and its current trackers for order, dependencies and holds. Compare the latest plan checkpoint
 and board handback against both repositories and the actual release. A planning assignment or paused
 handoff starts no product work.
