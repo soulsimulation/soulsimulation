@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
 import { LOOKS } from './src/creatures/looks.ts';
-import { kindDef } from './src/v2-engine/creator-kinds.ts';
 
 // #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
 // and the thing was drawn its grip's height inside the table it was taken from or put on.
@@ -34,6 +33,29 @@ test('#10093: what an entry says of its ride goes with its looks', () => {
     assert.deepEqual(looks[e.kind].ride, e.ride && JSON.parse(JSON.stringify({ ground: e.ride.ground, returns: e.ride.returns, stops: e.ride.stops })), e.kind);
     for (const s of e.ride?.stops ?? []) assert.deepEqual(looks[e.kind].points?.[s], e.points![s], `${e.kind}: where its stop ${s} is`); if (e.ride) rides.push(e.kind); }
   assert.ok(rides.length >= 4 && rides.includes('eden:open_bus'), `the rides: ${rides}`);
+});
+
+// #11008: the build kept the looks of things only, so a place put at a point (a bridge, a reed bed) stood as a box of its solids.
+test('#11008: every thing and place whose entry says how it looks reaches the page with that look, and none of them is a box', async () => {
+  const { kindDef } = await import('./src/v2-engine/creator-kinds.ts');
+  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
+  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  const { code } = (plugin.transform as (this: typeof context, code: string, id: string) => { code: string }).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  const bounds = JSON.parse(code.match(/export const KIND_BOUNDS = (.*);/)![1]) as Record<string, number[]>;
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { looks: object }>, enc = new TextEncoder(), places: string[] = [];
+  for (const f of read) {
+    const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; owner?: string; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown[] } } };
+    if ((e.owner !== 'thing' && e.owner !== 'place') || !e.geometry?.bounds_mm || !e.looks?.shape?.shapes?.length) continue;
+    assert.ok(looks[e.kind] && bounds[e.kind], `${e.kind} says how it looks, and the page is not told`); // a look without its size is never read (take-parts.ts `define`)
+    const d = kindDef(`${e.kind}@1220${'a'.repeat(12)}`, enc.encode(JSON.stringify(looks[e.kind])));
+    assert.ok(d && !d.def.name.endsWith('-box'), `${e.kind} would stand as a box`);
+    if (e.owner !== 'place') continue;
+    places.push(e.kind);
+    const { shape, table } = e.looks as { shape: object; table?: unknown };
+    assert.deepEqual(looks[e.kind].looks, { shape, ...(table ? { table } : {}) }, `${e.kind}: with what its state shows (wildflowers once picked)`);
+  }
+  assert.ok(places.length >= 10, `${places.length} places`);
 });
 
 test('physical entries with roles retain their shape, state and declared slot posture; activities stay object-free', async () => {
@@ -112,23 +134,4 @@ test('a kind whose entry names a look of its own is said with it: beside its sha
   assert.equal(of(kindModels(), '/src/v2-engine/source/worker.ts'), null);
   of(kindBounds(), '/src/v2-engine/source/kind-bounds.ts'); const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { looks: { model?: string } }>;
   assert.deepEqual(Object.fromEntries(Object.entries(looks).flatMap(([k, e]) => e.looks.model ? [[k, e.looks.model]] : [])), Object.fromEntries(Object.entries(models).filter(([k]) => looks[k])));
-});
-
-// #11008: the build kept the looks of things only, so a place put at a point (a bridge, a reed bed) stood as a box of its solids.
-test('#11008: every thing and place whose entry says how it looks reaches the page with that look, and none of them is a box', () => {
-  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
-  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
-  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
-  const { code } = (plugin.transform as (this: typeof context, code: string, id: string) => { code: string }).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
-  const bounds = JSON.parse(code.match(/export const KIND_BOUNDS = (.*);/)![1]) as Record<string, number[]>;
-  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, object>, enc = new TextEncoder(), places: string[] = [];
-  for (const f of read) {
-    const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; owner?: string; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown[] } } };
-    if ((e.owner !== 'thing' && e.owner !== 'place') || !e.geometry?.bounds_mm || !e.looks?.shape?.shapes?.length) continue;
-    assert.ok(looks[e.kind] && bounds[e.kind], `${e.kind} says how it looks, and the page is not told`); // a look without its size is never read (take-parts.ts `define`)
-    const d = kindDef(`${e.kind}@1220${'a'.repeat(12)}`, enc.encode(JSON.stringify(looks[e.kind])));
-    assert.ok(d && !d.def.name.endsWith('-box'), `${e.kind} would stand as a box`);
-    if (e.owner === 'place') places.push(e.kind);
-  }
-  assert.ok(places.length >= 10, `${places.length} places`);
 });
