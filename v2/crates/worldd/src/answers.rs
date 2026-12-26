@@ -14200,8 +14200,11 @@ impl Clock {
             if let Some(body) = body
                 && let Some(idle) = e.wheel_idle(&b.slots, body)
             {
+                eprintln!("L8WHY {now} {body:?} idle {idle}");
                 if idle {
-                    started.extend(b.stand_away(self.replica.tree(), body));
+                    let r = b.stand_away(self.replica.tree(), body);
+                    eprintln!("L8WHY started {r:?} placing {:?}", r.iter().map(|x| b.placing(x.0)).collect::<Vec<_>>());
+                    started.extend(r);
                 }
                 self.away.again(soul, now);
             }
