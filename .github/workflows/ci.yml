@@ -39,6 +39,7 @@ jobs:
           git apply trial-files/l18/print.patch
           python3 - <<'P'
           import re
+          tell='{ use std::io::Write; let mut f = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/l18-told.log").unwrap(); let _ = writeln!(f, '
           p='v2/crates/worldd/src/answers/owed_map.rs'; s=open(p).read()
           for a in ['eprintln!("worldd: test-own-town differs', 'eprintln!("worldd: test-own-empty', 'eprintln!("worldd: test-own-town: at']:
               i=s.index(a); j=s.index(');\n',i)
