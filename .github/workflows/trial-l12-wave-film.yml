@@ -1,0 +1,21 @@
+# Trial, never merged (#11159): a wave before and after the mend beside each other, the page's own bodies, on a hosted Mac.
+name: trial l12 wave film
+on: { push: { branches: [trial/l12-wave-film] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  films:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile > /dev/null; pnpm assets:pull --quiet --set web,runtime | tail -2; ln -s ../mars/viewer/node_modules trial-wave/node_modules
+      - run: FILM_CHANNEL=chrome node trial-wave/film/film.mjs; ls trial-wave/film/out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: films, path: trial-wave/film/out, retention-days: 14, if-no-files-found: warn }
