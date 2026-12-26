@@ -88,6 +88,8 @@ import { landBeyond } from './land-beyond.ts';
 const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
 const SEAT_ON_PART_M = 0.15;
+/** #11201: and how far (m) it is over that part's underside at the least: what hangs above a seat (a furled sail) or lies over a sleeper (a cover) carries nobody. */
+const SEAT_OVER_UNDERSIDE_M = 0.03;
 
 export type EntitySnapshot = { contract: string; worldId: string; seq: number; counter?: number; seed?: string; constants: WorldModel['constants']; state: WorldModel['state']; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; assetBytes?: Record<string, number>; builds?: PublicSite[]; buildsRev?: number; now?: number };
 /** #8364 `handed`: the things this diff takes into a hand or sets down from one, drawn there and gone at once (no drop or
@@ -1074,7 +1076,7 @@ export class WorldEntityLayer {
       const r = o.userData.looksRest as { rot: number[]; pos: number[]; scale: number[] };
       this.partRest.compose(this.restPos.fromArray(r.pos), this.restQuat.setFromEuler(this.restEuler.set(r.rot[0], r.rot[1], r.rot[2], o.rotation.order)), this.restScale.fromArray(r.scale)).premultiply(o.parent.matrixWorld);
       this.partBox.setFromObject(o, true);   // drawn now; brought back to how it was built below
-      this.partBox.applyMatrix4(this.invMove.copy(o.matrixWorld).invert()).applyMatrix4(this.partRest).expandByScalar(SEAT_ON_PART_M);
+      this.partBox.applyMatrix4(this.invMove.copy(o.matrixWorld).invert()).applyMatrix4(this.partRest).expandByScalar(SEAT_ON_PART_M); this.partBox.min.y += SEAT_ON_PART_M + SEAT_OVER_UNDERSIDE_M;
       if (this.partBox.containsPoint(p)) part = o;
     });
     if (!part) return whole;
