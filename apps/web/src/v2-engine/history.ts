@@ -85,6 +85,8 @@ export class V2History {
   }
   /** The world's things as they were, on the page's picture (things-then.ts); null until a past window is read. */
   things: ThingsPast | null = null;
+  /** #11079: what today's thing `id` was like at the moment shown, for its sound (things-then.ts `was`). */
+  was(id: string) { return this.things?.was(id); }
   private readonly parts:CarriedParts|undefined;
   private readonly begun = new Map<number, GesturesAt[]>();
   private ground: GroundPast | null = null;

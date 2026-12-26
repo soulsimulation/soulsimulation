@@ -185,7 +185,9 @@ test('a door that stood open, a lamp that was lit and a bowl that was full are d
   const { past, out } = seen([own('d.1', 'door', { 6: 1 }), own('l.1', 'lamp_post'), own('b.1', 'bowl', { 30: 4 })], [own('d.1', 'door', { 6: 0 }), own('l.1', 'lamp_post', { 28: 0 }), own('b.1', 'bowl', { 30: 0 })]);
   assert.deepEqual(made.map((m) => [m.e.id, m.e.state]), [[eid('d.1'), { open: true, tint: '' }], [eid('l.1'), { on: true, tint: '' }], [eid('b.1'), { servings: 4, tint: '' }]]);
   for (const id of ['d.1', 'l.1', 'b.1'].map(eid)) assert.deepEqual([out[id].pose, out[`${id}@then`].pose!.p, out[`${id}@then`].inPlaceOf, out[`${id}@then`].e!.id], [null, [1, 0, 1], id, id]);
+  assert.deepEqual([past.was(eid('l.1')), past.was('e_other')], [{ on: true, tint: '' }, undefined], 'what a sound asks for');
   assert.deepEqual(past.at(null, host, null), {}); assert.deepEqual(made.map((m) => m.gone), [1, 1, 1]);
+  assert.equal(past.was(eid('l.1')), undefined);
 });
 
 test('what a picture does not show is no difference; a thing with no picture of then stays as it is; a painted thing has its paint of then', () => {
@@ -200,6 +202,12 @@ test('what a picture does not show is no difference; a thing with no picture of 
 test('a field today\'s record does not hold is not told of then: it may be one that is no longer everyone\'s', () => {
   const { own, made, seen } = house();
   assert.deepEqual([seen([own('b.1', 'bowl', { 30: 4 })], [own('b.1', 'bowl')]).out, made.length], [{}, 0]);
+});
+
+test('a thing put down since was not there; one only moved since was as it is', () => {
+  const { own, eid, seen } = house(), lamp = own('l.1', 'lamp_post', { 28: 1 });
+  const { past } = seen([{ ...lamp, pos: [5e6, 0, 5e6] } as NodeRec], [lamp, own('d.1', 'door', { 6: 1 })]);
+  assert.deepEqual([past.was(eid('d.1')), past.was(eid('l.1'))], [null, undefined]);
 });
 
 test('a thing moved and switched since stands where it stood, lit; one gone since is made in its state of then', () => {

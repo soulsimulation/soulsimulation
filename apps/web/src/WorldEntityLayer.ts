@@ -970,7 +970,8 @@ export class WorldEntityLayer {
     {const jets=waterJets(def as never,e.state,e.params??{});if(jets)object.add(jets);}
     if(isGrowingDef(def as never)||object.userData.lookGrowth!==undefined){const look=this.plantsNow(object,e,def);object.add(plantGroup(seedOf(e.id),look));setPatch(object,look.m);}
     const c=def.components,runs=hasMotion(def)&&(hasFlames(def)||!hasMotion({...def,components:{...c,light:undefined,lights:undefined,spin:undefined}} as StoredDef));
-    const step=runs?(t:number)=>animate(object,e,def,t,{y:0,yaw:0}):undefined;step?.(this.now/1000);
+    // of one that moves otherwise (a car) its lamps alone: lit as they were then (#11079)
+    const step=runs?(t:number)=>animate(object,e,def,t,{y:0,yaw:0}):c.light||c.lights?(t:number)=>syncLightGlow(object,e,def,m,t):undefined;step?.(this.now/1000);
     this.retainGeometry(object);
     const stand=new THREE.Group();stand.name=object.name;stand.userData.laid=!!meshFor(def)?.world;stand.add(object);
     return{object:stand,...(step?{step}:{}),dispose:()=>{stand.removeFromParent();disposeObject(object);

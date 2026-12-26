@@ -242,6 +242,13 @@ export class ThingsPast {
     return { ...out, ...held };
   }
 
+  /** What today's thing `id` (the layer's) was like at the moment its pictures show: the state it had where that was another, null where it
+   *  was not there; undefined where today's says it. */
+  was(id: string): Readonly<Record<string, unknown>> | null | undefined {
+    const s = this.shown, t = s?.things.get(id);
+    return !t ? undefined : there(s!.then.get(t.node)) ? t.state as Record<string, unknown> | undefined ?? undefined : null;
+  }
+
   /** What differs is worked out again when the moment shown passes a change, and twice a second for what today's stream says.
    *  What is under way is finished first, so a quick run of changes always shows one of them; a jump to another window is not. */
   private look(us: number, from: PastWindow, now: Nodes, ms: number, host: ThenHost) {
