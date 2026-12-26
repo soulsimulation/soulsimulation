@@ -1,0 +1,162 @@
+// #10951: a double click on a building goes inside it, or before its door. The rooms are a real town's: one building of each
+// of its fifteen kinds, as the stream names them (enter-building.sample.json). Its walls are drawn here from its rooms, open
+// where its windows and doors are. Things a player made have no rooms: those are boxes with faces, seen from their front only.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createWorldOrbitControls } from '../WorldNavigation.ts';
+import { cameraGround } from '../WorldCameraGround.ts';
+import { WorldRtsCamera } from '../WorldRtsCamera.ts';
+import { buildingOf, ENTER, enterBuilding, roomsOf, stands, type Building, type Entry, type Room } from './enter-building.ts';
+import type { Body, Click, LandingWorld } from './landing.ts';
+import type { MapNode } from './space-map/inputs.ts';
+import type { V3 } from './place-shot.ts';
+
+const DEG = Math.PI / 180, DESK = 16 / 9, PHONE = 390 / 844, HALF = Math.tan(22.5 * DEG);
+const read = (f: string | URL) => new Map((JSON.parse(readFileSync(f, 'utf8')) as MapNode[]).map((n) => [n.id, n])), leaf = (k: string) => k.split('@')[0].split(':').pop()!;
+const town = read(new URL('./enter-building.sample.json', import.meta.url));
+const holds = (r: Room, x: number, z: number) => { let i = false; r.ring.forEach(([a, b], k) => { const [c, d] = r.ring[(k + 1) % r.ring.length]; if (b > z !== d > z && x < ((c - a) * (z - b)) / (d - b) + a) i = !i; }); return i; };
+const roomAt = (rooms: readonly Room[], p: V3) => rooms.find((r) => p[1] > r.y0 && p[1] < r.y1 && holds(r, p[0], p[2])) ?? null;
+
+/** A building's walls, floors, ceilings, a flat roof and its things, from its rooms; `ways` in it are open. */
+function drawn(b: Building, bodies: Body[] = [], land = Math.min(...b.rooms.map((r) => r.y0)) - 0.1, tree: V3 | null = null): LandingWorld & { hit(from: V3, dir: V3): { d: number; normal: V3 | null } | null } {
+  const top = Math.max(...b.rooms.map((r) => r.y1)) + 0.4, boxes = [...b.things.values()].flat(), shell = b.rooms.map((r) => r.ring);
+  const cast = (from: V3, u: V3, far: number) => {
+    let d = far, normal: V3 | null = null; const take = (t: number, n: V3 | null) => { if (t > 1e-4 && t < d) { d = t; normal = n; } };
+    for (const [i, ring] of shell.entries()) { const r = b.rooms[i];
+      ring.forEach(([a, z], k) => { const [c, e] = ring[(k + 1) % ring.length], ex = c - a, ez = e - z, det = u[0] * ez - u[2] * ex; if (Math.abs(det) < 1e-9) return; const t = ((a - from[0]) * ez - (z - from[2]) * ex) / det, s = ((a - from[0]) * u[2] - (z - from[2]) * u[0]) / det; if (s < 0 || s > 1) return;
+        const x = from[0] + u[0] * t, y = from[1] + u[1] * t, w = from[2] + u[2] * t; if (y < r.y0 - 0.1 || y > r.y1 + 0.2) return;
+        if (b.openings.some((o) => { const p = x - o.at[0], q = w - o.at[2]; return Math.abs(p * o.way[0] + q * o.way[2]) < 0.5 && Math.abs(-p * o.way[2] + q * o.way[0]) < o.half && y > o.y0 && y < o.y1; })) return;
+        const l = Math.hypot(ex, ez), side = u[0] * ez - u[2] * ex > 0 ? -1 : 1; take(t, [(side * ez) / l, 0, (-side * ex) / l]); });
+      if (Math.abs(u[1]) > 1e-9) for (const y of [r.y0, r.y1, ...(r.y1 + 0.5 > top ? [top] : [])]) { const t = (y - from[1]) / u[1]; if (t > 0 && holds(r, from[0] + u[0] * t, from[2] + u[2] * t)) take(t, [0, -Math.sign(u[1]), 0]); }
+    }
+    for (const x of boxes) { const c = Math.cos(x.yaw), s = Math.sin(x.yaw), px = from[0] - x.x, pz = from[2] - x.z, o = [px * c - pz * s, from[1], px * s + pz * c], v = [u[0] * c - u[2] * s, u[1], u[0] * s + u[2] * c], lo = [-x.hx, x.y0, -x.hz], hi = [x.hx, x.y1, x.hz]; let t0 = -Infinity, t1 = Infinity;
+      for (let i = 0; i < 3; i++) { if (Math.abs(v[i]) < 1e-9) { if (o[i] < lo[i] || o[i] > hi[i]) t1 = -Infinity; continue; } const p = (lo[i] - o[i]) / v[i], q = (hi[i] - o[i]) / v[i]; t0 = Math.max(t0, Math.min(p, q)); t1 = Math.min(t1, Math.max(p, q)); } if (t0 <= t1 && t0 > 0) take(t0, null); }
+    if (tree) { const px = from[0] - tree[0], py = from[1] - tree[1], pz = from[2] - tree[2], q = px * u[0] + py * u[1] + pz * u[2], disc = q * q - (px * px + py * py + pz * pz - 2.25); if (disc > 0) take(-q - Math.sqrt(disc), back(u)); }
+    if (u[1] < 0) take((land - from[1]) / u[1], null);
+    return d < far ? { d, normal } : null;
+  };
+  return { bodies, ground: () => land, solid: (f, u, far) => cast(f, u, far)?.d ?? null, hit: (f, u) => cast(f, u, 500) };
+}
+const back = (u: V3): V3 => [-u[0], -u[1], -u[2]], unit = (a: V3, b: V3): V3 => { const l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l, (b[2] - a[2]) / l]; };
+function click(w: ReturnType<typeof drawn>, eye: V3, at: V3, aspect = DESK): Click { const u = unit(eye, at), h = w.hit(eye, u) ?? { d: 60, normal: null }; return { eye, yaw: Math.atan2(u[0], -u[2]), point: [eye[0] + u[0] * h.d, eye[1] + u[1] * h.d, eye[2] + u[2] * h.d], normal: h.normal, half: HALF, aspect }; }
+/** What every landing holds: nobody in a wall, a thing or a body, a wall never at the nose, a person's height, level. */
+function good(w: LandingWorld, e: Entry, floor: number, what: string) {
+  const [x, y, z] = e.to.eye, over = y - floor; assert.ok(over > 1.45 && over < 1.75, `${what}: ${over.toFixed(2)} m over the floor`); assert.ok(e.to.pitch >= -8.01 * DEG && e.to.pitch <= 14.01 * DEG, `${what}: pitch`);
+  assert.ok(stands(w, e.to.eye, 0.3, 0.95, 1.6), `${what}: the eye stands in something at ${[x, y, z].map((v) => v.toFixed(2))}`);
+  const ahead = w.solid(e.to.eye, [Math.sin(e.to.yaw), 0, -Math.cos(e.to.yaw)], 9) ?? 9; assert.ok(ahead > 1.2, `${what}: a wall ${ahead.toFixed(2)} m before the nose`);
+}
+const box = (r: readonly Room[]) => { const p = r.flatMap((q) => q.ring), x = p.map((q) => q[0]), z = p.map((q) => q[1]), c: V3 = [(Math.min(...x) + Math.max(...x)) / 2, 0, (Math.min(...z) + Math.max(...z)) / 2]; return { c, r: Math.hypot(Math.max(...x) - c[0], Math.max(...z) - c[2]) }; };
+
+/** The nodes without the rooms of the other buildings: only this one is drawn here, and a look may cross where they stand. */
+const alone = (nodes: ReadonlyMap<string, MapNode>, all: readonly Room[], id: string) => { const others = new Set(all.filter((r) => r.building !== id).map((r) => r.id)); return new Map([...nodes].filter(([k]) => !others.has(k))); };
+/** Every building of a world, clicked on each storey from four sides and on its roof, on a desktop and an upright phone. */
+function everyBuilding(nodes: ReadonlyMap<string, MapNode>) {
+  const all = roomsOf(nodes), table: Record<string, { buildings: number; clicks: number; inside: number; doorstep: number; none: number }> = {};
+  for (const id of new Set(all.map((r) => r.building))) {
+    const own = alone(nodes, all, id), b = buildingOf(own, all, id), w = drawn(b), { c, r } = box(b.rooms), kind = leaf(nodes.get(id)!.kind), t = (table[kind] ??= { buildings: 0, clicks: 0, inside: 0, doorstep: 0, none: 0 }), top = Math.max(...b.rooms.map((q) => q.y1)); t.buildings++;
+    const ask = (what: string, from: V3, at: V3, aspect: number, storey: number | null) => {
+      const k = click(w, from, at, aspect), e = enterBuilding({ click: k, world: w, nodes: own, thing: id }); t.clicks++; assert.notEqual(e, 'stay', what); if (!e || e === 'stay') { t.none++; return; }
+      t[e.how === 'inside' ? 'inside' : 'doorstep']++; if (e.how !== 'inside') { good(w, e, w.ground(0, 0)!, what); return; }
+      const room = roomAt(b.rooms, e.to.eye); assert.ok(room, `${what}: it says inside, and stands in no room`); assert.equal(room.id, e.room); good(w, e, room.y0, what);
+      if (storey !== null) assert.equal(room.y0, storey, `${what}: another storey`);
+    };
+    for (const y of new Set(b.rooms.map((q) => q.y0))) for (let i = 0; i < 4; i++) { const a = i * 90 * DEG + 0.2; ask(`${kind} ${id}, storey at ${y.toFixed(1)}, side ${i}`, [c[0] + Math.sin(a) * (r + 12), y + 2.4, c[2] + Math.cos(a) * (r + 12)], [c[0], y + 1.5, c[2]], i % 2 ? PHONE : DESK, y); }
+    ask(`${kind} ${id}, its roof`, [c[0] + 9, top + 25, c[2] + 6], [b.rooms[0].ring[0][0] * 0.3 + c[0] * 0.7, top, b.rooms[0].ring[0][1] * 0.3 + c[2] * 0.7], DESK, null);
+  }
+  return table;
+}
+test('every kind of building in the town: each storey from four sides and the roof give a room or a doorstep, never nothing', () => {
+  const table = everyBuilding(town), rows = Object.values(table); assert.equal(rows.length, 15); assert.equal(rows.reduce((n, t) => n + t.none, 0), 0, JSON.stringify(table)); assert.ok(rows.every((t) => t.inside >= t.clicks * 0.9), JSON.stringify(table));
+});
+test('a whole recorded world (KEPT_NODES: its nodes as a file)', { skip: !process.env.KEPT_NODES }, () => { const table = everyBuilding(read(process.env.KEPT_NODES!)); console.table(table); assert.equal(Object.values(table).reduce((n, t) => n + t.none, 0), 0); });
+
+// ---- one house of two storeys, 8 by 6 m: a hall and a kitchen below, a bedroom above, a door to the street (south) and windows
+const node = (id: string, kind: string, parent: string | null, at: V3, more: Partial<MapNode> = {}): MapNode => ({ id, kind: `eden:${kind}`, parent, slot: null, pos: [at[0] * 1e6, at[1] * 1e6, at[2] * 1e6], rot: [2 ** 30, 0, 0, 0], ...more } as MapNode);
+const oblong = (w: number, d: number) => [[-w * 500, -d * 500], [w * 500, -d * 500], [w * 500, d * 500], [-w * 500, d * 500]];
+const windowAt = (id: string, room: string, x: number, z: number, turn: number) => node(id, 'window', room, [x, 0, z], { rot: [Math.round(Math.cos(turn / 2) * 2 ** 30), 0, Math.round(Math.sin(turn / 2) * 2 ** 30), 0], fields: { 8: 1000, 9: 1200, 10: 900 } } as Partial<MapNode>);
+const house = (more: MapNode[] = [], own: Partial<MapNode> = {}) => new Map([node('world', 'place', null, [0, 0, 0]), node('land', 'ground', 'world', [0, 0, 0]), node('house', 'cottage', 'land', [0, 0, 0], own), node('f0', 'floor', 'house', [0, 0, 0]), node('f1', 'floor', 'house', [0, 0, 0]),
+  node('hall', 'room', 'f0', [-2, 0.1, 0], { outline: oblong(3.8, 6), fields: { 9: 2600 }, doorways: [[-2000, 3100, 0, 1000, 2100], [0, 0, 90000, 900, 2100]] } as Partial<MapNode>), node('kitchen', 'room', 'f0', [2, 0.1, 0], { outline: oblong(3.8, 6), fields: { 9: 2600 } } as Partial<MapNode>),
+  node('bedroom', 'room', 'f1', [0, 3, 0], { outline: oblong(7.8, 6), fields: { 9: 2600 } } as Partial<MapNode>), windowAt('up', 'bedroom', 2, 3, 0), windowAt('down', 'kitchen', 0, 3, 0), ...more].map((n) => [n.id, n]));
+const place = (nodes: ReadonlyMap<string, MapNode>, bodies: Body[] = [], tree: V3 | null = null) => { const all = roomsOf(nodes), b = buildingOf(nodes, all, 'house'); return { nodes, all, b, w: drawn(b, bodies, 0, tree) }; };
+const into = (p: ReturnType<typeof place>, eye: V3, at: V3, thing: string | null = 'house', aspect = DESK) => enterBuilding({ click: click(p.w, eye, at, aspect), world: p.w, nodes: p.nodes, thing });
+const got = (e: ReturnType<typeof into>): Entry => { assert.ok(e && e !== 'stay', `an answer, not ${e}`); return e; };
+const faces = (e: Entry): V3 => [Math.sin(e.to.yaw), 0, -Math.cos(e.to.yaw)];
+
+test('an upstairs window gives the room upstairs, one below the room below, a wall the room behind it, the roof the topmost', () => {
+  const p = place(house()), street: V3 = [1, 1.7, 16];
+  for (const [what, at, room] of [['the window upstairs', [2, 4.5, 3], 'bedroom'], ['the wall upstairs', [-2, 4.4, 3], 'bedroom'], ['the window below', [2, 1.6, 3], 'kitchen'], ['the wall below', [-3.4, 1.4, 3], 'hall']] as [string, V3, string][]) { const e = got(into(p, street, at)); assert.equal(e.how, 'inside', what); assert.equal(e.room, room, what); good(p.w, e, p.b.rooms.find((r) => r.id === room)!.y0, what); }
+  assert.equal(got(into(place(house([windowAt('behind', 'bedroom', 2, -3, Math.PI)])), [2, 4.5, 16], [2, 4.5, 3], null)).room, 'bedroom', 'a look in at a window and out at the next');
+  const e = got(into(p, [3, 30, 9], [1, 6, 0])); assert.equal(e.room, 'bedroom'); assert.equal(got(into(p, [3, 30, 9], [1, 6, 0], null)).room, 'bedroom', 'the page does not say whose roof it is');
+});
+test('a tree or a cart before the wall is the tree or the cart; without one the wall is the house', () => {
+  const p = place(house([node('tree', 'tree', 'land', [2, 0, 5])]), [], [2, 2.2, 5]); assert.equal(into(p, [2, 1.7, 16], [2, 1.7, 3], 'tree'), null); assert.equal(got(into(p, [-6, 1.7, 14], [-3.4, 1.7, 3])).room, 'hall');
+});
+test('Souls in the room are in the picture, and nobody is stood in', () => {
+  const soul: Body = { at: [-3, 3, 1.8], face: [0, 0, 1] }, p = place(house(), [soul]), e = got(into(p, [2, 1.7, 16], [2, 4.5, 3])), d: V3 = [soul.at[0] - e.to.eye[0], 0, soul.at[2] - e.to.eye[2]], f = faces(e), l = Math.hypot(d[0], d[2]);
+  assert.equal(e.room, 'bedroom'); assert.ok(l > 1 && (d[0] * f[0] + d[2] * f[2]) / l > Math.cos(Math.atan(HALF * DESK)), 'the Soul is in the picture');
+});
+test('a cupboard no camera fits in gives another room of the house; a hut of one such room its doorstep, facing the door', () => {
+  const full = (id: string, w: number) => node(`${id}-shelf`, 'shelf', id, [0, 0, 0], { solids: [[0, 0, w * 500, 2900, 0, 0, 2200, 0, 0]] } as Partial<MapNode>);
+  const e = got(into(place(house([full('kitchen', 3.6)])), [2, 1.7, 16], [3.4, 1.6, 3])); assert.equal(e.how, 'inside'); assert.equal(e.room, 'hall');
+  const p = place(house([full('kitchen', 3.6), full('hall', 3.6), node('bedroom-shelf', 'shelf', 'bedroom', [0, 0, 0], { solids: [[0, 0, 3800, 2900, 0, 0, 2200, 0, 0]] } as Partial<MapNode>)])), d = got(into(p, [9, 1.7, 16], [3.4, 1.6, 3])), f = faces(d);
+  assert.equal(d.how, 'doorstep'); good(p.w, d, 0, 'before the door'); assert.ok(d.to.eye[2] > 4.5, 'outside, on the street'); const to = unit(d.to.eye, [-2, d.to.eye[1], 3.1]); assert.ok(f[0] * to[0] + f[2] * to[2] > 0.98, 'facing the door');
+});
+test('out again: a window (upstairs too) and the front door lead out in front of them, looking away; the inner door to the next room; a wall nowhere', () => {
+  const p = place(house());
+  for (const [what, eye, at, x] of [['the window upstairs', [1, 4.6, -1], [2, 4.6, 3], 2], ['the window below', [2, 1.7, -1], [2, 1.6, 3], 2], ['the front door', [-2, 1.7, -1], [-2, 1.3, 3.1], -2]] as [string, V3, V3, number][]) { const e = got(into(p, eye, at, null)), f = faces(e); assert.equal(e.how, 'out', what); good(p.w, e, 0, what); assert.ok(e.to.eye[2] > 4.5 && Math.abs(e.to.eye[0] - x) < 2.5, `${what}: before it`); assert.ok(f[2] > 0.5, `${what}: away from the house`); }
+  const e = got(into(p, [-3, 1.7, 0], [0.4, 1.4, 0], null)); assert.equal(e.how, 'inside'); assert.equal(e.room, 'kitchen');
+  assert.equal(into(p, [-2, 1.7, 0], [-2, 1.7, -3], null), 'stay'); assert.equal(into(p, [-2, 1.7, 1], [-2, 0.1, -1], null), null, 'the floor of the room one is in is a landing as anywhere');
+});
+test('a cellar under the land the camera cannot be in: the room over it', () => {
+  const p = place(house([node('f-1', 'floor', 'house', [0, 0, 0]), node('cellar', 'room', 'f-1', [0, -2.8, 0], { outline: oblong(7.8, 6), fields: { 9: 2600 } } as Partial<MapNode>)])), e = enterBuilding({ click: { eye: [1, 1.7, 16], yaw: 0, point: [1, -0.4, 3.1], normal: [0, 0, 1], half: HALF, aspect: DESK }, world: p.w, nodes: p.nodes, thing: 'house' }); assert.ok(e && e !== 'stay' && e.how === 'inside'); assert.ok(e.to.eye[1] > 1.4);
+});
+test('nobody is set down in a house that goes about', () => { assert.equal(into(place(house()), [2, 1.7, 16], [2, 1.6, 3]) === null, false); const nodes = house([], { course: new Uint8Array(1) } as Partial<MapNode>); assert.equal(roomsOf(nodes).length, 0); });
+
+// ---- things a player made: only drawn. A drawn face stops a ray from its front alone.
+type Block = readonly [x: number, y: number, z: number, w: number, h: number, d: number];
+const mesh = ([x, y, z, w, h, d]: Block, side: THREE.Side = THREE.FrontSide) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ side })); m.position.set(x, y + h / 2, z); return m; };
+function scene(meshes: THREE.Mesh[]) {
+  const all = new THREE.Group(), land = new THREE.Mesh(new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial()); all.add(land, ...meshes); all.updateMatrixWorld(true); const ray = new THREE.Raycaster();
+  const cast = (f: V3, u: V3, far: number) => { ray.set(new THREE.Vector3(...f), new THREE.Vector3(...u)); ray.far = far; return ray.intersectObject(all, true)[0] ?? null; };
+  return { all, land, bodies: [], ground: () => 0, solid: (f: V3, u: V3, far: number) => cast(f, u, far)?.distance ?? null, hit: (f: V3, u: V3) => { const h = cast(f, u, 500); return h && { d: h.distance, normal: h.object === land ? null : (h.face!.normal.toArray() as unknown as V3) }; } };
+}
+const ask = (w: ReturnType<typeof scene>, eye: V3, at: V3) => enterBuilding({ click: click(w as unknown as ReturnType<typeof drawn>, eye, at), world: w, nodes: null, thing: null });
+/** Four walls of planks 0.1 m thick, one with a gap, and a roof. */
+const shed = (w: number, d: number, h: number, gap: number): THREE.Mesh[] => [mesh([0, 0, -d / 2, w, h, 0.1]), mesh([-w / 2, 0, 0, 0.1, h, d]), mesh([w / 2, 0, 0, 0.1, h, d]), mesh([0, h, 0, w + 0.4, 0.1, d + 0.4]), ...(gap ? [mesh([-(w + gap) / 4, 0, d / 2, (w - gap) / 2, h, 0.1]), mesh([(w + gap) / 4, 0, d / 2, (w - gap) / 2, h, 0.1])] : [mesh([0, 0, d / 2, w, h, 0.1])])];
+test('a shed a player built of planks: a wall and the roof lead inside; one with an open front too', () => {
+  for (const [what, m] of [['a shed with a door', shed(5, 4, 2.6, 1)], ['a shop open to the street', shed(5, 4, 2.6, 5)]] as [string, THREE.Mesh[]][]) for (const [from, at] of [[[9, 3, 9], [2.4, 1.3, 0.5]], [[4, 14, 9], [0.5, 2.7, 0]]] as [V3, V3][]) {
+    const w = scene(m), e = got(ask(w, from, at)); assert.equal(e.how, 'inside', what); good(w, e, 0, what); assert.ok(Math.abs(e.to.eye[0]) < 2.5 && Math.abs(e.to.eye[2]) < 2, `${what}: within its walls`); }
+});
+/** Whether a point lies in one of the drawn blocks, by their measures and not by rays. */
+const within = (m: THREE.Mesh[], [x, y, z]: V3, by = 0.2) => m.some((b) => { const g = (b.geometry as THREE.BoxGeometry).parameters, p = b.position; return Math.abs(x - p.x) < g.width / 2 + by && Math.abs(y - p.y) < g.height / 2 + by && Math.abs(z - p.z) < g.depth / 2 + by; });
+test('an eye in a solid thing is found out, though its faces stop no ray from inside', () => {
+  const m = [mesh([0, 0, 0, 8, 2.8, 2.4])], w = scene(m); assert.ok(within(m, [1, 1.6, 0.3])); assert.equal(stands(w, [1, 1.6, 0.3], 0.35, 1, 1.6), false); assert.equal(stands(w, [1, 1.6, 4], 0.35, 1, 1.6), true);
+  // a crate that fills half a shed: whoever comes in stands in the other half
+  const c = [...shed(6, 5, 2.6, 1), mesh([-1.6, 0, 0, 2.6, 2.2, 4.6])], s = scene(c); for (const [from, at] of [[[9, 3, 9], [2.9, 1.3, 0.5]], [[-9, 3, 5], [-2.9, 1.3, 0.5]], [[4, 14, 9], [-1, 2.7, 0]]] as [V3, V3][]) { const e = got(ask(s, from, at)), what = String(from); assert.equal(e.how, 'inside', what); assert.ok(!within(c, e.to.eye), `in a thing at ${e.to.eye}`); good(s, e, 0, 'beside the crate'); }
+});
+test('never into a solid block, a closed box, a hut too small, under a crown or a bare canopy: these are landed before', () => {
+  const crown = [mesh([0, 0, 0, 0.4, 3, 0.4]), mesh([0, 2.6, 0, 5, 3, 5])], canopy = [...[[-2, -2], [2, -2], [-2, 2], [2, 2]].map(([x, z]) => mesh([x, 0, z, 0.1, 2.6, 0.1])), mesh([0, 2.6, 0, 5, 0.1, 5])];
+  for (const [what, m, h] of [['a solid block', [mesh([0, 0, 0, 8, 2.8, 2.4])], 2.8], ['a box with faces on both sides', [mesh([0, 0, 0, 8, 2.8, 2.4], THREE.DoubleSide)], 2.8], ['a shed without a door', shed(5, 4, 2.6, 0), 2.7], ['a hut of 1 by 1 m', shed(1, 1, 2.3, 0.8), 2.4], ['a kennel', shed(3, 3, 1.4, 1), 1.5], ['a tree', crown, 5.6], ['a canopy on posts', canopy, 2.7]] as [string, THREE.Mesh[], number][])
+    for (const at of [[0.2, h * 0.6, 0.4], [0.2, h, 0.2]] as V3[]) { const w = scene(m), u = unit([7, h + 4, 9], at); if (!w.hit([7, h + 4, 9], u)?.normal) continue; assert.equal(ask(w, [7, h + 4, 9], at), null, what); }
+});
+
+// ---- the way in, with the page's own camera
+test('the way in: on toward the wall, dark before it, light in the room; no frame in the wall, at once with reduced motion, also with a second click on the way', () => {
+  for (const [reduced, again] of [[false, 0], [true, 0], [false, 12]] as [boolean, number][]) {
+    const s = scene(shed(5, 4, 2.6, 1)), doc = Object.assign(new EventTarget(), { defaultView: new EventTarget(), activeElement: null, hidden: false, querySelector: () => null });
+    const canvas: any = Object.assign(new EventTarget(), { ownerDocument: doc, style: {} as Record<string, string>, dataset: {}, clientWidth: 1600, clientHeight: 900, getRootNode: () => doc, focus() {}, blur() {}, setPointerCapture() {}, releasePointerCapture() {}, hasPointerCapture: () => false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1600, height: 900 }) });
+    cameraGround.bindGround(() => 0, () => 0); const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 2400); camera.position.set(12, 4, 9); camera.lookAt(2.5, 1.3, 0.3); camera.updateMatrixWorld();
+    const controls: OrbitControls = createWorldOrbitControls(camera, canvas, new THREE.Vector3(2.5, 1.3, 0.3), { mode: 'manual', navigation: 'orbit', lifecycle: '' }), root = new THREE.Scene(); root.add(s.all);
+    const rts = new WorldRtsCamera(canvas, camera, { controls: () => controls, mode: () => 'manual', takeOver() {}, scene: () => root, pickRoots: () => [s.all], extent: () => [-200, -200, 200, 200], reducedMotion: () => reduced });
+    try {
+      const frame = () => { rts.update(1 / 60); controls.update(); rts.afterControls(); const up = cameraGround.apply(camera, root); if (up > 0) rts.raised(up); camera.updateMatrixWorld(); }, light = () => { const m = /brightness\(([\d.]+)\)/.exec(canvas.style.filter ?? ''); return m ? Number(m[1]) : 1; }; frame(); frame();
+      rts.flyToPointer({ clientX: 800, clientY: 450 }); let dark = false, n = 0, was = camera.position.clone();
+      for (; n < 120; n++) { if (n && n === again) rts.flyToPointer({ clientX: 800, clientY: 450 });  // a second double click on the way
+        frame(); const p = camera.position, within = Math.abs(p.x) < 2.5 && Math.abs(p.z) < 2; if (p.distanceTo(was) > 1.5) { assert.ok(reduced || light() < 0.2, `a leap in the light (${light()})`); dark = true; assert.ok(within, 'the leap ends in the room'); } if (light() > 0) assert.ok(s.solid(p.toArray(), [0, 1, 0], 9) !== null === within && Math.abs(Math.abs(p.x) - 2.5) > 0.3, `in the wall at ${p.toArray()}`); was = p.clone(); }
+      assert.ok(dark); assert.ok(Math.abs(was.y - ENTER.eye) < 0.05 && Math.abs(was.x) < 2.2 && Math.abs(was.z) < 1.7, `ends in the room: ${was.toArray()}`); assert.equal(light(), 1);
+    } finally { rts.dispose(); controls.dispose(); cameraGround.bindGround(undefined); }
+  }
+});

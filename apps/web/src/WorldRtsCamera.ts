@@ -6,6 +6,8 @@ import { CameraGlide,GEARS,HeightSpeed,IndoorFloor,KEY_EASE,SPEED_TOP_HEIGHT,mov
 import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 import { along, flightSeconds, landing, viewAlong, wayThere, type Body, type Click, type Landing, type LandingWorld } from './camera/landing.ts';
+import { enterBuilding } from './camera/enter-building.ts';
+import type { MapNode } from './camera/space-map/inputs.ts';
 import type { V3 } from './camera/place-shot.ts';
 
 /** One manual camera: default drag orbits, RMB looks in place, WASD moves horizontally (faster the higher the eye),
@@ -31,7 +33,9 @@ export type RtsOptions = {
   /** #893: a flyTo glide (double-click, double-tap, ground tap) reached its point. */
   arrived?: () => void;
   /** #10950: the Soul or the thing under the pointer: a thing's middle, half its diagonal and the side one stands to use it. */
-  focusAt?:(x:number,y:number)=>{soul:Body}|{center:V3;radius:number;front:V3|null}|null;
+  focusAt?:(x:number,y:number)=>{soul:Body}|{center:V3;radius:number;front:V3|null;/** Its node. */node?:string|null}|null;
+  /** #10951: the world's nodes, whose rooms a double click on a building leads into; null or absent: only what is drawn counts. */
+  nodes?:()=>ReadonlyMap<string,MapNode>|null;
   /** #10950: what a landing never stands in or behind (the drawn solids; absent: what a click can hit), the Souls, and whether motion is reduced. */
   solids?:()=>readonly THREE.Object3D[];
   bodies?:()=>readonly Body[];
@@ -46,6 +50,8 @@ export type RtsOptions = {
 const FLY_SECONDS = .8, MARKER_SECONDS = .9;
 /** #10950: a landing whose way crosses a solid: this long to dark, then the light comes back. */
 const DIP_SECONDS = .36, DIP_DARK = .12;
+/** #10951: on the way into a building the eye first goes on toward what was clicked, this long and to this far before it, and the dark falls over the last DIP_DARK of it. */
+const APPROACH_SECONDS = .5, APPROACH_STOP = 1.5;
 /** C1 zoom. One wheel notch (100 px) moves the eye ZOOM_PER_PIXEL*100 ≈ 12% of the way toward (or away from) the point
  * under the cursor, eased over ~ZOOM_EASE s; a trackpad pinch (ctrl+wheel) counts 10x per pixel like OrbitControls. */
 export const ZOOM_PER_PIXEL = .0012, ZOOM_EASE = .08;
@@ -147,7 +153,7 @@ export function farLimit(extent: readonly [number, number, number, number] | nul
 }
 
 /** #10950: a flight that sets the visitor down: its view goes from `from` to `to`; `lead`: how the height goes ahead (null: a dip to dark). */
-type Land = { from: { yaw: number; pitch: number }; to: Landing; lead: number | null };
+type Land = { from: { yaw: number; pitch: number }; to: Landing; lead: number | null; /** #10951: with a dip, where the eye is when the picture is dark, and when that is. */ via?: V3; dark?: number };
 /** Drawn, and nothing that the camera sees through (glass, mist). */
 const shown = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible || p.userData.cameraTransparent) return false; return true; };
 /** What hides the view: no body, no label. */
@@ -539,11 +545,14 @@ export class WorldRtsCamera {
   /** #10950, double click or double tap: down to a person's height before what is under the pointer, looking ahead (camera/landing.ts). */
   flyToPointer(e: { clientX: number; clientY: number }) {
     if (this.enabledNow() === false) return;
-    const focus=this.o.focusAt?.(e.clientX,e.clientY)??null,hit=this.pick(e.clientX,e.clientY);if(!hit)return;
-    this.o.takeOver();  // #10951 asks here first whether this click means "go inside"
+    const focus=this.o.focusAt?.(e.clientX,e.clientY)??null,nodes=this.o.nodes?.()??null,found=this.pick(e.clientX,e.clientY);if(!found&&!nodes)return;
+    const hit=found??{point:this.pointerRay(e.clientX,e.clientY).ray.at(60,new THREE.Vector3()),normal:null};  // the sky: a window leads out all the same (#10951)
     const eye=this.camera.position.toArray(),half=Math.tan(this.camera.fov*Math.PI/360);
     const click:Click={eye,yaw:this.heading(),point:hit.point.toArray(),normal:hit.normal?.toArray()??null,half,aspect:this.camera.aspect,...(focus?'soul' in focus?focus:{thing:focus}:{})};
-    const world=this.landingWorld(hit.point),to=landing(click,world);if(!to){this.flyTo(hit.point);return;}
+    const world=this.landingWorld(hit.point),entry=enterBuilding({click,world,nodes,thing:focus&&'node' in focus?focus.node??null:null});  // #10951: does this click mean "go inside", or out again?
+    if(entry==='stay'||!entry&&!found)return;this.o.takeOver();
+    if(entry){this.flyToShot(entry.to,new THREE.Vector3(...entry.pivot),entry.how==='doorstep'?wayThere(world,eye,entry.to.eye):null,hit.point);return;}
+    const to=landing(click,world);if(!to){this.flyTo(hit.point);return;}
     this.flyToShot(to,hit.point,wayThere(world,eye,to.eye));
   }
   /** The way the picture is turned, by its right hand: looking down, the gaze has none. */
@@ -576,19 +585,21 @@ export class WorldRtsCamera {
     this.look={yaw:0,pitch:0};this.held=null;this.lend(c);
   }
   /** #10950: to this eye and view, `place` the pivot from the first frame (OrbitControls would push an eye back from a nearer one than
-   *  NEAR_LIMIT). `lead`: camera/landing.ts, wayThere. With reduced motion at once. */
-  flyToShot(to:Landing,place:THREE.Vector3,lead:number|null=1){
+   *  NEAR_LIMIT). `lead`: camera/landing.ts, wayThere; `toward`: before a dip the eye goes on to that point, which it
+   *  sees (#10951). With reduced motion at once. */
+  flyToShot(to:Landing,place:THREE.Vector3,lead:number|null=1,toward:THREE.Vector3|null=null){
     this.leaveAlongGaze();const c=this.adopt(),eye=new THREE.Vector3(...to.eye),from=this.camera.position.clone(),d=this.camera.getWorldDirection(new THREE.Vector3()),off=place.clone().sub(eye);this.stopGlide(c);
     if(off.length()<NEAR_LIMIT+.01)off.copy(off.length()<.1?gazeFrom(to.yaw,to.pitch):off).setLength(NEAR_LIMIT+.01);
-    const seconds=this.o.reducedMotion?.()?1e-6:lead===null?DIP_SECONDS:flightSeconds(from.distanceTo(eye)),toT=eye.clone().add(off);
-    this.flight={fromT:toT,toT,fromP:from,toP:eye,t:0,seconds,land:{from:{yaw:this.heading(),pitch:pitchOf(d)},to,lead:this.o.reducedMotion?.()?1:lead}};this.markerAge=0;
+    const on=lead===null&&toward?Math.max(0,from.distanceTo(toward)-APPROACH_STOP):0,via=on>.5?from.clone().lerp(toward!,on/from.distanceTo(toward!)).toArray():undefined,dark=via?APPROACH_SECONDS:DIP_DARK;
+    const seconds=this.o.reducedMotion?.()?1e-6:lead===null?DIP_SECONDS-DIP_DARK+dark:flightSeconds(from.distanceTo(eye)),toT=eye.clone().add(off);
+    this.flight={fromT:toT,toT,fromP:from,toP:eye,t:0,seconds,land:{from:{yaw:this.heading(),pitch:pitchOf(d)},to,lead:this.o.reducedMotion?.()?1:lead,via,dark}};this.markerAge=0;
   }
   /** One frame of a landing: the eye on its way, the view its own (never aimed at a moving pivot, which whips). */
   private stepLanding(f:NonNullable<typeof this.flight>,land:Land){
-    const far=land.lead===null?f.t*DIP_SECONDS>=DIP_DARK?1:0:null,view=viewAlong(land.from,land.to,far??f.t),eye=this.camera.position;
-    eye.fromArray(far===null?along(f.fromP.toArray(),f.toP.toArray(),f.t,land.lead!):(far?f.toP:f.fromP).toArray());
+    const dark=land.dark??DIP_DARK,now=f.t*(f.seconds??DIP_SECONDS),far=land.lead===null?now>=dark-1e-9?1:0:null,view=viewAlong(land.from,land.to,far??f.t),eye=this.camera.position;
+    eye.fromArray(far===null?along(f.fromP.toArray(),f.toP.toArray(),f.t,land.lead!):far?f.toP.toArray():land.via?f.fromP.clone().lerp(new THREE.Vector3(...land.via),(now/dark)**2).toArray():f.fromP.toArray());
     this.camera.up.set(0,1,0);this.camera.lookAt(eye.clone().add(gazeFrom(view.yaw,Math.max(-STRAIGHT,Math.min(STRAIGHT,view.pitch)))));this.pivot.copy(f.toT);this.keepView();
-    if(far!==null)this.dim(far?(f.t*DIP_SECONDS-DIP_DARK)/(DIP_SECONDS-DIP_DARK):1-f.t*DIP_SECONDS/DIP_DARK);
+    if(far!==null)this.dim(far?(now-dark)/(DIP_SECONDS-DIP_DARK):Math.min(1,(dark-now)/DIP_DARK));
   }
   /** The picture's light, 0 to 1. */
   private dim(light:number){if(light>=1&&!this.dimmed)return;this.dimmed=light<1;this.canvas.style.filter=this.dimmed?`brightness(${Math.max(0,light).toFixed(3)})`:'';}

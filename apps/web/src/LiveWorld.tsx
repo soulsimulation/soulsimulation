@@ -160,6 +160,7 @@ import { retryImport } from './retry-import.ts';
 import { useGod } from './god-ui/god-store.ts';
 import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
+import type { MapNode } from './camera/space-map/inputs.ts';
 import { thingTarget } from './v2-engine/thing-facts.ts';
 import { WorldBroadcast, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
 import { LiveClock } from './live-clock.ts';
@@ -495,8 +496,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     for(const type of ['pointerdown','keydown','wheel'] as const)window.addEventListener(type,stopSoulFlight,{capture:true,passive:true});
     // #7925: where Explore's pick sets the camera down: under a roof or inside a room at eye height,
     // a thing from its front (its entry's stand points), else the view given, turned to a clear line (camera/place-shot.ts)
+    const nodeOf=(id:string,nodes=buildNodes() as ReadonlyMap<string,NamedNode>|null)=>nodes?.get(id)??[...nodes?.values()??[]].find(x=>x.origin===id||entityId(x.id)===id);
     const thingFrontOf=(id:string)=>{const nodes=buildNodes() as ReadonlyMap<string,NamedNode>|null;if(!nodes)return null;
-      const n=nodes.get(id)??[...nodes.values()].find(x=>x.origin===id||entityId(x.id)===id);const at=n&&placedOf(nodes,n.id),bytes=n&&kindEntry(n.kind.split('@')[0]);
+      const n=nodeOf(id,nodes);const at=n&&placedOf(nodes,n.id),bytes=n&&kindEntry(n.kind.split('@')[0]);
       if(!at||!bytes)return null;try{return thingFront(JSON.parse(new TextDecoder().decode(bytes)),at.yaw);}catch{return null;}};
     const placeShotFor=(view:{p:readonly number[];target:readonly number[];radius:number},thing:string|null):PlaceShot=>{
       const t=[view.target[0],view.target[1],view.target[2]] as const,roots=worldCameraRenderRoots(geometry.group,[],[planting?.group,connectedDressing?.group,expansion?.group,entityLayer.active?entityLayer.group:null]);
@@ -515,7 +517,8 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const soulBody=(soul?:{entityId:string})=>{const e=soul&&shown.current.entities[soul.entityId];return e?.p?{at:[e.p[0],e.p[1],e.p[2]] as const,face:[Math.cos(e.yaw??0),0,Math.sin(e.yaw??0)] as const}:null;};
     const rts=new WorldRtsCamera(renderer.domElement,camera,{arrived:()=>hapticTick(),controls:()=>controls,mode:()=>context.current.cameraMode,takeOver:()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;if(!navigation?.sync(true))navigation?.release(false);context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},scene:()=>scene,pickRoots:()=>[floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],
       // #10950: a double-click (or a double tap) sets the visitor down before what it hit, at a person's height (camera/landing.ts)
-      focusAt:(x,y)=>{const t=hover.pick(x,y);if(!t)return null;if(!t.card||records[t.id])inspectHover(t);if(t.kind==='soul'){const soul=soulBody(context.current.sim.conn.replica.souls.get(t.id));return soul&&{soul};}return t.kind==='object'?{center:[t.point.x,t.point.y,t.point.z],radius:t.radius,front:thingFrontOf(t.id)}:null;},
+      focusAt:(x,y)=>{const t=hover.pick(x,y);if(!t)return null;if(!t.card||records[t.id])inspectHover(t);if(t.kind==='soul'){const soul=soulBody(context.current.sim.conn.replica.souls.get(t.id));return soul&&{soul};}return t.kind==='object'?{center:[t.point.x,t.point.y,t.point.z],radius:t.radius,front:thingFrontOf(t.id),node:nodeOf(t.id)?.id??null}:null;},
+      nodes:()=>buildNodes() as ReadonlyMap<string,MapNode>|null,  // #10951: the rooms a double-click on a building leads into
       solids:()=>visualObstructionRoots(),bodies:()=>[...context.current.sim.conn.replica.souls.values()].flatMap(x=>soulBody(x)??[]),reducedMotion:()=>!!reducedMotionQuery?.matches,enabled:()=>!(context.current.cameraMode==='manual'&&context.current.manualNavigation==='free'),
       columnAt:(x,z)=>entityLayer.active?entityLayer.coverCandidates(x,z):[],extent:()=>(entityLayer.active?entityLayer.groundExtent():null)??(expansion?EDEN_TERRAIN_EXTENT:geometry.bounds),home:()=>{context.current.setCameraMode('manual');controlsApi.current?.overview();}});scene.add(rts.marker);  // VF2: your camera (keys, pivot, double-click)
     // #891: on a touch screen in Free, the floating stick walks, one finger looks, pinch glides, two fingers rise, double-tap flies (all through rts)
