@@ -156,11 +156,41 @@ async function boat() {
   const t2 = Date.now(); await a.close(); await c.close(); await end();
   await film('boat-shore', t1 - 1000, Math.min(t2, t1 + 24_000), { fixed: { position: shore.eye, target: shore.at, fov: 50 } }, 10);
 }
+/** The moment a boat casts off, every picture the live page draws: where the hull and its rider are drawn; then one film of it. */
+async function castoff() {
+  const NAME = 'land-west-lake-rowboat', sol = await seat('sol');
+  await viewer.until(() => node(NAME), 60_000); const b = clientKey(node(NAME).id), near = { eye: [-124, 4.5, 28], at: [-132, -1, 12] };
+  await sol.cli('act', 'walk:-120,26', '--wait'); await sol.cli('act', `walk:${b}`, 'gait=run', '--wait');
+  await place(); await start(); const a = await open(near);
+  const own = node(NAME).origin ?? '', made = entityId(node(NAME).id);
+  await a.p.evaluate(({ own, made }) => {
+    const s = window.__soulsEntity, id = [...s.layer.model.entities.values()].find((x) => x.id === own || x.id === made).id;
+    let root = s.layer.group; while (root.parent) root = root.parent;
+    const rec = window.__rec = { rows: [], stop: false }; let drew = -1;
+    const step = () => {
+      if (rec.stop) return; requestAnimationFrame(step);
+      if (s.renderer.info.render.frame === drew) return; drew = s.renderer.info.render.frame;
+      const sol = [...(window.__soulsV2?.souls?.values?.() ?? [])].find((x) => x.name === 'Sol'), h = s.layer.drawn.get(id)?.obj, r = sol && root.getObjectByName(sol.entityId), v = r && r.position.clone(), over = s.layer.overrides?.get(id);
+      if (r) { r.updateWorldMatrix(true, false); v.setFromMatrixPosition(r.matrixWorld); }
+      const frame = s.transportFrame?.()?.entities?.[sol?.entityId];
+      rec.rows.push([+performance.now().toFixed(0), h && [h.position.x, h.position.z, h.rotation.y].map((x) => +x.toFixed(3)), v && [v.x, v.z].map((x) => +x.toFixed(3)), over ? 1 : 0, frame?.activity ?? null, frame?.state?.seatIn ? 1 : 0]);
+    };
+    requestAnimationFrame(step);
+  }, { own, made });
+  let on = await sol.cli('act', `ride:${b}`, '--wait'); for (let k = 0; k < 4 && on?.stillRunning; k++) on = await sol.cli('receipt'); say('at the oars', { answer: brief(on) });
+  await sleep(6000); const t1 = Date.now(); say('Sol rows', { answer: brief(await sol.cli('act', `carrier:steer:${b}`, 'x=-140', 'z=-37')) }); await sleep(20_000);
+  const { rows } = await a.p.evaluate(() => { const r = window.__rec; r.stop = true; return r; }), cast = rows.findIndex((r) => r[3]);
+  writeFileSync(join(OUT, 'rows.json'), JSON.stringify(rows));
+  const most = [0, 0]; for (let k = 1; k < rows.length; k++) for (const w of [1, 2]) { const p = rows[k - 1][w], q = rows[k][w]; if (p && q && rows[k - 1][5]) most[w - 1] = Math.max(most[w - 1], Math.hypot(q[0] - p[0], q[1] - p[1])); }
+  say('casting off', { pictures: rows.length, cast, around: rows.slice(Math.max(0, cast - 4), cast + 6), mostHullMovesInOnePicture: +most[0].toFixed(3), mostSolMoves: +most[1].toFixed(3) });
+  await a.close(); await end();
+  await film('boat-near', t1 - 1000, t1 + 17_000, { fixed: { position: near.eye, target: near.at, fov: 50 } }, 24);
+}
 let bad = 0;
 try {
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), timeoutMs: 500_000, log: () => {} }); say('the world and its page run', { commit: process.env.SCENE_OF ?? null });
   viewer = await streamViewer({ world: page.world }); await viewer.until((v) => v.nodes.size > 100, 60_000);
-  await ({ boat, works }[what] ?? easel)();
+  await ({ boat, works, castoff }[what] ?? easel)();
 } catch (e) { bad = 1; say('failed', { why: String(e?.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1200) }); }
 finally { await end(); closeViewers(); for (const s of seats) await s.stop().catch(() => {}); await page?.stop().catch(() => {}); }
 process.exit(bad);
