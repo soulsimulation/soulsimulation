@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { Hanging, SWUNG, hangBeat } from '../../../../mars/viewer/app/engine-view/hanging.ts';
+import { Hanging, STAYS, SWUNG, hangAngle, hangBeat } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 // @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../../tools/entry/look.mjs';
@@ -14,6 +14,8 @@ import { WorldEntityLayer } from '../WorldEntityLayer.ts';
 import { hangRoles } from '../gen-mesh/hanging.ts';
 import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
+import play from '../../../../packages/world-compiler/src/core-kit/play.json' with { type: 'json' };
+import vocab from '../../../../packages/world-compiler/src/core-kit/vocab-w1.json' with { type: 'json' };
 import { V2Bridge } from './bridge.ts';
 import { carryPoint, partMove, rideOf } from './drawn-frame.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
@@ -35,7 +37,7 @@ function drawn(entry: { looks: { shape: object } }) {
 }
 /** What the takes have of bodies that sit down (at s) and get up again (at s) in a place each, contact half a second later; `more`: what else
  *  stands about. `from`: a page opened then, which is told only who sits where. */
-function page(entry: { kind: string }, sitters: { id: string; slot: number; sit: number; up?: number }[], { more = [] as object[], defs = [] as { kind: string }[], from = 0, last = 20 } = {}) {
+function page(entry: { kind: string }, sitters: { id: string; slot: number; sit: number; up?: number }[], { more = [] as object[], defs = [] as { kind: string }[], from = 0, last = 20, then = {} as Record<number, object[]> } = {}) {
   const kind = entry.kind + '@1', b = new V2Bridge({ rulesVersion: 'hanging/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>();
   const body = (s: (typeof sitters)[number], on: boolean, at: number | null) => ({ ...world, id: s.id, kind: 'souls:body@1', soul: `soul-${s.id}`, name: s.id, at, ...(on ? { parent: 'w.5', slot: s.slot } : { parent: 'w.0', pos: [s.slot * 1_400_000 - 2_100_000, 0, 700_000] }) });
   const def = (e: { kind: string }, i: number) => ({ ...world, id: `w.k${i}`, kind: 'souls:kind', defines: e.kind + '@1', entry: Buffer.from(JSON.stringify(e)) });
@@ -46,7 +48,7 @@ function page(entry: { kind: string }, sitters: { id: string; slot: number; sit:
     const here = (s: number) => us(s) >= T0 + n * PART && us(s) < T0 + (n + 1) * PART, ends = sitters.flatMap((s) => [[s, 'souls:sit', s.sit], ...(s.up === undefined ? [] : [[s, 'souls:rise', s.up]])] as [typeof s, string, number][]);
     b.receive({ t: 'part', p: { number: n, from: T0 + n * PART, to: T0 + (n + 1) * PART, removed: [], samples: [],
       moves: ends.filter(([, , t]) => here(t)).map(([s, name, t]) => ({ body: s.id, name, target: 'w.5', run: name + s.id, start: us(t), ends: [us(t + .5), us(t + .8)], ...(name === 'souls:rise' ? { land: { at: us(t + 1.1), on: 'w.0', position: [0, 0, 700_000] } } : {}) })),
-      nodes: ends.filter(([, , t]) => here(t + .5)).map(([s, name, t]) => body(s, name === 'souls:sit', us(t + .5))) } } as never);
+      nodes: [...(then[n / 2] ?? []), ...ends.filter(([, , t]) => here(t + .5)).map(([s, name, t]) => body(s, name === 'souls:sit', us(t + .5)))] } } as never);
     for (const c of b.view.takes.chunks) got.set(c.fromTick, c);
   }
   return (s: number) => { const tick = (T0 + s * 1e6) / TICK_US, c = [...got.values()].find((x) => x.fromTick <= tick && tick < x.toTick); assert.ok(c, `a window at ${s} s`); return sampleTake(c.take as unknown as Take, (tick - c.fromTick) * TICK_US / 1e6).entities; };
@@ -94,6 +96,25 @@ test('a hammock, by the same rule, rocks a little to the sides with whoever lies
   for (let s = 8; s < 14; s += 1 / 30) { const [f] = draw(d, at(s), hanging, s, ['b.7']); const bed = new THREE.Vector3(f.e.p[0], f.e.p[1] + (f.e.state.seatHeight as number), f.e.p[2]), to = bed.clone().applyMatrix4(f.m).sub(bed); side = Math.max(side, Math.abs(to.z)); along = Math.max(along, Math.abs(to.x)); assert.equal(f.hands, null); }
   assert.ok(side > .04 && side < .08, `${side} m to the side`); assert.ok(along < 1e-6);
   assert.ok(hangBeat(.7) < hangBeat(1.82), 'and what hangs shorter goes faster');
+});
+
+test('the page draws a swing and a hammock by the library: what hangs there hangs where the entry has it, and every part a looks row moves is there', () => {
+  for (const [entry, name, places] of [[swings, 'core-swings', 2], [hammock, 'core-hammock', 1]] as const) {
+    const def = ([...play, ...vocab] as unknown as { name: string; make: { args: object } }[]).find((d) => d.name === name)!, args = parseKitArgs(def.make.args); assert.ok(args.success);
+    const obj = buildKit(args.data, { materials: lib, tint: (_k, f) => f }), at = (o: THREE.Object3D) => o.position.toArray().map((x) => +x.toFixed(3)), hung = obj.children.filter((o) => o.userData.role === 'hang' && o.userData.pivoted);
+    assert.equal(hung.length, places, name); assert.deepEqual(hung.map(at), drawn(entry).hung.map(at), name);
+    const roles = new Set(entry.looks.shape.shapes.map((x: { role?: string }) => x.role)); for (const row of entry.looks.table ?? []) assert.ok(roles.has(row.part), `${name}: a row moves ${row.part}`);
+  }
+});
+
+test('nothing jumps when a thing is put in its way, nor when getting up is broken off', () => {
+  const jump = (f: (s: number) => number, from: number, to: number) => { let most = 0; for (let s = from; s < to; s += 1 / 60) most = Math.max(most, Math.abs(f(s) - f(s - 1 / 60))); return most; };
+  const crate = { kind: 'eden:some_crate', owner: 'thing', geometry: { bounds_mm: [800, 800, 800] } }, d = drawn(swings);
+  const at = page(swings, [{ id: 'b.7', slot: 1, sit: 1 }], { defs: [crate], then: { 12: [{ ...world, id: 'w.6', kind: 'eden:some_crate@1', parent: 'w.0', pos: [-700_000, 0, 1_100_000] }] } });
+  const swung = (s: number) => { draw(d, at(s), new Hanging(), s, ['b.7']); return turn(d.hung.find((o) => o.position.x < 0)!); };
+  assert.ok(jump(swung, 9, 16) < .035, `${jump(swung, 9, 16)}`); assert.ok(Math.max(...[14, 14.5, 15, 15.5].map((s) => Math.abs(swung(s)))) < .1, 'and it goes less far');
+  const h = { pivot: [0, 2.4, 0] as V3, axis: 'x' as const, under: 1.82, phase: 0, held: true as const, since: 0, until: 20e6, off: 20.5e6 };
+  for (const cut of [20.1, 20.25, 20.45]) { const angle = (s: number) => hangAngle(s < cut ? h : s < cut + STAYS / 1e6 ? { ...h, back: cut * 1e6 } : { ...h, until: undefined, off: undefined }, s * 1e6); assert.ok(jump(angle, 19.9, 22.5) < .035, `broken off at ${cut}: ${jump(angle, 19.9, 22.5)}`); }
 });
 
 test('it swings smaller where a wall, another swing or somebody is in its way, and never into them', () => {

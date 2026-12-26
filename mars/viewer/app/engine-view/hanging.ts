@@ -12,12 +12,14 @@ type P3 = readonly [number, number, number];
 /** Somebody in a hanging place: where the part is hung in the thing's own frame (m), the level line it turns about there, how
  *  far under that they sit (m), where in the beat it began (0 to 1); whether their hands hold what it hangs by; whether it goes
  *  to their sides and not to and fro before them; how far it may go for what stands round it (rad); from when they sit there (0: not known,
- *  long ago), and from when until when they get up out of it, world µs. */
-export type Hangs = { pivot: P3; axis: 'x' | 'z'; under: number; phase: number; held?: true; aside?: true; most?: number; since: number; until?: number; off?: number };
+ *  long ago), and from when until when they get up out of it, and when that was broken off (`back`: they stay), world µs. */
+export type Hangs = { pivot: P3; axis: 'x' | 'z'; under: number; phase: number; held?: true; aside?: true; most?: number; since: number; until?: number; off?: number; back?: number };
 
 /** How far it goes to either side, rad: with the hands at the ropes it is swung, without it only rocks; and how many beats it
  *  takes from rest to that. */
 export const SWUNG = 0.42, ROCKED = 0.09; const GROWS = 3;
+/** How long it takes to its full way again when getting up is broken off, µs. */
+export const STAYS = 1_000_000;
 /** How far whoever is in it reaches from under the line it hangs by, m: a sitter's feet before them, half of one who lies
  *  there; and how far to either side of its way something has to be to be clear of it, m. */
 const FEET_OUT = 0.6, LYING = 0.4, CLEAR = 0.45, BESIDE = 0.4, BODY = 0.25;
@@ -35,7 +37,8 @@ export const inTheWay = (beside: number) => 1 - ease((beside - CLEAR) / BESIDE);
 /** The angle of a hanging part about its line, rad, at world time `timeUs`; `most`: as far as it may go now. */
 export function hangAngle(h: Hangs, timeUs: number, most = Infinity): number {
   const beat = hangBeat(h.under), t = (timeUs - h.since) / 1e6; if (t <= 0) return 0;
-  const left = h.until === undefined || timeUs <= h.until ? 1 : 1 - ease((timeUs - h.until) / Math.max(1, (h.off ?? h.until) - h.until));
+  const rests = (at: number) => h.until === undefined || at <= h.until ? 1 : 1 - ease((at - h.until) / Math.max(1, (h.off ?? h.until) - h.until));
+  const left = h.back === undefined || timeUs < h.back ? rests(timeUs) : rests(h.back) + (1 - rests(h.back)) * ease((timeUs - h.back) / STAYS);
   return Math.min(h.held ? SWUNG : ROCKED, h.most ?? Infinity, most) * ease(t / beat / GROWS) * left * Math.sin((timeUs / 1e6 / beat + h.phase) * Math.PI * 2);
 }
 

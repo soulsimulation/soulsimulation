@@ -1013,10 +1013,11 @@ export class V2Bridge {
         }
         // #11134: and goes to and fro with it, if the place hangs, as far as there is room
         if (declared?.hang && row) {
-          const h = declared.hang, side = Math.abs(Math.sin((row[4] ?? 0) / 180_000 * Math.PI)) > .7, aside = (h.axis === 'x') === side; let read = -1, most = Infinity;
+          const h = declared.hang, side = Math.abs(Math.sin((row[4] ?? 0) / 180_000 * Math.PI)) > .7, aside = (h.axis === 'x') === side; let read = -1, was = SWUNG, now = SWUNG;
           seat.hang = { pivot: [h.pivot[0] / 1000, h.pivot[1] / 1000, h.pivot[2] / 1000], axis: h.axis, under: h.under / 1000, phase: startOf(`${thing.id}/${slot}`), ...(seat.holds && h.held ? { held: true as const } : {}), ...(aside ? { aside: true as const } : {}),
-            // (what stands there is read again once a second of the world, not at each step)
-            most: (t) => { const s = Math.floor(t / 1e6); if (s !== read) { read = s; most = this.roomToSwing(thing, h, aside); } return most; } };
+            // (what stands there is read again once a second of the world, not at each step; the room goes from what it was to that in this second, so a
+            // thing put there or driven past does not make it jump)
+            most: (t) => { const s = Math.floor(t / 1e6); if (s !== read) { const room = Math.min(SWUNG, this.roomToSwing(thing, h, aside)); was = read < 0 ? room : now; now = room; read = s; } const m = was + (now - was) * (t / 1e6 - s); return m < SWUNG ? m : Infinity; } };
         }
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         // (from then on: also when it stands again and the ways it went are no longer kept)

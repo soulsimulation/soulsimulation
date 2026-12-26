@@ -8,7 +8,7 @@
 // extrapolation), faces the way it moves (the old take's yaw: atan2(dz, dx)), and walks while it moves.
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
-import type { Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
+import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, moveHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
@@ -874,9 +874,9 @@ function leveredBy(b: Pick<Body, 'samples' | 'seatMoves' | 'gestures'>, t: numbe
  *  out of it (hanging.ts). Pure. */
 function hungIn(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Hangs | null {
   const hang = seatAt(b.samples, t)?.hang; if (!hang) return null;
-  const { most, ...own } = hang, m = seatMoveRec(b.seatMoves, t), up = m?.kind === 'rise' && m.cut === undefined ? m : null; if (up && t >= up.contact) return null;
+  const { most, ...own } = hang, m = seatMoveRec(b.seatMoves, t), up = m?.kind === 'rise' && (m.cut === undefined || t < m.cut + STAYS) ? m : null; if (up && up.cut === undefined && t >= up.contact) return null;
   const sat = (b.seatMoves ?? []).filter((x) => x.kind === 'sit' && x.cut === undefined && x.contact <= t).at(-1), room = most(t);
-  return { ...own, ...(Number.isFinite(room) ? { most: +room.toFixed(4) } : {}), since: sat?.contact ?? 0, ...(up ? { until: up.start, off: up.contact } : {}) };
+  return { ...own, ...(Number.isFinite(room) ? { most: +room.toFixed(4) } : {}), since: sat?.contact ?? 0, ...(up ? { until: up.start, off: up.contact, ...(up.cut !== undefined ? { back: up.cut } : {}) } : {}) };
 }
 
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's

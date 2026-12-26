@@ -120,7 +120,7 @@
     },
     "table": [
       {
-        "part": "body",
+        "part": "hang",
         "field": "swaying",
         "do": "rotate",
         "axis": "x",
