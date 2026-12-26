@@ -495,13 +495,12 @@ const DELETES_PER_PART: usize = 16;
 pub const PRUNE_GRACE: Duration = Duration::from_secs(600);
 
 /// Whether a generation of the public stream that begins now leaves what a closed container holds out of the fields
-/// that name it too (`unnames`, #9226). Off for this release: the release before it recovers a stream only when it
-/// works out the same public state, and it knows `hides` (seed field 17 = 1) and not this rule, so a generation begun
-/// with it is one that build refuses after a switch back ("baseline differs from canonical prefix"), and its
-/// visitors have no stream. A build reads the rule (field 17 = 2) and keeps a generation begun with it by that rule
-/// until its next. Turn it on, and write the 2, in the release after: once a switch back leads to a build that reads
-/// it. `SOULS_STREAM_UNNAMES=1` turns it on for one served world (the tests of #9226 and #9247 do).
-const UNNAMES_NEW: bool = false;
+/// that name it too (`unnames`, #9226). The seed says the rule (field 17 = 2; 1 is `hides` alone), and a generation
+/// goes by the rule it began with until its next: one begun before keeps its own, and the next begins by this one,
+/// with no hand-off. A release recovers a stream only when it works out the same public state, so a switch back must
+/// lead to one that knows the rule: 0.197 is the first that reads the 2, and this is on from the release after 0.200.
+/// `SOULS_STREAM_UNNAMES=0` turns it off for one served world.
+const UNNAMES_NEW: bool = true;
 
 /// [`UNNAMES_NEW`], or what `SOULS_STREAM_UNNAMES` says. In this file's own tests it is on unless a test turns it off.
 fn unnames_new() -> bool {
