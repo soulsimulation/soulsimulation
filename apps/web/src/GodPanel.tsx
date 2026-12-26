@@ -26,6 +26,7 @@ import { ConstitutionBody } from './god-ui/Constitution.tsx';
 import { ForsakeWorld } from './god-ui/WorldOwnerOps.tsx';
 import { PrayersWaiting, soulIdOf, type PrayerSource } from './god-ui/Prayers.tsx';
 import { godFeature } from './god-ui/features.ts';
+import { refusedPlainly } from './god-ui/refused-plainly.ts';
 import { approvalFromHash, landingHash } from './god-ui/join-api.ts';
 import { closeApproval, closedApprovals, pickWindowApproval, useWindowApprovals } from './god-ui/window-approvals.ts';
 import { OfferCard, offerFromHash } from './god-ui/OfferCard.tsx';
@@ -191,7 +192,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     setAside: async (id, aside) => (await v2).setPrayerAside(id, aside),
     nameOf: (grant) => nameRef.current?.(soulIdOf(grant)) ?? null,
   } : undefined, [v2]);
-  const undoRedo = (which: 'undo' | 'redo') => v2 ? run(which, async () => (await v2).undo(which), (r) => r as string) : run(which, () => (which === 'undo' ? G.undo() : G.redo()), (r) => { const x = r as G.UndoResult; return x.accepted ? `${which === 'undo' ? 'Undid' : 'Redid'} edit ${x.reverted}.` : (x.failures?.[0]?.detail ?? `nothing to ${which}`); });
+  const undoRedo = (which: 'undo' | 'redo') => v2 ? run(which, () => v2.then((c) => c.undo(which)).catch((e: Error) => { throw new Error(refusedPlainly(e.message)); }), (r) => r as string) : run(which, () => (which === 'undo' ? G.undo() : G.redo()), (r) => { const x = r as G.UndoResult; return x.accepted ? `${which === 'undo' ? 'Undid' : 'Redid'} edit ${x.reverted}.` : (x.failures?.[0]?.detail ?? `nothing to ${which}`); });
 
   const signedIn = session.authed && !!status && status.you !== 'anonymous';
   // Lane HF (Gene 2026-10-20): the approval stays on screen and on top for everyone, the god included, whatever loads or
