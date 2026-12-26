@@ -1245,7 +1245,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   the log holds a
   record of it for viewers at its start and every 15 s (a viewer who comes in mid-dance draws it from the next), each
   planned to the latest it can end, and the run's end says where it stopped), `take`, `put`, `use_held`,
-  `wait` (`us`), `settle` (`posture`, `sit` or `lie`: a ground posture taken where the body stands, with no slot;
+  `wait` (`us`), `settle` (`posture`, `sit` or `lie`: a ground posture taken where the body stands, with no slot; any posture but `stand` ends with
+  the body's first step on its own legs, unless a finished stage of the act it is in set it (#11000);
   SA-G3, [#2875](https://github.com/soulsimulation/soulsimulation/issues/2875)). A form that starts with a `take` naming no
   move (a cup's `take`) first walks to its thing, unless the body is already within reach; the hand step of a `take`
   or `put` naming no move lands only with its thing within reach of the body, else the run ends `out-of-reach` with

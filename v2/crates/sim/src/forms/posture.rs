@@ -4,8 +4,8 @@
 //!
 //! - **Who has stepped** is the host's to say (`worldd::bodies`): by the drive of its own legs, or over a link it
 //!   crosses. A body moved any other way (a passenger, one the world stepped aside) keeps its posture.
-//! - **An act that is in this posture keeps it**: while a run of the body's own form lasts that sets the posture the
-//!   body has, in any of its stages or at its end (a crawl), the body stays in it.
+//! - **An act keeps the posture it set**: while a run of the body's own form lasts that put it in the posture it has, in
+//!   a stage that is over (a crawl: down on its knees, then along), the body stays in it.
 //! - A body in a place keeps the posture that place holds it in, until its rise writes another.
 //!
 //! No code here names a kind: a kind with no `posture` field has nothing to write.
@@ -23,6 +23,9 @@ use super::{Forms, sets_of};
 
 /// The value of a `posture` field that says its body stands.
 const STAND: &str = "stand";
+
+#[cfg(test)]
+mod tests;
 
 impl Forms {
     /// The entries that stand up each of `stepped` which its kind's `posture` field says is not standing, at `at`.
@@ -71,17 +74,18 @@ impl Forms {
             .collect()
     }
 
-    /// Whether a run of `body`'s own form sets `field` to `now`, what it is, in one of its stages or at its end.
+    /// Whether the run `body` is in put it in the posture it has: a stage of its own form that is over set `field` to
+    /// `now`. What an act sets only at its end (a walk to a place, then a sit) it has not set yet.
     fn keeps(&self, body: Id, field: u64, now: &Value) -> bool {
         let Some(run) = self.by_body.get(&body).and_then(|r| self.runs.get(r)) else {
             return false;
         };
-        let stages = run.long.iter().flat_map(|l| &l.stages.list);
-        run.node == body
-            && stages
-                .map(|s| &s.effects)
-                .chain([&run.effects])
-                .flat_map(|e| sets_of(e))
-                .any(|(f, to)| f == field && to == *now)
+        let Some(long) = run.long.as_ref().filter(|_| run.node == body) else {
+            return false;
+        };
+        (long.stages.list[..long.at].iter())
+            .rev()
+            .find_map(|s| sets_of(&s.effects).into_iter().find(|(f, _)| *f == field))
+            .is_some_and(|(_, to)| to == *now)
     }
 }
