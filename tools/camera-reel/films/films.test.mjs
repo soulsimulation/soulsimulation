@@ -1,0 +1,257 @@
+// node --test tools/camera-reel/films/films.test.mjs: the recorded stream given out as it was, a film's list, the blind
+// pair and the check of a reader's answers (#10944). No browser, no ffmpeg, no world.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
+import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, mainIn, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
+import { LiveClock } from '../../../apps/web/src/live-clock.ts';
+import { cutPictures, minutesOf } from './sheets.mjs';
+import { flaws, rounds, unlike } from './pair.mjs';
+import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
+
+const T0 = 1_700_000_000_000_000, HALF = 500_000, sha = (b) => createHash('sha256').update(b).digest();
+/** A world's folder with the recovery records of `generations`, each a list of parts' ends (half seconds after T0). */
+function recorded(t, generations) {
+  const dir = mkdtempSync(join(tmpdir(), 'films-')), at = join(dir, 'store/stream-recovery/w/w-0/0/objects');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(at, { recursive: true });
+  const put = (b) => { const h = sha(b); writeFileSync(join(at, h.toString('hex')), b); return h; }, none = Buffer.alloc(0);
+  for (const [g, ends] of generations.entries()) {
+    const words = put(Buffer.from([0x81, g])), baseline = cborMap([[1, 3], [2, sha(Buffer.from('header'))], [9, g]]);
+    const seed = put(cborMap([[1, Buffer.from('header')], [4, baseline], [9, words]]));
+    put(cborMap([[1, seed], [2, none], [3, none], [4, 0], [5, none], [6, none], [7, none]]));   // the generation's start: no part
+    ends.forEach((end, n) => put(cborMap([[1, seed], [2, none], [3, sha(Buffer.from([n]))], [4, n], [5, put(cborMap([[1, n], [2, T0 + (end - 1) * HALF], [3, T0 + end * HALF]]))], [6, put(Buffer.from([0x82, g, n]))], [7, none]])));
+  }
+  return dir;
+}
+
+test('a pointer is canonical CBOR of whole numbers and bytes, and leaves out what is unknown', () => {
+  const m = decode(cborMap([[8, Buffer.from([1, 2])], [1, 23], [2, 500_000], [4, T0], [7, null], [5, 300], [6, 40]]));
+  assert.deepEqual([...m.keys()].map(Number), [1, 2, 4, 5, 6, 8]);
+  assert.deepEqual([1, 2, 4, 5, 6].map((k) => Number(m.get(k))), [23, 500_000, T0, 300, 40]);
+  assert.deepEqual([...m.get(8)], [1, 2]);
+});
+
+test('the recorded stream is put in order, and a span is asked of the generation that holds all of it', (t) => {
+  const gens = readStream(recorded(t, [[1, 2, 3, 4], [5, 6]]));
+  assert.deepEqual(gens.map((g) => g.parts.map((p) => p.n)), [[0, 1, 2, 3], [0, 1]]);
+  assert.equal(generationFor(gens, T0, T0 + 4 * HALF), gens[0]);
+  assert.throws(() => generationFor(gens, T0 + HALF, T0 + 6 * HALF), /SOULS_STREAM_GENERATION_PARTS=0/);
+  assert.throws(() => readStream(tmpdir() + '/no-such-world'), /no copy of its live stream/);
+});
+
+test('the origin of then has only what the world had written by then', (t) => {
+  const [g] = readStream(recorded(t, [[1, 2, 6]])), live = new Live(g), at = (halves) => (T0 + halves * HALF) / 1000 + PART_LAG_MS;
+  const part = `g/${g.id}/1`;
+  assert.equal(live.answer(part, at(2) - 1).status, 404, 'a part is not there before its time');
+  assert.equal(live.known(at(2) - 1), T0 + HALF);
+  assert.equal(live.known(at(2)), T0 + 2 * HALF, 'how far a page knows the world by then');
+  assert.equal(live.answer(part, at(2)).status, 200);
+  assert.equal(live.answer(`${part}.text`, at(2)).status, 200);
+  assert.equal(live.answer(`g/${g.id}/baseline`, at(0)).body.compare(g.baseline), 0);
+  assert.equal(live.answer(`g/${'0'.repeat(64)}/1`, at(6)).status, 404);
+  const p = decode(live.answer('pointer', at(4)).body);
+  assert.equal(Number(p.get(1)), 1);
+  assert.equal(Number(p.get(4)), T0 + 2 * HALF);
+  assert.equal(Number(p.get(7)), T0 + 4 * HALF, 'a stretch without parts is said to be still, not late');
+  assert.equal(live.known(at(4)), T0 + 4 * HALF);
+  assert.equal(live.quiet(at(5)), T0 + 5 * HALF, 'to where the next part begins');
+  assert.equal(live.quiet(at(6) - 1), T0 + 5 * HALF, 'and never past it');
+  assert.equal(live.quiet(at(3) - 1), null);
+  assert.equal(live.quiet(at(4) - 1), T0 + 3 * HALF, 'every half second');
+  assert.equal(decode(new Live(g).pointer(at(1))).get(7), undefined, 'the next part follows at once: nothing was still');
+});
+
+test('a worker reads the film\'s clock, not the machine\'s', async () => {
+  const said = []; class Channel { constructor() { said.push(this); } }
+  const scope = new Function('BroadcastChannel', 'performance', 'globalThis', `const Date=globalThis.Date;${workerClock(5000, true)};return globalThis.Date;`);
+  let ms = 100; const D = scope(Channel, { now: () => ms }, { Date });
+  ms = 350; assert.equal(D.now(), 5250);
+  said[0].onmessage({ data: 9000 }); ms = 9999;
+  assert.equal(D.now(), 9000); assert.equal(+new D(), 9000); assert.equal(+new D(7), 7);
+});
+
+test('a worker answers the film only after all it was given, and its own script never hears the question', () => {
+  const on = [], said = [], heard = [];
+  new Function('addEventListener', 'postMessage', workerAnswers)((_, f) => on.push(f), (m) => said.push(m));
+  on.push((e) => { heard.push(e.data); said.push({ t: 'tiles' }); });
+  for (const data of [{ t: 'part' }, { film: 7 }, null]) { let go = true; for (const f of on) if (go) f({ data, stopImmediatePropagation() { go = false; } }); }
+  assert.deepEqual(said, [{ t: 'tiles' }, { film: 7 }, { t: 'tiles' }]); assert.deepEqual(heard, [{ t: 'part' }, null]);
+});
+
+test('the list has what the film shows, and a jump of the picture is a cut whatever the page calls it', () => {
+  const r = (t0, t1, cut, soul, eye0, eye1 = eye0) => ({ t0: 1000 + t0, t1: 1000 + t1, cut, souls: [soul], key: 'k', why: 'act', tier: 1, scale: 'M', move: 'still', eye0, eye1, look0: [0, 0, 0], look1: [0, 0, 0] });
+  const list = shotList([r(-9, -4, true, 'a', [0, 0, 0]), r(-4, 3, true, 'a', [0, 0, 0], [1, 0, 0]), r(3, 6, false, 'a', [1.1, 0, 0]), r(6, 9, false, 'b', [9, 0, 0]), r(9, 14, true, 'c', [9, 0, 0]), r(14, 20, true, 'a', [0, 0, 0])], { startMs: 1_000_000, seconds: 12, names: { a: 'Ada' } });
+  assert.deepEqual(list.map((s) => [s.t0, s.t1, s.of[0], s.cut]), [[0, 3, 'Ada', false], [3, 6, 'Ada', false], [6, 9, 'b', true], [9, 12, 'c', true]]);
+  assert.deepEqual(cutsOf(list), [6, 9]);
+});
+
+test('sheets: a sheet a minute, a picture every 2 s; every cut keeps its own two pictures, however close the next', () => {
+  assert.deepEqual(minutesOf(180).map((m) => [m.from, m.to, m.pictures]), [[0, 60, 30], [60, 120, 30], [120, 180, 30]]);
+  assert.deepEqual(minutesOf(61).length, 1);
+  assert.deepEqual(minutesOf(70).at(-1), { from: 60, to: 70, pictures: 5 });
+  assert.deepEqual(cutPictures([1.23, 9.1, 9.13, 9.23], 30, 30), [36, 37, 272, 273, 273, 274, 276, 277]);
+  assert.deepEqual(cutPictures([0, 30], 30, 30), []);
+});
+
+test('a take that hangs is given up, and one whose encoder dies ends with the reason', { timeout: 20_000 }, async () => {
+  await assert.rejects(within(new Promise(() => {}), 20, 'the film'), /the film was not done/);
+  assert.equal(await within(Promise.resolve(4), 1000, 'x'), 4);
+  const dead = encoder(process.execPath, ['-e', 'console.error("no space");process.exit(3)']);
+  await assert.rejects((async () => { for (;;) { await dead.write(Buffer.alloc(1 << 20)); await new Promise((r) => setTimeout(r, 5)); } })(), /ended with 3: no space/);
+  await assert.rejects(dead.end(), /ended with 3/);
+  const deaf = encoder(process.execPath, ['-e', 'setTimeout(()=>{},60000)']), stuck = (async () => { for (;;) await deaf.write(Buffer.alloc(1 << 20)); })();
+  setTimeout(deaf.kill, 100);
+  await assert.rejects(stuck, /SIGKILL/);
+  await assert.rejects(encoder('no-such-program', []).end(), /ENOENT/);
+  const fine = encoder(process.execPath, ['-e', 'process.stdin.resume()']); await fine.write(Buffer.from('x')); await fine.end();
+});
+
+test('only what a recording cannot answer is let pass as missing', () => {
+  for (const p of ['/__sim/worlds.json', '/__sim/worlds/recorded', '/w/recorded/v1/world/visitors', '/w/recorded/v1/world/seq']) assert.match(p, NO_SITE);
+  for (const p of ['/modular/environment/animated-punk.glb', '/w/recorded/asset-view/aa.glb', '/w/recorded/v1/scene']) assert.doesNotMatch(p, NO_SITE);
+});
+
+const probe = { seconds: 30, fps: 30, width: 1280, height: 720 };
+const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p' }, query: 'x=1', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [], names: { a: 'Ada', b: 'Bo' }, souls: [[0, { a: [0, 0, 0], b: [5, 0, 5] }], [5, { a: [1, 0, 0], b: [5, 0, 5] }]] };
+const ticks = Array.from({ length: 900 }, (_, i) => 100 + i * 2 / 3);
+const both = (b, more, other = ticks) => unlike({ name: 'x', probe, run, ticks }, { name: 'y', probe, run: b === null ? null : { ...run, ...b }, ticks: other }, more).join('; ');
+
+test('a pair differs in build and query only, and the second round has the letters the other way round', () => {
+  assert.equal(both({ query: 'x=2', build: { page: 'q' }, recording: { name: 'a copy', stream: 'aa' } }), '');
+  assert.match(both({ seed: 2 }), /seed 1 and 2/);
+  assert.match(both({ recording: { name: 'r', stream: 'bb' } }), /stream aa and bb/);
+  assert.match(both({ souls: [run.souls[0], [5, { a: [1, 0, 0], b: [5, 0, 8] }]] }), /at 5 s Bo stands 3.0 m apart/, 'a page that left a Soul behind');
+  assert.match(both({ souls: [run.souls[0], [5, { a: [1, 0, 0] }]] }), /at 5 s only one of them shows Bo/);
+  assert.match(both({ souls: undefined }), /where their Souls stand is not known/);
+  assert.equal(both({}, {}, ticks.map((t) => t + 1e-4)), '', 'the page\'s own arithmetic');
+  assert.match(both({}, {}, ticks.map((t, i) => t + (i === 700 ? .5 : 0))), /other moments of the world, up to 25 ms apart/, 'one picture is enough');
+  for (const other of [null, ticks.slice(1), ticks.map((t, i) => (i === 3 ? null : t))]) assert.match(both({}, {}, other), /moments of their pictures are not known/);
+  assert.match(both({ eye: '1,2,3' }), /eye null and 1,2,3|eye undefined and 1,2,3/);
+  assert.match(both({ lead: 60, browser: '2' }), /lead 40 and 60; browser 1 and 2/);
+  assert.match(unlike({ name: 'x', probe, run }, { name: 'y', probe: { ...probe, seconds: 31 }, run }).join(), /length/);
+  for (const coin of [0, 1]) { const [a, b] = rounds(['x', 'y'], coin); assert.deepEqual([a.A, a.B], [b.B, b.A]); }
+  assert.notDeepEqual(rounds(['x', 'y'], 0), rounds(['x', 'y'], 1));
+});
+
+test('a take that is not whole makes no pair, and the reason is said', () => {
+  assert.deepEqual(flaws(run), []);
+  for (const [b, why] of [[{ parts_late: 2 }, /y: 2 parts of the stream came late/], [{ errors: ['TypeError'] }, /y: the page had errors: TypeError/], [{ missing: ['/m.glb'] }, /y: files were missing: .m.glb/], [{ past: true }, /replay/],
+    [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ pictures: { ...run.pictures, step_ms: [0, 66.7], uneven: 9 } }, /unevenly 9 times .0 to 66.7 ms/], [{ build: undefined }, /name no build/], [{ schema: 'x' }, /not film.mjs's/]]) assert.match(both(b), why);
+  assert.match(both(null), /only one has its settings/);
+  const bare = { name: 'x', probe, run: null };
+  assert.match(unlike(bare, bare).join(), /only a pair chosen earlier may do without/);
+  assert.deepEqual(unlike(bare, bare, { known: true }), []);
+});
+
+const scene = (from, to, more = {}) => ({ from, to, who: 'one on a bench', moved: 'her hands', responded: 'nobody', attention: 'the fire', follow: true, hidden: 'nothing', ...more });
+const answer = (keep, more = {}) => ({ schema: SCHEMA, looked_at: 'sheets', films: { A: [scene(0, 14), scene(14, 30)], B: [scene(0, 30, { follow: false, hidden: 'her face' })] }, keep, why: 'I saw two of them carry something and wanted more.', not_seen: '', ...more });
+const key = { rounds: rounds(['x', 'y'], 0), seconds: 30 };
+
+test('the brief says the same of both films, and not how either was made or how often it cuts', () => {
+  const text = brief({ seconds: 70, minutes: 2 });
+  for (const s of ['A/minute-2.png', 'B/minute-2.png', 'who acted', 'What moved', 'Who responded', 'during the wait', 'without explaining text', 'hidden', 'keep watching', SCHEMA]) assert.ok(text.includes(s), s);
+  assert.doesNotMatch(text, /director|stories|seed|Broadcast|jump|\bcuts?\b(?! off)/i);
+  const [a, b] = ['A', 'B'].map((l) => text.split('\n').find((x) => x.startsWith(`- **${l}**`)).replaceAll(l, '_'));
+  assert.equal(a, b);
+});
+
+/** A pair's folder as pair.mjs leaves it, without the films' contents. */
+function made(t, more = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const r of [1, 2]) for (const l of ['A', 'B']) { mkdirSync(join(dir, 'pair', `round-${r}`, l), { recursive: true }); writeFileSync(join(dir, 'pair', `round-${r}`, l, 'minute-1.png'), ''); writeFileSync(join(dir, 'pair', `round-${r}`, `${l}.mp4`), `${r}${l}`); writeFileSync(join(dir, 'pair', `round-${r}`, 'BRIEF.md'), 'read'); }
+  writeFileSync(join(dir, 'pair/key.json'), JSON.stringify({ ...key, films: { main: { sha256: 'm' }, new: { sha256: 'n' } }, rounds: rounds(['main', 'new'], 0), ...more }));
+  return dir;
+}
+test('a reader gets a copy of its round alone, away from the key, and its answer is found there', (t) => {
+  const dir = made(t), pair = join(dir, 'pair'), copies = [1, 2].map((r) => hand(pair, r, join(dir, 'readers')));
+  assert.deepEqual(readdirSync(copies[0]).sort(), ['A', 'A.mp4', 'B', 'B.mp4', 'BRIEF.md']);
+  assert.match(basename(copies[0]), /^films-[0-9a-f]{6}$/);
+  assert.equal(readFileSync(join(copies[1], 'A.mp4'), 'utf8'), '2A');
+  assert.throws(() => hand(pair, 1, join(pair, 'x')), /a key lies above/);
+  assert.throws(() => hand(pair, 1, join(dir, 'street-main')), /names the film "main"/);
+  assert.equal(check(pair).counts, false);
+  writeFileSync(join(copies[0], 'answer.json'), JSON.stringify(answer('A'))); writeFileSync(join(copies[1], 'answer.json'), JSON.stringify(answer('B')));
+  assert.equal(check(pair).keep, 'main');
+  assert.ok(existsSync(join(pair, 'verdict.json')));
+});
+
+test('an answer counts only when it tells both films whole', () => {
+  assert.deepEqual(faults(answer('A'), 30), []);
+  assert.match(faults(answer('A', { films: { A: [scene(0, 14)], B: [scene(0, 30)] } }), 30).join(), /A: told up to 14 s of 30/);
+  assert.match(faults(answer('A', { films: { A: [scene(0, 10), scene(18, 30)], B: [scene(0, 30, { who: ' ' })] } }), 30).join(), /begins at 18 s.*who is empty/);
+  assert.match(faults(answer('both', { why: 'better' }), 30).join(), /keep is not.*why says nothing/);
+  assert.deepEqual(faults(null, 30).length, 1);
+  assert.equal(verdict(key, [answer('A'), null]).counts, false);
+});
+
+test('a film is kept when both readers keep it; an answer that turns with the order is no difference', () => {
+  const kept = verdict(key, [answer('B'), answer('A')]);
+  assert.equal(kept.keep, 'y');
+  assert.deepEqual(kept.films.y.map((f) => f.followed_share), [0, 1]);
+  assert.match(paragraph(kept), /would keep watching "y".*One pair proves nothing.*nothing here says anything about timing/s);
+  const turned = verdict(key, [answer('A'), answer('A')]);
+  assert.deepEqual([turned.keep, turned.turned_with_order], ['no difference', true]);
+  assert.match(paragraph(turned), /the order chose/);
+  assert.equal(verdict(key, [answer('A'), answer('none')]).keep, 'no difference');
+});
+
+test('a reader counts with three different known pairs all right, or five with one wrong, and with nothing less', () => {
+  const v = (n, right = true) => verdict({ ...key, chosen: 'x', films: { x: { sha256: `${n}` }, y: { sha256: `${n}'` } } }, right ? [answer('A'), answer('B')] : [answer('A'), answer('A')]), counts = (...vs) => testReader(vs).counts;
+  assert.equal(counts(v(1), v(2), v(3)), true);
+  assert.deepEqual(testReader([v(1)]), { counts: false, agreed: 1, of: 1, why: '1 of at least 3 different pairs' });
+  assert.match(testReader([v(1), v(1), v(1)]).why, /there twice/);
+  assert.equal(counts(v(1), v(2), v(3, false)), false);
+  assert.equal(counts(v(1), v(2), v(3), v(4, false)), false);
+  assert.equal(counts(v(1), v(2), v(3), v(4), v(5, false)), true);
+  assert.equal(counts(v(1), v(2), v(3), v(4, false), v(5, false)), false);
+  assert.throws(() => testReader([verdict(key, [answer('A'), answer('B')])]), /--chosen/);
+});
+
+test('a time in which Broadcast chose nothing is told from one in which something else had the camera', () => {
+  const c = (t, key) => ({ t: 1000 + t, key }), idle = nothingChosen([c(-5, 'a'), c(4, ''), c(6, 'b'), c(6, 'b'), c(9, '')], { startMs: 1e6, seconds: 10 });
+  assert.deepEqual(idle, [[4, 6], [9, 10]]);
+  const shots = [{ t0: 0, t1: 6 }, { t0: 6, t1: 8.97 }];
+  assert.equal(unexplained(shots, idle, 10), 0.03);
+  assert.equal(unexplained(shots, [], 10), 1.03);
+  assert.equal(unexplained([{ t0: 2, t1: 5 }], [], 10), 7, 'nor is a late beginning hidden');
+});
+
+test('how evenly the world goes on from picture to picture is measured', () => {
+  assert.deepEqual(momentsOf([0, 2 / 3, 4 / 3, 2]).step_ms, [33.3, 33.3]);
+  assert.deepEqual([momentsOf([0, 1, 1, 3]).step_ms, momentsOf([0, 1, 1, 3]).moments, momentsOf([0, 1, 1, 3]).uneven], [[0, 100], 3, 3]);
+});
+
+test('every part is given out as long after its half second, unless it tells of something later', () => {
+  const ms = (us) => (T0 + us) / 1000, part = (from, to) => ({ from: T0 + from, to: T0 + to });
+  assert.equal(givenOut(part(0, HALF)), ms(HALF) + PART_LAG_MS);
+  assert.equal(givenOut(part(0, HALF + 150_000)), ms(HALF) + PART_LAG_MS);
+  assert.equal(givenOut(part(0, HALF + 850_000)), ms(HALF + 850_000) + 100, 'never before it could be known');
+});
+
+test('however late the page loaded, its playhead goes on by the same steps from where the film\'s Broadcast begins, to the last digit', () => {
+  const start = 35_965_652_456, runs = [-1, -.4, 0, .01, .7, 3, 5, 12].map((late) => {
+    const c = new LiveClock(), steps = []; c.tick = start - late * 20;
+    let at = 0; const step = (ms) => { const was = c.tick; c.step((ms - at) / 1000, start + ms / 50, 20, null, null); at = ms; return c.tick - was; };
+    steadySteps(30).forEach(step);
+    for (let i = 1; i <= 90 * 30; i++) steps.push(step(STEADY_S * 1000 + Math.round(i * 1000 / 30)));
+    return { off: Math.abs(c.tick - start - (STEADY_S + 90) * 20), steps: steps.join() };
+  });
+  assert.equal(new Set(runs.map((r) => r.steps)).size, 1);
+  assert.ok(Math.max(...runs.map((r) => r.off)) < 2e-5, 'a thousandth of a millisecond');
+});
+
+test('the note says which commit of main a page contains, whatever was committed on top of it', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'films-git-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (who, ...a) => { const r = spawnSync('git', ['-C', dir, '-c', 'user.name=x', '-c', 'user.email=x@example.invalid', ...a], { encoding: 'utf8', env: { ...process.env, GIT_COMMITTER_NAME: who } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('x', 'init', '-q'); assert.equal(mainIn(dir), null);
+  const landed = (git('GitHub', 'commit', '-q', '--allow-empty', '-m', 'A thing (#12)'), git('x', 'rev-parse', 'HEAD'));
+  git('Someone', 'commit', '-q', '--allow-empty', '-m', 'More of it (#13)'); git('GitHub', 'commit', '-q', '--allow-empty', '-m', 'Merge main');
+  assert.equal(mainIn(dir), `${landed} A thing (#12)`);
+});
