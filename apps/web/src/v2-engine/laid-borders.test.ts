@@ -4,6 +4,7 @@ import { borderOf, borderParams } from './laid-borders.ts';
 import { CreatorKinds } from './creator-kinds.ts';
 import { shapeFields } from './source/shape-fields.ts';
 import type { NodeRec } from './source/source.ts';
+import { picturesOf, thingsThen } from './things-then.ts';
 
 test('#11141: a kind says how thick and how high its things stand along a line, and in which colour', () => {
   assert.deepEqual(borderOf({ border: { thick_mm: 800, high_mm: 1200 } }), { thick: 0.8, high: 1.2 });
@@ -48,4 +49,13 @@ test('#11141: a hedge of the library is sent as it always was, and with its open
   assert.match(up.def, /^core-hedge@/); assert.equal(up.params, undefined);
   p.k.apply([row('eden:hedge@1220ab', { 172: [[4000, 2000]] })] as never, []);
   assert.deepEqual(p.draw()[0].params, { gates: [{ at: 4, width: 2, leaf: false }] });
+});
+
+test('#11141: looking back, a hedge has the openings it had then, and one that was not touched is the same thing', () => {
+  const world = (fields?: Record<number, unknown>) => new Map([root, row('eden:hedge@1220ab', fields)].map((n) => [n.id, n as unknown as NodeRec])), open = { 172: [[4000, 2000]] };
+  const past = (then: Map<string, NodeRec>, now: Map<string, NodeRec>) => { const g = thingsThen(then, now); for (;;) { const r = g.next(); if (r.done) return [...r.value.values()].map((d) => d.same); } };
+  const drawn = (then: Map<string, NodeRec>, now: Map<string, NodeRec>) => [...picturesOf(new Set(['ee.1']), then, now, { entities: new Map(), defs: { has: () => false }, resolvedDef: () => undefined } as never).values()].map((p) => p.e.params?.gates);
+  assert.deepEqual([past(world(), world()), past(world(open), world(open))], [[], []]);
+  assert.deepEqual([past(world(), world(open)), drawn(world(), world(open))], [[false], [undefined]], 'opened since: whole then');
+  assert.deepEqual([past(world(open), world()), drawn(world(open), world())], [[false], [[{ at: 4, width: 2, leaf: false }]]], 'shut since: open then');
 });
