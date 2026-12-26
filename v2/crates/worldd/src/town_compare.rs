@@ -246,7 +246,10 @@ mod tests {
         assert!(matches!(turn(&path).unwrap(), Turn::Another));
         drop(first);
         assert!(matches!(turn(&path).unwrap(), Turn::Ours(_)));
-        assert!(turn(&dir.join("none").join(LOCK)).is_err(), "no such folder");
+        assert!(
+            turn(&dir.join("none").join(LOCK)).is_err(),
+            "no such folder"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
