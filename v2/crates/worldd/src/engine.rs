@@ -6747,9 +6747,8 @@ impl Engine {
                     let over = |crew: &[crate::assembly::Carrier], turn: replica::pose::Quat| {
                         hand_down::over_heads(bodies, &load, crew, turn)
                     };
-                    let into = |body: Id, feet: Vec3, a, b| {
-                        goes_into(bodies, &load, (body, feet), [a, b])
-                    };
+                    let into =
+                        |body: Id, feet: Vec3, a, b| goes_into(bodies, &load, (body, feet), [a, b]);
                     let reads = |t: &Tree| crate::assembly::Reads {
                         fixed: geometry(t).clone(),
                         ground: town.versions.of(ground),

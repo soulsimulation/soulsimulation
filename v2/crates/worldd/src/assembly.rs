@@ -5642,14 +5642,28 @@ impl Assembly {
                             planned = Some((legs, r));
                             Ok(w)
                         }
-                        // A part that rests on others is fed when it can be (below); straight is what is left.
-                        None if rests => {
-                            unswept = Some(w);
-                            Err(r)
-                        }
+                        None if rests && way_refuses() => Err(r),
+                        // A part that rests on others is fed when it can be (below); straight is what is left, and
+                        // that too into nobody who carries it (#9142).
                         None if !way_refuses() => {
-                            unclear = Some(r);
-                            Ok(w)
+                            let kept = match lies {
+                                true => walks_clear(&rest, (from, end), &w, feed.into, walkable),
+                                false => Ok(w),
+                            };
+                            match (rests, kept) {
+                                (_, Err(into)) => {
+                                    in_carrier = true;
+                                    Err(into)
+                                }
+                                (true, Ok(w)) => {
+                                    unswept = Some(w);
+                                    Err(r)
+                                }
+                                (false, Ok(w)) => {
+                                    unclear = Some(r);
+                                    Ok(w)
+                                }
+                            }
                         }
                         None => {
                             swept = Some(r);
@@ -5741,12 +5755,18 @@ impl Assembly {
                 let at = admitted_at(
                     &judged, ends, from, end, walkable, &clear, coming, p, &t.refused,
                 )?;
-                // #9142: nor would it go into one of them from there.
+                // #9142: nor would it go into one of them from there, or from [`ADMIT_MARGIN`] farther off.
                 if let Some(f) = feed.filter(|_| bay && lies) {
-                    let there = (at, from.1);
+                    let off = on_plan(at, end.0).max(1);
+                    let k = |at: i64, end: i64| {
+                        let far = i128::from(at - end) * (off + i128::from(ADMIT_MARGIN)) / off;
+                        i64::try_from(far).map_or(at, |far| end + far)
+                    };
+                    let start = Vec3::new(k(at.x, end.0.x), at.y, k(at.z, end.0.z));
+                    let there = (start, from.1);
                     let crew = carriers_at(&judged, from, there).ok()?;
                     let turns = (from.1, end.1);
-                    let walks = ways_turning(&crew, ends, at, end.0, turns, walkable).ok()?;
+                    let walks = ways_turning(&crew, ends, start, end.0, turns, walkable).ok()?;
                     walks_clear(&crew, (there, end), &walks, f.into, walkable).ok()?;
                 }
                 start(at).filter(|_| round).or(Some(at))
