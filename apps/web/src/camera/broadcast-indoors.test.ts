@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
-import { Interior, INTERIOR } from './interior.ts';
+import { cutOff, Interior, INTERIOR } from './interior.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { headInView, onScreen, type Ask } from './broadcast-moves.ts';
@@ -406,6 +406,26 @@ test('a Soul that walks up to the lens and stays is cut away from within seconds
   const c = chases.filter((f) => f.cut && f.t > 20).map((f) => f.t);
   assert.ok(c.length > 1, `cuts at ${c}`);
   for (let i = 1; i < c.length; i++) assert.ok(c[i] - c[i - 1] >= 6, `cuts at ${c}`);
+});
+
+test('a Soul, filmed or not, that comes to stand large and cut off at the edge is cut away from after about 3 s, once', () => {
+  const a: Vec3 = [3, 0, 3], away: Vec3 = [50, 0, 50], E = INTERIOR.direct.large.edge;
+  for (const filmed of [false, true]) {
+    const map = room(7, 6), planner = new FollowPlanner(map, drawn([]), new Interior(map)), dt = 1 / 30, cut: number[] = [];
+    let view: View = { eye: [-9, 2, 1.5], look: [1, 1, 1.5], fov: 45, aspect: 1.78 }, b: Vec3 | null = null, off = 0;
+    for (let i = 0; i < 45 / dt; i++) {
+      const t = i * dt, e = view.eye;
+      // (at 15 s it stands down 1.6 m from the lens, well to the side: not nearer than `near`, and less than `share` of the picture)
+      if (t > 15 && !b) { const w = Math.atan2(a[2] - e[2], a[0] - e[0]) + Math.atan(0.75 * Math.tan(view.fov * Math.PI / 360) * 1.78); b = [e[0] + 1.6 * Math.cos(w), 0, e[2] + 1.6 * Math.sin(w)]; assert.equal(cutOff([...e], [a[0], 1.2, a[2]], view.fov, 1.78, b), true); }
+      const still = (id: string, p: Vec3) => ({ id, p, facing: 0, future: Array.from({ length: 10 }, (_, k) => [(k + 1) / 10, ...p]).flat() });
+      const at = b ?? away, pose = planner.update(t, dt, { kind: filmed && b ? 'group' : 'soul', direct: true, lens: view.fov, aim: [...view.look], members: [still('a', a), ...(filmed && b ? [still('b', at)] : [])], others: filmed ? [] : [at] }, view);
+      if (pose.cut && t > 15) cut.push(t);
+      view = { ...view, eye: pose.eye, look: pose.look, fov: pose.fov };
+      if (b && cutOff([...view.eye], [...view.look], view.fov, 1.78, b)) off += dt;
+    }
+    assert.ok(off < E.wait + 1, `${filmed ? 'filmed' : 'not filmed'}: cut off for ${off.toFixed(1)} s, cuts at ${cut.map((x) => x.toFixed(1))}`);
+    assert.equal(cut.length, 1, `cuts at ${cut.map((x) => x.toFixed(1))}`);
+  }
 });
 
 test('a thing moving to and fro before the camera: no more cuts than main makes, and no place taken again soon', () => {
