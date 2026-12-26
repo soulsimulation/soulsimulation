@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [1226, 357, 2426]},
+  "looks": { "model": "look:plywood_stack" },
   "text": {
     "card": "A stack of plywood sheets.",
     "supplies": "supplies",

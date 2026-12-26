@@ -4,6 +4,7 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": { "model": "look:koi" },
   "text": {
     "card": "A koi fish in a pond.",
     "animal": "animal",
