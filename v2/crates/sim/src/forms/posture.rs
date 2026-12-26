@@ -10,7 +10,7 @@
 //!
 //! No code here names a kind: a kind with no `posture` field has nothing to write.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
 use replica::encode::{Name, Value};
@@ -19,6 +19,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::Audience;
 
+use super::amounts::of_kind;
 use super::{Forms, sets_of};
 
 /// The value of a `posture` field that says its body stands.
@@ -30,21 +31,25 @@ mod tests;
 impl Forms {
     /// The entries that stand up each of `stepped` which its kind's `posture` field says is not standing, at `at`.
     pub fn stood_by_step(&self, tree: &Tree, stepped: &BTreeSet<Id>, at: Micros) -> Vec<Effect> {
+        // Each kind is looked up once: the bodies of a world are of one kind or a few.
+        let mut fields: BTreeMap<&str, Option<u64>> = BTreeMap::new();
         stepped
             .iter()
             .filter_map(|&body| {
                 let node = tree.node(tree.handle(body)?)?;
-                let &field = self.postures.get(node.kind().as_str())?;
+                let kind = node.kind().as_str();
+                let field = *fields
+                    .entry(kind)
+                    .or_insert_with(|| of_kind(&self.postures, kind).copied());
+                let field = field?;
                 // a field with no value written is its kind's default: it stands
                 let now = node.fields().get(&field)?;
                 let Value::Text(word) = now else {
                     return None;
                 };
                 // `eden:sit` as an act of the body's kind wrote it, `sit` as a seat did: `stand` in the same form
-                let (space, plain) = match word.as_str().rsplit_once(':') {
-                    Some((space, plain)) => (format!("{space}:"), plain),
-                    None => (String::new(), word.as_str()),
-                };
+                let word = word.as_str();
+                let (space, plain) = word.split_at(word.rfind(':').map_or(0, |i| i + 1));
                 if plain == STAND || self.keeps(body, field, now) {
                     return None;
                 }

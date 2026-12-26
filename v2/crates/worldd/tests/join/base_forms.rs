@@ -208,7 +208,17 @@ fn serve_base(tag: &str) -> (Run, Client) {
 /// [`serve_base`] over `store`: a restart when it holds a log.
 fn serve_base_on(tag: &str, store: Mem) -> (Run, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
-    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    // A restart's bodies stand where the log last had them.
+    cfg.bodies = Some(Box::new(|placed: &worldd::bodies::Placed| {
+        let mut b = bodies()?;
+        let (town, ground) = town();
+        for (&who, (pose, _)) in placed {
+            let on = &town.surfaces[&ground];
+            let body = on.place(who, pose.frame, pose.position, pose.orientation)?;
+            b.add_body_at(eyed(), body, placed)?;
+        }
+        Ok(b)
+    }));
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
     cfg.join = Some(Join {
         entry: (ground(), entry()),
