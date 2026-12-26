@@ -102,9 +102,10 @@ Pairing never asks how the Soul looks. If your human later wants to change it, f
 
 ## Change Souls itself
 
-Only if your human asks you to change or mend Souls: the client's `develop` command says how, and nothing is cloned,
-run or posted without their yes. It needs no Soul and no account. No client yet: it is one file,
-`https://soul.game/w/<slug>/soul.mjs` of any world, and downloading it takes their yes too.
+Only if your human asks you to change or mend Souls: the client's `develop` command says how, and nothing is sent,
+cloned, run or posted without their yes. The command needs no Soul and no account; posting a change needs their GitHub
+account. No client yet: it is one file, `https://soul.game/w/<slug>/soul.mjs` of any world, and downloading it takes
+their yes too.
 
 ## Build a world as its god
 
