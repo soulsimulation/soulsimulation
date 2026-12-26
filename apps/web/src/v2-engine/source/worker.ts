@@ -60,6 +60,12 @@ const RETAKES = 3;
 /** #8808: a fresh copy is asked for at a random moment in this time after the part that called for it: every page of a world
  *  meets the same part at once, and a busy world's baseline is megabytes. */
 const RETAKE_MS = 4000;
+/** How long a page's first picture waits for the parts written since the baseline it opens from. A generation is cut by its
+ *  count of parts, so where little happens its baseline can be hours old, with things and kinds the world no longer has:
+ *  shown first, the page asks for models that are gone. Not longer: a part that does not come must not hold the picture. */
+const SINCE_MS = 2000;
+/** When a part ends (world µs), by its file; Infinity where the file does not say. */
+const endOf = (file: Uint8Array): number => { try { const to = (decode(file) as Map<number, unknown>).get(3); return to === undefined ? Infinity : num(to); } catch { return Infinity; } };
 /** #8808: a baseline's first bytes, which name its format (stream-format.ts). */
 const HEAD = 16;
 /** #8096: for this long after the page went on to a new generation, a pointer that names the one it left is an edge's old
@@ -646,10 +652,25 @@ async function run(stream: URL) {
     const open = nodes.find((n) => n.far);
     if (open) await Promise.race([ground.named(open.id, open.far!), new Promise((go) => setTimeout(go, GROUND_FIRST_MS))]);
     resolveWords(nodes);
-    showAll(nodes);
+    if (known.size || p.newest === null) return showAll(nodes);
+    [unshown, dueBy] = [nodes, performance.now() + SINCE_MS];
+    (setTimeout(showBase, SINCE_MS) as unknown as { unref?: () => void }).unref?.();
   };
+  /** The baseline of a page that has shown nothing yet and waits for the parts since, and until when (SINCE_MS). */
+  let unshown: NodeRec[] | null = null, dueBy = Infinity;
+  /** Its first picture: the copy as far as it is played, or the baseline where no part is, or those played make a state that
+   *  is not the claimed one. */
+  const showBase = () => {
+    if (!unshown) return;
+    let to = Number(player.next()) - 1;
+    try { player.verify(); } catch { to = -1; }
+    showAll(to < 0 ? unshown : whole());
+    shownTo = Math.max(shownTo, to);
+  };
+  const whole = (): NodeRec[] => { const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec); resolveWords(nodes); return nodes; };
   // The whole public copy as one snapshot: what a baseline or a catch-up shows.
   const showAll = (nodes: NodeRec[]) => {
+    unshown = null;
     const present = new Set(nodes.map(n => n.id));
     observe(nodes, [...known.keys()].filter(id => !present.has(id)), [], undefined, () => early.whole());
   };
@@ -660,26 +681,32 @@ async function run(stream: URL) {
   // catching up says so rather than that the stream is not there; only for a part it played, so a reader whose parts
   // stop coming says nothing and the page's silence notice still shows.
   let saidAt = -Infinity;
-  const catchUp = async (p: StreamPointer, last: number): Promise<boolean> => {
-    let any = false;
-    while (Number(player.next()) <= last) {
+  // `until`: and those after `last` that end before this time of the world, but the newest: it is played as a part.
+  const catchUp = async (p: StreamPointer, last: number, until = -Infinity): Promise<boolean> => {
+    const end = until > -Infinity ? Math.max(last, p.newest! - 1) : last;
+    let any = false, recent = false;
+    while (Number(player.next()) <= end) {
       const n = Number(player.next());
-      const said = partFile(p, n, '.text', last).catch(() => null);
+      const early = n > last ? null : partFile(p, n, '.text', last).catch(() => null);
       const bytes = await partFile(p, n, '');
       if (!bytes) break;
+      if (n > last && !(endOf(bytes) < until)) { recent = true; fetching.set(path(p, String(n)), Promise.resolve(bytes)); break; }
+      const said = early ?? partFile(p, n, '.text', Math.min(end, n + 7)).catch(() => null);
       await checkHead(p);
       version = JSON.parse(apply(n, () => player.playDeferred(bytes))).version;
       addWords(await wordsFile(path(p, `${n}.text`), said, 1));
       any = true;
       playedAt = performance.now();
       if (performance.now() - saidAt >= CATCHING_MS) { saidAt = performance.now(); post({ t: 'catching', behind: (p.newest ?? n) - n }); }
+      if (unshown && performance.now() >= dueBy) break; // parts that are here are played with no pause for the timer
     }
+    if (!any && recent) { showBase(); return true; }
     if (!any || Number(player.next()) <= shownTo) return false;
     apply(Number(player.next()) - 1, () => player.verify());
-    const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec);
-    resolveWords(nodes);
-    showAll(nodes);
-    shownTo = Number(player.next()) - 1;
+    const to = Number(player.next()) - 1;
+    if (unshown && to + 1 === p.newest) return true; // the newest may be as old: playOne sees
+    showAll(whole());
+    shownTo = to;
     return true;
   };
   // #7986: the nodes whose words came since they were last said, but those the part itself says, as they are now.
@@ -703,6 +730,10 @@ async function run(stream: URL) {
     const bytes = asked ?? await partFile(p, n, '');
     if (!bytes) return false;
     await checkHead(p);
+    // The picture this part changes comes before it. Where the page has none yet and nothing has happened since this part
+    // either, its first one is the world after it: what it took away hours ago is not shown, nor asked for.
+    const past = !!unshown && endOf(bytes) < worldTo(p) - BEHIND_US - CUT_US;
+    if (!past) showBase();
     // #3822: the state's digest is worked out once a batch, at the newest part, not at each one before it.
     const played = JSON.parse(apply(n, () => (n < (p.newest ?? n) ? player.playDeferred(bytes) : player.play(bytes))));
     const changed = query(new Map<number, unknown>([[1, 5], [2, version]])) as [IdValue, number][];
@@ -741,6 +772,7 @@ async function run(stream: URL) {
     resolveWords(nodes);
     let carryChanges:PartRec['carryChanges']=[],carryError:string|undefined;
     try{carryChanges=carryChangesInPart(bytes);}catch(error){carryError=String(error);}
+    if (past && unshown) showAll(whole());
     observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds, carryChanges, ...(carryError?{carryError}:{}) }, () => early.after(n, new Set([...removed, ...nodes.map((r) => r.id)])));
     shownTo = n;
     return true;
@@ -748,6 +780,8 @@ async function run(stream: URL) {
   // #8089: the next part, asked for by its number when it is due; null with `?ask=pointer` (stream-cdn.ts), which keeps
   // the pointer-led reads alone, for comparing.
   const ask = /[#&]ask=pointer(&|$)/.test(stream.hash) ? null : new PartAsk();
+  /** The world's time as far as the pointer tells it: the end of its newest part, or up to when nothing has changed since. */
+  const worldTo = (p: StreamPointer) => Math.max(p.newestTo ?? -Infinity, p.quietUntil ?? -Infinity, (p as { asleep?: true }).asleep ? p.anchorWorld + (Date.now() - p.anchorWallMs) * 1000 : -Infinity);
   const tell = () => {
     const q = ptr.quietUntil;
     if (q !== null && (ptr.newest === null || Number(player.next()) > ptr.newest)) quiet = Math.max(quiet ?? q, q);
@@ -975,8 +1009,10 @@ async function run(stream: URL) {
       const far = Math.ceil((BEHIND_US + CUT_US) / ptr.period);
       while (ptr.newest !== null && Number(player.next()) <= ptr.newest) {
         // #8808: and what a copy taken again has to play before it is as far as what is drawn
-        if (Number(player.next()) <= shownTo || ptr.newest - Number(player.next()) > far) {
-          if (!(await catchUp(ptr, Math.max(shownTo, ptr.newest - far)))) break;
+        // A page that has shown nothing yet plays them so up to what the clock looks back at, however few they are: where little
+        // happens the last ones can be hours old too.
+        if ((unshown && Number(player.next()) < ptr.newest) || Number(player.next()) <= shownTo || ptr.newest - Number(player.next()) > far) {
+          if (!(await catchUp(ptr, Math.max(shownTo, ptr.newest - far), unshown ? worldTo(ptr) - BEHIND_US - CUT_US : undefined))) break;
           continue;
         }
         const n = Number(player.next());
@@ -988,6 +1024,7 @@ async function run(stream: URL) {
         }
         if (Number(player.next()) > (ptr.newest ?? -1)) tell();
       }
+      if (Number(player.next()) > (ptr.newest ?? -1)) showBase(); // it had none to play
       // #7986: a world that writes no part (none for STILL_MS) has none to say late words with: the page shows the whole
       // picture again with them, as a baseline does. While parts come a part says them, so nothing in motion is cut.
       if (came && performance.now() - playedAt >= STILL_MS && Number(player.next()) > (ptr.newest ?? -1)) {
