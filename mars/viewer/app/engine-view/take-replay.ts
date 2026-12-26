@@ -44,6 +44,7 @@ import type { DepictionBeat } from './station-depiction.ts';
 import {shoreDepiction} from './recorded-shore.ts';
 import type {HoldLineTake} from './hold-line-pose.ts';
 import { recordedHeldSet, recordedConsumeMove } from './held-entry.ts';
+import { leverHands, swungLevers } from './levers.ts';
 import { juggledHands, pedallingFeet, steeringHands } from './recorded-games.ts';
 import {matchedStairFlights,type SupplementalStair} from './stair-frame.ts';
 import {NativeBoatViews} from './native-boat.ts';
@@ -1059,7 +1060,7 @@ export class TakePeople {
     const comps: Record<string, Entity> = {};
     const fixtures: Record<string, Entity> = {};
     const people: SampledHuman[] = [];
-    this.lastGait.clear();
+    this.lastGait.clear(); swungLevers.clear();
     const dt = this.take.dt, span = 0.15 / dt; // ±0.15 s speed window
     for (const [id, e] of Object.entries(frame.entities)) {
       const src = recordOf(this.take, id) as Entity | undefined; // pose / phase / contents below come from the frame
@@ -1108,7 +1109,7 @@ export class TakePeople {
       if(pointAim){person.pointAim=pointAim;person.pointAimTime=(this.take.startTick+frame.tick)*this.take.dt*1e6;}
       Object.assign(person,this.handsOf(id,frame.tick,e.state),onBeatOf(e.state),gestureSpanOf(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6));
       const juggled=juggledHands(e.state,this.take.startTick+frame.tick,e.p,e.yaw);if(juggled)person.hands=juggled; // #5064: both hand targets from the juggle's record and the clock
-      else Object.assign(person,steeringHands(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6,e.p,e.yaw)); // #4932
+      else {const us=(this.take.startTick+frame.tick)*this.take.dt*1e6;Object.assign(person,leverHands(e.state,us,e.p,e.yaw)??steeringHands(e.state,us,e.p,e.yaw));} // #4932, #11068
       const pedals=pedallingFeet(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6,e.p,e.yaw);if(pedals)person.pedals=pedals; // #10414
       Object.assign(person,this.heldOrigin(id,frame.tick,person));
       delete e.state.nativeCarryIdentity;
