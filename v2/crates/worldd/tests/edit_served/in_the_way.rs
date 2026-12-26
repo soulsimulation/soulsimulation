@@ -151,10 +151,11 @@ impl Down {
         done.then(|| socket_end(&mut hand.s))
     }
 
-    /// Everything comes out and lies on the ground, with nobody left on a floor. With `ways`, one with nothing to do
-    /// walks into the way of each part before it comes down. Returns how near somebody idle stood to such a place, µm,
-    /// while each part was out of its place and did not lie yet.
-    fn all_down_past(&mut self, ways: Option<&Ways>) -> BTreeMap<u64, i64> {
+    /// Everything comes out and lies on the ground, with nobody left on a floor. With the ways the parts come down and
+    /// the order in which they came out before, one with nothing to do walks into the way of each part before it comes
+    /// down: of the next one while its crew is on its way to it, or of the one a crew has its hands on. Returns how near
+    /// somebody idle stood to such a place, µm, while each part was out of its place and did not lie yet; and the order.
+    fn all_down_past(&mut self, ways: Option<(&Ways, &[u64])>) -> (BTreeMap<u64, i64>, Vec<u64>) {
         let told = |v: &Value| match v {
             Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
             Value::Text(t) => t.as_str().to_owned(),
@@ -168,6 +169,7 @@ impl Down {
         let mut stood: BTreeMap<u64, i64> = BTreeMap::new();
         let mut tries: BTreeMap<u64, usize> = BTreeMap::new();
         let mut sent: BTreeMap<usize, Sent> = BTreeMap::new();
+        let mut order: Vec<u64> = Vec::new();
         println!("START {n} to come out, in the way: {}", ways.is_some());
         let stopped = loop {
             let now = world_tick(&self.w);
@@ -192,6 +194,7 @@ impl Down {
                 } else if !out.contains_key(k) {
                     progress = now;
                     out.insert(*k, now);
+                    order.push(*k);
                     println!(
                         "tick {at} OUT {} of {n}: {label}; {:?}",
                         out.len(),
@@ -224,7 +227,11 @@ impl Down {
                 .collect();
             let mut go: Option<(usize, u64, Vec3)> = None;
             for c in crews.iter().filter(|c| !c.holds_up) {
-                let (Some(ways), Some(k)) = (ways, c.part) else {
+                let Some((ways, before)) = ways else {
+                    continue;
+                };
+                let next = || before.iter().copied().find(|k| !out.contains_key(k));
+                let Some(k) = c.part.or_else(next) else {
                     continue;
                 };
                 let since = out.get(&k).map(|out| world_since(&self.w, *out));
@@ -290,7 +297,7 @@ impl Down {
             crate::teardown::says_in(t, self.apart),
         );
         assert!(stopped.is_none(), "{} of {n} lie: {why}", lain.len());
-        stood
+        (stood, order)
     }
 }
 
@@ -301,14 +308,14 @@ fn i9142_a_row_comes_down_past_one_who_stands_in_the_way_of_each_part() {
     let plan = ("deck_row_2_storey_2", &[][..]);
     let row = |tag: &str| set_up(tag, plan, (43, 6, None), &|label| Some(lies(label)), false);
     let mut free = row("9142-way-free");
-    free.all_down_past(None);
+    let (_, order) = free.all_down_past(None);
     let ways = free.ways();
     for (k, by) in &ways {
         println!("WAY {}: {by:?}", free.parts[k].1);
     }
     assert_eq!(ways.len(), 43, "where each part came down");
     drop(free);
-    let stood = row("9142-in-the-way").all_down_past(Some(&ways));
+    let (stood, _) = row("9142-in-the-way").all_down_past(Some((&ways, &order)));
     let met = stood.values().filter(|d| **d <= THERE).count();
     println!("IN THE WAY of {met} of 43");
 }
