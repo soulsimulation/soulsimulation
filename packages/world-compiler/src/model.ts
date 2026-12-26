@@ -238,8 +238,9 @@ export class WorldModel {
     if (m.kind === 'gen') {
       const g = GENERATORS[m.gen];
       if (!g) throw new Error(`generator ${m.gen} unknown`);
-      // kit/2 shapes may depend on the def's own params (VOCAB-MECH `when`: variants, options): fill the def's defaults too
-      baked = g.physics({ params: { ...defaultsOf(g.params), ...(m.gen === 'kit/2' ? defaultsOf(def.params as never) : {}), ...params }, args: (m.args ?? {}) as Record<string, unknown>, seed, shape: shape as never });
+      // the def's own defaults over the maker's, as the page draws it: a thing that says nothing of its size (a hall a creator
+      // places) has its def's, 14 by 12 m, not the maker's 8 by 6
+      baked = g.physics({ params: { ...defaultsOf(g.params), ...defaultsOf(def.params as never), ...params }, args: (m.args ?? {}) as Record<string, unknown>, seed, shape: shape as never });
     } else if (m.kind === 'mesh') {
       // the def states the size (the viewer fits the model to it); a footprint sidecar gives walls, rooms, openings, links
       const info = this.assets(m.asset), fp = m.footprint ? this.assets(m.footprint)?.baked : undefined;
@@ -516,7 +517,7 @@ export function obbOverlap(a: OBB, b: OBB): boolean {
   return true;
 }
 
-/** Generator param defaults (a def's own params already merged into the instance by the compiler). */
+/** What each field is when a thing says nothing: a maker's params, or a def's. */
 function defaultsOf(fields: Record<string, { default?: unknown }>): Record<string, Value> {
   const out: Record<string, Value> = {};
   for (const [k, f] of Object.entries(fields)) if (f.default !== undefined) out[k] = f.default as Value;

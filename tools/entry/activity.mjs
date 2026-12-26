@@ -13,7 +13,7 @@
 // into the place); a role near the activity with no posture and no slots stays where it is: link and unlink alone. A role standing on open ground near the activity (`in: "here"` with `slots`) gets its places and
 // stands and no form: it is joined through the activity's offer and accept. A role's `join` and `leave` add needs, steps and effects after the written ones and name their
 // events. `howto` writes the role's how-to line; `card`, `category` and `synonyms` the card. Everything else in the
-// entry (state, geometry, extra points, extra slots (a place a thing rests in, #8301's bread), extra forms, looks, text) is carried as written. The cases: per role (casesOf),
+// entry (state, geometry, extra points, extra slots (a place a thing rests in, #8301's bread), extra forms, moves, looks, text) is carried as written. The cases: per role (casesOf),
 // and for each form the file adds, every need met, each need unmet and done (ownFormCases, #7244); a form it cannot
 // write them for is named under `cases_not_written` with why, and one whose every-need-met and effect cases another file
 // gives is left to them.
@@ -36,7 +36,7 @@ export const ACTIVITIES_DIR = join(ROOT, 'content/activities');
 export const KINDS_DIR = join(ROOT, 'content/kinds');
 export const CASES_DIR = join(ROOT, 'packages/form-rules/cases');
 
-const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'links', 'points', 'slots', 'geometry', 'roles', 'forms', 'motion', 'loose', 'looks', 'text'];
+const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'links', 'points', 'slots', 'geometry', 'roles', 'forms', 'moves', 'motion', 'loose', 'looks', 'text'];
 /** A role's keys carried into the entry as written (format.mjs `roles` checks them). */
 const CARRIED = ['need', 'least', 'turns', 'crew', 'open', 'part', 'turn', 'leads', 'move', 'on_beat', 'follows'];
 const ROLE = [...CARRIED, 'most', 'places', 'join', 'leave', 'howto'];
@@ -261,6 +261,7 @@ export function expand(s, {from} = {}) {
     forms: {...forms, ...s.forms},
     motion: s.motion ?? {how: 'fixed'},
     loose: s.loose ?? {ever: true},
+    ...(s.moves !== undefined && {moves: s.moves}),
     ...(s.looks !== undefined && {looks: s.looks}),
     text: {card: s.card, ...Object.fromEntries(words.map((w) => [w, w.replace(/_/g, ' ')])), ...howtoText, ...s.text},
     card: {text: 'card', category: s.category, synonyms: s.synonyms ?? []},
