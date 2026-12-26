@@ -1,0 +1,24 @@
+# Trial, never merged (#11159): the page's own test folder and the bodies' tests on a hosted machine.
+name: trial l12 wave tests
+on: { push: { branches: [trial/l12-wave-tests] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { part: [0, 1, 2, view] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile > /dev/null; pnpm assets:pull --quiet | tail -2
+      - run: |
+          if [ '${{ matrix.part }}' = view ]; then ls mars/viewer/app/engine-view/*.test.ts apps/web/src/v2-engine/wave-reads.test.ts > list
+          else find apps/web/test -name '*.test.ts' -o -name '*.test.mjs' | sort | awk 'NR % 3 == ${{ matrix.part == 'view' && 0 || matrix.part }}' > list; fi
+          wc -l < list
+          BRAIN_MODE=fake HUMAN_RIG_DIR=$PWD/mars/viewer/public/modular/environment node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 $(cat list) > log 2>&1 && echo ALL GREEN || echo RED
+          grep -E '^ℹ (tests|pass|fail|skipped)' log; grep -E '^✖' log | cut -c1-200 | sort -u | head -60; ! grep -qE '^ℹ fail [1-9]' log
