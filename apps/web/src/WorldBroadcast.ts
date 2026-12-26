@@ -61,6 +61,7 @@ export function inDeepWater(p: readonly number[], activity: string | undefined, 
 /** Whom Broadcast films: a Soul's body. One that is nobody's is part of the scene: takes.ts calls it `empty`, or (#11099: a
  *  Soul's kind of body with no Soul) it is not on the page's list of Souls, once there is one. */
 type Souls = ReadonlyMap<string, boolean> | null;
+const LISTED = 3;
 const isSoul = (e: Entity | undefined, id: string, souls: Souls): boolean => e?.kind === 'human' && !e.human?.empty && (!souls?.size || souls.has(id));
 /** The frame without the bodies that are nobody's: one that stands beside a Soul is no company of it, so the planner and
  *  the director's stories never count, group or film it. (The planner is told where it stands: `PlanFrame.nearby`.) */
@@ -296,8 +297,9 @@ export class WorldBroadcast {
   private tour: WorldTour;
   private choice: DirectorChoice | null = null;
   private lastPick = -Infinity;
-  /** #11099: the page's list of Souls by their bodies and whether each sleeps (`sleep`), read four times a second. */
-  private souls: Souls = null; private soulsAt = -Infinity;
+  /** #11099: the page's list of Souls by their bodies and whether each sleeps (`sleep`), read four times a second. One stays on it
+   *  LISTED s longer: the picture runs behind the list when a Soul leaves, or puts on another body. */
+  private souls: Souls = null; private soulsAt = -Infinity; private listed = new Map<string, number>();
   private ride: { azimuth: number; checked: number } | null = null;
   /** #6977: where the next ride shot starts in `riderAzimuths` (rideEntry). */
   private rideSide = 0;
@@ -450,7 +452,7 @@ export class WorldBroadcast {
   reset() {
     broadcastLog('reset', this.choice?.key ?? '');
     this.rendered.reset();
-    this.lastTick = -Infinity;
+    this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
     this.stage?.leave(); this.staged = null;
     this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.search = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null; this.refused = null;
     this.waiting.reset(); this.wait = new Set(); this.first = null; this.owed = false; this.want = []; this.tracker.reset(); this.empty.reset(); this.emptyPrepared = -Infinity; this.round = null; this.trackPrepared = -Infinity;
@@ -561,7 +563,10 @@ export class WorldBroadcast {
     // (nothing found yet, or a seek that drops it: there is nothing old to offer, and the search goes on in pieces)
     if (this.found && tick >= this.lastTick && this.drawn && wallSeconds - this.drawn.now > 2) this.back = true;
     if (tick < this.lastTick) this.reset(); // seek/epoch, never blend old and new scenes
-    if (!(wallSeconds - this.soulsAt < .25)) { this.soulsAt = wallSeconds; this.souls = this.hints?.()?.sleep?.() ?? null; }
+    if (!(wallSeconds - this.soulsAt < .25)) {
+      const told = this.hints?.()?.sleep?.() ?? null; this.soulsAt = wallSeconds; told?.forEach((_, id) => this.listed.set(id, wallSeconds));
+      this.souls = told && new Map([...[...this.souls ?? []].filter(([id]) => wallSeconds - this.listed.get(id)! < LISTED), ...told]);
+    }
     const people = Object.keys(frame).filter(id => isSoul(records[id], id, this.souls)).sort(); this.people = this.wait.size ? people.filter(id => !this.wait.has(id)) : people;
     const first = this.firstShot(wallSeconds, people, frame, records); if (first) return first;
     this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
