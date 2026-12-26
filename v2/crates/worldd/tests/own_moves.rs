@@ -215,7 +215,14 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
     let full = god.defines(&w, &board("mine:board", &salute, &both)).await;
     let named = format!("{full}/salute");
     // Another kind makes it by its full name; one that the board has not is refused, saying which it has.
-    let cheer = table("cheer_on", "[[180,90,190],[180,90,190]]", "");
+    let two = |a: &str, b: &str| format!("{{{a},{b}}}");
+    let cheer = two(
+        &format!(r#""hail":{}"#, raised("[[180,90,190],null]", "")),
+        &format!(
+            r#""cheer_on":{}"#,
+            raised("[[180,90,190],[180,90,190]]", "")
+        ),
+    );
     let unknown = step(&format!("{full}/bow_low"));
     god.refused(
         &w,
@@ -223,7 +230,7 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
         ["bow_low", "that kind has salute"],
     )
     .await;
-    let steps = step(&named) + "," + &step("cheer_on");
+    let steps = [step(&named), step("hail"), step("cheer_on")].join(",");
     let post_kind = god.defines(&w, &board("mine:post", &cheer, &steps)).await;
     let loaf = std::fs::read_to_string(kinds.join("food/loaf_quarter.json")).unwrap();
     let loaf = loaf.replacen("eden:loaf_quarter", "mine:loaf", 1);
@@ -256,11 +263,16 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
     assert_eq!(got.kind, 1, "the post's greeting: {got:?}");
     let then = made(&w, body);
     println!("made: {then:?}");
-    let cheered = format!("{post_kind}/cheer_on");
-    assert_eq!(names(&then[2..]), [&*named, &*cheered]);
-    assert_eq!([then[2].1.len(), then[3].1.len()], [1, 2], "{then:?}");
+    let [hailed, cheered] = ["hail", "cheer_on"].map(|n| format!("{post_kind}/{n}"));
+    assert_eq!(names(&then[2..]), [&*named, &*hailed, &*cheered]);
+    // Each with the hand it is written for: `[left, right]`.
+    let [left, right] = ["souls:hand-left", "souls:hand-right"];
+    assert_eq!(then[2].1, [right], "{then:?}");
+    assert_eq!(then[3].1, [left], "{then:?}");
+    assert_eq!(then[4].1.len(), 2, "{then:?}");
 
-    // A loaf in one hand: the salute is made with the other, and what takes both hands is refused, by name.
+    // A loaf in one hand: the salute and the hail are made with the other, whichever they are written for, and what
+    // takes both hands is refused, by name.
     walked(&mut h, &w, 9_600_000);
     let got = does(&mut h, "mine:take", loaf);
     assert_eq!(got.kind, 1, "the loaf is taken: {got:?}");
@@ -278,7 +290,8 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
     refused_as(&got, "hands-full", "both hands, one of them full");
     assert!(got.detail.contains("cheer_on"), "{}", got.detail);
     let with = made(&w, body);
-    assert_eq!(names(&with[before..]), [&*named], "only the salute");
+    assert_eq!(names(&with[before..]), [&*named, &*hailed], "not the cheer");
+    assert_eq!(with[before].1, with[before + 1].1, "the empty hand");
     println!("made with a loaf in hand: {:?}", &with[before..]);
 
     // Started again, the world makes it as before.

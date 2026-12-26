@@ -2773,10 +2773,15 @@ impl Activities {
                     continue;
                 };
                 let (found, target) = (&*found, made_at(&found, m.body, target));
-                if let Err(r) = hands::empty_for(tree, &self.rules, c, m.body, found) {
-                    refused.push((m.body, r));
-                    continue;
-                }
+                let kept = match hands::empty_for(tree, &self.rules, c, m.body, found) {
+                    Ok(kept) => kept,
+                    Err(r) => {
+                        refused.push((m.body, r));
+                        continue;
+                    }
+                };
+                let written = hands::as_written(tree, c, m.body, found, &kept);
+                let found = written.as_ref().unwrap_or(found);
                 // #5608: the member's hands that hold nothing, so a role's one-hand move (a handshake) is given its
                 // declared hand or an empty one, as a form's move is.
                 let empty: Vec<Name> = c
@@ -2872,8 +2877,10 @@ impl Activities {
                         let target = made_at(&f, m.body, target);
                         let empty = hands::empty_for(tree, &self.rules, c, m.body, &f);
                         empty.and_then(|empty| {
+                            let written = hands::as_written(tree, c, m.body, &f, &empty);
+                            let mv = written.as_ref().unwrap_or(&f);
                             self.aim_with_empty(
-                                c, moves, due, mint, geo, m.body, &f, target, start, &empty,
+                                c, moves, due, mint, geo, m.body, mv, target, start, &empty,
                             )
                         })
                     }

@@ -702,6 +702,15 @@ pub fn find(tree: &Tree, name: &Name) -> Option<Move> {
     d.moves.iter().find(|m| m.name == *name).cloned()
 }
 
+/// The hand that the movement `name` of a definition `tree` holds is written for, when its drawing moves one alone: its
+/// place in `[left, right]`.
+pub fn hand(tree: &Tree, name: &Name) -> Option<usize> {
+    let (full, own) = parts(name.as_str())?;
+    let d = defined_named(tree, full)?;
+    let [left, right] = hands_drawn(d.entry.get(SECTION)?.get(own)?);
+    (left != right).then_some(usize::from(right))
+}
+
 /// Each movement of its own that `entry` names plainly, named in full instead: `<full>/<movement>`.
 pub fn resolve(entry: &mut Json, full: &str) {
     let own: Vec<String> = (movements(entry).into_iter())

@@ -45,7 +45,7 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
 use replica::kinds::own_moves;
-use replica::moves::Move;
+use replica::moves::{Effector, Move};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
@@ -54,7 +54,7 @@ use replica::world_model::{Audience, show};
 use super::Slots;
 use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::controller::Controller;
-use crate::moves::{Fired, Instance, Moves, Reach};
+use crate::moves::{Fired, Instance, Moves, Reach, Side};
 use crate::timers::DueList;
 
 type R<T> = Result<T, Refusal>;
@@ -415,12 +415,28 @@ pub fn empty_for(tree: &Tree, rules: &Rules, c: &Controller, body: Id, mv: &Move
     refuse(
         "hands-full",
         format!(
-            "{} moves {wants} of this body's {} hands, and {} of them hold nothing; next: put down what it holds",
+            "{} needs {wants} empty of this body's {} hands, empty now: {}; next: put down what it holds",
             own_moves::parts(mv.name.as_str()).map_or(mv.name.as_str(), |(_, own)| own),
             all.len(),
             free.len(),
         ),
     )
+}
+
+/// `mv`, a movement of a creator's kind (#10933), made with the one hand it is written for, when that is of `empty` and
+/// in no other move. None for any other, which takes the first free, and for one that is aimed, whose hand is the one on
+/// its target's side.
+pub fn as_written(
+    tree: &Tree,
+    c: &Controller,
+    body: Id,
+    mv: &Move,
+    empty: &[Name],
+) -> Option<Move> {
+    let i = own_moves::hand(tree, &mv.name).filter(|_| mv.effector != Effector::Aim)?;
+    let hand = [Side::Left, Side::Right][i].hand();
+    let free = empty.contains(&hand) && c.claims(body)?.holder(&hand).is_none();
+    free.then(|| one_hand(mv, hand)).flatten()
 }
 
 /// `mv` made with `hand` ([`steer`]), when it claims one manipulator and leaves open which; none for any other.
