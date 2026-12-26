@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createWorldOrbitControls } from '../WorldNavigation.ts';
 import { cameraGround } from '../WorldCameraGround.ts';
-import { WorldRtsCamera } from '../WorldRtsCamera.ts';
+import { loadInside, WorldRtsCamera } from '../WorldRtsCamera.ts';
 import { buildingOf, ENTER, enterBuilding, onWay, roomsOf, stands, throughDoor, type Building, type Entry, type Room } from './enter-building.ts';
 import { choosing, type Body, type Click, type LandingWorld } from './landing.ts';
 import type { MapNode } from './space-map/inputs.ts';
@@ -195,6 +195,11 @@ test('never into a solid block, a closed box, a hut too small, under a crown or 
 });
 
 // ---- the way in, with the page's own camera
+test('a double click before the way into buildings is there lands before the house, as before; the next one goes in', async () => {
+  const from: V3 = [1.8, 1.7, 9], at: V3 = [1.8, 1.4, 2], fly = () => { const { rts, camera, frame, light, end } = page(scene(shed(5, 4, 2.6, 1)), from, at, hut); try { frame(); frame(); rts.flyToPointer({ clientX: 800, clientY: 450 }); for (let n = 0; n < 240; n++) frame(); assert.equal(light(), 1); return camera.position.clone(); } finally { end(); } };
+  const p = fly(); assert.ok(p.distanceTo(new THREE.Vector3(...from)) > 1 && Math.abs(p.z) > 2 && p.y > 1.2 && p.y < 2.2, `before it: ${p.toArray()}`);
+  await loadInside(); const q = fly(); assert.ok(Math.abs(q.x) < 2.4 && Math.abs(q.z) < 1.9, `in it: ${q.toArray()}`);
+});
 function page(s: ReturnType<typeof scene>, from: V3, at: V3, nodes: ReadonlyMap<string, MapNode> | null, reduced = false) {
   const doc = Object.assign(new EventTarget(), { defaultView: new EventTarget(), activeElement: null, hidden: false, querySelector: () => null });
   const canvas: any = Object.assign(new EventTarget(), { ownerDocument: doc, style: {} as Record<string, string>, dataset: {}, clientWidth: 1600, clientHeight: 900, getRootNode: () => doc, focus() {}, blur() {}, setPointerCapture() {}, releasePointerCapture() {}, hasPointerCapture: () => false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1600, height: 900 }) });

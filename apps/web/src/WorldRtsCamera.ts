@@ -6,7 +6,8 @@ import { CameraGlide,GEARS,HeightSpeed,IndoorFloor,KEY_EASE,SPEED_TOP_HEIGHT,mov
 import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 import { along, choosing, flightSeconds, landing, viewAlong, wayThere, type Body, type Click, type Landing, type LandingWorld } from './camera/landing.ts';
-import { enterBuilding, gateAt, onWay, roomIn, stillOpen, throughDoor, turnSeconds, type Way } from './camera/enter-building.ts';
+import type { Way } from './camera/enter-building.ts';
+import { retryImport } from './retry-import.ts';
 import type { MapNode } from './camera/space-map/inputs.ts';
 import type { V3 } from './camera/place-shot.ts';
 
@@ -52,6 +53,10 @@ const FLY_SECONDS = .8, MARKER_SECONDS = .9;
 const DIP_SECONDS = .36, DIP_DARK = .12;
 /** #10951: on the way into a building the eye first goes on toward what was clicked, this long and to this far before it, and the dark falls over the last DIP_DARK of it. */
 const APPROACH_SECONDS = .5, APPROACH_STOP = 1.5;
+/** #10951: the way into buildings, a piece of its own: the page asks for it in quiet time once the world stands. Until it is there a
+ *  double click lands before a house as before any thing. */
+let inside:typeof import('./camera/enter-building.ts')|null=null,insideLoad:Promise<unknown>|null=null;
+export const loadInside=()=>insideLoad??=retryImport('Way into buildings',()=>import('./camera/enter-building.ts')).then(m=>{inside=m;},()=>{insideLoad=null;});
 /** #10951: so long before the eye is in a door it looks once more whether that is still open. */
 const LAST_LOOK = .18;
 /** #10950: a frame's share for choosing a landing (ms), the frames it waits for large models' triangle cells, and the time after which the best so far is taken (ms). */
@@ -590,17 +595,18 @@ export class WorldRtsCamera {
   /** #10950, double click or double tap: down to a person's height before what is under the pointer, looking ahead (camera/landing.ts). */
   flyToPointer(e: { clientX: number; clientY: number }) {
     if (this.enabledNow() === false) return;
-    const focus=this.o.focusAt?.(e.clientX,e.clientY)??null,nodes=this.o.nodes?.()??null,found=this.pick(e.clientX,e.clientY);if(!found&&!(nodes&&roomIn(nodes,this.camera.position.toArray())))return;this.o.takeOver();
+    const inner=inside;if(!inner)void loadInside();  // one that comes while this click is being answered is for the next
+    const focus=this.o.focusAt?.(e.clientX,e.clientY)??null,nodes=this.o.nodes?.()??null,found=this.pick(e.clientX,e.clientY);if(!found&&!(nodes&&inner?.roomIn(nodes,this.camera.position.toArray())))return;this.o.takeOver();
     const hit=found??{point:this.pointerRay(e.clientX,e.clientY).ray.at(60,new THREE.Vector3()),normal:null};  // the sky: a window leads out all the same (#10951)
     const eye=this.camera.position.toArray(),half=Math.tan(this.camera.fov*Math.PI/360);
     const click:Click={eye,yaw:this.heading(),point:hit.point.toArray(),normal:hit.normal?.toArray()??null,half,aspect:this.camera.aspect,...(focus?'soul' in focus?focus:{thing:focus}:{})};
     const {world,ready}=this.landingWorld(hit.point),memo=new Map<string,unknown>(),thing=focus&&'node' in focus?focus.node??null:null;
     const next=choosing(world,all=>{
       let mine=0;const w:LandingWorld={...all,solid:(a,u,far)=>{mine++;return all.solid(a,u,far);}};
-      const entry=enterBuilding({click,world:w,nodes,thing,wild:found?.wild,memo});  // #10951: does this click mean "go inside", or out again?
+      const entry=inner?.enterBuilding({click,world:w,nodes,thing,wild:found?.wild,memo})??null;  // #10951: does this click mean "go inside", or out again?
       if(entry==='stay'||!entry&&!found)return 'stay' as const;
-      const to=entry&&!entry.met?null:landing(click,all.cut===undefined?all:{...all,cut:Math.max(0,all.cut-mine)}),there=!entry||!!to&&roomIn(nodes!,to.eye,memo)===entry.room;  // a thing or the floor in the room: the landing before it, when that is in the room
-      const door=(at:V3)=>nodes&&throughDoor(w,nodes,eye,at,memo);  // open: in, or out, through it; else the picture goes dark on the way
+      const to=entry&&!entry.met?null:landing(click,all.cut===undefined?all:{...all,cut:Math.max(0,all.cut-mine)}),there=!entry||!!to&&inner!.roomIn(nodes!,to.eye,memo)===entry.room;  // a thing or the floor in the room: the landing before it, when that is in the room
+      const door=(at:V3)=>nodes&&inner?.throughDoor(w,nodes,eye,at,memo)||null;  // open: in, or out, through it; else the picture goes dark on the way
       if(entry&&!there){const lead=entry.how==='doorstep'?wayThere(w,eye,entry.to.eye):null;return {to:entry.to,place:new THREE.Vector3(...entry.pivot),lead,toward:entry.by?new THREE.Vector3(...entry.by):hit.point,way:lead===null?door(entry.to.eye):null};}
       const lead=to&&wayThere(w,eye,to.eye);return to&&{to,place:hit.point,lead,toward:null,way:lead===null?door(to.eye):null};
     },CHOOSE_MS,ready,CHOOSE_LIMIT);
@@ -654,15 +660,15 @@ export class WorldRtsCamera {
     this.leaveAlongGaze();const c=this.adopt(),eye=new THREE.Vector3(...to.eye),from=this.camera.position.clone(),d=this.camera.getWorldDirection(new THREE.Vector3()),off=place.clone().sub(eye);this.stopGlide(c);
     if(off.length()<NEAR_LIMIT+.01)off.copy(off.length()<.1?gazeFrom(to.yaw,to.pitch):off).setLength(NEAR_LIMIT+.01);
     if(way)lead=1;const on=lead===null&&toward?Math.max(0,from.distanceTo(toward)-APPROACH_STOP):0,via=on>.5?from.clone().lerp(toward!,on/from.distanceTo(toward!)).toArray():undefined,dark=via?APPROACH_SECONDS:DIP_DARK;
-    const seconds=this.o.reducedMotion?.()?1e-6:lead===null?DIP_SECONDS-DIP_DARK+dark:way?flightSeconds(way.metres)+turnSeconds(way,this.heading(),to.yaw):flightSeconds(from.distanceTo(eye)),toT=eye.clone().add(off);
-    this.flight={fromT:toT,toT,fromP:from,toP:eye,t:0,seconds,land:{from:{yaw:this.heading(),pitch:pitchOf(d)},to,lead:this.o.reducedMotion?.()?1:lead,via,dark,way:way??undefined,look:way?Math.max(0,gateAt(way)-LAST_LOOK/seconds):undefined}};this.markerAge=0;
+    const seconds=this.o.reducedMotion?.()?1e-6:lead===null?DIP_SECONDS-DIP_DARK+dark:way?flightSeconds(way.metres)+inside!.turnSeconds(way,this.heading(),to.yaw):flightSeconds(from.distanceTo(eye)),toT=eye.clone().add(off);
+    this.flight={fromT:toT,toT,fromP:from,toP:eye,t:0,seconds,land:{from:{yaw:this.heading(),pitch:pitchOf(d)},to,lead:this.o.reducedMotion?.()?1:lead,via,dark,way:way??undefined,look:way?Math.max(0,inside!.gateAt(way)-LAST_LOOK/seconds):undefined}};this.markerAge=0;
   }
   /** One frame of a landing: the eye on its way, the view its own (never aimed at a moving pivot, which whips). Through a
    *  door the eye may pass what it will turn round, so there the pivot goes along with it. */
   private stepLanding(f:NonNullable<typeof this.flight>,land:Land){
     // the door may have shut, or somebody stepped into it, since the way was chosen: then the short dark, from here
-    if(land.way&&land.look!==undefined&&f.t>=land.look&&!this.o.reducedMotion?.()){const t=land.look;land.look=undefined;const {world,ready}=this.landingWorld(f.toP);ready(CHOOSE_MS);if(!stillOpen(world,land.way,t)){this.flyToShot(land.to,f.toT,null);return;}}
-    const dark=land.dark??DIP_DARK,now=f.t*(f.seconds??DIP_SECONDS),far=land.lead===null?now>=dark-1e-9?1:0:null,on=land.way&&onWay(land.way,land.from,land.to,f.t),view=on??viewAlong(land.from,land.to,far??f.t),eye=this.camera.position;
+    if(land.way&&land.look!==undefined&&f.t>=land.look&&!this.o.reducedMotion?.()){const t=land.look;land.look=undefined;const {world,ready}=this.landingWorld(f.toP);ready(CHOOSE_MS);if(!inside!.stillOpen(world,land.way,t)){this.flyToShot(land.to,f.toT,null);return;}}
+    const dark=land.dark??DIP_DARK,now=f.t*(f.seconds??DIP_SECONDS),far=land.lead===null?now>=dark-1e-9?1:0:null,on=land.way&&inside!.onWay(land.way,land.from,land.to,f.t),view=on??viewAlong(land.from,land.to,far??f.t),eye=this.camera.position;
     eye.fromArray(on?on.eye as V3:far===null?along(f.fromP.toArray(),f.toP.toArray(),f.t,land.lead!):far?f.toP.toArray():land.via?f.fromP.clone().lerp(new THREE.Vector3(...land.via),(now/dark)**2).toArray():f.fromP.toArray());
     this.camera.up.set(0,1,0);this.camera.lookAt(eye.clone().add(gazeFrom(view.yaw,Math.max(-STRAIGHT,Math.min(STRAIGHT,view.pitch)))));this.pivot.copy(f.toT);if(on)this.pivot.sub(f.toP).add(eye);this.keepView();
     if(far!==null)this.dim(far?(now-dark)/(DIP_SECONDS-DIP_DARK):Math.min(1,(dark-now)/DIP_DARK));
