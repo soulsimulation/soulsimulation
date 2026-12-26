@@ -932,6 +932,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
 pub(crate) struct LayTries {
     /// Both carrier positions at the original pile, before trying any offset.
     pub(crate) pile: Option<[Vec3; 2]>,
+    /// #9142: whether its part is laid the other way round from how it lay: settled as its crew has it in hand first.
+    pub(crate) other_way_round: Option<bool>,
     /// The leader's last distinct position and when it got there, across changes of route and pile offset.
     pub(crate) stood: Option<(Vec3, Micros)>,
     /// How many it has given up.
@@ -944,11 +946,24 @@ pub(crate) struct LayTries {
     pub(crate) blocked: Option<(Micros, Vec<(Id, Vec3)>)>,
     /// How often its part was taken up again on the way back.
     pub(crate) taken_on: u8,
+    /// #9142: whether its part, still standing, is laid down away from where it lay when it was stood up, and since when
+    /// the way tried now is refused for more than where the crew stands.
+    pub(crate) other_way: bool,
+    pub(crate) way_shut: Option<Micros>,
     /// Why it could not be set down where the crew stands either, a minute after all were given up: since then places
     /// farther off are tried.
     pub(crate) kept_down: Option<Refusal>,
     /// Before the part is in hand: when its way out was refused last, where the crew stood then, and why.
     pub(crate) unseat_refused: Option<(Micros, Vec<Vec3>, Refusal)>,
+}
+
+impl LayTries {
+    /// The crew took its part up again off the ground, where it had set it down on the way: which way round it lays it
+    /// is settled anew, from how it holds it now (#9142).
+    pub(crate) fn took_up_again(&mut self) {
+        self.taken_on += 1;
+        self.other_way_round = None;
+    }
 }
 
 /// The engine's systems, with their own due list, moves and minter.
@@ -13180,6 +13195,12 @@ impl Engine {
             .collect();
         let before = h.holds.len();
         let mut stand_at = Vec::new();
+        // #9142: in a crew of more than two, two on one end never hold one place: the later one's hands are as far below
+        // as after a raise ([`grips::standing`]).
+        let most_below = match members.len() {
+            0..=2 => 0,
+            n => n as i64,
+        };
         for b in members {
             if h.holds.iter().any(|x| x.body == b) {
                 continue;
@@ -13195,7 +13216,12 @@ impl Engine {
                 } else {
                     1
                 };
-                let hands = grips::HOLD_HANDS.map(|y| Vec3::new(side * half.x, y, 0));
+                let below = |k: i64| {
+                    let y = |y: i64| (y - k * grips::HOLD_BELOW).max(0);
+                    grips::HOLD_HANDS.map(|at| Vec3::new(side * half.x, y(at), 0))
+                };
+                let taken = |k: &i64| h.holds.iter().any(|o| o.hands == below(*k));
+                let hands = below((0..=most_below).find(|k| !taken(k)).unwrap_or(0));
                 let at = [x.point(hands[0]).ok()?, x.point(hands[1]).ok()?];
                 Some((
                     side,
