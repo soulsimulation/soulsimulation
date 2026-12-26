@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import * as THREE from 'three';
+import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {createWorldOrbitControls,WorldNavigation,type NavigationContext} from '../src/WorldNavigation.ts';
+import {WorldRtsCamera,NEAR_LIMIT,holdPlace} from '../src/WorldRtsCamera.ts';
+import {cameraGround,CAMERA_GROUND_MARGIN} from '../src/WorldCameraGround.ts';
+
+// #10949, what you press is what you turn round: the page's own parts (WorldNavigation, OrbitControls, WorldRtsCamera, the ground
+// clamp), wired and stepped in LiveWorld's order. "The same place" is at most 1 px and 0.05 m from the point that was pressed.
+const W=1600,H=900,FRAME=1/60;
+type Ground=(x:number,z:number)=>number;
+type Box=readonly [x:number,z:number,w:number,h:number,d:number];
+const flat:Ground=()=>0,hills:Ground=(x,z)=>4*Math.sin(x*.06)*Math.cos(z*.05)+2*Math.sin(z*.11);
+const HOUSES:Box[]=[[6,4,9,6,8],[-22,-14,10,12,10],[26,-30,8,5,8]];
+function page({ground=flat,boxes=[],eye=[0,31,70],target=[0,0,0],mode='manual'}:{ground?:Ground;boxes?:Box[];eye?:number[];target?:number[];mode?:NavigationContext['mode']}={}){
+  cameraGround.bindGround(ground,ground);
+  const win=new EventTarget(),doc=Object.assign(new EventTarget(),{defaultView:win,activeElement:null as unknown,hidden:false,querySelector:()=>null}),captured=new Set<number>();
+  const canvas:any=Object.assign(new EventTarget(),{ownerDocument:doc,style:{},dataset:{},clientWidth:W,clientHeight:H,getRootNode:()=>doc,
+    focus(){if(doc.activeElement===canvas)return;doc.activeElement=canvas;canvas.dispatchEvent(new Event('focus'));},blur(){doc.activeElement=null;canvas.dispatchEvent(new Event('blur'));},
+    setPointerCapture(i:number){captured.add(i);},releasePointerCapture(i:number){captured.delete(i);},hasPointerCapture:(i:number)=>captured.has(i),getBoundingClientRect:()=>({left:0,top:0,width:W,height:H})});
+  const scene=new THREE.Scene(),things=new THREE.Group(),land=new THREE.PlaneGeometry(600,600,300,300).rotateX(-Math.PI/2),at=land.attributes.position;scene.add(things);
+  for(let i=0;i<at.count;i++)at.setY(i,ground(at.getX(i),at.getZ(i)));land.computeVertexNormals();
+  things.add(new THREE.Mesh(land,new THREE.MeshBasicMaterial()));  // the drawn land is among the things a click can hit
+  for(const [x,z,w,h,d] of boxes){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshBasicMaterial());m.position.set(x,ground(x,z)+h/2,z);things.add(m);}
+  scene.updateMatrixWorld(true);
+  const camera=new THREE.PerspectiveCamera(45,W/H,.1,2400);camera.position.fromArray(eye);camera.lookAt(new THREE.Vector3().fromArray(target));camera.updateMatrixWorld();
+  const now={mode,selected:null as string|null};let controls:OrbitControls;
+  const make=(t:THREE.Vector3)=>createWorldOrbitControls(camera,canvas,t,{mode:now.mode,navigation:'orbit',lifecycle:''});
+  const rts=new WorldRtsCamera(canvas,camera,{controls:()=>controls,mode:()=>now.mode,takeOver:()=>{now.mode='manual';if(!navigation.sync(true))navigation.release(false);},scene:()=>scene,pickRoots:()=>[things],extent:()=>[-300,-300,300,300]});
+  controls=make(new THREE.Vector3().fromArray(target));
+  const navigation=new WorldNavigation(canvas,camera,()=>controls.target,()=>({mode:now.mode,navigation:'orbit',lifecycle:JSON.stringify([now.selected])}),()=>{const t=controls.target.clone();controls.dispose();controls=make(t);});
+  const send=(to:EventTarget,type:string,x:number,y:number,o:object={})=>to.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{clientX:x,clientY:y,pageX:x,pageY:y,pointerId:1,pointerType:'mouse',button:0,deltaMode:0,deltaY:0,ctrlKey:false,metaKey:false,shiftKey:false,...o}));
+  const both=(type:string,x:number,y:number,o:object={})=>{send(canvas,type,x,y,o);send(doc,type,x,y,o);};  // it bubbles
+  let shot:(()=>void)|null=null;
+  const f={camera,rts,now,canvas,send,get controls(){return controls;},
+    /** One frame in LiveWorld's order; `shot` stands for Broadcast setting the camera. */
+    frame(n=1){for(let i=0;i<n;i++){navigation.update(FRAME);rts.update(FRAME);controls.update();rts.afterControls();if(now.mode==='broadcast')shot?.();
+      const raised=cameraGround.apply(camera,scene);if(raised>0&&!rts.raised(raised))camera.lookAt(controls.target);camera.updateMatrixWorld();}},
+    broadcast(s:()=>void){shot=s;},
+    under(x:number,y:number){const r=new THREE.Raycaster();r.setFromCamera(new THREE.Vector2(x/W*2-1,1-y/H*2),camera);return r.intersectObjects(things.children,false)[0]?.point??null;},
+    ray(x:number,y:number){const r=new THREE.Raycaster();r.setFromCamera(new THREE.Vector2(x/W*2-1,1-y/H*2),camera);return r.ray;},
+    px(p:THREE.Vector3){const q=p.clone().project(camera);return [(q.x+1)*W/2,(1-q.y)*H/2] as const;},
+    down:(x:number,y:number,o={})=>both('pointerdown',x,y,o),move:(x:number,y:number,o={})=>both('pointermove',x,y,{buttons:1,...o}),up:(x:number,y:number,o={})=>both('pointerup',x,y,o),
+    /** A press and release as the page handles it: its own selection first, then clickPivot. */
+    click(x:number,y:number,select?:string){f.down(x,y);f.frame(4);f.up(x,y);if(select)now.selected=select;rts.clickPivot({clientX:x,clientY:y,pointerType:'mouse'});},
+    wheel(x:number,y:number,deltaY:number,n=1,gap=6){for(let i=0;i<n;i++){send(canvas,'wheel',x,y,{deltaY});f.frame(gap);}},
+    drag(from:readonly [number,number],by:readonly [number,number],each:()=>void,steps=20){for(let i=1;i<=steps;i++){f.move(from[0]+by[0]*i/steps,from[1]+by[1]*i/steps);f.frame();each();}},
+    view(){return {q:camera.quaternion.clone(),p:camera.position.clone()};},
+    turned(v:{q:THREE.Quaternion}){return camera.quaternion.angleTo(v.q)*180/Math.PI;},
+    ring:()=>rts.marker.visible?((rts.marker.children[0] as THREE.Mesh).material as THREE.Material).opacity:0,
+    /** The pivot is the point pressed in the world and stands under its place on the screen, horizon level. */
+    held(what:string,world:THREE.Vector3,x:number,y:number){const [px,py]=f.px(rts.pivot),off=Math.hypot(px-x,py-y);assert.ok(off<=1,`${what}: ${off.toFixed(2)} px from the mouse`);
+      const d=rts.pivot.distanceTo(world);assert.ok(d<=.05,`${what}: ${d.toFixed(3)} m from the pressed point`);assert.ok(controls.target.distanceTo(rts.pivot)<1e-6,what);
+      assert.ok(Math.abs(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).y)<1e-9,`${what}: level`);
+      const g=ground(camera.position.x,camera.position.z);assert.ok(camera.position.y>=g+CAMERA_GROUND_MARGIN-1e-6,`${what}: never underground`);},
+    done(){rts.dispose();navigation.dispose();controls.dispose();cameraGround.bindGround(undefined);}};
+  f.frame(2);return f;
+}
+const still=(f:ReturnType<typeof page>,v:{q:THREE.Quaternion;p:THREE.Vector3},what:string)=>{assert.ok(f.turned(v)<1e-4,`${what}: the view turned ${f.turned(v)} degrees`);assert.ok(f.camera.position.distanceTo(v.p)<1e-9,`${what}: the eye moved`);};
+
+for(const [name,ground,boxes] of [['flat land',flat,[]],['hills',hills,[]],['houses',flat,HOUSES]] as [string,Ground,Box[]][])
+test(`#10949 the pressed point is the pivot after any mix of click, wheel and drag: ${name}`,()=>{
+  const f=page({ground,boxes});try{
+    let at=[1050,600] as const,world=f.under(...at)!,v=f.view();
+    f.click(...at);still(f,v,'on release');f.frame(60);still(f,v,'a second after the click');f.held('click',world,...at);
+    for(let round=1;round<=3;round++){
+      f.wheel(...at,-100,5);f.frame(40);f.held(`round ${round}, five notches in`,world,...at);assert.ok(f.turned(v)<1e-4,'the wheel does not turn the view');
+      f.wheel(...at,100,5);f.frame(40);f.held(`round ${round}, five notches out`,world,...at);assert.ok(f.turned(v)<1e-4,'nor out');
+    }
+    assert.ok(f.camera.position.distanceTo(v.p)<.05,'five in and five out end where they began');
+    for(const by of [[220,0],[-260,0],[0,-120],[0,200],[160,140]] as const){
+      at=[520,560];world=f.under(...at)!;v=f.view();f.down(...at);still(f,v,'press');f.frame();still(f,v,'press, a frame later');f.held('press elsewhere',world,...at);
+      f.drag(at,by,()=>f.held(`drag ${by}`,world,...at));assert.ok(f.camera.position.distanceTo(v.p)>1,'the drag moved the eye');
+      f.up(at[0]+by[0],at[1]+by[1]);f.frame(90);f.held(`after the drag ${by}`,world,...at);
+    }
+  }finally{f.done();}
+});
+
+test('#10949 the wheel stops 2 m before the wall under the mouse and never goes through it',()=>{
+  const f=page({boxes:[[0,0,14,9,10]],eye:[0,6,40],target:[0,3,0]});try{
+    const at=[900,430] as const,wall=f.under(...at)!,v=f.view();assert.ok(Math.abs(wall.z-5)<1e-6,'the front wall');
+    f.wheel(...at,-100,60);f.frame(30);f.held('at the wall',wall,...at);assert.ok(f.turned(v)<1e-4);
+    assert.ok(Math.abs(f.camera.position.distanceTo(wall)-NEAR_LIMIT)<.01,`${f.camera.position.distanceTo(wall)} m before it`);
+    const p=f.camera.position.clone();f.click(...at);f.frame(20);assert.ok(f.camera.position.distanceTo(p)<1e-6,'a press at the wall does not push the eye back');f.held('press at the wall',wall,...at);
+    f.wheel(...at,100,3);assert.ok(f.camera.position.distanceTo(wall)>2.5,'out again');
+  }finally{f.done();}
+});
+
+test('#10949 over the sky the pivot is on the mouse\'s ray, as far out as before',()=>{
+  const f=page({eye:[0,4,40],target:[0,4,0]});try{
+    const v=f.view(),d=f.camera.position.distanceTo(f.rts.pivot),ray=f.ray(700,200);assert.equal(f.under(700,200),null);
+    f.click(700,200);f.frame(10);still(f,v,'a click on the sky');assert.ok(ray.distanceToPoint(f.rts.pivot)<1e-6);assert.ok(Math.abs(f.camera.position.distanceTo(f.rts.pivot)-d)<1e-6);
+    const far=f.ray(800,448).at(5000,new THREE.Vector3());f.down(800,448);f.frame();still(f,v,'a press past the far limit');
+    assert.ok(Math.abs(f.camera.position.distanceTo(f.rts.pivot)-d)<1e-6&&f.ray(800,448).distanceToPoint(f.rts.pivot)<1e-6,`not ${far.length()} m out`);
+  }finally{f.done();}
+});
+
+test('#10949 neither a chosen Soul nor a trackpad\'s last wheel steps lose the click',()=>{
+  for(const [what,select,momentum] of [['choosing a Soul','s_a',0],['momentum',undefined,6]] as const){const f=page();try{
+    const at=[520,560] as const,world=f.under(...at)!;f.click(...at,select);if(momentum)f.wheel(...at,-6,momentum,2);f.frame(60);f.held(what,world,...at);
+    f.down(...at);f.drag(at,[150,40],()=>f.held(`${what}, then a drag`,world,...at));f.up(670,600);f.frame(5);
+  }finally{f.done();}}
+});
+
+test('#10949 the first drag out of Broadcast turns round the pressed point and leaves no lit ring',()=>{
+  const f=page({mode:'broadcast'}),eye=f.camera.position.clone(),aim=new THREE.Vector3(0,1,0);try{
+    f.broadcast(()=>{f.camera.position.copy(eye);f.controls.target.copy(aim);f.camera.lookAt(aim);});f.frame(5);
+    const at=[700,520] as const,v=f.view();f.down(...at);f.frame(2);assert.ok(f.turned(v)<1e-4&&f.rts.pivot.distanceTo(aim)<1e-6,'a press alone leaves Broadcast as it is');
+    f.move(at[0]+4,at[1]);f.frame();f.move(at[0]+8,at[1]);f.now.mode='manual';f.camera.updateMatrixWorld();const world=f.under(...at)!;  // LiveWorld takes over at 6 px
+    f.frame();f.drag([at[0]+8,at[1]],[150,-30],()=>{f.held('the drag that takes over',world,...at);assert.ok(f.ring()>.8,'the ring is lit in the drag');});
+    f.up(at[0]+158,at[1]-30);f.frame(120);assert.equal(f.ring(),0,'and fades after it');
+    f.click(...at);f.frame(120);assert.equal(f.ring(),0);
+  }finally{f.done();}
+  const g=page({mode:'broadcast'});try{const t=g.rts.pivot.clone(),v=g.view();g.click(400,700);g.frame(30);assert.equal(g.now.mode,'broadcast');still(g,v,'a click in Broadcast');assert.ok(g.rts.pivot.distanceTo(t)<1e-9);}finally{g.done();}
+});
+
+test('#10949 the wheel, the keys and a new press between two frames of a drag read the view as it is drawn',()=>{
+  const f=page();try{
+    const at=[1200,650] as const,world=f.under(...at)!;f.down(...at);f.drag(at,[80,20],()=>f.held('drag',world,...at),8);
+    const off=(x:number,y:number,p=f.rts.pivot)=>Math.hypot(f.px(p)[0]-x,f.px(p)[1]-y);
+    f.move(1290,675);f.wheel(1290,675,-100,1,0);f.frame();assert.ok(off(...at,world)<20,`the wheel in a drag does not re-aim the view: ${off(...at,world)} px`);f.frame(30);assert.ok(off(1290,675)<=1,'its point is the pivot');
+    const held=f.rts.pivot.clone();f.move(1300,675);f.up(1300,675);f.down(500,600);f.frame();
+    assert.ok(off(1290,675,held)<=1,`a press before the next frame does not re-aim the view: ${off(1290,675,held)} px`);assert.ok(off(500,600)<=1,'and sets its pivot');
+  }finally{f.done();}
+});
+
+test('#10949 a drag stops where the view would pass straight down, the pressed point still at its place',()=>{
+  for(const at of [[800,450],[800,250],[1300,300],[400,800]] as const){const f=page({boxes:HOUSES});try{
+    const world=f.under(...at)!;f.down(...at);f.drag(at,[0,1500],()=>f.held(`far down from ${at}`,world,...at),60);f.up(at[0],at[1]+1500);f.frame(120);f.held(`far down from ${at}`,world,...at);
+    assert.ok(f.camera.getWorldDirection(new THREE.Vector3()).y<-.8,'it came to look down');
+  }finally{f.done();}}
+});
+
+test('#10949 a drag up to the ground: the eye stays above it, the pressed point at its place',()=>{
+  for(const [ground,boxes] of [[flat,HOUSES],[hills,[]]] as [Ground,Box[]][]){const f=page({ground,boxes});try{
+    const at=[1000,400] as const,world=f.under(...at)!;f.down(...at);f.drag(at,[60,-700],()=>f.held('at the ground',world,...at),60);f.up(1060,-300);f.frame(120);f.held('at the ground',world,...at);
+  }finally{f.done();}}
+});
+
+test('#10949 zooming out where the land rises behind: the eye is lifted, the pivot stays in the world and the view does not turn',()=>{
+  const f=page({ground:(_x,z)=>Math.max(0,z-45)*.9,eye:[0,8,40],target:[0,0,0]});try{
+    const at=[800,600] as const,world=f.under(...at)!,v=f.view();f.wheel(...at,100,12);f.frame(30);
+    assert.ok(f.camera.position.y>10,'lifted');assert.ok(f.turned(v)<1e-4,`turned ${f.turned(v)}`);assert.ok(f.rts.pivot.distanceTo(world)<.05,`${f.rts.pivot.distanceTo(world)} m`);
+  }finally{f.done();}
+});
+
+test('#10949 a press ends what is left of the last drag\'s glide; the view does not turn round the new pivot',()=>{
+  const f=page();try{
+    f.down(800,450);f.drag([800,450],[300,0],()=>{},6);f.up(1100,450);f.frame(2);
+    const world=f.under(520,560)!,v=f.view();f.down(520,560);f.frame(30);still(f,v,'a press in the glide');f.held('a press in the glide',world,520,560);
+  }finally{f.done();}
+});
+
+test('#10949 a middle-drag and a Shift-drag (pan) leave the view as it is',()=>{
+  for(const [what,o] of [['middle',{button:1}],['pan',{shiftKey:true}]] as const){const f=page();try{
+    f.click(500,600);f.frame(5);const at=[1000,560] as const,world=f.under(...at)!,v=f.view();f.down(...at,o);f.drag(at,[30,90],()=>assert.ok(f.turned(v)<1e-4,`${what}: ${f.turned(v)}`),12);
+    f.up(1030,650,o);f.frame(60);assert.ok(f.turned(v)<1e-4);assert.ok(f.camera.position.distanceTo(v.p)>.5,`${what} moved the eye`);
+    if(what==='middle')f.held(what,world,...at);
+  }finally{f.done();}}
+});
+
+test('#10949 after a head turn a press takes the view as it is: nothing eases back',()=>{
+  const f=page();try{
+    f.click(500,600);f.frame(3);f.send(f.canvas,'pointerdown',800,450,{button:2,pointerId:2});f.send(f.canvas,'pointermove',950,400,{pointerId:2});f.send(f.canvas.ownerDocument,'pointerup',950,400,{button:2,pointerId:2});f.frame(3);
+    const v=f.view(),at=[700,620] as const,world=f.under(...at)!;f.down(...at);f.frame(30);still(f,v,'press after a head turn');f.held('press after a head turn',world,...at);
+    f.drag(at,[120,30],()=>f.held('drag after a head turn',world,...at));
+  }finally{f.done();}
+});
+
+test('#10949 a tap sets the pivot without a turn; a flight leaves along the view and lands at its angle',()=>{
+  const f=page();try{
+    const at=[1100,640] as const,world=f.under(...at)!,v=f.view(),touch={pointerType:'touch'},before=f.rts.pivot.clone();
+    f.down(...at,touch);f.frame();assert.ok(f.rts.pivot.distanceTo(before)<1e-9,'a finger down is not yet a tap');f.up(...at,touch);f.rts.clickPivot({clientX:at[0],clientY:at[1],pointerType:'touch'});f.frame(30);
+    still(f,v,'tap');f.held('tap',world,...at);
+    f.send(f.canvas,'dblclick',...at);let last=f.view(),most=0;for(let i=0;i<60;i++){f.frame();most=Math.max(most,f.turned(last));last=f.view();}
+    assert.ok(most<2,`no snap in the flight: ${most} degrees in a frame`);assert.ok(f.turned(v)<.01,'the same angle as before');assert.ok(f.rts.pivot.distanceTo(world)<.05);assert.ok(Math.abs(f.camera.position.distanceTo(world)-16)<.05);
+  }finally{f.done();}
+});
+
+test('#10949 Follow keeps its own drag: a press there sets no pivot',()=>{
+  const f=page({mode:'follow'});try{const t=f.rts.pivot.clone();f.click(400,700);f.frame(10);assert.ok(f.rts.pivot.distanceTo(t)<1e-9);assert.equal(f.now.mode,'follow');assert.deepEqual(f.rts.headLook,{yaw:0,pitch:0});}finally{f.done();}
+});
+
+test('#10949 math: holdPlace puts the pivot at its place from any eye, level, at the same distance',()=>{
+  const pivot=new THREE.Vector3(3,2,-5),camera=new THREE.PerspectiveCamera();
+  for(const place of [[0,0,-1],[.4,.2,-1],[-.5,-.35,-1],[.7,.4,-1]])for(let up=-80;up<=89;up+=13)for(let round=0;round<360;round+=45){
+    const at=new THREE.Vector3(...place as [number,number,number]).normalize(),e=up*Math.PI/180,a=round*Math.PI/180;
+    const from=pivot.clone().add(new THREE.Vector3(Math.sin(a)*Math.cos(e),Math.sin(e),Math.cos(a)*Math.cos(e)).multiplyScalar(30)),to=holdPlace(from,pivot,at);
+    camera.position.copy(to.eye);camera.lookAt(to.eye.clone().add(to.gaze));const seen=pivot.clone().sub(to.eye).normalize().applyQuaternion(camera.quaternion.clone().invert());
+    assert.ok(seen.distanceTo(at)<1e-4,`${place} from ${up}, ${round}: ${seen.toArray()}`);assert.ok(Math.abs(to.eye.distanceTo(pivot)-30)<1e-9);
+  }
+});

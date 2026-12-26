@@ -7,11 +7,12 @@ import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 
 /** One manual camera: default drag orbits, RMB looks in place, WASD moves horizontally (faster the higher the eye),
- * arrows rotate the head, Q/E (or F/R) lower/raise, Shift boosts and Alt gives precision (speeds, start and stop: WorldCameraSpeed.ts). C1: the wheel zooms
- * toward/away from the point under the cursor without turning the view (stopping at the ground, never re-tilting),
- * out to the edge of the map; B1: a click (or tap) on the ground or a thing makes that point the pivot and the view turns
- * to it without the eye moving; B2: arrows and right-drag turn the head over the fixed pivot (LOOK_MODEL); Home/H shows
- * everything. B2a: the pivot (what the ring shows, what orbit and zoom turn around) is this module's own state;
+ * arrows rotate the head, Q/E (or F/R) lower/raise, Shift boosts and Alt gives precision (speeds, start and stop: WorldCameraSpeed.ts).
+ * #10949, what you press is what you turn round: the point under a press (or a tap) is the pivot at once, and neither the eye nor
+ * the view moves; a drag turns the eye round it and keeps it at its place on the screen, horizon level. C1: the wheel zooms
+ * toward/away from the first thing under the cursor, which becomes the pivot, without turning the view (stopping NEAR_LIMIT
+ * before it and at the ground, never re-tilting), out to the edge of the map; B2: arrows and right-drag turn the head over the
+ * fixed pivot (LOOK_MODEL); Home/H shows everything. B2a: the pivot (what the ring shows, what orbit and zoom turn around) is this module's own state;
  * controls.target is kept equal to it, and an outside re-frame of controls.target is adopted as the new pivot.
  * Deliberate movement takes over from Follow/Broadcast at the same eye and gaze.
  * Orbit gestures in Follow keep the tracked Soul centred. Presentation only. */
@@ -40,44 +41,50 @@ export type RtsOptions = {
   /** C1: Home or H: back to the overview ("see everything"). */
   home?: () => void;
 };
-const FLY_SECONDS = .8, MARKER_SECONDS = .9, REANCHOR_IDLE = .25;
+const FLY_SECONDS = .8, MARKER_SECONDS = .9;
 /** C1 zoom. One wheel notch (100 px) moves the eye ZOOM_PER_PIXEL*100 ≈ 12% of the way toward (or away from) the point
- * under the cursor, eased over ~ZOOM_EASE s; a trackpad pinch (ctrl+wheel) counts 10x per pixel like OrbitControls. With
- * ZOOM_TO_CURSOR false the wheel zooms along the view axis toward the pivot instead. */
-export const ZOOM_PER_PIXEL = .0012, ZOOM_EASE = .08, ZOOM_TO_CURSOR = true;
+ * under the cursor, eased over ~ZOOM_EASE s; a trackpad pinch (ctrl+wheel) counts 10x per pixel like OrbitControls. */
+export const ZOOM_PER_PIXEL = .0012, ZOOM_EASE = .08;
 /** C1: the nearest the eye comes to its pivot; the farthest is the map's half-size × FAR_PER_RADIUS (320 m at least, MANUAL_FAR_LIMIT at most). */
 export const NEAR_LIMIT = 2, FAR_PER_RADIUS = 2.5;
-/** C1: a click waits out the double-click window before it sets its pivot (a double-click only flies). */
+/** A thing's card waits out the double-click window before it opens (WorldHover.ts). The pivot doesn't wait. */
 export const CLICK_PIVOT_DELAY_MS = 300;
-/** B1: where a click on `point` leaves the camera: the pivot becomes the point and the eye stays where it is, lifted only
- * when it is less than `minHeight` above the point. The view then turns to the pivot over LOOK_BLEND_SECONDS. */
-export function clickPivotPose(eye:THREE.Vector3,point:THREE.Vector3,minHeight=1):{eye:THREE.Vector3;pivot:THREE.Vector3}{
-  const e=eye.clone();if(e.y<point.y+minHeight)e.y=point.y+minHeight;
-  return {pivot:point.clone(),eye:e};
-}
 /** B2 / Q1 (Gene, open): what arrows and right-drag do over the fixed pivot. 'head' (default): the head turns in place by a
- * {yaw, pitch} offset over the gaze at the pivot, and the next orbit or zoom eases it back onto the pivot over
- * LOOK_BLEND_SECONDS. 'orbit': the eye orbits the pivot (orbitEye). Both keep the pivot and the ring where they are; switching
+ * {yaw, pitch} offset over the gaze at the pivot. 'orbit': the eye orbits the pivot (orbitEye). Both keep the pivot and the ring where they are; switching
  * is this constant (turnHead reads it). */
 export type LookModel = 'head' | 'orbit';
 export const LOOK_MODEL: LookModel = 'head';
-export const LOOK_BLEND_SECONDS = .3;
 /** Radians: + yaw turns right, + pitch tilts up, relative to the gaze from the eye at the pivot. */
 export type HeadLook = { yaw: number; pitch: number };
-const PITCH_LIMIT = Math.PI * .47;
+/** The head turns up or down to PITCH_LIMIT (85°); an orbit may go on to straight above its pivot. */
+const PITCH_LIMIT = Math.PI * .47, STRAIGHT = Math.PI * .4999;
 const yawOf = (d: THREE.Vector3) => Math.atan2(d.x, -d.z), pitchOf = (d: THREE.Vector3) => Math.asin(Math.max(-1, Math.min(1, d.y)));
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const gazeFrom = (yaw: number, pitch: number) => new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
 function toPivot(eye: THREE.Vector3, pivot: THREE.Vector3) { const d = pivot.clone().sub(eye); return d.lengthSq() < 1e-12 ? new THREE.Vector3(0, 0, -1) : d.normalize(); }
-/** B2: the unit gaze of an eye at `eye` looking at `pivot` with head offset `look` (total pitch within ±85°). */
+/** B2: the unit gaze of an eye at `eye` looking at `pivot` with head offset `look` (short of straight up or down). */
 export function headGaze(eye: THREE.Vector3, pivot: THREE.Vector3, look: HeadLook): THREE.Vector3 {
   const d = toPivot(eye, pivot);
-  return gazeFrom(yawOf(d) + look.yaw, Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitchOf(d) + look.pitch)));
+  return gazeFrom(yawOf(d) + look.yaw, Math.max(-STRAIGHT, Math.min(STRAIGHT, pitchOf(d) + look.pitch)));
 }
 /** B2: the head offset at which an eye looking at `pivot` sees along `gaze` (headGaze's inverse). */
 export function lookFor(eye: THREE.Vector3, pivot: THREE.Vector3, gaze: THREE.Vector3): HeadLook {
   const d = toPivot(eye, pivot), g = gaze.clone().normalize();
   return { yaw: wrap(yawOf(g) - yawOf(d)), pitch: pitchOf(g) - pitchOf(d) };
+}
+/** #10949: the level gaze with which an eye at `eye` sees `pivot` in the direction `place` of its own frame (x right, y up, -z
+ * ahead), so at the same place on the screen. Where that gaze would pass straight up or down, the eye stops there on its way
+ * round the pivot, at the same distance. */
+export function holdPlace(eye: THREE.Vector3, pivot: THREE.Vector3, place: THREE.Vector3): { eye: THREE.Vector3; gaze: THREE.Vector3 } {
+  const d = toPivot(eye, pivot), r = Math.hypot(place.y, place.z), up = Math.atan2(place.y, -place.z);
+  if (r < 1e-6) return { eye: eye.clone(), gaze: d };
+  const rise = Math.asin(Math.max(-1, Math.min(1, d.y / r))), held = Math.max(-STRAIGHT + Math.max(0, up), Math.min(STRAIGHT + Math.min(0, up), rise));
+  const at = eye.clone(), yaw = yawOf(d) - Math.atan2(place.x, r * Math.cos(held));
+  if (held !== rise || Math.abs(d.y) > r) {
+    const y = r * Math.sin(held), flat = Math.sqrt(1 - y * y), side = yawOf(d);
+    at.copy(pivot).addScaledVector(new THREE.Vector3(Math.sin(side) * flat, y, -Math.cos(side) * flat), -eye.distanceTo(pivot));
+  }
+  return { eye: at, gaze: gazeFrom(yaw, held - up) };
 }
 /** Q1's alternative ('orbit'): the eye turned about the fixed pivot so the gaze turns by yaw/pitch, same distance; the gaze
  * stays between straight down (85°) and level. */
@@ -145,26 +152,26 @@ export class WorldRtsCamera {
   private manualInput=false;
   private dragging = false;
   private markerAge = Infinity;
-  private idle = Infinity;
-  private moved = false;
   private flight: { fromT: THREE.Vector3; toT: THREE.Vector3; fromP: THREE.Vector3; toP: THREE.Vector3; t: number; seconds?: number } | null = null;
   /** C1 zoom still to apply (natural log of the eye-pivot distance factor; + is out) and the point it scales about. */
   private zoomLog = 0;
   private zoomAt: { x: number; y: number } | null = null;
   private zoomAnchor: THREE.Vector3 | null = null;
-  private pendingClick: ReturnType<typeof setTimeout> | null = null;
+  /** #10949: a press on Broadcast's picture (the drag that takes it over turns round that point), and whether the last press set the pivot. */
+  private pressed: { x: number; y: number } | null = null;
+  private pressSet = false;
   private listeners: [EventTarget, string, EventListener, AddEventListenerOptions?][] = [];
   private ring: THREE.Mesh;
   private dot: THREE.Mesh;
   private material = new THREE.MeshBasicMaterial({ color: '#fff3c4', transparent: true, opacity: 0, depthTest: false, side: THREE.DoubleSide });
   private boundControls: OrbitControls | null = null;
-  private dragFrom: THREE.Vector3 | null = null;
   /** B2a: the pivot; `written` is the eye and controls.target as this module last left them (to tell an outside re-frame). */
   readonly pivot = new THREE.Vector3();
   private written: { eye: THREE.Vector3; target: THREE.Vector3 } | null = null;
-  /** B2: the head offset over the gaze at the pivot, and its blend back to zero. */
+  /** B2: the head offset over the gaze at the pivot. */
   private look: HeadLook = { yaw: 0, pitch: 0 };
-  private lookBlend: { from: HeadLook; t: number } | null = null;
+  /** #10949: the direction of a chosen pivot in the camera's own frame, where the view holds it (holdPlace); null: the head was turned, or the view is on its pivot. */
+  private place: THREE.Vector3 | null = null;
   /** #891 touch Free camera (touch/WorldTouchFree.ts): the stick's deflection, metres still to rise, whether a finger is
    * down (one take-over per gesture, as the right button keeps), and when a double-tap last flew. */
   private stick = { forward: 0, right: 0 };
@@ -182,9 +189,8 @@ export class WorldRtsCamera {
   private aimed = false;
   private touchHeld = false;
   private touchFlewAt = -Infinity;
-  private onStart = () => { this.dragging = true; this.markerAge = 0; this.dragFrom = this.boundControls?.target.clone() ?? null; this.startLookBlend(); };
-  /** CAMERA-PIVOT: only a gesture that moved the pivot (pan, cursor zoom) re-anchors it; a pure orbit keeps the chosen point. */
-  private onEnd = () => { const t = this.boundControls?.target; this.dragging = false; this.idle = 0; this.moved = !this.dragFrom || !t || t.distanceToSquared(this.dragFrom) > 1e-6; this.dragFrom = null; };
+  private onStart = () => { this.dragging = true; this.markerAge = 0; };
+  private onEnd = () => { this.dragging = false; };
   private onChange = () => { if (this.dragging) this.markerAge = 0; };
 
   private canvas: HTMLCanvasElement;
@@ -212,7 +218,7 @@ export class WorldRtsCamera {
         if((e.code==='Home'||e.code==='KeyH')&&!e.altKey&&!e.shiftKey&&this.o.home&&ours(e)&&this.enabledNow()!==false&&this.o.mode()!=='follow'){
           e.preventDefault();this.clearInput();this.o.home();return;}
         if (!ours(e) || !manualCameraKeys.has(e.code) || this.enabledNow() === false) return;
-        e.preventDefault(); this.keys.add(e.code);this.flight=null;this.stopZoom();this.cancelClick();
+        e.preventDefault(); this.keys.add(e.code);this.flight=null;this.stopZoom();
       });
       listen(win, 'keyup', (e: KeyboardEvent) => { this.keys.delete(e.code); });
       listen(win, 'blur', () => this.clearInput());
@@ -220,7 +226,8 @@ export class WorldRtsCamera {
     listen(canvas,'blur',()=>this.clearInput());
     listen(doc,'visibilitychange',()=>{if(doc.hidden)this.clearInput();});
     listen(canvas,'pointerdown',(e:PointerEvent)=>{
-      this.flight=null;this.stopZoom();this.cancelClick();if(e.button!==2||this.enabledNow()===false)return;
+      this.flight=null;this.stopZoom();this.pressed=null;this.pressSet=false;if(this.enabledNow()===false)return;
+      if(e.button!==2){if(e.pointerType!=='touch')this.press(e.clientX,e.clientY);return;}
       this.rightHeld=true;this.rightPointer=e.pointerId;this.lookPoint={x:e.clientX,y:e.clientY};
       canvas.focus({preventScroll:true});canvas.setPointerCapture?.(e.pointerId);
       e.preventDefault();e.stopImmediatePropagation();
@@ -231,7 +238,7 @@ export class WorldRtsCamera {
       if(dx||dy){this.startManualInput();this.turnHead(dx*.004,-dy*.004);this.markerAge=0;}
       e.preventDefault();e.stopImmediatePropagation();
     },{capture:true});
-    const endLook=(e:PointerEvent)=>{if(e.pointerId===this.rightPointer){this.releaseLook();this.manualInput=false;}};
+    const endLook=(e:PointerEvent)=>{this.pressed=null;if(e.pointerId===this.rightPointer){this.releaseLook();this.manualInput=false;}};
     listen(doc,'pointerup',endLook);listen(canvas,'pointercancel',endLook);
     listen(canvas,'lostpointercapture',endLook);
     listen(canvas, 'contextmenu', (e: Event) => e.preventDefault());
@@ -239,31 +246,30 @@ export class WorldRtsCamera {
     // turned the view at shallow angles (zoomToCursor re-aims below 20°) and stopped at 320 m. Follow keeps OrbitControls'
     // 2.4–40 m zoom; Free camera keeps WorldNavigation's; touch pinch stays OrbitControls'.
     listen(canvas, 'wheel', (e: WheelEvent) => {
-      this.cancelClick();
       const mode = this.o.mode();
       if (this.enabledNow() === false || mode === 'follow') return;
       e.preventDefault(); e.stopImmediatePropagation();
       if (mode !== 'manual') this.o.takeOver();
-      this.flight = null; this.startLookBlend();
+      this.flight = null;
       const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1) * (e.ctrlKey ? 10 : 1);
       if (!Number.isFinite(px) || !px) return;
       if (!this.zoomAt || Math.hypot(e.clientX - this.zoomAt.x, e.clientY - this.zoomAt.y) > 3) { this.zoomAt = { x: e.clientX, y: e.clientY }; this.zoomAnchor = null; }
       this.zoomLog = Math.max(-3, Math.min(3, this.zoomLog + Math.max(-.35, Math.min(.35, px * ZOOM_PER_PIXEL))));
-      this.markerAge = 0; this.idle = 0; this.moved = true;
+      this.markerAge = 0;
     }, { capture: true, passive: false });
-    listen(canvas, 'dblclick', (e: MouseEvent) => { this.cancelClick(); if (performance.now() - this.touchFlewAt < TOUCH_DBLCLICK_MS) return; this.flyToPointer(e); });
+    listen(canvas, 'dblclick', (e: MouseEvent) => { if (performance.now() - this.touchFlewAt < TOUCH_DBLCLICK_MS) return; this.flyToPointer(e); });
   }
   private releaseLook(){
     const id=this.rightPointer;this.rightHeld=false;this.rightPointer=null;this.lookPoint=null;
     if(id!==null&&this.canvas.hasPointerCapture?.(id))this.canvas.releasePointerCapture(id);
   }
-  private clearInput(){this.keys.clear();this.releaseLook();this.manualInput=false;this.flight=null;this.stopZoom();this.cancelClick();this.stick={forward:0,right:0};this.riseBy=0;this.glide.stop();}
+  private clearInput(){this.keys.clear();this.releaseLook();this.manualInput=false;this.flight=null;this.stopZoom();this.pressed=null;this.stick={forward:0,right:0};this.riseBy=0;this.glide.stop();}
   /** #891: touch drives your camera only (Follow and Broadcast keep OrbitControls' touch mapping). */
   private touchable(){return this.enabledNow()!==false&&this.o.mode()==='manual';}
   /** #891: the floating stick's deflection, forward/right in -1..1; WASD's path moves the eye (and pivot) each frame. */
   setStick(forward:number,right:number){
     this.stick={forward:unit(forward),right:unit(right)};
-    if(this.walking){this.flight=null;this.stopZoom();this.cancelClick();}
+    if(this.walking){this.flight=null;this.stopZoom();}
   }
   /** #891: the stick is deflected (walking, or the long-press auto-walk). */
   get walking(){return !!(this.stick.forward||this.stick.right);}
@@ -272,11 +278,11 @@ export class WorldRtsCamera {
   /** #891: one-finger look, as right-drag: the head turns over the fixed pivot. */
   touchLook(dx:number,dy:number){
     if(!this.touchable()||(!dx&&!dy))return;
-    this.flight=null;this.cancelClick();this.startManualInput();this.turnHead(dx*.004,-dy*.004);this.markerAge=0;
+    this.flight=null;this.startManualInput();this.turnHead(dx*.004,-dy*.004);this.markerAge=0;
   }
   /** #891: a finished touch look keeps where you look: the pivot moves onto the gaze (the ground under the screen centre,
    * else the point along the gaze at the old distance) and the head offset becomes zero, so the next pinch or orbit does not
-   * swing the view back. The eye and the view do not move. (Desktop right-drag keeps LOOK_MODEL's blend back.) */
+   * swing the view back. The eye and the view do not move. */
   touchLookEnd(){
     if(!this.touchable()||!this.lookActive())return;
     const c=this.adopt();this.camera.updateMatrixWorld();
@@ -290,29 +296,28 @@ export class WorldRtsCamera {
       let lo=NEAR_LIMIT,hi=t;for(let i=0;i<20;i++){const m=(lo+hi)/2;if(ok(m))lo=m;else hi=m;}t=lo;
     }
     this.pivot.copy(eye).addScaledVector(gaze,t);
-    this.look={yaw:0,pitch:0};this.lookBlend=null;this.write(c);this.camera.up.set(0,1,0);this.camera.lookAt(this.pivot);this.moved=false;
+    this.look={yaw:0,pitch:0};this.place=null;this.write(c);this.camera.up.set(0,1,0);this.camera.lookAt(this.pivot);
   }
   /** #891: two-finger vertical drag (pixels, + down) rises or lowers the eye on the next frame, as Q/E. */
   touchRise(dy:number){
     if(!this.touchable()||!Number.isFinite(dy)||!dy)return;
-    this.flight=null;this.cancelClick();
+    this.flight=null;
     const scale=this.riseScale();this.riseBy=Math.max(-4*scale,Math.min(4*scale,this.riseBy-dy*RISE_PER_PIXEL*scale));
   }
   /** #891: pinch, as the wheel: zoom toward the point between the fingers (fixed from the gesture's start). */
   touchPinch(x:number,y:number,ratio:number,start:boolean){
     if(!this.touchable()||!Number.isFinite(ratio)||ratio<=0||ratio===1)return;
-    this.flight=null;this.cancelClick();this.startLookBlend();
+    this.flight=null;
     if(start||!this.zoomAt){this.zoomAt={x,y};this.zoomAnchor=null;}
     this.zoomLog=Math.max(-3,Math.min(3,this.zoomLog-Math.log(ratio)*PINCH_GAIN));
-    this.markerAge=0;this.idle=0;this.moved=true;
+    this.markerAge=0;
   }
   /** #891: our own double-tap (iOS Safari does not fire dblclick reliably): fly there, as a double-click. */
   touchFly(x:number,y:number){
     if(!this.touchable())return;
-    this.cancelClick();this.touchFlewAt=performance.now();this.flyToPointer({clientX:x,clientY:y});
+    this.touchFlewAt=performance.now();this.flyToPointer({clientX:x,clientY:y});
   }
   private stopZoom(){this.zoomLog=0;this.zoomAnchor=null;this.zoomAt=null;}
-  private cancelClick(){if(this.pendingClick!==null){clearTimeout(this.pendingClick);this.pendingClick=null;}}
   /** C1: the far zoom limit for this world. */
   farLimit(){return farLimit(this.o.extent?.());}
   private pointerRay(x:number,y:number){
@@ -328,25 +333,43 @@ export class WorldRtsCamera {
     const g = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
     return g && ray.ray.origin.distanceTo(g) < far ? g : null;
   }
-  /** C1 + B1: a plain click or tap (LiveWorld calls this after its own selection): after the double-click window, the
-   * clicked world point (raycast hit on a thing, else the drawn ground, else y = 0) becomes the pivot; the eye stays
-   * (clickPivotPose) and the view turns onto the pivot over LOOK_BLEND_SECONDS; later orbit and zoom turn around it.
+  /** A plain click or tap (LiveWorld calls this after its own selection). A press has set its pivot already; a tap sets it here.
    * Manual camera only: Follow and Broadcast ignore it. */
   clickPivot(e:{clientX:number;clientY:number;pointerType?:string}){
-    this.cancelClick();
-    if(this.enabledNow()===false||this.o.mode()!=='manual')return;
-    const {clientX:x,clientY:y}=e;
-    this.pendingClick=setTimeout(()=>{
-      this.pendingClick=null;if(this.enabledNow()===false||this.o.mode()!=='manual'||this.dragging||this.rightHeld||this.keys.size)return;
-      const point=this.pickPoint(x,y);if(!point||point.distanceTo(this.camera.position)<1)return;
-      const c=this.adopt(),gaze=this.camera.getWorldDirection(new THREE.Vector3()),to=clickPivotPose(this.camera.position,point);
-      this.flight=null;this.camera.position.copy(to.eye);this.pivot.copy(to.pivot);this.write(c);
-      this.look=lookFor(to.eye,to.pivot,gaze);this.startLookBlend();this.applyLook();this.markerAge=0;this.moved=false;
-    },CLICK_PIVOT_DELAY_MS);
+    const set=this.pressSet;this.pressSet=false;
+    if(!set&&this.enabledNow()!==false&&this.o.mode()==='manual')this.pivotAt(e.clientX,e.clientY);
+  }
+  /** #10949: a mouse press. On Broadcast's picture it waits for the drag that takes the camera (update). */
+  private press(x:number,y:number){
+    const mode=this.o.mode();if(mode==='broadcast')this.pressed={x,y};
+    if(mode==='manual'){this.pivotAt(x,y);this.pressSet=true;}
+  }
+  /** #10949: the first thing under the pointer becomes the pivot; the eye and the view stay. */
+  private pivotAt(x:number,y:number){this.adopt();this.holdView();this.choosePivot(this.withinReach(this.pickPoint(x,y),x,y));this.markerAge=0;}
+  private choosePivot(point:THREE.Vector3){
+    const c=this.adopt();this.stopGlide(c);c.zoomToCursor=false;  // a middle-drag dollies along the line to the pivot, which stays at its place
+    this.pivot.copy(point);this.write(c);this.keepView();
+  }
+  /** What is left of an earlier drag's damping does not turn the view round a new pivot. */
+  private stopGlide(c:OrbitControls){
+    if(!c.enableDamping)return;const {position,quaternion}=this.camera,p=position.clone(),q=quaternion.clone();
+    c.enableDamping=false;c.update();c.enableDamping=true;position.copy(p);quaternion.copy(q);
+  }
+  /** The view as it is now, as the head offset over the pivot, and the pivot's place in it. */
+  private keepView(){
+    this.camera.updateMatrixWorld();const eye=this.camera.position;
+    this.look=lookFor(eye,this.pivot,this.camera.getWorldDirection(new THREE.Vector3()));
+    this.place=toPivot(eye,this.pivot).applyQuaternion(this.camera.quaternion.clone().invert());
+  }
+  /** `p` when it is within the zoom's limits, else a point on the pointer's ray: over the sky or past the far limit as far out as
+   * the pivot was, and never nearer than NEAR_LIMIT (OrbitControls would push the eye back from it). */
+  private withinReach(p:THREE.Vector3|null,x:number,y:number){
+    const eye=this.camera.position,far=this.farLimit(),d=p?p.distanceTo(eye):Infinity;if(p&&d>=NEAR_LIMIT&&d<=far)return p;
+    const ray=this.pointerRay(x,y).ray;return ray.origin.clone().addScaledVector(ray.direction,d<NEAR_LIMIT?NEAR_LIMIT:Math.max(NEAR_LIMIT,Math.min(far,eye.distanceTo(this.pivot))));
   }
   /** Discard an old orbit gesture/damping once, before direct eye-relative controls. */
   private startManualInput(){
-    if(!this.manualInput){this.o.takeOver();this.manualInput=true;this.dragging=false;this.moved=false;this.flight=null;}
+    if(!this.manualInput){this.o.takeOver();this.manualInput=true;this.dragging=false;this.flight=null;}
     return this.bind();
   }
   private enabledNow() { return this.o.enabled ? this.o.enabled() : true; }
@@ -355,8 +378,8 @@ export class WorldRtsCamera {
    * pan, a boundary push) keep it. */
   private adopt() {
     const c = this.bind(), w = this.written;
-    if (!w || !c.target.equals(w.target)) {
-      if (!w || toPivot(w.eye, w.target).angleTo(toPivot(this.camera.position, c.target)) > 1e-4) { this.look = { yaw: 0, pitch: 0 }; this.lookBlend = null; this.aimed = true; }
+    if (!w || c.target.distanceTo(w.target) > 1e-6) {  // OrbitControls rounds its target anew
+      if (!w || toPivot(w.eye, w.target).angleTo(toPivot(this.camera.position, c.target)) > 1e-4) { this.look = { yaw: 0, pitch: 0 }; this.place = null; this.aimed = true; }
       this.pivot.copy(c.target); this.write(c);
     }
     return c;
@@ -367,24 +390,22 @@ export class WorldRtsCamera {
     if (this.written) { this.written.eye.copy(this.camera.position); this.written.target.copy(this.pivot); }
     else this.written = { eye: this.camera.position.clone(), target: this.pivot.clone() };
   }
-  private lookActive() { return !!(this.look.yaw || this.look.pitch || this.lookBlend); }
+  private lookActive() { return !!(this.look.yaw || this.look.pitch); }
   /** B2: an arrow or right-drag turn. The pivot never moves. */
   private turnHead(yaw: number, pitch: number) {
     if (!yaw && !pitch) return;
-    const c = this.adopt();
+    const c = this.adopt(); this.place = null;
     if (LOOK_MODEL === 'orbit') { this.camera.position.copy(orbitEye(this.camera.position, this.pivot, yaw, pitch)); this.write(c); if (!this.applyLook()) this.camera.lookAt(this.pivot); return; }
-    const base = pitchOf(toPivot(this.camera.position, this.pivot));
-    this.look = { yaw: wrap(this.look.yaw + yaw), pitch: Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, base + this.look.pitch + pitch)) - base };
-    this.lookBlend = null; this.applyLook();
+    const base = pitchOf(toPivot(this.camera.position, this.pivot)), limit = Math.max(PITCH_LIMIT, Math.abs(base + this.look.pitch));
+    this.look = { yaw: wrap(this.look.yaw + yaw), pitch: Math.max(-limit, Math.min(limit, base + this.look.pitch + pitch)) - base };
+    this.applyLook();
   }
-  /** B2: the next orbit or zoom eases the head back onto the pivot (also a click's re-aim). */
-  private startLookBlend() { if (this.look.yaw || this.look.pitch) this.lookBlend = { from: { ...this.look }, t: 0 }; }
-  private stepLook(dt: number) {
-    const b = this.lookBlend; if (!b) return false;
-    b.t = Math.min(1, b.t + dt / LOOK_BLEND_SECONDS); const k = 1 - b.t * b.t * (3 - 2 * b.t);
-    this.look = { yaw: b.from.yaw * k, pitch: b.from.pitch * k };
-    if (b.t >= 1) { this.look = { yaw: 0, pitch: 0 }; this.lookBlend = null; this.camera.up.set(0, 1, 0); this.camera.lookAt(this.pivot); }
-    return true;
+  /** #10949: whatever moved the eye, a chosen pivot stays at its place on the screen, horizon level. OrbitControls aims the camera
+   * at the pivot itself, in its update() and in every pointermove between two frames: before the view is read, it is held anew. */
+  private holdView() {
+    if (!this.place) return;
+    const eye = this.camera.position, held = holdPlace(eye, this.pivot, this.place);
+    eye.copy(held.eye); this.look = lookFor(eye, this.pivot, held.gaze); this.applyLook();
   }
   /** Orient the camera: the gaze at the pivot turned by the head offset, level horizon. False when there is no offset. */
   private applyLook() {
@@ -392,17 +413,19 @@ export class WorldRtsCamera {
     const eye = this.camera.position; this.camera.up.set(0, 1, 0); this.camera.lookAt(eye.clone().add(headGaze(eye, this.pivot, this.look)));
     this.camera.updateMatrixWorld(); return true;
   }
-  /** B2: per frame after controls.update() (which aims the camera at controls.target): re-apply the head offset. */
-  afterControls() { if (this.o.mode() === 'manual' && this.enabledNow() !== false) this.applyLook(); }
+  /** B2: per frame after controls.update() (which aims the camera at controls.target, and may have panned it): hold the
+   * chosen pivot at its place and re-apply the head offset. */
+  afterControls() { if (this.o.mode() === 'manual' && this.enabledNow() !== false) { this.adopt(); this.holdView(); this.applyLook(); } }
   /** After update(), the page raised the eye by `metres` to keep it off the ground. The pivot rises by the same, so the view
-   * keeps its pitch and heading: only the viewer's own look turns it. A view held on its pivot (a left-drag orbit, a flight, a
-   * framing from outside) stays on it instead. False: not this camera's frame, or its target is somebody else's. */
+   * keeps its pitch and heading: only the viewer's own look turns it. A pivot the viewer chose stays where it is in the world (the view
+   * keeps too). In a left-drag orbit, a flight or a framing from outside the view keeps to its pivot instead. False: not this camera's frame, or its target is somebody else's. */
   raised(metres: number): boolean {
     const w = this.written, eye = this.camera.position;
     if (this.o.mode() !== 'manual' || this.enabledNow() === false || !w || this.o.controls().target.distanceTo(w.target) > 1e-6) return false;  // OrbitControls rounds its target anew
     const orbited = Math.hypot(eye.x - w.eye.x, eye.y - metres - w.eye.y, eye.z - w.eye.z) > 1e-5;
-    if (this.moving || !this.aimed && !orbited) this.pivot.y += metres;
-    else { this.camera.up.set(0, 1, 0); this.camera.lookAt(this.pivot); this.applyLook(); }
+    if (this.moving || !this.aimed && !orbited && !this.place) this.pivot.y += metres;
+    else if (!this.aimed && !orbited) this.keepView();
+    else { this.camera.up.set(0, 1, 0); this.camera.lookAt(this.pivot); this.holdView(); this.applyLook(); }
     this.write(this.bind()); return true;
   }
   /** Diagnostics/tests: the current head offset. */
@@ -412,6 +435,7 @@ export class WorldRtsCamera {
     const c = this.o.controls();
     if (c === this.boundControls) return c;
     this.boundControls?.removeEventListener('start', this.onStart); this.boundControls?.removeEventListener('end', this.onEnd); this.boundControls?.removeEventListener('change', this.onChange);
+    this.dragging = false;  // a drag on the old one never says its end
     c.addEventListener('start', this.onStart); c.addEventListener('end', this.onEnd); c.addEventListener('change', this.onChange);
     this.boundControls = c; return c;
   }
@@ -442,17 +466,23 @@ export class WorldRtsCamera {
     const half=Math.max(.05,Math.min(vfov,hfov)/2),radius=Number.isFinite(boundingRadius)?Math.max(.1,boundingRadius):1;
     this.flyTo(center,Math.max(6,radius/Math.sin(half)*1.15));
   }
+  /** A flight leaves along the view: the pivot moves onto the gaze, at its distance, and the head offset is gone. */
+  private leaveAlongGaze(){
+    const c=this.adopt(),eye=this.camera.position,d=eye.distanceTo(this.pivot);this.holdView();
+    if(this.lookActive()){this.pivot.copy(eye).addScaledVector(this.camera.getWorldDirection(new THREE.Vector3()),d);this.write(c);}
+    this.look={yaw:0,pitch:0};this.place=null;
+  }
   /** #7925: to this eye, looking at `target` (place-shot.ts); `cut`: there at once (an eye under a roof or in a room is
    *  never glided to through it). */
   flyToShot(eye:THREE.Vector3,target:THREE.Vector3,cut=false){
-    this.adopt();this.look={yaw:0,pitch:0};this.lookBlend=null;
+    this.leaveAlongGaze();
     this.flight={fromT:cut?target.clone():this.pivot.clone(),toT:target.clone(),fromP:cut?eye.clone():this.camera.position.clone(),toP:eye.clone(),t:0};this.markerAge=0;
   }
   /** #8151: your camera to `point` from `cameraDistance`, at the same angle (God Mode's flights: a fresh build, a ticket's
    *  Go there). Its own pivot moves with it, so the gaze ends on the point. */
   takeAndFlyTo(point:THREE.Vector3,cameraDistance:number){this.o.takeOver();this.flyTo(point,cameraDistance);}
   flyTo(point: THREE.Vector3,cameraDistance?:number) {
-    this.adopt();const offset = this.camera.position.clone().sub(this.pivot);this.look={yaw:0,pitch:0};this.lookBlend=null;
+    this.leaveAlongGaze();const offset = this.camera.position.clone().sub(this.pivot);
     const distance=cameraDistance!==undefined&&Number.isFinite(cameraDistance)?Math.max(6,cameraDistance):Math.min(16,Math.max(6,offset.length()));
     if(offset.lengthSq()<1e-6)offset.set(1,.7,1);
     offset.setLength(distance);
@@ -466,7 +496,9 @@ export class WorldRtsCamera {
     if(this.leftAt!==null)this.lifted+=this.camera.position.y-this.leftAt;
     this.aimed=!!this.flight;const mode=this.o.mode();let c=this.adopt();const pivot=this.pivot;
     let changed = false;
-    if (mode !== 'manual' && this.lookActive()) { this.look = { yaw: 0, pitch: 0 }; this.lookBlend = null; }
+    if (mode !== 'manual') { if (this.lookActive() || this.place) { this.look = { yaw: 0, pitch: 0 }; this.place = null; } }
+    else if (this.pressed && this.enabledNow() !== false) { const at = this.pressed; this.pressed = null; this.pivotAt(at.x, at.y); }  // the drag took Broadcast over
+    else this.holdView();
     if (this.flight) {
       const f = this.flight; f.t = Math.min(1, f.t + dt / (f.seconds ?? FLY_SECONDS)); const k = f.t * f.t * (3 - 2 * f.t);
       pivot.lerpVectors(f.fromT, f.toT, k); this.camera.position.lerpVectors(f.fromP, f.toP, k); this.camera.lookAt(pivot);
@@ -490,15 +522,9 @@ export class WorldRtsCamera {
       const delta=forward.multiplyScalar(movement.forward).addScaledVector(right,movement.right);delta.y=movement.up;
       this.camera.position.add(delta);pivot.add(delta);this.write(c);
       this.turnHead(turn.yaw,turn.pitch);
-      this.markerAge=0;this.idle=0;this.moved=false;changed=true;
-    }else{this.idle+=dt;if(!this.rightHeld&&!this.touchHeld)this.manualInput=false;}
+      this.markerAge=0;changed=true;
+    }else{if(!this.rightHeld&&!this.touchHeld)this.manualInput=false;}
     if(mode==='manual'&&this.enabledNow()!==false&&!this.flight)changed=this.keepPivotInBounds(pivot)||changed;
-    if(mode==='manual')changed=this.stepLook(dt)||changed;
-    // The pivot rule: shortly after any movement, re-anchor the pivot to the ground under the screen centre (once the
-    // head is back on the pivot, so the screen centre is the gaze at it).
-    if (this.moved && !this.dragging && !this.flight && !this.rightHeld && this.idle >= REANCHOR_IDLE && mode === 'manual' && !this.lookActive()) {
-      this.moved = false; this.reanchor();
-    }
     this.markerAge += dt;
     const fade = this.dragging ? 1 : Math.max(0, 1 - this.markerAge / MARKER_SECONDS);
     this.material.opacity = .85 * fade; this.marker.visible = fade > 0 && mode === 'manual';
@@ -535,14 +561,13 @@ export class WorldRtsCamera {
   }
   /** Two-finger rise: 1 near the ground, one more for every RISE_HEIGHT metres. */
   private riseScale(){return 1+Math.max(0,Math.min(SPEED_TOP_HEIGHT,this.camera.position.y-(this.landUnderEye()??0))-CAMERA_GROUND_MARGIN)/RISE_HEIGHT;}
-  /** One frame of the eased wheel zoom: scale eye and pivot about the anchor (the view does not turn). Stops at the
+  /** One frame of the eased wheel zoom: scale the eye's distance to the anchor, the pivot with it (the view does not turn). Stops at the
    * near/far limits and where the eye would come within the ground margin, rather than lifting and re-aiming it. */
   private stepZoom(dt:number,target:THREE.Vector3):boolean{
     let take=Math.abs(this.zoomLog)<1e-3?this.zoomLog:this.zoomLog*(1-Math.exp(-dt/ZOOM_EASE));
     if(!take||!Number.isFinite(take))return false;
-    const eye=this.camera.position,d=eye.distanceTo(target);
+    const anchor=this.zoomAnchorPoint(target),eye=this.camera.position,d=eye.distanceTo(target);
     if(d<1e-6){this.stopZoom();return false;}
-    const anchor=this.zoomAnchorPoint(target);
     const far=this.farLimit();
     if(take>0&&d*Math.exp(take)>far){take=Math.max(0,Math.log(far/d));this.zoomLog=take;}
     if(take<0&&d*Math.exp(take)<NEAR_LIMIT){take=Math.min(0,Math.log(NEAR_LIMIT/d));this.zoomLog=take;}
@@ -560,20 +585,12 @@ export class WorldRtsCamera {
     this.zoomLog-=take;if(Math.abs(this.zoomLog)<1e-4)this.stopZoom();
     if(!take)return false;
     target.sub(anchor).multiplyScalar(Math.exp(take)).add(anchor);eye.copy(next);this.camera.updateMatrixWorld();
-    this.markerAge=0;this.idle=0;this.moved=true;return true;
+    this.markerAge=0;return true;
   }
-  /** The zoom's fixed point: the ground under the cursor (ZOOM_TO_CURSOR), else the pivot along the view axis;
-   * over the sky, the point on the cursor ray as far out as the pivot. */
+  /** The zoom's fixed point: the first thing under the cursor (withinReach), which becomes the pivot. */
   private zoomAnchorPoint(target:THREE.Vector3):THREE.Vector3{
-    if(this.zoomAnchor)return this.zoomAnchor;
-    const eye=this.camera.position,d=eye.distanceTo(target);let p:THREE.Vector3|null=null;
-    if(ZOOM_TO_CURSOR&&this.zoomAt&&typeof this.canvas.getBoundingClientRect==='function'){
-      this.camera.updateMatrixWorld();const ray=this.pointerRay(this.zoomAt.x,this.zoomAt.y).ray;
-      const scene=this.o.scene();p=scene?cameraGround.along(scene,ray.origin,ray.direction,Math.max(600,d*3)):null;
-      if(!p){const g=ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),new THREE.Vector3());if(g&&g.distanceTo(eye)<Math.max(600,d*3))p=g;}
-      p??=ray.origin.clone().addScaledVector(ray.direction,d);
-    }
-    return this.zoomAnchor=p??target.clone();
+    if(!this.zoomAnchor){if(this.zoomAt)this.pivotAt(this.zoomAt.x,this.zoomAt.y);this.zoomAnchor=target.clone();}
+    return this.zoomAnchor;
   }
   /** A lost-camera guard: pan/WASD/zoom keep the eye within one far-zoom limit (farLimit, 320-1,400 m) of the map's
    * ground rectangle; the pivot moves with it. #660: it used to clamp the pivot 60 m (or a quarter map) out, an invisible
@@ -602,7 +619,7 @@ export class WorldRtsCamera {
   }
   release(){this.clearInput();this.flight=null;}
   dispose() {
-    this.clearInput();this.cancelClick();
+    this.clearInput();
     for (const [t, name, cb, opt] of this.listeners) t.removeEventListener(name, cb, opt);
     this.listeners = [];
     this.boundControls?.removeEventListener('start', this.onStart); this.boundControls?.removeEventListener('end', this.onEnd); this.boundControls?.removeEventListener('change', this.onChange);
