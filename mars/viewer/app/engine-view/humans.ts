@@ -709,6 +709,8 @@ export const REST_ACTS = new Set(['idle', 'reach', 'operate', 'rps']);
  *  stand-in (AGENTS.md, drawing follows the world's contacts): the world publishes the move's contact and phase times but
  *  no second point, so this offset places it; it moves only on the world's times and replaces no world fact. */
 export const SECOND: readonly [number, number, number] = [-.08, .24, .02];
+/** #10973: how far before the body, for each metre down, a hand is held towards a point at the feet that it cannot reach (30 degrees). */
+const DOWN_OUT = Math.tan(Math.PI / 6);
 /** Activities in which the body covers ground on its feet (walk.ts: `ex.gait ?? 'walk'`, wading). Idle variety fades out
  *  with the Walk weight's ease at a walk start; the onset clock restarts only from a full stride (take-replay restAge). */
 export const GAIT_ACTS = new Set(['walk', 'wade', 'jog', 'run']);
@@ -2164,8 +2166,14 @@ export class HumanViews {
         // above only where the world names no point.
         const target = press.at ? V().set(press.at[0],press.at[1],press.at[2]) : shoulder.clone().add(offset);
         // #10973: a point its kind declares: a hand that cannot get there is held out towards it, as far as the arm goes, and a
-        // slide or a tug goes on from there as it does with no point named (SECOND)
-        if (press.at && press.declared) target.sub(shoulder).clampLength(0,armLen(arm)*.98).add(shoulder).addScaledVector(_fwd,SECOND[0]*along).addScaledVector(_right,(left?-1:1)*SECOND[1]*along).addScaledVector(UP,SECOND[2]*along);
+        // slide or a tug goes on from there as it does with no point named (SECOND). One at the feet is pointed at DOWN_OUT before
+        // the body (a listed stand-in, while nobody bends for a press): an arm that hung by the side would show nothing.
+        if (press.at && press.declared) {
+          target.sub(shoulder);
+          const reach = armLen(arm)*.98, down = -target.y, flat = Math.hypot(target.x,target.z);
+          if (target.length() > reach && down > 0 && flat < down*DOWN_OUT) { target.y = 0; target.addScaledVector(_fwd,.05).normalize().multiplyScalar(down*DOWN_OUT); target.y = -down; }
+          target.clampLength(0,reach).add(shoulder).addScaledVector(_fwd,SECOND[0]*along).addScaledVector(_right,(left?-1:1)*SECOND[1]*along).addScaledVector(UP,SECOND[2]*along);
+        }
         const pole = arm.lower.getWorldPosition(V()).sub(shoulder.clone().add(from).multiplyScalar(.5));
         pole.lerp(V().copy(_right).multiplyScalar(left?-.6:.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2),k);
         // #10973: and it swings about the shoulder on the way, forward past the body, for a straight line to a high point would fold it

@@ -74,7 +74,8 @@ test('production rig press is continuous, uses its recorded free hand and retain
   for(const far of [[4,.75,1],[3.2,.05,1.2],[2.05,.02,1.2],[2.5,2.6,1.1],[2.7,1.9,1.3]] as [number,number,number][]){
     let was=pressAt(-1/60,far),most=0;for(let age=0;age<=1;age+=1/60){const now=pressAt(age,far);most=Math.max(most,delta(was,now));assert.ok(delta(was,now)<.25,`bounded towards ${far} at ${age}: ${delta(was,now)}`);assert.deepEqual(now.root.toArray(),[2,0,1]);was=now;}
     console.log('towards',far,'most a frame (m)',most);const a=pressAt(.25,far).bones.arms.find(x=>x.side==='right')!,to=far.map((x,k)=>x-a.shoulder[k]),out=a.palm.map((x,k)=>x-a.shoulder[k]),n=Math.hypot(...to),m=Math.hypot(...out);
-    assert.ok(to.reduce((t,x,k)=>t+x*out[k],0)/n/m>.995,`the arm points at ${far}`);assert.ok(m>.9*a.len&&m<=a.len*1.001,`stretched out, no longer than it is: ${m} of ${a.len}`);
+    if(far[1]===.02)assert.ok(Math.abs(Math.hypot(out[0],out[2])/-out[1]-Math.tan(Math.PI/6))<.05&&out[0]>.2,`at the feet: held out before the body, not hanging: ${out}`);
+    else assert.ok(to.reduce((t,x,k)=>t+x*out[k],0)/n/m>.995,`the arm points at ${far}`);assert.ok(m>.9*a.len&&m<=a.len*1.001,`stretched out, no longer than it is: ${m} of ${a.len}`);
   }
   views.clear();setHumanGround(null);
 });
