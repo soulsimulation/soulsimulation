@@ -46,6 +46,18 @@ test('creatures: gait roles present (legs swing, heads nod, wings flap, tails wa
   }
 });
 
+test('#10998: a looks table finds its part and its field in the picture it is for, and a bowl has its food', () => {
+  const tabled = kit.filter((d) => (d.make as { args: { looks_table?: unknown } }).args.looks_table);
+  for (const d of tabled) {
+    const { shapes, looks_table } = (d.make as { args: { shapes: { role?: string }[]; looks_table: { part?: string; field?: string }[] } }).args;
+    for (const r of looks_table) {
+      assert.ok(shapes.some((s) => s.role === r.part), `${d.name}: no part ${r.part}`);
+      assert.ok(r.field && d.state?.[r.field], `${d.name}: no field ${r.field}`);
+    }
+  }
+  for (const n of ['bowl', 'stove', 'fridge', 'sink', 'see-saw']) assert.ok(tabled.some((d) => d.name === `core-${n}`), `core-${n} has its kind's table`);
+});
+
 test('the library replaces the base kit placeholders (same names) and keeps their slots', () => {
   const byName = new Map(CORE_KIT.map((d) => [d.name, d]));
   for (const n of ['bench', 'table', 'chair', 'tree', 'rock', 'bowl', 'lamp-post', 'fountain']) {
