@@ -1,6 +1,7 @@
 // P7f: one arrival camera for the poster, LiveWorld and the broadcast's first shot (arrival-shot.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { worldArrivalPose } from './arrival-shot.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
 import { entryWorldSouls, godTourViews } from './world-env.ts';
@@ -63,4 +64,14 @@ test('PERF-ARRIVAL (#1481): the landmark scan reads the same views through groun
   const a = godTourViews({ model: model() }, (x, z) => baked.sample(x, z)), b = godTourViews({ model: model() }, (x, z) => peeked.peek(x, z));
   assert.deepEqual(b, a);
   assert.ok(baked.cachedTiles > 0, 'the scan touches terrain'); assert.equal(peeked.cachedTiles, 0, 'peek baked nothing');
+});
+
+test('the page\'s first part does not carry the opening camera: LiveWorld hands it to the layer as soon as it has one (#10759)', () => {
+  const seen = new Set<string>(), walk = (file: URL) => {
+    if (seen.has(file.pathname) || !existsSync(file)) return; seen.add(file.pathname);
+    for (const m of readFileSync(file, 'utf8').matchAll(/^(?:import|export)\s+(?!type\b)(?:[^'"\n]*?\sfrom\s*)?['"](\.[^'"]+\.ts)['"]/gm)) walk(new URL(m[1], file));
+  };
+  walk(new URL('./early-entry.ts', import.meta.url)); const names = [...seen].map((f) => f.slice(f.lastIndexOf('/') + 1));
+  assert.ok(names.includes('WorldEntityLayer.ts') && names.includes('entity-arrival.ts') && names.length > 60, `${names.length} files`); assert.ok(!names.includes('arrival-shot.ts'));
+  assert.match(readFileSync(new URL('./LiveWorld.tsx', import.meta.url), 'utf8'), /const entityLayer=early\?\.layer\?\?new WorldEntityLayer\(apiPath\);entityLayer\.opensOn=worldArrivalPose;/);
 });

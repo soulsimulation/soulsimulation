@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:fallen_house",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "What is left of a small house: broken walls, no roof, sand on the floor.",
+    "ruin": "ruin",
+    "ruins": "ruins",
+    "collapsed_house": "collapsed house",
+    "broken_house": "broken house",
+    "abandoned_house": "abandoned house"
+  },
+  "card": { "text": "card", "category": "ruin", "synonyms": ["ruins", "collapsed_house", "broken_house", "abandoned_house"] }
+}

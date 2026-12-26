@@ -13,6 +13,7 @@ import { heldEntriesAt, bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REAC
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
+import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { facingAt, facingKey, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
@@ -27,6 +28,7 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { holdClimbFrom, isLadderClimb, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
+import { holdOf, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { KIND_BOUNDS, KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { rowOnOutline } from '../gen-mesh/on-outline.ts';
 import { localIsoAt } from './source/sky-record.ts';
@@ -88,7 +90,7 @@ type Pointer = { newest: number | null; newestTo: number | null; period: number;
   /** #8089: the reader's direct asks so far (part-ask.ts). */
   asks?: { asked: number; early: number; fallbacks: number; looks: number; lateTurns: number } };
 type Msg = { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'snapshot'; s: { nodes: NodeRec[]; removed: string[] } } | { t: 'error'; message: string } | { t: 'format'; format: number }
-  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg };
+  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg } | { t: 'early'; e: Change };
 
 /** N14: the def of a cabin a seat that moves with its cabin is drawn in (WorldRideCars, by LiveWorld). */
 export const CABIN = 'ride-cabin';
@@ -179,6 +181,11 @@ const KEEP_CHUNKS_US = 12_000_000;
  *  every look checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,
  *  twice a second for each of 24 chunks.) One with a number that is none stays as it is: the page drops it, as before. */
 const kept = (chunk: RecordedChunk): RecordedChunk => (ownMadeChunk(chunk) as RecordedChunk | null) ?? chunk;
+/** Which hand slot `slot` of a body is, as its look names its hands. */
+const handIn = (look: Record<string, unknown> | undefined, slot: number | null | undefined): 'left' | 'right' | undefined => {
+  const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | undefined)?.nativeResources?.find((x) => x[1] === 2 && x[2] === slot)?.[0];
+  return r === 'souls:hand-left' ? 'left' : r === 'souls:hand-right' ? 'right' : undefined;
+};
 export class V2Bridge {
   readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, originLooks: 0, lateTurns: 0, speech: [], conversations: [], ticker: [], world: null };
   private readonly nodes = new NodeTree();
@@ -243,6 +250,9 @@ export class V2Bridge {
   /** #8088: called with `view.takes` each time it is replaced, inside the `receive` that did it, so the page's frame loop
    *  has a chunk when it is made, not at its next 200 ms look. Set before `start`; cleared by `stop`. */
   onTakes: ((takes: V2View['takes']) => void) | null = null;
+  /** Called when a part of the stream has been taken in (look-clock.ts): the page looks at it then, not at its next turn
+   *  by the clock. Cleared by `stop`. */
+  onPart: (() => void) | null = null;
   /** K4: the page's entity id for a thing, given its `origin` and where it was placed (world metres): the layer's thing
    *  of that id, else the one standing there (a world whose page scenery was made apart from its engine world has its
    *  own ids); undefined while the page cannot say. Unset: the origin. */
@@ -292,10 +302,12 @@ export class V2Bridge {
   /** The world's body catalogue (its `bodies` rows), so each body is drawn in the look the v2 world gives it. */
   looks(bodies: readonly CatalogueBody[]): void { this.catalogue = new Map(bodies.map((b) => [b.hash, b])); }
 
-  stop(): void { this.onTakes = null; this.worker?.terminate(); this.worker = null; setSeatTurns(null); setMovedBodies(null); }
+  stop(): void { this.onTakes = null; this.onPart = null; this.worker?.terminate(); this.worker = null; setSeatTurns(null); setMovedBodies(null); }
 
   /** #6359: tells the reader the page has been hidden a while (it reads nothing), or is shown again (it reads at once). */
   hidden(flag: boolean): void { this.worker?.postMessage({ hidden: flag }); }
+  /** The world has carried out an edit of this page's creator, with its log entries up to `to` (source/early-rows.ts). */
+  edited(to: number): void { this.worker?.postMessage({ edited: to }); }
 
   /** #10197: a large world's ground as it comes (source/far-ground.ts): its sheets, the squares asked for with `wantGround`,
    *  and what is late. What came before the page listens is kept for it, in order. */
@@ -311,6 +323,7 @@ export class V2Bridge {
   receive(m: Msg): void {
     if (m.t === 'error') { this.view.error = m.message; return; }
     if (m.t === 'ground') { if (this.onGround) this.onGround(m.g); else this.groundCame.push(m.g); return; }
+    if (m.t === 'early') { this.onPart?.(); return; } // what it changes, those who draw it have (use-v2-souls.ts); it is looked at now
     if (m.t === 'out-of-step') { this.view.outOfStep = m.waits ? 'waits' : 'anew'; return; }
     if (m.t === 'catching') { this.view.catching = { behind: m.behind, said: (this.view.catching?.said ?? 0) + 1 }; return; }
     // #4535: the worker posts this at each try at a baseline it cannot read; a reload refused (one a minute ago for the
@@ -412,6 +425,7 @@ export class V2Bridge {
     delete this.view.catching;
     delete this.view.outOfStep;
     this.publish('part');
+    this.onPart?.();
   }
 
   /** `defer`: a body's record that changes its frame or slot ('frame'), or any place ('walk'), is returned, to be
@@ -586,12 +600,16 @@ export class V2Bridge {
   }
 
   /** #8364: where a hand holds thing `id` so that the thing does not move as it goes into or out of the hand, world mm
-   *  `[x, z, y]` at time `t`: the grip its kind declares (its one `grip` point, else its origin) where the thing is, less
-   *  where the world has it in the hand (`inHand`, µm in the body's frame, turned as the body `holder` is). */
-  private gripAt(id: string, holder: string, inHand: [number, number, number], t: number): [number, number, number] | null {
+   *  `[x, z, y]` at time `t`: the grip its kind declares (its one `grip` point) where the thing is, less
+   *  where the world has it in the hand (`inHand`, µm in the body's frame, turned as the body `holder` is). One held on both
+   *  sides, or by its middle: where the hand of `slot` has it (held-hold.ts, as the picture in the hand). */
+  private gripAt(id: string, holder: string, inHand: [number, number, number], t: number, slot: number | null | undefined): [number, number, number] | null {
     const n = this.nodes.get(id), b = this.world(holder, 0, t);
     if (!n || !b) return null;
-    const grips = [...this.pointsOf(n.kind).values()].filter((p) => p.role === 'grip'), g = grips.length === 1 ? grips[0].at : [0, 0, 0];
+    const grips = [...this.pointsOf(n.kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / 1000, p.at[1] / 1000, p.at[2] / 1000]);
+    const size = this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]), [w, h, d] = (size ?? []).map((v) => v / 1000);
+    const hold = holdOf(grips, size && { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] }), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
+    const g = (hold.pair && hand ? hold.pair[hand === 'left' ? 0 : 1] : hold.grip).map((v) => v * 1000);
     const at = this.worldMm(id, [g[0] * 1000, g[1] * 1000, g[2] * 1000], t), off = rotate(b.q, inHand);
     return at ? [at[0] - off[0] / 1000, at[1] - off[2] / 1000, at[2] - off[1] / 1000] : null;
   }
@@ -610,12 +628,12 @@ export class V2Bridge {
       if (!c.pose || (n && isBody(n))) continue;
       const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
-      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: this.gripAt(c.node, to, c.pose.pos, c.at) });
+      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot) });
       if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: null, inHand: n!.pos });
       if (!steps || !n) continue;
       this.nodes.set(c.node, { ...n, ...c.pose });
       if (from === to) continue;
-      if (from) { out.at(-1)!.touch = this.gripAt(c.node, from, n.pos, c.at); this.letGo(c.node, c.at); }
+      if (from) { out.at(-1)!.touch = this.gripAt(c.node, from, n.pos, c.at, n.slot); this.letGo(c.node, c.at); }
       if (to) { this.heldBy.set(c.node, to); inTime(this.tracks.get(to)!.held, { at: c.at, prop: propOf(n.kind) }); }
       this.observeHeld(c.at);
     }
@@ -627,7 +645,7 @@ export class V2Bridge {
   private reach(changes: readonly HandChange[]): void {
     for (const h of changes) {
       const t = this.tracks.get(h.body);
-      const touch = h.touch ?? (h.inHand && this.gripAt(h.node, h.body, h.inHand, h.at));
+      const touch = h.touch ?? (h.inHand && this.gripAt(h.node, h.body, h.inHand, h.at, h.slot));
       if (!t || !touch) continue;
       const g = reachAt(h.at, touch, h.slot);
       addGesture(t.gestures, g);
@@ -982,13 +1000,9 @@ export class V2Bridge {
       const heading = w ? -2 * Math.atan2(w.q[2], w.q[0]) : 0;
       const { entity, soul, look, size } = keptLook(t, id, n, family, this.catalogue, () => ({ entity: entityOf(id), soul: soulIdOf(n.soul ?? id) }));
       // #8364: a reach is on the hand whose slot the world handed the thing into or out of, as the body's hands name it
-      const handIn = (slot: number) => {
-        const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | undefined)?.nativeResources?.find((x) => x[1] === 2 && x[2] === slot)?.[0];
-        return r === 'souls:hand-left' ? 'left' : r === 'souls:hand-right' ? 'right' : undefined;
-      };
       for (const g of t.gestures) {
-        if (g.slot !== undefined && !g.hand) { const hand = handIn(g.slot); if (hand) g.hand = hand; }
-        if (g.juggle?.slot !== undefined) g.juggle.hand = handIn(g.juggle.slot) ?? g.juggle.hand;
+        if (g.slot !== undefined && !g.hand) { const hand = handIn(look, g.slot); if (hand) g.hand = hand; }
+        if (g.juggle?.slot !== undefined) g.juggle.hand = handIn(look, g.juggle.slot) ?? g.juggle.hand;
       }
       out.push({ node: id, entity, soul, name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });

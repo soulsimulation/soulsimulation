@@ -712,24 +712,42 @@ fn reach(tree: &Tree, gh: Handle, h: Handle) -> Result<Option<[i64; 4]>, String>
         .map(|x| [x.pos.x, x.pos.z, x.pos.x, x.pos.z]))
 }
 
+/// Some tiles of a terrain, each by its (tx, tz).
+pub type Tiles = BTreeSet<(i64, i64)>;
+
 /// The children of the open ground `ground` of `tree` that stand on one of the tiles `on` of its terrain, `side` µm a side
 /// (#10541): by their geometry, close about it ([`reaches`]), and by the line or the outline that a path or an area lies
 /// along, which need hold no floor; by their origin where they have none of these. What only touches a tile's edge does
 /// not stand on it.
-pub fn standing_on(
+pub fn standing_on(tree: &Tree, ground: Id, on: (i64, &Tiles)) -> Result<Vec<Id>, String> {
+    let all = stands_where(tree, ground, on, &|_| true)?;
+    Ok(all.into_iter().map(|(id, _)| id).collect())
+}
+
+/// [`standing_on`] among the things that `of` says, each with those of the tiles that it stands on.
+pub fn stands_where(
     tree: &Tree,
     ground: Id,
-    (side, on): (i64, &BTreeSet<(i64, i64)>),
-) -> Result<Vec<Id>, String> {
+    (side, on): (i64, &Tiles),
+    of: &dyn Fn(Id) -> bool,
+) -> Result<Vec<(Id, Tiles)>, String> {
     let gh = tree.handle(ground).ok_or("no such ground")?;
     let tiles = |from: i64, to: i64| {
         let first = from.div_euclid(side);
         first..=(to - 1).div_euclid(side).max(first)
     };
-    let meets =
-        |b: &[i64; 4]| tiles(b[0], b[2]).any(|i| tiles(b[1], b[3]).any(|j| on.contains(&(i, j))));
+    let meets = |b: &[i64; 4]| {
+        let all = tiles(b[0], b[2]);
+        let (from, to) = (b[1], b[3]);
+        all.flat_map(move |i| tiles(from, to).map(move |j| (i, j)))
+            .filter(|tile| on.contains(tile))
+    };
     let mut out = Vec::new();
     for &c in tree.children(gh).unwrap_or(&[]) {
+        let n = tree.node(c).ok_or("a node that is gone")?;
+        if !of(n.id()) {
+            continue;
+        }
         let mut scene = Scene::of_child(tree, gh, c, None)?;
         let mut boxes = Vec::new();
         for f in scene.footprints.drain(..).chain(scene.covers.drain(..)) {
@@ -738,7 +756,6 @@ pub fn standing_on(
         // A place's outline is asked itself.
         scene.areas.clear();
         boxes.extend(reaches(&scene));
-        let n = tree.node(c).ok_or("a node that is gone")?;
         let has = |f: u64| n.fields().get(&f);
         if let Some(ring) = has(F_OUTLINE) {
             no_farther(&ring_mm(ring)?, &mut boxes);
@@ -753,8 +770,9 @@ pub fn standing_on(
             let at = xform_to(tree, c, gh).ok().map(|x| [x.pos.x, x.pos.z]);
             boxes.extend(at.map(|[x, z]| [x, z, x, z]));
         }
-        if boxes.iter().any(meets) {
-            out.push(n.id());
+        let under: Tiles = boxes.iter().flat_map(meets).collect();
+        if !under.is_empty() {
+            out.push((n.id(), under));
         }
     }
     Ok(out)

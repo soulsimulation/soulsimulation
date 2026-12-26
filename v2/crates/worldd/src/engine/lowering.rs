@@ -957,9 +957,10 @@ impl Engine {
     }
 
     /// #9665: whether another place is to be looked for now for crew `a`'s load, which somebody stops on its way down:
-    /// after a second of that, then ever more seldom. Only for a break-off's load, level, that one person still holds:
-    /// two who hold it, or the one who asked for it to be put here, can act themselves. One load begins to look at a tick
-    /// and one goes on, its last place judged: another that is due looks at the next tick.
+    /// after a second of that, then ever more seldom. Only for a break-off's load, level, that one person still holds or
+    /// that is out of everybody's hands (#9142): two who hold it, or the one who asked for it to be put here, can act
+    /// themselves. One load begins to look at a tick and one goes on, its last place judged: another that is due looks at
+    /// the next tick.
     pub(super) fn elsewhere_due(&mut self, tree: &Tree, a: Id, now: Micros) -> bool {
         use sim::activity::carry::Phase;
         let Some(carry) = self.carries.get(&a) else {
@@ -974,7 +975,8 @@ impl Engine {
             return false;
         };
         let one = super::holds_on(tree, a).is_some_and(|x| {
-            x.load == carry.board && x.phase == grips::CARRY && x.holds.len() == 1
+            x.load == carry.board
+                && (x.phase == grips::RELEASED || x.phase == grips::CARRY && x.holds.len() == 1)
         });
         if !one || self.departures.rests_for(a) {
             return false;
@@ -1002,8 +1004,8 @@ impl Engine {
     }
 
     /// #9665: looks for another place for crew `a`'s load from where it hangs, as `in_way` keep it from the one it goes
-    /// to: judged as the first was ([`Engine::place_beside`]), and within the reach of the one who holds it. Whether it
-    /// goes there from now on. If not, it still goes to the place it had, as soon as that is clear.
+    /// to: judged as the first was ([`Engine::place_beside`]), within the reach of the one who holds it unless they let
+    /// go of it as it sets off ([`Engine::out_of_hands`]). Whether it goes there from now on. If not, it still goes to the place it had, as soon as that is clear.
     pub(super) fn look_elsewhere(
         &mut self,
         c: &Controller,
@@ -1068,6 +1070,7 @@ impl Engine {
         };
         let written = plan.log.parts.drain(..).flatten();
         self.activities.stream.extend(written);
+        let gone = self.out_of_hands(c, tree, &plan, None);
         self.carries.insert(a, plan);
         self.elsewhere.remove(&a);
         self.landing_waits.remove(&a);
@@ -1080,6 +1083,9 @@ impl Engine {
             (self.activities).carry_track(tree, a, load, "souls:set-down", times, Some(why), world)
         {
             eprintln!("worldd: the way to another place was not said: {e}");
+        }
+        if gone {
+            super::let_go(&mut self.activities, tree, a, world);
         }
         true
     }

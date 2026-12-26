@@ -101,6 +101,12 @@ const bakeOf = (e: Entity) => m.bake(defOf(e), e.params ?? {}, e.seed ?? 0, e.sh
 /** #6715: the width of a thing laid along a line, metres: its shape's own, else its params' (a footpath, pier, bridge, river
  *  or hedge keeps it there), so the import writes it as the line's width (field 17) and its named line place has it. */
 const lineWidth = (e: Entity): number | undefined => e.shape?.width ?? (e.shape?.path && typeof e.params?.width === 'number' ? e.params.width : undefined);
+/** #4932: how a way that is a road is driven, as the engine reads it (`replica/src/road.rs`): `[2]` both ways, `[1]` only as its
+ *  line runs, and a second number, 1, where one keeps to the left. */
+const roadOf = (e: Entity): number[] | undefined => {
+  const ways = { both: 2, along: 1 }[String(e.params?.drive ?? '')];
+  return e.shape?.path && ways ? [ways, ...(e.params?.side === 'left' ? [1] : [])] : undefined;
+};
 // Each thing's slots numbered as the entry it goes by numbers them (with.ts `slotNumbers`): the engine's seat `n` is the
 // thing's own slot `n`. Its entry: its map row's (a backup's, or the template's `--map`), else its kind's own name as
 // the loader keys entries (`core:<name>` and `eden:eden_<name>` as `eden:<name>`, import-eden's `kind_name`).
@@ -195,7 +201,7 @@ for (const e of m.entities.values()) {
   const captured = Object.fromEntries(Object.entries({ ...Object.fromEntries(Object.entries((d.state ?? {}) as Record<string, { default?: unknown }>).map(([k, f]) => [k, f?.default])), ...(e.state ?? {}) })
     .filter(([k, v]) => typeof v === 'boolean' || (typeof v === 'number' && Number.isSafeInteger(v)) || (typeof v === 'string' && listed(k, v))));
   if (Object.keys(captured).length) rec.state = captured;
-  if (e.shape) rec.shape = { ...(e.shape.path ? { path: e.shape.path.map(pt) } : {}), ...(e.shape.area ? { area: e.shape.area.map(pt) } : {}), ...(lineWidth(e) !== undefined ? { width: mm(lineWidth(e)!) } : {}) };
+  if (e.shape) rec.shape = { ...(e.shape.path ? { path: e.shape.path.map(pt) } : {}), ...(e.shape.area ? { area: e.shape.area.map(pt) } : {}), ...(lineWidth(e) !== undefined ? { width: mm(lineWidth(e)!) } : {}), ...(roadOf(e) ? { road: roadOf(e) } : {}) };
   const geo = isWorldShape ? ((v: number) => mm(v)) : S, G = isWorldShape ? pt : P;
   // Only a solid or surface thing's colliders block, as today's engine bridge takes them (engine-bridge.ts): scenery
   // (decor) is walked through, so a decor mesh's bounds (verdelis-eden's dome glass) never fill the ground under it.

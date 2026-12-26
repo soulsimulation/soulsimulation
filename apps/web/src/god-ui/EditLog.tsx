@@ -1,15 +1,16 @@
 // #5006 row 14: God Mode's edit log on a world the new engine runs. The creator's edits, newest first, a page at a time
 // ("Earlier"), read from the world's public event index in its history export (v2-engine/edit-log.ts). That index keeps
 // silent on a closed container, so the edits the world still keeps for undo are asked of the world too, on the creator's
-// own socket (#8862, v2-engine/kept-edits.ts), and put in their place. Who: "You" for this creator's grant, else "Another creator". What: the edit's words, naming things as
-// the page's stream shows them. When: world time ago. The first page is read again every REFRESH_MS while God Mode is
+// own socket (#8862, v2-engine/kept-edits.ts), and put in their place. Who: "You" for this creator's grant, "An operator
+// of this site" (one of its edits that stands has an Undo here, for the panel's takes back this creator's own), else
+// "Another creator". What: the edit's words, naming things as the page's stream shows them. When: world time ago. The first page is read again every REFRESH_MS while God Mode is
 // open and no earlier page has been asked for (the world writes its open day's index at most every 5 s). GodPanel loads
 // this module when the creator opens God Mode on such a world, so a visitor loads none of it.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { decode as cbor } from 'cborg';
 import { editPage, editWords, fetchGet, type Edit, type EditRow } from '../v2-engine/edit-log.ts';
 import { buildNodes } from '../v2-engine/creator-build.ts';
-import { closedWords, emptyWords, IN_CLOSED, inClosed, lineKey, toldWords, withKept, type KeptEdit, type Line } from '../v2-engine/kept-edits.ts';
+import { closedWords, emptyWords, IN_CLOSED, inClosed, lineKey, toldWords, undoOf, whoWords, withKept, type KeptEdit, type Line } from '../v2-engine/kept-edits.ts';
 import { v2HistoryBase } from '../v2-engine/history.ts';
 import { ago } from './GodModal.tsx';
 
@@ -23,13 +24,16 @@ const worldNowUs = () => {
 /** The edits the world still keeps for undo back to a world time, or null when it does not tell them (`V2Creator.kept`). */
 type Kept = (from: number) => Promise<KeptEdit[] | null>;
 
+/** Undoes the kept edit of that number (`V2Creator.undo`), and says what it took back. */
+type Undo = (first: number) => Promise<string>;
+
 /** The log, when the page reads this world's history export (history.ts `v2HistoryBase`); else nothing. */
-export function EditLog({ grant, kept }: { grant: string | null; kept: Kept }) {
+export function EditLog({ grant, kept, undo }: { grant: string | null; kept: Kept; undo: Undo }) {
   const base = v2HistoryBase();
-  return base ? <EditList base={base} grant={grant} kept={kept} /> : null;
+  return base ? <EditList base={base} grant={grant} kept={kept} undo={undo} /> : null;
 }
 
-function EditList({ base, grant, kept }: { base: string; grant: string | null; kept: Kept }) {
+function EditList({ base, grant, kept, undo }: { base: string; grant: string | null; kept: Kept; undo: Undo }) {
   const [edits, setEdits] = useState<Edit[] | null>(null);
   const [own, setOwn] = useState<KeptEdit[] | null>(null);
   const ask = useRef(kept); ask.current = kept;
@@ -58,6 +62,13 @@ function EditList({ base, grant, kept }: { base: string; grant: string | null; k
     catch { setError('The earlier edits could not be read. Try again.'); }
     finally { setBusy(false); }
   };
+  const [turning, setTurning] = useState<number | null>(null), [note, setNote] = useState('');
+  const turn = async (first: number) => {
+    setTurning(first); setNote('');
+    try { setNote(await undo(first)); const o = await ask.current(before ?? 0).catch(() => null); if (o) setOwn(o); }
+    catch (e) { setNote((e as Error).message); }
+    finally { setTurning(null); }
+  };
   const me = grant?.replace(/^creator-/, '') ?? null, nodes = buildNodes(), nowMs = worldNowUs() / 1000;
   const shown = edits && own ? withKept(edits, own, before) : edits as Line[] | null;
   return <section className="gm-more gm-edits" data-edit-log={shown?.length ?? ''} aria-label="Edits, newest first">
@@ -67,11 +78,14 @@ function EditList({ base, grant, kept }: { base: string; grant: string | null; k
       {shown.map((e) => <li key={lineKey(e)} data-edit-at={e.at}>
         <span className="gm-edit-what">{e.told ? toldWords(e.told, nodes) : editWords(e, nodes)}
           {e.told && inClosed(e.told.kept) && <span className="gm-edit-closed" data-edit-closed="1">{IN_CLOSED}</span>}</span>
-        <span className="gm-edit-meta"><span>{e.creator === me ? 'You' : 'Another creator'}</span>
+        <span className="gm-edit-meta">{undoOf(e) !== null && <button type="button" className="gm-textbtn" data-undo-edit={undoOf(e)!} disabled={turning !== null}
+          onClick={() => void turn(undoOf(e)!)}>{turning === undoOf(e) ? 'Undoing…' : 'Undo'}</button>}
+          <span>{whoWords(e.creator, me)}</span>
           <span className="gm-when" title={new Date(e.at / 1000).toLocaleString()}>{ago(e.at / 1000, nowMs)}</span></span>
       </li>)}
     </ol>}
     {shown && (own || !!shown.length) && <p className="gm-empty" data-edit-log-own="1">{closedWords(!!own)}</p>}
+    {note && <p className="gm-empty" role="status" data-edit-log-note="1">{note}</p>}
     {error && <p className="gm-error" role="status">{error}</p>}
     {before !== null && <button type="button" className="gm-textbtn gm-edits-earlier" data-edit-log-earlier="1" disabled={busy} onClick={() => void more()}>{busy ? 'Reading…' : 'Earlier'}</button>}
   </section>;

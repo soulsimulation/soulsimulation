@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:soft_ground",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A stretch of ground of another colour, soft at its edge.",
+    "ground": "ground",
+    "painted_ground": "painted ground",
+    "salt_flat": "salt flat",
+    "bare_ground": "bare ground"
+  },
+  "card": { "text": "card", "category": "ground", "synonyms": ["painted_ground", "salt_flat", "bare_ground"] }
+}
