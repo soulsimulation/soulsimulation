@@ -2433,6 +2433,13 @@ pub(crate) fn guard_wide_passes(
             if level && from.is_some() && in_way.is_none() {
                 continue;
             }
+            if back && now.rem_euclid(5_000_000) < 50_000 {
+                eprintln!(
+                    "worldd: NUM way back of {} held: walker {} from {:?} to {:?} level {level} by {:?}",
+                    show(activity), show(w.body), from.map(|p| (p.x / 1000, p.z / 1000)), (w.to.x / 1000, w.to.z / 1000),
+                    in_way.map(|o| (show(o.id), o.pose.position.x / 1000, o.pose.position.z / 1000)),
+                );
+            }
             blocked = Some((*w, level, from, in_way.map(|o| o.id)));
         }
         if blocked.is_none() && back {

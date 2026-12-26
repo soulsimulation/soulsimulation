@@ -6560,6 +6560,12 @@ impl Assembly {
                 }
                 s.refused_return = blocked.map(|why| (since, why));
             }
+            if (s.paused.is_some() || s.blocked.is_some()) && now.rem_euclid(5_000_000) < 50_000 {
+                eprintln!(
+                    "worldd: NUM return of {:?} waits: paused {} by {:?}, blocked {:?}, asides {}, walks {}, explicit {}",
+                    s.part, s.paused.is_some(), s.paused_by, s.blocked.as_ref().map(|b| b.refusal.name), s.asides.len(), s.walks.len(), s.explicit,
+                );
+            }
             let delay = if let Some((last, _)) = &mut s.paused {
                 std::mem::replace(last, now)
             } else if s.blocked.take().is_some() {

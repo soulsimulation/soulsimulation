@@ -5126,6 +5126,18 @@ impl Engine {
         let Some((part, ground, by, ways)) = held else {
             return;
         };
+        if now.rem_euclid(5_000_000) < 50_000 {
+            let m = self.activities.members(parent).unwrap_or_default().iter().find(|m| m.body == by).cloned();
+            eprintln!(
+                "worldd: NUM clear pass for {}: held by {} at {:?}, member {}, free {}, sent already {}, may {:?}, holder {:?}, carried {}, asking {}, moving {:?}, to {:?}, ways {:?}",
+                show(crew), show(by), c.body(by).map(|b| (b.pose.position.x / 1000, b.pose.position.z / 1000)),
+                m.is_some(), free.iter().any(|m| m.body == by), self.step_clears.contains_key(&by),
+                m.as_ref().map(|m| self.may_send(tree, c, (plan, part), m)),
+                self.activities.holder(by).map(show), c.carried(by), b.asking(by), b.moving(by).map(show),
+                step_clear_to(c, &b.town, by, ground, &ways).map(|(p, _)| (p.x / 1000, p.z / 1000)),
+                ways.iter().map(|([a, z], by)| (a.x / 1000, a.z / 1000, z.x / 1000, z.z / 1000, by / 1000)).collect::<Vec<_>>(),
+            );
+        }
         let idle = |m: &&&Member| {
             m.body == by
                 && !self.step_clears.contains_key(&m.body)
@@ -11156,6 +11168,15 @@ impl Engine {
         let c = &b.runner.controller;
         let stale = || refusal("member.work-changed", show(crew));
         if self.working(c, crew, now) || self.kept.contains_key(&crew) {
+            if now.rem_euclid(5_000_000) < 50_000 {
+                eprintln!(
+                    "worldd: NUM {} works: judging {} busy {} taking {} raising {} asm {:?} finishing {} commit {} landing {} riding {} carry {:?} turning {} kept {}",
+                    show(crew), self.judging(crew, now), self.crew_busy(crew), self.taking.contains_key(&crew), self.raising.contains_key(&crew),
+                    self.asm.as_ref().map(|s| (s.busy(crew), s.ready.iter().any(|r| r.activity == crew))),
+                    self.finishing_holds.contains_key(&crew), self.carry_commits.contains_key(&crew), self.carry_landings.contains_key(&crew),
+                    self.riding.iter().any(|(a, _)| *a == crew), self.carries.get(&crew).map(|k| (k.lifting(), k.lowering())), self.turning_crew(c, crew), self.kept.contains_key(&crew),
+                );
+            }
             return Ok(None);
         }
         let parent = member_parent(tree, crew).ok_or_else(stale)?;
