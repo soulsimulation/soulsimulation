@@ -94,6 +94,11 @@ test('#10926: a bus is drawn as driven, its headlamps lit, while somebody sits a
     for (const [k] of slots.entries()) { ws.receive(part([body(k + 1)])); assert.equal(driven(), k === 3, slots[k]); }
     ws.receive(part([], ['b.1']));
     assert.equal(driven(), false, 'gone from the world');
+    // whoever sits at the wheel comes to the page before the bus does, or the bus goes and comes back under them
+    const late = new WorldState(), other = layer([{ id: 'e_bus', def: def.ref } as never]);
+    late.receive(part([body(4)])); late.receive(part([bus]));
+    other.apply(late.diff(other.l, 0));
+    assert.equal(other.l.model.entities.get('e_bus')!.state?.driven, true, 'the driver first, then the bus');
   } finally { delete KIND_SLOTS['eden:open_bus']; }
 });
 

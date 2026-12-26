@@ -471,7 +471,7 @@ export class WorldState {
       const o = this.captured.get(id) ?? this.awaiting.get(id); // one that waits may go again before its turn
       if (!this.keeps(id)) this.remove(id, tick); else if (o) this.leaving.set(id, o);
     }
-    let moves = false;
+    let moves = false, wheel = false;
     const shifted: string[] = [], fresh: string[] = [], begun = this.nodes.size > 0;
     // #8874: back in the world after it left: drawn where the world has it now (`place`), also at its first place, never
     // where the layer last had it
@@ -487,6 +487,7 @@ export class WorldState {
       if (begun && this.captured.has(n.id) && (!before || remade(before, n))) this.later.add(n.id);
       if ((before ? !stays(before, n) : this.returned.has(n.id)) && !isBody(n)) shifted.push(n.id);
       this.nodes.set(n.id, n); this.changed.add(n.id);
+      wheel ||= !before && wheelOf(n.kind) !== null;
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
@@ -498,7 +499,8 @@ export class WorldState {
       if (was === undefined) { this.first.set(n.id, at); this.unchecked.add(n.id); fresh.push(n.id); }
       else if (was !== at || this.moved.has(n.origin) || this.returned.has(n.id)) { this.origins.set(n.id, n.origin); this.ticks.set(n.origin, tick); moves = true; }
     }
-    for (const n of c.nodes) if (isBody(n)) this.sits(n, tick);
+    // whoever sits in a thing may have come to the page before the thing did
+    for (const n of wheel ? this.nodes.values() : c.nodes) if (isBody(n)) this.sits(n, tick);
     // once every frame of this message is in: a thing of the captured world in a hand is not drawn by the layer
     const on = this.ridersOf(shifted, fresh);
     for (const n of on) this.ticks.set(n.origin!, tick);
