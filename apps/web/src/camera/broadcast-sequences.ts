@@ -521,13 +521,15 @@ export class Lens extends Moves {
   /** Indoors: the look drawn last, and the one a turn to a new subject began from. */
   private drawn: Vec3 | null = null; private from: { look: Vec3; at: number } | null = null;
   override reset(): void { super.reset(); this.drawn = this.from = null; }
+  /** Of how many Souls the last frame was (one more or less with no cut: indoors the camera turns, too). */
+  private count = 0;
   /** #6509: a beat that asks a scale and a movement. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
     const { t, pose } = m;
     if (!pose.cut && m.shown! > 0) this.lens ??= m.shown!;
     const sets = pose.cut || this.lens === null;
     if (pose.cut) this.lastCut = t;
-    const opens = m.beat !== this.beat, turns = opens && !sets;
+    const opens = m.beat !== this.beat, turns = (opens || m.souls.length !== this.count) && !sets; this.count = m.souls.length;
     if (opens) { this.beat = m.beat; this.beatAt = t; this.run = null; }
     if (sets && (opens || t - this.beatAt <= MOVES.late && !this.run)) this.begin(m, a);
     const eye: Vec3 = [pose.eye[0], pose.eye[1], pose.eye[2]];
