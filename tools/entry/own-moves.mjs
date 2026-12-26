@@ -110,7 +110,7 @@ function drawingWrong(p, m, us) {
   if (touch) {
     const [, from, to] = touch, start = m.phases.start_up_us, said = d.keys[from].at_permille;
     if (m.effector !== 'hand') return `${p}.keys.${from}.hands: a movement to a point reaches with the hand: "effector": "hand"`;
-    if (d.loop === true) return `${p}.loop: a movement to a point goes there once; what repeats it is the step`;
+    if (d.loop === true) return `${p}.loop: a movement to a point goes there once; write the step again for each time`;
     if (from === 0 || to + 1 === d.keys.length) return `${p}.keys: the hand comes to the point from a key before it and goes on to one after it`;
     if (Math.abs(said * us - start * 1000) * 2 > us) return `${p}.keys.${from}.at_permille: the hand is at the point when start_up_us ends, at ${Math.floor((start * 2000 + us) / (us * 2))}, not at ${said}`;
   }
@@ -135,13 +135,14 @@ export function nearest(n, own) {
 }
 
 /** Every place of an entry that names a movement, in the order the world asks them: `[path of the name, name, path of the
- *  step or role that has it, that step or role, its place among the movements of its role (from 1; 0 for a step's)]`. */
+ *  step or role that has it, that step or role, its place among the movements of its role (from 1; 0 for a step's), what
+ *  the act takes]`. */
 function* namings(entry) {
   for (const f of keysOf(entry.forms)) {
     const form = entry.forms[f];
     if (!isObj(form)) continue;
     const parts = [[`forms.${f}`, form.steps], ...(Array.isArray(form.stages) ? form.stages : []).map((s, i) => [`forms.${f}.stages.${i}`, s?.steps])];
-    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}.move`, s.move, `${p}.steps.${i}`, s, 0];
+    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}.move`, s.move, `${p}.steps.${i}`, s, 0, form.takes];
   }
   for (const r of keysOf(entry.roles)) {
     const role = entry.roles[r], at = `roles.${r}`;
@@ -168,6 +169,9 @@ function inOrderWrong(roles) {
   return null;
 }
 
+/** Whether a step's `at` is a place of the kind's own thing (#11060): a name, or an argument that chooses among them. */
+const ownPlace = (at, takes) => !isObj(at) || at.arg === undefined || (typeof at.arg === 'string' && isObj(takes) && Object.hasOwn(takes, at.arg) && ['part', 'field'].includes(takes[at.arg]?.type));
+
 /** What is wrong with an entry's own movements and with every movement it names, the first thing as `path: why`, or null. */
 export function ownMovesWrong(entry) {
   if (!isObj(entry)) return null;
@@ -178,7 +182,7 @@ export function ownMovesWrong(entry) {
   const wrong = inOrderWrong(entry.roles);
   if (wrong) return wrong;
   const longest = Math.max(0, ...keysOf(entry.roles).map(r => listed(entry.roles[r]).length));
-  for (const [named, n, p, s, nth] of namings(entry)) {
+  for (const [named, n, p, s, nth, takes] of namings(entry)) {
     const role = nth > 0;
     if (typeof n !== 'string') return `${named}: names a movement`;
     const bare = n.replace(/^souls:/, '');
@@ -195,6 +199,9 @@ export function ownMovesWrong(entry) {
     if (role) continue;
     if (s.step !== 'move') return `${named}: only a move step is made with a movement of a world's own`;
     if (goes && s.at === undefined) return `${p}.at: this movement goes to a point of the thing: name it`;
+    // A repeated step is one long record, over which the page lays the keys once: the hand would miss the contact.
+    if (goes && s.for_s !== undefined) return `${p}.for_s: a movement to a point goes there once; write the step again for each time`;
+    if (goes && !ownPlace(s.at, takes)) return `${p}.at: this movement goes to a point of the kind's own thing: name one, or take an argument of type part or field`;
     if (s.at !== undefined && !goes) return `${p}.at: a movement of a world's own is made where the body stands; leave "at" out, say "point" in its keys, or make a common one there (touch, press, stroke)`;
   }
   return null;
