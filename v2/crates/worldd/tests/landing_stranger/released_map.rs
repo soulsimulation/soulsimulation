@@ -475,6 +475,7 @@ fn i9568_a_crews_lift_and_set_down_leave_the_checkers_town_as_a_whole_build_woul
         assert!(std::time::Instant::now() < end, "compared: {health}");
         std::thread::sleep(Duration::from_millis(200));
     }
+    lines.extend(c.process.as_ref().unwrap().lines.try_iter());
     assert!(!lines.iter().any(|l| l.contains("edit-check.town-differs")), "{lines:?}");
     lines.retain(|l| l.contains("edit-check.ground-whole"));
     assert!(

@@ -3,13 +3,17 @@
 //! differs (`worldd: edit-check.town-differs: …`), and the counts in the health's `edit_check`. Nothing is stopped or
 //! mended by it.
 //!
-//! At most one an hour, only after an edit or a load put down has changed the ground since the last, and once none has
-//! come for a while. The checker's thread hands over a copy, which takes it milliseconds; the ground is built whole
-//! and compared on a thread of its own, one body size at a time.
+//! At most one an hour, and only when an edit or a load put down has cut ground, floors or buildings again since the
+//! last, once none has come for a while; a world where nothing is built is never looked at, and one that sleeps has no
+//! process to look with. The checker's thread hands over a copy, which takes it milliseconds; the ground is built whole
+//! and compared on a thread of its own, behind every other thread of the world, one body size at a time. The worlds of
+//! one machine take turns: one looks at a time ([`Turn`]).
 //!
 //! `WORLDD_TOWN_COMPARE_S` sets the seconds between two looks (0: never).
 use crate::measures::EDIT_CHECKS;
 use sim::walk::town::{Town, compared::Kept};
+use std::fs::File;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -20,22 +24,28 @@ const FIRST: Duration = Duration::from_secs(600);
 /// How long the ground must have stood as it is; after twice the time between two looks, none is waited for: where
 /// loads are put down all day it never stands still.
 const STILL: Duration = Duration::from_secs(20);
+/// How soon it asks again while another world of the machine looks.
+const AGAIN: Duration = Duration::from_secs(60);
+/// The file whose lock is the machine's one look, in the folder its worlds share.
+const LOCK: &str = "ground-look.lock";
 
 pub struct Looks {
     from: Instant,
     when: When,
-    /// A look is out, or one panicked: no other is begun.
+    /// A look is out, or none can be taken: no other is begun.
     out: Arc<AtomicBool>,
+    lock: PathBuf,
 }
 
 /// When a look is due, in time since the start.
 struct When {
     every: Duration,
     next: Duration,
-    /// The parts put on the ground as last seen, since when, and at the last look.
+    /// Not asked before this: another world was looking.
+    again: Duration,
+    /// The parts put on the ground as last seen, and since when.
     seen: u64,
     since: Duration,
-    looked: u64,
 }
 
 impl When {
@@ -43,29 +53,58 @@ impl When {
         When {
             every,
             next: FIRST.min(every),
+            again: Duration::ZERO,
             seen: 0,
             since: Duration::ZERO,
-            looked: 0,
         }
     }
 
-    /// Whether a look is due at `now`, `parts` put on the ground so far.
-    fn due(&mut self, now: Duration, parts: u64) -> bool {
+    /// Whether a look is due at `now`, `parts` put on the ground so far; `cut`: some was cut again since the last look.
+    fn due(&mut self, now: Duration, parts: u64, cut: bool) -> bool {
         if parts != self.seen {
             (self.seen, self.since) = (parts, now);
         }
         let still = now - self.since >= STILL.min(self.every);
-        if self.every.is_zero()
-            || parts == self.looked
-            || now < self.next
-            || !(still || now >= self.next + self.every)
-        {
-            return false;
-        }
-        self.looked = parts;
-        self.next = now + self.every;
-        true
+        cut && !self.every.is_zero()
+            && now >= self.next.max(self.again)
+            && (still || now >= self.next + self.every)
     }
+
+    fn begun(&mut self, now: Duration) {
+        self.next = now + self.every;
+    }
+
+    fn put_off(&mut self, now: Duration) {
+        self.again = now + AGAIN.min(self.every);
+    }
+}
+
+/// Whose turn it is among the worlds of this machine.
+enum Turn {
+    /// This world's, as long as the file is open: the system lets go of its lock with it, also when the world ends.
+    Ours(File),
+    Another,
+}
+
+/// Asks for the machine's one look, by the file at `path`.
+fn turn(path: &std::path::Path) -> std::io::Result<Turn> {
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Turn::Ours(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(Turn::Another),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Puts this thread, and those it starts, behind every other of the world. On Linux alone: elsewhere the call means
+/// the whole process.
+fn behind_all_others() {
+    #[cfg(target_os = "linux")]
+    let _ = rustix::process::setpriority_process(None, 19);
 }
 
 impl Default for Looks {
@@ -77,6 +116,9 @@ impl Default for Looks {
             from: Instant::now(),
             when: When::new(every.map_or(EVERY, Duration::from_secs)),
             out: Arc::default(),
+            lock: std::env::var_os("WORLDS_ROOT")
+                .map_or_else(std::env::temp_dir, PathBuf::from)
+                .join(LOCK),
         }
     }
 }
@@ -85,20 +127,37 @@ impl Looks {
     /// The checker's thread, with nothing to do: begins a look at `town`, on which `parts` parts have been put, when
     /// one is due.
     #[allow(clippy::disallowed_methods)] // As in `default`.
-    pub fn idle(&mut self, town: &Town, parts: u64) {
-        if self.out.load(Ordering::Acquire) || !self.when.due(self.from.elapsed(), parts) {
+    pub fn idle(&mut self, town: &mut Town, parts: u64) {
+        let now = self.from.elapsed();
+        if self.out.load(Ordering::Acquire) || !self.when.due(now, parts, town.was_recut()) {
             return;
         }
+        let turn = match turn(&self.lock) {
+            Ok(Turn::Ours(file)) => file,
+            Ok(Turn::Another) => return self.when.put_off(now),
+            Err(e) => {
+                self.out.store(true, Ordering::Release);
+                eprintln!(
+                    "worldd: the edit checker's ground is not compared with one built whole until the next start: \
+                     the lock the machine's worlds take turns by: {e}"
+                );
+                return;
+            }
+        };
+        self.when.begun(now);
+        town.take_recut();
         let kept = town.kept();
         let out = Arc::clone(&self.out);
         out.store(true, Ordering::Release);
         let begun = std::thread::Builder::new()
             .name("town-compare".into())
             .spawn(move || {
+                let _turn = turn;
+                behind_all_others();
                 let look = std::panic::AssertUnwindSafe(|| said(&kept, parts));
                 match std::panic::catch_unwind(look) {
                     Ok(line) => {
-                        line.iter().for_each(|l| eprintln!("{l}"));
+                        eprintln!("{line}");
                         out.store(false, Ordering::Release);
                     }
                     Err(_) => eprintln!(
@@ -113,9 +172,9 @@ impl Looks {
     }
 }
 
-/// Compares, counts it, and gives the line for the log when something differs or the ground could not be built.
+/// Compares, counts it, and gives the line for the log: how long it took, and what differs, where, if anything does.
 #[allow(clippy::disallowed_methods)] // A measure of this process, never in the world.
-pub(crate) fn said(kept: &Kept, parts: u64) -> Option<String> {
+pub(crate) fn said(kept: &Kept, parts: u64) -> String {
     let from = Instant::now();
     let found = kept.differences();
     let ms = u64::try_from(from.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -123,17 +182,24 @@ pub(crate) fn said(kept: &Kept, parts: u64) -> Option<String> {
     EDIT_CHECKS.compared(ms, differs);
     let after = format!("after {parts} parts, compared in {ms} ms");
     match found {
-        Ok(d) => d.first().map(|first| {
+        Ok(d) => {
+            // One that names a place says most.
+            let placed = d.iter().find(|x| x.contains(" at x "));
+            let Some(first) = placed.or(d.first()) else {
+                return format!(
+                    "worldd: edit-check.town-compared: as the ground built whole, {after}"
+                );
+            };
             let first = first.replace('\n', " ");
             format!(
                 "worldd: edit-check.town-differs: {} differences from the ground built whole, {after}; the first: \
                  {first:.300}",
                 d.len()
             )
-        }),
-        Err(e) => Some(format!(
+        }
+        Err(e) => format!(
             "worldd: edit-check.town-differs: the ground could not be built whole, {after}: {e:.300}"
-        )),
+        ),
     }
 }
 
@@ -142,24 +208,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_look_waits_for_a_change_a_still_while_and_the_hour() {
+    fn a_look_waits_for_ground_cut_again_a_still_while_and_the_hour() {
         let s = Duration::from_secs;
         let mut w = When::new(EVERY);
-        assert!(!w.due(s(700), 0), "nothing was changed");
-        assert!(!w.due(s(701), 3), "just changed");
-        assert!(!w.due(s(715), 4), "changed again");
-        assert!(!w.due(s(734), 4));
-        assert!(w.due(s(735), 4), "still for 20 s");
-        assert!(!w.due(s(736), 4), "looked at");
-        assert!(!w.due(s(4_000), 5), "within the hour");
-        assert!(w.due(s(4_335), 5));
-        for t in 4_336..11_535 {
-            assert!(!w.due(s(t), t), "loads put down each second, at {t}");
+        assert!(!w.due(s(700), 0, false), "nothing was changed");
+        assert!(!w.due(s(701), 3, true), "just changed");
+        assert!(!w.due(s(715), 4, true), "changed again");
+        assert!(!w.due(s(734), 4, true));
+        assert!(!w.due(s(735), 4, false), "no ground was cut for it");
+        assert!(w.due(s(735), 4, true), "still for 20 s");
+        w.put_off(s(735));
+        assert!(!w.due(s(794), 4, true), "another world is looking");
+        assert!(w.due(s(795), 4, true));
+        w.begun(s(795));
+        assert!(!w.due(s(4_000), 5, true), "within the hour");
+        assert!(!w.due(s(4_395), 5, false), "looked at");
+        assert!(w.due(s(4_395), 5, true));
+        w.begun(s(4_395));
+        for t in 4_396..11_595 {
+            assert!(!w.due(s(t), t, true), "loads put down each second, at {t}");
         }
         assert!(
-            w.due(s(11_535), 11_535),
+            w.due(s(11_595), 11_595, true),
             "not waited for longer than two hours"
         );
-        assert!(!When::new(Duration::ZERO).due(s(9_000), 5), "switched off");
+        let mut off = When::new(Duration::ZERO);
+        assert!(!off.due(s(9_000), 5, true), "switched off");
+    }
+
+    #[test]
+    fn the_worlds_of_one_machine_look_one_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("town-compare-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(LOCK);
+        let first = turn(&path).unwrap();
+        assert!(matches!(first, Turn::Ours(_)));
+        assert!(matches!(turn(&path).unwrap(), Turn::Another));
+        drop(first);
+        assert!(matches!(turn(&path).unwrap(), Turn::Ours(_)));
+        assert!(turn(&dir.join("none").join(LOCK)).is_err(), "no such folder");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A thread put behind the others leaves them as they were.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_look_runs_behind_the_worlds_other_threads() {
+        let of = || rustix::process::getpriority_process(None).unwrap();
+        let before = of();
+        let there = std::thread::spawn(move || {
+            behind_all_others();
+            (of(), std::thread::spawn(of).join().unwrap())
+        });
+        assert_eq!(there.join().unwrap(), (19, 19));
+        assert_eq!(of(), before);
     }
 }

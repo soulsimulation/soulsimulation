@@ -1673,11 +1673,11 @@ impl TownCopy {
             self.changed = true;
         }
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
-        let town = self.built.as_mut().and_then(|(_, _, t)| t.as_mut());
-        if let Some(town) = town.as_deref().filter(|_| idle) {
+        let town = self.built.as_mut().and_then(|(_, _, t)| t.as_mut())?;
+        if idle {
             self.looks.idle(town, self.parts);
         }
-        town
+        Some(town)
     }
 }
 /// #8844: where a Soul's body is, as a node and a point in its frame: its pose's place; in a slot, where
@@ -2161,12 +2161,15 @@ mod checker_town_tests {
         let next = im.tree.to_state().next;
         let doors = Doors::new(header.clone(), im.rules, next);
         let mut town = Town::new(im.tree, ground, doors).unwrap();
-        assert_eq!(crate::town_compare::said(&town.kept(), 1), None);
+        let line = crate::town_compare::said(&town.kept(), 1);
+        let same = "worldd: edit-check.town-compared: as the ground built whole, after 1 parts, ";
+        assert!(line.starts_with(same), "{line}");
+        assert!(line.ends_with(" ms"), "{line}");
         let mut tree = town.tree.frozen();
         tree.apply(&header, &set_solids(&header, building, next, Vec::new()))
             .unwrap();
         town.tree = tree;
-        let line = crate::town_compare::said(&town.kept(), 2).expect("a line");
+        let line = crate::town_compare::said(&town.kept(), 2);
         assert!(
             line.starts_with("worldd: edit-check.town-differs: "),
             "{line}"
@@ -2175,6 +2178,7 @@ mod checker_town_tests {
             line.contains(" from the ground built whole, after 2 parts, "),
             "{line}"
         );
+        assert!(line.contains(" at x "), "the place: {line}");
         assert!(!line.contains('\n'), "{line}");
     }
 

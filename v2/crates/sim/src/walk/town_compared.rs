@@ -22,6 +22,12 @@ fn building_key(b: &Building) -> String {
     )
 }
 
+/// The square and its corner of the lowest x and z.
+fn square_at((x, z): (i32, i32)) -> String {
+    let at = |n: i32| i64::from(n) * crate::ground::SQUARE / 1000;
+    format!("square {:?} at x {} m, z {} m", (x, z), at(x), at(z))
+}
+
 /// Each difference between `t`, kept part by part, and `w`, built whole from the same tree.
 pub(super) fn differ(t: &Parts<'_>, w: &Parts<'_>) -> Vec<String> {
     let mut out = Vec::new();
@@ -29,7 +35,7 @@ pub(super) fn differ(t: &Parts<'_>, w: &Parts<'_>) -> Vec<String> {
     let sq: BTreeSet<_> = a.open.squares.keys().chain(b.open.squares.keys()).collect();
     for s in sq {
         if format!("{:?}", a.square(*s)) != format!("{:?}", b.square(*s)) {
-            out.push(format!("square {s:?}"));
+            out.push(square_at(*s));
         }
     }
     if format!("{:?}", a.open.meets) != format!("{:?}", b.open.meets) {
@@ -96,8 +102,11 @@ pub(super) fn differ(t: &Parts<'_>, w: &Parts<'_>) -> Vec<String> {
             .map(|(n, s)| (*n, format!("{:?}", s.pieces())))
             .collect()
     };
-    if floors(t) != floors(w) {
-        out.push("a floor's surface".into());
+    let (ft, fw) = (floors(t), floors(w));
+    for floor in ft.keys().chain(fw.keys()).collect::<BTreeSet<_>>() {
+        if ft.get(floor) != fw.get(floor) {
+            out.push(format!("the surface of floor {floor:?}"));
+        }
     }
     let buildings = |x: &Parts<'_>| -> BTreeMap<Id, String> {
         x.buildings
@@ -108,7 +117,11 @@ pub(super) fn differ(t: &Parts<'_>, w: &Parts<'_>) -> Vec<String> {
     let (bt, bw) = (buildings(t), buildings(w));
     for thing in bt.keys().chain(bw.keys()).collect::<BTreeSet<_>>() {
         if bt.get(thing) != bw.get(thing) {
-            out.push(format!("building {thing:?}"));
+            let place = (w.buildings.iter().chain(t.buildings))
+                .find(|b| b.thing == *thing)
+                .map_or(Vec3::ZERO, |b| b.place.pos);
+            let (x, z) = (place.x / 1_000_000, place.z / 1_000_000);
+            out.push(format!("building {thing:?} at x {x} m, z {z} m"));
         }
     }
     // The open ground as it is walked: a square cut again leaves an empty piece at its number, which is no ground.
