@@ -99,9 +99,10 @@ test('a thing with floors of its own is where they are, and not where its record
   assert.equal(beside(2.3, 400, four), 'idle', 'at its edge'); assert.equal(beside(2.7, 400, four), 'sleep', 'clear of it'); assert.equal(beside(2.3, 15, four), 'sleep', 'at the edge of a lawn'); assert.equal(beside(1.7, 2000, four), 'sleep', 'under it');
   assert.equal(beside(2.5, 15, four, [[2100, 0, 100, 2000, 0, 0, 2800, 1, 0]]), 'idle', 'at its wall'); assert.equal(beside(1.7, 2000, four, [[1900, 0, 60, 60, 0, 0, 2000, 1, 0]]), 'idle', 'at its post'); assert.equal(beside(1.7, 2000, four, [[1900, 0, 60, 60, 0, 1500, 2000, 1, 0]]), 'sleep', 'a beam over its head');
   assert.equal(beside(0, 15, four, [[400, 0, 60, 60, 0, 0, 2800, 1, 0]]), 'idle', 'in a house, at its stairs or a post');
-  // plants laid on an outline are where it is, too
-  const reeds = (x: number) => last(page([kind('eden:reedbed', [4000, 2000, 3000]), thing('t.0', 'eden:reedbed', 0, { outline: square(10000, -2000, 14000, 2000) }), soul(1, x, 0, slept(T0 - S))]), 1);
-  assert.deepEqual([reeds(1), reeds(9.7)], ['sleep', 'idle']);
+  // plants laid on an outline are where it is, too, on a hill as well, and an orchard is where its trunks are
+  const plants = (x: number, up = 0, solids?: number[][]) => last(page([kind('eden:reedbed', [4000, 2000, 3000]), thing('t.0', 'eden:reedbed', 0, { outline: square(10000, -2000, 14000, 2000), solids }), soul(1, x, 0, { ...slept(T0 - S), pos: [x * S, up * S, 0] })]), 1);
+  assert.deepEqual([plants(1), plants(9.7), plants(9.7, 5), plants(12)], ['sleep', 'idle', 'idle', 'sleep']);
+  assert.deepEqual([12.3, 13].map((x) => plants(x, 5, [[12000, 0, 150, 150, 0, 0, 3000, 1, 0]])), ['idle', 'sleep'], 'by a trunk, and between them');
 });
 
 test('who came since keeps nobody standing on a page opened later', () => {

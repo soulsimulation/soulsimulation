@@ -75,7 +75,7 @@ export type NearNode = { id: string; kind: string; parent: string | null; outlin
 type Mat = { p: [number, number, number]; q: [number, number, number, number] };
 const FAR = 9, box = (s: readonly P[], p: P, r: number) => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const [x, z] of s) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, z); d = Math.max(d, z); } return p[0] > a - r && p[0] < b + r && p[1] > c - r && p[1] < d + r; };
 
-/** A thing one could sit in the way of: where it is, and how far it reaches from there, m. `solids`: it has floors of its own (records under it):
+/** A thing one could sit in the way of: where it is, and how far it reaches from there, m. `solids`: it has floors of its own (records under it), or stands spread over an outline (an orchard):
  *  then it is where they are and where its walls and posts are (`[x, z, half width, half depth, yaw mdeg, from, to]`, mm in its frame), and not
  *  its kind's usual box round its record: a deck, a lawn or a plaza often has its record in the middle of the world and its floor elsewhere. */
 type NearThing = { n: NearNode; f: Mat; size: readonly number[] | undefined; faces: [number, number[][]][] | null; solids: readonly number[][] | null; far: number };
@@ -86,7 +86,7 @@ export function thingsOf(nodes: Iterable<NearNode>, world: (n: NearNode) => Mat 
   for (const n of all) if (Array.isArray(n.surfaces) && n.surfaces.length) floored.add(n.parent);
   for (const n of all) {
     let kind = kinds.get(n.kind); if (!kind) kinds.set(n.kind, kind = { size: bounds(n), none: NOTHING.test(n.kind) });
-    const size = kind.size, faces = Array.isArray(n.surfaces) ? n.surfaces as [number, number[][]][] : null, solids = floored.has(n.id) ? n.solids ?? [] : null;
+    const size = kind.size, faces = Array.isArray(n.surfaces) ? n.surfaces as [number, number[][]][] : null, solids = floored.has(n.id) || n.outline && n.solids?.length ? n.solids ?? [] : null;
     if (!size && !faces && !solids && !n.line && !n.outline || kind.none && !faces) continue;
     const f = world(n); if (!f) continue;
     let far = size ? Math.hypot(size[0], size[2]) * (n.scale ?? 1e6) / 2e9 : 0;
@@ -105,6 +105,7 @@ export function aroundOf(at: readonly [number, number, number], things: (p: P) =
   for (const { n, f, size, faces, solids, far } of things(p)) {
     if (Math.hypot(f.p[0] / 1e6 - p[0], f.p[2] / 1e6 - p[1]) > FAR + far || skip(n)) continue;
     const yaw = 2 * Math.atan2(f.q[2], f.q[0]), c = Math.cos(yaw), s = Math.sin(yaw), x0 = f.p[0] / 1e6, y0 = f.p[1] / 1e6, z0 = f.p[2] / 1e6;
+    const on = n.outline && y0 < y ? y : y0; // (what is laid on an outline stands on the ground there, whatever height its record says)
     const clear = (low: number, high: number) => high < y + .03 || low > y + 1; // (a rug or a mat it sits on, not a rod or a plank; what hangs over its head is not in its way)
     const put = (x: number, z: number): P => [x0 + (x * c + z * s) / 1000, z0 + (z * c - x * s) / 1000];
     if (faces) {
@@ -127,7 +128,7 @@ export function aroundOf(at: readonly [number, number, number], things: (p: P) =
     if (n.line) { if (FENCE.test(n.kind)) { const l = n.line.map(([x, z]) => put(x, z)); if (box(l, p, 2)) solid.push({ of: n.id, shape: { at: l, open: true, r: .15 } }); } continue; }
     if (solids) {
       for (const [x, z, w, d, turn, low, high, , fixed] of solids) {
-        const on = n.outline && !fixed ? y : y0; if (clear(on + low / 1000, on + high / 1000)) continue; // (of a thing laid on an outline: heights above the ground there)
+        const foot = fixed ? y0 : on; if (clear(foot + low / 1000, foot + high / 1000)) continue;
         const a = turn * Math.PI / 180_000, u = Math.cos(a), v = Math.sin(a), at2 = [[-w, -d], [w, -d], [w, d], [-w, d]].map(([i, j]) => put(x + i * u + j * v, z + j * u - i * v));
         if (box(at2, p, 2)) solid.push({ of: '', shape: { at: at2 } }); // (its walls, posts and stairs stand in the way inside it too)
       }
@@ -135,7 +136,7 @@ export function aroundOf(at: readonly [number, number, number], things: (p: P) =
     }
     if (!size) continue;
     if (DOOR.test(n.kind)) { out.ways.push({ at: [[x0, z0]], r: Math.max(1, size[0] / 1000) }); continue; }
-    const k = (n.scale ?? 1e6) / 1e6; if (clear(y0, y0 + size[1] * k / 1000)) continue;
+    const k = (n.scale ?? 1e6) / 1e6; if (clear(on, on + size[1] * k / 1000)) continue;
     if (n.outline) { const o = n.outline.map(([x, z]) => put(x, z)); if (box(o, p, 2) && !inside(p, o)) solid.push({ of: n.id, shape: { at: o } }); continue; } // (plants on an outline: one may stand among them)
     const ring = (m: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => put(x * m * k * size[0] / 2, z * m * k * size[2] / 2));
     // under a tree or a roof it is inside what the thing takes up: then only the thing's middle is in its way
