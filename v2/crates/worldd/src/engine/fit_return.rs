@@ -469,10 +469,8 @@ impl Engine {
                 // rest it there by hand, and it ends as one that nobody holds.
                 if !(s.explicit && (!s.handed() || self.crew_has_it(tree, c, slots, a, &s))) {
                     self.way_let_down(tree, c, a, now);
-                    // Down on the ground it is taken up once more and carried to where it lay: near the build it is in
-                    // the others' way. Where that fails too it stays, and is held over nobody.
-                    let tries = self.lay_tries.entry(a).or_default();
-                    tries.taken_on = tries.taken_on.max(steps::TAKEN_ON - 1);
+                    // It stays where it comes down: taken up again beside whoever kept it there, it would be held by them.
+                    self.lay_tries.entry(a).or_default().taken_on = steps::TAKEN_ON;
                     self.return_notice(tree, a, now, None);
                     continue;
                 }
