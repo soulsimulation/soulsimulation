@@ -653,7 +653,12 @@ state); a restart rebuilds the rule from those records. Choices come from a hash
 random source. It never moves a body something else holds (an open act, an order, a carry). A sleeping body is on no
 due list. BUILDSAFE judges it as any body on the ground, so an edit cannot bury it. `WORLDD_WIND_DOWN=wander,zombie,
 leg_min,leg_max,bound` (seconds) shortens the clocks in a test world. The page's Soul card reads its word from the
-records. A restart rebuilds it from the records after its checkpoint; a body the checkpoint has lying on the ground
+records. The body says it too (#10989): field 171 (`replica::wind_down::F_AWAKE`), `[state, since]`, 0 awake, 1 idle, 2
+zombie, 3 asleep, and the world time that state began. It is set in the record whose event says the word, once a state,
+so every copy of the world holds it, also one made long after. No field, or a state a reader does not know: awake. A
+start sets it, in a record without an event, on each body that does not say what the rule holds of it (a world from
+before the field; an hour that ran out while the world was down); one already asleep then says since when it went to
+lie down. The world alone writes it: an edit that sets it is refused `edit.wind-down`. A restart rebuilds it from the records after its checkpoint; a body the checkpoint has lying on the ground
 sleeps on, and one wandering or walking out starts its hour again.
 
 ## The code hatch, shape only
