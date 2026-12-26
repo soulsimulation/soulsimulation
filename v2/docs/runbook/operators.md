@@ -1,7 +1,9 @@
 # Who may edit every world of the site
 
-An operator of the site can edit each of its worlds beside the world's creator: send edits, undo them, and upload and
-list the world's files. What it can do and read is in [God Mode](../../../docs/architecture/godmode.md#operators-of-the-site).
+An operator of the site can edit each of its worlds beside the world's creator: send edits, undo them, and upload,
+list and remove the world's files. A file that only the world's recorded past needs can be removed too, when the request
+says so: a replay is then drawn without it. What an operator can do and read is in
+[God Mode](../../../docs/architecture/godmode.md#operators-of-the-site).
 The role belongs to an account. Only the command below gives it or takes it away, on the machine that runs the
 directory, with the settings of the directory's own unit.
 
