@@ -60,6 +60,7 @@ async function stay(who: Who, eye: V, plans = true) {
   return { b, inner, frame, boxes, pace, planner, map, put, play, inside, sees, face, says, close: () => { off(); channels.automatic(); speakingNow.clear(); } };
 }
 const TWO: Who = { ada: { at: [3.4, 2.4], to: [4.8, 2.4] }, bo: { at: [4.8, 2.4], to: [3.4, 2.4] } }, THREE: Who = { ada: { at: [2.4, 2.5], to: [3.2, 2.5] }, bo: { at: [3.6, 3.2], to: [3.2, 2.5] }, cy: { at: [3.6, 1.8], to: [3.2, 2.5] } };
+const roofed = (p: V) => reach(HOUSE, p, [p[0]!, p[1]! + 40, p[2]!]) < 39;
 /** From outside, through the open door. */
 const OUTSIDE: V = [-3, 1.6, 1.2];
 const cuts = (rows: { t: number; cut: boolean }[]) => rows.filter((r) => r.cut).map((r) => r.t), apart = (at: number[]) => at.every((t, i) => !i || t - at[i - 1]! >= HOLD.turns - .1);
@@ -67,7 +68,7 @@ const cuts = (rows: { t: number; cut: boolean }[]) => rows.filter((r) => r.cut).
 test('seen from outside through the open door; it shuts: within 5 s the picture is in the room with them, and stands there', async () => {
   for (const plans of [true, false]) {
     const w = await stay(TWO, OUTSIDE, plans), open = w.play(12); assert.ok(open.every((r) => !w.inside(r.pose.position)), 'the planner films through the door'); w.boxes.push(DOOR);
-    const rows = w.play(60), late = rows.slice(100); assert.ok(late.every((r) => reach(HOUSE, r.pose.position, [r.pose.position[0]!, 40, r.pose.position[2]!]) < 39), `under their roof, plans ${plans}`);
+    const rows = w.play(60), late = rows.slice(100); assert.ok(late.every((r) => roofed(r.pose.position)), `under their roof, plans ${plans}`);
     if (plans) assert.ok(late.every((r) => w.inside(r.pose.position)));
     assert.ok(late.every((r) => w.sees(r.pose.position, 'ada') || w.sees(r.pose.position, 'bo')), 'somebody is seen'); assert.ok(late.slice(0, 200).some((r) => w.face(r.pose.position, 'ada') || w.face(r.pose.position, 'bo')), 'a face'); assert.ok(apart(cuts(rows)), `${cuts(rows)}`); w.close();
   }
@@ -104,9 +105,9 @@ test('a page that does not keep time: the hold looks for itself, once a second a
     w.play(20); const n = [looks, lists]; if (!away) { w.boxes.push(DOOR); assert.ok(w.inside(w.play(8).at(-1)!.pose.position), `slow ${slow}`); } w.close(); return n; };
   const [looks, lists] = await run(true); assert.ok(looks! >= 12 && looks! <= 20, `${looks}`); assert.ok(lists! >= 3 && lists! <= 5, `${lists}`); assert.deepEqual(await run(false), [0, 0]); assert.deepEqual(await run(true, true), [0, 0]);
 });
-test('two stand just inside the open door and look out: the plain view is under their roof, not out there where there is the most room', async () => {
-  const w = await stay({ ada: { at: [1, 1.3], to: [-5, 1.3] }, bo: { at: [1, 1.7], to: [-5, 1.7] } }, [4, 1.6, 4], false); w.play(3); w.inner.stage.shot = () => 'reject' as never;
-  const rows = w.play(20).slice(60); assert.ok(rows.every((r) => r.plain)); assert.ok(rows.every((r) => reach(HOUSE, r.pose.position, [r.pose.position[0]!, 40, r.pose.position[2]!]) < 39), `${rows[0]!.pose.position}`); w.close();
+test('somebody stands just inside the open door and looks out: the plain view is under their roof, not out there where the face is and the most room', async () => {
+  const w = await stay({ ada: { at: [.9, 1.5], to: [-5, 1.5] } }, [4, 1.6, 4], false); w.play(3); w.inner.stage.shot = () => 'reject' as never;
+  const rows = w.play(20).slice(60); assert.ok(rows.every((r) => r.plain)); assert.ok(rows.every((r) => roofed(r.pose.position)), `${rows[0]!.pose.position}`); w.close();
 });
 test('of places that show both, the one with the face of who speaks', async () => {
   for (const id of ['ada', 'bo']) { const w = await stay(TWO, OUTSIDE), at = (anchor: V) => ({ shot: { kind: 'hold', anchor, fov: 50 }, fill: .5, kind: 'corner' }), sides: V[] = [[2, 1.6, 3.6], [6 - .3, 1.6, 3.8]]; // (behind Ada, behind Bo)
