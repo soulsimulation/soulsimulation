@@ -46,7 +46,8 @@
 //! - `kind.effects`: a form's effect the world would refuse every time it ran ([`effects_checked`]): a `create` of a
 //!   kind the world neither pins nor defines, or into a slot that does not admit it, or of a kind with solids into a
 //!   slot (a made thing is not judged for what it would bury, so only one made into a hand has solids), or forms that
-//!   start each other by timer sooner than [`TIMER_LEAST_US`] in a ring.
+//!   start each other by timer sooner than [`TIMER_LEAST_US`] in a ring; or, by the world's edit checker, that sets a
+//!   made thing a field its kind has not or a value the field does not take ([`super::state::made`], #11041).
 //!
 //! The record's `forms` are checked by the same entry checker content entries pass (the form runner's, which runs in
 //! the world's edit checker); the client's checker checks the rest.
