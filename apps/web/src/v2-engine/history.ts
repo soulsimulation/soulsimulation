@@ -12,7 +12,8 @@ import { MovedBodies, type MovedBody } from './moved-bodies.ts';
 import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
-import type { ThingsPast } from './things-then.ts';
+import type { PastWindow, ThingsPast } from './things-then.ts';
+import { facingAt, facingKey, keepPlaces, placeAt } from './course-samples.ts';
 import type { GesturesAt } from './history-nodes.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
 import { once } from './history-keep.ts';
@@ -42,7 +43,7 @@ export class V2History {
   private readonly frame: Omit<Frame, 'datetime'>;
   /** V6 (0.133): `hour=HH:MM`, as the live bridge has it: the past is drawn in that light too, its clock unchanged. */
   private readonly hour: string | undefined;
-  private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>;weather:ReturnType<typeof weatherIn>;changes:number[]}[]=[];
+  private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>;weather:ReturnType<typeof weatherIn>;changes:number[];way:PastWindow['way']}[]=[];
   carry(at:number){for(let i=this.carryWindows.length-1;i>=0;i--){const w=this.carryWindows[i];if(w.from<=at&&at<=w.to)return w;}return null;}
   /** #10225: the weather at world µs `at` of a past window that is held, as the world had it then; null: its history says none. */
   weather(at: number) { return this.carry(at)?.weather.filter((w) => w[0] <= at).at(-1)?.[1] ?? null; }
@@ -159,7 +160,9 @@ export class V2History {
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
     const { feedBundle, thingsHeld, underWay, weatherIn } = await import('./history-feed.ts'), { activitiesOf } = await import('./past-activities.ts');
     groundTime.past = this.ground ??= new (await import('./ground-versions.ts')).GroundPast();
-    const { ThingsPast, changesIn } = await import('./things-then.ts'), changes: number[] = [];
+    const { ThingsPast, changesIn } = await import('./things-then.ts'), changes: number[] = [], places = new Map<string, number[]>();
+    // #4932: where a thing on a course was, for one the takes have no picture of today to move
+    const way: PastWindow['way'] = (node, us) => { const p = placeAt(places.get(node), us); return p && { p, yaw: facingAt(places.get(facingKey(node)), us) }; };
     this.things ??= new ThingsPast();
     const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
     await this.coming;
@@ -182,7 +185,7 @@ export class V2History {
       // the bundle's time, and the quiet after it until the next bundle: a world with no records writes no bundle, so
       // past the newest one (no next yet) the world is as that bundle left it, and a minute ago is played from there
       const until = Math.min(s.next ?? Infinity, endUs + 2 * STEP_US);
-      this.met(s); weather.push(...weatherIn(s)); changes.push(...changesIn(s));
+      this.met(s); weather.push(...weatherIn(s)); changes.push(...changesIn(s)); keepPlaces(places, s.courses);
       // #10286: a window that begins in this bundle has the gestures that began before it, if the one before was played
       const begun = this.begun.get(s.start); if (s.next !== null) { this.begun.set(s.next, underWay(s, begun)); if (this.begun.size > 12) this.begun.delete(this.begun.keys().next().value!); }
       feedBundle(first && begun?.length ? { ...s, gestures: [...begun, ...(s.gestures ?? [])] } : s, bridge, parts, take, first, STEP_US, read, before);
@@ -211,7 +214,7 @@ export class V2History {
       if (this.movedWindows.length > 12) this.movedWindows.shift();
     }
     if(got.size)this.ground.window(Math.min(...got.keys())*TICK_US,Math.max(...[...got.values()].map(c=>c.toTick))*TICK_US,spans);
-    if(parts&&got.size){const values=[...got.values()];this.carryWindows.push({from:Math.min(...values.map(c=>c.fromTick))*TICK_US,to:Math.max(...values.map(c=>c.toTick))*TICK_US,activity:activitiesOf(values),parts,bodies,things:thingsHeld(values,parts,bodies),weather,changes});if(this.carryWindows.length>12)this.carryWindows.shift();}
+    if(parts&&got.size){const values=[...got.values()];this.carryWindows.push({from:Math.min(...values.map(c=>c.fromTick))*TICK_US,to:Math.max(...values.map(c=>c.toTick))*TICK_US,activity:activitiesOf(values),parts,bodies,things:thingsHeld(values,parts,bodies),weather,changes,way});if(this.carryWindows.length>12)this.carryWindows.shift();}
     return [...got.values()].sort((a, b) => a.fromTick - b.fromTick).slice(0, limit);
   }
 
