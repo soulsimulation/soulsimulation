@@ -523,11 +523,13 @@ impl Sub {
         }
     }
 
-    /// Ends a world second: keeps its costs, grants the level for the next, and names a gap and a new grant.
+    /// Ends a world second: keeps its costs, grants the level for the next, and names a gap and a new grant. What the
+    /// second took ends with it.
     fn close(&mut self, second: i64) -> R<()> {
-        self.stats.most = self.stats.most.max(self.spent);
+        self.stats.most = self.stats.most.max(std::mem::take(&mut self.spent));
         self.stats.seconds += 1;
-        self.history.push_back(self.cost);
+        self.history.push_back(std::mem::take(&mut self.cost));
+        let dropped = std::mem::take(&mut self.dropped);
         while self.history.len() > WINDOW {
             self.history.pop_front();
         }
@@ -537,14 +539,18 @@ impl Sub {
             level: self.asked,
             budget: self.budget,
         };
-        let g = grant(&ask, self.held.len().max(1) as u64, peak)?;
-        if self.dropped > 0 {
-            self.stats.dropped += self.dropped;
+        // Where no level fits it has the lowest.
+        let g = grant(&ask, self.held.len().max(1) as u64, peak).unwrap_or(Grant {
+            level: Level::Counts,
+            asked: self.asked,
+        });
+        if dropped > 0 {
+            self.stats.dropped += dropped;
             self.stats.gaps += 1;
             let v = map(vec![
                 (1, Value::Uint(8)),
                 (2, int(second)),
-                (3, Value::Uint(self.dropped)),
+                (3, Value::Uint(dropped)),
             ]);
             self.push_urgent(Kind::Gap, v)?;
         }
@@ -558,9 +564,6 @@ impl Sub {
                 map(vec![(1, Value::Uint(5)), (2, g.to_value())]),
             )?;
         }
-        self.spent = 0;
-        self.cost = [0; 4];
-        self.dropped = 0;
         Ok(())
     }
 }
@@ -1505,11 +1508,13 @@ impl Hub {
                 ));
             }
         }
+        // What fails for one subscriber ends nobody else's part of the tick: it is named when all have been served.
+        let mut failed = Ok(());
         let new_second = self.second != Some(second);
         if new_second {
             if let Some(prev) = self.second {
                 for s in self.subs.iter_mut().flatten() {
-                    s.close(prev)?;
+                    failed = failed.and(s.close(prev));
                 }
             }
             self.second = Some(second);
@@ -1519,7 +1524,7 @@ impl Hub {
             // One still sent what it missed is told of this in its turn.
             let there = self.subs.iter_mut().flatten();
             for s in there.filter(|s| s.behind.is_none()) {
-                tell(s, self.words.as_deref(), u)?;
+                failed = failed.and(tell(s, self.words.as_deref(), u));
             }
         }
         // A word is heard up to the second before its own ([`Hub::again`]), so that one is no hole.
@@ -1552,7 +1557,7 @@ impl Hub {
             self.holes.pop_front();
         }
         for s in self.subs.iter_mut().flatten() {
-            s.catch_up(&self.said, self.gone, self.words.as_deref())?;
+            failed = failed.and(s.catch_up(&self.said, self.gone, self.words.as_deref()));
         }
         // #9271: what an order tells its own Soul is urgent, whatever the level of its view: a line forms in a crowd,
         // where the level is lowered to one that sends no entry, and an offer stands for seconds.
@@ -1596,9 +1601,9 @@ impl Hub {
             }
         }
         for i in 0..self.subs.len() {
-            self.serve(i, second, new_second, &by_body)?;
+            failed = failed.and(self.serve(i, second, new_second, &by_body));
         }
-        Ok(())
+        failed
     }
 
     /// Entry `e` as each is told it, `wrap` making the item sent (#9226): as it is when it names nothing hidden
