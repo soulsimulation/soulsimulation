@@ -82,6 +82,17 @@ test('#11141: a gap a creator opened in a wall is drawn with its pillars and not
   assert.ok(gap < gate, `${gap} against ${gate}: no leaf`); assert.notEqual(gap, whole);
 });
 
+test('#11141: a hedge and a wall are drawn where the world has their boxes: along the line as laid, with the whole gap free', () => {
+  const ring: [number, number][] = [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], v = new THREE.Vector3();
+  for (const [def, thick, free] of [['core/hedge@1', .5, 1.6], ['core/garden-wall@1', .32, 1.85]] as const) for (const [at, width] of [[50, 2], [50.4, 2], [51, 2]]) {
+    const w = world(); placeP(w, def, 'x', { path: ring }, { gates: [{ at, width, leaf: false }] });
+    const o = draw(w, 'x')!, mid = 20 - (at - 40); let near = Infinity; o.updateMatrixWorld(true); // the third side runs from x 20 to 0 at z 20
+    o.traverse((c) => { const m = c as THREE.Mesh; if (!m.isMesh) return; const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld);
+      assert.ok(Math.max(-v.x, v.x - 20, -v.z, v.z - 20) <= thick, `${def}: ${v.x.toFixed(2)}, ${v.z.toFixed(2)} lies off its line`); if (v.z > 19) near = Math.min(near, Math.abs(v.x - mid)); } });
+    assert.ok(2 * near >= free, `${def}, a gap of ${width} m at ${at}: ${(2 * near).toFixed(2)} m free`);
+  }
+});
+
 test('#10101: a football goal is drawn at its solid posts, on a long pitch, a short one and a turned one', () => {
   const w = world(), post = new THREE.Color('#f4f4f0');
   const areas: [number, number][][] = [[[-50, -32], [50, -32], [50, 32], [-50, 32]], [[100, 0], [150, 0], [150, 30], [100, 30]], [[-60, 60], [-20, 90], [-38, 114], [-78, 84]]];
