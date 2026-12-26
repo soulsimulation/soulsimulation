@@ -10249,7 +10249,14 @@ mod tests {
             reach: 2_060_000,
             grip: Vec3::new(side * 900_000, 9_000, 0),
         });
-        let walks = ways_turning(&crew, [front, back], from.0, to.0, (from.1, to.1), &|_, _, _| true);
+        let walks = ways_turning(
+            &crew,
+            [front, back],
+            from.0,
+            to.0,
+            (from.1, to.1),
+            &|_, _, _| true,
+        );
         let walkers: Vec<Id> = walks.unwrap().iter().map(|w| w.body).collect();
         assert_eq!(walkers, [front], "the back stands: it reaches its hold");
         let met = |who: &[Id], track: &[_]| super::goes_into(&crew, who, track, &feed);
