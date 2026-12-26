@@ -32,7 +32,7 @@ function world(town: Town): World {
     to: 0, now: (t: number) => all.filter(({ f }) => f.from * S <= t && (f.end ?? Infinity) * S > t).map((x) => told(t, x)),
     over: (since: number, t: number): Over[] => all.filter(({ f }) => f.end !== undefined && f.end * S > since && f.end * S <= t).map((x) => ({ happening: told(t, x), at: x.f.end! * S, how: 'done' })).sort((a, b) => a.at - b.at),
   };
-  const facts = { version: 1, happenings, of: () => ({ soul: 'some' }), at: (id: string) => { const p = town.things?.[id]; return p ? [p[0], 0, p[1]] : null; } };
+  const facts = { version: 1, happenings, of: () => ({ soul: 'some' }), thing: (id: string) => ({ kind: 'x:' + id + '@1', slots: id === 'chair', moving: false }), at: (id: string) => { const p = town.things?.[id]; return p ? [p[0], 0, p[1]] : null; } };
   return { facts: facts as unknown as WorldFacts, nodeOf: new Map(Object.keys(town.souls).map((id) => [id, id])) };
 }
 type Shown = { at: number; key: string; who: string; choice: DirectorChoice };
@@ -74,7 +74,7 @@ test('nothing just as good takes the camera away in the middle', () => {
   const town: Town = { souls: { ann: [0, 0], bob: [2, 0], cid: [80, 0], dee: [82, 0] }, facts: [activity(['ann', 'bob'], 0, 300), activity(['cid', 'dee'], 10, 300)] };
   for (const name of ['newsroom', 'ahead'] as const) for (let seed = 1; seed <= 20; seed++) {
     const on = watch(town, name, seed, 70);
-    assert.ok(on[1].at >= 30, `${name} ${seed}: ${list(on)}`); assert.ok(on[1].at <= RULES.most + 1, list(on));
+    assert.ok(on[1].at >= 30, `${name} ${seed}: ${list(on)}`); assert.ok(on[1].at <= 61, list(on));
   }
 });
 
@@ -88,13 +88,13 @@ test('nobody is shown again within two minutes while nothing new began among the
   for (let g = 0; g < 8; g++) { const ids = [0, 1].map((k) => `s${g}${k}`); ids.forEach((id, k) => { souls[id] = [g * 60, k]; }); if (g < 4) facts.push(activity(ids, 0)); }
   for (const name of NAMES) for (let seed = 1; seed <= 10; seed++) {
     const on = watch({ souls, facts, views: 4 }, name, seed, 900), left = new Map<string, number>();
-    on.forEach((s, i) => { if (s.choice.kind !== 'subjects') return; const was = left.get(s.who); if (was !== undefined && !(s.choice as SubjectChoice).side) assert.ok(s.at - was >= RULES.back - .6, `${name} ${seed} at ${s.at}: ${list(on)}`); left.set(s.who, on[i + 1]?.at ?? 900); });
+    on.forEach((s, i) => { if (s.choice.kind !== 'subjects') return; const was = left.get(s.who); if (was !== undefined && !(s.choice as SubjectChoice).side) assert.ok(s.at - was >= 119.4, `${name} ${seed} at ${s.at}: ${list(on)}`); left.set(s.who, on[i + 1]?.at ?? 900); });
   }
 });
 
 test('a scene without an end is left for another group that does something after two minutes at most', () => {
-  const town: Town = { souls: { ann: [0, 0], bob: [2, 0], cid: [2, 2], dee: [0, 2], eve: [1, 1], fay: [80, 0], gus: [81, 0] }, facts: [activity(['ann', 'bob', 'cid', 'dee', 'eve'], 0), ...talk(['fay', 'gus'], every(5, 20, 280))] };
-  for (const name of NAMES) for (let seed = 1; seed <= 10; seed++) { const on = watch(town, name, seed, 130); assert.ok(on.some((s) => s.who === 'fay+gus' && s.at <= RULES.others + 5), `${name} ${seed}: ${list(on)}`); }
+  const many = Array.from({ length: 8 }, (_, i) => `m${i}`), town: Town = { souls: { ...Object.fromEntries(many.map((id, i) => [id, [i % 4, i >> 2] as const])), fay: [80, 0], gus: [81, 0] }, facts: [activity(many, 0), activity(['fay', 'gus'], 20)] };
+  for (const name of NAMES) for (let seed = 1; seed <= 10; seed++) { const on = watch(town, name, seed, 130); assert.ok(on.some((s) => s.who === 'fay+gus' && s.at <= 120), `${name} ${seed}: ${list(on)}`); }
 });
 
 const fair: Town = { souls: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`s${String(i).padStart(2, '0')}`, [Math.floor(i / 2) * 60, i % 2] as const])), facts: Array.from({ length: 6 }, (_, g) => activity([`s${String(2 * g).padStart(2, '0')}`, `s${String(2 * g + 1).padStart(2, '0')}`], -30)) };
@@ -125,9 +125,9 @@ test('at 10, 20, 30 and 60 pictures a second the same Souls are shown, from the 
 });
 
 test('no choice is left before 6 s, nor within 6 s of a cut on screen', () => {
-  for (const name of NAMES) for (let seed = 1; seed <= 20; seed++) { const on = watch(busy, name, seed, 200); on.forEach((s, i) => { if (i) assert.ok(s.at - on[i - 1].at >= RULES.least, list(on)); }); }
+  for (const name of NAMES) for (let seed = 1; seed <= 20; seed++) { const on = watch(busy, name, seed, 200); on.forEach((s, i) => { if (i) assert.ok(s.at - on[i - 1].at > 5.99, list(on)); }); }
   let cut = 0; const on = watch(busy, 'newsroom', 3, 200, { each: (t, _c, d) => { if (t === 40) { cut = t; d.noteCut(1000 + t); } } });
-  assert.ok(!on.some((s) => s.at > cut && s.at < cut + RULES.least), list(on));
+  assert.ok(!on.some((s) => s.at > cut && s.at < cut + 6), list(on));
 });
 
 test('nobody does anything: idle Souls and views take turns; within one group it goes on to another of them, from another side', () => {
@@ -142,6 +142,8 @@ test('nobody does anything: idle Souls and views take turns; within one group it
 test('ahead is there before an act begins; the newsroom when it has begun', () => {
   const town: Town = { souls: { ann: [0, 0], bob: [80, 0] }, things: { easel: [82, 0] }, facts: [{ what: 'walk', who: ['ann'], from: 0, end: 60 }, { what: 'act', who: ['bob'], from: 4, begun: 13, end: 60, target: 'easel' }] };
   const when = (name: Name, seed: number) => watch(town, name, seed, 60).find((s) => s.who === 'bob')?.at ?? Infinity;
+  const chair: Town = { ...town, things: { chair: [82, 0] }, facts: town.facts.map((f) => f.target ? { ...f, target: 'chair' } : f) };
+  for (let seed = 1; seed <= 20; seed++) assert.deepEqual(list(watch(chair, 'ahead', seed, 13)), list(watch(chair, 'newsroom', seed, 13)), 'a chair is nothing to be early for');
   for (let seed = 1; seed <= 20; seed++) if (when('newsroom', seed) > 1) { assert.ok(when('ahead', seed) < 13, `ahead ${when('ahead', seed)}`); assert.ok(when('newsroom', seed) >= 13, `newsroom ${when('newsroom', seed)}`); }
 });
 

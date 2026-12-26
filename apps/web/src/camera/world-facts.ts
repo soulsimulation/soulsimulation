@@ -453,6 +453,8 @@ export class WorldFacts {
   }
 
   /** #6484: where node `id` is in the world (metres); null when its frame is not known. */
+  /** #10945: what a thing is to a body that goes to it: its kind, whether it has places for bodies, and whether it moves them. */
+  thing(id: string): { kind: string; slots: boolean; moving: boolean } | null { const n = this.nodes.get(id); return n ? { kind: n.kind, slots: !!n.slots?.length, moving: n.moving } : null; }
   at(id: string): [number, number, number] | null { return this.pose(id)?.p ?? null; }
 
   /** A link's end as a body: the node itself, or the body of the Soul it names (`<scope>.<n>` is `soul-<scope>-<n>`). */

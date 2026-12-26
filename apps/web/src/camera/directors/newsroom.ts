@@ -32,8 +32,6 @@ export const RULES = {
   grid: .5,
   /** Nothing is left sooner, nor within this long after a cut on screen (s). Nothing is held longer while another scene goes on. */
   least: 6, most: 60,
-  /** Another group that does something and was not shown is gone to after this long, whatever goes on here (s). */
-  others: 120,
   /** A scene is left this long after it ended (s): the end is seen. */
   land: 1,
   /** Another scene must be worth so many times as much: `early` at `least` s, falling to `later` at `settled` s; from `long` s on the scene on
@@ -80,6 +78,8 @@ function unit(seed: number, text: string): number {
   h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h ^= h >>> 12; h = Math.imul(h ^ (h >>> 7), 0x297a2d39); h ^= h >>> 15;
   return (h >>> 0) / 4294967296;
 }
+/** Whether a body can only sit or lie at a thing: getting there begins nothing. */
+const rests = (facts: WorldFacts, id: string): boolean => { const x = facts.thing(id); return !!x?.slots && !x.moving && !instrumentOf(x.kind); };
 const between = ([a, b]: readonly [number, number], x: number) => a + (b - a) * x;
 const shared = (a: readonly string[], b: readonly string[]) => a.reduce((n, id) => n + +b.includes(id), 0);
 
@@ -139,7 +139,7 @@ export class Newsroom implements Director {
   }
 
   private decide(t: number, input: DirectorInput, w: World): void {
-    const scenes = this.scenes.at(w.facts.happenings, t, this.bodies(input, w, t), (id) => w.facts.at(id)), on = this.on;
+    const scenes = this.scenes.at(w.facts.happenings, t, this.bodies(input, w, t), (id) => rests(w.facts, id) ? null : w.facts.at(id)), on = this.on;
     const here = on?.scene ? this.same(on.scene, scenes) : null;
     if (on?.scene) { if (here) { on.scene = here; on.level = Math.max(on.level, here.level); on.worth = Math.max(on.worth, here.worth); if (here.core.length > on.who.length) on.who = here.core; } }
     this.wait(scenes, here, t);
@@ -186,7 +186,7 @@ export class Newsroom implements Director {
   private stay(live: Scene[], here: Scene, held: number, t: number, input: DirectorInput): void {
     const R = RULES, early = Math.min(1, Math.max(0, (held - R.least) / (R.settled - R.least))), late = Math.min(1, Math.max(0, (held - R.long) / (R.most - R.long)));
     const bar = held >= R.most ? here.worth * between(R.spent, Math.min(1, (held - R.most) / 30)) : here.worth * (R.early + (R.later - R.early) * early) * (1 + (R.tired - 1) * late);
-    const unseen = held >= R.others ? live.filter((s) => s.core.length > 1 && s.level >= DOING.pause) : [], better = unseen.length ? unseen : live.filter((s) => s.worth >= bar);
+    const better = live.filter((s) => s.worth >= bar);
     if (!better.length || this.waitsFor(here, better, held, t)) return;
     this.go(this.pick(better, R.band, input, t), t, input, held >= R.most ? 'long' : 'better');
   }
