@@ -80,8 +80,8 @@ const middleOf = (v, none = 0) => v.length ? v.reduce((a, b) => a + b, 0) / v.le
 /** How many lists film other first Souls, or the same in another order. */
 export const different = (lists) => new Set(lists.map((l) => firstOnes(l))).size;
 const signed = (d) => `${d.by >= 0 ? '+' : ''}${(d.by * 100).toFixed(1)}${Number.isFinite(d.give) ? ` ± ${(d.give * 100).toFixed(1)}${d.clear ? '' : ' (within the noise)'}` : ' (one list: no noise known)'}`;
-/** The fewest different moments at which openings on or off one's own scene judge anything. */
-const MOMENTS = 6;
+/** At how many different moments an opening on or off one's own scene was judged (its list says when it opened), and the fewest that judge anything. */
+const MOMENTS = 6, momentsOf = (m) => new Set((m?.took ?? []).flatMap((x, i) => x === null ? [] : [String(m.list[i]).split(' ')[0]])).size;
 /** Of openings (`list`: when, with whose Soul, which list): the share that took it, by moment and Soul. */
 const openings = (m) => { const by = new Map(); (m?.took ?? []).forEach((x, i) => { if (x === null || x === undefined) return; const [at, whose] = String(m.list[i]).split(' '), k = `${at} ${whose}`; by.set(k, [...by.get(k) ?? [], x]); }); return new Map([...by].map(([k, v]) => [k, middleOf(v)])); };
 /** How a's openings lie to b's: moment by moment, only where both were judged with the same Soul, each moment one value however many different lists it gave. */

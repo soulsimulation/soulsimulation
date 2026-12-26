@@ -205,6 +205,7 @@ One director is better than another only if:
 Seeds that gave the same list are one viewing: their mean counts once. Where a director has one list only, no noise is known.
 Openings (`mineTie`, `mineWorse`) are weighed otherwise: moment by moment, both directors at the same moments with the same Soul. Each moment counts once, however
 many different lists it gave; the noise is how the difference changes from moment to moment. Fewer than six common moments judge nothing.
+This was mended on 26 December, after the results of three recordings were known; it changes no winner.
 
 `contest.mjs --verdict` reads several contests and says which of these hold, and in words which of them bar a director. "Not better" is not "worse".
 
