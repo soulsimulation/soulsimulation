@@ -354,7 +354,7 @@ async function float() {
   const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), NAME = 'land-west-lake-rowboat', sol = await seat('sol');
   await viewer.until(() => node(NAME), 60_000); const b = clientKey(node(NAME).id), marks = [], mark = (what) => { marks.push([what, Date.now()]); };
   let ground = null; const dry = null, free = null;
-  await sol.cli('act', 'walk:-125.5,24.3', '--wait'); await place(); await start(); const a = await open({ eye: [-126.4, 0.2, 21], at: [-130, -1.6, 23.5] }), own = node(NAME).origin ?? '';
+  await sol.cli('act', 'walk:-125.5,24.3', '--wait'); await place(); await start(); const a = await open({ eye: [-126.4, 0.2, 21], at: [-130, -1.6, 23.5] }), own = node(NAME).origin ?? ''; const heard = []; a.p.on('console', (m) => { if (['error', 'warning'].includes(m.type())) heard.push([Date.now(), m.text().replace(/\w+:\/\/\S+/g, '<url>').slice(0, 300)]); }); a.p.on('pageerror', (e) => heard.push([Date.now(), 'pageerror ' + String(e.message).slice(0, 300)])); a.p.on('requestfailed', (r) => heard.push([Date.now(), 'failed ' + r.resourceType() + ' ' + r.failure()?.errorText]));
   await a.p.evaluate(({ own, made, dry, free }) => {
     const s = window.__soulsEntity, V = s.camera.position.constructor, ents = [...s.layer.model.entities.values()], id = ents.find((x) => x.id === own || x.id === made).id; let root = s.layer.group; while (root.parent) root = root.parent;
     const local = new Map(), points = (o) => { if (local.has(o)) return local.get(o); const out = [], inv = o.matrixWorld.clone().invert(); o.updateWorldMatrix(true, true); inv.copy(o.matrixWorld).invert(); o.traverse((m) => { const g = m.isMesh && m.name !== 'hull-lid' && m.geometry.getAttribute('position'); if (g) for (let i = 0; i < g.count; i++) out.push(new V().fromBufferAttribute(g, i).applyMatrix4(m.matrixWorld).applyMatrix4(inv)); }); const low = Math.min(...out.map((v) => v.y)), keep = out.filter((v) => v.y < low + 0.05); local.set(o, keep); return keep; };
@@ -366,20 +366,22 @@ async function float() {
       if (rec.stop) return; requestAnimationFrame(step); if (s.renderer.info.render.frame === drew) return; drew = s.renderer.info.render.frame;
       const sol = [...(window.__soulsV2?.souls?.values?.() ?? [])].find((x) => x.name === 'Sol'), r = sol && root.getObjectByName(sol.entityId), f = s.transportFrame?.()?.entities?.[sol?.entityId]; let hips = null, foot = Infinity; const v = new V();
       r?.traverse((x) => { if (x.isBone) { x.updateWorldMatrix(true, false); v.setFromMatrixPosition(x.matrixWorld); hips ??= [v.x, v.y, v.z]; if (/foot|toe/i.test(x.name)) foot = Math.min(foot, v.y); } });
-      rec.rows.push([Date.now(), lie(s.layer.drawn.get(id)?.obj), hips?.map((x) => +x.toFixed(3)) ?? null, Number.isFinite(foot) ? +foot.toFixed(3) : null, f?.activity ?? null, f?.state?.seatIn ? 1 : 0, f?.p?.[1] ?? null, off(id), free ? off(free) : null]);
+      rec.rows.push([Date.now(), lie(s.layer.drawn.get(id)?.obj), hips?.map((x) => +x.toFixed(3)) ?? null, Number.isFinite(foot) ? +foot.toFixed(3) : null, f?.activity ?? null, f?.state?.seatIn ? 1 : 0, f?.p?.[1] ?? null, off(id), free ? off(free) : null, window.__soulsV2?.newestTo ?? null, s.transportFrame?.()?.tick ?? null, f?.p?.[0] ?? null]);
       if (dry && rec.rows.length % 30 === 1) { const o = s.layer.drawn.get(dry)?.obj; if (o) rec.dry = [lie(o), s.layer.contextGroundAt?.(o.position.x, o.position.z) ?? s.layer.groundAt(o.position.x, o.position.z)]; }
     };
     requestAnimationFrame(step);
   }, { own, made: entityId(node(NAME).id), dry: dry ? entityId(dry.id) : null, free: free ? entityId(free.id) : null });
   const board = async () => { let on = await sol.cli('act', `ride:${b}`, '--wait'); for (let k = 0; k < 4 && on?.stillRunning; k++) on = await sol.cli('receipt'); say('at the oars', { answer: brief(on) }); };
-  await sleep(5000); mark('empty'); await still(a.p, 'moored-empty'); await sleep(4000); mark('boards'); await board(); mark('sits'); await sleep(6000); await still(a.p, 'moored-rider');
-  mark('leaves'); say('steps out', { answer: brief(await sol.cli('act', 'walk:-122,26', '--wait')) }); mark('ashore'); await sleep(3000);
+  await sleep(4000);
+  for (let n = 1; n <= 4; n++) {
+    mark('boards' + n); await board(); mark('sits' + n); await sleep(5000); await still(a.p, 'seated-' + n);
+    mark('leaves' + n); say('steps out', { n, answer: brief(await sol.cli('act', 'walk:-125.5,24.3', '--wait')) }); mark('ashore' + n); await sleep(4000); await still(a.p, 'ashore-' + n);
+  }
   mark('rows'); mark('end');
-  const got = await a.p.evaluate(() => { const r = window.__rec; r.stop = true; return r; }); writeFileSync(join(OUT, 'float-rows.json'), JSON.stringify({ marks, ...got }));
+  const got = await a.p.evaluate(() => { const r = window.__rec; r.stop = true; return r; }); writeFileSync(join(OUT, 'float-rows.json'), JSON.stringify({ marks, heard, ...got }));
   const T = Object.fromEntries(marks), sum = (from, to) => { const g = got.rows.filter((r) => r[0] > from && r[0] < to && r[1]?.[2] != null).map((r) => r[1]); if (!g.length) return null; const low = g.map((x) => x[0] - x[2]), rim = g.map((x) => x[1] - x[2]); const m = (l) => [Math.min(...l), l.reduce((p, q) => p + q, 0) / l.length, Math.max(...l)].map((x) => +x.toFixed(3)); return { pictures: g.length, water: g[0][2], lowestFromWater: m(low), rimFromWater: m(rim) }; };
   say('marks', T);
-  await a.close(); await end();
-  await film('float-in-and-out', T.boards - 1000, T.ashore + 1500, { fixed: { position: [-126.4, 0.2, 21], target: [-130, -1.6, 23.5], fov: 50 } }, 60);
+  say('heard', { heard: heard.slice(0, 40) }); await a.close(); await end();
 }
 let bad = 0;
 try {
