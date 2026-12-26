@@ -425,7 +425,7 @@ async function sight([hx, hz], ground) {
   try {
     seat = await pairSeat({ world: { directory: world.base, gateway: JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).worlds[world.slug].gateway, world: world.slug, page: world.page }, dir: join(work, 'seats'), label: 'walker', pkg: PKG });
     await seat.join(); await seat.cli('walk', g(-2, 5), '--wait');
-    { const ns = (await god('describe')).answer?.nodes ?? [], who = ns.find((n) => n.soul || n.name === 'walker' || /soul/i.test(n.kind ?? '')); soul = who?.id ?? null; step('the Soul', { who, kinds: who ? undefined : [...new Set(ns.map((n) => n.kind))].slice(0, 40) }); }
+    { const ns = (await god('describe')).answer?.nodes ?? [], who = ns.find((n) => n.name === 'walker') ?? ns.find((n) => n.soul || /humanoid|body/i.test(n.kind ?? '')); soul = who?.id ?? null; step('the Soul', { who, kinds: who ? undefined : [...new Set(ns.map((n) => n.kind))].slice(0, 40) }); }
   } catch (e) { step('no Soul', { e: String(e).slice(0, 300) }); }
   step('placed', { bench, table, cup, abode, behind, gone, area, soul }); await god('remove', gone);
   // the pictures the helper's own browser makes: Playwright of this checkout
