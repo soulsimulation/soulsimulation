@@ -12,24 +12,30 @@ No model, no browser and no graphics card for a recording. `V2_BIN` and `V2_REPL
 same folder) name prebuilt programs. Recordings never go into git.
 
 **The folder:** `world/world/history` (the recording: the world's own public history), `world/store` (its live stream, in
-one piece: the world is run with `SOULS_STREAM_GENERATION_PARTS=0`, and a recording whose stream is in several is
-refused), `cast.json` (names, bodies, whose are the viewer's own, the time's zero), `happened.json`, `numbers.json`,
+one piece: the world is run with `SOULS_STREAM_GENERATION_PARTS=0`, and runs on until the stream too has passed the end;
+in several pieces, or 5 s or more short, the recording is refused, and less than that is cut off: `trimmed_s`),
+`cast.json` (names, bodies, whose are the viewer's own, the time's zero), `happened.json`, `numbers.json`,
 `played.json` (what was asked), `names.json`.
 
 **When it is there it is whole.** It is made in `<out>.part-…` and takes its name at the very end. When something fails
-before the world is copied and the copy compared, the world stays where it stood and the last lines say where. The tool
-ends with 0 when at least 90 % of the planned scenes happened and everybody came, with 3 when the recording is whole but
-poor (`numbers.json`, `poor`, says why), with 1 when there is none. Whatever it started it ends, by process id.
+before the world is copied and the copy compared, the world stays where it stood, in a folder named after the recording
+and its hour, and the last lines say where. The tool ends with 0 when at least 90 % of the planned scenes (walks not
+counted) and at least one of every kind happened and everybody came, with 3 when the recording is whole but poor
+(`numbers.json`, `poor`, says why), with 1 when there is none. Whatever it started it ends, by process id.
 
 **`happened.json` is read from the world's history, never from the timetable** (`happened.mjs`): who, what kind, where,
 from when to when, how it ended, how many. A step that was refused is not in it; `refused` lists those with their words.
 An act has `from` (asked, its walk included) and `begun` (its first move at the thing). One that began and did not come to
 its end is in it with `failed: true` and the world's word for why: something was to be seen, but not what was planned.
-A talk is made of lines whose speakers heard each other, as the world itself wrote down who heard each line (`heard`); a
-line said to somebody (`to`) who did not hear it is no talk.
+Those the world itself broke off are also in `broken_off`: whoever asked was told of no refusal.
+A talk is made of lines that share two people, who spoke or heard. Who heard a line (`heard`) is not in the record of an
+ordinary `say`: it is worked out by the engine's rule from where everybody stood and what they were in at that moment (in
+an activity, its members within 30 m; else whoever is within the line's 5 m; and the Soul it was said to, within 5 m). A
+line of which the world told its speaker that the Soul did not hear it counts as unheard.
 
 **`numbers.json`** holds the planned scenes beside it: which truly happened, and for how long each had to last to count
-(`wanted_s`: half its time for people seated together, a third for a dance, a high five only has to be done), the scenes
+(`wanted_s`: half its time for people seated together, a third for a dance, a high five only has to be done, of short
+acts such as sowing at least half of the different ones), the scenes
 that began late, who never came, the refused walks before the beginning, and the longest quiet.
 
 ## A timetable
@@ -48,5 +54,6 @@ Data in `timetables/<name>.json`; `--check` and the tests read every one. `cast`
 | `solo` | acts one after another | `acts` (`paint:@street-easel-1 picture=…`), `again`, `rest`, `end` |
 | `move` | walk or jog along points | `path`, `gait`, `again` |
 
-A Soul is in one scene at a time. Small delays, spots and gaits come from the timetable's `seed`. `timetables/unseen/`
+A Soul is in one scene at a time. Leave time for the walk to a seat: about 0.9 s a metre outside, up to 3 s a metre into a
+house. Small delays, spots and gaits come from the timetable's `seed`. `timetables/unseen/`
 is for whoever judges, not for whoever writes a director.

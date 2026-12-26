@@ -2,14 +2,14 @@
 // a recording is there only when it is whole. No world, no port, no client.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { startWorld } from '../../playtest/arena/new-engine/world.mjs';
 import { record, WORLD_ENV } from './busy.mjs';
-import { generations, streamFault } from './generations.mjs';
+import { generations, streamFault, takeEnd } from './generations.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const pidsIn = (dir) => { try { return readFileSync(join(dir, 'pids'), 'utf8').trim().split('\n').map(Number); } catch { return []; } };
@@ -73,11 +73,13 @@ test('a promise nobody waits for that breaks ends everything too, and the world 
 test('a recording takes its name only when it is whole; until then the world is kept, and a rerun is free to go', async (t) => {
   const dir = standIn({ ready: true }); t.after(() => { for (const x of pidsIn(dir)) if (alive(x)) process.kill(x, 'SIGKILL'); rmSync(dir, { recursive: true, force: true }); });
   const out = join(dir, 'out'), run = (more, gens = 1) => record({ timetable, file: 'x.json', out, work: join(dir, 'work'), use: using(dir, more),
-    onBegin: ({ world, fromUs }) => { mkdirSync(join(world.dir, 'world/history'), { recursive: true }); writeFileSync(join(world.dir, 'world/history/header'), 'x'); const mid = fromUs + 5e5, end = fromUs + 4e6; stream(world.dir, gens === 1 ? [[[fromUs - 1e6, mid], [mid, end]]] : [[[fromUs - 1e6, mid]], [[mid, end]]]); } });
+    onBegin: ({ world, fromUs }) => { mkdirSync(join(world.dir, 'world/history'), { recursive: true }); writeFileSync(join(world.dir, 'world/history/header'), 'x'); const mid = fromUs + 5e5, end = fromUs + 5e6; stream(world.dir, gens === 1 ? [[[fromUs - 1e6, mid], [mid, end]]] : [[[fromUs - 1e6, mid]], [[mid, end]]]); } });
   const worlds = () => readdirSync(join(dir, 'work')).filter((f) => existsSync(join(dir, 'work', f, 'world/world/history/header'))).length, gone = async () => assert.ok(await until(() => !pidsIn(dir).some(alive), 3000));
 
   await assert.rejects(run({ covering: async () => { throw Error('the history does not cover it'); } }), /does not cover/);
   assert.ok(!existsSync(out)); assert.equal(worlds(), 1); await gone();
+  assert.match(readdirSync(join(dir, 'work'))[0], /^busy-x-\d{8}T\d{6}-\w{6}$/, 'a kept world says which recording and when');
+  assert.ok(readdirSync(dir).some((f) => /^out\.part-x-\d{8}T\d{6}-\w{6}$/.test(f)));
   await assert.rejects(run({ copy: () => { throw Error('no space left'); } }), /no space left/);
   assert.ok(!existsSync(out)); assert.equal(worlds(), 2); await gone();
   await assert.rejects(run({ copy: (from, to) => mkdirSync(to) }), /the copy of the world lacks \d+ files/);
@@ -89,12 +91,26 @@ test('a recording takes its name only when it is whole; until then the world is 
   await assert.rejects(run({}), /already holds something/);
 });
 
+test('the world runs on until its live stream has passed the end too', async (t) => {
+  const dir = standIn({ ready: true }); t.after(() => { for (const x of pidsIn(dir)) if (alive(x)) process.kill(x, 'SIGKILL'); rmSync(dir, { recursive: true, force: true }); });
+  let written = null, stoppedAt = null;
+  await record({ timetable, file: 'x.json', out: join(dir, 'out'), work: join(dir, 'work'), use: using(dir, { copy: (from, to, o) => { stoppedAt = Date.now(); cpSync(from, to, o); } }), onBegin: ({ world, fromUs }) => {
+    mkdirSync(join(world.dir, 'world'), { recursive: true });
+    stream(world.dir, [[[fromUs - 1e6, fromUs + 6e5]]]);   // it ends before the take's 1 s; its next part comes late
+    setTimeout(() => { stream(world.dir, [[[fromUs - 1e6, fromUs + 6e5], [fromUs + 6e5, fromUs + 5e6]]]); written = Date.now(); }, 3000);
+  } });
+  assert.ok(written && stoppedAt > written, 'stopped only after the last part was there');
+});
+
 test('one generation that holds the whole time is a recording\'s live stream, anything else is named', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'busy-gens-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   assert.deepEqual(WORLD_ENV, { SOULS_STREAM_GENERATION_PARTS: '0' });
   assert.match(streamFault(generations(dir), 0, 1), /0 generations/);
   stream(join(dir, 'one'), [[[1e6, 2e6], [2e6, 9e6]]]);
   const one = generations(join(dir, 'one')); assert.deepEqual(one, [{ parts: 2, whole: true, from: 1e6, to: 9e6 }]);
-  assert.equal(streamFault(one, 2e6, 8e6), null); assert.match(streamFault(one, 2e6, 12e6), /goes from -1 to 7 s, not from 0 to 10 s/);
+  assert.equal(streamFault(one, 2e6, 8e6), null); 
+  assert.equal(streamFault(one, 2e6, 9.8e6), null, 'under 5 s short: trimmed');
+  assert.deepEqual([takeEnd(one, 9.8e6), takeEnd(one, 8e6), takeEnd(one, 15e6)], [{ toUs: 9e6, trimmed_s: 0.8 }, { toUs: 8e6, trimmed_s: 0 }, { toUs: 15e6, trimmed_s: 0 }]);
+  assert.match(streamFault(one, 2e6, 14.1e6), /goes from -1 to 7 s, not from 0 to 12 s/, '5 s and more: refused');
   stream(join(dir, 'two'), [[[1e6, 2e6]], [[2e6, 9e6]]]); assert.match(streamFault(generations(join(dir, 'two')), 2e6, 8e6), /2 generations, not one/);
 });

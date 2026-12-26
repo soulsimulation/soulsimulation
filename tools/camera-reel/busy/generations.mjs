@@ -27,11 +27,21 @@ export function generations(dir) {
   }).sort((a, b) => a.from - b.from);
 }
 
-/** What is wrong with a recording's live stream over [fromUs, toUs], or null: it is one generation and holds all of it. */
+/** How much of a take's end may be missing in the live stream, seconds: that much is cut off and said, more is refused. */
+export const TRIM = 5;
+
+/** Where a take over [fromUs, toUs] ends for the live stream: `{toUs, trimmed_s}`, a little earlier when the stream does. */
+export function takeEnd(gens, toUs) {
+  const short = gens.length === 1 ? (toUs - gens[0].to) / 1e6 : 0;
+  return short > 0 && short < TRIM ? { toUs: gens[0].to, trimmed_s: Math.round(short * 10) / 10 } : { toUs, trimmed_s: 0 };
+}
+
+/** What is wrong with a recording's live stream over [fromUs, toUs], or null: it is one generation and holds all of it but
+ *  what `takeEnd` cuts off. */
 export function streamFault(gens, fromUs, toUs) {
   if (gens.length !== 1) return `its live stream has ${gens.length} generations, not one: it was not run with SOULS_STREAM_GENERATION_PARTS=0`;
   const [g] = gens, s = (us) => Math.round((us - fromUs) / 1e6);
   if (!g.whole) return 'its live stream lacks parts in the middle';
-  if (g.from > fromUs || g.to < toUs) return `its live stream goes from ${s(g.from)} to ${s(g.to)} s, not from 0 to ${s(toUs)} s`;
+  if (g.from > fromUs || g.to < takeEnd(gens, toUs).toUs) return `its live stream goes from ${s(g.from)} to ${s(g.to)} s, not from 0 to ${s(toUs)} s`;
   return null;
 }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { check, cut, plan, seconds } from './timetable.mjs';
-import { corrections, poorness, factsOfEntry, happenings, judge, longestGap, whereabouts, wordOf } from './happened.mjs';
+import { corrections, poorness, factsOfEntry, happenings, counted, hearersOf, judge, kindOfScene, longestGap, whereabouts, wordOf } from './happened.mjs';
 import { play, refusal } from './play.mjs';
 
 const read = (f) => JSON.parse(readFileSync(join(import.meta.dirname, 'timetables', f), 'utf8'));
@@ -81,7 +81,7 @@ test('happenings come from the world\'s facts: a dance that grew, an invitation 
     { at: us(40), t: 'member', activity: 'x', body: 'c' }, { at: us(60), t: 'left', activity: 'x', body: 'b' },
     { at: us(70), t: 'left', activity: 'x', body: 'a' }, { at: us(70), t: 'left', activity: 'x', body: 'c' }, { at: us(70), t: 'removed', activity: 'x' },
     { at: us(20), t: 'offer', activity: 'y', kind: 'hug', by: 'd', asked: ['a'] }, { at: us(20), t: 'member', activity: 'y', body: 'd' }, { at: us(50), t: 'removed', activity: 'y' },
-    { at: us(80), t: 'said', body: 'a', seconds: 2, heard: ['b', 'c'] }, { at: us(108), t: 'said', body: 'b', seconds: 2, heard: ['a'] }, { at: us(109), t: 'said', body: 'd', seconds: 2 }, { at: us(150), t: 'said', body: 'd', seconds: 2, to: 'a' }, { at: us(195), t: 'said', body: 'c', seconds: 9 },
+    { at: us(80), t: 'said', body: 'a', seconds: 2, reach: 5 }, { at: us(108), t: 'said', body: 'b', seconds: 2, reach: 5, to: 'a' }, { at: us(109), t: 'said', body: 'd', seconds: 2, reach: 5 }, { at: us(150), t: 'said', body: 'd', seconds: 2, reach: 5, to: 'a' }, { at: us(195), t: 'said', body: 'd', seconds: 9, reach: 5 },
     { at: us(181), t: 'act-began', body: 'b' }, { at: us(183), t: 'moves', body: 'b' }, { at: us(185), t: 'act', body: 'b', act: 'sit', how: 'goal-unreachable' },
     { at: us(160), t: 'act-began', body: 'b' }, { at: us(170), t: 'moves', body: 'b' }, { at: us(175), t: 'moves', body: 'b' }, { at: us(180), t: 'act', body: 'b', act: 'paint', how: 'done' },
     { at: us(100), t: 'act', body: 'c', act: 'sit', how: 'done', thing: 'bench' }, { at: us(130), t: 'walk', body: 'c' },
@@ -90,7 +90,8 @@ test('happenings come from the world\'s facts: a dance that grew, an invitation 
   const [dance] = of('activity');
   assert.deepEqual([dance.what, dance.most, dance.from, dance.to, dance.ended], ['dance-together', 3, us(12), us(70), 'everyone left']);
   assert.deepEqual(of('invitation').map((h) => h.what), ['hug']);
-assert.deepEqual(of('talk').map((h) => [h.who, h.ended]), [[['a', 'b'], 'fell silent'], [['d'], 'fell silent'], [['c'], 'the recording ended']], 'what the world says was heard, half a minute apart; a line said to somebody 50 m off who did not hear it is no talk');
+assert.deepEqual(of('talk').map((h) => [h.who, h.ended]), [[['a', 'b'], 'fell silent'], [['d'], 'the recording ended']], 'heard within 5 m, half a minute apart; a line said to somebody 50 m off is no talk');
+  assert.deepEqual(of('talk')[0].lines.map((l) => l.heard), [['b', 'c'], ['a', 'c']]);
   assert.equal(of('talk').at(-1).to, us(200));
   assert.deepEqual(of('act').filter((h) => h.failed).map((h) => [h.what, h.ended]), [['sit', 'goal-unreachable']], 'begun and failed: kept, and marked');
   assert.deepEqual(of('act').filter((h) => h.what === 'paint').map((h) => [h.from, h.begun, h.to]), [[us(160), us(170), us(180)]], 'the walk there is not the act');
@@ -116,8 +117,8 @@ test('an entry of a history bundle is read as the world writes it', () => {
   const ended = factsOfEntry(M({ 2: 7, 6: id(0), 7: [], 8: [M({ 1: 'souls:act-ended', 2: M({ 1: id(1), 2: new TextEncoder().encode('done'), 12: new TextEncoder().encode('eden:sit'), 13: id(4) }) })] }), links);
   assert.deepEqual(ended, [{ at: 7, t: 'act', body: key(1), how: 'done', act: 'sit', thing: key(4) }]);
   const words = [scope, 99], said = (more) => factsOfEntry(M({ 2: 8, 6: id(1), 7: [], 8: [M({ 1: 'souls:said', 2: M({ 1: M({ 21: words }), 2: 5000, 4: 2_000_000, ...more }) })] }), links);
-  assert.deepEqual(said({ 3: [id(2)], 5: id(2) }), [{ at: 8, t: 'said', body: key(1), seconds: 2, to: key(2), heard: [key(2)] }]);
-  assert.deepEqual(said({ 5: id(2) })[0].heard, [], 'said to somebody, heard by nobody');
+  assert.deepEqual(said({ 3: [id(2)], 5: id(2) }), [{ at: 8, t: 'said', body: key(1), seconds: 2, reach: 5, to: key(2), heard: [key(2)] }]);
+  assert.deepEqual(said({ 5: id(2) })[0].heard, [], 'an ordinary say records no hearer');
   assert.equal(wordOf('eden:oral_story_circle_activity@12ab'), 'oral-story-circle');
 });
 
@@ -193,6 +194,48 @@ test('a command that breaks is a step that did not happen: the rest is played, a
 test('a scene that has to wait for one of its Souls is listed as late, and too few scenes or a Soul who never came make a poor recording', async () => {
   const p = plan({ name: 'x', length: 120, template: 't', cast: [{ name: 'Ada', home: [0, 0] }], scenes: [{ id: 'far', play: 'move', from: 0, to: 30, who: ['Ada'], path: [[80, 0]] }, { id: 'next', play: 'move', from: 31, to: 110, who: ['Ada'], path: [[0, 0]] }] });
   const r = await simulated(p); assert.deepEqual(r.late.map((l) => l.scene), ['next']); assert.ok(r.late[0].seconds > 20);
-  assert.deepEqual(poorness({ planned: 10, happened: 9, share: 90, never_came: [] }), []);
-  assert.deepEqual(poorness({ planned: 5, happened: 4, share: 80, never_came: ['Gwen'] }), ['4 of 5 planned scenes happened, 80 %; 90 % is the least', 'Gwen never came into the world']);
+  assert.deepEqual(poorness({ planned: 10, happened: 9, share: 90, never_came: [], scene_kinds: [{ kind: 'ride', planned: 2, happened: 1 }] }), []);
+  assert.deepEqual(poorness({ planned: 5, happened: 4, share: 80, never_came: ['Gwen'], scene_kinds: [{ kind: 'ride', planned: 1, happened: 0 }] }), ['4 of 5 planned scenes happened, 80 %; 90 % is the least', 'no scene of this kind happened: ride (1 planned)', 'Gwen never came into the world']);
+});
+
+test('who hears a line is worked out by the engine\'s rule: the activity first, else the reach, and the Soul it was said to besides', () => {
+  const y = { up: 3.6 }, places = { a: [0, 0], b: [3, 0], c: [4.9, 0], d: [5.1, 0], up: [1, 0], far: [29, 0], off: [31, 0] };
+  const where = Object.assign((b) => places[b] ?? null, { bodies: Object.keys(places), height: (b) => y[b] ?? 0 }), say = (more) => ({ body: 'a', at: 0, reach: 5, heard: [], ...more });
+  assert.deepEqual(hearersOf(say(), { where }), ['b', 'c'], 'within 5 m, on the same floor');
+  assert.deepEqual(hearersOf(say({ to: 'd' }), { where }), ['b', 'c'], 'said to somebody out of reach');
+  const circles = [new Set(['a', 'far', 'off'])];
+  assert.deepEqual(hearersOf(say(), { where, circles }), ['far'], 'in an activity: its members within 30 m, and nobody else however near');
+  assert.deepEqual(hearersOf(say({ to: 'b' }), { where, circles }), ['b', 'far'], 'and the Soul it is said to');
+  assert.deepEqual(hearersOf(say(), { where, circles: [new Set(['a'])] }), ['b', 'c'], 'alone in an activity is in none');
+  assert.deepEqual(hearersOf(say({ reach: 12 }), { where, circles }), ['b', 'c', 'd'], 'a shout goes by its own reach');
+  assert.deepEqual(hearersOf(say({ reach: undefined }), { where }), ['b', 'c'], 'no reach in the record: the engine\'s own');
+});
+
+test('a talk needs two who were in it: what B says to C afterwards is another one, and a line the world says was not heard is none', () => {
+  const pos = [['a', 0, 0], ['b', 3, 0], ['c', 12, 0]], where = whereabouts(pos.map(([id, x, z]) => at(id, x, z, 0))), said = (s, body, to) => ({ at: us(s), t: 'said', body, to, seconds: 2, reach: 5, heard: [] });
+  const talks = (facts, more = {}) => happenings(facts, { fromUs: 0, toUs: us(300), where, ...more }).filter((h) => h.kind === 'talk').map((h) => [h.what, h.who]);
+  const apartNow = whereabouts([...pos.map(([id, x, z]) => at(id, x, z, 0)), at('b', 9, 0, 40)]); // b goes from a to c, out of a's hearing
+  assert.deepEqual(talks([said(10, 'a', 'b'), said(20, 'b', 'a'), said(50, 'b', 'c'), said(60, 'c', 'b')], { where: apartNow }), [['talk', ['a', 'b']], ['talk', ['b', 'c']]]);
+  assert.deepEqual(talks([said(10, 'a', 'b'), said(20, 'b', 'a')], { unheard: [{ who: 'b', to: 'a', at: us(21) }] }), [['said', ['a']], ['said', ['b']]]);
+});
+
+test('walks do not count in the share, and every kind of scene is counted by itself', () => {
+  const j = (kind, play, happened) => ({ kind, play, happened });
+  const n = counted([...Array(20).fill(j('move', 'move', true)), ...Array(9).fill(j('sit', 'sit', true)), j('ride', 'ride', false)]);
+  assert.deepEqual([n.planned, n.happened, n.share, n.walks], [10, 9, 90, { planned: 20, happened: 20 }]);
+  assert.deepEqual(poorness({ ...n, never_came: [] }), ['no scene of this kind happened: ride (1 planned)']);
+  assert.deepEqual([{ play: 'together', activity: 'hug' }, { play: 'solo', acts: ['paint:@x'] }, { play: 'sit', lines: [['A', 'x'], ['B', 'y']] }, { play: 'sit' }].map(kindOfScene), ['together hug', 'solo paint', 'sit and talk', 'sit']);
+});
+
+test('turning to somebody is not getting up, an act the world broke off is told with its words, and short acts count as done', () => {
+  const act = (s, body, what, how = 'done', thing = 'chair') => [{ at: us(s), t: 'act-began', body, thing }, { at: us(s), t: 'moves', body }, { at: us(s + 1), t: 'act', body, act: what, how, thing }];
+  const all = happenings([...act(10, 'a', 'sit'), ...act(20, 'a', 'look_at', 'done', 'a'), { at: us(90), t: 'rose', body: 'a' }, ...act(12, 'b', 'sit'), ...act(30, 'b', 'wipe', 'done', 'table'),
+    ...act(40, 'c', null, 'walk.blocked: the edge of the walked ground', null), ...act(50, 'd', 'sow', 'done', 'bed-1'), ...act(60, 'd', 'weed', 'done', 'bed-1')].sort((p, q) => p.at - q.at), { fromUs: 0, toUs: us(100) });
+  assert.deepEqual(all.filter((h) => h.kind === 'stay').map((h) => [h.who[0], h.to / 1e6]), [['a', 90], ['b', 30]], 'another act from the seat ends the sitting');
+  assert.deepEqual(all.filter((h) => h.what === 'broken off').map((h) => [h.who[0], h.ended, h.failed]), [['c', 'walk.blocked: the edge of the walked ground', true]]);
+  const solo = (acts, who = 'd') => judge({ play: 'solo', from: 0, to: 100, who: [who], least: 1, acts }, all, (n) => n, 0).happened;
+  assert.equal(solo(['sow:@bed-1', 'sow:@bed-4', 'weed:@bed-1', 'water:@bed-1']), true, 'two of four short acts');
+  assert.equal(solo(['sow:@bed-1', 'sow:@bed-4', 'weed:@bed-1', 'water:@bed-1', 'dig:@bed-1']), false, 'two of five');
+  assert.equal(solo(['build_sandcastle:@pit'], 'c'), false, 'broken off is not done');
+  assert.equal(solo(['play:@drums']), false, 'what one goes on with needs its time');
 });

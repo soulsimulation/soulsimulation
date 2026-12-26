@@ -14,13 +14,14 @@ export function refusal(a) {
 }
 
 /**
- * play({plan, seats, now, log}) → {asked, refused, unheard, late}. `late`: scenes that began more than LATE s after their
+ * play({plan, seats, now, log}) → {asked, refused, unheard, said, late}. `said`: each line and, where the world told its
+ * speaker, whether the Soul it was for heard it. `late`: scenes that began more than LATE s after their
  * time, because a Soul of theirs was still in the one before. `seats[name].cli(...words)` is one client command; `now()` the
  * seconds since the timetable began. Every Soul has one lane: a scene begins for it when its time has come and the one
  * before has let it go.
  */
 export async function play({ plan, seats, now, log = () => {}, pause = sleep }) {
-  const refused = [], unheard = [], late = [], asked = {}, ids = new Map(), lanes = new Map(plan.cast.map((c) => [c.name, Promise.resolve()]));
+  const refused = [], unheard = [], said = [], late = [], asked = {}, ids = new Map(), lanes = new Map(plan.cast.map((c) => [c.name, Promise.resolve()]));
   const until = (t) => pause((t - now()) * 1000);
   const mind = (name, scene) => {
     const say = async (...words) => {
@@ -78,6 +79,7 @@ export async function play({ plan, seats, now, log = () => {}, pause = sleep }) 
       const others = (scene.lines ?? []).map(([o]) => o), last = others.slice(0, i).findLast((o) => o !== n && here.has(o)) ?? others.slice(i + 1).find((o) => o !== n && here.has(o));
       if (here.has(n)) {
         const to = /^(sit|talk)$/.test(scene.play) ? last : undefined, r = await minds[n].say('say', text, ...(to ? ['--to', to] : []));
+        said.push({ who: n, scene: scene.id, at: Math.round(now() * 10) / 10, ...(to ? { to, heard: r.a?.heard ?? null } : {}), ok: !r.no });
         if (to && r.a?.heard === false) unheard.push({ who: n, scene: scene.id, at: Math.round(now()), to, words: text });
       }
       await pause((every + ((i++ * 7) % 5) - 2) * 1000);
@@ -212,5 +214,5 @@ export async function play({ plan, seats, now, log = () => {}, pause = sleep }) 
     for (const x of s.souls) lanes.set(x.name, done);
   }
   await Promise.all(lanes.values());
-  return { asked, refused, unheard, late };
+  return { asked, refused, unheard, said, late };
 }

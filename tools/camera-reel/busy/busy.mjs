@@ -40,6 +40,12 @@ export function withLoads(facts, loads) {
 /** Every file under `dir` with its size, in order: what a copy is compared by. */
 const filesOf = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => { const f = join(e.parentPath, e.name); return `${relative(dir, f)} ${statSync(f).size}`; }).sort();
 
+/** Waits until the live stream in a world's folder has passed `toUs` by SPARE seconds: its parts are written a moment after
+ *  the history's, and a world stopped in between has a stream that ends before the take does. One that never gets there is
+ *  trimmed or refused once the world is copied (generations.mjs). */
+const SPARE = 3;
+async function streamCovering(dir, toUs, tries = 20) { for (let i = 0; i < tries && (generations(dir).at(-1)?.to ?? 0) < toUs + SPARE * 1e6; i++) await sleep(1000); }
+
 /** What a world is run with here: its live stream stays one piece from beginning to end (generations.mjs says why). */
 export const WORLD_ENV = { SOULS_STREAM_GENERATION_PARTS: '0' };
 
@@ -55,7 +61,10 @@ export async function record({ timetable, file, out, work = null, souls, minutes
   if (!p.scenes.length) throw Error('no scene of this timetable fits that cast and length');
   if (existsSync(out) && readdirSync(out).length) throw Error(`${out} already holds something`);
   mkdirSync(dirname(resolve(out)), { recursive: true });
-  const part = mkdtempSync(`${resolve(out)}.part-`), home = work ? (mkdirSync(work, { recursive: true }), mkdtempSync(join(resolve(work), 'busy-'))) : mkdtempSync(join(tmpdir(), 'busy-')), dir = join(home, 'world'), seats = {}, bodies = {};
+  // which recording it was and when it began stand in the names, so that one kept after a failure is known for what it is
+  const mark = `${String(timetable.name).replace(/[^\w-]/g, '')}-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}-`;
+  if (work) mkdirSync(work, { recursive: true });
+  const part = mkdtempSync(`${resolve(out)}.part-${mark}`), home = mkdtempSync(join(work ? resolve(work) : tmpdir(), `busy-${mark}`)), dir = join(home, 'world'), seats = {}, bodies = {};
   let world = null, child = null, over = null, began = false, safe = false;
   const ending = new AbortController();
   const stop = () => (over ??= (async () => {
@@ -102,11 +111,11 @@ export async function record({ timetable, file, out, work = null, souls, minutes
     await sleep(p.length * 1000 - (Date.now() - t0));
     const fromUs = t0 * 1000, toUs = (t0 + p.length * 1000) * 1000;
     writeFileSync(join(part, 'cast.json'), JSON.stringify({ format: 'busy-cast/1', from_us: fromUs, to_us: toUs, yours_note: 'yours: the viewer\'s own Souls', souls: p.cast.map((c) => ({ name: c.name, body: bodies[c.name]?.replace(/-(\d+)$/, '.$1') ?? null, yours: c.yours, ...(c.joins ? { joined: c.joins } : {}) })) }, null, 1) + '\n');
-    writeFileSync(join(part, 'played.json'), JSON.stringify({ timetable: relative(HERE, file), souls: p.cast.length, minutes: p.length / 60, engine: process.env.V2_BIN ? 'prebuilt' : 'built here', asked: played.asked, refused: [...opening, ...played.refused], unheard: played.unheard, late: played.late }, null, 1) + '\n');
+    writeFileSync(join(part, 'played.json'), JSON.stringify({ timetable: relative(HERE, file), souls: p.cast.length, minutes: p.length / 60, engine: process.env.V2_BIN ? 'prebuilt' : 'built here', asked: played.asked, refused: [...opening, ...played.refused], unheard: played.unheard, said: played.said, late: played.late }, null, 1) + '\n');
     writeFileSync(join(part, 'names.json'), JSON.stringify(Object.fromEntries(facts.things.filter((t) => t.name).map((t) => [t.id, t.name]))) + '\n');
     // a still world writes no minute: two of them wave until the last one is written
     const wave = setInterval(() => { for (const c of p.cast.slice(0, 2)) seats[c.name].cli('act', 'wave', 'for=3s').catch(() => {}); }, 15_000);
-    try { await covering({ history: join(dir, 'world/history'), fromUs: toUs - 5e6, toUs, waitS: 180, log }); } finally { clearInterval(wave); }
+    try { await covering({ history: join(dir, 'world/history'), fromUs: toUs - 5e6, toUs, waitS: 180, log }); await streamCovering(dir, toUs); } finally { clearInterval(wave); }
     await beside;
     await stop();
     copy(dir, join(part, 'world'), { recursive: true, filter: (f) => { const x = lstatSync(f); return !x.isSocket() && !x.isFIFO(); } });
