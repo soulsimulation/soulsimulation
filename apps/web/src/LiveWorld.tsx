@@ -161,7 +161,7 @@ import { useGod } from './god-ui/god-store.ts';
 import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
 import { thingTarget } from './v2-engine/thing-facts.ts';
-import { WorldBroadcast, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
+import { WorldBroadcast, directed, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
 import { LiveClock } from './live-clock.ts';
 import { liveDelay, serverTickAt, stepLive } from './live-target.ts';
 // P1 phones: old worlds' captured-scene content is a lazy chunk (old-scene-kit.ts); an old world's page fetches it at once
@@ -1565,7 +1565,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       const next=swipe.step(followed,here.map(x=>x.id),dir,performance.now(),()=>{
         const perf=performance.now(),now=perf/1000,speaking=new Map<string,{thread:string;at:number}>();
         for(const [soulId,sp] of speakingNow){const id=r.souls.get(soulId)?.entityId;if(id&&frame[id])speaking.set(id,{thread:sp.thread,at:now-(perf-sp.since)/1000});}
-        const score=interestScores(here.map(x=>({id:x.entityId,p:frame[x.entityId].p,activity:frame[x.entityId].activity})),speaking,now);
+        const score=interestScores(here.map(x=>directed(x.entityId,frame[x.entityId],records[x.entityId],rideCarriers,water)),speaking,now);
         return soulRing(followed,here.map(x=>({id:x.id,entityId:x.entityId,p:frame[x.entityId].p})),score);
       });
       if(!next){c.onChipNote?.('The only Soul here');return;}
