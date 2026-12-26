@@ -2805,3 +2805,107 @@ fn stopped_during_a_lift() -> bool {
     );
     true
 }
+
+/// PROBE: Souls 0 and 1 stand `off` beside the crate's two places, Soul 2 where the lift draws it to.
+fn probe_lift(tag: &str, off: i64, later: bool) -> Option<(Case, Id)> {
+    let mut c = Case::new(tag);
+    let at = p(0, 8 * M);
+    let [back, front] = sim::activity::carry::Load::of(&crate_entry()).unwrap().places();
+    for (i, z) in [(0, front), (1, back)] {
+        c.walk(i, Vec3::new(at.x + off + 2 * M, 0, at.z + z));
+        c.walk(i, Vec3::new(at.x + off, 0, at.z + z));
+    }
+    let to = Vec3::new(at.x + 600_000, 0, at.z);
+    c.walk(2, Vec3::new(at.x + 2 * M, 0, at.z));
+    if !later {
+        c.walk(2, to);
+    }
+    let invited = vec![body_of(&c.w, c.w.souls[1]).to_value()];
+    let got = c.hands[0].act(
+        "activity:offer",
+        c.w.ground,
+        BTreeMap::from([
+            (1, pinned_activity(&c.w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(invited)),
+        ]),
+    );
+    let crew = created_by(&c.w, &got.entries, "mars:carry_activity@");
+    let got = c.hands[1].act("activity:accept", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    let load = BTreeMap::from([(1, c.nodes["crate"].to_value())]);
+    let got = c.hands[0].act("carry:lift", crew, load);
+    println!("{tag} LIFT kind {} {}", got.kind, got.why);
+    if got.kind != 1 {
+        return None;
+    }
+    if later {
+        c.hands[2].walk_to(c.w.ground, to);
+    }
+    for n in 1..=13 {
+        std::thread::sleep(Duration::from_secs(5));
+        println!("{tag} after {} s {}", n * 5, probe_where(&c, crew));
+    }
+    for e in logged(&c.w).iter().flat_map(|p| &p.effects).flat_map(|e| e.events.iter().flatten()) {
+        let n = e.name.as_str();
+        if n.contains("lift") || n.contains("wait") || n.contains("set-down") {
+            println!("{tag} EVENT {n}");
+        }
+    }
+    Some((c, crew))
+}
+
+fn probe_where(c: &Case, crew: Id) -> String {
+    let (on, _, at) = where_is(&c.w, c.nodes["crate"]);
+    let on = if on == Some(c.w.ground) { "ground" } else if on == Some(crew) { "crew" } else { "other" };
+    let mm = |v: Vec3| (v.x / 1000 + 36_000, v.y / 1000, v.z / 1000 - 38_000);
+    let feet: Vec<_> = (0..3).map(|k| mm(c.at(k))).collect();
+    format!("on {on} at {:?}, feet {feet:?}", mm(at))
+}
+
+fn probe_hears(c: &mut Case, tag: &str, hand: usize, secs: u64) {
+    while let Some(got) = heard(&mut c.hands[hand], secs) {
+        println!("{tag} Soul {hand} HEARS kind {} {}", got.kind, got.why);
+    }
+}
+
+fn probe(tag: &str, off: i64, later: bool, asks: &[(usize, &str)]) {
+    let Some((mut c, crew)) = probe_lift(tag, off, later) else { return };
+    for (hand, verb) in asks {
+        c.hands[*hand].send(verb, crew, BTreeMap::new());
+        println!("{tag} Soul {hand} asks {verb}");
+        probe_hears(&mut c, tag, *hand, 15);
+        println!("{tag} then {}", probe_where(&c, crew));
+    }
+    c.hands[2].walk_to(c.w.ground, p(3 * M, 8 * M));
+    probe_hears(&mut c, tag, 2, 8);
+    println!("{tag} Soul 2 has gone: {}", probe_where(&c, crew));
+    for (hand, _) in asks {
+        probe_hears(&mut c, tag, *hand, 8);
+    }
+    println!("{tag} END {}", probe_where(&c, crew));
+}
+
+#[test]
+fn probe_there_before() {
+    probe("before", 250_000, false, &[(0, "carry:set-down")]);
+}
+#[test]
+fn probe_set_down() {
+    probe("set-down", 250_000, true, &[(0, "carry:set-down"), (1, "activity:leave"), (0, "activity:leave")]);
+}
+#[test]
+fn probe_leave() {
+    probe("leave", 250_000, true, &[(1, "activity:leave"), (0, "activity:leave")]);
+}
+#[test]
+fn probe_life_leave() {
+    let Some((mut c, crew)) = probe_lift("gone", 250_000, true) else { return };
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    probe_hears(&mut c, "gone", 1, 15);
+    println!("gone then {}", probe_where(&c, crew));
+}
+#[test]
+fn probe_far() {
+    probe("far", 400_000, true, &[(0, "carry:set-down"), (1, "activity:leave"), (0, "activity:leave")]);
+}
