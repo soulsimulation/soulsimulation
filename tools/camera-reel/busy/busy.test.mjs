@@ -104,3 +104,35 @@ test('the list for a correction round names what did not happen and each refusal
   assert.deepEqual(corrections([{ scene: 'sofa', play: 'sit', happened: false, how: 'seated at one time: 0 of 1 (1 wanted)' }, { scene: 'hug', happened: true }], [r, { ...r, who: 'Bo' }]),
     ['did not happen: sofa (sit), seated at one time: 0 of 1 (1 wanted)', 'refused 2 times (Ada, Bo): sofa: act sit:1 --wait: no-way: a table is in the way']);
 });
+
+/** A clock that jumps to the next thing due, and Souls whose walks take the time they need: a timetable in a second. */
+async function simulated(p) {
+  let clock = 0; const due = [];
+  const pause = (ms) => new Promise((ok) => due.push({ at: clock + Math.max(0, ms) / 1000, ok }));
+  const at = new Map(p.cast.map((c) => [c.name, c.home])), said = [];
+  const seats = Object.fromEntries(p.cast.map((c) => [c.name, { cli: async (...w) => {
+    said.push({ who: c.name, at: clock, w }); let took = 0.4;
+    const m = /^walk:(-?[\d.]+),(-?[\d.]+)$/.exec(w[1] ?? '');
+    if (m) { const to = [Number(m[1]), Number(m[2])], from = at.get(c.name); took = Math.hypot(to[0] - from[0], to[1] - from[1]) / (/run|jog/.test(w[2] ?? '') ? 2.4 : 1.35) + 1; at.set(c.name, to); } else if (w.includes('--wait')) took = 12;
+    await pause(took * 1000);
+    if (w[0] === 'find') return { ok: true, found: [{ name: w[1], id: `id-${w[1]}`, metres: 1 }] };
+    return { ok: true, ...(w[0] === 'carry' ? { crew: 'crew' } : {}) };
+  } }]));
+  let over = false;
+  const done = play({ plan: p, seats, now: () => clock, pause }).then((r) => { over = true; return r; });
+  while (!over) { await new Promise((r) => setImmediate(r)); if (over || !due.length) continue; due.sort((a, b) => a.at - b.at); const next = due.shift(); clock = Math.max(clock, next.at); next.ok(); }
+  return { ...(await done), clock, said };
+}
+
+test('every timetable plays to its end: no scene breaks, nobody is late for the next, each invitation is taken', async () => {
+  for (const f of FILES) {
+    const p = plan(read(f)), r = await simulated(p);
+    assert.deepEqual(r.refused, [], f);
+    assert.ok(r.clock <= p.length + 45, `${f}: it ends at ${Math.round(r.clock)} s of ${p.length}`);
+    for (const s of p.scenes.filter((x) => x.play === 'together')) {
+      const accepts = r.said.filter((x) => x.w[1] === 'accept' && x.w[2] === s.activity && x.at >= s.from && x.at <= s.to && s.who.includes(x.who));
+      assert.ok(accepts.length >= s.who.length - 1, `${f} ${s.id}: ${accepts.length} accepted`);
+    }
+    for (const s of p.scenes.filter((x) => x.play === 'carry')) assert.ok(r.said.some((x) => x.w[1] === 'set-down' && x.at <= s.to + 10), `${f} ${s.id}: set down`);
+  }
+});
