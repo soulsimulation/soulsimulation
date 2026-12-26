@@ -7,7 +7,12 @@
       20000,
       2000,
       4000
-    ]
+    ],
+    "deck": {
+      "width_mm": 2400,
+      "over_water_mm": 700,
+      "platform_mm": 5000
+    }
   },
   "looks": {
     "model": "look:pier",
