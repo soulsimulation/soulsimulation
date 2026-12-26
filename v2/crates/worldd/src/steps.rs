@@ -2236,6 +2236,30 @@ fn turned_as_its_ground(q: Quat) -> bool {
         })
 }
 
+/// #9142: whether a crew whose first two stand at `feet` comes the other way round to `ends`, where they would stand to
+/// lay their part as it lay. It is laid the other way round then: nobody swings a long part half round, between what
+/// lies there, to cover the same ground.
+fn the_other_way(feet: [Vec3; 2], ends: [Vec3; 2]) -> bool {
+    let line = |[a, b]: [Vec3; 2]| [a.x - b.x, a.z - b.z].map(i128::from);
+    let ([x, z], [u, v]) = (line(feet), line(ends));
+    x * u + z * v < 0
+}
+
+/// A long part laid down with its first carrier at the south end, for a pile where that one stood at the north end.
+#[test]
+fn i9142_a_part_is_laid_the_way_its_crew_comes() {
+    let p = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
+    let pile = [p(2_900, 340), p(2_900, -6_436)];
+    assert!(the_other_way([p(0, -9_332), p(0, -2_556)], pile));
+    assert!(!the_other_way([p(0, -2_556), p(0, -9_332)], pile));
+    // As it lay where that is the nearer way, up to a quarter turn off.
+    for x in [3_000, -3_000] {
+        assert!(!the_other_way([p(x, -5_000), p(0, -6_000)], pile));
+        assert!(the_other_way([p(x, -7_000), p(0, -6_000)], pile));
+        assert!(!the_other_way([p(x, -6_000), p(0, -6_000)], pile));
+    }
+}
+
 /// Whether a part `half` as long comes down between two of `radius` who carry it by its ends, `span` apart (all µm).
 fn comes_down_past(span: i64, half: i64, radius: i64) -> bool {
     span / 2 >= half + radius
@@ -11348,10 +11372,22 @@ impl Engine {
                     format!("{} has no place on this ground it lay at", show(stock)),
                 )
             })?;
-        let (center, turn) = carry.load.lying((lay.position, lay.orientation))?;
+        let (center, mut turn) = carry.load.lying((lay.position, lay.orientation))?;
+        let c = &b.runner.controller;
+        // #9142: it covers the same ground either way round, so its crew lays it the way it comes.
+        let comes = |h: &Member| -> R<bool> {
+            let (at, behind) = ends_at(carry, center, turn)?;
+            Ok(the_other_way([front, stands(c, h.body)?.1], [at, behind]))
+        };
+        let comes = hands.get(1).map_or(Ok(false), comes)?;
+        let tries = self.lay_tries.entry(crew).or_default();
+        let other_way_round = *tries.other_way_round.get_or_insert(comes);
+        if other_way_round {
+            let half = Quat::from_yaw_mdeg(180_000).and_then(|half| half.then(turn));
+            turn = half.map_err(|_| invalid_station())?;
+        }
         let (at, face) = guide(carry, center, turn)?;
         let (_, behind) = ends_at(carry, center, turn)?;
-        let c = &b.runner.controller;
         let radius = hands.iter().map(|h| class_radius(c, h.body) * 1000).max();
         let past_them = comes_down_past(carry.span, carry.load.half_length, radius.unwrap_or(0));
         // Where it lay, or beside it: a place the crew is not getting to in ten seconds (another part lies there
@@ -11430,8 +11466,10 @@ impl Engine {
             .map(replica::sky::int);
             // A put on bare ground turns a part as the ground is. One that lay turned otherwise, on its side say, is
             // set down as its crew holds it, which is as it took it up. #9142: so is one whose crew stands as near to it
-            // as whoever took it from a floor above: a put would bring it down on its own carriers.
-            let a = if turned_as_its_ground(lay.orientation) && past_them {
+            // as whoever took it from a floor above: a put would bring it down on its own carriers. And one that comes the
+            // other way round, which a put would turn.
+            let as_ground = turned_as_its_ground(lay.orientation) && !other_way_round;
+            let a = if as_ground && past_them {
                 let put =
                     BTreeMap::from([(1, ground.to_value()), (3, Value::Array(point.to_vec()))]);
                 at_member(&m, crew, Verb::Put, put)

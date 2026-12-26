@@ -933,6 +933,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
 pub(crate) struct LayTries {
     /// Both carrier positions at the original pile, before trying any offset.
     pub(crate) pile: Option<[Vec3; 2]>,
+    /// #9142: whether its part is laid the other way round from how it lay: settled as its crew has it in hand first.
+    pub(crate) other_way_round: Option<bool>,
     /// The leader's last distinct position and when it got there, across changes of route and pile offset.
     pub(crate) stood: Option<(Vec3, Micros)>,
     /// How many it has given up.
