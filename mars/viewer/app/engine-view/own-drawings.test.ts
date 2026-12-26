@@ -20,7 +20,7 @@ void test('every movement the world takes is drawn, and none whose drawing it re
   for (const c of cases) for (const [name, m] of Object.entries(c.entry.moves ?? {})) {
     if (c.refused === null) assert.ok(drawnFrom(m), `${c.case}: ${name}`);
     // What the page does not read (claims, a reach, a key it has no use for) is the world's to refuse.
-    else if (/\.(at_permille|hands|\w+_mrad|hop_mm|feet_mm|clip|mode|body|fit_us)\b.*: (?!it moves|a clip moves|a movement to a point|the hand is at the point when)|\.curl_permille: \[|phases\.\w+: whole|phases: from|draw: (required|a table|keys)/.test(c.refused)) assert.equal(drawnFrom(m), null, c.case);
+    else if (/\.(at_permille|hands|\w+_mrad|hop_mm|feet_mm|clip|mode|body|fit_us)\b[^:]*: (?!it moves|a clip moves|a movement to a point|the hand is at the point when)|\.curl_permille: \[|phases\.\w+: whole|phases: from|draw: (required|a table|keys)/.test(c.refused)) assert.equal(drawnFrom(m), null, c.case);
   }
 });
 
