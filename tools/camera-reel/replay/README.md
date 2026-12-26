@@ -63,6 +63,9 @@ One process may show one recording many times, but only that one: the page's mod
 - **Light, sound, and whether a shot is beautiful.** Pictures decide; these numbers only choose what is worth filming.
 - Landmarks come from `--views <file>` (the page takes them from the drawn world). Without it a world has only the
   views Broadcast makes itself.
+- **What the shot list does not tell of a view.** It tells the Soul in front, the size (`scale`) and the word `angle`. It does not tell the side itself, nor whether
+  the camera truly moved: a director that changes the size a little, or says `angle`, every 6 s has a new view each time. An endless stay on one lone
+  Soul while others do something is stopped by `best` and `groups`, not by the clock. Who is hidden, or out of the frame at a close size, is not known either.
 
 ## Definitions
 Fixed on 26 December 2026. A change after that is a new line under "Changes", with its reason.
@@ -79,8 +82,9 @@ from when that Soul joins to when it leaves, not from the thing's start to its e
 
 **Does something**, here and in the questions: worth 1 or more. Who only sits or stands does not.
 
-**A talk**, for this judge alone, goes on while the next line of the same people comes within 20 s, and ends with its last line. The same people: all of
-the next line's are in the talk already; or one of them is, and all stand within 5 m of one another. The page itself waits 8 s, as it cannot know.
+**A talk**, for this judge alone, goes on while the next line of the same people comes within 45 s, and ends with its last line. The same people: all of
+the next line's are in the talk already; or one of them is, and all stand within 5 m of one another. Who is in it, listening too, stays in it until it ends,
+he walks off (more than 5 m from all the others) or does something else that lasts 4 s. The page itself waits 8 s, as it cannot know.
 
 Times its **freshness**: 1 at its last news, falling to 0.7, half of the way every 20 s. **News**: something begins or ends that is not brief or is done
 together; a line is said; somebody joins or leaves. For freshness alone also: a walk begins.
@@ -110,8 +114,15 @@ something; and those joined to them. **Worth of a scene**: its Souls' worths, th
 (Made by `worths.mjs`. A glance is no news, so it does not even begin fresh.)
 
 ### What is judged is what is seen
-**Picture**: the Souls the framing was asked to show, at a moment; its scenes are theirs. What the director calls its choice is never read.
-**Interest shown**: the worth of the best scene in the picture; a town view and a body nobody plays show 0.
+**Picture**: the Souls the framing was asked to show, at a moment, as far as they fit one frame: the first of them, and of the others those of its scene and
+those within 12 m of everybody already in it, 6 at most, as the page's own framings. Who else is named is not in it. Its scenes are those of the Souls in
+it. What the director calls its choice is never read.
+**Interest shown**: of a scene, what the Souls in the picture are worth together: the largest first, times 1, 1/2, 1/3 …, as for the scene itself. So
+one of five dancers shows 3, the five 6.8. Of several scenes in one picture, the best one. A town view and a body nobody plays show 0.
+
+**View**: goes on until another Soul is in front, the size changes, or the shot list says `angle`, its word for another side; by a cut or a glide. Past its
+60th second a view shows half as much interest every further 30 s. A view of under 6 s does not begin the 60 s anew, and neither does going back to what was seen
+before it. So new shots of 6 s or more within a scene that goes on cost nothing.
 
 **Change of scene**: from one picture to the next, by a cut or a glide, no scene of the old one is in the new one. Turning to another Soul of the same
 scene, or to another angle, is none. **Hold**: the time from one change of scene to the next, whatever is cut or glided within it.
@@ -124,21 +135,21 @@ Each is from 0 to 1, more is better, and has a weight in the whole. **Named by t
 
 | Question | Definition | Weight | Why this weight |
 |---|---|---|---|
-| `best` | interest shown, summed, as a share of the most any path of shots of 6 to 60 s, each on another Soul than the last, could show (exact, by dynamic programming; it knows no longest hold) | 4 | what is worth watching is on screen: what a viewer comes for |
+| `best` | interest shown, summed, as a share of the most any path of shots of 6 to 60 s, each a new view, could show (exact, by dynamic programming) | 4 | what is worth watching is on screen: what a viewer comes for |
 | `air` | of the half seconds in which some Soul does something, the share in which a Soul in the picture does | 2 | never miss live action; half of `best`, because the two overlap |
 | `first15` | of the events, the share with one of those who began them in a picture within 15 s of their start. Events: a talk, a begun activity, a thing handed over, an act that is not brief, a ride, an instrument taken up | 2 | something new is found in time |
 | `first8` | the same within 8 s | 1 | sooner is better, but it counts the same events again |
 | `stays` | 1 − (departures from a scene still developing, in 10 minutes) / 10, at least 0. A departure: a change of scene away from Souls. Still developing: news in it within the next 5 s, and the next scene is not clearly better | 2 | stay until the play is over |
 | `reason` | of the changes of scene, the share with news in the scene left or the scene taken, from 2 s before to 1.1 s after | 2 | every cut has a reason |
 | `ends` | of the departures from a scene in which something worth 2 or 3 went on in the 10 s before: the share made when nothing worth 2 or 3 goes on there any more. One in the middle, but to a clearly better scene, is not counted | 1 | few departures count, so it is the noisiest |
-| `groups` | of the half seconds in which some scene has two or more Souls each doing something worth 2 or 3, the share in which such a scene is in the picture | 1 | only some recordings have many |
+| `groups` | of the half seconds in which some scene has two or more Souls each doing something worth 2 or 3, how much of such a scene is in the picture: the interest shown of it, as a share of its worth, on average | 1 | only some recordings have many |
 | `main` | share of the time on Souls in which the first Soul of the framing is worth the most in its scene (or as much) | 1 | the framing itself is not judged here |
-| `rhythm` | of the half seconds in which some Soul does something, the share that is in a good part of a hold: the hold lasts 6 s or more; not past its 60th second, unless nobody outside the scene does anything; and somebody in the scene has done something within the last 5 s | 1 | 15 s, 30 s, sometimes 60 s; dead air is no hold |
+| `rhythm` | of the half seconds in which some Soul does something, the share that is in a good part of a hold: the hold lasts 6 s or more; not past the 60th second of a view, unless nobody outside the picture's scenes does anything; and somebody in the scene has done something within the last 5 s | 1 | 15 s, 30 s, sometimes 60 s; dead air is no hold |
 | `rules` | 1 − (hard rules broken, in 10 minutes) / 10, at least 0 | 3 | flicker and jumping back are what a viewer notices first |
 
 **Hard rules**: a shot lasts 6 s or more (3 s when the speaker changes inside one talk; the last shot is not counted); and no jump back: no change
-to a scene left less than 120 s ago in which nothing has begun since. The reference and the random directors also keep every hold to 60 s, unless nobody
-else does anything.
+to a scene left less than 120 s ago in which nothing has begun since. The reference also keeps every view to 60 s, and the random directors every hold,
+unless nobody else does anything.
 
 ### The reference, the aims, and what is left out
 - **Reach** of a question: the most a path found for that question alone gets under the hard rules. Where this is not above the 90th in a hundred
@@ -161,10 +172,14 @@ order of the directors can turn with them. So it is never quoted alone and decid
 | `events` | 4 | 2 | 3 | 2 | 0 | 0 | 0 | 2 | 1 | 0 | 1 | what is seen counts most |
 
 ### The rule for a winner
-One director is better than another only if, beyond the noise:
-1. it is ahead on `best` in every recording;
-2. it is not behind on any other question the owner named (`groups`, `rhythm`, `stays`, `ends`) in any recording;
-3. that holds in at least **six independent recordings**: another world, or another cast. Two pieces of one evening are one recording.
+One director is better than another only if:
+1. it is ahead on `best` by **3 points or more** in the mean of every recording;
+2. it is not behind on any other question of the rule: `groups`, `rhythm`, `stays`, `ends`, `rules`, and the viewer's own Souls, `mineTie` and `mineWorse`.
+   Behind is: clearly, beyond the noise, in any recording; or, however little, in five of six recordings;
+3. that holds in at least **six independent recordings** (another world, or another cast; two pieces of one evening are one recording) in each of which every question
+   of the rule has been judged. A question with nothing to judge is "not judged": such a recording can speak against a director, and cannot make it better.
+
+Seeds that gave the same list are one viewing: their mean counts once. Where a director has one list only, no noise is known, and nothing is clear.
 
 `contest.mjs --verdict` reads several contests and says which of these hold.
 
@@ -239,3 +254,14 @@ difference of their means with its 95 % interval. That is the noise of the draws
   says of the busy recording has two talks, `Happenings` five of a line each; now they are two.
 - The same day, a mistake in reading, no rule: who boards in the same half second as its last step was missed as a rider (a ride of 655 s in recording A).
   Found by holding this truth against that recording's own account of what happened, before A was scored. Who is held is now read from the records themselves.
+- The same day, after a second reader had tried to win by tricks, and before the busy recordings were scored by any of these rules (the two pieces of 25 December had been
+  compared once by the rules of the entry before; those numbers are withdrawn). The aims, the weights and the worths are the same.
+  - One shot of 30 minutes naming 16 Souls had all of `best`, `groups`, `rhythm` and `stays`; six Souls of six scenes nearly so. A picture now holds what fits
+    one frame, earns of a scene what it shows of it, and one view fades past 60 s.
+  - The 60 s of `rhythm` were those of the hold. They are now those of the view: staying with a scene that goes on, with new shots inside it, costs nothing.
+  - The best path could not stay on one Soul with a new shot; now it can. Its framings put its Soul first.
+  - The rule for a winner had no hard rules and no own Souls in it, took any lead beyond the noise, never saw a small loss in every recording, took
+    a question without anything to judge as no loss, and counted one list fifty times.
+  - A talk goes on for 45 s of silence, no longer 20: pauses at a table are 24 to 27 s long. It is the number the recorder of the busy worlds uses. Listeners
+    dropped out of a talk between lines addressed to others; now they stay.
+  - Tests for each trick, for the 60 s of the random directors, and for `rhythm` with several scenes in one picture. Each rule was taken out once: a test fails.

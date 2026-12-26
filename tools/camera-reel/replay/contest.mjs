@@ -10,7 +10,7 @@ import { fork } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, RULES, SHARE, WEIGHTS, WHOLE_SHARE, commonest, firstScene, meets, mostInterest, pictures, quantile, randomDirector, reference, sameChoices, score, tookMine, whole } from './score.mjs';
+import { AHEAD, MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, RULES, WINNER, SHARE, WEIGHTS, WHOLE_SHARE, commonest, firstScene, meets, mostInterest, pictures, quantile, randomDirector, reference, sameChoices, score, tookMine, whole } from './score.mjs';
 import { GRID } from './truth.mjs';
 
 const HERE = fileURLToPath(import.meta.url), RATES = [10, 20, 30, 60];
@@ -63,29 +63,41 @@ export function cell(k, values, ok = null) {
 }
 /** How a lies to b: the difference of their means with its 95 % interval, and how often a seed of a beats one of b (a draw counts half). */
 export function against(a, b) {
-  const mean = (v) => v.reduce((x, y) => x + y, 0) / v.length, spread = (v) => { const m = mean(v); return v.length > 1 ? v.reduce((x, y) => x + (y - m) ** 2, 0) / (v.length - 1) / v.length : 0; }, by = mean(a) - mean(b), give = 1.96 * Math.sqrt(spread(a) + spread(b));
+  const mean = (v) => v.reduce((x, y) => x + y, 0) / v.length, spread = (v) => { const m = mean(v); return v.length > 1 ? v.reduce((x, y) => x + (y - m) ** 2, 0) / (v.length - 1) / v.length : Infinity; }, by = mean(a) - mean(b), give = 1.96 * Math.sqrt(spread(a) + spread(b));
   let wins = 0; for (const x of a) for (const y of b) wins += x > y ? 1 : x === y ? .5 : 0;
   return { by, give, wins: wins / a.length / b.length, clear: Math.abs(by) > give };
 }
+/** Which lists film the same first Souls in the same order: for each its number. Fifty seeds that give one list are one viewing. */
+export const listNumbers = (lists) => { const seen = new Map(); return lists.map((l) => { const k = JSON.stringify(pictures(l).filter((p) => p.cut).map((p) => p.souls[0] ?? null)); if (!seen.has(k)) seen.set(k, seen.size); return seen.get(k); }); };
+/** One value a different list: the mean of its seeds. */
+const viewings = (values, lists) => { const by = new Map(); (values ?? []).forEach((v, i) => { if (v === null || v === undefined) return; const k = lists?.[i] ?? 'seed ' + i; by.set(k, [...by.get(k) ?? [], v]); }); return [...by.values()].map((v) => v.reduce((a, b) => a + b, 0) / v.length); };
 /** How many lists film other first Souls, or the same in another order. */
 export const different = (lists) => new Set(lists.map((l) => JSON.stringify(pictures(l).filter((p) => p.cut).map((p) => p.souls[0] ?? null)))).size;
-const signed = (d) => `${d.by >= 0 ? '+' : ''}${(d.by * 100).toFixed(1)} ± ${(d.give * 100).toFixed(1)}${d.clear ? '' : ' (within the noise)'}`;
+const signed = (d) => `${d.by >= 0 ? '+' : ''}${(d.by * 100).toFixed(1)}${Number.isFinite(d.give) ? ` ± ${(d.give * 100).toFixed(1)}${d.clear ? '' : ' (within the noise)'}` : ' (one list: no noise known)'}`;
 /** The rule for a winner on one recording: a against b by the owner's questions. */
 export function duel(a, b) {
-  const by = Object.fromEntries(OWNER.map((q) => { const x = real(a[q]), y = real(b[q]); return [q, x.length && y.length ? against(x, y) : null]; }));
-  return { by, ahead: !!by.best && by.best.clear && by.best.by > 0, behind: OWNER.filter((q) => q !== 'best' && by[q] && by[q].clear && by[q].by < 0) };
+  const by = Object.fromEntries(WINNER.map((q) => {
+    const of = (t) => q.startsWith('mine') ? viewings(t.mine?.[q]?.took, t.mine?.[q]?.list) : viewings(t[q], t.list), x = of(a), y = of(b);
+    if (!x.length || !y.length) return [q, null];
+    const d = against(x, y); return [q, q === 'mineWorse' ? { ...d, by: -d.by, wins: 1 - d.wins } : d]; // (of `mineWorse` less is better)
+  }));
+  return { by, ahead: !!by.best && by.best.by >= AHEAD - 1e-9, behind: WINNER.filter((q) => q !== 'best' && by[q]?.clear && by[q].by < 0) };
 }
 /** The same over several contests: `[{ name, of, table }]`. */
 export function verdict(contests, a, b) {
-  const each = contests.map((c) => ({ name: c.name, of: c.of ?? c.name, ...duel(c.table[a], c.table[b]) })), apart = new Set(each.map((e) => e.of)).size, holds = each.every((e) => e.ahead && !e.behind.length);
-  return { each, apart, better: holds && apart >= 6, holds };
+  const each = contests.map((c) => ({ name: c.name, of: c.of ?? c.name, ...duel(c.table[a], c.table[b]) })), worlds = [...new Set(each.map((e) => e.of))];
+  // behind in five of six, however little each time (two pieces of one evening are one recording here too: their mean)
+  const by = (w, q) => { const l = each.filter((e) => e.of === w && e.by[q]); return l.length ? l.reduce((s, e) => s + e.by[q].by, 0) / l.length : null; };
+  const often = WINNER.filter((q) => { const v = worlds.map((w) => by(w, q)).filter((x) => x !== null); return q !== 'best' && v.length >= 6 && v.filter((x) => x < -1e-9).length >= v.length * 5 / 6 - 1e-9; });
+  const judged = worlds.filter((w) => WINNER.every((q) => by(w, q) !== null)).length, holds = each.every((e) => e.ahead && !e.behind.length) && !often.length;
+  return { each, apart: worlds.length, judged, often, better: holds && judged >= 6, holds };
 }
-const duelLine = (d) => `${OWNER.map((q) => `\`${q}\` ${d.by[q] ? signed(d.by[q]) : 'nothing to judge'}`).join(', ')}: ${d.ahead ? 'ahead on `best`' : 'NOT ahead on `best`'}, ${d.behind.length ? `BEHIND on ${d.behind.map((q) => '`' + q + '`').join(', ')}` : 'not behind on the others'}`;
+const duelLine = (d) => `${WINNER.map((q) => `\`${q}\` ${d.by[q] ? signed(d.by[q]) : 'not judged'}`).join(', ')}: ${d.ahead ? 'ahead on `best`' : 'NOT ahead on `best` by 3 points'}, ${d.behind.length ? `BEHIND on ${d.behind.map((q) => '`' + q + '`').join(', ')}` : 'not behind on the others'}`;
 
 async function main() {
   if (process.argv.includes('--verdict')) {
     const files = process.argv.slice(process.argv.indexOf('--verdict') + 1), contests = files.map((x) => JSON.parse(readFileSync(x, 'utf8'))), names = Object.keys(contests[0].table).filter((d) => contests.every((c) => c.table[d]));
-    for (const a of names.filter((d) => !d.startsWith('random'))) for (const b of names) if (a !== b) { const v = verdict(contests, a, b); console.log(`${a} against ${b}: ${v.better ? 'BETTER' : v.holds ? `ahead everywhere, but in ${v.apart} independent recordings, not 6` : 'not better'}\n${v.each.map((e) => `  ${e.name}: ${duelLine(e)}`).join('\n')}`); }
+    for (const a of names.filter((d) => !d.startsWith('random'))) for (const b of names) if (a !== b) { const v = verdict(contests, a, b); console.log(`${a} against ${b}: ${v.better ? 'BETTER' : v.holds ? `ahead everywhere, but in ${v.apart} independent recordings, ${v.judged} of them with every question judged, not 6` : 'not better'}${v.often.length ? ` (behind in five of six on ${v.often.join(', ')})` : ''}\n${v.each.map((e) => `  ${e.name}: ${duelLine(e)}`).join('\n')}`); }
     return;
   }
   const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; }, has = (k) => args.includes('--' + k);
@@ -113,12 +125,13 @@ async function main() {
   const wholes = new Map(names.map((d) => [d, jobs.filter((j) => j.d === d && j.what === 'whole')])), todays = (wholes.get('today') ?? []).map((j) => pictures(j.shots)); if (!todays.length) throw new Error('the random directors take their shot lengths and framings from today: have it among the directors');
   const lengths = todays.flatMap((l) => { const c = l.filter((p) => p.cut); return c.slice(1).map((x, k) => x.t - c[k].t); }).filter((l) => l >= RULES.least - .06 && l <= RULES.most + .06), sizes = todays.flatMap((l) => l.map((p) => p.souls.length)).filter(Boolean);
   const bodies = Object.entries(shown.frame(shown.first).records).filter(([, r]) => r.kind === 'human').map(([id]) => id), table = {}, distinct = {}, ALL = 'random, all bodies', SOULS = 'random, Souls';
-  for (const [d, who] of [[ALL, [...new Set([...truth.ids, ...bodies])]], [SOULS, truth.ids]]) { const l = Array.from({ length: seeds }, (_, s) => randomDirector(truth, s + 1, { lengths, sizes, bodies: who, seconds })); table[d] = many(l); distinct[d] = different(l); }
+  for (const [d, who] of [[ALL, [...new Set([...truth.ids, ...bodies])]], [SOULS, truth.ids]]) { const l = Array.from({ length: seeds }, (_, s) => randomDirector(truth, s + 1, { lengths, sizes, bodies: who, seconds })); table[d] = { ...many(l), list: listNumbers(l) }; distinct[d] = different(l); }
   for (const d of names) {
     const mine = jobs.filter((j) => j.d === d), all = wholes.get(d), took = (w) => { const l = mine.filter((j) => j.what === w).map((j) => tookMine(j.shots, truth, j.options.openS, j.options.owns)).filter((x) => x !== null); return l.length ? l.filter(Boolean).length / l.length : null; };
+    const each = (w) => { const l = mine.filter((j) => j.what === w), of = listNumbers(l.map((j) => j.shots)); return { took: l.map((j) => { const x = tookMine(j.shots, truth, j.options.openS, j.options.owns); return x === null ? null : +x; }), list: l.map((j, i) => `${j.options.openS} ${j.options.owns} ${of[i]}`) }; };
     distinct[d] = different(all.map((j) => j.shots));
     table[d] = { ...many(all.map((j) => j.shots)), sameRates: Array.from({ length: rateSeeds }, (_, i) => sameChoices([all[i].shots, ...mine.filter((j) => j.what === 'rate' && j.options.seed === i + 1).map((j) => j.shots)], truth, seconds)),
-      opening: openings && at.most ? [commonest(mine.filter((j) => j.what === 'opening').map((j) => firstScene(j.shots, truth, j.options.openS)?.join() ?? 'none'))] : [], mineTie: [took('tie')], mineWorse: [took('worse')] };
+      opening: openings && at.most ? [commonest(mine.filter((j) => j.what === 'opening').map((j) => firstScene(j.shots, truth, j.options.openS)?.join() ?? 'none'))] : [], mineTie: [took('tie')], mineWorse: [took('worse')], list: listNumbers(all.map((j) => j.shots)), mine: { mineTie: each('tie'), mineWorse: each('worse') } };
   }
   // the reach of each question, which are out, the reference, the aims
   const cols = [ALL, SOULS, ...names], reach = {}, aims = {}, out = new Set(), notes = [], single = {};
